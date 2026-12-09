@@ -174,16 +174,16 @@ export function dropLast(): void {
 // The tracking frame (`graph.ts`'s `_t`), installed by that module in dev. Read
 // only inside an open label frame, to split a combined `_bind`'s reads by the
 // node they feed. `e` is the running subscriber; its reads so far are its
-// dependency edges from `_deps` up to the cursor `_depsTail` (a first run only
+// dependency edges from `_dh` up to the cursor `_dt` (a first run only
 // appends, so that prefix is exactly what it read, in order).
 interface TrackedLink {
   dep: unknown
-  nextDep: TrackedLink | null
+  nd: TrackedLink | null
 }
 
 interface TrackedSub {
-  _deps: TrackedLink | null
-  _depsTail: TrackedLink | null
+  _dh: TrackedLink | null
+  _dt: TrackedLink | null
 }
 
 let _trackFrame: { e: unknown } | null = null
@@ -229,11 +229,11 @@ function readsSinceLastWrite(
   const t = _trackFrame
   if (owner === null || t === null || t.e !== owner) return null
   const sub = owner as TrackedSub
-  const tail = sub._depsTail
+  const tail = sub._dt
   const ids: number[] = []
   let j = 0
   if (tail !== null) {
-    for (let l = sub._deps; l !== null; l = l.nextDep, j++) {
+    for (let l = sub._dh; l !== null; l = l.nd, j++) {
       if (j >= w.cut) {
         const id = (l.dep as { __pxRdId?: number } | null)?.__pxRdId
         if (id !== undefined && !ids.includes(id)) ids.push(id)

@@ -13,13 +13,13 @@ import { defineStore } from '../index'
  */
 // Reach the signal's internals to assert subscription state: the detector is
 // a `subscribe()` listener, which lives in the DIRECT tier (`_d1` inline slot,
-// `_d` Set once promoted); graph edges (`_subs`, effects and computeds) are
+// `_d` Set once promoted); graph edges (`_sh`, effects and computeds) are
 // counted too so a stray tracked subscription would show.
 function subCount(sig: unknown): number {
-  const h = sig as { _d1?: unknown; _d?: Set<unknown> | null; _subs?: { nextSub: unknown } | null }
+  const h = sig as { _d1?: unknown; _d?: Set<unknown> | null; _sh?: { ns: unknown } | null }
   let n = h._d1 != null ? 1 : 0
   if (h._d) n += h._d.size
-  for (let l = h._subs ?? null; l !== null; l = (l as { nextSub: { nextSub: unknown } | null }).nextSub) n++
+  for (let l = h._sh ?? null; l !== null; l = (l as { ns: { ns: unknown } | null }).ns) n++
   return n
 }
 

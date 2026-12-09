@@ -81,7 +81,13 @@ type Fn =
   | { k: 'untrackB'; a: number; b: number }
 
 interface Child {
-  kind: 'effect' | 'render' | 'bind'
+  /**
+   * `effect` / `render` / `bind`: watchers (under the owner-first invariant).
+   * `text` / `listener` / `selrow`: DIRECT-TIER entries, as `_bindText`, a
+   * `subscribe()` listener and a selector-ternary row mount them: they run in
+   * the direct tier, possibly once before the owner that removes them.
+   */
+  kind: 'effect' | 'render' | 'bind' | 'text' | 'listener' | 'selrow'
   /** Created in the owner's run (`effect` children only) or inside `runUntracked`. */
   untracked: boolean
   reads: number[]
@@ -153,7 +159,7 @@ function gen(seed: number): Program {
     const children: Child[] = []
     const n = 1 + ri(3)
     for (let i = 0; i < n; i++) {
-      const kind = (['effect', 'render', 'bind'] as const)[ri(3)]!
+      const kind = (['effect', 'render', 'bind', 'effect', 'render', 'text', 'listener', 'selrow'] as const)[ri(8)]!
       const reads = [node()]
       if (r() < 0.6) reads.push(node())
       children.push({
@@ -390,9 +396,30 @@ function run(seed: number): Result {
           if (ch.nested !== null && ch.kind === 'effect')
             onCleanup(mountBoundary(ch.nested, `${cid}.b${nextId++}`))
         }
+        // A direct-tier entry only writes the value it was handed (its own
+        // source's, or the selection boolean) to its node: it must never
+        // write after its disposer ran (WRITE_AFTER_DISPOSE), and an early run
+        // before the owner that removes it must be harmless (it reads nothing
+        // else, so it cannot throw on the owner's torn-down state).
+        let disposed = false
+        const write = (): void => {
+          childRuns++
+          if (disposed) flag(`WRITE_AFTER_DISPOSE ${ch.kind} ${cid}`)
+        }
         const create = (): void => {
           let d: () => void
-          if (ch.kind === 'effect') {
+          if (ch.kind === 'text' || ch.kind === 'listener' || ch.kind === 'selrow') {
+            const n = ch.reads[0] as number
+            let off: () => void
+            if (ch.kind === 'selrow') off = sel.subscribe(n % 4, write)
+            else if (ch.kind === 'listener') off = sigs[n % S]!.subscribe(write)
+            else off = (n < S ? sigs[n]! : (cfn[n - S] as unknown as { direct(f: () => void): () => void })).direct(write)
+            d = () => {
+              disposed = true
+              off()
+            }
+            own(d)
+          } else if (ch.kind === 'effect') {
             const e = effect(childBody)
             d = () => e.dispose()
             // An inner effect of an effect owner is already disposed by it.
@@ -606,8 +633,8 @@ function run(seed: number): Result {
   for (const c of cfn) (c as unknown as { dispose(): void }).dispose()
   sel.dispose()
   sigs.forEach((s, i) => {
-    const h = s as unknown as { _subs: unknown; _d1: unknown; _d: Set<unknown> | null }
-    if (h._subs !== null || h._d1 !== null || (h._d !== null && h._d.size > 0))
+    const h = s as unknown as { _sh: unknown; _d1: unknown; _d: Set<unknown> | null }
+    if (h._sh !== null || h._d1 !== null || (h._d !== null && h._d.size > 0))
       flag(`LEAK signal ${i}`)
   })
 

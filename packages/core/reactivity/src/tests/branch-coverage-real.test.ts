@@ -1025,7 +1025,7 @@ describe('reactive-devtools — getFireSummaries collision branches', () => {
   test('getReactiveGraph: a host with no subscriber edges emits none', async () => {
     // Register a node with a host that has no subscribers.
     const node = (() => {}) as object
-    const host = { _subs: null, _subsTail: null }
+    const host = { _sh: null, _sl: null }
     _rdRegister(node, 'signal', host, null, 'host-null-subs', undefined)
 
     // No throw — the if-subs branch falls through correctly.
@@ -1118,7 +1118,7 @@ describe('effect — _bind disposed re-run guards', () => {
     // Install a snapshot capture hook so _bind takes the snapshot-restore arm.
     const capture: { capture: () => unknown; restore: <T>(s: unknown, f: () => T) => T } = {
       capture: () => ({ /* fake snapshot */ }),
-      restore: (_snap, fn) => fn(),
+      restore: (_sn, fn) => fn(),
     }
     setSnapshotCapture(capture)
 

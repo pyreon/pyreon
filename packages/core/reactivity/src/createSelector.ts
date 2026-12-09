@@ -98,7 +98,7 @@ export interface Selector<T> {
  */
 export function createSelector<T>(source: () => T): Selector<T> {
   // Per-key tracked-subscriber buckets. Each bucket is a graph SOURCE (two
-  // fields, `_subs` / `_subsTail`) that the rows reading `selector(key)` link
+  // fields, `_sh` / `_sl`) that the rows reading `selector(key)` link
   // to; a selection change marks the old and the new key's bucket like a
   // signal write.
   const subs = new Map<T, Source>()
@@ -196,8 +196,8 @@ export function createSelector<T>(source: () => T): Selector<T> {
     // user code, so a bucket cannot change while it is walked).
     const oldBucket = subs.get(old)
     const newBucket = subs.get(next)
-    if (oldBucket !== undefined && oldBucket._subs !== null) propagate(oldBucket._subs)
-    if (newBucket !== undefined && newBucket._subs !== null) propagate(newBucket._subs)
+    if (oldBucket !== undefined && oldBucket._sh !== null) propagate(oldBucket._sh)
+    if (newBucket !== undefined && newBucket._sh !== null) propagate(newBucket._sh)
     // A sweep must not run while the bound updaters below are delivered — the
     // source effect holds bucket references across its two `boundSubs.get`
     // calls and must not have the map swapped underneath.
@@ -237,7 +237,7 @@ export function createSelector<T>(source: () => T): Selector<T> {
    */
   const sweep = (): void => {
     for (const [key, host] of subs) {
-      if (host._subs === null) subs.delete(key)
+      if (host._sh === null) subs.delete(key)
     }
     // Amortize: the next sweep waits until the live set could have doubled, so
     // total sweep work stays O(1) per key inserted.
@@ -251,7 +251,7 @@ export function createSelector<T>(source: () => T): Selector<T> {
         // NEW key — the only place the map can grow, so the only place that
         // needs to consider reclaiming. Never sweeps mid-notification.
         if (subs.size >= sweepAt && !notifying) sweep()
-        host = { _subs: null, _subsTail: null }
+        host = { _sh: null, _sl: null }
         subs.set(value, host)
       }
       trackSubscriber(host)

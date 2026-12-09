@@ -57,7 +57,7 @@ describe('dualInstanceDetail', () => {
   // are the two resolved module locations; dropping them from the re-report is
   // the upstream-reported archaeology trip this extractor exists to prevent.
   const sentinelCore =
-    `[Pyreon] Multiple instances of @pyreon/reactivity detected — this breaks reactivity/lifecycle/context contracts.\n` +
+    `[Pyreon] Multiple instances of @pyreon/reactivity detected.\n` +
     `  A: file:///app/node_modules/@pyreon/reactivity/lib/index.js (v0.55.0)\n` +
     `  B: file:///app/node_modules/@pyreon/atlas/node_modules/@pyreon/reactivity/lib/index.js (v0.54.2)\n` +
     `Run 'pyreon doctor --only check-dedup'. PYREON_SINGLE_INSTANCE=warn|silent overrides.`

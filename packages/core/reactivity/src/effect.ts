@@ -194,8 +194,8 @@ class EffectNode implements WatcherNode, Effect {
   // `declare`d: the constructor assigns them, so a class field would only add
   // a redundant `undefined` define (and its bytes) first.
   declare _f: number
-  _deps: Link | null = null
-  _depsTail: Link | null = null
+  _dh: Link | null = null
+  _dt: Link | null = null
   declare _fn: () => (() => void) | void
   /** `ret`: the cleanup the last run returned. */
   _ret: (() => void) | undefined = undefined
@@ -206,25 +206,25 @@ class EffectNode implements WatcherNode, Effect {
   /** The scope current at creation: `onUpdate` hooks after each re-run. */
   declare _scope: EffectScope | null
   /** Context snapshot captured at creation, restored around re-runs. */
-  declare _snap: unknown
+  declare _sn: unknown
 
   constructor(fn: () => (() => void) | void, scope: EffectScope | null, snap: unknown) {
     // Owner depth (see `D_SHIFT` in graph.ts); no flags yet.
     this._f = _ownerStamp()
     this._fn = fn
     this._scope = scope
-    this._snap = snap
+    this._sn = snap
   }
 
   /** At its queue turn: run if a source it read changed. */
   run(): void {
     const f = this._f
     if ((f & F_DISPOSED) !== 0) return
-    if ((f & F_DIRTY) !== 0 || ((f & F_PENDING) !== 0 && _cx.k(this))) this._exec(false)
+    if ((f & F_DIRTY) !== 0 || ((f & F_PENDING) !== 0 && _cx.k(this))) this._x(false)
     else this._f &= ~F_PENDING
   }
 
-  _exec(first: boolean): void {
+  _x(first: boolean): void {
     if (process.env.NODE_ENV !== 'production') {
       _countSink.__pyreon_count__?.('reactivity.effectRun')
       _rdRecordFire(this)
@@ -241,14 +241,14 @@ class EffectNode implements WatcherNode, Effect {
     _c.c = null
     const prevSub = _t.e
     _t.e = this
-    this._depsTail = null
+    this._dt = null
     this._f = (this._f & ~(F_DIRTY | F_PENDING)) | F_RUNNING
     let ok = false
     try {
       // The first run is inside the synchronous mount where the context stack
       // is still intact, so it calls fn directly; re-runs happen after
       // mountReactive truncated the stack and need it restored.
-      const snap = this._snap
+      const snap = this._sn
       const cap = _c.s
       const fn = this._fn
       const ret = !first && snap !== null && cap !== null ? cap.restore(snap, fn) : fn()
@@ -285,7 +285,7 @@ class EffectNode implements WatcherNode, Effect {
    * `cw` (close windows): close the run's `onCleanup` and inner-effect
    * windows and restore the caller's, keeping what the run registered
    * (cleanups registered before a throw are kept too). Both fields are empty
-   * here (see `_exec`).
+   * here (see `_x`).
    */
   _cw(prevOpen: boolean, prevCollector: (() => void)[] | null, outerCollector: unknown[] | null): void {
     const own = _c.c
@@ -447,7 +447,7 @@ function startEffect(
   // when the outermost window closes.
   _b.d++
   try {
-    node._exec(true)
+    node._x(true)
     if ((node._f & (F_QUEUED | F_DISPOSED)) === F_QUEUED) settleFirstRun(node)
   } finally {
     endBatch()
@@ -600,15 +600,15 @@ export function _abortOwnerFrame(mark: number): void {
  */
 class BindingNode implements WatcherNode {
   declare _f: number
-  _deps: Link | null = null
-  _depsTail: Link | null = null
+  _dh: Link | null = null
+  _dt: Link | null = null
   declare _fn: () => void
   /** Context snapshot captured at creation, restored around re-runs. */
-  declare _snap: unknown
+  declare _sn: unknown
 
   constructor(fn: () => void, snap: unknown, flags: number) {
     this._fn = fn
-    this._snap = snap
+    this._sn = snap
     this._f = flags
   }
 
@@ -627,7 +627,7 @@ class BindingNode implements WatcherNode {
         } finally {
           this._f &= ~F_RUNNING
           // A throw may have skipped reading some of its (static) deps.
-          if (!ok) settleUnread(this._deps)
+          if (!ok) settleUnread(this._dh)
         }
 
         return
@@ -639,7 +639,7 @@ class BindingNode implements WatcherNode {
   /** Call the body inside the setup-time context snapshot (a re-run). */
   _call(): void {
     const fn = this._fn
-    const snap = this._snap
+    const snap = this._sn
     const cap = _c.s
     if (snap !== null && cap !== null) cap.restore(snap, fn)
     else fn()
@@ -649,7 +649,7 @@ class BindingNode implements WatcherNode {
   _track(): void {
     const prevSub = _t.e
     _t.e = this
-    this._depsTail = null
+    this._dt = null
     this._f = (this._f & ~(F_DIRTY | F_PENDING)) | F_RUNNING
     let ok = false
     try {
@@ -736,7 +736,7 @@ export function _bind(fn: () => void): () => void {
 
   // Dead binding: the first run subscribed to nothing, so nothing can ever
   // re-run it. Drop the disposer and the scope entry (see `_noopDispose`).
-  if (node._deps === null) return _noopDispose
+  if (node._dh === null) return _noopDispose
 
   // Dev: a LIVE binding is a reactive-graph node. skipFrames=1 skips `_bind`,
   // so the location is the compiled template that emitted the call. `_bind` is
@@ -818,7 +818,7 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
 
   // Dead binding (see `_noopDispose`): no dependency was tracked on the first
   // run, so no signal can ever schedule a re-run.
-  if (node._deps === null) return _noopDispose
+  if (node._dh === null) return _noopDispose
 
   // skipFrames=2: skip this frame and the `renderEffect()` / `_renderBind()`
   // wrapper, capture the caller's site.

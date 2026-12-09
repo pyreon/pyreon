@@ -180,16 +180,16 @@ export const LPIH_RATE_TAU_MS = 1000
  * this module is deliberately import-free so the prod dev-block guard can be
  * dropped at PARSE time without pinning any other module's symbols.
  *
- * Tracked subscribers hang off `_subs` as a linked list of edges
- * (`link.sub` is the subscriber node, `link.nextSub` the next edge).
+ * Tracked subscribers hang off `_sh` as a linked list of edges
+ * (`link.sub` is the subscriber node, `link.ns` the next edge).
  */
 interface LinkLike {
   sub: object
-  nextSub: LinkLike | null
+  ns: LinkLike | null
 }
 
 interface SubscriberHostLike {
-  _subs: LinkLike | null
+  _sh: LinkLike | null
   /**
    * The direct tier (`signal.direct()` / `computed.direct()` / `subscribe()`),
    * present on signals and computeds. Compiled `_bindText` / `_bindDirect`
@@ -207,7 +207,7 @@ interface SubscriberHostLike {
 function trackedSubs(source: (Partial<SubscriberHostLike> & { _n?: Partial<SubscriberHostLike> }) | null): object[] {
   const out: object[] = []
   const host = source?._n ?? source
-  for (let l = host?._subs ?? null; l !== null; l = l.nextSub) out.push(l.sub)
+  for (let l = host?._sh ?? null; l !== null; l = l.ns) out.push(l.sub)
   return out
 }
 

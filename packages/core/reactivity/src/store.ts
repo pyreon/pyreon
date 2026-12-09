@@ -21,10 +21,10 @@ const proxyCache = new WeakMap<object, object>()
 // depending on shallow vs deep mode, so we can't share proxyCache.
 const shallowProxyCache = new WeakMap<object, object>()
 
-const IS_STORE = Symbol('pyreon.store')
-const IS_RAW = Symbol('pyreon.raw')
+const IS_STORE = /* @__PURE__ */ Symbol('pyreon.store')
+const IS_RAW = /* @__PURE__ */ Symbol('pyreon.raw')
 // Read through a store proxy, returns its raw target (see `snapshot`).
-const RAW_TARGET = Symbol('pyreon.rawTarget')
+const RAW_TARGET = /* @__PURE__ */ Symbol('pyreon.rawTarget')
 
 /**
  * Mark an object as RAW — `createStore` and `shallowReactive` will return it

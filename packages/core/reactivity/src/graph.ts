@@ -4,9 +4,9 @@
  *
  * ─── The graph ───────────────────────────────────────────────────────────────
  * Every SOURCE (signal, computed, `createSelector` key bucket) keeps its
- * subscribers as an intrusive doubly linked list (`_subs` / `_subsTail`).
+ * subscribers as an intrusive doubly linked list (`_sh` / `_sl`).
  * Every SUBSCRIBER (computed, effect, render binding) keeps its dependencies as
- * a singly linked list (`_deps`) plus a CURSOR (`_depsTail`). One `Link` object
+ * a singly linked list (`_dh`) plus a CURSOR (`_dt`). One `Link` object
  * per edge sits in both lists: removing an edge is O(1) on the source side, and
  * a subscriber only ever drops edges from its own list's tail or as a whole.
  *
@@ -122,20 +122,26 @@ const F_MARKED = F_DIRTY | F_PENDING
 export class Link {
   // `declare`: the constructor assigns every field, in this order, so a field
   // declaration would only emit (and run) a redundant `undefined` define first.
+  // The graph's field names are short on purpose: property names do not
+  // minify, and every page that reads a signal ships these walks. Legend:
+  //   Link:       `nd` next dependency of `sub`; `ps` / `ns` previous / next
+  //               subscriber of `dep`.
+  //   Subscriber: `_dh` / `_dt` first dependency edge / cursor (deps head, tail).
+  //   Source:     `_sh` / `_sl` first / last subscriber edge (subs head, last).
   declare dep: Source
   declare sub: Subscriber
   /** Next edge in `sub`'s dependency list. */
-  declare nextDep: Link | null
+  declare nd: Link | null
   /** Neighbours in `dep`'s subscriber list. */
-  declare prevSub: Link | null
-  declare nextSub: Link | null
+  declare ps: Link | null
+  declare ns: Link | null
 
-  constructor(dep: Source, sub: Subscriber, prevSub: Link | null) {
+  constructor(dep: Source, sub: Subscriber, ps: Link | null) {
     this.dep = dep
     this.sub = sub
-    this.nextDep = null
-    this.prevSub = prevSub
-    this.nextSub = null
+    this.nd = null
+    this.ps = ps
+    this.ns = null
   }
 }
 
@@ -145,9 +151,9 @@ export class Link {
  */
 export interface Source {
   /** @internal first subscriber edge */
-  _subs: Link | null
+  _sh: Link | null
   /** @internal last subscriber edge (appends keep subscription order) */
-  _subsTail: Link | null
+  _sl: Link | null
 }
 
 /** Anything that reads sources: a computed, an effect, a render binding. */
@@ -155,9 +161,9 @@ export interface Subscriber {
   /** @internal flags (see `F_*`) */
   _f: number
   /** @internal first dependency edge */
-  _deps: Link | null
+  _dh: Link | null
   /** @internal cursor: the last edge confirmed by the current run */
-  _depsTail: Link | null
+  _dt: Link | null
 }
 
 /** An effect, render binding or computed with direct updaters: runs from the flush queue. */
@@ -252,12 +258,12 @@ export const _cx: ComputedOps = { k: _noOp, r: _noOp }
 /** Remove `l` from its source's subscriber list. */
 function unlinkSub(l: Link): void {
   const dep = l.dep
-  const p = l.prevSub
-  const n = l.nextSub
-  if (n !== null) n.prevSub = p
-  else dep._subsTail = p
-  if (p !== null) p.nextSub = n
-  else dep._subs = n
+  const p = l.ps
+  const n = l.ns
+  if (n !== null) n.ps = p
+  else dep._sl = p
+  if (p !== null) p.ns = n
+  else dep._sh = n
 }
 
 /**
@@ -265,34 +271,34 @@ function unlinkSub(l: Link): void {
  * source as the next recorded edge) advances the cursor and allocates nothing.
  */
 export function link(dep: Source, sub: Subscriber): void {
-  const prev = sub._depsTail
+  const prev = sub._dt
   // The same source read again right after itself (`a(); a()`): one edge.
   if (prev !== null && prev.dep === dep) return
-  const next = prev !== null ? prev.nextDep : sub._deps
+  const next = prev !== null ? prev.nd : sub._dh
   if (next !== null) {
     if (next.dep === dep) {
-      sub._depsTail = next
+      sub._dt = next
       return
     }
   } else {
     // Nothing unconfirmed is left, so every edge `sub` holds was read by this
     // run: a source whose newest edge comes from `sub` was read earlier in it
     // (`a(); b(); a()`) and keeps its one edge.
-    const last = dep._subsTail
+    const last = dep._sl
     if (last !== null && last.sub === sub) return
   }
   // A new source, a reorder or a branch flip: insert the edge at the cursor.
   // The unconfirmed tail after it stays linked until the run completes
   // (`purgeDeps` drops it then); a run that throws keeps it.
-  const tail = dep._subsTail
+  const tail = dep._sl
   const nl = new Link(dep, sub, tail)
-  nl.nextDep = next
-  if (prev !== null) prev.nextDep = nl
-  else sub._deps = nl
-  sub._depsTail = nl
-  if (tail !== null) tail.nextSub = nl
-  else dep._subs = nl
-  dep._subsTail = nl
+  nl.nd = next
+  if (prev !== null) prev.nd = nl
+  else sub._dh = nl
+  sub._dt = nl
+  if (tail !== null) tail.ns = nl
+  else dep._sh = nl
+  dep._sl = nl
 }
 
 /** Link `dep` to the subscriber of the current tracking frame, if any. */
@@ -303,25 +309,25 @@ export function trackSubscriber(dep: Source): void {
 
 /** Drop every edge after the cursor — the end of a successful run. */
 export function purgeDeps(sub: Subscriber): void {
-  const tail = sub._depsTail
-  let l = tail !== null ? tail.nextDep : sub._deps
+  const tail = sub._dt
+  let l = tail !== null ? tail.nd : sub._dh
   if (l === null) return
-  if (tail !== null) tail.nextDep = null
-  else sub._deps = null
+  if (tail !== null) tail.nd = null
+  else sub._dh = null
   do {
     unlinkSub(l)
-    l = l.nextDep
+    l = l.nd
   } while (l !== null)
 }
 
 /** Drop every edge of `sub` — disposal. */
 export function unlinkAllDeps(sub: Subscriber): void {
-  let l = sub._deps
-  sub._deps = null
-  sub._depsTail = null
+  let l = sub._dh
+  sub._dh = null
+  sub._dt = null
   while (l !== null) {
     unlinkSub(l)
-    l = l.nextDep
+    l = l.nd
   }
 }
 
@@ -332,15 +338,15 @@ export function unlinkAllDeps(sub: Subscriber): void {
  * because the run will read the new value itself (or not read it at all).
  */
 function isConfirmed(l: Link, sub: Subscriber): boolean {
-  const tail = sub._depsTail
+  const tail = sub._dt
   if (tail === null) return false
   // A non-null cursor is always an edge of `sub`'s own list (`link` sets it to
   // an edge it inserted or advanced to; `purgeDeps` keeps it), so this walk
   // meets `tail` before running off the end.
-  let x = sub._deps as Link
+  let x = sub._dh as Link
   while (x !== l) {
     if (x === tail) return false
-    x = x.nextDep as Link
+    x = x.nd as Link
   }
 
   return true
@@ -364,14 +370,11 @@ export function enqueueNode(n: Subscriber): void {
  */
 export function enqueueFn(fn: () => void): void {
   const q = fn as QueuedFn
-  const f = q._f
-  if (f === undefined) {
-    q._f = F_QUEUED
-    _q.push(q)
-  } else if ((f & F_QUEUED) === 0) {
-    q._f = f | F_QUEUED
-    _q.push(q)
-  }
+  const f = q._f as number
+  // (`undefined & x` is 0.) A new notification also lifts a cancel
+  // (`_removeDirect`): the function is still registered where it came from.
+  if ((f & F_QUEUED) === 0) _q.push(q)
+  q._f = (f & ~F_DISPOSED) | F_QUEUED
 }
 
 // ─── Marking ────────────────────────────────────────────────────────────────
@@ -396,7 +399,7 @@ export function propagate(head: Link): void {
   let mark = F_DIRTY
   for (;;) {
     const sub: Subscriber = l.sub
-    const next: Link | null = l.nextSub
+    const next: Link | null = l.ns
     const f = sub._f
     if ((f & (F_MARKED | F_DISPOSED)) === 0 && ((f & F_RUNNING) === 0 || isConfirmed(l, sub))) {
       if ((f & F_COMPUTED) === 0) {
@@ -406,7 +409,7 @@ export function propagate(head: Link): void {
       } else {
         sub._f = f | mark
         if ((f & F_HAS_DIRECT) !== 0) enqueueNode(sub)
-        const s = (sub as ComputedNode)._subs
+        const s = (sub as ComputedNode)._sh
         if (s !== null) {
           if (next !== null) {
             _st.p.push(next)
@@ -441,7 +444,7 @@ export function propagate(head: Link): void {
  * their own errors, so this never throws.
  */
 export function settleUnread(from: Link | null): void {
-  for (let l = from; l !== null; l = l.nextDep) {
+  for (let l = from; l !== null; l = l.nd) {
     const dep = l.dep as Source & Partial<ComputedNode>
     const df = dep._f
     if (df !== undefined && (df & F_MARKED) !== 0 && (df & F_DISPOSED) === 0) _cx.r(dep as ComputedNode)
@@ -450,15 +453,18 @@ export function settleUnread(from: Link | null): void {
 
 /** The first edge `sub`'s current run has not confirmed. */
 export function unconfirmed(sub: Subscriber): Link | null {
-  const tail = sub._depsTail
-  return tail !== null ? tail.nextDep : sub._deps
+  const tail = sub._dt
+  return tail !== null ? tail.nd : sub._dh
 }
 
 // ─── Flush ──────────────────────────────────────────────────────────────────
 
 function dispatch(e: QueueEntry): void {
   if (typeof e !== 'function') e.run()
-  else e()
+  // A function removed from its source after it was queued (its binding was
+  // disposed earlier in this flush, by the owner that removed its node) is
+  // cancelled: running it would write into what is already gone.
+  else if ((((e as QueuedFn)._f as number) & F_DISPOSED) === 0) e()
 }
 
 /**
@@ -470,7 +476,7 @@ function dispatch(e: QueueEntry): void {
 function settleDropped(e: QueueEntry): void {
   if (typeof e !== 'function') {
     const n = e
-    if ((n._f & F_DISPOSED) === 0) settleUnread(n._deps)
+    if ((n._f & F_DISPOSED) === 0) settleUnread(n._dh)
     n._f &= ~(F_MARKED | F_QUEUED | F_RAN | F_DIRECT_STALE)
   } else (e as QueuedFn)._f = 0
 }
@@ -510,6 +516,9 @@ export function drain(): void {
   drainFrom(null, true, prevSub)
 }
 
+/** Queue order for owner-first: shallower owner depth first (see "OWNER DEPTH"). */
+const byDepth = (a: QueueEntry, b: QueueEntry): number => ((a as Subscriber)._f & -4096) - ((b as Subscriber)._f & -4096)
+
 /**
  * The flush loop. `head` is a watcher `deliver` already ran OUT OF LINE as the
  * flush's first entry, without a queue slot (`headOk`: its run returned):
@@ -536,11 +545,9 @@ function drainFrom(head: WatcherNode | null, headOk: boolean, prevSub: Subscribe
   // the first error: its own throw is already propagating.
   let err: unknown
   let failed = !headOk
-  // Owner-first (see the loop): a lower bound of the depths queued past the
-  // cursor, exact when computed (`scanned` = the queue length then).
-  let minD = 0
-  let scanned = 0
-  // (depth bits: `f & -4096`, see "OWNER DEPTH" above)
+  // Owner-first (see the loop): the queue length when the rest of the queue
+  // was last put in depth order.
+  let sorted = 0
   try {
     if (!headOk && h !== null) {
       settleDropped(h)
@@ -552,32 +559,18 @@ function drainFrom(head: WatcherNode | null, headOk: boolean, prevSub: Subscribe
           const e = q[i] as QueueEntry
           const f = (e as Subscriber)._f
           // A watcher created inside another run (depth > 0) never runs while
-          // a shallower watcher is still queued: its owner may be that one,
-          // and the owner's run may dispose it (a <Show> going false over the
-          // binding that reads what just became null). Functions (listeners,
-          // direct updaters) have no depth and keep their place. `minD` is a
-          // lower bound of the depths queued past the cursor, exact as of
-          // `scanned`, so a flush with no inversion scans its queue once.
-          const own = f & -4096
-          if (own !== 0 && (minD < own || scanned < q.length)) {
-            let m = 1 << 30
-            let j = i + 1
-            for (; j < q.length; j++) {
-              const x = q[j] as QueueEntry
-              if (typeof x === 'function') continue
-              const d = x._f & -4096
-              if ((x._f & F_QUEUED) !== 0 && d < own) break
-              if (d < m) m = d
-            }
-            if (j < q.length) {
-              // Run the shallower one now; this one waits at its slot.
-              q[i] = q[j] as QueueEntry
-              q[j] = e
-              i--
-              continue
-            }
-            minD = m
-            scanned = q.length
+          // a shallower entry is still queued: its owner may be that one, and
+          // the owner's run may dispose it (a <Show> going false over the
+          // binding that reads what just became null). So the first time a
+          // deeper entry comes up after entries were appended, the rest of the
+          // queue is put in depth order (stable: equal depths keep their
+          // order; a queued function counts as depth 0, it has no owner).
+          if (f > 4095 && sorted < q.length) {
+            const rest = q.splice(i).sort(byDepth)
+            for (const x of rest) q.push(x)
+            sorted = q.length
+            i--
+            continue
           }
           if ((f & F_RAN) !== 0) {
             for (let k = passStart; k < i; k++) (q[k] as Subscriber)._f &= ~F_RAN
@@ -648,7 +641,7 @@ function drainFrom(head: WatcherNode | null, headOk: boolean, prevSub: Subscribe
  *     run restores the frame it found, so with none open it is still null.
  */
 export function deliver(subs: Link): void {
-  if (subs.nextSub === null) {
+  if (subs.ns === null) {
     const sub = subs.sub
     const f = sub._f
     // Unmarked implies unqueued (see "Marks" in the module header); a running

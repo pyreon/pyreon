@@ -22,7 +22,7 @@ The template emitter combined every general reactive attr (`disabled={() => pend
 Tracking collectors, owners and the lifecycle frame nest, so frame exit must restore the value captured at entry, never reset to `null`.
   - Reset-to-null at depth 2 silently drops work: a nested `effect()` dropped the outer effect's later `onCleanup()` calls; a computed's first eval inside an effect left the effect's later reads subscribed but unrecorded (retained after `dispose()`); `runWithHooks` dropped every `onMount`/`onUnmount`/`onUpdate`/`onErrorCaptured` registered after a nested child mount.
   - Nesting is not visible in the calling code: `_tpl(html, bindFn)` runs `bindFn` synchronously, so `const box = <div>{show && <Child/>}</div>` runs `Child`'s whole setup inside the parent's.
-  - Save the tracking frame at run entry and restore it at exit, as every run in `@pyreon/reactivity` does (`updateComputed` in `graph.ts`, `EffectNode._exec` / `BindingNode._track` in `effect.ts`); `runWithHooks` saves `getCurrentHooks()` and restores it (`packages/core/core/src/component.ts`).
+  - Save the tracking frame at run entry and restore it at exit, as every run in `@pyreon/reactivity` does (`updateComputed` in `graph.ts`, `EffectNode._x` / `BindingNode._track` in `effect.ts`); `runWithHooks` saves `getCurrentHooks()` and restores it (`packages/core/core/src/component.ts`).
   - Tests: `reactivity/src/tests/verify-deps.test.ts` ("frame-restore regressions"), `core/src/tests/lifecycle-frame.test.ts`, `runtime-dom/src/tests/nested-setup-hooks-frame.test.tsx` (compiled through the real `transformJSX`; vitest's JSX transform never emits `_tpl`).
 
 ---
@@ -74,7 +74,7 @@ The single-walk `propagate` pushes a continuation only when one exists, so after
 
 ### A graph node that is a callable function object
 
-The walks (`propagate`, `checkDirty`, `updateComputed`) load `_f` / `_subs` / `_deps` on every node they visit. On a function object those fields live OUT of object (V8 `%DebugPrint`: `location: properties[i]`, a `PropertyArray`), one more dependent load per field, and on V8 that cost the chain rows 1.2–1.3× alien-signals. The computed's node is a plain class instance (`ComputedNode` in `graph.ts`, every field `in-object`); the callable the user holds is a BOUND function over it (no closure context) whose one own property `_n` points at the node, so a computed stays ≤ its old size (signal + computed 504 B). The scope, the queue and every edge hold the NODE: a scope that received the callable would CALL it on `stop()` (a read, not a dispose). Test: `first-run-and-node.test.ts`; evidence `bench-results-2026-11-23/rc3-v8-node-shape.txt`.
+The walks (`propagate`, `checkDirty`, `updateComputed`) load `_f` / `_sh` / `_dh` on every node they visit. On a function object those fields live OUT of object (V8 `%DebugPrint`: `location: properties[i]`, a `PropertyArray`), one more dependent load per field, and on V8 that cost the chain rows 1.2–1.3× alien-signals. The computed's node is a plain class instance (`ComputedNode` in `graph.ts`, every field `in-object`); the callable the user holds is a BOUND function over it (no closure context) whose one own property `_n` points at the node, so a computed stays ≤ its old size (signal + computed 504 B). The scope, the queue and every edge hold the NODE: a scope that received the callable would CALL it on `stop()` (a read, not a dispose). Test: `first-run-and-node.test.ts`; evidence `bench-results-2026-11-23/rc3-v8-node-shape.txt`.
 
 ---
 
@@ -106,7 +106,7 @@ Resolving a node evaluates its dependencies, and an evaluated computed may WRITE
 
 ### Registrations made after an effect disposed itself
 
-A run that disposes its own effect and then registers `onCleanup` callbacks, a returned cleanup or inner effects stores them on a node whose `dispose` already ran, so they leaked (inner effects kept re-running). `EffectNode._exec` runs its teardown (`_td()`) at the end of a run that ended disposed. Test: `contract/bug-regressions.test.ts` (B5; present on main before the graph core).
+A run that disposes its own effect and then registers `onCleanup` callbacks, a returned cleanup or inner effects stores them on a node whose `dispose` already ran, so they leaked (inner effects kept re-running). `EffectNode._x` runs its teardown (`_td()`) at the end of a run that ended disposed. Test: `contract/bug-regressions.test.ts` (B5; present on main before the graph core).
 
 ---
 
@@ -119,7 +119,7 @@ A read that re-evaluates a changed computed propagates the change to the compute
 
 ### Assigning per-run effect state that a re-entered run already set
 
-An effect that wrote a signal it read during its first run used to re-run NESTED inside that run, and the enclosing run overwrote what the inner run stored (inner effects, `onCleanup` callbacks, the returned cleanup), leaking inner effects that not even `scope.stop()` reached. Since design D9 a first run is serialised (it runs in its own batch window; `settleFirstRun` re-runs it right after), so runs never nest, and `EffectNode._exec` assigns the run's registrations (its teardown `_td` emptied them before the run). Reintroducing any path that re-enters a node's run must bring merging back.
+An effect that wrote a signal it read during its first run used to re-run NESTED inside that run, and the enclosing run overwrote what the inner run stored (inner effects, `onCleanup` callbacks, the returned cleanup), leaking inner effects that not even `scope.stop()` reached. Since design D9 a first run is serialised (it runs in its own batch window; `settleFirstRun` re-runs it right after), so runs never nest, and `EffectNode._x` assigns the run's registrations (its teardown `_td` emptied them before the run). Reintroducing any path that re-enters a node's run must bring merging back.
   - `onCleanup` callbacks registered before a throw are kept the same way (they used to be dropped).
   - Test: `contract/bug-regressions.test.ts` (B3).
 
@@ -279,7 +279,7 @@ The `??` fires each getter once, so `<Text label={sig()} />` never updates.
 ### Checking subscribers by reading one field alone
 
 A source has two subscriber channels, and the direct one is tiered, so a one-field presence check misses subscribers.
-  - Direct channel (compiled bindings, `subscribe()` listeners): `_d1` (inline) then `_d` (Set). Tracked channel (computeds, effects, render bindings): graph edges from `_subs`.
+  - Direct channel (compiled bindings, `subscribe()` listeners): `_d1` (inline) then `_d` (Set). Tracked channel (computeds, effects, render bindings): graph edges from `_sh`.
   - Use `_hasSubscribers(sig)` from `@pyreon/reactivity`; inside reactivity use `_addDirect` / `_removeDirect` (`signal.ts`) and `link` / `unlinkAllDeps` (`graph.ts`). Never call `.size`/`.delete`/iterate on `_d` directly.
   - `_addDirect` must stay idempotent, and code adding to the tier must promote the inline occupant first, or a subscriber is stranded. `@pyreon/store` wires field detectors on the first `api.subscribe()`, after components already tracked the field (test: `store/src/tests/subscribe-after-tracked-read.test.ts`).
   - Fixed readers: `solid-compat`'s `sweepUnusedSignals`, the devtools graph, `createSelector`'s sweep.

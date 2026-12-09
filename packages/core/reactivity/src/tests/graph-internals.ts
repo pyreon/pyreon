@@ -1,6 +1,6 @@
 /**
  * White-box helpers for tests that count graph edges. The ONLY place a test
- * reads the link-list fields (`_subs`, `_deps`, `nextSub`, `nextDep`), so a
+ * reads the link-list fields (`_sh`, `_dh`, `ns`, `nd`), so a
  * storage change touches one file.
  */
 /**
@@ -15,8 +15,8 @@ function host(x: unknown): unknown {
 interface LinkLike {
   dep: unknown
   sub: unknown
-  nextDep: LinkLike | null
-  nextSub: LinkLike | null
+  nd: LinkLike | null
+  ns: LinkLike | null
 }
 
 /**
@@ -26,14 +26,14 @@ interface LinkLike {
  */
 export function edgeCount(source: unknown): number {
   const seen = new Set<unknown>()
-  for (let l = (host(source) as { _subs: LinkLike | null })._subs; l !== null; l = l.nextSub) seen.add(l.sub)
+  for (let l = (host(source) as { _sh: LinkLike | null })._sh; l !== null; l = l.ns) seen.add(l.sub)
   return seen.size
 }
 
 /** Every edge object on a source — what a leak check counts: 0 after teardown. */
 export function rawEdgeCount(source: unknown): number {
   let n = 0
-  for (let l = (host(source) as { _subs: LinkLike | null })._subs; l !== null; l = l.nextSub) n++
+  for (let l = (host(source) as { _sh: LinkLike | null })._sh; l !== null; l = l.ns) n++
   return n
 }
 
@@ -51,6 +51,6 @@ export function subscriberTotal(source: unknown): number {
 /** Dependency edges a subscriber (computed / effect / binding node) holds. */
 export function depCount(node: unknown): number {
   let n = 0
-  for (let l = (host(node) as { _deps: LinkLike | null })._deps; l !== null; l = l.nextDep) n++
+  for (let l = (host(node) as { _dh: LinkLike | null })._dh; l !== null; l = l.nd) n++
   return n
 }

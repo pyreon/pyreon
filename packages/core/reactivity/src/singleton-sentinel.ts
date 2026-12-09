@@ -61,17 +61,15 @@ interface SentinelState {
 const SENTINEL_KEY = Symbol.for('pyreon/singleton-sentinel-state')
 
 function getSentinelState(): SentinelState {
-  const host = globalThis as Record<symbol, unknown>
-  const existing = host[SENTINEL_KEY] as SentinelState | undefined
-  if (existing) {
-    // Earlier versions of the sentinel had no `silentDepth` field. Defensive
-    // backfill so a mixed-version graph (e.g. one of the packages bundled an
-    // older sentinel via a stale lockfile entry) doesn't NaN-arithmetic.
-    if (typeof existing.silentDepth !== 'number') existing.silentDepth = 0
-    return existing
-  }
-  const state: SentinelState = { markers: new Map(), silentDepth: 0 }
-  host[SENTINEL_KEY] = state
+  const state = ((globalThis as Record<symbol, SentinelState | undefined>)[SENTINEL_KEY] ??= {
+    markers: new Map(),
+    silentDepth: 0,
+  })
+  // Earlier versions of the sentinel had no `silentDepth` field. Defensive
+  // backfill so a mixed-version graph (e.g. one of the packages bundled an
+  // older sentinel via a stale lockfile entry) doesn't NaN-arithmetic.
+  state.silentDepth ??= 0
+
   return state
 }
 
@@ -84,10 +82,9 @@ function getDetectionMode(): DetectionMode {
   if (getSentinelState().silentDepth > 0) return 'silent'
   // Cast through unknown — @pyreon/reactivity's env type only declares NODE_ENV;
   // PYREON_SINGLE_INSTANCE is a runtime-only override.
-  const env =
-    typeof process !== 'undefined' && process.env
-      ? (process.env as unknown as Record<string, string | undefined>).PYREON_SINGLE_INSTANCE
-      : undefined
+  // (`globalThis.process`: absent in a browser and some workers.)
+  const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
+    ?.PYREON_SINGLE_INSTANCE
   if (env === 'warn' || env === 'silent') return env
   return 'throw'
 }
@@ -111,14 +108,12 @@ function normalizeLocation(url: string): string {
   // Worker at startup. Without a real location the sentinel just can't
   // distinguish a dual-instance from an HMR re-eval (same placeholder → treated
   // as a re-eval → allowed), which is the safe failure mode.
-  if (typeof url !== 'string' || url.length === 0) return '<unknown>'
-  const queryIdx = url.indexOf('?')
-  return queryIdx === -1 ? url : url.slice(0, queryIdx)
+  return typeof url === 'string' && url !== '' ? (url.split('?')[0] as string) : '<unknown>'
 }
 
 function formatError(pkg: string, existing: SingletonMarker, current: SingletonMarker): string {
   const core =
-    `[Pyreon] Multiple instances of ${pkg} detected — this breaks reactivity/lifecycle/context contracts.\n` +
+    `[Pyreon] Multiple instances of ${pkg} detected.\n` +
     `  A: ${existing.location} (v${existing.version})\n` +
     `  B: ${current.location} (v${current.version})\n` +
     `Run 'pyreon doctor --only check-dedup'. PYREON_SINGLE_INSTANCE=warn|silent overrides.`

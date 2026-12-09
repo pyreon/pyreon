@@ -1,6 +1,6 @@
 import { _notifyTraceListeners, isTracing } from './debug'
 import { _rdNoteRead } from './binding-targets'
-import { F_DIRTY, type Link, _b, _t, deliver, drain, endBatch, enqueueFn, propagate, trackSubscriber } from './graph'
+import { F_DIRTY, F_DISPOSED, F_QUEUED, type Link, _b, _t, deliver, drain, endBatch, enqueueFn, propagate, trackSubscriber } from './graph'
 import { _captureCallerLocation, _rdDirect, _rdRecordFire, _rdRegister } from './reactive-devtools'
 import { _recordSignalWrite } from './reactive-trace'
 
@@ -92,9 +92,9 @@ interface SignalFn<T> {
   /** @internal current value */
   _v: T
   /** @internal first subscriber edge (see `Source` in graph.ts) */
-  _subs: Link | null
+  _sh: Link | null
   /** @internal last subscriber edge */
-  _subsTail: Link | null
+  _sl: Link | null
   /**
    * @internal The DIRECT tier, first entry: a direct updater (`.direct()`, the
    * compiled `_bindText` / `_bindDirect`) or a `subscribe()` listener. Fires
@@ -213,7 +213,7 @@ function _set(this: SignalFn<unknown>, newValue: unknown) {
   // write → effect on JSC and V8 (neither engine inlined it).
   const d1 = this._d1
   const d = this._d
-  const subs = this._subs
+  const subs = this._sh
   if (d1 === null && d === null) {
     // No subscriber at all: nothing to deliver, no window. The dominant shape
     // for write-only signals.
@@ -221,7 +221,7 @@ function _set(this: SignalFn<unknown>, newValue: unknown) {
     // Inside a batch: a SOLE subscriber already DIRTY (an earlier write of
     // this batch) is all the walk would find — marked nodes are not descended.
     if (_b.d > 0) {
-      if (subs.nextSub !== null || (subs.sub._f & F_DIRTY) === 0) propagate(subs)
+      if (subs.ns !== null || (subs.sub._f & F_DIRTY) === 0) propagate(subs)
     } else deliver(subs)
   } else notifyDirectTier(d1, d, subs)
 }
@@ -235,7 +235,7 @@ function _trigger(this: SignalFn<unknown>) {
   if (process.env.NODE_ENV !== 'production' && this == null) _detached('trigger')
   if (process.env.NODE_ENV !== 'production') _rdRecordFire(this)
   // Cold path: the general delivery (an empty direct tier just marks and flushes).
-  if (this._d1 !== null || this._d !== null || this._subs !== null) notifyDirectTier(this._d1, this._d, this._subs)
+  if (this._d1 !== null || this._d !== null || this._sh !== null) notifyDirectTier(this._d1, this._d, this._sh)
 }
 
 /** Add `fn` to a source's direct tier (idempotent). */
@@ -267,6 +267,10 @@ export function _addDirect(host: DirectHost, fn: () => void): void {
 export function _removeDirect(host: DirectHost, fn: () => void): void {
   if (host._d1 === fn) host._d1 = null
   else if (host._d !== null) host._d.delete(fn)
+  // Queued by a write in the flush that is running: cancel that run (see
+  // `dispatch` in graph.ts; a later notification lifts it).
+  const q = fn as (() => void) & { _f: number }
+  if ((q._f & F_QUEUED) !== 0) q._f |= F_DISPOSED
 }
 
 /** The direct tier of a signal or computed. */
@@ -305,7 +309,7 @@ function _subscribe(this: SignalFn<unknown>, listener: () => void): () => void {
  */
 export function _hasSubscribers<T>(sig: Signal<T> | (() => T)): boolean {
   const s = sig as unknown as SignalFn<T>
-  return s._subs != null || s._d1 != null || (s._d != null && s._d.size > 0)
+  return s._sh != null || s._d1 != null || (s._d != null && s._d.size > 0)
 }
 
 /**
@@ -410,17 +414,11 @@ function _directFn(this: SignalFn<unknown>, updater: () => void): () => void {
  * hold a second edge for a non-adjacent repeated read, see `link`) plus its
  * direct-tier entries.
  */
-export function _subscriberCount(s: { _subs: Link | null; _d1?: (() => void) | null; _d?: Set<() => void> | null }): number {
-  let n = 0
-  const first = s._subs
-  if (first !== null) {
-    if (first.nextSub === null) n = 1
-    else {
-      const seen = new Set<unknown>()
-      for (let l: Link | null = first; l !== null; l = l.nextSub) seen.add(l.sub)
-      n = seen.size
-    }
-  }
+export function _subscriberCount(s: { _sh: Link | null; _d1?: (() => void) | null; _d?: Set<() => void> | null }): number {
+  // Distinct subscribers: a node can hold two edges to one source (see `link`).
+  const seen = new Set<unknown>()
+  for (let l = s._sh; l !== null; l = l.ns) seen.add(l.sub)
+  let n = seen.size
   if (s._d1 != null) n++
   if (s._d != null) n += s._d.size
 
@@ -464,7 +462,9 @@ const SignalProto = {
   set: _set,
   update: _update,
   trigger: _trigger,
-  subscribe: _subscribe,
+  // In production `subscribe` and `direct` are the same function (dev only
+  // adds `subscribe`'s detached-call check and `direct`'s devtools wrapper).
+  subscribe: process.env.NODE_ENV !== 'production' ? _subscribe : _directFn,
   direct: _directFn,
   debug: _debug,
 }
@@ -475,7 +475,7 @@ Object.setPrototypeOf(SignalProto, Function.prototype)
  * Create a reactive signal.
  *
  * Only 1 closure is allocated (the read function). State is stored as
- * properties on the function object (_v, _subs, _d1, _d) and methods are shared
+ * properties on the function object (_v, _sh, _d1, _d) and methods are shared
  * via the SignalProto prototype — not per-signal closures or per-instance
  * property assignments.
  */
@@ -483,7 +483,7 @@ export function signal<T>(initialValue: T, options?: SignalOptions): Signal<T> {
   if (process.env.NODE_ENV !== 'production')
     _countSink.__pyreon_count__?.('reactivity.signalCreate')
   // The read function is the only per-signal closure.
-  // It doubles as the graph source (`_subs`) for trackSubscriber.
+  // It doubles as the graph source (`_sh`) for trackSubscriber.
   //
   // Two declarations, chosen by the dev gate, rather than one `(...args)`
   // closure with a dev-only warning inside: a bundler folds the warning branch
@@ -518,8 +518,8 @@ export function signal<T>(initialValue: T, options?: SignalOptions): Signal<T> {
   // All signals share SignalProto → monomorphic call sites for method dispatch.
   Object.setPrototypeOf(read, SignalProto)
   read._v = initialValue
-  read._subs = null
-  read._subsTail = null
+  read._sh = null
+  read._sl = null
   read._d1 = null
   read._d = null
   read.label = options?.name

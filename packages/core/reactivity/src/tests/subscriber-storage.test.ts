@@ -1,6 +1,6 @@
 /**
  * Tracked-subscriber storage: a source's subscribers are a doubly linked list
- * of edges (`_subs` / `_subsTail`, one `Link` per edge, see graph.ts). These
+ * of edges (`_sh` / `_sl`, one `Link` per edge, see graph.ts). These
  * specs lock the list's INVARIANT and the paths that are easy to get subtly
  * wrong: subscription order, removal from the head / middle / tail, no
  * duplicate edges on re-subscription, and the store's suspend/resume window
@@ -15,23 +15,23 @@ import { edgeCount } from './graph-internals'
 
 interface LinkView {
   sub: unknown
-  prevSub: LinkView | null
-  nextSub: LinkView | null
+  ps: LinkView | null
+  ns: LinkView | null
 }
 
 const subCount = edgeCount
 
 /** Walk the list both ways and check every back-pointer and the tail. */
 const listOf = (x: unknown): unknown[] => {
-  const h = x as { _subs: LinkView | null; _subsTail: LinkView | null }
+  const h = x as { _sh: LinkView | null; _sl: LinkView | null }
   const fwd: unknown[] = []
   let prev: LinkView | null = null
-  for (let l = h._subs; l !== null; l = l.nextSub) {
-    expect(l.prevSub).toBe(prev)
+  for (let l = h._sh; l !== null; l = l.ns) {
+    expect(l.ps).toBe(prev)
     fwd.push(l.sub)
     prev = l
   }
-  expect(h._subsTail).toBe(prev)
+  expect(h._sl).toBe(prev)
 
   return fwd
 }

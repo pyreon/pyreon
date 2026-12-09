@@ -24,12 +24,14 @@ Changes you can observe:
 
 Fixed: a `renderEffect`, `_bind` or `_renderBind` whose first run throws is disposed (it used to stay subscribed and re-run on every write, with no disposer anyone could call). Work started from inside another run no longer links its reads to that run: a static binding's first-run re-settle, a signal's sole direct updater run by a write made while a computed evaluates, an effect's teardown when another run disposes it, and the error handler of an effect, a computed or a stopping scope. `EffectScope.stop()` runs a bare function it holds even when that function was also queued as a listener. Dev only: the reactive devtools record at most 256 distinct reads per write segment of one binding's first run (the rest is dropped silently; production pays nothing).
 
+A `subscribe()` listener or `direct()` updater that a write queued and that was removed earlier in the same flush (its binding disposed by the boundary that removed its node) no longer runs. In production `signal.subscribe === signal.direct` (the two were the same code). The production duplicate-instance error is shorter: `[Pyreon] Multiple instances of <pkg> detected.` followed by both locations and the `pyreon doctor --only check-dedup` pointer (the full guide is still in development builds).
+
 `@pyreon/runtime-dom`: a compiled direct binding with an updater (`{n().toFixed(2)}`) created inside a boundary or list row is a tracked render binding now, so it runs after its owner like any binding instead of in the direct tier ahead of it.
 
 `@pyreon/atlas`: Controls reports a prop whose value changed even when the component read it once at setup (the changed keys come from the values, not from a comparator that no longer runs eagerly).
 
 Fixed: an effect disposed during its own run now tears down what that run registered after the dispose (its `onCleanup` callbacks and returned cleanup run, its inner effects are disposed); they used to leak, and the inner effects kept running.
 
-Upgrade: nothing to change for documented API. Internal fields changed (`_s1`/`_s` → graph edges in `_subs`, `_dirty` → `_f`); code that read them (tests, devtools) must use `_hasSubscribers` or the public API.
+Upgrade: nothing to change for documented API. Internal fields changed (`_s1`/`_s` → graph edges in `_sh`, `_dirty` → `_f`; a graph edge's fields are `nd`/`ps`/`ns`, a subscriber's `_dh`/`_dt`, a source's `_sh`/`_sl`); code that read them (tests, devtools) must use `_hasSubscribers` or the public API.
 
 `@pyreon/runtime-dom`: its reactive ranges and keyed lists dispose their boundary effect through the disposer `_effectOwned` now returns (internal), so clearing a list allocates nothing per row for it. Code that never creates a `computed()` no longer ships the computed evaluation code.

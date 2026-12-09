@@ -46,8 +46,8 @@ const F_MARKED = F_DIRTY | F_PENDING
 
 /**
  * A computed's graph node — a source AND a subscriber. A plain fixed-shape
- * object, NOT the callable the user holds: the walks read `_f` / `_subs` /
- * `_deps` on every node they visit, and on a function object those fields
+ * object, NOT the callable the user holds: the walks read `_f` / `_sh` /
+ * `_dh` on every node they visit, and on a function object those fields
  * live out of object (one more dependent load each). The callable is a thin
  * bound function over this node (`readComputed` below).
  */
@@ -56,10 +56,10 @@ export class ComputedNode implements Source, WatcherNode {
   _value: unknown = undefined
   _fn: () => unknown
   _eq: ((prev: unknown, next: unknown) => boolean) | null
-  _deps: Link | null = null
-  _depsTail: Link | null = null
-  _subs: Link | null = null
-  _subsTail: Link | null = null
+  _dh: Link | null = null
+  _dt: Link | null = null
+  _sh: Link | null = null
+  _sl: Link | null = null
   /** Direct tier (see `DirectHost` in signal.ts). */
   _d1: (() => void) | null = null
   _d: Set<() => void> | null = null
@@ -95,7 +95,7 @@ function shallowPropagate(head: Link): void {
     const sub = l.sub
     const f = sub._f
     if ((f & (F_MARKED | F_DISPOSED)) === F_PENDING) sub._f = f | F_DIRTY
-    l = l.nextSub
+    l = l.ns
   } while (l !== null)
 }
 
@@ -114,7 +114,7 @@ function updateComputed(c: ComputedNode): boolean {
   }
   const prevSub = _t.e
   _t.e = c
-  c._depsTail = null
+  c._dt = null
   const f0 = c._f
   c._f = (f0 & ~F_MARKED) | F_RUNNING
   let next: unknown
@@ -153,8 +153,8 @@ function updateComputed(c: ComputedNode): boolean {
   // Inline guard: a run that read the same deps as last time leaves nothing
   // after the cursor (the steady state), so the call is skipped.
   // (Re-read: the run moved the cursor since it was reset above.)
-  const tail = c._depsTail as Link | null
-  if ((tail !== null ? tail.nextDep : c._deps) !== null) purgeDeps(c)
+  const tail = c._dt as Link | null
+  if ((tail !== null ? tail.nd : c._dh) !== null) purgeDeps(c)
   if (same) {
     c._f = f
     return false
@@ -172,8 +172,8 @@ function updateComputed(c: ComputedNode): boolean {
  * itself (`dirty`), so it is not re-marked.
  */
 function computedChanged(c: ComputedNode, inCheck: boolean): void {
-  const subs = c._subs
-  if (subs !== null && (!inCheck || subs.nextSub !== null)) shallowPropagate(subs)
+  const subs = c._sh
+  if (subs !== null && (!inCheck || subs.ns !== null)) shallowPropagate(subs)
   if ((c._f & F_HAS_DIRECT) !== 0) directChanged(c)
 }
 
@@ -222,7 +222,7 @@ export function refreshComputed(c: ComputedNode): void {
 export function checkDirty(root: Subscriber): boolean {
   // Every node this walk visits is marked PENDING, so it holds a dependency
   // edge (see "Marks" in the module header).
-  let l = root._deps as Link
+  let l = root._dh as Link
   let sub: Subscriber = root
   const stack = _st.c
   const base = stack.length
@@ -240,14 +240,14 @@ export function checkDirty(root: Subscriber): boolean {
           }
         } else if ((df & F_PENDING) !== 0) {
           stack.push(l)
-          l = dep._deps as Link
+          l = dep._dh as Link
           sub = dep as ComputedNode
           continue
         }
       }
     }
     if (!dirty) {
-      const nd: Link | null = l.nextDep
+      const nd: Link | null = l.nd
       if (nd !== null) {
         l = nd
         continue
@@ -269,7 +269,7 @@ export function checkDirty(root: Subscriber): boolean {
         dirty = false
       } else sub._f &= ~F_PENDING
       sub = pl.sub
-      const nd: Link | null = pl.nextDep
+      const nd: Link | null = pl.nd
       if (nd !== null) {
         l = nd
         continue top

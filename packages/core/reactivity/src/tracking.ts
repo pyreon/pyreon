@@ -38,9 +38,9 @@ export function _frameReads(): SubscriberHost[] | null {
   const sub = _t.e
   if (sub === null) return null
   const out: SubscriberHost[] = []
-  const tail = sub._depsTail
+  const tail = sub._dt
   if (tail === null) return out
-  for (let l: Link | null = sub._deps; l !== null; l = l.nextDep) {
+  for (let l: Link | null = sub._dh; l !== null; l = l.nd) {
     out.push(l.dep)
     if (l === tail) break
   }
@@ -65,8 +65,8 @@ export function _replayReads(hosts: readonly SubscriberHost[]): void {
  */
 class SampleNode implements Subscriber {
   _f = F_DIRTY
-  _deps: Link | null = null
-  _depsTail: Link | null = null
+  _dh: Link | null = null
+  _dt: Link | null = null
 }
 
 /**
@@ -85,7 +85,7 @@ export function _sampleReads<T>(fn: () => T, reads: SubscriberHost[]): T {
     return fn()
   } finally {
     _t.e = prev
-    for (let l = node._deps; l !== null; l = l.nextDep) reads.push(l.dep)
+    for (let l = node._dh; l !== null; l = l.nd) reads.push(l.dep)
     unlinkAllDeps(node)
   }
 }
