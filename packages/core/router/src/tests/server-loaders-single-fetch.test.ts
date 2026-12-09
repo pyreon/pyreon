@@ -201,6 +201,7 @@ function stubFetch(impl: (url: string, init: RequestInit) => Promise<Response> |
     urls.push(String(url))
     return Promise.resolve(impl(String(url), init))
   }) as typeof fetch
+
   return { urls, restore: () => void (globalThis.fetch = original) }
 }
 
@@ -327,6 +328,7 @@ describe('fetchServerLoaderData — the client half', () => {
           releaseSlow = res
         })
       }
+
       return json({ data: { 0: 'FAST' } })
     })
     try {
@@ -399,6 +401,7 @@ describe('fetchServerLoaderData — a page answer becomes a document load', () =
     const spy = vi.spyOn(window.location, 'assign').mockImplementation((url: string | URL) => {
       calls.push(String(url))
     })
+
     return { calls, restore: () => spy.mockRestore() }
   }
 

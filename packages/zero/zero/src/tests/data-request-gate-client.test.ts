@@ -33,6 +33,7 @@ function installBrowserFetch(handler: (req: Request) => Promise<Response>) {
         continue
       }
       if (redirected) Object.defineProperty(res, 'redirected', { value: true })
+
       return res
     }
     throw new Error('too many redirects')
@@ -42,6 +43,7 @@ function installBrowserFetch(handler: (req: Request) => Promise<Response>) {
 }
 
 const cleanups: Array<() => void> = []
+
 afterEach(() => {
   while (cleanups.length > 0) cleanups.pop()!()
 })

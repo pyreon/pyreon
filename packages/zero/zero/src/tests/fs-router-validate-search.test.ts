@@ -38,6 +38,7 @@ async function importGenerated(name: string, code: string): Promise<Record<strin
   const file = join(FIXTURE, `${name}.gen.ts`)
   writeFileSync(file, code)
   written.push(file)
+
   return import(/* @vite-ignore */ `${file}?t=${written.length}`)
 }
 

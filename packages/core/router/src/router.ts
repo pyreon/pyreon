@@ -45,6 +45,41 @@ import {
  */
 const QUERY_EDIT: NavigateOptions = { scroll: false, viewTransition: false }
 
+/** What the data endpoint answers (zero's single-fetch contract). */
+interface DataPayload {
+  // Data keyed by MATCHED-CHAIN INDEX (not record.path; a layout + index
+  // share a path and path-keying collided — review finding C). The endpoint
+  // resolves the same path -> same chain -> same indices, so the client maps
+  // `data[matchedIndex]` back to its own matched record at that position.
+  data?: Record<string, unknown>
+  redirect?: { to: string; status?: number }
+  // A server loader threw `notFound()`.
+  notFound?: boolean
+  // Server middleware answered the data request with something other than a
+  // redirect (a 401/403 gate, a 429, a maintenance page): load the page as a
+  // document so the user sees that answer, as a full page load shows it.
+  document?: boolean
+}
+
+/**
+ * Whether a data-endpoint response is the endpoint's own JSON. Not when
+ * something in front of it answered with a page — a redirect `fetch`
+ * followed to an HTML page, a proxy's login page, an SPA fallback (#5084).
+ */
+function isDataAnswer(res: Response): boolean {
+  return !res.redirected && (res.headers.get('content-type') ?? '').includes('json')
+}
+
+/** The JSON payload; an unparseable error response names its status. */
+async function readDataPayload(res: Response): Promise<DataPayload> {
+  try {
+    return ((await res.json()) ?? {}) as DataPayload
+  } catch (err) {
+    if (!res.ok) throw new Error(`[Pyreon Router] data endpoint returned HTTP ${res.status}`, { cause: err })
+    throw err
+  }
+}
+
 /** What a loader key is computed from (a resolved route). */
 type LoaderKeySource = Pick<ResolvedRoute, 'params' | 'query' | 'search' | 'matched'>
 
@@ -1483,31 +1518,8 @@ export function createRouter<TNames extends string = string>(
       // request with a page (a redirect `fetch` followed to an HTML page, a
       // proxy's login page, an SPA fallback). Never `res.json()` it — load the
       // page as a document, which shows what a full page load shows (#5084).
-      if (res.redirected || !(res.headers.get('content-type') ?? '').includes('json')) {
-        return documentNavigation(target)
-      }
-      let payload: {
-        // Phase 5 — data keyed by MATCHED-CHAIN INDEX (not record.path; a
-        // layout + index share a path and path-keying collided — review
-        // finding C). The endpoint resolves the same path -> same chain ->
-        // same indices, so the client maps `data[matchedIndex]` back to its
-        // own matched record at that position.
-        data?: Record<string, unknown>
-        redirect?: { to: string; status?: number }
-        // A server loader threw `notFound()`.
-        notFound?: boolean
-        // Server middleware answered the data request with something other
-        // than a redirect (a 401/403 gate, a 429, a maintenance page): load
-        // the page as a document so the user sees that answer, the same as a
-        // full page load shows it.
-        document?: boolean
-      }
-      try {
-        payload = ((await res.json()) ?? {}) as typeof payload
-      } catch (err) {
-        if (!res.ok) throw new Error(`[Pyreon Router] data endpoint returned HTTP ${res.status}`)
-        throw err
-      }
+      if (!isDataAnswer(res)) return documentNavigation(target)
+      const payload = await readDataPayload(res)
       if (gen !== _navGen) return { action: 'cancel' }
       // Read before the status: a refusing gate's envelope keeps its 401/403.
       if (payload.document === true) return documentNavigation(target)
@@ -2186,6 +2198,7 @@ export function createRouter<TNames extends string = string>(
           componentCache.set(record, comp)
         }),
       )
+
       return true
     },
 

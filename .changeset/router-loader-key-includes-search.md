@@ -13,4 +13,4 @@ The default loader cache key includes the search, so a query-only navigation no 
 - A loader whose route has no `loaderKey` now runs again on a navigation that changes only the query. When the loader does not depend on part of the query, declare `validateSearch` returning what it uses, or a `loaderKey`.
 - `router.invalidateLoader('<key>')` with a hand-built DEFAULT key: the key now ends in `?<sorted search>` when the search is not empty (`/search:{}?q=a`). Give the route a `loaderKey` and invalidate by that, or pass a predicate.
 
-Upgrade: automatic for loaders that read the query (they now refetch, which is the fix); review routes whose loader ignores the query if the extra fetches matter.
+Upgrade: manual — a route whose loader ignores part of the query and should keep serving its cache declares `validateSearch` (or a `loaderKey`); code that invalidates a hand-built default key appends `?<sorted search>` or uses a predicate.

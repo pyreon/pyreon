@@ -77,6 +77,7 @@ describe('a gate redirect answering a data request becomes the { redirect } enve
       if (ctx.req.headers.get('x-forwarded-proto') !== 'http') return undefined
       const raw = new URL(ctx.req.url)
       raw.protocol = 'https:'
+
       return Response.redirect(raw.href, 301)
     }
     const res = await get(makeServer([canonical]), dataUrl('/open?q=1'), { headers: { 'x-forwarded-proto': 'http' } })

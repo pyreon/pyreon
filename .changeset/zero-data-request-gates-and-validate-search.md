@@ -21,4 +21,4 @@ A full page load still gets the middleware's own `302` / `401`. There are no `un
 - App-wide middleware that relied on seeing `/_pyreon/data` in `ctx.url` (to skip data requests) now sees the page: check `new URL(ctx.req.url).pathname` instead.
 - A test or client that expected a raw `302` from `/_pyreon/data` now gets the JSON envelope; a refusing gate's status is unchanged.
 
-Upgrade: automatic.
+Upgrade: manual — app middleware that skipped data requests by matching `/_pyreon/data` in `ctx.url` must read `new URL(ctx.req.url).pathname` instead; tests that asserted a raw 302 from the data endpoint now read the `{ redirect }` envelope.
