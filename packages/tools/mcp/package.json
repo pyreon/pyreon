@@ -59,6 +59,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@pyreon/ai-guidance": "workspace:*",
     "@pyreon/manifest": "workspace:*",
     "@pyreon/native-compiler": "workspace:*",
     "@pyreon/tsconfig": "workspace:*",

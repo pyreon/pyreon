@@ -1,45 +1,78 @@
 /**
- * AI-tool rule-file application.
+ * AI-tool instruction files.
  *
- * Each tool's files live in `templates/_shared/_ai/<tool>/`. The Pyreon
- * principles body is `templates/_shared/_ai/principles.md` — a partial
- * with a `{{commandsSuffix}}` placeholder where the doctor-command line
- * goes (CLAUDE.md gets it; the others don't, to match the established
- * conventions for each tool's audience).
+ * The rules themselves come from `@pyreon/ai-guidance` — the one source that
+ * `create-multiplatform` and the `@pyreon/mcp` server's instructions also
+ * render — so the three can never drift. Each tool's overlay in
+ * `templates/_shared/_ai/<tool>/` only frames them: a title and the
+ * `{{principles}}` placeholder.
  *
- * Per-tool flow:
- *   1. Read principles.md, substitute {{commandsSuffix}} with the tool's
- *      doctor-line (or empty).
- *   2. Copy the tool's overlay dir with {{principles}} → step-1 body.
- *
- * MCP is special: `.mcp.json` is a static file (no placeholders). The
- * overlay copy handles it verbatim.
+ * - `.mcp.json` is generated per package manager (it used to hardcode `bunx`).
+ * - With `agents` selected, `CLAUDE.md` imports `AGENTS.md` (`@AGENTS.md`)
+ *   instead of carrying a second copy of the same text.
  */
 
-import { readFileSync } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
+import {
+  mcpJson,
+  type PackageManager,
+  renderCoreRules,
+  renderToolsSection,
+  renderWebAppRules,
+  runScript,
+} from '@pyreon/ai-guidance'
+import { generatePackageJson } from './generators/package-json'
 import { copyOverlay } from './template-engine'
-import type { AiToolId, ProjectConfig } from './templates'
+import type { ProjectConfig } from './templates'
 
 const SHARED_AI_ROOT = resolve(import.meta.dirname, '..', 'templates', '_shared', '_ai')
 
-const DOCTOR_SUFFIX = '\n- `bun run doctor` — checks for React patterns and other anti-patterns'
+/**
+ * The package manager the generated files name. The monorepo branch passes
+ * `bun` for its web app (its root scripts call `bun run --filter`). Unset is
+ * npm: `npx` ships with every Node install, `bunx` only where bun does.
+ */
+export function effectivePackageManager(config: ProjectConfig): PackageManager {
+  return config.packageManager ?? 'npm'
+}
 
-const TOOLS_WITH_DOCTOR_LINE: ReadonlySet<AiToolId> = new Set<AiToolId>(['claude'])
+/** The dependency names the generated package.json declares (rules that import from a package need it installed). */
+function installedPackages(config: ProjectConfig): Set<string> {
+  const pkg = JSON.parse(generatePackageJson(config)) as {
+    dependencies?: Record<string, string>
+    devDependencies?: Record<string, string>
+  }
 
-function loadPrinciples(tool: AiToolId): string {
-  const raw = readFileSync(join(SHARED_AI_ROOT, 'principles.md'), 'utf8')
-  const suffix = TOOLS_WITH_DOCTOR_LINE.has(tool) ? DOCTOR_SUFFIX : ''
-  // Trimmed: the overlay supplies the surrounding blank lines, and a trailing
-  // newline here would leave the double blank line a formatter removes.
-  return raw.replace(/\{\{commandsSuffix\}\}/g, suffix).trimEnd()
+  return new Set([...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.devDependencies ?? {})])
+}
+
+/** The body every instruction file shares: rules, MCP tools (when `.mcp.json` is scaffolded), commands. */
+export function renderPrinciples(config: ProjectConfig): string {
+  const pm = effectivePackageManager(config)
+  const sections = [renderCoreRules(), renderWebAppRules(installedPackages(config))]
+  if (config.aiTools.includes('mcp')) sections.push(renderToolsSection())
+  sections.push(`## Commands
+
+- \`${runScript(pm, 'dev')}\` — dev server with hot reload
+- \`${runScript(pm, 'build')}\` / \`${runScript(pm, 'preview')}\` — production build, and serving it
+- \`${runScript(pm, 'doctor')}\` — project-wide check for React patterns, Pyreon misuse and config problems`)
+
+  return sections.join('\n\n')
 }
 
 export async function applyAiTools(config: ProjectConfig): Promise<void> {
+  const principles = renderPrinciples(config)
   for (const tool of config.aiTools) {
-    const overlayDir = join(SHARED_AI_ROOT, tool)
-    // MCP overlay has no placeholders; markdown overlays have {{principles}}.
-    const vars: Record<string, string> = tool === 'mcp' ? {} : { principles: loadPrinciples(tool) }
-    await copyOverlay(overlayDir, config.targetDir, vars)
+    if (tool === 'mcp') {
+      await writeFile(join(config.targetDir, '.mcp.json'), mcpJson(effectivePackageManager(config), config.packageManagerVersion))
+      continue
+    }
+    if (tool === 'claude' && config.aiTools.includes('agents')) {
+      // Claude Code expands `@AGENTS.md` in place: one copy of the rules.
+      await writeFile(join(config.targetDir, 'CLAUDE.md'), '# CLAUDE.md\n\n@AGENTS.md\n')
+      continue
+    }
+    await copyOverlay(join(SHARED_AI_ROOT, tool), config.targetDir, { principles })
   }
 }

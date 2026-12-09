@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { detectPackageManager, nextSteps } from '../package-manager'
+import { detectAgent, detectPackageManager, nextSteps } from '../package-manager'
 
 // The next-steps note printed `bun install` / `bun run dev` even for `npm create @pyreon/zero`.
 describe('next steps use the package manager the scaffolder was invoked with', () => {
@@ -12,16 +12,22 @@ describe('next steps use the package manager the scaffolder was invoked with', (
     expect(detectPackageManager(agent)).toBe(pm)
   })
 
-  it('falls back to bun when there is no agent or an unknown one', () => {
-    expect(detectPackageManager(undefined)).toBe('bun')
-    expect(detectPackageManager('')).toBe('bun')
-    expect(detectPackageManager('deno/2.0.0')).toBe('bun')
+  // `npx` ships with every Node install; `bunx` exists only where bun does.
+  it('falls back to npm with no agent or an unknown one, unless this process runs on bun', () => {
+    const fallback = process.versions.bun !== undefined ? 'bun' : 'npm'
+    expect(detectPackageManager(undefined)).toBe(fallback)
+    expect(detectPackageManager('')).toBe(fallback)
+    expect(detectPackageManager('deno/2.0.0')).toBe(fallback)
+  })
+
+  it('keeps the version (yarn 1 needs a different MCP command)', () => {
+    expect(detectAgent('yarn/1.22.22 npm/? node/v22.11.0 darwin arm64')).toEqual({ name: 'yarn', version: '1.22.22' })
   })
 
   it('prints each tool’s own install and dev commands', () => {
     expect(nextSteps('my-app', 'npm', 'app')).toEqual(['cd my-app', 'npm install', 'npm run dev'])
-    expect(nextSteps('my-app', 'pnpm', 'app')).toEqual(['cd my-app', 'pnpm install', 'pnpm dev'])
-    expect(nextSteps('my-app', 'yarn', 'blog')).toEqual(['cd my-app', 'yarn install', 'yarn dev'])
+    expect(nextSteps('my-app', 'pnpm', 'app')).toEqual(['cd my-app', 'pnpm install', 'pnpm run dev'])
+    expect(nextSteps('my-app', 'yarn', 'blog')).toEqual(['cd my-app', 'yarn install', 'yarn run dev'])
     expect(nextSteps('my-app', 'bun', 'dashboard')).toEqual(['cd my-app', 'bun install', 'bun run dev'])
   })
 

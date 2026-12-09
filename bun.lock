@@ -2461,6 +2461,17 @@
         "@pyreon/reactivity": "workspace:^",
       },
     },
+    "packages/internals/ai-guidance": {
+      "name": "@pyreon/ai-guidance",
+      "version": "0.56.0",
+      "devDependencies": {
+        "@pyreon/compiler": "workspace:*",
+        "@pyreon/tsconfig": "workspace:*",
+        "@pyreon/vitest-config": "workspace:*",
+        "typescript": "^6.0.3",
+        "vitest": "^5.1.0",
+      },
+    },
     "packages/internals/ansi": {
       "name": "@pyreon/ansi",
       "version": "0.50.0",
@@ -2864,6 +2875,7 @@
         "zod": "^4.6.7",
       },
       "devDependencies": {
+        "@pyreon/ai-guidance": "workspace:*",
         "@pyreon/manifest": "workspace:*",
         "@pyreon/native-compiler": "workspace:*",
         "@pyreon/tsconfig": "workspace:*",
@@ -3445,6 +3457,7 @@
         "create-multiplatform": "./bin/create-multiplatform.js",
       },
       "devDependencies": {
+        "@pyreon/ai-guidance": "workspace:*",
         "@pyreon/ansi": "workspace:*",
         "@pyreon/lint": "workspace:*",
         "@pyreon/native-compiler": "workspace:*",
@@ -3461,6 +3474,7 @@
         "create-zero": "./bin/create-zero.js",
       },
       "devDependencies": {
+        "@pyreon/ai-guidance": "workspace:*",
         "@pyreon/ansi": "workspace:*",
         "@pyreon/compiler": "workspace:*",
         "@pyreon/lint": "workspace:*",
@@ -4354,6 +4368,8 @@
     "@preact/signals-core": ["@preact/signals-core@1.14.5", "", {}, "sha512-vcRv7Ityz5JVmeiVqIluLFzT/PDS/AlhHUpw3/aUWqcVUs6bDGIPXE/6RSC4evBNWYvnniozg5Syfj33al3gkg=="],
 
     "@pyreon/a11y": ["@pyreon/a11y@workspace:packages/fundamentals/a11y"],
+
+    "@pyreon/ai-guidance": ["@pyreon/ai-guidance@workspace:packages/internals/ai-guidance"],
 
     "@pyreon/ambient": ["@pyreon/ambient@workspace:packages/fundamentals/ambient"],
 

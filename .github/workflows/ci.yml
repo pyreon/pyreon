@@ -1083,6 +1083,16 @@ jobs:
         if: contains(matrix.members, 'native-rest')
         run: bun scripts/snapshot-native-verdict-cache.ts .cache/pyreon-native-validate-archive .cache/pyreon-native-validate
 
+      # `@pyreon/ai-guidance`'s mcp-command-stdio test spawns the `.mcp.json`
+      # command for every package manager and requires stdout to be pure
+      # JSON-RPC. The runner has npm, yarn 1 and bun; pnpm is installed here,
+      # pinned, so the pnpm case runs instead of skipping (it skipped in CI
+      # until this step existed). PYREON_REQUIRE_PACKAGE_MANAGERS below makes
+      # a missing one a failure.
+      - name: Install pnpm (MCP command stdio test)
+        if: contains(matrix.members, 'internals')
+        run: npm install --global pnpm@9.15.9
+
       - name: Run tests (${{ matrix.name }})
         # PYREON_SKIP_SLOW_TESTS=1 makes individual tests opt OUT of the
         # PR-time fast path. Today this skips `bootstrap-exit-codes.test.ts`
@@ -1105,6 +1115,8 @@ jobs:
           # artifact into a hard failure naming it when this is set (the same
           # contract PYREON_REQUIRE_NATIVE_VALIDATE has for the toolchains).
           PYREON_REQUIRE_BUILT_LIB: '1'
+          # The package managers this job provides (see the pnpm step above).
+          PYREON_REQUIRE_PACKAGE_MANAGERS: ${{ contains(matrix.members, 'internals') && 'npm,bun,pnpm,yarn' || '' }}
           MEMBERS: ${{ matrix.members }}
         run: |
           # A cell runs a BATCH of categories sequentially. Stop after the

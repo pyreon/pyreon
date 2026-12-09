@@ -31,6 +31,7 @@ const h = vi.hoisted(() => {
       }
       throw new Error(`unexpected ${kind} prompt: "${message}"`)
     }
+
   return { selectReturns, multiselectReturns, state, routed }
 })
 
