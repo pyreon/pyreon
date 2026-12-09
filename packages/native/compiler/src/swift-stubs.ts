@@ -1102,7 +1102,7 @@ public enum PyreonJSON {
 // throws / returns these; they live in the runtime so two schema-bearing
 // files in one target cannot both declare them.
 public enum PyreonSchemaError: Error, LocalizedError, CustomStringConvertible {
-    /// The key is absent (or holds a typed value's nil) where the field requires a value. \`nullable\`: the field is
+    /// The key is absent (or holds \`undefined\`) where the field requires a value. \`nullable\`: the field is
     /// \`.nullable()\`, which accepts a \`null\` and still requires the key, the most common surprise.
     case missing(field: String, expected: String, nullable: Bool = false)
     /// The key holds a value of the wrong type (a \`null\` included, for a field that accepts none).
@@ -1113,7 +1113,7 @@ public enum PyreonSchemaError: Error, LocalizedError, CustomStringConvertible {
     /// The failure of reading \`field\` from \`input\`: \`missing\` when there is no value at all, else \`wrongType\`.
     public static func failedRead(_ input: [String: Any], _ field: String, expected: String) -> PyreonSchemaError {
         let raw = input[field]
-        return raw == nil || raw is PyreonTypedNil || raw is PyreonUndefined ? .missing(field: field, expected: expected) : .wrongType(field: field, expected: expected)
+        return raw == nil || raw is PyreonUndefined ? .missing(field: field, expected: expected) : .wrongType(field: field, expected: expected)
     }
 
     /// The same text Kotlin's PyreonSchemaError carries as its message, so a caught Pet.parse(x) failure
@@ -1263,11 +1263,7 @@ public final class PyreonSchemaNils {
     }
 }
 public func pyreonSchemaNilValue(_ rule: String) -> Any {
-    switch rule {
-    case "null": return NSNull()
-    case "absent": return PyreonUndefined()
-    default: return PyreonTypedNil()
-    }
+    rule == "null" ? NSNull() : PyreonUndefined()
 }
 public func pyreonSchemaInput<T: Encodable>(_ value: T, nils: PyreonSchemaNils) -> [String: Any] { [:] }
 public func pyreonSchemaValue<T: Encodable>(_ value: T, nils: PyreonSchemaNils) -> Any { value }
@@ -1287,9 +1283,23 @@ public func pyreonSchemaSpread(_ parts: [Any]) -> [String: Any] {
     return out
 }
 public func pyreonSchemaUntyped(_ value: Any) -> Any {
+    pyreonSchemaOptional(value) ?? PyreonUndefined()
+}
+public func pyreonSchemaObject(_ input: [String: Any]?) throws -> [String: Any] {
+    guard let input else { throw PyreonSchemaError.wrongType(field: "", expected: "object") }
+    return input
+}
+public func pyreonSchemaOptional(_ value: Any) -> Any? {
     let mirror = Mirror(reflecting: value)
     guard mirror.displayStyle == .optional else { return value }
-    return mirror.children.first.map { pyreonSchemaUntyped($0.value) } ?? NSNull()
+    return mirror.children.first.flatMap { pyreonSchemaOptional($0.value) }
+}
+public func pyreonSchemaSettled(_ value: Any) -> Any {
+    if let list = value as? [Any] { return list.map(pyreonSchemaSettled) }
+    guard let object = value as? [String: Any] else { return value }
+    var out: [String: Any] = [:]
+    for (key, v) in object where !(v is PyreonTypedNil) { out[key] = pyreonSchemaSettled(v) }
+    return out
 }
 // Copied VERBATIM from PyreonSchema.swift (schema-stub-parity.test.ts): every optional field read calls these.
 public struct PyreonTypedNil {
@@ -1303,11 +1313,11 @@ public func pyreonSchemaAbsent(_ input: [String: Any], _ key: String) -> Bool {
     return raw is PyreonUndefined
 }
 public func pyreonSchemaPresent(_ input: [String: Any], _ key: String, acceptsNull: Bool) -> Any? {
-    guard let raw = input[key], !(raw is PyreonTypedNil), !(raw is PyreonUndefined) else { return nil }
+    guard let raw = input[key], !(raw is PyreonUndefined) else { return nil }
     return acceptsNull && raw is NSNull ? nil : raw
 }
 public func pyreonSchemaIsNull(_ value: Any) -> Bool {
-    value is NSNull || value is PyreonTypedNil
+    value is NSNull
 }
 // Mirror of PyreonWebView.swift's public surface, parameter ORDER included —
 // Swift labels are positional, so a stub that reorders them accepts a call

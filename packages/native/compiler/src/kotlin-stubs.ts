@@ -1187,7 +1187,7 @@ object PyreonJson {
 // throws / returns these; they live in the runtime so two schema-bearing
 // files in one source set cannot both declare them.
 sealed class PyreonSchemaError(message: String) : Exception(message) {
-    /** The key is absent (or holds a typed value's nil) where the field requires a value. \`nullable\`: the field is \`.nullable()\`, which accepts a \`null\` and still requires the key. */
+    /** The key is absent (or holds \`undefined\`) where the field requires a value. \`nullable\`: the field is \`.nullable()\`, which accepts a \`null\` and still requires the key. */
     data class Missing(val field: String, val expected: String, val nullable: Boolean = false) :
         PyreonSchemaError(
             if (nullable) "Field '$field' is missing (expected $expected or null): .nullable() accepts null but still requires the key; use .nullish() to also accept it absent"
@@ -1202,7 +1202,7 @@ sealed class PyreonSchemaError(message: String) : Exception(message) {
     companion object {
         /** The failure of reading \`field\` from \`input\`: [Missing] when there is no value at all, else [WrongType]. */
         fun failedRead(input: Map<String, Any?>, field: String, expected: String): PyreonSchemaError =
-            if (!input.containsKey(field) || input[field] === PyreonTypedNil || input[field] === PyreonUndefined) Missing(field, expected) else WrongType(field, expected)
+            if (!input.containsKey(field) || input[field] === PyreonUndefined) Missing(field, expected) else WrongType(field, expected)
     }
 }
 
@@ -1286,29 +1286,35 @@ class PyreonSchemaNils(val absent: Set<String> = emptySet(), val nulls: Set<Stri
 inline fun <reified T> pyreonSchemaInput(value: T, nils: PyreonSchemaNils): Map<String, Any?> = emptyMap()
 @Suppress("UNUSED_PARAMETER")
 inline fun <reified T> pyreonSchemaValue(value: T, nils: PyreonSchemaNils): Any? = null
-fun pyreonSchemaNilValue(rule: String): Any? = when (rule) {
-    "null" -> null
-    "absent" -> PyreonUndefined
-    else -> PyreonTypedNil
-}
+fun pyreonSchemaNilValue(rule: String): Any? = if (rule == "null") null else PyreonUndefined
 fun pyreonSchemaWithUndefined(value: Map<String, Any?>, keys: Set<String>): Map<String, Any?> {
     return value.mapValues { (k, v) -> if (v == null && k in keys) PyreonUndefined else v }
+}
+fun pyreonSchemaObject(input: Map<String, Any?>?): Map<String, Any?> {
+    return input ?: throw PyreonSchemaError.WrongType("", "object")
+}
+fun pyreonSchemaSettled(value: Any?): Any? {
+    if (value is List<*>) return value.map { pyreonSchemaSettled(it) }
+    if (value !is Map<*, *>) return value
+    val out = LinkedHashMap<Any?, Any?>()
+    for ((k, v) in value) if (v !== PyreonTypedNil) out[k] = pyreonSchemaSettled(v)
+    return out
 }
 fun pyreonSchemaSpread(vararg parts: Any?): Map<String, Any?> {
     val out = LinkedHashMap<String, Any?>()
     for (part in parts) if (part is Map<*, *>) for ((k, v) in part) if (k is String) out[k] = v
     return out
 }
-fun pyreonSchemaUntyped(value: Any?): Any? = value
+fun pyreonSchemaUntyped(value: Any?): Any? = value ?: PyreonUndefined
 object PyreonTypedNil
 object PyreonUndefined
 fun pyreonSchemaAbsent(input: Map<String, Any?>, key: String): Boolean = !input.containsKey(key) || input[key] === PyreonUndefined
 fun pyreonSchemaHasValue(input: Map<String, Any?>, key: String, acceptsNull: Boolean): Boolean {
     if (!input.containsKey(key)) return false
     val raw = input[key]
-    return raw !== PyreonTypedNil && raw !== PyreonUndefined && !(acceptsNull && raw == null)
+    return raw !== PyreonUndefined && !(acceptsNull && raw == null)
 }
-fun pyreonSchemaIsNull(value: Any?): Boolean = value == null || value === PyreonTypedNil
+fun pyreonSchemaIsNull(value: Any?): Boolean = value == null
 
 // useNavigate / useParams / useLoaderData — router hooks that PMTC
 // emits when source code uses \`const navigate = useNavigate()\` /

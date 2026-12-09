@@ -21,7 +21,7 @@
 // WINS when it comes after every spread; one written before a spread that
 // also provides the key is dead, exactly as in JS.
 
-import { nilMismatches } from './nil-kind'
+import { nilMismatches, nilWarningTag } from './nil-kind'
 import type { DeclIR, ExprIR, StructIR, TypeIR } from './types'
 
 export type ObjectField = { name: string; value: ExprIR; afterSpreads?: number }
@@ -196,5 +196,5 @@ export function spreadNilWarning(
   if (mismatched.length === 0) return undefined
   const name = label(source)
 
-  return `An object spread over \`${name}\` writes a nil its type cannot hold: ${mismatched.join(', ')}. Natively the result is a copy of \`${name}\`, and a property's nil is read as its DECLARED type says, so a schema parse or the JSON of the value sees the declared nil where the web value holds the written one. Write the nil the type declares, or give the value a type that declares the nil it holds; a schema parse lowers a literal written in its argument (\`S.parse({ ...${name}, … })\`, also as a branch of \`?:\` / \`??\` or spread) with each key's own nil.`
+  return `An object spread over \`${name}\` writes a nil its type cannot hold: ${mismatched.join(', ')}. Natively the result is a copy of \`${name}\`, and a property's nil is read as its DECLARED type says, so a schema parse or the JSON of the value sees the declared nil where the web value holds the written one. Write the nil the type declares, or give the value a type that declares the nil it holds; a schema parse lowers a literal written in its argument (\`S.parse({ ...${name}, … })\`, also as a branch of \`?:\` / \`??\` or spread) with each key's own nil.${nilWarningTag('nil-struct', name)}`
 }

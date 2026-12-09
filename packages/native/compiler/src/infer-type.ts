@@ -819,6 +819,16 @@ export function typeIsFunctionOrOptionalFunction(t: TypeIR | undefined): boolean
   return t !== undefined && unwrapOptionalType(t).kind === 'function'
 }
 
+/**
+ * A property type a literal may OMIT: `undefined`, or a union with an `undefined` branch (`f?: T`, `f: T | undefined`,
+ * `f?: T | null`). Not `T | null`: omitting that property is a TypeScript error, so a struct whose omitted property is
+ * `T | null` is not the literal's type, and picking it would make the compiler write a `null` the source never did.
+ * The struct-literal resolution rungs (by subset, by an expected type) test the properties a literal omits with this.
+ */
+export function typeAdmitsAbsent(t: TypeIR): boolean {
+  return t.kind === 'undefined' || (t.kind === 'union' && t.branches.some((b) => b.kind === 'undefined'))
+}
+
 export function typeIsOptional(t: TypeIR): boolean {
   if (t.kind === 'null' || t.kind === 'undefined') return true
   return (
@@ -1159,6 +1169,40 @@ function forEachNestedBody(s: StatementIR, visit: (body: StatementIR[]) => void)
   for (const body of childStatementLists(s)) visit(body)
 }
 
+/**
+ * The spread-free object literal a body-local was initialized with, when nothing in its scope reassigns the local or
+ * writes to (or deletes) one of its properties: keyed WEAKLY by the local's own type object in `locals` (a fresh one
+ * per binding), so a copy of the `locals` map (a nested scope, a cloned ctx) keeps the association, a rebinding of the
+ * name replaces it, and an entry lives exactly as long as some scope holds that type. What the local holds was written
+ * by that literal: see `EmitContext.localLiteral`.
+ */
+const localLiterals = new WeakMap<TypeIR, Extract<ExprIR, { kind: 'object' }>>()
+
+/** The object literal the body-local `name` was initialized with (and never changed from), in `ctx`'s scope. */
+export function localObjectLiteral(name: string, ctx: InferenceCtx): Extract<ExprIR, { kind: 'object' }> | undefined {
+  const t = ctx.locals.get(name)
+  return t === undefined ? undefined : localLiterals.get(t)
+}
+
+/** Whether a statement in `stmts` (at any depth) reassigns `name`, or writes to or deletes a property of it. */
+function changesLocal(stmts: readonly StatementIR[], name: string): boolean {
+  const rootOf = (e: unknown): string | undefined => {
+    let x = e as { kind?: string; object?: unknown; inner?: unknown; name?: string } | undefined
+    while (x !== undefined && (x.kind === 'member' || x.kind === 'index' || x.kind === 'paren')) x = (x.kind === 'paren' ? x.inner : x.object) as typeof x
+    return x?.kind === 'identifier' ? x.name : undefined
+  }
+  const walk = (node: unknown): boolean => {
+    if (typeof node !== 'object' || node === null) return false
+    if (Array.isArray(node)) return node.some(walk)
+    const n = node as { kind?: string; target?: unknown; op?: string; argument?: unknown }
+    if (n.kind === 'assign' && rootOf(n.target) === name) return true
+    if ((n.kind === 'unary' || n.kind === 'update') && (n.op === 'delete' || n.kind === 'update') && rootOf(n.argument) === name) return true
+    return Object.values(node).some(walk)
+  }
+
+  return walk(stmts)
+}
+
 export function seedHandlerLocals(
   stmts: StatementIR[],
   ctx: InferenceCtx,
@@ -1170,7 +1214,16 @@ export function seedHandlerLocals(
       const t = inferType(s.expr, ctx)
       // The ANNOTATION is evidence the initializer's inference may lack —
       // `const out: Double[] = []` seeded unknown from the empty literal.
-      ctx.locals.set(s.name, t.kind === 'unknown' && s.declaredType !== undefined ? annotatedBindingType(s.declaredType, ctx.enums) : t)
+      const local = t.kind === 'unknown' && s.declaredType !== undefined ? annotatedBindingType(s.declaredType, ctx.enums) : t
+      let init = s.expr
+      while (init.kind === 'paren') init = init.inner
+      if (init.kind === 'object' && (init.spreads === undefined || init.spreads.length === 0) && s.mutable !== true && !changesLocal(stmts, s.name)) {
+        const own: TypeIR = { ...local }
+        localLiterals.set(own, init)
+        ctx.locals.set(s.name, own)
+      } else {
+        ctx.locals.set(s.name, local)
+      }
     }
     // `let lo: Double` (assigned later, per branch): the annotation is its only type. Unseeded, `hi - lo` after it
     // inferred unknown and every numeric use converted it again.

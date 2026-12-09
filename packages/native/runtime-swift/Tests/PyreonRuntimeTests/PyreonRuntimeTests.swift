@@ -436,15 +436,15 @@ final class PyreonRuntimeTests: XCTestCase {
         XCTAssertNil(input["ok"] as? Int, "a Bool must not pass as a number")
         XCTAssertEqual(input["tags"] as? [String], ["a"])
         XCTAssertEqual((input["owner"] as? [String: Any])?["email"] as? String, "a@b.co")
-        XCTAssertTrue(input["nick"] is PyreonTypedNil, "a nil optional PROPERTY is a typed nil, not a missing key")
+        XCTAssertNil(input["nick"], "a nil property no rule names is an absent key: its kind is not proven")
         let literal: [String: Any] = ["a": 1]
         XCTAssertEqual(pyreonSchemaInput(literal)["a"] as? Int, 1)
     }
 
-    /// A nil reaches `parse` as what it is: a nil PROPERTY (a struct's `T?`, `f?: T` or `f: T | null` in the source)
-    /// as `PyreonTypedNil`, at every depth; a nil map value or array element as a JSON `null`. `JSONEncoder` omitted
-    /// the property, so a typed `{ tag: null }` read as a missing key and failed a `.nullable()` field.
-    func testPyreonSchemaInputKeepsTypedNils() throws {
+    /// The encoder marks every nil MEMBER (a struct's `T?` property, a map's nil value) as `PyreonTypedNil`, at every
+    /// depth, for the emit's rules to settle; with no rule each is an absent key, never a marker a reader sees. A nil
+    /// array element, or a nil on its own, is a JSON `null`.
+    func testPyreonSchemaInputSettlesTypedNils() throws {
         struct Inner: Codable { var tag: String? }
         struct Outer: Codable {
             var inner: Inner
@@ -464,12 +464,16 @@ final class PyreonRuntimeTests: XCTestCase {
             ratio: 0.5,
             link: URL(string: "https://a.dev/x")!
         ))
-        XCTAssertTrue((input["inner"] as? [String: Any])?["tag"] is PyreonTypedNil)
+        XCTAssertNotNil(input["inner"] as? [String: Any])
+        XCTAssertNil((input["inner"] as? [String: Any])?["tag"])
         let list = input["list"] as? [[String: Any]]
-        XCTAssertTrue(list?[0]["tag"] is PyreonTypedNil)
+        XCTAssertNil(list?[0]["tag"])
         XCTAssertEqual(list?[1]["tag"] as? String, "x")
         let values = input["values"] as? [String: Any]
-        XCTAssertTrue(values?["a"] is NSNull, "a nil map value is a JSON null")
+        XCTAssertNil(values?["a"], "a nil map value no rule names is absent, as Kotlin's reader makes it")
+        let marked = pyreonSchemaEncoded(Outer(inner: Inner(tag: nil), list: [], values: ["a": nil], maybe: [], small: 1, ratio: 1, link: URL(string: "https://a.dev")!)) as? [String: Any]
+        XCTAssertTrue((marked?["inner"] as? [String: Any])?["tag"] is PyreonTypedNil, "encoded, a nil property is marked for the rules")
+        XCTAssertTrue((marked?["values"] as? [String: Any])?["a"] is PyreonTypedNil, "and so is a nil map value")
         XCTAssertEqual(values?["b"] as? String, "c")
         let maybe = input["maybe"] as? [Any]
         XCTAssertTrue(maybe?[0] is NSNull, "a nil array element is a JSON null")
@@ -481,8 +485,8 @@ final class PyreonRuntimeTests: XCTestCase {
     }
 
     /// What a typed value's nil property is, as the emit read it from the TypeScript type: an absent key (`f?: T`), a
-    /// JSON `null` (`f: T | null`), or left a typed nil (both), through nested structs and lists of them; and a literal's
-    /// `T | undefined` entries left out when nil.
+    /// JSON `null` (`f: T | null`), or, with no rule (typed both), an absent key, through nested structs and lists of
+    /// them; and a literal's `T | undefined` entries left out when nil.
     func testPyreonSchemaNilRules() throws {
         struct Inner: Codable { var a: String?; var b: String?; var c: String? }
         struct Outer: Codable { var x: String?; var inner: Inner; var list: [Inner] }
@@ -493,7 +497,8 @@ final class PyreonRuntimeTests: XCTestCase {
         let inner = input["inner"] as? [String: Any]
         XCTAssertNil(inner?["a"], "an `a?: T` property left out is an absent key")
         XCTAssertTrue(inner?["b"] is NSNull, "a `b: T | null` property holding null is a JSON null")
-        XCTAssertTrue(inner?["c"] is PyreonTypedNil, "a property typed both stays a typed nil")
+        XCTAssertNil(inner?["c"], "a property typed both is not proven null: an absent key")
+        XCTAssertFalse(inner?.keys.contains("c") ?? true)
         let first = (input["list"] as? [[String: Any]])?.first
         XCTAssertNil(first?["a"])
         XCTAssertEqual(first?["b"] as? String, "q")
@@ -516,19 +521,22 @@ final class PyreonRuntimeTests: XCTestCase {
         let k = (record["byId"] as? [String: Any])?["k"] as? [String: Any]
         XCTAssertNil(k?["a"], "a record value's `a?: T` left out is an absent key")
         XCTAssertTrue(k?["b"] is NSNull, "a record value's `b: T | null` holding null is a JSON null")
-        XCTAssertTrue(k?["c"] is PyreonTypedNil)
-        // A Record's nil VALUE: `null` → a JSON null, `absent` → `undefined`, `either` → a typed nil.
+        XCTAssertNil(k?["c"])
+        // A Record's nil VALUE: `null` → a JSON null, anything else → `undefined`.
         let nulled = PyreonSchemaNils(nilValues: "null").apply(["a": NSNull(), "b": PyreonTypedNil(), "c": "x"]) as? [String: Any]
         XCTAssertTrue(nulled?["a"] is NSNull && nulled?["b"] is NSNull)
         let undefined = PyreonSchemaNils(nilValues: "absent").apply(["a": NSNull(), "c": "x"]) as? [String: Any]
         XCTAssertTrue(undefined?["a"] is PyreonUndefined)
         XCTAssertEqual(undefined?["c"] as? String, "x")
         let either = PyreonSchemaNils(nilValues: "either").apply(["a": NSNull()]) as? [String: Any]
-        XCTAssertTrue(either?["a"] is PyreonTypedNil)
-        // An untyped value: a boxed nil optional is a JSON null, a boxed value unwraps.
+        XCTAssertTrue(either?["a"] is PyreonUndefined, "an unproven nil value is `undefined`")
+        // An untyped value: a boxed nil optional is `undefined` (not proven null), a boxed value unwraps, a JSON null stays.
         let boxedNil: Any = Optional<String>.none as Any
-        XCTAssertTrue(pyreonSchemaUntyped(boxedNil) is NSNull)
+        XCTAssertTrue(pyreonSchemaUntyped(boxedNil) is PyreonUndefined)
+        XCTAssertTrue(pyreonSchemaUntyped(NSNull()) is NSNull)
         XCTAssertEqual(pyreonSchemaUntyped(Optional("v") as Any) as? String, "v")
+        XCTAssertNil(pyreonSchemaOptional(boxedNil))
+        XCTAssertEqual(pyreonSchemaOptional(Optional(Optional("v")) as Any) as? String, "v")
     }
 
     /// An object literal with spreads, merged in source order: a later key replaces an earlier one, a part that is not a
@@ -558,16 +566,19 @@ final class PyreonRuntimeTests: XCTestCase {
 
     /// Reading a field: what an optional field holds, and the error a failed read reports.
     func testPyreonSchemaFieldReads() throws {
-        let input: [String: Any] = ["n": NSNull(), "t": PyreonTypedNil(), "v": "x"]
+        let input: [String: Any] = ["n": NSNull(), "v": "x"]
         XCTAssertNil(pyreonSchemaPresent(input, "absent", acceptsNull: false))
-        XCTAssertNil(pyreonSchemaPresent(input, "t", acceptsNull: false), "a typed nil is no value, null accepted or not")
         XCTAssertNil(pyreonSchemaPresent(input, "n", acceptsNull: true))
         XCTAssertTrue(pyreonSchemaPresent(input, "n", acceptsNull: false) is NSNull, "a null the field rejects is returned, to fail its type check")
         XCTAssertEqual(pyreonSchemaPresent(input, "v", acceptsNull: true) as? String, "x")
-        XCTAssertTrue(pyreonSchemaIsNull(NSNull()) && pyreonSchemaIsNull(PyreonTypedNil()) && !pyreonSchemaIsNull("x"))
+        XCTAssertTrue(pyreonSchemaIsNull(NSNull()) && !pyreonSchemaIsNull("x"))
+        // A nil whole input is not an object: it fails with no field, as the web's does.
+        XCTAssertEqual(try pyreonSchemaObject(input)["v"] as? String, "x")
+        XCTAssertThrowsError(try pyreonSchemaObject(nil)) { e in
+            if case let .wrongType(field, expected)? = e as? PyreonSchemaError { XCTAssertEqual(field, ""); XCTAssertEqual(expected, "object") } else { XCTFail("\(e)") }
+        }
 
         XCTAssertEqual(PyreonSchemaError.failedRead(input, "absent", expected: "String").localizedDescription, "Field 'absent' is missing (expected String)")
-        XCTAssertEqual(PyreonSchemaError.failedRead(input, "t", expected: "String").localizedDescription, "Field 't' is missing (expected String)")
         XCTAssertEqual(PyreonSchemaError.failedRead(input, "n", expected: "String").localizedDescription, "Field 'n' has the wrong type (expected String)")
         XCTAssertEqual(
             PyreonSchemaError.missing(field: "tag", expected: "String", nullable: true).localizedDescription,

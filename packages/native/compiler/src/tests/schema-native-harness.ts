@@ -13,10 +13,13 @@ import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
 import { canRunKotlin, jvmPath, kotlinToolchain } from './differential-harness'
 import { transform } from './first-party-plugins'
 
-const SWIFT_SCHEMA = join(__dirname, '../../../runtime-swift/Sources/PyreonRuntime/PyreonSchema.swift')
-const KOTLIN_SCHEMA = join(__dirname, '../../../runtime-kotlin/src/main/kotlin/com/pyreon/runtime/PyreonSchema.kt')
+/** This tree's `packages/native`: the runtime every run compiles against, unless a run names another tree's. */
+const NATIVE = join(__dirname, '../../..')
+const swiftSchemaOf = (native: string): string => join(native, 'runtime-swift/Sources/PyreonRuntime/PyreonSchema.swift')
+const kotlinSchemaOf = (native: string): string => join(native, 'runtime-kotlin/src/main/kotlin/com/pyreon/runtime/PyreonSchema.kt')
 /** `PyreonMap` / `PyreonSet`: a typed value's `Record` property is one, so the typed path compiles it in. */
-const SWIFT_COLLECTIONS = join(__dirname, '../../../runtime-swift/Sources/PyreonRuntime/PyreonCollections.swift')
+const swiftCollectionsOf = (native: string): string => join(native, 'runtime-swift/Sources/PyreonRuntime/PyreonCollections.swift')
+const KOTLIN_SCHEMA = kotlinSchemaOf(NATIVE)
 
 /** The Swift half runs on macOS only: the shipped `PyreonSchema.swift` reads NSNumber booleans through CoreFoundation. */
 export const canRunSwiftSchema = (): boolean => isSwiftcAvailable() && process.platform === 'darwin'
@@ -115,14 +118,15 @@ function diagnosticsFor(output: string, file: string): string[] {
 export function runSwiftSchema(
   code: string,
   main: string,
-  options: { collections?: boolean } = {},
+  options: { collections?: boolean; /** Another tree's `packages/native`, whose runtime to run against (a comparison). */ native?: string } = {},
 ): { out: string[]; warnings: string[] } {
+  const native = options.native ?? NATIVE
   return withTempDir((dir) => {
     writeFileSync(join(dir, 'main.swift'), `import Foundation\n${code}\n${main}\n`)
-    writeFileSync(join(dir, 'PyreonSchema.swift'), readFileSync(SWIFT_SCHEMA, 'utf8'))
+    writeFileSync(join(dir, 'PyreonSchema.swift'), readFileSync(swiftSchemaOf(native), 'utf8'))
     const sources = ['main.swift', 'PyreonSchema.swift']
     if (options.collections) {
-      writeFileSync(join(dir, 'PyreonCollections.swift'), readFileSync(SWIFT_COLLECTIONS, 'utf8'))
+      writeFileSync(join(dir, 'PyreonCollections.swift'), readFileSync(swiftCollectionsOf(native), 'utf8'))
       sources.push('PyreonCollections.swift')
     }
     const log = compile('Swift', 'swiftc', ['-module-cache-path', join(dir, 'mc'), ...sources.map((f) => join(dir, f)), '-o', join(dir, 'run')])
@@ -151,7 +155,7 @@ export function runKotlinSchema(code: string, main: string): { out: string[]; wa
  * typed value) compiled with kotlinc's serialization plugin against the real kotlinx jars, so a `@Serializable` data
  * class reaches `parse` exactly as in an app.
  */
-export function runKotlinTypedSchema(code: string, main: string): { out: string[]; warnings: string[] } {
+export function runKotlinTypedSchema(code: string, main: string, options: { /** See `runSwiftSchema`. */ native?: string } = {}): { out: string[]; warnings: string[] } {
   const java = jvmPath()
   const tc = kotlinToolchain()
   if (java === undefined || tc === undefined) throw new Error('no kotlinx-serialization toolchain for the typed schema harness')
@@ -162,7 +166,7 @@ export function runKotlinTypedSchema(code: string, main: string): { out: string[
       join(dir, 'Main.kt'),
       `package com.pyreon.runtime\n\nimport kotlinx.serialization.Serializable\n\n${code}\n\nfun main() {\n${main}\n}\n`,
     )
-    writeFileSync(join(dir, 'PyreonSchema.kt'), readFileSync(KOTLIN_SCHEMA, 'utf8'))
+    writeFileSync(join(dir, 'PyreonSchema.kt'), readFileSync(kotlinSchemaOf(options.native ?? NATIVE), 'utf8'))
     const log = compile(
       'Kotlin',
       'kotlinc',

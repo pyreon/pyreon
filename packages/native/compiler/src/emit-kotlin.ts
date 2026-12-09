@@ -162,7 +162,9 @@ import {
   rewriteObjectKeys,
   rewriteObjectValues,
   seedHandlerLocals,
+  localObjectLiteral,
   typeContainsFunction,
+  typeAdmitsAbsent,
   typeIsOptional,
   unwrapOptionalType,
   isInlineObjectAnnotation,
@@ -212,10 +214,12 @@ import {
 } from './integer-field-coercion'
 import { buildObjectConstFields, planObjectSpread, resolveSpreadFields, spreadNilWarning } from './spread-lowering'
 import { structLiteralNilWarning } from './nil-kind'
+import { sourceLocationOf } from './source-location'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
 import type { SpreadResolver } from './spread-lowering'
 import {
   createKotlinEmitContext,
+  helperLiteralOf,
   type ComponentInfo,
   type KotlinEmitContext,
   type MemberEmitScope,
@@ -466,6 +470,8 @@ let _moduleViewHelpersKotlin: Map<string, ViewHelper> = new Map()
 let _moduleClosureNames: ReadonlySet<string> = new Set()
 let _viewHelpersKotlin: Map<string, ViewHelper> = new Map()
 let _activeComponentName = ''
+/** The top-level function being emitted, for a warning that names where it was raised (restored per function). */
+let _activeFunctionName: string | undefined
 
 let _signalEnumTypes: Map<string, string> = new Map()
 let _activeEnumType: string | undefined
@@ -528,7 +534,11 @@ function warnStructLiteralNilKotlin(structName: string, fields: readonly { name:
   // the literals themselves (a merge of rows that omit a key and rows that write \`null\` is its own choice, not the
   // user's, and there is no declaration to annotate).
   if (!_declaredStructs.some((st) => st.name === structName)) return
-  const message = structLiteralNilWarning(structName, fields, (name) => fieldT.get(name), (x) => inferType(x, _kotlinExprInferCtx))
+  const message = structLiteralNilWarning(structName, fields, (name) => fieldT.get(name), (x) => inferType(x, _kotlinExprInferCtx), {
+    location: sourceLocationOf(fields),
+    scope: _activeFunctionName ?? (_activeComponentName !== '' ? _activeComponentName : undefined),
+    omitted: [...fieldT.keys()].filter((name) => !fields.some((f) => f.name === name)),
+  })
   if (message !== undefined && !_emitWarnings.includes(message)) _emitWarnings.push(message)
 }
 
@@ -750,7 +760,7 @@ function typeWantsFloat(t: TypeIR): boolean {
  */
 let _expectedTypeKotlin: TypeIR | undefined
 
-/** The struct `_expectedTypeKotlin` names, when it accepts the literal's fields (every unset field optional). */
+/** The struct `_expectedTypeKotlin` names, when it accepts the literal's fields (every unset field may be absent). */
 function expectedStructForKotlin(fields: readonly { name: string }[]): string | null {
   const t = _expectedTypeKotlin
   if (t === undefined || t.kind !== 'typeRef') return null
@@ -758,7 +768,7 @@ function expectedStructForKotlin(fields: readonly { name: string }[]): string | 
   if (st === undefined) return null
   const given = new Set(fields.map((f) => f.name))
   for (const g of given) if (!st.fields.some((f) => f.name === g)) return null
-  for (const f of st.fields) if (!given.has(f.name) && !typeIsOptional(f.type)) return null
+  for (const f of st.fields) if (!given.has(f.name) && !typeAdmitsAbsent(f.type)) return null
 
   return st.name
 }
@@ -1074,6 +1084,8 @@ function kotlinModuleAlias(name: string): string {
  * `derivedStateOf` mostly self-infers, but a helper call in a typed position
  * still benefits). */
 let _helperReturns: Map<string, TypeIR> = new Map()
+/** The file-scope helpers by name (what `EmitContext.helperLiteral` reads). */
+let _helperDecls: Map<string, Extract<DeclIR, { kind: 'function' }>> = new Map()
 /** File-scope `const`/`let` name → type (`InferenceCtx.moduleConsts`); rebuilt per file. */
 let _moduleConstTypes: Map<string, TypeIR> = new Map()
 let _helperParamTypesKotlin: Map<string, TypeIR[]> = new Map()
@@ -1299,6 +1311,7 @@ export function emitKotlin(
   // free-function call in ANY component.
   _helperFnNames = new Set(typedHelpers.map((h) => h.name))
   _helperReturns = new Map(typedHelpers.map((h) => [h.name, h.returnType]))
+  _helperDecls = new Map(typedHelpers.map((h) => [h.name, h]))
   _helperParamTypesKotlin = new Map(typedHelpers.map((h) => [h.name, h.params.map((p) => p.type)]))
   _zeroArgHelperNames = new Set(typedHelpers.filter((h) => h.params.length === 0).map((h) => h.name))
   _valueArgHelperNames = namesTakingAValue(typedHelpers)
@@ -3122,8 +3135,14 @@ function kotlinParamType(t: TypeIR, ctx: KotlinCtx | undefined, name: string): s
 }
 
 function emitKotlinFunction(d: Extract<DeclIR, { kind: 'function' }>, ctx: KotlinCtx): string {
-  // Any Kotlin function may throw — the error reaches its caller, as in JavaScript.
-  return withKotlinThrowCtx('throws', () => emitKotlinFunctionBody(d, ctx))
+  const outerFunction = _activeFunctionName
+  _activeFunctionName = d.name
+  try {
+    // Any Kotlin function may throw — the error reaches its caller, as in JavaScript.
+    return withKotlinThrowCtx('throws', () => emitKotlinFunctionBody(d, ctx))
+  } finally {
+    _activeFunctionName = outerFunction
+  }
 }
 
 function emitKotlinFunctionBody(d: Extract<DeclIR, { kind: 'function' }>, ctx: KotlinCtx): string {
@@ -6381,7 +6400,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         const subset = subsetStructName(
           e.fields.map((f) => f.name),
           _declaredStructs,
-          typeIsOptional,
+          typeAdmitsAbsent,
         )
         if (subset !== null) {
           const args = kotlinStructCtorArgs(e.fields, subset, indent)
@@ -6634,6 +6653,8 @@ function kotlinEmitContext(indent: number): KotlinEmitContext {
       rowType: resolveKotlinRowTypeName,
       rowFields: resolveKotlinStructFields,
       inferType: (e) => inferType(e, _kotlinExprInferCtx),
+      localLiteral: (name) => localObjectLiteral(name, _kotlinExprInferCtx),
+      helperLiteral: (name) => helperLiteralOf(_helperDecls.get(name)),
       structs: kotlinStructRegistry,
       warnOnce: (message) => {
         if (!_emitWarnings.includes(message)) _emitWarnings.push(message)
@@ -6700,7 +6721,7 @@ const kotlinStructRegistry: StructRegistry = {
       subsetStructName(
         fields.map((f) => f.name),
         _declaredStructs,
-        typeIsOptional,
+        typeAdmitsAbsent,
       ) ??
       synthLiteralStructName(
         [...fields],

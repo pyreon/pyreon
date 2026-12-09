@@ -176,13 +176,12 @@ function runKotlinSchema(src: string, main: string): string {
     '    data class ConstraintViolation(val field: String, val rule: String) : PyreonSchemaError("violated $rule")',
     '    companion object {',
     '        fun failedRead(input: Map<String, Any?>, field: String, expected: String): PyreonSchemaError =',
-    '            if (!input.containsKey(field) || input[field] === PyreonTypedNil) Missing(field, expected) else WrongType(field, expected)',
+    '            if (!input.containsKey(field)) Missing(field, expected) else WrongType(field, expected)',
     '    }',
     '}',
-    'object PyreonTypedNil',
     'fun pyreonSchemaHasValue(input: Map<String, Any?>, key: String, acceptsNull: Boolean): Boolean =',
-    '    input.containsKey(key) && input[key] !== PyreonTypedNil && !(acceptsNull && input[key] == null)',
-    'fun pyreonSchemaIsNull(value: Any?): Boolean = value == null || value === PyreonTypedNil',
+    '    input.containsKey(key) && !(acceptsNull && input[key] == null)',
+    'fun pyreonSchemaIsNull(value: Any?): Boolean = value == null',
     'data class PyreonParseResult<T>(val success: Boolean, val data: T?)',
   ].join('\n')
   const dir = mkdtempSync(join(tmpdir(), 'pyreon-record-kotlin-'))

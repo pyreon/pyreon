@@ -4191,6 +4191,16 @@
       "bytes": 997,
       "warnings": 0
     },
+    "golden-fixture:nil-arguments.tsx|swift": {
+      "sha": "2495ff059baff19e40b8768d5eca8bc5cb8afcada9dc64e609271094c48a1753",
+      "bytes": 4554,
+      "warnings": 0
+    },
+    "golden-fixture:nil-arguments.tsx|kotlin": {
+      "sha": "3b84b71c5988e4fe4aa8a2c71daf45db7937379ad291a6171fa55693bfeee718",
+      "bytes": 4469,
+      "warnings": 0
+    },
     "golden-fixture:permissions-01.tsx|swift": {
       "sha": "e13fc0acd3760a452b0ac0b4548051837eb015b2902217ce1fe4aee1876e9c88",
       "bytes": 689,

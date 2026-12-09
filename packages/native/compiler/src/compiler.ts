@@ -36,6 +36,7 @@ import {
 import { assertPluginExtensions, assertPluginShape } from './plugin-shape'
 import { orderPlugins, selectDiscovered } from './service-registry'
 import type { TargetLanguage, TransformResult, ExprIR, ComponentIR, TypeIR } from './types'
+import { carrySourceLocations } from './source-location'
 
 export { BUILT_IN_PLUGINS }
 
@@ -552,13 +553,16 @@ export function createCompiler<Target extends string = never>(
         } else {
           module = invoke(`plugin "${plugin.name}"`, phase, () => {
             const owned = structuredClone(module)
+            carrySourceLocations(module, owned)
             const result = pass(owned, context(`plugin "${plugin.name}"`))
             assertSync(result)
             const next = result === undefined ? owned : result
             assertModule(next)
             // A plugin may return cached/shared data. The emitter must not
             // mutate it, nor retain it as the next compilation's input.
-            return structuredClone(next)
+            const copy = structuredClone(next)
+            carrySourceLocations(next, copy)
+            return copy
           })
         }
       }

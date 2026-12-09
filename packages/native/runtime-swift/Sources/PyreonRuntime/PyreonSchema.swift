@@ -14,7 +14,7 @@
 import Foundation
 
 public enum PyreonSchemaError: Error, LocalizedError, CustomStringConvertible {
-    /// The key is absent (or holds a typed value's nil) where the field requires a value. `nullable`: the field is
+    /// The key is absent (or holds `undefined`) where the field requires a value. `nullable`: the field is
     /// `.nullable()`, which accepts a `null` and still requires the key, the most common surprise.
     case missing(field: String, expected: String, nullable: Bool = false)
     /// The key holds a value of the wrong type (a `null` included, for a field that accepts none).
@@ -25,7 +25,7 @@ public enum PyreonSchemaError: Error, LocalizedError, CustomStringConvertible {
     /// The failure of reading `field` from `input`: `missing` when there is no value at all, else `wrongType`.
     public static func failedRead(_ input: [String: Any], _ field: String, expected: String) -> PyreonSchemaError {
         let raw = input[field]
-        return raw == nil || raw is PyreonTypedNil || raw is PyreonUndefined ? .missing(field: field, expected: expected) : .wrongType(field: field, expected: expected)
+        return raw == nil || raw is PyreonUndefined ? .missing(field: field, expected: expected) : .wrongType(field: field, expected: expected)
     }
 
     /// The same text Kotlin's PyreonSchemaError carries as its message, so a caught Pet.parse(x) failure
@@ -51,10 +51,11 @@ public enum PyreonSchemaError: Error, LocalizedError, CustomStringConvertible {
 
 // MARK: - Reading a field
 
-/// A typed value's nil property. A struct holds `f?: T` (absent on the web) and `f: T | null` (null on the web) alike
-/// as `T? = nil`, so its nil cannot say which it was; it reaches `parse` as this, never as `NSNull` or a missing key.
-/// A field that accepts an absent key or a `null` accepts it (as the `null` when it accepts both); a required field
-/// reports it `missing`. JSON text and object literals never produce it.
+/// A typed value's nil member, while it is converted. A struct holds `f?: T` (absent on the web) and `f: T | null`
+/// (null on the web) alike as `T? = nil`, so its nil cannot say which it was: the conversion marks it with this, then
+/// settles every one before the value reaches a schema (`pyreonSchemaSettled`). A nil whose key the emit PROVED `null`
+/// from the TypeScript source (`PyreonSchemaNils.nulls`, `nilValues: "null"`) becomes a JSON `null`; every other one is
+/// an absent key. No reader ever sees this.
 public struct PyreonTypedNil {
     public init() {}
 }
@@ -73,17 +74,25 @@ public func pyreonSchemaAbsent(_ input: [String: Any], _ key: String) -> Bool {
     return raw is PyreonUndefined
 }
 
-/// The value an optional field holds, or nil when it holds none: an absent key (or one holding `undefined`), a typed
-/// nil, and, when the field accepts one, a JSON `null` (`NSNull`). A `null` the field does not accept is returned and
-/// fails the type check.
+/// The value an optional field holds, or nil when it holds none: an absent key (or one holding `undefined`) and, when
+/// the field accepts one, a JSON `null` (`NSNull`). A `null` the field does not accept is returned and fails the type
+/// check.
 public func pyreonSchemaPresent(_ input: [String: Any], _ key: String, acceptsNull: Bool) -> Any? {
-    guard let raw = input[key], !(raw is PyreonTypedNil), !(raw is PyreonUndefined) else { return nil }
+    guard let raw = input[key], !(raw is PyreonUndefined) else { return nil }
     return acceptsNull && raw is NSNull ? nil : raw
 }
 
-/// Whether a record value is a `null`: a JSON one, or a typed value's nil.
+/// Whether a record value is a JSON `null`.
 public func pyreonSchemaIsNull(_ value: Any) -> Bool {
-    value is NSNull || value is PyreonTypedNil
+    value is NSNull
+}
+
+/// The whole input of a parse, which the web reads as a value of its own: `undefined` / `null` is not an object, so a
+/// schema of an object rejects it (with no field in the path), as zod does. A nil here never reaches the schema as an
+/// empty dictionary, which a schema with no required field would accept.
+public func pyreonSchemaObject(_ input: [String: Any]?) throws -> [String: Any] {
+    guard let input else { throw PyreonSchemaError.wrongType(field: "", expected: "object") }
+    return input
 }
 
 /// The web-faithful `{ success, data }` result of `Schema.safeParse(x)`.
@@ -204,14 +213,15 @@ public func pyreonValidationResult<T>(_ parse: () throws -> T) -> PyreonValidati
 // nested structs, custom encodings) rather than a second, hand-rolled reading
 // of it that could disagree.
 //
-// `JSONEncoder` is not used because it OMITS a nil optional property, which
-// made a typed `{ tag: null }` read as a missing key: a `.nullable()` field
-// (null accepted, key required) failed it. The encoder below writes such a nil
-// as `PyreonTypedNil` instead (see there).
+// The encoder below marks a nil member as `PyreonTypedNil` (`JSONEncoder` drops
+// it, and then the emit's `nulls` rule could not find it), and the conversion
+// settles every mark before the value reaches a schema: the rule for each nil
+// is ONE, on both targets — a nil the emit proved `null` from the TypeScript
+// source is a JSON `null`, and every other nil is an absent key.
 
-/// A typed value as the `[String: Any]` an emitted schema's `parse` reads.
-/// A value that does not encode to an object yields `[:]`, which every
-/// schema with a required field rejects — an invalid result, never a crash.
+/// A typed value as the `[String: Any]` an emitted schema's `parse` reads, every nil member an absent key (there are
+/// no rules: see `pyreonSchemaSettled`). A value that does not encode to an object yields `[:]`, which every schema
+/// with a required field rejects — an invalid result, never a crash.
 public func pyreonSchemaInput<T: Encodable>(_ value: T) -> [String: Any] {
     pyreonSchemaValue(value) as? [String: Any] ?? [:]
 }
@@ -221,14 +231,14 @@ public func pyreonSchemaInput(_ value: [String: Any]) -> [String: Any] {
     value
 }
 
-/// What the TypeScript type of each property of a typed value says its nil is, as the emit read it: `absent` keys
-/// (`f?: T`) are left out when nil, `nulls` keys (`f: T | null`) are a JSON `null`, `nested` applies the same to a
+/// What the TypeScript type of each property of a typed value says its nil is, as the emit read it: `nulls` keys
+/// (`f: T | null`) are a JSON `null`, `absent` keys (`f?: T`) are left out, `nested` applies the same to a
 /// struct-valued property (or to every element of a list of structs), and `each` to every value of a `Record` (a
 /// map is a dictionary too, so the emit says which rules are a map's). `nilValues` says what a `Record`'s nil VALUE
-/// is: `"null"` a JSON `null` (`Record<string, T | null>`), `"absent"` a `PyreonUndefined` (`T | undefined`: an
-/// object field reads it as an absent key, a `z.record` rejects it), `"either"` a `PyreonTypedNil` (`T | null |
-/// undefined`, as a property typed both). A property whose type is both (`f?: T | null`) is in neither set and stays a
-/// `PyreonTypedNil`. A class: `each` holds one of its own kind.
+/// is: `"null"` a JSON `null` (`Record<string, T | null>`), anything else a `PyreonUndefined` (an object field reads it
+/// as an absent key, a `z.record` rejects it). A nil no rule names (a property typed both, `f?: T | null`, or one of a
+/// value whose type the emit did not know) is an absent key (`pyreonSchemaSettled`). A class: `each` holds one of its
+/// own kind.
 public final class PyreonSchemaNils {
     public let absent: Set<String>
     public let nulls: Set<String>
@@ -263,23 +273,29 @@ public final class PyreonSchemaNils {
     }
 }
 
-/// A `Record`'s nil value by its `PyreonSchemaNils.nilValues` rule: a JSON `null`, `undefined`, or a typed nil.
+/// A `Record`'s nil value by its `PyreonSchemaNils.nilValues` rule: a JSON `null` only for `"null"`, else `undefined`.
 public func pyreonSchemaNilValue(_ rule: String) -> Any {
-    switch rule {
-    case "null": return NSNull()
-    case "absent": return PyreonUndefined()
-    default: return PyreonTypedNil()
-    }
+    rule == "null" ? NSNull() : PyreonUndefined()
 }
 
 /// A typed value as schema input, its nil properties resolved by what their TypeScript types say (`nils`).
 public func pyreonSchemaInput<T: Encodable>(_ value: T, nils: PyreonSchemaNils) -> [String: Any] {
-    nils.apply(pyreonSchemaValue(value)) as? [String: Any] ?? [:]
+    pyreonSchemaSettled(nils.apply(pyreonSchemaEncoded(value))) as? [String: Any] ?? [:]
 }
 
 /// A typed value nested in a literal, its nil properties resolved by what their TypeScript types say (`nils`).
 public func pyreonSchemaValue<T: Encodable>(_ value: T, nils: PyreonSchemaNils) -> Any {
-    nils.apply(pyreonSchemaValue(value))
+    pyreonSchemaSettled(nils.apply(pyreonSchemaEncoded(value)))
+}
+
+/// A converted value with every nil member no rule settled read as an ABSENT key (removed), at any depth: a nil whose
+/// kind the emit did not prove is `undefined`, never a wildcard a `.nullable()` field would also accept.
+public func pyreonSchemaSettled(_ value: Any) -> Any {
+    if let list = value as? [Any] { return list.map(pyreonSchemaSettled) }
+    guard let object = value as? [String: Any] else { return value }
+    var out: [String: Any] = [:]
+    for (key, v) in object where !(v is PyreonTypedNil) { out[key] = pyreonSchemaSettled(v) }
+    return out
 }
 
 /// An object literal whose values' nils are `undefined` (`T | undefined`): those `keys` hold a `PyreonUndefined` when
@@ -306,19 +322,30 @@ public func pyreonSchemaSpread(_ parts: [Any]) -> [String: Any] {
 }
 
 /// A literal's value whose type the compiler does not know (an `any` / untyped variable). A nil reaches here as an
-/// `Optional<T>.none` in an `Any` box, which no schema field reads as `null` or as absent: it is unwrapped, a nil to a
-/// JSON `null` (`NSNull`), the same `null` Kotlin's `pyreonSchemaUntyped` passes on. Any other value is unchanged.
+/// `Optional<T>.none` in an `Any` box, which no schema field reads as `null` or as absent: it is unwrapped, and a nil is
+/// `undefined` (`PyreonUndefined`: its kind is not proven, so an object field reads it as an absent key), as Kotlin's
+/// `pyreonSchemaUntyped` makes it. A JSON `null` (`NSNull`) and any other value are unchanged.
 public func pyreonSchemaUntyped(_ value: Any) -> Any {
-    let mirror = Mirror(reflecting: value)
-    guard mirror.displayStyle == .optional else { return value }
-    return mirror.children.first.map { pyreonSchemaUntyped($0.value) } ?? NSNull()
+    pyreonSchemaOptional(value) ?? PyreonUndefined()
 }
 
-/// A typed value as the plain value (`String`, `NSNumber`, `Bool`, `[Any]`,
-/// `[String: Any]`, `NSNull`, `PyreonTypedNil`) a schema reads for a field.
-/// A nil optional PROPERTY is a `PyreonTypedNil`; any other nil (a `nil`
-/// value in a map or an array, a nil passed on its own) is a JSON `null`.
+/// A value whose type the compiler does not know, as an optional: nil when it is a boxed nil (`Optional<T>.none` in an
+/// `Any`), else the value unwrapped. What `a ?? b` reads its untyped `a` through.
+public func pyreonSchemaOptional(_ value: Any) -> Any? {
+    let mirror = Mirror(reflecting: value)
+    guard mirror.displayStyle == .optional else { return value }
+    return mirror.children.first.flatMap { pyreonSchemaOptional($0.value) }
+}
+
+/// A typed value as the plain value (`String`, `NSNumber`, `Bool`, `[Any]`, `[String: Any]`, `NSNull`) a schema reads
+/// for a field, every nil member an absent key (there are no rules: see `pyreonSchemaSettled`). A nil element of an
+/// array, or a nil passed on its own, is a JSON `null`.
 public func pyreonSchemaValue<T: Encodable>(_ value: T) -> Any {
+    pyreonSchemaSettled(pyreonSchemaEncoded(value))
+}
+
+/// A typed value encoded, its nil members still marked (`PyreonTypedNil`) for the emit's rules to settle.
+func pyreonSchemaEncoded<T: Encodable>(_ value: T) -> Any {
     let encoder = PyreonSchemaEncoder(codingPath: [], slot: PyreonSchemaSlot())
     guard (try? value.encode(to: encoder)) != nil else { return NSNull() }
     return pyreonSchemaNormalize(encoder.slot.resolved())
@@ -408,14 +435,18 @@ struct PyreonSchemaEncoder: Encoder {
 
 /// A struct's synthesized `encode(to:)` writes an optional property through
 /// `encodeIfPresent`, whose default skips a nil. Every overload is implemented
-/// here so a nil PROPERTY is written, as `PyreonTypedNil`.
+/// here so a nil PROPERTY is written, as `PyreonTypedNil`. So is every other nil
+/// MEMBER (a `Record`'s nil value, which `Optional.encode(to:)` writes as a
+/// single nil): Kotlin's reader cannot tell the two apart, and neither may this,
+/// or a nil no rule settles would differ between the targets.
 struct PyreonSchemaKeyed<Key: CodingKey>: KeyedEncodingContainerProtocol {
     let codingPath: [CodingKey]
     let object: PyreonSchemaObject
 
-    mutating func encodeNil(forKey key: Key) throws { object.entries[key.stringValue] = NSNull() }
+    mutating func encodeNil(forKey key: Key) throws { typedNil(key) }
     mutating func encode<T: Encodable>(_ value: T, forKey key: Key) throws {
-        object.entries[key.stringValue] = try pyreonSchemaEncodeValue(value, codingPath + [key])
+        let encoded = try pyreonSchemaEncodeValue(value, codingPath + [key])
+        object.entries[key.stringValue] = (encoded as? PyreonSchemaSlot)?.value is NSNull ? PyreonTypedNil() : encoded
     }
     mutating func encode(_ value: Bool, forKey key: Key) throws { object.entries[key.stringValue] = value }
     mutating func encode(_ value: String, forKey key: Key) throws { object.entries[key.stringValue] = value }

@@ -98,6 +98,7 @@ import { disambiguateValueTypeNames } from './value-type-namespaces'
 import { DEFAULT_THEME, mergeTheme, parseThemeDefinition, type ThemeTable } from './theme-native'
 import { typeShapeKey, lowerRouteParams } from './expr-utils'
 import { bodyReturnsValue } from './async-function'
+import { recordSourceLocation } from './source-location'
 
 // oxc-parser's typed AST is rich; for Phase 0 we walk it loosely via
 // `any` to keep the parser readable. As the IR coverage grows we can
@@ -7910,7 +7911,14 @@ function parseExpr(node: AnyNode, ctx: ParseCtx): ExprIR {
             afterSpreads: spreads.length,
           })
         } else if (p.type === 'SpreadElement') {
-          spreads.push(parseExpr(p.argument, ctx))
+          // A spread's operand is part of the enclosing literal, never a value of its own: an empty `{}` in it
+          // (`...(c ? { tag: null } : {})`) contributes nothing, which the spread lowerings write as such.
+          _objectLiteralDepth++
+          try {
+            spreads.push(parseExpr(p.argument, ctx))
+          } finally {
+            _objectLiteralDepth--
+          }
         } else {
           // What is left is a NUMERIC-literal key (`{ 1: 'a' }`) — neither an
           // identifier nor a string. It was dropped with no signal, the same
@@ -7954,7 +7962,11 @@ function parseExpr(node: AnyNode, ctx: ParseCtx): ExprIR {
         )
       }
 
-      return spreads.length > 0 ? { kind: 'object', fields, spreads } : { kind: 'object', fields }
+      const literal: ExprIR = spreads.length > 0 ? { kind: 'object', fields, spreads } : { kind: 'object', fields }
+      recordSourceLocation(literal, locOf(node, ctx))
+      recordSourceLocation(fields, locOf(node, ctx))
+
+      return literal
     }
     case 'ParenthesizedExpression': {
       // Parens around JSX in source (`return (<X>...)`) are syntactic

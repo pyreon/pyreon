@@ -156,7 +156,8 @@ ${body}
   it('warns for a both-ways property where the schema parses its two nils differently (`.optional()`)', () => {
     const ws = warningsOf('export function f(p: P) { return Opt.parse(p) }')
     expect(ws).toHaveLength(1)
-    expect(ws[0]).toContain('property `tag` of the typed argument is both optional and nullable')
+    expect(ws[0]).toContain('property `tag` of `p` is both optional and nullable')
+    expect(ws[0]).toMatch(/\[nil-either: p\]$/)
   })
 
   it('is silent for `.nullish()`, where both nils parse to nil, and for a property the schema does not have', () => {
@@ -169,7 +170,7 @@ ${body}
     expect(warningsOf('export function f(v: string | null | undefined) { return Nsh.parse({ id: "i", tag: v }) }')).toEqual([])
     const ws = warningsOf('export function f(v: string | null | undefined) { return Opt.parse({ id: "i", tag: v }) }')
     expect(ws).toHaveLength(1)
-    expect(ws[0]).toContain('the value of `tag` may be `null` or `undefined`')
+    expect(ws[0]).toContain('the value of `tag` (`v`) may be `null` or `undefined`')
   })
 
   it('warns when a branch of a nil-making expression is untyped, so what its nil is cannot be settled', () => {
@@ -253,7 +254,8 @@ ${body}
     // Not replaced, the both-ways property reaches the schema and is warned as a typed value's is.
     const ws = warningsOf('export function f(r: R, n: number) { return Opt.parse({ id: "j", ...r }) }')
     expect(ws).toHaveLength(1)
-    expect(ws[0]).toContain('property `tag` of the typed argument is both optional and nullable')
+    expect(ws[0]).toContain('property `tag` of `r` is both optional and nullable')
+    expect(ws[0]).toMatch(/\[nil-either: r\]$/)
   })
 
   it('lowers the spread as its parts merged in source order, on both targets', () => {
@@ -265,14 +267,14 @@ ${body}
 
   it('warns for a spread value whose type is not known: its nils cannot be settled', () => {
     const ws = warningsOf('export function f(x: any, n: number) { return Opt.parse({ ...x, id: "i" }) }')
-    expect(ws.filter((w) => w.includes('a spread has a type the native compiler does not know'))).toHaveLength(1)
+    expect(ws.filter((w) => w.includes('the spread `x` has a type the native compiler does not know') && w.endsWith('[nil-unknown: x]'))).toHaveLength(1)
   })
 
   it('warns for a conditional with an object-literal branch whose condition is not a boolean (lowered whole)', () => {
     const ws = warningsOf('export function f(q: Q | undefined, p: P) { return Opt.parse({ id: "i", tag: q ? { ...p }.tag : undefined }) }')
     expect(ws.filter((w) => w.includes('condition that is not a boolean'))).toEqual([])
     const top = warningsOf('export function f(s: string | undefined, q: Q) { return Opt.parse(s ? { ...q, tag: undefined } : q) }')
-    expect(top.filter((w) => w.includes('the conditional has an object literal in a branch and a condition that is not a boolean'))).toHaveLength(1)
+    expect(top.filter((w) => w.includes('the conditional has an object literal in a branch and a condition (`s`) that is not a boolean') && w.endsWith('[nil-condition: s]'))).toHaveLength(1)
     expect(warningsOf('export function f(c: boolean, q: Q) { return Opt.parse(c ? { ...q, tag: undefined } : q) }')).toEqual([])
   })
 

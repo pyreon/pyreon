@@ -204,15 +204,15 @@ function webVerdict(c: Cell, input: Input = c.input): string {
 const settled = (c: Cell, input: Input): string => (c.reader.chain?.name === '.catch(d)' && input === 'null' ? 'fail' : webVerdict(c, input))
 
 /**
- * The documented native result: the web's for a settled nil; an `either` nil reads as the `null` where the reader
- * accepts one natively and as `undefined` otherwise (an inline literal writes it as `null`).
+ * The documented native result: the web's for a settled nil; a nil whose kind is not proven (an `either` value, an
+ * untyped one) is `undefined` (an unproven nil is an absent key; it is `null` only where the source proves `null`).
  */
 function expected(c: Cell): string {
-  // An untyped value: its nil is a JSON `null`, and a struct in it is not converted, so a record of objects fails it.
-  if (c.path === 'untyped') return c.input === 'value' && c.reader.value === 'Y' ? 'fail' : settled(c, c.input === 'value' ? 'value' : 'null')
+  // An untyped value: its nil is `undefined`, and a struct in it is not converted, so a record of objects fails it.
+  if (c.path === 'untyped') return c.input === 'value' && c.reader.value === 'Y' ? 'fail' : settled(c, c.input === 'value' ? 'value' : 'undefined')
   if (c.shape !== 'either' || c.path === 'const' || c.input === 'value') return settled(c, c.input)
 
-  return settled(c, c.path === 'literal' || c.path === 'inlexpr' || settled(c, 'null') !== 'fail' ? 'null' : 'undefined')
+  return settled(c, 'undefined')
 }
 
 /** Where a nil whose type is both changes the verdict: the reader parses its `undefined` and its `null` differently. */

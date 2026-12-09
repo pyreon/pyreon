@@ -12,15 +12,15 @@
 //     `{ f: undefined }` is an absent key, as on the web: the key is left out.
 //   - an object literal holding a VARIABLE (`S.parse({ f: v, id: 'i' })`, the everyday `{ name: name() }`): what a nil
 //     `v` is comes from its TypeScript type, settled at emit: `T | undefined` leaves the key out, `T | null` writes
-//     `null`, and `T | null | undefined` writes `null` with a build warning (its nil may be either on the web). A
+//     `null`, and `T | null | undefined` (not proven `null`) leaves the key out with a build warning. A
 //     `Record` of structs held in a variable is a typed value (below).
 //   - an object literal holding an EXPRESSION that makes its own nil (`b ? v : undefined`, `b ? v : null`,
 //     `v ?? undefined`, a nested ternary under parentheses and an `as` cast): its nil is read from its branches, with
 //     the same three rules.
 //   - a TYPED value (`S.parse(pet)` with `pet: Pet`): a struct / data class converted by `pyreonSchemaInput`, told per
 //     property by the emit what the TypeScript type says a nil is: `f?: T` → an absent key, `f: T | null` → `null`.
-//     Only `f?: T | null` stays ambiguous: its nil reaches `parse` as a typed nil, read as the `null` when the field
-//     accepts one and else as an absent key, with a build warning at the parse site.
+//     Only `f?: T | null` stays ambiguous: its nil is not proven `null`, so it is an absent key, with a build warning
+//     at the parse site. (An `any` variable's nil is an absent key too.)
 //
 // The matrix: 11 field kinds (string, number, int, boolean, nested object, array, array of objects, record, a record
 // with nullable values, a field INSIDE a nested object, and a field inside every value of a RECORD of objects) × 10
@@ -838,18 +838,14 @@ function webVerdict(lib: 'z' | 's', cell: Cell): string {
 }
 
 /**
- * The cell native code actually sees. A typed `either` property's nil cannot say which it was: it reads as the `null`
- * when the chain accepts one, else as an absent key (so does one inside a `Record` variable of a literal). A literal's
- * `either` variable or expression's nil is written as `null`.
+ * The cell native code actually sees. A nil whose kind is not proven (a typed `either` property, a literal's `either`
+ * variable or expression, an `any` variable) is an absent key: it is `null` only where the source proves `null`.
  */
 function effective(c: Cell): Cell {
-  // An `any` variable's nil is a `null` on both targets, whichever the web held.
-  if (c.path === 'untyped' && c.input === 'undefined') return { ...c, input: 'null', object: objectFor(c.kind, null) }
-  if (c.shape !== 'either' || c.input === 'value') return c
-  const literalNil = c.path === 'litexpr' || c.path === 'lithoist' || c.path === 'spread' || (c.path === 'litvar' && c.kind.inRecord !== true)
-  const asNull = literalNil || c.chain.null
+  const unproven = (c.path === 'untyped' && c.input !== 'value') || (c.shape === 'either' && c.input !== 'value')
+  if (!unproven) return c
 
-  return { ...c, input: asNull ? 'null' : 'absent', object: objectFor(c.kind, asNull ? null : ABSENT) }
+  return { ...c, input: 'absent', object: objectFor(c.kind, ABSENT) }
 }
 
 /**
@@ -1156,7 +1152,7 @@ describe('null / absent / value × presence modifier — the web oracle', () => 
     expect([expected(cc), webVerdict('z', cc)]).toEqual(['ok:nil', 'ok:nil'])
     // A typed `.nullable().default(d)` property `f?: T` left out now takes the default; only `f?: T | null` cannot.
     expect(expected(find(TYPED_CELLS, '[typed] string.nullable().default(d) {absent} ← absent'))).toBe('ok:"d"')
-    expect(expected(find(TYPED_CELLS, '[typed] string.nullable().default(d) {either} ← absent'))).toBe('ok:nil')
+    expect(expected(find(TYPED_CELLS, '[typed] string.nullable().default(d) {either} ← absent'))).toBe('ok:"d"')
     // A nil an EXPRESSION makes is the web's: `{ f: undefined }`, `b ? v : undefined`, `v ?? undefined` are absent keys,
     // `b ? v : null` is a `null` (round-4 review, finding 3).
     const web = (cells: readonly Cell[], label: string): string[] => {
@@ -1391,7 +1387,7 @@ describe('null / absent / value × presence modifier — the native emit', () =>
   })
 
   it.skipIf(!canRunSwiftSchema())(
-    'Swift: a literal holding an untyped variable reads its nil as null (pinned), its value as the web does',
+    'Swift: a literal holding an untyped variable reads its nil as an absent key (pinned), its value as the web does',
     () => {
       const { code } = schemaCode(UNTYPED_SRC, 'swift')
       const { out, warnings } = runSwiftSchema(code, `${swiftHelpers}\n${swiftUntypedMain()}`)

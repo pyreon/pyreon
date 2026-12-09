@@ -2,10 +2,9 @@
 // whose written nil (`undefined`, `null`, a variable's type) is not the nil the struct's property declares is warned by
 // name. A struct property holds one native nil read as its DECLARED type says, so a literal picked into a struct by its
 // field names (`{ id, tag: undefined }` → `Q(id:, tag: nil)` with `Q.tag: string | null`) silently changed meaning
-// wherever its value went: a schema parse, its JSON, its text. Review round 8 found it at a `??` operand, a nil branch, a
-// spread of `??` and a nested field; the schema plugin now lowers those as dictionaries, and THIS check covers every
-// struct literal that is still constructed — stored, returned from an un-annotated helper (#5079), or inside a form the
-// plugin does not lower.
+// wherever its value went: a schema parse, its JSON, its text. The schema plugin lowers a literal written in a parse
+// argument as a dictionary; THIS check covers every struct literal that is still constructed — stored, returned from
+// an un-annotated helper, or inside a form the plugin does not lower.
 //
 // The grep half locks the funnel: each emitter has one struct-literal constructor path for an object literal, and it
 // calls the check. A new constructor path without it fails here, not in review.
@@ -55,8 +54,8 @@ describe('the struct-literal nil funnel', () => {
     expect(viaCtorArgs + viaCheck).toBe(constructs)
     expect(arm).toContain('spreadNilWarning(')
     // And there is ONE nil rule: the spread copy check and the plugin read it from `nil-kind.ts`.
-    expect(src('spread-lowering.ts')).toContain("import { nilMismatches } from './nil-kind'")
-    expect(src('plugin-api.ts')).toContain("export { nilKind, writtenNil, type NilKind } from './nil-kind'")
+    expect(src('spread-lowering.ts')).toContain("import { nilMismatches, nilWarningTag } from './nil-kind'")
+    expect(src('plugin-api.ts')).toContain("export { nilKind, nilWarningTag, writtenNil, type NilKind, type NilWarningCode } from './nil-kind'")
     expect(src('../../../fundamentals/validation/src/native-plugin/safe-parse.ts')).toMatch(/const kind = nilKind\(t\)/)
   })
 })

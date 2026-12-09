@@ -122,7 +122,9 @@ export function scalarLiteralType(e: ExprIR): TypeIR | null {
  */
 /**
  * A DECLARED struct whose fields are a superset of the literal's, where every
- * field the literal omits is OPTIONAL. Returns its name, or null.
+ * field the literal omits may be absent (`isOptional`: the emitters pass
+ * `typeAdmitsAbsent`, so a `T | null` property, which TypeScript does not let a
+ * literal omit, rules the struct out). Returns its name, or null.
  *
  * The exact field-set index that both emitters consult first cannot see this
  * case, and the gap is common rather than exotic: a type with an optional field

@@ -171,7 +171,9 @@ import {
   rewriteObjectKeys,
   rewriteObjectValues,
   seedHandlerLocals,
+  localObjectLiteral,
   typeContainsFunction,
+  typeAdmitsAbsent,
   typeIsOptional,
   unwrapOptionalType,
   isInlineObjectAnnotation,
@@ -221,10 +223,12 @@ import {
 } from './integer-field-coercion'
 import { buildObjectConstFields, planObjectSpread, resolveSpreadFields, spreadNilWarning } from './spread-lowering'
 import { structLiteralNilWarning } from './nil-kind'
+import { sourceLocationOf } from './source-location'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
 import type { SpreadResolver } from './spread-lowering'
 import {
   createSwiftEmitContext,
+  helperLiteralOf,
   type ComponentInfo,
   type HostStateSlot,
   type MemberEmitScope,
@@ -469,6 +473,8 @@ let _moduleViewHelpersSwift: Map<string, ViewHelper> = new Map()
 let _moduleClosureNames: ReadonlySet<string> = new Set()
 let _viewHelpersSwift: Map<string, ViewHelper> = new Map()
 let _activeComponentName = ''
+/** The top-level function being emitted, for a warning that names where it was raised (restored per function). */
+let _activeFunctionName: string | undefined
 
 /**
  * Struct name → sorted-field-names key. Phase 2 follow-up to the
@@ -777,11 +783,15 @@ function warnStructLiteralNil(structName: string, fields: readonly { name: strin
   // the literals themselves (a merge of rows that omit a key and rows that write \`null\` is its own choice, not the
   // user's, and there is no declaration to annotate).
   if (!_declaredStructs.some((st) => st.name === structName)) return
-  const message = structLiteralNilWarning(structName, fields, (name) => fieldT.get(name), (x) => inferType(x, _activeInferCtx))
+  const message = structLiteralNilWarning(structName, fields, (name) => fieldT.get(name), (x) => inferType(x, _activeInferCtx), {
+    location: sourceLocationOf(fields),
+    scope: _activeFunctionName ?? (_activeComponentName !== '' ? _activeComponentName : undefined),
+    omitted: [...fieldT.keys()].filter((name) => !fields.some((f) => f.name === name)),
+  })
   if (message !== undefined && !_emitWarnings.includes(message)) _emitWarnings.push(message)
 }
 
-/** The struct `_expectedType` names, when it accepts the literal's fields (every unset field optional). */
+/** The struct `_expectedType` names, when it accepts the literal's fields (every unset field may be absent). */
 function expectedStructFor(fields: readonly { name: string }[]): string | null {
   const t = _expectedType
   if (t === undefined || t.kind !== 'typeRef') return null
@@ -789,7 +799,7 @@ function expectedStructFor(fields: readonly { name: string }[]): string | null {
   if (st === undefined) return null
   const given = new Set(fields.map((f) => f.name))
   for (const g of given) if (!st.fields.some((f) => f.name === g)) return null
-  for (const f of st.fields) if (!given.has(f.name) && !typeIsOptional(f.type)) return null
+  for (const f of st.fields) if (!given.has(f.name) && !typeAdmitsAbsent(f.type)) return null
 
   return st.name
 }
@@ -937,6 +947,8 @@ function swiftModuleCallableRef(ref: Extract<ExprIR, { kind: 'identifier' }>): s
 /** File-scope helper name → return type, assigned onto each component's infer
  * ctx so a computed over a helper call infers its return type (not `Any`). */
 let _helperReturns: Map<string, TypeIR> = new Map()
+/** The file-scope helpers by name (what `EmitContext.helperLiteral` reads). */
+let _helperDecls: Map<string, Extract<DeclIR, { kind: 'function' }>> = new Map()
 /** File-scope `const`/`let` name → type (`InferenceCtx.moduleConsts`); rebuilt per file. */
 let _moduleConstTypes: Map<string, TypeIR> = new Map()
 /** Top-level helper name → its parameter types; steers an object-literal ARGUMENT to the parameter's named struct. */
@@ -1486,6 +1498,7 @@ export function emitSwift(
   // Helper name → return type, so a computed over a helper call
   // (`computed(() => dbl(21))`) infers `Int` instead of `Any`.
   _helperReturns = new Map(typedHelpers.map((h) => [h.name, h.returnType]))
+  _helperDecls = new Map(typedHelpers.map((h) => [h.name, h]))
   _helperParamTypes = new Map(typedHelpers.map((h) => [h.name, h.params.map((p) => p.type)]))
   _exprInferCtx.helperReturns = _helperReturns
   _activeInferCtx.helperReturns = _helperReturns
@@ -3978,6 +3991,20 @@ function emitSwiftFunction(
   visibility: 'private' | 'internal' = 'private',
   inferCtx?: ReturnType<typeof buildInferenceCtx>,
 ): string {
+  const outerFunction = _activeFunctionName
+  _activeFunctionName = d.name
+  try {
+    return emitSwiftFunctionIn(d, visibility, inferCtx)
+  } finally {
+    _activeFunctionName = outerFunction
+  }
+}
+
+function emitSwiftFunctionIn(
+  d: Extract<DeclIR, { kind: 'function' }>,
+  visibility: 'private' | 'internal',
+  inferCtx: ReturnType<typeof buildInferenceCtx> | undefined,
+): string {
   // A function whose whole body returns a view is a VIEW function — see
   // render-slots.ts. Emitted as a plain `func` it returned Void, and every
   // call to it interpolated a View into a string.
@@ -4696,7 +4723,7 @@ function resolveSwiftObjectStructName(fields: { name: string; value: ExprIR }[])
   const subset = subsetStructName(
     fields.map((f) => f.name),
     _declaredStructs,
-    typeIsOptional,
+    typeAdmitsAbsent,
   )
   if (subset !== null) return subset
 
@@ -7845,6 +7872,8 @@ function swiftEmitContext(indent: number): SwiftEmitContext {
       rowType: (element) => swiftType(element, _activeSynth),
       rowFields: (element) => resolveSwiftStructFields(element, _activeSynth),
       inferType: (e) => inferType(e, _activeInferCtx),
+      localLiteral: (name) => localObjectLiteral(name, _activeInferCtx),
+      helperLiteral: (name) => helperLiteralOf(_helperDecls.get(name)),
       structs: swiftStructRegistry,
       warnOnce: (message) => {
         if (!_emitWarnings.includes(message)) _emitWarnings.push(message)

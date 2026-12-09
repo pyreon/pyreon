@@ -51,16 +51,17 @@ fun testSchemaJsonReader() {
 
 // Reading a field: what an optional field holds, and which error a failed read reports.
 fun testSchemaFieldReads() {
-    val input = mapOf<String, Any?>("n" to null, "t" to PyreonTypedNil, "v" to "x")
+    val input = mapOf<String, Any?>("n" to null, "v" to "x")
     check(!pyreonSchemaHasValue(input, "absent", acceptsNull = false))
-    check(!pyreonSchemaHasValue(input, "t", acceptsNull = false)) { "a typed nil is no value, null accepted or not" }
     check(!pyreonSchemaHasValue(input, "n", acceptsNull = true))
     check(pyreonSchemaHasValue(input, "n", acceptsNull = false)) { "a null the field rejects is a value, to fail its type check" }
     check(pyreonSchemaHasValue(input, "v", acceptsNull = true))
-    check(pyreonSchemaIsNull(null) && pyreonSchemaIsNull(PyreonTypedNil) && !pyreonSchemaIsNull("x"))
+    check(pyreonSchemaIsNull(null) && !pyreonSchemaIsNull("x"))
     check(PyreonSchemaError.failedRead(input, "absent", "String") is PyreonSchemaError.Missing)
-    check(PyreonSchemaError.failedRead(input, "t", "String") is PyreonSchemaError.Missing)
     check(PyreonSchemaError.failedRead(input, "n", "String") is PyreonSchemaError.WrongType)
+    // A nil whole input is not an object: it fails with no field, as the web's does.
+    check(pyreonSchemaObject(input) === input)
+    check(try { pyreonSchemaObject(null); false } catch (e: PyreonSchemaError.WrongType) { e.field == "" && e.expected == "object" })
 }
 
 // A typed value's JSON: a null PROPERTY (or map value) is a typed nil, a null array element stays null.
@@ -86,7 +87,13 @@ fun testSchemaNilRules() {
     val inner = input["inner"] as Map<*, *>
     check(!inner.containsKey("a")) { "an `a?: T` property left out is an absent key" }
     check(inner.containsKey("b") && inner["b"] == null) { "a `b: T | null` property holding null is a JSON null" }
-    check(inner["c"] === PyreonTypedNil) { "a property typed both stays a typed nil" }
+    check(inner["c"] === PyreonTypedNil) { "a property typed both keeps its mark until the value is settled" }
+    // Settled, a nil no rule names is an ABSENT key at every depth: never a wildcard both readers accept.
+    val settled = pyreonSchemaSettled(input) as Map<*, *>
+    check(!(settled["inner"] as Map<*, *>).containsKey("c") && (settled["inner"] as Map<*, *>).containsKey("b")) { "settled=$settled" }
+    check(settled.containsKey("x") && settled["x"] == null)
+    val bare = pyreonSchemaSettled(pyreonSchemaTypedJson("""{"tag":null,"list":[{"t":null},null]}""")) as Map<*, *>
+    check(!bare.containsKey("tag") && bare["list"] == listOf(emptyMap<String, Any?>(), null)) { "bare=$bare" }
     val first = (input["list"] as List<*>).first() as Map<*, *>
     check(!first.containsKey("a") && first["b"] == "q")
     val literal = pyreonSchemaWithUndefined(mapOf("id" to "i", "gone" to null, "kept" to null), setOf("gone"))
@@ -104,15 +111,15 @@ fun testSchemaNilRules() {
     check(!k.containsKey("a")) { "a record value's `a?: T` left out is an absent key" }
     check(k.containsKey("b") && k["b"] == null) { "a record value's `b: T | null` holding null is a JSON null" }
     check(k["c"] === PyreonTypedNil)
-    // A Record's null VALUE: `null` → a JSON null (the reader made it a typed nil), `absent` → `undefined`, `either` → a
-    // typed nil.
+    // A Record's null VALUE: `null` → a JSON null (the reader marked it), anything else → `undefined`.
     val nulled = PyreonSchemaNils(nilValues = "null").apply(pyreonSchemaTypedJson("{\"a\":null,\"c\":\"x\"}")) as Map<*, *>
     check(nulled.containsKey("a") && nulled["a"] == null) { "nulled=$nulled" }
     val undefined = PyreonSchemaNils(nilValues = "absent").apply(pyreonSchemaTypedJson("{\"a\":null,\"c\":\"x\"}")) as Map<*, *>
     check(undefined["a"] === PyreonUndefined && undefined["c"] == "x") { "undefined=$undefined" }
     val either = PyreonSchemaNils(nilValues = "either").apply(mapOf("a" to null)) as Map<*, *>
-    check(either["a"] === PyreonTypedNil) { "either=$either" }
-    check(pyreonSchemaUntyped(null) == null && pyreonSchemaUntyped("v") == "v")
+    check(either["a"] === PyreonUndefined) { "an unproven nil value is `undefined`: either=$either" }
+    // An untyped value's nil is not proven `null`: `undefined`.
+    check(pyreonSchemaUntyped(null) === PyreonUndefined && pyreonSchemaUntyped("v") == "v")
 }
 
 // An object literal with spreads, merged in source order: a later key replaces an earlier one, a part that is not a map
