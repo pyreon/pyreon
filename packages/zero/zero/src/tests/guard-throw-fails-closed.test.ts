@@ -15,12 +15,14 @@ import { createServer } from '../entry-server'
 import type { ZeroConfig } from '../types'
 
 const Home: ComponentFn = () => h('p', null, 'home')
+
 const Secret: ComponentFn = () => {
   const data = useLoaderData<{ secret: string }>()
   return h('h1', null, 'TOP-SECRET ', () => data()?.secret ?? '')
 }
 
 type Guard = NonNullable<RouteRecord['beforeEnter']>
+
 const throwing: Guard = () => {
   throw new Error('auth service down')
 }
