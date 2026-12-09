@@ -283,4 +283,69 @@ describe('zero createServer — a throwing guard fails closed', () => {
       })
     }
   }
+
+  // Review round 6: a server guard's denial on a CLIENT navigation (through the
+  // real data endpoint) cancels the navigation cleanly, as a client guard
+  // returning false does: the promise resolves 'cancelled', loading() is false
+  // and the next navigation works. A 5xx is handled like a failing local
+  // loader (onError decides), never a rejected push with a stuck loading count.
+  describe('a client navigation whose server guard denies', () => {
+    afterEach(() => vi.unstubAllGlobals())
+
+    function wire(serverGuard: Guard) {
+      const server = createServer({
+        routes: [
+          { path: '/', component: Home },
+          { path: '/ok', component: Home },
+          {
+            path: '/admin',
+            component: Secret,
+            beforeEnter: serverGuard,
+            serverLoader: async () => ({ secret: 'LOADER-DATA-42' }),
+            hasServerLoader: true,
+          } as RouteRecord,
+        ],
+        config: configs[0]![1],
+      })
+      vi.stubGlobal('fetch', (url: string) => server(new Request(new URL(String(url), 'http://localhost'))))
+      // The client's routes: the page has a server loader, its guard runs
+      // only on the server.
+      return [
+        { path: '/', component: Home },
+        { path: '/ok', component: Home },
+        { path: '/admin', component: Secret, hasServerLoader: true } as RouteRecord,
+      ]
+    }
+
+    for (const [label, guard] of [
+      ['returns false (403)', () => false],
+      ['throws notFound() (404)', () => routerMod.notFound()],
+    ] as const) {
+      it(`a server guard that ${label}: cancelled, loading false, the next navigation works`, async () => {
+        const router = routerMod.createRouter({ routes: wire(guard as Guard), mode: 'memory', url: '/' })
+        expect(await router.push('/admin')).toBe('cancelled')
+        expect(router.loading()).toBe(false)
+        expect(router.currentRoute().path).toBe('/')
+        expect(await router.push('/ok')).toBe('committed')
+        expect(router.loading()).toBe(false)
+      })
+    }
+
+    it('a server guard that throws (500): the navigation settles, loading false, onError decides', async () => {
+      const seen: unknown[] = []
+      const router = routerMod.createRouter({
+        routes: wire(throwing),
+        mode: 'memory',
+        url: '/',
+        onError: (err) => {
+          seen.push(err)
+          return false
+        },
+      })
+      expect(await router.push('/admin')).toBe('cancelled')
+      expect(router.loading()).toBe(false)
+      expect(String(seen[0])).toContain('HTTP 500')
+      expect(await router.push('/ok')).toBe('committed')
+    })
+  })
 })

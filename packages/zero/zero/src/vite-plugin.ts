@@ -722,6 +722,14 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 						).then(
 							(result) => {
 								if (result === null) return next();
+								if (result.kind === "guardNotFound") {
+									// Same answer as production (`createHandler`): bare, never cached.
+									res.statusCode = 404;
+									res.setHeader("Content-Type", "text/plain");
+									res.setHeader("Cache-Control", "private, no-store");
+									res.end("Not Found");
+									return;
+								}
 								if (result.kind === "redirect") {
 									// Loader-thrown `redirect()` — real HTTP redirect, same
 									// contract as the production handler (302/307/308 +
@@ -1670,6 +1678,12 @@ async function renderDevActionPage(
 	const headers = new Headers(state?.headers);
 	if (state !== undefined && localsMarkPage(state.locals)) _privateHeaders(headers);
 	if (result === null) return new Response("Not Found", { status: 404, headers });
+	if (result.kind === "guardNotFound") {
+		return new Response("Not Found", {
+			status: 404,
+			headers: { "Content-Type": "text/plain", "Cache-Control": "private, no-store" },
+		});
+	}
 	if (result.kind === "redirect") {
 		headers.set("Location", result.to);
 		return new Response(null, { status: result.status, headers });
@@ -1853,6 +1867,7 @@ async function renderSsr(
 ): Promise<
 	| { kind: "html"; html: string; status: number }
 	| { kind: "redirect"; to: string; status: number }
+	| { kind: "guardNotFound" }
 	| null
 > {
 	const routesMod = await ssrLoadModuleQuiet(server, VIRTUAL_ROUTES_ID);
@@ -1955,10 +1970,6 @@ async function renderSsr(
 			},
 		);
 	} catch (err) {
-		// A guard's `notFound()` on the initial navigation: a bare 404, as in
-		// production (`createHandler`). The brand is realm-shared, so the dev
-		// SSR graph's router and this module agree without an import.
-		if (isNotFoundBrand(err)) return { kind: "html", html: "Not Found", status: 404 };
 		if (typeof err === "object" && err !== null) {
 			let route: string | undefined;
 			try {
@@ -1975,6 +1986,9 @@ async function renderSsr(
 	}
 
 	if (result.kind === "unmatched") return null;
+	// A guard's or route middleware's `notFound()` (caught in renderPage's
+	// preload step): the production handler's bare 404.
+	if (result.kind === "guardNotFound") return { kind: "guardNotFound" };
 	if (result.kind === "redirect") {
 		// Surface the loader-thrown `redirect()` AS DATA — the dev middleware
 		// (the caller) converts it to a real HTTP Location response, exactly
@@ -1989,15 +2003,6 @@ async function renderSsr(
 	// `$'` / `` $` `` inside the rendered page (see `fillDevTemplate`).
 	const html = fillDevTemplate(template, result);
 	return { kind: "html", html, status: result.status };
-}
-
-/** `notFound()`'s realm-shared brand (`isNotFoundError` without importing the router here). */
-function isNotFoundBrand(err: unknown): boolean {
-	return (
-		typeof err === "object" &&
-		err !== null &&
-		(err as Record<symbol, unknown>)[Symbol.for("pyreon.notFound")] === true
-	);
 }
 
 /**

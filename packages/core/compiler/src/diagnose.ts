@@ -2765,6 +2765,15 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
     }),
   },
   {
+    // zero SSG: a guard or route middleware threw notFound() for a path the
+    // build tried to prerender.
+    pattern: /was not prerendered: a guard or route middleware threw notFound\(\)/,
+    diagnose: () => ({
+      cause: 'A guard (or router route middleware) threw notFound() while the SSG build prerendered this path, so no page was written for it. A guard\'s notFound() answers a bare 404 on the server; it never renders a not-found page.',
+      fix: 'To prerender a not-found page, throw notFound() from the route\'s loader instead (it renders the nearest notFoundComponent / _404 inside the layouts). Or leave the path out of getStaticPaths.',
+    }),
+  },
+  {
     // A guard returned false on the server for a client navigation's data
     // request: the route's server loader is unreachable by navigation.
     pattern: /returned false for "([^"\n]*)" on a data request/,

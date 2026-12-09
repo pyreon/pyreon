@@ -22,12 +22,13 @@
  * (`runServerLoaders`): the endpoint is reachable directly, so data the page
  * would not render is never answered here. A guard that cancels answers HTTP
  * 403 `{ "error": "navigation denied" }`; a guard that throws `notFound()`
- * answers 404 `{ "error": "not found" }` (any client treats a non-2xx answer
- * as a failed load); a guard redirect answers the redirect envelope.
+ * answers 404 `{ "error": "not found" }` (the client router cancels the
+ * navigation on either, as for a client guard returning false); a guard
+ * redirect answers the redirect envelope.
  *
  * Loader or guard THROWS surface as HTTP 500 with a JSON error envelope and no
- * data — the client treats it like a failed loader (route error boundary),
- * same as the SSR render path would. The error is logged and reported to
+ * data; on the client it goes to the router's `onError` like a failing local
+ * loader, and without one the navigation rejects naming the status. The error is logged and reported to
  * `onError`. Every answer carries `Cache-Control: no-store`.
  */
 import type { RouteRecord, ServerLoadersResult } from '@pyreon/router'
@@ -153,8 +154,8 @@ export function createDataEndpointMiddleware(routes: RouteRecord[]): Middleware 
       // The target's guards or route middleware threw.
       if (result.kind === 'guardError') return failed(result.error, 'guard or middleware')
       // The guards did not approve it: no loader ran. A guard's `notFound()`
-      // is a bare 404 (a client treats any non-2xx as a failed load), never a
-      // not-found page.
+      // is a bare 404, never a not-found page; the client router cancels the
+      // navigation on 403 and 404.
       if (result.kind === 'denied') {
         return result.status === 404
           ? json('{"error":"not found"}', 404)

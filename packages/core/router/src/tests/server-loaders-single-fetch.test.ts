@@ -256,6 +256,8 @@ describe('fetchServerLoaderData — the client half', () => {
     const f = stubFetch(() => json({}, 503))
     try {
       await expect(router.push('/x')).rejects.toThrow(/HTTP 503/)
+      // ...without leaving the loading count stuck (#5106 review).
+      expect(router.loading()).toBe(false)
     } finally {
       f.restore()
     }

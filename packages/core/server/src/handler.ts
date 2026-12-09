@@ -398,7 +398,14 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
           // render (see renderPage's docstring for the empty-page failure mode
           // `prefetchLoaderData` alone caused). Forward the request so loaders
           // can read cookies and `throw redirect()` BEFORE the layout renders.
-          await preloadRoute(router, appPath, req)
+          try {
+            await preloadRoute(router, appPath, req)
+          } catch (err) {
+            // Caught in the PRELOAD step, as in `renderPage`: a guard's or
+            // route middleware's `notFound()` is a bare 404.
+            if (isNotFoundError(err)) return guardNotFoundResponse()
+            throw err
+          }
 
           const app = h(RouterProvider, { router }, h(App, null))
           // Pass through `req.signal` so an upstream abort (client disconnect,
@@ -438,7 +445,6 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
               headers: { Location: safeRedirectLocation(info.url) },
             })
           }
-          if (isNotFoundError(err)) return guardNotFoundResponse()
           logServerError('SSR render failed', path, err)
           recordResponseError(req, err)
           callOnError(onError, err, req, 'render')
@@ -460,6 +466,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
         locals: ctx.locals,
       })
 
+      if (result.kind === 'guardNotFound') return guardNotFoundResponse()
       if (result.kind === 'redirect') {
         return new Response(null, {
           status: result.status,
@@ -501,7 +508,6 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
 
       return new Response(fullHtml, { status: result.status, headers: ctx.headers })
     } catch (err) {
-      if (isNotFoundError(err)) return guardNotFoundResponse()
       logServerError('SSR render failed', path, err)
       recordResponseError(req, err)
       callOnError(onError, err, req, 'render')

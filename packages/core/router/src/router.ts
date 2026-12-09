@@ -1456,6 +1456,11 @@ export function createRouter<TNames extends string = string>(
         { signal: ac.signal, headers: { Accept: 'application/json' } },
       )
       if (gen !== _navGen) return { action: 'cancel' }
+      // The server's guards did not approve the navigation (a guard returned
+      // false: 403; a guard threw `notFound()`: 404). That is an expected
+      // outcome, not a failure: the navigation is CANCELLED, exactly as when
+      // a client guard returns false.
+      if (res.status === 403 || res.status === 404) return { action: 'cancel' }
       if (!res.ok) {
         throw new Error(`[Pyreon Router] data endpoint returned HTTP ${res.status}`)
       }
@@ -1490,8 +1495,20 @@ export function createRouter<TNames extends string = string>(
 
       return { action: 'continue' }
     } catch (err) {
-      if (ac.signal.aborted) return { action: 'cancel' }
-      // Surface like a failed loader: the route error boundary path.
+      if (ac.signal.aborted || gen !== _navGen) return { action: 'cancel' }
+      // A failed data request (5xx, network). With an `onError` hook it is
+      // handled like a failing local loader (`processLoaderResult`): the hook
+      // decides (`false` cancels), otherwise the route commits without that
+      // data. Without one the navigation rejects naming the status (it must
+      // not render blank as if the data were empty); `navigate` releases its
+      // loading count first.
+      if (router._onError) {
+        const cancel = router._onError(err, to)
+        if (cancel === false) return { action: 'cancel' }
+        for (const r of records) setLoaderData(router, r, to, undefined)
+
+        return { action: 'continue' }
+      }
       throw err
     }
   }
@@ -1855,7 +1872,15 @@ export function createRouter<TNames extends string = string>(
     const ac = new AbortController()
     router._abortController = ac
 
-    const loaderOutcome = await runLoaders(to, gen, ac, from)
+    let loaderOutcome: GuardOutcome
+    try {
+      loaderOutcome = await runLoaders(to, gen, ac, from)
+    } catch (err) {
+      // A rejected loader pass (a failed data request without `onError`)
+      // must not leave `loading()` stuck.
+      loadingSignal.update((n) => n - 1)
+      throw err
+    }
     if (loaderOutcome.action !== 'continue') {
       loadingSignal.update((n) => n - 1)
       if (loaderOutcome.action === 'redirect') {

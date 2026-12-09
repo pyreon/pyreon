@@ -313,15 +313,78 @@ describe("a guard's notFound() on the server answers a bare 404", () => {
     expect(body).toContain('ADMIN-NF-MARKER')
   })
 
-  test('a global beforeEach notFound() (renderPage, SSG prerender, zero dev): rejects with it, no loader', async () => {
+  test("a global beforeEach notFound() (renderPage, SSG prerender, zero dev): { kind: 'guardNotFound' }, no loader", async () => {
     const { routes, loaders } = tree('admin layout guard', false)
     delete (routes[0]!.children![0]!.children![0]! as { beforeEnter?: unknown }).beforeEnter
     const page = renderPage(App, () => createRouter({ routes, url: '/admin/users', mode: 'history', beforeEach: [deny] }), '/admin/users')
-    const err = await page.then(
-      () => null,
-      (e: unknown) => e,
-    )
-    expect(isNotFoundError(err)).toBe(true)
+    expect((await page).kind).toBe('guardNotFound')
     expect(loaders).toEqual([])
+  })
+})
+
+// Review round 6: the bare 404 is decided by WHERE `notFound()` was caught.
+// Only the PRELOAD step (the initial navigation's guards and route
+// middleware) answers it; a route COMPONENT that throws `notFound()` outside a
+// NotFoundBoundary is an ordinary render failure, as on main.
+describe('a component notFound() is a render failure, not the guard bare 404', () => {
+  const Throws: ComponentFn = () => notFound()
+  for (const mode of ['string', 'stream'] as const) {
+    test(`${mode}: a component throwing notFound() fails as on main, never the guard 404`, async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        const seen: Array<{ phase: string }> = []
+        const handler = createHandler({
+          App,
+          mode,
+          routes: [
+            { path: '/', component: Home },
+            { path: '/page', component: Throws },
+          ],
+          onError: (_e, info) => void seen.push({ phase: info.phase }),
+        })
+        const res = await handler(new Request('http://localhost/page'))
+        const body = await res.text()
+        expect(body).not.toBe('Not Found')
+        expect(res.headers.get('Cache-Control')).not.toBe('private, no-store')
+        // As on main: string mode answers 500 through onError; stream mode
+        // has already sent the shell (200) and marks the failure in-stream.
+        if (mode === 'string') {
+          expect(res.status).toBe(500)
+          expect(seen.map((x) => x.phase)).toEqual(['render'])
+        } else {
+          expect(res.status).toBe(200)
+        }
+      } finally {
+        error.mockRestore()
+      }
+    })
+
+    test(`${mode}: a guard throwing notFound() is the bare 404`, async () => {
+      const handler = createHandler({
+        App,
+        mode,
+        routes: [
+          { path: '/', component: Home },
+          { path: '/page', component: Home, beforeEnter: () => notFound() },
+        ],
+      })
+      const res = await handler(new Request('http://localhost/page'))
+      expect([res.status, await res.text(), res.headers.get('Cache-Control')]).toEqual([404, 'Not Found', 'private, no-store'])
+    })
+  }
+
+  test("renderPage answers { kind: 'guardNotFound' } for a guard, and rejects for a component", async () => {
+    const guarded = await renderPage(
+      App,
+      () => createRouter({ routes: [{ path: '/', component: Home }, { path: '/p', component: Home, beforeEnter: () => notFound() }], url: '/p', mode: 'history' }),
+      '/p',
+    )
+    expect(guarded.kind).toBe('guardNotFound')
+    const rendered = renderPage(
+      App,
+      () => createRouter({ routes: [{ path: '/', component: Home }, { path: '/p', component: Throws }], url: '/p', mode: 'history' }),
+      '/p',
+    )
+    await expect(rendered).rejects.toSatisfy(isNotFoundError)
   })
 })

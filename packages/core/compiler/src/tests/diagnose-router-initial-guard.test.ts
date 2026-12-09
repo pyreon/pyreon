@@ -52,3 +52,13 @@ describe('diagnoseError — a late `from`', () => {
     expect(d?.fixCode).toContain('runServerLoaders(router, path, request, { from })')
   })
 })
+
+describe('diagnoseError — SSG and a guard notFound()', () => {
+  it('explains a path not prerendered because a guard threw notFound()', () => {
+    const d = diagnoseError(
+      "[Pyreon] /admin was not prerendered: a guard or route middleware threw notFound(). Throw notFound() from the route's loader to prerender a not-found page.",
+    )
+    expect(d?.cause).toContain('bare 404')
+    expect(d?.fix).toContain("route's loader")
+  })
+})
