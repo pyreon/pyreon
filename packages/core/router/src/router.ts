@@ -86,19 +86,39 @@ type LoaderKeySource = Pick<ResolvedRoute, 'params' | 'query'>
 /** The query parameters a loader read: their names, or `'all'` (it enumerated the query). */
 type QueryReads = ReadonlySet<string> | 'all'
 
+/** A loader's tracked view of `query` (see {@link trackQueryReads}). */
+interface QueryTracker {
+  query: Record<string, string>
+  /** Stop recording; what was read while the loader ran. */
+  done: () => QueryReads
+  /** Called on the first read through the view AFTER `done()` (the run's key no longer covers it). */
+  onLateRead: (fn: () => void) => void
+}
+
 /**
  * `query` as a loader sees it: a view that records which parameters it reads
  * until `done()` (the loader settled). A named read (`query.page`,
- * `'page' in query`, `Object.hasOwn(query, 'page')`) records that name;
- * enumerating it (spread, `Object.keys`, `for…in`, `JSON.stringify`) means the
- * loader depends on the whole search (#5089).
+ * `'page' in query`, `Object.hasOwn(query, 'page')`) records that name — a
+ * Proxy, because only a trap sees a read of an ABSENT parameter. Enumerating
+ * it (spread, `Object.keys` / `entries`, `for…in`, `JSON.stringify`) means
+ * the loader depends on the whole search (#5089). A read after `done()` (the
+ * loader returned the view, or a getter over it) is reported through
+ * `onLateRead`: the run's cache entry no longer describes what it depends on.
+ * Like any Proxy it is not structured-cloneable; `{ ...query }` copies it.
  */
-function trackQueryReads(query: Record<string, string>): { query: Record<string, string>; done: () => QueryReads } {
+function trackQueryReads(query: Record<string, string>): QueryTracker {
   const read = new Set<string>()
   let all = false
   let open = true
+  let late: (() => void) | undefined
   const note = (key: string | symbol): void => {
-    if (open && typeof key === 'string') read.add(key)
+    if (open) {
+      if (typeof key === 'string') read.add(key)
+    } else if (late !== undefined) {
+      const fn = late
+      late = undefined
+      fn()
+    }
   }
   const view = new Proxy(query, {
     get(target, key, receiver) {
@@ -115,6 +135,8 @@ function trackQueryReads(query: Record<string, string>): { query: Record<string,
     },
     ownKeys(target) {
       if (open) all = true
+      else note('')
+
       return Reflect.ownKeys(target)
     },
   })
@@ -125,7 +147,34 @@ function trackQueryReads(query: Record<string, string>): { query: Record<string,
       open = false
       return all ? 'all' : read
     },
+    onLateRead: (fn) => {
+      late = fn
+    },
   }
+}
+
+/**
+ * `data` with the tracked view replaced by a plain copy of the query, at the
+ * top level or one level down (an array or plain object holding it), so the
+ * cached value is not a live window onto a later query. `replaced` says the
+ * run handed the query itself back: it depends on all of it.
+ */
+function detachQueryView(data: unknown, view: object, raw: Record<string, string>): { data: unknown; replaced: boolean } {
+  if (data === view) return { data: { ...raw }, replaced: true }
+  if (Array.isArray(data) && data.includes(view)) {
+    return { data: data.map((v) => (v === view ? { ...raw } : v)), replaced: true }
+  }
+  if (data !== null && typeof data === 'object') {
+    const proto = Object.getPrototypeOf(data)
+    if ((proto === Object.prototype || proto === null) && Object.values(data).includes(view)) {
+      const copy: Record<string, unknown> = Object.create(proto)
+      for (const [k, v] of Object.entries(data)) copy[k] = v === view ? { ...raw } : v
+
+      return { data: copy, replaced: true }
+    }
+  }
+
+  return { data, replaced: false }
 }
 
 /** `keys` of `query` as `k=v` pairs, sorted; a key the query lacks is the bare name. */
@@ -149,6 +198,42 @@ function readsKey(reads: QueryReads, query: Record<string, string>): string {
   const all = encodeQueryKeys(Object.keys(query), query)
 
   return `*${all}`
+}
+
+/** How long one canonical URL may not be auto-loaded as a document again. */
+const DOCUMENT_LOAD_WINDOW_MS = 30_000
+const DOCUMENT_LOAD_KEY = 'pyreon:router:document-load'
+
+/**
+ * Record an automatic document load of `canonical` in this tab's
+ * `sessionStorage` (it survives the reload). `false` when the same URL was
+ * loaded that way within the window — the second load of a loop. Storage
+ * that throws (blocked, private mode) allows the load: the canonical
+ * comparison is still in front of it.
+ */
+function claimDocumentLoad(canonical: string): boolean {
+  try {
+    const store = isClient ? window.sessionStorage : undefined
+    if (store === undefined) return true
+    const prev = JSON.parse(store.getItem(DOCUMENT_LOAD_KEY) ?? 'null') as { url?: string; at?: number } | null
+    if (prev?.url === canonical && typeof prev.at === 'number' && Date.now() - prev.at < DOCUMENT_LOAD_WINDOW_MS) {
+      return false
+    }
+    store.setItem(DOCUMENT_LOAD_KEY, JSON.stringify({ url: canonical, at: Date.now() }))
+  } catch {
+    // No storage: rely on the canonical comparison alone.
+  }
+
+  return true
+}
+
+/** A data request answered with data: the belt is released. */
+function releaseDocumentLoad(): void {
+  try {
+    if (isClient) window.sessionStorage.removeItem(DOCUMENT_LOAD_KEY)
+  } catch {
+    // No storage: nothing was recorded.
+  }
 }
 
 /**
@@ -1358,13 +1443,23 @@ export function createRouter<TNames extends string = string>(
       return { data: await record.loader!(loaderCtx), key: record.loaderKey({ params: route.params, query: route.query }) }
     }
     const tracker = trackQueryReads(loaderCtx.query)
+    let result: unknown
     try {
-      const data = await record.loader!({ ...loaderCtx, query: tracker.query })
-
-      return { data, key: cacheKeyAfterRun(record, route, tracker.done()) }
+      result = await record.loader!({ ...loaderCtx, query: tracker.query })
     } finally {
       tracker.done()
     }
+    const detached = detachQueryView(result, tracker.query, loaderCtx.query)
+    const key = cacheKeyAfterRun(record, route, detached.replaced ? 'all' : tracker.done())
+    // A read through the view after the run (a getter over it in the data):
+    // the run depended on more than its key says — drop the entry, and key
+    // this loader on the whole search from now on.
+    tracker.onLateRead(() => {
+      queryReads.set(record, 'all')
+      router._loaderCache.delete(key)
+    })
+
+    return { data: detached.data, key }
   }
 
   /**
@@ -1573,27 +1668,47 @@ export function createRouter<TNames extends string = string>(
    * which becomes a client-side navigation here.
    */
   /**
-   * Leave the client pipeline: load `target` (a router path + query; `hash`
-   * kept) as a DOCUMENT, through `applyRedirect`'s external branch. The one
-   * funnel every page answer of the data endpoint goes through, so its
-   * refusals hold for all of them (#5084 review):
+   * A router path in ONE canonical form: the trailing-slash policy applied,
+   * resolved, and its query parsed and re-serialised by one builder (sorted).
+   * `/docs/` and `/docs`, `?q=a+b` and `?q=a%20b`, `?a=1&a=2` and `?a=2` are
+   * the same page to the router, so they compare equal here.
+   */
+  function canonicalPath(raw: string): string {
+    const r = resolveRoute(normalizeTrailingSlash(raw, trailingSlash), routes)
+    const q = encodeQueryKeys(Object.keys(r.query), r.query)
+
+    return q === '' ? r.path : `${r.path}?${q}`
+  }
+
+  /**
+   * Leave the client pipeline: load `rawTarget` (the path the navigation was
+   * asked for, so the document URL keeps the query exactly as written: `+`,
+   * repeated keys, `?flag`) as a DOCUMENT, through `applyRedirect`'s external
+   * branch. The one funnel every page answer of the data endpoint goes
+   * through, so its refusals hold for all of them (#5084 review):
    *
    * - only a history-mode client router can — its paths are server URLs; a
    *   hash or memory router would load the same document again;
-   * - never the URL already on screen: the zero client's cold start replays
-   *   the current URL and a revalidate re-reads it, so a document load of it
-   *   would come back to the same answer and reload forever (an SPA fallback
-   *   or a challenge page in front of the endpoint). It fails into the route
-   *   error boundary with the reason instead;
    * - only a plain same-origin path: the target is classified like any
-   *   pushed path (`//host`, `/\host` and schemes are refused, not rewritten),
-   *   joined to `location.origin` as a string (never resolved as a URL
-   *   reference) and the result's origin is checked.
+   *   pushed path (`//host`, `/\host` and schemes are refused, not
+   *   rewritten), joined to `location.origin` as a string (never resolved as
+   *   a URL reference) and the result's origin is checked;
+   * - never the page already on screen, compared in ONE canonical form on
+   *   both sides (`canonicalPath`): the zero client's cold start replays the
+   *   current URL and a revalidate re-reads it, so a document load of it
+   *   would come back to the same answer and reload forever;
+   * - and a belt for what the comparison cannot model (a host that rewrites
+   *   the URL it serves): one canonical URL is loaded automatically at most
+   *   once per {@link DOCUMENT_LOAD_WINDOW_MS}, recorded in `sessionStorage`
+   *   across the reload and cleared by the next successful data load.
+   *
+   * A refusal fails the navigation into the route error boundary with the
+   * reason.
    */
-  function documentNavigation(target: string, hash: string): GuardOutcome {
+  function documentNavigation(rawTarget: string, hash: string): GuardOutcome {
     const refuse = (why: string): never => {
       throw new Error(
-        `[Pyreon Router] The server answered the data request for "${target}" with a page instead of loader data ` +
+        `[Pyreon Router] The server answered the data request for "${rawTarget}" with a page instead of loader data ` +
           `(a middleware redirect, a 401/403, or a proxy or SPA fallback in front of the data endpoint), and only a ` +
           `full page load can show it — but ${why}. Check what answers ${dataEndpoint} for this path.`,
       )
@@ -1602,12 +1717,16 @@ export function createRouter<TNames extends string = string>(
     if (mode !== 'history' || loc === undefined) {
       return refuse(`a "${mode}"-mode router cannot load a route as a document (use mode: 'history' with server loaders)`)
     }
-    const c = classifyRedirectTarget(target)
-    if (c.kind !== 'internal' || c.url !== target) refuse('the path is not a plain same-origin path')
-    const url = new URL(`${loc.origin}${base}${target}`)
+    const c = classifyRedirectTarget(rawTarget)
+    if (c.kind !== 'internal' || c.url !== rawTarget) refuse('the path is not a plain same-origin path')
+    const url = new URL(`${loc.origin}${base}${rawTarget}`)
     if (url.origin !== loc.origin) refuse('the path does not stay on this origin')
-    if (url.pathname + url.search === loc.pathname + loc.search) {
+    const canonical = canonicalPath(rawTarget)
+    if (canonical === canonicalPath(stripBase(loc.pathname, base) + loc.search)) {
       refuse('it is the page already on screen, and loading it again would loop')
+    }
+    if (!claimDocumentLoad(canonical)) {
+      refuse('the same page was just loaded as a document for the same answer, and loading it again would loop')
     }
 
     return { action: 'redirect', target: url.href + (hash ? `#${hash}` : '') }
@@ -1634,14 +1753,16 @@ export function createRouter<TNames extends string = string>(
       // request with a page (a redirect `fetch` followed to an HTML page, a
       // proxy's login page, an SPA fallback). Never `res.json()` it — load the
       // page as a document, which shows what a full page load shows (#5084).
-      if (!isDataAnswer(res)) return documentNavigation(target, to.hash)
+      if (!isDataAnswer(res)) return documentNavigation(to._href ?? target, to.hash)
       const payload = await readDataPayload(res)
       if (gen !== _navGen) return { action: 'cancel' }
       // Read before the status: a refusing gate's envelope keeps its 401/403.
-      if (payload.document === true) return documentNavigation(target, to.hash)
+      if (payload.document === true) return documentNavigation(to._href ?? target, to.hash)
       if (!res.ok) {
         throw new Error(`[Pyreon Router] data endpoint returned HTTP ${res.status}`)
       }
+      // A data answer: the document-load belt for this tab is released.
+      releaseDocumentLoad()
       if (payload.redirect) {
         return { action: 'redirect', target: payload.redirect.to }
       }
@@ -1982,6 +2103,9 @@ export function createRouter<TNames extends string = string>(
     loadingSignal.update((n) => n + 1)
 
     const to = resolveRoute(path, routes)
+    // The path as asked for (query spelled as written), for a document load.
+    const hashAt = path.indexOf('#')
+    to._href = hashAt === -1 ? path : path.slice(0, hashAt)
     const from = currentRoute()
 
     const redirectTarget = resolveRedirect(to)

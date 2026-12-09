@@ -85,146 +85,162 @@ describe('validateSearch is a collected route export', () => {
   })
 })
 
-describe('routeExportModule — the split module', () => {
-  const split = (src: string) => routeExportModule(src, '/r/page.tsx', 'validateSearch')
+const PAGE = `
+export const loader = async () => ({ rows: [] })
+export const meta = { title: 'Page' }
+export default function Page() { return null }
+`
 
-  it('keeps the export, the declarations it references (transitively) and their imports', () => {
-    const out = split(`
-import { h } from '@pyreon/core'
-import Heavy from './heavy-chart'
-import { clamp, unused } from './math'
-import * as z from 'zod'
-import './page.css'
-import type { Search } from './types'
-
-const MAX = 100
-const limit = (n: number) => clamp(n, 1, MAX)
-const schema = z.object({ page: z.number() })
-const pageOnly = Heavy
-
-export const validateSearch = (raw: Record<string, string>): Search =>
-  schema.parse({ page: limit(Number(raw.page)) })
-
-export default function Page() {
-  return h(Heavy, { data: pageOnly })
+/**
+ * Executable route modules (TypeScript, no JSX) from review rounds 1-3. Each
+ * mutates or configures what its validator reads in a different way; the split
+ * copy must validate exactly like the full module for every query below.
+ */
+const BEHAVIOUR_CASES: Record<string, string> = {
+  pluginCall: `import { z } from './stubs/zlite'
+import { extend } from './stubs/zlite-extend'
+extend(z)
+const sort = z.sort(['asc', 'desc'])
+export const validateSearch = (raw: Record<string, string>) => ({ sort: sort(raw.sort), extended: z.extended })`,
+  mutatedConfig: `const allowed = ['asc']
+if ((globalThis as Record<string, unknown>).__never__) allowed.push('desc')
+allowed.push('relevance')
+export const validateSearch = (raw: Record<string, string>) => ({ sort: allowed.includes(raw.sort ?? '') ? raw.sort : 'asc' })`,
+  valueNamespace: `namespace Sorts { export const allowed = ['asc', 'desc'] }
+export const validateSearch = (raw: Record<string, string>) => ({ sort: Sorts.allowed.includes(raw.sort ?? '') ? raw.sort : 'asc' })`,
+  enumMember: `enum Sort { Asc = 'asc', Desc = 'desc' }
+export const validateSearch = (raw: Record<string, string>) => ({ sort: raw.sort === Sort.Desc ? Sort.Desc : Sort.Asc })`,
+  declarationCallsMutator: `const allowed = ['asc']
+function addDesc() { allowed.push('desc') }
+const ready = addDesc()
+export const validateSearch = (raw: Record<string, string>) => ({ sort: allowed.includes(raw.sort ?? '') ? raw.sort : 'asc' })`,
+  classStaticBlock: `const allowed = ['asc']
+function addDesc() { allowed.push('desc') }
+class Boot { static { addDesc() } }
+export const validateSearch = (raw: Record<string, string>) => ({ sort: allowed.includes(raw.sort ?? '') ? raw.sort : 'asc' })`,
+  destructuringAssignment: `let sort = 'asc', dir = 'down'
+;({ sort, dir } = { sort: 'desc', dir: 'up' })
+export const validateSearch = (raw: Record<string, string>) => ({ sort: raw.sort ?? sort, dir })`,
+  objectAssign: `const defaults = { sort: 'asc' }
+Object.assign(defaults, { sort: 'desc' })
+export const validateSearch = (raw: Record<string, string>) => ({ ...defaults, ...raw })`,
+  increment: `let max = 1
+max++
+export const validateSearch = (raw: Record<string, string>) => ({ page: Math.min(Number(raw.page ?? '1'), max) })`,
+  keptFromDropped: `const base = ['asc']
+const allowed = [...base, 'desc']
+base.push('x')
+export const validateSearch = () => ({ allowed, base })`,
+  circular: `const a: { b: unknown } = { b: null }
+const b = { a }
+a.b = b
+export const validateSearch = () => ({ linked: (a.b as { a: unknown }).a === a })`,
+  globalMutation: `;(globalThis as Record<string, unknown>).__SPLIT_ALLOWED = ['a', 'b']
+export const validateSearch = (raw: Record<string, string>) => ({ ok: ((globalThis as Record<string, unknown>).__SPLIT_ALLOWED as string[]).includes(raw.sort ?? '') })`,
+  shadowedParam: `import { heavySort } from './stubs/heavy'
+function sort(rows: string[]) { return heavySort(rows) }
+export const validateSearch = ({ sort, page }: Record<string, string>) => ({ sort: sort ?? 'asc', page: Number(page ?? '1') })`,
+  importThenExport: `import { validateSearch } from './stubs/params'
+import { HEAVY_MARKER } from './stubs/heavy'
+const unused = HEAVY_MARKER
+export { validateSearch }`,
 }
-`)
-    expect(out).toBe(
-      [
-        "import { clamp } from './math'",
-        "import * as z from 'zod'",
-        'const MAX = 100',
-        'const limit = (n: number) => clamp(n, 1, MAX)',
-        'const schema = z.object({ page: z.number() })',
-        'const validateSearch = (raw: Record<string, string>): Search =>\n  schema.parse({ page: limit(Number(raw.page)) })',
-        'export { validateSearch }',
-        '',
-      ].join('\n'),
+
+const QUERIES: Array<Record<string, string>> = [{}, { sort: 'desc' }, { sort: 'relevance', page: '3' }, { sort: 'b', dir: 'x' }]
+
+describe('routeExportModule — the split copy validates exactly like the full module', () => {
+  for (const [name, body] of Object.entries(BEHAVIOUR_CASES)) {
+    it(name, async () => {
+      const source = `${body}\n${PAGE}`
+      const full = (await importGenerated(`full-${name}`, source)).validateSearch as (r: Record<string, string>) => unknown
+      const cut = routeExportModule(source, `${FIXTURE}/${name}.ts`, 'validateSearch')
+      const split = (await importGenerated(`split-${name}`, cut)).validateSearch as (r: Record<string, string>) => unknown
+      for (const q of QUERIES) expect(split({ ...q }), JSON.stringify(q)).toEqual(full({ ...q }))
+      // Never the page's own exports.
+      expect(cut).not.toMatch(/function Page|loader|title: 'Page'/)
+    })
+  }
+})
+
+describe('routeExportModule — what the split copy contains', () => {
+  const split = (src: string, warn?: (m: string) => void) =>
+    routeExportModule(src, '/r/page.tsx', 'validateSearch', warn ? { warn } : {})
+
+  it('a re-export is the whole module (zero-cost fast path; the page is not read)', () => {
+    expect(split(`import './side-effect'\ninitAnalytics()\nexport { validateSearch } from './search-params'\n${PAGE}`)).toBe(
+      "export { validateSearch } from './search-params'\n",
+    )
+    expect(split(`export { mySearch as validateSearch } from './s'\n${PAGE}`)).toBe(
+      "export { mySearch as validateSearch } from './s'\n",
     )
   })
 
-  // Review of #5092: a statement the validator depends on must never be
-  // dropped silently. Kept: any top-level statement that reads or mutates a
-  // kept binding (transitively). Refused (a build error naming it): a statement
-  // or side-effect import the analysis cannot connect to the validator but
-  // cannot prove irrelevant either.
-  it('keeps a bare call that configures a kept import (extendZodWithOpenApi(z))', () => {
-    const out = split(`import { z } from 'zod'
-import { extendZodWithOpenApi } from 'zod-openapi'
-extendZodWithOpenApi(z)
-const Search = z.object({ page: z.coerce.number().openapi({ example: 1 }) })
-export const validateSearch = (raw) => Search.parse(raw)
-export default function Page() { return null }`)
-    expect(out).toContain("import { extendZodWithOpenApi } from 'zod-openapi'")
-    expect(out).toContain('extendZodWithOpenApi(z)')
-    expect(out.indexOf('extendZodWithOpenApi(z)')).toBeLessThan(out.indexOf('const Search'))
-  })
-
-  it('keeps statements that mutate a kept binding, so the split copy validates like the page module', async () => {
-    const source = `const allowed = ['asc']
-if (globalThis.__never__) allowed.push('desc')
-allowed.push('relevance')
-export const validateSearch = (raw) => ({ sort: allowed.includes(raw.sort) ? raw.sort : 'asc' })
-export default function Page() { return null }`
-    const out = split(source)
-    expect(out).toContain("allowed.push('relevance')")
-    expect(out).toContain('if (globalThis.__never__)')
-    const mod = await importGenerated('split-mutation', out)
-    expect((mod.validateSearch as (r: Record<string, string>) => unknown)({ sort: 'relevance' })).toEqual({
-      sort: 'relevance',
-    })
-  })
-
-  it('a property KEY named like a top-level declaration does not keep it (or its imports)', () => {
-    const out = split(`import { HeavyChart } from 'heavy-chart-lib'
-import './page.css'
-function page() { return HeavyChart }
+  it('references are scope-aware: a parameter, a local, a property key or a JSX attribute name keeps nothing', () => {
+    const out = split(`import { HeavyChart } from 'heavy-chart'
+import { heavySort } from 'heavy-lib'
+function sort(rows) { return heavySort(rows) }
+function page() { return <HeavyChart/> }
+const view = <HeavyChart/>
 const cfg = { limit: 5 }
-export const validateSearch = (raw) => ({ page: Number(raw.page ?? 1), max: cfg.limit })
+export function validateSearch({ sort, page }) {
+  const view = page ?? 'grid'
+  return { sort, view, max: cfg.limit, el: <x page={page} sort={sort} /> }
+}
 export default page`)
-    expect(out).not.toContain('heavy-chart-lib')
-    expect(out).not.toContain('function page')
+    expect(out).not.toMatch(/heavy-chart|heavy-lib|function sort|function page|const view = <HeavyChart/)
     expect(out).toContain('const cfg')
   })
 
-  it('a top-level statement it cannot connect to the validator is a build error naming it', () => {
+  it('asset imports are removed; a side-effect import of code is kept (it runs in both copies)', () => {
+    const out = split(`import './page.css'
+import './page.module.scss'
+import './logo.svg?url'
+import './raw.txt?raw'
+import 'zod-openapi/extend'
+export const validateSearch = (raw) => raw`)
+    expect(out).toBe("import 'zod-openapi/extend'\nconst validateSearch = (raw) => raw\nexport { validateSearch }\n")
+  })
+
+  it('types are erased; an `import x = require()` and a decorated class are kept', () => {
+    const out = split(`import type { Search } from './types'
+import { type Other, z } from 'zod'
+import fs = require('fs')
+function reg(c) { allowed.push('d') }
+const allowed = ['a']
+@reg class X {}
+export const validateSearch = (raw): Search => z.any().parse({ raw, allowed })`)
+    expect(out).not.toContain('./types')
+    expect(out).toContain("import { z } from 'zod'")
+    expect(out).not.toContain('Other')
+    expect(out).toContain("import fs = require('fs')")
+    expect(out).toContain('@reg class X {}')
+    expect(out).toContain('function reg')
+  })
+
+  it('a kept top-level await is a build warning naming it', () => {
+    const warnings: string[] = []
+    const out = split(`const cfg = await fetch('/cfg').then((r) => r.json())
+export const validateSearch = (raw) => ({ ...cfg, ...raw })`, (m) => warnings.push(m))
+    expect(out).toContain('await fetch')
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toMatch(/top-level await.*entry waits/)
+  })
+
+  it('a page export that runs code touching what the validator keeps is a build error, not a silent drop', () => {
     expect(() =>
-      split(`initAnalytics()
-export const validateSearch = (raw) => raw
-export default () => null`),
-    ).toThrow(/\[Pyreon\] \/r\/page\.tsx: .*initAnalytics\(\).*own module/s)
-  })
-
-  it('a side-effect import other than a stylesheet is a build error; a stylesheet is dropped', () => {
+      split(`const allowed = ['a']
+export const validateSearch = () => allowed
+export default (allowed.push('b'), function Page() { return null })`),
+    ).toThrow(/\[Pyreon\] \/r\/page\.tsx: .*page export .*`allowed`.*own module/s)
     expect(() =>
-      split(`import 'zod-openapi/extend'
-export const validateSearch = (raw) => raw
-export default () => null`),
-    ).toThrow(/zod-openapi\/extend/)
-    expect(split(`import './page.module.css'\nexport const validateSearch = (raw) => raw`)).toBe(
-      'const validateSearch = (raw) => raw\nexport { validateSearch }\n',
-    )
+      split(`import { definePage } from 'heavy-page-kit'
+export const validateSearch = (raw) => ({ page: Number(raw.page ?? 1) })
+export default definePage({ validateSearch })`),
+    ).toThrow(/`validateSearch`.*re-export it from the\s+route/s)
   })
 
-  it('a re-export from its own module ignores the rest of the page entirely', () => {
-    expect(split("import './side-effect'\ninitAnalytics()\nexport { validateSearch } from './search-params'\nexport default () => null")).toBe(
-      "export { validateSearch } from './search-params'\n",
-    )
-  })
-
-  it('export function, a local alias, and a re-export', () => {
-    expect(split('import { a } from "./a"\nexport function validateSearch(r) { return a(r) }\nexport default () => null')).toBe(
-      'import { a } from "./a"\nfunction validateSearch(r) { return a(r) }\nexport { validateSearch }\n',
-    )
-    expect(split('const v = (r) => r\nexport { v as validateSearch }\nexport const other = 1')).toBe(
-      'const v = (r) => r\nexport { v as validateSearch }\n',
-    )
-    expect(split("export { parse as validateSearch } from './schema'\nexport default () => null")).toBe(
-      "export { parse as validateSearch } from './schema'\n",
-    )
-  })
-
-  it('a default import and a namespace import of one module are kept as two valid clauses', () => {
-    expect(split("import d, * as ns from './m'\nexport const validateSearch = (r) => ns.f(d(r))")).toBe(
-      "import d, * as ns from './m'\nconst validateSearch = (r) => ns.f(d(r))\nexport { validateSearch }\n",
-    )
-  })
-
-  it('a file whose validateSearch it cannot split is a [Pyreon] error naming the file', () => {
-    expect(() => split('export default () => null')).toThrow(/\[Pyreon\] \/r\/page\.tsx: .*validateSearch/)
-  })
-
-  it('evaluates: the validator works, and nothing else of the page is exported', async () => {
-    const source = `
-import { h } from '@pyreon/core'
-const toPage = (v: string | undefined) => Number(v ?? '1')
-export const validateSearch = (raw: Record<string, string>) => ({ page: toPage(raw.page) })
-export const loader = async () => ({ rows: [] })
-export default function Search() { return h('p', null, 'x') }
-`
-    const mod = await importGenerated('split-eval', split(source))
-    expect(Object.keys(mod)).toEqual(['validateSearch'])
-    expect((mod.validateSearch as (r: Record<string, string>) => unknown)({ page: '7' })).toEqual({ page: 7 })
+  it('a validateSearch that is not a named export cannot be split (a [Pyreon] error)', () => {
+    expect(() => split(`export * from './search-params'\n${PAGE}`)).toThrow(/\[Pyreon\] \/r\/page\.tsx: .*validateSearch/)
   })
 
   it('parseRouteExportId accepts only the allow-listed exports', () => {
@@ -234,5 +250,16 @@ export default function Search() { return h('p', null, 'x') }
     })
     expect(parseRouteExportId('/r/a.tsx?zero-route-export=default')).toBeNull()
     expect(parseRouteExportId('/r/a.tsx')).toBeNull()
+  })
+})
+
+describe('validateSearch only inside the default export', () => {
+  it('is reported by the route scan with the named export to write', () => {
+    const exp = detectRouteExports(
+      "import { definePage } from 'kit'\nexport default definePage({ validateSearch: (r) => r, component: () => null })",
+      'a.tsx',
+    )
+    expect(exp.hasValidateSearch).toBe(false)
+    expect(exp.validateSearchInDefault).toBe(true)
   })
 })

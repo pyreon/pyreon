@@ -113,6 +113,12 @@ export interface ResolvedRoute<
    * into the router's loader-not-found state for that path.
    */
   _loaderNotFound?: boolean | undefined
+  /**
+   * @internal The path a navigation was asked for (query as written), so a
+   * document load of it keeps repeated keys and spelling the parsed `query`
+   * cannot.
+   */
+  _href?: string | undefined
 }
 
 /** Internal: how the initial navigation's guard pipeline ended. */

@@ -908,6 +908,12 @@ export interface RouteFileExports {
    */
   hasValidateSearch?: boolean
   /**
+   * `validateSearch` appears only as a property of the default export
+   * (`export default definePage({ validateSearch, … })`): never read, so the
+   * route scan fails naming the file and the named export to write.
+   */
+  validateSearchInDefault?: boolean
+  /**
    * Has `export const gcTime` (number, in ms). When present, the route generator
    * inlines it on the route record. `gcTime: 0` disables caching entirely —
    * the loader runs on every navigation. Useful for auth-gate loaders that

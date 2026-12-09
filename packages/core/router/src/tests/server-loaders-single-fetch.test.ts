@@ -18,11 +18,14 @@
  * data on the right route, a stale response overwriting a newer one, a
  * redirect that never happens. The happy path was never the risk.
  */
-import { vi } from 'vitest'
+import { afterEach, vi } from 'vitest'
 import { runServerLoaders } from '../server-loaders'
 import { createRouter } from '../router'
 import { redirect } from '../redirect'
 import type { LoaderContext, RouteRecord, RouterInstance } from '../types'
+
+// The document-load belt lives in sessionStorage across a reload; each test starts clean.
+afterEach(() => sessionStorage.clear())
 
 const Layout = () => null
 const Page = () => null
@@ -507,6 +510,7 @@ describe('fetchServerLoaderData — the document-load funnel refuses loops and o
   const routes: RouteRecord[] = [
     { path: '/', component: Page },
     { path: '/dash', component: Page, hasServerLoader: true },
+    { path: '/docs', component: Page, hasServerLoader: true },
     { path: '/:a/:b', component: Page, hasServerLoader: true },
   ]
 
@@ -576,4 +580,71 @@ describe('fetchServerLoaderData — the document-load funnel refuses loops and o
     const res = await at('/', undefined, (r) => r.push('/dash#billing'), refused)
     expect(res.assigned).toEqual([`${window.location.origin}/dash#billing`])
   })
+
+  // Round 2: "already on screen" is decided in ONE canonical form. Each of these
+  // is the URL on screen spelled the way the browser shows it while the router
+  // replays its own normalised spelling (a host that 301s `/docs` → `/docs/`
+  // reloaded forever).
+  for (const [label, url, replay] of [
+    ['a trailing slash the router strips', '/docs/', '/docs'],
+    ['+ vs %20', '/dash?q=a+b', '/dash?q=a%20b'],
+    ['an unencoded slash in the query', '/dash?next=/a/b', '/dash?next=%2Fa%2Fb'],
+    ['a bare flag', '/dash?flag', '/dash?flag='],
+    ['a repeated key', '/dash?a=1&a=2', '/dash?a=2'],
+  ] as const) {
+    test(`the page on screen spelled differently (${label}) is never reloaded`, async () => {
+      const res = await at(url, undefined, (r) => r.replace(replay), html)
+      expect(res.assigned).toEqual([])
+      expect(res.outcome).toMatch(/already on screen/)
+    })
+  }
+
+  test("trailingSlash: 'add' under a base: the page on screen is recognised", async () => {
+    window.history.replaceState(null, '', `${window.location.origin}/app/docs`)
+    const router = createRouter({ routes, mode: 'history', base: '/app', trailingSlash: 'add' }) as RouterInstance
+    const a = observeAssign()
+    const f = stubFetch(html)
+    try {
+      const outcome = await router.replace('/docs/').then(String, (e: unknown) => String(e))
+      expect(a.calls).toEqual([])
+      expect(outcome).toMatch(/already on screen/)
+    } finally {
+      f.restore()
+      a.restore()
+      router.destroy()
+      window.history.replaceState(null, '', '/')
+    }
+  })
+
+  test('the document URL keeps the query exactly as asked for (repeated keys, a bare flag, +)', async () => {
+    const res = await at('/', undefined, (r) => r.push('/dash?a=1&a=2&flag&q=a+b'), refused)
+    expect(res.assigned).toEqual([`${window.location.origin}/dash?a=1&a=2&flag&q=a+b`])
+  })
+
+  test('the belt: one URL is loaded as a document at most once until a data answer arrives', async () => {
+    window.history.replaceState(null, '', '/')
+    const router = createRouter({ routes, mode: 'history' }) as RouterInstance
+    const a = observeAssign()
+    let answer: () => Response = html
+    const f = stubFetch(() => answer())
+    try {
+      await router.push('/dash')
+      // A host that rewrote the URL so the comparison cannot see it is the same
+      // page: the location never shows /dash, and the answer is a page again.
+      const second = await router.push('/dash').then(String, (e: unknown) => String(e))
+      expect(a.calls).toEqual([`${window.location.origin}/dash`])
+      expect(second).toMatch(/just loaded as a document/)
+      // A data answer releases it.
+      answer = () => json({ data: {} })
+      await router.push('/docs')
+      answer = html
+      await router.push('/dash')
+      expect(a.calls).toEqual([`${window.location.origin}/dash`, `${window.location.origin}/dash`])
+    } finally {
+      f.restore()
+      a.restore()
+      router.destroy()
+    }
+  })
 })
+

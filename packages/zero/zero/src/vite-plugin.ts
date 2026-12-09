@@ -55,6 +55,7 @@ function resolveNestedPackage(root: string, name: string): string | undefined {
   if (existsSync(direct)) return direct
   const nested = join(root, 'node_modules', '@pyreon', 'zero', 'node_modules', name)
   if (existsSync(nested)) return nested
+
   return undefined
 }
 import {
@@ -137,6 +138,7 @@ async function ssrLoadModuleQuiet(
 ): Promise<Record<string, unknown>> {
 	return withSilent(() => server.ssrLoadModule(specifier));
 }
+
 const RESOLVED_VIRTUAL_ROUTES_ID = `\0${VIRTUAL_ROUTES_ID}`;
 
 const VIRTUAL_MIDDLEWARE_ID = "virtual:zero/route-middleware";
@@ -185,6 +187,7 @@ export function argvHasPortFlag(argv: readonly string[] = process.argv): boolean
 		if (a !== undefined && (a.startsWith("--port=") || a.startsWith("-p=")))
 			return true;
 	}
+
 	return false;
 }
 
@@ -239,6 +242,7 @@ export function matchesProxyContext(
 			return true;
 		}
 	}
+
 	return false;
 }
 
@@ -448,6 +452,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			const file = id.split("?")[0] as string;
 			const rel = relative(root, file).split(sep).join("/");
 			const out = transformServerActions(code, file, rel, options?.ssr === true);
+
 			return out === null ? null : { code: out, map: null };
 		},
 
@@ -542,7 +547,9 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			// module's file from the id, so editing the route invalidates it.
 			const split = parseRouteExportId(id);
 			if (split !== null) {
-				return routeExportModule(await readFile(split.file, "utf-8"), split.file, split.name);
+				return routeExportModule(await readFile(split.file, "utf-8"), split.file, split.name, {
+					warn: (message) => this.warn(message),
+				});
 			}
 			if (id === RESOLVED_VIRTUAL_ROUTES_ID) return loadRoutesModule(loadOptions?.ssr === true);
 
@@ -739,6 +746,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 									res.statusCode = result.status;
 									res.setHeader("Location", result.to);
 									res.end();
+
 									return;
 								}
 								res.statusCode = result.status;
@@ -755,6 +763,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 									res.statusCode = info.status;
 									res.setHeader("Location", info.url);
 									res.end();
+
 									return;
 								}
 								const error = err instanceof Error ? err : new Error(String(err));
@@ -794,6 +803,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 							},
 							() => next(),
 						);
+
 						return;
 					}
 
@@ -1240,6 +1250,7 @@ function buildSummaryPlugin(context: string): Plugin {
 	// error / silent, like Vite's own build report.
 	// oxlint-disable-next-line no-console
 	let logInfo: (msg: string) => void = (msg) => console.log(msg);
+
 	return {
 		name: "pyreon-zero-build-summary",
 		apply: "build",
@@ -1306,6 +1317,7 @@ export function detectConventionFavicon(root: string = process.cwd()): string | 
 	for (const candidate of ["src/favicon.svg", "src/favicon.png"]) {
 		if (existsSync(join(root, candidate))) return candidate;
 	}
+
 	return null;
 }
 
@@ -1361,6 +1373,7 @@ function hasJsxRouteFile(dir: string): boolean {
 			if (hasJsxRouteFile(`${dir}/${entry.name}`)) return true;
 		} else if (/\.[jt]sx$/.test(entry.name)) return true;
 	}
+
 	return false;
 }
 
@@ -1457,6 +1470,7 @@ async function loadEntryPipelineOptions(
 				}`,
 			);
 		}
+
 		return undefined;
 	}
 }
@@ -1485,6 +1499,7 @@ function toWebRequest(req: IncomingMessage): Request | null {
 		init.body = Readable.toWeb(req) as unknown as ReadableStream<Uint8Array>;
 		init.duplex = "half";
 	}
+
 	return new Request(url.href, init);
 }
 
@@ -1618,6 +1633,7 @@ async function dispatchDevPipeline(
 		if (k !== "content-type" && k !== "set-cookie") res.setHeader(k, v);
 	});
 	if (cookies.length > 0) res.setHeader("set-cookie", cookies);
+
 	return false;
 }
 
@@ -1684,6 +1700,7 @@ async function renderDevActionPage(
 		return new Response(null, { status: result.status, headers });
 	}
 	headers.set("Content-Type", "text/html; charset=utf-8");
+
 	return new Response(result.html, { status: result.status, headers });
 }
 
@@ -1792,6 +1809,7 @@ async function handle404(
 			res.setHeader("Content-Type", "text/html; charset=utf-8");
 			res.setHeader("Content-Length", Buffer.byteLength(result.html));
 			res.end(result.html);
+
 			return true;
 		}
 	} catch {
@@ -1808,6 +1826,7 @@ async function handle404(
 	res.setHeader("Content-Type", "text/html; charset=utf-8");
 	res.setHeader("Content-Length", Buffer.byteLength(html));
 	res.end(html);
+
 	return true;
 }
 
@@ -1837,6 +1856,7 @@ function withoutRouteBase(pathname: string, routeBase: string): string {
 	const base = routeBase.replace(/\/+$/, "");
 	if (!base) return pathname;
 	if (pathname === base) return "/";
+
 	return pathname.startsWith(`${base}/`) ? pathname.slice(base.length) : pathname;
 }
 
@@ -1993,6 +2013,7 @@ async function renderSsr(
 	// FUNCTION replacements — a string replacement interprets `$$` / `$&` /
 	// `$'` / `` $` `` inside the rendered page (see `fillDevTemplate`).
 	const html = fillDevTemplate(template, result);
+
 	return { kind: "html", html, status: result.status };
 }
 
@@ -2051,5 +2072,6 @@ function flattenRoutePatterns(
 			);
 		}
 	}
+
 	return patterns;
 }

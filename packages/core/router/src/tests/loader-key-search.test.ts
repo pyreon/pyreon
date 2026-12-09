@@ -204,6 +204,63 @@ describe('the default loader key is the query parameters the loader read', () =>
     expect(seen).toEqual(['{"a":"1"}', '{"a":"1","utm_source":"x"}'])
   })
 
+  it('a loader that returns ctx.query is keyed on the whole query, and caches a plain copy', async () => {
+    const routes: RouteRecord[] = [home, { path: '/q', component: () => h('p', null, 'q'), loader: async ({ query }) => query }]
+    start(routes, '/')
+    await router!.push('/q?page=1')
+    await router!.push('/q?page=2')
+    await settle()
+    const data = (router as RouterInstance)._loaderData.get(routes[1]!) as Record<string, string>
+    expect(data).toEqual({ page: '2' })
+    expect(structuredClone(data)).toEqual({ page: '2' })
+  })
+
+  it('a read through the view AFTER the loader settled (a getter in the data) drops the entry', async () => {
+    const runs: string[] = []
+    const routes: RouteRecord[] = [
+      home,
+      {
+        path: '/late',
+        component: () => h('p', null, 'late'),
+        loader: async ({ query }) => {
+          runs.push('run')
+          return {
+            get page() {
+              return query.page
+            },
+          }
+        },
+      },
+    ]
+    start(routes, '/')
+    await router!.push('/late?page=1')
+    const first = (router as RouterInstance)._loaderData.get(routes[1]!) as { page: string }
+    expect(first.page).toBe('1') // the late read
+    await router!.push('/late?page=2')
+    await settle()
+    expect(runs).toEqual(['run', 'run'])
+  })
+
+  it('Object.entries / JSON.stringify count as reading the whole query; a spread copy is cloneable', async () => {
+    const seen: string[] = []
+    const routes: RouteRecord[] = [
+      home,
+      {
+        path: '/e',
+        component: () => h('p', null, 'e'),
+        loader: async ({ query }) => {
+          seen.push(JSON.stringify(Object.entries(query)))
+          return structuredClone({ ...query })
+        },
+      },
+    ]
+    start(routes, '/')
+    await router!.push('/e?a=1')
+    await router!.push('/e?a=1&utm_source=x')
+    await settle()
+    expect(seen).toHaveLength(2)
+  })
+
   it('an explicit loaderKey is the override: a key that ignores the query keeps serving the cache', async () => {
     const probe: Probe = { runs: [], mounts: 0, shown: [] }
     start([home, listRoute(probe, { loaderKey: () => 'list' })], '/')

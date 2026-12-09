@@ -7,6 +7,8 @@ import { readFileSync } from 'node:fs'
 import { parseSync } from 'oxc-parser'
 import type { RouteSplitExport } from './route-export-split'
 import { ROUTE_EXPORT_QUERY } from './route-export-split'
+import type { RouteExportName } from './route-export-names'
+import { ROUTE_EXPORT_NAMES } from './route-export-names'
 import { join } from 'node:path'
 import type { FileRoute, RenderMode, RouteFileExports } from './types'
 import { jsStringLiteral } from './codegen-literal'
@@ -80,25 +82,7 @@ export type GetStaticPaths<
 //   _not-found  → alias for _404
 //   (group)     → route group (directory ignored in URL)
 
-/** Names whose top-level export presence we care about. */
-const ROUTE_EXPORT_NAMES = [
-  'loader',
-  'guard',
-  'meta',
-  'renderMode',
-  'hydrate',
-  'error',
-  'middleware',
-  'action',
-  'loaderKey',
-  'gcTime',
-  'getStaticPaths',
-  'revalidate',
-  'og',
-  'validateSearch',
-] as const
-
-type RouteExportName = (typeof ROUTE_EXPORT_NAMES)[number]
+/** Names whose top-level export presence we care about (`route-export-names.ts`). */
 
 /**
  * Detect which optional metadata exports a route file source declares.
@@ -211,12 +195,58 @@ export function detectRouteExports(source: string, filename = 'route.tsx'): Rout
     hasRevalidate: found.has('revalidate'),
     hasOg: found.has('og'),
     hasValidateSearch: found.has('validateSearch'),
+    ...defaultOnlyValidateSearch(found.has('validateSearch'), hasDefault, source, filename, lang),
     readsRequestAuth: READS_REQUEST_AUTH_RE.test(source),
     ...(metaLiteral !== undefined ? { metaLiteral } : {}),
     ...(renderModeLiteral !== undefined ? { renderModeLiteral } : {}),
     hydrateLiteral,
     ...(revalidateLiteral !== undefined ? { revalidateLiteral } : {}),
   }
+}
+
+/** `{ validateSearchInDefault: true }` when `validateSearch` is given only inside the default export. */
+function defaultOnlyValidateSearch(
+  named: boolean,
+  hasDefault: boolean,
+  source: string,
+  filename: string,
+  lang: 'ts' | 'tsx' | 'jsx',
+): { validateSearchInDefault?: true } {
+  return !named && hasDefault && validateSearchInDefault(source, filename, lang) ? { validateSearchInDefault: true } : {}
+}
+
+/**
+ * `validateSearch` as a property of the default export (`export default
+ * definePage({ validateSearch })`) — a shape the router never reads, and the
+ * split cannot take out of the page expression. Only parsed when the word
+ * appears and no named export was found.
+ */
+function validateSearchInDefault(source: string, filename: string, lang: 'ts' | 'tsx' | 'jsx'): boolean {
+  if (!source.includes('validateSearch')) return false
+  let body: AstNode[]
+  try {
+    body = parseSync(filename, source, { sourceType: 'module', lang }).program.body as unknown as AstNode[]
+  } catch {
+    return false
+  }
+  const def = body.find((s) => s.type === 'ExportDefaultDeclaration')
+  if (!def) return false
+  const stack: unknown[] = [def.declaration]
+  while (stack.length > 0) {
+    const n = stack.pop()
+    if (n === null || typeof n !== 'object') continue
+    if (Array.isArray(n)) {
+      for (const x of n) stack.push(x)
+      continue
+    }
+    const o = n as AstNode
+    if (o.type === 'Property' && !o.computed && (o.key as AstNode).type === 'Identifier' && (o.key as AstNode).name === 'validateSearch') {
+      return true
+    }
+    for (const k in o) if (k !== 'type' && k !== 'start' && k !== 'end') stack.push(o[k])
+  }
+
+  return false
 }
 
 /**
@@ -1876,6 +1906,13 @@ export function assertRouteFileShapes(routes: readonly FileRoute[]): void {
             '(an API handler belongs in src/routes/api/*.ts).',
         )
       }
+    }
+    if (exp.validateSearchInDefault) {
+      problems.push(
+        `"${r.filePath}": \`validateSearch\` inside the default export is never read — the router needs it before ` +
+          'the page loads. Export it by name: `export const validateSearch = (raw) => …` (or ' +
+          "`export { validateSearch } from './search-params'`).",
+      )
     }
     if (exp.loaderIsLiteral) {
       problems.push(

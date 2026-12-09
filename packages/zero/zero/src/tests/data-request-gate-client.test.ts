@@ -46,6 +46,8 @@ const cleanups: Array<() => void> = []
 
 afterEach(() => {
   while (cleanups.length > 0) cleanups.pop()!()
+  // The router's document-load belt lives in sessionStorage across a reload.
+  sessionStorage.clear()
 })
 
 async function navigate(handler: (req: Request) => Promise<Response>, to: string, base?: string) {
