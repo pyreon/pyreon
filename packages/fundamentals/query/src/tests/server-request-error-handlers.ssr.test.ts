@@ -11,7 +11,7 @@ import { effect } from '@pyreon/reactivity'
 import { RouterView } from '@pyreon/router'
 import { renderToString } from '@pyreon/runtime-server'
 import type { Middleware } from '@pyreon/server'
-import { createHandler } from '@pyreon/server'
+import { createHandler, currentRequest } from '@pyreon/server'
 import { createServer } from '@pyreon/zero/server'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -64,7 +64,6 @@ const routes = [
 ]
 
 // The page learns its id from its request (no locals: keep it cacheable-neutral).
-import { currentRequest } from '@pyreon/server'
 currentId = () => {
   const r = currentRequest()
 
