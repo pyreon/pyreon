@@ -1,3 +1,4 @@
+import { _ownerDepth } from './batch'
 import { _enterCleanupFrame, _errorHandler, _exitCleanupFrame } from './effect'
 import { _rdSetOwnerReader } from './reactive-devtools'
 export class EffectScope {
@@ -147,13 +148,22 @@ export class EffectScope {
       // `runInScope` callback's): one that throws is reported like any effect
       // error and never stops the rest of the scope's teardown — nor the
       // component unmount around it, which left a `<For>` row on screen.
-      for (const e of this._effects) {
-        try {
-          if (typeof e === 'function') e()
-          else e.dispose()
-        } catch (err) {
-          _errorHandler(err)
+      // What a scope's entries run is user code (cleanups, effects'
+      // cleanups): what it disposes does not count as removed by an owner.
+      // (A framework disposer, tagged `_fw`, keeps the depth it was called in.)
+      const depth = _ownerDepth(0)
+      try {
+        for (const e of this._effects) {
+          _ownerDepth((e as { _fw?: 1 })._fw ? depth : 0)
+          try {
+            if (typeof e === 'function') e()
+            else e.dispose()
+          } catch (err) {
+            _errorHandler(err)
+          }
         }
+      } finally {
+        _ownerDepth(depth)
       }
     }
     this._effects = null

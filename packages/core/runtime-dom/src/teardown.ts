@@ -1,4 +1,5 @@
 import { reportError } from '@pyreon/core'
+import { _ownerDepth } from '@pyreon/reactivity/internal'
 
 /**
  * Run one teardown step that can reach USER code, passing it `arg`: a
@@ -12,6 +13,9 @@ import { reportError } from '@pyreon/core'
  * effect error and left every row on screen, or threw out of a root's unmount.
  */
 export function guardTeardown<A>(fn: (arg: A) => unknown, component: string | null, arg: A): void {
+  // User code: what it disposes is not removed by the owner being torn down,
+  // so an error that watcher holds is still reported (see `_ownerDepth`).
+  const depth = _ownerDepth(0)
   try {
     fn(arg)
   } catch (err) {
@@ -19,6 +23,8 @@ export function guardTeardown<A>(fn: (arg: A) => unknown, component: string | nu
     if (component === null) console.error('[Pyreon] Error in ref callback:', err)
     else console.error(`[Pyreon] Error in onUnmount hook of <${component}>:`, err)
     reportError({ component: component ?? 'ref callback', phase: 'unmount', error: err, timestamp: Date.now() })
+  } finally {
+    _ownerDepth(depth)
   }
 }
 

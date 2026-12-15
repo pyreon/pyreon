@@ -11,7 +11,7 @@
  * stopping a scope, a sibling) leaves its error to be reported as usual.
  */
 import { afterEach, describe, expect, it } from 'vitest'
-import { _ownerTeardown } from '../batch'
+import { _ownerDepth, _ownerTeardown, batch } from '../batch'
 import { _bind, effect, renderEffect, setErrorHandler } from '../effect'
 import { effectScope } from '../scope'
 import { signal } from '../signal'
@@ -42,7 +42,7 @@ function boundary(user: ReturnType<typeof signal<User>>, mountChild: () => () =>
 }
 
 describe('an error from a watcher its owner removes in the same flush', () => {
-  for (const kind of ['renderEffect', '_bind', 'direct updater', 'listener'] as const) {
+  for (const kind of ['renderEffect', '_bind', 'direct updater'] as const) {
     it(`${kind}: the child throws on the value its owner removes it for, and nothing is reported`, () => {
       collect()
       const reported: unknown[] = []
@@ -61,7 +61,7 @@ describe('an error from a watcher its owner removes in the same flush', () => {
         }
         upd()
 
-        return kind === 'direct updater' ? user.direct(upd) : user.subscribe(upd)
+        return user.direct(upd)
       }
       const unmountFirst = child()
       boundary(user, () => unmountFirst)
@@ -101,6 +101,42 @@ describe('an error from a watcher its owner removes in the same flush', () => {
 })
 
 describe('an error from a watcher disposed for any other reason is still reported', () => {
+  it('a subscribe() listener: its error is user code\'s, never dropped, even when an owner teardown unsubscribes it', () => {
+    const user = signal<User>({ email: 'a@x' })
+    const unsub = user.subscribe(() => {
+      void (user.peek() as NonNullable<User>).email
+    })
+    boundary(user, () => unsub)
+    expect(() => user.set(null)).toThrow()
+  })
+
+  it('a watcher that user code disposes inside an owner teardown (the depth is 0 there)', () => {
+    const s = signal(0)
+    const show = signal(true)
+    const dispose = renderEffect(() => {
+      if (s() === 1) throw new Error('unrelated root')
+    })
+    renderEffect(() => {
+      if (!show()) {
+        _ownerTeardown(() => {
+          // what the teardown runs as USER code (an onUnmount, a ref release)
+          const depth = _ownerDepth(0)
+          try {
+            dispose()
+          } finally {
+            _ownerDepth(depth)
+          }
+        })
+      }
+    })
+    expect(() =>
+      batch(() => {
+        s.set(1)
+        show.set(false)
+      }),
+    ).toThrow('unrelated root')
+  })
+
   it('it disposed itself', () => {
     const s = signal(0)
     let dispose: () => void = () => {}

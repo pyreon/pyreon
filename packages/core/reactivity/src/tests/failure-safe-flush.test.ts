@@ -91,17 +91,22 @@ describe('a throw does not end the flush', () => {
     expect(tRuns).toBe(2)
   })
 
-  it('a frozen listener throws once; the write still reaches every other subscriber, and later writes work', () => {
+  it('a frozen listener throws out of the write and leaves nothing queued: later writes work', () => {
+    // (It cannot take its queue flag, so the write throws before queueing it;
+    // subscribers after it in that write are not reached, as before.)
     const s = signal(0)
     s.subscribe(Object.freeze(() => {}))
+    s.subscribe(() => {})
+    expect(() => s.set(1)).toThrow(TypeError)
+    expect(isBatching()).toBe(false)
+    const t = signal(0)
     let runs = 0
     effect(() => {
-      s()
+      t()
       runs++
     })
-    expect(() => s.set(1)).toThrow(TypeError)
+    t.set(1)
     expect(runs).toBe(2)
-    expect(isBatching()).toBe(false)
     // A listener shared by two signals still runs once per batch afterwards.
     const a = signal(0)
     const b = signal(0)

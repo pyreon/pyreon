@@ -128,11 +128,7 @@ const ComputedProto = {
     const self = this as unknown as ComputedFn<unknown>
     if (self._dirty !== 0) {
       // Ensure the value is fresh, linking nothing: `_v` is an untracked read.
-      // (A read reports an evaluation that throws; it does not throw.)
-      const frame = _t.e
-      _t.e = null
-      self()
-      _t.e = frame
+      runUntracked(self)
     }
     return self._value
   },

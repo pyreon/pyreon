@@ -252,10 +252,10 @@ function _subscribe(this: SignalFn<unknown>, listener: () => void): () => void {
   const self = this
   // Promotion-aware disposer (mirrors `_directFn`): a 2nd subscriber may have
   // migrated `listener` out of the inline slot into `_s` before this runs.
-  return () => {
-    _disposed(listener)
-    removeSubscriber(self, listener)
-  }
+  // A listener's error is user code's, never a doomed render's: it is not
+  // dropped when a teardown unsubscribes it (nor would per-function identity
+  // tell which of its subscriptions was removed).
+  return () => removeSubscriber(self, listener)
 }
 
 /**

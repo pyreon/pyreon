@@ -15,6 +15,7 @@ import {
   removeSubscriber,
   runCollect,
   runVerify,
+  runUntracked,
   setInnerEffectCollector,
   type SubscriberHost,
   _t,
@@ -192,18 +193,17 @@ export const _errorHandler: (err: unknown) => void = (err) => {
   // With no tracking frame: a handler that reads a signal (an error-state
   // signal, a logger's config) must not link that read to the run that failed
   // or to whoever was reading the failing computed.
+  // (No `finally`: a handler that throws leaves through a run whose own
+  // `finally` restores the frame it found.)
   const frame = _t.e
   _t.e = null
-  try {
-    // 1. User-set or default direct handler.
-    ;(_userErrorHandler ?? _defaultErrorHandler)(err)
-    // 2. Global telemetry bridge (installed by @pyreon/core's
-    //    registerErrorHandler). Forwards effect errors into reportError so
-    //    Sentry/Datadog wiring captures them alongside component errors.
-    _errorBridge.__pyreon_report_error__?.(err, 'effect')
-  } finally {
-    _t.e = frame
-  }
+  // 1. User-set or default direct handler.
+  ;(_userErrorHandler ?? _defaultErrorHandler)(err)
+  // 2. Global telemetry bridge (installed by @pyreon/core's
+  //    registerErrorHandler). Forwards effect errors into reportError so
+  //    Sentry/Datadog wiring captures them alongside component errors.
+  _errorBridge.__pyreon_report_error__?.(err, 'effect')
+  _t.e = frame
 }
 
 export function setErrorHandler(fn: (err: unknown) => void): void {
@@ -422,10 +422,7 @@ export function effect(
     dispose() {
       // The teardown is not the disposer's code: its reads link to nobody.
       // (`runCleanup` reports what throws; it does not throw.)
-      const frame = _t.e
-      _t.e = null
-      runCleanup()
-      _t.e = frame
+      runUntracked(runCleanup)
       disposed = true
       cleanupLocalDeps(deps, run)
     },
@@ -818,6 +815,8 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
     if (_of.d > 0) _of.l.push(dispose)
   } else {
     // Auto-register with scope so render effects are disposed during teardown
+    // Framework disposal, not user code (see `_ownerDepth` in scope.stop).
+    ;(dispose as { _fw?: 1 })._fw = 1
     _ownerScope()?.add(dispose)
   }
 

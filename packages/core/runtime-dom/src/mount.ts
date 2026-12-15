@@ -110,7 +110,11 @@ if (process.env.NODE_ENV !== 'production') _devScopeIds = new WeakMap()
  * a mount made inside a template bind hands its cleanup to the scope.
  */
 export function ownByScope(cleanup: () => void): void {
-  if (cleanup !== noop && cleanup !== _noopDispose) _currentScope()?.add(cleanup)
+  if (cleanup !== noop && cleanup !== _noopDispose) {
+    // The framework's own disposal (see `_ownerDepth` in reactivity's scope.stop).
+    ;(cleanup as { _fw?: 1 })._fw = 1
+    _currentScope()?.add(cleanup)
+  }
 }
 
 /**

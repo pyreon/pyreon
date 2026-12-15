@@ -247,34 +247,58 @@ const _held: unknown[] = []
  * not link `fn`'s reads to it), and a throw is held like a queued one's.
  */
 export function _runHeld(fn: () => void): void {
-  const frame = _t.e
-  _t.e = null
   try {
-    fn()
+    runUntracked(fn)
   } catch (err) {
-    _held.push(err, fn)
+    hold(err, fn)
   }
-  _t.e = frame
 }
 
 /** The outermost window closes: drain, then report what was held. */
+/**
+ * Hold `err` thrown by watcher `w`: one error per watcher per flush, its first
+ * (a binding that writes what it reads and throws re-runs until MAX_PASSES,
+ * but reports once).
+ */
+function hold(err: unknown, w: unknown): void {
+  if (!_held.includes(w)) _held.push(err, w)
+}
+
 function settle(): void {
   if (recomputeQueue.length > 0 || curEffects.length > 0) {
     // Keep batching active during the flush so cascade notifications enqueue
     // (and dedup) into the same queues instead of firing inline.
     _b.d = 1
-    drainQueuesLocked()
+    // A drain that throws (a throwing `equals`) still reports what this flush
+    // held, here and now: never at a later, unrelated write (or request).
+    try {
+      drainQueuesLocked()
+    } catch (err) {
+      hold(err, settle)
+    }
   }
-  if (_held.length !== 0) {
+  if (_held.length) {
     const held = _held.splice(0)
     let first = -1
-    for (let i = 0; i < held.length; i += 2) {
-      // Dropped: its owner removed the watcher in this flush (`_disposed`).
-      if (held[i + 1] === _held) continue
-      if (first < 0) first = i
-      else _errorHandler(held[i])
+    try {
+      for (let i = 0; i < held.length; i += 2) {
+        if (held[i + 1] !== _held) {
+          if (first < 0) first = i
+          else _errorHandler(held[i])
+        } else if (process.env.NODE_ENV !== 'production') {
+          // Dropped: its boundary removed the watcher in this flush.
+          // oxlint-disable-next-line no-console
+          console.warn(
+            '[Pyreon] An error from a binding was not reported: its boundary removed it in the same update (it ran once more on the value that removes it, e.g. `user()!.email` inside `<Show when={user() !== null}>`). Guard the read (`user()?.email`) if the error is not that. The error:',
+            held[i],
+          )
+        }
+      }
+    } finally {
+      // A throwing error handler does not lose the first error.
+      // oxlint-disable-next-line no-unsafe-finally
+      if (first >= 0) throw held[first]
     }
-    if (first >= 0) throw held[first]
   }
 }
 
@@ -286,6 +310,19 @@ function settle(): void {
  * was about to remove it for (`user()!.email` just before the `<Show>` on
  * `user() !== null` that unmounts it); with the owner done, nothing is wrong.
  */
+/**
+ * @internal Set the owner-teardown depth, returning the previous one. User
+ * cleanup code (`onUnmount`, a ref release, `onCleanup`, an effect's cleanup)
+ * runs with it at 0 and restores it in a `finally`: only what the FRAMEWORK
+ * disposes in a teardown counts as removed by its owner, never what user code
+ * disposes there (a root it stops, a subscription it drops).
+ */
+export function _ownerDepth(d: number): number {
+  const prev = _b.o
+  _b.o = d
+  return prev
+}
+
 export function _ownerTeardown<T>(fn: () => T): T {
   _b.o++
   try {
@@ -302,7 +339,9 @@ export function _ownerTeardown<T>(fn: () => T): T {
  * removed it) its error is reported as usual.
  */
 export function _disposed(w: unknown): void {
-  if (_b.o !== 0) for (let i = 1; i < _held.length; i += 2) if (_held[i] === w) _held[i] = _held
+  // (`hold` keeps one entry per watcher, so its first index is its only one.)
+  const i = _b.o ? _held.indexOf(w) : -1
+  if (i > 0) _held[i] = _held
 }
 
 /**
@@ -379,7 +418,7 @@ function runEffectPass(): void {
       }
       break
     } catch (err) {
-      _held.push(err, cur[at++])
+      hold(err, cur[at++])
     }
   }
   // A single-effect pass (the dominant shape: one write, one effect) empties
@@ -742,23 +781,19 @@ export function enqueuePendingNotification(notify: () => void): void {
     return
   }
   const q = notify as QueuedEffect
-  try {
-    if (q._vg === _b.g) {
-      // Already ran this pass → route to the next pass (cross-pass re-fire,
-      // ErrorBoundary's self-dispatch pattern). `_eq === Next` dedups it.
-      if (q._eq !== EQ.Next) {
-        q._eq = EQ.Next
-        nextEffects.push(q)
-      }
-    } else if (q._eq !== EQ.Cur) {
-      // Fresh effect: `_vg` 0/undefined never equals the monotonic `_b.g`.
-      q._eq = EQ.Cur
-      curEffects.push(q)
+  if (q._vg === _b.g) {
+    // Already ran this pass → route to the next pass (cross-pass re-fire,
+    // ErrorBoundary's self-dispatch pattern). `_eq === Next` dedups it.
+    if (q._eq !== EQ.Next) {
+      q._eq = EQ.Next
+      nextEffects.push(q)
     }
-  } catch (err) {
-    // A frozen listener cannot carry its queue flag: it is not queued, and
-    // the write goes on to its other subscribers.
-    _held.push(err, q)
+  } else if (q._eq !== EQ.Cur) {
+    // Fresh effect: `_vg` 0/undefined never equals the monotonic `_b.g`.
+    // (A frozen listener cannot take the flag: the write throws here, before
+    // the push, so nothing is left queued.)
+    q._eq = EQ.Cur
+    curEffects.push(q)
   }
 }
 
