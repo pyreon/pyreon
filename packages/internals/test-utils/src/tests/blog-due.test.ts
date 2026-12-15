@@ -5,6 +5,7 @@ const post = (name: string, head: string) => ({
   name,
   source: `---\n${head}\n---\n\nBody with date: 2020-01-01\n`,
 })
+
 const NOON = new Date('2026-12-15T12:00:00Z')
 
 describe('blog-due', () => {

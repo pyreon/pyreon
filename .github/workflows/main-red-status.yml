@@ -65,6 +65,7 @@ on:
       - Size Ceiling Status
       - Stacks Bench Smoke
       - Zero Freshness
+      - Publish due blog posts
     types: [completed]
     branches: [main]
 
