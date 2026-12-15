@@ -110,7 +110,10 @@ export async function prefetchLoaderData(
   if (!(await router._approveInitial(path))) return
   // Then warm the route's lazy `validateSearch` (#5085). For the initial
   // path the guards' pipeline has already resolved it (before any guard).
-  await router._resolveValidators(router._resolve(path).matched)
+  // `null` (the common case: nothing to load) is not awaited, so the loaders
+  // start in the same tick as without validators.
+  const validators = router._resolveValidators(router._resolve(path).matched)
+  if (validators !== null) await validators
   const route = router._resolve(path)
   // Use a local AbortController — prefetch is best-effort and must NOT
   // clobber `router._abortController`, which belongs to the active

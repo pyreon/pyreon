@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { prefetchLoaderData } from '../loader'
 import { lazy, lazyValidateSearch, RouterProvider, RouterView, useValidatedSearch } from '../index'
 import { createRouter, setActiveRouter } from '../router'
+import { runServerLoaders } from '../server-loaders'
 import type { RouteRecord, Router, RouterInstance } from '../types'
 import { _lazySearchState } from '../types'
 
@@ -756,6 +757,49 @@ describe('lazyValidateSearch: first-navigation edges', () => {
       expect(outcome).toMatch(/serverData\(\) missing/)
     } finally {
       vi.unstubAllEnvs()
+    }
+  })
+})
+
+// #5092 merged with #5106: the data endpoint's worker runs the route's
+// preparation (its lazy validator) inside the initial navigation, BEFORE the
+// guards, and tells a failed preparation apart from a guard's failure.
+describe('lazyValidateSearch: runServerLoaders', () => {
+  it('the guard sees the validated search and the server loader runs after it', async () => {
+    const { validator } = lazyValidator()
+    const seen: unknown[] = []
+    const serverLoader = vi.fn(async () => ({ ok: true }))
+    router = createRouter({
+      routes: [
+        home,
+        { path: '/r', component: () => null, validateSearch: validator, beforeEnter: (to) => void seen.push({ ...to.search }), serverLoader },
+      ],
+      url: '/r?page=5',
+    })
+    const result = await runServerLoaders(router, '/r?page=5')
+    expect(result).toEqual({ kind: 'data', data: { 0: { ok: true } } })
+    expect(seen).toEqual([{ page: 5 }])
+    expect(serverLoader).toHaveBeenCalledTimes(1)
+  })
+
+  it("a validator chunk that fails is { kind: 'prepareError' }: no guard and no server loader ran", async () => {
+    const { validator } = lazyValidator(1, FAILS_FOR_GOOD)
+    const guard = vi.fn(() => true)
+    const serverLoader = vi.fn(async () => ({ secret: 1 }))
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      router = createRouter({
+        routes: [home, { path: '/r', component: () => null, validateSearch: validator, beforeEnter: guard, serverLoader }],
+        url: '/r?page=5',
+      })
+      fakeTimers()
+      const result = await pastRetries(runServerLoaders(router, '/r?page=5'))
+      expect(result.kind).toBe('prepareError')
+      expect(((result as { error: Error }).error).message).toBe('chunk failed')
+      expect(guard).not.toHaveBeenCalled()
+      expect(serverLoader).not.toHaveBeenCalled()
+    } finally {
+      consoleSpy.mockRestore()
     }
   })
 })

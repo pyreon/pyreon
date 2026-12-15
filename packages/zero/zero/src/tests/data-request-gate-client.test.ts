@@ -74,8 +74,9 @@ describe('a gate redirect on a client navigation is a client redirect', () => {
     expect(res.outcome).toBe('committed')
     expect(res.path).toBe('/login')
     expect(res.query.next).toBe('/dash')
-    // ONE request: the envelope is not a 3xx, so fetch followed nothing.
-    expect(res.fetched).toEqual([dataUrl('/dash')])
+    // ONE request: the envelope is not a 3xx, so fetch followed nothing. It
+    // carries the route the navigation leaves as `from` (#5106).
+    expect(res.fetched).toEqual([`${dataUrl('/dash')}&from=%2F`])
     expect(res.documentLoads).toEqual([])
   })
 

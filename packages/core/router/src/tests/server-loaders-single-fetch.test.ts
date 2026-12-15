@@ -681,7 +681,8 @@ describe('fetchServerLoaderData — the document-load funnel refuses loops and o
       const router = createRouter({ routes, mode: 'history' }) as RouterInstance
       const a = observeAssign()
       const f = stubFetch((url) =>
-        url.includes(encodeURIComponent(at)) ? json({ redirect: { to: other, status: 302 } }) : html(),
+        // Keyed on the TARGET (`path=`): the request also carries `from=`.
+        new URL(url, 'http://x').searchParams.get('path') === at ? json({ redirect: { to: other, status: 302 } }) : html(),
       )
       try {
         const outcome = await router.replace(at).then(String, (e: unknown) => String(e))
@@ -706,7 +707,10 @@ describe('fetchServerLoaderData — the document-load funnel refuses loops and o
       window.history.replaceState(null, '', `${base}/dash`)
       const router = createRouter({ routes, mode: 'history', base }) as RouterInstance
       const a = observeAssign()
-      const f = stubFetch((url) => (url.includes('%2Fdash') ? json({ redirect: { to: '/docs', status: 302 } }) : html()))
+      // Keyed on the TARGET (`path=`): the request also carries `from=`.
+      const f = stubFetch((url) =>
+        new URL(url, 'http://x').searchParams.get('path') === '/dash' ? json({ redirect: { to: '/docs', status: 302 } }) : html(),
+      )
       try {
         await router.replace('/dash').catch(() => {})
         return a.calls
