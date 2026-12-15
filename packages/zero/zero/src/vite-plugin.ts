@@ -7,6 +7,7 @@ import { transformServerActions } from './actions-transform'
 import { innerBuildActiveInProcess, innerBuildFlagSet } from './build-flags'
 import { term } from '@pyreon/ansi'
 import { devOverlayDisabled } from "./dev-overlay-env";
+import { declareDevParity } from "./dev-parity";
 import { applyResponseHooks, claimResponseHooks, recordResponseError } from "./response-hooks";
 import { _privateHeaders } from "@pyreon/runtime-server/internal";
 import { _localsCarryVisitorData, _newLocals } from "@pyreon/server/internal";
@@ -727,6 +728,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 						).then(
 							(result) => {
 								if (result === null) return next();
+								if (result.kind === "guardNotFound") return endGuardNotFound(res);
 								if (result.kind === "redirect") {
 									// Loader-thrown `redirect()` — real HTTP redirect, same
 									// contract as the production handler (302/307/308 +
@@ -1108,6 +1110,12 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 	// recover it via `getZeroPluginConfig(plugin)` without us hanging a
 	// `_`-prefixed property off the public Plugin object.
 	zeroPluginConfigMap.set(mainPlugin, userConfig);
+	// Its dev middleware runs the production request pipeline
+	// (`createRequestPipeline`, which `createServer` runs too) and the page
+	// render: nothing there is dev-only.
+	declareDevParity(mainPlugin, {
+		runtime: "createRequestPipeline",
+	});
 
 	// Each render mode auto-wires its build-time companion plugin:
 	//   - `ssg` → ssgPlugin (prerender every path to dist/<path>/index.html)
@@ -1684,6 +1692,12 @@ async function renderDevActionPage(
 	const headers = new Headers(state?.headers);
 	if (state !== undefined && localsMarkPage(state.locals)) _privateHeaders(headers);
 	if (result === null) return new Response("Not Found", { status: 404, headers });
+	if (result.kind === "guardNotFound") {
+		return new Response("Not Found", {
+			status: 404,
+			headers: { "Content-Type": "text/plain", "Cache-Control": "private, no-store" },
+		});
+	}
 	if (result.kind === "redirect") {
 		headers.set("Location", result.to);
 		return new Response(null, { status: result.status, headers });
@@ -1871,6 +1885,7 @@ async function renderSsr(
 ): Promise<
 	| { kind: "html"; html: string; status: number }
 	| { kind: "redirect"; to: string; status: number }
+	| { kind: "guardNotFound" }
 	| null
 > {
 	const routesMod = await ssrLoadModuleQuiet(server, VIRTUAL_ROUTES_ID);
@@ -1989,6 +2004,9 @@ async function renderSsr(
 	}
 
 	if (result.kind === "unmatched") return null;
+	// A guard's or route middleware's `notFound()` (caught in renderPage's
+	// preload step): the production handler's bare 404.
+	if (result.kind === "guardNotFound") return { kind: "guardNotFound" };
 	if (result.kind === "redirect") {
 		// Surface the loader-thrown `redirect()` AS DATA — the dev middleware
 		// (the caller) converts it to a real HTTP Location response, exactly
@@ -2004,6 +2022,18 @@ async function renderSsr(
 	const html = fillDevTemplate(template, result);
 
 	return { kind: "html", html, status: result.status };
+}
+
+/**
+ * A guard's or route middleware's `notFound()` (renderPage's
+ * `{ kind: 'guardNotFound' }`): the same bare answer as production
+ * (`createHandler`), never cached.
+ */
+function endGuardNotFound(res: import("node:http").ServerResponse): void {
+	res.statusCode = 404;
+	res.setHeader("Content-Type", "text/plain");
+	res.setHeader("Cache-Control", "private, no-store");
+	res.end("Not Found");
 }
 
 /**

@@ -87,6 +87,7 @@ import {
   parseAntiPatterns,
 } from './anti-patterns'
 import { API_REFERENCE } from './api-reference'
+import { buildApiLookup, normalizeApiPackage } from './api-lookup'
 import { buildErrorDossier, parseErrorReport } from './explain-error'
 import { explainReactivity } from './explain-reactivity'
 import {
@@ -111,6 +112,7 @@ import {
 import { enrichDiagnosis, formatEnrichedDiagnosis } from './diagnose-enrich'
 import { describeUnreadable, fenceNote, prepareSnippet } from './snippet-input'
 import { generateContext, type ProjectContext } from './project-scanner'
+import { renderMcpInstructions } from '@pyreon/ai-guidance'
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // Server setup — exported as a factory so tests can stand up a server with an
@@ -127,46 +129,66 @@ function relativeToCwd(abs: string, cwd: string): string {
 }
 
 export function createServer(): McpServer {
-  const server = new McpServer({
-    name: 'pyreon',
-    version: packageJson.version,
-  })
+  const server = new McpServer(
+    { name: 'pyreon', version: packageJson.version },
+    // Sent once per session: the core rules plus which tool to reach for. The
+    // text is `@pyreon/ai-guidance`'s — the same source as the AGENTS.md /
+    // CLAUDE.md files `create-zero` and `create-multiplatform` scaffold.
+    { instructions: renderMcpInstructions() },
+  )
 
   // Project context cache is per-server-instance so the test server and the
   // prod server do not share state.
   let cachedContext: ProjectContext | null = null
   let contextCwd = process.cwd()
 
+  const apiLookup = buildApiLookup(API_REFERENCE)
+
   function getContext(): ProjectContext {
     if (!cachedContext || contextCwd !== process.cwd()) {
       contextCwd = process.cwd()
       cachedContext = generateContext(contextCwd)
     }
+
     return cachedContext
   }
+
+  // Every tool only reads (the project, git, the bundled docs) and answers in
+  // text: nothing is written and nothing leaves the machine. Descriptions are
+  // written for an assistant choosing WHICH tool to call, and kept short —
+  // `tools/list` is paid on every session (`token-budget.test.ts`).
+  // `tool-descriptions.test.ts` fails if a tool or an input lacks one.
+  // `idempotentHint` is left out: it only means something for a tool that is
+  // NOT read-only (MCP spec), and costs tokens on every tool.
+  const READ_ONLY = { readOnlyHint: true, openWorldHint: false } as const
+  const SNIPPET = (what: string) => z.string().describe(`${what}; a wrapping markdown fence is stripped.`)
+  const SNIPPET_FILENAME = (fallback: string) =>
+    z.string().optional().describe(`Its file name; picks the parser. Default ${fallback}.`)
 
   // ═══════════════════════════════════════════════════════════════════════════════
   // Tool: get_api
   // ═══════════════════════════════════════════════════════════════════════════════
 
-  server.tool(
+  server.registerTool(
   'get_api',
   {
-    package: z.string(),
-    symbol: z.string(),
+    title: 'Look up a Pyreon API',
+    description:
+      'Signature, usage example, notes and common mistakes of one exported @pyreon/* symbol, from the reference generated out of the package manifests. Call it before using an API you are not sure of instead of guessing. An unknown symbol returns near matches.',
+    inputSchema: {
+      package: z.string().describe('Package name without the @pyreon/ scope, e.g. "router", "core", "query".'),
+      symbol: z.string().describe('Exported symbol, e.g. "useLoaderData".'),
+    },
+    annotations: READ_ONLY,
   },
   async ({ package: pkg, symbol }) => {
-    const key = `${pkg}/${symbol}`
-    const entry = API_REFERENCE[key]
+    const found = apiLookup.find(pkg, symbol)
 
-    if (!entry) {
-      const allKeys = Object.keys(API_REFERENCE)
-      const suggestions = allKeys
-        .filter((k) => k.toLowerCase().includes(symbol.toLowerCase()))
-        .slice(0, 5)
+    if (!found) {
+      const suggestions = apiLookup.suggest(pkg, symbol)
 
       return textResult(
-        `Symbol '${symbol}' not found in @pyreon/${pkg}.\n\n${
+        `Symbol '${symbol}' not found in @pyreon/${normalizeApiPackage(pkg)}.\n\n${
           suggestions.length > 0
             ? `Did you mean one of these?\n${suggestions.map((s) => `  - ${s}`).join('\n')}`
             : 'No similar symbols found.'
@@ -174,8 +196,17 @@ export function createServer(): McpServer {
       )
     }
 
+    const entry = found.entry
+    // A combined entry (`router/notFound / NotFoundBoundary`) is titled with
+    // everything it documents, so the reader knows why the others appear. The
+    // package comes from the entry, not the request (`@pyreon/router` printed
+    // `@pyreon/@pyreon/router`).
+    const slash = found.key.indexOf('/')
+    const entryPkg = found.key.slice(0, slash)
+    const title = found.key.slice(slash + 1)
+
     return textResult(
-      `## @pyreon/${pkg} — ${symbol}\n\n**Signature:**\n\`\`\`typescript\n${entry.signature}\n\`\`\`\n\n**Usage:**\n\`\`\`typescript\n${entry.example}\n\`\`\`\n\n${entry.notes ? `**Notes:** ${entry.notes}\n\n` : ''}${entry.mistakes ? `**Common mistakes:**\n${entry.mistakes}\n` : ''}`,
+      `## @pyreon/${entryPkg} — ${title}\n\n**Signature:**\n\`\`\`typescript\n${entry.signature}\n\`\`\`\n\n**Usage:**\n\`\`\`typescript\n${entry.example}\n\`\`\`\n\n${entry.notes ? `**Notes:** ${entry.notes}\n\n` : ''}${entry.mistakes ? `**Common mistakes:**\n${entry.mistakes}\n` : ''}`,
     )
   },
 )
@@ -184,11 +215,14 @@ export function createServer(): McpServer {
 // Tool: validate
 // ═══════════════════════════════════════════════════════════════════════════════
 
-server.tool(
+server.registerTool(
   'validate',
   {
-    code: z.string(),
-    filename: z.string().optional(),
+    title: 'Check Pyreon code for mistakes',
+    description:
+      'Static check for Pyreon misuse (destructured props, early returns, sig(v) as a write, <For> without by, …), React habits and, with @pyreon/primitives imports, native-build hazards. Run it on every component you write or change. Returns issues with line and fix, or a pass; no type-check.',
+    inputSchema: { code: SNIPPET('Code to check'), filename: SNIPPET_FILENAME('snippet.tsx') },
+    annotations: READ_ONLY,
   },
   async ({ code, filename }) => {
     // Run both detectors. The React detector flags "coming from React"
@@ -265,11 +299,14 @@ server.tool(
 // Tool: explain_reactivity
 // ═══════════════════════════════════════════════════════════════════════════════
 
-server.tool(
+server.registerTool(
   'explain_reactivity',
   {
-    code: z.string(),
-    filename: z.string().optional(),
+    title: 'Show what the compiler makes reactive',
+    description:
+      "The compiler's verdict on every JSX expression in a snippet — live (updates when its signals change), static (read once at mount) or hoisted — plus the reactivity footguns validate reports. Use it when unsure whether a value will update; use validate for a plain pass/fail.",
+    inputSchema: { code: SNIPPET('Code to analyse'), filename: SNIPPET_FILENAME('snippet.tsx') },
+    annotations: READ_ONLY,
   },
   async ({ code, filename }) => {
     // The compiler ALREADY decides, per expression, whether code is reactive
@@ -293,11 +330,14 @@ server.tool(
 // Tool: migrate_react
 // ═══════════════════════════════════════════════════════════════════════════════
 
-server.tool(
+server.registerTool(
   'migrate_react',
   {
-    code: z.string(),
-    filename: z.string().optional(),
+    title: 'Convert React code to Pyreon',
+    description:
+      'Rewrites React code as idiomatic Pyreon (useState→signal, useEffect→effect, className→class, …) and lists what still needs a manual fix, re-checked with the validate detectors. Returns the migrated code as text; nothing is written to disk.',
+    inputSchema: { code: SNIPPET('React source to convert'), filename: SNIPPET_FILENAME('component.tsx') },
+    annotations: READ_ONLY,
   },
   async ({ code, filename }) => {
     const fname = filename ?? 'component.tsx'
@@ -340,11 +380,14 @@ server.tool(
 // Tool: migrate_pyreon
 // ═══════════════════════════════════════════════════════════════════════════════
 
-server.tool(
+server.registerTool(
   'migrate_pyreon',
   {
-    code: z.string(),
-    filename: z.string().optional(),
+    title: 'Auto-fix Pyreon mistakes',
+    description:
+      'Applies the mechanically safe fixes (sig(v)→sig.set(v), <For key>→<For by>, redundant `as unknown as VNodeChild` casts) and lists every other detected footgun for a manual fix. Returns the code as text; running it twice changes nothing more.',
+    inputSchema: { code: SNIPPET('Pyreon source to fix'), filename: SNIPPET_FILENAME('component.tsx') },
+    annotations: READ_ONLY,
   },
   async ({ code, filename }) => {
     // The Pyreon → correct-Pyreon codemod (parallel to `migrate_react`). It
@@ -381,31 +424,33 @@ server.tool(
 // Tool: diagnose
 // ═══════════════════════════════════════════════════════════════════════════════
 
-server.tool(
+server.registerTool(
   'diagnose',
   {
-    // Terse `.describe()` by design: schema descriptions ship in the
-    // `tools/list` payload every consumer pays on every session. The
-    // full param semantics live in the manifest (served on demand via
-    // get_api / mcp_overview), not here. See PR: mcp token slim.
-    error: z.string().describe('Error message / stack.'),
-    componentSource: z
-      .string()
-      .optional()
-      .describe('Failing component source — enables static-detector enrichment.'),
-    filename: z.string().optional().describe('Filename for path-sensitive detectors.'),
-    reactiveTrace: z
-      .array(
-        z.object({
-          name: z.string().optional(),
-          prev: z.string(),
-          next: z.string(),
-          timestamp: z.number(),
-        }),
-      )
-      .optional()
-      .describe('ErrorContext.reactiveTrace from @pyreon/core — causal signal-write run-up.'),
-    phase: z.string().optional().describe('Lifecycle phase (setup/render/mount/unmount/effect).'),
+    title: 'Explain a Pyreon error',
+    description:
+      "Matches an error message or stack against Pyreon's error catalog and returns the cause and fix; with the failing component's source it also runs the static detectors on it. For a full ErrorContext report with a reactive trace, explain_error gives a richer dossier.",
+    annotations: READ_ONLY,
+    inputSchema: {
+      error: z.string().describe('The error message or stack trace.'),
+      componentSource: z
+        .string()
+        .optional()
+        .describe('Source of the failing component; enables the static detectors.'),
+      filename: z.string().optional().describe('File name of componentSource, for path-sensitive detectors.'),
+      reactiveTrace: z
+        .array(
+          z.object({
+            name: z.string().optional(),
+            prev: z.string(),
+            next: z.string(),
+            timestamp: z.number(),
+          }),
+        )
+        .optional()
+        .describe('ErrorContext.reactiveTrace from @pyreon/core: the signal writes that led up to the error.'),
+      phase: z.string().optional().describe('Lifecycle phase: setup, render, mount, unmount or effect.'),
+    },
   },
   async ({ error, componentSource, filename, reactiveTrace, phase }) => {
     // Anti-pattern catalog is the bridge from a detector hit to its
@@ -419,6 +464,7 @@ server.tool(
       { error, componentSource, filename, reactiveTrace, phase },
       { diagnoseError, detectPyreonPatterns, antiPatterns },
     )
+
     return textResult(formatEnrichedDiagnosis({ error }, enriched))
   },
 )
@@ -440,20 +486,28 @@ server.tool(
 // dependency, no autonomy). It is the sound, distinctive core of
 // "AI-native self-healing" — self-EXPLAINING, not autonomous-repairing.
 
-server.tool(
+server.registerTool(
   'explain_error',
   {
-    /**
-     * JSON of an `ErrorContext`-shaped report. Minimal shape:
-     * `{ "error": "msg" | { message, name, stack }, "phase"?,
-     *    "component"?, "props"?, "reactiveTrace"?: [{name,prev,next,timestamp}] }`.
-     * The `reactiveTrace` is the high-signal field — capture it via
-     * `registerErrorHandler(ctx => …)` in dev (it is `undefined` in prod
-     * by design).
-     */
-    report: z.string(),
-    /** Optional raw source of the failing component — enables static anti-pattern detection. */
-    componentSource: z.string().optional(),
+    title: 'Build a failure dossier from an error report',
+    description:
+      'From a full error report (JSON of a @pyreon/core ErrorContext, captured in dev with registerErrorHandler): the signal writes that led to the error, heuristic findings, detector hits on the component source and matching anti-pattern entries. For a bare message, diagnose is enough.',
+    annotations: READ_ONLY,
+    inputSchema: {
+      /**
+       * JSON of an `ErrorContext`-shaped report. Minimal shape:
+       * `{ "error": "msg" | { message, name, stack }, "phase"?,
+       *    "component"?, "props"?, "reactiveTrace"?: [{name,prev,next,timestamp}] }`.
+       * The `reactiveTrace` is the high-signal field — capture it via
+       * `registerErrorHandler(ctx => …)` in dev (it is `undefined` in prod
+       * by design).
+       */
+      report: z
+        .string()
+        .describe('JSON with at least `error` (a string or {message, name, stack}); optional phase, component, props, reactiveTrace.'),
+      /** Optional raw source of the failing component — enables static anti-pattern detection. */
+      componentSource: z.string().optional().describe('Source of the failing component; enables the static detectors.'),
+    },
   },
   async ({ report, componentSource }) => {
     const parsed = parseErrorReport(report)
@@ -471,6 +525,7 @@ server.tool(
     const dossierOpts: Parameters<typeof buildErrorDossier>[1] = {}
     if (componentSource !== undefined) dossierOpts.componentSource = componentSource
     if (antiPatterns !== undefined) dossierOpts.antiPatterns = antiPatterns
+
     return textResult(buildErrorDossier(parsed, dossierOpts))
   },
 )
@@ -479,7 +534,15 @@ server.tool(
 // Tool: get_routes
 // ═══════════════════════════════════════════════════════════════════════════════
 
-server.tool('get_routes', {}, async () => {
+server.registerTool(
+  'get_routes',
+  {
+    title: "List the project's routes",
+    description:
+      'Routes of the project in the current directory — file-based (src/routes) or a createRouter routes array — with params and whether each has a loader, guard or name. Use it to find which file serves a URL.',
+    annotations: READ_ONLY,
+  },
+  async () => {
   const ctx = getContext()
 
   if (ctx.routes.length === 0) {
@@ -504,13 +567,22 @@ server.tool('get_routes', {}, async () => {
     .join('\n')
 
   return textResult(`**Routes (${ctx.routes.length}):**\n\n${routeTable}`)
-})
+  },
+)
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // Tool: get_components
 // ═══════════════════════════════════════════════════════════════════════════════
 
-server.tool('get_components', {}, async () => {
+server.registerTool(
+  'get_components',
+  {
+    title: "List the project's components",
+    description:
+      'Components found in the current project, each with its file, its props and the signals it creates. Use it to find an existing component before writing a new one.',
+    annotations: READ_ONLY,
+  },
+  async () => {
   const ctx = getContext()
 
   if (ctx.components.length === 0) {
@@ -531,16 +603,21 @@ server.tool('get_components', {}, async () => {
     .join('\n')
 
   return textResult(`**Components (${ctx.components.length}):**\n\n${compList}`)
-})
+  },
+)
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // Tool: get_content_collection
 // ═══════════════════════════════════════════════════════════════════════════════
 
-server.tool(
+server.registerTool(
   'get_content_collection',
   {
-    name: z.string().optional(),
+    title: 'List content collections',
+    description:
+      "The project's @pyreon/zero-content collections, or one collection's entries (slug, title, file) when name is given. Needs a content.config.{ts,mts,js,mjs}.",
+    inputSchema: { name: z.string().optional().describe('Collection name. Omit to list every collection.') },
+    annotations: READ_ONLY,
   },
   async ({ name }) => {
     const cwd = process.cwd()
@@ -555,6 +632,7 @@ server.tool(
           )
         }
         const names = all.map((c) => c.name).join(', ')
+
         return textResult(
           `Collection \`${name}\` not found. Known collections: ${names}`,
         )
@@ -571,6 +649,7 @@ server.tool(
             `- \`${e.slug || '(index)'}\` — ${e.title ?? '*(missing title)*'} (\`${e.relPath}\`)`,
         )
         .join('\n')
+
       return textResult(
         `${header}\n\n${meta}\n\n## Entries\n\n${rows || '*(no markdown entries found)*'}`,
       )
@@ -589,6 +668,7 @@ server.tool(
           `- \`${c.name}\` (${c.type}) — ${c.entries.length} entr${c.entries.length === 1 ? 'y' : 'ies'} at \`${relativeToCwd(c.contentDir, cwd)}\``,
       )
       .join('\n')
+
     return textResult(`# Content collections (${all.length})\n\n${rows}`)
   },
 )
@@ -597,11 +677,17 @@ server.tool(
 // Tool: get_content_entry
 // ═══════════════════════════════════════════════════════════════════════════════
 
-server.tool(
+server.registerTool(
   'get_content_entry',
   {
-    collection: z.string(),
-    slug: z.string(),
+    title: 'Read one content entry',
+    description:
+      "One content entry's frontmatter and heading outline (not its body), or the nearest slugs when it does not exist.",
+    inputSchema: {
+      collection: z.string().describe('Collection name, as get_content_collection lists it.'),
+      slug: z.string().describe('Entry slug, as get_content_collection lists it.'),
+    },
+    annotations: READ_ONLY,
   },
   async ({ collection, slug }) => {
     const cwd = process.cwd()
@@ -616,6 +702,7 @@ server.tool(
           )
         }
         const names = all.map((cc) => cc.name).join(', ')
+
         return textResult(
           `Collection \`${collection}\` not found. Known collections: ${names}`,
         )
@@ -625,6 +712,7 @@ server.tool(
         .slice(0, 5)
         .map((e) => `  - \`${e.slug}\``)
         .join('\n')
+
       return textResult(
         `Entry \`${collection}/${slug}\` not found.${
           close ? `\n\nNearest matches:\n${close}` : ''
@@ -637,6 +725,7 @@ server.tool(
     const fmRows = Object.entries(entry.frontmatter)
       .map(([k, v]) => `- **${k}**: ${v}`)
       .join('\n')
+
     return textResult(
       [
         `# \`${collection}/${entry.slug || '(index)'}\``,
@@ -661,9 +750,14 @@ server.tool(
 // Tool: get_browser_smoke_status
 // ═══════════════════════════════════════════════════════════════════════════════
 
-server.tool(
+server.registerTool(
   'get_browser_smoke_status',
-  {},
+  {
+    title: 'Browser-test coverage (Pyreon monorepo)',
+    description:
+      'For the Pyreon monorepo itself: which packages listed in .agents/rules/browser-packages.json have a *.browser.test.* file. In any other project it returns a notice.',
+    annotations: READ_ONLY,
+  },
   async () => {
     // Walks the current project, reports which browser-categorized
     // packages have at least one `*.browser.test.{ts,tsx}` file.
@@ -737,6 +831,7 @@ server.tool(
         }
         if (/\.browser\.test\.(?:ts|tsx)$/.test(name)) return true
       }
+
       return false
     }
 
@@ -815,6 +910,7 @@ server.tool(
       parts.push(`? Listed in browser-packages.json but not found in this repo (${unknown.length}):`)
       for (const n of unknown) parts.push(`  - ${n}`)
     }
+
     return textResult(parts.join('\n'))
   },
 )
@@ -823,13 +919,19 @@ server.tool(
   // Tool: get_atlas_catalog — serves the verified component catalog
   // ═══════════════════════════════════════════════════════════════════════════════
 
-  server.tool(
+  server.registerTool(
     'get_atlas_catalog',
     {
-      tag: z
-        .string()
-        .optional()
-        .describe('Only components carrying this tag. Omit for the whole catalog.'),
+      title: 'List design-system components (atlas)',
+      description:
+        'The component catalog `atlas scan` generated for this project: every component with its props, tags and scenarios. Use it before using or changing a design-system component; when the catalog is missing it says how to generate it.',
+      annotations: READ_ONLY,
+      inputSchema: {
+        tag: z
+          .string()
+          .optional()
+          .describe('Only components carrying this tag. Omit for the whole catalog.'),
+      },
     },
     async ({ tag }) => {
       // `atlas scan` generated this catalog and, until now, nothing served it —
@@ -844,6 +946,7 @@ server.tool(
                 'Re-run `atlas scan`.',
         )
       }
+
       return textResult(renderCatalogIndex(loaded.catalog, tag))
     },
   )
@@ -852,10 +955,13 @@ server.tool(
   // Tool: get_atlas_component — prescriptive usage for ONE component
   // ═══════════════════════════════════════════════════════════════════════════════
 
-  server.tool(
+  server.registerTool(
     'get_atlas_component',
     {
-      name: z.string().describe('Component name exactly as it appears in the catalog.'),
+      title: 'One design-system component (atlas)',
+      description: "One atlas catalog component's exact props, allowed values and scenarios.",
+      inputSchema: { name: z.string().describe('Component name exactly as it appears in the catalog.') },
+      annotations: READ_ONLY,
     },
     async ({ name }) => {
       const loaded = loadCatalog(process.cwd())
@@ -867,6 +973,7 @@ server.tool(
                 'Re-run `atlas scan`.',
         )
       }
+
       return textResult(renderComponent(loaded.catalog, name))
     },
   )
@@ -875,15 +982,21 @@ server.tool(
   // Tool: get_dependency_fabric — the workspace graph `loom scan` produces
   // ═══════════════════════════════════════════════════════════════════════════════
 
-  server.tool(
+  server.registerTool(
     'get_dependency_fabric',
     {
-      package: z
-        .string()
-        .optional()
-        .describe(
-          'A workspace package name. Omit for the whole-fabric overview (shape, cycles, gating findings, blast-radius ranking).',
-        ),
+      title: 'Workspace dependency graph (loom)',
+      description:
+        "The workspace graph `loom scan` wrote (loom-report.json): its shape, cycles, findings and blast-radius ranking, or one package's dependents and dependencies. Use it before changing a shared package.",
+      annotations: READ_ONLY,
+      inputSchema: {
+        package: z
+          .string()
+          .optional()
+          .describe(
+            'A workspace package name. Omit for the whole-fabric overview (shape, cycles, gating findings, blast-radius ranking).',
+          ),
+      },
     },
     async ({ package: pkgName }) => {
       // `loom scan` wrote this graph and nothing served it: an agent asked
@@ -896,6 +1009,7 @@ server.tool(
             : `Found loom-report.json but could not read it${loaded.detail ? `: ${loaded.detail}` : ''}. Re-run \`loom scan\`.`,
         )
       }
+
       return textResult(
         pkgName
           ? renderPackageFabric(loaded.report, pkgName, loaded.ageDays)
@@ -916,14 +1030,20 @@ server.tool(
         : `Could not read the generated client${detail ? `: ${detail}` : ''}.`,
     )
 
-  server.tool(
+  server.registerTool(
     'get_api_client',
     {
-      search: z.string().optional().describe('Only operations whose id, path or summary contains this. Omit for everything.'),
-      path: z
-        .string()
-        .optional()
-        .describe('The generated directory or its api-surface.json. Omit to search under the current directory.'),
+      title: 'Generated API client index (lathe)',
+      description:
+        'Every operation and model of the API client `lathe generate` wrote (its api-surface.json), with the generated symbols to call. Use it instead of guessing hook or function names.',
+      annotations: READ_ONLY,
+      inputSchema: {
+        search: z.string().optional().describe('Only operations whose id, path or summary contains this. Omit for everything.'),
+        path: z
+          .string()
+          .optional()
+          .describe('The generated directory or its api-surface.json. Omit to search under the current directory.'),
+      },
     },
     async ({ search, path }) => {
       // `lathe generate` records every operation, model and generated symbol in
@@ -934,14 +1054,19 @@ server.tool(
     },
   )
 
-  server.tool(
+  server.registerTool(
     'get_api_operation',
     {
-      operation: z.string().describe('The generated operation name (the endpoint export), e.g. `getPetById`.'),
-      path: z
-        .string()
-        .optional()
-        .describe('The generated directory or its api-surface.json. Omit to search under the current directory.'),
+      title: 'One generated API operation (lathe)',
+      description: "One generated operation's typed signature, the models it uses and example calls.",
+      annotations: READ_ONLY,
+      inputSchema: {
+        operation: z.string().describe('The generated operation name (the endpoint export), e.g. `getPetById`.'),
+        path: z
+          .string()
+          .optional()
+          .describe('The generated directory or its api-surface.json. Omit to search under the current directory.'),
+      },
     },
     async ({ operation, path }) => {
       const loaded = loadSurfaces(process.cwd(), path)
@@ -950,16 +1075,22 @@ server.tool(
     },
   )
 
-  server.tool(
+  server.registerTool(
     'explain_api_diff',
     {
-      before: z
-        .string()
-        .describe('The BEFORE side: a spec, an api-surface.json, or `<git-rev>:<path>` (e.g. `main:openapi.yaml`).'),
-      after: z
-        .string()
-        .optional()
-        .describe('The AFTER side, same forms. Omit to use the generated client found under the current directory.'),
+      title: 'Explain an API contract change (lathe)',
+      description:
+        'The client-contract diff between two API specs or generated surfaces, breaking changes first, with what to check in calling code. Reads files or git revisions; changes nothing.',
+      annotations: READ_ONLY,
+      inputSchema: {
+        before: z
+          .string()
+          .describe('The BEFORE side: a spec, an api-surface.json, or `<git-rev>:<path>` (e.g. `main:openapi.yaml`).'),
+        after: z
+          .string()
+          .optional()
+          .describe('The AFTER side, same forms. Omit to use the generated client found under the current directory.'),
+      },
     },
     async ({ before, after }) => {
       const cwd = process.cwd()
@@ -994,6 +1125,7 @@ server.tool(
           readContractSide(read(before), before).surface,
           readContractSide(read(afterPath), afterPath).surface,
         )
+
         return textResult(renderDiffExplanation(renderContractDiff(diff, 'markdown'), diff.changes))
       } catch (err) {
         return textResult(`Could not compute the diff: ${(err as Error).message}`)
@@ -1005,13 +1137,14 @@ server.tool(
   // Tool: get_pattern — serves docs/patterns/<name>.md
   // ═══════════════════════════════════════════════════════════════════════════════
 
-  server.tool(
+  server.registerTool(
     'get_pattern',
     {
-      name: z
-        .string()
-        .optional()
-        .describe('Pattern slug. Omit to list available patterns.'),
+      title: 'How-to recipe from the Pyreon docs',
+      description:
+        "A 'how do I do X in Pyreon' pattern (data fetching, forms, keyed lists, event listeners, …) as its full markdown, or the list of patterns when no name is given.",
+      inputSchema: { name: z.string().optional().describe('Pattern slug, e.g. "data-fetching". Omit to list them.') },
+      annotations: READ_ONLY,
     },
     async ({ name }) => {
       const registry = loadPatternRegistryWithFallback()
@@ -1025,6 +1158,7 @@ server.tool(
         suggestions.length > 0
           ? `Did you mean one of these?\n${suggestions.map((s) => `  - ${s}`).join('\n')}\n\nOr call get_pattern() with no arg to see the full list.`
           : 'Call get_pattern() with no arg to see available patterns.'
+
       return textResult(`Pattern "${name}" not found.\n\n${suggestText}`)
     },
   )
@@ -1033,34 +1167,40 @@ server.tool(
   // Tool: get_anti_patterns — parses .agents/rules/anti-patterns.md
   // ═══════════════════════════════════════════════════════════════════════════════
 
-  server.tool(
+  server.registerTool(
     'get_anti_patterns',
     {
-      // Derived from ANTI_PATTERN_CATEGORIES (the same map `parseAntiPatterns`
-      // uses) rather than hand-listed — a hand-listed enum drifted silently:
-      // it shipped with only 8 of the 15 real categories (missing islands,
-      // ssr, ssg, bundling, build, ci, best-practices, library-api), so
-      // `{ category: 'islands' }` failed zod validation for the catalog's
-      // entire lifetime. See patterns-server.test.ts "accepts EVERY real
-      // category (zod enum parity with ANTI_PATTERN_CATEGORIES)".
-      category: z
-        .enum([...ANTI_PATTERN_CATEGORIES, 'all'])
-        .optional()
-        .describe('Full bodies for one category. Omit for the compact index.'),
-      name: z
-        .string()
-        .optional()
-        .describe('Full body of the entry whose title contains this (case-insensitive).'),
-      full: z
-        .boolean()
-        .optional()
-        .describe('Entire catalog (many tens of thousands of tokens). Default is the compact index.'),
-      page: z
-        .number()
-        .int()
-        .positive()
-        .optional()
-        .describe('Index page (240 entries each). Default 1; the footer names the next.'),
+      title: 'Catalog of known Pyreon mistakes',
+      description:
+        'The anti-pattern catalog: a compact index by default, or the full text of one category or one entry. Use it for the background of something validate flagged, or before working in an unfamiliar area.',
+      annotations: READ_ONLY,
+      inputSchema: {
+        // Derived from ANTI_PATTERN_CATEGORIES (the same map `parseAntiPatterns`
+        // uses) rather than hand-listed — a hand-listed enum drifted silently:
+        // it shipped with only 8 of the 15 real categories (missing islands,
+        // ssr, ssg, bundling, build, ci, best-practices, library-api), so
+        // `{ category: 'islands' }` failed zod validation for the catalog's
+        // entire lifetime. See patterns-server.test.ts "accepts EVERY real
+        // category (zod enum parity with ANTI_PATTERN_CATEGORIES)".
+        category: z
+          .enum([...ANTI_PATTERN_CATEGORIES, 'all'])
+          .optional()
+          .describe('Full bodies for one category. Omit for the compact index.'),
+        name: z
+          .string()
+          .optional()
+          .describe('Full body of the entry whose title contains this (case-insensitive).'),
+        full: z
+          .boolean()
+          .optional()
+          .describe('Entire catalog (many tens of thousands of tokens). Default is the compact index.'),
+        page: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe('Index page (240 entries each). Default 1; the footer names the next.'),
+      },
     },
     async ({ category, name, full, page }) => {
       const doc = loadAntiPatternsDoc()
@@ -1083,6 +1223,7 @@ server.tool(
             `No anti-pattern title matches "${name}". Call get_anti_patterns() for the full index. First entries:\n${titles}`,
           )
         }
+
         return textResult(formatAntiPatterns(matches, 'all'))
       }
 
@@ -1114,27 +1255,33 @@ server.tool(
   // Tool: get_changelog — recent release notes for @pyreon/* packages
   // ═══════════════════════════════════════════════════════════════════════════════
 
-  server.tool(
+  server.registerTool(
     'get_changelog',
     {
-      package: z
-        .string()
-        .optional()
-        .describe('Package name (e.g. "query"). Omit to list all.'),
-      limit: z
-        .number()
-        .int()
-        .positive()
-        .optional()
-        .describe('Maximum number of substantive versions to return. Default 5.'),
-      includeDependencyUpdates: z
-        .boolean()
-        .optional()
-        .describe('Include `Updated dependencies` bullets. Default false (usually noise).'),
-      since: z
-        .string()
-        .optional()
-        .describe('Only versions strictly newer than this (e.g. "0.12.0").'),
+      title: 'Release notes of a Pyreon package',
+      description:
+        'Release notes of one @pyreon/* package, newest first, or the list of packages with a changelog. Use it to check whether a behaviour changed between versions.',
+      annotations: READ_ONLY,
+      inputSchema: {
+        package: z
+          .string()
+          .optional()
+          .describe('Package name (e.g. "query"). Omit to list all.'),
+        limit: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe('Maximum number of substantive versions to return. Default 5.'),
+        includeDependencyUpdates: z
+          .boolean()
+          .optional()
+          .describe('Include `Updated dependencies` bullets. Default false (usually noise).'),
+        since: z
+          .string()
+          .optional()
+          .describe('Only versions strictly newer than this (e.g. "0.12.0").'),
+      },
     },
     async ({ package: pkg, limit, includeDependencyUpdates, since }) => {
       const registry = loadChangelogRegistryWithFallback()
@@ -1156,6 +1303,7 @@ server.tool(
         suggestions.length > 0
           ? `Did you mean one of these?\n${suggestions.map((s) => `  - ${s}`).join('\n')}\n\nOr call get_changelog() with no arg for the full list.`
           : 'Call get_changelog() with no arg for the list of packages that ship a CHANGELOG.'
+
       return textResult(`Changelog for "${pkg}" not found.\n\n${suggestText}`)
     },
   )
@@ -1164,19 +1312,25 @@ server.tool(
   // Tool: audit_test_environment — mock-vnode pattern audit (T2.5.7)
   // ═══════════════════════════════════════════════════════════════════════════════
 
-  server.tool(
+  server.registerTool(
     'audit_test_environment',
     {
-      minRisk: z
-        .enum(['high', 'medium', 'low'])
-        .optional()
-        .describe('Minimum risk to surface. Default "medium".'),
-      limit: z
-        .number()
-        .int()
-        .positive()
-        .optional()
-        .describe('Maximum entries to show per risk group. Default 20.'),
+      title: 'Find tests that bypass the real render path',
+      description:
+        'Scans *.test.ts(x) files under ./packages for hand-built mock vnodes ({ type, props, children }) used instead of the real h()/JSX path, grouped by risk. Such tests can pass while the real render path is broken.',
+      annotations: READ_ONLY,
+      inputSchema: {
+        minRisk: z
+          .enum(['high', 'medium', 'low'])
+          .optional()
+          .describe('Minimum risk to surface. Default "medium".'),
+        limit: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe('Maximum entries to show per risk group. Default 20.'),
+      },
     },
     async ({ minRisk, limit }) => {
       const result = auditTestEnvironment(process.cwd())
@@ -1193,13 +1347,14 @@ server.tool(
   // Tool: audit_islands — project-wide islands audit (PR C of islands DX roadmap)
   // ═══════════════════════════════════════════════════════════════════════════════
 
-  server.tool(
+  server.registerTool(
     'audit_islands',
     {
-      json: z
-        .boolean()
-        .optional()
-        .describe('Raw JSON instead of markdown.'),
+      title: 'Audit islands across the project',
+      description:
+        'Cross-file check of island() declarations against hydrateIslands registries: registered never-hydrate islands, duplicate names, registry entries with no island, nested islands and islands nothing imports. Each finding has a file, line and fix.',
+      inputSchema: { json: z.boolean().optional().describe('Raw JSON instead of markdown.') },
+      annotations: READ_ONLY,
     },
     async ({ json }) => {
       const result = auditIslands(process.cwd())
@@ -1216,7 +1371,15 @@ server.tool(
   // automatically surfaces it here on next call; no second wiring step.
   // ═══════════════════════════════════════════════════════════════════════════════
 
-  server.tool('mcp_overview', {}, async () => {
+  server.registerTool(
+    'mcp_overview',
+    {
+      title: 'Which Pyreon tool to use',
+      description:
+        "Every tool of this server with when to use it and an example call, in one table. Call it first when unsure which tool fits.",
+      annotations: READ_ONLY,
+    },
+    async () => {
     const { default: manifest } = await import('./manifest')
     const tools = manifest.api.filter((e) => e.signature.startsWith('tool: '))
 
@@ -1234,7 +1397,8 @@ server.tool(
         '|---|---|---|\n' +
         rows.join('\n'),
     )
-  })
+    },
+  )
 
   return server
 }
@@ -1281,6 +1445,7 @@ function isProcessEntry(): boolean {
       resolvedEntryUrl = null
     }
   }
+
   return matchesProcessEntry(
     (import.meta as { main?: boolean }).main,
     import.meta.url,

@@ -6,7 +6,7 @@ A [Pyreon Zero](https://pyreon.dev/docs/zero) SaaS dashboard starter — marketi
 
 ```bash
 bun install
-bun run dev          # → http://localhost:3000
+bun run dev # → http://localhost:3000
 ```
 
 ## What's in this project
@@ -43,15 +43,17 @@ If you scaffolded with `--integrations email`, you also get `src/lib/email.ts` (
 
 ## Scripts
 
-| Command           | What it does                                                 |
-| ----------------- | ------------------------------------------------------------ |
-| `bun run dev`     | Dev server with signal-preserving HMR                        |
-| `bun run build`   | Build for production (client + server bundles)               |
-| `bun run preview` | Serve the production build locally                           |
-| `bun run doctor`  | Audit the project (lint + types + perf budgets)              |
-| `bun run lint`    | Run oxlint and `@pyreon/lint` with the `readable` preset     |
-| `bun run format`  | Format with oxfmt (`oxfmt.config.ts`)                        |
-| `bun run fix`     | Format, then apply every lint autofix (blank lines, imports) |
+| Script    | What it does                                                                      |
+| --------- | --------------------------------------------------------------------------------- |
+| `dev`     | Dev server with hot reload (top-level signals in compiled files keep their value) |
+| `build`   | Build for production (client + server bundles)                                    |
+| `preview` | Serve the production build locally                                                |
+| `doctor`  | Audit the project (lint + types + perf budgets)                                   |
+| `lint`    | Run oxlint and `@pyreon/lint` with the `readable` preset                          |
+| `format`  | Format with oxfmt (`oxfmt.config.ts`)                                             |
+| `fix`     | Format, then apply every lint autofix (blank lines, imports)                      |
+
+Run each with `bun run <script>`.
 
 ## Env variables
 

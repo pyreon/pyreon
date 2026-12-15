@@ -10,6 +10,7 @@ import { signal } from '@pyreon/reactivity'
 import { query } from '@pyreon/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  _cond,
   _dispose2,
   _mountSlot,
   _ref,
@@ -32,7 +33,7 @@ import {
   INPUT_AFTER_H_SERVER,
 } from './_hydration-recovery-4764-cases'
 
-const RUNTIME = { _dispose2, _mountSlot, _ref, _setChild, _setChildAt, _tpl, For, Fragment, h }
+const RUNTIME = { _cond, _dispose2, _mountSlot, _ref, _setChild, _setChildAt, _tpl, For, Fragment, h }
 
 function compiled(code: string, scope: Record<string, unknown>): () => unknown {
   const deps = { ...RUNTIME, ...scope }

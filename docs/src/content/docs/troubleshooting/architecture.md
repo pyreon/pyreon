@@ -530,9 +530,9 @@ Use the host view's document and window: `view.dom.ownerDocument.createElement(.
 ### `node:*` imports reachable from a client-safe entry
 
 (gate: `check-client-bundle-node-imports`): any `node:*` import in the graph of a client-safe main entry (e.g. `@pyreon/zero`) breaks the browser bundle and hydration. Type-only imports are safe; dead-code elimination does not help, because static imports are evaluated for side effects. Fixes:
-  1. Split the Node code into a server-only module that registers through a setter on the client-safe module (`packages/zero/zero/src/i18n-routing-als.ts` + `_setLocaleStoreReader` in `i18n-routing-state.ts`).
+  1. Split the Node code into a server-only module that registers through a setter on the client-safe module (`_setActionSnapshotReader` in `packages/zero/zero/src/form.tsx`, registered by the server entry).
   2. Export server helpers from a `/server` subpath.
-  3. A lazy `await import('./node-module')` still emits a client chunk (a build warning plus a dead chunk) if the import site is reachable from the client entry. Move the import site itself into a server-only module (`i18n-routing-plugin.ts`, exported from `@pyreon/zero/server`).
+  3. A lazy `await import('./node-module')` still emits a client chunk (a build warning plus a dead chunk) if the import site is reachable from the client entry. Move the import site itself into a server-only module exported from a `/server` subpath (zero's `i18nRouting()` once held such an import of an `AsyncLocalStorage` locale store; the store is gone since locale negotiation moved into the shared pipeline, #5086).
 
   The gate follows only static imports, so the dynamic shape is locked by a scoped reachability test: `packages/zero/zero/src/tests/i18n-routing-client-safe.test.ts`. A `vite build` inside vitest does not reproduce the consumer build's chunking.
 

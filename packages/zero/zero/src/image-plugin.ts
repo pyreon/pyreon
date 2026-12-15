@@ -15,7 +15,7 @@ import {
 //
 // Processes images at build time:
 // - Generates multiple sizes for responsive srcset
-// - Converts to modern formats (WebP, AVIF)
+// - Converts to modern formats (WebP by default; AVIF when `formats` lists it)
 // - Creates tiny blur placeholders (base64 inline)
 // - Outputs optimized images to the build directory
 //

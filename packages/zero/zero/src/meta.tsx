@@ -344,7 +344,7 @@ export function buildMetaTags(
 
   if (extra) for (const tag of extra) meta.push(tag)
 
-  // I18n: auto-generate hreflang alternates from i18nRouting config
+  // I18n: auto-generate hreflang alternates from the i18n config
   if (props.i18n) {
     const i18nConfig = props.i18n
     const origin = props.origin ?? ''

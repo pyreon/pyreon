@@ -775,7 +775,7 @@ return new Response(renderToStream(<App />, {
 import { runWithRequestContext } from "@pyreon/runtime-server"
 
 const data = await runWithRequestContext(async () => {
-  await prefetchLoaderData(router, url.pathname, request)
+  await preloadRoute(router, url.pathname, request)
   return renderToString(<App />)
 })
 

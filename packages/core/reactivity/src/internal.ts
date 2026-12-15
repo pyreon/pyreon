@@ -52,6 +52,8 @@ export {
   _setStoppedScopeAddHook,
   _swapPendingOwner,
 } from './scope'
+// `batch(fn)` as an open/close pair (see `_openBatch` in ./batch).
+export { _closeBatch, _openBatch } from './batch'
 export {
   _hasSubscribers,
   _resumeSoleSubscriber,

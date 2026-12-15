@@ -1,5 +1,5 @@
-import { useHead } from "@pyreon/head"
-import { Link } from "@pyreon/zero/link"
+import { useHead } from '@pyreon/head'
+import { Link } from '@pyreon/zero/link'
 
 /**
  * Not-found page. fs-router scans `_404.tsx` and attaches the default
@@ -13,14 +13,14 @@ import { Link } from "@pyreon/zero/link"
  */
 export default function NotFoundPage() {
   useHead({
-    title: "404 — Not found",
-    meta: [{ name: "robots", content: "noindex" }],
+    title: '404 — Not found',
+    meta: [{ name: 'robots', content: 'noindex' }],
   })
 
   return (
-    <article class="not-found">
+    <article>
       <h1>404</h1>
-      <p>The page you requested doesn't exist.</p>
+      <p>The page you requested does not exist.</p>
       <p>
         <Link href="/blog">← Browse all posts</Link>
       </p>

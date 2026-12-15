@@ -82,7 +82,7 @@ The build log line `[zero:ssr] Built dist/server/entry-server.js` reports where 
 The framework looks for `src/entry-server.ts` and uses **that file** as the SSR bundle entry when present. Author it when you need to:
 
 - pass runtime `config` — `ssr: { mode: 'stream' }` for streaming, or the full `isr: { ... }` block
-- ship request middleware (`securityHeaders()`, `cacheMiddleware()`, `varyEncoding()` from `@pyreon/zero/cache`)
+- ship request middleware (`securityHeaders()`, `varyEncoding()`, per-path `cacheMiddleware({ rules })` overrides from `@pyreon/zero/cache`; every page is otherwise `private, no-cache`, and letting a CDN keep ISR pages is the opt-in `isr.sharedCache`, see [Zero → ISR](/docs/zero#isr-incremental-static-regeneration-runtime))
 - configure `actions: { corsOrigins }`
 - construct the ISR handler yourself with `createISRHandler` to expose its imperative invalidation methods
 
@@ -91,14 +91,14 @@ import { routes } from 'virtual:zero/routes'
 import { routeMiddleware } from 'virtual:zero/route-middleware'
 import { apiRoutes } from 'virtual:zero/api-routes'
 import { createServer } from '@pyreon/zero/server'
-import { securityHeaders, cacheMiddleware, varyEncoding } from '@pyreon/zero/cache'
+import { securityHeaders, varyEncoding } from '@pyreon/zero/cache'
 
 export default createServer({
   routes,
   routeMiddleware,
   apiRoutes,
   config: { ssr: { mode: 'stream' } },
-  middleware: [securityHeaders(), cacheMiddleware({ staleWhileRevalidate: 120 }), varyEncoding()],
+  middleware: [securityHeaders(), varyEncoding()],
 })
 ```
 
@@ -300,7 +300,7 @@ export function GET(ctx: ApiContext) {
 }
 ```
 
-**5. Do not cache personalised pages.** With the default ISR key, a request that carries a `Cookie` or `Authorization` header is not cached (`x-isr-cache: BYPASS`). Keep that: do not set `Cache-Control: public` on a page that renders per-visitor data, and if you write a custom `cacheKey`, include the session in it or serve those routes with `mode: 'ssr'`. Do not derive `useHead({ htmlAttrs })` (for example `lang` from `Accept-Language`, or a theme class from a cookie) on an ISR route either: the attributes are part of the cached HTML, so every visitor gets those of the render that filled the cache. Put the locale in the URL instead (zero's `i18nRouting`).
+**5. Do not cache personalised pages.** With the default ISR key, a request that carries a `Cookie` or `Authorization` header is not cached (`x-isr-cache: BYPASS`). Keep that: do not set `Cache-Control: public` on a page that renders per-visitor data, and if you write a custom `cacheKey`, include the session in it or serve those routes with `mode: 'ssr'`. Do not derive `useHead({ htmlAttrs })` (for example `lang` from `Accept-Language`, or a theme class from a cookie) on an ISR route either: the attributes are part of the cached HTML, so every visitor gets those of the render that filled the cache. Put the locale in the URL instead (zero's `i18n` routes).
 
 **6. Capture what late work needs.** If something must run after the response (an analytics call, a cache warm-up), copy the values it needs into its closure before the request ends; do not read a store, a query client or `useContext()` from it.
 

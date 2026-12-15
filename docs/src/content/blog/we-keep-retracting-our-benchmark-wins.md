@@ -14,7 +14,7 @@ Section 0 of [`BENCHMARKS.md`](https://github.com/pyreon/pyreon/blob/main/BENCHM
 Here is what survived:
 
 ::: bench
-- **130 µs** to clear rows, an outright win in both runs against ten frameworks (Vue 3.6 Vapor RC: 145 µs)
+- **130 µs** to clear rows, ahead of ten frameworks in both runs on 5 November (Vue 3.6 Vapor RC: 145 µs); later sessions split it, so we no longer claim it
 - **2.6×** faster than React 19 building 10,000 rows
 - **3.8×** faster than Preact building 10,000 rows
 :::
@@ -162,7 +162,7 @@ The row-list suite: 10 frameworks, real Chromium, two runs on 5 November 2026, A
 
 *Synthetic, author-run, Apple M3 Max, real Chromium. Reproduce: [pyreon.dev/docs/benchmarks](/docs/benchmarks).*
 
-Clear rows is the one outright win on that board. On the rest, Pyreon, Vue 3.6 Vapor (a release candidate), Octane and on some ops Vue 3 are indistinguishable at this resolution, and we say so.
+Clear rows was the one outright win on that board. Later sessions split it, an outright win in some runs and a tie with Octane in others, so the record no longer claims it. On the rest, Pyreon, Vue 3.6 Vapor (a release candidate), Octane and on some ops Vue 3 are indistinguishable at this resolution, and we say so.
 
 Step outside the leading pack and the gaps open up. Creating 10,000 rows takes Pyreon 72.6 ms against React 19's 192.0 ms (about 2.6×) and Preact's 278.0 ms (about 3.8×). Retained heap after the suite: Pyreon 3.08 MB and Preact 3.09 MB, tied as the lightest frameworks.
 

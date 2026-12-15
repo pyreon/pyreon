@@ -11,13 +11,37 @@
 // reads anything else: focus was confirmed, so a wrong value is a real
 // finding (a reset field, a dropped binding), never something to re-type over.
 //
+// Tapping waits for the element first. A bare `app.buttons["x"].tap()` right
+// after a launch or a navigation fails at once ("No matches found") when the
+// screen has not rendered that element yet (a push still animating, a split
+// pane still laying out), which is how the iPad split test flaked.
+// `tapWhenReady` waits for it the way `waitToExist` does, then taps; a tap
+// still scrolls an off-screen element into view itself.
+//
 // Identical in every example's UITests target. Held by
 // `ios-device-test-harness.test.ts`: no suite calls `typeText` straight after
-// a `tap()`; it goes through these helpers or waits for focus itself.
+// a `tap()`; it goes through these helpers or waits for focus itself. And no
+// suite taps a query (`app.buttons["x"].tap()`) without `tapWhenReady`.
 
 import XCTest
 
 extension XCUIElement {
+    /// Tap once the element exists: asks at once, then ten times a second, and
+    /// fails the test naming the element at the deadline instead of tapping.
+    func tapWhenReady(timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line) {
+        var ready = exists
+        let deadline = Date().addingTimeInterval(timeout)
+        while !ready && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+            ready = exists
+        }
+        guard ready else {
+            XCTFail("\(self) did not appear within \(timeout) s, so it was not tapped", file: file, line: line)
+            return
+        }
+        tap()
+    }
+
     /// Whether this element is the keyboard's first responder.
     var hasKeyboardFocusNow: Bool {
         (value(forKey: "hasKeyboardFocus") as? Bool) ?? false
@@ -78,7 +102,7 @@ extension XCUIElement {
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
-        tap()
+        tapWhenReady(file: file, line: line)
         typeWhenFocused(text, in: app, expecting: expected, file: file, line: line)
     }
 }

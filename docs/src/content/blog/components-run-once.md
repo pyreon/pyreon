@@ -258,7 +258,7 @@ We publish where we lose, so you can trust where we win. Here is the price of ru
 
 - **Creating a signal is about 5× slower than in Preact Signals** on both V8 and JavaScriptCore (63 vs 13 ns per create+read+write on V8). An app that creates huge numbers of short-lived signals will feel it.
 - **Deep component trees mount 1.15–1.18× slower than in Solid.** The profiled cost is the per-component reactive-props getter chain, not element creation. A null-prototype props object shipped in November and narrowed the gap without closing it. A newer compiler change forwards pass-through props without adding a getter per level; it landed after the record was taken, so its effect is not in the published numbers yet.
-- **Bundle:** the same keyed-table app is 17.2 KB gzipped in Pyreon, against 7.5 KB for Solid and 10.1 KB for Preact.
+- **Bundle:** the same keyed-table app is 18.5 KB gzipped in Pyreon, against 7.7 KB for Solid and 10.1 KB for Preact.
 
 And on the design side:
 

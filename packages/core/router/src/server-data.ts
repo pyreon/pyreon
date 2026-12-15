@@ -13,6 +13,7 @@
  *   { redirect: { to, status } }          → a client navigation
  *   { notFound: true }                    → the not-found state
  *   { document: true }                    → load the page as a document (#5084)
+ *   403 / 404 without `document`          → cancelled (the server's guards refused)
  *
  * An answer `fetch` reached through a redirect, or one that is not JSON (a
  * proxy's login page, an SPA fallback), is never parsed as data: it too loads
@@ -60,6 +61,7 @@ export interface ServerData {
     to: ResolvedRoute,
     gen: number,
     ac: AbortController,
+    from: string | null,
   ) => Promise<ServerDataOutcome>
 }
 
@@ -77,11 +79,16 @@ interface DataPayload {
 const isDataAnswer = (res: Response): boolean =>
   !res.redirected && (res.headers.get('content-type') ?? '').includes('json')
 
+/** The server's guards refused the navigation (403: a guard returned false; 404: a guard's `notFound()`). */
+const isGuardDenial = (res: Response): boolean => res.status === 403 || res.status === 404
+
 /** The JSON payload; an unparseable error response names its status. */
 async function readDataPayload(res: Response): Promise<DataPayload> {
   try {
     return ((await res.json()) ?? {}) as DataPayload
   } catch (err) {
+    // A guard denial needs no body: it cancels.
+    if (isGuardDenial(res)) return {}
     if (!res.ok) throw new Error(`[Pyreon Router] data endpoint returned HTTP ${res.status}`, { cause: err })
     throw err
   }
@@ -200,6 +207,7 @@ async function fetchServerLoaderData(
   to: ResolvedRoute,
   gen: number,
   ac: AbortController,
+  from: string | null,
 ): Promise<ServerDataOutcome> {
   try {
     // path + query reassembled — `to.path` is just the pathname.
@@ -207,7 +215,9 @@ async function fetchServerLoaderData(
       .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
       .join('&')
     const target = `${to.path}${qs ? `?${qs}` : ''}`
-    const res = await fetch(`${host.endpoint}?path=${encodeURIComponent(target)}`, {
+    // `from`: the route the server's guards see as `from` (the router decides it, `dataRequestFrom`).
+    const fromParam = from !== null ? `&from=${encodeURIComponent(from)}` : ''
+    const res = await fetch(`${host.endpoint}?path=${encodeURIComponent(target)}${fromParam}`, {
       signal: ac.signal,
       headers: { Accept: 'application/json' },
     })
@@ -216,8 +226,14 @@ async function fetchServerLoaderData(
     if (!isDataAnswer(res)) return documentNavigation(host, to, to._href ?? target)
     const payload = await readDataPayload(res)
     if (!host.isCurrent(gen)) return { action: 'cancel' }
-    // Read before the status: a refusing gate's envelope keeps its 401/403.
+    // Read before the status: a refusing MIDDLEWARE gate's envelope keeps its
+    // 401/403 and shows its own page (a document load).
     if (payload.document === true) return documentNavigation(host, to, to._href ?? target)
+    // The server's GUARDS did not approve the navigation (403 `navigation
+    // denied`, or 404 for a guard's `notFound()`): an expected outcome, not a
+    // failure. The navigation is CANCELLED, as when a client guard returns
+    // false.
+    if (isGuardDenial(res)) return { action: 'cancel' }
     if (!res.ok) throw new Error(`[Pyreon Router] data endpoint returned HTTP ${res.status}`)
     if (payload.redirect) return { action: 'redirect', target: payload.redirect.to }
     // Data (or a not-found answer): this tab's document-load belt is released.
@@ -237,7 +253,10 @@ async function fetchServerLoaderData(
     return { action: 'continue' }
   } catch (err) {
     if (ac.signal.aborted) return { action: 'cancel' }
-    // Surface like a failed loader: the route error boundary path.
+    // A failed data request (5xx, network) FAILS the navigation: the target
+    // is never committed (the server may have answered "a guard or
+    // middleware failed", so committing its UI would be the client mirror
+    // of a fail-open guard). `navigate` releases its loading count first.
     throw err
   }
 }

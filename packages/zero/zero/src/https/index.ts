@@ -32,6 +32,7 @@
  * needed it in the first place.
  */
 import { isIP } from 'node:net'
+import { declareDevParity } from '../dev-parity'
 
 import type { Plugin } from 'vite'
 
@@ -85,7 +86,7 @@ export function https(options: HttpsOptions = {}): Plugin {
   let lan: LanAddress[] = []
   let hostsHint: string | null = null
 
-  return {
+  return declareDevParity({
     name: 'pyreon:https',
     // Certificates must be resolved before the server is constructed, and
     // `config` is the only hook that runs early enough to influence it.
@@ -151,7 +152,7 @@ export function https(options: HttpsOptions = {}): Plugin {
         server.config.logger.info(bannerLines(certificate, lan, hostsHint).join('\n'))
       }
     },
-  }
+  }, { devOnly: 'TLS for the dev and preview servers; a deployment terminates TLS at its host or proxy' })
 }
 
 /**

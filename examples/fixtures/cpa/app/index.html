@@ -18,23 +18,6 @@
       type="image/svg+xml"
       href="/favicon.svg"
     />
-    <!-- Prevent flash of wrong theme -->
-    <script>
-      ;(() => {
-        try {
-          var t = localStorage.getItem('zero-theme')
-          var r =
-            t === 'light'
-              ? 'light'
-              : t === 'dark'
-                ? 'dark'
-                : window.matchMedia('(prefers-color-scheme:dark)').matches
-                  ? 'dark'
-                  : 'light'
-          document.documentElement.dataset.theme = r
-        } catch (e) {}
-      })()
-    </script>
     <!--pyreon-head-->
   </head>
   <body>

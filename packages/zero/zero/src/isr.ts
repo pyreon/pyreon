@@ -2,7 +2,10 @@ import { SizedMap } from '@pyreon/sized-map'
 import { PREVIEW_COOKIE } from './preview'
 import { readCookie } from './utils/signed-cookie'
 import type { ISRConfig } from './types'
-import { islandSignaturesExpiring } from './server-island-token'
+import { ISLAND_EXPIRES_HEADER, islandSignaturesExpiring } from './server-island-token'
+import { _grantSharedCache, sharedWindow } from './page-cache-control'
+import { DEFAULT_REVALIDATE, NEVER_STALE_SHARED_WINDOW, validateIsrConfig } from './isr-config'
+import { _appMiddlewareOf, _routeRevalidateOf, warnSharedCacheWithAppMiddleware } from './shared-cache-gate'
 import { claimResponseHooks } from './response-hooks'
 import { _detachedRunner, _openHandlerScope, _requestPerVisitor, _withHandlerScope } from '@pyreon/runtime-server/internal'
 import type { CacheFront } from '@pyreon/server/internal'
@@ -286,7 +289,12 @@ export function createISRHandler(
   // the middleware headers hold here exactly as in `mode: 'isr'` (#5072).
   // The response hooks are claimed outside it, so they run on a HIT too.
   const front = _cacheFront(handler)
-  const isr = _createISRHandler(handler, config, front)
+  // Sharing with a CDN here, around an entry with app-wide middleware it
+  // cannot see into, is warned about exactly as on createServer's own config.
+  warnSharedCacheWithAppMiddleware(config.sharedCache !== undefined, _appMiddlewareOf(front))
+  // A route's own `export const revalidate` (resolved by the wrapped
+  // `createServer`) applies here exactly as in its own ISR modes.
+  const isr = _createISRHandler(handler, config, front, _routeRevalidateOf(front))
   if (front === undefined) return isr
   // The result keeps the front, so an ISR handler wrapped in another one
   // (nesting) still runs the middleware in front of the outer cache; the
@@ -310,7 +318,36 @@ export function _createISRHandler(
   handler: (req: Request) => Promise<Response>,
   config: ISRConfig,
   front: CacheFront | undefined,
+  ttlFor?: (url: URL) => number | false | undefined,
 ): ISRHandler {
+  validateIsrConfig(config)
+  // The window of `url`: a route's own `export const revalidate` (zero's
+  // `createServer` resolves it, `ttlFor`), else `config.revalidate`. Seconds;
+  // `0` = never cached (rendered every request), `false` = cached until
+  // explicitly revalidated (never stale). Same meaning at both levels.
+  const ttlOf = (url: URL): number | false => ttlFor?.(url) ?? config.revalidate ?? DEFAULT_REVALIDATE
+  // What this cache vouches for, per request, for zero's page cache policy
+  // (`page-cache-control.ts` decides on the final response): a page it
+  // served fresh or stored, for the time left of its window. Never under a
+  // `cacheKey` FUNCTION: a CDN keys by URL and cannot keep apart what the
+  // function keeps apart.
+  // Only with `isr.sharedCache` (opt-in: a CDN answers without running the
+  // gates). A never-stale entry (`false`) is shared for a FIXED window from
+  // now (the app's positive `revalidate`, else NEVER_STALE_SHARED_WINDOW), so
+  // the CDN bound stays `window + staleWhileRevalidate` however old it is.
+  const grant = (req: Request, ttl: number | false, storedAt: number, headers: Record<string, string> | undefined): void => {
+    if (config.sharedCache === undefined || typeof config.cacheKey === 'function') return
+    const islandExpires = Number(headers?.[ISLAND_EXPIRES_HEADER] ?? 0)
+    const neverStale = ttl === false
+    const appWindow = typeof config.revalidate === 'number' && config.revalidate > 0 ? config.revalidate : NEVER_STALE_SHARED_WINDOW
+    const window = sharedWindow({
+      ttl: neverStale ? appWindow : ttl,
+      age: neverStale ? 0 : (Date.now() - storedAt) / 1000,
+      swr: config.sharedCache.staleWhileRevalidate ?? 0,
+      ...(islandExpires > 0 ? { islandExpiresAt: islandExpires, storedAt } : {}),
+    })
+    if (window !== null) _grantSharedCache(req, window)
+  }
   // Pluggable backing store. Default keeps the prior in-memory LRU
   // behaviour byte-identical (same `maxEntries` default, same Map +
   // delete+re-insert LRU bump) so existing callers see no behavioural
@@ -321,7 +358,6 @@ export function _createISRHandler(
         config.maxEntries !== undefined ? { maxEntries: config.maxEntries } : {},
       )
   const revalidating = new Set<string>()
-  const revalidateMs = config.revalidate * 1000
   // Background revalidation runs in the async context of THIS call (server
   // start), never in the triggering visitor's: a revalidation started from a
   // request otherwise inherits every AsyncLocalStorage store of it (its
@@ -427,7 +463,8 @@ export function _createISRHandler(
     if (!ct.startsWith('text/html')) return false
     // A CSP nonce must be unique per response. Caching the page would replay
     // one nonce to every visitor, and anyone who can read it can use it.
-    const csp = res.headers.get('content-security-policy') ?? ''
+    // Enforcing or report-only: a per-response nonce in a shared page is wrong either way.
+    const csp = `${res.headers.get('content-security-policy') ?? ''} ${res.headers.get('content-security-policy-report-only') ?? ''}`
     if (csp.includes("'nonce-")) return false
 
     // Cache-Control directives — case-insensitive directive matching.
@@ -443,14 +480,20 @@ export function _createISRHandler(
 
     if (!hasCacheKey) {
       // Explicit public opt-in — a whole-token `public` directive in
-      // Cache-Control. This is the developer's affirmation that the render
-      // is safe to share across users; it lifts the request-credential
-      // refusal below (and only that — Set-Cookie / private / no-store
-      // above already returned).
-      const isExplicitlyPublic = cc
-        .split(',')
-        .map((t) => t.trim())
-        .includes('public')
+      // Cache-Control set by the PAGE (its render), the developer's
+      // affirmation that this content is the same for everyone; it lifts the
+      // request-credential refusal below (and only that — Set-Cookie /
+      // private / no-store above already returned). A `public` that a
+      // MIDDLEWARE set (the front recorded its name) never does: a generic
+      // middleware does not know what the page rendered from the visitor's
+      // cookie, and honouring it stored Alice's page for everyone.
+      const setByMiddleware = front?.middlewareHeaders(req)?.has('cache-control') === true
+      const isExplicitlyPublic =
+        !setByMiddleware &&
+        cc
+          .split(',')
+          .map((t) => t.trim())
+          .includes('public')
 
       // Vary: Cookie / Vary: Authorization → response varies per-user.
       // Safe when user opted into per-user caching via `cacheKey`; otherwise
@@ -468,6 +511,7 @@ export function _createISRHandler(
               'cookie identity to enable per-user caching for this page.',
           )
         }
+
         return false
       }
 
@@ -492,16 +536,17 @@ export function _createISRHandler(
           _warnedCredentialRefusalHandlers.add(deriveKey)
           // oxlint-disable-next-line no-console
           console.warn(
-            '[Pyreon ISR] A request arrived with a Cookie/Authorization header, '
-            + 'no `cacheKey` is configured, and the response is not marked '
-            + '`Cache-Control: public` — refusing to cache it. The URL-only default '
+            '[Pyreon ISR] A request arrived with a Cookie/Authorization header and no '
+            + '`cacheKey` function is configured — refusing to cache it. The URL-only default '
             + 'key would otherwise serve this per-user render to other visitors '
-            + '(a cross-user data leak). To fix: supply `cacheKey: (req) => ...` '
-            + 'keyed on the user identity for personalized pages, or set '
-            + '`Cache-Control: public` if this page is genuinely the same for '
-            + 'everyone. See https://docs.pyreon.com/zero#isr-handler-runtime.',
+            + '(a cross-user data leak); such visitors get a fresh render (anonymous ones '
+            + 'still share the cached page). To cache their pages too, supply '
+            + '`cacheKey: (req) => ...` keyed on the user identity: one in-process entry per '
+            + 'user, never shared with a CDN. A `Cache-Control: public` set by middleware does '
+            + 'not lift this. See https://docs.pyreon.com/zero#isr-handler-runtime.',
           )
         }
+
         return false
       }
     }
@@ -750,6 +795,7 @@ export function _createISRHandler(
       const res = await handler(req)
       const headers = new Headers(res.headers)
       headers.set('x-isr-cache', 'BYPASS')
+
       return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
     }
 
@@ -761,6 +807,7 @@ export function _createISRHandler(
       const res = await handler(req)
       const headers = new Headers(res.headers)
       headers.set('x-isr-cache', 'BYPASS')
+
       return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
     }
 
@@ -776,12 +823,25 @@ export function _createISRHandler(
     // is re-rendered instead of served: its visitors' fragment requests would
     // otherwise be refused once the signatures expire (an ISR entry can be
     // served stale for as long as nobody revalidates it).
+    const ttl = ttlOf(url)
+    // `revalidate = 0` (a route's export or the app's `isr.revalidate`):
+    // never cached, rendered every request.
+    if (ttl === 0) {
+      const res = await handler(req)
+      const headers = new Headers(res.headers)
+      headers.set('x-isr-cache', 'BYPASS')
+
+      return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
+    }
+    const ttlMs = ttl === false ? Number.POSITIVE_INFINITY : ttl * 1000
     if (entry && !islandSignaturesExpiring(entry.headers, entry.timestamp)) {
       const age = Date.now() - entry.timestamp
 
-      if (age > revalidateMs) {
+      if (age > ttlMs) {
         // Stale — serve cached but revalidate in background
         runDetached(() => revalidate(url, req))
+      } else {
+        grant(req, ttl, entry.timestamp, entry.headers)
       }
 
       return new Response(entry.html, {
@@ -791,7 +851,7 @@ export function _createISRHandler(
           // custom store saved without one.
           'content-type': 'text/html; charset=utf-8',
           ...entry.headers,
-          'x-isr-cache': age > revalidateMs ? 'STALE' : 'HIT',
+          'x-isr-cache': age > ttlMs ? 'STALE' : 'HIT',
           'x-isr-age': String(Math.round(age / 1000)),
         },
       })
@@ -815,6 +875,9 @@ export function _createISRHandler(
       if (pending) {
         const shared = await pending
         if (shared) {
+          // Shared only when the leader's render was actually stored (an
+          // invalidation landing mid-render skips the store).
+          if (shared.stored) grant(req, ttl, shared.storedAt, shared.headers)
           return new Response(shared.html, {
             status: 200,
             headers: { ...shared.headers, 'x-isr-cache': 'MISS' },
@@ -848,6 +911,7 @@ export function _createISRHandler(
         const res = await renderMiss(req, url, key, (snap) => {
           shared = snap
         })
+
         return res
       } finally {
         // Cleared on BOTH settle paths (leak classes F and I): a thrown
@@ -859,10 +923,11 @@ export function _createISRHandler(
         settle(shared)
       }
     }
+
     return renderMiss(req, url, key)
   }
 
-  type MissSnapshot = { html: string; headers: Record<string, string> }
+  type MissSnapshot = { html: string; headers: Record<string, string>; storedAt: number; stored: boolean }
   const inflight = new Map<string, Promise<MissSnapshot | null>>()
 
   async function renderMiss(
@@ -930,6 +995,7 @@ export function _createISRHandler(
       rawRes.headers.forEach((v, k) => {
         headers[k] = v
       })
+
       return new Response(html, {
         status: rawRes.status,
         statusText: rawRes.statusText,
@@ -955,11 +1021,14 @@ export function _createISRHandler(
     // request's middleware set: those belong to this visitor, and the gate
     // applies each later request's own on top of a cached response (#5012).
     const stored = storedHeaders(res, req, front)
-    if (_ticketCurrent(ticket)) {
-      await store.set(key, { html, headers: stored, timestamp: Date.now() })
+    const storedAt = Date.now()
+    const current = _ticketCurrent(ticket)
+    if (current) {
+      await store.set(key, { html, headers: stored, timestamp: storedAt })
       await recordTags(key, req)
+      grant(req, ttlOf(new URL(req.url)), storedAt, stored)
     }
-    onCached?.({ html, headers: stored })
+    onCached?.({ html, headers: stored, storedAt, stored: current })
 
     return new Response(html, {
       status: 200,
@@ -986,6 +1055,7 @@ export function _createISRHandler(
       const result = await isrHandler.revalidateNow(key)
       if (result.dropped) dropped++
     }
+
     return { dropped }
   }
 
@@ -1026,6 +1096,7 @@ export function _createISRHandler(
     // `revalidating.has(key)` guard — regardless of whether we
     // physically dropped the entry.
     revalidating.delete(key)
+
     return { dropped }
   }
 

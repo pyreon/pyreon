@@ -59,6 +59,33 @@ export default function Page() { return null }`
     expect(diagIds(result)).not.toContain('pyreon/revalidate-not-pure-literal')
   })
 
+  it.each([
+    ['86_400 (numeric separator)', '86_400'],
+    ['3_600 as const', '3_600 as const'],
+    ['0x3c (hex)', '0x3c'],
+    ['60. (trailing dot)', '60.'],
+    ['(60) satisfies number', '(60) satisfies number'],
+  ])('does NOT fire on a valid number literal: %s (the build accepts it too)', (_label, value) => {
+    const result = lintRoute(`export const revalidate = ${value}\nexport default function Page() { return null }`, 'src/routes/posts/index.tsx')
+    expect(diagIds(result)).not.toContain('pyreon/revalidate-not-pure-literal')
+  })
+
+  it('does NOT fire on the export-list const form (statically resolvable)', () => {
+    const result = lintRoute('const revalidate = 60\nexport { revalidate }\nexport default function Page() { return null }', 'src/routes/posts/index.tsx')
+    expect(diagIds(result)).not.toContain('pyreon/revalidate-not-pure-literal')
+  })
+
+  it.each([
+    ['export let', 'export let revalidate = 60', 'declared with `let`'],
+    ['re-export', "export { revalidate } from './ttl'", 're-exported from another module'],
+    ['a negative number', 'export const revalidate = -5', 'not a literal'],
+    ['a string', "export const revalidate = '60'", 'not a literal'],
+  ])('FIRES on %s with the build error\'s wording', (_label, decl, phrase) => {
+    const result = lintRoute(`${decl}\nexport default function Page() { return null }`, 'src/routes/posts/index.tsx')
+    const diag = result.diagnostics.find((d) => d.ruleId === 'pyreon/revalidate-not-pure-literal')
+    expect(diag?.message).toContain(phrase)
+  })
+
   it('does NOT fire outside routes/ (rule is route-scoped)', () => {
     const source = `const TTL = 60
 export const revalidate = TTL`

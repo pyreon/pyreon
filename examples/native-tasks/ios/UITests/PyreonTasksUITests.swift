@@ -478,7 +478,7 @@ final class PyreonTasksUITests: XCTestCase {
         XCTAssertTrue(username.waitToExist(timeout: 30), "Username field missing")
         username.tapAndType("abcde", in: app, expecting: "abcde")
         dismissKeyboard(app)
-        app.buttons["login-submit"].firstMatch.tap()
+        app.buttons["login-submit"].firstMatch.tapWhenReady()
         XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitToExist(timeout: 20), "Tasks page did not render after login")
 
         let nav = app.buttons["tasks-streams"].firstMatch
@@ -522,7 +522,7 @@ final class PyreonTasksUITests: XCTestCase {
         XCTAssertTrue(username.waitToExist(timeout: 30), "Username field missing")
         username.tapAndType("abcde", in: app, expecting: "abcde")
         dismissKeyboard(app)
-        app.buttons["login-submit"].firstMatch.tap()
+        app.buttons["login-submit"].firstMatch.tapWhenReady()
         XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitToExist(timeout: 20), "Tasks page did not render after login")
         tapAfterScrolling(app.buttons["tasks-hooks"].firstMatch, in: app)
         XCTAssertTrue(app.otherElements["hooks-page"].firstMatch.waitToExist(timeout: 15), "Hooks page did not render")
@@ -541,7 +541,7 @@ final class PyreonTasksUITests: XCTestCase {
         XCTAssertTrue(username.waitToExist(timeout: 30), "Username field missing")
         username.tapAndType("abcde", in: app, expecting: "abcde")
         dismissKeyboard(app)
-        app.buttons["login-submit"].firstMatch.tap()
+        app.buttons["login-submit"].firstMatch.tapWhenReady()
         XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitToExist(timeout: 20), "Tasks page did not render after login")
         tapAfterScrolling(app.buttons["tasks-crud"].firstMatch, in: app)
         XCTAssertTrue(app.otherElements["crud-page"].firstMatch.waitToExist(timeout: 15), "CRUD page did not render")
@@ -588,7 +588,7 @@ final class PyreonTasksUITests: XCTestCase {
         XCTAssertTrue(username.waitToExist(timeout: 30), "Username field missing")
         username.tapAndType("abcde", in: app, expecting: "abcde")
         dismissKeyboard(app)
-        app.buttons["login-submit"].firstMatch.tap()
+        app.buttons["login-submit"].firstMatch.tapWhenReady()
         XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitToExist(timeout: 20), "Tasks page did not render after login")
 
         tapAfterScrolling(app.buttons["tasks-hooks"].firstMatch, in: app)
@@ -633,7 +633,7 @@ final class PyreonTasksUITests: XCTestCase {
         XCTAssertTrue(username.waitToExist(timeout: 30), "Username field missing")
         username.tapAndType("abcde", in: app, expecting: "abcde")
         dismissKeyboard(app)
-        app.buttons["login-submit"].firstMatch.tap()
+        app.buttons["login-submit"].firstMatch.tapWhenReady()
         XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitToExist(timeout: 20), "Tasks page did not render after login")
 
         let nav = app.buttons["tasks-dates"].firstMatch
@@ -716,7 +716,7 @@ final class PyreonTasksUITests: XCTestCase {
         XCTAssertTrue(username.waitToExist(timeout: 30), "Username field missing")
         username.tapAndType("abcde", in: app, expecting: "abcde")
         dismissKeyboard(app)
-        app.buttons["login-submit"].firstMatch.tap()
+        app.buttons["login-submit"].firstMatch.tapWhenReady()
         XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitToExist(timeout: 20), "Tasks page did not render after login")
 
         let nav = app.buttons["tasks-select"].firstMatch
@@ -742,7 +742,7 @@ final class PyreonTasksUITests: XCTestCase {
         XCTAssertTrue(waitForLabel(value, "apple", timeout: 10), "choosing Apple did not reach onChange: '\(value.label)'")
 
         // Program -> control.
-        app.buttons["select-set-banana"].firstMatch.tap()
+        app.buttons["select-set-banana"].firstMatch.tapWhenReady()
         XCTAssertTrue(waitForLabel(value, "banana", timeout: 10), "signal write: '\(value.label)'")
         let showsBanana = NSPredicate { _, _ in
             (picker.value as? String)?.contains("Banana") == true || picker.label.contains("Banana")
@@ -751,7 +751,7 @@ final class PyreonTasksUITests: XCTestCase {
         waitForExpectations(timeout: 10)
 
         // A list without the current value: the signal keeps it, the control shows the placeholder.
-        app.buttons["select-citrus"].firstMatch.tap()
+        app.buttons["select-citrus"].firstMatch.tapWhenReady()
         let showsPlaceholder = NSPredicate { _, _ in
             (picker.value as? String)?.contains("Pick a fruit") == true || picker.label.contains("Pick a fruit")
         }
@@ -775,7 +775,7 @@ final class PyreonTasksUITests: XCTestCase {
         XCTAssertTrue(username.waitToExist(timeout: 30), "Username field missing")
         username.tapAndType("abcde", in: app, expecting: "abcde")
         dismissKeyboard(app)
-        app.buttons["login-submit"].firstMatch.tap()
+        app.buttons["login-submit"].firstMatch.tapWhenReady()
         XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitToExist(timeout: 20), "Tasks page did not render after login")
 
         let nav = app.buttons["tasks-requests"].firstMatch
@@ -837,7 +837,7 @@ final class PyreonTasksUITests: XCTestCase {
         XCTAssertTrue(username.waitToExist(timeout: 30), "Username field missing")
         username.tapAndType("abcde", in: app, expecting: "abcde")
         dismissKeyboard(app)
-        app.buttons["login-submit"].firstMatch.tap()
+        app.buttons["login-submit"].firstMatch.tapWhenReady()
         XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitToExist(timeout: 20), "Tasks page did not render after login")
 
         let nav = app.buttons["tasks-intl"].firstMatch
@@ -852,7 +852,7 @@ final class PyreonTasksUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["intl-day"].firstMatch.label, "Thursday, October 22")
         XCTAssertEqual(app.staticTexts["intl-percent"].firstMatch.label, "26%")
 
-        app.buttons["intl-utc"].firstMatch.tap()
+        app.buttons["intl-utc"].firstMatch.tapWhenReady()
         XCTAssertTrue(waitForLabel(meeting, "22.10.2026, 08:00", timeout: 10), "a runtime timeZone change did not reach the formatter: '\(meeting.label)'")
     }
 
@@ -877,7 +877,7 @@ final class PyreonTasksUITests: XCTestCase {
         XCTAssertTrue(username.waitToExist(timeout: 30), "Username field missing")
         username.tapAndType("abcde", in: app, expecting: "abcde")
         dismissKeyboard(app)
-        app.buttons["login-submit"].firstMatch.tap()
+        app.buttons["login-submit"].firstMatch.tapWhenReady()
         XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitToExist(timeout: 20), "Tasks page did not render after login")
 
         let nav = app.buttons["tasks-fields"].firstMatch
@@ -895,7 +895,7 @@ final class PyreonTasksUITests: XCTestCase {
         XCTAssertGreaterThan(fourRows, oneRow * 2.5, "lines={4} did not make the EMPTY field four rows tall (single \(oneRow), multiline \(fourRows))")
 
         // Program -> control.
-        app.buttons["fields-fill"].firstMatch.tap()
+        app.buttons["fields-fill"].firstMatch.tapWhenReady()
         let echo = app.staticTexts["fields-notes-echo"].firstMatch
         XCTAssertTrue(waitForLabel(echo, "alpha\nbeta\ngamma", timeout: 10), "signal write did not render: '\(echo.label)'")
         XCTAssertEqual(notes.value as? String, "alpha\nbeta\ngamma", "the text area does not show the value written to its signal")
@@ -904,7 +904,7 @@ final class PyreonTasksUITests: XCTestCase {
         // independently on the echo, which now holds three lines in the same
         // body style.
         let lineHeight = echo.frame.height / 3
-        app.buttons["fields-rows-2"].firstMatch.tap()
+        app.buttons["fields-rows-2"].firstMatch.tapWhenReady()
         let deadline = Date().addingTimeInterval(5)
         while notes.frame.height >= fourRows && Date() < deadline { usleep(100_000) }
         let twoRows = notes.frame.height
@@ -935,7 +935,7 @@ final class PyreonTasksUITests: XCTestCase {
         XCTAssertTrue(username.waitToExist(timeout: 30), "Username field missing")
         username.tapAndType("abcde", in: app, expecting: "abcde")
         dismissKeyboard(app)
-        app.buttons["login-submit"].firstMatch.tap()
+        app.buttons["login-submit"].firstMatch.tapWhenReady()
         XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitToExist(timeout: 20), "Tasks page did not render after login")
         tapAfterScrolling(app.buttons["tasks-requests"].firstMatch, in: app)
 
@@ -1091,7 +1091,7 @@ final class PyreonTasksUITests: XCTestCase {
         XCTAssertTrue(username.waitToExist(timeout: 30))
         username.tapAndType("abcde", in: app, expecting: "abcde")
         dismissKeyboard(app)
-        app.buttons["login-submit"].firstMatch.tap()
+        app.buttons["login-submit"].firstMatch.tapWhenReady()
         let gallery = app.buttons["tasks-gallery"].firstMatch
         XCTAssertTrue(gallery.waitToExist(timeout: 20))
         gallery.tap()
@@ -1156,7 +1156,7 @@ final class PyreonTasksUITests: XCTestCase {
         XCTAssertTrue(username.waitToExist(timeout: 30))
         username.tapAndType("abcde", in: app, expecting: "abcde")
         dismissKeyboard(app)
-        app.buttons["login-submit"].firstMatch.tap()
+        app.buttons["login-submit"].firstMatch.tapWhenReady()
         let gallery = app.buttons["tasks-gallery"].firstMatch
         XCTAssertTrue(gallery.waitToExist(timeout: 20))
         gallery.tap()
@@ -1546,7 +1546,7 @@ final class PyreonTasksUITests: XCTestCase {
         XCTAssertTrue(zoomIn.exists, "Controls zoom-in button missing")
         for _ in 0..<4 { zoomIn.tap() }
         XCTAssertTrue(waitForLabel(app.staticTexts["flow-zoom"].firstMatch, "zoom 2.0", timeout: 5), "Controls zoom-in did not clamp the engine at maxZoom (label: \(app.staticTexts["flow-zoom"].firstMatch.label))")
-        app.buttons["Fit view"].firstMatch.tap()
+        app.buttons["Fit view"].firstMatch.tapWhenReady()
 
         tapAfterScrolling(app.buttons["flow-back"].firstMatch, in: app)
         XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitToExist(timeout: 10), "flow-back did not return to tasks")
@@ -1558,7 +1558,7 @@ final class PyreonTasksUITests: XCTestCase {
         XCTAssertTrue(app.otherElements["flow-scale-page"].firstMatch.waitToExist(timeout: 15), "Flow scale page did not render")
         let scaleTotal = app.staticTexts["flow-scale-total"].firstMatch
         XCTAssertEqual(scaleTotal.label, "0", "the scale flow starts empty")
-        app.buttons["flow-scale-load"].firstMatch.tap()
+        app.buttons["flow-scale-load"].firstMatch.tapWhenReady()
         XCTAssertTrue(waitForLabel(scaleTotal, "400", timeout: 15), "loading the grid did not reach the engine (label: \(scaleTotal.label))")
         let gridNodes = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "grid node "))
         func node(_ index: Int) -> XCUIElement {
@@ -1576,7 +1576,7 @@ final class PyreonTasksUITests: XCTestCase {
         XCTAssertEqual(targetHandles.count, mountedAtOrigin, "custom-node handles are not culled with their nodes")
         // Panning swaps WHICH nodes are mounted: node 0 leaves, node 170 (row 8,
         // column 10, placed exactly at the new viewport origin) arrives.
-        app.buttons["flow-scale-pan"].firstMatch.tap()
+        app.buttons["flow-scale-pan"].firstMatch.tapWhenReady()
         XCTAssertTrue(node(170).waitToExist(timeout: 10), "panning did not mount the node now at the viewport origin")
         XCTAssertFalse(node(0).exists, "node 0 stayed mounted after it was panned far off screen")
         XCTAssertLessThanOrEqual(gridNodes.count, 40, "culling mounted \(gridNodes.count) nodes after the pan")
@@ -1858,13 +1858,13 @@ final class PyreonTasksUITests: XCTestCase {
         assertPointsOnScreen([funnelTop], in: app)
         funnelTop.tap()
         XCTAssertTrue(waitForLabel(dashStage, "Leads", timeout: 10), "tap on the top slab did not select Leads (label: \(dashStage.label))")
-        app.buttons["dash-drop"].firstMatch.tap()
+        app.buttons["dash-drop"].firstMatch.tapWhenReady()
         assertPointsOnScreen([funnelTop], in: app)
         funnelTop.tap()
         XCTAssertTrue(waitForLabel(dashStage, "Qualified", timeout: 10), "after dropping the first stage, the same tap did not select Qualified — the funnel did not repaint (label: \(dashStage.label))")
         let dashLoad = app.staticTexts["dash-load"].firstMatch
         XCTAssertEqual(dashLoad.label, "40", "gauge load should start at 40")
-        app.buttons["dash-load-up"].firstMatch.tap()
+        app.buttons["dash-load-up"].firstMatch.tapWhenReady()
         XCTAssertTrue(waitForLabel(dashLoad, "65", timeout: 10), "Load +25 did not move the gauge's signal (label: \(dashLoad.label))")
         for id in ["dash-gauge", "dash-pie", "dash-radar", "dash-heat", "dash-tree", "dash-box"] {
             XCTAssertTrue(app.descendants(matching: .any).matching(identifier: id).firstMatch.exists, "\(id) canvas missing on dashboard")
@@ -1905,7 +1905,7 @@ final class PyreonTasksUITests: XCTestCase {
         XCTAssertTrue(waitForLabel(boxPick, "0", timeout: 10), "tap on the left band did not select box 0 (label: \(boxPick.label))")
         boxRightPoint.tap()
         XCTAssertTrue(waitForLabel(boxPick, "1", timeout: 10), "tap on the right band did not select box 1 (label: \(boxPick.label))")
-        app.buttons["dash-back"].firstMatch.tap()
+        app.buttons["dash-back"].firstMatch.tapWhenReady()
         XCTAssertTrue(tasksPage.waitToExist(timeout: 15), "Did not return to tasks after dashboard Back")
 
         // The GALLERY — the ten chart families that had never rendered on a
@@ -1992,7 +1992,7 @@ final class PyreonTasksUITests: XCTestCase {
         tool(2).tap()
         let dataView = app.descendants(matching: .any).matching(identifier: "pyreon-dataview").firstMatch
         XCTAssertTrue(dataView.waitToExist(timeout: 5), "the data view did not open")
-        app.buttons["pyreon-dataview-close"].firstMatch.tap()
+        app.buttons["pyreon-dataview-close"].firstMatch.tapWhenReady()
         let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: dataView)
         XCTAssertEqual(XCTWaiter().wait(for: [closed], timeout: 5), .completed, "the data view did not close")
         // dispatchAction: the handle's dataZoom and restore move the window the toolbox moves.
@@ -2028,9 +2028,9 @@ final class PyreonTasksUITests: XCTestCase {
         let growthChart = app.descendants(matching: .any).matching(identifier: "gal-growth").firstMatch
         XCTAssertTrue(growthChart.waitToExist(timeout: 10), "gal-growth missing on the gallery")
         scrollGalleryOnScreen(app.buttons["gal-growth-toggle"].firstMatch, in: app)
-        app.buttons["gal-growth-toggle"].firstMatch.tap()
+        app.buttons["gal-growth-toggle"].firstMatch.tapWhenReady()
         XCTAssertTrue(waitForLabel(app.staticTexts["gal-growth-count"].firstMatch, "5", timeout: 5), "universalTransition row-count toggle did not settle on 5 (label: \(app.staticTexts["gal-growth-count"].firstMatch.label))")
-        app.buttons["gal-growth-toggle"].firstMatch.tap()
+        app.buttons["gal-growth-toggle"].firstMatch.tapWhenReady()
         XCTAssertTrue(waitForLabel(app.staticTexts["gal-growth-count"].firstMatch, "3", timeout: 5), "universalTransition row-count toggle did not settle back on 3 (label: \(app.staticTexts["gal-growth-count"].firstMatch.label))")
         // `@pyreon/flow/webview` on device: the graph + `fit-view` command are pushed
         // INTO the WKWebView, the hosted renderer fits and posts `viewport-change`
@@ -2050,7 +2050,7 @@ final class PyreonTasksUITests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         let eventsBeforeFit = Int(flowWebEvents.label) ?? 0
         XCTAssertGreaterThanOrEqual(eventsBeforeFit, 1, "the initial fit-view never reported (label: \(flowWebEvents.label))")
-        app.buttons["gal-flow-webview-fit"].firstMatch.tap()
+        app.buttons["gal-flow-webview-fit"].firstMatch.tapWhenReady()
         // Exactly ONE more: the new command id runs, and `initial-fit` does not
         // run a second time.
         XCTAssertTrue(waitForLabel(flowWebEvents, String(eventsBeforeFit + 1), timeout: 10), "pushing a second fit-view command did not round-trip exactly once (label: \(flowWebEvents.label), before: \(eventsBeforeFit))")
@@ -2069,7 +2069,7 @@ final class PyreonTasksUITests: XCTestCase {
         // Swapping the graph re-renders IN PLACE: the same tap now lands on the new
         // middle node, so the update reached the page and its handlers.
         scrollGalleryOnScreen(app.buttons["gal-flow-webview-swap"].firstMatch, in: app)
-        app.buttons["gal-flow-webview-swap"].firstMatch.tap()
+        app.buttons["gal-flow-webview-swap"].firstMatch.tapWhenReady()
         scrollGalleryOnScreen(flowWebView, in: app)
         // The swapped graph crosses the JSON bridge asynchronously and the host
         // reports nothing when it has rendered, so a single tap after a fixed
@@ -2100,7 +2100,7 @@ final class PyreonTasksUITests: XCTestCase {
         let saveChart = app.descendants(matching: .any).matching(identifier: "gal-save").firstMatch
         XCTAssertTrue(saveChart.waitToExist(timeout: 10), "gal-save missing on the gallery")
         scrollGalleryOnScreen(saveChart, in: app)
-        app.buttons["pyreon-save-image"].firstMatch.tap()
+        app.buttons["pyreon-save-image"].firstMatch.tapWhenReady()
         XCTAssertTrue(waitForLabel(app.staticTexts["gal-saved"].firstMatch, "data:image/png;", timeout: 15), "saveAsImage did not hand onSaveImage a PNG (label: \(app.staticTexts["gal-saved"].firstMatch.label))")
         // gal-back is the LAST element on the gallery; the checks above leave the page
         // scrolled wherever their subject sat, so a bare tap can land off-screen on
@@ -2379,7 +2379,7 @@ final class PyreonTasksUITests: XCTestCase {
         XCTAssertTrue(username.waitToExist(timeout: 30), "Username field missing")
         username.tapAndType("abcde", in: app, expecting: "abcde")
         dismissKeyboard(app)
-        app.buttons["login-submit"].firstMatch.tap()
+        app.buttons["login-submit"].firstMatch.tapWhenReady()
         XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitToExist(timeout: 20), "Tasks page did not render after login")
         let open = app.buttons["tasks-webhost"].firstMatch
         XCTAssertTrue(open.waitToExist(timeout: 20), "Web host button missing")

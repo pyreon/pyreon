@@ -1,51 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { cacheMiddleware } from '../cache'
 import { matchGlob } from '../internal-server'
-
-describe('cache header logic', () => {
-  const HASHED_ASSET = /\.[a-f0-9]{8,}\.\w+$/
-  const STATIC_EXT = /\.(png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf|eot|mp4|webm|ogg|mp3|wav)$/i
-  const SCRIPT_EXT = /\.(js|css|mjs)$/i
-
-  it('detects hashed assets', () => {
-    // Vite uses dot-separated hashes: app.a1b2c3d4.js
-    expect(HASHED_ASSET.test('/assets/app.a1b2c3d4.js')).toBe(true)
-    expect(HASHED_ASSET.test('/assets/style.deadbeef01.css')).toBe(true)
-    expect(HASHED_ASSET.test('/assets/app.js')).toBe(false)
-    expect(HASHED_ASSET.test('/index.html')).toBe(false)
-  })
-
-  it('detects static assets', () => {
-    expect(STATIC_EXT.test('/img/hero.png')).toBe(true)
-    expect(STATIC_EXT.test('/fonts/inter.woff2')).toBe(true)
-    expect(STATIC_EXT.test('/video.mp4')).toBe(true)
-    expect(STATIC_EXT.test('/favicon.ico')).toBe(true)
-    expect(STATIC_EXT.test('/app.js')).toBe(false)
-    expect(STATIC_EXT.test('/index.html')).toBe(false)
-  })
-
-  it('detects script assets', () => {
-    expect(SCRIPT_EXT.test('/app.js')).toBe(true)
-    expect(SCRIPT_EXT.test('/style.css')).toBe(true)
-    expect(SCRIPT_EXT.test('/module.mjs')).toBe(true)
-    expect(SCRIPT_EXT.test('/image.png')).toBe(false)
-  })
-
-  it('determines correct cache strategy', () => {
-    function getCacheStrategy(path: string): string {
-      if (HASHED_ASSET.test(path)) return 'immutable'
-      if (SCRIPT_EXT.test(path)) return 'short-cache'
-      if (STATIC_EXT.test(path)) return 'long-cache'
-      return 'no-cache'
-    }
-
-    expect(getCacheStrategy('/assets/app.a1b2c3d4.js')).toBe('immutable')
-    expect(getCacheStrategy('/assets/style.css')).toBe('short-cache')
-    expect(getCacheStrategy('/img/hero.webp')).toBe('long-cache')
-    expect(getCacheStrategy('/')).toBe('no-cache')
-    expect(getCacheStrategy('/about')).toBe('no-cache')
-  })
-})
 
 describe('matchGlob', () => {
   it('matches simple wildcard patterns', () => {
@@ -95,29 +50,46 @@ describe('matchGlob', () => {
   })
 })
 
-describe('cacheMiddleware — personalized pages are never public', () => {
-  it('a page for a credentialed request gets private, no-cache', async () => {
-    const mw = cacheMiddleware({ pages: 60 })
-    const ctx = (headers: Record<string, string>) => {
-      const url = new URL('http://localhost/account')
-      return { req: new Request(url, { headers }), url, path: '/account', headers: new Headers(), locals: {} }
-    }
-    const anon = ctx({})
-    await mw(anon)
-    expect(anon.headers.get('Cache-Control')).toContain('public')
-    const withCookie = ctx({ cookie: 'sid=1' })
-    await mw(withCookie)
-    expect(withCookie.headers.get('Cache-Control')).toBe('private, no-cache')
-    const withAuth = ctx({ authorization: 'Bearer x' })
-    await mw(withAuth)
-    expect(withAuth.headers.get('Cache-Control')).toBe('private, no-cache')
+describe('cacheMiddleware — explicit per-path overrides only (#5083)', () => {
+  const ctx = (path: string) => {
+    const url = new URL(`http://localhost${path}`)
+    return { req: new Request(url), url, path, headers: new Headers(), locals: {} }
+  }
+
+  it('leaves a page no rule names alone: its render mode decides', async () => {
+    // The pre-#5083 default stamped `no-cache` here, which the ISR cache
+    // reads as "do not store" — a scaffolded ISR app never cached.
+    const c = ctx('/about')
+    await cacheMiddleware()(c)
+    expect(c.headers.get('Cache-Control')).toBeNull()
   })
 
-  it('assets stay public for credentialed requests', async () => {
-    const mw = cacheMiddleware({ pages: 60 })
-    const url = new URL('http://localhost/assets/app.abc12345ef.js')
-    const c = { req: new Request(url, { headers: { cookie: 'sid=1' } }), url, path: url.pathname, headers: new Headers(), locals: {} }
-    await mw(c)
-    expect(c.headers.get('Cache-Control')).toContain('public')
+  it('sets the first matching rule', async () => {
+    const mw = cacheMiddleware({
+      rules: [
+        { match: '/docs/*', control: 'public, s-maxage=300' },
+        { match: '/*', control: 'no-store' },
+      ],
+    })
+    const docs = ctx('/docs/intro')
+    await mw(docs)
+    expect(docs.headers.get('Cache-Control')).toBe('public, s-maxage=300')
+    const other = ctx('/account')
+    await mw(other)
+    expect(other.headers.get('Cache-Control')).toBe('no-store')
+  })
+
+  it('warns once per call about removed options and ignores them', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const mw = cacheMiddleware({ pages: 60, staleWhileRevalidate: 120 } as never)
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(String(warn.mock.calls[0]![0])).toContain('pages, staleWhileRevalidate no longer exist')
+      const c = ctx('/')
+      await mw(c)
+      expect(c.headers.get('Cache-Control')).toBeNull()
+    } finally {
+      warn.mockRestore()
+    }
   })
 })

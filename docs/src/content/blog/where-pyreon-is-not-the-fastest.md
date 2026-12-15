@@ -1,6 +1,6 @@
 ---
 title: "Every result, on the table: Pyreon against ten frameworks"
-description: "The full scoreboard from our benchmark record: an outright win on clear rows, 2.6× faster than React at 10,000 rows, tied for the lightest heap, then every tie and every loss with its cause. Don’t trust us. Run it."
+description: "The full scoreboard from our benchmark record: 2.6× faster than React at 10,000 rows, tied for the lightest heap, a clear-rows lead that splits between runs, then every tie and every loss with its cause. Don’t trust us. Run it."
 date: 2027-02-22
 slug: where-pyreon-is-not-the-fastest
 tags: [javascript, performance, benchmarks, webdev]
@@ -8,29 +8,28 @@ cover: /blog/covers/where-pyreon-is-not-the-fastest.png
 ---
 
 ::: bench
-- **130 µs** to clear 1,000 rows, the fastest of ten frameworks in both runs
 - **2.6×** faster than React 19 building 10,000 rows
+- **3.8×** faster than Preact building 10,000 rows
 - **Lightest** retained heap on the board, tied
 :::
 
 That is the top of the scoreboard. This post puts the whole thing on the table: every win, every tie and every loss in our benchmark record, with the numbers and the causes. We publish where we lose, so you can trust where we win.
 
-> **All figures:** `BENCHMARKS.md`, run of 2026-11-05, Apple M3 Max, real Chromium 156 unless stated. Medians with bootstrap 95% intervals; "loss" means the intervals are disjoint; "one run" where marked. Synthetic and author-run. Every number reproduces from [pyreon.dev/docs/benchmarks](/docs/benchmarks). The benchmark record is the source of truth; if it differs from this post, the record wins.
+> **All figures:** `BENCHMARKS.md`, run of 2026-11-05, Apple M3 Max, real Chromium 156 unless stated. Medians with bootstrap 95% intervals; "loss" means the intervals are disjoint; "one run" where marked, and a result measured once is not a verdict. Synthetic and author-run. Every number reproduces from [pyreon.dev/docs/benchmarks](/docs/benchmarks). The benchmark record is the source of truth; if it differs from this post, the record wins.
 
-## The wins
+## The wins, and the one-run leads
 
 | where | Pyreon | against |
 | --- | --- | --- |
-| clear rows, row board of 10 frameworks | 130 µs, outright win in both runs | Vue 3.6 Vapor RC 145 µs (1.11–1.12×) |
 | create 10,000 rows | 72.6 ms | React 19 192.0 ms (2.6×), Preact 278.0 ms (3.8×) |
 | retained heap, row board | 3.08 MB, tied lightest | Preact 3.09 MB |
 | select row (batch instrument) | 1.86–2.04× ahead, one run | Octane |
-| TodoMVC shape | toggle 1,000 about 2.4×, clear 1,000 3–4× | React 19 |
-| hydration, 320-component app page | 4.02 ms, fastest, one run | React 4.15, Preact 4.30, Vue 4.47 |
-| compiled SSR, 10 / 100 / 1,000 rows | fastest at all three (1.21× / 1.35× / 1.14× vs next), one run | the field |
+| TodoMVC shape | toggle 1,000 about 2.4×, clear 1,000 3–4×; one run, against a single rival | React 19 |
+| hydration, 320-component app page | 4.02 ms, ahead by 1.03× in one run, not a verdict | React 4.15, Preact 4.30, Vue 4.47 |
+| compiled SSR, 10 / 100 / 1,000 rows | ahead at all three in one run (1.21× / 1.35× / 1.14× vs next), not a verdict | the field |
 | `renderToString`, 4 scenarios | 1.64–4.68×, byte-identical output, one run | Solid |
-| 12-field form, 4 timed ops | fastest on all four, one run | six form libraries |
-| charts, 4 ops | 2.5–8.7× faster; line chart 40.3 KB vs 155.9 KB, one size build | ECharts 6 |
+| 12-field form, 4 timed ops | ahead on all four in one run, on scenarios we chose; they favour per-field signal updates, as the bench's methodology says | six form libraries |
+| charts, 4 ops | 2.5–8.7× faster, one run; line chart 40.3 KB vs 155.9 KB, one size build | ECharts 6 |
 | node graph / virtual list | all 6 ops / all 4 ops, one run | React Flow 12 / react-virtual |
 | reactivity core (V8) | effect 2.04–2.13×, batch 1.94–1.95×, diamond 1.30× | Preact Signals |
 
@@ -47,13 +46,13 @@ Two ground rules first. **We wrote and judge every one of these benchmarks**, so
 | # | where | margin | design choice? |
 | --- | --- | --- | --- |
 | 1 | deep component-tree mount | Solid 1.15–1.18× | largely: it is the price of live props |
-| 2 | row board (create, replace, partial, swap, remove) | ties with Vue Vapor RC, Octane, Vue 3 | no: most of each op is browser layout |
+| 2 | row board (create, replace, partial, remove tie; swap and clear split between runs) | Vue Vapor RC, Octane, Vue 3 | no: most of each op is browser layout |
 | 3 | swap at 100 / 1,000 rows (batch instrument) | Octane 1.12× / 1.10×, one run | open: the result moves with batch size |
 | 4 | effect-list dispose 500 | Solid 1.11–1.13× | at the clock's resolution |
 | 5 | chart line mounts, row-object input | uPlot 1.17–1.20× (10k), Chart.js 1.16–1.20× (1M) | partly a quality default |
 | 6 | hydrating a 1,000-row keyed table | tie on the walk; Vue 1.01× on the total in one run | marginal |
 | 7 | signal creation; deep chains; V8 fan-out | Preact ~5×; 1.42–1.43× (V8); 1.03–1.04× | creation: yes, an API choice |
-| 8 | bundle, same app | 17.2 KB vs Solid 7.5 KB | partly |
+| 8 | bundle, same app | 18.5 KB vs Solid 7.7 KB | partly |
 | 9 | router at 10 routes; six validate cells | Hono 1.91×; zod compiled mode, arktype, typia | mixed |
 | 10 | store setup and smaller fundamentals rows | Zustand 28.9× on setup | yes, by design |
 
@@ -79,7 +78,7 @@ After the record, we merged a compiler change aimed straight at that chain (#419
 
 ## 2. On the row board, we tie the leaders
 
-On the ten-framework row-list board, Pyreon **wins one op outright in both runs**: clear rows, 130 µs against Vue 3.6 Vapor RC's 145 µs (1.11–1.12×). Create 1,000, replace, partial update, swap and remove are **statistical ties** with the fastest rivals. Create 10,000 and append tie in one run and win by 1.02× in the other, so we do not claim them.
+On the ten-framework row-list board, Pyreon led clear rows in both runs of 5 November: 130 µs against Vue 3.6 Vapor RC's 145 µs (1.11–1.12×). Later sessions split it, an outright win in some runs and a tie with Octane in others, so **we do not claim it**. Create 1,000, replace, partial update, swap and remove are **statistical ties** with the fastest rivals. Create 10,000 and append tie in one run and win by 1.02× in the other, so we do not claim them.
 
 | op | Pyreon | fastest rival | verdict |
 | --- | ---: | ---: | --- |
@@ -134,7 +133,7 @@ Updates go the other way: Pyreon leads uPlot and Chart.js by 1.44–2.23× on 10
 
 Every framework adopts all 1,000 server rows. The walk, the framework's own work, is a **tie with Vue in both runs** (1.16 / 1.19 ms vs 1.17 / 1.16 ms). On the total, run 1 ties, and in run 2 Vue is ahead by 0.05 ms, 1.01×. About 100 µs of Pyreon's walk builds per-row app state that Vue's arm does not, and layout is about 80% of every total.
 
-On a 320-component app page, the shape most real pages look like, Pyreon hydrates in 4.02 ms against React's 4.15, Preact's 4.30 and Vue's 4.47 (one run). The keyed table is the shape where we are not ahead. How hydration adopts the server's DOM in the first place is in [Type before the page hydrates. Pyreon keeps every character](/blog/hydration-that-adopts-the-server-dom).
+On a 320-component app page, the shape most real pages look like, Pyreon hydrates in 4.02 ms against React's 4.15, Preact's 4.30 and Vue's 4.47 (one run, not a verdict). The keyed table is the shape where we are not ahead. How hydration adopts the server's DOM in the first place is in [Type before the page hydrates. Pyreon keeps every character](/blog/hydration-that-adopts-the-server-dom).
 
 ## 7. The reactivity core
 
@@ -154,9 +153,9 @@ On a 320-component app page, the shape most real pages look like, Pyreon hydrate
 
 ## 8. Bundle size
 
-The same keyed-table app, gzip -9: Solid 7.5 KB, Preact 10.1 KB, Svelte 16.1 KB, **Pyreon 17.2 KB**, Vue 27.4 KB, React 69.6 KB. We are 2.30× Solid. The README's "~6 kB core + runtime-dom" is a real figure, but the same-app number is the fair comparison, so it is the one we lead with.
+The same keyed-table app, gzip -9, measured on 2026-11-24: Solid 7.7 KB, Preact 10.1 KB, Svelte 16.1 KB, **Pyreon 18.5 KB**, Vue 27.7 KB, React 69.6 KB. We are 2.41× Solid. The README's "~6 kB core + runtime-dom" is a real figure, but the same-app number is the fair comparison, so it is the one we lead with.
 
-The figure has grown: 16.6 KB on 2026-10-20, 17.2 KB now. Our bundle-budget history attributes most of that to compact `<For>` server-render keys for hydration (#3946) and a named-accessor correctness fix (#4088), both deliberate trades. We have not published a per-feature breakdown of the 17.2 KB, so we cannot yet tell you how much of the gap to Solid is fixed cost.
+The figure has grown: 16.6 KB on 2026-10-20, 17.2 KB on 2026-11-05, 18.5 KB now. Our bundle-budget history attributes most of the first step to compact `<For>` server-render keys for hydration (#3946) and a named-accessor correctness fix (#4088), both deliberate trades; the record does not attribute the second. We have not published a per-feature breakdown of the 18.5 KB, so we cannot yet tell you how much of the gap to Solid is fixed cost.
 
 ## 9. Router and validation
 
@@ -170,7 +169,7 @@ The harness has changed since that run. A fix (#4142) makes Hono's arm build its
 
 `@pyreon/store` takes **28.9× longer than Zustand to set up a store** (483 vs 17 ns), because each store creates two signals and registers itself. It is paid once per store, and it buys reactive reads. Part of that figure was the harness building Pyreon's store id string inside the timed loop; #4142 moved that out after the run quoted here.
 
-The rest: store reads 1.7× slower (5 vs 3 ns), storage reads 1.5× (4 vs 3 ns), `url-state` integer parsing 1.1×. In the form benchmark, Solid's modular-forms retains less heap (2.33 vs 2.42 MB), even though Pyreon leads all four timed operations. Under happy-dom, `@pyreon/table` mounts 1,000 rows 1.3× slower than react-table and `@pyreon/virtual` mounts 1.1× slower; in real Chromium, table mount ties or wins by 1.03× and virtual mount wins by 1.15×. happy-dom is not a browser, so those rows measure relative work only.
+The rest: store reads 1.7× slower (5 vs 3 ns), storage reads 1.5× (4 vs 3 ns), `url-state` integer parsing 1.1×. In the form benchmark, Solid's modular-forms retains less heap (2.33 vs 2.42 MB), even though Pyreon leads all four timed operations in one run. Under happy-dom, `@pyreon/table` mounts 1,000 rows 1.3× slower than react-table and `@pyreon/virtual` mounts 1.1× slower; in real Chromium, table mount ties or wins by 1.03× and virtual mount wins by 1.15×. happy-dom is not a browser, so those rows measure relative work only.
 
 One for server authors: importing Pyreon's `lib/` in Node **without a bundler** pays a live `process.env` read on every dev-only check, about 145 ns each on V8. Every bundler folds these reads away. An unbundled server path does not.
 

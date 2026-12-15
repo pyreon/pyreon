@@ -29,7 +29,7 @@ describe('preferredLocales — server', () => {
       expect(matchLocale(preferredLocales(), ['en', 'cs'], 'en')).toBe('en')
       expect(warn).toHaveBeenCalledTimes(1)
       expect(String(warn.mock.calls[0]![0])).toContain('[Pyreon] preferredLocales() has no user preference on the server')
-      expect(String(warn.mock.calls[0]![0])).toContain('i18nRouting')
+      expect(String(warn.mock.calls[0]![0])).toContain('zero({ i18n })')
       // It says what goes wrong and what the client must start from.
       expect(String(warn.mock.calls[0]![0])).toContain('hydration mismatch')
       expect(String(warn.mock.calls[0]![0])).toContain("start the client from the server's choice (useLocale()), not from preferredLocales()")

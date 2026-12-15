@@ -92,7 +92,7 @@ A Pyreon Zero project has several genuinely-computed pieces — the `dependencie
 - **Feature → dependency resolution** — pick `query` and it adds `@pyreon/query` + `@tanstack/query-core`; pick `forms` and it adds `@pyreon/form` + `@pyreon/validation` + `zod`. Every `@pyreon/*` dep is pinned to the same monorepo version as the scaffolder itself, so the set is always internally consistent.
 - **Mode + adapter → `vite.config.ts`** — the generated config imports the matching `*Adapter()` factory and sets `zero({ mode, ssr })` for you.
 - **Platform → deploy artefacts** — `vercel.json`, `wrangler.toml`, `Dockerfile`, etc. land alongside your code.
-- **AI tooling** — generates `CLAUDE.md`, `.mcp.json`, Cursor rules, and more from one shared "Pyreon principles" body so the guidance stays consistent across editors.
+- **AI tooling** — generates `AGENTS.md`, `CLAUDE.md`, `.mcp.json`, Cursor rules, and more, all with the same Pyreon rules the MCP server and `create-multiplatform` use, so the guidance stays consistent across editors.
 
 ## Quick Start
 
@@ -364,15 +364,15 @@ The email integration showcases the **document-primitives angle**: the same `<Do
 
 ## AI tooling
 
-Generate per-tool rule files so AI assistants understand Pyreon's conventions. All share a canonical "Pyreon principles" body, so the guidance stays consistent across editors. Select with `--ai` (csv) or the multiselect.
+Generate per-tool rule files so AI assistants understand Pyreon's conventions. Every file carries the same rules, the ones `create-multiplatform` scaffolds and the `@pyreon/mcp` server sends as its instructions, ordered by the mistakes assistants make most (React hooks, signal writes, early returns, destructured props, …). They also list the project's commands and, with `mcp` selected, which MCP tools to use. A rule that imports from a package (such as `@pyreon/hooks`) appears only when the project installs it. Select with `--ai` (csv) or the multiselect.
 
 | Option | File written | Default |
 | --- | --- | --- |
-| `mcp` | `.mcp.json` (also adds `@pyreon/mcp` as a dev dep) | ✓ |
-| `claude` | `CLAUDE.md` (includes a `bun run doctor` line) | ✓ |
+| `mcp` | `.mcp.json`, starting the project's own `@pyreon/mcp` (added as a dev dep) with the package manager you ran: `bunx`, `npx`, `pnpm exec`, or `yarn run` (with `--silent` on yarn 1, so nothing but JSON-RPC reaches the server's stdout). An unknown package manager gets `npx`. | ✓ |
+| `claude` | `CLAUDE.md`: a one-line `@AGENTS.md` import when `agents` is selected too, the full rules otherwise | ✓ |
 | `cursor` | `.cursor/rules/pyreon.md` | — |
 | `copilot` | `.github/copilot-instructions.md` | — |
-| `agents` | `AGENTS.md` | — |
+| `agents` | `AGENTS.md`, read by Codex, Cursor, Copilot, Gemini, Aider and others | ✓ |
 
 ```bash
 npm create @pyreon/zero@latest my-app -- --ai mcp,claude,cursor --yes
@@ -503,7 +503,7 @@ The generated project is a complete Pyreon Zero app: file-based routing, SSR/SSG
 | `--with-<feature>` | — | composes on top of the base set; errors on unknown |
 | `--no-<feature>` | — | composes on top; wins over `--with-` for the same feature |
 | `--integrations` | template default (`[]`, both for `dashboard`) | `supabase` / `email` |
-| `--ai` | `mcp,claude` | `mcp` / `claude` / `cursor` / `copilot` / `agents` |
+| `--ai` | `mcp,claude,agents` | `mcp` / `claude` / `cursor` / `copilot` / `agents` |
 | `--compat` | `none` | `react` / `vue` / `solid` / `preact` shim |
 | `--packages` | prompt | `meta` / `individual` (alias: `--package-strategy`) |
 | `--lint` | `true` | `--no-lint` to opt out |

@@ -19,6 +19,12 @@
 // it; `waitForKeyboard` for a coordinate tap into a web editor), and no suite
 // calls `typeText` as the statement straight
 // after tapping.
+//
+// A bare `app.buttons["x"].tap()` right after a launch or a navigation fails at
+// once ("No matches found") when the screen has not rendered that element yet;
+// the iPad split test flaked that way on the required iOS job. The same shared
+// file carries `tapWhenReady(timeout:)` (wait for it, then tap), and no suite
+// taps a query directly.
 
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -55,7 +61,12 @@ const uiTests = uiTestsUnder(join(repo, 'examples')).map((path) => ({
  * focus / the keyboard in between, is the way out.
  */
 function typesRightAfterTap(src: string): boolean {
-  return /\.tap\(\)[ \t]*\n\s*[A-Za-z_][\w.]*\.typeText\(/.test(code(src))
+  return /\.(?:tap|tapWhenReady)\(\)[ \t]*\n\s*[A-Za-z_][\w.]*\.typeText\(/.test(code(src))
+}
+
+/** A tap straight on a query (`app.buttons["x"].tap()`, `.firstMatch.tap()`), with no wait for the element. */
+function tapsAQueryUnwaited(src: string): boolean {
+  return /\bapp\.[A-Za-z]+\["[^"]+"\](?:\.firstMatch)?\.tap\(\)/.test(code(src))
 }
 
 const KEYBOARD_INPUT = 'KeyboardInput.swift'
@@ -86,6 +97,18 @@ describe('iOS device-test harness', () => {
       typesRightAfterTap('view.tap()\nXCTAssertTrue(app.waitForKeyboard(timeout: 10))\napp.typeText("QQ")'),
     ).toBe(false)
     expect(typesRightAfterTap('field.tap()\nbeat()\nfield.typeText("ab")')).toBe(false)
+    expect(typesRightAfterTap('field.tapWhenReady()\nfield.typeText("ab")')).toBe(true)
+  })
+
+  it('tapsAQueryUnwaited flags a tap straight on a query', () => {
+    expect(tapsAQueryUnwaited('app.buttons["home-to-navigation"].tap()')).toBe(true)
+    expect(tapsAQueryUnwaited('app.buttons["bg-cancel"].firstMatch.tap()')).toBe(true)
+    expect(tapsAQueryUnwaited('app.buttons["home-to-navigation"].tapWhenReady()')).toBe(false)
+    expect(tapsAQueryUnwaited('// app.buttons["x"].tap()')).toBe(false)
+  })
+
+  it.each(uiTests)('$path waits for an element before tapping it', ({ path, src }) => {
+    expect(tapsAQueryUnwaited(src), `${path}: use tapWhenReady() (KeyboardInput.swift)`).toBe(false)
   })
 
   it.each(uiTests)('$path waits for keyboard focus before typing', ({ path, src }) => {
@@ -104,6 +127,8 @@ describe('iOS device-test harness', () => {
     // Once focus is confirmed a wrong value is a finding: exactly one typeText, no re-type.
     const body = /func typeWhenFocused[\s\S]*?(?=func tapAndType)/.exec(src)?.[0] ?? ''
     expect(body.match(/typeText\(/g)?.length, 'typeWhenFocused types once and never re-types').toBe(1)
+    const waitsThenTaps = /func tapWhenReady[\s\S]*?ready = exists[\s\S]*?guard ready else[\s\S]*?tap\(\)/.test(src)
+    expect(waitsThenTaps, 'tapWhenReady must wait for the element before tap()').toBe(true)
   })
 
   it.each(uiTests)('$path declares the wait it uses', ({ path, src }) => {

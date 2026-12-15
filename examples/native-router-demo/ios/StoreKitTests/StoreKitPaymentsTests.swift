@@ -18,6 +18,31 @@ import StoreKitTest
 import XCTest
 @testable import PyreonRouterDemo
 
+/// The real StoreKit store, counting the entitlement reads it has finished, so a test can wait for a restore to
+/// complete instead of sleeping. `connectStore(_:store:)` is the container's internal seam (`@testable`).
+final class CountingStoreKitStore: PyreonPaymentStore {
+    private let real = PyreonStoreKitPaymentStore()
+    private(set) var finishedEntitlementReads = 0
+    /// What the latest finished entitlement read returned.
+    private(set) var lastEntitlements: [String] = []
+
+    func loadProducts(_ ids: [String], _ done: @escaping (Result<[PyreonProduct], PyreonPaymentsError>) -> Void) {
+        real.loadProducts(ids, done)
+    }
+    func purchase(_ id: String, _ done: @escaping (Result<Void, PyreonPaymentsError>) -> Void) {
+        real.purchase(id, done)
+    }
+    func currentEntitlements(_ done: @escaping ([String]) -> Void) {
+        real.currentEntitlements { [weak self] owned in
+            done(owned)
+            self?.lastEntitlements = owned
+            self?.finishedEntitlementReads += 1
+        }
+    }
+    func listenForTransactions(_ owned: @escaping (String) -> Void) { real.listenForTransactions(owned) }
+    func stop() { real.stop() }
+}
+
 /// A wait that ran out; its description carries the container's state (the only artifact of a CI-only failure).
 struct WaitTimeout: Error, CustomStringConvertible {
     let description: String
@@ -97,11 +122,17 @@ final class StoreKitPaymentsTests: XCTestCase {
         let fresh = PyreonPayments()
         fresh.restore()
         XCTAssertFalse(fresh.owns(pro), "restore() before connectStore must be a no-op")
-        fresh.connectStore([pro, coins])
+        let store = CountingStoreKitStore()
+        fresh.connectStore([pro, coins], store: store)
         try await waitFor("ownership restored from the store at connect", fresh) { fresh.owns(pro) }
+        try await waitFor("the connect-time entitlement read", fresh) { store.finishedEntitlementReads == 1 }
+        // A user restore reads StoreKit's entitlements again. The container already owns the product from the
+        // connect-time read, so this checks that the restore's own read returned the purchase, and that the
+        // completed restore leaves ownership in place with no error — not that the restore granted it.
         fresh.restore()
-        try await Task.sleep(nanoseconds: 500_000_000)
-        XCTAssertTrue(fresh.owns(pro), "restore() dropped the owned product: \(describe(fresh))")
+        try await waitFor("restore() to finish", fresh) { store.finishedEntitlementReads == 2 }
+        XCTAssertEqual(store.lastEntitlements, [pro], "the restore's entitlement read did not return the purchase")
+        XCTAssertTrue(fresh.owns(pro), "the container does not own the restored product: \(describe(fresh))")
         XCTAssertNil(fresh.error, describe(fresh))
     }
 

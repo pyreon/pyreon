@@ -17,19 +17,33 @@
  * a real 30x would make `fetch` follow it transparently and return the
  * target's HTML to a JSON consumer).
  *
- * Loader THROWS surface as HTTP 500 with a JSON error envelope — the
- * client treats it like a failed loader (route error boundary), same as
- * the SSR render path would.
+ * The target route's guards (`beforeEnter`, global guards) and route
+ * middleware run BEFORE any server loader, as they do for the page itself
+ * (`runServerLoaders`), after the route's lazy `validateSearch` resolved: the
+ * endpoint is reachable directly, so data the page would not render is never
+ * answered here. A guard that cancels answers HTTP 403
+ * `{ "error": "navigation denied" }`; a guard that throws `notFound()`
+ * answers 404 `{ "error": "not found" }` (the client router cancels the
+ * navigation on either, as for a client guard returning false); a guard
+ * redirect answers the redirect envelope.
+ *
+ * Loader, guard or preparation THROWS (a lazy `validateSearch` chunk that
+ * failed to load is the preparation) surface as HTTP 500 with a JSON error
+ * envelope and no data; on the client the navigation fails (`push()` rejects
+ * naming the status) and the target never commits. The error is logged and
+ * reported to `onError`. Every answer carries `Cache-Control: no-store`.
  *
  * Middleware in front of the endpoint (app-wide, or the target page's route
  * middleware) can answer a data request before it runs; the pipeline hands
- * that answer to {@link dataRequestAnswer}, which turns it into the same
- * envelope (#5084).
+ * that answer to {@link dataRequestAnswer}, which turns it into an envelope
+ * (#5084): a redirect becomes `{ redirect }`, any other answer (a 401/403
+ * page) `{ document: true }`.
  */
 import type { RouteRecord, ServerLoadersResult } from '@pyreon/router'
 import { createRouter, runServerLoaders, stringifyLoaderData } from '@pyreon/router'
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { provideRequestLocals } from '@pyreon/server'
+import { _logSafe } from '@pyreon/server/internal'
 import { runWithRequestContext } from '@pyreon/runtime-server'
 
 const DATA_PREFIX = '/_pyreon/data'
@@ -55,7 +69,25 @@ const DATA_PREFIX = '/_pyreon/data'
  * contains them, so they are only ever a parser-differential probe.
  */
 export function dataEndpointTarget(url: URL): string | null {
-  const raw = url.searchParams.get('path')
+  return canonicalPagePath(url.searchParams.get('path'))
+}
+
+/**
+ * The route the client navigates FROM (`from`, sent by the client router), in
+ * the same canonical form as the target, or `undefined` when absent or not a
+ * page path a client router produces (the guards then see the START route).
+ * Client-supplied and advisory: it shapes navigation-UX guards only and never
+ * changes which loaders run.
+ */
+export function dataEndpointFrom(url: URL): string | undefined {
+  const raw = url.searchParams.get('from')
+  // Stricter than the target: a client router never sends an empty segment,
+  // so `//x` is refused rather than collapsed.
+  if (raw === null || /^[^?#]*\/\//.test(raw)) return undefined
+  return canonicalPagePath(raw) ?? undefined
+}
+
+function canonicalPagePath(raw: string | null): string | null {
   if (!raw || raw.charCodeAt(0) !== 47) return null
   const hashAt = raw.indexOf('#')
   const beforeHash = hashAt === -1 ? raw : raw.slice(0, hashAt)
@@ -221,11 +253,15 @@ function dataUrlPage(url: URL, base: string): URL | null | undefined {
   return target === null ? undefined : new URL(base + target, url.origin)
 }
 
+/** An answer of this endpoint: JSON, never cacheable (per-request data). */
+const json = (body: string, status = 200): Response =>
+  new Response(body, { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } })
+
 export function createDataEndpointMiddleware(routes: RouteRecord[]): Middleware {
   return async (ctx) => {
     if (ctx.url.pathname !== DATA_PREFIX) return
     if (ctx.req.method !== 'GET' && ctx.req.method !== 'HEAD') {
-      return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } })
+      return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD', 'Cache-Control': 'no-store' } })
     }
     // HEAD: the GET answer's status and headers, no body.
     if (ctx.req.method === 'HEAD') {
@@ -243,56 +279,50 @@ async function answerDataRequest(routes: RouteRecord[], ctx: MiddlewareContext):
   // (`routingPathname` → `dataEndpointTargetPathname`), so the page whose
   // middleware ran is the page whose loaders run.
   const path = dataEndpointTarget(ctx.url)
-  if (path === null) {
-    return new Response(JSON.stringify({ error: 'missing or invalid path' }), {
-      status: 400,
-      headers: { 'Content-Type': 'application/json' },
-    })
-  }
+  if (path === null) return json('{"error":"missing or invalid path"}', 400)
 
   return runWithRequestContext(async () => {
     // Created inside the render frame, never the handler's (#5012).
     const router = createRouter({ routes, mode: 'history', url: path })
     provideRequestLocals(ctx.locals)
+    /** A failure: logged (constant format string; the path is request text) and reported. */
+    const failed = (err: unknown, step: string): Response => {
+      // oxlint-disable-next-line no-console
+      console.error('[Pyreon] Data endpoint failed for %s (%s):', _logSafe(path), step, err)
+      ctx.reportError?.(err, 'render')
+      return json(JSON.stringify({ error: `${step} failed` }), 500)
+    }
     let result: ServerLoadersResult
     try {
       // Runs ONLY serverLoaders (not isomorphic loaders — those run
       // client-side; running them here would double-fire side effects),
       // keyed by matched-chain index (path-keying collided layout+index —
-      // review findings C + F).
-      result = await runServerLoaders(router, path, ctx.req)
-    } catch {
-      return new Response(JSON.stringify({ error: 'loader failed' }), {
-        status: 500,
-        headers: { 'Content-Type': 'application/json' },
-      })
+      // review findings C + F). Called synchronously after `createRouter`,
+      // so the guards see `from`.
+      result = await runServerLoaders(router, path, ctx.req, { from: dataEndpointFrom(ctx.url) })
+    } catch (err) {
+      // runServerLoaders reports a guard's or the preparation's failure as a
+      // result, so what reaches here failed after the guards: a server loader.
+      return failed(err, 'loader')
     }
-    if (result.kind === 'redirect') {
-      return new Response(
-        JSON.stringify({ redirect: { to: result.to, status: result.status } }),
-        { status: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } },
-      )
+    // The route's lazy `validateSearch` did not load: nothing ran.
+    if (result.kind === 'prepareError') return failed(result.error, 'route preparation')
+    // The target's guards or route middleware threw.
+    if (result.kind === 'guardError') return failed(result.error, 'guard or middleware')
+    // The guards did not approve it: no loader ran. A guard's `notFound()`
+    // is a bare 404, never a not-found page; the client router cancels the
+    // navigation on 403 and 404.
+    if (result.kind === 'denied') {
+      return result.status === 404 ? json('{"error":"not found"}', 404) : json('{"error":"navigation denied"}', 403)
     }
+    if (result.kind === 'redirect') return json(JSON.stringify({ redirect: { to: result.to, status: result.status } }))
     // A server loader threw `notFound()` — the client router renders the
     // not-found page for this navigation (a payload, like a redirect).
-    if (result.kind === 'notFound') {
-      return new Response('{"notFound":true}', {
-        status: 200,
-        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
-      })
-    }
+    if (result.kind === 'notFound') return json('{"notFound":true}')
+
     // `stringifyLoaderData` is the SAFE serializer (cycle detection with a
     // named path, function/symbol drops, `</script>` escaping). The keys
     // are matched-chain indices (numbers stringify cleanly).
-    const body = `{"data":${stringifyLoaderData(result.data)}}`
-
-    return new Response(body, {
-      status: 200,
-      headers: {
-        'Content-Type': 'application/json',
-        // Per-request data — never cacheable by default.
-        'Cache-Control': 'no-store',
-      },
-    })
+    return json(`{"data":${stringifyLoaderData(result.data)}}`)
   })
 }

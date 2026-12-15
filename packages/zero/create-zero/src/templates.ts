@@ -37,10 +37,24 @@ export interface ProjectConfig {
    *   - claude  → `CLAUDE.md`
    *   - cursor  → `.cursor/rules/pyreon.md`
    *   - copilot → `.github/copilot-instructions.md`
-   *   - agents  → `AGENTS.md`
-   * Defaults to `["mcp", "claude"]`.
+   *   - agents  → `AGENTS.md` (Codex, Cursor, Copilot, Gemini and others read it)
+   * Defaults to `["mcp", "claude", "agents"]`; with `agents`, `CLAUDE.md` is a
+   * one-line `@AGENTS.md` import instead of a second copy.
    */
   aiTools: AiToolId[]
+  /**
+   * The package manager the scaffolder was run through. The generated
+   * `.mcp.json`, the template README and the commands in the AI instruction
+   * files use it. Default npm (`npx` ships with Node); the monorepo template
+   * always uses bun.
+   */
+  packageManager?: 'bun' | 'npm' | 'pnpm' | 'yarn' | undefined
+  /**
+   * That package manager's version (from `npm_config_user_agent`). It picks
+   * the MCP command: yarn 1 needs `--silent` to keep its banner off the
+   * server's stdout, yarn 2+ has no such flag.
+   */
+  packageManagerVersion?: string | undefined
   /** Framework compat mode — configures vite plugin for React/Vue/Solid/Preact migration */
   compat: 'none' | 'react' | 'vue' | 'solid' | 'preact'
   /** Include @pyreon/lint with recommended preset */

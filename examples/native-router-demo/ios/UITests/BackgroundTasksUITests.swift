@@ -62,7 +62,7 @@ final class BackgroundTasksUITests: XCTestCase {
 
     func test_aOneOffTaskRunsOnceInProcess() {
         XCTAssertEqual(page(), "Runs: 0 | Last: none | Synced: 0 | Sync: idle | Refresh: idle", "the page did not start clean")
-        app.buttons["bg-schedule"].firstMatch.tap()
+        app.buttons["bg-schedule"].firstMatch.tapWhenReady()
         waitForLabel("bg-synced", "Synced: 1")
         XCTAssertEqual(label("bg-runs"), "Runs: 1")
         XCTAssertEqual(label("bg-last"), "Last: sync")
@@ -73,10 +73,10 @@ final class BackgroundTasksUITests: XCTestCase {
     }
 
     func test_aPeriodicTaskIsScheduledUntilCancelled() {
-        app.buttons["bg-periodic"].firstMatch.tap()
+        app.buttons["bg-periodic"].firstMatch.tapWhenReady()
         waitForLabel("bg-refresh-state", "Refresh: scheduled")
         XCTAssertEqual(label("bg-runs"), "Runs: 0", "a periodic task ran before its first period")
-        app.buttons["bg-cancel"].firstMatch.tap()
+        app.buttons["bg-cancel"].firstMatch.tapWhenReady()
         waitForLabel("bg-refresh-state", "Refresh: idle")
     }
 }

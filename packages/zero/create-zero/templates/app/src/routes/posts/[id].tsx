@@ -1,6 +1,6 @@
 import { For } from '@pyreon/core'
 import { useHead } from '@pyreon/head'
-import { useLoaderData } from '@pyreon/router'
+import { type LoaderData, notFound, useLoaderData } from '@pyreon/router'
 import type { LoaderContext } from '@pyreon/zero'
 import { Link } from '@pyreon/zero/link'
 import type { GetStaticPaths } from '@pyreon/zero/server'
@@ -74,7 +74,8 @@ export async function loader(ctx: LoaderContext) {
   await new Promise((r) => setTimeout(r, 50))
   const id = ctx.params.id
   const post = id === undefined ? undefined : POSTS[id]
-  if (!post) throw new Error('Post not found')
+  // A missing post is a 404 (the `_404.tsx` page), not a server error.
+  if (!post) throw notFound()
 
   return { post }
 }
@@ -82,7 +83,7 @@ export async function loader(ctx: LoaderContext) {
 export default function PostDetail() {
   // An accessor: read it inside JSX, `useHead(() => …)` or an effect so the
   // page follows the data when the loader re-runs.
-  const data = useLoaderData<{ post: Post }>()
+  const data = useLoaderData<LoaderData<typeof loader>>()
 
   const post = () => data().post
 

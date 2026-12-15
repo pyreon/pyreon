@@ -63,7 +63,7 @@ final class UrlStateUITests: XCTestCase {
         assertValues(term: "cats & dogs", page: "3", archived: "yes", tags: "news|sport")
 
         // Leave and come back: Back re-commits the serialized URL, which the router parses again.
-        app.buttons["Leave query"].firstMatch.tap()
+        app.buttons["Leave query"].firstMatch.tapWhenReady()
         XCTAssertTrue(app.otherElements["about-page"].firstMatch.waitToExist(timeout: 10), "the about page did not open")
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(app.otherElements["query-page"].firstMatch.waitToExist(timeout: 10), "Back did not return to the query page")

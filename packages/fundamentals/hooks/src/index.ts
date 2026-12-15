@@ -72,7 +72,14 @@ export type { UseAuthResult, UseAuthStatus } from './useAuth'
 export { usePush } from './usePush'
 export type { PyreonPushHandlers, PyreonPushNotification, UsePushResult } from './usePush'
 export { usePayments } from './usePayments'
-export type { PyreonPaymentActions, PyreonProduct, UsePaymentsResult } from './usePayments'
+export type {
+  PyreonPaymentActions,
+  PyreonProduct,
+  PyreonProductsLoad,
+  PyreonPurchase,
+  PyreonRestore,
+  UsePaymentsResult,
+} from './usePayments'
 // useBackgroundTasks — named deferred work: WorkManager on Android, in-process on iOS and the web (BG-1).
 export { MIN_PERIODIC_MINUTES, useBackgroundTasks } from './useBackgroundTasks'
 export type { UseBackgroundTasksResult } from './useBackgroundTasks'

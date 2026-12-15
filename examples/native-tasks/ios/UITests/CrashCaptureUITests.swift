@@ -41,7 +41,7 @@ final class CrashCaptureUITests: XCTestCase {
                 break
             }
         }
-        app.buttons["login-submit"].firstMatch.tap()
+        app.buttons["login-submit"].firstMatch.tapWhenReady()
         XCTAssertTrue(app.otherElements["tasks-page"].firstMatch.waitToExist(timeout: 20), "Tasks page did not render after login")
         let nav = app.buttons["tasks-crash"].firstMatch
         XCTAssertTrue(nav.waitToExist(timeout: 15), "Crash button missing on tasks page")
@@ -96,7 +96,7 @@ final class CrashCaptureUITests: XCTestCase {
         openCrashScreen(app)
         XCTAssertEqual(label(app, "crash-had"), "Had crash: true", "the next launch found no crash report")
         XCTAssertEqual(label(app, "crash-proof"), "Proof: yes", "the report is not this NSException's")
-        app.buttons["crash-clear"].firstMatch.tap()
+        app.buttons["crash-clear"].firstMatch.tapWhenReady()
         app.terminate()
     }
 }

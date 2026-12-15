@@ -1,4 +1,5 @@
 import { existsSync, readdirSync } from 'node:fs'
+import { declareDevParity } from './dev-parity'
 import { readFile, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative } from 'node:path'
 import type { Plugin } from 'vite'
@@ -383,7 +384,7 @@ export function iconsPlugin(cfg: IconsPluginConfig): Plugin {
       ? Object.values(cfg.sets ?? {}).map((s) => join(root, s.dir))
       : [join(root, cfg.dir as string)]
 
-  return {
+  return declareDevParity({
     name: 'pyreon:zero-icons',
     async configResolved(resolved) {
       root = resolved.root
@@ -406,5 +407,5 @@ export function iconsPlugin(cfg: IconsPluginConfig): Plugin {
       server.watcher.on('add', onChange)
       server.watcher.on('unlink', onChange)
     },
-  }
+  }, { build: 'buildStart' })
 }

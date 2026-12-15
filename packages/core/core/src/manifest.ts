@@ -284,12 +284,12 @@ const getMode = useContext(ModeCtx)    // reactive: returns () => T`,
       kind: 'component',
       signature: '<Show when={condition} fallback={alternative}>{children}</Show>',
       summary:
-        'Reactive conditional rendering. Mounts children when `when` is truthy, unmounts and shows `fallback` when falsy. More efficient than ternary for signal-driven conditions because it avoids re-evaluating the entire branch expression on every signal change — `Show` only transitions between mounted/unmounted when the boolean flips. `when` accepts BOTH a value (`when={true}`, `when={signal()}`) and an accessor (`when={() => signal()}`) — the framework normalizes via `typeof === "function"`. The accessor form is required for true reactivity (the framework re-evaluates it on signal change); a bare `when={signal}` reference works because the compiler\'s signal auto-call rewrites it to `when={signal()}`.',
+        'Reactive conditional rendering. Mounts children when `when` is truthy, unmounts and shows `fallback` when falsy. On a re-run that keeps the truthiness, one or several compiled-template children are kept (DOM and an input\'s value survive); a component child, an `h()` child (a self-closing `<input />`) and several children that include one are rebuilt, and `<Switch>` rebuilds its picked branch. A compiled `{cond() ? <A /> : <B />}` / `{() => (cond() ? <A /> : <B />)}` child whose branches the compiler can prove pure to evaluate (lowered to `_cond`) keeps ANY branch, a component included, until the truthiness flips. `when` accepts BOTH a value (`when={true}`, `when={signal()}`) and an accessor (`when={() => signal()}`) — the framework normalizes via `typeof === "function"`. The accessor form is required for true reactivity (the framework re-evaluates it on signal change); a bare `when={signal}` reference works because the compiler\'s signal auto-call rewrites it to `when={signal()}`.',
       example: `<Show when={isLoggedIn()} fallback={<LoginForm />}>
   <Dashboard />
 </Show>`,
       mistakes: [
-        '`{cond() ? <A /> : <B />}` — works but less efficient than `<Show>` for signal-driven conditions',
+        '`{cond() ? <A /> : <B />}` with a branch whose `on*` / `ref` / `key` value reads a signal at render (`onClick={make(x())}`) — it compiles to a rebuilding `_mountSlot`; move the read into the handler (`onClick={() => handle(x())}`)',
         '`<Show when={items().length}>` — works (truthy check), but be explicit: `<Show when={items().length > 0}>`',
         "`<Show when={signal}>` (bare reference) — relies on the compiler's signal auto-call to rewrite to `when={signal()}`. Works defensively but use `when={() => signal()}` for explicit accessor semantics across the entire reactive lifecycle.",
       ],

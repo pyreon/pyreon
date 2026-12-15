@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs'
+import { declareDevParity } from './dev-parity'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Plugin } from 'vite'
@@ -196,7 +197,7 @@ export function faviconPlugin(config: FaviconPluginConfig): Plugin {
     return versionQuery
   }
 
-  return {
+  return declareDevParity({
     name: 'pyreon-zero-favicon',
     enforce: 'pre',
 
@@ -511,7 +512,7 @@ export function faviconPlugin(config: FaviconPluginConfig): Plugin {
         ),
       ])
     },
-  }
+  }, { build: 'generateBundle' })
 }
 
 /**

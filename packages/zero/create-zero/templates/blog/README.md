@@ -5,8 +5,8 @@ A [Pyreon Zero](https://pyreon.dev/docs/zero) blog — markdown posts, static si
 ## Getting started
 
 ```bash
-bun install
-bun run dev          # → http://localhost:3000
+{{install}}
+{{run}} dev # → http://localhost:3000
 ```
 
 ## What's in this project
@@ -40,19 +40,21 @@ It appears in the listing, on its tag pages and in the RSS feed, and gets its ow
 
 ### Scheduling a post
 
-`date` is the publish date. A post dated in the future is left out of every build made before that day and appears with the first build on or after it — deploy on a schedule (a daily CI job) and posts go live on their date. Preview the future with `PYREON_CONTENT_NOW=2026-06-01 bun run build`. In `bun run dev`, drafts and scheduled posts open at their URL (marked as such) but stay out of the listings.
+`date` is the publish date. A post dated in the future is left out of every build made before that day and appears with the first build on or after it — deploy on a schedule (a daily CI job) and posts go live on their date. Preview the future with `PYREON_CONTENT_NOW=2026-06-01 {{run}} build`. In `{{run}} dev`, drafts and scheduled posts open at their URL (marked as such) but stay out of the listings.
 
 ## Scripts
 
-| Command           | What it does                                                 |
-| ----------------- | ------------------------------------------------------------ |
-| `bun run dev`     | Dev server with HMR                                          |
-| `bun run build`   | Pre-render the index, every post and tag page → static HTML  |
-| `bun run preview` | Serve the production build locally                           |
-| `bun run doctor`  | Audit the project (lint + types + perf budgets)              |
-| `bun run lint`    | Run oxlint and `@pyreon/lint` with the `readable` preset     |
-| `bun run format`  | Format with oxfmt (`oxfmt.config.ts`)                        |
-| `bun run fix`     | Format, then apply every lint autofix (blank lines, imports) |
+| Script    | What it does                                                 |
+| --------- | ------------------------------------------------------------ |
+| `dev`     | Dev server with HMR                                          |
+| `build`   | Pre-render the index, every post and tag page → static HTML  |
+| `preview` | Serve the production build locally                           |
+| `doctor`  | Audit the project (lint + types + perf budgets)              |
+| `lint`    | Run oxlint and `@pyreon/lint` with the `readable` preset     |
+| `format`  | Format with oxfmt (`oxfmt.config.ts`)                        |
+| `fix`     | Format, then apply every lint autofix (blank lines, imports) |
+
+Run each with `{{run}} <script>`.
 
 ## Deploying
 

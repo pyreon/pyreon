@@ -30,6 +30,7 @@ import {
   _applyProps,
   _bindProp,
   _mountSlot,
+  _cond,
   _setAttr,
   _setChild,
   _setChildAt,
@@ -65,6 +66,7 @@ const RUNTIME_DEPS = {
   _setStyle,
   _setStyleOnce,
   _mountSlot,
+  _cond,
   _textSlot,
   // Holes that build JSX are walked, so their elements compile to templates
   // with the full binder set (`template-hole-walk.test.ts`).

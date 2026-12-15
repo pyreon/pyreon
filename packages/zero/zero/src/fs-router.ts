@@ -1,5 +1,8 @@
+import { invalidRevalidateError } from './revalidate-literal'
 import {
   filePathToUrlPath,
+  readRevalidateExport,
+  type RevalidateExport,
   ROUTE_EXTENSIONS,
   stripRouteExtension,
 } from '@pyreon/compiler/fs-route-convention'
@@ -180,10 +183,12 @@ export function detectRouteExports(source: string, filename = 'route.tsx'): Rout
   const renderModeLiteral = literalOf('renderMode')
   // `hydrate` is always inlined (and must be a literal: assertHydrateExports).
   const hydrateLiteral = literalOf('hydrate')
-  // PR I — `revalidate` feeds the build-time ISR manifest
-  // (`dist/_pyreon-revalidate.json`); it is never inlined into the route
-  // record.
-  const revalidateLiteral = literalOf('revalidate')
+  // `revalidate`: read by the ONE reader shared with the lint rule
+  // (`readRevalidateExport`, `@pyreon/compiler`), on the full program so the
+  // export-list form (`const revalidate = 60; export { revalidate }`) is
+  // known too. The literal is recorded NORMALISED (`86_400` → `86400`): the
+  // build manifest and the inliner read that.
+  const revalidateFields = found.has('revalidate') ? routeRevalidateFields(readRouteRevalidate(source, filename, lang)) : {}
   // A `loader` whose initializer is a pure literal (object / string / number
   // / array) is not callable — the router would throw `loader is not a
   // function` per request. Recorded so the scan can fail naming the file.
@@ -214,7 +219,23 @@ export function detectRouteExports(source: string, filename = 'route.tsx'): Rout
     ...(metaLiteral !== undefined ? { metaLiteral } : {}),
     ...(renderModeLiteral !== undefined ? { renderModeLiteral } : {}),
     hydrateLiteral,
-    ...(revalidateLiteral !== undefined ? { revalidateLiteral } : {}),
+    ...revalidateFields,
+  }
+}
+
+/** The `revalidate` fields of `RouteFileExports`: the reader's result, and the normalised literal when valid. */
+function routeRevalidateFields(revalidate: RevalidateExport): Pick<RouteFileExports, 'revalidate' | 'revalidateLiteral'> {
+  return revalidate.status === 'value' ? { revalidate, revalidateLiteral: String(revalidate.value) } : { revalidate }
+}
+
+/** The route module's `revalidate` export, read from its full program (see `readRevalidateExport`). */
+function readRouteRevalidate(source: string, filename: string, lang: 'ts' | 'tsx' | 'jsx'): RevalidateExport {
+  try {
+    const program = parseSync(filename, source, { sourceType: 'module', lang }).program as unknown as Parameters<typeof readRevalidateExport>[0]
+
+    return readRevalidateExport(program) ?? { status: 'not-literal' }
+  } catch {
+    return { status: 'not-literal' }
   }
 }
 
@@ -835,6 +856,25 @@ export function generateRouteModuleFromRoutes(
     else props[at] = (props[at] as string).replace(/ \}$/, `, ${part} }`)
   }
 
+  /**
+   * `export const revalidate = N | false` as `meta.revalidate`, so the
+   * runtime ISR cache uses the route's own window instead of only the app's
+   * `isr.revalidate`: `N` seconds (`0` = never cached), `false` = cached
+   * until explicitly revalidated. Same merge as `addHydrateMeta`. Anything
+   * else (a computed value, a string, a negative number) is a `[Pyreon]`
+   * build error naming the route (`parseRevalidateLiteral`, shared with the
+   * build manifest).
+   */
+  function addRevalidateMeta(exp: RouteFileExports, props: string[], prefix: string, filePath: string): void {
+    if (!exp.hasRevalidate) return
+    const result = exp.revalidate ?? { status: 'not-literal' as const }
+    if (result.status !== 'value') throw invalidRevalidateError(filePath, result)
+    const part = `revalidate: ${String(result.value)}`
+    const at = props.findIndex((p) => p.startsWith(`${prefix}meta: { `))
+    if (at === -1) props.push(`${prefix}meta: { ${part} }`)
+    else props[at] = (props[at] as string).replace(/ \}$/, `, ${part} }`)
+  }
+
   function generatePageRoute(
     page: FileRoute,
     indent: string,
@@ -1032,6 +1072,7 @@ export function generateRouteModuleFromRoutes(
     }
 
     addHydrateMeta(exp, props, `${indent}  `)
+    addRevalidateMeta(exp, props, `${indent}  `, page.filePath)
 
     // `validateSearch` (#5085): from the namespace this record already imports
     // eagerly; else a LAZY resolver over the page's own dynamic import, which
@@ -1129,6 +1170,7 @@ export function generateRouteModuleFromRoutes(
     }
 
     addHydrateMeta(exp, props, indent)
+    addRevalidateMeta(exp, props, indent, layout.filePath)
 
     // A layout module is imported statically, so its `validateSearch` (which
     // the router applies to every child, leaf-to-root) is a plain reference.

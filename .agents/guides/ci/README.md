@@ -420,7 +420,7 @@ The maintainer runs this. Agents prepare the PRs, never merge them, and never pu
 Before starting, decide three things:
 
 - **Publish the pending Version PR first.** Let it publish, so the series starts from a stable `latest`. Entering pre mode with hundreds of pending changesets puts all of them into `1.0.0-rc.0`.
-- **Never-published packages.** Bootstrap or mark `private` any package that has never been published (`@pyreon/auth` today). OIDC cannot create a package, so it would be missing from every rc.
+- **Never-published packages.** Bootstrap or mark `private` any package that has never been published (none today: `check-published-state` warns when one appears). OIDC cannot create a package, so it would be missing from every rc.
 - **Patching 0.x during the series.** While `main` is in pre mode, the `stable` job versions only release candidates, so there is no path for a 0.x patch release. Either accept that for the length of the series, or add a maintenance-branch release job before entering. Do not name a freeze or maintenance branch `release/…`, because every push to `release/**` publishes a snapshot under `next`.
 
 1. **Enter.** In one PR:
