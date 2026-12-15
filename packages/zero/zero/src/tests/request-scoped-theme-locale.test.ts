@@ -1,0 +1,105 @@
+// @vitest-environment node
+//
+// #5069: the theme (`theme`, `setTheme`, `setSSRThemeDefault`) and the
+// fallback locale (`localeSignal`, `setLocale`) were module signals, so a
+// server-side write during one request was rendered for whichever request
+// read them next. They are per request on the server now: a write inside a
+// request is that request's only, and a default set outside any request (at
+// startup) is every request's default and is never overwritten by one.
+// Driven through real handlers with overlapping requests, string and stream.
+import { type ComponentFn, h } from '@pyreon/core'
+import { RouterView } from '@pyreon/router'
+import { createHandler, currentRequest } from '@pyreon/server'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { localeSignal, setLocale, useLocale } from '../i18n-routing'
+import { createServer } from '../server'
+import { resolvedTheme, setSSRThemeDefault, setTheme, theme } from '../theme'
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const i18n = { locales: ['en', 'de', 'fr', 'cs'], defaultLocale: 'en' }
+
+/**
+ * Sets this request's theme / SSR default / locale from its headers, then
+ * awaits (so other requests run and set theirs) before reading them back.
+ */
+const Page: ComponentFn = (async () => {
+  const req = currentRequest()
+  const t = req?.headers.get('x-theme')
+  if (t === 'light' || t === 'dark' || t === 'system') setTheme(t)
+  const d = req?.headers.get('x-ssr-default')
+  if (d === 'light' || d === 'dark') setSSRThemeDefault(d)
+  const l = req?.headers.get('x-locale')
+  if (l) setLocale(l, i18n)
+  await sleep(Number(req?.headers.get('x-delay') ?? 0))
+
+  return h('p', null, `theme=${theme()};resolved=${resolvedTheme()};locale=${useLocale()}`)
+}) as unknown as ComponentFn
+
+const routes = [{ path: '/', component: Page }]
+const App = () => h(RouterView, null)
+
+const ENTRIES = {
+  'createHandler string': () => createHandler({ App, routes }),
+  'createHandler stream': () => createHandler({ App, routes, mode: 'stream' }),
+  'zero ssr string': () => createServer({ routes, config: { mode: 'ssr', ssr: { mode: 'string' } } }),
+  'zero ssr stream': () => createServer({ routes, config: { mode: 'ssr', ssr: { mode: 'stream' } } }),
+} as const
+type Entry = keyof typeof ENTRIES
+
+function visit(headers: Record<string, string>): Request {
+  return new Request('http://x/', { headers })
+}
+
+const bodyOf = (html: string) => html.match(/<p>[^<]*<\/p>/)?.[0] ?? html.slice(0, 120)
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  // Outside any request: the process defaults.
+  setTheme('system')
+  setSSRThemeDefault('light')
+  localeSignal.set('en')
+})
+
+describe.each(Object.keys(ENTRIES) as Entry[])('%s', (entry) => {
+  it('overlapping requests: each renders its own theme and locale, never another’s', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const handler = ENTRIES[entry]()
+    const requests = [
+      visit({ 'x-theme': 'dark', 'x-locale': 'de', 'x-delay': '30' }),
+      visit({ 'x-theme': 'light', 'x-locale': 'fr', 'x-delay': '0' }),
+      visit({ 'x-delay': '15' }),
+      visit({ 'x-ssr-default': 'dark', 'x-locale': 'cs', 'x-delay': '5' }),
+      visit({ 'x-delay': '1' }),
+    ]
+    const bodies = await Promise.all(requests.map(async (r) => bodyOf(await (await handler(r)).text())))
+    expect(bodies).toEqual([
+      '<p>theme=dark;resolved=dark;locale=de</p>',
+      '<p>theme=light;resolved=light;locale=fr</p>',
+      '<p>theme=system;resolved=light;locale=en</p>',
+      '<p>theme=system;resolved=dark;locale=cs</p>',
+      '<p>theme=system;resolved=light;locale=en</p>',
+    ])
+    // No request wrote the process defaults.
+    expect([theme(), resolvedTheme(), localeSignal()]).toEqual(['system', 'light', 'en'])
+  })
+
+  it('a default set at startup is every request’s, and no request overwrites it', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    setSSRThemeDefault('dark')
+    setLocale('de', i18n)
+    const handler = ENTRIES[entry]()
+    const bodies = await Promise.all(
+      [
+        visit({ 'x-ssr-default': 'light', 'x-locale': 'fr', 'x-delay': '10' }),
+        visit({ 'x-delay': '20' }),
+        visit({ 'x-theme': 'light', 'x-delay': '0' }),
+      ].map(async (r) => bodyOf(await (await handler(r)).text())),
+    )
+    expect(bodies).toEqual([
+      '<p>theme=system;resolved=light;locale=fr</p>',
+      '<p>theme=system;resolved=dark;locale=de</p>',
+      '<p>theme=light;resolved=light;locale=de</p>',
+    ])
+    expect([theme(), resolvedTheme(), localeSignal()]).toEqual(['system', 'dark', 'de'])
+  })
+})

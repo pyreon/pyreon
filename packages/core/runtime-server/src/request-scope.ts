@@ -58,6 +58,8 @@ export interface RequestScopeImpl {
   markPerVisitor(): void
   /** Whether the active request is per-visitor. */
   perVisitor(): boolean
+  /** The active request's `Request` (see {@link _currentRequest}). */
+  currentRequest(): Request | undefined
   /** Run `fn` outside every request: no handler or render frame, no styler bag. */
   outside<T>(fn: () => T): T
 }
@@ -130,6 +132,28 @@ export function _markPerVisitor(): void {
 /** Whether the active request is per-visitor (see {@link _markPerVisitor}). */
 export function _requestPerVisitor(): boolean {
   return getImpl()?.perVisitor() === true
+}
+
+/**
+ * The incoming `Request` of the active server request, or `undefined` outside
+ * one (a browser, a script, an SSG build, a bare `renderToString` with no
+ * request). A handler frame knows the `Request` it serves; a render frame
+ * inherits it from the frame it opens in, or takes it from
+ * `runWithRequestContext(fn, { request })`.
+ *
+ * Read during a page render, it marks the request per-visitor
+ * ({@link _markPerVisitor}): whatever the render reads from the request
+ * (cookies, `Authorization`, any header) can vary by visitor, so the response
+ * grants no shared-cache permission and ISR neither stores nor serves it.
+ * Middleware, API routes and actions (a handler frame) answer their own
+ * request and are not marked by reading it.
+ *
+ * `@pyreon/server` exports it as `currentRequest`; client-safe packages that
+ * cannot import this module (`@pyreon/storage`) read it through
+ * `globalThis.__PYREON_CURRENT_REQUEST__`, which the renderer publishes.
+ */
+export function _currentRequest(): Request | undefined {
+  return getImpl()?.currentRequest()
 }
 
 /**

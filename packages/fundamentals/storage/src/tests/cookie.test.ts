@@ -154,12 +154,15 @@ describe('setCookieSource (SSR)', () => {
 
   afterEach(() => {
     _resetRegistry()
-    setCookieSource('')
+    setCookieSource(null)
   })
 
-  it('stores server cookie string without throwing', () => {
-    setCookieSource('locale=de; theme=dark')
-    expect(() => setCookieSource('foo=bar')).not.toThrow()
+  it('takes an accessor or null; refuses a string, which every request in flight would share (#5068)', () => {
+    expect(() => setCookieSource(() => 'locale=de; theme=dark')).not.toThrow()
+    expect(() => setCookieSource(null)).not.toThrow()
+    expect(() => setCookieSource('foo=bar' as unknown as () => string)).toThrow(
+      '[Pyreon] setCookieSource() takes an accessor or null, not a string',
+    )
   })
 
 })

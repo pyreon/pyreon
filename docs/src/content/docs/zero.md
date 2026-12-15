@@ -1011,6 +1011,10 @@ function Header() {
 | `themeScript`        | `string`                                     | Inline `<script>` to apply theme before first paint      |
 | `setSSRThemeDefault` | `(t) => void`                                | Set the theme used during SSR render                     |
 
+**Per request on the server.** `theme`, `setTheme` and `setSSRThemeDefault` keep one value per server request: called at startup (outside any request) they set the default every request starts from; called during a request, for example in a layout that reads a theme cookie, they change that request only. No request ever changes the theme another request renders. Middleware runs in its own scope, so set the theme during the render (or pass it in `ctx.locals`), not in middleware.
+
+The same holds for the i18n fallback locale: a server-side `setLocale()` or `localeSignal.set()` changes that request's `useLocale()` fallback only. A page that reads a cookie on the server is per-visitor and never ISR-cached.
+
 **Auto-injection.** Set `zero({ theme: true })` and the pre-paint script is injected into every page's `<head>` (prepended, so it runs before stylesheets paint) — no manual `<script>{themeScript}</script>` step. Just call `initTheme()` on startup (or render a `<ThemeToggle>`, which does it for you). The injected content is byte-identical to `themeScript`, so `themeScriptCspHash` covers it under a strict CSP unchanged.
 
 Manual alternative: add `themeScript` to your HTML `<head>` yourself and call `initTheme()` on startup.

@@ -11,12 +11,11 @@ describe('useCookie — full coverage', () => {
     _resetRegistry()
   })
 
-  it('reads server cookie string via setCookieSource', () => {
-    setCookieSource('locale=de; theme=dark')
+  it('accepts a server cookie accessor via setCookieSource', () => {
+    setCookieSource(() => 'locale=de; theme=dark')
     // Server-side reading requires isBrowser() to be false,
     // but since we're in happy-dom it reads document.cookie instead.
-    // Reset to empty
-    setCookieSource('')
+    setCookieSource(null)
   })
 
   it('handles cookie with all options', () => {

@@ -75,8 +75,8 @@ describe('useCookie on the server', () => {
   // header must match: `key=<encodeURIComponent(JSON.stringify(value))>`.
   const cookiePair = (k: string, v: unknown) => `${k}=${encodeURIComponent(JSON.stringify(v))}`
 
-  it('reads from a STRING cookie source', () => {
-    setCookieSource(`${cookiePair('locale', 'de')}; ${cookiePair('theme', 'dark')}`)
+  it('reads from an accessor returning a fixed header', () => {
+    setCookieSource(() => `${cookiePair('locale', 'de')}; ${cookiePair('theme', 'dark')}`)
     const locale = useCookie('locale', 'en')
     expect(locale()).toBe('de')
     _resetRegistry()
@@ -97,12 +97,12 @@ describe('useCookie on the server', () => {
   })
 
   it('skips malformed / empty-name cookie pairs in the header', () => {
-    setCookieSource(`=orphan; ${cookiePair('locale', 'de')}; no-equals-sign`)
+    setCookieSource(() => `=orphan; ${cookiePair('locale', 'de')}; no-equals-sign`)
     expect(useCookie('locale', 'en')()).toBe('de')
   })
 
   it('no-ops writes/removes on the server without throwing', () => {
-    setCookieSource(cookiePair('x', 1))
+    setCookieSource(() => cookiePair('x', 1))
     const c = useCookie('x', 0)
     expect(c()).toBe(1)
     expect(() => c.set(9)).not.toThrow()

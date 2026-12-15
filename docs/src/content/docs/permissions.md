@@ -333,6 +333,8 @@ can('admin.users.delete') // false — exact deny wins over 'admin.**'
 
 `can()` is the reactive boolean for rendering. `can.assert()` is its imperative companion: it **throws** when a permission is denied, so a denial halts execution. Use it in route loaders, navigation guards, and server actions.
 
+On the server, `can` here must be the request's own instance (see "SSR: build a fresh instance per request" below), never a module-level one that a `can.set(...)` from another request could have changed.
+
 ```tsx
 // In a route loader / server action
 can.assert('posts.delete', post) // throws "[Pyreon] permission denied: 'posts.delete'"

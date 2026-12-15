@@ -5,45 +5,55 @@ import { attempt, deserialize, isBrowser, serialize } from './utils'
 
 // ─── Server-side cookie source ───────────────────────────────────────────────
 
-// The SSR cookie source. A plain string (fixed for the process/request) OR an
-// accessor evaluated LAZILY at each cookie read — the accessor form is the seam
-// an SSR integration wires to its per-request context (e.g. reading the current
-// request's `Cookie` header out of `runWithRequestContext`'s AsyncLocalStorage),
-// so concurrent requests each resolve their own cookies without this module
-// holding per-request state. `null` clears it.
+// On the server, `useCookie` reads the `Cookie` header of the ACTIVE request:
+// `@pyreon/runtime-server` publishes `__PYREON_CURRENT_REQUEST__`, answered from
+// the request's async context (a `createHandler` / zero request, or
+// `runWithRequestContext(fn, { request })`). Concurrent requests each read
+// their own; nothing per request is stored here (#5068). This package is
+// client-safe, so it reads the hook instead of importing the renderer.
 //
-// The accessor form only became REACHABLE past request #1 once the signal
-// registry was isolated per request (see `registry.ts`): the registry caches
-// the resolved signal per key, so request B used to be handed request A's
-// signal — holding A's cookie value — and this source was never consulted.
-// Correct seam, unreachable. Both halves are required.
-let serverCookieSource: string | (() => string) | null = null
+// The one module slot left is a custom host's ACCESSOR (`setCookieSource`),
+// set once at startup and evaluated at every read, so it too resolves per
+// request. A plain string slot is gone: written per request, it was one value
+// for every request in flight, so one visitor's render could read another
+// visitor's cookies.
+//
+// The registry that caches cookie signals per key is per request as well
+// (`registry.ts`), so each request reads its source afresh.
+let serverCookieSource: (() => string | null | undefined) | null = null
+
+type CurrentRequestReader = () => { headers: { get(name: string): string | null } } | undefined
 
 /**
- * Tell `useCookie` how to read cookies during SSR. Pass the raw `Cookie` header
- * string, an accessor returning it (evaluated lazily at read time — wire this to
- * your per-request context for concurrency-safe SSR), or `null` to clear.
+ * Tell `useCookie` how to read cookies during SSR on a custom server, as an
+ * ACCESSOR evaluated at each cookie read (so it must resolve the CURRENT
+ * request's `Cookie` header, e.g. from your own `AsyncLocalStorage`), or
+ * `null` to clear. Call it once at startup.
  *
- * The module-level source is a single slot, so a bare STRING is shared across
- * concurrent requests — safe only when rendering is serialized per process. For
- * a server handling concurrent requests, pass an ACCESSOR that reads the current
- * request's cookies from your request context.
+ * Not needed under `@pyreon/server`'s `createHandler`, `@pyreon/zero`, or a
+ * render inside `runWithRequestContext(fn, { request })`: `useCookie` reads
+ * the active request's `Cookie` header by itself. An accessor set here takes
+ * precedence over it.
  *
- * The registry that caches cookie signals is isolated per request automatically
- * under `@pyreon/runtime-server` (`renderToString` / `renderToStream` /
- * `runWithRequestContext`), so an accessor source is honoured on EVERY request,
- * not only the first.
+ * A string is refused (it threw before it could leak): one module-wide string
+ * is shared by every request in flight, so a server handling concurrent
+ * requests rendered one visitor's cookies for another.
  *
  * @example
  * ```ts
- * // Simplest — single request in flight (dev / serialized render):
- * setCookieSource(request.headers.get('cookie') ?? '')
- *
- * // Concurrency-safe — accessor bound to the per-request context:
- * setCookieSource(() => currentRequest().headers.get('cookie') ?? '')
+ * // A custom server with its own request context:
+ * setCookieSource(() => requestStore.getStore()?.headers.get('cookie') ?? '')
  * ```
  */
-export function setCookieSource(source: string | (() => string) | null): void {
+export function setCookieSource(source: (() => string | null | undefined) | null): void {
+  if (source !== null && typeof source !== 'function') {
+    throw new TypeError(
+      '[Pyreon] setCookieSource() takes an accessor or null, not a string: one string is shared by every ' +
+        'request in flight, so concurrent renders read each other\'s cookies. Under createHandler, @pyreon/zero ' +
+        'or runWithRequestContext(fn, { request }), remove the call: useCookie reads the current request by itself. ' +
+        'On a custom server, pass an accessor that returns the CURRENT request\'s Cookie header.',
+    )
+  }
   serverCookieSource = source
 }
 
@@ -87,8 +97,13 @@ function parseCookies(cookieString: string): Map<string, string> {
 
 function getCookieString(): string {
   if (isBrowser()) return document.cookie
-  if (typeof serverCookieSource === 'function') return serverCookieSource()
-  return serverCookieSource ?? ''
+  // Asked even when an accessor answers: read during a page render, it marks
+  // the request per-visitor, so a page built from a visitor's cookies is
+  // never stored by ISR or a shared cache and served to someone else.
+  const request = (globalThis as { __PYREON_CURRENT_REQUEST__?: CurrentRequestReader }).__PYREON_CURRENT_REQUEST__?.()
+  if (serverCookieSource !== null) return serverCookieSource() ?? ''
+
+  return request?.headers.get('cookie') ?? ''
 }
 
 function readCookie(key: string): string | null {
@@ -225,9 +240,12 @@ function deleteCookie<T>(key: string, options: CookieOptions<T>): void {
 // ─── useCookie ───────────────────────────────────────────────────────────────
 
 /**
- * Reactive signal backed by a browser cookie. SSR-compatible when used with
- * `setCookieSource()` — and per-request under `@pyreon/runtime-server`, which
- * isolates the signal registry for each render (see `registry.ts`).
+ * Reactive signal backed by a browser cookie. On the server it reads the
+ * current request's `Cookie` header (under `createHandler`, `@pyreon/zero`
+ * or `runWithRequestContext(fn, { request })`; a custom host can supply an
+ * accessor with `setCookieSource()`), and the signal is per request. A page
+ * that reads a cookie on the server is per-visitor: it is never stored by ISR
+ * or granted to a shared cache.
  *
  * @example
  * ```ts
