@@ -377,8 +377,8 @@
       "warnings": 0
     },
     "fixture:tier2-validation.tsx|kotlin": {
-      "sha": "69023a309dc6bb3dc6b9d4fcb482e43b56e2cec7ea13f6a1bdd9d47bd494abcf",
-      "bytes": 2785,
+      "sha": "b0a73bb49943d9e76c917d5512b4320d93203b9eb6d602a246bc0ef681d100e4",
+      "bytes": 2876,
       "warnings": 0
     },
     "fixture:value-type-namespaces.tsx|swift": {
@@ -6727,8 +6727,8 @@
       "warnings": 0
     },
     "golden-fixture:validate-06.tsx|kotlin": {
-      "sha": "72bc7206d79fe961983854dcd5f640745debb49893f09cf3bcafeebfc90f690d",
-      "bytes": 4835,
+      "sha": "dca1d19e5f6d590c068e6c910d1a32ae98715c08c2edded20d896e66e27bfb44",
+      "bytes": 4926,
       "warnings": 0
     },
     "golden-fixture:validate-07.tsx|swift": {
@@ -6837,8 +6837,8 @@
       "warnings": 0
     },
     "golden-fixture:validate-17.tsx|kotlin": {
-      "sha": "8c8eb8e2d5c6dd3770ef1f683dfd89a7f3e4d328689cbf09b414a21ab62d2d1d",
-      "bytes": 3335,
+      "sha": "a82635011a33d29a2ab1510e266b410a3ec0f4a1c6271b10752aef95eb6c4cc9",
+      "bytes": 3426,
       "warnings": 0
     },
     "golden-fixture:validate-18.tsx|swift": {
@@ -7397,8 +7397,8 @@
       "warnings": 1
     },
     "golden-fixture:validate-73.tsx|kotlin": {
-      "sha": "92aaee2f5a3d46b9e3f6174d94867f60d3fe52680a0b1bde16d59fde76dacf60",
-      "bytes": 5708,
+      "sha": "7f287602d760b9c375a5bda4817a3d5660739423b11d5860fe1abe23cd46c85c",
+      "bytes": 5799,
       "warnings": 1
     },
     "golden-fixture:validate-74.tsx|swift": {

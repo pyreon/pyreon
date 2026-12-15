@@ -223,7 +223,7 @@ import {
   typeWantsInteger,
 } from './integer-field-coercion'
 import { buildObjectConstFields, planObjectSpread, resolveSpreadFields, spreadNilWarning } from './spread-lowering'
-import { structLiteralNilWarning } from './nil-kind'
+import { structLiteralNilWarning, untypedNilLocalWarning } from './nil-kind'
 import { sourceLocationOf } from './source-location'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
 import type { SpreadResolver } from './spread-lowering'
@@ -1454,6 +1454,7 @@ export function emitSwift(
   aliasImports: Map<string, { source: string; imported: string }> = new Map(),
   crossFile: CrossFileFacts | undefined = undefined,
 ): { code: string; warnings: string[] } {
+  resetSwiftEmitState()
   const importedHelpers = crossFile?.helperFns ?? []
   const typedHelpers = [...helperFns, ...importedHelpers]
   _exportedNames = new Set(crossFile?.exported ?? [])
@@ -4214,6 +4215,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       return `var ${swiftIdent(s.name)}: ${swiftType(s.declaredType)}`
     case 'let':
       if (bindsFunction(s)) _functionNames.add(s.name)
+      if (s.declaredType === undefined && s.expr.kind === 'literal' && s.expr.value === null) _emitWarnings.push(untypedNilLocalWarning(s.name))
     // `var` when a later `assign` reassigns this local (markReassigned-
     // LocalsMutable), else immutable `let`.
     // A collection local is ALWAYS `var` — subscript-assign (`m[k] = v`)
@@ -13243,4 +13245,108 @@ function emitSwiftArrow(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number): 
       return `{ ${swiftClosureParams()} in ${emitSwiftExpr(e.body, indent)} }`
     },
   )
+}
+
+/**
+ * Every piece of module-level emitter state, back to its declared initial value (#5076).
+ *
+ * The emitter keeps its per-transform state in module-level bindings, so whatever one transform leaves in them is
+ * read by the next one in the same process (a multi-file build, the dev server, a test runner). A component const
+ * from one file (`_componentValueConstExprs`) was substituted into an unrelated helper of the next file with a local
+ * of the same name — wrong code, no warning. Resetting a hand-picked subset at entry is how that happened: a new
+ * binding was added and nobody added it to the list. So `emitSwift` calls this first, and
+ * `emitter-state-reset.test.ts` fails when a top-level `let` (or a mutable top-level collection) is missing here,
+ * and transforms unrelated fixtures in both orders against a fresh process.
+ */
+function resetSwiftEmitState(): void {
+  _enumNames = new Set()
+  _enumCases = new Map()
+  _enumTyping = undefined
+  _componentNames = new Set()
+  _jsxFnNames = new Set()
+  _aliasImports = new Map()
+  _componentPropsMap = new Map()
+  _componentSlotsMap = new Map()
+  _importedComponentNames = new Set()
+  _exportedNames = new Set()
+  _activeSlots = new Map()
+  _optionalSlotsAsRequired = new Set()
+  _moduleViewHelpersSwift = new Map()
+  _moduleClosureNames = new Set()
+  _viewHelpersSwift = new Map()
+  _activeComponentName = ''
+  _activeFunctionName = undefined
+  _structFieldsToName = new Map()
+  _structTypedKeyToName = new Map()
+  _declaredStructs = []
+  _synthExprStructs = []
+  _synthExprStructKeys = new Map()
+  _exprInferCtx = buildInferenceCtx([])
+  _componentParamsInfo = new Map()
+  _signalEnumTypes = new Map()
+  _activeEnumType = undefined
+  _expectedType = undefined
+  _currentReturnType = undefined
+  _returnsFromTypedFunction = false
+  _signalNames = new Set()
+  _serviceBindings = new Map()
+  _moduleItems = []
+  _asyncDeclsSwift = []
+  _functionNames = new Set()
+  _helperFnNames = new Set()
+  _scopeModuleFunctions = new Set()
+  _componentScopes = undefined
+  _activeMemberPropNames = new Set()
+  _swiftModuleAliases = new Set()
+  _helperReturns = new Map()
+  _helperDecls = new Map()
+  _moduleConstTypes = new Map()
+  _helperParamTypes = new Map()
+  _zeroArgFnNames = new Set()
+  _zeroArgHelperNames = new Set()
+  _valueArgFnNames = new Set()
+  _valueArgHelperNames = new Set()
+  _usesRouter = false
+  _usesColorScheme = false
+  _usesSizeClass = false
+  _routerRoutes = new Map()
+  _routerTabs = new Map()
+  _activeRouterTabsSwift = null
+  _activeHomeRouteSwift = null
+  _layoutComponentNames = new Set()
+  _emittingLayoutComponentSwift = false
+  _emitWarnings = []
+  _fontMap = {}
+  _constStringMap = new Map()
+  _moduleConstExprs = new Map()
+  _componentConstMap = new Map()
+  _componentObjectConsts = new Map()
+  _componentValueConstExprs = new Map()
+  _activeInferCtx = emptyInferenceCtx()
+  _effectEquatableStructs = new Set()
+  _moduleStateNames = new Set()
+  _moduleStateShadow = new Set()
+  _moduleStateAll = []
+  _structDefs = []
+  _siblingSignalSeeds = new Map()
+  _componentSynth = new Map()
+  _propSeededSignals = new Set()
+  _propSeedInits = new Map()
+  _activeMemberReceiver = undefined
+  _activePropsParamName = undefined
+  _typedClosureLet = false
+  _activeSynth = undefined
+  _typeSynthesisSuppressed = false
+  _needsSwiftKeepAliveWrapper = false
+  _swiftThrowingFns = new Set()
+  _swiftThrowCtx = 'none'
+  _needsSwiftThrown = false
+  _activeRouterSlotSwift = null
+  _pluginScope = createPluginScope()
+  _moduleScope = _pluginScope
+  _swiftHostStateSeq = 0
+  _colorScope = null
+  _hostStateDecls = []
+  _swiftRethrowingArrows.clear()
+  _swiftLayout.reset()
 }

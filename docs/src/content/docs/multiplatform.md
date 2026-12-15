@@ -1510,6 +1510,22 @@ previously vanished silently.)
 `<For>` remains the idiom for RENDERING a list; these loops are for
 in-body data work.
 
+**Top-level functions: component or helper** — the BODY decides, not the
+parameter count. A camelCase `function` with no JSX in any `return` is a
+plain helper (Swift `func`, Kotlin `fun`) whether it takes parameters or not,
+exported or not, with its return type inferred from the body when it has no
+annotation (through calls to the file's other helpers too); its call sites
+are calls (`computeTotal()`). A PascalCase function, or one that returns JSX,
+is a component. Until 0.58 a zero-parameter helper without a return
+annotation was emitted as a view: `struct computeTotal: View` (does not
+compile) and a Kotlin `@Composable` returning `Unit` (compiles, and every
+caller got the wrong value). A zero-parameter ARROW `const` stays a module
+closure, called the same way. An un-annotated `let u = undefined` (or
+`= null`) takes its type from the function's optional return annotation when
+it is returned, else from the first value later written to it that the
+compiler can type (`if (n > 1) u = 'x'` → `String?`); one nothing types is
+warned by name — annotate it (`let u: string | undefined = undefined`).
+
 **Error handling** — `throw` and `try`/`catch`/`finally` lower in helper,
 handler and computed bodies. `throw new Error(message)` (any `…Error`
 constructor), `throw 'message'` and a rethrow of the `catch` binding

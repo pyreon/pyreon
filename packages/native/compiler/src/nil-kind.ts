@@ -8,7 +8,7 @@
 // silently changes meaning (a schema parse, the value's JSON and its text read the declared one). `nilKind` is the
 // declared side, `writtenNil` the written side, `nilMismatches` the comparison.
 
-import type { ExprIR, TypeIR } from './types'
+import type { ExprIR, StatementIR, TypeIR } from './types'
 
 /** `undefined` (also absent), `null`, or `either` (a type with both: natively one nil that cannot say which). */
 export type NilKind = 'undefined' | 'null' | 'either'
@@ -112,3 +112,30 @@ export function structLiteralNilWarning(
 
   return `${at !== '' ? `[${at}] ` : ''}An object literal lowered to the struct \`${struct}\` writes a nil the struct cannot hold: ${mismatched.join(', ')}. A struct property holds ONE native nil, read as its DECLARED type says, so a schema parse of the value, its JSON and its text see the declared nil where the web value holds the written one (and a nil written into a property with none does not compile). Give the literal a type that declares the nil it writes, or write the nil \`${struct}\` declares; a schema parse lowers a literal written in its argument (directly, as a branch of \`?:\` / \`??\`, or spread) with each key's own nil.${nilWarningTag('nil-struct', struct)}`
 }
+
+/**
+ * An un-annotated `let x = undefined` / `= null` that nothing types (#5077): no optional return annotation returns it
+ * and none of the values later written to it can be typed. Swift's bare `nil` needs a contextual type and Kotlin types
+ * `null` as `Nothing?`, so the declaration does not compile; named instead of left to a toolchain error.
+ */
+export function untypedNilLocalWarning(name: string): string {
+  return (
+    `The local \`${name}\` is initialised to \`undefined\` / \`null\` with no type annotation, and none of the values ` +
+    `written to it later could be typed, so its native declaration has no type (Swift \`var ${name} = nil\` does not ` +
+    `compile; Kotlin types it \`Nothing?\`, which accepts no other value). Annotate it: ` +
+    `\`let ${name}: string | undefined = undefined\`.`
+  )
+}
+
+type LetStatement = Extract<StatementIR, { kind: 'let' }>
+
+/**
+ * Per `let`: the values later written to it with a plain `=`, resolved by scope (`markReassignedLocalsMutable`). An
+ * un-annotated `let u = undefined` has no type of its own, and these are where it comes from (#5077). Kept beside the
+ * IR rather than on it: derived facts must not move the module tag (`moduleTag` hashes the IR), which names every
+ * synthesized struct. Weak, keyed on one transform's IR, so nothing outlives it.
+ */
+export const nilLocalWrites = new WeakMap<LetStatement, ExprIR[]>()
+
+/** The `let`s a `return <binding>` of their own function reads, resolved by scope, for the same reason. */
+export const nilLocalsReturned = new WeakSet<LetStatement>()

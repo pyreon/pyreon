@@ -4,6 +4,7 @@
 // starter fixtures use are recognised. Anything outside that set is
 // either passed through as unknown or surfaces a warning.
 
+import { nilLocalsReturned, nilLocalWrites } from './nil-kind'
 import { isDoubleLiteralValue } from './number-literal'
 import { desugarGlobalTimers } from './global-timers-desugar'
 import { lowerDateNode } from './date-lowering'
@@ -2951,7 +2952,9 @@ function tryHelperFnFromArrowConst(node: AnyNode, ctx: ParseCtx): boolean {
   if (d.id?.type !== 'Identifier') return false
   const arrow = d.init as AnyNode | undefined
   if (arrow?.type !== 'ArrowFunctionExpression') return false
-  // A helper takes value parameters. A no-param arrow is not routed.
+  // A helper takes value parameters. A no-param arrow is not routed: it stays a module closure, which compiles and
+  // is called as one (`total()`). Routing it like a zero-parameter `function` (#5044) drops what the return
+  // inference cannot type (a factory returning a callback, `() => openEventStream(…)`), so that needs a fallback first.
   if (((arrow.params as AnyNode[] | undefined)?.length ?? 0) === 0) return false
   const decl = tryFunctionDecl(d.id.name as string, arrow, ctx)
   // A COMPONENT arrow returns JSX (directly or through a conditional root) —
@@ -3110,6 +3113,11 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
   // bodies that never reference the param (legitimate no-props shape).
   warnIfUntypedPropsParam(name, fn.params as AnyNode[] | undefined, propsParamName, body, ctx)
   const deferredPropsWarnings = maybeHelper ? ctx.warnings.splice(propsWarnMark) : []
+  // Everything the component walk below says is said about a COMPONENT. When the function turns out to be a helper,
+  // `collectHelper` drops it and re-parses the body as a helper, which reports what applies to that reading: a
+  // helper `f` was told "Component f: a top-level reassignment isn't emitted" about a statement its emit kept (and
+  // that is not even a reassignment when it writes a property), and an `{}` was reported twice (#5128, #5022).
+  const componentWalkMark = ctx.warnings.length
 
   const decls: DeclIR[] = []
   let returnExpr: ExprIR | null = null
@@ -3323,7 +3331,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
         // initial value. NAMED-warn so it's never silent. (`void x` / unary /
         // logical discards stay silent — they carry no effect; only genuine
         // reassignments warn.)
-        ctx.warnings.push(
+        droppedStmtWarnings.push(
           `Component ${name}: a top-level reassignment isn't emitted on native (PMTC) — a component body emits declarations + the return JSX, not setup-time statements. Compute the final value directly (\`const x = …\`) or use a signal.`,
         )
       }
@@ -3373,6 +3381,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
   // Collect this function as a pure-logic HELPER, or name why it cannot be one. Shared by the two helper gates
   // below: the ordinary one (a top-level `return`) and the nested-return one.
   const collectHelper = (): null => {
+    ctx.warnings.splice(componentWalkMark)
     // A GENERIC helper (`function first<T>(xs: T[]): T`) can NOT be emitted:
     // the IR has no generic-parameter representation, so a referenced `T`
     // degrades to `unknown` and the emitted signature is uncompilable. Keep
@@ -3517,13 +3526,13 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
   // language this compiles.
   const first = name.charAt(0)
   const isCamelCase = first === first.toLowerCase() && first !== first.toUpperCase()
-  const hasValueParams = ((fn.params as AnyNode[] | undefined)?.length ?? 0) > 0
-  if (
-    (hasValueParams || hasNonViewReturnAnnotation) &&
-    isCamelCase &&
-    !returnContainsJsx(returnExpr) &&
-    !returnsNothing
-  ) {
+  // The parameter count does NOT decide it (#5044). A zero-parameter `function computeTotal() { return 1 + 2 }` was
+  // read as a component because it had neither parameters nor a non-view annotation, and emitted `struct
+  // computeTotal: View { 1 + 2 }` (swiftc rejects it, sometimes only after a long type-check) and a Kotlin
+  // `@Composable fun computeTotal() { 1L + 2L }` that returns `Unit`, so every caller silently got the wrong value.
+  // A camelCase function cannot be rendered as a JSX component at all, so its body decides: no JSX in any return
+  // makes it a helper, with any number of parameters; its call sites emit `()`.
+  if (isCamelCase && !returnContainsJsx(returnExpr) && !returnsNothing) {
     return collectHelper()
   }
 
@@ -3624,7 +3633,6 @@ function hasNestedValueReturns(fn: AnyNode, name: string, ctx: ParseCtx): boolea
     returnAnno !== undefined ? ctx.source.slice(returnAnno.start as number, returnAnno.end as number).trim() : ''
   const nonViewAnno =
     annoText !== '' && !/^(VNodeChild|JSX\.Element|Element|ReactNode|VNode|void|null)$/.test(annoText)
-  if (((fn.params as AnyNode[] | undefined)?.length ?? 0) === 0 && !nonViewAnno) return false
   const args: AnyNode[] = []
   let bare = false
   const visit = (node: unknown): void => {
@@ -3959,7 +3967,29 @@ function refineHelperReturns(
   // signals/computeds (a pure helper reads only its own params and the file's
   // top-level bindings — `x * RATE` must see RATE, or it types Int and the
   // emitted signature rejects its own Double body).
-  const ctx = buildInferenceCtx([], structs, [], undefined, undefined, moduleConsts)
+  // Every helper whose return is already known (annotated, or inferred in an earlier round) types the calls to it,
+  // so `function total() { return base() + 1 }` types through `base()`. Without it, a helper returning a call to
+  // another un-annotated helper was dropped (#5044 made that the common case: a zero-parameter helper is a helper
+  // now, and is usually called by another). Rounds run until nothing new is inferred; what stays unknown then is
+  // genuinely un-inferable (or a cycle) and is warned below.
+  const known = new Map<string, TypeIR>()
+  for (const h of helperFns) if (h.returnType.kind !== 'unknown') known.set(h.name, h.returnType)
+  const ctx = buildInferenceCtx([], structs, [], undefined, known, moduleConsts)
+  const inferredInRound = new Map<Extract<DeclIR, { kind: 'function' }>, TypeIR>()
+  for (let progress = true; progress; ) {
+    progress = false
+    for (const h of helperFns) {
+      if (known.has(h.name) && h.returnType.kind !== 'number') continue
+      if (inferredInRound.has(h)) continue
+      if (h.returnType.kind !== 'unknown' && h.returnType.kind !== 'number') continue
+      if (h.returnType.kind === 'unknown' && !bodyReturnsValue(h.body)) continue
+      const inferred = inferReturnType(h.params, h.body, ctx)
+      if (inferred.kind === 'unknown') continue
+      inferredInRound.set(h, inferred)
+      known.set(h.name, inferred)
+      progress = true
+    }
+  }
   for (let i = helperFns.length - 1; i >= 0; i--) {
     const h = helperFns[i]!
     // Infer from the body when the return is UNKNOWN (no annotation), OR when
@@ -3973,7 +4003,7 @@ function refineHelperReturns(
     // A body with no `return <value>` is a VOID helper: an `unknown` return already emits as a plain `func` / `fun`
     // with no result type, which is exactly right. There is nothing to infer, and failing to infer it must not drop it.
     if (h.returnType.kind === 'unknown' && !bodyReturnsValue(h.body)) continue
-    const inferred = inferReturnType(h.params, h.body, ctx)
+    const inferred = inferredInRound.get(h) ?? { kind: 'unknown' }
     if (inferred.kind === 'unknown') {
       if (h.returnType.kind === 'number') continue // keep the `number` annotation
       warnings.push(
@@ -5784,6 +5814,8 @@ function tryFunctionDeclBody(
     stmts = [{ kind: 'return', expr: parseExpr(body, ctx) }]
   }
 
+  typeNilLocalsFromReturn(stmts, returnType)
+
   // Prepend the destructure prelude (`let a = __pN.a`) so the body's
   // references to the destructured locals resolve.
   return {
@@ -5794,6 +5826,35 @@ function tryFunctionDeclBody(
     body: destructurePrelude.length > 0 ? [...destructurePrelude, ...stmts] : stmts,
     ...(arrow.async === true ? { async: true } : {}),
   }
+}
+
+/** A top-level `{}` that becomes a value: it has no native lowering (see its push site in `parseExpr`). */
+const EMPTY_OBJECT_LITERAL_WARNING =
+  'An EMPTY object literal `{}` has no native lowering — it emits `()` (Void on Swift), so the value is not an object on either target. Give the literal its fields (`{ name: "" }`), or model the state as separate signals.'
+
+/**
+ * An un-annotated `let u = undefined` (or `= null`) has no type of its own: Swift's bare `nil` needs a contextual
+ * type and Kotlin types `null` as `Nothing?`, so `var u = nil` / `var u = null` did not compile, with no warning
+ * (#5077). When the function returns the binding itself (`return u`) and declares an OPTIONAL return type, that type
+ * is the binding's. The other source, the values later assigned to it, needs the inference and is read in
+ * `seedHandlerLocals`; what neither types is warned by name by the emitters.
+ */
+function typeNilLocalsFromReturn(stmts: readonly StatementIR[], returnType: TypeIR): void {
+  if (returnType.kind === 'unknown' || !typeIsOptional(returnType)) return
+  const visit = (list: readonly StatementIR[]): void => {
+    for (const s of list) {
+      if (s.kind === 'let' && s.declaredType === undefined && nilLocalsReturned.has(s) && isNilLiteral(s.expr)) {
+        s.declaredType = returnType
+      }
+      for (const child of childStatementLists(s)) visit(child)
+    }
+  }
+  visit(stmts)
+}
+
+/** `undefined` / `null` as a literal initializer. */
+function isNilLiteral(e: ExprIR): boolean {
+  return e.kind === 'literal' && e.value === null
 }
 
 /**
@@ -6112,14 +6173,17 @@ function markReassignedLocalsMutable(stmts: StatementIR[]): void {
   // name → the `let`s that declare it in this scope (empty: a non-`let` binding that shadows outer ones).
   type Scope = Map<string, LetStatement[]>
   const scopes: Scope[] = []
-  const mutate = (name: string): void => {
+  let arrowDepth = 0
+  const resolve = (name: string): LetStatement[] => {
     for (let i = scopes.length - 1; i >= 0; i--) {
       const decls = scopes[i]!.get(name)
-      if (decls === undefined) continue
-      for (const d of decls) d.mutable = true
-
-      return
+      if (decls !== undefined) return decls
     }
+
+    return []
+  }
+  const mutate = (name: string): void => {
+    for (const d of resolve(name)) d.mutable = true
   }
   const withScope = (bindings: readonly string[], run: () => void): void => {
     scopes.push(new Map(bindings.map((b) => [b, []])))
@@ -6149,10 +6213,15 @@ function markReassignedLocalsMutable(stmts: StatementIR[]): void {
     const node = n as Record<string, unknown> & { kind?: string }
     if (node.kind === 'arrow') {
       const arrow = node as unknown as Extract<ExprIR, { kind: 'arrow' }>
-      withScope(arrow.params, () => {
-        if (arrow.stmts !== undefined && arrow.stmts.length > 0) block(arrow.stmts)
-        expressions(arrow.body)
-      })
+      arrowDepth++
+      try {
+        withScope(arrow.params, () => {
+          if (arrow.stmts !== undefined && arrow.stmts.length > 0) block(arrow.stmts)
+          expressions(arrow.body)
+        })
+      } finally {
+        arrowDepth--
+      }
 
       return
     }
@@ -6162,6 +6231,20 @@ function markReassignedLocalsMutable(stmts: StatementIR[]): void {
     for (const [k, v] of Object.entries(s)) if (!NESTED_STATEMENT_KEYS.has(k)) expressions(v)
     const written = writtenLocal(s)
     if (written !== undefined) mutate(written)
+    // What a plain `x = v` writes, and whether `return x` reads the binding: the evidence an un-annotated
+    // `let x = undefined` is typed from (#5077).
+    // A block re-walks its nested blocks (each was already walked when it was parsed), so record a value once.
+    if (s.kind === 'assign' && s.op === '=' && s.target.kind === 'identifier') {
+      for (const d of resolve(s.target.name)) {
+        const values = nilLocalWrites.get(d) ?? []
+        if (!values.includes(s.value)) values.push(s.value)
+        nilLocalWrites.set(d, values)
+      }
+    }
+    // A `return` inside a callback returns from the callback, not from the function that declares the binding.
+    if (s.kind === 'return' && s.expr?.kind === 'identifier' && arrowDepth === 0) {
+      for (const d of resolve(s.expr.name)) nilLocalsReturned.add(d)
+    }
     switch (s.kind) {
       case 'for-range':
       case 'for-of':
@@ -6440,8 +6523,16 @@ function parseStatementBody(node: AnyNode, ctx: ParseCtx): StatementIR | null {
         return { kind: 'declare', name: declName, declaredType }
       }
       if (declaredType === undefined) return { kind: 'let', name: declName, expr: parseExpr(d.init, ctx) }
+      const mark = ctx.warnings.length
+      const init = parseExpr(d.init, ctx)
+      // `const r: Record<string, V> = {}` is an empty MAP on both targets (the annotation types it), not the Void
+      // value the EMPTY-object warning is about, so that warning does not apply to it (#5022).
+      if (declaredType.kind === 'map' && init.kind === 'object' && init.fields.length === 0) {
+        const at = ctx.warnings.indexOf(EMPTY_OBJECT_LITERAL_WARNING, mark)
+        if (at !== -1) ctx.warnings.splice(at, 1)
+      }
 
-      return { kind: 'let', name: declName, expr: typeJsonParse(parseExpr(d.init, ctx), declaredType), declaredType }
+      return { kind: 'let', name: declName, expr: typeJsonParse(init, declaredType), declaredType }
     }
     case 'IfStatement': {
       const cond = parseExpr(node.test, ctx)
@@ -7957,9 +8048,7 @@ function parseExpr(node: AnyNode, ctx: ParseCtx): ExprIR {
       // field and the reason. Warning here as well would report an unrelated
       // cause for a shape that now works.
       if (fields.length === 0 && spreads.length === 0 && _objectLiteralDepth === 0) {
-        ctx.warnings.push(
-          'An EMPTY object literal `{}` has no native lowering — it emits `()` (Void on Swift), so the value is not an object on either target. Give the literal its fields (`{ name: "" }`), or model the state as separate signals.',
-        )
+        ctx.warnings.push(EMPTY_OBJECT_LITERAL_WARNING)
       }
 
       const literal: ExprIR = spreads.length > 0 ? { kind: 'object', fields, spreads } : { kind: 'object', fields }

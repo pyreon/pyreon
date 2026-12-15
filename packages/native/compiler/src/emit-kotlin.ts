@@ -214,7 +214,7 @@ import {
   typeWantsInteger,
 } from './integer-field-coercion'
 import { buildObjectConstFields, planObjectSpread, resolveSpreadFields, spreadNilWarning } from './spread-lowering'
-import { structLiteralNilWarning } from './nil-kind'
+import { structLiteralNilWarning, untypedNilLocalWarning } from './nil-kind'
 import { sourceLocationOf } from './source-location'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
 import type { SpreadResolver } from './spread-lowering'
@@ -1277,6 +1277,7 @@ export function emitKotlin(
   aliasImports: Map<string, { source: string; imported: string }> = new Map(),
   crossFile: CrossFileFacts | undefined = undefined,
 ): { code: string; warnings: string[] } {
+  resetKotlinEmitState()
   const typedHelpers = [...helperFns, ...(crossFile?.helperFns ?? [])]
   _exportedNames = new Set(crossFile?.exported ?? [])
   _kotlinModuleAliases = new Set()
@@ -1495,11 +1496,12 @@ export function emitKotlin(
     }
   }
   const parts: string[] = []
-  if (components.length > 0 || structs.length > 0) {
-    parts.push(
-      '// Pyreon TS-compat extensions\nprivate val <T> List<T>.length: Long get() = size.toLong()',
-    )
-  }
+  // The TS-compat prelude. It is file-private, so a file that reads `xs.length` on a list needs its own copy: a file
+  // of top-level functions only used to have none, and its `xs.length` did not compile (#5077). Emitted for every
+  // file with a component or a struct, as before, and for any other file whose emitted code reads `.length`
+  // (decided once the rest of the file is emitted, below).
+  const preludeAt = parts.length
+  const alwaysPrelude = components.length > 0 || structs.length > 0
   // Gap 4 v1: store-hook → store id map for use-site chain rewriting.
   // Gap 3 PR-3.2 — reset Suspense-wrapper flag per transform run.
   // Gap 3 PR-3.3 — reset ErrorBoundary-wrapper flag per transform.
@@ -1560,6 +1562,7 @@ export function emitKotlin(
   for (const cp of componentParts) parts.push(cp)
   // A module function a function prop hides inside a component is called there through its file-scope alias.
   for (const name of _kotlinModuleAliases) parts.push(kotlinModuleAlias(name))
+  if (alwaysPrelude || parts.some((part) => /\.length\b/.test(part))) parts.splice(preludeAt, 0, KOTLIN_TS_COMPAT_PRELUDE)
   _kotlinModuleAliases = new Set()
   _enumNames = new Set()
   _enumCasesKotlin = new Map()
@@ -3356,6 +3359,10 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       // implicit null (Swift's `var x: T?` does), and the bare declaration was "variable 'x' must be initialized".
       return `var ${kotlinIdent(s.name)}: ${kotlinType(s.declaredType, ctx)}${typeIsOptional(s.declaredType) ? ' = null' : ''}`
     case 'let':
+      // Kotlin types a bare `null` as `Nothing?`, which only a binding that is never written can live with.
+      if (s.declaredType === undefined && s.mutable === true && s.expr.kind === 'literal' && s.expr.value === null) {
+        _emitWarnings.push(untypedNilLocalWarning(s.name))
+      }
       if (bindsFunction(s)) {
         _functionNames.add(s.name)
         // A function's value: `::go` for a `fun`. An OPTIONAL annotation is kept (`var cb: (() -> String)? = ::go`), so a
@@ -11830,3 +11837,106 @@ function emitKotlinArrow(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number):
     },
   )
 }
+
+/**
+ * Every piece of module-level emitter state, back to its declared initial value (#5076).
+ *
+ * The emitter keeps its per-transform state in module-level bindings, so whatever one transform leaves in them is
+ * read by the next one in the same process (a multi-file build, the dev server, a test runner). A component const
+ * from one file (`_componentValueConstExprs`) was substituted into an unrelated helper of the next file with a local
+ * of the same name — wrong code, no warning. Resetting a hand-picked subset at entry is how that happened: a new
+ * binding was added and nobody added it to the list. So `emitKotlin` calls this first, and
+ * `emitter-state-reset.test.ts` fails when a top-level `let` (or a mutable top-level collection) is missing here,
+ * and transforms unrelated fixtures in both orders against a fresh process.
+ */
+function resetKotlinEmitState(): void {
+  _enumNames = new Set()
+  _enumCasesKotlin = new Map()
+  _enumTypingKotlin = undefined
+  _structFieldsToName = new Map()
+  _structTypedKeyToName = new Map()
+  _declaredStructs = []
+  _synthExprStructs = []
+  _synthStateClassesKotlin = new Map<string, { name: string; fields: { name: string; type: TypeIR }[] }>()
+  _synthExprStructKeys = new Map()
+  _kotlinExprInferCtx = buildInferenceCtx([])
+  _componentNames = new Set()
+  _jsxFnNames = new Set()
+  _aliasImports = new Map()
+  _componentPropsMapKotlin = new Map()
+  _componentSlotsMapKotlin = new Map()
+  _importedComponentNames = new Set()
+  _exportedNames = new Set()
+  _componentPropClassesKotlin = new Map()
+  _activeSlotsKotlin = new Map()
+  _moduleViewHelpersKotlin = new Map()
+  _moduleClosureNames = new Set()
+  _viewHelpersKotlin = new Map()
+  _activeComponentName = ''
+  _activeFunctionName = undefined
+  _signalEnumTypes = new Map()
+  _activeEnumType = undefined
+  _expectedTypeKotlin = undefined
+  _currentReturnTypeKotlin = undefined
+  _returnsFromTypedFunctionKotlin = false
+  _signalNames = new Set()
+  _moduleItems = []
+  _asyncDeclsKotlin = []
+  _functionNames = new Set()
+  _componentFunNamesK = new Set()
+  _helperFnNames = new Set()
+  _scopeModuleFunctions = new Set()
+  _componentScopes = undefined
+  _activeFunctionProps = new Map()
+  _kotlinModuleAliases = new Set()
+  _helperReturns = new Map()
+  _helperDecls = new Map()
+  _moduleConstTypes = new Map()
+  _helperParamTypesKotlin = new Map()
+  _zeroArgFnNames = new Set()
+  _zeroArgHelperNames = new Set()
+  _valueArgFnNames = new Set()
+  _valueArgHelperNames = new Set()
+  _routerRoutes = new Map()
+  _routerTabs = new Map()
+  _activeRouterTabsKotlin = null
+  _layoutComponentNames = new Set()
+  _emittingLayoutComponentKotlin = false
+  _hasAsyncHandler = false
+  _needsAndroidContext = false
+  _emitWarnings = []
+  _kotlinThrowingFns = new Set()
+  _kotlinThrowCtx = 'none'
+  _needsKotlinThrown = false
+  _constStringMapKotlin = new Map()
+  _moduleConstExprsKotlin = new Map()
+  _componentConstMapKotlin = new Map()
+  _componentObjectConstsKotlin = new Map()
+  _componentValueConstExprsKotlin = new Map()
+  _componentParamsInfoKotlin = new Map()
+  _serviceBindingsKotlin = new Map()
+  _activeMemberReceiverKotlin = undefined
+  _activeKotlinCtx = undefined
+  _componentSynthKotlin = undefined
+  _typeSynthesisSuppressedKotlin = false
+  _activePropsParamName = undefined
+  _componentValueNamesK = new Set()
+  _kotlinStructDefs = []
+  _moduleStateNamesKt = new Set()
+  _moduleStateShadowKt = new Set()
+  _moduleStateAllKt = []
+  _typedLambdaLet = false
+  _needsKotlinKeepAliveWrapper = false
+  _scrollFrames = []
+  _scrollRenderers = new Map()
+  _slotScrollFrames = new Map()
+  _activeRouteDispatchKotlin = null
+  _pluginScope = createPluginScope()
+  _moduleScope = _pluginScope
+  _colorScope = null
+  _kotlinRethrowingArrows.clear()
+  _kotlinLayout.reset()
+}
+
+/** The file-private TS-compat extensions (`xs.length` on a `List`). */
+const KOTLIN_TS_COMPAT_PRELUDE = '// Pyreon TS-compat extensions\nprivate val <T> List<T>.length: Long get() = size.toLong()'

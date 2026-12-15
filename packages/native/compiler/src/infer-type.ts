@@ -18,6 +18,7 @@
 // that would require a real type checker. It covers the shapes the
 // emitter actually emits, which is a fixed-and-growing surface.
 
+import { nilLocalWrites } from './nil-kind'
 import { indexReadsOptionally } from './destructure-absence'
 import { isDoubleLiteralValue } from './number-literal'
 import { DATE_RUNTIME_RESULTS } from './date-lowering'
@@ -1236,6 +1237,7 @@ export function seedHandlerLocals(
   stmts: StatementIR[],
   ctx: InferenceCtx,
 ): Map<string, TypeIR> {
+  typeNilLocals(stmts, ctx)
   const saved = ctx.locals
   ctx.locals = new Map(saved)
   const twice = namesDeclaredTwice(stmts)
@@ -1266,6 +1268,76 @@ export function seedHandlerLocals(
   }
 
   return saved
+}
+
+/**
+ * An un-annotated `let u = undefined` / `= null` takes its type from the values later written to it (#5077):
+ * `if (n > 1) u = 'x'` makes it a `String?`. Recorded on the statement as its declared type, so both emitters print
+ * the annotation (`var u: String? = nil` / `var u: String? = null`) and every later read of `u` types as the
+ * optional. The nil the source wrote (`undefined` or `null`) stays that nil (#5036).
+ *
+ * Each value is typed WHERE it is written: the walk keeps the block-scoped locals in scope at that statement, so
+ * `if (…) { let v = …; u = v }` types `u` through the inner `v`. The first value the inference can type decides. A
+ * write inside a callback is not followed (its parameters are untyped here), and a binding nothing types keeps no
+ * type and is warned by name where it is emitted.
+ */
+function typeNilLocals(stmts: readonly StatementIR[], ctx: InferenceCtx): void {
+  type Let = Extract<StatementIR, { kind: 'let' }>
+  const pending: Let[] = []
+  const collect = (list: readonly StatementIR[]): void => {
+    for (const s of list) {
+      if (s.kind === 'let' && s.declaredType === undefined && isNilLiteral(s.expr) && (nilLocalWrites.get(s)?.length ?? 0) > 0) {
+        pending.push(s)
+      }
+      for (const child of childStatementLists(s)) collect(child)
+    }
+  }
+  collect(stmts)
+  if (pending.length === 0) return
+  const nilOf = (s: Let): TypeIR =>
+    s.expr.kind === 'literal' && s.expr.undefined === true ? { kind: 'undefined' } : { kind: 'null' }
+  const walk = (list: readonly StatementIR[]): void => {
+    const outer = ctx.locals
+    ctx.locals = new Map(outer)
+    try {
+      for (const s of list) {
+        if (s.kind === 'let') {
+          const t = inferType(s.expr, ctx)
+          ctx.locals.set(s.name, t.kind === 'unknown' && s.declaredType !== undefined ? s.declaredType : t)
+        } else if (s.kind === 'declare') {
+          ctx.locals.set(s.name, s.declaredType)
+        } else if (s.kind === 'assign' && s.op === '=' && !(s.value.kind === 'literal' && s.value.value === null)) {
+          for (const p of pending) {
+            if (p.declaredType !== undefined || nilLocalWrites.get(p)?.includes(s.value) !== true) continue
+            const t = inferType(s.value, ctx)
+            if (t.kind === 'unknown' || t.kind === 'null' || t.kind === 'undefined') continue
+            p.declaredType = typeIsOptional(t) ? t : { kind: 'union', branches: [t, nilOf(p)] }
+            ctx.locals.set(p.name, p.declaredType)
+          }
+        }
+        if (s.kind === 'for-of') {
+          const iterable = inferType(s.iterable, ctx)
+          const saved = ctx.locals
+          ctx.locals = new Map(saved)
+          if (iterable.kind === 'array') ctx.locals.set(s.item, iterable.element)
+          try {
+            walk(s.body)
+          } finally {
+            ctx.locals = saved
+          }
+          continue
+        }
+        for (const child of childStatementLists(s)) walk(child)
+      }
+    } finally {
+      ctx.locals = outer
+    }
+  }
+  walk(stmts)
+}
+
+function isNilLiteral(e: ExprIR): boolean {
+  return e.kind === 'literal' && e.value === null
 }
 
 /**
