@@ -206,7 +206,7 @@ describe('owned writers do not reorder an unrelated reader (review 2 of #4715)',
     }
     const root = document.createElement('ul')
     document.body.appendChild(root)
-    mount(h(For as never, { each: rows, by: (r: number) => r }, (i: number) => h(Row, { i })) as never, root)
+    mount(h(For as never, { each: rows, by: (r: number) => r }, ((i: number) => h(Row, { i })) as never) as never, root)
     let layoutRuns = 0
     const layout = effect(() => {
       measured()
