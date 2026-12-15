@@ -7,6 +7,7 @@
  * to nobody in production; in development it is a `[Pyreon]` console.warn with
  * the error attached.
  */
+import type { VNodeChild } from '@pyreon/core'
 import { For, h, onMount, onUnmount, Show, Switch, Match, Dynamic, Portal, Suspense, ErrorBoundary } from '@pyreon/core'
 import {
   batch,
@@ -158,8 +159,8 @@ describe("the reviewer's 13 boundary cells (child reads user()!.email; `when` is
   const tick = async () => {
     for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0))
   }
-  type S = { user: ReturnType<typeof signal<User>>; isIn: () => boolean; child: () => unknown }
-  const cells: [string, (S: S) => unknown, boolean][] = [
+  type S = { user: ReturnType<typeof signal<User>>; isIn: () => boolean; child: () => VNodeChild }
+  const cells: [string, (S: S) => VNodeChild, boolean][] = [
     ['Show', (S) => h('div', null, h(Show, { when: S.isIn }, S.child())), true],
     ['Show + fallback', (S) => h('div', null, h(Show, { when: S.isIn, fallback: h('i', null, 'out') }, S.child())), true],
     ['Switch/Match', (S) => h('div', null, h(Switch, { fallback: h('i', null, 'out') }, h(Match, { when: S.isIn }, S.child()))), true],
@@ -182,7 +183,7 @@ describe("the reviewer's 13 boundary cells (child reads user()!.email; `when` is
       },
       true,
     ],
-    ['reactive child accessor', (S) => h('div', null, () => (S.isIn() ? S.child() : null)), true],
+    ['reactive child accessor', (S) => h('div', null, (() => (S.isIn() ? S.child() : null)) as never), true],
     ['Portal inside Show', (S) => h('div', null, h(Show, { when: S.isIn }, h(Portal, { target: document.body }, S.child()))), true],
     ['Suspense inside Show', (S) => h('div', null, h(Show, { when: S.isIn }, h(Suspense, { fallback: h('i', null, '…') }, S.child()))), true],
     ['ErrorBoundary inside Show', (S) => h('div', null, h(Show, { when: S.isIn }, h(ErrorBoundary, { fallback: () => h('i', null, 'err') }, S.child()))), true],

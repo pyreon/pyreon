@@ -49,7 +49,7 @@ describe('a request that throws mid-render leaves nothing for a concurrent one',
 
       return h('p', null, `B ${seen}`)
     }
-    const [a, b] = await Promise.allSettled([renderToString(h(A, null)), renderToString(h(B, null))])
+    const [a, b] = await Promise.allSettled([renderToString(h(A as never, null)), renderToString(h(B as never, null))])
     expect(a.status).toBe('rejected')
     expect(String((a as PromiseRejectedResult).reason)).toContain('A: binding threw')
     expect(b.status).toBe('fulfilled')

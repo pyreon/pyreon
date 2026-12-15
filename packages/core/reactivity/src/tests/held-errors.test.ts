@@ -99,11 +99,12 @@ describe('two loaded copies of the package', () => {
       filter: (p) => !p.includes('/tests'),
     })
     cpSync(resolve(__dirname, '../../package.json'), join(dir, 'package.json'))
-    const prev = process.env.PYREON_SINGLE_INSTANCE
-    process.env.PYREON_SINGLE_INSTANCE = 'silent'
+    const env = process.env as Record<string, string | undefined>
+    const prev = env.PYREON_SINGLE_INSTANCE
+    env.PYREON_SINGLE_INSTANCE = 'silent'
     const B = await import(join(dir, 'src/index.ts'))
     const BI = await import(join(dir, 'src/internal.ts'))
-    process.env.PYREON_SINGLE_INSTANCE = prev
+    env.PYREON_SINGLE_INSTANCE = prev
     expect(B.signal).not.toBe(signal)
 
     // Copy B holds an error (its binding threw), then a later binding of the
