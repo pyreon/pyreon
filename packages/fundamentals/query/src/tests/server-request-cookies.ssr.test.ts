@@ -20,6 +20,8 @@ import { createISRHandler, createServer } from '@pyreon/zero/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+/** A cookie pair as `useCookie` writes it (a JSON value, URI-encoded). */
+const c = (key: string, value: unknown) => `${key}=${encodeURIComponent(JSON.stringify(value))}`
 
 /** Reads the visitor's cookies in its own setup. */
 const Who: ComponentFn = () => h('p', null, `who=${useCookie('who', '-')()};id=${useCookie('id', '?')()}`)
@@ -30,7 +32,7 @@ const Who: ComponentFn = () => h('p', null, `who=${useCookie('who', '-')()};id=$
  * renders this while its body is being read.
  */
 const Page: ComponentFn = (async () => {
-  await sleep(Number(useCookie('d', '0')()))
+  await sleep(useCookie('d', 0)())
   return h(Who, null)
 }) as unknown as ComponentFn
 
@@ -53,7 +55,7 @@ const App = () => h(RouterView, null)
 
 /** A visitor with cookies (`who` omitted: a visitor with no `who` cookie). */
 function visit(id: string, who: string | null, delay: number): Request {
-  const cookie = `id=${id}; d=${delay}${who === null ? '' : `; who=${who}`}`
+  const cookie = `${c('id', id)}; ${c('d', delay)}${who === null ? '' : `; ${c('who', who)}`}`
 
   return new Request('http://x/q', { headers: { cookie } })
 }
@@ -61,7 +63,7 @@ function visit(id: string, who: string | null, delay: number): Request {
 /** No Cookie header at all for anonymous (`who === null`). */
 function plain(path: string, id: string, who: string | null): Request {
   const headers: Record<string, string> = { 'x-id': id }
-  if (who !== null) headers.cookie = `who=${who}; id=${id}`
+  if (who !== null) headers.cookie = `${c('who', who)}; ${c('id', id)}`
 
   return new Request(`http://x${path}`, { headers })
 }
@@ -141,7 +143,7 @@ describe.each(Object.keys(ENTRIES) as Entry[])('%s', (entry) => {
 
   it('a page that reads nothing of the visitor is still cached (no over-marking)', async () => {
     const handler = ENTRIES[entry]()
-    const first = await handler(new Request('http://x/static', { headers: { cookie: 'who=alice' } }))
+    const first = await handler(new Request('http://x/static', { headers: { cookie: c('who', 'alice') } }))
     await first.text()
     const second = await handler(new Request('http://x/static'))
     expect(bodyOf(await second.text())).toBe('<p>static</p>')
@@ -160,9 +162,9 @@ describe('custom servers', () => {
     const render = (who: string, delay: number) =>
       runWithRequestContext(
         () => renderToString(h(Page, null)),
-        { request: new Request('http://x/', { headers: { cookie: `who=${who}; id=${who}; d=${delay}` } }) },
+        { request: new Request('http://x/', { headers: { cookie: `${c('who', who)}; ${c('id', who)}; ${c('d', delay)}` } }) },
       )
-    expect(await Promise.all([render('alice', 20), render('bob', 0), render('carol', 5)])).toEqual([
+    expect((await Promise.all([render('alice', 20), render('bob', 0), render('carol', 5)])).map(bodyOf)).toEqual([
       '<p>who=alice;id=alice</p>',
       '<p>who=bob;id=bob</p>',
       '<p>who=carol;id=carol</p>',
@@ -175,7 +177,7 @@ describe('custom servers', () => {
   })
 
   it('an accessor source answers (a custom host) and takes precedence', async () => {
-    setCookieSource(() => 'who=from-accessor')
+    setCookieSource(() => c('who', 'from-accessor'))
     expect(await renderToString(h(Who, null))).toBe('<p>who=from-accessor;id=?</p>')
   })
 
