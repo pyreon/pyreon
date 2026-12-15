@@ -25,7 +25,7 @@
    },
    {
     "key": "iOS and Android",
-    "value": "{dot:ok} `t()`, plurals, locale switch<small>Lowered to a native runtime, asserted on device. Native targets are experimental; live switching and full CLDR plurals come in the next release.</small>"
+    "value": "{dot:ok} `t()`, plurals, locale switch<small>Lowered to a native runtime, asserted on device. Native targets are experimental.</small>"
    }
   ]
  },
@@ -93,7 +93,7 @@
    "title": "ICU plurals become suffix keys.",
    "before": "import { IntlProvider, useIntl } from 'react-intl'\n\nconst messages = {\n  files: '{count, plural, one {# file} other {# files}}',\n}\n\nfunction Files({ count }: { count: number }) {\n  const intl = useIntl()\n  return <p>{intl.formatMessage({ id: 'files' }, { count })}</p>\n}\n\n<IntlProvider locale=\"en\" messages={messages}>\n  <Files count={3} />\n</IntlProvider>",
    "after": "import { createI18n, I18nProvider, useI18n } from '@pyreon/i18n'\n\nconst i18n = createI18n({\n  locale: 'en',\n  messages: {\n    en: { files_one: '{{count}} file', files_other: '{{count}} files' },\n  },\n})\n\nconst Files = (props: { count: number }) => {\n  const { t } = useI18n()\n  return <p>{t('files', { count: props.count })}</p>\n}\n\n<I18nProvider value={i18n}>\n  <Files count={3} />\n</I18nProvider>",
-   "note": "Pyreon does not parse ICU MessageFormat: each plural branch becomes its own `_one`/`_other` key, and `{name}` becomes `{{name}}`. Numbers, dates, relative time and lists go through the same `Intl` formatters as `formatNumber` and friends, as `i18n.n()`, `d()` and `rt()`, with `l()` for lists in the next release."
+   "note": "Pyreon does not parse ICU MessageFormat: each plural branch becomes its own `_one`/`_other` key, and `{name}` becomes `{{name}}`. Numbers, dates, relative time and lists go through the same `Intl` formatters as `formatNumber` and friends, as `i18n.n()`, `d()` and `rt()`, with `l()` for lists."
   }
  ],
  "extraSectionsHtml": null,
@@ -127,8 +127,7 @@
    },
    {
     "name": "`l()` and `dir()`",
-    "text": "Lists in code or as `{{people, list}}`, and `rtl` for Arabic or Hebrew, ready for `<html dir>`.",
-    "status": "next release"
+    "text": "Lists in code or as `{{people, list}}`, and `rtl` for Arabic or Hebrew, ready for `<html dir>`."
    },
    {
     "name": "Context and defaults",
@@ -222,7 +221,7 @@
     ]
    },
    {
-    "name": "next release",
+    "name": "lists and direction",
     "items": [
      "l",
      "dir",
@@ -246,7 +245,7 @@
   },
   {
    "title": "Native plural rules cover 41 locales",
-   "text": "From the next release, iOS and Android ship a CLDR plural table in the runtime: 41 locale tags from `ar` to `zh`, and English-style rules for anything else. On the web it is whatever `Intl.PluralRules` knows."
+   "text": "iOS and Android ship a CLDR plural table in the runtime: 41 locale tags from `ar` to `zh`, and English-style rules for anything else. On the web it is whatever `Intl.PluralRules` knows."
   }
  ],
  "faq": [

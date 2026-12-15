@@ -413,7 +413,7 @@ export const checked = {
           "items": [
             {
               "title": "The canonical primitives",
-              "text": "`Stack`, `Inline`, `Scroll`, `Text`, `Button`, `Field`, `Toggle`, `Modal` and the rest, each with a real DOM implementation on the web and SwiftUI and Compose output natively. The next release brings the set to 22 with `Select`, `Tabs`, `Split`, `Canvas` and `Gesture`."
+              "text": "`Stack`, `Inline`, `Scroll`, `Text`, `Button`, `Field`, `Toggle`, `Modal` and the rest, each with a real DOM implementation on the web and SwiftUI and Compose output natively. There are 22, including `Select`, `Tabs`, `Split`, `Canvas` and `Gesture`."
             },
             {
               "title": "The reactive core",
@@ -431,38 +431,32 @@ export const checked = {
         },
         {
           "kind": "list",
-          "title": "New on main, shipping in the next release.",
+          "title": "Recently shipped.",
           "text": "Plain TypeScript that used to stop a native build now compiles. Each lowering is documented row by row on the multiplatform page.",
           "items": [
             {
               "title": "`effect()` in a component body",
-              "text": "Runs when the view appears and again when a signal it reads changes (`.onAppear` + `.onChange(of:)` on iOS, a keyed effect in Compose). A returned cleanup runs as on the web.",
-              "status": "next release"
+              "text": "Runs when the view appears and again when a signal it reads changes (`.onAppear` + `.onChange(of:)` on iOS, a keyed effect in Compose). A returned cleanup runs as on the web."
             },
             {
               "title": "Timers",
-              "text": "`setTimeout`, `setInterval` and their `clear…` twins lower to a `PyreonTimers` runtime. On iOS a timer keeps firing during a scroll, as in a browser.",
-              "status": "next release"
+              "text": "`setTimeout`, `setInterval` and their `clear…` twins lower to a `PyreonTimers` runtime. On iOS a timer keeps firing during a scroll, as in a browser."
             },
             {
               "title": "`Date`, enums and module-scope signals",
-              "text": "`new Date(…)`, `Date.parse`, the getters and `toISOString` lower (a date is its epoch milliseconds). String enums become native enums. A file's module-scope `signal()` / `computed()` become one observable singleton per file.",
-              "status": "next release"
+              "text": "`new Date(…)`, `Date.parse`, the getters and `toISOString` lower (a date is its epoch milliseconds). String enums become native enums. A file's module-scope `signal()` / `computed()` become one observable singleton per file."
             },
             {
               "title": "`throw`, `try` / `catch` / `finally`, `JSON.parse`",
-              "text": "Error handling lowers in helper, handler and computed bodies. `JSON.parse` becomes a typed, throwing native decode, and a `@pyreon/validate` schema's `.parse(x)` returns the same `{ ok, value, issues }` it returns on the web, never throwing.",
-              "status": "next release"
+              "text": "Error handling lowers in helper, handler and computed bodies. `JSON.parse` becomes a typed, throwing native decode, and a `@pyreon/validate` schema's `.parse(x)` returns the same `{ ok, value, issues }` it returns on the web, never throwing."
             },
             {
               "title": "`<Select>` and date/time `<Field>`",
-              "text": "`<Select>` uses each platform's own picker. `<Field kind=\"date\" | \"time\" | \"datetime\">` with `min` / `max` opens iOS `DatePicker` and the Material 3 pickers on Android.",
-              "status": "next release"
+              "text": "`<Select>` uses each platform's own picker. `<Field kind=\"date\" | \"time\" | \"datetime\">` with `min` / `max` opens iOS `DatePicker` and the Material 3 pickers on Android."
             },
             {
               "title": "More hooks",
-              "text": "`useDocumentVisibility`, `usePrevious`, `useUpdateEffect`, `useReducedMotion`, `useKeyboard`, `useInfiniteQuery`, `useLatest` and a colour-scheme `useMediaQuery` now lower to iOS and Android.",
-              "status": "next release"
+              "text": "`useDocumentVisibility`, `usePrevious`, `useUpdateEffect`, `useReducedMotion`, `useKeyboard`, `useInfiniteQuery`, `useLatest` and a colour-scheme `useMediaQuery` now lower to iOS and Android."
             }
           ]
         },
@@ -1170,8 +1164,7 @@ export const checked = {
             },
             {
               "title": "Inferred-SSG routes prerender in mixed apps",
-              "text": "In a build that also has SSR routes, pages inferred as SSG are now prerendered, and one resolver answers \"what mode does this page get\" everywhere. New on main, shipping in the next release.",
-              "status": "next release"
+              "text": "In a build that also has SSR routes, pages inferred as SSG are now prerendered, and one resolver answers \"what mode does this page get\" everywhere."
             }
           ]
         },
@@ -1221,13 +1214,11 @@ export const checked = {
             },
             {
               "title": "Scheduled publishing",
-              "text": "Declare `publishDate: 'date'` on a collection and a future-dated entry stays out of listings, search, the sitemap and the feed of a production build until its date; `unpublished: 'omit'` keeps it out of the bundle too. `PYREON_CONTENT_NOW=<date>` builds the site as it will look that day. New on main, shipping in the next release.",
-              "status": "next release"
+              "text": "Declare `publishDate: 'date'` on a collection and a future-dated entry stays out of listings, search, the sitemap and the feed of a production build until its date; `unpublished: 'omit'` keeps it out of the bundle too. `PYREON_CONTENT_NOW=<date>` builds the site as it will look that day."
             },
             {
               "title": "Feeds",
-              "text": "Full-content RSS with `content: 'full'`, the shape dev.to's \"Publishing from RSS\" imports. New on main, shipping in the next release.",
-              "status": "next release"
+              "text": "Full-content RSS with `content: 'full'`, the shape dev.to's \"Publishing from RSS\" imports."
             }
           ]
         },

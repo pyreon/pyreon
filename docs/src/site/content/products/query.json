@@ -46,8 +46,7 @@
    },
    {
     "title": "Declare a query once",
-    "text": "`queryOptions`, `infiniteQueryOptions` and `mutationOptions` give one typed definition for hooks, prefetching and `client.getQueryData` with no generic.",
-    "status": "next release"
+    "text": "`queryOptions`, `infiniteQueryOptions` and `mutationOptions` give one typed definition for hooks, prefetching and `client.getQueryData` with no generic."
    }
   ]
  },
@@ -95,8 +94,7 @@
    },
    {
     "name": "Typed reusable options",
-    "text": "`queryOptions`, `infiniteQueryOptions`, `mutationOptions`; the key carries the data type.",
-    "status": "next release"
+    "text": "`queryOptions`, `infiniteQueryOptions`, `mutationOptions`; the key carries the data type."
    },
    {
     "name": "SSR hydration",
@@ -116,8 +114,7 @@
    },
    {
     "name": "Native mutations and infinite lists",
-    "text": "`useMutation` over an `@pyreon/http` endpoint and `useInfiniteQuery` lower to iOS and Android. Experimental.",
-    "status": "next release"
+    "text": "`useMutation` over an `@pyreon/http` endpoint and `useInfiniteQuery` lower to iOS and Android. Experimental."
    }
   ]
  },
@@ -155,7 +152,7 @@
     ]
    },
    {
-    "name": "definitions (next release)",
+    "name": "definitions",
     "items": [
      "queryOptions",
      "infiniteQueryOptions",
@@ -210,7 +207,7 @@
   },
   {
    "title": "Native covers the common hooks",
-   "text": "On iOS and Android `useQuery` and `useStream` lower today, and `useMutation` and `useInfiniteQuery` join them in the next release; `QueryClient` config, devtools and suspense queries stay web."
+   "text": "On iOS and Android `useQuery`, `useStream`, `useMutation` and `useInfiniteQuery` lower; `QueryClient` config, devtools and suspense queries stay web."
   }
  ],
  "related": [
@@ -303,8 +300,7 @@
   {
    "title": "One query definition, used everywhere",
    "text": "Declare it once; use it in a hook, prefetch it on hover, and read or patch the cache with full types.",
-   "code": "import { QueryClient, queryOptions, useQuery, useQueryClient } from '@pyreon/query'\nimport { signal } from '@pyreon/reactivity'\ntype User = { id: number; name: string }\n\n// declare once...\nconst userQuery = (id: number) =>\n  queryOptions({ queryKey: ['user', id], queryFn: () => fetchUser(id), staleTime: 60_000 })\n\n// ...use in a component (the factory runs inside the accessor, so it stays reactive)\nconst selected = signal(1)\nfunction UserName() {\n  const user = useQuery(() => userQuery(selected()))\n  const client = useQueryClient()\n  return (\n    <a onMouseEnter={() => client.prefetchQuery(userQuery(selected() + 1))}>\n      {() => user.data()?.name}\n    </a>\n  )\n}\n\n// ...and in the client, typed without a generic\nfunction rename(client: QueryClient, id: number, name: string) {\n  client.setQueryData(userQuery(id).queryKey, (u) => u && { ...u, name })\n  return client.getQueryData(userQuery(id).queryKey) // User | undefined\n}",
-   "status": "next release"
+   "code": "import { QueryClient, queryOptions, useQuery, useQueryClient } from '@pyreon/query'\nimport { signal } from '@pyreon/reactivity'\ntype User = { id: number; name: string }\n\n// declare once...\nconst userQuery = (id: number) =>\n  queryOptions({ queryKey: ['user', id], queryFn: () => fetchUser(id), staleTime: 60_000 })\n\n// ...use in a component (the factory runs inside the accessor, so it stays reactive)\nconst selected = signal(1)\nfunction UserName() {\n  const user = useQuery(() => userQuery(selected()))\n  const client = useQueryClient()\n  return (\n    <a onMouseEnter={() => client.prefetchQuery(userQuery(selected() + 1))}>\n      {() => user.data()?.name}\n    </a>\n  )\n}\n\n// ...and in the client, typed without a generic\nfunction rename(client: QueryClient, id: number, name: string) {\n  client.setQueryData(userQuery(id).queryKey, (u) => u && { ...u, name })\n  return client.getQueryData(userQuery(id).queryKey) // User | undefined\n}"
   },
   {
    "title": "Orders that update from a WebSocket",

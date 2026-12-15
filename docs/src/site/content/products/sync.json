@@ -46,7 +46,7 @@
    },
    {
     "title": "A relay you can secure",
-    "text": "`createSyncServer` keeps one authoritative document per room, and runs your `authorize` hook before any data moves. From the next release it also closes cross-site browser upgrades before that hook even runs."
+    "text": "`createSyncServer` keeps one authoritative document per room, and runs your `authorize` hook before any data moves. It also closes cross-site browser upgrades before that hook even runs."
    }
   ]
  },

@@ -162,9 +162,11 @@ export function DocsHome() {
                 </a>
                 <p><Inline text={n.text} /></p>
               </div>
-              <span class={n.kind === 'breaking' ? 'dx-bdg dx-bdg--preview' : 'dx-bdg dx-bdg--new'}>
-                {n.kind === 'breaking' ? 'breaking · next release' : n.status}
-              </span>
+              {n.kind === 'breaking' ? (
+                <span class="dx-bdg dx-bdg--preview">breaking</span>
+              ) : n.status ? (
+                <span class="dx-bdg dx-bdg--new">{n.status}</span>
+              ) : null}
             </li>
           ))}
         </ul>

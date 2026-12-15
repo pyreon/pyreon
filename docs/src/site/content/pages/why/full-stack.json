@@ -83,8 +83,7 @@
         },
         {
           "title": "Inferred-SSG routes prerender in mixed apps",
-          "text": "In a build that also has SSR routes, pages inferred as SSG are now prerendered, and one resolver answers \"what mode does this page get\" everywhere. New on main, shipping in the next release.",
-          "status": "next release"
+          "text": "In a build that also has SSR routes, pages inferred as SSG are now prerendered, and one resolver answers \"what mode does this page get\" everywhere."
         }
       ]
     },
@@ -134,13 +133,11 @@
         },
         {
           "title": "Scheduled publishing",
-          "text": "Declare `publishDate: 'date'` on a collection and a future-dated entry stays out of listings, search, the sitemap and the feed of a production build until its date; `unpublished: 'omit'` keeps it out of the bundle too. `PYREON_CONTENT_NOW=<date>` builds the site as it will look that day. New on main, shipping in the next release.",
-          "status": "next release"
+          "text": "Declare `publishDate: 'date'` on a collection and a future-dated entry stays out of listings, search, the sitemap and the feed of a production build until its date; `unpublished: 'omit'` keeps it out of the bundle too. `PYREON_CONTENT_NOW=<date>` builds the site as it will look that day."
         },
         {
           "title": "Feeds",
-          "text": "Full-content RSS with `content: 'full'`, the shape dev.to's \"Publishing from RSS\" imports. New on main, shipping in the next release.",
-          "status": "next release"
+          "text": "Full-content RSS with `content: 'full'`, the shape dev.to's \"Publishing from RSS\" imports."
         }
       ]
     },

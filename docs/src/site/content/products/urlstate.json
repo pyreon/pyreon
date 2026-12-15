@@ -25,7 +25,7 @@
    },
    {
     "key": "where it runs",
-    "value": "web<small>On iOS and Android (experimental), scalar params bind to the native router's query instead; literal arrays follow in the next release.</small>"
+    "value": "web<small>On iOS and Android (experimental), scalar params and literal arrays bind to the native router's query instead.</small>"
    }
   ]
  },
@@ -206,7 +206,7 @@
   },
   {
    "title": "The address bar is a web thing",
-   "text": "On iOS and Android (experimental), `useUrlState` with a literal key and a string, number or boolean default binds to the native router's query; literal-array defaults join them in the next release. An object default stays web with a named warning, and `debounceMs`, `clearOnDefault: false` and custom serializers have no effect there."
+   "text": "On iOS and Android (experimental), `useUrlState` with a literal key and a string, number, boolean or literal-array default binds to the native router's query. An object default stays web with a named warning, and `debounceMs`, `clearOnDefault: false` and custom serializers have no effect there."
   }
  ],
  "faq": [

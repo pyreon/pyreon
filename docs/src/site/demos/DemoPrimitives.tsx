@@ -12,7 +12,6 @@ import { CardSegmented, PaperText, SimulatedNote } from '../kit/demo-parts'
 import { Eyebrow } from '../kit/type'
 import { ThemedPicture } from './_asset'
 import { KitScope } from '../kit/scope'
-import { Badge } from '../kit/badge'
 
 /**
  * Primitives demo (`primitives.json` → demo): pick a primitive; the web
@@ -22,12 +21,10 @@ import { Badge } from '../kit/badge'
  * real captures of one app built from one source on all three targets.
  * Mappings follow the spec: Field → `TextField("", text: Binding(…))`,
  * Toggle → `<input type="checkbox" role="switch">`, Modal → `<dialog>` +
- * `showModal()`, Tabs → `PyreonTabs`. Gesture, Select and Tabs are tagged
- * "next release".
+ * `showModal()`, Tabs → `PyreonTabs`.
  */
 const NAMES = ['Stack', 'Inline', 'Text', 'Button', 'Field', 'Toggle', 'Select', 'Modal', 'Image', 'Scroll', 'Tabs', 'Gesture'] as const
 type Name = (typeof NAMES)[number]
-const NEXT_RELEASE: ReadonlySet<Name> = new Set(['Gesture', 'Select', 'Tabs'])
 
 const OUT: Record<Name, readonly [web: string, ios: string, android: string]> = {
   Stack: ['<div style="display:flex;\n  flex-direction:column;\n  gap:12px">', 'VStack(spacing: 12) {\n  …\n}', 'Column(\n  verticalArrangement =\n    Arrangement.spacedBy(12.dp)\n) { … }'],
@@ -207,7 +204,6 @@ export default function DemoPrimitives() {
             </GlowCard>
           </Columns>
           <Footer>
-            {() => (NEXT_RELEASE.has(current()) ? <Badge tone="experimental" size="sm" placement="after">next release</Badge> : null)}
             <SimulatedNote>Illustrative, abridged: the iOS and Android columns are not compiled live in this page. The web column is the real component.</SimulatedNote>
           </Footer>
         </GlowCard>

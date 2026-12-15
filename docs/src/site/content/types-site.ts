@@ -286,7 +286,7 @@ export interface DocsHome {
   proofStrip: { items: SiteProof[]; footer: string; link: SiteLink }
   whatsNew: {
     title: string; text: string
-    items: { area: string; title: string; text: string; href: string; status: 'next release'; kind?: 'breaking'; source: string }[]
+    items: { area: string; title: string; text: string; href: string; status?: 'next release'; kind?: 'breaking'; source: string }[]
     footer: string
     link: SiteLink
   }

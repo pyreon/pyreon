@@ -115,8 +115,7 @@
    },
    {
     "name": "Native middleware",
-    "text": "`bearer`, `retry` and `logger` in a literal `use` array lower to iOS and Android with web semantics. Experimental.",
-    "status": "next release"
+    "text": "`bearer`, `retry` and `logger` in a literal `use` array lower to iOS and Android with web semantics. Experimental."
    }
   ]
  },
@@ -183,7 +182,7 @@
     ]
    },
    {
-    "name": "next release",
+    "name": "path params",
     "items": [
      "encodePathParam"
     ]
@@ -250,8 +249,8 @@
   },
   {
    "stat": "28",
-   "label": "shared scenarios that the web middleware and the iOS and Android runtimes must answer identically (next release, experimental).",
-   "source": ".changeset/http-native-client-middleware.md (unreleased)"
+   "label": "shared scenarios that the web middleware and the iOS and Android runtimes must answer identically (experimental).",
+   "source": ".changeset/http-native-client-middleware.md (released; consumed by the version commit e868760d64)"
   }
  ],
  "comingFrom": [
@@ -309,7 +308,7 @@
   },
   {
    "q": "What about iOS and Android?",
-   "a": "The imperative client is web and server. Same-file endpoints called through `useFetch` or `useQuery` lower to the native networking runtime, and `bearer`, `retry` and `logger` middleware cross too (next release). Native is experimental."
+   "a": "The imperative client is web and server. Same-file endpoints called through `useFetch` or `useQuery` lower to the native networking runtime, and `bearer`, `retry` and `logger` middleware cross too. Native is experimental."
   }
  ],
  "sources": [
