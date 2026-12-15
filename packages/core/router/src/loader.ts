@@ -49,8 +49,10 @@ function isLoaderDataCell(value: unknown): value is LoaderDataCell {
  * remounted when the data changes under the same loader key (a
  * `router.revalidate()`, a `staleWhileRevalidate` refresh, a `gcTime: 0`
  * loader, a server loader re-run on a query-only navigation), so inputs keep
- * their focus and local state survives. A different key (`loaderKey`, else
- * path + params) is a different resource and remounts the page.
+ * their focus and local state survives (a query-only navigation re-runs the
+ * loader under the default key and delivers its data the same way). A
+ * different `loaderKey`, else path + params, is a different resource and
+ * remounts the page.
  *
  * Must be called inside a route component rendered by <RouterView />.
  *
@@ -106,6 +108,12 @@ export async function prefetchLoaderData(
   // route they did not approve runs no loader; on the server a guard
   // redirect or a throwing guard rejects here.
   if (!(await router._approveInitial(path))) return
+  // Then warm the route's lazy `validateSearch` (#5085). For the initial
+  // path the guards' pipeline has already resolved it (before any guard).
+  // `null` (the common case: nothing to load) is not awaited, so the loaders
+  // start in the same tick as without validators.
+  const validators = router._resolveValidators(router._resolve(path).matched)
+  if (validators !== null) await validators
   const route = router._resolve(path)
   // Use a local AbortController — prefetch is best-effort and must NOT
   // clobber `router._abortController`, which belongs to the active
@@ -127,12 +135,16 @@ export async function prefetchLoaderData(
         // to the caller exactly as before.
         let data: unknown
         try {
-          data = await router._executeLoader(r, {
-            params: route.params,
-            query: route.query,
-            signal: ac.signal,
-            ...(request ? { request } : {}),
-          })
+          data = await router._executeLoader(
+            r,
+            {
+              params: route.params,
+              query: route.query,
+              signal: ac.signal,
+              ...(request ? { request } : {}),
+            },
+            route,
+          )
         } catch (err) {
           // `notFound()` → the path's not-found state (see `preloadRoute`),
           // not a rejection. A navigation's commit overwrites it.
@@ -450,6 +462,9 @@ export function hydrateLoaderData(router: RouterInstance, serialized: unknown): 
   const notFound = serialized[LOADER_NOT_FOUND_KEY] === true && router._loaderNotFound !== undefined
   if (notFound) router._loaderNotFound.set(router.currentRoute().path)
   const route = notFound ? router.currentRoute() : router._resolve(router.currentRoute().path)
+  // The data was loaded for the URL on screen, query included: store it under
+  // that identity, or RouterView would hold it back as another URL's data.
+  const shown = { params: route.params, query: router.currentRoute().query }
   // Mirror serializeLoaderData's collision-aware keys: first record at a
   // path reads the bare key, subsequent same-path records read
   // `path#<occurrence>` (falling back to the bare key for blobs written by
@@ -461,9 +476,9 @@ export function hydrateLoaderData(router: RouterInstance, serialized: unknown): 
     seen.set(record.path, n + 1)
     const key = n === 0 ? record.path : `${record.path}#${n}`
     if (Object.hasOwn(serialized, key)) {
-      setLoaderData(router, record, route, serialized[key])
+      setLoaderData(router, record, shown, serialized[key])
     } else if (n > 0 && Object.hasOwn(serialized, record.path)) {
-      setLoaderData(router, record, route, serialized[record.path])
+      setLoaderData(router, record, shown, serialized[record.path])
     }
   }
 

@@ -208,6 +208,48 @@ describe('`||` / `&&` on a non-boolean operand is loud', () => {
       expect(r.warnings.filter((w) => w.includes('non-boolean'))).toEqual([])
     }
   })
+
+  // An OPTIONAL operand was silent ("the optional machinery handles it at the condition seam"), but nothing lowers an
+  // optional inside a `&&` / `||`: every shape below emitted it verbatim and failed both compilers with no warning,
+  // hoisted, inline, in a condition, and in a schema literal (review round 6, C1).
+  const OPTIONAL_OPERAND: readonly [string, string, string][] = [
+    ['a hoisted `b && v`', `export function f(b: boolean, v: string | undefined) { const t = b && v; return t }`, 'right operand (`string | undefined`)'],
+    ['a hoisted `v || undefined`', `export function f(v: string | undefined) { const t = v || undefined; return t }`, 'left operand (`string | undefined`)'],
+    ['an inline `b && v` in a condition', `export function f(b: boolean, v: string | undefined): number { if (b && v) return 1; return 0 }`, 'right operand (`string | undefined`)'],
+    ['a `boolean | undefined` operand', `export function f(b: boolean, c: boolean | undefined): boolean { const x = b && c; return x === true }`, 'right operand (`boolean | undefined`)'],
+    ['a `T | null` operand narrowed by `&&`', `export function f(v: string | null): number { if (v && v.length > 0) return 1; return 0 }`, 'left operand (`string | null`)'],
+    [
+      'a hoisted `b && v` read by a schema literal',
+      `import { zodSchema } from '@pyreon/validation'\nimport { z } from 'zod'\nexport const Opt = zodSchema(z.object({ id: z.string(), tag: z.string().optional() }))\nexport function f(b: boolean, v: string | undefined) { const tag = b && v; return Opt.parse({ id: 'i', tag }) }`,
+      'right operand (`string | undefined`)',
+    ],
+    [
+      'an inline `b && v` in a schema literal',
+      `import { zodSchema } from '@pyreon/validation'\nimport { z } from 'zod'\nexport const Opt = zodSchema(z.object({ id: z.string(), tag: z.string().optional() }))\nexport function f(b: boolean, v: string | undefined) { return Opt.parse({ id: 'i', tag: b && v }) }`,
+      'right operand (`string | undefined`)',
+    ],
+    [
+      'an inline `v || undefined` in a schema literal',
+      `import { zodSchema } from '@pyreon/validation'\nimport { z } from 'zod'\nexport const Opt = zodSchema(z.object({ id: z.string(), tag: z.string().optional() }))\nexport function f(v: string | undefined) { return Opt.parse({ id: 'i', tag: v || undefined }) }`,
+      'left operand (`string | undefined`)',
+    ],
+  ]
+  it.each(OPTIONAL_OPERAND)('%s is named, once, on both targets, and does not compile', (_name, src, named) => {
+    for (const [target, r] of [['swift', swiftOf(src)], ['kotlin', kotlinOf(src)]] as const) {
+      const ws = r.warnings.filter((w) => w.includes('non-boolean'))
+      expect(ws.join('\n')).toContain(named)
+      expect(new Set(ws).size).toBe(ws.length)
+      // The warning is honest: the emit it names really does not compile (where the toolchain is present).
+      const v = target === 'swift' ? (isSwiftcAvailable() ? validateSwiftWithStubs(r.code) : undefined) : isKotlincAvailable() ? validateKotlin(r.code) : undefined
+      if (v !== undefined && !v.skipped) expect(v.ok).toBe(false)
+    }
+  })
+  it('an optional tested into a boolean first (`!!v && b`, `v !== undefined && b`) stays silent', () => {
+    for (const body of ['return !!v && b', 'return v !== undefined && b']) {
+      const src = `export function f(b: boolean, v: string | undefined): boolean { ${body} }`
+      for (const r of [swiftOf(src), kotlinOf(src)]) expect(r.warnings.filter((w) => w.includes('non-boolean'))).toEqual([])
+    }
+  })
 })
 
 describe('`{arr.map(x => <JSX/>)}` as a child is loud and points at <For>', () => {

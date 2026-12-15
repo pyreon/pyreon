@@ -446,7 +446,7 @@
     }
    ],
    "points": [
-    "Primitives that render DOM on the web and native views on the phone (22 in the next release)",
+    "22 primitives that render DOM on the web and native views on the phone",
     "Outside the native subset, the compiler almost always names the line and the fix",
     "Web-first packages say so per package, so nothing surprises you on device"
    ],
@@ -514,7 +514,7 @@
     },
     {
      "title": "Content and marketing sites",
-     "text": "Every route picks SSG, ISR or SSR. Markdown collections and RSS are built in, with scheduled posts in the next release. This site and its blog run on it.",
+     "text": "Every route picks SSG, ISR or SSR. Markdown collections, RSS and scheduled posts are built in. This site and its blog run on it.",
      "tags": [
       "zero",
       "content",

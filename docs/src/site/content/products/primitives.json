@@ -13,7 +13,7 @@
   "facts": [
    {
     "key": "primitives",
-    "value": "22 canonical<small>Gesture, Canvas, Select, Tabs and Split arrive in the next release. Plus Transition, TransitionGroup, WebView and three escape hatches.</small>"
+    "value": "22 canonical<small>Plus Transition, TransitionGroup, WebView and three escape hatches.</small>"
    },
    {
     "key": "targets",
@@ -72,7 +72,7 @@
   "referenceHtml": "<div class=\"card\"><div class=\"in\"><div class=\"pick\" id=\"pr-pick\"></div><div class=\"tri\" id=\"pr-out\" style=\"margin-top:14px\"></div></div></div>",
   "referenceCss": ".ds-ctl{display:grid;grid-template-columns:80px 1fr;align-items:center;gap:10px}.seg{display:flex;gap:2px;padding:3px;border:1px solid var(--line);border-radius:999px;width:fit-content;flex-wrap:wrap}.seg button{height:30px;padding:0 14px;border:0;border-radius:999px;background:transparent;color:var(--fog);font-family:var(--mono);font-size:12px;cursor:pointer}.seg button[aria-pressed=\"true\"]{background:var(--line);color:var(--ivory)}\n.pick{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:6px}.pick button{height:38px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--mist);font-family:var(--mono);font-size:12px;cursor:pointer}.pick button[aria-pressed=\"true\"]{border-color:rgba(255,94,26,.55);background:rgba(255,94,26,.08);color:var(--ivory)}\n.tri{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}@media(max-width:760px){.tri{grid-template-columns:minmax(0,1fr)}}.tri div{border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--well)}.tri .label{display:block;margin-bottom:8px}.tri code{font-size:12.5px;color:var(--s-fg);white-space:pre-wrap;display:block}\n.urlbar{display:flex;align-items:center;gap:8px;padding:9px 12px;border-radius:10px;background:#EDE6D6;font-family:var(--mono);font-size:12px;color:var(--hover-line);margin-bottom:16px;overflow:hidden;white-space:nowrap}.urlbar b{color:#C2410C;font-weight:500}",
   "referenceJs": "(function(){var P={\"Stack\": [\"<div style=\\\"display:flex;\\n  flex-direction:column;\\n  gap:12px\\\">\", \"VStack(spacing: 12) {\\n  \\u2026\\n}\", \"Column(\\n  verticalArrangement =\\n    Arrangement.spacedBy(12.dp)\\n) { \\u2026 }\"], \"Inline\": [\"<div style=\\\"display:flex;\\n  flex-direction:row\\\">\", \"HStack { \\u2026 }\", \"Row { \\u2026 }\"], \"Text\": [\"<span>\\u2026</span>\", \"Text(\\\"\\u2026\\\")\", \"Text(\\\"\\u2026\\\")\"], \"Button\": [\"<button>Save</button>\", \"Button(\\\"Save\\\") { \\u2026 }\", \"Button(onClick = { \\u2026 }) {\\n  Text(\\\"Save\\\")\\n}\"], \"Field\": [\"<input value=\\u2026>\", \"TextField(\\\"\\\", text: Binding(\\u2026))\", \"TextField(draft,\\n  onValueChange = { \\u2026 })\"], \"Toggle\": [\"<input type=\\\"checkbox\\\"\\n  role=\\\"switch\\\">\", \"Toggle(\\\"\\\", isOn: Binding(\\u2026))\", \"Switch(checked = on,\\n  onCheckedChange = { \\u2026 })\"], \"Select\": [\"<select>\\u2026</select>\", \"PyreonSelect  // menu Picker\", \"PyreonSelect  // Material 3\\n// ExposedDropdownMenuBox\"], \"Modal\": [\"<dialog> + showModal()\", \".sheet(isPresented: $open)\", \"Dialog(onDismissRequest = \\u2026)\"], \"Image\": [\"<img src=\\u2026 alt=\\u2026>\", \"AsyncImage(url: \\u2026)\", \"AsyncImage(model = \\u2026)\"], \"Scroll\": [\"<div style=\\\"overflow:auto\\\">\", \"ScrollView { \\u2026 }\", \"Column(Modifier\\n  .verticalScroll(\\u2026))\"], \"Tabs\": [\"<div role=\\\"tablist\\\">\\u2026\", \"PyreonTabs  // TabView\", \"PyreonTabs  // BottomNavigation,\\n// NavigationRail at 600dp+\"], \"Gesture\": [\"pointer events,\\ntouch-action:none\", \"PyreonGesture { \\u2026 }\\n// Drag/Magnify/Rotate\", \"PyreonGesture { \\u2026 }\"]},cur='Stack';function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;')}function r(){document.getElementById('pr-pick').innerHTML=Object.keys(P).map(function(k){return '<button type=\"button\" aria-pressed=\"'+(k===cur)+'\" data-k=\"'+k+'\">&lt;'+k+'&gt;</button>'}).join('');document.querySelectorAll('#pr-pick [data-k]').forEach(function(b){b.onclick=function(){cur=b.dataset.k;r()}});var o=P[cur];document.getElementById('pr-out').innerHTML=['web · DOM','iOS · SwiftUI','Android · Compose'].map(function(l,i){return '<div><span class=\"label\">'+l+'</span><code>'+esc(o[i])+'</code></div>'}).join('')}r();})();",
-  "spec": "Same picker as the reference, with mappings checked against the native compiler on main: Field on iOS is `TextField(\"\", text: Binding(…))`; Toggle on the web is `<input type=\"checkbox\" role=\"switch\">`; Modal on the web is a `<dialog>` opened with `showModal()` (not the `open` attribute, which is non-modal); Tabs emit the `PyreonTabs` runtime, a `TabView` on iOS and Material `BottomNavigation` below 600dp / `NavigationRail` from 600dp on Android. Gesture, Select and Tabs carry a small \"next release\" tag. Label the panel \"illustrative, abridged\"."
+  "spec": "Same picker as the reference, with mappings checked against the native compiler on main: Field on iOS is `TextField(\"\", text: Binding(…))`; Toggle on the web is `<input type=\"checkbox\" role=\"switch\">`; Modal on the web is a `<dialog>` opened with `showModal()` (not the `open` attribute, which is non-modal); Tabs emit the `PyreonTabs` runtime, a `TabView` on iOS and Material `BottomNavigation` below 600dp / `NavigationRail` from 600dp on Android. Label the panel \"illustrative, abridged\"."
  },
  "features": {
   "title": "Everything a cross-platform screen needs.",
@@ -91,28 +91,23 @@
    },
    {
     "name": "Field:",
-    "text": "text, email, number, tel, url, search and password keyboards, plus `multiline` for a text area",
-    "status": "next release"
+    "text": "text, email, number, tel, url, search and password keyboards, plus `multiline` for a text area"
    },
    {
     "name": "Dates and times:",
-    "text": "`<Field kind=\"date\" | \"time\" | \"datetime\">` with `min` and `max`: DatePicker on iOS, Material 3 pickers on Android, a wall-clock string everywhere",
-    "status": "next release"
+    "text": "`<Field kind=\"date\" | \"time\" | \"datetime\">` with `min` and `max`: DatePicker on iOS, Material 3 pickers on Android, a wall-clock string everywhere"
    },
    {
     "name": "Select:",
-    "text": "one choice from a list: `<select>`, a menu Picker, a Material 3 exposed dropdown",
-    "status": "next release"
+    "text": "one choice from a list: `<select>`, a menu Picker, a Material 3 exposed dropdown"
    },
    {
     "name": "Tabs and Split:",
-    "text": "tabs stay mounted when you switch away, and `createRouter({ tabs })` gives every tab its own back stack",
-    "status": "next release"
+    "text": "tabs stay mounted when you switch away, and `createRouter({ tabs })` gives every tab its own back stack"
    },
    {
     "name": "Gesture and Canvas:",
-    "text": "pan, pinch and rotate feeding `translateX`, `scale` and `rotate`; vector shapes with full SVG path data",
-    "status": "next release"
+    "text": "pan, pinch and rotate feeding `translateX`, `scale` and `rotate`; vector shapes with full SVG path data"
    },
    {
     "name": "Transition and TransitionGroup:",
@@ -165,7 +160,7 @@
     ]
    },
    {
-    "name": "gestures and drawing (next release)",
+    "name": "gestures and drawing",
     "items": [
      "Gesture",
      "Canvas",
@@ -177,7 +172,7 @@
     ]
    },
    {
-    "name": "choice and navigation (next release)",
+    "name": "choice and navigation",
     "items": [
      "Select",
      "Tabs",
@@ -267,7 +262,6 @@
  "recipes": [
   {
    "title": "A booking form with each platform's own pickers",
-   "status": "next release",
    "text": "A date field bounded to one calendar year and a room picker with one option disabled. iOS gets a DatePicker and a menu Picker, Android gets Material 3 dialogs and an exposed dropdown, the web gets `<input type=\"date\">` and `<select>`. The value is the same `YYYY-MM-DD` string on all three.",
    "code": "import { signal } from '@pyreon/reactivity'\nimport { Stack, Field, Select, Button, Text } from '@pyreon/primitives'\nimport type { SelectOption } from '@pyreon/primitives'\n\nconst rooms: SelectOption[] = [\n  { value: 'single', label: 'Single room' },\n  { value: 'double', label: 'Double room' },\n  { value: 'suite', label: 'Suite', disabled: true },\n]\n\nexport function Booking() {\n  const day = signal('')\n  const room = signal('')\n  return (\n    <Stack gap=\"md\" padding={4}>\n      <Field kind=\"date\" min=\"2026-01-01\" max=\"2026-12-31\" placeholder=\"Arrival\"\n        value={day()} onChangeText={(d) => day.set(d)} />\n      <Select value={room()} options={rooms} onChange={(v) => room.set(v)} placeholder=\"Pick a room\" />\n      <Button variant=\"ghost\" onPress={() => day.set('')}>Clear</Button>\n      <Text>{day() === '' || room() === '' ? 'Pick a day and a room' : `${room()} from ${day()}`}</Text>\n    </Stack>\n  )\n}"
   },

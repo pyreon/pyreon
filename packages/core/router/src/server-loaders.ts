@@ -3,6 +3,7 @@ import { markLoaderError } from './loader-error'
 import { isNotFoundError } from './not-found'
 import { getRedirectInfo } from './redirect'
 import type { ResolvedRoute, RouteRecord, Router, RouterInstance } from './types'
+import { _pendingSearchValidators } from './types'
 
 // Server-side loader passes. They are free functions, not router methods, so a
 // client bundle that never calls them carries none of their code (a method on
@@ -120,6 +121,11 @@ export type ServerLoadersResult =
    * no loader ran. Distinct from a loader failure, which rejects.
    */
   | { kind: 'guardError'; error: unknown }
+  /**
+   * The route's preparation failed before any guard ran: a lazy
+   * `validateSearch` chunk did not load (#5085). No guard and no loader ran.
+   */
+  | { kind: 'prepareError'; error: unknown }
 
 /**
  * The single-fetch data endpoint's worker: run ONLY the matched chain's
@@ -129,13 +135,15 @@ export type ServerLoadersResult =
  * index page share a path. The client resolves the same path to the same
  * chain, so the indices map back exactly.
  *
- * The target's initial navigation (route `redirect`, route middleware,
- * `beforeEnter`, global guards) runs FIRST, exactly as for a server render:
- * create the router with `url: path`. A cancel answers
+ * The target's initial navigation (its preparation — the route's lazy
+ * `validateSearch` — then route `redirect`, route middleware, `beforeEnter`,
+ * global guards) runs FIRST, exactly as for a server render: create the
+ * router with `url: path`. A preparation that fails (the validator's chunk
+ * did not load) answers `{ kind: 'prepareError', error }`. A cancel answers
  * `{ kind: 'denied', status: 403 }`, a guard redirect answers the redirect, a
  * guard's `notFound()` answers `{ kind: 'denied', status: 404 }`, and a
  * guard or middleware that throws anything else answers
- * `{ kind: 'guardError', error }`; in all four no server loader runs. The endpoint is
+ * `{ kind: 'guardError', error }`; in all five no server loader runs. The endpoint is
  * reachable directly, so a route's data must be gated by the same guards as
  * its page.
  *
@@ -149,7 +157,8 @@ export type ServerLoadersResult =
  *
  * Returns the data, a redirect descriptor when a guard redirected or a server
  * loader threw `redirect()`, `{ kind: 'notFound' }` when one threw
- * `notFound()`, `{ kind: 'denied', status }` or `{ kind: 'guardError' }`. Server-only: `serverLoader` functions
+ * `notFound()`, `{ kind: 'denied', status }`, `{ kind: 'guardError' }` or
+ * `{ kind: 'prepareError' }`. Server-only: `serverLoader` functions
  * exist only in the SSR module graph.
  */
 export async function runServerLoaders(
@@ -164,6 +173,26 @@ export async function runServerLoaders(
       `[Pyreon Router] runServerLoaders(router, "${path}") was given a router created at a different URL, so that path's guards would not run before its server loaders. Create the router at the path whose data it serves: createRouter({ routes, url: path }).`,
     )
   }
+  // The guards' step, called synchronously after `createRouter` so `from`
+  // reaches the guards. The initial pipeline first PREPARES the route (loads
+  // its lazy `validateSearch`), then runs middleware and guards, so they and
+  // the loaders below see the same validated search. Its outcome is decided
+  // HERE, where it was caught: a throw from the preparation, a guard or route
+  // middleware is never confused with a loader's.
+  let approved: boolean
+  try {
+    approved = await r._approveInitial(path, options.from)
+  } catch (err) {
+    const info = getRedirectInfo(err)
+    if (info) return { kind: 'redirect', to: info.url, status: info.status }
+    if (isNotFoundError(err)) return { kind: 'denied', status: 404 }
+    // The preparation runs before any guard; when it failed, the route's lazy
+    // validator is still unloaded (a failed load is dropped).
+    if (_pendingSearchValidators(r._resolve(path).matched).length > 0) return { kind: 'prepareError', error: err }
+
+    return { kind: 'guardError', error: err }
+  }
+  // Resolved after the preparation: the validated search.
   const resolved = r._resolve(path)
   const ac = new AbortController()
   const loaderCtx = {
@@ -174,18 +203,6 @@ export async function runServerLoaders(
   }
   const data: Record<number, unknown> = {}
   let notFoundThrown = false
-  // The guards' step. Its outcome is decided HERE, where it was caught: a
-  // throw from a guard or route middleware is never confused with a loader's.
-  let approved: boolean
-  try {
-    approved = await r._approveInitial(path, options.from)
-  } catch (err) {
-    const info = getRedirectInfo(err)
-    if (info) return { kind: 'redirect', to: info.url, status: info.status }
-    if (isNotFoundError(err)) return { kind: 'denied', status: 404 }
-
-    return { kind: 'guardError', error: err }
-  }
   if (!approved) {
     if (process.env.NODE_ENV !== 'production') await warnDataDenial(r, resolved.matched.at(-1), path)
 

@@ -83,6 +83,38 @@ function ThemeProvider(props) {
     }),
   },
   {
+    // #5084: the data-endpoint client is a separate value, `serverData()`; a
+    // hand-written router with `hasServerLoader` routes and no client fails.
+    pattern: /has a server loader \(hasServerLoader\), but this router has no server-data client/,
+    diagnose: () => ({
+      cause:
+        "A route record carries `hasServerLoader` (its data comes from zero's data endpoint), but the router has no client to fetch it. The client is a separate value, the router's `serverData()`, so apps without server loaders do not bundle it. zero's generated routes attach it to each such record; a hand-written router must pass it.",
+      fix: 'Pass the client to the router: `createRouter({ routes, serverData: serverData() })`, or put `serverData: serverData()` on the `hasServerLoader` records.',
+      fixCode: `const router = createRouter({ routes, mode: 'history', serverData: serverData() })`,
+    }),
+  },
+  {
+    // #5084: something in front of zero's data endpoint answered a client
+    // navigation's data request with a page (a gate redirect fetch followed,
+    // a 401/403, a proxy or SPA fallback), and the router could not load it
+    // as a document (the URL already on screen, a hash/memory router, a path
+    // that is not a plain same-origin path). Older routers threw the raw
+    // status instead.
+    pattern:
+      /server answered the data request for[^\n]*with a page instead of loader data|data endpoint returned HTTP 40[13]\b/i,
+    diagnose: () => ({
+      cause:
+        "A client navigation to a route with a server loader fetches `/_pyreon/data?path=<page>`, and what answered was a page, not loader data: a middleware redirect, a 401/403 from a gate, or a proxy, CDN or SPA fallback in front of the data endpoint. The router loads such a page as a document so the visitor sees what a full page load shows — except when that would loop (the URL is already on screen: the app's first navigation or a revalidate), when the router is in hash or memory mode, or when the path is not a plain same-origin path. Then it fails the navigation with this message. Older routers threw `data endpoint returned HTTP 401` into the route error boundary.",
+      fix: "Check what answers `/_pyreon/data` for that path (the browser network tab shows it). A gate on the page should answer data requests the way zero's `createServer` translates them (upgrade zero: a middleware redirect becomes a client redirect, a refusal a document load). In front of a static host or CDN, route `/_pyreon/data` to the server instead of the SPA fallback. Use `mode: 'history'` with server loaders.",
+      fixCode: `// A gate that refuses: zero turns its 401 into a document load of the page,
+// and a full page load still gets the gate's own response.
+export const middleware = requireUser({ redirectTo: '/login' })
+
+// netlify.toml / vercel.json: send the data endpoint to the server, not to index.html
+// [[redirects]] from = "/_pyreon/data" to = "/.netlify/functions/server" status = 200`,
+    }),
+  },
+  {
     // A loader's notFound() answered HTTP 500: on router versions
     // before the loader-not-found fix, every path that ran loaders (SSR
     // preload, the /_pyreon/data endpoint) treated the branded error like any

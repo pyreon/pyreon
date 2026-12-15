@@ -86,8 +86,7 @@
    },
    {
     "name": "linked",
-    "text": "a writable value that resets when its source changes",
-    "status": "next release"
+    "text": "a writable value that resets when its source changes"
    },
    {
     "name": "effect and onCleanup,",
@@ -171,7 +170,7 @@
     ]
    },
    {
-    "name": "next release",
+    "name": "derived and writable",
     "items": [
      "linked"
     ]
@@ -350,7 +349,6 @@
   {
    "title": "A choice that resets when its options change",
    "text": "`linked()` follows a source like a computed but can be overwritten like a signal. Keep the user's pick while it is still offered; fall back to the first option when it is not.",
-   "status": "next release",
    "code": "import { signal, linked } from '@pyreon/reactivity'\n\nconst sizes = signal(['S', 'M', 'L'])\nconst size = linked(sizes, (opts, prev): string =>\n  prev && opts.includes(prev.value) ? prev.value : (opts[0] ?? ''),\n)\n\nsize.set('L')\nconsole.log(size()) // 'L'\nsizes.set(['M', 'L', 'XL'])\nconsole.log(size()) // 'L' (still offered, kept)\nsizes.set(['XS', 'S'])\nconsole.log(size()) // 'XS' (gone, reset)"
   }
  ],
@@ -373,7 +371,7 @@
   },
   {
    "q": "Does it work in the iOS and Android builds?",
-   "a": "Yes, on the experimental native targets: `signal` and `computed` compile to SwiftUI and Compose state through PMTC, `effect` re-runs when what it read changes, and `batch` lowers too. `linked()`, coming in the next release, has no native lowering yet, and the compiler warns by name when it meets one."
+   "a": "Yes, on the experimental native targets: `signal` and `computed` compile to SwiftUI and Compose state through PMTC, `effect` re-runs when what it read changes, and `batch` lowers too. `linked()` has no native lowering yet, and the compiler warns by name when it meets one."
   }
  ],
  "sources": [

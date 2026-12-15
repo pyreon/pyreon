@@ -114,8 +114,7 @@
    },
    {
     "name": "Newly native:",
-    "text": "useDocumentVisibility, usePrevious, useUpdateEffect, useReducedMotion, useKeyboard, useLatest and `prefers-color-scheme` queries now compile for iOS and Android",
-    "status": "next release"
+    "text": "useDocumentVisibility, usePrevious, useUpdateEffect, useReducedMotion, useKeyboard, useLatest and `prefers-color-scheme` queries now compile for iOS and Android"
    }
   ]
  },

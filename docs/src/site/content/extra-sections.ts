@@ -56,7 +56,7 @@ export const EXTRA_SECTIONS: Readonly<Record<string, readonly ExtraSection[]>> =
       title: 'The parts of your app that come along.',
       text: 'Anything bound to the DOM (a code editor, a rich-text editor) stays on the web, or runs inside a WebView with a two-way data bridge.',
       items: [
-        { pkg: '@pyreon/primitives', role: 'UI', text: 'The canonical primitives (22 in the next release) → SwiftUI and Compose views.' },
+        { pkg: '@pyreon/primitives', role: 'UI', text: 'The 22 canonical primitives → SwiftUI and Compose views.' },
         { pkg: '@pyreon/reactivity', role: 'state', text: 'signal, computed and effect → platform state.' },
         { pkg: '@pyreon/router', role: 'navigation', text: 'Nested routes, guards, loaders and inbound deep links.' },
         { pkg: '@pyreon/form', role: 'forms', text: 'Validated forms, proven on device.' },

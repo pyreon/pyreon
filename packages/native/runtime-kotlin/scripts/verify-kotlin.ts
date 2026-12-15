@@ -314,6 +314,8 @@ class JsonBuilder {
   var ignoreUnknownKeys: Boolean = false
   var isLenient: Boolean = false
   var encodeDefaults: Boolean = false
+  // PyreonSchema's typed-value conversion writes a null property as null (kotlinx's default, set explicitly there).
+  var explicitNulls: Boolean = true
   // PyreonJson.stringify writes NaN / Infinity as tokens, then maps them to
   // JS's null, rather than letting the encode throw.
   var allowSpecialFloatingPointValues: Boolean = false

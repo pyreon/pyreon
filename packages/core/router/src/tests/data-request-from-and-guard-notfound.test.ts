@@ -11,6 +11,7 @@
  */
 import { createRouter } from '../router'
 import { notFound } from '../not-found'
+import { serverData } from '../server-data'
 import type { RouteRecord, RouterInstance } from '../types'
 
 const Page = () => null
@@ -30,7 +31,7 @@ function stubDataEndpoint(): Array<string | null> {
 }
 
 const remote = (path: string, extra: Partial<RouteRecord> = {}): RouteRecord =>
-  ({ path, component: Page, hasServerLoader: true, ...extra }) as RouteRecord
+  ({ path, component: Page, hasServerLoader: true, serverData: serverData(), ...extra }) as RouteRecord
 
 function routes(): RouteRecord[] {
   return [

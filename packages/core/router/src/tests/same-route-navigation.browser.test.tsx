@@ -5,6 +5,7 @@
 // happy-dom has no real focus, typing or `startViewTransition`, so this is the
 // test that shows what a user sees.
 import { h, onMount } from '@pyreon/core'
+import { serverData } from '../server-data'
 import { effect } from '@pyreon/reactivity'
 import { flush, mountInBrowser } from '@pyreon/test-utils/browser'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -104,6 +105,7 @@ describe('a server-loader search page (the zero shape) while typing (#4814)', ()
           {
             path: '/search',
             hasServerLoader: true,
+            serverData: serverData(),
             errorComponent: () => h('p', null, 'ERR'),
             component: () => {
               onMount(() => {

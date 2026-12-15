@@ -25,7 +25,7 @@
    },
    {
     "key": "iOS and Android",
-    "value": "{dot:warn} `toast()` + `<Toaster>`<small>Experimental. A native overlay in the next release; promise, update and JSX content stay web.</small>"
+    "value": "{dot:warn} `toast()` + `<Toaster>`<small>Experimental. A native overlay; promise, update and JSX content stay web.</small>"
    }
   ]
  },
@@ -219,7 +219,7 @@
   },
   {
    "title": "Native gets the core",
-   "text": "iOS and Android lower `toast()` and `<Toaster>` with literal options. The native overlay, with description, action and `onDismiss`, lands in the next release. `toast.promise`, `toast.update`, a JSX description and icons stay web and warn by name; the hover pause is web-only. Native targets are experimental."
+   "text": "iOS and Android lower `toast()` and `<Toaster>` with literal options. The native overlay carries a description, an action and `onDismiss`. `toast.promise`, `toast.update`, a JSX description and icons stay web and warn by name; the hover pause is web-only. Native targets are experimental."
   }
  ],
  "faq": [
