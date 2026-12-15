@@ -82,7 +82,7 @@ async function navigate(to: string, guard: NavigationGuard) {
 describe('a 403 data answer: a middleware page loads as a document, a guard refusal cancels', () => {
   it('route middleware answers its own 403 page: { document: true } → a document load, never a cancel', async () => {
     const res = await navigate('/staff', () => true)
-    expect(res.documentLoads).toEqual([`${ORIGIN}/staff`])
+    expect(res.documentLoads).toEqual([`${window.location.origin}/staff`])
     expect(res.loaders).toBe(0)
   })
 

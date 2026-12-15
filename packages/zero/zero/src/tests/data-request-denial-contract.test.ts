@@ -159,6 +159,8 @@ async function settle<T>(p: Promise<T>): Promise<T> {
   const out = p.finally(() => {
     done = true
   })
+  // The caller awaits `out`; until then a rejection must not count as unhandled.
+  out.catch(() => {})
   while (!done) await vi.advanceTimersByTimeAsync(500)
 
   return out
