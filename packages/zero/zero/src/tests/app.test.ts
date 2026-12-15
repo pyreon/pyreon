@@ -261,3 +261,60 @@ describe('createApp — PR-S1 RouterProvider unwrap regression', () => {
     expect(h2).not.toContain('who:alice')
   })
 })
+
+// A production app heard nothing of a failed navigation (the router's own
+// report is dev-only and createApp passed no onError), and a throwing loader
+// was silent in development too. zero wires a default that logs every
+// failure kind in every environment, unless the app supplies its own.
+describe('createApp — navigation errors reach a reporter', () => {
+  const failing = (): RouteRecord[] => [
+    { path: '/', component: () => null },
+    {
+      path: '/broken',
+      component: () => null,
+      loader: () => {
+        throw new Error('loader exploded')
+      },
+    },
+  ]
+
+  for (const env of ['production', 'development', 'test'] as const) {
+  it(`logs a failing loader (NODE_ENV=${env}) through a constant format string`, async () => {
+    vi.stubEnv('NODE_ENV', env)
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const { router } = createApp({ routes: failing(), routerMode: 'hash', url: '/' })
+      await router.push('/broken')
+      const calls = errorSpy.mock.calls.filter((c) => String(c[0]).startsWith('[Pyreon] Navigation'))
+      expect(calls).toHaveLength(1)
+      expect(calls[0]![0]).toBe('[Pyreon] Navigation to "%s" failed:')
+      expect(calls[0]![1]).toBe('/broken')
+      expect(String(calls[0]![2])).toContain('loader exploded')
+    } finally {
+      errorSpy.mockRestore()
+      vi.unstubAllEnvs()
+    }
+  })
+  }
+
+  it('an app-supplied onError replaces the default', async () => {
+    vi.stubEnv('NODE_ENV', 'production')
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const seen: string[] = []
+    try {
+      const { router } = createApp({
+        routes: failing(),
+        routerMode: 'hash',
+        url: '/',
+        onError: (_err, route) => void seen.push(route.path),
+      })
+      await router.push('/broken')
+      expect(seen).toEqual(['/broken'])
+      expect(errorSpy.mock.calls.filter((c) => String(c[0]).startsWith('[Pyreon] Navigation'))).toEqual([])
+    } finally {
+      errorSpy.mockRestore()
+      vi.unstubAllEnvs()
+    }
+  })
+})
+

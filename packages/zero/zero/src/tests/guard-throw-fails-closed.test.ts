@@ -313,7 +313,7 @@ describe('zero createServer — a throwing guard fails closed', () => {
       return [
         { path: '/', component: Home },
         { path: '/ok', component: Home },
-        { path: '/admin', component: Secret, hasServerLoader: true } as RouteRecord,
+        { path: '/admin', component: Secret, hasServerLoader: true, serverData: routerMod.serverData() } as RouteRecord,
       ]
     }
 

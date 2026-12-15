@@ -1,0 +1,5 @@
+{
+  "name": "zero-fixture-loader-split",
+  "private": true,
+  "sideEffects": true
+}

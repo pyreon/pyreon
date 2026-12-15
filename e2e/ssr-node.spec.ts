@@ -311,6 +311,73 @@ test.describe("SSR node deploy artifact", () => {
     expect(await ok.text()).toContain("GUARDED_SENTINEL_m4k2");
   });
 
+  // #5084: a gate on a CLIENT navigation. The click fetches
+  // `/_pyreon/data?path=<page>`; the gate answers that request, and a real
+  // browser `fetch` FOLLOWS a raw 302 (the router used to get the target's
+  // HTML and fail with a JSON parse error). Real fetch, real document load.
+  test("a redirecting _layout gate on a client navigation is a client redirect with next= the page", async ({
+    page,
+  }) => {
+    const dataRequests: string[] = [];
+    page.on("request", (r) => {
+      if (r.url().includes("/_pyreon/data")) dataRequests.push(r.url());
+    });
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto("/gate-nav-probe");
+    await page.waitForLoadState("networkidle");
+    await page.evaluate(() => {
+      (window as never as Record<string, unknown>).__nav_sentinel = "alive";
+    });
+    await page.getByTestId("nav-members").click();
+    await expect(page).toHaveURL(/\/about\?next=/, { timeout: 10_000 });
+    const url = new URL(page.url());
+    expect(url.pathname).toBe("/about");
+    expect(url.searchParams.get("next")).toBe("/members?tab=1");
+    expect(page.url()).not.toContain("_pyreon");
+    // A client navigation: no reload, ONE data request, nothing followed.
+    expect(await page.evaluate(() => (window as never as Record<string, unknown>).__nav_sentinel)).toBe("alive");
+    expect(dataRequests).toHaveLength(1);
+    expect(await page.getByTestId("members-secret").count()).toBe(0);
+    expect(errors, errors.join("\n")).toEqual([]);
+    // The gate's Set-Cookie reached the browser through the envelope.
+    expect((await page.context().cookies()).some((c) => c.name === "members_gate")).toBe(true);
+  });
+
+  test("the data request of a redirecting gate answers the JSON envelope; a full page load the real 302", async ({
+    page,
+  }) => {
+    const data = await page.request.get(`/_pyreon/data?path=${encodeURIComponent("/members?tab=1")}`, { maxRedirects: 0 });
+    expect(data.status()).toBe(200);
+    expect(data.headers()["cache-control"]).toBe("private, no-store");
+    expect(await data.json()).toEqual({ redirect: { to: "/about?next=%2Fmembers%3Ftab%3D1", status: 302 } });
+    const full = await page.request.get("/members?tab=1", { maxRedirects: 0 });
+    expect(full.status()).toBe(302);
+    expect(full.headers().location).toBe("/about?next=%2Fmembers%3Ftab%3D1");
+    const head = await page.request.head(`/_pyreon/data?path=${encodeURIComponent("/members")}`, { maxRedirects: 0 });
+    expect(head.status()).toBe(200);
+  });
+
+  test("a 401 gate on a client navigation loads the page as a document (the gate's answer, not the error boundary)", async ({
+    page,
+  }) => {
+    await page.goto("/gate-nav-probe");
+    await page.waitForLoadState("networkidle");
+    await page.evaluate(() => {
+      (window as never as Record<string, unknown>).__nav_sentinel = "alive";
+    });
+    const documentLoad = page.waitForResponse(
+      (r) => new URL(r.url()).pathname === "/guarded" && r.request().resourceType() === "document",
+    );
+    await page.getByTestId("nav-guarded").click();
+    const res = await documentLoad;
+    expect(res.status()).toBe(401);
+    await expect(page).toHaveURL(/\/guarded$/);
+    await expect(page.locator("body")).toHaveText("Unauthorized");
+    // A document load: the previous page's window is gone.
+    expect(await page.evaluate(() => (window as never as Record<string, unknown>).__nav_sentinel)).toBeUndefined();
+  });
+
   // A server action is gated as the page that DECLARES it — on its own
   // endpoint and when posted to a public page through `?_action=`. Before the
   // fix both paths ran `/guarded`'s action without `/guarded`'s middleware.
