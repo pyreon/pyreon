@@ -471,6 +471,17 @@ describe('Plain Mode signal-bridge warnings are diagnosable', () => {
   })
 })
 
+describe('a Plain Mode read in a const enum initializer is diagnosable', () => {
+  it('matches the pre-pass warning', () => {
+    const d = diagnoseError('[plain] `count` in a `const enum` initializer is left as written: it must be a constant.')
+    expect(d?.cause).toContain('`const enum`')
+  })
+
+  it('does not match an unrelated enum message', () => {
+    expect(diagnoseError('enum member must have initializer')).toBeNull()
+  })
+})
+
 describe('diagnoseError — the native audit moved out of the web compiler', () => {
   const shapes = (name: string, from: string): string[] => [
     `Module '"${from}"' has no exported member '${name}'.`,
