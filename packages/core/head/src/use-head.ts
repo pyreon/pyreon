@@ -13,6 +13,7 @@ function toProps(obj: Record<string, string | undefined>): Record<string, string
   for (const [k, v] of Object.entries(obj)) {
     if (v !== undefined && k !== 'key') result[k] = v
   }
+
   return result
 }
 
@@ -28,6 +29,9 @@ function explicitKey(tag: string, key: string | undefined): string | undefined {
 function buildEntry(o: UseHeadInput): HeadEntry {
   const tags: HeadTag[] = []
   if (o.title != null) tags.push({ tag: 'title', key: 'title', children: o.title })
+  // Every derived key names its tag kind (`meta:`, `script:` for a `src`,
+  // `link-`, `style-`, …), so a meta named `title` or `base`, or a script
+  // whose src is `base`, never replaces the <title> or <base> tag.
   // A meta tag is keyed by its name/property, so a page's `og:title`
   // replaces the layout's. Two cases share a name on purpose and must not
   // collapse into one tag: the same name for different `media`
@@ -45,7 +49,7 @@ function buildEntry(o: UseHeadInput): HeadEntry {
   o.meta?.forEach((m, i) => {
     const named = m.name ?? m.property
     const base =
-      named === undefined ? `meta-${i}` : m.media !== undefined ? `${named}|${m.media}` : named
+      named === undefined ? `meta-${i}` : `meta:${m.media !== undefined ? `${named}|${m.media}` : named}`
     const n = metaUses.get(base) ?? 0
     if (!m.key) metaUses.set(base, n + 1)
     tags.push({
@@ -84,7 +88,7 @@ function buildEntry(o: UseHeadInput): HeadEntry {
       : rest
     tags.push({
       tag: 'script',
-      key: explicitKey('script', s.key) ?? s.src ?? `script-${i}`,
+      key: explicitKey('script', s.key) ?? (s.src ? `script:${s.src}` : `script-${i}`),
       props: toProps(propsWithDefault as Record<string, string | undefined>),
       ...(children != null ? { children } : {}),
     })
@@ -127,6 +131,7 @@ function buildEntry(o: UseHeadInput): HeadEntry {
       key: 'base',
       props: toProps(o.base as Record<string, string | undefined>),
     })
+
   return {
     tags,
     titleTemplate: o.titleTemplate,

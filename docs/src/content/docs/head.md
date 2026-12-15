@@ -526,22 +526,37 @@ useHead({
 })
 ```
 
-JSON-LD tags are deduplicated by the key `"jsonld"` -- if multiple components set JSON-LD, the innermost wins. If you need multiple JSON-LD blocks, use the `script` property directly:
+`jsonLd` is one block per page: it is deduplicated by the key `"jsonld"`, so if several components set it, the innermost wins (pass an array to put several objects in that one block). For separate blocks from different components, use a keyed `script` with the JSON-LD type; each key is its own block, and the JSON is escaped the same way:
 
 ```tsx
-useHead({
-  script: [
-    {
-      type: 'application/ld+json',
-      children: JSON.stringify({ '@type': 'Organization' /* ... */ }),
-    },
-    {
-      type: 'application/ld+json',
-      children: JSON.stringify({ '@type': 'WebPage' /* ... */ }),
-    },
-  ],
-})
+function OrganizationSchema() {
+  useHead({
+    script: [
+      {
+        key: 'ld-organization',
+        type: 'application/ld+json',
+        children: JSON.stringify({ '@type': 'Organization' /* ... */ }),
+      },
+    ],
+  })
+  return null
+}
+
+function PageSchema() {
+  useHead({
+    script: [
+      {
+        key: 'ld-webpage',
+        type: 'application/ld+json',
+        children: JSON.stringify({ '@type': 'WebPage' /* ... */ }),
+      },
+    ],
+  })
+  return null
+}
 ```
+
+`speculationRules` is likewise one block per page (key `"speculationrules"`).
 
 ## Speculation Rules
 
@@ -656,13 +671,16 @@ Tags are deduplicated by their `key`. When multiple components register a tag wi
 | Tag Type   | Key (without an explicit `key`)                                      | Example                            |
 | ---------- | -------------------------------------------------------------------- | ---------------------------------- |
 | `title`    | `"title"`                                                            | Always `"title"`                   |
-| `meta`     | `name` or `property` (plus `media`), else its position in the call   | `"description"`, `"og:title"`      |
+| `meta`     | `name` or `property` (plus `media`), else its position in the call   | `"meta:description"`, `"meta:og:title"` |
 | `link`     | `rel` + `href`, else `rel`, else its position                        | `"link-canonical-https://..."`     |
-| `script`   | `src`, else its position                                             | `"https://cdn.example.com/sdk.js"` |
+| `script`   | `src`, else its position                                             | `"script:https://cdn.example.com/sdk.js"`, `"script-0"` |
 | `style`    | its position                                                         | `"style-0"`, `"style-1"`           |
 | `noscript` | its position                                                         | `"noscript-0"`                     |
 | `jsonLd`   | `"jsonld"`                                                           | Always `"jsonld"`                  |
+| `speculationRules` | `"speculationrules"`                                         | Always `"speculationrules"`        |
 | `base`     | `"base"`                                                             | Always `"base"`                    |
+
+Every derived key names its tag kind, so a meta named `title` or `base` never replaces the `<title>` or `<base>` tag. Before 0.58, a meta key was its bare name, so `meta: [{ name: 'title' }]` replaced the page title.
 
 A position key is per `useHead` call, so the first inline script of two different components is `script-0` in both, and the later one in the tree replaces the earlier. To keep both, give each its own `key`. `meta`, `link`, `script`, `style` and `noscript` entries accept `key?: string`; it replaces the derived key, is scoped to its tag kind (a script and a style may share one), and is never written out as an attribute:
 
@@ -678,6 +696,8 @@ function Analytics() {
   return null
 }
 ```
+
+When a later entry replaces a script under the same key, the two renderers differ. In a streamed response the update builds a new `<script>`, so the browser runs the new code. On the client (`HeadProvider`, a navigation, a reactive `useHead`), the existing element's text is updated in place, and a browser never re-runs a script whose text changes. So give a script that must run again a new key, or put the work in the app rather than in head.
 
 ### Deduplication Example
 

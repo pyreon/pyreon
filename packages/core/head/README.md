@@ -103,12 +103,12 @@ Tags with the same `key` replace each other — innermost component wins.
 | Tag                  | Key generation                                   |
 | -------------------- | ------------------------------------------------ |
 | `title`              | always `'title'`                                 |
-| `meta`               | `key` → `name` / `property` (+ `media`) → index  |
+| `meta`               | `key` → `meta:` + `name` / `property` (+ `media`) → index |
 | `link`               | `key` → `href + rel` → `rel` → index             |
-| `script`             | `key` → `src` → index                            |
+| `script`             | `key` → `script:` + `src` → index                |
 | `style` / `noscript` | `key` → index                                    |
 
-An index key is per `useHead` call: two components' first inline scripts are both `script-0`, so the later one replaces the earlier. Give each its own `key` to keep both (`script: [{ key: 'consent', children: '…' }]`). The key is scoped to its tag kind and never written out as an attribute.
+An index key is per `useHead` call: two components' first inline scripts are both `script-0`, so the later one replaces the earlier. Give each its own `key` to keep both (`script: [{ key: 'consent', children: '…' }]`). The key is scoped to its tag kind and never written out as an attribute. Derived keys name their kind too, so a meta named `title` never replaces `<title>`. `jsonLd` is one block per page; for several, use keyed `script` entries with `type: 'application/ld+json'`.
 
 ## HeadProvider — context resolution
 

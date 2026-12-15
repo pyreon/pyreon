@@ -113,7 +113,7 @@ describe('useHead entry key — string SSR (renderWithHead)', () => {
     expect(head).toContain('.s{}')
     expect(head).toContain('<p>n</p>')
     expect(head).toContain('content="keyed"')
-    expect(head).toContain('data-pyreon-head="description"')
+    expect(head).toContain('data-pyreon-head="meta:description"')
     expectNoKeyAttribute(head)
   })
 
@@ -130,6 +130,110 @@ describe('useHead entry key — string SSR (renderWithHead)', () => {
     expect(head).toContain('data-pyreon-head="script-0"')
     expect(head).not.toContain('first()')
     expectNoKeyAttribute(head)
+  })
+})
+
+describe('derived keys are namespaced by tag kind (review of #5131)', () => {
+  // `title` was the key of the <title> tag AND of a meta named `title`, so the
+  // meta replaced the title; a meta named `base` replaced <base>, and a script
+  // whose src is `base` did too.
+  const page = (): VNode => {
+    function Page(): VNode {
+      useHead({
+        title: 'T',
+        base: { href: '/' },
+        meta: [
+          { name: 'title', content: 'meta-title' },
+          { name: 'base', content: 'meta-base' },
+        ],
+        script: [{ src: 'base', type: 'text/plain' }],
+      })
+
+      return h('i', null)
+    }
+
+    return h(Page, null)
+  }
+
+  it('string SSR keeps the title, the base, both metas and the script', async () => {
+    const { head } = await renderWithHead(page())
+    expect(head).toContain('<title>T</title>')
+    expect(head).toContain('<base ')
+    expect(head).toContain('content="meta-title"')
+    expect(head).toContain('content="meta-base"')
+    expect(head).toContain('src="base"')
+  })
+
+  it('stream SSR keeps them too', async () => {
+    const sh = createStreamHead()
+    function Injector(): VNode {
+      pushContext(new Map([[HeadContext.id, sh.context]]))
+      return page()
+    }
+    await renderToString(h(Injector as ComponentFn, null))
+    const shell = sh.shell()
+    expect(shell).toContain('<title>T</title>')
+    expect(shell).toContain('content="meta-title"')
+    expect(shell).toContain('<base ')
+  })
+
+  it('the client keeps them too', () => {
+    const container = document.createElement('div')
+    const unmount = mount(h(HeadProvider, { context: createHeadContext() }, page()), container)
+    expect(document.title).toBe('T')
+    expect(document.head.querySelector('meta[name="title"]')).not.toBeNull()
+    expect(document.head.querySelector('meta[name="base"]')).not.toBeNull()
+    expect(document.head.querySelector('base')).not.toBeNull()
+    expect(document.head.querySelector('script[src="base"]')).not.toBeNull()
+    unmount()
+    document.head.innerHTML = ''
+  })
+})
+
+describe('a head an older version served (bare meta marker)', () => {
+  it('is replaced on the first client sync, with no duplicate left', () => {
+    document.head.innerHTML = '<meta name="description" content="old" data-pyreon-head="description">'
+    function Page(): VNode {
+      useHead({ meta: [{ name: 'description', content: 'new' }] })
+      return h('i', null)
+    }
+    const container = document.createElement('div')
+    const unmount = mount(h(HeadProvider, { context: createHeadContext() }, h(Page, null)), container)
+    const metas = document.head.querySelectorAll('meta[name="description"]')
+    expect(metas.length).toBe(1)
+    expect(metas[0]?.getAttribute('content')).toBe('new')
+    expect(metas[0]?.getAttribute('data-pyreon-head')).toBe('meta:description')
+    unmount()
+    document.head.innerHTML = ''
+  })
+})
+
+describe('unmounting one of two same-key entries', () => {
+  afterEach(() => {
+    document.head.innerHTML = ''
+  })
+
+  it('brings back the remaining entry on the client', () => {
+    const show = signal(true)
+    function First(): VNode {
+      useHead({ script: [{ key: 'consent', children: 'first()' }] })
+      return h('i', null)
+    }
+    function Second(): VNode {
+      useHead({ script: [{ key: 'consent', children: 'second()' }] })
+      return h('i', null)
+    }
+    const container = document.createElement('div')
+    const unmount = mount(
+      h(HeadProvider, { context: createHeadContext() }, h('div', null, h(First, null), () => (show() ? h(Second, null) : null))),
+      container,
+    )
+    expect(document.head.querySelectorAll('script').length).toBe(1)
+    expect(document.head.querySelector('script')?.textContent).toBe('second()')
+    show.set(false)
+    expect(document.head.querySelectorAll('script').length).toBe(1)
+    expect(document.head.querySelector('script')?.textContent).toBe('first()')
+    unmount()
   })
 })
 

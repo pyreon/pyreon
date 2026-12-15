@@ -224,7 +224,7 @@ useHead({
     {
       label: 'Key deduplication',
       note:
-        'Tags with the same key replace each other (innermost wins). An entry\'s own `key` (on `meta`, `link`, `script`, `style`, `noscript`) wins over the derived one; it is scoped to its tag kind and never written out as an attribute. Derived keys: meta `name` / `property` (+ `media`) → index; link `href + rel` → `rel` → index; script `src` → index; style and noscript index. An index key is per `useHead` call, so two components\' first inline scripts share `script-0` and the later replaces the earlier: give each its own `key` to keep both.',
+        'Tags with the same key replace each other (innermost wins). An entry\'s own `key` (on `meta`, `link`, `script`, `style`, `noscript`) wins over the derived one; it is scoped to its tag kind and never written out as an attribute. Derived keys name their tag kind, so a meta named `title` never replaces `<title>`: meta `meta:<name|property>` (+ `media`) → index; link `href + rel` → `rel` → index; script `script:<src>` → index; style and noscript index; `jsonLd` and `speculationRules` are one block each per page (for several JSON-LD blocks use keyed `script` entries with `type: \'application/ld+json\'`). On the client a same-key script replacement updates the text in place, which a browser does not re-run; a streamed update builds a new element, which runs. An index key is per `useHead` call, so two components\' first inline scripts share `script-0` and the later replaces the earlier: give each its own `key` to keep both.',
     },
     {
       label: 'Inline script escaping',
