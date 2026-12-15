@@ -417,7 +417,7 @@ describe('reserved identifiers — Codable keeps the JSON key', () => {
       writeFileSync(
         file,
         `import Foundation
-enum PyreonSchemaError: Error { case missingOrWrongType(field: String, expected: String); case constraintViolation(field: String, rule: String); case unknown }
+enum PyreonSchemaError: Error { case missing(field: String, expected: String, nullable: Bool = false); case wrongType(field: String, expected: String); case constraintViolation(field: String, rule: String); case unknown; static func failedRead(_ input: [String: Any], _ field: String, expected: String) -> PyreonSchemaError { input[field] == nil ? .missing(field: field, expected: expected) : .wrongType(field: field, expected: expected) } }
 ${decl}
 var s = PyreonZodSchema_S()
 s.\`operator\` = "o"; s.\`where\` = "w"; s.\`class\` = "c"; s.\`in\` = "i"; s.myKey = "m"

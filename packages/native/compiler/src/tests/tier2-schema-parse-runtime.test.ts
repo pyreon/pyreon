@@ -26,7 +26,7 @@ describe('Gap 4 v2 — schema parse runtime', () => {
     const r = transform(SRC, { target: 'swift' })
     expect(r.code).toContain('static func parse(_ input: [String: Any]) throws -> Self {')
     expect(r.code).toContain('guard let nameVal = input["name"] as? String else {')
-    expect(r.code).toContain('throw PyreonSchemaError.missingOrWrongType(field: "name", expected: "String")')
+    expect(r.code).toContain('throw PyreonSchemaError.failedRead(input, "name", expected: "String")')
     expect(r.code).toContain('result.name = nameVal')
     expect(r.code).toContain('return result')
   })
@@ -61,7 +61,7 @@ export const b = zodSchema(z.object({ y: z.number() }))
     expect(r.code).toContain('companion object {')
     expect(r.code).toContain('fun parse(input: Map<String, Any?>): PyreonZodSchema_userSchema')
     expect(r.code).toContain('val nameVal = (input["name"] as? String)')
-    expect(r.code).toContain('?: throw PyreonSchemaError.MissingOrWrongType("name", "String")')
+    expect(r.code).toContain('?: throw PyreonSchemaError.failedRead(input, "name", "String")')
   })
 
   it('Kotlin: emits safeParse() companion method using kotlin.Result<T> (qualified: a user `Result` type cannot shadow it)', () => {

@@ -19,6 +19,7 @@ import {
 } from '@pyreon/native-compiler/plugin-api'
 import type { ZodSchemaDefnIR } from './ir'
 import { VALIDATION_PLUGIN_NAME } from './names'
+import { quietly, schemaPaths, type SchemaPaths } from './presence'
 import {
   SCHEMA_ADAPTERS,
   tryArktypeSchemaDefnFromTopLevel,
@@ -41,6 +42,10 @@ interface ValidationFacts {
    * recognizers lower counts, so a `.parse` is never pointed at a struct that was never emitted.
    */
   readonly bindings: Map<string, 'object' | 'union'>
+  /** Each object binding's declarator, from the same pre-pass: a parse site reads the schema it validates against. */
+  readonly declarators: Map<string, AnyNode>
+  /** Per schema (binding or synthesized inline name), its field paths (`schemaPaths`), read once; null when it did not lower. */
+  readonly paths: Map<string, SchemaPaths | null>
   /** Bindings whose `.parse(x)` lowered to the struct's static `parse` — `finishModule` checks each has a struct to call. */
   readonly parseBindings: Set<string>
   /** Dedup for inline schemas keyed by the source text of the adapter call: two byte-identical ones share ONE struct. */
@@ -54,6 +59,8 @@ function validationFacts(source: { fileState<T>(key: string, init: () => T): T }
   return source.fileState<ValidationFacts>(FACTS_KEY, () => ({
     imported: false,
     bindings: new Map(),
+    declarators: new Map(),
+    paths: new Map(),
     parseBindings: new Set(),
     inlineByShape: new Map(),
     inlineCounter: 0,
@@ -124,6 +131,7 @@ export function scanValidationBindings(scan: ModuleScan): void {
       if (d.id?.type !== 'Identifier') continue
       const kind = literalSchemaKind(d.init as AnyNode)
       if (kind !== undefined) facts.bindings.set(d.id.name as string, kind)
+      if (kind === 'object') facts.declarators.set(d.id.name as string, d)
     }
   }
   // An INLINE `adapter({ … }).parse(x)` anywhere in the tree also lowers, so the blanket "no native lowering"
@@ -255,10 +263,11 @@ export const recognizeValidationMethodCall: MethodCallRecognizer = (site, ctx) =
       built.inline = true
       ctx.addItem(schemaItemSpec(built))
       facts.inlineByShape.set(shapeKey, schemaName)
+      facts.paths.set(schemaName, schemaPaths(built))
     }
     const argNode = (node.arguments as AnyNode[] | undefined)?.[0]
     const arg = argNode ? ctx.expr(argNode) : { kind: 'object' as const, fields: [] }
-    return { type: 'result', payload: { schemaName }, args: [arg] }
+    return { type: 'result', payload: resultPayload(schemaName, facts.paths.get(schemaName)), args: [arg] }
   }
 
   // ── bound: `a.parse(x)` where `a` is a file-scope adapter binding
@@ -271,13 +280,36 @@ export const recognizeValidationMethodCall: MethodCallRecognizer = (site, ctx) =
     const argNode = (node.arguments as AnyNode[] | undefined)?.[0]
     const arg = argNode ? ctx.expr(argNode) : { kind: 'object' as const, fields: [] }
     facts.parseBindings.add(binding)
-    return { type: 'result', payload: { schemaName: binding }, args: [arg] }
+    return { type: 'result', payload: resultPayload(binding, bindingPaths(binding, facts, ctx)), args: [arg] }
   }
   const reason =
     method === 'parse'
       ? 'a `discriminatedUnion` schema lowers to a native enum, which has no `{ ok, value }` result form yet. Parse each variant with its own object schema binding, or keep this call in a web-only helper.'
       : 'only `.parse(x)` on an object schema binding lowers to native. Keep this call in a web-only helper.'
   return ctx.unsupported(node, `\`${binding}.${method}(…)\` on a @pyreon/validation schema`, reason)
+}
+
+/**
+ * A parse call's payload: the schema, and the field paths its parse-site nil warnings are limited to (see
+ * `schemaPaths`; left out when the schema could not be read, and then every path is warned).
+ */
+function resultPayload(
+  schemaName: string,
+  paths: SchemaPaths | null | undefined,
+): { schemaName: string; schemaFields?: string[]; nilSensitive?: string[] } {
+  return paths ? { schemaName, schemaFields: paths.fields, nilSensitive: paths.nilSensitive } : { schemaName }
+}
+
+/** The field paths of a file-scope binding's schema, read once (quietly: its own declaration reports). */
+function bindingPaths(binding: string, facts: ValidationFacts, ctx: ModuleParseContext): SchemaPaths | null {
+  const known = facts.paths.get(binding)
+  if (known !== undefined) return known
+  const d = facts.declarators.get(binding)
+  const schema = d === undefined ? null : quietly(ctx, (c) => recognizeSchema(singleDeclaration(d), c))
+  const paths = schema === null ? null : schemaPaths(schema)
+  facts.paths.set(binding, paths)
+
+  return paths
 }
 
 /**

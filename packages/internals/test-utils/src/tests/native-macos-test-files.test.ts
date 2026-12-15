@@ -51,6 +51,15 @@ describe('selectMacOSTestFiles (the real suite)', () => {
     expect(files.length).toBeLessThan(500)
   })
 
+  // The schema matrix and the warning-free corpus run their Swift half only on Darwin (`canRunSwiftSchema`); the
+  // Linux job skips it, so unless this job selects them the Swift cells run only in the nightly.
+  it('selects the files whose Swift half runs only on Darwin through a canRunSwift* probe', () => {
+    const names = files.map((f) => f.split('/').pop())
+    expect(names).toContain('native-schema-null-presence.test.ts')
+    expect(names).toContain('native-schema-warning-free.test.ts')
+    expect(isMacOSSpecificTest(`it.skipIf(!canRunSwiftSchema())('x', () => {})`)).toBe(true)
+  })
+
   it('every selected file actually carries a macOS marker', () => {
     expect(files.every((f) => f.endsWith('.test.ts') || f.endsWith('.test.tsx'))).toBe(true)
   })

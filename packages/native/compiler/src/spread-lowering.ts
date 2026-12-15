@@ -21,6 +21,7 @@
 // WINS when it comes after every spread; one written before a spread that
 // also provides the key is dead, exactly as in JS.
 
+import { nilMismatches, nilWarningTag } from './nil-kind'
 import type { DeclIR, ExprIR, StructIR, TypeIR } from './types'
 
 export type ObjectField = { name: string; value: ExprIR; afterSpreads?: number }
@@ -172,4 +173,28 @@ export function resolveSpreadFields(
     }
   }
   return null
+}
+
+/**
+ * An override that writes a nil the source's struct cannot say (`{ ...q, tag: undefined }` where `q: Q` has
+ * `tag: string | null`). The copy is a `Q`, and a struct property's nil is ONE native nil whose meaning is the
+ * declared type's: `Q.tag`'s nil is read as `null` (a schema parse of the value, its JSON), where the web value holds
+ * `undefined` — or the reverse for a `null` written into `tag?: T`. A property typed both is warned where it is read.
+ * Named, never silent, through the same per-key comparison as a struct literal (`nilMismatches`, `nil-kind.ts`); a
+ * schema parse lowers a literal written in its argument (`S.parse({ ...q, tag: undefined })`, also as a branch of
+ * `?:` / `??`) with each key's own nil, not through this copy.
+ */
+export function spreadNilWarning(
+  plan: SpreadPlan,
+  typeOf: (e: ExprIR) => TypeIR,
+  fieldType: (source: ExprIR, name: string) => TypeIR | undefined,
+  label: (e: ExprIR) => string,
+): string | undefined {
+  if (plan === null || plan.kind !== 'override') return undefined
+  const source = plan.source
+  const mismatched = nilMismatches(plan.fields, (name) => fieldType(source, name), typeOf)
+  if (mismatched.length === 0) return undefined
+  const name = label(source)
+
+  return `An object spread over \`${name}\` writes a nil its type cannot hold: ${mismatched.join(', ')}. Natively the result is a copy of \`${name}\`, and a property's nil is read as its DECLARED type says, so a schema parse or the JSON of the value sees the declared nil where the web value holds the written one. Write the nil the type declares, or give the value a type that declares the nil it holds; a schema parse lowers a literal written in its argument (\`S.parse({ ...${name}, … })\`, also as a branch of \`?:\` / \`??\` or spread) with each key's own nil.${nilWarningTag('nil-struct', name)}`
 }

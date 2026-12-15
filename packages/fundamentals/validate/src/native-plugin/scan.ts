@@ -61,6 +61,12 @@ export function scanValidate(scan: ModuleScan): void {
           if (isUnion || shape?.type === 'ObjectExpression') {
             facts.bindings.set(d.id.name as string, isUnion ? 'union' : 'object')
           }
+          if (!isUnion && shape?.type === 'ObjectExpression') {
+            facts.declarations.set(d.id.name as string, {
+              node: { type: 'VariableDeclaration', kind: 'const', declarations: [d] },
+              namespace: callee.object.name as string,
+            })
+          }
         }
       }
     }
