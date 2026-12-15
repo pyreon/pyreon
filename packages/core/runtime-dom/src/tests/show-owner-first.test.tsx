@@ -181,3 +181,47 @@ describe('a continuation that mounts after its owner ran stays owned (async comp
     })
   }
 })
+
+describe('owned writers do not reorder an unrelated reader (review 2 of #4715)', () => {
+  // 100 <For> rows, each with an effect on `theme` that reports into a
+  // shared `measured` counter, and a class binding on `theme`. One top-level
+  // layout effect reads `measured`. The "shallower first" rule ran the
+  // reader after every row, opened a pass per row and hit MAX_PASSES:
+  // 33/100 rows re-measured, 68 stale classes, 33 reader runs.
+  it('theme change: every row re-measures, no stale class, the reader runs once more', async () => {
+    const { For } = await import('@pyreon/core')
+    const { effect } = await import('@pyreon/reactivity')
+    const theme = signal('light')
+    const measured = signal(0)
+    const rows = signal(Array.from({ length: 100 }, (_, i) => i))
+    let rowRuns = 0
+    const Row = (props: { i: number }) => {
+      effect(() => {
+        theme()
+        rowRuns++
+        measured.update((n) => n + 1)
+      })
+      return h('li', { class: () => theme(), 'data-i': props.i })
+    }
+    const root = document.createElement('ul')
+    document.body.appendChild(root)
+    mount(h(For as never, { each: rows, by: (r: number) => r }, (i: number) => h(Row, { i })) as never, root)
+    let layoutRuns = 0
+    const layout = effect(() => {
+      measured()
+      layoutRuns++
+    })
+    rowRuns = 0
+    layoutRuns = 0
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    theme.set('dark')
+    expect(rowRuns).toBe(100)
+    expect(root.querySelectorAll('li.light').length).toBe(0)
+    expect(root.querySelectorAll('li.dark').length).toBe(100)
+    expect(layoutRuns).toBe(1)
+    expect(warn).not.toHaveBeenCalled()
+    warn.mockRestore()
+    layout.dispose()
+    root.remove()
+  })
+})
