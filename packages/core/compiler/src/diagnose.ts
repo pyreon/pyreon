@@ -2816,6 +2816,32 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
     }),
   },
   {
+    // #5103: a client guard (or route middleware) threw: reported, cancelled.
+    pattern: /\[Pyreon Router\] A navigation guard or route middleware threw on the navigation to "([^"\n]*)"/,
+    diagnose: (m) => ({
+      cause: `A navigation guard (or route middleware) threw on the client navigation to ${m[1] || 'the route'}, so the navigation was cancelled and the route on screen stays. A stale chunk after a deploy is not this message: that loads the page as a document instead.`,
+      fix: 'Handle the failure inside the guard (return false, or a path such as "/login"), or pass `onError` to createRouter to report it. A guard that can only decide on the server must pass on the client and leave the decision to the server.',
+      fixCode: "router.beforeEach(async (to) => {\n  try {\n    return (await session()).signedIn || '/login'\n  } catch {\n    return '/login'\n  }\n})",
+    }),
+  },
+  {
+    // #5130: a revalidate() the server answered without the route's data.
+    pattern: /\[Pyreon Router\] (?:revalidate\(\) of "([^"\n]*)": the server answered HTTP (\d*)|The server refused the data of "([^"\n]*)" on revalidate\(\))/,
+    diagnose: (m) => ({
+      cause: `\`router.revalidate()\` of ${m[1] || m[3] || 'the route on screen'} was answered ${m[2] ? `HTTP ${m[2]}` : 'with a refusal'} by the data endpoint (a guard denied it, after a logout say, or a guard, middleware or loader failed), so the data on screen is no longer vouched for. The router reloads the page once so the server answers it as on a full page load; when it cannot (a hash or memory router, or the same URL was already reloaded within a minute) the route shows its error state.`,
+      fix: 'Expected after a logout. To land somewhere better than the error state, make the server guard redirect (return "/login") instead of returning false, or navigate away yourself after the logout action.',
+    }),
+  },
+  {
+    // #5130: a RouterLink navigation rejected and no onError was passed.
+    pattern: /\[Pyreon Router\] The navigation to "([^"\n]*)" failed\. Pass `onError`/,
+    diagnose: (m) => ({
+      cause: `A <RouterLink> navigation to ${m[1] || 'a route'} failed (its server-data request answered an error status or the network was down, or a route middleware threw), and the router has no \`onError\` to report it to.`,
+      fix: 'Pass `onError` to createRouter to report navigation failures (an error tracker, a toast). The route on screen stays; the navigation did not commit.',
+      fixCode: "createRouter({ routes, onError: (error, to) => reportError(error, { path: to.path }) })",
+    }),
+  },
+  {
     // `runServerLoaders(router, path, request, { from })` after an await: the
     // initial navigation already started with the START route.
     pattern: /A `from` was passed after the initial navigation had started/,

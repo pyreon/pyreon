@@ -150,6 +150,8 @@ const router = createRouter({
   ]},
 ])`,
       mistakes: [
+        'Leaving a client guard to throw on a transient failure — the navigation is cancelled and the error reaches `onError`; return `false` or a path ("/login") from the guard for an expected outcome',
+        'Expecting `router.revalidate()` to keep the old data when the server refuses it (403/404 after a logout, or an error status) — the page reloads so the server answers it as on a full page load; a hash or memory router shows the route\'s error state instead. Make the server guard return "/login" to land on the sign-in page',
         '`createRouter({ routes: [...], mode: "hash" })` and using `window.location.hash` elsewhere — hash mode uses `history.pushState`, not `location.hash`. Reading `location.hash` directly will not reflect router state',
         'Using `mode: "memory"` for an app that owns the page — the URL never changes, so reload, deep links, sharing and "open in new tab" do not work. It is for routers EMBEDDED in a page that has its own (a demo, a widget), tests and native previews. It also does not write `document.title`, does not use View Transitions, scrolls only with an explicit `scrollBehavior`, and resolves an external `redirect("https://…")` as `"cancelled"`',
         'Defining route paths without leading `/` in root routes — all root-level paths must start with `/`',

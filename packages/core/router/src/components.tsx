@@ -437,6 +437,23 @@ function linkNavigateOptions(props: RouterLinkProps): NavigateOptions {
   return options
 }
 
+/**
+ * A RouterLink navigation failed: `onError` hears of it, else the console
+ * (in production too: the visitor's click did nothing, and an error nobody
+ * reports is the silent failure this replaces, #5130).
+ */
+function reportLinkFailure(router: RouterInstance, error: unknown, path: string): void {
+  if (router._onError) {
+    router._onError(error, router._resolve(path))
+    return
+  }
+  // Constant format string: the path is an argument, never part of the format.
+  // oxlint-disable-next-line no-console
+  if (process.env.NODE_ENV !== 'production') console.error('[Pyreon Router] The navigation to "%s" failed. Pass `onError` to createRouter to report it.', path, error)
+  // oxlint-disable-next-line no-console
+  else console.error(error)
+}
+
 const RouterLinkImpl: ComponentFn<RouterLinkProps> = (props) => {
   // Resolve the router the SAME way every router hook does (router.ts:
   // `useContext(RouterContext) ?? _activeRouter`) — context first (per-request
@@ -489,11 +506,10 @@ const RouterLinkImpl: ComponentFn<RouterLinkProps> = (props) => {
     if (!router) return
     e.preventDefault()
     const path = toRouterPath(props.to)
-    if (props.replace) {
-      router.replace(path, linkNavigateOptions(props))
-    } else {
-      router.push(path, linkNavigateOptions(props))
-    }
+    const nav = props.replace ? router.replace(path, linkNavigateOptions(props)) : router.push(path, linkNavigateOptions(props))
+    // A navigation that fails (its data request answered 5xx, the network is
+    // down) rejects: report it, never leave an unhandled rejection (#5130).
+    nav.catch((err: unknown) => reportLinkFailure(inst!, err, path))
   }
 
   const triggerPrefetch = () => {

@@ -253,6 +253,21 @@ function dataUrlPage(url: URL, base: string): URL | null | undefined {
   return target === null ? undefined : new URL(base + target, url.origin)
 }
 
+/**
+ * The request a server loader sees on a data request: the PAGE's URL (the
+ * app's base, then the target as the client wrote it, repeated keys and all)
+ * with the visitor's method, headers (cookies, auth) and abort signal. A
+ * full page load of the same URL gives the loader that request, so the data
+ * a client navigation shows is the data SSR renders (#5095). Middleware
+ * still tells the two apart (`dataRequestOf(ctx)`).
+ */
+function pageRequest(req: Request, path: string): Request {
+  const endpoint = new URL(req.url)
+  const base = endpoint.pathname.endsWith(DATA_PREFIX) ? endpoint.pathname.slice(0, -DATA_PREFIX.length) : ''
+
+  return new Request(new URL(base + path, endpoint.origin), { method: req.method, headers: req.headers, signal: req.signal })
+}
+
 /** An answer of this endpoint: JSON, never cacheable (per-request data). */
 const json = (body: string, status = 200): Response =>
   new Response(body, { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } })
@@ -299,7 +314,7 @@ async function answerDataRequest(routes: RouteRecord[], ctx: MiddlewareContext):
       // keyed by matched-chain index (path-keying collided layout+index —
       // review findings C + F). Called synchronously after `createRouter`,
       // so the guards see `from`.
-      result = await runServerLoaders(router, path, ctx.req, { from: dataEndpointFrom(ctx.url) })
+      result = await runServerLoaders(router, path, pageRequest(ctx.req, path), { from: dataEndpointFrom(ctx.url) })
     } catch (err) {
       // runServerLoaders reports a guard's or the preparation's failure as a
       // result, so what reaches here failed after the guards: a server loader.

@@ -14,6 +14,8 @@
  *   { notFound: true }                    → the not-found state
  *   { document: true }                    → load the page as a document (#5084)
  *   403 / 404 without `document`          → cancelled (the server's guards refused)
+ *   (on a revalidate of the route on screen, 403 / 404 / 5xx → `refused`:
+ *    the router reloads the page instead of keeping the old data, #5130)
  *
  * An answer `fetch` reached through a redirect, or one that is not JSON (a
  * proxy's login page, an SPA fallback), is never parsed as data: it too loads
@@ -27,8 +29,17 @@ import { encodeQueryKeys } from './query-keys'
 import { classifyRedirectTarget } from './redirect'
 import type { ResolvedRoute, RouteRecord, RouterInstance } from './types'
 
-/** What a navigation step tells the router to do next. */
-export type ServerDataOutcome = { action: 'continue' } | { action: 'cancel' } | { action: 'redirect'; target: string }
+/**
+ * What a navigation step tells the router to do next. `refused`: only for a
+ * revalidate of the route on screen, the server answered without its data
+ * (a guard denial or an error status), so the data on screen is no longer
+ * vouched for (#5130).
+ */
+export type ServerDataOutcome =
+  | { action: 'continue' }
+  | { action: 'cancel' }
+  | { action: 'redirect'; target: string }
+  | { action: 'refused'; error: Error }
 
 /** @internal What the router hands the server-data client. */
 export interface ServerDataHost {
@@ -66,8 +77,16 @@ export interface ServerDataRequest {
   /** The navigation generation (a newer navigation cancels this one). */
   gen: number
   ac: AbortController
-  /** The route the server's guards see as `from` (path + query), or `null` for START. */
+  /**
+   * The page as the address bar has it: path + query AS WRITTEN (repeated
+   * keys, a bare flag, the spelling), without the fragment. The server
+   * loader must see what a full page load of the URL gives it (#5095).
+   */
+  href: string
+  /** The route the server's guards see as `from` (path + query as written), or `null` for START. */
   from: string | null
+  /** A `revalidate()` of the route on screen (a refusal is `refused`, not `cancel`). */
+  revalidate: boolean
 }
 
 /** What the data endpoint answers. */
@@ -207,27 +226,34 @@ function documentNavigation(host: ServerDataHost, to: ResolvedRoute, rawTarget: 
 const beltKey = (host: ServerDataHost): string => `pyreon:router:document-load:${host.base || '/'}`
 
 async function fetchServerLoaderData(host: ServerDataHost, request: ServerDataRequest): Promise<ServerDataOutcome> {
-  const { records, to, gen, ac, from } = request
+  const { records, to, gen, ac, href, from } = request
   try {
-    // path + query reassembled — `to.path` is just the pathname.
-    const qs = Object.entries(to.query)
-      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
-      .join('&')
-    const target = `${to.path}${qs ? `?${qs}` : ''}`
     // `from`: the route the server's guards see as `from` (the router decides it, `dataRequestFrom`).
     const fromParam = from !== null ? `&from=${encodeURIComponent(from)}` : ''
-    const res = await fetch(`${host.endpoint}?path=${encodeURIComponent(target)}${fromParam}`, {
+    const res = await fetch(`${host.endpoint}?path=${encodeURIComponent(href)}${fromParam}`, {
       signal: ac.signal,
       headers: { Accept: 'application/json' },
     })
     if (!host.isCurrent(gen)) return { action: 'cancel' }
     // A page, not the endpoint's JSON: never `res.json()` it.
-    if (!isDataAnswer(res)) return documentNavigation(host, to, to._href ?? target)
+    if (!isDataAnswer(res)) return documentNavigation(host, to, href)
     const payload = await readDataPayload(res)
     if (!host.isCurrent(gen)) return { action: 'cancel' }
     // Read before the status: a refusing MIDDLEWARE gate's envelope keeps its
     // 401/403 and shows its own page (a document load).
-    if (payload.document === true) return documentNavigation(host, to, to._href ?? target)
+    if (payload.document === true) return documentNavigation(host, to, href)
+    // A revalidate of the route on screen that the server answered without
+    // its data (its guards refused, or it failed closed with an error): the
+    // data on screen is no longer vouched for, so the router must not keep
+    // showing it (#5130).
+    if (request.revalidate && (isGuardDenial(res) || !res.ok)) {
+      return {
+        action: 'refused',
+        error: new Error(
+          `[Pyreon Router] revalidate() of "${href}": the server answered HTTP ${res.status} instead of the route's data (its guards refused it, or a guard, middleware or loader failed), so the data on screen is no longer shown.`,
+        ),
+      }
+    }
     // The server's GUARDS did not approve the navigation (403 `navigation
     // denied`, or 404 for a guard's `notFound()`): an expected outcome, not a
     // failure. The navigation is CANCELLED, as when a client guard returns

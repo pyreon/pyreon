@@ -52,6 +52,13 @@ import {
  */
 const QUERY_EDIT: NavigateOptions = { scroll: false, viewTransition: false }
 
+/** A router path without its fragment: what a data request and a document load send. */
+function hrefOf(path: string): string {
+  const hashAt = path.indexOf('#')
+
+  return hashAt === -1 ? path : path.slice(0, hashAt)
+}
+
 /** What a loader key is computed from (a resolved route). */
 type LoaderKeySource = Pick<ResolvedRoute, 'params' | 'query'>
 
@@ -978,6 +985,56 @@ export function createRouter<TNames extends string = string>(
   }
 
   /**
+   * A guard threw on a navigation (#5103). On the client a stale chunk (zero
+   * emits a lazy page's `guard` as a thunk over the page's dynamic import)
+   * leaves through the same document load as a stale `validateSearch`
+   * chunk; any other throw is reported (`onError`, the dev console) and the
+   * navigation is cancelled. A guard's `notFound()` / `redirect()` throw is
+   * control flow, not a failure: it cancels quietly. On the server nothing
+   * changes: the navigation is cancelled (the initial navigation fails
+   * closed, see `initialThrow`).
+   */
+  function guardThrew(
+    error: unknown,
+    path: string,
+    coldStart: boolean,
+    replace: boolean,
+    depth: number,
+    gen: number,
+  ): NavigationResult | Promise<NavigationResult> {
+    if (gen !== _navGen) return 'superseded'
+    if (isClient && isStaleChunk(error)) return preparationFailed(error, path, coldStart, replace, depth)
+    if (isClient && !isNotFoundError(error) && getRedirectInfo(error) === null) {
+      reportNavigationFailure(error, path, 'guard')
+    } else if (process.env.NODE_ENV !== 'production') {
+      // oxlint-disable-next-line no-console
+      console.warn(`[Pyreon Router] Navigation guard threw an error — navigation cancelled:`, error)
+    }
+
+    return 'cancelled'
+  }
+
+  /**
+   * The server refused the data of the route ON SCREEN on a revalidate (a
+   * guard denial or an error answer, after a logout say): the data shown is
+   * no longer vouched for (#5130). A document load cannot show old data, so
+   * the page is reloaded and the server answers it as on a full page load
+   * (the login redirect, its 403 or error page). Once per URL per minute
+   * (the reloaded app may revalidate straight away and be refused again),
+   * and never for a hash or memory router (their URLs are not server
+   * pages): the route is replaced by its error state instead, reported,
+   * until the next navigation commits.
+   */
+  function shownRouteRefused(error: Error, path: string): void {
+    if (isClient && mode === 'history' && reloadOnce(path)) return
+    reportNavigationFailure(error, path, 'refused')
+    batch(() => {
+      initialError.set({ error })
+      initialGate.set(true)
+    })
+  }
+
+  /**
    * A navigation failed before anything committed, whichever pipeline ran it
    * (the router's initial pipeline, or a navigation that superseded it, such
    * as zero's cold-start replay). A stale chunk on the cold-start chain (the
@@ -998,7 +1055,7 @@ export function createRouter<TNames extends string = string>(
   function reportNavigationFailure(
     error: unknown,
     path: string,
-    kind: 'preparation' | 'traversal' = 'preparation',
+    kind: 'preparation' | 'traversal' | 'guard' | 'refused' = 'preparation',
   ): void {
     if (process.env.NODE_ENV !== 'production') {
       // Constant format strings only: the path and error are arguments, never
@@ -1007,7 +1064,11 @@ export function createRouter<TNames extends string = string>(
       console.error(
         kind === 'preparation'
           ? '[Pyreon Router] Navigation to "%s" failed before its guards ran (the route\'s code did not load), so nothing of it is shown. Reload the page; after a deploy the old chunks are gone.'
-          : '[Pyreon Router] Back/Forward navigation to "%s" threw. Handle the error in the step that threw (a guard, middleware or loader) or pass `onError` to createRouter.',
+          : kind === 'guard'
+            ? '[Pyreon Router] A navigation guard or route middleware threw on the navigation to "%s", so the navigation was cancelled. Handle the error in the guard, or pass `onError` to createRouter to report it.'
+            : kind === 'refused'
+              ? '[Pyreon Router] The server refused the data of "%s" on revalidate(), and the page could not be reloaded, so the route shows its error state instead of the data it no longer vouches for.'
+              : '[Pyreon Router] Back/Forward navigation to "%s" threw. Handle the error in the step that threw (a guard, middleware or loader) or pass `onError` to createRouter.',
         path,
         error,
       )
@@ -1026,10 +1087,15 @@ export function createRouter<TNames extends string = string>(
   const currentRoute = computed<ResolvedRoute>(() => {
     // A lazy `validateSearch` resolving re-validates the route on screen.
     validatorsVersion()
-    const r = resolveRoute(currentPath(), routes)
+    const path = currentPath()
+    const r = resolveRoute(path, routes)
     const nf = loaderNotFound()
+    const shown = nf !== null && nf === r.path ? resolveLoaderNotFound(r, routes) : r
+    // The URL on screen as written: a revalidate's data request and the
+    // `from` a later one sends (#5095).
+    shown._href = hrefOf(path)
 
-    return nf !== null && nf === r.path ? resolveLoaderNotFound(r, routes) : r
+    return shown
   })
 
   // ── Tabs: one back stack per tab ──────────────────────────────────────────
@@ -1106,6 +1172,7 @@ export function createRouter<TNames extends string = string>(
         _suppressTimer = undefined
       }
       if (poppedIdx !== null) _histIdx = poppedIdx
+
       return
     }
     const target = normalizeTrailingSlash(getCurrentLocation(), trailingSlash)
@@ -1287,6 +1354,8 @@ export function createRouter<TNames extends string = string>(
     | { action: 'continue' }
     | { action: 'cancel' }
     | { action: 'redirect'; target: string }
+    // A revalidate the server answered without the route's data (#5130).
+    | { action: 'refused'; error: Error }
 
   async function evaluateGuard(
     guard: NavigationGuard,
@@ -1299,11 +1368,8 @@ export function createRouter<TNames extends string = string>(
       result = await guard(to, from)
     } catch (err) {
       if (gen !== _navGen) return { action: 'cancel' }
-      if (process.env.NODE_ENV !== 'production') {
-        // oxlint-disable-next-line no-console
-        console.warn(`[Pyreon Router] Navigation guard threw an error — navigation cancelled:`, err)
-      }
-      result = false
+      // The navigation decides what a throw means (`guardThrew`).
+      throw err
     }
     if (gen !== _navGen) return { action: 'cancel' }
     if (result === false) return { action: 'cancel' }
@@ -1637,6 +1703,7 @@ export function createRouter<TNames extends string = string>(
     gen: number,
     ac: AbortController,
     navFrom?: ResolvedRoute,
+    revalidate = false,
   ): Promise<GuardOutcome> {
     if ((globalThis as { __PYREON_ROUTER_LOADERS__?: boolean }).__PYREON_ROUTER_LOADERS__ === false) return { action: 'continue' }
     // Phase 5 — server loaders. On the SERVER the function import exists
@@ -1677,7 +1744,15 @@ export function createRouter<TNames extends string = string>(
             : '[Pyreon Router] serverData() missing',
         )
       }
-      const outcome = await client._fetch(hostForServerData(), { records: remote, to, gen, ac, from: dataRequestFromPath(to, navFrom) })
+      const outcome = await client._fetch(hostForServerData(), {
+        records: remote,
+        to,
+        gen,
+        ac,
+        href: to._href ?? withQuery(to),
+        from: dataRequestFromPath(to, navFrom),
+        revalidate,
+      })
       if (outcome.action !== 'continue') return outcome
     }
     if (blocking.length > 0) {
@@ -1719,11 +1794,11 @@ export function createRouter<TNames extends string = string>(
     return committedFrom
   }
 
-  /** {@link dataRequestFrom} as the path + query the data request sends, or `null` (START). */
+  /** {@link dataRequestFrom} as the path + query the data request sends (as written), or `null` (START). */
   function dataRequestFromPath(to: ResolvedRoute, navFrom: ResolvedRoute | undefined): string | null {
     const route = dataRequestFrom(to, navFrom)
 
-    return route === null ? null : withQuery(route)
+    return route === null ? null : (route._href ?? withQuery(route))
   }
 
   /**
@@ -2068,9 +2143,9 @@ export function createRouter<TNames extends string = string>(
     loadingSignal.update((n) => n + 1)
 
     const to = resolveRoute(path, routes)
-    // The path as asked for (query spelled as written), for a document load.
-    const hashAt = path.indexOf('#')
-    to._href = hashAt === -1 ? path : path.slice(0, hashAt)
+    // The path as asked for (query spelled as written): what the data
+    // request and a document load send.
+    to._href = hrefOf(path)
     // A fresh document's first navigation (zero's cold-start replay of the
     // URL on screen), and the redirects that follow it.
     const coldStart = call.coldStart === true || (_navigationsStarted++ === 0 && redirectDepth === 0 && path === initialPath)
@@ -2113,7 +2188,18 @@ export function createRouter<TNames extends string = string>(
     }
 
     // Run per-route middleware chain (before guards)
-    const mwResult = await runMiddleware(to, from, gen)
+    let mwResult: Awaited<ReturnType<typeof runMiddleware>>
+    try {
+      mwResult = await runMiddleware(to, from, gen)
+    } catch (err) {
+      loadingSignal.update((n) => n - 1)
+      // A lazy middleware whose chunk a deploy removed: the same document
+      // load as a stale guard (#5103). Any other throw rejects, as before.
+      if (gen === _navGen && isClient && isStaleChunk(err)) {
+        return preparationFailed(err, path, coldStart, replace, redirectDepth)
+      }
+      throw err
+    }
     if (mwResult.action !== 'continue') {
       loadingSignal.update((n) => n - 1)
       if (mwResult.action === 'redirect') {
@@ -2123,7 +2209,13 @@ export function createRouter<TNames extends string = string>(
       return gen === _navGen ? 'cancelled' : 'superseded'
     }
 
-    const guardOutcome = await runAllGuards(to, from, gen)
+    let guardOutcome: GuardOutcome
+    try {
+      guardOutcome = await runAllGuards(to, from, gen)
+    } catch (err) {
+      loadingSignal.update((n) => n - 1)
+      return guardThrew(err, path, coldStart, replace, redirectDepth, gen)
+    }
     if (guardOutcome.action !== 'continue') {
       loadingSignal.update((n) => n - 1)
       if (guardOutcome.action === 'redirect') {
@@ -2218,6 +2310,13 @@ export function createRouter<TNames extends string = string>(
 
   /** Client: a throw cancels. Server: a throw fails the request (never renders the route). */
   function initialThrow(what: string, err: unknown): InitialNavigationOutcome {
+    // On the client (#5103): a stale chunk (a lazy guard after a deploy)
+    // reloads the document once; any other failure is reported, and the
+    // navigation cancels (the gate stays shut).
+    if (isClient && isStaleChunk(err) && reloadForStaleChunk(initialPath)) return { kind: 'superseded' }
+    if (isClient && onError && !isNotFoundError(err) && getRedirectInfo(err) === null) {
+      onError(err, resolveRoute(initialPath, routes))
+    }
     // A guard's `notFound()` on the server is a bare 404 (see `_approveInitial`);
     // on the client it cancels, like any throw.
     if (process.env.NODE_ENV !== 'production' && !(isNotFoundError(err) && !isClient)) {
@@ -2548,9 +2647,13 @@ export function createRouter<TNames extends string = string>(
       // Current generation: a REAL navigation starting mid-revalidate bumps
       // `_navGen` and runLoaders returns `cancel` — the navigation's own
       // loader batch wins, nothing tears.
-      const outcome = await runLoaders(to, _navGen, ac)
+      const outcome = await runLoaders(to, _navGen, ac, undefined, true)
       if (outcome.action === 'redirect') {
         await applyRedirect(outcome.target, true, 0)
+        return
+      }
+      if (outcome.action === 'refused') {
+        shownRouteRefused(outcome.error, currentPath.peek())
         return
       }
       if (outcome.action !== 'continue') return
