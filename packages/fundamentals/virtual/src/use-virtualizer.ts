@@ -8,6 +8,7 @@ import {
   type VirtualizerOptions,
 } from '@tanstack/virtual-core'
 import type { VirtualItemMeasurement } from './item-registry'
+import type { VirtualMoreOptions } from './more'
 import { createReactiveVirtualizer } from './reactive-virtualizer'
 
 export type UseVirtualizerOptions<
@@ -22,7 +23,8 @@ export type UseVirtualizerOptions<
       VirtualizerOptions<TScrollElement, TItemElement>,
       'observeElementRect' | 'observeElementOffset' | 'scrollToFn'
     >
-  >
+  > &
+  VirtualMoreOptions
 
 export interface UseVirtualizerResult<
   TScrollElement extends Element,

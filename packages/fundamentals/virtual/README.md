@@ -186,6 +186,24 @@ const { virtualItems } = useVirtualizer(() => ({
 // filteredItems.set(allItems.filter(…)) → automatic recalculation
 ```
 
+### Infinite lists (`more`)
+
+Both hooks take `more` — any `{ hasNextPage(); isFetchingNextPage(); fetchNextPage() }` — and `moreThreshold` (default `10`). The next page loads when the last visible row comes within `moreThreshold` rows of the end. A `@pyreon/query` `useInfiniteQuery()` result fits as is; `@pyreon/virtual` does not depend on it.
+
+```ts
+const query = useInfiniteQuery(() => ({ queryKey: ['items'], queryFn, initialPageParam: 0, getNextPageParam }))
+const rows = computed(() => query.data()?.pages.flat() ?? [])
+
+const virtual = useVirtualizer(() => ({
+  count: rows().length, // the rows loaded so far
+  getScrollElement: () => parentRef(),
+  estimateSize: () => 50,
+  more: query,
+}))
+```
+
+One fetch at a time; short pages keep loading until the viewport is full; a failed fetch is not retried in a loop (it retries when the user scrolls away from the end and back); a shrinking count or reset query re-arms; nothing runs on the server, and everything stops on unmount.
+
 ## Re-exports from `@tanstack/virtual-core`
 
 **Runtime**: `defaultKeyExtractor`, `defaultRangeExtractor`, `observeElementOffset`, `observeElementRect`, `observeWindowOffset`, `observeWindowRect`, `elementScroll`, `windowScroll`, `measureElement`, `Virtualizer`.

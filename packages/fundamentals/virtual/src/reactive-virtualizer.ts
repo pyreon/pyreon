@@ -1,9 +1,10 @@
 import { onMount, onUnmount } from '@pyreon/core'
 import type { Signal } from '@pyreon/reactivity'
-import { batch, effect, signal } from '@pyreon/reactivity'
+import { batch, effect, runUntracked, signal } from '@pyreon/reactivity'
 import { type VirtualItem, Virtualizer, type VirtualizerOptions } from '@tanstack/virtual-core'
 import { deferDetachedMeasurement, guardDetachedSize } from './detached-measure'
 import { createItemRegistry, type VirtualItemMeasurement } from './item-registry'
+import { createMoreLoader, type VirtualMoreOptions, type VirtualMoreSource } from './more'
 
 /** What both hooks return. */
 export interface ReactiveVirtualizer<TScrollElement extends Element | Window, TItemElement extends Element> {
@@ -33,17 +34,23 @@ export function createReactiveVirtualizer<
   TItemElement extends Element,
 >(
   defaults: Partial<VirtualizerOptions<TScrollElement, TItemElement>>,
-  options: () => Partial<VirtualizerOptions<TScrollElement, TItemElement>>,
+  options: () => Partial<VirtualizerOptions<TScrollElement, TItemElement>> & VirtualMoreOptions,
   hook: string,
 ): ReactiveVirtualizer<TScrollElement, TItemElement> {
   const virtualItems = signal<VirtualItem[]>([])
   const totalSize = signal(0)
   const isScrolling = signal(false)
   const registry = createItemRegistry()
+  // What `more` re-checks on besides `virtualItems`. TanStack memoizes `getVirtualItems()`, so an option change that
+  // moves no visible row (a source given later, a new threshold, the count shrinking towards the rows on screen)
+  // writes the SAME array and notifies nothing.
+  const moreSource = signal<VirtualMoreSource | undefined>(undefined)
+  const moreThreshold = signal<number | undefined>(undefined)
+  const listCount = signal(0)
 
   let instance: Virtualizer<TScrollElement, TItemElement> | undefined
   // Latest user options, so the onChange forwarder never reads a stale closure.
-  let latestUserOpts: Partial<VirtualizerOptions<TScrollElement, TItemElement>> = {}
+  let latestUserOpts: Partial<VirtualizerOptions<TScrollElement, TItemElement>> & VirtualMoreOptions = {}
 
   // Single emission point: pull the instance's current state into all reactive
   // surfaces (coarse signals + fine-grained per-index registry) in one batch.
@@ -87,11 +94,27 @@ export function createReactiveVirtualizer<
     }
     instance._willUpdate()
     emit()
+    batch(() => {
+      moreSource.set(user.more)
+      moreThreshold.set(user.moreThreshold)
+      listCount.set(instance!.options.count)
+    })
   })
 
   // Lifecycle: mount observers, clean up on unmount.
   let mountCleanup: (() => void) | undefined
   let unmounted = false
+
+  // `more`: load the next page near the end. Client-only (started in onMount), so a server render never fetches.
+  const more = createMoreLoader(
+    () => latestUserOpts,
+    () => {
+      const inst = instance!
+      return { count: inst.options.count, lastVisibleIndex: inst.range === null ? null : inst.range.endIndex }
+    },
+    hook,
+  )
+  let moreWatch: { dispose(): void } | undefined
 
   /**
    * A scroll element can be handed over while it is still DETACHED from the live document — Pyreon builds a template
@@ -144,12 +167,27 @@ export function createReactiveVirtualizer<
     if (needsAttach(inst)) {
       queueMicrotask(() => reattachWhenConnected(inst, 60))
     }
+    // Re-check on a new visible window (scroll, resize), a new count / source / threshold, and the source's two
+    // flags (a fetch finishing, `hasNextPage` turning true). The check itself runs untracked: `fetchNextPage()`
+    // writes the source's signals while it starts.
+    moreWatch = effect(() => {
+      virtualItems()
+      listCount()
+      moreThreshold()
+      const source = moreSource()
+      if (source === undefined) return
+      source.hasNextPage()
+      source.isFetchingNextPage()
+      runUntracked(more.check)
+    })
     return undefined
   })
 
   onUnmount(() => {
     unmounted = true
     watch.dispose()
+    moreWatch?.dispose()
+    more.dispose()
     mountCleanup?.()
   })
 

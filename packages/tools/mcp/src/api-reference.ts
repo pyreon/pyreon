@@ -10207,7 +10207,7 @@ table.toggleSort('name'); table.setFilter('li')
 <For each={() => virtualizer.virtualItems()} by={(row) => row.index}>
   {(row) => <div style={() => \`transform: translateY(\${row.start}px)\`}>{row.index}</div>}
 </For>`,
-    notes: 'Create an element-scoped virtualizer. Attach to a scrollable container via `getScrollElement`. Returns reactive `virtualItems()`, `totalSize()`, and `isScrolling()` signals; a fine-grained per-index `item(index)` accessor (`start`/`size`/`lane`); plus `instance.scrollToIndex()` / `scrollToOffset()`. The options function tracks the signals it reads: a changed `count` recalculates at once, while a changed `estimateSize` result applies after `instance.measure()` (estimated sizes are cached). Render rows with a keyed `<For by={row => row.index}>` so a scroll patches only the entering/leaving rows — staying rows do zero work. See also: useWindowVirtualizer.',
+    notes: 'Create an element-scoped virtualizer. Attach to a scrollable container via `getScrollElement`. Returns reactive `virtualItems()`, `totalSize()`, and `isScrolling()` signals; a fine-grained per-index `item(index)` accessor (`start`/`size`/`lane`); plus `instance.scrollToIndex()` / `scrollToOffset()`. The options function tracks the signals it reads: a changed `count` recalculates at once, while a changed `estimateSize` result applies after `instance.measure()` (estimated sizes are cached). Render rows with a keyed `<For by={row => row.index}>` so a scroll patches only the entering/leaving rows — staying rows do zero work. See also: useWindowVirtualizer, VirtualMoreSource.',
     mistakes: `- Forgetting to set a fixed height on the scroll container — without overflow:auto + a height, the virtualizer has no viewport to measure
 - Passing options as a plain object instead of a function — useVirtualizer takes a thunk \`() => ({ ... })\`, so signal reads inside it (e.g. \`count: items().length\`) are tracked and the virtualizer updates when the list changes
 - Reading virtualItems() outside a reactive scope — captures the initial window only, never updates on scroll
@@ -10231,6 +10231,29 @@ table.toggleSort('name'); table.setFilter('li')
     notes: 'Create a window-scoped virtualizer that uses the browser window as the scroll container. SSR-safe — checks for browser environment before attaching scroll listeners. Same return shape as `useVirtualizer` (virtualItems, totalSize, isScrolling, scrollToIndex). Use for long page-level lists where the entire page scrolls. See also: useVirtualizer.',
     mistakes: `- Using useWindowVirtualizer inside a scrollable container that is not the window — use useVirtualizer with getScrollElement instead
 - Forgetting to position items absolutely inside a relative container with the total height — items overlap or collapse`,
+  },
+
+  'virtual/VirtualMoreSource': {
+    signature: 'interface VirtualMoreSource { hasNextPage(): boolean; isFetchingNextPage(): boolean; fetchNextPage(): unknown } — taken by the `more` option of useVirtualizer / useWindowVirtualizer, with `moreThreshold?: number` (default 10)',
+    example: `const query = useInfiniteQuery(() => ({
+  queryKey: ['items'],
+  queryFn: ({ pageParam }) => fetchItems(pageParam),
+  initialPageParam: 0,
+  getNextPageParam: (last, all) => (last.length === 50 ? all.length * 50 : undefined),
+}))
+const rows = computed(() => query.data()?.pages.flat() ?? [])
+
+const virtual = useVirtualizer(() => ({
+  count: rows().length,          // must follow the loaded rows
+  getScrollElement: () => scrollRef(),
+  estimateSize: () => 50,
+  more: query,                   // loads the next page near the end
+  moreThreshold: 10,             // default
+}))`,
+    notes: 'The next-page source of an infinite list. Pass `more: query` (a `@pyreon/query` `useInfiniteQuery()` result fits as is — its signals are callable) or any object with the three methods, and the virtualizer calls `fetchNextPage()` when the last VISIBLE row comes within `moreThreshold` rows of the end. One fetch at a time (`isFetchingNextPage()` or a pending returned promise blocks); after a fetch the next waits for the row count to change, so short pages keep loading until the viewport is full while a FAILED fetch (count unchanged) is not retried in a loop — it retries when the user scrolls away from the end and back. A shrinking count or a reset query re-arms. Client-only: nothing fetches during SSR, and the watcher is disposed on unmount. `count` must follow the loaded rows. See also: useVirtualizer, useWindowVirtualizer.',
+    mistakes: `- Hand-writing an onChange that inspects the last virtual item and calls fetchNextPage — it fires on every scroll frame and needs its own in-flight and failure guards; pass \`more: query\` instead
+- Leaving \`count\` fixed (e.g. the total on the server) while pages load — \`more\` measures the distance from the last visible row to \`count\`, so \`count\` must be the number of rows loaded so far
+- Expecting a failed page to retry automatically — it retries when the count changes or the user scrolls away from the end and back; show \`query.error()\` with a retry button if you want one`,
   },
 
   'virtual/Virtualizer': {

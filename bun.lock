@@ -2446,7 +2446,9 @@
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
         "@pyreon/manifest": "workspace:*",
+        "@pyreon/query": "workspace:^",
         "@pyreon/runtime-dom": "workspace:^",
+        "@pyreon/runtime-server": "workspace:^",
         "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",

@@ -71,6 +71,7 @@ const WindowList = () => {
     'Signal-driven count for reactive list lengths; a changed estimateSize applies after instance.measure()',
     'Fixed-size, known-variable, and dynamic (measureElement) sizing; horizontal + masonry lanes',
     'scrollToIndex / scrollToOffset for programmatic scrolling',
+    'more: query — infinite lists load the next page near the end; a useInfiniteQuery() result fits as is (structural, no dependency on @pyreon/query)',
     'TanStack Virtual core utilities re-exported for convenience',
   ],
   api: [
@@ -99,7 +100,7 @@ const WindowList = () => {
         'Reading a captured `<For>` item.start for DYNAMICALLY-measured lists (measureElement) — a staying row is NOT re-rendered when a remeasure above it shifts its position, so it goes stale. Use item(row.index).start() (a per-index signal) instead — required for dynamic sizing, still fine-grained',
         'Passing a `styled()` scroll container `innerRef` instead of `ref` — a styled component forwards plain `ref` to its DOM node; innerRef is a silent no-op there, so getScrollElement returns null and the list renders ZERO rows',
       ],
-      seeAlso: ['useWindowVirtualizer'],
+      seeAlso: ['useWindowVirtualizer', 'VirtualMoreSource'],
     },
     {
       name: 'useWindowVirtualizer',
@@ -122,6 +123,35 @@ const WindowList = () => {
         'Forgetting to position items absolutely inside a relative container with the total height — items overlap or collapse',
       ],
       seeAlso: ['useVirtualizer'],
+    },
+    {
+      name: 'VirtualMoreSource',
+      kind: 'type',
+      signature:
+        'interface VirtualMoreSource { hasNextPage(): boolean; isFetchingNextPage(): boolean; fetchNextPage(): unknown } — taken by the `more` option of useVirtualizer / useWindowVirtualizer, with `moreThreshold?: number` (default 10)',
+      summary:
+        'The next-page source of an infinite list. Pass `more: query` (a `@pyreon/query` `useInfiniteQuery()` result fits as is — its signals are callable) or any object with the three methods, and the virtualizer calls `fetchNextPage()` when the last VISIBLE row comes within `moreThreshold` rows of the end. One fetch at a time (`isFetchingNextPage()` or a pending returned promise blocks); after a fetch the next waits for the row count to change, so short pages keep loading until the viewport is full while a FAILED fetch (count unchanged) is not retried in a loop — it retries when the user scrolls away from the end and back. A shrinking count or a reset query re-arms. Client-only: nothing fetches during SSR, and the watcher is disposed on unmount. `count` must follow the loaded rows.',
+      example: `const query = useInfiniteQuery(() => ({
+  queryKey: ['items'],
+  queryFn: ({ pageParam }) => fetchItems(pageParam),
+  initialPageParam: 0,
+  getNextPageParam: (last, all) => (last.length === 50 ? all.length * 50 : undefined),
+}))
+const rows = computed(() => query.data()?.pages.flat() ?? [])
+
+const virtual = useVirtualizer(() => ({
+  count: rows().length,          // must follow the loaded rows
+  getScrollElement: () => scrollRef(),
+  estimateSize: () => 50,
+  more: query,                   // loads the next page near the end
+  moreThreshold: 10,             // default
+}))`,
+      mistakes: [
+        'Hand-writing an onChange that inspects the last virtual item and calls fetchNextPage — it fires on every scroll frame and needs its own in-flight and failure guards; pass `more: query` instead',
+        'Leaving `count` fixed (e.g. the total on the server) while pages load — `more` measures the distance from the last visible row to `count`, so `count` must be the number of rows loaded so far',
+        'Expecting a failed page to retry automatically — it retries when the count changes or the user scrolls away from the end and back; show `query.error()` with a retry button if you want one',
+      ],
+      seeAlso: ['useVirtualizer', 'useWindowVirtualizer'],
     },
     {
       name: 'Virtualizer',

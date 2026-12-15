@@ -202,6 +202,8 @@ The options function should return a `VirtualizerOptions` object. The adapter au
 | `observeElementRect`   | `(instance, cb) => () => void`        | `observeElementRect`    | Custom rect observer (auto-provided)                     |
 | `observeElementOffset` | `(instance, cb) => () => void`        | `observeElementOffset`  | Custom offset observer (auto-provided)                   |
 | `scrollToFn`           | `(offset, options, instance) => void` | `elementScroll`         | Custom scroll function (auto-provided)                   |
+| `more`                 | `VirtualMoreSource`                   | --                      | Load the next page near the end — see [Infinite Scrolling](#infinite-scrolling-pattern) |
+| `moreThreshold`        | `number`                              | `10`                    | Rows between the last visible row and the end at which `more` loads |
 
 ### Reactive Options
 
@@ -718,79 +720,77 @@ const handleKeyDown = (e: KeyboardEvent) => {
 
 ## Infinite Scrolling Pattern
 
-Detect when the user scrolls near the bottom and load more data:
+Pass `more` and the virtualizer loads the next page when the last visible row comes within `moreThreshold` rows of the end (default `10`). `more` is any object with three methods:
+
+```ts
+interface VirtualMoreSource {
+  hasNextPage(): boolean
+  isFetchingNextPage(): boolean
+  fetchNextPage(): unknown
+}
+```
+
+`@pyreon/query`'s `useInfiniteQuery()` result has exactly these, so `more: query` works as is ([below](#infinite-query-virtualization)); `@pyreon/virtual` does not depend on it. Signals are callable, so a hand-written source can hand them over directly:
 
 ```tsx
-import { defineComponent } from '@pyreon/core'
-import { signal, computed } from '@pyreon/reactivity'
+import { For, Show } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
 import { useVirtualizer } from '@pyreon/virtual'
 
-const InfiniteList = defineComponent(() => {
+function InfiniteList() {
   const parentRef = signal<HTMLElement | null>(null)
   const items = signal<string[]>([])
   const isLoading = signal(false)
   const hasMore = signal(true)
 
   const loadMore = async () => {
-    if (isLoading() || !hasMore()) return
     isLoading.set(true)
-
-    const newItems = await fetchItems(items().length, 50)
-
-    if (newItems.length === 0) {
-      hasMore.set(false)
-    } else {
-      items.set([...items(), ...newItems])
+    try {
+      const newItems = await fetchItems(items().length, 50)
+      if (newItems.length === 0) hasMore.set(false)
+      else items.set([...items(), ...newItems])
+    } finally {
+      isLoading.set(false)
     }
-
-    isLoading.set(false)
   }
-
-  // Load initial data
-  loadMore()
 
   const virtual = useVirtualizer(() => ({
     count: items().length,
     getScrollElement: () => parentRef(),
     estimateSize: () => 50,
-    onChange: (instance) => {
-      const lastItem = instance.getVirtualItems().at(-1)
-      if (lastItem && lastItem.index >= items().length - 10) {
-        loadMore()
-      }
-    },
+    more: { hasNextPage: hasMore, isFetchingNextPage: isLoading, fetchNextPage: loadMore },
   }))
 
-  return () => (
-    <div ref={(el) => parentRef.set(el)} style={{ height: '500px', overflow: 'auto' }}>
-      <div
-        style={{
-          height: `${virtual.totalSize()}px`,
-          width: '100%',
-          position: 'relative',
-        }}
-      >
-        {virtual.virtualItems().map((item) => (
-          <div
-            key={item.index}
-            style={{
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              width: '100%',
-              height: `${item.size}px`,
-              transform: `translateY(${item.start}px)`,
-            }}
-          >
-            {items()[item.index]}
-          </div>
-        ))}
+  return (
+    <div ref={(el) => parentRef.set(el)} style="height: 500px; overflow: auto">
+      <div style={() => `height: ${virtual.totalSize()}px; width: 100%; position: relative`}>
+        <For each={() => virtual.virtualItems()} by={(row) => row.index}>
+          {(row) => (
+            <div style={`position: absolute; top: 0; left: 0; width: 100%; height: ${row.size}px; transform: translateY(${row.start}px)`}>
+              {items()[row.index]}
+            </div>
+          )}
+        </For>
       </div>
-      {isLoading() && <div style={{ padding: '10px', textAlign: 'center' }}>Loading...</div>}
+      <Show when={isLoading}>
+        <p style="padding: 10px; text-align: center">Loading…</p>
+      </Show>
     </div>
   )
-})
+}
 ```
+
+The empty list loads its first page too: with no rows, the end is in view.
+
+What `more` guarantees:
+
+- **One fetch at a time.** Nothing starts while `isFetchingNextPage()` is true or while the promise `fetchNextPage()` returned is pending.
+- **Short pages fill the viewport.** When a page arrives and the end is still within the threshold (pages shorter than a tall viewport), the next page loads, until the viewport is full or `hasNextPage()` is false.
+- **No retry loop.** After a fetch the next one waits for the row count to change. A failed fetch leaves the count as it was, so it is not retried on its own; it is retried when the user scrolls away from the end and back. Show the error from your source (`query.error()`).
+- **Shrinking and reset.** A count that shrinks (a filter, a reset query) re-arms the loader; a reset query that refetches its first page loads on from there.
+- **Client only.** Nothing is fetched during a server render, and everything stops on unmount.
+
+`count` must follow the rows the source has loaded, as above. `useWindowVirtualizer` takes the same two options.
 
 ---
 
@@ -856,69 +856,59 @@ const DataList = defineComponent(() => {
 
 ### Infinite Query + Virtualization
 
+The `useInfiniteQuery()` result is a `more` source as is:
+
 ```tsx
+import { For, Show } from '@pyreon/core'
 import { useInfiniteQuery } from '@pyreon/query'
+import { computed, signal } from '@pyreon/reactivity'
 import { useVirtualizer } from '@pyreon/virtual'
 
-const InfiniteQueryList = defineComponent(() => {
+interface Item {
+  id: number
+  name: string
+}
+
+function InfiniteQueryList() {
   const parentRef = signal<HTMLElement | null>(null)
 
   const query = useInfiniteQuery(() => ({
     queryKey: ['infinite-items'],
-    queryFn: ({ pageParam = 0 }) =>
+    queryFn: ({ pageParam }): Promise<Item[]> =>
       fetch(`/api/items?offset=${pageParam}&limit=50`).then((r) => r.json()),
-    getNextPageParam: (lastPage, allPages) =>
-      lastPage.length === 50 ? allPages.length * 50 : undefined,
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, allPages) => (lastPage.length === 50 ? allPages.length * 50 : undefined),
   }))
 
-  const allItems = computed(() => query.data()?.pages.flatMap((page) => page) ?? [])
+  const allItems = computed(() => query.data()?.pages.flat() ?? [])
 
   const virtual = useVirtualizer(() => ({
     count: allItems().length,
     getScrollElement: () => parentRef(),
     estimateSize: () => 50,
-    onChange: (instance) => {
-      const lastItem = instance.getVirtualItems().at(-1)
-      if (
-        lastItem &&
-        lastItem.index >= allItems().length - 10 &&
-        query.hasNextPage() &&
-        !query.isFetchingNextPage()
-      ) {
-        query.fetchNextPage()
-      }
-    },
+    more: query,
   }))
 
-  return () => (
-    <div ref={(el) => parentRef.set(el)} style={{ height: '500px', overflow: 'auto' }}>
-      <div
-        style={{
-          height: `${virtual.totalSize()}px`,
-          width: '100%',
-          position: 'relative',
-        }}
-      >
-        {virtual.virtualItems().map((item) => (
-          <div
-            key={item.index}
-            style={{
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              width: '100%',
-              height: `${item.size}px`,
-              transform: `translateY(${item.start}px)`,
-            }}
-          >
-            {allItems()[item.index].name}
-          </div>
-        ))}
+  return (
+    <div ref={(el) => parentRef.set(el)} style="height: 500px; overflow: auto">
+      <div style={() => `height: ${virtual.totalSize()}px; width: 100%; position: relative`}>
+        <For each={() => virtual.virtualItems()} by={(row) => row.index}>
+          {(row) => (
+            <div style={`position: absolute; top: 0; left: 0; width: 100%; height: ${row.size}px; transform: translateY(${row.start}px)`}>
+              {allItems()[row.index]?.name}
+            </div>
+          )}
+        </For>
       </div>
-      {query.isFetchingNextPage() && <p style={{ textAlign: 'center' }}>Loading more...</p>}
+      <Show when={() => query.isFetchingNextPage()}>
+        <p style="text-align: center">Loading more…</p>
+      </Show>
+      <Show when={() => query.error()}>
+        <p role="alert">Could not load more. Scroll up and back down to retry.</p>
+      </Show>
     </div>
   )
-})
+}
 ```
 
 ---
@@ -1303,6 +1293,7 @@ The following are re-exported from `@tanstack/virtual-core` for convenience:
 | `UseWindowVirtualizerOptions` / `UseWindowVirtualizerResult` | Options and result of `useWindowVirtualizer` |
 | `VirtualItemMeasurement` | Return type of `item(index)`: reactive `start()`, `size()`, `lane()` |
 | `ItemRegistry`       | The per-index measurement registry behind `item(index)` |
+| `VirtualMoreSource` / `VirtualMoreOptions` | The next-page source `more` takes (`hasNextPage` / `isFetchingNextPage` / `fetchNextPage`) and the two options |
 
 ### On iOS and Android
 
@@ -1316,14 +1307,14 @@ The following are re-exported from `@tanstack/virtual-core` for convenience:
 
 Create a reactive virtualizer for element-based scrolling.
 
-- **`options`** -- `() => VirtualizerOptions<TScrollElement, TItemElement>` (minus `observeElementRect`, `observeElementOffset`, `scrollToFn` which are defaulted; these can be overridden)
+- **`options`** -- `() => VirtualizerOptions<TScrollElement, TItemElement>` (minus `observeElementRect`, `observeElementOffset`, `scrollToFn` which are defaulted; these can be overridden), plus `more?: VirtualMoreSource` and `moreThreshold?: number` (default `10`) for [infinite lists](#infinite-scrolling-pattern)
 - **Returns** -- `UseVirtualizerResult<TScrollElement, TItemElement>` with `instance`, `virtualItems`, `totalSize`, `isScrolling`, and `item(index)` (fine-grained per-index measurement accessors)
 
 ### useWindowVirtualizer(options)
 
 Create a reactive virtualizer for window-based scrolling.
 
-- **`options`** -- `() => VirtualizerOptions<Window, TItemElement>` (minus `getScrollElement`, `observeElementRect`, `observeElementOffset`, `scrollToFn` which are defaulted for window; these can be overridden)
+- **`options`** -- `() => VirtualizerOptions<Window, TItemElement>` (minus `getScrollElement`, `observeElementRect`, `observeElementOffset`, `scrollToFn` which are defaulted for window; these can be overridden), plus `more` / `moreThreshold` as for `useVirtualizer`
 - **Returns** -- `UseWindowVirtualizerResult<TItemElement>` with `instance`, `virtualItems`, `totalSize`, `isScrolling`, and `item(index)` (fine-grained per-index measurement accessors)
 
 ### VirtualItem Properties
