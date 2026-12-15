@@ -44,6 +44,13 @@ export interface MetaTag {
   itemprop?: string
   /** Media condition for applicability (e.g. "(prefers-color-scheme: dark)") */
   media?: string
+  /**
+   * Deduplication key. Two entries of `meta` with the same `key`
+   * replace each other (the later one in the tree wins); entries with
+   * different keys are both kept. Used only for deduplication: never
+   * written out as an attribute.
+   */
+  key?: string
 }
 
 /** Standard `<link>` tag attributes. */
@@ -80,6 +87,13 @@ export interface LinkTag {
   disabled?: string
   /** Color for mask-icon */
   color?: string
+  /**
+   * Deduplication key. Two entries of `link` with the same `key`
+   * replace each other (the later one in the tree wins); entries with
+   * different keys are both kept. Used only for deduplication: never
+   * written out as an attribute.
+   */
+  key?: string
 }
 
 /** Standard `<script>` tag attributes. */
@@ -104,6 +118,13 @@ export interface ScriptTag {
   fetchpriority?: string
   /** Inline script content */
   children?: string
+  /**
+   * Deduplication key. Two entries of `script` with the same `key`
+   * replace each other (the later one in the tree wins); entries with
+   * different keys are both kept. Used only for deduplication: never
+   * written out as an attribute.
+   */
+  key?: string
 }
 
 /** Standard `<style>` tag attributes. */
@@ -118,6 +139,26 @@ export interface StyleTag {
   title?: string
   /** Render-blocking behavior */
   blocking?: string
+  /**
+   * Deduplication key. Two entries of `style` with the same `key`
+   * replace each other (the later one in the tree wins); entries with
+   * different keys are both kept. Used only for deduplication: never
+   * written out as an attribute.
+   */
+  key?: string
+}
+
+/** A `<noscript>` entry. */
+export interface NoscriptTag {
+  /** Fallback HTML shown when scripts are disabled */
+  children: string
+  /**
+   * Deduplication key. Two entries of `noscript` with the same `key`
+   * replace each other (the later one in the tree wins); entries with
+   * different keys are both kept. Used only for deduplication: never
+   * written out as an attribute.
+   */
+  key?: string
 }
 
 /**
@@ -185,7 +226,7 @@ export interface UseHeadInput {
   link?: LinkTag[]
   script?: ScriptTag[]
   style?: StyleTag[]
-  noscript?: { children: string }[]
+  noscript?: NoscriptTag[]
   /** Convenience: emits a <script type="application/ld+json"> tag with JSON.stringify'd content */
   jsonLd?: Record<string, unknown> | Record<string, unknown>[]
   /**

@@ -103,10 +103,12 @@ Tags with the same `key` replace each other — innermost component wins.
 | Tag                  | Key generation                                   |
 | -------------------- | ------------------------------------------------ |
 | `title`              | always `'title'`                                 |
-| `meta`               | `name` → `property` → `http-equiv` → array index |
-| `link`               | `href + rel` → `rel` → index                     |
-| `script`             | `src` → index                                    |
-| `style` / `noscript` | unkeyed — always accumulated                     |
+| `meta`               | `key` → `name` / `property` (+ `media`) → index  |
+| `link`               | `key` → `href + rel` → `rel` → index             |
+| `script`             | `key` → `src` → index                            |
+| `style` / `noscript` | `key` → index                                    |
+
+An index key is per `useHead` call: two components' first inline scripts are both `script-0`, so the later one replaces the earlier. Give each its own `key` to keep both (`script: [{ key: 'consent', children: '…' }]`). The key is scoped to its tag kind and never written out as an attribute.
 
 ## HeadProvider — context resolution
 

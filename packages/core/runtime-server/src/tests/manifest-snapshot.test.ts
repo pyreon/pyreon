@@ -39,7 +39,10 @@ describe('gen-docs — runtime-server snapshot', () => {
     // entry with no guidance. The new hazard is the opposite mistake: reaching
     // for it as though it were still the switch.
     expect(r['runtime-server/configureStoreIsolation']?.mistakes).toContain(
-      'this is the override, not the switch',
+      'isolation per request is automatic',
     )
+    // Nor is it a way to supply your own registry (#5047): that is
+    // `setStoreRegistryProvider`.
+    expect(r['runtime-server/configureStoreIsolation']?.mistakes).toContain('setStoreRegistryProvider(() => als.getStore())')
   })
 })

@@ -756,7 +756,7 @@ deriveIslandName("Counter", islandRelPath(root, "/app/src/islands.ts"))
 
 ## @pyreon/runtime-server — SSR Renderer
 
-Pyreon's server-side renderer: walks a VNode tree and produces HTML. Signal accessors are called synchronously to SNAPSHOT their current value — no effects, no reactivity on the server (reactivity resumes post-hydration on the client). Async component functions are awaited, and so is a `lazy()` component whose chunk has not loaded yet. `renderToStream` flushes progressively and resolves Suspense boundaries out-of-order (fallback first, then a `<template>` + inline swap script). Concurrency-safe: every `renderToString` / `renderToStream` / `runWithRequestContext` call runs in its own `AsyncLocalStorage` store so concurrent requests never share context frames; the key-addressed registries in `@pyreon/store`, `@pyreon/storage` and `@pyreon/state-tree` are isolated the same way AUTOMATICALLY — each publishes its setter on a `globalThis` seam when it loads on a server and this renderer picks it up per render, so a consumer cannot forget to wire it; `configureStoreIsolation()` stays as the explicit override for a custom provider. Most apps consume this transitively through `@pyreon/server` (`createHandler` / `prerender`) rather than calling it directly.
+Pyreon's server-side renderer: walks a VNode tree and produces HTML. Signal accessors are called synchronously to SNAPSHOT their current value — no effects, no reactivity on the server (reactivity resumes post-hydration on the client). Async component functions are awaited, and so is a `lazy()` component whose chunk has not loaded yet. `renderToStream` flushes progressively and resolves Suspense boundaries out-of-order (fallback first, then a `<template>` + inline swap script). Concurrency-safe: every `renderToString` / `renderToStream` / `runWithRequestContext` call runs in its own `AsyncLocalStorage` store so concurrent requests never share context frames; the key-addressed registries in `@pyreon/store`, `@pyreon/storage` and `@pyreon/state-tree` are isolated the same way AUTOMATICALLY — this renderer publishes one per-request registry resolver (`__PYREON_REQUEST_REGISTRY__`) on `globalThis`, and each package asks it on every access, so load order does not matter and a consumer cannot forget to wire it; `configureStoreIsolation()` is kept for existing callers and changes nothing. Most apps consume this transitively through `@pyreon/server` (`createHandler` / `prerender`) rather than calling it directly.
 
 ```typescript
 import { renderToString } from "@pyreon/runtime-server"
@@ -782,7 +782,7 @@ const data = await runWithRequestContext(async () => {
 import { configureStoreIsolation } from "@pyreon/runtime-server"
 import { setStoreRegistryProvider } from "@pyreon/store"
 
-// once, at server startup:
+// Not needed: isolation is automatic. Existing calls keep working.
 configureStoreIsolation(setStoreRegistryProvider)
 
 import { decodeKeyFromMarker } from "@pyreon/runtime-server"
@@ -910,7 +910,7 @@ const page = applyDocumentAttrs(template, htmlAttrs, bodyAttrs)
   .replace('<!--app-->', () => html)
 ```
 
-> **Key deduplication**: Tags with the same key replace each other (innermost wins). Meta keys: `name` → `property` → index. Link keys: `href + rel` → `rel` → index. Script keys: `src` → index. Style and noscript are unkeyed and always accumulated.
+> **Key deduplication**: Tags with the same key replace each other (innermost wins). An entry's own `key` (on `meta`, `link`, `script`, `style`, `noscript`) wins over the derived one; it is scoped to its tag kind and never written out as an attribute. Derived keys: meta `name` / `property` (+ `media`) → index; link `href + rel` → `rel` → index; script `src` → index; style and noscript index. An index key is per `useHead` call, so two components' first inline scripts share `script-0` and the later replaces the earlier: give each its own `key` to keep both.
 >
 > **Inline script escaping**: Script / style / noscript bodies are not HTML-escaped, but the SSR serializer neutralises them so they cannot break out of the wrapping tag: a JSON data block (`application/ld+json`, `speculationrules`, `importmap`, any `+json` / `/json` type) has every `<` written as `\u003C`, which still `JSON.parse`s; script code, CSS and noscript get `</script>` / `</style>` / `</noscript>` and `<!--` rewritten. Inline JSON-LD via `jsonLd: {...}` auto-wraps in `<script type="application/ld+json">` and stringifies the value.
 
@@ -1565,7 +1565,7 @@ const View = () => {
 
 ## @pyreon/store — State Management
 
-Composition-style global state management built on @pyreon/reactivity signals. Stores are singletons identified by string ID — the setup function runs once, returning signals (auto-tracked as state), computeds (pass-through), and functions (auto-wrapped as actions with onAction interception). The returned StoreApi provides batch patching, mutation subscription, action hooks, reset, and dispose. For concurrent SSR, setStoreRegistryProvider() swaps the store map to an AsyncLocalStorage-backed provider so each request gets isolated state.
+Composition-style global state management built on @pyreon/reactivity signals. Stores are singletons identified by string ID — the setup function runs once, returning signals (auto-tracked as state), computeds (pass-through), and functions (auto-wrapped as actions with onAction interception). The returned StoreApi provides batch patching, mutation subscription, action hooks, reset, and dispose. On the server every request gets its own store registry automatically (through @pyreon/runtime-server); setStoreRegistryProvider() installs a registry of your own for other contexts.
 
 ```typescript
 import { signal, computed } from '@pyreon/reactivity'
@@ -1613,11 +1613,12 @@ addStorePlugin((api) => {
   })
 })
 
-// SSR isolation — each request gets its own store registry:
+// SSR: each request gets its own store registry automatically.
+// A registry of your own (a test harness, another renderer):
 import { setStoreRegistryProvider } from '@pyreon/store'
 import { AsyncLocalStorage } from 'node:async_hooks'
-const als = new AsyncLocalStorage<Map<string, any>>()
-setStoreRegistryProvider(() => als.getStore() ?? new Map())
+const als = new AsyncLocalStorage<Map<string, unknown>>()
+setStoreRegistryProvider(() => als.getStore()) // undefined: no scope of yours
 ```
 
 > **Singleton semantics**: Stores are singletons by ID — the setup function runs once. Calling the returned hook multiple times returns the same StoreApi instance. Use `resetStore(id)` or `resetAllStores()` to force re-creation.

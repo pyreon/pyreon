@@ -13,6 +13,15 @@ function toProps(obj: Record<string, string | undefined>): Record<string, string
   return result
 }
 
+/**
+ * The dedupe key of an entry that names its own `key`. Namespaced by tag kind,
+ * so a script and a style that share a key are two tags, and an author key
+ * never equals a derived one (`script-0`, a meta `name`, a script `src`).
+ */
+function explicitKey(tag: string, key: string | undefined): string | undefined {
+  return key === undefined || key === '' ? undefined : `key:${tag}:${key}`
+}
+
 function buildEntry(o: UseHeadInput): HeadEntry {
   const tags: HeadTag[] = []
   if (o.title != null) tags.push({ tag: 'title', key: 'title', children: o.title })
@@ -24,28 +33,38 @@ function buildEntry(o: UseHeadInput): HeadEntry {
   // part of the key, and the 2nd, 3rd… use of a key in ONE `useHead` call
   // is keyed `<key>#1`, `<key>#2`… — still replaced position-by-position
   // by a later entry that sets the same list.
+  //
+  // An explicit `key` replaces all of that: it is the entry's identity for
+  // its tag kind (two components' inline scripts with different keys are
+  // both kept), and it is taken off the props so it is never written out.
   const metaUses = new Map<string, number>()
-  o.meta?.forEach((m, i) => {
+  o.meta?.forEach((meta, i) => {
+    const { key, ...m } = meta
+    const props = toProps(m as Record<string, string | undefined>)
+    const own = explicitKey('meta', key)
+    if (own !== undefined) {
+      tags.push({ tag: 'meta', key: own, props })
+      return
+    }
     const named = m.name ?? m.property
     const base =
       named === undefined ? `meta-${i}` : m.media !== undefined ? `${named}|${m.media}` : named
     const n = metaUses.get(base) ?? 0
     metaUses.set(base, n + 1)
-    tags.push({
-      tag: 'meta',
-      key: n === 0 ? base : `${base}#${n}`,
-      props: toProps(m as Record<string, string | undefined>),
-    })
+    tags.push({ tag: 'meta', key: n === 0 ? base : `${base}#${n}`, props })
   })
-  o.link?.forEach((l, i) => {
+  o.link?.forEach((link, i) => {
+    const { key, ...l } = link
     tags.push({
       tag: 'link',
-      key: l.href ? `link-${l.rel || ''}-${l.href}` : l.rel ? `link-${l.rel}` : `link-${i}`,
+      key:
+        explicitKey('link', key) ??
+        (l.href ? `link-${l.rel || ''}-${l.href}` : l.rel ? `link-${l.rel}` : `link-${i}`),
       props: toProps(l as Record<string, string | undefined>),
     })
   })
   o.script?.forEach((s, i) => {
-    const { children, ...rest } = s
+    const { children, key, ...rest } = s
     // Default `<script src=...>` tags to non-blocking: if the script
     // has a `src` AND the author hasn't picked a load strategy
     // explicitly (no `type`, `async`, OR `defer`), add `defer` so the
@@ -65,22 +84,26 @@ function buildEntry(o: UseHeadInput): HeadEntry {
       : rest
     tags.push({
       tag: 'script',
-      key: s.src ?? `script-${i}`,
+      key: explicitKey('script', key) ?? s.src ?? `script-${i}`,
       props: toProps(propsWithDefault as Record<string, string | undefined>),
       ...(children != null ? { children } : {}),
     })
   })
   o.style?.forEach((s, i) => {
-    const { children, ...rest } = s
+    const { children, key, ...rest } = s
     tags.push({
       tag: 'style',
-      key: `style-${i}`,
+      key: explicitKey('style', key) ?? `style-${i}`,
       props: toProps(rest as Record<string, string | undefined>),
       children,
     })
   })
   o.noscript?.forEach((ns, i) => {
-    tags.push({ tag: 'noscript', key: `noscript-${i}`, children: ns.children })
+    tags.push({
+      tag: 'noscript',
+      key: explicitKey('noscript', ns.key) ?? `noscript-${i}`,
+      children: ns.children,
+    })
   })
   if (o.jsonLd) {
     tags.push({

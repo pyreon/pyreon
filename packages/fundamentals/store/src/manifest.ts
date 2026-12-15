@@ -6,7 +6,7 @@ export default defineManifest({
   tagline:
     'Global state management — Pinia-inspired composition stores returning StoreApi<T>',
   description:
-    'Composition-style global state management built on @pyreon/reactivity signals. Stores are singletons identified by string ID — the setup function runs once, returning signals (auto-tracked as state), computeds (pass-through), and functions (auto-wrapped as actions with onAction interception). The returned StoreApi provides batch patching, mutation subscription, action hooks, reset, and dispose. For concurrent SSR, setStoreRegistryProvider() swaps the store map to an AsyncLocalStorage-backed provider so each request gets isolated state.',
+    'Composition-style global state management built on @pyreon/reactivity signals. Stores are singletons identified by string ID — the setup function runs once, returning signals (auto-tracked as state), computeds (pass-through), and functions (auto-wrapped as actions with onAction interception). The returned StoreApi provides batch patching, mutation subscription, action hooks, reset, and dispose. On the server every request gets its own store registry automatically (through @pyreon/runtime-server); setStoreRegistryProvider() installs a registry of your own for other contexts.',
   category: 'universal',
   multiplatform: {
     tier: 'service-backend',
@@ -58,18 +58,19 @@ addStorePlugin((api) => {
   })
 })
 
-// SSR isolation — each request gets its own store registry:
+// SSR: each request gets its own store registry automatically.
+// A registry of your own (a test harness, another renderer):
 import { setStoreRegistryProvider } from '@pyreon/store'
 import { AsyncLocalStorage } from 'node:async_hooks'
-const als = new AsyncLocalStorage<Map<string, any>>()
-setStoreRegistryProvider(() => als.getStore() ?? new Map())`,
+const als = new AsyncLocalStorage<Map<string, unknown>>()
+setStoreRegistryProvider(() => als.getStore()) // undefined: no scope of yours`,
   features: [
     'defineStore(id, setup) — composition stores, singleton by ID',
     'Auto-classifies setup returns: signals as state, functions as wrapped actions',
     'Store-owned effect scope — setup/plugin computeds+effects die on dispose(), never with the first-creating component',
     'StoreApi with patch(), subscribe(), onAction(), reset(), dispose()',
     'Global plugin system via addStorePlugin() — plugins may return a dispose-time cleanup',
-    'SSR isolation via setStoreRegistryProvider() with AsyncLocalStorage',
+    'SSR isolation per request, automatic with @pyreon/runtime-server; setStoreRegistryProvider() for a registry of your own',
     'Devtools subpath export — live registry introspection (getRegisteredStores/getStoreById/onStoreChange)',
     'Persistence by composition — return useStorage() signals from setup (no persist middleware needed)',
   ],
@@ -77,9 +78,9 @@ setStoreRegistryProvider(() => als.getStore() ?? new Map())`,
     {
       name: 'defineStore',
       kind: 'function',
-      signature: '<T extends Record<string, unknown>>(id: string, setup: () => T) => () => StoreApi<T>',
+      signature: '<T extends Record<string, unknown>>(id: string, setup: () => T, options?: StoreOptions) => () => StoreApi<T>',
       summary:
-        'Define a composition-style store. The setup function runs once per store ID — inside a store-OWNED effect scope, so `computed()`/`effect()` created in setup belong to the STORE (disposed by `dispose()`), never to the component whose mount happened to create the store first (a component unmount cannot freeze a singleton\'s computeds). Setup returns an object whose signals become tracked state and whose functions become interceptable actions. Returns a hook function that produces a StoreApi with `.store` (user state/actions), `.patch()`, `.subscribe()`, `.onAction()`, `.reset()`, and `.dispose()`. Stores are singletons — calling the hook twice with the same ID returns the same instance; redefining an ID from a DIFFERENT setup function dev-warns once (the existing instance wins).',
+        'Define a composition-style store. The setup function runs once per store ID — inside a store-OWNED effect scope, so `computed()`/`effect()` created in setup belong to the STORE (disposed by `dispose()`), never to the component whose mount happened to create the store first (a component unmount cannot freeze a singleton\'s computeds). Setup returns an object whose signals become tracked state and whose functions become interceptable actions. Returns a hook function that produces a StoreApi with `.store` (user state/actions), `.patch()`, `.subscribe()`, `.onAction()`, `.reset()`, and `.dispose()`. Stores are singletons — calling the hook twice with the same ID returns the same instance; redefining an ID from a DIFFERENT setup function dev-warns once (the existing instance wins). `options.ssr` (default `true`) includes the store in the SSR state payload; `ssr: false` keeps it out of the HTML (a session, a token) and ignores any incoming server snapshot.',
       example: `const useCounter = defineStore('counter', () => {
   const count = signal(0)
   const double = computed(() => count() * 2)
@@ -90,7 +91,10 @@ setStoreRegistryProvider(() => als.getStore() ?? new Map())`,
 const { store, patch, subscribe, reset } = useCounter()
 store.count()       // 0
 store.increment()   // reactive update
-patch({ count: 42 })`,
+patch({ count: 42 })
+
+// Never serialized into the page, never seeded from it:
+const useSession = defineStore('session', () => ({ token: signal('') }), { ssr: false })`,
       mistakes: [
         'Calling `useCounter()` expecting a new instance — stores are singletons by ID. The setup runs once; the registry returns the same `StoreApi` for every later call with that ID until `resetStore(id)` / `resetAllStores()`',
         'Reading `store.count` without calling it — signals are functions; use `store.count()` to read',
@@ -283,16 +287,19 @@ addStorePlugin((api) => {
     {
       name: 'setStoreRegistryProvider',
       kind: 'function',
-      signature: '(provider: () => Map<string, StoreApi<any>>) => void',
+      signature: '(provider: () => Map<string, unknown> | undefined) => void',
       summary:
-        'Replace the default global store registry with a provider function. Essential for concurrent SSR — pass an AsyncLocalStorage-backed provider so each request gets isolated store state instead of sharing a single global map across concurrent requests.',
+        'Install a store registry of your own. Not needed for SSR isolation: with `@pyreon/runtime-server` (and so `@pyreon/server` / `@pyreon/zero`) every request already gets its own registry, disposed when the request ends. Use it to scope stores to a context the renderer does not know about (a test harness, another renderer, a worker). The map the provider returns wins, also during a `@pyreon/runtime-server` render; where it returns `undefined` the store uses the renderer\'s request registry if a render is in progress, else the process default.',
       example: `import { setStoreRegistryProvider } from '@pyreon/store'
 import { AsyncLocalStorage } from 'node:async_hooks'
 
-const als = new AsyncLocalStorage<Map<string, any>>()
-setStoreRegistryProvider(() => als.getStore() ?? new Map())`,
+const als = new AsyncLocalStorage<Map<string, unknown>>()
+setStoreRegistryProvider(() => als.getStore()) // undefined outside als.run
+// als.run(new Map(), () => renderToString(app))`,
       mistakes: [
-        'Forgetting to call this on the SSR server — all concurrent requests share the same store instances, causing cross-request state leaks',
+        'Returning a fresh map for "no scope" (`() => als.getStore() ?? new Map()`) — that map is thrown away after the call, so a store written there is silently lost on the next read. Return `undefined`',
+        'Calling it to get per-request isolation with `@pyreon/runtime-server` — that is automatic; a custom provider replaces it wherever the provider returns a map',
+        'Restoring the default in a test with `setStoreRegistryProvider(() => new Map())` — that is a throwaway map per call; restore with `setStoreRegistryProvider(() => undefined)`',
       ],
       seeAlso: ['defineStore'],
     },

@@ -276,7 +276,7 @@ const bodyAttrs = ctx.resolveBodyAttrs()   // Record<string, string>
 ### `ScriptTag` `type`
 
 ```ts
-interface ScriptTag { src?: string; type?: string; async?: string; defer?: string; crossorigin?: string; integrity?: string; nomodule?: string; referrerpolicy?: string; fetchpriority?: string; children?: string }
+interface ScriptTag { src?: string; type?: string; async?: string; defer?: string; crossorigin?: string; integrity?: string; nomodule?: string; referrerpolicy?: string; fetchpriority?: string; children?: string; key?: string }
 ```
 
 Standard `<script>` tag attributes passed to `useHead({ script: [...] })`. External scripts (with `src`) default to `defer=''` unless the author explicitly sets `type` (e.g. `module`), `async`, or `defer`. This prevents render-blocking—aligns with Lighthouse / Core Web Vitals best practice. Inline scripts (no `src`) are never touched; `type="module"` and `type="importmap"` skip the defer default per HTML spec (modules defer by spec; importmap executes synchronously).
@@ -291,6 +291,7 @@ useHead({
     { src: '/async.js', async: '' },  // author intent: <script src="/async.js" async></script>
     { src: '/module.js', type: 'module' },  // module defers by spec: <script src="/module.js" type="module"></script>
     { children: 'console.log(1)' },  // inline: <script>console.log(1)</script> (no defer added)
+    { key: 'consent', children: 'window.consent = {}' },  // dedupe identity only: no key attribute
   ]
 })
 ```
@@ -301,6 +302,7 @@ useHead({
 - Assuming inline scripts get deferred — they don't; defer only applies to external src + no explicit load strategy
 - Setting `type="module"` expecting defer to be added — modules are deferred by spec; adding defer is a no-op (and the code skips it)
 - Passing `type="text/javascript"` or `type="application/javascript"` then expecting defer — the `type` field blocks the default; use no `type` attr to get the default
+- Leaving inline scripts from two components without a `key` — both are keyed `script-0` and the later replaces the earlier; give each its own `key`
 - Expecting JSON-LD via `jsonLd` convenience property to be affected by defer logic — `jsonLd` auto-wraps as `type="application/ld+json"`, so defer is never added (type blocks it)
 
 **See also:** `UseHeadInput` · `useHead`
@@ -309,6 +311,6 @@ useHead({
 
 ## Package-level notes
 
-> **Key deduplication:** Tags with the same key replace each other (innermost wins). Meta keys: `name` → `property` → index. Link keys: `href + rel` → `rel` → index. Script keys: `src` → index. Style and noscript are unkeyed and always accumulated.
+> **Key deduplication:** Tags with the same key replace each other (innermost wins). An entry's own `key` (on `meta`, `link`, `script`, `style`, `noscript`) wins over the derived one; it is scoped to its tag kind and never written out as an attribute. Derived keys: meta `name` / `property` (+ `media`) → index; link `href + rel` → `rel` → index; script `src` → index; style and noscript index. An index key is per `useHead` call, so two components' first inline scripts share `script-0` and the later replaces the earlier: give each its own `key` to keep both.
 
 > **Inline script escaping:** Script / style / noscript bodies are not HTML-escaped, but the SSR serializer neutralises them so they cannot break out of the wrapping tag: a JSON data block (`application/ld+json`, `speculationrules`, `importmap`, any `+json` / `/json` type) has every `<` written as `\u003C`, which still `JSON.parse`s; script code, CSS and noscript get `</script>` / `</style>` / `</noscript>` and `<!--` rewritten. Inline JSON-LD via `jsonLd: {...}` auto-wraps in `<script type="application/ld+json">` and stringifies the value.
