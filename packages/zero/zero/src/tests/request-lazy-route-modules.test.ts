@@ -1,0 +1,53 @@
+// @vitest-environment node
+//
+// Routes generated from a real folder (zero's fs-router, server graph). A
+// page that exports a `guard` or a `loader` is imported by that guard /
+// loader, which runs BEFORE its lazy component, i.e. by the first request
+// that reaches it. On Node a module first imported during a request
+// evaluates inside that request's async context, so the page's top-level
+// `registerErrorHandler` / `setSSRThemeDefault` was request 1's only. The
+// generated server routes load route modules outside the request
+// (`__pyreonLoadOutside`), while the guard / loader CALL stays in it.
+import { writeFileSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { reportError } from '@pyreon/core'
+import { afterAll, describe, expect, it, vi } from 'vitest'
+import { generateRouteModuleFromRoutes, scanRouteFilesWithExports } from '../fs-router'
+import { createServer } from '../server'
+import { setSSRThemeDefault } from '../theme'
+
+const dir = join(__dirname, 'fixture-lazy-guard', 'routes')
+const generated = join(__dirname, 'fixture-lazy-guard', 'generated-routes.ts')
+
+afterAll(() => {
+  rmSync(generated, { force: true })
+  setSSRThemeDefault('light')
+})
+
+describe('generated server routes load route modules outside the request', () => {
+  it('a guarded page with a loader, and a page with a server loader: three requests each', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const scanned = await scanRouteFilesWithExports(dir)
+    const code = generateRouteModuleFromRoutes(scanned, dir, { serverLoaders: true })
+    expect(code).toContain('__pyreonLoadOutside(() => import(')
+    // The client graph emits plain imports (no helper, no bytes).
+    expect(generateRouteModuleFromRoutes(scanned, dir, { serverLoaders: false })).not.toContain('__pyreonLoadOutside')
+    writeFileSync(generated, code)
+    const { routes } = (await import(generated)) as { routes: never[] }
+    const handler = createServer({ routes, config: { mode: 'ssr', ssr: { mode: 'string' } } })
+    const hits = ((globalThis as { __lazyGuardHits__?: string[] }).__lazyGuardHits__ ??= [])
+
+    const bodies: string[] = []
+    for (let i = 0; i < 3; i++) {
+      const res = await handler(new Request('http://x/'))
+      const html = await res.text()
+      bodies.push((html.match(/<p>[^<]*<\/p>/) ?? [''])[0]!)
+    }
+    for (let i = 0; i < 3; i++) await (await handler(new Request('http://x/srv'))).text()
+    expect(bodies).toEqual(['<p>theme=dark</p>', '<p>theme=dark</p>', '<p>theme=dark</p>'])
+
+    hits.length = 0
+    reportError({ component: 'after', phase: 'render', error: new Error('after'), timestamp: 0 })
+    expect(hits.sort()).toEqual(['layout:after', 'page:after', 'srv:after'])
+  })
+})

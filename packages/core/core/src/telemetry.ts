@@ -17,7 +17,6 @@
  */
 
 import { getReactiveTrace, type ReactiveTraceEntry } from '@pyreon/reactivity'
-import { _requestOwner } from '@pyreon/reactivity/internal'
 
 // Bundler-agnostic dev gate (see pyreon/no-process-dev-gate).
 export type { ReactiveTraceEntry }
@@ -61,26 +60,41 @@ export type ErrorHandler = (ctx: ErrorContext) => void
 // One RECORD per registration, removed by record identity (never by handler
 // identity: the same function registered at startup and again during a
 // request is two registrations, and ending the request removes only its own).
-// `owner` is the server request's owner scope the registration was made in,
-// or `null` outside any request (startup, the browser).
+// `request` is the server request the registration was made in (its identity,
+// shared by every frame of that request: middleware, the page render, a
+// streamed body), or `undefined` outside any request (startup, the browser).
+interface RequestGroup {
+  onEnd(fn: () => void): void
+}
 interface Registration {
   readonly handler: ErrorHandler
-  readonly owner: { add(fn: () => void): void } | null
+  readonly request: RequestGroup | undefined
 }
-
 let _errorHandlers: Registration[] = []
+
+/**
+ * The active server request's identity, published by `@pyreon/runtime-server`
+ * (`undefined` in a browser or outside a request). `typeof`, not truthiness:
+ * page markup can make a `__PYREON_*` global an element.
+ */
+function activeRequest(): RequestGroup | undefined {
+  const read: unknown = (globalThis as { __PYREON_REQUEST_GROUP__?: unknown }).__PYREON_REQUEST_GROUP__
+
+  return typeof read === 'function' ? (read as () => RequestGroup | undefined)() : undefined
+}
 
 /**
  * Register a global error handler. Called whenever a component throws in any
  * lifecycle phase, OR an effect throws in `@pyreon/reactivity`. Returns an
  * unregister function.
  *
- * On a server, a handler registered DURING a request (in a component,
- * middleware or a loader) belongs to that request: it receives only that
- * request's errors and is removed when the request ends (#5070). One
- * registered outside any request (at startup, in the browser) receives every
- * error and stays until its unregister function is called. A module's
- * top-level code runs outside any request even when a request first loads it.
+ * On a server, a handler registered DURING a request (in middleware, a
+ * component or a loader) belongs to that request: it receives only that
+ * request's errors (middleware's, the page render's, a streamed body's) and is
+ * removed when the request's last part ends (#5070). One registered outside
+ * any request (at startup, in the browser) receives every error and stays
+ * until its unregister function is called. A module's top-level code runs
+ * outside any request even when a request first loads it.
  *
  * Also installs a `globalThis.__pyreon_report_error__` bridge so the
  * reactivity package (which can't depend on core) can forward effect errors
@@ -88,16 +102,16 @@ let _errorHandlers: Registration[] = []
  * disconnected — Sentry/Datadog wiring missed effect-thrown errors.
  */
 export function registerErrorHandler(handler: ErrorHandler): () => void {
-  const owner = _requestOwner()
-  const record: Registration = { handler, owner }
+  const request = activeRequest()
+  const record: Registration = { handler, request }
   _errorHandlers = [..._errorHandlers, record]
   _installReactivityBridge()
   const unregister = (): void => {
     _errorHandlers = _errorHandlers.filter((r) => r !== record)
   }
-  // Ends with its request. On a scope that already ended (a timer after the
-  // response), `add` runs `unregister` at once: never left process-wide.
-  owner?.add(unregister)
+  // Ends with its request (at once when the request already ended: a timer
+  // after the response), so it never stays process-wide.
+  request?.onEnd(unregister)
 
   return unregister
 }
@@ -122,9 +136,9 @@ export function reportError(ctx: ErrorContext): void {
     }
   }
   // A request's own handlers hear only that request's errors.
-  const owner = _requestOwner()
+  const request = _errorHandlers.some((r) => r.request !== undefined) ? activeRequest() : undefined
   for (const r of _errorHandlers) {
-    if (r.owner !== null && r.owner !== owner) continue
+    if (r.request !== undefined && r.request !== request) continue
     try {
       r.handler(ctx)
     } catch {

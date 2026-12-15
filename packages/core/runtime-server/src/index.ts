@@ -391,6 +391,64 @@ async function untilInDocument(frame: BufferFrame | undefined): Promise<void> {
  */
 interface VisitorMark {
   perVisitor: boolean
+  /**
+   * Frames of this request still open (handler, render, nested renders). The
+   * mark is the one object every frame of a request shares, so it is also the
+   * request's IDENTITY for code that must span them all (an error handler
+   * registered in middleware hears the page render's errors).
+   */
+  live: number
+  /** Run when the last frame ends (`registerErrorHandler`'s removal); `null` once it has. */
+  ended: (() => void)[] | null
+}
+
+function newMark(): VisitorMark {
+  return { perVisitor: false, live: 0, ended: [] }
+}
+
+/**
+ * The active request's identity, shared by all its frames (`globalThis.
+ * __PYREON_REQUEST_GROUP__`, read by `@pyreon/core`'s `registerErrorHandler`):
+ * `onEnd(fn)` runs `fn` when the request's LAST frame ends (after the page
+ * render and a streamed body), at once if it already has. `undefined` outside
+ * a request.
+ */
+interface RequestGroup {
+  onEnd(fn: () => void): void
+}
+const _groups = new WeakMap<VisitorMark, RequestGroup>()
+function groupOf(mark: VisitorMark): RequestGroup {
+  let g = _groups.get(mark)
+  if (g === undefined) {
+    g = {
+      onEnd(fn) {
+        if (mark.ended === null) fn()
+        else mark.ended.push(fn)
+      },
+    }
+    _groups.set(mark, g)
+  }
+
+  return g
+}
+;(globalThis as { __PYREON_REQUEST_GROUP__?: () => RequestGroup | undefined }).__PYREON_REQUEST_GROUP__ = () => {
+  const active = _contextAls.getStore()
+
+  return active === undefined ? undefined : groupOf(active.mark)
+}
+
+/** One frame of `mark`'s request ended: the last one runs its end callbacks. */
+function frameEnded(mark: VisitorMark): void {
+  if (--mark.live > 0 || mark.ended === null) return
+  const ended = mark.ended
+  mark.ended = null
+  for (const fn of ended) {
+    try {
+      fn()
+    } catch (err) {
+      console.error('[Pyreon SSR] A request-end callback threw:', err)
+    }
+  }
 }
 
 /** One server request: what everything rendered inside it is scoped to. */
@@ -481,6 +539,8 @@ setContextStackProvider(() => _contextAls.getStore()?.stack ?? _fallbackStack)
 _setRequestOwnerReader(() => _contextAls.getStore()?.scope)
 
 function newRequestCtx(kind: 'handler' | 'render', request: Request | undefined, mark: VisitorMark): RequestCtx {
+  mark.live++
+
   return {
     kind,
     request,
@@ -576,6 +636,7 @@ function releaseRequest(req: RequestCtx): void {
       console.error(`[Pyreon SSR] Disposing the request registry (${key}) threw:`, err)
     }
   }
+  frameEnded(req.mark)
 }
 
 // ─── Per-request registry isolation ──────────────────────────────────────────
@@ -686,7 +747,7 @@ function openRequest<T>(fn: (req: RequestCtx) => T, request?: Request): T {
   // and serves the same `Request` (its cookies are this visitor's, never a
   // module slot's: #5068).
   const active = _contextAls.getStore()
-  const req = newRequestCtx('render', request ?? active?.request, active?.mark ?? { perVisitor: false })
+  const req = newRequestCtx('render', request ?? active?.request, active?.mark ?? newMark())
 
   return _contextAls.run(req, fn, req)
 }
@@ -731,7 +792,7 @@ _setRequestScopeImpl({
       return handlerScope(holdRequest(active))
     }
 
-    return handlerScope(newRequestCtx('handler', request, { perVisitor: false }))
+    return handlerScope(newRequestCtx('handler', request, newMark()))
   },
   holdActive() {
     const active = _contextAls.getStore()
@@ -760,10 +821,9 @@ if (process.env.NODE_ENV !== 'production') {
     warned = true
     console.warn(
       '[Pyreon] An effect() or computed() was created after its server request ended (in a timer, an un-awaited ' +
-        'promise, or a response body read after the handler returned), or a registerErrorHandler() was called ' +
-        'then. The effect ran once and will never run again; the handler was removed at once. ' +
-        'Do it while the request is active (a process-wide error handler: at startup); for a streamed response ' +
-        "body, return holdUntilBodyEnds(response) from @pyreon/server so the request stays open until the body ends.",
+        'promise, or a response body read after the handler returned). It ran once and will never run again. ' +
+        'Create it while the request is active; for a streamed response body, return holdUntilBodyEnds(response) ' +
+        "from @pyreon/server so the request stays open until the body ends.",
     )
   })
 }
@@ -1728,7 +1788,7 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
   // `?? newRequestCtx()` is defensive — the streaming pipeline always runs
   // inside an active `_contextAls` run, so `getStore()` is defined here.
   /* v8 ignore next */
-  const req = _contextAls.getStore() ?? newRequestCtx('render', undefined, { perVisitor: false })
+  const req = _contextAls.getStore() ?? newRequestCtx('render', undefined, newMark())
 
   // Stream the fallback synchronously (no await on children)
   enqueue(`<div id="pyreon-s-${id}">`)
