@@ -7,7 +7,7 @@
  * The real-browser proof (value kept, importers see one signal) is
  * `e2e/zero-hmr.spec.ts`; this file locks which modules are rewritten.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { normalizePath } from 'vite'
@@ -29,9 +29,9 @@ mkdirSync(join(root, 'src/stores'), { recursive: true })
 writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'my-app' }))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
 
-function plugin(command: 'serve' | 'build', opts?: PyreonPluginOptions): Plugin {
+function plugin(command: 'serve' | 'build', opts?: PyreonPluginOptions, at = root): Plugin {
   const p = pyreonPlugin(opts)
-  ;(p.config as unknown as ConfigHook)({ root }, { command })
+  ;(p.config as unknown as ConfigHook)({ root: at }, { command })
 
   return p
 }
@@ -40,20 +40,23 @@ function transform(p: Plugin, code: string, id: string) {
   return (p.transform as unknown as TransformHook).call({ warn: () => {}, resolve: async () => null }, code, id)
 }
 
-const STORE = `import { computed, signal } from '@pyreon/reactivity'
+// `.js` / `.mjs` stores carry no TypeScript syntax.
+const store = (ext: string) => `import { computed, signal } from '@pyreon/reactivity'
 
 export const count = signal(0)
-let items = signal<string[]>([])
+let items = signal${ext.endsWith('js') ? '' : '<string[]>'}([])
 export const double = computed(() => count() * 2)
 export const inc = () => count.update((n) => n + 1)
 export const API_URL = '/api'
 `
 
+const STORE = store('.ts')
+
 describe('dev: top-level signals in app script modules are kept on hot reload', () => {
   for (const ext of ['.ts', '.mts', '.js', '.mjs']) {
     it(`rewrites a ${ext} store's top-level signals and wires dispose + accept`, async () => {
       const id = `${root}/src/stores/app${ext}`
-      const out = await transform(plugin('serve'), STORE, id)
+      const out = await transform(plugin('serve'), store(ext), id)
       expect(out).toBeDefined()
       const code = out!.code
       expect(code).toContain(`export const count = __hmr_signal(${JSON.stringify(id)}, "count", signal, 0)`)
@@ -68,6 +71,60 @@ describe('dev: top-level signals in app script modules are kept on hot reload', 
       expect(out!.map).toBeTruthy()
     })
   }
+
+  // Review of #5097: the shapes a hand-written store uses.
+  it('a typed binding, type arguments and several declarators in one statement', async () => {
+    const id = `${root}/src/stores/user.ts`
+    const out = await transform(
+      plugin('serve'),
+      `import { signal, type Signal } from '@pyreon/reactivity'
+interface User { name: string }
+export const user: Signal<User | null> = signal<User | null>(null), other = signal(1)
+let a = 1, b = signal('x')
+export const cart = { items: signal<string[]>([]) }
+export function make() { const inner = signal(0); return inner }
+`,
+      id,
+    )
+    const code = out!.code
+    const at = (name: string) => `__hmr_signal(${JSON.stringify(id)}, "${name}", signal, `
+    expect(code).toContain(`export const user: Signal<User | null> = ${at('user')}null)`)
+    expect(code).toContain(`other = ${at('other')}1)`)
+    expect(code).toContain(`let a = 1, b = ${at('b')}'x')`)
+    // Not module state of its own: an object's signal, a function's signal.
+    expect(code).toContain('export const cart = { items: signal<string[]>([]) }')
+    expect(code).toContain('const inner = signal(0)')
+  })
+
+  it('a component (.tsx) keeps a typed top-level signal too: one rule for both', async () => {
+    const id = `${root}/src/Profile.tsx`
+    const out = await transform(
+      plugin('serve'),
+      `import { signal, type Signal } from '@pyreon/reactivity'
+const user: Signal<string | null> = signal<string | null>(null), count = signal(0)
+export function Profile() { return <p>{user()} {count()}</p> }
+`,
+      id,
+    )
+    expect(out!.code).toContain(`__hmr_signal(${JSON.stringify(id)}, "user", signal, null)`)
+    expect(out!.code).toContain(`__hmr_signal(${JSON.stringify(id)}, "count", signal, 0)`)
+  })
+
+  it('Vite ids are real paths: a root given through a symlink still matches', async () => {
+    const link = `${normalizePath(mkdtempSync(join(tmpdir(), 'pyreon-ts-hmr-link-')))}/app`
+    symlinkSync(realpathSync(root), link)
+    const realId = `${normalizePath(realpathSync(root))}/src/stores/app.ts`
+    expect(await transform(plugin('serve', undefined, link), STORE, realId)).toBeDefined()
+  })
+
+  it('a project that itself lives under a directory named tests/ is not excluded; its own tests/ is', async () => {
+    const nested = normalizePath(mkdtempSync(join(tmpdir(), 'pyreon-ts-hmr-')))
+    const app = `${nested}/tests/my-app`
+    mkdirSync(`${app}/src`, { recursive: true })
+    expect(await transform(plugin('serve', undefined, app), STORE, `${app}/src/store.ts`)).toBeDefined()
+    expect(await transform(plugin('serve', undefined, app), STORE, `${app}/src/tests/store.ts`)).toBeUndefined()
+    rmSync(nested, { recursive: true, force: true })
+  })
 
   it('production builds are untouched', async () => {
     expect(await transform(plugin('build'), STORE, `${root}/src/stores/app.ts`)).toBeUndefined()

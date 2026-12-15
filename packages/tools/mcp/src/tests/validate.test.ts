@@ -55,7 +55,8 @@ describe('MCP validate — merged detector surface', () => {
   })
 
   // #5098: the docs login example shape. `register()` returns its own id, so
-  // the label's `for` pointed at nothing; validate now says so.
+  // the label's `for` pointed at nothing; validate now says so. A
+  // react-hook-form `register` (a compat project) returns no id: not reported.
   it('flags an id beside a form register() spread, in either order', () => {
     const code = `
       import { useForm } from '@pyreon/form'
@@ -73,6 +74,8 @@ describe('MCP validate — merged detector surface', () => {
     const hits = detectPyreonPatterns(code).filter((d) => d.code === 'register-spread-with-id')
     expect(hits.map((d) => d.current)).toEqual(['id="email"', 'id="password"'])
     expect(hits[0]!.suggested).toContain("form.labelProps('email')")
+    const rhf = code.replace("from '@pyreon/form'", "from 'react-hook-form'")
+    expect(detectPyreonPatterns(rhf).filter((d) => d.code === 'register-spread-with-id')).toEqual([])
   })
 
   it('does not double-flag anything between the two detectors', () => {

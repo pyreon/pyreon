@@ -37,13 +37,14 @@
  *                      through a prop. A one-off look is a named
  *                      `.multiple()` modifier (`<Card multiple="look" />`);
  *                      `css` is the escape hatch for a selector or at-rule.
- *  - `register-spread-with-id` — a JSX element that spreads a form
- *                      `register(…)` result AND sets `id`, in either order.
- *                      `register()` returns its own `id`, which
- *                      `labelProps()` / `errorProps()` pair with: after the
- *                      spread the generated id wins and `<label for>` points
- *                      at nothing; before it, the label and error ids point
- *                      at an id the input no longer has. Use `labelProps`.
+ *  - `register-spread-with-id` — a JSX element that spreads the
+ *                      `register(…)` of a Pyreon form binding AND sets
+ *                      `id`, in either order. `register()` returns its own
+ *                      `id`, which `labelProps()` and focus-on-error use:
+ *                      with the spread last the generated id wins and a
+ *                      `<label for>` points at nothing; with `id` last,
+ *                      `labelProps().for` and `focusFirstError` miss the
+ *                      field. Use `labelProps`.
  *  - `on-click-undefined` — `onClick={undefined}` explicitly; the runtime
  *                       used to crash on this pattern. Omit the prop.
  *  - `signal-write-as-call` — `sig(value)` is a no-op read that ignores
@@ -250,6 +251,8 @@ interface DetectContext {
    * doctor --only islands-audit`.
    */
   neverIslandNames: Set<string>
+  /** Pyreon bindings a `register(…)` spread is checked against. See `collectFormBindings`. */
+  formBindings: FormBindings
 }
 
 function getNodeText(ctx: DetectContext, node: ts.Node): string {
@@ -296,6 +299,7 @@ export function findJsxAttribute(
       return attr
     }
   }
+
   return undefined
 }
 
@@ -371,6 +375,7 @@ function containsJsx(node: ts.Node): boolean {
       found = true
     }
   }
+
   return found
 }
 
@@ -419,6 +424,7 @@ function unwrapInitializer(expr: ts.Expression): ts.Expression {
     else if (ts.isSatisfiesExpression(cur)) cur = cur.expression
     else if (ts.isNonNullExpression(cur)) cur = cur.expression
   }
+
   return cur
 }
 
@@ -520,6 +526,7 @@ function isTypeofProcess(node: ts.Expression): boolean {
   if (node.operatorToken.kind !== ts.SyntaxKind.ExclamationEqualsEqualsToken) return false
   if (!ts.isTypeOfExpression(node.left)) return false
   if (!ts.isIdentifier(node.left.expression) || node.left.expression.text !== 'process') return false
+
   return ts.isStringLiteral(node.right) && node.right.text === 'undefined'
 }
 
@@ -539,6 +546,7 @@ function isProcessNodeEnvProdGuard(node: ts.Expression): boolean {
   }
   if (!ts.isIdentifier(left.expression.expression)) return false
   if (left.expression.expression.text !== 'process') return false
+
   return ts.isStringLiteral(node.right) && node.right.text === 'production'
 }
 
@@ -704,6 +712,7 @@ function subtreeHas(node: ts.Node, predicate: (n: ts.Node) => boolean): boolean 
     ts.forEachChild(n, walk)
   }
   walk(node)
+
   return found
 }
 
@@ -757,47 +766,115 @@ function detectOnClickUndefined(ctx: DetectContext, node: ts.JsxAttribute): void
 // Pattern: register-spread-with-id (an author id beside a form register spread)
 // ═══════════════════════════════════════════════════════════════════════════════
 
-/** `{...form.register('x')}` / `{...register('x')}`: the spread's register call, or undefined. */
-function registerSpreadCall(expr: ts.Expression): ts.CallExpression | undefined {
+/**
+ * The Pyreon bindings of a file a `register(…)` spread is checked against:
+ * names bound to a call of a function imported from a Pyreon package
+ * (`const form = useForm(…)`, `const field = useField(…)`), and a `register`
+ * destructured from one. The form library's `register` returns an `id`;
+ * another library's (react-hook-form's returns none) is not checked. Keyed on
+ * the import's source, not on hook names, so the compiler carries no
+ * knowledge of the form library.
+ */
+interface FormBindings {
+  /** `const form = useX(…)` with `useX` imported from a Pyreon package. */
+  readonly objects: Set<string>
+  /** `const { register } = useX(…)`. */
+  readonly registers: Set<string>
+}
+
+const PYREON_SCOPE = '@pyreon/'
+
+function pyreonImportedNames(sf: ts.SourceFile): Set<string> {
+  const names = new Set<string>()
+  for (const st of sf.statements) {
+    if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier)) continue
+    if (!st.moduleSpecifier.text.startsWith(PYREON_SCOPE)) continue
+    const named = st.importClause?.namedBindings
+    if (named && ts.isNamedImports(named)) for (const el of named.elements) names.add(el.name.text)
+  }
+
+  return names
+}
+
+function collectFormBindings(sf: ts.SourceFile): FormBindings {
+  const objects = new Set<string>()
+  const registers = new Set<string>()
+  const imported = pyreonImportedNames(sf)
+  if (imported.size === 0) return { objects, registers }
+  function walk(node: ts.Node): void {
+    if (
+      ts.isVariableDeclaration(node) &&
+      node.initializer &&
+      ts.isCallExpression(node.initializer) &&
+      ts.isIdentifier(node.initializer.expression) &&
+      imported.has(node.initializer.expression.text)
+    ) {
+      if (ts.isIdentifier(node.name)) objects.add(node.name.text)
+      else if (ts.isObjectBindingPattern(node.name)) {
+        for (const el of node.name.elements) {
+          const prop = el.propertyName ?? el.name
+          if (ts.isIdentifier(prop) && prop.text === 'register' && ts.isIdentifier(el.name)) registers.add(el.name.text)
+        }
+      }
+    }
+    ts.forEachChild(node, walk)
+  }
+  walk(sf)
+
+  return { objects, registers }
+}
+
+/** The spread's `register(…)` call on a Pyreon binding, with the object it is called on, or undefined. */
+function formRegisterCall(
+  ctx: DetectContext,
+  expr: ts.Expression,
+): { call: ts.CallExpression; form: string | undefined } | undefined {
   if (!ts.isCallExpression(expr)) return undefined
   const callee = expr.expression
-  const name = ts.isPropertyAccessExpression(callee)
-    ? callee.name.text
-    : ts.isIdentifier(callee)
-      ? callee.text
-      : undefined
+  if (
+    ts.isPropertyAccessExpression(callee) &&
+    callee.name.text === 'register' &&
+    ts.isIdentifier(callee.expression) &&
+    ctx.formBindings.objects.has(callee.expression.text)
+  ) {
+    return { call: expr, form: callee.expression.text }
+  }
+  if (ts.isIdentifier(callee) && ctx.formBindings.registers.has(callee.text)) return { call: expr, form: undefined }
 
-  return name === 'register' ? expr : undefined
+  return undefined
 }
 
 function detectRegisterSpreadWithId(
   ctx: DetectContext,
   node: ts.JsxOpeningElement | ts.JsxSelfClosingElement,
 ): void {
-  let spread: ts.CallExpression | undefined
+  if (ctx.formBindings.objects.size === 0 && ctx.formBindings.registers.size === 0) return
+  let spread: { call: ts.CallExpression; form: string | undefined } | undefined
   let idAttr: ts.JsxAttribute | undefined
   for (const prop of node.attributes.properties) {
-    if (ts.isJsxSpreadAttribute(prop)) spread ??= registerSpreadCall(prop.expression)
+    if (ts.isJsxSpreadAttribute(prop)) spread ??= formRegisterCall(ctx, prop.expression)
     else if (ts.isJsxAttribute(prop) && ts.isIdentifier(prop.name) && prop.name.text === 'id') idAttr = prop
   }
   if (!spread || !idAttr) return
-  const field = spread.arguments[0] ? getNodeText(ctx, spread.arguments[0]) : "'field'"
-  const form = ts.isPropertyAccessExpression(spread.expression)
-    ? getNodeText(ctx, spread.expression.expression)
-    : 'form'
-  const idFirst = idAttr.pos < spread.pos
+  const { call, form } = spread
+  // `form.register('email')` → `form.labelProps('email')`; `field.register()`
+  // (useField) → `field.labelProps()`; a destructured `register('email')` →
+  // the form's `labelProps('email')`.
+  const arg = call.arguments[0] ? getNodeText(ctx, call.arguments[0]) : ''
+  const label = `${form ?? 'form'}.labelProps(${arg})`
+  const idFirst = idAttr.pos < call.pos
 
   pushDiag(
     ctx,
     idAttr,
     'register-spread-with-id',
-    `\`id\` beside \`{...${getNodeText(ctx, spread)}}\`: \`register()\` returns its own \`id\`, the one \`${form}.labelProps(${field})\` and \`${form}.errorProps(${field})\` pair with. ${
+    `\`id\` beside \`{...${getNodeText(ctx, call)}}\`: \`register()\` returns its own \`id\`, the one \`labelProps()\` and focus-on-error use. ${
       idFirst
         ? 'The spread comes after `id`, so the generated id wins and a `<label for>` naming your id points at nothing (clicking it no longer focuses the field, and screen readers lose the label).'
-        : 'Your `id` comes after the spread, so the field no longer has the id that `labelProps().for` and the error\'s `aria-describedby` point at.'
-    } Drop \`id\` and label the field with \`<label {...${form}.labelProps(${field})}>\`.`,
+        : 'Your `id` comes after the spread, so `labelProps().for` points at an id the field no longer has, and a failed submit cannot focus the field.'
+    } Drop \`id\` and label the field with \`<label {...${label}}>\`.`,
     getNodeText(ctx, idAttr),
-    `<label {...${form}.labelProps(${field})}>…</label>  /* and no id on the field */`,
+    `<label {...${label}}>…</label>  /* and no id on the field */`,
     false,
   )
 }
@@ -885,6 +962,7 @@ export function collectAccessorBindings(sf: ts.SourceFile): AccessorBindings {
     if (!init || !ts.isCallExpression(init)) return null
     const callee = init.expression
     if (!ts.isIdentifier(callee)) return null
+
     return callee.text
   }
   function addBoundNames(binding: ts.BindingName): void {
@@ -940,6 +1018,7 @@ export function collectAccessorBindings(sf: ts.SourceFile): AccessorBindings {
     ts.forEachChild(node, walk)
   }
   walk(sf)
+
   return { signals, hooks, zeroArgCalled, otherBound }
 }
 
@@ -995,6 +1074,7 @@ function returnsNullStatement(stmt: ts.Statement): boolean {
   if (ts.isBlock(stmt)) {
     return stmt.statements.length === 1 && returnsNullStatement(stmt.statements[0]!)
   }
+
   return false
 }
 
@@ -1020,6 +1100,7 @@ function isComponentShapedFunction(
   if (parent && ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)) {
     return /^[A-Z]/.test(parent.name.text)
   }
+
   return false
 }
 
@@ -1167,6 +1248,7 @@ function nonNullEarlyReturn(stmt: ts.Statement): ts.ReturnStatement | null {
     if (stmt.statements.length !== 1) return null
     return nonNullEarlyReturn(stmt.statements[0]!)
   }
+
   return null
 }
 
@@ -1198,6 +1280,7 @@ function findSignalReadInCondition(
     ts.forEachChild(node, walk)
   }
   walk(cond)
+
   return found
 }
 
@@ -1504,6 +1587,7 @@ function hasJsxAncestor(node: ts.Node): boolean {
     }
     cur = cur.parent
   }
+
   return false
 }
 
@@ -1533,6 +1617,7 @@ function subtreeCallsName(root: ts.Node, name: string): boolean {
     ts.forEachChild(n, walk)
   }
   walk(root)
+
   return found
 }
 
@@ -1716,6 +1801,7 @@ function collectNeverIslandNames(sf: ts.SourceFile): Set<string> {
     ts.forEachChild(node, walk)
   }
   walk(sf)
+
   return names
 }
 
@@ -1907,6 +1993,7 @@ export function detectPyreonPatterns(code: string, filename = 'input.tsx'): Pyre
     zeroArgCalled: bindings.zeroArgCalled,
     otherBound: bindings.otherBound,
     neverIslandNames: collectNeverIslandNames(sf),
+    formBindings: collectFormBindings(sf),
   }
   visit(ctx, sf)
   detectChartsLegacyImports(ctx)

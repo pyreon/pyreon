@@ -79,7 +79,8 @@ describe('rendered guidance', () => {
     expect(all).not.toMatch(/children as function/i)
     expect(all).not.toMatch(/preserve across reload/i)
     expect(all).toContain('your app\'s `.ts` / `.js` modules, such as stores')
-    expect(all).toContain('State created inside a component resets when its module is edited')
+    expect(all).toContain('typed or not, several per statement')
+    expect(all).toContain('a signal inside an object (`const cart = { items: signal([]) }`')
     expect(all).toContain('the one place children are a function')
   })
 

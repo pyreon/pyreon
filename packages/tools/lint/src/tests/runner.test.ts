@@ -1774,6 +1774,44 @@ describe('Form rules', () => {
     expect(result.diagnostics.length).toBe(0)
   })
 
+  // #5098 review: only a @pyreon/form binding; the message names what breaks.
+  it('pyreon/no-id-with-register-spread: an id after the spread names labelProps and focus, not aria-describedby', () => {
+    const result = lintWith(
+      'pyreon/no-id-with-register-spread',
+      `import { useForm } from '@pyreon/form'\nexport function F() { const form = useForm({}); return <input {...form.register('email')} id="email" /> }`,
+      'a.tsx',
+    )
+    expect(result.diagnostics.length).toBe(1)
+    expect(result.diagnostics[0]!.message).toContain('`labelProps().for` points at an id the field no longer has')
+    expect(result.diagnostics[0]!.message).not.toContain('aria-describedby')
+  })
+
+  it('pyreon/no-id-with-register-spread: useField suggests field.labelProps(); a destructured register is checked', () => {
+    const field = lintWith(
+      'pyreon/no-id-with-register-spread',
+      `import { useField } from '@pyreon/form'\nexport function F() { const email = useField('email'); return <input id="e" {...email.register()} /> }`,
+      'a.tsx',
+    )
+    expect(field.diagnostics[0]!.message).toContain('email.labelProps()')
+    const destructured = lintWith(
+      'pyreon/no-id-with-register-spread',
+      `import { useForm } from '@pyreon/form'\nexport function F() { const { register } = useForm({}); return <input id="e" {...register('e')} /> }`,
+      'a.tsx',
+    )
+    expect(destructured.diagnostics.length).toBe(1)
+  })
+
+  it('pyreon/no-id-with-register-spread: react-hook-form (a compat project) is not reported', () => {
+    for (const body of ['const { register } = useForm(); return <input id="email" {...register(\'email\')} />', 'const form = useForm(); return <input id="email" {...form.register(\'email\')} />']) {
+      const result = lintWith(
+        'pyreon/no-id-with-register-spread',
+        `import { useForm } from 'react-hook-form'\nexport function F() { ${body} }`,
+        'a.tsx',
+      )
+      expect(result.diagnostics.length).toBe(0)
+    }
+  })
+
   it('pyreon/prefer-field-array: flags signal([]) in form files', () => {
     const result = lintWith(
       'pyreon/prefer-field-array',

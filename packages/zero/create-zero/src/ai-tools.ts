@@ -50,6 +50,13 @@ function installedPackages(config: ProjectConfig): Set<string> {
   return new Set([...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.devDependencies ?? {})])
 }
 
+/** What `doctor` is for: in a compat project the React-style code it reports is the code compat mode runs. */
+function doctorUse(compat: CompatMode | undefined): string {
+  return compat === undefined
+    ? 'project-wide check for React patterns, Pyreon misuse and config problems'
+    : 'project-wide check for Pyreon misuse and config problems (the framework-style code it also reports is what compat mode runs)'
+}
+
 /** The compat framework of a `--compat` project, or undefined for a Pyreon one. */
 function compatMode(config: ProjectConfig): CompatMode | undefined {
   return config.compat === 'none' ? undefined : config.compat
@@ -74,7 +81,7 @@ export function renderPrinciples(config: ProjectConfig, layout?: MonorepoLayout)
 
 - \`${runScript(pm, 'dev')}\` — dev server with hot reload
 - \`${runScript(pm, 'build')}\` / \`${runScript(pm, 'preview')}\` — production build, and serving it
-- \`${runScript(pm, 'doctor')}\` — project-wide check for React patterns, Pyreon misuse and config problems`)
+- \`${runScript(pm, 'doctor')}\` — ${doctorUse(compat)}`)
 
   return sections.join('\n\n')
 }

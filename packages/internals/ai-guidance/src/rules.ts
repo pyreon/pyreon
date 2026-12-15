@@ -225,9 +225,11 @@ export default function Post() {
   {
     text: 'Use `useEventListener` / `useClickOutside` from `@pyreon/hooks` instead of `addEventListener`: the hook removes the listener when the component unmounts.',
     requires: '@pyreon/hooks',
+    // In a compat project `useEffect` + `addEventListener` is the framework's own idiom.
+    compat: false,
   },
   {
-    text: 'Hot reload keeps the value of top-level `const` / `let x = signal(…)` (and Plain Mode `let x = state(…)`) in components (`.tsx`, `.jsx`, `.pyreon`) and in your app\'s `.ts` / `.js` modules, such as stores, that import `signal` from a Pyreon package. State created inside a component resets when its module is edited, and so do signals in tests, config files and dependencies.',
+    text: 'Hot reload keeps the value of every top-level `const` / `let` declared with `signal(…)` (typed or not, several per statement; Plain Mode `let x = state(…)` too), in components (`.tsx`, `.jsx`, `.pyreon`) and in your app\'s `.ts` / `.js` modules, such as stores, that import `signal` from a Pyreon package. These reset when their module is edited: a signal inside an object (`const cart = { items: signal([]) }`; declare `const cartItems = signal([])` at the top level to keep it), state created inside a component or function, and signals in tests, config files and dependencies.',
     compat: false,
   },
 ]

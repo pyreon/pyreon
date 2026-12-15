@@ -164,7 +164,8 @@ describe('create-zero AI instruction files', () => {
   it.each(['react', 'preact', 'vue', 'solid'] as const)(
     '--compat %s: guidance describes compat mode, not "no React hooks", and makes no hot-reload promise',
     async (compat) => {
-      const read = await scaffoldWith({ compat })
+      // With `@pyreon/hooks` installed, which a Pyreon project would be told to use.
+      const read = await scaffoldWith({ compat, features: ['hooks'] })
       for (const file of ['AGENTS.md', '.cursor/rules/pyreon.md', '.github/copilot-instructions.md']) {
         const body = read(file)
         expect(body, file).toContain(renderCompatRules(compat))
@@ -174,6 +175,9 @@ describe('create-zero AI instruction files', () => {
         expect(body, file).not.toContain('Hot reload keeps')
         expect(body, file).not.toContain('(not `className`)')
         expect(body, file).toContain('nativeCompat(Component)')
+        // `useEffect` + `addEventListener` is the framework's own idiom there.
+        expect(body, file).not.toContain('instead of `addEventListener`')
+        expect(body, file).not.toContain('check for React patterns')
         // The rules that hold in compat mode are still there.
         expect(body, file).toContain('throw notFound()')
         expect(body, file).not.toContain('{{')
