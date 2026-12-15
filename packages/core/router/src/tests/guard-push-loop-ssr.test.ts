@@ -26,8 +26,10 @@ function loopRoutes(holder: { router: Router | null; calls: number }, async: boo
       if (async) await Promise.resolve()
       if (++holder.calls > LIMIT) return true
       void holder.router!.push(target)
+
       return false
     }
+
   return [
     { path: '/', component: Page },
     { path: '/a', component: Page, beforeEnter: pushTo('/b'), serverLoader: async () => ({ secret: 'A' }) },

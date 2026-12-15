@@ -21,11 +21,13 @@ const settle = (ms = 20) => new Promise<void>((r) => setTimeout(r, ms))
 
 let warn: ReturnType<typeof vi.spyOn>
 let error: ReturnType<typeof vi.spyOn>
+
 beforeEach(() => {
   window.history.replaceState(null, '', '/')
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
   error = vi.spyOn(console, 'error').mockImplementation(() => {})
 })
+
 afterEach(() => {
   warn.mockRestore()
   error.mockRestore()
@@ -37,6 +39,7 @@ function mountView(router: Router): HTMLElement {
   const el = document.createElement('div')
   document.body.appendChild(el)
   mount(h(RouterProvider, { router }, h(RouterView, null)), el)
+
   return el
 }
 

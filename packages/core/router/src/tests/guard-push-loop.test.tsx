@@ -47,6 +47,7 @@ function pusher(
     void holder.router![kind](target)
     return false
   }
+
   return async
     ? async () => {
         await Promise.resolve()
@@ -61,14 +62,17 @@ function loop(build: (holder: { router: Router | null; calls: number }) => Route
   const onError = vi.fn()
   const router = createRouter({ routes: build(holder), mode: 'history', onError })
   holder.router = router
+
   return { router, calls: () => holder.calls, onError }
 }
 
 let warn: ReturnType<typeof vi.spyOn>
+
 beforeEach(() => {
   window.history.replaceState(null, '', '/')
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
+
 afterEach(() => {
   warn.mockRestore()
   setActiveRouter(null)
@@ -121,6 +125,7 @@ describe('#5112: navigations started from a guard inherit the redirect depth', (
         void holder.router!.push('/b')
         return false
       }
+
       return [
         { path: '/', component: Page },
         { path: '/a', component: Page, middleware: mw },
@@ -195,6 +200,7 @@ describe('#5112: a navigation the user starts during a guard starts its own coun
     routes.push({ path: '/r10', component: Page, beforeEnter: () => gate })
     const onError = vi.fn()
     const router = createRouter({ routes, mode: 'history', onError })
+
     return { router, release, onError }
   }
 

@@ -24,6 +24,7 @@ function loopingRouter(): { router: Router; calls: () => number } {
       void holder.router!.push(target)
       return false
     }
+  // pyreon-lint-disable-next-line pyreon/no-missing-fallback -- a test fixture: only the looping routes matter
   const routes: RouteRecord[] = [
     { path: '/', component: Page },
     { path: '/a', component: Page, beforeEnter: pushTo('/b') },
@@ -31,6 +32,7 @@ function loopingRouter(): { router: Router; calls: () => number } {
   ]
   const router = createRouter({ routes, url: '/a', mode: 'history' })
   holder.router = router
+
   return { router, calls: () => holder.calls }
 }
 

@@ -24,6 +24,7 @@ import { setActiveRouter } from '../router'
 import type { RouteRecord, RouterInstance } from '../types'
 
 const Page = () => null
+
 const routes: RouteRecord[] = [
   { path: '/', component: Page },
   { path: '/about', component: Page },
@@ -39,8 +40,10 @@ function setup(mode: 'history' | 'hash' = 'history'): {
     const el = document.createElement('div')
     document.body.appendChild(el)
     mount(h(RouterProvider, { router }, h(RouterLink, props, 'Go')), el)
+
     return el.querySelector('a')!
   }
+
   return { router, link }
 }
 
@@ -111,6 +114,7 @@ describe('RouterLink — replace vs push', () => {
       calls.push(replace ? 'replace' : 'push')
       return real(path, replace, options)
     }
+
     return calls
   }
 

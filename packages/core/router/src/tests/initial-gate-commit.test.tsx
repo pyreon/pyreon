@@ -27,13 +27,16 @@ function recordRoutes(router: Router): Array<{ path: string; title: unknown; mat
     const r: ResolvedRoute = router.currentRoute()
     seen.push({ path: r.path, title: r.meta.title, matched: r.matched.length })
   })
+
   return seen
 }
 
 let warn: ReturnType<typeof vi.spyOn>
+
 beforeEach(() => {
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
+
 afterEach(() => {
   warn.mockRestore()
   setActiveRouter(null)
@@ -58,6 +61,7 @@ describe('#5108: a guarded layout never renders before its guard redirect', () =
         children: [{ path: 'users', component: lazy(async () => () => h('p', null, 'leaf')) }],
       },
     ]
+
     return { renders, routes }
   }
 
@@ -104,6 +108,7 @@ describe('#5108: a guarded layout never renders before its guard redirect', () =
       effect(() => {
         titles.push(route().meta.title)
       })
+
       return h('div', null, h(RouterView, null))
     }
     const el = document.createElement('div')
