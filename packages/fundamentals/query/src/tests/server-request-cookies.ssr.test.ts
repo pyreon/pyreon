@@ -52,6 +52,7 @@ const LateWho: ComponentFn = (async () => {
   await sleep(5)
   return h(Who, null)
 }) as unknown as ComponentFn
+
 const LatePage: ComponentFn = () => h(Suspense, { fallback: h('i', null, 'wait') }, h(LateWho, null))
 
 /** Reads nothing of the visitor: stays cacheable (no over-marking). */
@@ -63,6 +64,7 @@ const routes = [
   { path: '/late', component: LatePage },
   { path: '/static', component: Static },
 ]
+
 const App = () => h(RouterView, null)
 
 /** A visitor with cookies (`who` omitted: a visitor with no `who` cookie). */
@@ -94,6 +96,7 @@ const ENTRIES = {
   'createISRHandler(zero ssr)': () =>
     createISRHandler(createServer({ routes, config: { mode: 'ssr', ssr: { mode: 'string' } } }), { revalidate: 60 }),
 } as const
+
 type Entry = keyof typeof ENTRIES
 
 afterEach(() => {

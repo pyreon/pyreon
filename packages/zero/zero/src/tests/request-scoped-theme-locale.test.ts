@@ -44,6 +44,7 @@ const ENTRIES = {
   'zero ssr string': () => createServer({ routes, config: { mode: 'ssr', ssr: { mode: 'string' } } }),
   'zero ssr stream': () => createServer({ routes, config: { mode: 'ssr', ssr: { mode: 'stream' } } }),
 } as const
+
 type Entry = keyof typeof ENTRIES
 
 function visit(headers: Record<string, string>): Request {
