@@ -37,6 +37,13 @@
  *                      through a prop. A one-off look is a named
  *                      `.multiple()` modifier (`<Card multiple="look" />`);
  *                      `css` is the escape hatch for a selector or at-rule.
+ *  - `register-spread-with-id` — a JSX element that spreads a form
+ *                      `register(…)` result AND sets `id`, in either order.
+ *                      `register()` returns its own `id`, which
+ *                      `labelProps()` / `errorProps()` pair with: after the
+ *                      spread the generated id wins and `<label for>` points
+ *                      at nothing; before it, the label and error ids point
+ *                      at an id the input no longer has. Use `labelProps`.
  *  - `on-click-undefined` — `onClick={undefined}` explicitly; the runtime
  *                       used to crash on this pattern. Omit the prop.
  *  - `signal-write-as-call` — `sig(value)` is a no-op read that ignores
@@ -159,6 +166,7 @@ export type PyreonDiagnosticCode =
   | 'plain-mode'
   | 'for-stale-item-field'
   | 'css-prop-on-component'
+  | 'register-spread-with-id'
 
 export interface PyreonDiagnostic {
   /** Machine-readable code for filtering + programmatic handling */
@@ -741,6 +749,55 @@ function detectOnClickUndefined(ctx: DetectContext, node: ts.JsxAttribute): void
     getNodeText(ctx, node),
     `/* omit ${attrName} when the handler is not defined */`,
     // No `migrate_pyreon` tool yet — claiming fixable would mislead.
+    false,
+  )
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Pattern: register-spread-with-id (an author id beside a form register spread)
+// ═══════════════════════════════════════════════════════════════════════════════
+
+/** `{...form.register('x')}` / `{...register('x')}`: the spread's register call, or undefined. */
+function registerSpreadCall(expr: ts.Expression): ts.CallExpression | undefined {
+  if (!ts.isCallExpression(expr)) return undefined
+  const callee = expr.expression
+  const name = ts.isPropertyAccessExpression(callee)
+    ? callee.name.text
+    : ts.isIdentifier(callee)
+      ? callee.text
+      : undefined
+
+  return name === 'register' ? expr : undefined
+}
+
+function detectRegisterSpreadWithId(
+  ctx: DetectContext,
+  node: ts.JsxOpeningElement | ts.JsxSelfClosingElement,
+): void {
+  let spread: ts.CallExpression | undefined
+  let idAttr: ts.JsxAttribute | undefined
+  for (const prop of node.attributes.properties) {
+    if (ts.isJsxSpreadAttribute(prop)) spread ??= registerSpreadCall(prop.expression)
+    else if (ts.isJsxAttribute(prop) && ts.isIdentifier(prop.name) && prop.name.text === 'id') idAttr = prop
+  }
+  if (!spread || !idAttr) return
+  const field = spread.arguments[0] ? getNodeText(ctx, spread.arguments[0]) : "'field'"
+  const form = ts.isPropertyAccessExpression(spread.expression)
+    ? getNodeText(ctx, spread.expression.expression)
+    : 'form'
+  const idFirst = idAttr.pos < spread.pos
+
+  pushDiag(
+    ctx,
+    idAttr,
+    'register-spread-with-id',
+    `\`id\` beside \`{...${getNodeText(ctx, spread)}}\`: \`register()\` returns its own \`id\`, the one \`${form}.labelProps(${field})\` and \`${form}.errorProps(${field})\` pair with. ${
+      idFirst
+        ? 'The spread comes after `id`, so the generated id wins and a `<label for>` naming your id points at nothing (clicking it no longer focuses the field, and screen readers lose the label).'
+        : 'Your `id` comes after the spread, so the field no longer has the id that `labelProps().for` and the error\'s `aria-describedby` point at.'
+    } Drop \`id\` and label the field with \`<label {...${form}.labelProps(${field})}>\`.`,
+    getNodeText(ctx, idAttr),
+    `<label {...${form}.labelProps(${field})}>…</label>  /* and no id on the field */`,
     false,
   )
 }
@@ -1702,6 +1759,7 @@ function detectIslandNeverWithRegistry(ctx: DetectContext, node: ts.CallExpressi
 function visitNode(ctx: DetectContext, node: ts.Node): void {
   if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
     detectForKeying(ctx, node)
+    detectRegisterSpreadWithId(ctx, node)
   }
   if (
     ts.isArrowFunction(node) ||
@@ -1863,60 +1921,73 @@ export function detectPyreonPatterns(code: string, filename = 'input.tsx'): Pyre
   return filterSuppressed(ctx.diagnostics, code, 'pyreon-patterns')
 }
 
+/**
+ * The pre-filter's single-pattern tests: a file matching any of them is worth
+ * the AST walk. Every quantifier is bounded or non-overlapping, so each test
+ * is linear in the file length.
+ */
+const PREFILTER_PATTERNS: readonly RegExp[] = [
+  /\bFor\b[^=]*\beach\s*=/,
+  /\btypeof\s+process\b/,
+  /\.theme\s*\(\s*\{\s*\}\s*\)/,
+  /\b(?:add|remove)EventListener\s*\(/,
+  // Bounded `\w{0,60}` cap on the handler identifier — real `on*`
+  // names are at most ~25 chars (`onPointerLeaveCapture`); 60 leaves
+  // headroom. The unbounded `\w*` form was flagged by CodeQL
+  // `js/polynomial-redos` (alert #65) as polynomial-time on inputs
+  // like `onAAAA…` (long runs of `[A-Z]`): per starting position
+  // the greedy `\w*` consumes O(N) chars before the trailing `=`
+  // fails to match, giving O(N²) overall on N starting positions.
+  // The cap keeps the regex linear regardless of input shape.
+  /on[A-Z]\w{0,60}\s*=\s*\{\s*undefined\s*\}/,
+  // css-prop-on-component: a `css=` JSX attribute anywhere.
+  /\scss\s*=\s*["'{]/,
+  // Bounded `{0,500}` / `{1,500}` quantifiers — this is a pre-filter
+  // scan before the precise AST walker, so losing detector recall on
+  // a pathologically long single-line input is acceptable.
+  /=\s*\(\s*\{[^}]{1,500}\}\s*[:)]/,
+  // props-destructured-body: `const { … } = <ident>` anywhere.
+  /\b(?:const|let|var)\s+\{[^}]{0,500}\}\s*=\s*[A-Za-z_$]/,
+  // signal-write-as-call: `const X = signal(` declaration anywhere
+  /\b(?:signal|computed)\s*[<(]/,
+  // accessor-uncalled-* hook tier + static-early-return hook tier:
+  // `const x = useX(` declaration anywhere. Bounded identifier length —
+  // linear-time, same discipline as the other pre-filter lines.
+  /\bconst\s+[A-Za-z_$][\w$]{0,60}\s*=\s*use[A-Z]\w{0,60}\s*\(/,
+  // static-return-null-conditional + props-early-return-conditional:
+  // `if (...) return` anywhere (the props detector takes any returned value).
+  // `[\s{]*` (single class) instead of `\s*\{?\s*` (overlapping
+  // quantifiers) — the latter is polynomial on long whitespace runs.
+  /\bif\s*\([^)]{1,500}\)[\s{]{0,20}return\b/,
+  // props-object-copy: `Object.assign(` or an object literal with a spread
+  // (`= { ...x`, `({ ...x`, `, ...x }`). Bounded identifier, linear-time.
+  /\bObject\.assign\s*\(|(?:[=(,:?]|\breturn)\s*\{\s*\.\.\.|,\s*\.\.\.\s*[A-Za-z_$][\w$]{0,60}\s*[,}]/,
+  // as-unknown-as-vnodechild
+  /\bas\s+unknown\s+as\s+VNodeChild\b/,
+  // query-options-as-function: a query hook called with an object literal
+  /\b(?:useQuery|useInfiniteQuery|useQueries|useSuspenseQuery)\s*\(\s*\{/,
+]
+
+/** Pre-filter tests whose two halves must both appear in the file. */
+const PREFILTER_PAIRS: ReadonlyArray<readonly [RegExp, RegExp]> = [
+  // date-math-random-id
+  [/\bDate\.now\s*\(/, /\bMath\.random\s*\(/],
+  // register-spread-with-id: a `register(` call and an `id=` attribute.
+  [/\bregister\s*\(/, /\sid\s*=/],
+  // island-never-with-registry-entry: a never-strategy declaration AND a
+  // hydrateIslands call must both appear in the same source for the bug
+  // shape to trigger. The AST walker fast-exits when the never-island set
+  // is empty.
+  [/\bisland\s*\(/, /\bhydrate\s*:\s*['"]never['"]/],
+]
+
 /** Fast regex pre-filter — returns true if the code is worth a full AST walk. */
 export function hasPyreonPatterns(code: string): boolean {
   return (
     // charts-legacy-import: any `@pyreon/charts` import (the planner decides).
     code.includes('@pyreon/charts') ||
-    /\bFor\b[^=]*\beach\s*=/.test(code) ||
-    /\btypeof\s+process\b/.test(code) ||
-    /\.theme\s*\(\s*\{\s*\}\s*\)/.test(code) ||
-    /\b(?:add|remove)EventListener\s*\(/.test(code) ||
-    (/\bDate\.now\s*\(/.test(code) && /\bMath\.random\s*\(/.test(code)) ||
-    // Bounded `\w{0,60}` cap on the handler identifier — real `on*`
-    // names are at most ~25 chars (`onPointerLeaveCapture`); 60 leaves
-    // headroom. The unbounded `\w*` form was flagged by CodeQL
-    // `js/polynomial-redos` (alert #65) as polynomial-time on inputs
-    // like `onAAAA…` (long runs of `[A-Z]`): per starting position
-    // the greedy `\w*` consumes O(N) chars before the trailing `=`
-    // fails to match, giving O(N²) overall on N starting positions.
-    // The cap keeps the regex linear regardless of input shape.
-    /on[A-Z]\w{0,60}\s*=\s*\{\s*undefined\s*\}/.test(code) ||
-    // css-prop-on-component: a `css=` JSX attribute anywhere.
-    /\scss\s*=\s*["'{]/.test(code) ||
-    // Bounded `{0,500}` / `{1,500}` quantifiers — this is a pre-filter
-    // scan before the precise AST walker, so losing detector recall on
-    // a pathologically long single-line input is acceptable.
-    /=\s*\(\s*\{[^}]{1,500}\}\s*[:)]/.test(code) ||
-    // props-destructured-body: `const { … } = <ident>` anywhere.
-    /\b(?:const|let|var)\s+\{[^}]{0,500}\}\s*=\s*[A-Za-z_$]/.test(code) ||
-    // signal-write-as-call: `const X = signal(` declaration anywhere
-    /\b(?:signal|computed)\s*[<(]/.test(code) ||
-    // accessor-uncalled-* hook tier + static-early-return hook tier:
-    // `const x = useX(` declaration anywhere. Bounded identifier length —
-    // linear-time, same discipline as the other pre-filter lines.
-    /\bconst\s+[A-Za-z_$][\w$]{0,60}\s*=\s*use[A-Z]\w{0,60}\s*\(/.test(code) ||
-    // static-return-null-conditional + props-early-return-conditional:
-    // `if (...) return` anywhere (the props detector takes any returned value).
-    // `[\s{]*` (single class) instead of `\s*\{?\s*` (overlapping
-    // quantifiers) — the latter is polynomial on long whitespace runs.
-    /\bif\s*\([^)]{1,500}\)[\s{]{0,20}return\b/.test(code) ||
-    // props-object-copy: `Object.assign(` or an object literal with a spread
-    // (`= { ...x`, `({ ...x`, `, ...x }`). Bounded identifier, linear-time.
-    /\bObject\.assign\s*\(|(?:[=(,:?]|\breturn)\s*\{\s*\.\.\.|,\s*\.\.\.\s*[A-Za-z_$][\w$]{0,60}\s*[,}]/.test(
-      code,
-    ) ||
-    // as-unknown-as-vnodechild
-    /\bas\s+unknown\s+as\s+VNodeChild\b/.test(code) ||
-    // query-options-as-function: a query hook called with an object literal
-    /\b(?:useQuery|useInfiniteQuery|useQueries|useSuspenseQuery)\s*\(\s*\{/.test(
-      code,
-    ) ||
-    // island-never-with-registry-entry: a never-strategy declaration AND a
-    // hydrateIslands call must both appear in the same source for the bug
-    // shape to trigger. Pre-filter on EITHER half — the AST walker fast-
-    // exits when the never-island set is empty.
-    (/\bisland\s*\(/.test(code) && /\bhydrate\s*:\s*['"]never['"]/.test(code)) ||
+    PREFILTER_PATTERNS.some((re) => re.test(code)) ||
+    PREFILTER_PAIRS.some(([a, b]) => a.test(code) && b.test(code)) ||
     // plain-mode: the Plain Mode footgun detectors run only on a Plain Mode
     // module — the same test the compiler uses to enter its plain pre-pass.
     detectPlain(code)

@@ -1417,6 +1417,8 @@ function LoginForm() {
 }
 ```
 
+Do not give a registered field an `id` of your own (`<input id="email" {...form.register('email')} />`). `register()` returns the field's `id`, the one `labelProps()` and `errorProps()` pair with, so in either order one side points at nothing: with the spread last, a hand-written `<label for="email">` no longer focuses the field; with your `id` last, the label and the error's `aria-describedby` do not. Label the field with `labelProps()` as above. The MCP `validate` tool reports it as `register-spread-with-id`, and `@pyreon/lint` as `pyreon/no-id-with-register-spread` (in `recommended`).
+
 ### Registration Form with Async Validation
 
 ```tsx

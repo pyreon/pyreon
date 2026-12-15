@@ -5,8 +5,10 @@ import {
   mcpJson,
   mcpServerCommand,
   type PackageManager,
+  renderCompatRules,
   renderCoreRules,
   renderMcpInstructions,
+  renderStance,
   renderToolsSection,
   renderWebAppRules,
   runScript,
@@ -76,8 +78,8 @@ describe('rendered guidance', () => {
     const all = [renderCoreRules(), renderWebAppRules(), renderToolsSection()].join('\n')
     expect(all).not.toMatch(/children as function/i)
     expect(all).not.toMatch(/preserve across reload/i)
-    expect(all).toContain('`.ts` / `.js` files that import `@pyreon/core/plain`')
-    expect(all).toContain('Signals in other `.ts` modules, and state created inside a component, reset')
+    expect(all).toContain('your app\'s `.ts` / `.js` modules, such as stores')
+    expect(all).toContain('State created inside a component resets when its module is edited')
     expect(all).toContain('the one place children are a function')
   })
 
@@ -88,6 +90,28 @@ describe('rendered guidance', () => {
     expect(all).toContain('`useLoaderData()` returns an **accessor**')
     expect(all).toContain('@pyreon/core/plain') // Plain Mode
     expect(all).toContain('`validate`') // the MCP tools
+  })
+
+  // #5099: a `--compat` project runs its framework's code on Pyreon.
+  it('compat: the stance, the compat section, and no rule compat mode makes untrue', () => {
+    expect(renderStance()).toBe('It is not React — follow the rules below rather than React habits.')
+    for (const compat of ['react', 'preact', 'vue', 'solid'] as const) {
+      expect(renderStance(compat)).toContain(`\`@pyreon/${compat}-compat\``)
+      const section = renderCompatRules(compat)
+      expect(section).toContain('nativeCompat(Component)')
+      expect(section).toContain('`{count}` updates, `{count()}` is read once')
+      expect(section).not.toContain('do not exist')
+      const web = renderWebAppRules(undefined, compat)
+      expect(web).not.toContain('(not `className`)')
+      expect(web).not.toContain('Hot reload keeps')
+      expect(web).toContain('throw notFound()')
+    }
+    expect(renderCompatRules('react')).toContain('`useState`')
+    expect(renderCompatRules('vue')).toContain('`ref`')
+    expect(renderCompatRules('react')).toContain('`className` and `htmlFor` work')
+    expect(renderCompatRules('solid')).toContain('Write `class` and `for`')
+    expect(renderToolsSection('react')).toContain('That code is fine here')
+    expect(renderToolsSection('vue')).toBe(renderToolsSection())
   })
 
   it('leaves out a rule that imports from a package the project does not install', () => {

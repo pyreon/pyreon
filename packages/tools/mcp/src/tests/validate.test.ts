@@ -54,6 +54,27 @@ describe('MCP validate — merged detector surface', () => {
     expect(codes).toEqual(['props-early-return-conditional', 'props-object-copy'])
   })
 
+  // #5098: the docs login example shape. `register()` returns its own id, so
+  // the label's `for` pointed at nothing; validate now says so.
+  it('flags an id beside a form register() spread, in either order', () => {
+    const code = `
+      import { useForm } from '@pyreon/form'
+      export function Login() {
+        const form = useForm({ initialValues: { email: '', password: '' }, onSubmit: () => {} })
+        return (
+          <form>
+            <label for="email">Email</label>
+            <input id="email" type="email" {...form.register('email')} />
+            <input {...form.register('password')} id="password" type="password" />
+          </form>
+        )
+      }
+    `
+    const hits = detectPyreonPatterns(code).filter((d) => d.code === 'register-spread-with-id')
+    expect(hits.map((d) => d.current)).toEqual(['id="email"', 'id="password"'])
+    expect(hits[0]!.suggested).toContain("form.labelProps('email')")
+  })
+
   it('does not double-flag anything between the two detectors', () => {
     // Both detectors know about className — but it belongs to the
     // React detector (coming-from-React mistake). The Pyreon detector

@@ -2,7 +2,7 @@
 
 > **Status: Stable.** Covered by the [semver policy](https://pyreon.dev/docs/stability-and-direction).
 
-Pyreon-specific linter — 144 rules across 26 categories, CLI + LSP + programmatic API.
+Pyreon-specific linter — 145 rules across 26 categories, CLI + LSP + programmatic API.
 
 `@pyreon/lint` is a custom linter focused on Pyreon-specific correctness (signals, JSX-as-reactivity, SSR safety, lifecycle, architecture) — complementary to oxlint, not a replacement. Powered by `oxc-parser` for fast AST traversal with an FNV-1a-hashed AST cache for repeat runs. Ships a `pyreon-lint` CLI, a `lint()` programmatic API, a `--lsp` LSP server for IDE inlay hints + diagnostics, and `.pyreonlintrc.json` config files with per-rule options. Opt-in best-practice rules (frontend a11y/CLS, library-scoped query/rx/i18n/storage/form/router) auto-gate on the project's `package.json` deps — a project that doesn't use `@pyreon/query` never sees query rules.
 
@@ -83,7 +83,7 @@ ESLint-style tuple form: `[severity, options]`. Rules declare their option shape
 | `ssr`           | 5     | `no-window-in-ssr`, `no-private-env-in-client`, `prefer-request-context`   |
 | `architecture`  | 11    | `no-process-dev-gate` (auto-fix), no-circular / no-cross-layer / …         |
 | `store`         | 3     | Provider scope, mutation, duplicate ids                                    |
-| `form`          | 4     | `no-unregistered-field`, `no-submit-without-validation`, …                 |
+| `form`          | 5     | `no-unregistered-field`, `no-submit-without-validation`, …                 |
 | `styling`       | 5     | `prefer-cx`, `no-signal-read-in-attrs-callback` (rocketstyle-gated), …     |
 | `hooks`         | 3     | No raw `addEventListener` / `localStorage` / `setInterval` in hook bodies  |
 | `accessibility` | 3     | Toast / Dialog / Overlay ARIA                                              |

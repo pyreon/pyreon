@@ -7,11 +7,12 @@
  * and the commands follow the package manager the user ran, `AGENTS.md` is
  * on by default and `CLAUDE.md` imports it instead of duplicating it.
  */
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   mcpServerCommand,
+  renderCompatRules,
   renderCoreRules,
   renderToolsSection,
   renderWebAppRules,
@@ -28,7 +29,7 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 
-async function scaffoldWith(overrides: Partial<ProjectConfig>): Promise<(path: string) => string> {
+async function scaffoldIn(overrides: Partial<ProjectConfig>): Promise<{ dir: string; read: (path: string) => string }> {
   const dir = mkdtempSync(join(tmpdir(), 'cz-ai-'))
   dirs.push(dir)
   await scaffold({
@@ -47,8 +48,14 @@ async function scaffoldWith(overrides: Partial<ProjectConfig>): Promise<(path: s
     ...overrides,
   })
 
-  return (path) => readFileSync(join(dir, path), 'utf8')
+  return { dir, read: (path) => readFileSync(join(dir, path), 'utf8') }
 }
+
+async function scaffoldWith(overrides: Partial<ProjectConfig>): Promise<(path: string) => string> {
+  return (await scaffoldIn(overrides)).read
+}
+
+const AI_FILES = ['.mcp.json', 'AGENTS.md', 'CLAUDE.md', '.cursor/rules/pyreon.md', '.github/copilot-instructions.md']
 
 describe('create-zero AI instruction files', () => {
   it('every instruction file carries the shared rules verbatim (no second copy to drift)', async () => {
@@ -110,10 +117,78 @@ describe('create-zero AI instruction files', () => {
     expect(JSON.parse((await scaffoldWith({}))('.mcp.json')).mcpServers.pyreon.command).toBe('npx')
   })
 
-  it('the monorepo template always names bun (its root scripts need it)', async () => {
-    const read = await scaffoldWith({ template: 'monorepo', packageManager: 'npm' })
-    expect(JSON.parse(read('apps/web/.mcp.json')).mcpServers.pyreon.command).toBe('bunx')
-    expect(read('apps/web/AGENTS.md')).toContain('`bun run dev`')
+  // #5100: assistants read these from the directory they start in, the
+  // repository root; they used to land in `apps/web/` only.
+  it.each(['bun', 'npm', 'pnpm', 'yarn'] as const)(
+    'monorepo (created with %s): the AI files and .mcp.json are at the root, and run @pyreon/mcp from there',
+    async (pm) => {
+      const { dir, read } = await scaffoldIn({ template: 'monorepo', packageManager: pm })
+      for (const file of AI_FILES) {
+        expect(existsSync(join(dir, file)), file).toBe(true)
+        expect(existsSync(join(dir, 'apps/web', file)), `apps/web/${file}`).toBe(false)
+      }
+      // The root scripts call `bun run --filter`, so bun runs the server, and
+      // the root installs it, so `bunx` finds the project's own bin.
+      expect(JSON.parse(read('.mcp.json'))).toEqual({ mcpServers: { pyreon: mcpServerCommand('bun') } })
+      const root = JSON.parse(read('package.json')) as {
+        scripts: Record<string, string>
+        devDependencies?: Record<string, string>
+      }
+      expect(root.devDependencies).toHaveProperty('@pyreon/mcp')
+      expect(JSON.parse(read('apps/web/package.json')).devDependencies).not.toHaveProperty('@pyreon/mcp')
+      // Every command the rules name is a root script.
+      const agents = read('AGENTS.md')
+      const named = [...agents.matchAll(/`(\w+) run ([\w:-]+)`/g)]
+      expect(named.length).toBeGreaterThanOrEqual(4)
+      for (const [, tool, script] of named) {
+        expect(tool).toBe('bun')
+        expect(root.scripts, `script ${script}`).toHaveProperty(script as string)
+      }
+      // It says where the app is, and carries the same rules as a flat app.
+      expect(agents).toContain('The web app is `apps/web/`')
+      expect(agents).toContain('`@demo/ui`')
+      expect(agents).toContain(renderCoreRules())
+      expect(read('CLAUDE.md')).toBe('# CLAUDE.md\n\n@AGENTS.md\n')
+    },
+  )
+
+  it('monorepo without MCP: no .mcp.json and no @pyreon/mcp anywhere', async () => {
+    const { dir, read } = await scaffoldIn({ template: 'monorepo', aiTools: ['agents'] })
+    expect(existsSync(join(dir, '.mcp.json'))).toBe(false)
+    expect(existsSync(join(dir, 'AGENTS.md'))).toBe(true)
+    expect(JSON.parse(read('package.json')).devDependencies).toBeUndefined()
+  })
+
+  // #5099: a compat project's hooks and `className` are real; telling the
+  // assistant otherwise has it rewrite working code.
+  it.each(['react', 'preact', 'vue', 'solid'] as const)(
+    '--compat %s: guidance describes compat mode, not "no React hooks", and makes no hot-reload promise',
+    async (compat) => {
+      const read = await scaffoldWith({ compat })
+      for (const file of ['AGENTS.md', '.cursor/rules/pyreon.md', '.github/copilot-instructions.md']) {
+        const body = read(file)
+        expect(body, file).toContain(renderCompatRules(compat))
+        expect(body, file).toContain(`through \`@pyreon/${compat}-compat\``)
+        expect(body, file).not.toContain('It is not React')
+        expect(body, file).not.toContain('`useRef` do not exist')
+        expect(body, file).not.toContain('Hot reload keeps')
+        expect(body, file).not.toContain('(not `className`)')
+        expect(body, file).toContain('nativeCompat(Component)')
+        // The rules that hold in compat mode are still there.
+        expect(body, file).toContain('throw notFound()')
+        expect(body, file).not.toContain('{{')
+      }
+      const react = compat === 'react' || compat === 'preact'
+      expect(read('AGENTS.md').includes('`className` and `htmlFor` work'), 'className line').toBe(react)
+    },
+  )
+
+  it('a Pyreon project keeps the Pyreon rules, the className rule and the hot-reload rule', async () => {
+    const body = (await scaffoldWith({ compat: 'none' }))('AGENTS.md')
+    expect(body).toContain('It is not React')
+    expect(body).toContain('(not `className`)')
+    expect(body).toContain('Hot reload keeps')
+    expect(body).not.toContain('code on Pyreon')
   })
 
   it('--yes selects MCP, CLAUDE.md and AGENTS.md', async () => {

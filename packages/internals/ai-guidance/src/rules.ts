@@ -33,6 +33,11 @@ export interface GuidanceRule {
   }
   /** Render only when the project installs this package (the rule imports from it). */
   readonly requires?: string
+  /**
+   * `false`: leave the rule out of a `--compat` project, where it is untrue
+   * (compat mode renames `className` itself, and skips the HMR rewrite).
+   */
+  readonly compat?: false
 }
 
 /** Rules that hold in every Pyreon project: web, native, SPA or SSR. */
@@ -182,6 +187,7 @@ export const WEB_APP_RULES: readonly GuidanceRule[] = [
   {
     text: 'JSX uses DOM names: `class` (not `className`), `for` (not `htmlFor`), and `onInput` for per-keystroke updates (`onChange` fires on commit).',
     short: 'class / for, not className / htmlFor',
+    compat: false,
   },
   {
     text: 'Load route data in the route\'s `loader` export, not with `fetch` in `onMount`: the loader runs on the server for SSR and before a client navigation commits, while `onMount` runs only in the browser after an empty first paint. `useLoaderData()` returns an **accessor**: read `data().post`, inside JSX or an effect.',
@@ -221,7 +227,8 @@ export default function Post() {
     requires: '@pyreon/hooks',
   },
   {
-    text: 'Hot reload keeps the value of top-level `const` / `let x = signal(…)` (and Plain Mode `let x = state(…)`) in the files Pyreon compiles: `.tsx`, `.jsx`, `.pyreon`, and `.ts` / `.js` files that import `@pyreon/core/plain`. Signals in other `.ts` modules, and state created inside a component, reset when their module is edited.',
+    text: 'Hot reload keeps the value of top-level `const` / `let x = signal(…)` (and Plain Mode `let x = state(…)`) in components (`.tsx`, `.jsx`, `.pyreon`) and in your app\'s `.ts` / `.js` modules, such as stores, that import `signal` from a Pyreon package. State created inside a component resets when its module is edited, and so do signals in tests, config files and dependencies.',
+    compat: false,
   },
 ]
 

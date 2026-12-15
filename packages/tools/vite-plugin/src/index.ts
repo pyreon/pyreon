@@ -33,7 +33,7 @@
  */
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, join as pathJoin, relative as pathRelative } from 'node:path'
+import { dirname, isAbsolute, join as pathJoin, relative as pathRelative, resolve as pathResolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   _getCompatTarget,
@@ -85,7 +85,7 @@ import { bareSpecifierPackage, externalSpecifier, noExternalMatches, pyreonOptio
 import { serverConditionFor } from './server-condition'
 import { SourceMapChain, type TextEdit } from './source-map-chain'
 import type { CollapseResolver } from './rocketstyle-collapse'
-import { createFilter, defaultClientConditions } from 'vite'
+import { createFilter, defaultClientConditions, normalizePath } from 'vite'
 import type { FilterPattern, Plugin, ViteDevServer } from 'vite'
 
 // Dev-mode counter sink — see packages/internals/perf-harness for contract.
@@ -1205,10 +1205,38 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // file (created later, outside the walked root) — so a `.ts` module's
       // exported signals are registered every time it is transformed, the
       // same way a `.tsx` one's are. Cheap: two regexes per module.
-      if (ext === '.ts' || ext === '.mts' || ext === '.js' || ext === '.mjs')
-        scanSignalExports(code, normalizeModuleId(id), signalExportRegistry)
-      if (ext !== '.tsx' && ext !== '.jsx' && ext !== '.pyreon' && !isPlainTs)
+      const isScript = ext === '.ts' || ext === '.mts' || ext === '.js' || ext === '.mjs'
+      if (isScript) scanSignalExports(code, normalizeModuleId(id), signalExportRegistry)
+      if (ext !== '.tsx' && ext !== '.jsx' && ext !== '.pyreon' && !isPlainTs) {
+        // ── Dev: keep a script module's top-level signals across hot reload ──
+        // A store in `src/stores/app.ts` is the state a developer most
+        // expects an edit to keep, and it never reaches the JSX compile
+        // below, where `.tsx` modules get the same rewrite (#5097). Only app
+        // modules that import `signal` from a Pyreon package and declare one
+        // at the top level: `includes` is the whole cost for every other
+        // file. The footer self-accepts, so the module's `dispose` runs and
+        // saves the values, then invalidates, so every importer re-executes
+        // against the new module and no importer keeps the old signal.
+        if (
+          isScript &&
+          !isBuild &&
+          !compat &&
+          code.includes('signal') &&
+          PYREON_SIGNAL_IMPORT_RE.test(code) &&
+          isAppScriptModule(id, projectRoot)
+        ) {
+          const hmr = hmrEdits(code, id, { signalsOnly: true })
+          if (hmr) {
+            const chain = new SourceMapChain(code, id, hookInput)
+            chain.edit(hmr.edits)
+            chain.append(hmr.footer)
+
+            return { code: chain.code, map: chain.map() }
+          }
+        }
+
         return folded ? { code, map: null } : undefined
+      }
 
       // In compat mode, skip Pyreon's reactive JSX transform but apply
       // attribute renames (className → class, htmlFor → for) so source code
@@ -1917,20 +1945,56 @@ function signalNameEdits(
 }
 
 /**
+ * An import of `signal` (not renamed) from a Pyreon package. A script module
+ * calling some other library's `signal` must not be rewritten: the HMR
+ * runtime passes it an options argument and reads `.peek()`.
+ */
+const PYREON_SIGNAL_IMPORT_RE =
+  /import\s*(?:type\s+)?\{[^}]*\bsignal\b(?!\s+as\b)[^}]*\}\s*from\s*['"]@pyreon\/[\w-]+(?:\/[\w-]+)*['"]/
+
+/**
+ * A script module of the app itself, whose top-level signals hot reload keeps:
+ * inside the Vite root and not a dependency (framework packages are one or
+ * the other), not a test, and not a config file (those run in Node, not in
+ * the module graph that HMR updates).
+ */
+function isAppScriptModule(id: string, root: string): boolean {
+  const file = id.split('?')[0]!
+  const base = file.slice(file.lastIndexOf('/') + 1)
+  const rootDir = `${normalizePath(pathResolve(root || process.cwd()))}/`
+
+  return (
+    file.startsWith(rootDir) &&
+    !file.includes('/node_modules/') &&
+    !file.includes('/__tests__/') &&
+    !file.includes('/tests/') &&
+    !/\.(?:test|spec|config|d)\.[cm]?[jt]s$/.test(base)
+  )
+}
+
+/**
  * The HMR rewrite of `code`: edits for module-scope signals plus a footer to
  * append, or `null` when the module needs no HMR wiring.
  */
-function hmrEdits(code: string, moduleId: string): { edits: TextEdit[]; footer: string } | null {
+function hmrEdits(
+  code: string,
+  moduleId: string,
+  options?: { signalsOnly?: boolean },
+): { edits: TextEdit[]; footer: string } | null {
   // `includes` first — the regex needs the literal `signal` and scans line by line.
   const hasSignals = code.includes('signal') && SIGNAL_PREFIX_RE.test(code)
   SIGNAL_PREFIX_RE.lastIndex = 0
 
-  const hasComponentExport = EXPORT_COMPONENT_RE.test(code)
-
-  // Only inject HMR if the module exports components or has module-scope signals
-  if (!hasComponentExport && !hasSignals) return null
-
   const edits = hasSignals ? rewriteSignalEdits(code, moduleId) : []
+  // A script module (no components) is wired only for a top-level signal:
+  // its `export const API_URL` is not a component, and a signal inside a
+  // function is not module state.
+  if (options?.signalsOnly) {
+    if (edits.length === 0) return null
+  } else if (!hasSignals && !EXPORT_COMPONENT_RE.test(code)) {
+    // Only inject HMR if the module exports components or has module-scope signals
+    return null
+  }
 
   // Build the HMR footer
   const escapedId = JSON.stringify(moduleId)

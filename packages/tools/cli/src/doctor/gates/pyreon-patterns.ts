@@ -54,7 +54,8 @@ export interface PyreonPatternsGateOptions {
  * (flags `addEventListener`), `query-options-as-function`,
  * `css-prop-on-component` (`pyreon/prefer-style-modifier` + `pyreon/no-raw-css-string`,
  * which gate on the project declaring `@pyreon/elements`, so an Emotion `css`
- * prop is not reported). NOT included:
+ * prop is not reported), `register-spread-with-id`
+ * (`pyreon/no-id-with-register-spread`, the same JSX shape). NOT included:
  * `raw-remove-event-listener` — `no-raw-addeventlistener` is ADD-only, so
  * pyreon-patterns is the SOLE catcher for `removeEventListener` (skipping it
  * would be a silent miss). It's kept, but with the SAME framework-layer
@@ -66,6 +67,7 @@ const LINT_OWNED_CODES = new Set<string>([
   'raw-add-event-listener',
   'query-options-as-function',
   'css-prop-on-component',
+  'register-spread-with-id',
 ])
 
 /** Codes kept here but needing the framework-layer exemptions of a lint rule. */

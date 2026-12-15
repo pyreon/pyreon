@@ -253,6 +253,14 @@ A JSX-child render callback (`<For each={rows}>{(row) => <td>{row.id}</td>}</For
 
 ---
 
+### An `id` beside a form `register()` spread
+
+`<input id="email" {...form.register('email')} />`. `register()` returns its own `id`, which `labelProps()` / `errorProps()` pair with, so in either order one side points at nothing (spread last: your `<label for>`; `id` last: `labelProps().for` and the error's `aria-describedby`). No runtime warning is possible on a spread. Drop the `id` and label with `<label {...form.labelProps('email')}>`. Lint: `pyreon/no-id-with-register-spread`.
+
+**Detected by:** `register-spread-with-id` — surfaced by `@pyreon/lint` / `pyreon doctor` / MCP `validate`.
+
+---
+
 ### Boolean ARIA-state attributes
 
 Emit ARIA state as the strings `'true'`/`'false'` (or `'mixed'`), never booleans: `aria-checked={checked() ? 'true' : 'false'}`; for optional state use `x ? 'true' : undefined`.

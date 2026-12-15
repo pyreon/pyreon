@@ -247,8 +247,16 @@ function generateMonorepoRootPackageJson(config: ProjectConfig): string {
       dev: "bun run --filter='web' dev",
       build: "bun run --filter='web' build",
       preview: "bun run --filter='web' preview",
+      doctor: "bun run --filter='web' doctor",
       typecheck: "bun run --filter='*' typecheck",
     },
+    // The root `.mcp.json` runs `bunx @pyreon/mcp` from the root, so the bin
+    // must be installed there (Bun's isolated workspace installs do not
+    // expose a workspace's bins at the root, and `bunx` would otherwise
+    // download whatever version npm has).
+    ...(config.aiTools.includes('mcp')
+      ? { devDependencies: { '@pyreon/mcp': pyreonVersion('@pyreon/mcp') } }
+      : {}),
   }
 
   return `${JSON.stringify(pkg, null, 2)}\n`

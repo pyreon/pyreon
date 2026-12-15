@@ -679,7 +679,7 @@ The plugin hands the callback the namespace **Vite passes in**, not a re-run of 
 
 **Automatic full-reload fallback:** when the edit is outside the active route tree (a nested non-route component, an unrelated route, a signal-only module) or no coordinator is registered (a plain `@pyreon/runtime-dom` app, or a module loaded before any router mounted), `__pyreon_hmr_swap__` returns falsy and the callback calls `import.meta.hot.invalidate()` — Vite then propagates and triggers an automatic full reload. Either way, you never refresh by hand.
 
-HMR is only injected for modules that export a component-like function (uppercase-first-letter convention) or have module-scope `signal()` calls — pure utility modules are left untouched.
+HMR is only injected for modules that export a component-like function (uppercase-first-letter convention) or have module-scope `signal()` calls — pure utility modules are left untouched. Your app's `.ts` / `.mts` / `.js` / `.mjs` modules (stores) get it only for a top-level `signal(…)` whose `signal` is imported from a Pyreon package; dependencies, tests (`*.test.*`, `*.spec.*`, `tests/`, `__tests__/`), config files (`*.config.*`), files outside the Vite root and compat projects are left untouched. Such a module self-accepts so its values are saved, then invalidates, so every module that imports it re-executes against the new module and sees one signal.
 
 ### HMR Client Injection
 
@@ -693,7 +693,7 @@ This happens transparently -- you do not need to add any HMR scripts to your HTM
 
 ### Signal-Preserving HMR
 
-In development mode, the plugin rewrites top-level `signal()` calls to preserve their values across hot module reloads. Without this, every HMR update would reset all signal state to initial values.
+In development mode, the plugin rewrites top-level `signal()` calls to preserve their values across hot module reloads, in components (`.tsx`, `.jsx`, `.pyreon`) and in your app's `.ts` / `.js` stores alike (`export const cart = signal([])` in `src/stores/cart.ts`). Without this, every HMR update would reset all signal state to initial values. State created inside a component is not module state and resets when its module is edited.
 
 **How it works:**
 
