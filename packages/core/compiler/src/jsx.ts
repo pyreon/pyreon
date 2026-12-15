@@ -5665,6 +5665,10 @@ export function transformJSX_JS(
         break
       case 'BlockStatement':
       case 'StaticBlock':
+      // A `namespace` / `module` body is a lexical scope: a `const s =
+      // signal()` declared in it is not in scope after it (Rust: the
+      // `visit_ts_module_block` override).
+      case 'TSModuleBlock':
         stmtNames(node.body)
         break
       case 'SwitchStatement':
