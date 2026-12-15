@@ -21,6 +21,8 @@
 //
 // Cascade-graph invariants are fuzzed in `tests/batch.test.ts`.
 
+import { _t } from './tracking'
+
 /**
  * Batch / drain state as fields of one `const` object, not module-level `let`s:
  * V8 pays a context load plus a TDZ hole check per access to a module `let` and
@@ -333,6 +335,10 @@ function runEffectPass(): void {
  * `_b.d` to 0 in its `finally` regardless of outcome.
  */
 function drainQueuesLocked(): void {
+  // Every run, listener and tier-1 refresh dispatched from here is top-level:
+  // none of them links its reads to whatever was tracking when the write came.
+  const frame = _t.e
+  _t.e = null
   try {
     // Outer loop alternates tier-1 and tier-2 until both queues are empty: an
     // effect can write a signal whose subscribers include `{ equals }` notifies,
@@ -432,6 +438,7 @@ function drainQueuesLocked(): void {
     // visited" and silently skip its run.
     _b.g++
     _b.d = 0
+    _t.e = frame
   }
 }
 

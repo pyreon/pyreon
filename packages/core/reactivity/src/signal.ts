@@ -2,7 +2,7 @@ import { closeInlineBatch, enqueuePendingNotification, isBatching, openInlineBat
 import { _notifyTraceListeners, isTracing } from './debug'
 import { _captureCallerLocation, _rdDirect, _rdRecordFire, _rdRegister } from './reactive-devtools'
 import { _recordSignalWrite } from './reactive-trace'
-import { addSubscriber, notifySubscribers, removeSubscriber, trackSubscriber } from './tracking'
+import { _t, addSubscriber, notifySubscribers, removeSubscriber, trackSubscriber } from './tracking'
 
 // Dev-time counter sink — see packages/internals/perf-harness for contract.
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
@@ -168,10 +168,33 @@ function _set(this: SignalFn<unknown>, newValue: unknown) {
   // No-subscriber fast path: with nothing to notify there is no cascade to
   // drain, and while the batch depth is 0 the pending queues are provably empty, so
   // the whole batch window is skipped. Dominant shape for write-only signals.
-  const _d1 = this._d1
-  const _d = this._d
-  const _s1 = this._s1
-  const _s = this._s
+  deliver(this)
+}
+
+function _update(this: SignalFn<unknown>, fn: (current: unknown) => unknown) {
+  if (process.env.NODE_ENV !== 'production' && this == null) _detached('update')
+  _set.call(this, fn(this._v))
+}
+
+function _trigger(this: SignalFn<unknown>) {
+  if (process.env.NODE_ENV !== 'production' && this == null) _detached('trigger')
+  if (process.env.NODE_ENV !== 'production') _rdRecordFire(this)
+  // The SAME batch-aware notify as `_set`, minus the value write and the
+  // `Object.is` gate. Deliberately DUPLICATED rather than extracted: `_set`'s
+  // inline dispatch is perf-tuned and must stay byte-identical — wrapping it in
+  // a call would tax the hottest write path for a rare escape hatch's benefit.
+  deliver(this)
+}
+
+/**
+ * Deliver a change of `self` (a write or `trigger()`) to its direct updaters and
+ * tracked subscribers. One body for both: they were two identical copies.
+ */
+function deliver(self: SignalFn<unknown>): void {
+  const _d1 = self._d1
+  const _d = self._d
+  const _s1 = self._s1
+  const _s = self._s
   if (_d1 === null && _d === null && _s1 === null && _s === null) return
   // Short-circuit when already inside a batch so we don't wrap redundantly.
   if (isBatching()) {
@@ -194,6 +217,10 @@ function _set(this: SignalFn<unknown>, newValue: unknown) {
     // Cascade writes from a dispatched callback see `isBatching() === true` and
     // are drained by `closeInlineBatch` with the same two-tier flush.
     openInlineBatch()
+    // What runs in place here runs with no tracking frame: a write made while
+    // a run or a computed evaluates must not link the callback's reads to it.
+    const frame = _t.e
+    _t.e = null
     try {
       if (_d1) {
         _d1()
@@ -217,56 +244,7 @@ function _set(this: SignalFn<unknown>, newValue: unknown) {
         }
       } else if (_s) notifySubscribers(_s as Set<() => void>)
     } finally {
-      closeInlineBatch()
-    }
-  }
-}
-
-function _update(this: SignalFn<unknown>, fn: (current: unknown) => unknown) {
-  if (process.env.NODE_ENV !== 'production' && this == null) _detached('update')
-  _set.call(this, fn(this._v))
-}
-
-function _trigger(this: SignalFn<unknown>) {
-  if (process.env.NODE_ENV !== 'production' && this == null) _detached('trigger')
-  if (process.env.NODE_ENV !== 'production') _rdRecordFire(this)
-  // The SAME batch-aware notify as `_set`, minus the value write and the
-  // `Object.is` gate. Deliberately DUPLICATED rather than extracted: `_set`'s
-  // inline dispatch is perf-tuned and must stay byte-identical — wrapping it in
-  // a call would tax the hottest write path for a rare escape hatch's benefit.
-  const _d1 = this._d1
-  const _d = this._d
-  const _s1 = this._s1
-  const _s = this._s
-  if (_d1 === null && _d === null && _s1 === null && _s === null) return
-  if (isBatching()) {
-    if (_d1) enqueuePendingNotification(_d1)
-    else if (_d) notifyDirect(_d)
-    if (_s1) {
-      enqueuePendingNotification(_s1)
-      if (_s) enqueuePendingNotification(_s as () => void)
-    } else if (_s) notifySubscribers(_s as Set<() => void>)
-  } else {
-    openInlineBatch()
-    try {
-      if (_d1) {
-        _d1()
-      } else if (_d) notifyDirect(_d)
-      if (_s1) {
-        // ONE inline subscriber dispatches directly (the historical fast path).
-        // TWO route through the pending queues exactly as a promoted Set does:
-        // the two-tier drain orders a `{ equals }` computed's refresh BEFORE an
-        // effect that reads it, which a direct pair of calls cannot promise,
-        // and it applies the Set path's cap-iteration rule (a listener added
-        // or removed by the first callback is not fired or is skipped now).
-        if (_s === null) {
-          _s1()
-        } else {
-          enqueuePendingNotification(_s1)
-          enqueuePendingNotification(_s as () => void)
-        }
-      } else if (_s) notifySubscribers(_s as Set<() => void>)
-    } finally {
+      _t.e = frame
       closeInlineBatch()
     }
   }
