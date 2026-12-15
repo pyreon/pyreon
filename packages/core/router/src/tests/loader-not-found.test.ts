@@ -95,7 +95,9 @@ describe('loader notFound() — server paths', () => {
   test('runServerLoaders: a serverLoader notFound() → { kind: "notFound" }', async () => {
     const router = make(itemsRoutes('serverLoader'), '/items/9999')
     await expect(runServerLoaders(router, '/items/9999')).resolves.toEqual({ kind: 'notFound' })
-    const ok = await runServerLoaders(router, '/items/1')
+    // One router per path: runServerLoaders runs the guards of the router's
+    // initial navigation, so it refuses a router created at another URL.
+    const ok = await runServerLoaders(make(itemsRoutes('serverLoader'), '/items/1'), '/items/1')
     expect(ok).toEqual({ kind: 'data', data: { 1: { name: 'First' } } })
   })
 

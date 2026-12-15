@@ -2765,14 +2765,56 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
     }),
   },
   {
+    // zero SSG: a guard or route middleware threw notFound() for a path the
+    // build tried to prerender.
+    pattern: /was not prerendered: a guard or route middleware threw notFound\(\)/,
+    diagnose: () => ({
+      cause: 'A guard (or router route middleware) threw notFound() while the SSG build prerendered this path, so no page was written for it. A guard\'s notFound() answers a bare 404 on the server; it never renders a not-found page.',
+      fix: 'To prerender a not-found page, throw notFound() from the route\'s loader instead (it renders the nearest notFoundComponent / _404 inside the layouts). Or leave the path out of getStaticPaths.',
+    }),
+  },
+  {
+    // A guard returned false on the server for a client navigation's data
+    // request: the route's server loader is unreachable by navigation.
+    pattern: /returned false for "([^"\n]*)" on a data request/,
+    diagnose: (m) => ({
+      cause: `A guard (or router route middleware) of ${m[1] ?? "the route"} returned false on the SERVER for a client navigation's /_pyreon/data request, so the endpoint answered 403 and the route's server loader never ran. Usually the guard denies on the server on purpose (\`!isServer && …\`) or reads client-only state that is empty there.`,
+      fix: "A guard that cannot decide on the server must PASS there (`isServer || isAdmin()`); protect the data in the server loader (it receives the request and its cookies) or in route middleware. A guard that can decide on the server reads the request's session through route middleware.",
+      related: 'Router guards run on the initial navigation (Vue Router model)',
+    }),
+  },
+  {
+    // `runServerLoaders(router, path, request, { from })` after an await: the
+    // initial navigation already started with the START route.
+    pattern: /A `from` was passed after the initial navigation had started/,
+    diagnose: () => ({
+      cause: 'runServerLoaders received a `from` after the router\'s initial navigation had started (createRouter starts it on the next microtask), so the guards saw the START route instead of the route the client navigates from.',
+      fix: 'Call runServerLoaders synchronously right after createRouter, with nothing awaited between them.',
+      fixCode: 'const router = createRouter({ routes, url: path })\nconst result = await runServerLoaders(router, path, request, { from })',
+    }),
+  },
+  {
+    // `runServerLoaders` must run the guards of the path it serves, which is
+    // the router's initial navigation only when the router was created there.
+    pattern: /runServerLoaders\(router, "([^"\n]*)"\) was given a router created at a different URL/,
+    diagnose: (m) => ({
+      cause: `runServerLoaders was asked for ${m[1] ?? "a path"} with a router created at another URL, so that path's guards would not have run before its server loaders.`,
+      fix: 'Create a router per request at the path whose data it serves, then call runServerLoaders with the same path.',
+      fixCode: 'const router = createRouter({ routes, url: path })\nconst result = await runServerLoaders(router, path, request)',
+    }),
+  },
+  {
     // The initial navigation (deep link / reload / SSR request URL) runs the
-    // router's guards. On the server a guard reading browser-only state throws.
-    pattern: /(Navigation guard|Route middleware) threw (during SSR )?on the initial navigation/,
+    // router's guards. On the server a throw fails closed (the request
+    // answers 500); a guard reading browser-only state throws there.
+    // The subject is interpolated in the router source (`${what} threw …`),
+    // so it is matched loosely and trimmed.
+    pattern: /([\w ]*?) ?threw (during SSR )?on the initial navigation/,
     diagnose: (m) => ({
       cause: m[2]
-        ? `A ${(m[1] ?? "guard").toLowerCase()} threw while the server evaluated the initial navigation — usually it reads window or localStorage. The server rendered the route and left the decision to the client.`
-        : `A ${(m[1] ?? "guard").toLowerCase()} threw on the client's initial navigation, so the deep link was cancelled and <RouterView> renders nothing.`,
-      fix: "Make the guard decide explicitly per environment: import { isServer } from '@pyreon/reactivity' and return a value on the server (e.g. `!isServer && isAdmin()` keeps the server from rendering a guarded page). To gate server-rendered HTML on a session, throw redirect() from the route's loader, which receives the request.",
+        ? `A ${(m[1] ?? "").trim().toLowerCase() || "guard"} threw while the server evaluated the initial navigation (it reads window or localStorage, or a service it checks is down). The server fails closed: the route is not rendered, no loader runs, and the request answers 500.`
+        : `A ${(m[1] ?? "").trim().toLowerCase() || "guard"} threw on the client's initial navigation, so the deep link was cancelled and <RouterView> renders nothing.`,
+      fix: "Make the guard decide explicitly on the server (import { isServer } from '@pyreon/reactivity'). Its SERVER answer gates both the page and the route's /_pyreon/data request: a guard that can only decide in the browser must PASS there (`isServer || isAdmin()`), and the data must be protected by the server loader or route middleware, which receive the request. `!isServer && isAdmin()` (deny on the server) keeps the page out of the server HTML but makes a server loader unreachable by client navigation (403). A guard that throws because a service is down is answered with 500 on purpose.",
       related: 'Router guards run on the initial navigation (Vue Router model)',
     }),
   },

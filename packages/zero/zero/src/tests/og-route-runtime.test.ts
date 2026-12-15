@@ -108,3 +108,43 @@ describe('withRouteOgMeta', () => {
     expect(await (await headless(new Request('http://s/posts/1'))).text()).toBe('<p>no head</p>')
   })
 })
+
+// #5102 review: the OG card is content derived from the route, so a route its
+// guards did not approve gets none (404, never cached), as its page renders
+// nothing.
+describe('the route OG image honours the route guards', () => {
+  const guarded = (enter: RouteRecord['beforeEnter']): RouteRecord[] => [
+    { path: '/', component: Page } as RouteRecord,
+    {
+      path: '/admin',
+      component: Page,
+      beforeEnter: enter,
+      loader: async () => ({ secret: 'LOADER-DATA-42' }),
+      og: async () => ({ data }: { data: unknown }) => h('svg', { width: 1, height: 1 }, h('text', null, JSON.stringify(data))),
+    } as unknown as RouteRecord,
+  ]
+
+  it('a cancelling guard: no card, 404 no-store', async () => {
+    expect(await renderRouteOgSvg(guarded(() => false), '/admin')).toBeNull()
+    const res = (await createOgImageMiddleware(guarded(() => false))(ctx('http://h/_zero/og/admin.png'))) as Response
+    expect(res.status).toBe(404)
+    expect(res.headers.get('Cache-Control')).toBe('no-store')
+  })
+
+  it("a guard's notFound(): no card, 404 no-store", async () => {
+    const { notFound } = await import('@pyreon/router')
+    expect(await renderRouteOgSvg(guarded(() => notFound()), '/admin')).toBeNull()
+    const res = (await createOgImageMiddleware(guarded(() => notFound()))(ctx('http://h/_zero/og/admin.png'))) as Response
+    expect([res.status, res.headers.get('Cache-Control')]).toEqual([404, 'no-store'])
+  })
+
+  it('a guard redirect: no card, 404 no-store (an image endpoint does not redirect)', async () => {
+    expect(await renderRouteOgSvg(guarded(() => '/login'), '/admin')).toBeNull()
+    const res = (await createOgImageMiddleware(guarded(() => '/login'))(ctx('http://h/_zero/og/admin.png'))) as Response
+    expect([res.status, res.headers.get('Cache-Control')]).toEqual([404, 'no-store'])
+  })
+
+  it('control: a passing guard renders the card with the loader data', async () => {
+    expect(await renderRouteOgSvg(guarded(() => true), '/admin')).toContain('LOADER-DATA-42')
+  })
+})
