@@ -129,6 +129,17 @@ A module-level `Map` keyed by a user key (`defineStore('cart')`, `useCookie('ses
 
 ---
 
+### A module slot written per request on the server.
+
+`setCookieSource(header)` called per request, a module-level theme or locale signal a render writes (`setTheme`, `setSSRThemeDefault`, `setLocale`): one value per PROCESS, so a render that resumes after an await (a loader, an async component, a streamed boundary) reads the value the last request wrote, i.e. another visitor's. A JSDoc "call once at startup" does not stop a per-request call (#5068, #5069). Contract:
+  - Per-request input comes from the request scope, never from a slot a request writes. The request's frames carry its `Request` (a render frame inherits its parent frame's, or takes `runWithRequestContext(fn, { request })` / `renderPage`'s `request`); read it with `currentRequest()` (`@pyreon/server`), or from a client-safe package through `globalThis.__PYREON_CURRENT_REQUEST__` (`useCookie` does). Undefined outside a request.
+  - A module signal apps may write on the server is a request-scoped facade (`requestScopedSignal`, `packages/zero/zero/src/request-signal.ts`): inside a request it reads and writes that request's own signal in `__PYREON_REQUEST_REGISTRY__`, created from the module value; outside one it IS the module signal, so a startup default stays every request's default and no request overwrites it. "Inside a request" is "the registry answers", never a `typeof window` guess.
+  - A setter that is only safe once per process (a string slot) is removed or refused, not dev-warned.
+  - Reading the request during a page render marks it per-visitor, at ONE point (`currentRequestOfFrame` in `runtime-server/src/index.ts`): the page now depends on the visitor (including a visitor who sent no cookie, or an anonymous render would be stored and served to the next visitor). A handler frame is not marked. A STREAMED page renders while its body is read, so ISR reads the mark again after consuming the body (`markedNow` in `isr.ts`), never only when the handler returns.
+  - Tests: `query/src/tests/server-request-cookies.ssr.test.ts` (overlapping requests and Alice → anonymous → Bob through createHandler, zero and createISRHandler, string and stream), `zero/src/tests/request-scoped-theme-locale.test.ts`.
+
+---
+
 ### A render API that inherits a non-render request frame.
 
 `renderToString` / `renderToStream` inherited ANY active request context, so an email an API route rendered for carol saw the admin's stores, query cache, context and ids (#5031 round 6, G8). A render API inherits only a RENDER frame (`runWithRequestContext`, a page render, a nested render); from a handler frame it opens a fresh request, exactly as with no frame at all. Its styler bag follows the same rule (`withStylerSSRScope` reuses an active bag only inside a render frame). Test: `runtime-server/src/tests/handler-scope.test.ts`.

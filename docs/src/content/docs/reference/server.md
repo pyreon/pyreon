@@ -93,6 +93,7 @@ function useUser() {
 | [`useIslandLocals`](#useislandlocals-function) | function | Read middleware `ctx.islandLocals` inside a server island while its fragment renders: data for islands ONLY, so a cached… |
 | [`keepCacheFront`](#keepcachefront-function) | function | Forward the cache front of `wrapped` (a `createHandler`, zero `createServer` or `createISRHandler` result) to `wrapper`,… |
 | [`holdUntilBodyEnds`](#holduntilbodyends-function) | function | Keep the request's handler scope (its stores, query cache, effects) alive until `response`'s body has been sent, failed… |
+| [`currentRequest`](#currentrequest-function) | function | The incoming `Request` of the server request the calling code runs in, or `undefined` outside one (the browser, a… |
 | [`remoteAddress`](#remoteaddress-function) | function | The client's socket address a runtime adapter published on the Request under `REMOTE_ADDRESS` (zero's node and bun… |
 | [`hydrateIslands`](#hydrateislands-function) | function | Client-side counterpart to `island()`. |
 | [`hydrateIslandsAuto`](#hydrateislandsauto-function) | function | Auto-discovered counterpart to `hydrateIslands()`. |
@@ -403,6 +404,35 @@ export const GET = ({ request }: { request: Request }) =>
 - Creating an effect in a streamed body after the handler returned without it — the request scope has ended, the effect runs once and never again
 
 **See also:** `createHandler`
+
+---
+
+### `currentRequest` `function`
+
+```ts
+currentRequest(): Request | undefined
+```
+
+The incoming `Request` of the server request the calling code runs in, or `undefined` outside one (the browser, a script, an SSG build, a bare `renderToString`). Request-scoped: read from the request's async context, never a module slot, so concurrent requests each see their own. Defined in middleware, API routes, server actions, loaders and the page render under `createHandler` and `@pyreon/zero`; a custom server passes the request to `runWithRequestContext(fn, { request })` or `renderPage`. Read during a page render it makes the response per-visitor (no shared-cache permission; ISR neither stores nor serves it), because a page built from what the visitor sent is that visitor's. `useCookie` (`@pyreon/storage`) reads cookies through it on the server. Server-only.
+
+**Example**
+
+```tsx
+import { currentRequest } from '@pyreon/server'
+
+function Greeting() {
+  const lang = currentRequest()?.headers.get('accept-language') ?? 'en'
+  return <p>{lang}</p>
+}
+```
+
+**Common mistakes**
+
+- Copying the request (or a header) into a module variable to read later — that slot is shared by every request in flight; call `currentRequest()` where you need it
+- Reading it in a page that should be ISR-cached — the page becomes per-visitor and is rendered for every request; keep a cached page independent of the visitor and render visitor data on the client
+- Importing it into client code — it is server-only (`@pyreon/server`); in the browser there is no server request
+
+**See also:** `createHandler` · `renderPage`
 
 ---
 
