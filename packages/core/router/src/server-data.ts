@@ -55,14 +55,19 @@ export interface ServerDataHost {
 /** The server-loader data client a router uses (see {@link serverData}). */
 export interface ServerData {
   /** @internal */
-  readonly _fetch: (
-    host: ServerDataHost,
-    records: RouteRecord[],
-    to: ResolvedRoute,
-    gen: number,
-    ac: AbortController,
-    from: string | null,
-  ) => Promise<ServerDataOutcome>
+  readonly _fetch: (host: ServerDataHost, request: ServerDataRequest) => Promise<ServerDataOutcome>
+}
+
+/** @internal One navigation's data request. */
+export interface ServerDataRequest {
+  /** The chain's records whose data comes from the endpoint. */
+  records: RouteRecord[]
+  to: ResolvedRoute
+  /** The navigation generation (a newer navigation cancels this one). */
+  gen: number
+  ac: AbortController
+  /** The route the server's guards see as `from` (path + query), or `null` for START. */
+  from: string | null
 }
 
 /** What the data endpoint answers. */
@@ -201,14 +206,8 @@ function documentNavigation(host: ServerDataHost, to: ResolvedRoute, rawTarget: 
 
 const beltKey = (host: ServerDataHost): string => `pyreon:router:document-load:${host.base || '/'}`
 
-async function fetchServerLoaderData(
-  host: ServerDataHost,
-  records: RouteRecord[],
-  to: ResolvedRoute,
-  gen: number,
-  ac: AbortController,
-  from: string | null,
-): Promise<ServerDataOutcome> {
+async function fetchServerLoaderData(host: ServerDataHost, request: ServerDataRequest): Promise<ServerDataOutcome> {
+  const { records, to, gen, ac, from } = request
   try {
     // path + query reassembled — `to.path` is just the pathname.
     const qs = Object.entries(to.query)

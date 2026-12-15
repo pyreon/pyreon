@@ -33,6 +33,7 @@ const ORIGIN = 'http://localhost'
 const TAG = Symbol.for(ROUTE_GATE_TAG)
 const Home: ComponentFn = () => h('p', null, 'home')
 const Layout: ComponentFn = () => h('section', null, h(RouterView, null))
+
 const Secret: ComponentFn = () => {
   const data = useLoaderData<{ secret: string }>()
   return h('h1', null, 'TOP-SECRET ', () => data()?.secret ?? '')

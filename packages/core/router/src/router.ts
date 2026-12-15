@@ -1677,8 +1677,7 @@ export function createRouter<TNames extends string = string>(
             : '[Pyreon Router] serverData() missing',
         )
       }
-      const fromRoute = dataRequestFrom(to, navFrom)
-      const outcome = await client._fetch(hostForServerData(), remote, to, gen, ac, fromRoute && withQuery(fromRoute))
+      const outcome = await client._fetch(hostForServerData(), { records: remote, to, gen, ac, from: dataRequestFromPath(to, navFrom) })
       if (outcome.action !== 'continue') return outcome
     }
     if (blocking.length > 0) {
@@ -1718,6 +1717,13 @@ export function createRouter<TNames extends string = string>(
     if (navFrom !== undefined && navFrom.matched.length > 0 && withQuery(navFrom) !== withQuery(to)) return navFrom
 
     return committedFrom
+  }
+
+  /** {@link dataRequestFrom} as the path + query the data request sends, or `null` (START). */
+  function dataRequestFromPath(to: ResolvedRoute, navFrom: ResolvedRoute | undefined): string | null {
+    const route = dataRequestFrom(to, navFrom)
+
+    return route === null ? null : withQuery(route)
   }
 
   /**
