@@ -8,7 +8,7 @@
 // silently changes meaning (a schema parse, the value's JSON and its text read the declared one). `nilKind` is the
 // declared side, `writtenNil` the written side, `nilMismatches` the comparison.
 
-import type { ExprIR, TypeIR } from './types'
+import type { ExprIR, StructIR, TypeIR } from './types'
 
 /** `undefined` (also absent), `null`, or `either` (a type with both: natively one nil that cannot say which). */
 export type NilKind = 'undefined' | 'null' | 'either'
@@ -93,6 +93,25 @@ export function nilMismatches(
 }
 
 /**
+ * Of the declared structs with exactly the literal's field names, the one whose properties declare the nil each key
+ * WRITES (#5079): `{ id, tag: null }` is a `Q { tag: string | null }`, not a `P { tag?: string }` declared first, whose
+ * `tag` would read the `null` as an absent key. Undefined when fewer than two structs have those names (the name index
+ * decides) or none holds every written nil (the first is used, and the struct-literal check warns). The emitters'
+ * literal construction and the return inference (`inferType`'s object case) pick through this one rule.
+ */
+export function structHoldingWrittenNils(
+  fields: readonly { readonly name: string; readonly value: ExprIR }[],
+  structs: readonly StructIR[],
+  typeOf: (e: ExprIR) => TypeIR,
+): string | undefined {
+  const names = fields.map((f) => f.name).sort().join(',')
+  const candidates = structs.filter((st) => st.fields.map((f) => f.name).sort().join(',') === names)
+  if (candidates.length < 2) return undefined
+
+  return candidates.find((st) => nilMismatches(fields, (n) => st.fields.find((f) => f.name === n)?.type, typeOf).length === 0)?.name
+}
+
+/**
  * An object literal lowered to the named struct `struct` (picked by its field names, or by the position's type) that
  * writes a nil the struct cannot hold: named, never silent. Both emitters call this for every object literal they
  * construct as a DECLARED struct (`emit-swift.ts` / `emit-kotlin.ts`, locked by `native-struct-literal-nil-funnel`); a
@@ -112,3 +131,4 @@ export function structLiteralNilWarning(
 
   return `${at !== '' ? `[${at}] ` : ''}An object literal lowered to the struct \`${struct}\` writes a nil the struct cannot hold: ${mismatched.join(', ')}. A struct property holds ONE native nil, read as its DECLARED type says, so a schema parse of the value, its JSON and its text see the declared nil where the web value holds the written one (and a nil written into a property with none does not compile). Give the literal a type that declares the nil it writes, or write the nil \`${struct}\` declares; a schema parse lowers a literal written in its argument (directly, as a branch of \`?:\` / \`??\`, or spread) with each key's own nil.${nilWarningTag('nil-struct', struct)}`
 }
+

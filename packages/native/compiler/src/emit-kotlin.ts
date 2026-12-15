@@ -214,7 +214,7 @@ import {
   typeWantsInteger,
 } from './integer-field-coercion'
 import { buildObjectConstFields, planObjectSpread, resolveSpreadFields, spreadNilWarning } from './spread-lowering'
-import { structLiteralNilWarning } from './nil-kind'
+import { structHoldingWrittenNils, structLiteralNilWarning } from './nil-kind'
 import { sourceLocationOf } from './source-location'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
 import type { SpreadResolver } from './spread-lowering'
@@ -6384,6 +6384,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         const structName =
           expectedStructForKotlin(e.fields) ??
           (typedKey !== null ? _structTypedKeyToName.get(typedKey) : undefined) ??
+          structHoldingWrittenNils(e.fields, _kotlinStructDefs, (x) => inferType(x, _kotlinExprInferCtx)) ??
           _structFieldsToName.get(fieldSet) ??
           stateClassForLiteralKotlin(e.fields)
         if (structName !== undefined) {

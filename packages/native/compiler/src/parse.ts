@@ -64,6 +64,7 @@ import {
   buildInferenceCtx,
   buildModuleConstTypes,
   inferReturnType,
+  returnedLiteralType,
   inferType,
   moduleConstType,
   type InferenceCtx,
@@ -96,7 +97,7 @@ import { liftModuleInlineObjectTypes } from './module-inline-object-types'
 import { liftSlotParamStructs, planViewBlock, unparenExpr } from './render-slots'
 import { disambiguateValueTypeNames } from './value-type-namespaces'
 import { DEFAULT_THEME, mergeTheme, parseThemeDefinition, type ThemeTable } from './theme-native'
-import { typeShapeKey, lowerRouteParams } from './expr-utils'
+import { optionalLiteralCasts, propertyWrittenLocals, typeShapeKey, lowerRouteParams } from './expr-utils'
 import { bodyReturnsValue } from './async-function'
 import { recordSourceLocation } from './source-location'
 
@@ -771,6 +772,32 @@ function parsePyreonClassic(
     [...ctx.responseDecodes, ...typedJsonParseTargets([ctx.helperFns, components, moduleDecls]).map((type) => ({ type, response: undefined }))],
     ctx.warnings,
   )
+  // A helper returning an object literal no declared struct describes (`return { id: 'i' }`, #5111) returns a struct of
+  // its own, lifted like an annotated inline return (`MkResult`): before, the inference had no name for it, the helper
+  // was dropped and every caller failed to build.
+  const literalReturners = ctx.helperFns.filter((h) => {
+    if (h.returnType.kind !== 'unknown') return false
+    const literal = returnedLiteralType(h.params, h.body, buildInferenceCtx([], structs, [], undefined, undefined, moduleConsts))
+    if (literal !== undefined) h.returnType = literal
+
+    return literal !== undefined
+  })
+  if (literalReturners.length > 0) {
+    structs.push(
+      ...liftModuleInlineObjectTypes({
+        moduleDecls: [],
+        helperFns: literalReturners,
+        structs,
+        taken: new Set([
+          ...declaredTypeNames,
+          ...enums.map((e) => e.name),
+          ...components.map((c) => c.name),
+          ...moduleDecls.map((md) => md.name),
+          ...ctx.helperFns.map((h) => h.name),
+        ]),
+      }),
+    )
+  }
   refineHelperReturns(ctx.helperFns, structs, ctx.warnings, moduleConsts)
   for (const helper of ctx.helperFns) helperReturnSeed.set(helper.name, helper.returnType)
 
@@ -6108,6 +6135,37 @@ function writtenLocal(s: StatementIR): string | undefined {
   return e.callee.object.kind === 'identifier' ? e.callee.object.name : undefined
 }
 
+/** The local a statement writes THROUGH a property (`o.tag = x`, `o.a.b = x`, `o.n++`): the root of the member chain. */
+function propertyWrittenLocal(s: StatementIR): string | undefined {
+  const target = s.kind === 'assign' ? s.target : s.kind === 'expr' && s.expr.kind === 'update' ? s.expr.argument : undefined
+  if (target === undefined || target.kind !== 'member') return undefined
+  let root: ExprIR = target
+  while (root.kind === 'member' || root.kind === 'index' || root.kind === 'paren') root = root.kind === 'paren' ? root.inner : root.object
+
+  return root.kind === 'identifier' ? root.name : undefined
+}
+
+/**
+ * A statement that writes through a property of a local initialised with an object literal (`const o = { … }; o.tag =
+ * x`, #5128) marks that `let` (the innermost one of the name in `scopes`) in `propertyWrittenLocals`: the literal is a
+ * struct VALUE natively, which Swift binds with `var` for the write to compile.
+ */
+function markPropertyWrite(s: StatementIR, scopes: readonly Map<string, LetStatement[]>[]): void {
+  const name = propertyWrittenLocal(s)
+  if (name === undefined) return
+  for (let i = scopes.length - 1; i >= 0; i--) {
+    const decls = scopes[i]!.get(name)
+    if (decls === undefined) continue
+    for (const d of decls) {
+      let init = d.expr
+      while (init.kind === 'paren') init = init.inner
+      if (init.kind === 'object') propertyWrittenLocals.add(d)
+    }
+
+    return
+  }
+}
+
 function markReassignedLocalsMutable(stmts: StatementIR[]): void {
   // name → the `let`s that declare it in this scope (empty: a non-`let` binding that shadows outer ones).
   type Scope = Map<string, LetStatement[]>
@@ -6159,6 +6217,7 @@ function markReassignedLocalsMutable(stmts: StatementIR[]): void {
     for (const v of Object.values(node)) expressions(v)
   }
   const statement = (s: StatementIR): void => {
+    markPropertyWrite(s, scopes)
     for (const [k, v] of Object.entries(s)) if (!NESTED_STATEMENT_KEYS.has(k)) expressions(v)
     const written = writtenLocal(s)
     if (written !== undefined) mutate(written)
@@ -8042,6 +8101,13 @@ function parseExpr(node: AnyNode, ctx: ParseCtx): ExprIR {
         const castType = parseTypeAnnotation(node.typeAnnotation, ctx)
         if (castType.kind === 'array') {
           return { kind: 'array', elements: [], elementType: castType.element }
+        }
+      }
+      // `'a' as string | null`: the literal seeds a value that later holds a nil — keep the cast's type (#5128).
+      if (inner.kind === 'literal' && inner.value !== null && node.typeAnnotation) {
+        const castType = parseTypeAnnotation(node.typeAnnotation, ctx)
+        if (castType.kind === 'union' && castType.branches.some((b) => b.kind === 'null' || b.kind === 'undefined')) {
+          optionalLiteralCasts.set(inner, castType)
         }
       }
 
