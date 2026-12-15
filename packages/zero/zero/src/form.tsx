@@ -70,7 +70,7 @@ export type EnhancedActionResponse =
 // On the server the snapshot lives in the per-request `locals` the SSR
 // handler provides. Reading them needs `@pyreon/server`, whose barrel is not
 // client-safe, so the server module registers a reader here at load time
-// (the `_setLocaleStoreReader` shape). Nothing registered → no snapshot.
+// (a cross-module setter). Nothing registered → no snapshot.
 
 let serverSnapshotReader: (() => ActionSnapshot | undefined) | null = null
 

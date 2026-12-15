@@ -79,6 +79,10 @@ export default {
     zero({
       ${MODE_MAP[config.renderMode]},${adapterArg}${typedRoutesLine}
 
+      // Pre-paint theme script in every page's <head>: applies the visitor's
+      // saved light/dark choice (the ThemeToggle's) before first paint.
+      theme: true,
+
       // Google Fonts — self-hosted at build time (CDN in dev), preloaded,
       // with auto size-adjusted fallbacks that eliminate font-swap CLS
       // (use \`font-family: var(--pyreon-font-inter)\` in your CSS/theme).

@@ -23,7 +23,8 @@
  * REGRESSES from adopt to rebuild moves the floor and fails.
  */
 import { _dispose2, _dispose3, _dispose4, _disposeN } from '../dispose-helpers'
-import { transformJSX } from '@pyreon/compiler'
+import { createRequire } from 'node:module'
+import { transformJSX_JS } from '@pyreon/compiler'
 import { _fuse, _lc, _rp, _rpd, _wrapSpread, For, Fragment, h, Show } from '@pyreon/core'
 import { _bind, signal, renderEffect } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
@@ -38,6 +39,7 @@ import {
   _selectWait,
   _setValue,
   _mountSlot,
+  _cond,
   _setAttr,
   _setChild,
   _setChildAt,
@@ -68,6 +70,7 @@ const RUNTIME_DEPS = {
   _setAttr,
   _setClass,
   _mountSlot,
+  _cond,
   _textSlot,
   _setChild,
   _setChildAt,
@@ -87,6 +90,7 @@ const RUNTIME_DEPS = {
   _wrapSpread,
   signal,
 }
+
 const DEP_NAMES = Object.keys(RUNTIME_DEPS)
 const DEP_VALUES = Object.values(RUNTIME_DEPS)
 
@@ -103,17 +107,75 @@ const lowerResidualJsx = (code: string) =>
  * child `<Show>`'s markers as its slot's range — a duplicated `<For>` that was
  * a harness artifact, not a runtime bug (found and confirmed at seed 167).
  */
+type Backend = (source: string, ssr: boolean) => string
+
+const BACKENDS: [string, Backend][] = [
+  ['JavaScript', (source, ssr) => transformJSX_JS(source, 'fuzz.tsx', (ssr ? { ssr: true } : {}) as never).code],
+]
+
+try {
+  const native = createRequire(import.meta.url)('../../../compiler/native/pyreon-compiler.node') as {
+    transformJsx: (source: string, filename: string, ssr: boolean, known: null) => { code: string }
+  }
+  BACKENDS.push(['Rust', (source, ssr) => native.transformJsx(source, 'fuzz.tsx', ssr, null).code])
+} catch {
+  // The JavaScript backend runs without the optional addon; Rust runs when built.
+}
+
+/** The backend the running sweep compiles with (both are swept). */
+let backend: Backend = BACKENDS[0]![1]
+
+/** Node STRUCTURE (element / text, text data), comments excluded: two DOMs
+ *  with the same HTML can differ by an empty text node (#5041 review). */
+function nodeShape(el: Node): string {
+  let out = ''
+  for (let n = el.firstChild; n !== null; n = n.nextSibling) {
+    if (n.nodeType === 8) continue
+    out += n.nodeType === 3 ? `t${JSON.stringify((n as Text).data)}` : `<${(n as Element).localName}>${nodeShape(n)}</>`
+  }
+
+  return out
+}
+
+/**
+ * The node-structure oracle applies to trees whose only slots are `_cond`:
+ * a `_mountSlot` slot still differs between a hydrated and a client mount by
+ * an empty text node in some shapes (pre-existing, tracked separately), so a
+ * tree holding one is compared by HTML only and counted.
+ */
+let shapeScoped = true
+let preexistingShapeDiffs = 0
+
+function sameShape(a: Node, b: Node): boolean {
+  if (nodeShape(a) === nodeShape(b)) return true
+  if (!shapeScoped) preexistingShapeDiffs++
+  return !shapeScoped
+}
+
 function compileSpec(spec: Spec, ssr = false): (S: SigInst[]) => () => unknown {
-  const { code } = transformJSX(toSource(spec), 'fuzz.tsx', (ssr ? { ssr: true } : {}) as never)
+  const code = backend(toSource(spec), ssr)
+  if (!ssr) shapeScoped = !code.includes('_mountSlot(')
   const body = lowerResidualJsx(code.replace(/^import[^\n]*\n/gm, '').replace(/^export\s+/gm, ''))
   const fn = new Function(...DEP_NAMES, 'S', `${body}\nreturn App`)
+
   return (S) => fn(...DEP_VALUES, S) as () => unknown
+}
+
+/** Every string signal to another non-empty string: no truthiness changes. */
+function sameTruthiness(specs: SigSpec[], S: SigInst[]): void {
+  for (let i = 0; i < specs.length; i++) if (specs[i]!.kind === 'string') S[i]!.set('same' + i)
+}
+
+/** Every signal back to its initial value. */
+function flipBack(specs: SigSpec[], S: SigInst[]): void {
+  for (let i = 0; i < specs.length; i++) S[i]!.set(specs[i]!.initial as never)
 }
 
 function snapshot(host: HTMLElement): Node[] {
   const out: Node[] = []
   const walk = document.createTreeWalker(host, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT)
   for (let n = walk.nextNode(); n; n = walk.nextNode()) out.push(n)
+
   return out
 }
 
@@ -139,7 +201,10 @@ describe('SSR ↔ hydration parity fuzz — COMPILED path', () => {
   // 98.8% (2513/2543), zero root swaps at 300 seeds.
   const RETENTION_FLOOR = 0.98
 
-  it(`${SEEDS} seeded trees hold all five oracles on the compiled path`, { timeout: TIMEOUT_MS }, async () => {
+  for (const [backendName, compileWith] of BACKENDS) {
+  it(`${SEEDS} seeded trees hold all five oracles on the compiled path (${backendName})`, { timeout: TIMEOUT_MS }, async () => {
+    backend = compileWith
+    preexistingShapeDiffs = 0
     disableHydrationWarnings()
     const failures: string[] = []
     let ssrNodes = 0
@@ -219,12 +284,12 @@ describe('SSR ↔ hydration parity fuzz — COMPILED path', () => {
         rootSwaps++
         if (ENV.PYREON_FUZZ_DUMP_SWAPS) swapDump.push(`seed=${seed} ${toSource(spec).split('\n')[1]?.slice(0, 260)}`)
       }
-      if (cmp(cA.innerHTML) !== cmp(cB.innerHTML)) {
+      if (cmp(cA.innerHTML) !== cmp(cB.innerHTML) || !sameShape(cA, cB)) {
         failures.push(`seed=${seed} O2 divergence\n  A: ${cmp(cA.innerHTML).slice(0, CUT)}\n  B: ${cmp(cB.innerHTML).slice(0, CUT)}\n  src: ${toSource(spec).split('\n')[1]?.slice(0, CUT)}`)
       } else {
         flip(sigSpecs, SA)
         flip(sigSpecs, SB)
-        if (cmp(cA.innerHTML) !== cmp(cB.innerHTML)) {
+        if (cmp(cA.innerHTML) !== cmp(cB.innerHTML) || !sameShape(cA, cB)) {
           failures.push(`seed=${seed} O3 post-flip divergence\n  A: ${cmp(cA.innerHTML).slice(0, CUT)}\n  B: ${cmp(cB.innerHTML).slice(0, CUT)}\n  src: ${toSource(spec).split('\n')[1]?.slice(0, CUT)}`)
         } else {
           const SC = makeSignals(sigSpecs)
@@ -235,6 +300,17 @@ describe('SSR ↔ hydration parity fuzz — COMPILED path', () => {
           if (cmp(cA.innerHTML) !== cmp(cC.innerHTML)) failures.push(`seed=${seed} O5 ground-truth divergence`)
           cleanupC()
           cC.remove()
+          // O6: a write that keeps every truthiness (a string to another
+          // non-empty string), then a flip BACK to the initial values: the
+          // hydrated tree and the client tree stay equal, node for node.
+          for (const step of [sameTruthiness, flipBack]) {
+            step(sigSpecs, SA)
+            step(sigSpecs, SB)
+            if (cmp(cA.innerHTML) !== cmp(cB.innerHTML) || !sameShape(cA, cB)) {
+              failures.push(`seed=${seed} O6 ${step.name} divergence\n  A: ${cmp(cA.innerHTML).slice(0, CUT)}\n  B: ${cmp(cB.innerHTML).slice(0, CUT)}\n  src: ${toSource(spec).split('\n')[1]?.slice(0, CUT)}`)
+              break
+            }
+          }
         }
       }
       cleanupA()
@@ -246,8 +322,10 @@ describe('SSR ↔ hydration parity fuzz — COMPILED path', () => {
     const retention = ssrNodes === 0 ? 0 : kept / ssrNodes
     // eslint-disable-next-line no-console
     if (swapDump.length) console.warn('[compiled-fuzz] root swaps:\n' + swapDump.join('\n'))
+    console.warn(`[compiled-fuzz] ${backendName}: node-structure differences in trees with a _mountSlot slot (pre-existing, not asserted): ${preexistingShapeDiffs}`)
     console.warn(`[compiled-fuzz] seeds=${SEEDS} retention=${(retention * 100).toFixed(1)}% (${kept}/${ssrNodes} SSR nodes kept) rootSwaps=${rootSwaps}`)
     expect(failures, failures.join('\n')).toEqual([])
     expect(retention).toBeGreaterThanOrEqual(RETENTION_FLOOR)
   })
+  }
 })

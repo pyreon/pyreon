@@ -5,6 +5,10 @@ import { describe, expect, it } from 'vitest'
 
 // ─── Client-safe main-entry regression (bokisch.com build warning) ───────────
 //
+// (The ALS module named below was removed in #5086, when locale negotiation
+// moved into the shared request pipeline; the walk still fails any
+// `node:async_hooks` import reachable from the main entry.)
+//
 // `@pyreon/zero`'s main entry is client-safe — a consumer's BROWSER build
 // imports it. The `node:async_hooks` ALS module (`i18n-routing-als.ts`) must
 // never be reachable from it, because Vite/Rolldown then creates the

@@ -2,7 +2,7 @@ import { setLoaderData } from './loader-data-store'
 import { markLoaderError } from './loader-error'
 import { isNotFoundError } from './not-found'
 import { getRedirectInfo } from './redirect'
-import type { Router, RouterInstance } from './types'
+import type { ResolvedRoute, RouteRecord, Router, RouterInstance } from './types'
 
 // Server-side loader passes. They are free functions, not router methods, so a
 // client bundle that never calls them carries none of their code (a method on
@@ -28,8 +28,14 @@ import type { Router, RouterInstance } from './types'
  */
 export async function preloadRoute(router: Router, path: string, request?: Request): Promise<void> {
   const r = router as unknown as RouterInstance
+  // A route the guards did not approve runs no loader. A guard's `notFound()`
+  // rejects here with it (hosts answer a bare 404), like any guard throw.
   if (!(await r.preloadComponents(path))) return
-  const resolved = r._resolve(path)
+  await runChainLoaders(r, r._resolve(path), request)
+}
+
+/** Run `resolved.matched`'s loaders for a server render (see {@link preloadRoute}). */
+async function runChainLoaders(r: RouterInstance, resolved: ResolvedRoute, request: Request | undefined): Promise<void> {
   // A LOCAL AbortController: this pass must not clobber
   // `router._abortController`, which belongs to the active navigation.
   const ac = new AbortController()
@@ -82,11 +88,38 @@ export async function preloadRoute(router: Router, path: string, request?: Reque
   }
 }
 
+/** Options of {@link runServerLoaders}. */
+export interface RunServerLoadersOptions {
+  /**
+   * The path the client navigates FROM (the data endpoint's `from`
+   * parameter). When it resolves to a route, the guards see it as `from`;
+   * otherwise they see the START route. It is client-supplied: a caller can
+   * send any route, so it may only shape navigation UX (a wizard step guard),
+   * never an access decision. It never changes which loaders run.
+   */
+  from?: string | undefined
+}
+
+/** Routes whose data-request denial was already reported in development (one warning per route). */
+const _warnedDataDenial = new WeakSet<RouteRecord>()
+
 /** What {@link runServerLoaders} answers for the single-fetch data endpoint. */
 export type ServerLoadersResult =
   | { kind: 'data'; data: Record<number, unknown> }
   | { kind: 'redirect'; to: string; status: number }
   | { kind: 'notFound' }
+  /**
+   * The target's guards or route middleware did not approve it; no loader
+   * ran. `status` 403: a guard cancelled (`false`). `status` 404: a guard or
+   * route middleware threw `notFound()` (the endpoint answers a bare 404, not
+   * a not-found page).
+   */
+  | { kind: 'denied'; status: 403 | 404 }
+  /**
+   * A guard or route middleware THREW (not `notFound()`, not `redirect()`);
+   * no loader ran. Distinct from a loader failure, which rejects.
+   */
+  | { kind: 'guardError'; error: unknown }
 
 /**
  * The single-fetch data endpoint's worker: run ONLY the matched chain's
@@ -96,16 +129,42 @@ export type ServerLoadersResult =
  * index page share a path. The client resolves the same path to the same
  * chain, so the indices map back exactly.
  *
- * Returns the data, a redirect descriptor when a server loader threw
- * `redirect()`, or `{ kind: 'notFound' }` when one threw `notFound()`.
- * Server-only: `serverLoader` functions exist only in the SSR module graph.
+ * The target's initial navigation (route `redirect`, route middleware,
+ * `beforeEnter`, global guards) runs FIRST, exactly as for a server render:
+ * create the router with `url: path`. A cancel answers
+ * `{ kind: 'denied', status: 403 }`, a guard redirect answers the redirect, a
+ * guard's `notFound()` answers `{ kind: 'denied', status: 404 }`, and a
+ * guard or middleware that throws anything else answers
+ * `{ kind: 'guardError', error }`; in all four no server loader runs. The endpoint is
+ * reachable directly, so a route's data must be gated by the same guards as
+ * its page.
+ *
+ * The router must be created at `path`: a router created at another URL
+ * throws (its initial navigation is not `path`'s, so `path`'s guards would
+ * not run). `options.from` is the route the client navigates from (see
+ * {@link RunServerLoadersOptions}). A guard's `notFound()` answers
+ * `{ kind: 'denied', status: 404 }` and a guard that throws anything else
+ * `{ kind: 'guardError', error }`; a server loader's `notFound()` answers
+ * `{ kind: 'notFound' }` and a server loader that throws rejects.
+ *
+ * Returns the data, a redirect descriptor when a guard redirected or a server
+ * loader threw `redirect()`, `{ kind: 'notFound' }` when one threw
+ * `notFound()`, `{ kind: 'denied', status }` or `{ kind: 'guardError' }`. Server-only: `serverLoader` functions
+ * exist only in the SSR module graph.
  */
 export async function runServerLoaders(
   router: Router,
   path: string,
   request?: Request,
+  options: RunServerLoadersOptions = {},
 ): Promise<ServerLoadersResult> {
-  const resolved = (router as unknown as RouterInstance)._resolve(path)
+  const r = router as unknown as RouterInstance
+  if (!r._isInitialPath(path)) {
+    throw new Error(
+      `[Pyreon Router] runServerLoaders(router, "${path}") was given a router created at a different URL, so that path's guards would not run before its server loaders. Create the router at the path whose data it serves: createRouter({ routes, url: path }).`,
+    )
+  }
+  const resolved = r._resolve(path)
   const ac = new AbortController()
   const loaderCtx = {
     params: resolved.params,
@@ -115,6 +174,23 @@ export async function runServerLoaders(
   }
   const data: Record<number, unknown> = {}
   let notFoundThrown = false
+  // The guards' step. Its outcome is decided HERE, where it was caught: a
+  // throw from a guard or route middleware is never confused with a loader's.
+  let approved: boolean
+  try {
+    approved = await r._approveInitial(path, options.from)
+  } catch (err) {
+    const info = getRedirectInfo(err)
+    if (info) return { kind: 'redirect', to: info.url, status: info.status }
+    if (isNotFoundError(err)) return { kind: 'denied', status: 404 }
+
+    return { kind: 'guardError', error: err }
+  }
+  if (!approved) {
+    if (process.env.NODE_ENV !== 'production') await warnDataDenial(r, resolved.matched.at(-1), path)
+
+    return { kind: 'denied', status: 403 }
+  }
   try {
     await Promise.all(
       resolved.matched.map(async (rec, i) => {
@@ -136,4 +212,29 @@ export async function runServerLoaders(
   if (notFoundThrown) return { kind: 'notFound' }
 
   return { kind: 'data', data }
+}
+
+/**
+ * Dev: a guard returned `false` on a data request. The usual cause is a guard
+ * that denies on the server (`!isServer && …`), which makes the route's
+ * server loader unreachable by client navigation. Once per route.
+ */
+async function warnDataDenial(r: RouterInstance, leaf: RouteRecord | undefined, path: string): Promise<void> {
+  if (leaf === undefined || _warnedDataDenial.has(leaf)) return
+  _warnedDataDenial.add(leaf)
+  const outcome = await r._startInitialNavigation()
+  const by = outcome.kind === 'cancel' && outcome.by ? outcome.by : 'A navigation guard'
+  if (process.env.NODE_ENV !== 'production') {
+    // A constant format string: `path` comes from the request (a `%c`, `%o`
+    // or a newline in it must not shape the log line).
+    // oxlint-disable-next-line no-console
+    console.warn(
+      '[Pyreon Router] %s returned false for "%s" on a data request (/_pyreon/data): the server answered 403 and the route\'s server loader did not run. A guard runs on the server for data requests too, so a guard that cannot decide there must PASS on the server (`isServer || …`) and leave the access check to the server loader or route middleware, which receive the request. See https://pyreon.dev/docs/router#the-initial-navigation',
+      by,
+      // C0, DEL, C1 and the Unicode line/paragraph separators. The router has
+      // its own copy of @pyreon/server's `_logSafe`: it cannot depend on it.
+      // oxlint-disable-next-line no-control-regex -- control characters are what the strip removes
+      path.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '?'),
+    )
+  }
 }

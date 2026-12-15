@@ -43,7 +43,7 @@ The `?optimize` import returns a `ProcessedImage` descriptor carrying:
 - `srcset` — width-descriptor responsive set
 - `width` / `height` — intrinsic dimensions (CLS prevention)
 - `placeholder` — base64 blur or SVG color swatch
-- `formats[]` — AVIF / WebP sources for `<picture>`
+- `formats[]` — the `<picture>` sources: WebP by default, AVIF too when `formats` lists it
 
 ### Descriptor compatibility
 

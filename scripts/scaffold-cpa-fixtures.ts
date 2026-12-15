@@ -98,7 +98,7 @@ export const FIXTURES: readonly Fixture[] = [
     args: ['--template', 'blog', '--adapter', 'static', '--yes'],
     // e2e/cpa-blog.spec.ts (catch-all streaming route) and the verify-modes
     // cpa-pw-blog cells (404.html, the ISR revalidate handler).
-    extraFiles: ['src/routes/_404.tsx', 'src/routes/api/_pyreon-revalidate.ts', 'src/routes/api/echo/[...path].ts'],
+    extraFiles: ['src/routes/api/_pyreon-revalidate.ts', 'src/routes/api/echo/[...path].ts'],
     appends: { 'src/routes/blog/[slug].tsx': BLOG_REVALIDATE },
   },
   {

@@ -145,7 +145,7 @@
    "group": "build",
    "href": "/products/auth",
    "pitch": "OIDC sign-in on the web, and on iOS and Android (experimental), from one call, with S256 PKCE, `state`, `nonce` and the issuer check on by default, plus signed sessions, TOTP and passkeys.",
-   "status": "next release"
+   "status": "experimental"
   },
   {
    "id": "reactivity",

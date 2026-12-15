@@ -1,16 +1,16 @@
 import { check, compareRegistrations, orphanSections, parseRegisteredTools, parseToolSections } from '../../../../../scripts/check-mcp-docs'
 
 describe('check-mcp-docs — server ⇄ manifest', () => {
-  it('parses every server.tool registration, single-line and wrapped', () => {
+  it('parses every server.registerTool registration, single-line and wrapped', () => {
     const src = `
-      server.tool('get_routes', {}, async () => {})
-      server.tool(
+      server.registerTool('get_routes', { description: 'x' }, async () => {})
+      server.registerTool(
         'get_content_entry',
-        { slug: z.string() },
+        { description: 'x', inputSchema: { slug: z.string() } },
         async () => {},
       )
-      server.tool("validate", {}, async () => {})
-      // server.tools('not_a_registration')
+      server.registerTool("validate", { description: 'x' }, async () => {})
+      // server.registerTools('not_a_registration')
     `
     expect(parseRegisteredTools(src)).toEqual(['get_routes', 'get_content_entry', 'validate'])
   })

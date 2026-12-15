@@ -84,6 +84,7 @@ export function integrationDeps(config: ProjectConfig): Record<string, string> {
   for (const id of config.integrations) {
     Object.assign(out, META[id].deps())
   }
+
   return out
 }
 

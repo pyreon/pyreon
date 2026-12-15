@@ -5,8 +5,8 @@ A [Pyreon Zero](https://pyreon.dev/docs/zero) SaaS dashboard starter — marketi
 ## Getting started
 
 ```bash
-bun install
-bun run dev          # → http://localhost:3000
+{{install}}
+{{run}} dev # → http://localhost:3000
 ```
 
 ## What's in this project
@@ -35,7 +35,7 @@ bun run dev          # → http://localhost:3000
 - **`src/routes/app/_layout.tsx`** — route guard for `/app/*` (asks `/api/session`)
 - **`src/lib/db.ts`** — data layer (in-memory stub OR Supabase)
 
-The in-memory stub hashes passwords (PBKDF2, Web Crypto) and uses 256-bit random session ids, but it is a starting point, not an auth system: no persistence, rate limiting or password reset. The **demo account** (`demo@example.com` / `demo1234`) exists only under `bun run dev`; a production build has no seeded user.
+The in-memory stub hashes passwords (PBKDF2, Web Crypto) and uses 256-bit random session ids, but it is a starting point, not an auth system: no persistence, rate limiting or password reset. The **demo account** (`demo@example.com` / `demo1234`) exists only under `{{run}} dev`; a production build has no seeded user.
 
 If you scaffolded with `--integrations supabase`, the `auth.ts` + `db.ts` stubs are replaced with real Supabase wiring + `src/lib/supabase.ts`.
 
@@ -43,15 +43,17 @@ If you scaffolded with `--integrations email`, you also get `src/lib/email.ts` (
 
 ## Scripts
 
-| Command           | What it does                                                 |
-| ----------------- | ------------------------------------------------------------ |
-| `bun run dev`     | Dev server with signal-preserving HMR                        |
-| `bun run build`   | Build for production (client + server bundles)               |
-| `bun run preview` | Serve the production build locally                           |
-| `bun run doctor`  | Audit the project (lint + types + perf budgets)              |
-| `bun run lint`    | Run oxlint and `@pyreon/lint` with the `readable` preset     |
-| `bun run format`  | Format with oxfmt (`oxfmt.config.ts`)                        |
-| `bun run fix`     | Format, then apply every lint autofix (blank lines, imports) |
+| Script    | What it does                                                                      |
+| --------- | --------------------------------------------------------------------------------- |
+| `dev`     | Dev server with hot reload (top-level signals in compiled files keep their value) |
+| `build`   | Build for production (client + server bundles)                                    |
+| `preview` | Serve the production build locally                                                |
+| `doctor`  | Audit the project (lint + types + perf budgets)                                   |
+| `lint`    | Run oxlint and `@pyreon/lint` with the `readable` preset                          |
+| `format`  | Format with oxfmt (`oxfmt.config.ts`)                                             |
+| `fix`     | Format, then apply every lint autofix (blank lines, imports)                      |
+
+Run each with `{{run}} <script>`.
 
 ## Env variables
 

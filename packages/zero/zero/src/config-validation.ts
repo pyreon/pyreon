@@ -1,5 +1,6 @@
+import { validateIsrConfig } from './isr-config'
 import { isRoutePath } from './route-path'
-import type { ZeroConfig } from './types'
+import type { ISRConfig, ZeroConfig } from './types'
 
 type UserKeys = keyof Omit<ZeroConfig, '_autoMode'>
 
@@ -140,6 +141,13 @@ export function validateZeroConfig(input: unknown): void {
     (typeof cfg.port !== 'number' || !Number.isInteger(cfg.port) || cfg.port < 0 || cfg.port > 65535)
   ) {
     problems.push(`\`port\` must be an integer 0–65535 — got ${JSON.stringify(cfg.port)}.`)
+  }
+  if (cfg.isr !== undefined) {
+    try {
+      validateIsrConfig(cfg.isr as Partial<ISRConfig>)
+    } catch (err) {
+      problems.push((err as Error).message.replace('[Pyreon] Invalid isr config: ', '`isr`: '))
+    }
   }
   if (problems.length > 0) {
     throw new Error(

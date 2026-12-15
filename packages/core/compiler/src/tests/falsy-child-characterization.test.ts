@@ -6,10 +6,10 @@
  * render nothing; `0` renders "0"; `''` renders empty).
  *
  * Finding: the patterns real code actually writes are CORRECT — a conditional
- * (`{c ? x : null}`) or short-circuit (`{c && <X/>}`) child routes through
- * `_mountSlot` with a `() =>` accessor (the wrapper keeps the `_tpl` fast path),
- * and the null/boolean is filtered by runtime `mountChild`, so nothing renders
- * (Pyreon's documented `VNodeChildAtom` `&&` contract holds).
+ * (`{c ? x : null}`) or short-circuit (`{c && <X/>}`) child lowers to `_cond`
+ * (was `_mountSlot` with a `() =>` accessor; the wrapper keeps the `_tpl` fast
+ * path), whose `null` arm renders nothing and whose `&&` false side renders the
+ * test's own value as `{value}` would (Pyreon's documented `&&` contract holds).
  *
  * A CONTRIVED bare literal child (`<div>{false}</div>`) used to take the static
  * path and emit `_setChild(__root, false)` → the DOM stringified "false"; that
@@ -25,17 +25,18 @@ import { transformJSX_JS } from '../jsx'
 const emit = (c: string): string => transformJSX_JS(c, 'c.tsx').code ?? ''
 
 describe('Round 3 — conditional/short-circuit children are accessor-wrapped (the contract that matters)', () => {
-  it('ternary with a null branch routes through _mountSlot with a reactive accessor (runtime filters null)', () => {
+  it('ternary with a null branch lowers to _cond with a reactive test and a null arm (renders nothing)', () => {
     const out = emit(`function C(p){ return <div>{p.cond ? <a/> : null}</div> }`)
-    // Element-conditional → wrapper keeps _tpl, child routes through _mountSlot
-    // with a reactive accessor; mountChild filters the null branch at runtime.
-    expect(out).toContain('_mountSlot(() => (p.cond ? <a/> : null)')
+    // Element-conditional → wrapper keeps _tpl, the child is a `_cond` branch
+    // boundary (was `_mountSlot(() => (…))`); a `null` arm renders nothing.
+    expect(out).toContain('_cond(() => (p.cond), () => (<a/>), null, __root, __p0, 1)')
     expect(out).not.toContain('createTextNode(null)')
   })
 
-  it('&& short-circuit routes through _mountSlot with a reactive accessor (the documented && pattern)', () => {
+  it('&& short-circuit lowers to _cond whose false side renders the test value (the documented && pattern)', () => {
     const out = emit(`function C(p){ return <div>{p.show && <b/>}</div> }`)
-    expect(out).toContain('_mountSlot(() => (p.show && <b/>)')
+    // `0` arm: the falsy test value itself renders (`0` shows "0", false nothing).
+    expect(out).toContain('_cond(() => (p.show), () => (<b/>), 0, __root, __p0, 1)')
     expect(out).not.toContain('createTextNode(false)')
   })
 })

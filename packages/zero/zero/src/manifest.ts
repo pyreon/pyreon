@@ -140,12 +140,13 @@ zero({ i18n: { locales: ['en','de','cs'], defaultLocale: 'en', strategy: 'prefix
       mistakes: [
         "Configuring locale strings with `.`, `..`, `/`, backslash, or NUL — rejected by `validateLocale` (PR L2 guard). Common BCP-47 shapes pass: `en`, `de-AT`, `en-US`, `zh-Hans`, `pt-BR`",
         "Expecting `<RouterLink to='/posts/1'>` rendered inside `/de/posts` to emit `/de/posts/1` automatically — RouterLinks emit LITERAL hrefs; cross-locale navigation falls through to the default-locale route. Locale-aware navigation is a separate API (not yet shipped)",
-        "Assuming the framework runtime-detects locale from URL prefix — it doesn't. The router matches `/de/about` to the duplicated route record; consumer code reads locale from URL parsing OR from `i18nRouting()` middleware (request-time Accept-Language detection)",
+        "Adding `i18nRouting()` for request-time detection — `zero({ i18n })` alone negotiates the locale at the site root (cookie over `Accept-Language`, `detectLocale` / `cookieName` here), in `zero dev` AND the production server; `i18nRouting()` is a deprecated no-op",
+        "Expecting a static deploy (SSG, `static` adapter) to redirect `/` by `Accept-Language` — there is no server to negotiate; `/` serves the default locale to everyone and no host redirect rules are emitted (none can express cookie-over-header)",
         "Using `prefix-except-default` and then duplicating the root `_layout.tsx` per locale — `expandRoutesForLocales` deliberately SKIPS root-layout duplication under this strategy because the unprefixed root layout already wraps locale-prefixed children via hierarchical match. Under `prefix` strategy the skip does NOT apply (no unprefixed default to inherit from)",
         "Single-locale `locales: ['en']` + `prefix-except-default` — short-circuits to a no-op (no other locales to prefix). Use `prefix` strategy if you want `/en/about` for SEO consistency with future multi-locale expansion",
         "Hand-writing per-locale routes (`src/routes/de/about.tsx`) instead of letting `expandRoutesForLocales` duplicate from a single source file — the framework's duplication wires hierarchical layouts + loader-data hydration + hreflang sitemap clustering correctly; hand-written variants miss the cross-cuts",
       ],
-      seeAlso: ['zero', 'expandRoutesForLocales', 'i18nRouting'],
+      seeAlso: ['zero', 'expandRoutesForLocales', 'useLocale / setLocale'],
     },
     {
       name: 'expandRoutesForLocales',
@@ -297,7 +298,7 @@ plugins: [pyreon(), zero({ mode: 'ssr', adapter: denoAdapter() })]   // Deno.ser
       signature:
         'function createISRHandler(handler: (req: Request) => Promise<Response>, config: ISRConfig): ISRHandler',
       summary:
-        "Runtime ISR — on-demand SSR caching with stale-while-revalidate. Wraps an SSR handler so pages are rendered on the FIRST request, cached per-URL (or per-`cacheKey`-derived key), and served stale until expiry while a background revalidate fires. Around `createHandler` or zero's `createServer` it runs their middleware IN FRONT of the cache, in the request's handler scope, as `mode: 'isr'` does: middleware runs once per request (a HIT too), a request whose `ctx.locals` carry visitor data is never served the shared entry, a HIT carries only its own request's middleware headers, and response hooks run on every response. An entry whose server-island signatures are past half their lifetime (`x-pyreon-island-expires`, stored with the entry) is re-rendered instead of served, so a cached page never hands out fragments that are about to be refused. The returned `ISRHandler` is still a callable `(req) => Promise<Response>` for `Bun.serve({ fetch: ... })`, but ALSO exposes imperative invalidation: `.revalidateNow(key)` drops one entry (returns `{ dropped: boolean }`), `.revalidateAll()` drops everything (when the store implements `clear()`), and `.revalidateTag(tag)` drops every entry recorded under a tag (returns `{ dropped: number }`) — pair with `config.tagsForRequest(req) => string[]`, which records tags at cache-SET time, for CMS-webhook group invalidation without path enumeration. `config.store` swaps the backing (`createMemoryStore` default; `createFsStore(dir)` survives restarts on a single box; Redis/KV for multi-instance). Pair with webhooks for CMS-driven cache busting — no stale window between content update and propagation. Distinct from build-time ISR (per-route `revalidate` export + `Adapter.revalidate`): runtime ISR caches at request time; build-time ISR triggers platform rebuilds. They can coexist: a `mode: 'isr'` app with per-route `revalidate` exports gets BOTH.",
+        "Runtime ISR — on-demand SSR caching with stale-while-revalidate. Wraps an SSR handler so pages are rendered on the FIRST request, cached per-URL (or per-`cacheKey`-derived key), and served stale until expiry while a background revalidate fires. Around `createHandler` or zero's `createServer` it runs their middleware IN FRONT of the cache, in the request's handler scope, as `mode: 'isr'` does: middleware runs once per request (a HIT too), a request whose `ctx.locals` carry visitor data is never served the shared entry, a HIT carries only its own request's middleware headers, and response hooks run on every response. An entry whose server-island signatures are past half their lifetime (`x-pyreon-island-expires`, stored with the entry) is re-rendered instead of served, so a cached page never hands out fragments that are about to be refused. The returned `ISRHandler` is still a callable `(req) => Promise<Response>` for `Bun.serve({ fetch: ... })`, but ALSO exposes imperative invalidation: `.revalidateNow(key)` drops one entry (returns `{ dropped: boolean }`), `.revalidateAll()` drops everything (when the store implements `clear()`), and `.revalidateTag(tag)` drops every entry recorded under a tag (returns `{ dropped: number }`) — pair with `config.tagsForRequest(req) => string[]`, which records tags at cache-SET time, for CMS-webhook group invalidation without path enumeration. `config.store` swaps the backing (`createMemoryStore` default; `createFsStore(dir)` survives restarts on a single box; Redis/KV for multi-instance). Pair with webhooks for CMS-driven cache busting — no stale window between content update and propagation. Distinct from build-time ISR (per-route `revalidate` export + `Adapter.revalidate`): runtime ISR caches at request time; build-time ISR triggers platform rebuilds. They can coexist: a `mode: 'isr'` app with per-route `revalidate` exports gets BOTH. Under zero's `createServer` (its own ISR modes, or this handler wrapped around it) every page leaves as `private, no-cache` by default; the in-process cache still stores and serves it (the label is applied after the store decision). Handing pages to a CDN is OPT-IN (`isr.sharedCache: { staleWhileRevalidate? }`): `public, max-age=0, s-maxage=<time left>` only for a page served fresh or stored, under a URL-derived key, for a request without Cookie/Authorization, for which no route middleware ran, not per-visitor, with no Set-Cookie / Vary on Cookie|Authorization and no app cache header. A CDN copy is served without running middleware, so never enable it for an app whose app-wide middleware gates by anything else (an IP, an API key, a geo header). A route's `export const revalidate` sets its window (`0` = never cached, `false` = until revalidated, the same meaning as the app's `revalidate`), in zero's ISR modes AND when this handler wraps `createServer` (the server's cache front records how it resolves routes). A `public` set by middleware never lets the cache store a credentialed request's page when the cache sees the entry's front (zero's modes, or `createISRHandler` around `createServer` / `createHandler`, directly or through `keepCacheFront`); a wrapper that hides the front makes every header look like the page's, so forward it. To cache credentialed visitors' pages use a `cacheKey` function (per-user in-process entries, never CDN-shared).",
       example: `import { createISRHandler, createServer } from '@pyreon/zero/server'
 
 const ssrHandler = createServer({ routes })
@@ -333,6 +334,7 @@ app.post('/api/webhooks/posts-changed', async () => {
   return Response.json({ dropped })
 })`,
       mistakes: [
+        'Stamping `Cache-Control: no-cache` / `private` / `no-store` on every page from middleware (what `cacheMiddleware()` did by default before 0.57) — the cache refuses such a response, so every request is `x-isr-cache: BYPASS`. Leave the page policy to the render mode; use `cacheMiddleware({ rules })` only for explicit per-path overrides',
         'Treating the returned handler as a plain function — it ALSO carries `.revalidateNow(key)` and `.revalidateAll()` methods. Webhook-driven invalidation is the canonical way to bust the cache; waiting for the TTL is the fallback',
         'Calling `.revalidateAll()` against a store that does not implement `clear()` — throws a clear error. External stores (Redis with TTL-only) must opt in by implementing the method',
         'Expecting `revalidateNow(key)` against a store without `delete?()` to physically drop the entry — returns `{ dropped: false }` honestly; such stores rely on TTL for eviction',
@@ -610,18 +612,19 @@ if (import.meta.env.DEV) void unregisterServiceWorkers()`,
     {
       name: 'i18nRouting',
       kind: 'function',
+      stability: 'deprecated',
+      deprecated: { since: 'next', replacement: 'zero({ i18n })', removeIn: '1.0.0' },
       signature:
-        'function i18nRouting(config: I18nRoutingConfig): Plugin // server-only',
+        'function i18nRouting(config: I18nRoutingConfig): Plugin // deprecated, server-only',
       summary:
-        "Vite plugin for REQUEST-TIME locale detection — Accept-Language header, cookie, root-path redirect to detected locale. Orthogonal to BUILD-TIME route duplication (`expandRoutesForLocales`); both can be used together. The plugin stores the detected locale in an AsyncLocalStorage-backed per-request store; APP CODE reads the current locale via `useLocale()` (works reactively client-side too, falling back to a plain signal when no ALS context is active) and changes it via `setLocale(locale, config)`.",
-      example: `import { i18nRouting } from '@pyreon/zero/server'
-
+        "DEPRECATED no-op (#5086). Locale negotiation at the site root is configured by `zero({ i18n })` (`detectLocale`, default true; `cookieName`, default `'locale'`) and runs as a step of the shared request pipeline, in `zero dev` and in the production `createServer` alike: a GET/HEAD of `/` (under `base` too) is redirected (302, `Cache-Control: private, no-store`, `Vary: Accept-Language, Cookie`) to `/<locale>/` when the locale cookie (preferred) or `Accept-Language` picks a locale not served at the root; the root page served without a redirect leaves with no shared-cache permission. This plugin used to install that redirect as a Vite dev-server middleware only, so production never negotiated. It now installs nothing and warns once.",
+      example: `// Before (dev-only negotiation):
 plugins: [pyreon(), zero({ i18n: { locales, defaultLocale } }), i18nRouting({ locales, defaultLocale })]
-// Same config object shape — accepts the i18n already passed to zero() if you keep one source of truth`,
+// After (dev AND production):
+plugins: [pyreon(), zero({ i18n: { locales, defaultLocale, cookieName: 'lang' } })]`,
       mistakes: [
-        "Confusing this plugin with route duplication — they're separate concerns. `zero({ i18n })` controls BUILD-TIME duplication; `i18nRouting()` plugin controls REQUEST-TIME detection",
-        'Using `i18nRouting()` under SSG mode without a server runtime — request-time middleware needs a live request handler. SSG only emits static files. Use `mode: \'ssr\'` for request-time locale detection',
-        "Reading `req.__localeContext` (the `LocaleContext` this plugin attaches via `createLocaleContext`) expecting it to be the documented component-facing read path — nothing in the framework reads that field back out today; the WORKING app-facing API is `useLocale()`/`setLocale()`",
+        "Keeping `i18nRouting(opts)` as the place for `detectLocale` / `cookieName` — the plugin ignores its options; the negotiation reads `zero({ i18n })` only",
+        "Expecting a redirect on a static deploy (SSG, `static` adapter) — there is no server; `/` serves the default locale to everyone",
       ],
       seeAlso: ['zero', 'I18nRoutingConfig', 'useLocale'],
     },
@@ -630,7 +633,7 @@ plugins: [pyreon(), zero({ i18n: { locales, defaultLocale } }), i18nRouting({ lo
       kind: 'function',
       signature: 'useLocale(): string · setLocale(locale: string, config: I18nRoutingConfig): void',
       summary:
-        "The app-facing locale read/write pair. `useLocale()` returns the current locale STRING — on the SERVER it prefers the per-request AsyncLocalStorage store `i18nRouting()`'s middleware populated (so concurrent SSR requests never cross locales, unlike a naive module-level variable); with no ALS context (client-side, or no `i18nRouting()` middleware active) it falls back to a plain module-level SIGNAL, which IS reactive — read it inside JSX/effects and it re-renders on `setLocale`. `setLocale(locale, config)` updates whichever store is active, persists the choice to a cookie client-side (`config.cookieName`, default `'locale'`), and navigates to the corresponding localized URL via `pushState` (no full reload).",
+        "The app-facing locale read/write pair. `useLocale()` returns the current locale STRING — with `zero({ i18n })` configured it reads the locale prefix of the CURRENT URL (the router's current route), so dev and production SSR, SSG and the hydrating client agree and concurrent server requests never cross locales; without it, a plain module-level SIGNAL. Reactive on the client — read it inside JSX/effects and it re-renders on a locale navigation. `setLocale(locale, config)` sets the signal, persists the choice to a cookie client-side (`config.cookieName`, default `'locale'`, which the root negotiation reads before `Accept-Language`), and navigates to the corresponding localized URL via `pushState` (no full reload).",
       example: `const locale = useLocale() // "en", "de", …
 
 <select onChange={(e) => setLocale(e.target.value, { locales: ['en','de'], defaultLocale: 'en' })}>
@@ -638,8 +641,8 @@ plugins: [pyreon(), zero({ i18n: { locales, defaultLocale } }), i18nRouting({ lo
   <option value="de">Deutsch</option>
 </select>`,
       mistakes: [
-        'Expecting `useLocale()` to be reactive to a raw `document.cookie` edit — it reads from the ALS store (server) or a signal (client), not the cookie directly; go through `setLocale()` to change it, which keeps the cookie, the signal/ALS store, and the URL in sync',
-        'Assuming `setLocale` alone updates client state on the SERVER during SSR — render is one-shot server-side (no re-render mid-request); a server-side locale is fixed once middleware has set it for that request',
+        'Expecting `useLocale()` to be reactive to a raw `document.cookie` edit — it reads the URL (or a signal without i18n config), not the cookie; go through `setLocale()` to change it, which keeps the cookie, the signal and the URL in sync',
+        'Calling `setLocale` on the SERVER during SSR to change the rendered locale — render is one-shot server-side and the locale comes from the request URL; redirect to the prefixed URL instead',
         'Calling `useLocale()` expecting the richer `LocaleContext` shape (`{ locale, locales, defaultLocale, localePath }`) — it returns a bare STRING; build the richer shape yourself from `useLocale()` + your own `I18nRoutingConfig`, or via `createLocaleContext` server-side',
       ],
       seeAlso: ['i18nRouting', 'I18nRoutingConfig', 'buildLocalePath', 'extractLocaleFromPath'],
@@ -650,7 +653,7 @@ plugins: [pyreon(), zero({ i18n: { locales, defaultLocale } }), i18nRouting({ lo
       signature:
         "buildLocalePath(path: string, locale: string, defaultLocale: string, strategy: 'prefix' | 'prefix-except-default') => string · extractLocaleFromPath(path: string, locales: string[], defaultLocale: string) => { locale: string; pathWithoutLocale: string }",
       summary:
-        "The pure URL-shape helpers behind `expandRoutesForLocales`/`setLocale`/`i18nRouting()` — exported standalone for building custom locale-switcher UI or middleware. `buildLocalePath` produces the localized URL for a path under a given strategy (mirrors `I18nRoutingConfig.strategy`: `'prefix-except-default'` leaves the default locale's path unprefixed, `'prefix'` prefixes every locale). `extractLocaleFromPath` is the inverse — given a URL path and the configured locale list, returns the detected locale (falling back to `defaultLocale` when the first segment isn't a known locale) plus the path with that segment stripped.",
+        "The pure URL-shape helpers behind `expandRoutesForLocales`/`setLocale`/`useLocale` — exported standalone for building custom locale-switcher UI or middleware. `buildLocalePath` produces the localized URL for a path under a given strategy (mirrors `I18nRoutingConfig.strategy`: `'prefix-except-default'` leaves the default locale's path unprefixed, `'prefix'` prefixes every locale). `extractLocaleFromPath` is the inverse — given a URL path and the configured locale list, returns the detected locale (falling back to `defaultLocale` when the first segment isn't a known locale) plus the path with that segment stripped.",
       example: `buildLocalePath('/about', 'de', 'en', 'prefix-except-default')  // '/de/about'
 buildLocalePath('/about', 'en', 'en', 'prefix-except-default')  // '/about' (default, unprefixed)
 extractLocaleFromPath('/de/about', ['en', 'de', 'cs'], 'en')
@@ -666,7 +669,7 @@ extractLocaleFromPath('/de/about', ['en', 'de', 'cs'], 'en')
       kind: 'function',
       signature: '(locale: string, path: string, config: I18nRoutingConfig) => LocaleContext',
       summary:
-        "Builds a richer `LocaleContext` object (`{ locale, locales, defaultLocale, localePath(path, locale?) }`) — `i18nRouting()`'s middleware calls this per request and stashes the result on `req.__localeContext`. HONEST STATUS: nothing in the framework currently reads `req.__localeContext` back out — it is not yet wired into a loader/component-facing hook. The WORKING app-facing locale API today is `useLocale()`/`setLocale()` (a bare string, not this richer object). Reach for `createLocaleContext` directly only if you are writing custom server middleware that wants the `localePath()` convenience alongside the raw locale.",
+        "Builds a richer `LocaleContext` object (`{ locale, locales, defaultLocale, localePath(path, locale?) }`) for a locale and path. Nothing in the framework creates one per request: the app-facing locale API is `useLocale()`/`setLocale()` (a bare string, read from the URL). Reach for `createLocaleContext` directly only if you are writing custom server middleware that wants the `localePath()` convenience alongside the raw locale.",
       example: `import { createLocaleContext } from '@pyreon/zero/server'
 
 const ctx = createLocaleContext('de', '/de/about', { locales: ['en', 'de'], defaultLocale: 'en' })
@@ -674,7 +677,7 @@ ctx.localePath('/contact', 'en')  // '/contact' (default locale, unprefixed)`,
       mistakes: [
         "Expecting a built-in hook to expose this per-request object to components — none exists yet; use `useLocale()` for the string, and build `localePath`-style helpers yourself from `buildLocalePath` if needed",
       ],
-      seeAlso: ['useLocale / setLocale', 'i18nRouting'],
+      seeAlso: ['useLocale / setLocale', 'buildLocalePath / extractLocaleFromPath'],
     },
     {
       name: 'https',
@@ -1299,7 +1302,7 @@ export default function IconLibraryRoute() {
       name: 'imagePlugin',
       kind: 'function',
       signature: '(config?: ImagePluginConfig): Plugin',
-      summary: 'Vite plugin that transforms image imports with `?optimize` / `?component` / `?raw` query params into optimized responsive images at build time. Generates multiple widths, modern formats (WebP, AVIF), tiny blur placeholders (base64 inline), and outputs optimized images to the build directory. Automatically wired by `zero({ image: {} })` — you typically don\'t need to add it manually to vite.config. In dev, uses `/@fs/` URLs; in build, emits assets and bakes the descriptor (src, srcset, width, height, placeholder, formats) into the JS module.',
+      summary: 'Vite plugin that transforms image imports with `?optimize` / `?component` / `?raw` query params into optimized responsive images at build time. Generates multiple widths, modern formats (WebP by default; AVIF too when `formats` lists it), tiny blur placeholders (base64 inline), and outputs optimized images to the build directory. Automatically wired by `zero({ image: {} })` — you typically don\'t need to add it manually to vite.config. In dev, uses `/@fs/` URLs; in build, emits assets and bakes the descriptor (src, srcset, width, height, placeholder, formats) into the JS module.',
       example: `// vite.config.ts — explicit wiring (optional if using zero plugin)
 import { imagePlugin } from '@pyreon/zero/image-plugin'
 

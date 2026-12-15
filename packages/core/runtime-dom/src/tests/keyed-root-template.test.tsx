@@ -34,6 +34,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   _bindText,
   _mountSlot,
+  _cond,
   _setAttr,
   _setChild,
   _setChildAt,
@@ -54,6 +55,7 @@ const CLIENT = {
   _bind,
   _bindText,
   _mountSlot,
+  _cond,
   _setAttr,
   _setChild,
   _setChildAt,

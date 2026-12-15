@@ -66,7 +66,7 @@ async function main() {
   s.stop('Project scaffolded')
 
   // Next steps
-  const pm = detectPackageManager(process.env.npm_config_user_agent)
+  const pm = config.packageManager ?? detectPackageManager(process.env.npm_config_user_agent)
   p.note(nextSteps(config.name, pm, config.template).join('\n'), 'Next steps')
 
   // The verdict: what was created, how many files are in it, how long it took.

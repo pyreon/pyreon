@@ -75,6 +75,7 @@ describe('scaffold — output file-set snapshots', () => {
           "src/global.css",
           "src/lib/query-client.ts",
           "src/routes/(admin)/dashboard.tsx",
+          "src/routes/_404.tsx",
           "src/routes/_error.tsx",
           "src/routes/_layout.tsx",
           "src/routes/_loading.tsx",
@@ -377,20 +378,19 @@ describe('scaffold — output file-set snapshots', () => {
       )
       const { readFile } = await import('node:fs/promises')
       const claude = await readFile(join(dir, 'CLAUDE.md'), 'utf8')
-      // The principles partial got substituted in.
+      // The shared rules got substituted in.
       expect(claude).toContain('signal()')
       expect(claude).toContain('not React')
       expect(claude).toContain('useState')
-      // Claude gets the doctor-command suffix.
-      expect(claude).toContain('bun run doctor')
+      expect(claude).toContain('npm run doctor')
 
+      // Every tool's file gets the same body, commands included.
       const cursor = await readFile(join(dir, '.cursor/rules/pyreon.md'), 'utf8')
       expect(cursor).toContain('signal()')
-      // Cursor does NOT get the doctor-command suffix.
-      expect(cursor).not.toContain('bun run doctor')
+      expect(cursor).toContain('npm run doctor')
 
       const mcp = JSON.parse(await readFile(join(dir, '.mcp.json'), 'utf8'))
-      expect(mcp.mcpServers.pyreon.command).toBe('bunx')
+      expect(mcp.mcpServers.pyreon.command).toBe('npx')
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

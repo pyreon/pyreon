@@ -41,11 +41,13 @@ import { adapterFor } from '../adapters'
 import type { ProjectConfig, RenderMode } from '../templates'
 
 const dirs: string[] = []
+
 function freshDir(): string {
   const dir = mkdtempSync(join(tmpdir(), 'cz-adapter-contract-'))
   dirs.push(dir)
   return dir
 }
+
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
@@ -116,6 +118,7 @@ function dockerStages(dockerfile: string): { image: string; runs: string[] }[] {
     if (from) stages.push({ image: from[1]!, runs: [] })
     else if (/^RUN\s/.test(line)) stages.at(-1)?.runs.push(line)
   }
+
   return stages
 }
 

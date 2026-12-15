@@ -35,6 +35,7 @@ import {
   _bindText,
   _bindProp,
   _mountSlot,
+  _cond,
   _textSlot,
   _setChild,
   _setChildAt,
@@ -56,7 +57,7 @@ afterEach(() => {
 
 const RUNTIME_DEPS = {
   _tpl, _dispose2, _dispose3, _dispose4, _disposeN, _bind, renderEffect, _bindText, _bindDirect, _applyProps, _setStyle, _setStyleOnce, _setAttr, _setClass,
-  _mountSlot, _textSlot, _setChild, _setChildAt, _mountChild, _setHtml,
+  _mountSlot, _cond, _textSlot, _setChild, _setChildAt, _mountChild, _setHtml,
   bindPolymorphicText, h, Fragment, For, signal,
 }
 const DEP_NAMES = Object.keys(RUNTIME_DEPS)

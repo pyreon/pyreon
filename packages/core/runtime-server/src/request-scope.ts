@@ -134,8 +134,11 @@ export function _requestPerVisitor(): boolean {
 
 /**
  * Response header saying a response was kept out of shared caches because its
- * request is per-visitor. Its value is always `locals`: the mark's wire form,
- * informational only. Nothing decides from it (ISR asks the mark).
+ * request is per-visitor. Its value says why: `locals` (the request's page
+ * received visitor data, the mark's wire form) or `locale` (zero's locale
+ * negotiation chose the answer from the visitor's cookie and
+ * `Accept-Language`). Informational only: nothing decides from it (ISR asks
+ * the mark).
  */
 export const PER_VISITOR_HEADER = 'x-pyreon-per-visitor'
 
@@ -177,16 +180,16 @@ export function _privateCacheControl(value: string | null): string {
  * `private` (set to `private` when absent, so neither a CDN that caches
  * responses without `Cache-Control` by default nor an `Expires` lets it be
  * shared), every targeted CDN header is removed, and {@link PER_VISITOR_HEADER}
- * is set. Throws when `headers` is immutable.
+ * is set to `reason`. Throws when `headers` is immutable.
  */
-export function _privateHeaders(headers: Headers): void {
+export function _privateHeaders(headers: Headers, reason: 'locals' | 'locale' = 'locals'): void {
   headers.set('cache-control', _privateCacheControl(headers.get('cache-control')))
   const targeted: string[] = []
   headers.forEach((_v, name) => {
     if (isSharedCacheHeader(name.toLowerCase())) targeted.push(name)
   })
   for (const name of targeted) headers.delete(name)
-  headers.set(PER_VISITOR_HEADER, 'locals')
+  headers.set(PER_VISITOR_HEADER, reason)
 }
 
 /**

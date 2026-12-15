@@ -58,7 +58,7 @@ final class MapViewUITests: XCTestCase {
         XCTAssertTrue(oldTown.exists, "no 'Pyreon pin Old Town' pin on the map")
 
         // State → map: selecting from code is reflected (and read back) through the binding.
-        app.buttons["map-select-castle"].tap()
+        app.buttons["map-select-castle"].tapWhenReady()
         XCTAssertTrue(waitForLabel(app, "map-selected", "Selected: castle"), "selecting from code did not take")
 
         // Map → state: tapping a pin selects it in the state.

@@ -62,17 +62,44 @@ export interface ISRConfig {
    */
   tagsForRequest?: (req: Request) => string[] | Promise<string[]>
   /**
-   * Revalidation interval in seconds — the RUNTIME stale-while-revalidate
-   * TTL applied by `createISRHandler` to every ISR-served route.
+   * Revalidation window — the RUNTIME stale-while-revalidate TTL applied by
+   * `createISRHandler` to every ISR-served route. `N` seconds (a page older
+   * than that is served STALE while it re-renders); `0` = never cached
+   * (rendered every request); `false` = cached until explicitly revalidated
+   * (`revalidateNow` / `revalidateTag`), never stale. Anything else (negative,
+   * NaN, Infinity) is a `[Pyreon]` error at startup.
    *
-   * NOT the same knob as a route file's `export const revalidate` — that
-   * export feeds the BUILD-TIME platform manifest (`_pyreon-revalidate.json`,
-   * consumed by `Adapter.revalidate()` for platform-driven rebuild-on-stale)
-   * and does not change this runtime TTL. The two layers coexist; same name
-   * because both mean "how stale may this page get", different enforcement
-   * points.
+   * A route file's `export const revalidate` overrides it for that route,
+   * with the same meaning, and also feeds the BUILD-TIME platform manifest
+   * (`_pyreon-revalidate.json`, read by the Vercel revalidate handler; `0` is
+   * left out of it, nothing to revalidate). For "always serve stale and
+   * regenerate in the background", use a small positive value, not `0`.
    */
-  revalidate: number
+  revalidate: number | false
+  /**
+   * OPT-IN: let shared caches (a CDN, a reverse proxy) keep the pages this
+   * cache serves. Off by default: every page leaves as `private, no-cache`
+   * and only the in-process cache stores it.
+   *
+   * A CDN copy is served WITHOUT running app or route middleware. Zero
+   * refuses the permission whenever it can see a gate decided the response
+   * (route middleware ran, the request carried `Cookie` / `Authorization`,
+   * the request is per-visitor, the response sets a cookie or varies on one,
+   * the app set its own cache header, or a `cacheKey` function keys the
+   * page), but it cannot see app-wide middleware that gates or personalises
+   * by anything else (an IP list, an API-key header, a geo or proxy header):
+   * never turn this on for such an app unless those paths set their own
+   * `Cache-Control`.
+   *
+   * When granted: `public, max-age=0, s-maxage=<time left of the window>`
+   * (+ `stale-while-revalidate`), so a CDN copy is at most
+   * `revalidate + staleWhileRevalidate` seconds old; on-demand
+   * `revalidateTag` / `revalidateNow` do not reach the CDN.
+   */
+  sharedCache?: {
+    /** Extra seconds a CDN may serve a page past its window while revalidating. Default `0`. */
+    staleWhileRevalidate?: number
+  }
   /**
    * Maximum number of distinct URL paths to keep in the in-memory cache.
    * Oldest-first LRU eviction once the cap is reached. Default: `1000`.
@@ -716,12 +743,13 @@ export interface ZeroConfig {
   base?: string | undefined
 
   /**
-   * i18n routing — locale-prefixed route variants generated at build time
-   * (PR H of the SSG roadmap). When set, every `FileRoute` is fanned into
-   * per-locale duplicates by `expandRoutesForLocales` from
-   * `@pyreon/zero`. Independent from the `i18nRouting()` Vite plugin
-   * (which only handles request-time locale detection); both can be used
-   * together. See `expandRoutesForLocales` JSDoc for strategy semantics.
+   * i18n routing. At build time every `FileRoute` is fanned into per-locale
+   * duplicates by `expandRoutesForLocales` (see its JSDoc for strategy
+   * semantics). At request time, in `zero dev` and the production server
+   * alike, a visitor at the site root is redirected to the locale their
+   * cookie (`cookieName`) or `Accept-Language` asks for (`detectLocale`,
+   * default on; `locale-negotiation.ts`). The deprecated `i18nRouting()`
+   * plugin adds nothing.
    */
   i18n?: I18nRoutingConfig
 
@@ -981,6 +1009,8 @@ export interface RouteFileExports {
    * back to omitting the entry.
    */
   revalidateLiteral?: string
+  /** The `revalidate` export as `readRevalidateExport` read it (set whenever the route exports `revalidate`). */
+  revalidate?: import('@pyreon/compiler/fs-route-convention').RevalidateExport
 }
 
 /** Internal representation of a file-system route before conversion to RouteRecord. */
@@ -1078,7 +1108,8 @@ export interface Adapter {
    *
    * Per-route `revalidate` metadata flows from `export const revalidate
    * = 60` in route files into a `dist/_pyreon-revalidate.json` manifest
-   * the adapter reads at deploy time. Adapters use that manifest to
+   * the adapter reads at deploy time (the same export also sets the route's
+   * runtime ISR window, `meta.revalidate`). Adapters use that manifest to
    * configure platform ISR (Vercel `output/config.json`, Cloudflare
    * Cache API rules, Netlify revalidation headers).
    */

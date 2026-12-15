@@ -131,4 +131,28 @@ describe("dev 404 — i18n route duplication (`mode: 'ssg' + i18n config`)", { t
 		);
 		expect(res.status).toBe(200);
 	});
+
+	// #5086: the dev server runs the SAME locale step as production (the
+	// shared request pipeline, configured by `zero({ i18n })` alone — no
+	// `i18nRouting()` plugin here), in every mode, `ssg` included.
+	it("negotiates the root locale from zero({ i18n }) through the shared pipeline", async () => {
+		const german = await devFetch(`${baseUrl}/?x=1`, "root, German visitor", {
+			observe: state,
+			redirect: "manual",
+			headers: { accept: "text/html", "accept-language": "de-DE,de;q=0.9" },
+		});
+		expect([german.status, german.headers.get("location"), german.headers.get("vary")]).toEqual([
+			302,
+			"/de/?x=1",
+			"Accept-Language, Cookie",
+		]);
+		// The cookie (the switcher's choice) beats the header: the default stays at /.
+		const chose = await devFetch(`${baseUrl}/`, "root, German browser that chose English", {
+			observe: state,
+			redirect: "manual",
+			headers: { accept: "text/html", "accept-language": "de", cookie: "locale=en" },
+		});
+		expect(chose.status).toBe(200);
+		await chose.text();
+	});
 });

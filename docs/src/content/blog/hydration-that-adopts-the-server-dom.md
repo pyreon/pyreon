@@ -1,6 +1,6 @@
 ---
 title: "Type before the page hydrates. Pyreon keeps every character"
-description: "Hydration that rebuilds the DOM wipes what your users typed, their focus and their caret. Pyreon adopts the server’s nodes instead, and still hydrated a 320-component page faster than React, Preact and Vue in our benchmark. How it works and how we prove it."
+description: "Hydration that rebuilds the DOM wipes what your users typed, their focus and their caret. Pyreon adopts the server’s nodes instead, and in one run of our benchmark still hydrated a 320-component page a little ahead of React, Preact and Vue. How it works and how we prove it."
 date: 2026-12-07
 slug: hydration-that-adopts-the-server-dom
 tags: [javascript, ssr, webdev, performance]
@@ -9,7 +9,7 @@ cover: /blog/covers/hydration-that-adopts-the-server-dom.png
 
 You're on a slow train. A server-rendered page shows up, you tap the search box and type three letters. Then the JavaScript lands, the page hydrates, and your three letters are gone. So is the cursor. The page looks exactly the same, which is what makes the bug so sneaky: hydration swapped every node for a fresh, identical-looking copy.
 
-Pyreon did this to its users until August 2026. Today it keeps the server's nodes: your text, your focus, your scroll position and any listener another script attached early all survive the boot. And it is quick: on a 320-component app page, Pyreon hydrates in **4.02 ms, ahead of React (4.15), Preact (4.30) and Vue (4.47)**, with all four adopting every server node (one run).
+Pyreon did this to its users until August 2026. Today it keeps the server's nodes: your text, your focus, your scroll position and any listener another script attached early all survive the boot. And it is quick: on a 320-component app page, Pyreon hydrates in **4.02 ms, ahead of React (4.15), Preact (4.30) and Vue (4.47)**, with all four adopting every server node (one run, so not a verdict).
 
 *Synthetic, author-run, Apple M3 Max, real Chromium. Reproduce: [pyreon.dev/docs/benchmarks](/docs/benchmarks).*
 
@@ -160,7 +160,7 @@ Hydration is measured from SSR HTML to interactive, in real Chromium, on a produ
 | Preact | 4.30 | 1.07× |
 | Vue 3 | 4.47 | 1.11× |
 
-Pyreon is fastest here. It is one run, and the record labels it exactly that way.
+Pyreon has the lowest median here, 1.03× ahead of React. It is one run, so it is not a verdict, and the record labels it exactly that way.
 
 **Keyed table:** 1,000 rows. Every framework adopts 1,000 of 1,000 server rows. Two runs:
 

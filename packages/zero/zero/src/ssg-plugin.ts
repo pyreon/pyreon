@@ -21,6 +21,7 @@
  * SPA index).
  */
 
+import { parseRevalidateLiteral } from './revalidate-literal'
 import { term } from '@pyreon/ansi'
 import { existsSync } from 'node:fs'
 import { recordSsgOutcome } from './ssg-outcome'
@@ -263,10 +264,18 @@ export default async function renderPath(path, options) {
   if (result.kind === "redirect") {
     return { kind: "redirect", from: path, to: result.to, status: result.status }
   }
+  // A guard or route middleware threw \`notFound()\`: the path is not
+  // prerendered (no page is written); the build records it.
+  if (result.kind === "guardNotFound") {
+    throw new Error("[Pyreon] " + path + " was not prerendered: a guard or route middleware threw notFound(). Throw notFound() from the route's loader to prerender a not-found page.")
+  }
   // Route OG images: render the leaf route's \`og\` export to SVG with the
   // loader data THIS render already produced (loaders run once per path).
   // Rasterization happens in the outer plugin (Node + sharp).
+  // A page whose guards did not approve it gets no card either.
   const ogSvg = options?.isNotFound === true
+    || router._initialGate?.() === true
+    || router.currentRoute().isNotFound === true
     ? null
     : await renderOgSvgFromLoaded(routes, path, router._loaderData)
   return {
@@ -1220,6 +1229,19 @@ async function runWithConcurrency<T>(
 }
 
 /**
+ * A route's `revalidate` literal as the manifest records it: a positive
+ * number or `false` (cached until explicitly revalidated). `0` means never
+ * cached (rendered every request), so there is nothing to revalidate: `null`,
+ * as for a non-literal expression.
+ */
+function manifestRevalidate(literal: string | undefined): number | false | null {
+  if (literal === undefined) return null
+  const value = parseRevalidateLiteral(literal)
+
+  return value === 0 ? null : value
+}
+
+/**
  * PR I — build the revalidate manifest from scanned FileRoutes + the
  * list of paths that successfully rendered.
  *
@@ -1283,16 +1305,7 @@ export function buildRevalidateManifest(
   const candidates: Candidate[] = []
   for (const route of fileRoutes) {
     if (route.isLayout || route.isError || route.isLoading || route.isNotFound) continue
-    const literal = route.exports?.revalidateLiteral
-    let revalidate: number | false | null = null
-    if (literal !== undefined) {
-      try {
-        const parsed = JSON.parse(literal)
-        if (typeof parsed === 'number' || parsed === false) revalidate = parsed as number | false
-      } catch {
-        // skip — non-literal expressions can't be parsed at build time
-      }
-    }
+    const revalidate = manifestRevalidate(route.exports?.revalidateLiteral)
     const segs = pathSegmentsOf(route.urlPath)
     const staticSegs = segs.filter((s) => !s.includes(':') && !s.includes('*')).length
     candidates.push({

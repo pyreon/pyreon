@@ -35,29 +35,36 @@ class FakeInput extends EventEmitter implements PromptInput {
   isTTY: boolean
   raw = false
   paused = true
+
   constructor(tty: boolean) {
     super()
     this.isTTY = tty
   }
+
   setRawMode(mode: boolean) {
     this.raw = mode
     return this
   }
+
   setEncoding() {
     return this
   }
+
   resume() {
     this.paused = false
     return this
   }
+
   pause() {
     this.paused = true
     return this
   }
+
   /** Deliver bytes on the next tick, as a terminal would. */
   send(...chunks: string[]) {
     for (const chunk of chunks) this.emit('data', chunk)
   }
+
   end() {
     this.emit('end')
   }
@@ -78,8 +85,10 @@ function setup(tty: boolean, columns?: number, style?: PromptStyle) {
   const input = new FakeInput(tty)
   out = []
   restore = setPromptIo({ input, output: { isTTY: tty, columns, write: (s: string) => out.push(s) }, style })
+
   return input
 }
+
 const printed = () => out.join('')
 
 /** Run `fn` with env vars set (undefined = unset), then restore them. */
@@ -99,6 +108,7 @@ function withEnv(vars: Record<string, string | undefined>, fn: () => void): void
     }
   }
 }
+
 const tick = () => new Promise((r) => setTimeout(r, 0))
 
 // Keys are sent after the prompt has attached its listener.
@@ -612,6 +622,7 @@ async function specimen(style: PromptStyle): Promise<string> {
   outro('created my-app', { status: 'ok', meta: ['42 files', '180 ms'] })
   cancel('Cancelled.')
   chunks.push(printed())
+
   return visible(chunks.join('\n=====\n'))
 }
 

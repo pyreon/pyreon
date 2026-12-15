@@ -31,11 +31,11 @@ final class RecordFieldUITests: XCTestCase {
         XCTAssertTrue(app.otherElements["home-page"].firstMatch.waitToExist(timeout: 30), "Home page did not render")
         XCUIDevice.shared.system.open(try XCTUnwrap(URL(string: "pyreondemo://offline")))
         XCTAssertTrue(app.otherElements["offline-page"].firstMatch.waitToExist(timeout: 20), "the offline page did not open")
-        app.buttons["clear-note"].firstMatch.tap()
+        app.buttons["clear-note"].firstMatch.tapWhenReady()
         XCTAssertEqual(app.staticTexts["note-body"].firstMatch.label, "Body: none")
-        app.buttons["write-note"].firstMatch.tap()
+        app.buttons["write-note"].firstMatch.tapWhenReady()
         XCTAssertEqual(app.staticTexts["note-body"].firstMatch.label, "Body: written-offline")
-        app.buttons["clear-note"].firstMatch.tap()
+        app.buttons["clear-note"].firstMatch.tapWhenReady()
         app.terminate()
     }
 }

@@ -227,7 +227,7 @@
    "href": "/products/auth",
    "category": "fundamentals",
    "name": "Auth",
-   "text": "`bearer` plus `refresh` keep an OIDC session's token current. Auth lands in the next release.",
+   "text": "`bearer` plus `refresh` keep an OIDC session's token current.",
    "package": "@pyreon/auth"
   }
  ],

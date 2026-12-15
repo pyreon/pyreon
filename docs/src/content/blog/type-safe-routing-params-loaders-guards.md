@@ -223,7 +223,7 @@ const guard = (to: { path: string }) => {
 }
 ```
 
-**Symptom of relying on it alone:** logged out, view-source on `/admin` shows the admin markup. A guard that reads `localStorage` throws on the server; Pyreon treats a throwing guard as undecidable there, renders the page, and enforces the guard only once the client runs it. Use guards for navigation UX. Protect data in a loader that runs on the server and throws `redirect()`. In zero, a `.server.ts` file next to the route never ships to the client and receives the request on every navigation:
+**Symptom of relying on it alone:** logged out, view-source on `/admin` shows the admin markup. A guard that reads `localStorage` cannot know the visitor on the server: written with `isServer || …` so the server can render, it lets the server send the page to everyone and enforces the guard only once the client runs it. (A guard that throws on the server fails closed: the request answers 500.) Use guards for navigation UX. Protect data in a loader that runs on the server and throws `redirect()`. In zero, a `.server.ts` file next to the route never ships to the client and receives the request on every navigation:
 
 ```ts
 // src/routes/admin.server.ts

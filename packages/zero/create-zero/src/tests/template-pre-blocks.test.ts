@@ -40,6 +40,7 @@ function renderedText(block: string): string | undefined {
   const literal = code.match(/_tpl\(("(?:[^"\\]|\\.)*")/)?.[1]
   if (literal === undefined) return undefined
   const html = JSON.parse(literal) as string
+
   return html
     .replace(/<[^>]+>/g, '')
     .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
@@ -49,6 +50,7 @@ function renderedText(block: string): string | undefined {
 
 const ROUTES = join(TEMPLATES, 'app/src/routes')
 const read = (rel: string): string => readFileSync(join(ROUTES, rel), 'utf8')
+
 const only = (rel: string): string => {
   const blocks = preBlocks(read(rel))
   expect(blocks, rel).toHaveLength(1)

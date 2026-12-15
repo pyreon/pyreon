@@ -24,7 +24,9 @@ import { createFormActionMiddleware } from './form-actions-server'
 import type { ApiRouteEntry } from './api-routes'
 import { createApiMiddleware, matchApiRoute } from './api-routes'
 import { createDataEndpointMiddleware, dataEndpointTargetPathname } from './data-endpoint-middleware'
-import { createOgImageMiddleware, ROUTE_MIDDLEWARE_RAN } from './og-route'
+import { createLocaleMiddleware } from './locale-negotiation'
+import { createOgImageMiddleware } from './og-route'
+import { _markRouteMiddlewareRan } from './shared-cache-gate'
 import { pagePathFromOgEndpoint } from './og-route-shared'
 import { createServerIslandMiddleware, FRAGMENT_PREFIX, fragmentPage } from './server-islands-middleware'
 import type { ServerIslandSignatureOptions } from './server-island-token'
@@ -90,6 +92,15 @@ export function createRequestPipeline(options: RequestPipelineOptions): RequestP
     ...(config.middleware ?? []),
     ...(options.middleware ?? []),
   ]
+  // Locale negotiation for the site root (`zero({ i18n })`), after the
+  // app-wide middleware (rate limits, IP gates still apply to it) and before
+  // any route middleware or endpoint. Dev and production both run it here:
+  // it used to be a dev-only Vite middleware (#5086).
+  const locale = createLocaleMiddleware(
+    config.i18n,
+    config.base && config.base !== '/' ? trimTrailingSlashes(config.base) : '',
+  )
+  if (locale) middleware.push(locale)
   if (options.routeMiddleware?.length) {
     middleware.push(createRouteMiddlewareDispatcher(options.routeMiddleware, config, options.routes))
   }
@@ -336,7 +347,7 @@ export function createRouteMiddlewareDispatcher(
       // Endpoints that answer with a shared-cacheable response (the OG
       // image) must not let a CDN replay what this request was allowed to
       // see: they read this flag and answer `private` instead.
-      ctx.locals[ROUTE_MIDDLEWARE_RAN] = true
+      _markRouteMiddlewareRan(ctx)
       const mw = Array.isArray(entry.middleware) ? entry.middleware : [entry.middleware]
       for (const fn of mw) {
         const result = await fn(ctx)
