@@ -1,3 +1,5 @@
+import { batch, effect, runUntracked, signal } from '@pyreon/reactivity'
+
 /**
  * The next-page source an infinite list reads. Structural on purpose: `@pyreon/query`'s `useInfiniteQuery()` result
  * fits as is (its `hasNextPage` / `isFetchingNextPage` are signals, which are callable), and so does any hand-written
@@ -129,5 +131,59 @@ function warnFailed(hook: string, error: unknown): void {
         'Surface the error from your data source (useInfiniteQuery keeps it on `error()`).',
       error,
     )
+  }
+}
+
+export interface MoreWatcher {
+  /** Record the current options and row count (called on every options pass). */
+  sync(options: VirtualMoreOptions, count: number): void
+  /** Start checking. Called from `onMount`, so a server render never fetches. */
+  mount(): void
+  /** Stop checking; a fetch that settles later starts nothing. */
+  dispose(): void
+}
+
+/**
+ * Wires the loader to the virtualizer. It re-checks on a new visible window (`visible` — the `virtualItems` signal,
+ * written on scroll and resize), a new count, source or threshold, and the source's two flags (a fetch finishing,
+ * `hasNextPage` turning true). The source, threshold and count need their OWN signals: TanStack memoizes
+ * `getVirtualItems()`, so an option change that moves no visible row writes the same array and notifies nothing.
+ * The check runs untracked, because `fetchNextPage()` writes the source's signals while it starts.
+ */
+export function createMoreWatcher(
+  visible: () => unknown,
+  readList: () => MoreListState,
+  hook: string,
+): MoreWatcher {
+  const source = signal<VirtualMoreSource | undefined>(undefined)
+  const threshold = signal<number | undefined>(undefined)
+  const count = signal(0)
+  const mounted = signal(false)
+  const loader = createMoreLoader(() => ({ more: source.peek(), moreThreshold: threshold.peek() }), readList, hook)
+
+  const watch = effect(() => {
+    if (!mounted()) return
+    visible()
+    count()
+    threshold()
+    const more = source()
+    if (more === undefined) return
+    more.hasNextPage()
+    more.isFetchingNextPage()
+    runUntracked(loader.check)
+  })
+
+  return {
+    sync: (options, rows) =>
+      batch(() => {
+        source.set(options.more)
+        threshold.set(options.moreThreshold)
+        count.set(rows)
+      }),
+    mount: () => mounted.set(true),
+    dispose: () => {
+      watch.dispose()
+      loader.dispose()
+    },
   }
 }

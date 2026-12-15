@@ -25,6 +25,7 @@ function source(init: { hasNext?: boolean; fetching?: boolean } = {}) {
         }),
     ),
   }
+
   return { src, state, pending, calls: () => (src.fetchNextPage as ReturnType<typeof vi.fn>).mock.calls.length }
 }
 
@@ -35,6 +36,7 @@ function loader(opts: VirtualMoreOptions, list: MoreListState) {
     () => state.list,
     'useVirtualizer',
   )
+
   return { l, state }
 }
 

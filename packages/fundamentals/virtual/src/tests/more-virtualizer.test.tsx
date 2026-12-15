@@ -23,6 +23,7 @@ function scrollContainer(height = 200): HTMLDivElement {
   Object.defineProperty(el, 'clientHeight', { value: height })
   Object.defineProperty(el, 'scrollHeight', { value: 100_000 })
   document.body.appendChild(el)
+
   return el
 }
 
@@ -100,6 +101,7 @@ describe('useVirtualizer({ more }) with @pyreon/query useInfiniteQuery', () => {
         more: query,
         moreThreshold: opts.threshold,
       }))
+
       return null
     }
     const unmount = mount(
@@ -108,6 +110,7 @@ describe('useVirtualizer({ more }) with @pyreon/query useInfiniteQuery', () => {
       </QueryClientProvider>,
       host,
     )
+
     return {
       query: () => query,
       virtual: () => virtual,
@@ -151,6 +154,7 @@ describe('useVirtualizer({ more }) with @pyreon/query useInfiniteQuery', () => {
       calls.push(page)
       await settle()
       if (page === 1) throw new Error('offline')
+
       return { rows: [0, 1, 2], next: page + 1 }
     }
     const t = mountQueryList(queryFn)
@@ -203,6 +207,7 @@ describe('useVirtualizer({ more }) with a hand-written source', () => {
       isFetchingNextPage: () => fetching(),
       fetchNextPage,
     }
+
     return { hasNext, fetching, fetchNextPage, src }
   }
 
@@ -215,6 +220,7 @@ describe('useVirtualizer({ more }) with a hand-written source', () => {
       return null
     }
     const unmount = mount(<Wrapper />, el)
+
     return {
       result: result!,
       unmount: () => {

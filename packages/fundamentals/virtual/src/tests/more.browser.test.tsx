@@ -40,6 +40,7 @@ function setup(opts: { pages: number; pageSize?: number; failPage?: number; heig
         await delay(30)
         active--
         if (page === opts.failPage) throw new Error('offline')
+
         return {
           rows: Array.from({ length: pageSize }, (_, i) => page * pageSize + i),
           next: page + 1 < opts.pages ? page + 1 : undefined,
@@ -48,7 +49,9 @@ function setup(opts: { pages: number; pageSize?: number; failPage?: number; heig
       initialPageParam: 0,
       getNextPageParam: (last: Page) => last.next,
     }))
+
     const rows = () => query.data()?.pages.flatMap((p) => p.rows) ?? []
+
     const v = useVirtualizer<HTMLElement, HTMLElement>(() => ({
       count: rows().length,
       getScrollElement: () => parentRef(),
@@ -56,6 +59,7 @@ function setup(opts: { pages: number; pageSize?: number; failPage?: number; heig
       overscan: 2,
       more: query,
     }))
+
     return (
       <div
         ref={(el: HTMLElement | null) => {
@@ -85,6 +89,7 @@ function setup(opts: { pages: number; pageSize?: number; failPage?: number; heig
       <List />
     </QueryClientProvider>,
   )
+
   return {
     calls,
     maxActive: () => maxActive,
@@ -184,6 +189,7 @@ describe('useWindowVirtualizer({ more }) — real Chromium window scrolling', ()
     const more = { hasNextPage: () => count() < 300, isFetchingNextPage: () => false, fetchNextPage }
     function WindowList() {
       const v = useWindowVirtualizer<HTMLElement>(() => ({ count: count(), estimateSize: () => ROW, more }))
+
       return <div style={() => `height:${v.totalSize()}px;position:relative;`} />
     }
     const { unmount } = mountInBrowser(<WindowList />)

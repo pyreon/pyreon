@@ -1,10 +1,10 @@
 import { onMount, onUnmount } from '@pyreon/core'
 import type { Signal } from '@pyreon/reactivity'
-import { batch, effect, runUntracked, signal } from '@pyreon/reactivity'
+import { batch, effect, signal } from '@pyreon/reactivity'
 import { type VirtualItem, Virtualizer, type VirtualizerOptions } from '@tanstack/virtual-core'
 import { deferDetachedMeasurement, guardDetachedSize } from './detached-measure'
 import { createItemRegistry, type VirtualItemMeasurement } from './item-registry'
-import { createMoreLoader, type VirtualMoreOptions, type VirtualMoreSource } from './more'
+import { createMoreWatcher, type VirtualMoreOptions } from './more'
 
 /** What both hooks return. */
 export interface ReactiveVirtualizer<TScrollElement extends Element | Window, TItemElement extends Element> {
@@ -41,12 +41,6 @@ export function createReactiveVirtualizer<
   const totalSize = signal(0)
   const isScrolling = signal(false)
   const registry = createItemRegistry()
-  // What `more` re-checks on besides `virtualItems`. TanStack memoizes `getVirtualItems()`, so an option change that
-  // moves no visible row (a source given later, a new threshold, the count shrinking towards the rows on screen)
-  // writes the SAME array and notifies nothing.
-  const moreSource = signal<VirtualMoreSource | undefined>(undefined)
-  const moreThreshold = signal<number | undefined>(undefined)
-  const listCount = signal(0)
 
   let instance: Virtualizer<TScrollElement, TItemElement> | undefined
   // Latest user options, so the onChange forwarder never reads a stale closure.
@@ -81,6 +75,16 @@ export function createReactiveVirtualizer<
       },
     }) as VirtualizerOptions<TScrollElement, TItemElement>
 
+  // `more`: load the next page near the end (client-only: it starts checking in onMount).
+  const more = createMoreWatcher(
+    virtualItems,
+    () => ({
+      count: instance!.options.count,
+      lastVisibleIndex: instance!.range === null ? null : instance!.range.endIndex,
+    }),
+    hook,
+  )
+
   // Track reactive options: when signals inside options() change, update the
   // virtualizer. The first run constructs it.
   const watch = effect(() => {
@@ -94,27 +98,13 @@ export function createReactiveVirtualizer<
     }
     instance._willUpdate()
     emit()
-    batch(() => {
-      moreSource.set(user.more)
-      moreThreshold.set(user.moreThreshold)
-      listCount.set(instance!.options.count)
-    })
+    more.sync(user, instance.options.count)
   })
 
   // Lifecycle: mount observers, clean up on unmount.
   let mountCleanup: (() => void) | undefined
   let unmounted = false
 
-  // `more`: load the next page near the end. Client-only (started in onMount), so a server render never fetches.
-  const more = createMoreLoader(
-    () => latestUserOpts,
-    () => {
-      const inst = instance!
-      return { count: inst.options.count, lastVisibleIndex: inst.range === null ? null : inst.range.endIndex }
-    },
-    hook,
-  )
-  let moreWatch: { dispose(): void } | undefined
 
   /**
    * A scroll element can be handed over while it is still DETACHED from the live document — Pyreon builds a template
@@ -138,6 +128,7 @@ export function createReactiveVirtualizer<
               'Insert the scroll container into the document (or return it from getScrollElement only once it is).',
           )
         }
+
         return
       }
       requestAnimationFrame(() => reattachWhenConnected(inst, frames - 1))
@@ -167,26 +158,14 @@ export function createReactiveVirtualizer<
     if (needsAttach(inst)) {
       queueMicrotask(() => reattachWhenConnected(inst, 60))
     }
-    // Re-check on a new visible window (scroll, resize), a new count / source / threshold, and the source's two
-    // flags (a fetch finishing, `hasNextPage` turning true). The check itself runs untracked: `fetchNextPage()`
-    // writes the source's signals while it starts.
-    moreWatch = effect(() => {
-      virtualItems()
-      listCount()
-      moreThreshold()
-      const source = moreSource()
-      if (source === undefined) return
-      source.hasNextPage()
-      source.isFetchingNextPage()
-      runUntracked(more.check)
-    })
+    more.mount()
+
     return undefined
   })
 
   onUnmount(() => {
     unmounted = true
     watch.dispose()
-    moreWatch?.dispose()
     more.dispose()
     mountCleanup?.()
   })
