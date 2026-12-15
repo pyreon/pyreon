@@ -385,7 +385,7 @@ impl<'a> P<'a> {
         let Some(b) = self.lookup(name) else { return };
         if self.constant_context > 0 && !matches!(b, Bind::Shadow) {
             let msg = format!(
-                "`{name}` is plain state read in a `const enum` initializer, which must be a constant expression — left as written. Use a regular `enum` or a constant."
+                "`{name}` in a `const enum` initializer is left as written: it must be a constant."
             );
             self.warn(span_start, &msg);
             return;

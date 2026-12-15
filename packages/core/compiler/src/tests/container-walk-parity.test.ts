@@ -112,6 +112,7 @@ function compileRs(src: string, mode: Mode): string | null {
     if (!plained) throw new Error('[test] the native pre-pass did not take a Plain Mode module')
     return nativeTransform(plained.code, 'c.tsx', false, null).code
   }
+
   return nativeTransform(src, 'c.tsx', mode === 'ssr', null).code
 }
 

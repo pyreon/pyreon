@@ -21,6 +21,7 @@ import { describe, expect, it } from 'vitest'
 import { transformPlain } from '../plain'
 
 const require2 = createRequire(import.meta.url)
+
 let nativePlain:
   | ((code: string, filename: string, knownSignals: string[] | null) =>
       | {
@@ -30,6 +31,7 @@ let nativePlain:
         }
       | null)
   | null = null
+
 try {
   const native = require2(join(__dirname, '..', '..', 'native', 'pyreon-compiler.node'))
   if (typeof native.transformPlain === 'function') nativePlain = native.transformPlain
@@ -125,9 +127,11 @@ function rng(seed: number): () => number {
     a = (a + 0x6d2b79f5) | 0
     let t = Math.imul(a ^ (a >>> 15), 1 | a)
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296
   }
 }
+
 const pick = <T,>(r: () => number, arr: readonly T[]): T => arr[Math.floor(r() * arr.length)]!
 const int = (r: () => number, lo: number, hi: number): number => lo + Math.floor(r() * (hi - lo + 1))
 
@@ -290,6 +294,7 @@ function generate(seed: number): string {
   // A container site, drawn from its own stream so every earlier seed is unchanged.
   const rc = rng((seed ^ 0x85ebca6b) >>> 0)
   if (rc() < 0.4) lines.push(`/*site*/ ${pick(rc, CONTAINER_SITES).replace(/@R@/g, () => pick(rc, readables))}`)
+
   return lines.join('\n') + '\n'
 }
 

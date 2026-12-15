@@ -30,6 +30,7 @@ type NativePlain = (
 ) => { code: string; warnings: Array<{ message: string; line: number; column: number; code: string }> } | null
 
 let nativePlain: NativePlain | null = null
+
 try {
   const here = dirname(fileURLToPath(import.meta.url))
   const native = createRequire(import.meta.url)(join(here, '..', '..', 'native', 'pyreon-compiler.node')) as {
@@ -69,11 +70,13 @@ function bareReads(code: string): number[] {
       const called = parent?.type === 'CallExpression' && parent.callee === node && parent.arguments?.length === 0
       const declared = parent?.type === 'VariableDeclarator' && parent.id === node
       if (!called && !declared) bare.push(n.start!)
+
       return
     }
     for (const v of Object.values(node)) if (v && typeof v === 'object') visit(v, node as never)
   }
   visit(program, null)
+
   return bare
 }
 
@@ -81,6 +84,7 @@ function compile(src: string): { js: string; rs: string | null; jsWarnings: stri
   const js = transformPlain(src, 'c.tsx')
   if (!js) throw new Error('[test] not a Plain Mode module')
   const rs = nativePlain ? nativePlain(src, 'c.tsx', null) : null
+
   return { js: js.code, rs: rs ? rs.code : null, jsWarnings: js.warnings.map((w) => w.message) }
 }
 

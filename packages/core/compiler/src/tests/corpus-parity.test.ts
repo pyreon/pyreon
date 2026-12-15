@@ -1,7 +1,7 @@
 /**
  * Every tracked `.tsx` / `.jsx` / `.pyreon` file in the repo (docs, examples,
  * packages) compiles byte-identically through the JS backend and the native
- * binary, client and SSR, Plain Mode files after the JS pre-pass. The curated
+ * binary, client and SSR, Plain Mode files through each backend's own pre-pass. The curated
  * and fuzzed suites lock shapes; this locks the code that actually exists.
  * The base-branch comparison (did a change alter any existing file's emit?)
  * is the script's `--base` / `--base-js` mode: `scripts/corpus-parity.ts`.
