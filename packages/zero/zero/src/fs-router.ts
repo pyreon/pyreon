@@ -1103,7 +1103,7 @@ export function generateRouteModuleFromRoutes(
       else if (useStaticOnly) ref = nextImport(page.filePath, 'validateSearch')
       else {
         needsLazyValidateSearch = true
-        ref = `lazyValidateSearch(() => import(${jsStringLiteral(`${routesDir}/${page.filePath}`)}).then((m) => m.validateSearch))`
+        ref = `lazyValidateSearch(() => ${dynImport(`${routesDir}/${page.filePath}`)}.then((m) => m.validateSearch))`
       }
       props.push(`${indent}  validateSearch: ${ref}`)
     }

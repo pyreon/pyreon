@@ -25,7 +25,7 @@ afterAll(() => {
 })
 
 describe('generated server routes load route modules outside the request', () => {
-  it('a guarded page with a loader, and a page with a server loader: three requests each', async () => {
+  it('a guarded page with a loader, a server-loader page, a validateSearch page and a data-endpoint-only page: three requests each', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const scanned = await scanRouteFilesWithExports(dir)
     const code = generateRouteModuleFromRoutes(scanned, dir, { serverLoaders: true })
@@ -44,10 +44,20 @@ describe('generated server routes load route modules outside the request', () =>
       bodies.push((html.match(/<p>[^<]*<\/p>/) ?? [''])[0]!)
     }
     for (let i = 0; i < 3; i++) await (await handler(new Request('http://x/srv'))).text()
+    // validateSearch (loaded by the router's prepare step, before the guard)
+    for (let i = 0; i < 3; i++) await (await handler(new Request('http://x/vs?q=1'))).text()
+    // The data endpoint is the first (and only) thing that loads this page.
+    const data: (string | null)[] = []
+    for (let i = 0; i < 3; i++) {
+      const res = await handler(new Request('http://x/_pyreon/data?path=%2Fvsdata%3Fq%3D1'))
+      data.push(`${res.status} ${res.headers.get('cache-control')}`)
+      await res.text()
+    }
+    expect(data).toEqual(Array(3).fill('200 no-store'))
     expect(bodies).toEqual(['<p>theme=dark</p>', '<p>theme=dark</p>', '<p>theme=dark</p>'])
 
     hits.length = 0
     reportError({ component: 'after', phase: 'render', error: new Error('after'), timestamp: 0 })
-    expect(hits.sort()).toEqual(['layout:after', 'page:after', 'srv:after'])
+    expect(hits.sort()).toEqual(['layout:after', 'page:after', 'srv:after', 'vs:after', 'vsdata:after'])
   })
 })
