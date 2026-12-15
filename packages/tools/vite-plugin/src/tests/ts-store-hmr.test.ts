@@ -126,6 +126,32 @@ export function Profile() { return <p>{user()} {count()}</p> }
     rmSync(nested, { recursive: true, force: true })
   })
 
+  it('a module that does not parse is served as written, and non-signal declarations are skipped', async () => {
+    const p = plugin('serve')
+    expect(
+      await transform(p, `import { signal } from '@pyreon/reactivity'\nexport const count = signal(0\n`, `${root}/src/broken.ts`),
+    ).toBeUndefined()
+    const out = await transform(
+      p,
+      `import { signal } from '@pyreon/reactivity'
+const [a] = [signal(0)]
+const b = make.signal(1)
+const c = computeds()
+let d
+const e = signal(2)
+`,
+      `${root}/src/mixed.ts`,
+    )
+    expect(out!.code).toContain('const [a] = [signal(0)]')
+    expect(out!.code).toContain('const b = make.signal(1)')
+    expect(out!.code).toContain(`"e", signal, 2)`)
+  })
+
+  it('a root that does not exist yet still matches by its spelling', async () => {
+    const missing = `${root}/not-created-yet`
+    expect(await transform(plugin('serve', undefined, missing), STORE, `${missing}/src/store.ts`)).toBeDefined()
+  })
+
   it('production builds are untouched', async () => {
     expect(await transform(plugin('build'), STORE, `${root}/src/stores/app.ts`)).toBeUndefined()
   })

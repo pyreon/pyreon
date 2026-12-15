@@ -96,14 +96,10 @@ function topLevelDeclarations(body: readonly Statement[]): Declaration[] {
  * not parse (the module is then served as written).
  */
 export function storeSignalEdits(code: string, moduleId: string, filename: string): StoreSignalEdit[] {
-  let body: readonly Statement[]
-  try {
-    const parsed = parseOxc(filename, code, { sourceType: 'module' })
-    if (parsed.errors.length > 0) return []
-    body = parsed.program.body as unknown as readonly Statement[]
-  } catch {
-    return []
-  }
+  // oxc reports a syntax error in `errors` rather than throwing.
+  const parsed = parseOxc(filename, code, { sourceType: 'module' })
+  if (parsed.errors.length > 0) return []
+  const body = parsed.program.body as unknown as readonly Statement[]
   if (!importsPyreonSignal(body)) return []
 
   const id = JSON.stringify(moduleId)
@@ -113,8 +109,8 @@ export function storeSignalEdits(code: string, moduleId: string, filename: strin
       const init = d.init
       if (d.id.type !== 'Identifier' || init?.type !== 'CallExpression') continue
       if (init.callee?.type !== 'Identifier' || init.callee.name !== 'signal') continue
+      // A call's `(` follows its callee or its type arguments.
       const open = code.indexOf('(', (init.typeArguments ?? init.callee).end)
-      if (open < 0 || open >= init.end) continue
       edits.push({
         start: init.start,
         end: open + 1,
