@@ -1,4 +1,4 @@
-import { _runHeld, closeInlineBatch, enqueuePendingNotification, isBatching, openInlineBatch } from './batch'
+import { _disposed, _runHeld, closeInlineBatch, enqueuePendingNotification, isBatching, openInlineBatch } from './batch'
 import { _notifyTraceListeners, isTracing } from './debug'
 import { _captureCallerLocation, _rdDirect, _rdRecordFire, _rdRegister } from './reactive-devtools'
 import { _recordSignalWrite } from './reactive-trace'
@@ -252,7 +252,10 @@ function _subscribe(this: SignalFn<unknown>, listener: () => void): () => void {
   const self = this
   // Promotion-aware disposer (mirrors `_directFn`): a 2nd subscriber may have
   // migrated `listener` out of the inline slot into `_s` before this runs.
-  return () => removeSubscriber(self, listener)
+  return () => {
+    _disposed(listener)
+    removeSubscriber(self, listener)
+  }
 }
 
 /**
@@ -393,37 +396,30 @@ export function _resumeSoleSubscriber<T>(
  * auth) bound by churning components accumulated one permanent dead slot per
  * ever-mounted binding — an app-lifetime leak.
  */
-function _directFn(this: SignalFn<unknown>, updater: () => void): () => void {
+export function _directFn(this: SignalFn<unknown>, updater: () => void): () => void {
   // Dev: store an instrumented wrapper so the updater is a reactive-graph node
   // whose notifications count as fires (see `_rdDirect`). Folds away in prod.
   if (process.env.NODE_ENV !== 'production') updater = _rdDirect(updater)
-  // Tier 1: empty signal → inline-slot the single subscriber.
-  if (this._d1 === null && this._d === null) {
-    this._d1 = updater
-    const self = this
-    return () => {
-      // Disposer must defend against PROMOTION: if a 2nd subscriber
-      // arrived BEFORE this dispose runs, `_d1` was migrated into
-      // `_d` Set and `_d1` is null. Check both tiers so the original
-      // first-subscriber is removed regardless of which tier it now
-      // lives in.
-      if (self._d1 === updater) self._d1 = null
-      else if (self._d) self._d.delete(updater)
+  // Tier 1: empty → inline-slot the single subscriber (no Set allocation).
+  // Tier 2: ≥1 subscriber already present — promote the inline slot into the
+  // Set once (no demotion), then add.
+  if (this._d1 === null && this._d === null) this._d1 = updater
+  else {
+    if (this._d === null) {
+      this._d = new Set()
+      this._d.add(this._d1 as () => void)
+      this._d1 = null
     }
+    this._d.add(updater)
   }
-  // Tier 2: ≥1 subscriber already present. If only `_d1` is set,
-  // promote it into a fresh Set before adding the new entry.
-  if (this._d === null) {
-    const first = this._d1!
-    this._d = new Set()
-    this._d.add(first)
-    this._d1 = null
-  }
-  const set = this._d
-  set.add(updater)
-
+  const self = this
+  // One promotion-aware disposer for both tiers: a 2nd subscriber may have
+  // migrated `_d1` into the Set before this runs, and once the Set exists
+  // `_d1` stays null, so the Set branch is taken exactly when it holds it.
   return () => {
-    set.delete(updater)
+    _disposed(updater)
+    if (self._d1 === updater) self._d1 = null
+    else if (self._d) self._d.delete(updater)
   }
 }
 

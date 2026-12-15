@@ -12,7 +12,8 @@ import {
   propagateLazyDirty,
 } from './batch'
 import { _errorHandler } from './effect'
-import { _captureCallerLocation, _rdDirect, _rdRecordFire, _rdRegister } from './reactive-devtools'
+import { _directFn } from './signal'
+import { _captureCallerLocation, _rdRecordFire, _rdRegister } from './reactive-devtools'
 import { _ownerScope } from './scope'
 import {
   removeSubscriber,
@@ -120,32 +121,8 @@ interface ComputedFn<T> {
  * closures for identity and per-variant cleanup semantics.
  */
 const ComputedProto = {
-  direct(this: ComputedFn<unknown>, updater: () => void): () => void {
-    // Dev: instrumented wrapper — see `_directFn` in signal.ts.
-    if (process.env.NODE_ENV !== 'production') updater = _rdDirect(updater)
-    // Tier 1: empty → inline-slot the single subscriber (zero Set allocation).
-    if (this._d1 === null && this._d === null) {
-      this._d1 = updater
-      const self = this
-      return () => {
-        // Promotion-aware disposer (mirrors signal's pattern): a 2nd subscriber
-        // may have migrated `_d1` into `_d` before this dispose fires.
-        if (self._d1 === updater) self._d1 = null
-        else if (self._d) self._d.delete(updater)
-      }
-    }
-    // Tier 2: promote inline slot → Set, then add the new entry.
-    if (this._d === null) {
-      this._d = new Set()
-      this._d.add(this._d1 as () => void)
-      this._d1 = null
-    }
-    const set = this._d
-    set.add(updater)
-    return () => {
-      set.delete(updater)
-    }
-  },
+  // The same two-tier direct storage as a signal's (`_d1` / `_d`): one function.
+  direct: _directFn,
   get _v() {
     // Getters can't declare a `this` param (TS2784); narrow inline.
     const self = this as unknown as ComputedFn<unknown>

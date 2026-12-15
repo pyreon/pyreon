@@ -7,6 +7,7 @@ import {
   _rdRegisterBinding,
   _rdTagHandle,
 } from './reactive-devtools'
+import { _disposed } from './batch'
 import { _currentScope, _ownerScope } from './scope'
 import {
   exactDeps,
@@ -667,6 +668,7 @@ export function _bind(fn: () => void): () => void {
   const dispose = () => {
     if (disposed) return
     disposed = true
+    _disposed(run)
     if (deps.length === 1) {
       removeSubscriber(deps[0] as SubscriberHost, run)
       deps.pop()
@@ -801,6 +803,7 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
   const dispose = () => {
     if (disposed) return
     disposed = true
+    _disposed(run)
     if (deps.length === 1) {
       removeSubscriber(deps[0] as SubscriberHost, run)
       deps.pop()

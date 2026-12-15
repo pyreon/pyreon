@@ -194,13 +194,23 @@ const MAIN_EMIT = `const App = () => _tpl("<div><!></div>", (__root) => {
   return __d0
 })`
 
-describe("main's _mountSlot emit of the same shape (the client-mount bug this fixes)", () => {
-  it('throws reading null.name on the flip', () => {
+describe("main's _mountSlot emit of the same shape (the client-mount order this fixes)", () => {
+  it('still runs the inner binding first on the flip; its error is dropped because the boundary removes it', () => {
+    // The order is unchanged (the inner binding reads `null.name` before the
+    // boundary runs), but the flush now goes on, the boundary removes the
+    // binding in its teardown, and the error of a watcher its owner removed
+    // in the same flush is not reported (see owner-removes-throwing-child).
     const user = signal<{ name: string } | null>({ name: 'a' })
     const host = document.createElement('div')
     document.body.appendChild(host)
-    disposers.push(dom.mount(core.h(evalApp(MAIN_EMIT, { user }) as never, null), host))
+    let reads = 0
+    const S = { user: () => (reads++, user()) }
+    disposers.push(dom.mount(core.h(evalApp(MAIN_EMIT, S) as never, null), host))
+    reads = 0
     const errs = errorsOf(() => user.set(null))
-    expect(errs.map(String).join(' ')).toMatch(/name/)
+    expect(errs).toEqual([])
+    // The binding's read (which threw) and the boundary's read both happened.
+    expect(reads).toBeGreaterThanOrEqual(2)
+    expect(host.innerHTML.replace(/<!--[^>]*-->/g, '')).toBe('<div><i>none</i></div>')
   })
 })

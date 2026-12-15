@@ -22,7 +22,7 @@
 // Cascade-graph invariants are fuzzed in `tests/batch.test.ts`.
 
 import { _errorHandler } from './effect'
-import { _t } from './tracking'
+import { _t, runUntracked } from './tracking'
 
 /**
  * Batch / drain state as fields of one `const` object, not module-level `let`s:
@@ -43,12 +43,15 @@ interface BatchState {
   r: boolean
   /** Current inline recursion depth of `propagateLazyDirty`. */
   c: number
+  /** Depth of owner teardowns running now (see `_ownerTeardown`). */
+  o: number
 }
 const _b: BatchState = {
   d: 0,
   g: 1,
   r: false,
   c: 0,
+  o: 0,
 }
 
 // Tier-1 entries clear their flag BEFORE running (the array analogue of
@@ -264,9 +267,42 @@ function settle(): void {
   }
   if (_held.length !== 0) {
     const held = _held.splice(0)
-    for (let i = 2; i < held.length; i += 2) _errorHandler(held[i])
-    throw held[0]
+    let first = -1
+    for (let i = 0; i < held.length; i += 2) {
+      // Dropped: its owner removed the watcher in this flush (`_disposed`).
+      if (held[i + 1] === _held) continue
+      if (first < 0) first = i
+      else _errorHandler(held[i])
+    }
+    if (first >= 0) throw held[first]
   }
+}
+
+/**
+ * @internal Run an owner's teardown of what it mounted (a `<Show>` arm, a
+ * compiled conditional's branch, a list's rows), untracked. A watcher disposed
+ * in here was removed by its OWNER, which is running now: if that watcher threw
+ * earlier in the same flush, its error is dropped. It ran on a value its owner
+ * was about to remove it for (`user()!.email` just before the `<Show>` on
+ * `user() !== null` that unmounts it); with the owner done, nothing is wrong.
+ */
+export function _ownerTeardown<T>(fn: () => T): T {
+  _b.o++
+  try {
+    return runUntracked(fn)
+  } finally {
+    _b.o--
+  }
+}
+
+/**
+ * @internal A watcher (render binding, `_bind`, direct updater, listener) is
+ * being disposed. Inside an owner teardown, drop an error it is holding.
+ * Outside one (it disposed itself, user code stopped its scope, a sibling
+ * removed it) its error is reported as usual.
+ */
+export function _disposed(w: unknown): void {
+  if (_b.o !== 0) for (let i = 1; i < _held.length; i += 2) if (_held[i] === w) _held[i] = _held
 }
 
 /**
