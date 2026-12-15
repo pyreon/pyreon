@@ -80,7 +80,7 @@
     "native/kotlin"
   ],
   "scripts": {
-    "bench:http": "NODE_ENV=production bun bench/http-bench.ts",
+    "bench:http": "bun ../../../scripts/bench/folded.ts bench/http-bench.ts",
     "build": "vl_rolldown_build",
     "dev": "vl_rolldown_build-watch",
     "test": "vitest run",

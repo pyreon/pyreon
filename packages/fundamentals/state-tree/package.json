@@ -54,7 +54,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint .",
-    "bench:mst": "NODE_ENV=production bun bench/state-tree-bench.ts"
+    "bench:mst": "bun ../../../scripts/bench/folded.ts bench/state-tree-bench.ts"
   },
   "peerDependencies": {
     "@pyreon/reactivity": "workspace:^",

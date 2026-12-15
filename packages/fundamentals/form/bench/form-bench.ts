@@ -66,18 +66,28 @@ const QUICK = process.argv.includes('--quick') || process.env.BENCH_QUICK === '1
 const ROUNDS = QUICK ? 1 : Number(process.env.BENCH_ROUNDS ?? 4)
 const now = () => Number(process.hrtime.bigint())
 
-function measureSamples(
-  fn: () => void,
+async function measureSamples(
+  fn: () => void | Promise<void>,
   opts: { warmup?: number; iters?: number; runs?: number } = {},
-): number[] {
+): Promise<number[]> {
   const warmup = QUICK ? 100 : (opts.warmup ?? 2_000)
   const iters = QUICK ? 500 : (opts.iters ?? 20_000)
   const runs = QUICK ? 3 : (opts.runs ?? 11)
-  for (let i = 0; i < warmup; i++) fn()
   const samples: number[] = []
+  // An async op is awaited per call; awaiting a sync one would add a microtask to a write that takes nanoseconds.
+  if (fn() instanceof Promise) {
+    for (let i = 0; i < warmup; i++) await fn()
+    for (let r = 0; r < runs; r++) {
+      const t0 = now()
+      for (let i = 0; i < iters; i++) await fn()
+      samples.push((now() - t0) / iters)
+    }
+    return samples
+  }
+  for (let i = 0; i < warmup; i++) void fn()
   for (let r = 0; r < runs; r++) {
     const t0 = now()
-    for (let i = 0; i < iters; i++) fn()
+    for (let i = 0; i < iters; i++) void fn()
     samples.push((now() - t0) / iters)
   }
   return samples
@@ -235,7 +245,48 @@ const FIELD_NAMES = Object.keys(initial())
 
 const IMPLS = ['pyreon', 'tanstack'] as const
 type ImplName = (typeof IMPLS)[number]
-type Impl = Record<ImplName, () => void>
+type Impl = Record<ImplName, () => void | Promise<void>>
+
+const requireAt = (value: string): string | undefined => (value.includes('@') ? undefined : 'needs an @')
+/** Odd writes are valid, even ones are not, so the error and the valid flag change on every write. */
+const typedEmail = (n: number): string => (n & 1 ? `a@${n & 1023}` : `a${n & 1023}`)
+
+interface ValidatedArm {
+  write: () => Promise<{ valid: boolean; dirty: boolean; error: string | undefined }>
+}
+/** Both forms with 12 mounted fields and one change validator, each write followed by reading what a form UI shows. */
+function validatedArms(): Record<ImplName, ValidatedArm> {
+  const pf = useForm({ initialValues: initial(), onSubmit: () => {}, validateOn: 'change', validators: { email: requireAt } })
+  for (const name of FIELD_NAMES) pf.register(name as keyof Vals & string)
+  const tf = new FormApi({ defaultValues: initial() })
+  tf.mount()
+  for (const name of FIELD_NAMES) {
+    const validators = name === 'email' ? { validators: { onChange: ({ value }: { value: unknown }) => requireAt(value as string) } } : {}
+    new FieldApi({ form: tf, name: name as never, ...(validators as object) }).mount()
+  }
+  let p = 0
+  let t = 0
+  return {
+    pyreon: {
+      write: async () => {
+        pf.setFieldValue('email', typedEmail(p++))
+        // Validators may be async in Pyreon, so a result lands a few microtasks after the write.
+        await settle()
+        return { valid: pf.isValid(), dirty: pf.isDirty(), error: pf.fields.email.error() as string | undefined }
+      },
+    },
+    tanstack: {
+      write: async () => {
+        tf.setFieldValue('email', typedEmail(t++))
+        await settle()
+        return { valid: tf.state.isValid, dirty: tf.state.isDirty, error: tf.getFieldMeta('email')?.errors[0] as string | undefined }
+      },
+    },
+  }
+}
+const settle = async (): Promise<void> => {
+  for (let i = 0; i < 4; i++) await null
+}
 
 const OPS: Record<string, { note?: string; make: () => Impl }> = {
   // ── Scenario 1 — form setup (create a 12-field form) ───────────────────
@@ -276,7 +327,36 @@ const OPS: Record<string, { note?: string; make: () => Impl }> = {
     }),
   },
   // ── Scenario 2 — field update (the keystroke hot path) ─────────────────
-  'update-field (hot path)': {
+  'update-field, validated (12 fields mounted)': {
+    note: 'a change validator runs and valid/dirty/error are read after every write, which is what a rendered field needs; both arms await the same 4 microtasks',
+    make: () => {
+      const arms = validatedArms()
+      const step = (arm: ValidatedArm) => async () => {
+        const s = await arm.write()
+        sink += (s.valid ? 1 : 0) + (s.dirty ? 1 : 0) + (s.error ? 1 : 0)
+      }
+      return { pyreon: step(arms.pyreon), tanstack: step(arms.tanstack) }
+    },
+  },
+  'update-field, store write only': {
+    note: 'TanStack with dontValidate and dontUpdateMeta, so both sides write the value; Pyreon also marks the field dirty',
+    make: () => {
+      const pf = useForm({ initialValues: initial(), onSubmit: () => {} })
+      const tf = new FormApi({ defaultValues: initial() })
+      tf.mount()
+      let n = 0
+      return {
+        pyreon: () => {
+          pf.setFieldValue('email', 'a' + (n++ & 1023))
+        },
+        tanstack: () => {
+          tf.setFieldValue('email', 'a' + (n++ & 1023), { dontValidate: true, dontUpdateMeta: true })
+        },
+      }
+    },
+  },
+  'update-field, library defaults': {
+    note: 'NOT equal work: TanStack also updates touched/dirty meta and runs change validation; Pyreon validates on blur by default',
     make: () => {
       const pf = useForm({ initialValues: initial(), onSubmit: () => {} })
       const tf = new FormApi({ defaultValues: initial() })
@@ -340,7 +420,7 @@ if (childOp) {
   }
   // `make()` builds both arms' fixtures, but ONLY `childImpl` is warmed + timed.
   const fn = spec.make()[childImpl as ImplName]
-  const samples = measureSamples(fn, { warmup: 3_000, iters: 20_000, runs: 20 })
+  const samples = await measureSamples(fn, { warmup: 3_000, iters: 20_000, runs: 20 })
   process.stdout.write(JSON.stringify({ samples, sink }))
   process.exit(0)
 }
@@ -378,6 +458,17 @@ if (childOp) {
   pf.setFieldValue('email', 'second@x.dev')
   if ((pf.values() as Record<string, unknown>).email !== 'second@x.dev') fail('pyreon values() returned a STALE cached object after a second write')
 
+  // The validated row: both arms must report the same valid, dirty and error state after every write.
+  const validated = validatedArms()
+  for (let i = 0; i < 4; i++) {
+    const p = await validated.pyreon.write()
+    const t = await validated.tanstack.write()
+    const want = { valid: i % 2 === 1, dirty: true, error: i % 2 === 1 ? undefined : 'needs an @' }
+    for (const [id, got] of [['pyreon', p], ['tanstack', t]] as const) {
+      if (got.valid !== want.valid || got.dirty !== want.dirty || (got.error ?? undefined) !== want.error) fail(`${id} validated write ${i}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`)
+    }
+  }
+
   // 4. reset restores the initial value on both.
   pf.reset()
   tf.reset()
@@ -400,8 +491,8 @@ printPairTable({
   pyreon: 'pyreon',
   competitor: 'tanstack',
   competitorLabel: 'tanstack',
-  notes: {},
-  opWidth: 26,
+  notes: Object.fromEntries(OP_ORDER.map((op) => [op, OPS[op]?.note])),
+  opWidth: 46,
 })
 const opsPerSec = (ns: number) => Math.round(1e9 / ns).toLocaleString('en-US')
 const jsonRows = OP_ORDER.map((op) => {

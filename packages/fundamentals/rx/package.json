@@ -39,7 +39,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint .",
-    "bench": "NODE_ENV=production bun bench/rx-bench.ts"
+    "bench": "bun ../../../scripts/bench/folded.ts bench/rx-bench.ts"
   },
   "peerDependencies": {
     "@pyreon/reactivity": "workspace:^",

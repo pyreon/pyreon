@@ -48,6 +48,19 @@ const ARMS: readonly Arm<Id>[] = [
 
 let sink = 0
 
+/**
+ * 4,000 instants spread over a year, for the zone rows. A library may cache zone offsets, and eight repeated instants then
+ * measure the cache: the repeated rows below keep that case, under that name. Days within two of a transition are left
+ * out, because the libraries resolve a gap or an overlap differently.
+ */
+const YEAR_START = Date.UTC(2026, 0, 1)
+const TRANSITIONS = [Date.UTC(2026, 2, 29, 1), Date.UTC(2026, 9, 25, 1)]
+const SPREAD_INSTANTS: readonly number[] = Array.from({ length: 4000 }, (_, i) => YEAR_START + ((i * 1_597) % 4000) * 7_884_000).filter((t) =>
+  TRANSITIONS.every((x) => Math.abs(t - x) > 2 * 86_400_000),
+)
+/** The same instants read as wall times. */
+const SPREAD_WALLS: readonly string[] = SPREAD_INSTANTS.map((t) => new Date(t).toISOString().slice(0, 19))
+
 function build(id: Id): Api {
   switch (id) {
     case 'pyreon':
@@ -92,8 +105,8 @@ function gate(): void {
     for (const m of MONTHS) check('grid', m, api.grid(m), truth.grid(m))
     // A wall time is compared as a value: @pyreon/time prints the shortest exact ISO form (`T01:00`), the others always print seconds.
     const wall = (iso: string): string => (iso.length === 16 ? `${iso}:00` : iso)
-    for (const t of INSTANTS) check('toWall', t, wall(api.toWall(t)), wall(truth.toWall(t)))
-    for (const w of WALLS) check('toInstant', w, api.toInstant(w), truth.toInstant(w))
+    for (const t of [...INSTANTS, ...SPREAD_INSTANTS]) check('toWall', t, wall(api.toWall(t)), wall(truth.toWall(t)))
+    for (const w of [...WALLS, ...SPREAD_WALLS]) check('toInstant', w, api.toInstant(w), truth.toInstant(w))
   }
 }
 
@@ -105,7 +118,7 @@ function warmIcu(): void {
 function cycle<T>(items: readonly T[]): () => T {
   let i = 0
 
-  return () => items[i++ & (items.length - 1)] as T
+  return () => items[i++ % items.length] as T
 }
 
 await runRivalBench<Id>({
@@ -115,6 +128,7 @@ await runRivalBench<Id>({
   sink: () => sink,
   gate,
   footnotes: [
+    'ISO string in, ISO string out is @pyreon/time\'s own model: Temporal and Luxon parse and format on every call here, which code that holds their objects does not pay.',
     'Every arm matches Temporal on every input (gate above). Plain-date rows: date-fns, Day.js and Luxon run in the local zone (their default); Pyreon, Temporal and Date are zone-free.',
     'Date is a hand-written floor (non-ranking). Zone rows avoid DST transitions on purpose; the libraries differ in how they resolve a gap or overlap (only Pyreon and Temporal implement all four Temporal modes).',
     'Cold rows are the first call in a fresh process (5 samples, one per round) after ICU en-US and Prague data were warmed for every arm: they include each library\'s own lazy initialisation (its formatter construction and caches).',
@@ -134,8 +148,10 @@ await runRivalBench<Id>({
       divide: 42,
       make: (id) => { const a = build(id); const n = cycle(MONTHS); return () => { sink += a.grid(n()).length } },
     },
-    'instant to Prague wall time (warm)': { iters: 5000, make: (id) => { const a = build(id); const n = cycle(INSTANTS); return () => { sink += a.toWall(n()).length } } },
-    'Prague wall time to instant (warm)': { iters: 5000, make: (id) => { const a = build(id); const n = cycle(WALLS); return () => { sink += a.toInstant(n()) } } },
+    'instant to Prague wall time (4,000 instants over a year)': { iters: 5000, make: (id) => { const a = build(id); const n = cycle(SPREAD_INSTANTS); return () => { sink += a.toWall(n()).length } } },
+    'Prague wall time to instant (4,000 wall times over a year)': { iters: 5000, make: (id) => { const a = build(id); const n = cycle(SPREAD_WALLS); return () => { sink += a.toInstant(n()) } } },
+    'instant to Prague wall time (the same 8 instants)': { iters: 5000, note: 'every call after the first eight can be answered from an offset cache', make: (id) => { const a = build(id); const n = cycle(INSTANTS); return () => { sink += a.toWall(n()).length } } },
+    'Prague wall time to instant (the same 8 wall times)': { iters: 5000, note: 'every call after the first eight can be answered from an offset cache', make: (id) => { const a = build(id); const n = cycle(WALLS); return () => { sink += a.toInstant(n()) } } },
     'instant to Prague wall time (cold, first call)': {
       iters: 1,
       runs: 1,

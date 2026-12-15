@@ -56,7 +56,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "bench": "NODE_ENV=production bun bench/matcher-rivals.ts",
+    "bench": "bun ../../../scripts/bench/folded.ts bench/matcher-rivals.ts",
     "bench:v8": "NODE_ENV=production bun build bench/matcher-rivals.ts --target=node --outfile=node_modules/.bench/matcher-rivals.mjs && NODE_ENV=production node node_modules/.bench/matcher-rivals.mjs",
     "build": "vl_rolldown_build",
     "dev": "vl_rolldown_build-watch",

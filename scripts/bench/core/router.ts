@@ -8,8 +8,8 @@
  *   - find-my-way      — radix tree (Fastify)
  *   - hono             — SmartRouter (RegExpRouter mega-regex + Trie fallback)
  *   - radix3           — radix tree (unjs / Nitro / H3 / Nuxt)
- *   - react-router     — matchRoutes (React Router v7+)
- *   - @tanstack/router — tree-based matching (TanStack Router)
+ *   - react-router     — the data router's matcher (branches flattened and ranked once)
+ *   - @tanstack/router — router.getMatchedRoutes (processed route tree, TanStack Router)
  *   - vue-router       — router.resolve (Vue Router v4+)
  *   - path-to-regexp   — pre-compiled linear scan (Next.js pages-router shape)
  *
@@ -28,9 +28,8 @@
  *      extraction is caught here.
  *   4. PER-CELL PROCESS ISOLATION: each (size|scenario|lib) cell runs in
  *      fresh `bun` child processes so one library's IC/JIT pollution can't
- *      skew another's numbers; samples POOLED across PROCS=3 independent
- *      processes so the CI covers process-level jitter.
- *   5. Median of pooled samples + seeded BOOTSTRAP 95% CI; a competitor
+ *      skew another's numbers; PROCS=5 independent processes per cell.
+ *   5. Median of pooled samples + seeded CLUSTER-bootstrap 95% CI over processes; a competitor
  *      whose CI overlaps the winner's is marked 🤝 tied.
  *   6. No forced GC — Bun.gc(true) causes JSC jettison→re-tier bimodality
  *      (fake losses). Warmup amortizes compile/JIT (Hono's SmartRouter picks
@@ -103,9 +102,20 @@ const FindMyWay = (await import('find-my-way')).default
 const { Hono } = await import('hono')
 const { match: ptrMatch } = await import('next/dist/compiled/path-to-regexp')
 const { createRouter: createRadix3 } = await import('radix3')
-const { matchRoutes } = await import('react-router')
+// React Router's data routers (createBrowserRouter, createMemoryRouter) flatten and rank the route table once and
+// match against the result. The public `matchRoutes(routes, path)` repeats that work on every call, which no app
+// on a data router pays. The data router's matcher class is not a public export, so it is loaded by path.
+const { V6RegExMatcher } = (await import(
+  new URL('./lib/router/matcher.js', import.meta.resolve('react-router').replace('/development/', '/production/')).href
+)) as {
+  V6RegExMatcher: new (basename: string) => {
+    update: (routes: unknown[]) => void
+    match: (path: string) => Array<{ route: { rid?: string }; params: Record<string, unknown> }> | null
+  }
+}
 const { createMemoryHistory, createRouter: createVueRouter } = await import('vue-router')
 const { resolveRoute } = await import('../../../packages/core/router/src/match')
+const { clusterBootstrapCI95, medianOf } = await import('../../../examples/benchmark/cluster-bootstrap')
 
 // ─── Route tables (shared across all routers) ─────────────────────────────────
 
@@ -237,6 +247,11 @@ function scenarios(count: number): Scenario[] {
       variants: ids.map((id) => ({ path: `/user/${id}`, rid: 'user', param: id })),
     },
     {
+      // 8 rotating paths let a router that caches results per path answer from the cache. 4,096 ids do not.
+      name: 'dynamic, 4,096 ids',
+      variants: Array.from({ length: 4096 }, (_, i) => ({ path: `/user/${i * 7919}`, rid: 'user', param: String(i * 7919) })),
+    },
+    {
       name: 'dynamic (2 params)',
       variants: ids.map((id, i) => ({
         path: `/post/${id}/comment/c${i}`,
@@ -269,6 +284,12 @@ function scenarios(count: number): Scenario[] {
     {
       name: 'miss → catch-all',
       variants: ids.map((id) => ({ path: `/zzz-${id}/nope`, rid: 'catchall' })),
+    },
+    {
+      // The row above starts with a segment no route has, which a first-segment index rejects at once. Real misses
+      // are more often a wrong tail under a known prefix, so both are measured.
+      name: 'miss under a known prefix',
+      variants: ids.map((id) => ({ path: `/user/${id}/x/y`, rid: 'catchall' })),
     },
   ]
 }
@@ -439,14 +460,16 @@ function buildReactRouter({ flatDefs }: Table): Adapter {
     rid: d.rid,
   }))
   rrRoutes.push({ path: '*', element: null, rid: 'catchall' })
+  const matcher = new V6RegExMatcher('/')
+  matcher.update(rrRoutes)
   return {
-    match: (p) => matchRoutes(rrRoutes, p),
+    match: (p) => matcher.match(p),
     inspect: (p) => {
-      const res = matchRoutes(rrRoutes, p)
+      const res = matcher.match(p)
       const leaf = res?.[res.length - 1]
       return {
-        rid: leaf ? ((leaf.route as { rid?: string }).rid ?? null) : null,
-        params: (leaf?.params ?? {}) as Record<string, unknown>,
+        rid: leaf?.route.rid ?? null,
+        params: leaf?.params ?? {},
       }
     },
   }
@@ -470,17 +493,17 @@ function buildTanStack({ flatDefs }: Table): Adapter {
     history: createTanStackHistory({ initialEntries: ['/'] }),
   })
   return {
-    match: (p) => tanstackRouter.matchRoutes(p),
+    // `getMatchedRoutes` is the matcher alone. `matchRoutes` also builds match objects (search validation, loader
+    // deps, context), which is navigation work no other arm does. It keeps a cache per path, so the rows that rotate
+    // 8 paths time that cache; the 4,096-id row is the one that runs the tree match.
+    match: (p) => tanstackRouter.getMatchedRoutes(p),
     inspect: (p) => {
-      const res = tanstackRouter.matchRoutes(p) as Array<{
-        routeId: string
-        params: Record<string, unknown>
-      }>
-      const leaf = res[res.length - 1]
+      const [matchedRoutes, rawParams] = tanstackRouter.getMatchedRoutes(p)
+      const leaf = matchedRoutes[matchedRoutes.length - 1] as { id: string } | undefined
       if (!leaf) return { rid: null, params: {} }
-      // routeId is the TanStack path form; map back to rid (catch-all = '/$')
-      const rid = tsIdToRid.get(leaf.routeId) ?? (leaf.routeId === '/$' ? 'catchall' : null)
-      return { rid, params: leaf.params }
+      // The id is the TanStack path form; map back to rid (catch-all = '/$')
+      const rid = tsIdToRid.get(leaf.id) ?? (leaf.id === '/$' ? 'catchall' : null)
+      return { rid, params: rawParams as Record<string, unknown> }
     },
   }
 }
@@ -568,39 +591,12 @@ function measureSamples(
   return samples
 }
 
-// ─── Seeded bootstrap CI95 (orchestrator) ─────────────────────────────────────
-
-function mulberry32(seed: number) {
-  let a = seed >>> 0
-  return () => {
-    a |= 0
-    a = (a + 0x6d2b79f5) | 0
-    let t = Math.imul(a ^ (a >>> 15), 1 | a)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
-
-function median(xs: number[]): number {
-  const c = [...xs].sort((a, b) => a - b)
-  return c[Math.floor(c.length / 2)]!
-}
-
-function bootstrapCI95(samples: number[], resamples = 1000): { lo: number; hi: number } {
-  const rnd = mulberry32(0x9047e5)
-  const meds: number[] = []
-  for (let r = 0; r < resamples; r++) {
-    const pick: number[] = []
-    for (let i = 0; i < samples.length; i++) pick.push(samples[Math.floor(rnd() * samples.length)]!)
-    meds.push(median(pick))
-  }
-  meds.sort((a, b) => a - b)
-  return { lo: meds[Math.floor(resamples * 0.025)]!, hi: meds[Math.floor(resamples * 0.975)]! }
-}
-
 // ─── Worker mode: run ONE (size|scenario|lib) cell ────────────────────────────
 
 const SIZES = [10, 50, 200]
+
+/** Every timed result is stored here, so no engine can drop a match whose result nobody reads. */
+let lastMatch: unknown
 
 const cellArg = process.argv.indexOf('--cell')
 if (cellArg !== -1) {
@@ -612,22 +608,23 @@ if (cellArg !== -1) {
   if (!sc) throw new Error(`unknown scenario ${scenarioName}`)
   const matchFn = adapter.match
   const paths = sc.variants.map((v) => v.path)
+  const mask = paths.length - 1 // both sizes used (8 and 4,096) are powers of two
   let i = 0
-  // Rotate the 8 variants through the timed loop (see OBJECTIVITY CONTRACT #2)
+  // Rotate the variants through the timed loop (see OBJECTIVITY CONTRACT #2)
   const fn = () => {
-    void matchFn(paths[i]!)
-    i = (i + 1) & 7
+    lastMatch = matchFn(paths[i]!)
+    i = (i + 1) & mask
   }
   const quick = process.argv.includes('--quick')
   const samples = measureSamples(fn, quick ? { warmupMs: 150, runMs: 10, runs: 8 } : {})
-  process.stdout.write(JSON.stringify({ samples }))
+  process.stdout.write(JSON.stringify({ samples, sink: typeof lastMatch }))
   process.exit(0)
 }
 
 // ─── Orchestrator ─────────────────────────────────────────────────────────────
 
 const QUICK = process.argv.includes('--quick')
-const PROCS = QUICK ? 1 : 3
+const PROCS = QUICK ? 1 : 5
 
 // Correctness gate — identity-verified, all sizes × scenarios × variants × libs
 {
@@ -689,7 +686,7 @@ for (const size of SIZES) {
     const cells = {} as Record<Lib, CellResult>
     for (const lib of LIBS) {
       const key = `${size}|${sc.name}|${lib}`
-      const pooled: number[] = []
+      const clusters: number[][] = []
       for (let p = 0; p < PROCS; p++) {
         const proc = Bun.spawnSync(
           ['bun', import.meta.path, '--cell', key, ...(QUICK ? ['--quick'] : [])],
@@ -703,10 +700,11 @@ for (const size of SIZES) {
         const { samples } = JSON.parse(new TextDecoder().decode(proc.stdout)) as {
           samples: number[]
         }
-        pooled.push(...samples)
+        clusters.push(samples)
       }
-      const { lo, hi } = bootstrapCI95(pooled)
-      cells[lib] = { median: median(pooled), lo, hi }
+      // Samples from one process share its JIT tiering, so the processes are the independent draws.
+      const [lo, hi] = clusterBootstrapCI95(clusters, { resamples: 1500 })
+      cells[lib] = { median: medianOf(clusters.flat()), lo, hi }
     }
     rows.push({ scenario: sc.name, cells })
     console.error(`  measured ${size} routes × ${sc.name}`)

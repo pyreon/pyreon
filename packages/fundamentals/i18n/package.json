@@ -59,7 +59,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint .",
-    "bench:i18next": "NODE_ENV=production bun bench/i18n-bench.ts",
+    "bench:i18next": "bun ../../../scripts/bench/folded.ts bench/i18n-bench.ts",
     "bench:rivals": "NODE_ENV=production bun bench/i18n-rivals.ts"
   },
   "peerDependencies": {

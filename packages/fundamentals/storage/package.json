@@ -50,7 +50,7 @@
     "test:browser": "vitest run --config ./vitest.browser.config.ts",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint .",
-    "bench:storage": "NODE_ENV=production bun bench/storage-bench.ts"
+    "bench:storage": "bun ../../../scripts/bench/folded.ts bench/storage-bench.ts"
   },
   "peerDependencies": {
     "@pyreon/reactivity": "workspace:^",

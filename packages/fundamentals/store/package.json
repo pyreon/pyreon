@@ -57,7 +57,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint .",
-    "bench:stores": "NODE_ENV=production bun bench/store-bench.ts"
+    "bench:stores": "bun ../../../scripts/bench/folded.ts bench/store-bench.ts"
   },
   "peerDependencies": {
     "@pyreon/reactivity": "workspace:*",

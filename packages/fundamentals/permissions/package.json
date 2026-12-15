@@ -44,7 +44,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint .",
-    "bench:casl": "NODE_ENV=production bun bench/permissions-bench.ts"
+    "bench:casl": "bun ../../../scripts/bench/folded.ts bench/permissions-bench.ts"
   },
   "peerDependencies": {
     "@pyreon/core": "workspace:^",

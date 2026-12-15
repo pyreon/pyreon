@@ -64,20 +64,21 @@ const PREFIX: ReadonlyArray<[string, string]> = [
   ['lang', 'Change Language'],
 ]
 /** Acronym and subsequence queries: what palette users type once they know a command. */
-const SUBSEQ: ReadonlyArray<[string, string]> = [
+const ACRONYM: ReadonlyArray<[string, string]> = [
   ['np', 'New Project'],
-  ['tgsb', 'Toggle Sidebar'],
   ['tdm', 'Toggle Dark Mode'],
   ['ks', 'Keyboard Shortcuts'],
 ]
+/** Letters in order, not at word starts. Its own row: fuzzysort answers every acronym but not this, and one row would hide that. */
+const SUBSEQ: ReadonlyArray<[string, string]> = [['tgsb', 'Toggle Sidebar']]
 const LIMIT = 20
-/** Libraries that do not find a command by its acronym or a subsequence: skipped for that op, with the reason printed. */
-const SUBSEQ_SKIP: Partial<Record<Id, string>> = {
-  ufuzzy: 'matches contiguous fragments within a term by default; "np" does not find "New Project"',
+/** Libraries that do not find a command by its acronym: skipped for that op, with the reason printed. */
+const ACRONYM_SKIP: Partial<Record<Id, string>> = {
+  ufuzzy: 'default options match within one word; with intraIns, interIns and intraChars opened up it finds "New Project" for "np" but ranks "Unpin ..." above it',
   fuse: 'scores by approximate substring (Bitap), not by word starts; for "np" it ranks "Unpin ..." above "New Project"',
   'match-sorter': 'acronym matching needs word boundaries it does not see here; for "np" it ranks "Unpin ..." above "New Project"',
-  fuzzysort: 'returns no match for "tgsb" (Toggle Sidebar)',
 }
+const SUBSEQ_SKIP: Partial<Record<Id, string>> = { ...ACRONYM_SKIP, fuzzysort: 'returns no match for "tgsb" (Toggle Sidebar)' }
 let sink = 0
 
 type Search = (query: string) => string[]
@@ -155,10 +156,16 @@ await runRivalBench<Id>({
     const failures: string[] = []
 
     for (const arm of ARMS) {
-      const { search } = build(arm.id)
-      const sets = SUBSEQ_SKIP[arm.id] === undefined ? [PREFIX, SUBSEQ] : [PREFIX]
+      const sets = [
+        { set: PREFIX, skip: {} as Partial<Record<Id, string>> },
+        { set: ACRONYM, skip: ACRONYM_SKIP },
+        { set: SUBSEQ, skip: SUBSEQ_SKIP },
+      ]
 
-      for (const set of sets) {
+      for (const { set, skip } of sets) {
+        if (skip[arm.id] !== undefined) continue
+        const { search } = build(arm.id)
+
         for (const [q, want] of set) {
           const top = search(q).slice(0, 5)
 
@@ -173,7 +180,7 @@ await runRivalBench<Id>({
     'Indexes and prepared targets are built once, outside the timed region, for every library that offers them.',
     'Typing: the 69 keystroke prefixes of 8 queries, in order; per keystroke. Pyreon\'s ranker narrows from the previous query when the new one extends it; the others search the full list each time (none of them offers narrowing).',
     'Cold: each query searched once on a ranker whose narrowing was reset, per query.',
-    'Skipped for acronym and subsequence queries, each with the measured reason in the table: uFuzzy, fuse.js, match-sorter and fuzzysort do not put the intended command in their top 5 for every such query.',
+    'Skipped for acronym and subsequence queries, each with the measured reason in the table: uFuzzy, fuse.js and match-sorter on both, fuzzysort on the subsequence only.',
   ],
   ops: {
     'typing a query (per keystroke)': {
@@ -207,7 +214,24 @@ await runRivalBench<Id>({
         }
       },
     },
-    'one acronym / subsequence query, cold': {
+    'one acronym query, cold': {
+      iters: 30,
+      warmup: 5,
+      runs: 7,
+      divide: ACRONYM.length,
+      skip: ACRONYM_SKIP,
+      make: (id) => {
+        const { search, fresh } = build(id)
+
+        return () => {
+          for (const [q] of ACRONYM) {
+            fresh()
+            sink += search(q).length
+          }
+        }
+      },
+    },
+    'one subsequence query, cold': {
       iters: 30,
       warmup: 5,
       runs: 7,
