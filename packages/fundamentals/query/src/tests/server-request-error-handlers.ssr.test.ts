@@ -36,13 +36,16 @@ const Boom = (props: { id: string }) => {
 
   return h('p', null, props.id)
 }
+
 let currentId = (): string => '?'
+
 const Page: ComponentFn = (async () => {
   const id = currentId()
   await sleep(Number(id.split(':')[1] ?? 0))
 
   return h(Boom, { id: id.split(':')[0]! })
 }) as unknown as ComponentFn
+
 /** Reports only late in a streamed body (inside a Suspense boundary). */
 const LateBoom: ComponentFn = (async () => {
   const id = currentId()
@@ -50,9 +53,11 @@ const LateBoom: ComponentFn = (async () => {
 
   return h(Boom, { id: `late-${id.split(':')[0]!}` })
 }) as unknown as ComponentFn
+
 const StreamPage: ComponentFn = () => h(Suspense, { fallback: h('i', null, 'wait') }, h(LateBoom, null))
 
 const App = () => h(RouterView, null)
+
 const routes = [
   { path: '/', component: Page },
   { path: '/late', component: StreamPage },

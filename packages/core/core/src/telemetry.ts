@@ -66,10 +66,12 @@ export type ErrorHandler = (ctx: ErrorContext) => void
 interface RequestGroup {
   onEnd(fn: () => void): void
 }
+
 interface Registration {
   readonly handler: ErrorHandler
   readonly request: RequestGroup | undefined
 }
+
 let _errorHandlers: Registration[] = []
 
 /**

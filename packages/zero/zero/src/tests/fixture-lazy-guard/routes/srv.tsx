@@ -2,6 +2,7 @@
 import { h, registerErrorHandler } from '@pyreon/core'
 
 const hits = ((globalThis as { __lazyGuardHits__?: string[] }).__lazyGuardHits__ ??= [])
+
 export const offSrv = registerErrorHandler((ctx) => {
   hits.push(`srv:${ctx.component}`)
 })

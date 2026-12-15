@@ -3,6 +3,7 @@ import { h, registerErrorHandler } from '@pyreon/core'
 import { RouterView } from '@pyreon/router'
 
 const hits = ((globalThis as { __lazyGuardHits__?: string[] }).__lazyGuardHits__ ??= [])
+
 export const offLayout = registerErrorHandler((ctx) => {
   hits.push(`layout:${ctx.component}`)
 })

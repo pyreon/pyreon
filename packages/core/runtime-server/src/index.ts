@@ -416,7 +416,9 @@ function newMark(): VisitorMark {
 interface RequestGroup {
   onEnd(fn: () => void): void
 }
+
 const _groups = new WeakMap<VisitorMark, RequestGroup>()
+
 function groupOf(mark: VisitorMark): RequestGroup {
   let g = _groups.get(mark)
   if (g === undefined) {
@@ -431,6 +433,7 @@ function groupOf(mark: VisitorMark): RequestGroup {
 
   return g
 }
+
 ;(globalThis as { __PYREON_REQUEST_GROUP__?: () => RequestGroup | undefined }).__PYREON_REQUEST_GROUP__ = () => {
   const active = _contextAls.getStore()
 
@@ -1660,6 +1663,7 @@ async function streamNode(
     flushStream()
     const value = await (node as unknown as Promise<VNodeChild>)
     await streamNode(value, enqueue)
+
     return
   }
   // Any other non-VNode value is TEXT by the shared child-text rule — see the
@@ -1701,6 +1705,7 @@ async function streamPart(p: unknown, enqueue: (s: string) => void): Promise<voi
     flushStream()
     const value: unknown = await p
     await streamPart(value, enqueue)
+
     return
   }
   enqueue(holeToString(p))
