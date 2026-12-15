@@ -274,6 +274,8 @@ struct P<'a> {
     /// Mirror of JS `readOverride` / `readOverrideDepth` (destructuring defaults).
     read_override: Option<Vec<(String, String)>>,
     read_override_depth: i32,
+    /// > 0 inside a `const enum` initializer: a call there is a type error.
+    constant_context: i32,
     destructure_seq: u32,
     split_props_used: bool,
     split_props_name: String,
@@ -380,6 +382,14 @@ impl<'a> P<'a> {
 
     /// Rewrite a READ of a tracked binding at an identifier (span given).
     fn rewrite_read(&mut self, name: &str, span_start: u32, span_end: u32) {
+        let Some(b) = self.lookup(name) else { return };
+        if self.constant_context > 0 && !matches!(b, Bind::Shadow) {
+            let msg = format!(
+                "`{name}` is plain state read in a `const enum` initializer, which must be a constant expression — left as written. Use a regular `enum` or a constant."
+            );
+            self.warn(span_start, &msg);
+            return;
+        }
         let Some(b) = self.lookup(name) else { return };
         if self.func_depth == self.read_override_depth && matches!(b, Bind::State | Bind::Store) {
             let tmp = self
@@ -827,6 +837,45 @@ fn is_pascal_case(name: &str) -> bool {
     name.chars().next().is_some_and(|c| c.is_ascii_uppercase())
 }
 
+// ─── Generic descent ───────────────────────────────────────────────────────
+
+/// oxc's exhaustive visitor for a node kind the pre-pass has no arm for,
+/// routing every child that carries meaning back into the walk: a read
+/// (`IdentifierReference`), an expression, a statement, a function, a class,
+/// a binding pattern's reads. Names are never reads (oxc types them apart) and
+/// type positions are skipped. Mirror of JS `walkChildren` / `walkAny`.
+struct Fallback<'w, 'a> {
+    p: &'w mut P<'a>,
+}
+
+impl<'w, 'a> Visit<'a> for Fallback<'w, 'a> {
+    fn visit_expression(&mut self, it: &Expression<'a>) {
+        self.p.walk_expr(it, true);
+    }
+    fn visit_statement(&mut self, it: &Statement<'a>) {
+        self.p.walk_stmt(it);
+    }
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        self.p.rewrite_read(it.name.as_str(), it.span.start, it.span.end);
+    }
+    fn visit_function(&mut self, it: &Function<'a>, _flags: oxc_syntax::scope::ScopeFlags) {
+        self.p.walk_function_decl(it, None);
+    }
+    fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+        self.p.walk_arrow(it);
+    }
+    fn visit_class(&mut self, it: &Class<'a>) {
+        self.p.walk_class(it);
+    }
+    fn visit_binding_pattern(&mut self, it: &BindingPattern<'a>) {
+        self.p.walk_pattern_defaults(it);
+    }
+    fn visit_ts_type(&mut self, _: &TSType<'a>) {}
+    fn visit_ts_type_annotation(&mut self, _: &TSTypeAnnotation<'a>) {}
+    fn visit_ts_type_parameter_declaration(&mut self, _: &TSTypeParameterDeclaration<'a>) {}
+    fn visit_ts_type_parameter_instantiation(&mut self, _: &TSTypeParameterInstantiation<'a>) {}
+}
+
 // ─── Component detection + props pattern ───────────────────────────────────
 
 /// Mirror of JS `PropsPattern` / `analyzePropsPattern`.
@@ -907,7 +956,11 @@ impl<'a> P<'a> {
         let keys: Vec<String> = shape.top_keys.iter().map(|k| format!("'{k}'")).collect();
         format!("{}({props_var}, [{}])[1]", self.split_props_name, keys.join(", "))
     }
-    fn declare_props_shape(&mut self, shape: &PropsShape, props_var: &str) {
+    fn declare_props_shape(&mut self, shape: &PropsShape, props_var: &str, pat: &ObjectPattern<'a>) {
+        let mut defaults = Vec::new();
+        collect_props_defaults(pat, &mut defaults);
+        let mut defaults = defaults.into_iter();
+        let mut defaulted = Vec::new();
         for (key, local, default_text) in &shape.entries {
             self.declare_binding(
                 local,
@@ -917,9 +970,48 @@ impl<'a> P<'a> {
                     default_text: default_text.clone(),
                 },
             );
+            if default_text.is_some() {
+                if let Some(expr) = defaults.next() {
+                    defaulted.push((local.clone(), expr));
+                }
+            }
         }
         if let Some(rest) = &shape.rest {
             self.declare_binding(rest, Bind::Shadow);
+        }
+        // A default's reads are rewritten (law 1), with every prop of the
+        // pattern in scope; it is re-emitted at each read site, so it is
+        // rewritten on a scratch copy (mirror of JS `rewrittenText`).
+        for (local, expr) in defaulted {
+            let text = format!("({})", self.rewritten_text(expr));
+            if let Some(Bind::Prop { default_text, .. }) =
+                self.scopes.last_mut().and_then(|s| s.get_mut(local.as_str()))
+            {
+                *default_text = Some(text);
+            }
+        }
+    }
+
+    /// The text of `expr` with its reads rewritten, leaving the output untouched.
+    fn rewritten_text(&mut self, expr: &Expression<'a>) -> String {
+        let scratch = Magic { inserts: Vec::new(), dels: Vec::new(), seq: 0 };
+        let saved = std::mem::replace(&mut self.ms, scratch);
+        self.walk_expr(expr, true);
+        let scratch = std::mem::replace(&mut self.ms, saved);
+        let (out, _) = scratch.build(self.src);
+        let sp = expr.span();
+        out[sp.start as usize..out.len() - (self.src.len() - sp.end as usize)].to_string()
+    }
+}
+
+/// The default expressions of a simple props pattern, in the order
+/// `analyze_props_visit` records its entries.
+fn collect_props_defaults<'b, 'a>(pat: &'b ObjectPattern<'a>, out: &mut Vec<&'b Expression<'a>>) {
+    for p in &pat.properties {
+        match &p.value {
+            BindingPattern::AssignmentPattern(ap) => out.push(&ap.right),
+            BindingPattern::ObjectPattern(inner) => collect_props_defaults(inner, out),
+            _ => {}
         }
     }
 }
@@ -946,6 +1038,11 @@ impl<'a> P<'a> {
             }
             BindingPattern::ObjectPattern(o) => {
                 for p in &o.properties {
+                    if p.computed {
+                        if let Some(key) = p.key.as_expression() {
+                            self.walk_expr(key, true);
+                        }
+                    }
                     self.walk_pattern_defaults(&p.value);
                 }
                 if let Some(rest) = &o.rest {
@@ -964,7 +1061,68 @@ impl<'a> P<'a> {
         }
     }
 
+    /// The READS inside an assignment pattern — defaults, computed keys, a
+    /// member target's object — never the names it writes. Mirrors the
+    /// assignment-pattern arms of JS `walkParamDefaults`.
+    fn walk_target_reads(&mut self, t: &AssignmentTarget<'a>) {
+        match t {
+            AssignmentTarget::ArrayAssignmentTarget(a) => {
+                for el in a.elements.iter().flatten() {
+                    self.walk_target_maybe_default(el);
+                }
+                if let Some(rest) = &a.rest {
+                    self.walk_target_reads(&rest.target);
+                }
+            }
+            AssignmentTarget::ObjectAssignmentTarget(o) => {
+                for p in &o.properties {
+                    match p {
+                        AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(pi) => {
+                            if let Some(init) = &pi.init {
+                                self.walk_expr(init, true);
+                            }
+                        }
+                        AssignmentTargetProperty::AssignmentTargetPropertyProperty(pp) => {
+                            if pp.computed {
+                                if let Some(key) = pp.name.as_expression() {
+                                    self.walk_expr(key, true);
+                                }
+                            }
+                            self.walk_target_maybe_default(&pp.binding);
+                        }
+                    }
+                }
+                if let Some(rest) = &o.rest {
+                    self.walk_target_reads(&rest.target);
+                }
+            }
+            AssignmentTarget::StaticMemberExpression(m) => self.walk_expr(&m.object, true),
+            AssignmentTarget::ComputedMemberExpression(m) => {
+                self.walk_expr(&m.object, true);
+                self.walk_expr(&m.expression, true);
+            }
+            AssignmentTarget::PrivateFieldExpression(m) => self.walk_expr(&m.object, true),
+            _ => {}
+        }
+    }
+
+    fn walk_target_maybe_default(&mut self, t: &AssignmentTargetMaybeDefault<'a>) {
+        if let AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(d) = t {
+            self.walk_expr(&d.init, true);
+            self.walk_target_reads(&d.binding);
+        } else if let Some(at) = t.as_assignment_target() {
+            self.walk_target_reads(at);
+        }
+    }
+
+    fn walk_decorators(&mut self, decorators: &oxc_allocator::Vec<'a, Decorator<'a>>) {
+        for d in decorators {
+            self.walk_expr(&d.expression, true);
+        }
+    }
+
     fn walk_formal_param_defaults(&mut self, param: &FormalParameter<'a>) {
+        self.walk_decorators(&param.decorators);
         if let Some(init) = &param.initializer {
             self.walk_expr(init, true);
         }
@@ -1069,7 +1227,7 @@ impl<'a> P<'a> {
                                 ann_start.unwrap_or(p0span.end),
                                 pv.to_string(),
                             );
-                            self.declare_props_shape(&entries, pv);
+                            self.declare_props_shape(&entries, pv, op);
                             if entries.rest.is_some() {
                                 let init = self.rest_init(pv, &entries);
                                 let decl = format!("const {} = {init};", entries.rest.as_ref().unwrap());
@@ -1090,6 +1248,7 @@ impl<'a> P<'a> {
                     }
                 }
                 BindingPattern::BindingIdentifier(id) if !has_default => {
+                    self.walk_decorators(&param0.decorators);
                     props_var = Some(id.name.to_string());
                     self.declare_binding(id.name.as_str(), Bind::Shadow);
                 }
@@ -1105,6 +1264,7 @@ impl<'a> P<'a> {
                 self.declare_pattern_as_shadow(&other.pattern);
             }
             if let Some(rest) = &params.rest {
+                self.walk_decorators(&rest.decorators);
                 self.walk_pattern_defaults(&rest.rest.argument);
                 self.declare_pattern_as_shadow(&rest.rest.argument);
             }
@@ -1114,6 +1274,7 @@ impl<'a> P<'a> {
                 self.declare_pattern_as_shadow(&p.pattern);
             }
             if let Some(rest) = &params.rest {
+                self.walk_decorators(&rest.decorators);
                 self.walk_pattern_defaults(&rest.rest.argument);
                 self.declare_pattern_as_shadow(&rest.rest.argument);
             }
@@ -1411,6 +1572,7 @@ impl<'a> P<'a> {
                     self.scopes.push(FxHashMap::default());
                     if let Some(param) = &h.param {
                         self.declare_pattern_as_shadow(&param.pattern);
+                        self.walk_pattern_defaults(&param.pattern);
                     }
                     // (JS walkStmt(handler.body) pushes the block's own scope)
                     self.scopes.push(FxHashMap::default());
@@ -1454,8 +1616,76 @@ impl<'a> P<'a> {
                     }
                 }
             },
-            _ => {}
+            Statement::TSExportAssignment(e) => self.walk_expr(&e.expression, true),
+            Statement::TSNamespaceDeclaration(_)
+            | Statement::TSGlobalDeclaration(_)
+            | Statement::TSExternalModuleDeclaration(_)
+            | Statement::TSEnumDeclaration(_) => {
+                if let Some(decl) = stmt.as_declaration() {
+                    self.walk_declaration(decl);
+                }
+            }
+            // No value reads: `export { x }` exports the SIGNAL (the live-binding
+            // law), imports, types, ambient plumbing, jumps.
+            Statement::EmptyStatement(_)
+            | Statement::DebuggerStatement(_)
+            | Statement::BreakStatement(_)
+            | Statement::ContinueStatement(_)
+            | Statement::ImportDeclaration(_)
+            | Statement::ExportAllDeclaration(_)
+            | Statement::ExportNamedDeclaration(_)
+            | Statement::ExportFromDeclaration(_)
+            | Statement::TSTypeAliasDeclaration(_)
+            | Statement::TSInterfaceDeclaration(_)
+            | Statement::TSImportEqualsDeclaration(_)
+            | Statement::TSNamespaceExportDeclaration(_) => {}
+            // A statement kind without an arm: generic descent, so the reads in
+            // it are still rewritten (mirror of JS `walkChildren`).
+            _ => oxc_ast_visit::walk::walk_statement(&mut Fallback { p: self }, stmt),
         }
+    }
+
+    /// `namespace N { … }` / `module M { … }` / `declare global { … }` /
+    /// `declare module 'x' { … }`: executable code in a block scope of its
+    /// own. Only the outermost name of `namespace A.B` is bound (ESTree gives
+    /// it as one qualified id).
+    fn walk_module_block(&mut self, block: &TSModuleBlock<'a>) {
+        self.scopes.push(FxHashMap::default());
+        for s in &block.body {
+            self.walk_stmt(s);
+        }
+        self.scopes.pop();
+    }
+
+    /// Mirror of JS `walkEnum`.
+    fn walk_enum(&mut self, decl: &TSEnumDeclaration<'a>) {
+        self.declare_binding(decl.id.name.as_str(), Bind::Shadow);
+        self.scopes.push(FxHashMap::default());
+        for m in &decl.body.members {
+            let name = match &m.id {
+                TSEnumMemberName::Identifier(id) => Some(id.name.to_string()),
+                TSEnumMemberName::String(l) | TSEnumMemberName::ComputedString(l) => {
+                    l.value.as_str().map(|v| v.to_string())
+                }
+                TSEnumMemberName::ComputedTemplateString(_) => None,
+            };
+            if let Some(n) = name {
+                self.declare_binding(&n, Bind::Shadow);
+            }
+        }
+        let constant = decl.r#const || decl.declare;
+        if constant {
+            self.constant_context += 1;
+        }
+        for m in &decl.body.members {
+            if let Some(init) = &m.initializer {
+                self.walk_expr(init, true);
+            }
+        }
+        if constant {
+            self.constant_context -= 1;
+        }
+        self.scopes.pop();
     }
 
     fn walk_declaration(&mut self, decl: &Declaration<'a>) {
@@ -1474,7 +1704,29 @@ impl<'a> P<'a> {
                 }
                 self.walk_class(c);
             }
-            _ => {}
+            Declaration::TSNamespaceDeclaration(ns) => {
+                self.declare_binding(ns.id.name.as_str(), Bind::Shadow);
+                let mut body = &ns.body;
+                loop {
+                    match body {
+                        TSNamespaceDeclarationBody::TSNamespaceDeclaration(inner) => body = &inner.body,
+                        TSNamespaceDeclarationBody::TSModuleBlock(b) => {
+                            self.walk_module_block(b);
+                            break;
+                        }
+                    }
+                }
+            }
+            Declaration::TSGlobalDeclaration(g) => self.walk_module_block(&g.body),
+            Declaration::TSExternalModuleDeclaration(m) => {
+                if let Some(b) = &m.body {
+                    self.walk_module_block(b);
+                }
+            }
+            Declaration::TSEnumDeclaration(e) => self.walk_enum(e),
+            Declaration::TSTypeAliasDeclaration(_)
+            | Declaration::TSInterfaceDeclaration(_)
+            | Declaration::TSImportEqualsDeclaration(_) => {}
         }
     }
 
@@ -1488,9 +1740,9 @@ impl<'a> P<'a> {
         self.scopes.push(FxHashMap::default());
         match left {
             ForStatementLeft::VariableDeclaration(v) => {
-                let pats: Vec<_> = v.declarations.iter().map(|d| &d.id).collect();
-                for pat in pats {
-                    self.declare_pattern_as_shadow(pat);
+                for d in &v.declarations {
+                    self.declare_pattern_as_shadow(&d.id);
+                    self.walk_pattern_defaults(&d.id);
                 }
             }
             ForStatementLeft::AssignmentTargetIdentifier(id) => {
@@ -1506,7 +1758,11 @@ impl<'a> P<'a> {
                     self.warn(id.span.start, &msg);
                 }
             }
-            _ => {}
+            other => {
+                if let Some(t) = other.as_assignment_target() {
+                    self.walk_target_reads(t);
+                }
+            }
         }
         self.walk_expr(right, true);
         self.cond_depth += 1;
@@ -1515,13 +1771,25 @@ impl<'a> P<'a> {
         self.scopes.pop();
     }
 
+    /// Every part of a class (mirror of JS `walkClass`): decorators, the
+    /// `extends` expression, and each element's decorators, computed key and
+    /// value (methods, fields, `accessor` fields, abstract members, static blocks).
     fn walk_class(&mut self, cls: &Class<'a>) {
+        self.walk_decorators(&cls.decorators);
         if let Some(h) = &cls.heritage {
             self.walk_expr(&h.expression, true);
         }
         for el in &cls.body.body {
             match el {
+                ClassElement::StaticBlock(b) => {
+                    self.scopes.push(FxHashMap::default());
+                    for s in &b.body {
+                        self.walk_stmt(s);
+                    }
+                    self.scopes.pop();
+                }
                 ClassElement::MethodDefinition(m) => {
+                    self.walk_decorators(&m.decorators);
                     if m.computed {
                         if let Some(key) = m.key.as_expression() {
                             self.walk_expr(key, true);
@@ -1530,6 +1798,7 @@ impl<'a> P<'a> {
                     self.walk_function_decl(&m.value, None);
                 }
                 ClassElement::PropertyDefinition(p) => {
+                    self.walk_decorators(&p.decorators);
                     if p.computed {
                         if let Some(key) = p.key.as_expression() {
                             self.walk_expr(key, true);
@@ -1539,7 +1808,18 @@ impl<'a> P<'a> {
                         self.walk_expr(value, true);
                     }
                 }
-                _ => {}
+                ClassElement::AccessorProperty(p) => {
+                    self.walk_decorators(&p.decorators);
+                    if p.computed {
+                        if let Some(key) = p.key.as_expression() {
+                            self.walk_expr(key, true);
+                        }
+                    }
+                    if let Some(value) = &p.value {
+                        self.walk_expr(value, true);
+                    }
+                }
+                ClassElement::TSIndexSignature(_) => {}
             }
         }
     }
@@ -1704,7 +1984,7 @@ impl<'a> P<'a> {
                                     } else {
                                         self.ms.remove(stmt.span.start, stmt.span.end);
                                     }
-                                    self.declare_props_shape(&entries, &props_var);
+                                    self.declare_props_shape(&entries, &props_var, op);
                                     continue;
                                 }
                                 PropsPattern::Complex => {
@@ -1719,11 +1999,13 @@ impl<'a> P<'a> {
                 }
             }
 
-            // Ordinary declaration: init is an expression, id shadows.
+            // Ordinary declaration: init is an expression, id shadows, and the
+            // pattern's own defaults and computed keys are reads (mirror of JS).
             if let Some(init) = &d.init {
                 self.walk_expr(init, true);
             }
             self.declare_pattern_as_shadow(&d.id);
+            self.walk_pattern_defaults(&d.id);
         }
 
         // `let x = state(0)` → `const` — only when every declarator was a marker.
@@ -1941,7 +2223,12 @@ impl<'a> P<'a> {
             }
             Expression::ImportExpression(imp) => {
                 self.walk_expr(&imp.source, true);
+                if let Some(options) = &imp.options {
+                    self.walk_expr(options, true);
+                }
             }
+            // ESTree: a BinaryExpression whose left is the private name.
+            Expression::PrivateInExpression(p) => self.walk_expr(&p.right, true),
             Expression::JSXElement(el) => {
                 self.walk_jsx_opening(&el.opening_element);
                 for c in &el.children {
@@ -1953,7 +2240,9 @@ impl<'a> P<'a> {
                     self.walk_jsx_child(c);
                 }
             }
-            _ => {}
+            // An expression kind without an arm: generic descent (mirror of JS
+            // `walkChildren`), so a read inside it is still rewritten.
+            _ => oxc_ast_visit::walk::walk_expression(&mut Fallback { p: self }, node),
         }
     }
 
@@ -2555,8 +2844,14 @@ impl<'a> P<'a> {
             return;
         }
 
-        // Everything else: walk both sides (TS-wrapped targets included).
-        self.walk_assignment_target_as_expr(left);
+        // Everything else: walk both sides (TS-wrapped targets included); a
+        // pattern writing no plain state walks its own reads (JS walkParamDefaults).
+        match left {
+            AssignmentTarget::ArrayAssignmentTarget(_) | AssignmentTarget::ObjectAssignmentTarget(_) => {
+                self.walk_target_reads(left)
+            }
+            _ => self.walk_assignment_target_as_expr(left),
+        }
         self.walk_expr(&node.right, true);
     }
 
@@ -2921,6 +3216,7 @@ pub fn transform_plain(
         saved_track: Vec::new(),
         read_override: None,
         read_override_depth: -1,
+        constant_context: 0,
         destructure_seq: 0,
         split_props_used: false,
         split_props_name: if module_scope_names.contains("__plainSplitProps") {

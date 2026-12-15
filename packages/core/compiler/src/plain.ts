@@ -170,6 +170,7 @@ const NAME_KEYS = new Set([
   'exported',
   'imported',
   'meta',
+  'name',
   'typeAnnotation',
   'typeArguments',
   'typeParameters',
@@ -1071,7 +1072,11 @@ export function transformPlain(
       case 'TSModuleDeclaration': {
         // `namespace N { … }` / `module M { … }` / `declare global { … }`:
         // executable code in a block scope of its own.
-        if (stmt.id?.type === 'Identifier') declareBinding(stmt.id.name, { kind: 'shadow' })
+        // `namespace A.B` binds `A` (ESTree: a qualified id); `declare global`
+        // and `declare module 'x'` bind nothing.
+        let ns = stmt.kind === 'global' ? null : stmt.id
+        while (ns?.type === 'TSQualifiedName') ns = ns.left
+        if (ns?.type === 'Identifier') declareBinding(ns.name, { kind: 'shadow' })
         let body = stmt.body
         while (body?.type === 'TSModuleDeclaration') body = body.body
         if (body?.type === 'TSModuleBlock') {

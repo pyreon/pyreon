@@ -92,7 +92,7 @@ function source(mode: Mode, shape: string, container: string, position: Position
   return PRELUDE[mode] + place(container, position).replace('@J@', jsx)
 }
 
-/** The JS Plain Mode pre-pass (the oracle) — shared by both JSX backends. */
+/** The JS Plain Mode pre-pass. */
 function prepass(src: string): string {
   const plained = transformPlain(src, 'c.tsx')
   if (!plained) throw new Error('[test] not a Plain Mode module')
@@ -104,13 +104,14 @@ function compileJs(src: string, mode: Mode): string {
   return transformJSX_JS(src, 'c.tsx', { ssr: mode === 'ssr' }).code
 }
 
-/**
- * The Rust JSX backend. In Plain Mode it reads the JS pre-pass output, so the
- * comparison isolates the JSX walk; the native pre-pass has its own check below.
- */
+/** The Rust backend: in Plain Mode the native pre-pass, then the native JSX transform. */
 function compileRs(src: string, mode: Mode): string | null {
   if (!nativeTransform) return null
-  if (mode === 'plain') return nativeTransform(prepass(src), 'c.tsx', false, null).code
+  if (mode === 'plain') {
+    const plained = nativePlain?.(src, 'c.tsx', null)
+    if (!plained) throw new Error('[test] the native pre-pass did not take a Plain Mode module')
+    return nativeTransform(plained.code, 'c.tsx', false, null).code
+  }
   return nativeTransform(src, 'c.tsx', mode === 'ssr', null).code
 }
 
@@ -146,23 +147,16 @@ function lowerBaseline(src: string, mode: Mode): { lowering: string; jsxCount: n
 }
 
 /**
- * The lowering(s) a shape gets as a plain call argument, and that output's JSX
- * node count. In Plain Mode a read the PRE-PASS leaves bare (it does not enter
- * every container either — see the pre-pass check below) is auto-called by the
- * JSX pass instead, so the bare-read lowering is accepted too: either way the
- * JSX is lowered.
+ * The lowering a shape gets as a plain call argument, and that output's JSX
+ * node count. (The Plain Mode pre-pass rewrites a read in every container —
+ * `plain-container-walk.test.ts` — so Plain Mode lowers like the baseline too.)
  */
 function baseline(mode: Mode, shape: string, position: Position): Baseline {
   const key = `${mode}|${shape}|${position}`
   const hit = baselineCache.get(key)
   if (hit) return hit
   const main = lowerBaseline(source(mode, shape, BASELINE, position), mode)
-  const lowerings = [main.lowering]
-  if (mode === 'plain') {
-    const bare = PRELUDE.client + place(BASELINE, position).replace('@J@', SHAPES[shape]!.plain)
-    lowerings.push(lowerBaseline(bare, 'client').lowering)
-  }
-  const entry = { lowerings, jsxCount: main.jsxCount }
+  const entry = { lowerings: [main.lowering], jsxCount: main.jsxCount }
   baselineCache.set(key, entry)
 
   return entry
@@ -295,74 +289,6 @@ describe('signal registrations end with their container — both backends', () =
           }
         })
       }
-    })
-  }
-})
-
-/**
- * The Plain Mode PRE-PASS (plain.ts / plain.rs) walks with its own enumerated
- * container list, separate from the JSX walk. On these containers the two
- * pre-passes disagree about rewriting a read (`count` → `count()`); left for a
- * follow-up because it is a Plain Mode semantics question, not a JSX-lowering
- * one. Each entry pins a minimal reproduction and BOTH outputs. By the
- * dialect's first law ("a read is a read: mentioning a binding yields its
- * VALUE, everywhere") the side that leaves `count` bare is the wrong one.
- * Fixing a divergence fails this test until its entry is removed.
- */
-const PREPASS_HEADER = `import { signal } from '@pyreon/reactivity'\n\nconst count = signal(0);\n`
-
-const KNOWN_PREPASS_DIVERGENCE: { container: string; wrong: 'JS' | 'Rust'; input: string; js: string; rust: string }[] = [
-  {
-    container: 'class TS parameter property default',
-    wrong: 'JS',
-    input: 'class K { constructor(public a = <p>{count}</p>) {} }',
-    js: 'class K { constructor(public a = <p>{count}</p>) {} }',
-    rust: 'class K { constructor(public a = <p>{count()}</p>) {} }',
-  },
-  {
-    container: 'export function',
-    wrong: 'JS',
-    input: 'export function C(a = <p>{count}</p>) { return a }',
-    js: 'export function C(a = <p>{count}</p>) { return a }',
-    rust: 'export function C(a = <p>{count()}</p>) { return a }',
-  },
-  {
-    container: 'class accessor computed key',
-    wrong: 'Rust',
-    input: 'class K { accessor [g(count)] = 1 }',
-    js: 'class K { accessor [g(count())] = 1 }',
-    rust: 'class K { accessor [g(count)] = 1 }',
-  },
-  {
-    container: 'private in',
-    wrong: 'Rust',
-    input: 'class K { #p; static t(o) { return #p in g(count) } }',
-    js: 'class K { #p; static t(o) { return #p in g(count()) } }',
-    rust: 'class K { #p; static t(o) { return #p in g(count) } }',
-  },
-]
-
-describe('Plain Mode pre-pass — native ≡ JS per container', () => {
-  it('diverges on exactly the recorded containers', () => {
-    if (!nativePlain) return
-    const diverging = new Set<string>()
-    for (const c of CONTAINERS) {
-      for (const position of POSITIONS) {
-        if (c.moduleOnly && position !== 'module') continue
-        for (const shape of Object.keys(SHAPES)) {
-          const src = source('plain', shape, c.src, position)
-          if (nativePlain(src, 'c.tsx', null)?.code !== prepass(src)) diverging.add(c.name)
-        }
-      }
-    }
-    expect([...diverging].sort()).toEqual(KNOWN_PREPASS_DIVERGENCE.map((d) => d.container).sort())
-  })
-
-  for (const d of KNOWN_PREPASS_DIVERGENCE) {
-    it(`reproduction: ${d.container} (${d.wrong} leaves the read bare)`, () => {
-      const src = `'use plain';\nimport { state } from '@pyreon/core/plain';\nlet count = state(0);\n${d.input}`
-      expect(prepass(src)).toBe(PREPASS_HEADER + d.js)
-      if (nativePlain) expect(nativePlain(src, 'c.tsx', null)?.code).toBe(PREPASS_HEADER + d.rust)
     })
   }
 })

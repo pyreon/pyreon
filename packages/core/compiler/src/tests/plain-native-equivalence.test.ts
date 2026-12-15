@@ -131,6 +131,29 @@ function rng(seed: number): () => number {
 const pick = <T,>(r: () => number, arr: readonly T[]): T => arr[Math.floor(r() * arr.length)]!
 const int = (r: () => number, lo: number, hi: number): number => lo + Math.floor(r() * (hi - lo + 1))
 
+/**
+ * Containers the pre-pass once skipped (it listed the ones it entered): a read
+ * in a destructuring default, decorator, class field / accessor / static
+ * block, TS parameter property, enum initializer, namespace, computed key,
+ * `import()` options or `#p in`. Each `@R@` is a generated read.
+ */
+const CONTAINER_SITES = [
+  'export const Card = ({ icon = @R@ }) => <i>{icon}</i>',
+  'export function Pick(a = @R@, { b = @R@ } = {}) { return [a, b] }',
+  'namespace NS { export const V = () => @R@ }',
+  '@dec(@R@) class DK { @dec(@R@) m() {} accessor el = @R@; static { log(@R@) } }',
+  'class EK extends mk(@R@) { constructor(public a = @R@) { super() } }',
+  'for (const { q = @R@ } of xs) log(q)',
+  'try { g() } catch ({ m = @R@ }) { log(m) }',
+  'const { ca = @R@, cb: [cc = @R@] } = o',
+  'let la; ({ la = @R@ } = o)',
+  'enum E { A = take(@R@) }',
+  'const enum CE { A = take(@R@) }',
+  'const o2 = { [take(@R@)]: 1, m(a = @R@) { return a } }',
+  'log(import("x", { with: take(@R@) }))',
+  'class PK { #p; static t(o) { return #p in take(@R@) } }',
+]
+
 function generate(seed: number): string {
   const r = rng(seed)
   // Marker imports are sometimes ALIASED — the pre-pass resolves markers by
@@ -264,6 +287,9 @@ function generate(seed: number): string {
   lines.push(
     `export function View${propsShape} {\n${early}  return <div title={${title}}>${children.join('|')}</div>\n}`,
   )
+  // A container site, drawn from its own stream so every earlier seed is unchanged.
+  const rc = rng((seed ^ 0x85ebca6b) >>> 0)
+  if (rc() < 0.4) lines.push(`/*site*/ ${pick(rc, CONTAINER_SITES).replace(/@R@/g, () => pick(rc, readables))}`)
   return lines.join('\n') + '\n'
 }
 
@@ -288,6 +314,7 @@ describeNative(`plain pre-pass fuzz equivalence (${SEEDS} seeds)`, () => {
       'nested props': /user: \{/,
       'total-tracking effect': /effect\(/,
       'reactive early return': /return <p>max<\/p>/,
+      'container site': /\/\*site\*\//,
     }
     const seen = new Map<string, number>()
     for (let seed = 1; seed <= SEEDS; seed++) {
