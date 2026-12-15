@@ -1,7 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@pyreon/query'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
-import { resetAllStores } from '@pyreon/store'
 import { z } from 'zod'
 import { defineFeature } from '../define-feature'
 import { defaultInitialValues, extractFields, isReference, reference } from '../schema'
@@ -73,9 +72,6 @@ function createMockFetch(responses: Record<string, { status?: number; body?: unk
 
 // ─── Cleanup ──────────────────────────────────────────────────────────────────
 
-afterEach(() => {
-  resetAllStores()
-})
 
 // ─── Schema introspection ──────────────────────────────────────────────────────
 
@@ -301,7 +297,8 @@ describe('defineFeature', () => {
     expect(typeof users.useDelete).toBe('function')
     expect(typeof users.useForm).toBe('function')
     expect(typeof users.useTable).toBe('function')
-    expect(typeof users.useStore).toBe('function')
+    // The never-filled feature store was removed in 0.58: selection is a plain signal, rows come from useList/useById.
+    expect('useStore' in users).toBe(false)
   })
 
   it('auto-generates initial values from schema', () => {
@@ -972,163 +969,6 @@ describe('auto-fetch edit form', () => {
     await new Promise((r) => setTimeout(r, 100))
     expect(form.isSubmitting()).toBe(false)
     unmount()
-  })
-})
-
-// ─── useStore ──────────────────────────────────────────────────────────────────
-
-describe('useStore', () => {
-  it('returns a store with items, selected, and loading signals', () => {
-    const users = defineFeature<UserValues>({
-      name: 'users-store',
-      schema: userSchema,
-      api: '/api/users',
-    })
-
-    const client = new QueryClient()
-    const { result: storeApi, unmount } = mountWith(client, () => users.useStore())
-
-    expect(storeApi.store.items()).toEqual([])
-    expect(storeApi.store.selected()).toBe(null)
-    expect(storeApi.store.loading()).toBe(false)
-    unmount()
-  })
-
-  it('select() finds item by id from items list', () => {
-    const users = defineFeature<UserValues & { id: number }>({
-      name: 'users-store-select',
-      schema: z.object({
-        id: z.number(),
-        name: z.string().min(2),
-        email: z.string().email(),
-        role: z.enum(['admin', 'editor', 'viewer']),
-        active: z.boolean(),
-      }),
-      api: '/api/users',
-    })
-
-    const client = new QueryClient()
-    const { result: storeApi, unmount } = mountWith(client, () => users.useStore())
-
-    const items = [
-      {
-        id: 1,
-        name: 'Alice',
-        email: 'a@t.com',
-        role: 'admin' as const,
-        active: true,
-      },
-      {
-        id: 2,
-        name: 'Bob',
-        email: 'b@t.com',
-        role: 'editor' as const,
-        active: false,
-      },
-    ]
-    storeApi.store.items.set(items)
-    storeApi.store.select(2)
-
-    expect(storeApi.store.selected()?.name).toBe('Bob')
-    unmount()
-  })
-
-  it('select() sets null when id not found', () => {
-    const users = defineFeature<UserValues & { id: number }>({
-      name: 'users-store-select-miss',
-      schema: z.object({
-        id: z.number(),
-        name: z.string().min(2),
-        email: z.string().email(),
-        role: z.enum(['admin', 'editor', 'viewer']),
-        active: z.boolean(),
-      }),
-      api: '/api/users',
-    })
-
-    const client = new QueryClient()
-    const { result: storeApi, unmount } = mountWith(client, () => users.useStore())
-
-    storeApi.store.items.set([
-      {
-        id: 1,
-        name: 'Alice',
-        email: 'a@t.com',
-        role: 'admin' as const,
-        active: true,
-      },
-    ])
-    storeApi.store.select(999)
-
-    expect(storeApi.store.selected()).toBe(null)
-    unmount()
-  })
-
-  it('clear() resets selection to null', () => {
-    const users = defineFeature<UserValues & { id: number }>({
-      name: 'users-store-clear',
-      schema: z.object({
-        id: z.number(),
-        name: z.string().min(2),
-        email: z.string().email(),
-        role: z.enum(['admin', 'editor', 'viewer']),
-        active: z.boolean(),
-      }),
-      api: '/api/users',
-    })
-
-    const client = new QueryClient()
-    const { result: storeApi, unmount } = mountWith(client, () => users.useStore())
-
-    storeApi.store.items.set([
-      {
-        id: 1,
-        name: 'Alice',
-        email: 'a@t.com',
-        role: 'admin' as const,
-        active: true,
-      },
-    ])
-    storeApi.store.select(1)
-    expect(storeApi.store.selected()).not.toBe(null)
-
-    storeApi.store.clear()
-    expect(storeApi.store.selected()).toBe(null)
-    unmount()
-  })
-
-  it('loading signal reflects loading state', () => {
-    const users = defineFeature<UserValues>({
-      name: 'users-store-loading',
-      schema: userSchema,
-      api: '/api/users',
-    })
-
-    const client = new QueryClient()
-    const { result: storeApi, unmount } = mountWith(client, () => users.useStore())
-
-    expect(storeApi.store.loading()).toBe(false)
-    storeApi.store.loading.set(true)
-    expect(storeApi.store.loading()).toBe(true)
-    unmount()
-  })
-
-  it('is singleton — same store returned on multiple calls', () => {
-    const users = defineFeature<UserValues>({
-      name: 'users-store-singleton',
-      schema: userSchema,
-      api: '/api/users',
-    })
-
-    const client = new QueryClient()
-    const { result: store1, unmount: unmount1 } = mountWith(client, () => users.useStore())
-    const { result: store2, unmount: unmount2 } = mountWith(client, () => users.useStore())
-
-    expect(store1.id).toBe(store2.id)
-    store1.store.loading.set(true)
-    expect(store2.store.loading()).toBe(true)
-    unmount1()
-    unmount2()
   })
 })
 

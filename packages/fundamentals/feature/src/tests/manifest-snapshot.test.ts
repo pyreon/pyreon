@@ -7,14 +7,14 @@ import manifest from '../manifest'
 
 describe('gen-docs — feature snapshot', () => {
   it('renders to llms.txt bullet', () => {
-    expect(renderLlmsTxtLine(manifest)).toMatchInlineSnapshot(`"- [@pyreon/feature](https://pyreon.dev/docs/reference/feature): Schema-driven CRUD primitives — define once, get queries, forms, tables, and stores. defineFeature composes 5 packages internally (@pyreon/query, @pyreon/form, @pyreon/validation, @pyreon/store, @pyreon/table). All must be installed, and a QueryClient provider must be mounted in the component tree for the query hooks to work."`)
+    expect(renderLlmsTxtLine(manifest)).toMatchInlineSnapshot(`"- [@pyreon/feature](https://pyreon.dev/docs/reference/feature): Schema-driven CRUD primitives — define once, get queries, mutations, forms, and tables. defineFeature composes 4 packages internally (@pyreon/query, @pyreon/form, @pyreon/validation, @pyreon/table). All must be installed, and a QueryClient provider must be mounted in the component tree for the query hooks to work."`)
   })
 
   it('renders to llms-full.txt section', () => {
     expect(renderLlmsFullSection(manifest)).toMatchInlineSnapshot(`
       "## @pyreon/feature — Schema-Driven CRUD
 
-      Schema-driven feature factory for Pyreon. Define a validation schema (Zod / Valibot / ArkType) and an API base path once, and \`defineFeature\` auto-generates reactive hooks for listing, fetching, searching, creating, updating, deleting, form management, table configuration, and store access. Composes \`@pyreon/query\`, \`@pyreon/form\`, \`@pyreon/validation\`, \`@pyreon/store\`, and \`@pyreon/table\` under the hood.
+      Schema-driven feature factory for Pyreon. Define a validation schema (Zod / Valibot / ArkType) and an API base path once, and \`defineFeature\` auto-generates reactive hooks for listing, fetching, searching, creating, updating, deleting, form management, and table configuration. Composes \`@pyreon/query\`, \`@pyreon/form\`, \`@pyreon/validation\`, and \`@pyreon/table\` under the hood.
 
       \`\`\`typescript
       import { defineFeature } from '@pyreon/feature'
@@ -86,21 +86,22 @@ describe('gen-docs — feature snapshot', () => {
         // table is a Table — read it directly (no table() call), render with flexRender
       }
 
-      // Global store access — the state lives on the StoreApi's \`.store\`
+      // Selection — the rows live in the query cache; hold only the selected id
       const View = () => {
-        const { store } = Posts.useStore()
-        store.items()   // Signal<Post[]> — cached items
-        store.loading() // Signal<boolean>
+        const list = Posts.useList()
+        const selectedId = signal<string | null>(null)
+        const selected = Posts.useById(selectedId) // idle while null; refetches when it changes
+        // onClick={() => selectedId.set(post.id)}
       }
       \`\`\`
 
-      > **Note**: defineFeature composes 5 packages internally (@pyreon/query, @pyreon/form, @pyreon/validation, @pyreon/store, @pyreon/table). All must be installed, and a QueryClient provider must be mounted in the component tree for the query hooks to work.
+      > **Note**: defineFeature composes 4 packages internally (@pyreon/query, @pyreon/form, @pyreon/validation, @pyreon/table). All must be installed, and a QueryClient provider must be mounted in the component tree for the query hooks to work.
       >
       > **Schema is a validator — two jobs, different coverage**: The schema is a real validator, not a string map. It drives (1) VALIDATION — works for Zod OR any Standard Schema (Valibot / ArkType / modern Zod / \`s\`), errors routed to the right field; and (2) FIELD INTROSPECTION (auto form fields, table columns, create-form defaults) — Zod-ONLY. With a non-Zod schema, supply \`initialValues\` explicitly (useForm) and build tables via @pyreon/table directly; a one-time dev warning flags the empty-fields case. TValues is inferred from Zod’s \`_output\` / ArkType’s \`infer\`. Add a \`reference({ name })\` field for a foreign key.
       >
       > **API base path**: The \`api\` field is a plain string base path (e.g. \`/api/posts\`). REST endpoints are derived from it — \`GET /\` (list), \`GET /:id\` (item), \`POST /\` (create), \`PUT /:id\` (update), \`DELETE /:id\` (delete). There are no per-endpoint override fields; supply a custom \`fetcher\` for non-conventional transport.
       >
-      > **Hook return shapes**: \`useList\` / \`useById\` / \`useSearch\` return @pyreon/query results (\`data\` is a Signal — \`useList\`’s is \`T[]\`). \`useCreate\` / \`useUpdate\` / \`useDelete\` return mutations (\`mutate(vars)\` + \`isPending()\`). \`useForm(options?)\` returns a @pyreon/form \`FormState\` (\`register\` / \`handleSubmit\` / \`isSubmitting\`). \`useTable(data, options?)\` returns \`{ table, sorting, globalFilter, columns }\`. \`useStore()\` returns a \`StoreApi\` whose state lives on \`.store\` (\`store.items()\` / \`store.loading()\`).
+      > **Hook return shapes**: \`useList\` / \`useById\` / \`useSearch\` return @pyreon/query results (\`data\` is a Signal — \`useList\`’s is \`T[]\`). \`useCreate\` / \`useUpdate\` / \`useDelete\` return mutations (\`mutate(vars)\` + \`isPending()\`). \`useForm(options?)\` returns a @pyreon/form \`FormState\` (\`register\` / \`handleSubmit\` / \`isSubmitting\`). \`useTable(data, options?)\` returns \`{ table, sorting, globalFilter, columns }\`.
       "
     `)
   })

@@ -2,9 +2,9 @@
 
 > **Status: Stable.** Covered by the [semver policy](https://pyreon.dev/docs/stability-and-direction). Experimental subpaths, which may change in a minor release: `./native-plugin`.
 
-Schema-driven CRUD primitives — define a Zod schema once, get queries / forms / tables / stores.
+Schema-driven CRUD primitives — define a Zod schema once, get queries / mutations / forms / tables.
 
-`defineFeature({ name, schema, api })` takes a Zod schema and a REST endpoint and produces a complete set of auto-wired hooks: `useList` / `useById` / `useSearch` (queries), `useCreate` / `useUpdate` / `useDelete` (mutations with auto-invalidation + optimistic updates on update), `useForm` (with schema validation + auto-fetch in edit mode), `useTable` (with schema-inferred columns), and `useStore` (cached selection + items). Composes `@pyreon/query` + `@pyreon/form` + `@pyreon/validation` + `@pyreon/store` + `@pyreon/table` under the hood — the feature definition is the single source of truth that lets an AI agent (or a human) write 10 lines of schema instead of 200 lines of wiring.
+`defineFeature({ name, schema, api })` takes a Zod schema and a REST endpoint and produces a complete set of auto-wired hooks: `useList` / `useById` / `useSearch` (queries), `useCreate` / `useUpdate` / `useDelete` (mutations with auto-invalidation + optimistic updates on update), `useForm` (with schema validation + auto-fetch in edit mode), and `useTable` (with schema-inferred columns). Composes `@pyreon/query` + `@pyreon/form` + `@pyreon/validation` + `@pyreon/table` under the hood — the feature definition is the single source of truth that lets an AI agent (or a human) write 10 lines of schema instead of 200 lines of wiring.
 
 ## Install
 
@@ -12,7 +12,7 @@ Schema-driven CRUD primitives — define a Zod schema once, get queries / forms 
 bun add @pyreon/feature @pyreon/core @pyreon/reactivity zod
 ```
 
-Transitive workspace dependencies (`@pyreon/form` / `@pyreon/query` / `@pyreon/validation` / `@pyreon/store` / `@pyreon/table`) come with `@pyreon/feature`. **A `<QueryClientProvider>` must be mounted in the component tree** — every query / mutation hook depends on `@pyreon/query`'s context.
+Transitive workspace dependencies (`@pyreon/form` / `@pyreon/query` / `@pyreon/validation` / `@pyreon/table`) come with `@pyreon/feature`. **A `<QueryClientProvider>` must be mounted in the component tree** — every query / mutation hook depends on `@pyreon/query`'s context.
 
 ## Quick start
 
@@ -79,7 +79,7 @@ function EditUser({ id }: { id: number }) {
 
 | Option           | Type                        | Description                                                              |
 | ---------------- | --------------------------- | ------------------------------------------------------------------------ |
-| `name`           | `string`                    | Unique feature name — used for store ID and query-key namespace          |
+| `name`           | `string`                    | Unique feature name — used as the query-key namespace                    |
 | `schema`         | validation schema           | Validation: Zod **or** any Standard Schema (Valibot / ArkType / `s`). Field introspection (auto fields / columns / defaults) is **Zod-only** — see [Validators & introspection](#validators--introspection) |
 | `api`            | `string`                    | REST base path (e.g. `'/api/users'`)                                     |
 | `initialValues?` | `Partial<TValues>`          | Default create-form values (auto-generated from schema field types if omitted; **required** for a non-Zod schema — introspection yields no fields) |
@@ -105,7 +105,6 @@ function EditUser({ id }: { id: number }) {
 | `useDelete()`            | `UseMutationResult`           | `DELETE /api/:id`, auto-invalidates list                     |
 | `useForm(opts?)`         | `FormState<TValues>`          | Schema-validated form + API submit                           |
 | `useTable(data, opts?)`  | `FeatureTableResult<TValues>` | Reactive TanStack Table with schema-inferred columns         |
-| `useStore()`             | `StoreApi<FeatureStore>`      | Items + selected + loading state                             |
 
 ## Pagination
 
@@ -191,7 +190,7 @@ const authorField = posts.fields.find((f) => f.name === 'authorId')
 
 - **Validation** (`useForm` submit/blur) works for **Zod and any Standard Schema** — Valibot, ArkType (callable schema included), modern Zod, or `@pyreon/validate`'s `s`. A raw schema is routed through `@pyreon/validation`'s `standardSchemaToValidator`; errors surface on the right field.
 - **Field introspection** (`feature.fields`, auto create-form `initialValues`, auto `useTable` columns) is **Zod-only** — `extractFields` reads Zod's shape, and there's no cross-library shape-introspection standard.
-- The query hooks + `useStore` are **schema-agnostic** and work with every validator.
+- The query hooks are **schema-agnostic** and work with every validator.
 
 With a **Valibot / ArkType** schema, supply `initialValues` explicitly (so `useForm` has fields) and build tables with `@pyreon/table`'s `useTable` directly (feature's `useTable` derives columns from Zod introspection). `defineFeature` emits a one-time dev warning if a non-Zod schema yields no fields and no `initialValues` was given.
 
@@ -237,31 +236,17 @@ function AutoForm({ feature }: { feature: Feature<any> }) {
 
 Helpers: `extractFields(schema)` returns the `FieldInfo[]` for any Zod schema; `isReference(value)` checks for the `reference()` brand; `defaultInitialValues(fields)` generates default values from field types.
 
-## `useStore`
+## Selection
 
-Reactive cache for items, selection, and loading state — composed via `@pyreon/store` under the feature's name.
+The rows live in the query cache; hold only the selected id in a signal and read the record with `useById`, which takes an accessor and stays idle while it is `null`:
 
 ```tsx
-const { store } = users.useStore()
-const { data } = users.useList()
-
-effect(() => {
-  const items = data()
-  if (items) store.items.set(items)
-})
-
-// store.items() | store.selected() | store.loading() | store.select(id) | store.clear()
+const selectedId = signal<number | null>(null)
+const selected = users.useById(selectedId)
+// select: selectedId.set(user.id) · clear: selectedId.set(null) · read: selected.data()
 ```
 
-`FeatureStore<TValues>`:
-
-| Property     | Type                             | Description                            |
-| ------------ | -------------------------------- | -------------------------------------- |
-| `items`      | `Signal<TValues[]>`              | Cached list                            |
-| `selected`   | `Signal<TValues \| null>`        | Currently selected item                |
-| `loading`    | `Signal<boolean>`                | Loading state                          |
-| `select(id)` | `(id: string \| number) => void` | Select by ID from `items`              |
-| `clear()`    | `() => void`                     | Clear selection                        |
+`useStore()` was removed in 0.58: its `items` / `loading` signals were never filled, so `select(id)` found nothing. Use `useList()` / `useById()` for data and a signal for the selected id.
 
 ## Error handling
 
@@ -295,7 +280,7 @@ Full docs: [pyreon.dev/docs/feature](https://pyreon.dev/docs/feature) (or `docs/
 
 ## Native (iOS / Android)
 
-A top-level `defineFeature({ name, schema })` lowers to a schema struct plus a binding exposing `name` and `initialValues` when the schema is a literal `{ field: 'string' | 'number' | 'boolean' }` map or an object literal of scalar validators (`z.object({ id: z.string(), done: z.boolean() })`). A chain method the declaration cannot carry (`.min()`, `.email()`, `.optional()`, …) is reported by name and is not enforced on device — validate natively with `@pyreon/validate` or in the handler. Every other shape (a schema in a variable, `v.pipe(…)`, ArkType) draws the Tier-2 diagnostic. With an absolute literal `api` (`'https://api.example.com/todos'`), the generated `useList()`, `useById(id)`, `useCreate()`, `useUpdate()` and `useDelete()` lower onto `@pyreon/query`'s native containers and send the web's requests (GET `api`, GET / PUT / DELETE `api/<id>` with the id path-encoded, POST / PUT a JSON body). A relative or computed `api`, a custom `fetcher`, the other generated hooks (`useSearch`, `useForm`, `useTable`, `useStore`) and every `useList` option but a literal `staleTime` are warned by name and do not lower. The mutations refresh the queries as on the web, through `@pyreon/query`'s native query client (`PyreonQueryCache`): a successful create / update / delete marks every `name` query stale and refetches every mounted `useList()` / `useById()`, and a failure refreshes nothing. `useUpdate` also writes `data` into the cached `useById(id)` record before the request and rolls it back if the request fails; that optimistic write needs `data` to be an object literal of the schema's own fields (`data: { done: true }`), and any other `data` skips only it, warned by name.
+A top-level `defineFeature({ name, schema })` lowers to a schema struct plus a binding exposing `name` and `initialValues` when the schema is a literal `{ field: 'string' | 'number' | 'boolean' }` map or an object literal of scalar validators (`z.object({ id: z.string(), done: z.boolean() })`). A chain method the declaration cannot carry (`.min()`, `.email()`, `.optional()`, …) is reported by name and is not enforced on device — validate natively with `@pyreon/validate` or in the handler. Every other shape (a schema in a variable, `v.pipe(…)`, ArkType) draws the Tier-2 diagnostic. With an absolute literal `api` (`'https://api.example.com/todos'`), the generated `useList()`, `useById(id)`, `useCreate()`, `useUpdate()` and `useDelete()` lower onto `@pyreon/query`'s native containers and send the web's requests (GET `api`, GET / PUT / DELETE `api/<id>` with the id path-encoded, POST / PUT a JSON body). A relative or computed `api`, a custom `fetcher`, the other generated hooks (`useSearch`, `useForm`, `useTable`) and every `useList` option but a literal `staleTime` are warned by name and do not lower. The mutations refresh the queries as on the web, through `@pyreon/query`'s native query client (`PyreonQueryCache`): a successful create / update / delete marks every `name` query stale and refetches every mounted `useList()` / `useById()`, and a failure refreshes nothing. `useUpdate` also writes `data` into the cached `useById(id)` record before the request and rolls it back if the request fails; that optimistic write needs `data` to be an object literal of the schema's own fields (`data: { done: true }`), and any other `data` skips only it, warned by name.
 
 How the lowered hooks match the web helper (`createFetcher`), identically on both targets:
 

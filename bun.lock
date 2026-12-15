@@ -1734,7 +1734,6 @@
         "@pyreon/form": "workspace:^",
         "@pyreon/http": "workspace:^",
         "@pyreon/query": "workspace:^",
-        "@pyreon/store": "workspace:^",
         "@pyreon/table": "workspace:^",
         "@pyreon/validation": "workspace:^",
         "@tanstack/table-core": "^9.3.1",

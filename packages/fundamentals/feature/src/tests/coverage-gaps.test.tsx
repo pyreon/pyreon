@@ -19,7 +19,6 @@
 import { QueryClient, QueryClientProvider } from '@pyreon/query'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
-import { resetAllStores } from '@pyreon/store'
 import { z } from 'zod'
 import { defineFeature } from '../define-feature'
 import { extractFields } from '../schema'
@@ -64,9 +63,6 @@ const userSchema = z.object({
 
 type UserValues = z.infer<typeof userSchema>
 
-afterEach(() => {
-  resetAllStores()
-})
 
 // ─── createFetcher error-body branches ──────────────────────────────────────────
 

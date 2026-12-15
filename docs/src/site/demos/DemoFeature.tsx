@@ -31,7 +31,6 @@ const MEMBERS = {
   useDelete: 'Delete mutation (DELETE /api/posts/:id); invalidates the list on success.',
   useForm: 'A @pyreon/form form validated by the feature schema; submits to the API.',
   useTable: 'A @pyreon/table instance with columns inferred from the schema.',
-  useStore: 'A store for cached items, selection and loading state.',
   fields: 'Introspected field metadata for building forms:',
   schema: 'The schema itself, for reuse anywhere.',
 } as const
