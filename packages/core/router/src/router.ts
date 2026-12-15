@@ -38,6 +38,8 @@ import {
   type RouterOptions,
 } from './types'
 
+type LoadOutside = <T>(load: () => Promise<T>) => Promise<T>
+
 /**
  * A search-param setter edits the current page: no scroll reset, no view
  * transition (#4814). Explicit, so it holds even when the setter's navigation
@@ -2204,7 +2206,10 @@ export function createRouter<TNames extends string = string>(
             componentCache.set(record, raw)
             return
           }
-          const mod = await raw.loader()
+          // Outside the request on a server (`__PYREON_LOAD_OUTSIDE_REQUEST__`):
+          // a route module's top-level code belongs to the process.
+          const out: unknown = (globalThis as { __PYREON_LOAD_OUTSIDE_REQUEST__?: unknown }).__PYREON_LOAD_OUTSIDE_REQUEST__
+          const mod = await (typeof out === 'function' ? (out as LoadOutside)(() => raw.loader()) : raw.loader())
           const comp = typeof mod === 'function' ? mod : mod.default
           componentCache.set(record, comp)
         }),

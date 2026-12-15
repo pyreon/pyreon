@@ -14,6 +14,7 @@ export {
   _detachedRunner,
   _holdEventStream,
   _holdResponseBody,
+  _loadOutsideRequest,
   _markPerVisitor,
   _openHandlerScope,
   _privateCacheControl,

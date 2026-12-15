@@ -57,12 +57,29 @@ export type ErrorHandler = (ctx: ErrorContext) => void
 // prevented at the bundler layer (`@pyreon/vite-plugin` injects
 // `resolve.dedupe`) and detected at the runtime layer (every package
 // calls `registerSingleton` at module load).
-let _errorHandlers: ErrorHandler[] = []
+//
+// One RECORD per registration, removed by record identity (never by handler
+// identity: the same function registered at startup and again during a
+// request is two registrations, and ending the request removes only its own).
+// `owner` is the server request's owner scope the registration was made in,
+// or `null` outside any request (startup, the browser).
+interface Registration {
+  readonly handler: ErrorHandler
+  readonly owner: { add(fn: () => void): void } | null
+}
+let _errorHandlers: Registration[] = []
 
 /**
  * Register a global error handler. Called whenever a component throws in any
  * lifecycle phase, OR an effect throws in `@pyreon/reactivity`. Returns an
  * unregister function.
+ *
+ * On a server, a handler registered DURING a request (in a component,
+ * middleware or a loader) belongs to that request: it receives only that
+ * request's errors and is removed when the request ends (#5070). One
+ * registered outside any request (at startup, in the browser) receives every
+ * error and stays until its unregister function is called. A module's
+ * top-level code runs outside any request even when a request first loads it.
  *
  * Also installs a `globalThis.__pyreon_report_error__` bridge so the
  * reactivity package (which can't depend on core) can forward effect errors
@@ -70,16 +87,16 @@ let _errorHandlers: ErrorHandler[] = []
  * disconnected — Sentry/Datadog wiring missed effect-thrown errors.
  */
 export function registerErrorHandler(handler: ErrorHandler): () => void {
-  _errorHandlers.push(handler)
+  const owner = _requestOwner()
+  const record: Registration = { handler, owner }
+  _errorHandlers = [..._errorHandlers, record]
   _installReactivityBridge()
   const unregister = (): void => {
-    _errorHandlers = _errorHandlers.filter((h) => h !== handler)
+    _errorHandlers = _errorHandlers.filter((r) => r !== record)
   }
-  // Registered during a server request (a component, middleware, a loader):
-  // removed when that request ends, so a per-request registration does not
-  // grow the process-wide list forever (#5070). A registration outside any
-  // request (startup, the browser) stays until its unregister is called.
-  _requestOwner()?.add(unregister)
+  // Ends with its request. On a scope that already ended (a timer after the
+  // response), `add` runs `unregister` at once: never left process-wide.
+  owner?.add(unregister)
 
   return unregister
 }
@@ -103,9 +120,12 @@ export function reportError(ctx: ErrorContext): void {
       // Trace capture is diagnostic — never let it swallow the real error.
     }
   }
-  for (const h of _errorHandlers) {
+  // A request's own handlers hear only that request's errors.
+  const owner = _requestOwner()
+  for (const r of _errorHandlers) {
+    if (r.owner !== null && r.owner !== owner) continue
     try {
-      h(ctx)
+      r.handler(ctx)
     } catch {
       // handler errors must never propagate back into the framework
     }

@@ -7,8 +7,8 @@
 // request is that request's only, and a default set outside any request (at
 // startup) is every request's default and is never overwritten by one.
 // Driven through real handlers with overlapping requests, string and stream.
-import { type ComponentFn, h } from '@pyreon/core'
-import { RouterView } from '@pyreon/router'
+import { type ComponentFn, h, reportError } from '@pyreon/core'
+import { lazy, RouterView } from '@pyreon/router'
 import { createHandler, currentRequest } from '@pyreon/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { localeSignal, setLocale, useLocale } from '../i18n-routing'
@@ -117,6 +117,45 @@ describe('page markup in the registry slot', () => {
       expect(localeSignal()).toBe('de')
     } finally {
       host.__PYREON_REQUEST_REGISTRY__ = saved
+    }
+  })
+})
+
+// A route module's top-level code is startup code, also when the first request
+// that reaches the route is what loads it: on Node a module first imported
+// during a request evaluates inside that request's async context, so its
+// `setSSRThemeDefault('dark')` was request 1's only, and its
+// `registerErrorHandler` was removed when request 1 ended. Route modules are
+// loaded outside the request (`__PYREON_LOAD_OUTSIDE_REQUEST__`).
+describe('a lazily loaded route module runs its top-level code for the process', () => {
+  const LAZY = {
+    'createHandler string': () => {
+      const routes = [{ path: '/', component: lazy(() => import('./fixture-lazy-startup/page-a')) }]
+      return { handler: createHandler({ App, routes }), tag: 'a', mod: () => import('./fixture-lazy-startup/page-a') }
+    },
+    'zero ssr stream': () => {
+      const routes = [{ path: '/', component: lazy(() => import('./fixture-lazy-startup/page-b')) }]
+      return {
+        handler: createServer({ routes, config: { mode: 'ssr', ssr: { mode: 'stream' } } }),
+        tag: 'b',
+        mod: () => import('./fixture-lazy-startup/page-b'),
+      }
+    },
+  } as const
+
+  it.each(Object.keys(LAZY) as (keyof typeof LAZY)[])('%s: the default and the handler outlive the first request', async (entry) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const { handler, tag, mod } = LAZY[entry]()
+    const hits = ((globalThis as { __lazyStartupHits__?: string[] }).__lazyStartupHits__ ??= [])
+    try {
+      const bodies: string[] = []
+      for (let i = 0; i < 3; i++) bodies.push(bodyOf(await (await handler(visit({}))).text()))
+      expect(bodies).toEqual(['<p>theme=dark</p>', '<p>theme=dark</p>', '<p>theme=dark</p>'])
+      hits.length = 0
+      reportError({ component: 'after', phase: 'render', error: new Error('after'), timestamp: 0 })
+      expect(hits).toEqual([`${tag}:after`])
+    } finally {
+      ;(await mod()).off()
     }
   })
 })

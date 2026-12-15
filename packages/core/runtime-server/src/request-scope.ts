@@ -51,7 +51,7 @@ export interface HandlerScope {
 /** What the renderer installs. */
 export interface RequestScopeImpl {
   /** Open a handler scope for `request`, or join the active one opened for the same `Request`. */
-  openHandler(request: object): HandlerScope
+  openHandler(request: Request): HandlerScope
   /** One more hold on the ACTIVE handler scope, or `undefined` outside one. */
   holdActive(): HandlerScope | undefined
   /** Mark the active request (handler or render frame) per-visitor. */
@@ -90,7 +90,7 @@ export function _setRequestScopeImpl(next: RequestScopeImpl): void {
  * action's re-render) gets its own scope. The caller must `finish` or
  * `release` it exactly once.
  */
-export function _openHandlerScope(request: object): HandlerScope {
+export function _openHandlerScope(request: Request): HandlerScope {
   const impl = getImpl()
   if (impl !== undefined) return impl.openHandler(request)
 
@@ -154,6 +154,27 @@ export function _requestPerVisitor(): boolean {
  */
 export function _currentRequest(): Request | undefined {
   return getImpl()?.currentRequest()
+}
+
+/**
+ * Load a module OUTSIDE the active request: `load()` (a dynamic `import()`)
+ * runs with no request frame active, so whatever the module does while it
+ * first evaluates (a top-level `registerErrorHandler`, `setSSRThemeDefault`,
+ * any startup registration) belongs to the process, not to the request that
+ * happened to load it. On Node a module first imported during a request
+ * evaluates inside that request's async context, so without this a lazily
+ * loaded route module's startup code was tied to the first request that
+ * reached it. The caller's own `await` resumes in its request as before.
+ *
+ * Every framework point that first loads app modules while serving calls it:
+ * the router's lazy route components, server islands, OG images, server
+ * actions, zero's route warm-up. Client-safe packages reach it through
+ * `globalThis.__PYREON_LOAD_OUTSIDE_REQUEST__`.
+ */
+export function _loadOutsideRequest<T>(load: () => Promise<T>): Promise<T> {
+  const impl = getImpl()
+
+  return impl === undefined ? load() : impl.outside(load)
 }
 
 /**

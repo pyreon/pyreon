@@ -36,6 +36,7 @@
  * SSG sub-build and the SSR bundle) — the client bundle never imports it.
  */
 import type { VNodeChild } from '@pyreon/core'
+import { loadOutsideRequest } from './load-outside-request'
 import { gateOrCredentialsDecided, ROUTE_MIDDLEWARE_RAN } from './shared-cache-gate'
 import { h } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
@@ -158,7 +159,7 @@ export async function renderOgSvgFromLoaded(
   const resolved = resolveRoute(path, routes)
   const leaf = resolved.matched[resolved.matched.length - 1] as (RouteRecord & OgRecord) | undefined
   if (!leaf || resolved.isNotFound || typeof leaf.og !== 'function') return null
-  const og = await leaf.og()
+  const og = await loadOutsideRequest(() => leaf.og!())
   if (typeof og !== 'function') {
     throw new Error(
       `[Pyreon] The \`og\` export for "${path}" must be a component function returning <svg> JSX ` +

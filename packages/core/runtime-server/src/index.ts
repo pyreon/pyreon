@@ -640,6 +640,13 @@ function currentRequestOfFrame(): Request | undefined {
   return active.request
 }
 
+// `_loadOutsideRequest` (request-scope.ts) for client-safe packages: the
+// router's lazy route components and zero's generated loaders first load app
+// modules through it, so a module's top-level code never runs in the request
+// that happened to load it.
+;(globalThis as { __PYREON_LOAD_OUTSIDE_REQUEST__?: <T>(load: () => Promise<T>) => Promise<T> }).__PYREON_LOAD_OUTSIDE_REQUEST__ =
+  (load) => _contextAls.exit(() => _stylerSSRAls.exit(load))
+
 // Client-safe packages that cannot import this module (`@pyreon/storage`'s
 // `useCookie`) read the request through this, as they read the registries
 // through `__PYREON_REQUEST_REGISTRY__`. Absent (no renderer loaded: a
@@ -724,7 +731,7 @@ _setRequestScopeImpl({
       return handlerScope(holdRequest(active))
     }
 
-    return handlerScope(newRequestCtx('handler', request as Request, { perVisitor: false }))
+    return handlerScope(newRequestCtx('handler', request, { perVisitor: false }))
   },
   holdActive() {
     const active = _contextAls.getStore()
@@ -753,9 +760,10 @@ if (process.env.NODE_ENV !== 'production') {
     warned = true
     console.warn(
       '[Pyreon] An effect() or computed() was created after its server request ended (in a timer, an un-awaited ' +
-        'promise, or a response body read after the handler returned). It ran once and will never run again. ' +
-        'Create it while the request is active; for a streamed response body, return holdUntilBodyEnds(response) ' +
-        "from @pyreon/server so the request stays open until the body ends.",
+        'promise, or a response body read after the handler returned), or a registerErrorHandler() was called ' +
+        'then. The effect ran once and will never run again; the handler was removed at once. ' +
+        'Do it while the request is active (a process-wide error handler: at startup); for a streamed response ' +
+        "body, return holdUntilBodyEnds(response) from @pyreon/server so the request stays open until the body ends.",
     )
   })
 }

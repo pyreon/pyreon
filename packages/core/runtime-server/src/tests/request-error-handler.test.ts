@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { renderToString, runWithRequestContext } from '../index'
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
-const report = (tag: string) => reportError({ component: tag, phase: 'render', error: new Error(tag), timestamp: 0 })
+const reportX = (tag: string) => reportError({ component: tag, phase: 'render', error: new Error(tag), timestamp: 0 })
 
 const cleanups: (() => void)[] = []
 
@@ -36,16 +36,18 @@ describe('registerErrorHandler during a server request (#5070)', () => {
           await renderToString(h(Reporter, { id }))
           await sleep(10 * (3 - i))
           calls.length = 0
-          report(`in-${id}`)
+          reportX(`in-${id}`)
           during[id] = [...calls]
         }),
       ),
     )
     // While a request was in flight its own handler (and the startup one) ran.
-    for (const id of ['a', 'b', 'c']) expect(during[id]).toEqual(expect.arrayContaining([`startup:in-${id}`, `${id}:in-${id}`]))
+    // While a request was in flight its own handler (and the startup one) ran,
+    // and no other request's handler did.
+    for (const id of ['a', 'b', 'c']) expect(during[id]!.sort()).toEqual([`${id}:in-${id}`, `startup:in-${id}`])
 
     calls.length = 0
-    report('after')
+    reportX('after')
     // Every per-request handler is gone; the startup one stays.
     expect(calls).toEqual(['startup:after'])
   })
@@ -59,8 +61,34 @@ describe('registerErrorHandler during a server request (#5070)', () => {
         })
       })
     }
-    report('after')
+    reportX('after')
     expect(perRequest).toBe(0)
+  })
+
+  it('the same function registered at startup and during a request: the request ending removes only its own registration', async () => {
+    const calls: string[] = []
+    const report = (ctx: { component: string }) => calls.push(ctx.component)
+    cleanups.push(registerErrorHandler(report))
+    await runWithRequestContext(async () => {
+      registerErrorHandler(report)
+    })
+    reportX('after')
+    expect(calls).toEqual(['after'])
+  })
+
+  it('a registration made after its request ended is removed at once', async () => {
+    let n = 0
+    let late: Promise<void> | undefined
+    await runWithRequestContext(async () => {
+      late = sleep(5).then(() => {
+        registerErrorHandler(() => {
+          n++
+        })
+      })
+    })
+    await late
+    reportX('late')
+    expect(n).toBe(0)
   })
 
   it('outside any request a registration stays until unregistered', () => {
@@ -68,10 +96,10 @@ describe('registerErrorHandler during a server request (#5070)', () => {
     const off = registerErrorHandler(() => {
       n++
     })
-    report('x')
-    report('y')
+    reportX('x')
+    reportX('y')
     off()
-    report('z')
+    reportX('z')
     expect(n).toBe(2)
   })
 })
