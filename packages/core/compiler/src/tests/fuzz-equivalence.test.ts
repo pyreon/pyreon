@@ -668,6 +668,36 @@ const CLASS_SITES = [
   'class KD { p = <p title={k}>{k ? <b>a</b> : null}</p> }',
 ]
 
+/**
+ * Containers the Rust walk used to skip (it listed the kinds it entered; the
+ * JS walk descends everywhere): parameter and binding-pattern defaults, TS
+ * namespaces, decorators, `extends`, `accessor` fields, TS parameter
+ * properties, computed keys. Each `@J@` gets its own generated element.
+ */
+const CONTAINER_SITES = [
+  'const Card = ({ icon = @J@ }) => <section>{icon}</section>',
+  'export function Pick(a = @J@, { b = @J@ } = {}) { return [a, b] }',
+  'namespace NS { export const V = () => @J@ }',
+  '@dec(@J@) class DK { @dec(@J@) m() {} accessor el = @J@ }',
+  'class EK extends mk(@J@) { constructor(public a = @J@) { super() } }',
+  'for (const { q = @J@ } of xs) g(q)',
+  'try { g() } catch ({ m = @J@ }) { g(m) }',
+  'const { ca = @J@, cb: [cc = @J@] } = o',
+  'let la; ({ la = @J@ } = o)',
+  'const o2 = { [g(@J@)]: 1, m(a = @J@) { return a } }',
+  'xs.map((x = @J@) => x)',
+]
+
+/** A container site, every element drawn from `r` alone (other streams untouched). */
+function genContainerSite(c: Ctx, r: () => number): string {
+  const sub: Ctx = {
+    ...c,
+    rnd: r, rnd2: r, rnd3: r, rnd4: r, rnd5: r, rnd6: r, rnd7: r, rnd8: r, rnd9: r,
+    signals: ['ms'], props: false, pd: false, pq: false, aw: false, helpers: [], depth: 0,
+  }
+  return `const ms = signal(1)\n${pick(r, CONTAINER_SITES).replace(/@J@/g, () => genElement(sub))}`
+}
+
 function genComponent(seed: number): string {
   const rnd = mulberry32(seed)
   const nSignals = Math.floor(rnd() * 3)
@@ -751,6 +781,9 @@ function genComponent(seed: number): string {
   // static blocks ride along. Its own stream, so other seeds are unchanged.
   const rnd10 = mulberry32((seed ^ 0x1b873593) >>> 0)
   if (rnd10() < 0.12) lines.push(pick(rnd10, CLASS_SITES))
+  // Container sites: JSX the Rust walk once left raw. Its own stream.
+  const rnd11 = mulberry32((seed ^ 0x85ebca6b) >>> 0)
+  if (rnd11() < 0.3) lines.push(genContainerSite(c, rnd11))
   // Wrapper form (backend-parity #1/#2 shapes): the component is the same body
   // in a different container — an arrow, an object-literal property, a
   // higher-order return, or a defaulted props param. Drawn from rnd3 so the
@@ -838,8 +871,10 @@ describeNative('seeded differential fuzz — JS ≡ Rust, client + SSR', () => {
     const failures: string[] = []
     let firstDivergence = ''
     const reach = { slot: 0, baked: 0, cond: 0 }
+    let containerSeeds = 0
     for (let seed = 1; seed <= SEEDS; seed++) {
       const src = genComponent(seed)
+      if (src.includes('const ms = signal(1)')) containerSeeds++
       for (const { label, ssr, ssrTemplate, templatizeComponentChildren: tcc } of MODES) {
         const jsResult = transformJSX_JS(src, 'fuzz.tsx', {
           ssr,
@@ -911,6 +946,8 @@ describeNative('seeded differential fuzz — JS ≡ Rust, client + SSR', () => {
     // client compiles, or the backends' agreement on it is untested.
     console.warn(`[fuzz-equivalence] client compiles emitting _cond: ${reach.cond}`)
     expect(reach.cond).toBeGreaterThan(SEEDS / 20)
+    // The container arm must be drawn on a real share of seeds.
+    expect(containerSeeds).toBeGreaterThan(SEEDS * 0.15)
   })
 
 })
