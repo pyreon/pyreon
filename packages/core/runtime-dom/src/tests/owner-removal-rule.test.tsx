@@ -22,17 +22,21 @@ import { KeepAlive, mount, Transition, TransitionGroup } from '../index'
 
 type User = { name: string; email: string } | null
 const errors: unknown[] = []
+
 afterEach(() => {
   setErrorHandler(() => {})
   errors.length = 0
 })
+
 const collect = () => setErrorHandler((e) => errors.push(e))
+
 const host = () => {
   const el = document.createElement('div')
   document.body.appendChild(el)
 
   return el
 }
+
 const tryWrite = (fn: () => void): unknown => {
   try {
     fn()
@@ -81,10 +85,11 @@ describe('only the framework disposal counts as removed by the owner', () => {
       )
       const Page = () => {
         if (via === 'onMount cleanup') onMount(() => () => root.stop())
-        else
+        else {
           effect(() => {
             onCleanup(() => root.stop())
           })
+        }
 
         return h('p', null, 'page')
       }

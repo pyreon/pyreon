@@ -13,16 +13,18 @@ import { cpSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { _ownerTeardown, batch } from '../batch'
+import { _ownerTeardown } from '../batch'
 import { computed } from '../computed'
 import { effect, renderEffect, setErrorHandler } from '../effect'
 import { signal } from '../signal'
 
 const handled: string[] = []
+
 afterEach(() => {
   setErrorHandler(() => {})
   handled.length = 0
 })
+
 const collect = () => setErrorHandler((e) => handled.push((e as Error).message))
 
 describe('held errors belong to the flush that held them', () => {
