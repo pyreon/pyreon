@@ -1,6 +1,19 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { expect, test } from '@playwright/test'
+import { expect, type Page, test } from '@playwright/test'
+
+/**
+ * Restore a file the test edited AND tell Vite, through the same trigger the
+ * edit used. On the CI Linux runner the OS watcher does not deliver a
+ * programmatic write (see the touch endpoint below), so a bare restore leaves
+ * Vite serving the edited module to the client while SSR reads the restored
+ * file: the next test hydrates over a mismatch and the dev overlay's modal
+ * dialog blocks its clicks.
+ */
+async function restore(page: Page, file: string, original: string): Promise<void> {
+  writeFileSync(file, original, 'utf8')
+  await page.request.post(`/__pyreon_hmr_touch__?f=${encodeURIComponent(file)}`).catch(() => undefined)
+}
 
 /**
  * Zero component-HMR regression gate.
@@ -123,8 +136,9 @@ test('editing a route component hot-updates the DOM in place, no reload, signal 
     //     no-reload module swap (signal-preserving HMR).
     await expect(page.getByTestId('hmr-count')).toHaveText('3')
   } finally {
-    // Leave the committed file byte-identical regardless of outcome.
-    writeFileSync(PROBE, original, 'utf8')
+    // Leave the committed file byte-identical regardless of outcome, and make
+    // Vite serve it again.
+    await restore(page, PROBE, original)
   }
 })
 
@@ -169,6 +183,6 @@ test('editing a .ts store keeps its top-level signal, and importers share the ne
     await page.getByTestId('hmr-store-inc').click()
     await expect(page.getByTestId('hmr-store-count')).toHaveText('3')
   } finally {
-    writeFileSync(STORE, original, 'utf8')
+    await restore(page, STORE, original)
   }
 })
