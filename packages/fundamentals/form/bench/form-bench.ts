@@ -285,7 +285,7 @@ function validatedArms(): Record<ImplName, ValidatedArm> {
   }
 }
 const settle = async (): Promise<void> => {
-  for (let i = 0; i < 4; i++) await null
+  for (let i = 0; i < 4; i++) await Promise.resolve()
 }
 
 const OPS: Record<string, { note?: string; make: () => Impl }> = {

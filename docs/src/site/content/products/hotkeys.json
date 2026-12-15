@@ -290,7 +290,7 @@
  "glyphSvg": "<rect x=\"12\" y=\"30\" width=\"96\" height=\"60\" rx=\"10\" stroke=\"currentColor\" stroke-width=\"10\" fill=\"none\"/><path d=\"M32 74 H88\" stroke=\"currentColor\" stroke-width=\"9\"/><circle cx=\"84\" cy=\"50\" r=\"10\" fill=\"url(#eg)\"/>",
  "sources": [
   {
-   "claim": "hotkeys vs tinykeys/hotkeys-js/mousetrap: hit 1.7–7.5×, miss 6.0–118× (12 and 48 bindings), register+teardown 1.17× / 9–14×; no loss",
+   "claim": "hotkeys vs tinykeys/hotkeys-js/mousetrap: register+teardown 1.17× / 9–14×. The dispatch figures (hit, miss) are withdrawn: the bench did not time equal work",
    "path": "00-brief/BENCHMARKS-2026-11-05.md §10 hotkeys row"
   },
   {
