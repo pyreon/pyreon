@@ -14,6 +14,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const report = (tag: string) => reportError({ component: tag, phase: 'render', error: new Error(tag), timestamp: 0 })
 
 const cleanups: (() => void)[] = []
+
 afterEach(() => {
   for (const c of cleanups.splice(0)) c()
 })
