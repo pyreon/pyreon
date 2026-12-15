@@ -1184,6 +1184,35 @@ export function localObjectLiteral(name: string, ctx: InferenceCtx): Extract<Exp
   return t === undefined ? undefined : localLiterals.get(t)
 }
 
+/**
+ * Body-locals whose name is declared more than once in the body (a `const` shadowed in a nested block): keyed weakly
+ * by the local's own type object, like {@link localLiterals}. The type seeded for the name is the FIRST declaration's,
+ * so it does not say what the name holds at a given read.
+ */
+const shadowedLocals = new WeakSet<TypeIR>()
+
+/** Whether the body-local `name` is declared more than once in the body being emitted (see {@link shadowedLocals}). */
+export function localShadowed(name: string, ctx: InferenceCtx): boolean {
+  const t = ctx.locals.get(name)
+  return t !== undefined && shadowedLocals.has(t)
+}
+
+/** The names declared more than once in `stmts` (a `let` / `const`, a bare declaration, a `for…of` item), at any depth. */
+function namesDeclaredTwice(stmts: readonly StatementIR[]): Set<string> {
+  const seen = new Set<string>()
+  const twice = new Set<string>()
+  const walk = (list: readonly StatementIR[]): void => {
+    for (const s of list) {
+      const name = s.kind === 'let' || s.kind === 'declare' ? s.name : s.kind === 'for-of' ? s.item : undefined
+      if (name !== undefined) (seen.has(name) ? twice : seen).add(name)
+      forEachNestedBody(s, walk)
+    }
+  }
+  walk(stmts)
+
+  return twice
+}
+
 /** Whether a statement in `stmts` (at any depth) reassigns `name`, or writes to or deletes a property of it. */
 function changesLocal(stmts: readonly StatementIR[], name: string): boolean {
   const rootOf = (e: unknown): string | undefined => {
@@ -1209,8 +1238,14 @@ export function seedHandlerLocals(
 ): Map<string, TypeIR> {
   const saved = ctx.locals
   ctx.locals = new Map(saved)
+  const twice = namesDeclaredTwice(stmts)
   for (const s of stmts) {
-    if (s.kind === 'let') {
+    if (s.kind === 'let' && twice.has(s.name)) {
+      const t = inferType(s.expr, ctx)
+      const own: TypeIR = { ...(t.kind === 'unknown' && s.declaredType !== undefined ? annotatedBindingType(s.declaredType, ctx.enums) : t) }
+      shadowedLocals.add(own)
+      ctx.locals.set(s.name, own)
+    } else if (s.kind === 'let') {
       const t = inferType(s.expr, ctx)
       // The ANNOTATION is evidence the initializer's inference may lack —
       // `const out: Double[] = []` seeded unknown from the empty literal.

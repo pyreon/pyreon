@@ -66,17 +66,27 @@ export interface HelperLiteral {
   readonly params: readonly { readonly name: string; readonly type: TypeIR }[]
   /** The helper's return type: the struct its literal is constructed as. */
   readonly returnType: TypeIR
+  /** The type of `e` in the helper's scope: its parameters typed by their declarations, nothing of the caller's. */
+  inferType(e: ExprIR): TypeIR
 }
 
-/** The literal a helper's body is (`return { … }`, no spreads), with its parameters; undefined for any other body. */
-export function helperLiteralOf(decl: Extract<DeclIR, { kind: 'function' }> | undefined): HelperLiteral | undefined {
+/**
+ * The literal a helper's body is (`return { … }`, no spreads), with its parameters; undefined for any other body.
+ * `infer` types an expression with `locals` as the only body-locals in scope.
+ */
+export function helperLiteralOf(
+  decl: Extract<DeclIR, { kind: 'function' }> | undefined,
+  infer: (e: ExprIR, locals: Map<string, TypeIR>) => TypeIR,
+): HelperLiteral | undefined {
   const only = decl?.body.length === 1 ? decl.body[0] : undefined
   if (only?.kind !== 'return' || only.expr === undefined) return undefined
   let x = only.expr
   while (x.kind === 'paren') x = x.inner
   if (x.kind !== 'object' || (x.spreads !== undefined && x.spreads.length > 0)) return undefined
 
-  return { literal: x, params: decl!.params.map((p) => ({ name: p.name, type: p.type })), returnType: decl!.returnType }
+  const params = decl!.params.map((p) => ({ name: p.name, type: p.type }))
+
+  return { literal: x, params, returnType: decl!.returnType, inferType: (e) => infer(e, new Map(params.map((p) => [p.name, p.type]))) }
 }
 
 /**
@@ -163,6 +173,8 @@ export interface EmitContextBackendExtras {
   inferType(e: ExprIR): TypeIR
   /** The spread-free object literal the body-local `name` was initialized with, in the scope being emitted. */
   localLiteral(name: string): Extract<ExprIR, { kind: 'object' }> | undefined
+  /** Whether the body-local `name` is declared more than once in the body being emitted. */
+  localShadowed(name: string): boolean
   /** The object literal the file-scope helper `name` returns as its whole body, with the helper's parameters. */
   helperLiteral(name: string): HelperLiteral | undefined
   /** The file's struct registry. */
@@ -370,6 +382,12 @@ export interface EmitContext {
    */
   localLiteral(name: string): Extract<ExprIR, { kind: 'object' }> | undefined
   /**
+   * Whether the body-local `name` is declared more than once in the function or handler being emitted (a `const`
+   * shadowed in a nested block): its inferred type is the first declaration's, which need not be what a read holds.
+   * {@link EmitContext.localLiteral} is `undefined` for such a name.
+   */
+  localShadowed(name: string): boolean
+  /**
    * The object literal a file-scope helper returns when its whole body is `return { … }` (no spreads), with the
    * helper's parameters (what the literal's values refer to): what a call to it holds was written by that literal.
    */
@@ -526,6 +544,7 @@ export function createEmitContext(
     rowFields: (element) => (backend.rowFields ?? (() => missing('rowFields')))(element),
     inferType: (e) => (backend.inferType ?? (() => missing('inferType')))(e),
     localLiteral: (name) => backend.localLiteral?.(name),
+    localShadowed: (name) => backend.localShadowed?.(name) ?? false,
     helperLiteral: (name) => backend.helperLiteral?.(name),
     structs: backend.structs ?? {
       forTypeFields: () => missing('structs'),

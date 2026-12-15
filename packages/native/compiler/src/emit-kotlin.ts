@@ -163,6 +163,7 @@ import {
   rewriteObjectValues,
   seedHandlerLocals,
   localObjectLiteral,
+  localShadowed,
   typeContainsFunction,
   typeAdmitsAbsent,
   typeIsOptional,
@@ -6654,7 +6655,8 @@ function kotlinEmitContext(indent: number): KotlinEmitContext {
       rowFields: resolveKotlinStructFields,
       inferType: (e) => inferType(e, _kotlinExprInferCtx),
       localLiteral: (name) => localObjectLiteral(name, _kotlinExprInferCtx),
-      helperLiteral: (name) => helperLiteralOf(_helperDecls.get(name)),
+      localShadowed: (name) => localShadowed(name, _kotlinExprInferCtx),
+      helperLiteral: (name) => helperLiteralOf(_helperDecls.get(name), (e, locals) => inferType(e, { ..._kotlinExprInferCtx, locals })),
       structs: kotlinStructRegistry,
       warnOnce: (message) => {
         if (!_emitWarnings.includes(message)) _emitWarnings.push(message)

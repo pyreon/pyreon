@@ -84,8 +84,10 @@ export interface Built {
 export interface Shape {
   readonly name: string
   /** The function body for the literal `lit` (`{ id: 'i', <key>: <w> }`, or `{ id: 'i' }` for an omitted key). */
-  readonly build: (lit: string, key: string, w: string | null, fn: string, vType: string) => Built
+  readonly build: (lit: string, key: string, w: string | null, fn: string, vType: string, struct: string) => Built
   readonly nested: boolean
+  /** The shape writes no value of its own (it reads `m` or `b`): one function per reader, not one per written value. */
+  readonly writesNone?: boolean
   readonly runs: (d: Declared) => readonly Run[]
   /** The subjects whose nil warnings may excuse a cell of this run (`lit`: the literal's own, its value `v` and struct). */
   readonly reaches: (run: Run) => readonly ('lit' | 'b' | 'm' | 'o' | 'helper')[]
@@ -170,11 +172,36 @@ export const BINDING_SHAPES: readonly Shape[] = [
     // the helper is skipped, warned by name, and its call does not build (#5111).
     lowers: (d, w) => w.src !== null && declaredStructBuilds(d, w),
   },
+  // A helper whose literal reads its parameter (`b.f`), coalesces it (`b.f ?? null`) or calls another helper with it:
+  // the value the literal wrote is typed in the helper's scope, by the parameter's declared struct.
+  ...(
+    [
+      ['helperMember', (key: string) => `b.${key}`],
+      ['helperCoalesce', (key: string) => `b.${key} ?? null`],
+      ['helperCall', (key: string, fn: string) => `${fn}_get(b)`],
+    ] as const
+  ).map(
+    ([name, value]): Shape => ({
+      name,
+      build: (_lit, key, _w, fn, _vType, struct) => {
+        const get = name === 'helperCall' ? { ts: `export function ${fn}_get(b: ${struct}) { return b.${key} }\n`, js: `function ${fn}_get(b) { return b.${key} }\n` } : { ts: '', js: '' }
+        const body = `return { id: 'i', ${key}: ${value(key, fn)} }`
+        return { pre: '', arg: `${fn}_mk(b)`, helper: { ts: `${get.ts}export function ${fn}_mk(b: ${struct}) { ${body} }`, js: `${get.js}function ${fn}_mk(b) { ${body} }` } }
+      },
+      nested: false,
+      writesNone: true,
+      runs: (d) => d.bases.map((b) => ({ ...VALUE_B, b })),
+      reaches: () => ['lit', 'helper'],
+      // `b.fa ?? null` is `string | null`, which `Qa.fa: string` cannot hold: warned by name, does not build.
+      lowers: (d) => name !== 'helperCoalesce' || d.key !== 'fa',
+    }),
+  ),
   { name: 'wholeTernary', build: (lit) => plain(`c ? ${lit} : undefined`), nested: false, runs: () => [VALUE_B, { ...VALUE_B, c: false }], reaches: (r) => (r.c ? ['lit'] : []) },
   {
     name: 'wholeTyped',
     build: () => plain('m'),
     nested: false,
+    writesNone: true,
     runs: (d) => [VALUE_B, ...d.bases.map((m) => ({ ...VALUE_B, m }))],
     reaches: () => ['m'],
   },
@@ -214,10 +241,10 @@ function buildFns(prefix: string, shapes: readonly Shape[], written: readonly Wr
   return shapes.flatMap((shape, si) =>
     DECLARED.flatMap((d) =>
       // The whole typed argument writes nothing: one function per reader.
-      (shape.name === 'wholeTyped' ? written.slice(0, 1) : written).flatMap((w, wi) =>
+      (shape.writesNone === true ? written.slice(0, 1) : written).flatMap((w, wi) =>
         shape.lowers !== undefined && !shape.lowers(d, w) ? [] : READERS.map(([reader]) => {
           const name = `${prefix}${si}_${d.key}_${wi}_${reader}`
-          return { name, shape, d, w, reader, schema: schemaOf(shape, d, reader), built: shape.build(literalOf(d, w), d.key, w.src, name, w.vType) }
+          return { name, shape, d, w, reader, schema: schemaOf(shape, d, reader), built: shape.build(literalOf(d, w), d.key, w.src, name, w.vType, d.struct) }
         }),
       ),
     ),

@@ -1,6 +1,7 @@
 // Every argument form a schema parse lowers by its form, with the nil rule each operand keeps: `??`, `||` over an
 // object, a nil-branch ternary (a nil WHOLE input), spreads before and after a written key, a literal stored in a
-// `const` (converted with the rules of the struct it was emitted as), and a typed value that may be nil.
+// `const` (converted with the nils the literal wrote, not the declared ones of the struct it was emitted as), and a
+// typed value that may be nil.
 import { z } from 'zod'
 import { zodSchema } from '@pyreon/validation'
 

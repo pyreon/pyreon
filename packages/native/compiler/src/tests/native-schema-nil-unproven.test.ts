@@ -144,3 +144,74 @@ describe('the matrix judge attributes a warning to the operand it is about (S1)'
     expect(judge(only, (f) => (f === fn ? ['some other warning'] : []), wrong).silent.length).toBe(cells.length)
   })
 })
+
+describe('a body-local declared more than once is not read through its first literal', () => {
+  // The outer `o` was initialized with `{ id: 'i' }`; the inner `o` holds `q`, a Q whose `tag` may be `null`. Read
+  // through the outer literal, the inner parse took `tag` as a key the literal left out (absent) and failed a
+  // `.nullable()` field the web accepts, with no warning.
+  const src = `import { zodSchema } from '@pyreon/validation'
+import { z } from 'zod'
+export interface Q { id: string; tag: string | null }
+export const Nul = zodSchema(z.object({ id: z.string(), tag: z.string().nullable() }))
+export function sh(q: Q, c: boolean) { const o = { id: 'i' }; if (c) { const o = q; return Nul.parse(o) } return Nul.parse(o) }
+`
+  const Nul = z.object({ id: z.string(), tag: z.string().nullable() })
+  const web = [v(Nul.safeParse({ id: 'q', tag: null })), v(Nul.safeParse({ id: 'i' }))]
+
+  /** Each cell gives the web verdict, or the build warned `nil-unknown` about `o`; and it did warn. */
+  const check = (target: 'swift' | 'kotlin', out: readonly string[]): void => {
+    const warned = nilTags(transform(src, { target }).warnings).some((t) => t.code === 'nil-unknown' && t.subject === 'o')
+    expect(warned).toBe(true)
+    out.forEach((o, i) => expect(o === web[i] || warned, `cell ${i}`).toBe(true))
+  }
+
+  it.skipIf(!canRunSwiftSchema())('Swift: the shadowed name is warned as unknown, never read by the outer literal', () => {
+    const main = `func v<T>(_ r: PyreonValidationResult<T>) -> String { r.ok ? "ok" : "fail" }\nprint(v(sh(Q(id: "q", tag: nil), true)))\nprint(v(sh(Q(id: "q", tag: nil), false)))`
+    check('swift', runSwiftSchema(schemaCode(src, 'swift').code, main, { collections: true }).out)
+  }, 600_000)
+
+  it.skipIf(!canRunKotlinTypedSchema())('Kotlin: the shadowed name is warned as unknown, never read by the outer literal', () => {
+    const main = `    println(if (sh(Q(id = "q", tag = null), true).ok) "ok" else "fail")\n    println(if (sh(Q(id = "q", tag = null), false).ok) "ok" else "fail")`
+    check('kotlin', runKotlinTypedSchema(schemaCode(src, 'kotlin', { keepSerialization: true }).code, main).out)
+  }, 600_000)
+})
+
+describe('a value a literal wrote whose type the compiler does not know is never silently "no nil"', () => {
+  const src = `import { zodSchema } from '@pyreon/validation'
+import { z } from 'zod'
+export interface Q { id: string; tag: string | null }
+export const Nul = zodSchema(z.object({ id: z.string(), tag: z.string().nullable() }))
+export function decl(a: any) { const o = { id: 'i', tag: a }; return Nul.parse(o) }
+export function synth(a: any) { const o = { id: 'i', tag: a, zz: 1 }; return Nul.parse(o) }
+`
+
+  it('takes the nil of the property of the struct the literal was built as, on both targets', () => {
+    expect(transform(src, { target: 'swift' }).code).toContain('pyreonSchemaInput(o, nils: PyreonSchemaNils(nulls: ["tag"]))')
+    expect(transform(src, { target: 'kotlin' }).code).toContain('pyreonSchemaInput(o, PyreonSchemaNils(nulls = setOf("tag")))')
+  })
+
+  it('is warned `nil-unknown` where that struct does not type it either, on both targets', () => {
+    for (const target of ['swift', 'kotlin'] as const) {
+      const unknown = transform(src, { target }).warnings.filter((w) => w.includes('property `tag` of `o` was written by an object literal'))
+      expect(unknown).toHaveLength(1)
+      expect(nilTags(unknown)).toEqual([{ code: 'nil-unknown', subject: 'o' }])
+    }
+  })
+})
+
+describe("a helper's written values are typed in the helper's scope", () => {
+  // `{ id, tag: b.tag ?? null }` is built as P (`tag?: string`) by its field names; it WROTE `string | null`, which only
+  // typing `b.tag ?? null` with the helper's parameter `b: P` says. Read as P's declared nil, its `null` was absent.
+  const src = `import { zodSchema } from '@pyreon/validation'
+import { z } from 'zod'
+export interface P { id: string; tag?: string }
+export const Nul = zodSchema(z.object({ id: z.string(), tag: z.string().nullable() }))
+export function mk(b: P) { return { id: 'i', tag: b.tag ?? null } }
+export function h(b: P) { return Nul.parse(mk(b)) }
+`
+
+  it('a `??` over a parameter member writes the nil it makes, on both targets', () => {
+    expect(transform(src, { target: 'swift' }).code).toContain('pyreonSchemaInput(mk(b), nils: PyreonSchemaNils(nulls: ["tag"]))')
+    expect(transform(src, { target: 'kotlin' }).code).toContain('pyreonSchemaInput(mk(b), PyreonSchemaNils(nulls = setOf("tag")))')
+  })
+})

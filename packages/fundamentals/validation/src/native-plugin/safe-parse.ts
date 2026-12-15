@@ -50,36 +50,38 @@ type ObjectExpr = Extract<ExprIR, { kind: 'object' }>
  * value), and a key it omits from the struct the emitter built for it as `undefined`. Natively the value is a struct
  * picked by its field names (exactly, by subset, or synthesized), whose declared nils need not be the written ones
  * (`{ id, tag: undefined }` matched to `tag: string | null`); TypeScript makes a literal agree with any type it is
- * annotated with, so what it wrote is never less precise than the declaration. Anything else is the compiler's
- * inference (`unknown` where it has none, warned where its nil can matter).
+ * annotated with, so what it wrote is never less precise than the declaration. A body-local declared more than once
+ * (shadowed in a nested block) is `unknown`. Anything else is the compiler's inference (`unknown` where it has none,
+ * warned where its nil can matter).
  */
 function typeOf(e: ExprIR, ctx: EmitContext): TypeIR {
   const x = unparen(e)
   if (x.kind === 'identifier') {
+    // A name declared more than once in the body: its inferred type is the first declaration's, not proof of what this
+    // read holds, so it is unknown here (warned where its nils can matter).
+    if (ctx.localShadowed(x.name)) return { kind: 'unknown' }
     const literal = ctx.localLiteral(x.name)
     if (literal !== undefined) return writtenType(literal, (v) => typeOf(v, ctx), ctx)
   }
   if (x.kind === 'call' && unparen(x.callee).kind === 'identifier') {
     const helper = ctx.helperLiteral((unparen(x.callee) as { name: string }).name)
-    if (helper !== undefined) {
-      const params = new Map(helper.params.map((p) => [p.name, p.type]))
-      // The literal's values are read in the helper's scope: a parameter by its declared type, a constant as itself.
-      const inHelper = (v: ExprIR): TypeIR => {
-        const u = unparen(v)
-        if (u.kind === 'identifier') return params.get(u.name) ?? { kind: 'unknown' }
-        return u.kind === 'literal' || u.kind === 'template' ? ctx.inferType(u) : { kind: 'unknown' }
-      }
-
-      return writtenType(helper.literal, inHelper, ctx, helper.returnType)
-    }
+    // The literal's values are typed in the helper's scope (its parameters by their declarations).
+    if (helper !== undefined) return writtenType(helper.literal, (v) => helper.inferType(v), ctx, helper.returnType.kind === 'unknown' ? undefined : helper.returnType)
   }
 
   return ctx.inferType(e)
 }
 
 /**
+ * The object types {@link writtenType} built. A key of one whose type is still `unknown` (neither its value nor the
+ * struct's property is typed) has no nil rule: its nil is an absent key, warned `nil-unknown` where it is read.
+ */
+const writtenObjects = new WeakSet<TypeIR>()
+
+/**
  * The type an object literal WROTE (see {@link typeOf}): its keys' own types, and the other keys of the struct it was
- * constructed as (`struct`, or the one the registry resolves its fields to) `undefined`.
+ * constructed as (`struct`, or the one the registry resolves its fields to) `undefined`. A value the inference cannot
+ * type is typed as that struct declares the key; where neither says, the key stays `unknown` (see {@link writtenObjects}).
  */
 function writtenType(literal: ObjectExpr, valueType: (v: ExprIR) => TypeIR, ctx: EmitContext, struct?: TypeIR): TypeIR {
   const named = struct ?? ((name) => (name === null ? undefined : ({ kind: 'typeRef', name, args: [] }) as TypeIR))(ctx.structs.forLiteralFields(literal.fields))
@@ -90,15 +92,18 @@ function writtenType(literal: ObjectExpr, valueType: (v: ExprIR) => TypeIR, ctx:
     if (u.kind === 'literal' && u.value === null) return { kind: u.undefined === true ? 'undefined' : 'null' }
     // A nested literal is constructed as the struct its field declares (not one resolved again in this scope).
     if (isLiteralObject(u)) return writtenType(u, valueType, ctx, declared.find((f) => f.name === name)?.type)
+    const own = valueType(u)
 
-    return valueType(u)
+    return own.kind === 'unknown' ? (declared.find((f) => f.name === name)?.type ?? own) : own
   }
   const omitted = declared.filter((f) => !literal.fields.some((w) => w.name === f.name))
-
-  return {
+  const written: TypeIR = {
     kind: 'object',
     fields: [...literal.fields.map((f) => ({ name: f.name, type: fieldType(f.name, f.value) })), ...omitted.map((f) => ({ name: f.name, type: { kind: 'undefined' } as TypeIR }))],
   }
+  writtenObjects.add(written)
+
+  return written
 }
 
 /** How a warning names the value it is about: the identifier or member path as written, else a short form. */
@@ -276,12 +281,14 @@ interface NilSpec {
    * `undefined` as an absent key, a `z.record` rejects it). Both converters write a map and a struct alike (Kotlin's
    * reader makes every null member a typed nil, Swift's encoder a nil map value `NSNull`), so the rule is applied
    * after: `null` (`Record<string, T | null>`) a JSON `null`, `absent` (`T | undefined`) the runtime's
-   * `PyreonUndefined` (which every reader treats as the web treats `undefined`), `either` (`T | null | undefined`) a
-   * typed nil, read as a property typed both is (warned at the parse site), on both targets.
+   * `PyreonUndefined` (which every reader treats as the web treats `undefined`), `either` (`T | null | undefined`)
+   * also `PyreonUndefined`: not proven `null`, so absent (warned at the parse site where it matters), on both targets.
    */
   readonly nilValues?: NilRule | undefined
   /** Dotted paths of the properties typed both optional and nullable (warned at the parse site). */
   readonly either: string[]
+  /** Dotted paths of the keys a literal wrote with a value of unknown type (warned at the parse site, `nil-unknown`). */
+  readonly unknown: string[]
 }
 
 const resolves = (spec: NilSpec): boolean =>
@@ -299,21 +306,23 @@ function nilSpec(t: TypeIR, ctx: EmitContext, path = '', depth = 0): NilSpec | u
   if (core.kind === 'array' || core.kind === 'set') return nilSpec(core.element, ctx, path, depth + 1)
   if (core.kind === 'map') return mapNilSpec(core.value, ctx, path, depth)
   if (core.kind !== 'typeRef' && core.kind !== 'object') return undefined
-  const spec: NilSpec = { absent: [], nulls: [], nested: [], either: [] }
+  const spec: NilSpec = { absent: [], nulls: [], nested: [], either: [], unknown: [] }
   for (const f of ctx.rowFields(core)) {
     const at = join(path, f.name)
     const rule = nilRule(f.type)
     if (rule === 'absent') spec.absent.push(f.name)
     else if (rule === 'null') spec.nulls.push(f.name)
     else if (rule === 'either') spec.either.push(at)
+    else if (f.type.kind === 'unknown' && writtenObjects.has(core)) spec.unknown.push(at)
     const inner = nilSpec(f.type, ctx, at, depth + 1)
     if (inner) {
       spec.either.push(...inner.either)
+      spec.unknown.push(...inner.unknown)
       if (resolves(inner)) spec.nested.push([f.name, inner])
     }
   }
 
-  return resolves(spec) || spec.either.length > 0 ? spec : undefined
+  return resolves(spec) || spec.either.length > 0 || spec.unknown.length > 0 ? spec : undefined
 }
 
 /**
@@ -330,6 +339,7 @@ function mapNilSpec(value: TypeIR, ctx: EmitContext, path: string, depth: number
     nulls: [],
     nested: [],
     either: [...(nilValues === 'either' ? [join(path, '*')] : []), ...(inner?.either ?? [])],
+    unknown: inner?.unknown ?? [],
     ...(inner !== undefined && resolves(inner) ? { each: inner } : {}),
     ...(nilValues !== undefined ? { nilValues } : {}),
   }
@@ -357,10 +367,6 @@ function kotlinNils(spec: NilSpec): string {
   return `PyreonSchemaNils(${parts.join(', ')})`
 }
 
-/**
- * Warn, once per property, that a typed value's property is both optional and nullable (see the matrix header), where
- * that can change the verdict: the schema has the field, and its absent key and `null` parse differently.
- */
 /** Where a typed value's nils are read: the value as written (`subject`), its path in the argument, the keys a later field replaces. */
 interface Reading {
   readonly subject: string
@@ -368,7 +374,20 @@ interface Reading {
   readonly skip?: ReadonlySet<string> | undefined
 }
 
+/**
+ * Warn, once per property, about a typed value's nil the build cannot settle, where it can change the verdict: a
+ * property typed both optional and nullable (the schema has the field, and its absent key and `null` parse
+ * differently), and a key a literal wrote with a value of unknown type (the schema has the field).
+ */
 function warnEither(spec: NilSpec | undefined, { subject, path, skip }: Reading, site: Site, ctx: EmitContext): void {
+  for (const own of spec?.unknown ?? []) {
+    if (skip?.has(own.split('.')[0]!) === true) continue
+    const at = join(path, own)
+    if (!site.field(at)) continue
+    ctx.warn(
+      `\`${site.schema}.parse(…)\`: property \`${at}\` of \`${subject}\` was written by an object literal with a value whose type the native compiler does not know (nor does the struct it was built as), so whether its nil is an absent key (\`undefined\`) or a \`null\` cannot be settled at build time: on iOS and Android a nil is read as an absent key, where the web passes a \`null\` when it holds one. Give the value a declared type (\`T | undefined\` or \`T | null\`).${nilWarningTag('nil-unknown', subject)}`,
+    )
+  }
   for (const own of spec?.either ?? []) {
     // A property a later field of the literal replaces (`{ ...p, f: v }`) never reaches the schema.
     if (skip?.has(own.split('.')[0]!) === true) continue
@@ -416,6 +435,13 @@ function warnUnknownValue(value: ExprIR, path: string, site: Site, ctx: EmitCont
  * the web passes a `null` for a property that holds one.
  */
 function warnUnknownInput(e: ExprIR, site: Site, ctx: EmitContext): void {
+  const x = unparen(e)
+  if (x.kind === 'identifier' && ctx.localShadowed(x.name)) {
+    ctx.warn(
+      `\`${site.schema}.parse(${x.name})\`: \`${x.name}\` is declared more than once in this function, so the native compiler does not settle which declaration this read holds, nor the nil properties of a struct in it: on iOS and Android each is read as an absent key (\`undefined\`), where the web passes a \`null\` for one that holds \`null\`. Give the inner declaration its own name.${nilWarningTag('nil-unknown', x.name)}`,
+    )
+    return
+  }
   ctx.warn(
     `\`${site.schema}.parse(${labelOf(e)})\`: the argument has a type the native compiler does not know, so the nil properties of a struct it holds cannot be settled at build time: on iOS and Android each is read as an absent key (\`undefined\`), where the web passes a \`null\` for one that holds \`null\`. Give the argument a declared type (an interface, or a \`const\` initialized with an object literal).${nilWarningTag('nil-unknown', labelOf(e))}`,
   )
@@ -511,8 +537,8 @@ function ruleOf(n: ExprNils): { rule: NilRule | undefined; type: TypeIR } {
  * How one field of an object literal reaches the schema. A field whose value is the literal `undefined` is written as
  * the runtime's `PyreonUndefined` (an object field reads it as an absent key, a `z.record` rejects it, as on the web).
  * Any other field whose value can be nil is written by what that nil is, settled at build time: `absent` writes
- * `PyreonUndefined` when nil, `null` a JSON `null`, `either` writes `null` and warns (where it matters), and an untyped
- * value warns. A field with no nil is written as it is.
+ * `PyreonUndefined` when nil, `null` a JSON `null`, `either` is not proven `null`, so it is written as `absent` and
+ * warned (where it matters), and an untyped value is written as `absent` and warned. A field with no nil is written as it is.
  */
 interface LiteralField {
   readonly name: string
@@ -522,7 +548,7 @@ interface LiteralField {
   readonly type: TypeIR
   /** The value makes its own nil (a ternary, `??`, …): written through the rule, never verbatim. */
   readonly expression: boolean
-  /** The value's type is unknown: written through `pyreonSchemaUntyped`, so a nil in it is a JSON `null` on both targets. */
+  /** The value's type is unknown: written through `pyreonSchemaUntyped`, so a nil in it is `PyreonUndefined` (absent) on both targets. */
   readonly untyped?: boolean
   /** The value is the literal `undefined`: written as `PyreonUndefined`. */
   readonly undefined?: boolean

@@ -172,6 +172,7 @@ import {
   rewriteObjectValues,
   seedHandlerLocals,
   localObjectLiteral,
+  localShadowed,
   typeContainsFunction,
   typeAdmitsAbsent,
   typeIsOptional,
@@ -7873,7 +7874,8 @@ function swiftEmitContext(indent: number): SwiftEmitContext {
       rowFields: (element) => resolveSwiftStructFields(element, _activeSynth),
       inferType: (e) => inferType(e, _activeInferCtx),
       localLiteral: (name) => localObjectLiteral(name, _activeInferCtx),
-      helperLiteral: (name) => helperLiteralOf(_helperDecls.get(name)),
+      localShadowed: (name) => localShadowed(name, _activeInferCtx),
+      helperLiteral: (name) => helperLiteralOf(_helperDecls.get(name), (e, locals) => inferType(e, { ..._activeInferCtx, locals })),
       structs: swiftStructRegistry,
       warnOnce: (message) => {
         if (!_emitWarnings.includes(message)) _emitWarnings.push(message)
