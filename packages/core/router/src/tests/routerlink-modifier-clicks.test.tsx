@@ -102,27 +102,33 @@ describe('RouterLink — replace vs push', () => {
   // WHICH method is called rather than the resulting path is deliberate:
   // happy-dom does not model the history stack, so a path assertion would
   // pass for either arm and prove nothing about the one under test.
-  test('replace={true} calls router.replace, not push', async () => {
-    const { router, link } = setup()
+  // RouterLink starts the USER's navigation (`_linkNavigate`, #5112), which
+  // takes the replace flag.
+  function recordLinkNavigations(router: RouterInstance): string[] {
     const calls: string[] = []
-    const realPush = router.push.bind(router)
-    const realReplace = router.replace.bind(router)
-    router.push = ((p: string) => (calls.push('push'), realPush(p))) as typeof router.push
-    router.replace = ((p: string) =>
-      (calls.push('replace'), realReplace(p))) as typeof router.replace
+    const real = router._linkNavigate
+    router._linkNavigate = (path, replace, options) => {
+      calls.push(replace ? 'replace' : 'push')
+      return real(path, replace, options)
+    }
+    return calls
+  }
 
+  test('replace={true} navigates with replace', async () => {
+    const { router, link } = setup()
+    const calls = recordLinkNavigations(router)
+    const realPush = vi.spyOn(window.history, 'pushState')
     click(link({ to: '/about', replace: true }))
     await new Promise<void>((r) => setTimeout(r, 10))
     expect(calls).toEqual(['replace'])
+    expect(realPush).not.toHaveBeenCalled()
+    realPush.mockRestore()
     expect(router.currentRoute().path).toBe('/about')
   })
 
   test('the default is push', async () => {
     const { router, link } = setup()
-    const calls: string[] = []
-    const realPush = router.push.bind(router)
-    router.push = ((p: string) => (calls.push('push'), realPush(p))) as typeof router.push
-
+    const calls = recordLinkNavigations(router)
     click(link({ to: '/about' }))
     await new Promise<void>((r) => setTimeout(r, 10))
     expect(calls).toEqual(['push'])

@@ -108,7 +108,7 @@ const User = () => {
 | [`useRoute`](#useroute-hook) | hook | Access the current resolved route as a reactive accessor. |
 | [`useIsActive`](#useisactive-hook) | hook | Returns a reactive boolean for whether a path matches the current route. |
 | [`useTypedSearchParams`](#usetypedsearchparams-hook) | hook | Type-safe search params with auto-coercion from URL strings. |
-| [`useTransition`](#usetransition-hook) | hook | Returns a reactive accessor for route transition state. |
+| [`useTransition`](#usetransition-hook) | hook | Returns a reactive accessor for route transition state: `router.loading()`, the number of navigations in flight above… |
 | [`useMiddlewareData`](#usemiddlewaredata-hook) | hook | Returns a reactive accessor for data set by `RouteMiddleware` in the middleware chain. |
 | [`useLoaderData`](#useloaderdata-hook) | hook | The current route's loader data as a reactive accessor (like `useRoute()`). |
 | [`redirect`](#redirect-function) | function | Throw inside a route loader to redirect the navigation BEFORE the layout renders. |
@@ -242,6 +242,8 @@ const router = createRouter([
 - Forgetting the catch-all route — `{ path: "(.*)", component: NotFound }` should be the last route to handle 404s
 - Registering a guard with `router.beforeEach()` AFTER the first `<RouterView>` mounts — the initial navigation (a deep link, a reload, the SSR request URL) runs the guards too, but only the ones registered by then. Pass guards as the `beforeEach` option or register them before mounting. On the server a guard or route middleware that THROWS fails closed: the request answers 500 and neither the route nor its loader data is sent
 - A guard that reads `window` / `localStorage` / a client-side auth store without deciding for the server — it throws during SSR (the deep link answers 500) or returns `false` there. The guard's SERVER answer gates both the page and its `/_pyreon/data` request, so a guard that cannot decide on the server must PASS there (`isServer || isLoggedInLocally()`) and the data must be protected where the credentials are (the `serverLoader` / `loader`, which receive the request, or route middleware). `!isServer && …` (deny on the server) makes the route's server loader unreachable by client navigation: 403 every time
+- Calling `router.push()` from a guard (or middleware, loader, `afterEach`) instead of RETURNING the path — it works, but the pushed navigation belongs to the running navigation's redirect chain: guards that push each other stop after 10 redirects (client: cancelled, `onError` gets "more than 10 redirects in one chain"; server: the request fails with 500 no-store). A RouterLink click or Back/Forward during a guard starts its own chain, and on the client so does a navigation started in a later task (an input handler, a timer)
+- Reading `useRoute().meta` (a title, a breadcrumb) outside `<RouterView>` and expecting it before the initial navigation approved the route — while the initial gate is set, `currentRoute()` carries the URL but no `matched` records and no `meta`
 - Basing an access decision on `from` — on a data request `from` is the route the CLIENT says it navigates from; anyone can send any route. Use it for navigation UX only (a wizard step)
 - With `tabs`, putting a plain `<RouterView />` OUTSIDE the `<Tabs router>` and expecting it to keep a hidden tab's page — only a `<RouterView />` inside a `<Tab>` reads that tab's stack; one outside follows the URL (the active tab) and remounts on every tab switch
 - With `tabs`, omitting a top-level literal route at a tab's `root` — the root is the screen that tab's stack opens on, so native renders a "no route" placeholder (with a compiler warning)
@@ -462,7 +464,7 @@ setParams({ page: 2 })  // ?page=2 — other params kept, via router.replace
 useTransition(): () => boolean
 ```
 
-Returns a reactive accessor for route transition state. The accessor is true during navigation (while guards run + loaders resolve), false when the new route is mounted. Call it inside a reactive scope. Useful for progress bars and global loading indicators.
+Returns a reactive accessor for route transition state: `router.loading()`, the number of navigations in flight above zero. True while a navigation runs (guards, loaders), false once every navigation settled, whatever the outcome: committed, cancelled, superseded, redirected, or a step that threw. A lazy route component loading in RouterView does not count. Call it inside a reactive scope. Useful for progress bars and global loading indicators.
 
 **Example**
 

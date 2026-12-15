@@ -62,6 +62,24 @@ A replace rewrites the URL of the CURRENT entry, and its state belongs to whoeve
 
 ---
 
+### A loop cap that counts only the hops it sees returned
+
+`@pyreon/router` caps a redirect chain at 10, but a `push()` from a guard started a NEW navigation at depth 0, so guards that push each other (or a guard that pushes its own route) looped forever in microtasks: a locked tab, and on the server one request pegging a core and starving every timer (#5112). The chain is now the navigation in flight: a navigation started while it runs (`_chainGen === _navGen`) inherits its depth + 1, whatever step started it (route `redirect`, middleware, guard, loader, `afterEach`), and a user navigation (`_linkNavigate` from RouterLink, Back/Forward) starts its own count. On the client the chain also ends at a macrotask boundary (`_epoch`): the hang class is a loop that never yields, and counting across tasks made per-keystroke `replace()` calls during a slow async guard hit the cap. `coldStart` is decided by the explicit hop count, not the inherited depth (zero's cold-start replay starts while the initial pipeline runs). On the server `_approveInitial` waits for the chain a guard started (nothing runs detached after the answer) and fails the request at the cap. Any loop guard must count the hops it does not see returned. Tests: `router/src/tests/guard-push-loop.test.tsx`, `guard-push-loop-ssr.test.ts`, `server/src/tests/guard-push-loop-render.test.ts`.
+
+---
+
+### A counter signal bumped as a re-render trigger
+
+`router.loading()` is a navigation COUNTER. RouterView bumped it (+1, never −1) to re-render after a lazy route chunk loaded, and a throw from a step `navigate()` did not wrap (route `redirect` function, blocker, middleware, commit) skipped its decrement: either way `loading()`/`useTransition()` stayed true for the page's life (#5104, #5109; HMR had the same bug before). Rule: a counter has ONE increment and ONE `finally` decrement per operation; a re-render goes through its own tick (`_viewTick`). Tests: `router/src/tests/loading-balance.test.tsx`.
+
+---
+
+### Opening a gate outside the batch that moves what it guards
+
+The router's initial gate (RouterView renders nothing while it is set) was cleared before the commit moved the path, so for one render every reader saw "gate open, path still on the refused route" and the guarded layout's component ran (#5108). The gate, the initial error, the tab stacks, the not-found state and the path change in ONE `batch` in `commitNavigation`. While the gate is set, `currentRoute()` carries the URL but no `matched`/`meta`, and the gate is armed at `createRouter` for a route with steps to run. Test: `router/src/tests/initial-gate-commit.test.tsx` (the guarded component never runs; no `currentRoute()` value ever carries the refused chain).
+
+---
+
 ### A wrapper that spreads consumer props, then sets its own handler
 
 `h('a', { ...rest, onClick: handleClick })` silently overwrites the consumer's `onClick`. Fixing one prop (`class`) and leaving the others is not a fix; the class is every prop the wrapper also sets. Destructure the consumer's handler and compose, user first; the internal handler bails on `e.defaultPrevented`, so a consumer `preventDefault()` suppresses navigation. A test that mocks the wrapper encodes what the author believes it does and can hide this. Reference: `packages/core/router/src/components.tsx` (`composedClick`/`composedMouseEnter`/`composedFocus`) + `tests/link-dx.test.ts`. `ref` is a member of the same class: `mergeProps(htmlProps, { ref: internalRef })` replaces the consumer's ref, so a callback ref is never called (kinetic's scroll-reveal `useIntersection(() => node)` never saw an element). Merge the consumer's ref into the internal one, read when the element attaches. Reference: `packages/ui-system/kinetic/src/utils.ts` (`consumerRef`) + `src/__tests__/consumer-ref.test.tsx`.

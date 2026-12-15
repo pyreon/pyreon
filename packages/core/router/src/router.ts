@@ -39,6 +39,7 @@ import {
   type NavigationResult,
   type ResolvedRoute,
   type RouteMiddlewareContext,
+  type RouteMeta,
   type RouteRecord,
   type Router,
   type RouterInstance,
@@ -51,6 +52,8 @@ import {
  * is not detected as in place (e.g. a hash that differs).
  */
 const QUERY_EDIT: NavigateOptions = { scroll: false, viewTransition: false }
+/** The `meta` of a route nothing approved yet (see `currentRoute`). */
+const NO_META: Readonly<RouteMeta> = Object.freeze({})
 
 /** What a loader key is computed from (a resolved route). */
 type LoaderKeySource = Pick<ResolvedRoute, 'params' | 'query'>
@@ -150,6 +153,11 @@ interface NavigateCall {
    * document-load fallback consults the reload belt (`server-data.ts`).
    */
   coldStart?: boolean
+  /**
+   * The user started it (a RouterLink click): never part of another
+   * navigation's redirect chain (#5112). Back/Forward (`fromBrowser`) too.
+   */
+  user?: boolean
 }
 
 // Dev-mode gate: see `pyreon/no-process-dev-gate` lint rule for why this
@@ -897,6 +905,12 @@ export function createRouter<TNames extends string = string>(
   let staleReloadStarted = false
   /** Why the initial navigation failed (RouterView renders a visible error state). */
   const initialError = signal<{ error: unknown } | null>(null)
+  /**
+   * Set while nothing the initial navigation's pipeline approved is on screen
+   * (it is pending, or it refused): RouterView renders nothing and
+   * `currentRoute()` exposes only the URL. See "Initial navigation" below.
+   */
+  const initialGate = signal(false)
   /** `reloadOnce` for this router: remembers that it started a reload. */
   const reloadForStaleChunk = (path: string): boolean => {
     const started = reloadOnce(path)
@@ -918,7 +932,7 @@ export function createRouter<TNames extends string = string>(
 
     // The same retry policy as RouterView's lazy component load.
     return Promise.all(pending.map(({ state }) => loadWithRetry(() => state.load()))).then(() => {
-      const shown = untrack(() => currentRoute()).matched
+      const shown = untrack(() => routeAtPath()).matched
       if (pending.some(({ record }) => shown.includes(record))) validatorsVersion.update((n) => n + 1)
     })
   }
@@ -1023,13 +1037,26 @@ export function createRouter<TNames extends string = string>(
   // all render the SAME chain. Written only by commitNavigation, preloadRoute,
   // prefetch, revalidate and hydrateLoaderData; the next commit overwrites it.
   const loaderNotFound = signal<string | null>(null)
-  const currentRoute = computed<ResolvedRoute>(() => {
+  /** The route at the current path, approved or not (the router's own reads). */
+  const routeAtPath = computed<ResolvedRoute>(() => {
     // A lazy `validateSearch` resolving re-validates the route on screen.
     validatorsVersion()
     const r = resolveRoute(currentPath(), routes)
     const nf = loaderNotFound()
 
     return nf !== null && nf === r.path ? resolveLoaderNotFound(r, routes) : r
+  })
+  /**
+   * The route the app sees. While the initial gate is set nothing is approved,
+   * so a refused (or not yet approved) chain is never exposed: the URL's path,
+   * params and query, but no `matched` records and no `meta` (a document
+   * title or breadcrumb outside RouterView must not show a denied route's).
+   * The gate and the path change in one batch at commit (#5108).
+   */
+  const currentRoute = computed<ResolvedRoute>(() => {
+    const r = routeAtPath()
+
+    return initialGate() ? { ...r, matched: [], meta: NO_META } : r
   })
 
   // ── Tabs: one back stack per tab ──────────────────────────────────────────
@@ -1271,15 +1298,20 @@ export function createRouter<TNames extends string = string>(
   // _loaderCache (via `maxCacheSize`); both caches grow under the same shape
   // of pathological input (unbounded distinct route records / loader keys).
   const componentCache = new SizedMap<RouteRecord, ComponentFn>({ maxEntries: maxCacheSize })
+  /**
+   * Navigations in flight: `loading()` / `useTransition()`. A COUNTER, and
+   * nothing else: every increment has exactly one decrement (`navigate`'s
+   * `finally`, the initial navigation's settle handlers).
+   */
   const loadingSignal = signal(0)
-  // Separate tick signal for HMR-driven cache invalidation. `_hmrSwap` used to
-  // bump `loadingSignal` with `+ 1` and never pair a `- 1`, so the counter stayed
-  // > 0 forever and `useTransition()` was STUCK true for the life of the page
-  // after the first HMR swap. The bug class is a category confusion: a
-  // navigation-loading signal is for navigation lifecycle (paired start/end
-  // counters), not for forcing a computed to re-emit. `depthEntry` subscribes to
-  // `_hmrTick` alongside `_loadingSignal`, and HMR bumps only the former.
-  const hmrTick = signal(0)
+  /**
+   * The component cache changed (a lazy route component resolved or failed
+   * for good, an HMR swap): RouterView's `depthEntry` re-emits. Separate from
+   * `loadingSignal` because a re-render trigger bumped without a matching
+   * decrement left `loading()` true for the page's life (#5109, and HMR
+   * before it).
+   */
+  const viewTick = signal(0)
 
   // ── Navigation ────────────────────────────────────────────────────────────
 
@@ -1768,9 +1800,6 @@ export function createRouter<TNames extends string = string>(
       // `dataRequestFrom`). A commit of the location already on screen keeps
       // the one that brought it there.
       rememberCommittedFrom(to, from)
-      if (initialGate.peek()) initialGate.set(false)
-      // A route the pipeline approved replaces the initial failure's error state.
-      if (initialError.peek() !== null) initialError.set(null)
       // Publish the middleware chain's accumulated data BEFORE flipping the
       // path so any reactive reader waking up on the route change sees the
       // new navigation's data (empty when the chain had no middleware —
@@ -1780,23 +1809,18 @@ export function createRouter<TNames extends string = string>(
       // for its path; otherwise clear any previous one. Written in the same
       // batch as the path so no reader sees the new path with a stale state.
       const nf = to._loaderNotFound === true ? to.path : null
-      const nfChanged = nf !== loaderNotFound.peek()
-      if (tabPlan !== null) {
-        // The stacks, the active tab and the URL move as ONE step, so no reader
-        // sees a stack whose top disagrees with the path.
-        batch(() => {
-          tabCtl!.commit(tabPlan, path)
-          if (nfChanged) loaderNotFound.set(nf)
-          currentPath.set(path)
-        })
-      } else if (nfChanged) {
-        batch(() => {
-          loaderNotFound.set(nf)
-          currentPath.set(path)
-        })
-      } else {
+      // ONE step: the initial gate opening, the initial failure's error state
+      // clearing, the tab stacks, the not-found state and the path. A reader
+      // that saw the gate open with the path still on a refused route would
+      // render that route's components (#5108); one that saw a stack whose top
+      // disagrees with the path would show the wrong tab page.
+      batch(() => {
+        initialGate.set(false)
+        initialError.set(null)
+        if (tabPlan !== null) tabCtl!.commit(tabPlan, path)
+        loaderNotFound.set(nf)
         currentPath.set(path)
-      }
+      })
       // A BROWSER-initiated traversal (popstate/hashchange) has already moved
       // the URL — the browser owns it, and this commit is only catching the app
       // up. Writing it back is redundant in the happy path and actively WRONG
@@ -2038,23 +2062,78 @@ export function createRouter<TNames extends string = string>(
     return resolveNamedPath(location.name, location.params ?? {}, location.query ?? {}, nameIndex)
   }
 
+  /**
+   * The navigation whose chain a navigation started NOW joins (#5112): the
+   * generation and redirect depth of the navigation in flight. A `push()` or
+   * `replace()` from its route `redirect` function, middleware, guard, loader
+   * or `afterEach` inherits that depth + 1, so navigations that keep starting
+   * each other meet the same cap as returned redirects. Only the CURRENT
+   * navigation counts (`_chainGen === _navGen`); it clears the slot when it
+   * settles.
+   *
+   * On the client the chain also ends at a macrotask boundary (`_epoch`): a
+   * loop that never yields (what locks a tab) is always in one burst of
+   * microtasks, while a user's input (a keystroke through `useSearchParams`,
+   * a click) is a task of its own and must not add up across a slow guard.
+   * A navigation the user starts through RouterLink or Back/Forward never
+   * joins, even in the same task. The server has no user navigations: there
+   * every navigation started while one runs joins its chain.
+   */
+  let _chainGen = -1
+  let _chainDepth = 0
+  let _chainEpoch = 0
+  /** Client: advanced by a task after each chain slot opens (never on the server). */
+  let _epoch = 0
+
+  /** Open the chain slot for navigation `gen` at `depth`. */
+  function openChain(gen: number, depth: number): void {
+    _chainGen = gen
+    _chainDepth = depth
+    _chainEpoch = _epoch
+    if (isClient) setTimeout(() => _epoch++)
+  }
+  /** The last navigation `push`/`replace` started (the server awaits a guard's chain). */
+  let _lastNav: Promise<NavigationResult> | null = null
+  /** Server: the redirect-loop error of a guard's chain; `_approveInitial` fails the request with it. */
+  let _loopError: Error | null = null
+
   async function navigate(
     rawPath: string,
     replace: boolean,
-    redirectDepth = 0,
+    hops = 0,
     call: NavigateCall = {},
   ): Promise<NavigationResult> {
     const fromBrowser = call.fromBrowser === true
     const tabPlanIn = call.tabPlan
     if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('router.navigate')
     router._navigationStartTime = Date.now()
+    // Started while another navigation is still running (from one of its
+    // steps): part of that navigation's chain. A navigation the user started
+    // (a RouterLink click, Back/Forward) begins its own count.
+    // `hops` counts this chain's returned redirects; `redirectDepth` also
+    // counts the navigations that started it.
+    const redirectDepth =
+      _chainGen === _navGen && _epoch === _chainEpoch && call.user !== true && !fromBrowser
+        ? Math.max(hops, _chainDepth + 1)
+        : hops
     if (redirectDepth > 10) {
-      if (process.env.NODE_ENV !== 'production') {
-        // oxlint-disable-next-line no-console
-        console.warn(
-          `[Pyreon] Navigation to "${rawPath}" aborted: redirect depth exceeded 10 levels. ` +
-            'This likely indicates a redirect loop in your route configuration.',
-        )
+      // Cancelled. On the server the request that started the chain fails
+      // with this error (`_approveInitial`: the host answers 500, no-store)
+      // and nothing keeps running; on the client it is reported (`onError`,
+      // the dev console).
+      const err = new Error(
+        process.env.NODE_ENV !== 'production'
+          ? `[Pyreon Router] Navigation to "${rawPath}" stopped: more than 10 redirects in one chain. A redirect loop, or guards (middleware, loaders) that navigate to each other: return a path from the guard instead of calling push(), and make sure the chain ends.`
+          : '[Pyreon Router] redirect loop',
+      )
+      if (!isClient) {
+        _loopError = err
+      } else {
+        if (process.env.NODE_ENV !== 'production') {
+          // oxlint-disable-next-line no-console
+          console.warn('%s', err.message)
+        }
+        if (onError) onError(err, resolveRoute(rawPath, routes))
       }
 
       return 'cancelled'
@@ -2065,100 +2144,86 @@ export function createRouter<TNames extends string = string>(
     const tabPlan = tabCtl !== null ? (tabPlanIn ?? tabCtl.plan(path, replace)) : null
     if (_initialNav === null) void startInitialNavigation('navigate')
     const gen = ++_navGen
+    openChain(gen, redirectDepth)
+    // ONE increment, released by the ONE `finally` below on every exit: a
+    // commit, a cancel, a supersede, a redirect (the redirect's own
+    // navigation has counted itself by then), and a throw from any step.
     loadingSignal.update((n) => n + 1)
-
-    const to = resolveRoute(path, routes)
-    // The path as asked for (query spelled as written), for a document load.
-    const hashAt = path.indexOf('#')
-    to._href = hashAt === -1 ? path : path.slice(0, hashAt)
-    // A fresh document's first navigation (zero's cold-start replay of the
-    // URL on screen), and the redirects that follow it.
-    const coldStart = call.coldStart === true || (_navigationsStarted++ === 0 && redirectDepth === 0 && path === initialPath)
-    if (coldStart) to._coldStart = true
-    // A cold-start replay of the URL on screen after the initial navigation
-    // already failed (reported, or a stale-chunk reload under way): one
-    // attempt chain and one report, never a second retry series.
-    if (coldStart && isClient && (staleReloadStarted || initialError.peek() !== null)) {
-      loadingSignal.update((n) => n - 1)
-      return 'cancelled'
-    }
-    const from = currentRoute()
-
-    const redirectTarget = resolveRedirect(to)
-    if (redirectTarget !== null) {
-      loadingSignal.update((n) => n - 1)
-      return navigate(redirectTarget, replace, redirectDepth + 1)
-    }
-
-    const blockerResult = await checkBlockers(to, from, gen)
-    if (blockerResult !== 'continue') {
-      loadingSignal.update((n) => n - 1)
-      return gen === _navGen ? 'cancelled' : 'superseded'
-    }
-
-    // The ONE preparation step (lazy validators, `to.search`), after the
-    // blockers and before middleware and guards. A failure NEVER commits:
-    // nothing of the route renders without its guards having run.
-    const prepared = prepareRoute(to, path)
-    if (prepared !== null) {
-      const result = await prepared
-      if (gen !== _navGen) {
-        loadingSignal.update((n) => n - 1)
-        return 'superseded'
-      }
-      if (result !== true) {
-        loadingSignal.update((n) => n - 1)
-        return preparationFailed(result.error, path, coldStart, replace, redirectDepth)
-      }
-    }
-
-    // Run per-route middleware chain (before guards)
-    const mwResult = await runMiddleware(to, from, gen)
-    if (mwResult.action !== 'continue') {
-      loadingSignal.update((n) => n - 1)
-      if (mwResult.action === 'redirect') {
-        return applyRedirect(mwResult.target, replace, redirectDepth + 1, coldStart)
-      }
-
-      return gen === _navGen ? 'cancelled' : 'superseded'
-    }
-
-    const guardOutcome = await runAllGuards(to, from, gen)
-    if (guardOutcome.action !== 'continue') {
-      loadingSignal.update((n) => n - 1)
-      if (guardOutcome.action === 'redirect') {
-        return applyRedirect(guardOutcome.target, replace, redirectDepth + 1, coldStart)
-      }
-
-      return gen === _navGen ? 'cancelled' : 'superseded'
-    }
-
-    router._abortController?.abort()
-    const ac = new AbortController()
-    router._abortController = ac
-
-    let loaderOutcome: GuardOutcome
     try {
-      loaderOutcome = await runLoaders(to, gen, ac, from)
-    } catch (err) {
-      // A rejected loader pass (a failed data request without `onError`)
-      // must not leave `loading()` stuck.
-      loadingSignal.update((n) => n - 1)
-      throw err
-    }
-    if (loaderOutcome.action !== 'continue') {
-      loadingSignal.update((n) => n - 1)
-      if (loaderOutcome.action === 'redirect') {
-        return applyRedirect(loaderOutcome.target, replace, redirectDepth + 1, coldStart)
+      const to = resolveRoute(path, routes)
+      // The path as asked for (query spelled as written), for a document load.
+      const hashAt = path.indexOf('#')
+      to._href = hashAt === -1 ? path : path.slice(0, hashAt)
+      // A fresh document's first navigation (zero's cold-start replay of the
+      // URL on screen), and the redirects that follow it. Not a redirect hop
+      // (`hops`), even when it started while the initial pipeline ran.
+      const coldStart = call.coldStart === true || (_navigationsStarted++ === 0 && hops === 0 && path === initialPath)
+      if (coldStart) to._coldStart = true
+      // A cold-start replay of the URL on screen after the initial navigation
+      // already failed (reported, or a stale-chunk reload under way): one
+      // attempt chain and one report, never a second retry series.
+      if (coldStart && isClient && (staleReloadStarted || initialError.peek() !== null)) return 'cancelled'
+      // The route at the path even while nothing is approved (its `beforeLeave`
+      // and the in-place check see the records the URL resolves to).
+      const from = routeAtPath()
+
+      const redirectTarget = resolveRedirect(to)
+      if (redirectTarget !== null) return navigate(redirectTarget, replace, redirectDepth + 1)
+
+      const blockerResult = await checkBlockers(to, from, gen)
+      if (blockerResult !== 'continue') {
+        return gen === _navGen ? 'cancelled' : 'superseded'
       }
 
-      return gen === _navGen ? 'cancelled' : 'superseded'
+      // The ONE preparation step (lazy validators, `to.search`), after the
+      // blockers and before middleware and guards. A failure NEVER commits:
+      // nothing of the route renders without its guards having run.
+      const prepared = prepareRoute(to, path)
+      if (prepared !== null) {
+        const result = await prepared
+        if (gen !== _navGen) return 'superseded'
+        if (result !== true) return preparationFailed(result.error, path, coldStart, replace, redirectDepth)
+      }
+
+      // Run per-route middleware chain (before guards)
+      const mwResult = await runMiddleware(to, from, gen)
+      if (mwResult.action !== 'continue') {
+        if (mwResult.action === 'redirect') {
+          return applyRedirect(mwResult.target, replace, redirectDepth + 1, coldStart)
+        }
+
+        return gen === _navGen ? 'cancelled' : 'superseded'
+      }
+
+      const guardOutcome = await runAllGuards(to, from, gen)
+      if (guardOutcome.action !== 'continue') {
+        if (guardOutcome.action === 'redirect') {
+          return applyRedirect(guardOutcome.target, replace, redirectDepth + 1, coldStart)
+        }
+
+        return gen === _navGen ? 'cancelled' : 'superseded'
+      }
+
+      router._abortController?.abort()
+      const ac = new AbortController()
+      router._abortController = ac
+
+      const loaderOutcome = await runLoaders(to, gen, ac, from)
+      if (loaderOutcome.action !== 'continue') {
+        if (loaderOutcome.action === 'redirect') {
+          return applyRedirect(loaderOutcome.target, replace, redirectDepth + 1, coldStart)
+        }
+
+        return gen === _navGen ? 'cancelled' : 'superseded'
+      }
+
+      await commitNavigation(path, replace, to, from, fromBrowser, tabPlan, call.options)
+
+      return 'committed'
+    } finally {
+      loadingSignal.update((n) => n - 1)
+      if (_chainGen === gen) _chainGen = -1
     }
-
-    await commitNavigation(path, replace, to, from, fromBrowser, tabPlan, call.options)
-    loadingSignal.update((n) => n - 1)
-
-    return 'committed'
   }
 
   // ── Initial navigation ──────────────────────────────────────────────────
@@ -2188,7 +2253,6 @@ export function createRouter<TNames extends string = string>(
   // returns a value on the server itself (`isServer`). On the client a throw
   // cancels, exactly as on any other navigation.
   const initialPath = currentPath.peek()
-  const initialGate = signal(false)
   // The route the initial navigation comes FROM: START, or (server, the data
   // endpoint) the client's current route it sent with the request. Advisory:
   // it is client-supplied, so it may only shape navigation UX (a wizard step
@@ -2206,6 +2270,23 @@ export function createRouter<TNames extends string = string>(
   let _commitCount = 0
   /** Navigations started (the first one may be the cold-start replay). */
   let _navigationsStarted = 0
+
+  /** The initial route has steps to run before it may show. */
+  function hasInitialWork(to: ResolvedRoute): boolean {
+    return (
+      guards.length > 0 ||
+      !!to.matched.at(-1)?.redirect ||
+      to.matched.some((r) => r.beforeEnter || r.middleware) ||
+      // A route with a lazy `validateSearch` still to load takes the same
+      // one path (retry, failure reporting, gate) as a guarded route.
+      _pendingSearchValidators(to.matched).length > 0
+    )
+  }
+  // Nothing of a route with steps to run is exposed before they approve it:
+  // the gate is set from the router's creation, not from the first render or
+  // the first microtask (#5108). Guards added with `router.beforeEach()` after
+  // `createRouter` arm it when the initial navigation starts.
+  if (hasInitialWork(resolveRoute(initialPath, routes))) initialGate.set(true)
 
   const START_ROUTE: ResolvedRoute = {
     path: '/',
@@ -2252,6 +2333,17 @@ export function createRouter<TNames extends string = string>(
 
   async function runInitialPipeline(to: ResolvedRoute): Promise<InitialNavigationOutcome> {
     const gen = ++_navGen
+    // The initial navigation is depth 0 of its chain: a guard that `push()`es
+    // starts depth 1 (#5112).
+    openChain(gen, 0)
+    try {
+      return await initialSteps(to, gen)
+    } finally {
+      if (_chainGen === gen) _chainGen = -1
+    }
+  }
+
+  async function initialSteps(to: ResolvedRoute, gen: number): Promise<InitialNavigationOutcome> {
     const from = initialFrom ?? START_ROUTE
 
     // The same preparation a navigation does, before any middleware or guard
@@ -2296,13 +2388,7 @@ export function createRouter<TNames extends string = string>(
   function startInitialNavigation(supersededBy?: 'navigate'): Promise<InitialNavigationOutcome> {
     if (_initialNav) return _initialNav
     const to = resolveRoute(initialPath, routes)
-    const hasWork =
-      guards.length > 0 ||
-      resolveRedirect(to) !== null ||
-      to.matched.some((r) => r.beforeEnter || r.middleware) ||
-      // A route with a lazy `validateSearch` still to load takes the same
-      // one path (retry, failure reporting, gate) as a guarded route.
-      _pendingSearchValidators(to.matched).length > 0
+    const hasWork = hasInitialWork(to)
     if (supersededBy) {
       // An explicit navigation started before the initial pipeline did (a
       // `push()` straight after `createRouter`). That navigation runs the full
@@ -2369,11 +2455,7 @@ export function createRouter<TNames extends string = string>(
     _currentRoute: currentRoute,
     _componentCache: componentCache,
     _loadingSignal: loadingSignal,
-    // PR-S8: dev-only — undefined in prod (no HMR there). `depthEntry`
-    // in components.tsx subscribes to this alongside `_loadingSignal` so
-    // a swap forces a re-emit. See `loadingSignal` decl above for the bug
-    // class.
-    _hmrTick: hmrTick,
+    _viewTick: viewTick,
     _scrollPositions: new Map(),
     _scrollBehavior: scrollBehavior,
     _viewDepth: 0,
@@ -2425,9 +2507,14 @@ export function createRouter<TNames extends string = string>(
       if (!isClient) {
         if (outcome.kind === 'redirect') throwRedirect(outcome.target)
         // A guard navigated (`push()`) instead of returning a path: the
-        // abandoned target is NOT approved. Answer what a returned path
-        // answers, a redirect to where the navigation went.
+        // abandoned target is NOT approved. The navigations it started run
+        // INSIDE this request, never detached (#5112): wait until the chain
+        // settles (past the redirect cap it rejects, and the request fails),
+        // then answer what a returned path answers, a redirect to where the
+        // chain went.
         if (outcome.kind === 'superseded') {
+          for (let p: Promise<NavigationResult> | null = null; p !== _lastNav; ) await (p = _lastNav)
+          if (_loopError !== null) throw _loopError
           if (_lastNavPath !== null && _lastNavPath !== initialPath) throwRedirect(_lastNavPath)
 
           return false
@@ -2444,7 +2531,7 @@ export function createRouter<TNames extends string = string>(
         | { name: string; params?: Record<string, string>; query?: Record<string, string> },
       navOptions?: NavigateOptions,
     ) {
-      return navigate(locationToPath(location), false, 0, navOptions ? { options: navOptions } : {})
+      return (_lastNav = navigate(locationToPath(location), false, 0, navOptions ? { options: navOptions } : {}))
     },
 
     async replace(
@@ -2453,8 +2540,11 @@ export function createRouter<TNames extends string = string>(
         | { name: string; params?: Record<string, string>; query?: Record<string, string> },
       navOptions?: NavigateOptions,
     ) {
-      return navigate(locationToPath(location), true, 0, navOptions ? { options: navOptions } : {})
+      return (_lastNav = navigate(locationToPath(location), true, 0, navOptions ? { options: navOptions } : {}))
     },
+
+    _linkNavigate: (path: string, replace: boolean, navOptions?: NavigateOptions) =>
+      navigate(locationToPath(path), replace, 0, navOptions ? { user: true, options: navOptions } : { user: true }),
 
     back() {
       if (memory) memoryGo(-1)
@@ -2654,7 +2744,7 @@ export function createRouter<TNames extends string = string>(
             const nextValidator = typeof m === 'object' && m !== null ? m.validateSearch : undefined
             if (typeof nextValidator === 'function') {
               let refreshed = false
-              for (const record of currentRoute().matched) {
+              for (const record of routeAtPath().matched) {
                 const raw = record.component
                 const state = _lazySearchState(record)
                 if (state === undefined || !isLazy(raw) || !raw._hmrId || !_hmrIdMatches(raw._hmrId, id)) continue
@@ -2670,7 +2760,7 @@ export function createRouter<TNames extends string = string>(
             // fall back to an automatic reload rather than blank the route.
             if (typeof next !== 'function') return false
 
-            const matched = currentRoute().matched
+            const matched = routeAtPath().matched
             let changed = false
             for (const record of matched) {
               const raw = record.component
@@ -2680,16 +2770,11 @@ export function createRouter<TNames extends string = string>(
               router._erroredChunks.delete(record)
               changed = true
             }
-            // PR-S8: bump `_hmrTick` (NOT `_loadingSignal`) so
-            // `RouterView`'s `depthEntry` computed re-emits without
-            // leaking into the navigation counter. Pre-fix `_loadingSignal
-            // .update((n) => n + 1)` here was never paired with a `n - 1`,
-            // so `loading() > 0` was stuck `true` forever after the first
-            // HMR swap (`useTransition()` stuck on for the page lifetime).
-            // `depthEntry`'s `equals` compares `comp` identity, so only the
+            // Bump `viewTick` (never the loading counter) so `RouterView`'s
+            // `depthEntry` computed re-emits. `depthEntry`'s `equals` compares `comp` identity, so only the
             // depth whose component actually changed re-renders — every
             // other depth (layout, siblings) stays mounted, signals intact.
-            if (changed) hmrTick.update((n) => n + 1)
+            if (changed) viewTick.update((n) => n + 1)
 
             return changed
           },

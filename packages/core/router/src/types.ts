@@ -918,16 +918,17 @@ export interface RouterInstance extends Router {
   _currentPath: Signal<string>
   _currentRoute: Computed<ResolvedRoute>
   _componentCache: SizedMap<RouteRecord, ComponentFn>
+  /** Navigations in flight (`loading()`): a balanced counter, never a re-render trigger. */
   _loadingSignal: Signal<number>
   /**
-   * PR-S8: dev-only counter — bumped by `_hmrSwap` after a successful
-   * component cache swap. `RouterView`'s `depthEntry` computed
-   * subscribes to it alongside `_loadingSignal` so a swap forces a
-   * re-emit without leaking into the navigation-loading counter
-   * (`useTransition()`). `undefined` in production builds where
-   * `_hmrSwap` itself is undefined.
+   * Bumped when the component cache changes outside a navigation: a lazy
+   * route component resolved (or failed for good) in RouterView, or an HMR
+   * swap. `RouterView`'s `depthEntry` subscribes to it, so the view re-renders
+   * without touching the navigation counter (#5109).
    */
-  _hmrTick?: Signal<number>
+  _viewTick: Signal<number>
+  /** A navigation the user started (RouterLink): never part of another navigation's redirect chain (#5112). */
+  _linkNavigate: (path: string, replace: boolean, options?: NavigateOptions) => Promise<NavigationResult>
   _resolve(rawPath: string): ResolvedRoute
   _scrollPositions: Map<string, number>
   _scrollBehavior: RouterOptions['scrollBehavior']
@@ -1053,7 +1054,7 @@ export interface RouterInstance extends Router {
    * Dev-only HMR coordinator. Given a hot-updated module's id and the FRESH
    * module namespace Vite handed `import.meta.hot.accept`, swaps the new
    * component into every matched record whose lazy `_hmrId` equals `id`,
-   * then bumps `_hmrTick` (PR-S8) so `RouterView` re-renders ONLY that
+   * then bumps `_viewTick` so `RouterView` re-renders ONLY that
    * subtree in place — no page reload, so `__pyreon_hmr_registry__`
    * (module-scope signal values) survives and `__hmr_signal` restores them.
    *

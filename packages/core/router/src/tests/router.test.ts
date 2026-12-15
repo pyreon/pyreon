@@ -808,14 +808,14 @@ describe('router.loading', () => {
   // after the first HMR swap. Visible to users via permanent loading
   // indicators / disabled transition-pending UI.
   //
-  // Fix: a dedicated `_hmrTick` signal that `depthEntry` subscribes to
-  // independently. HMR bumps the tick, navigation bumps `_loadingSignal`,
-  // the two never interfere.
+  // Fix: a dedicated tick (`_viewTick`, which lazy route resolution bumps
+  // too, #5109) that `depthEntry` subscribes to independently. HMR bumps the
+  // tick, navigation bumps `_loadingSignal`, the two never interfere.
 
   test('PR-S8: _hmrSwap does NOT leak into _loadingSignal (router.loading stays false)', async () => {
     // The bug: pre-PR-S8 a single _hmrSwap call bumped loadingSignal
     // from 0 → 1 with no paired decrement, leaving router.loading() === true
-    // forever. The fix routes HMR through _hmrTick instead.
+    // forever. The fix routes HMR through _viewTick instead.
     //
     // Test shape: synchronous run before any awaits. createRouter
     // populates the matched chain synchronously for the initial url;
@@ -852,24 +852,24 @@ describe('router.loading', () => {
     expect(router._loadingSignal()).toBe(0)
     expect(router.loading()).toBe(false)
     // The hmr tick correctly accumulated.
-    expect(router._hmrTick!()).toBe(1)
+    expect(router._viewTick()).toBe(1)
   })
 
-  test('PR-S8: _hmrTick is a separate counter from _loadingSignal', () => {
+  test('PR-S8: _viewTick is a separate counter from _loadingSignal', () => {
     const router = createRouter({
       routes: [{ path: '/', component: Home }],
       url: '/',
     }) as RouterInstance
 
-    // Both exist as Signal<number> (dev-only — _hmrTick is undefined in prod)
+    // Both exist as Signal<number>.
     expect(typeof router._loadingSignal).toBe('function')
-    expect(typeof router._hmrTick).toBe('function')
+    expect(typeof router._viewTick).toBe('function')
     expect(router._loadingSignal()).toBe(0)
-    expect(router._hmrTick!()).toBe(0)
+    expect(router._viewTick()).toBe(0)
 
     // They are NOT the same signal — bumping one doesn't change the other.
-    router._hmrTick!.update((n) => n + 1)
-    expect(router._hmrTick!()).toBe(1)
+    router._viewTick.update((n) => n + 1)
+    expect(router._viewTick()).toBe(1)
     expect(router._loadingSignal()).toBe(0)
   })
 
@@ -897,8 +897,8 @@ describe('router.loading', () => {
     // Pre-PR-S8 this would be 10.
     expect(router._loadingSignal()).toBe(0)
     expect(router.loading()).toBe(false)
-    // But _hmrTick correctly accumulated.
-    expect(router._hmrTick!()).toBe(10)
+    // But _viewTick correctly accumulated.
+    expect(router._viewTick()).toBe(10)
   })
 })
 
@@ -1588,11 +1588,14 @@ describe('RouterLink', () => {
   test('click with replace prop uses router.replace', async () => {
     const el = container()
     const router = createRouter({ routes, url: '/' })
+    // RouterLink starts the USER's navigation (`_linkNavigate`, #5112) with
+    // the `replace` flag.
     let replaceCalled = false
-    const origReplace = router.replace.bind(router)
-    router.replace = async (location: string | { name: string }) => {
-      replaceCalled = true
-      return origReplace(location as string)
+    const inst = router as unknown as RouterInstance
+    const origNavigate = inst._linkNavigate
+    inst._linkNavigate = (path, replace, options) => {
+      replaceCalled = replace
+      return origNavigate(path, replace, options)
     }
     mount(
       h(RouterProvider, { router }, h(RouterLink, { to: '/about', replace: true }, 'About')),
@@ -4238,9 +4241,13 @@ describe('beforeEach guard edge cases', () => {
     })
     const initialRoute = router.currentRoute()
     await router.push('/about')
-    // Route should not have changed
+    // Route should not have changed. `/` itself was never approved by the
+    // guard (it was added after createRouter and the push superseded the
+    // initial navigation), so the gate is set and the route exposes the URL
+    // only (#5108): same path and query, no records.
     expect(router.currentRoute().path).toBe('/')
-    expect(router.currentRoute()).toBe(initialRoute)
+    expect(router.currentRoute().query).toEqual(initialRoute.query)
+    expect(router.currentRoute().matched).toEqual([])
     // Guard was called with correct args
     expect(guardCalls).toEqual([{ to: '/about', from: '/' }])
   })
