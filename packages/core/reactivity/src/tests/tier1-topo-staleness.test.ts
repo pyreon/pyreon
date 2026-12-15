@@ -188,15 +188,14 @@ describe('tier-1 topo-staleness ({ equals } computeds)', () => {
     }
   })
 
-  test('a drain aborted by a throwing raw listener strands a dirty { equals } computed — the next bare read self-heals', () => {
-    // A raw `subscribe()` listener throws STRAIGHT THROUGH the drain (effects
-    // wrap their callbacks; raw listeners do not). If an effect that ran
-    // earlier in the same pass wrote a signal feeding an { equals } computed,
-    // that computed's refresh sits flagged in the tier-1 queue when the drain
-    // aborts — the finally resets the flag and drops the entry, leaving the
-    // computed DIRTY outside any batch window. The next bare read must
-    // refresh AND propagate (opening its own inline window — the read path's
-    // non-batching propagate arm), not return the stale value silently.
+  test('a throwing raw listener does not end the drain: the { equals } refresh queued before it still runs', () => {
+    // A raw `subscribe()` listener throws (effects wrap their callbacks; raw
+    // listeners do not). An effect that ran earlier in the same pass wrote a
+    // signal feeding an { equals } computed, so that computed's refresh sits
+    // in the tier-1 queue when the listener throws. The flush goes on: the
+    // refresh runs and its direct updater fires, and the error reaches the
+    // writer once the flush is done. (Before, the throw ended the drain and
+    // stranded the computed DIRTY until the next bare read.)
     const s = signal(0)
     const trigger = signal(0)
     const e = computed(() => s() * 2, { equals: eq })
@@ -212,21 +211,14 @@ describe('tier-1 topo-staleness ({ equals } computeds)', () => {
       throw new Error('raw boom')
     })
 
-    // The effect (queued first) writes s → e is dirty-marked + its refresh
-    // enqueued; the raw listener then throws → drain aborts → refresh dropped.
     expect(() => trigger.set(1)).toThrow('raw boom')
-    expect((e as unknown as { _dirty: number })._dirty).toBe(2) // stranded DIRTY
-
-    // Bare read outside any window: refreshes, propagates via its own window.
+    expect((e as unknown as { _dirty: number })._dirty).toBe(0)
+    expect(directRuns).toBe(1)
     expect(e()).toBe(2)
     expect(directRuns).toBe(1)
-    expect((e as unknown as { _dirty: number })._dirty).toBe(0)
   })
 
-  test('a stranded { equals } computed with a PROMOTED direct-Set self-heals too (multi-direct arm)', () => {
-    // Same stranded-drain shape as above, but with TWO direct subscribers so
-    // `_d1` has been promoted into the `_d` Set — the read path's non-batching
-    // propagate must iterate the Set, not just the inline slot.
+  test('the same with a PROMOTED direct-Set: every direct updater fires in the flush that threw', () => {
     const s = signal(0)
     const trigger = signal(0)
     const e = computed(() => s() * 2, { equals: eq })
@@ -247,11 +239,10 @@ describe('tier-1 topo-staleness ({ equals } computeds)', () => {
     })
 
     expect(() => trigger.set(1)).toThrow('raw boom')
-    expect((e as unknown as { _dirty: number })._dirty).toBe(2)
-
-    expect(e()).toBe(2)
+    expect((e as unknown as { _dirty: number })._dirty).toBe(0)
     expect(runsA).toBe(1)
     expect(runsB).toBe(1)
+    expect(e()).toBe(2)
   })
 
   test('a deep cascade past the recursion bound still enqueues a non-recompute subscriber (effect at the tail)', () => {

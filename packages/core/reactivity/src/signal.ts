@@ -1,8 +1,8 @@
-import { closeInlineBatch, enqueuePendingNotification, isBatching, openInlineBatch } from './batch'
+import { _runHeld, closeInlineBatch, enqueuePendingNotification, isBatching, openInlineBatch } from './batch'
 import { _notifyTraceListeners, isTracing } from './debug'
 import { _captureCallerLocation, _rdDirect, _rdRecordFire, _rdRegister } from './reactive-devtools'
 import { _recordSignalWrite } from './reactive-trace'
-import { _t, addSubscriber, notifySubscribers, removeSubscriber, trackSubscriber } from './tracking'
+import { addSubscriber, notifySubscribers, removeSubscriber, trackSubscriber } from './tracking'
 
 // Dev-time counter sink — see packages/internals/perf-harness for contract.
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
@@ -217,14 +217,11 @@ function deliver(self: SignalFn<unknown>): void {
     // Cascade writes from a dispatched callback see `isBatching() === true` and
     // are drained by `closeInlineBatch` with the same two-tier flush.
     openInlineBatch()
-    // What runs in place here runs with no tracking frame: a write made while
-    // a run or a computed evaluates must not link the callback's reads to it.
-    const frame = _t.e
-    _t.e = null
+    // What runs in place here runs through `_runHeld` (no tracking frame, a
+    // throw held).
     try {
-      if (_d1) {
-        _d1()
-      } else if (_d) notifyDirect(_d)
+      if (_d1) _runHeld(_d1)
+      else if (_d) notifyDirect(_d)
       // `_s1` replaces the former `_s.size === 1` special case, which had to
       // materialise a Set iterator (`_s.values().next().value`) on every write
       // to reach the sole subscriber — two throwaway objects on the hottest
@@ -237,14 +234,13 @@ function deliver(self: SignalFn<unknown>): void {
         // and it applies the Set path's cap-iteration rule (a listener added
         // or removed by the first callback is not fired or is skipped now).
         if (_s === null) {
-          _s1()
+          _runHeld(_s1)
         } else {
           enqueuePendingNotification(_s1)
           enqueuePendingNotification(_s as () => void)
         }
       } else if (_s) notifySubscribers(_s as Set<() => void>)
     } finally {
-      _t.e = frame
       closeInlineBatch()
     }
   }

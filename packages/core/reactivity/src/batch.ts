@@ -21,6 +21,7 @@
 //
 // Cascade-graph invariants are fuzzed in `tests/batch.test.ts`.
 
+import { _errorHandler } from './effect'
 import { _t } from './tracking'
 
 /**
@@ -224,13 +225,47 @@ export function batch(fn: () => void): void {
   try {
     fn()
   } finally {
-    _b.d--
-    if (_b.d === 0 && (recomputeQueue.length > 0 || curEffects.length > 0)) {
-      // Keep batching active during the flush so cascade notifications enqueue
-      // (and dedup) into the same queues instead of firing inline.
-      _b.d = 1
-      drainQueuesLocked()
-    }
+    closeInlineBatch()
+  }
+}
+
+/**
+ * Errors the current window holds, each with the watcher that threw:
+ * `[error, watcher, error, watcher, …]`. A throw from a queued binding, a raw
+ * listener or a callback run in place does not end the flush: it is held here,
+ * the rest of the work runs, and the outermost close reports them (the first
+ * is rethrown to the writer, later ones go to the error handler).
+ */
+const _held: unknown[] = []
+
+/**
+ * @internal Run `fn` in place (a write's sole subscriber or direct updater):
+ * with no tracking frame (a write made while a run or a computed evaluates must
+ * not link `fn`'s reads to it), and a throw is held like a queued one's.
+ */
+export function _runHeld(fn: () => void): void {
+  const frame = _t.e
+  _t.e = null
+  try {
+    fn()
+  } catch (err) {
+    _held.push(err, fn)
+  }
+  _t.e = frame
+}
+
+/** The outermost window closes: drain, then report what was held. */
+function settle(): void {
+  if (recomputeQueue.length > 0 || curEffects.length > 0) {
+    // Keep batching active during the flush so cascade notifications enqueue
+    // (and dedup) into the same queues instead of firing inline.
+    _b.d = 1
+    drainQueuesLocked()
+  }
+  if (_held.length !== 0) {
+    const held = _held.splice(0)
+    for (let i = 2; i < held.length; i += 2) _errorHandler(held[i])
+    throw held[0]
   }
 }
 
@@ -249,11 +284,7 @@ export function openInlineBatch(): void {
 
 /** @internal Pair of {@link openInlineBatch}. Drains cascades, resets depth. */
 export function closeInlineBatch(): void {
-  _b.d--
-  if (_b.d === 0 && (recomputeQueue.length > 0 || curEffects.length > 0)) {
-    _b.d = 1
-    drainQueuesLocked()
-  }
+  if (--_b.d === 0) settle()
 }
 
 /**
@@ -299,11 +330,21 @@ function clearQueue(q: unknown[]): void {
 function runEffectPass(): void {
   _b.g++
   const cur = curEffects
-  for (let i = 0; i < cur.length; i++) {
-    const fn = cur[i]!
-    fn._eq = EQ.Idle // consumed from curEffects — a re-enqueue now routes via _vg
-    fn._vg = _b.g // mark visited this pass
-    fn()
+  let at = 0
+  // One try per pass, re-entered after a throw: the entry that threw is held
+  // with its error and the pass goes on with the next one.
+  for (;;) {
+    try {
+      for (; at < cur.length; at++) {
+        const fn = cur[at]!
+        fn._eq = EQ.Idle // consumed from curEffects — a re-enqueue now routes via _vg
+        fn._vg = _b.g // mark visited this pass
+        fn()
+      }
+      break
+    } catch (err) {
+      _held.push(err, cur[at++])
+    }
   }
   // A single-effect pass (the dominant shape: one write, one effect) empties
   // with `pop()`, which keeps the backing store; see `clearQueue`.
@@ -665,17 +706,23 @@ export function enqueuePendingNotification(notify: () => void): void {
     return
   }
   const q = notify as QueuedEffect
-  if (q._vg === _b.g) {
-    // Already ran this pass → route to the next pass (cross-pass re-fire,
-    // ErrorBoundary's self-dispatch pattern). `_eq === Next` dedups it.
-    if (q._eq !== EQ.Next) {
-      q._eq = EQ.Next
-      nextEffects.push(q)
+  try {
+    if (q._vg === _b.g) {
+      // Already ran this pass → route to the next pass (cross-pass re-fire,
+      // ErrorBoundary's self-dispatch pattern). `_eq === Next` dedups it.
+      if (q._eq !== EQ.Next) {
+        q._eq = EQ.Next
+        nextEffects.push(q)
+      }
+    } else if (q._eq !== EQ.Cur) {
+      // Fresh effect: `_vg` 0/undefined never equals the monotonic `_b.g`.
+      q._eq = EQ.Cur
+      curEffects.push(q)
     }
-  } else if (q._eq !== EQ.Cur) {
-    // Fresh effect: `_vg` 0/undefined never equals the monotonic `_b.g`.
-    q._eq = EQ.Cur
-    curEffects.push(q)
+  } catch (err) {
+    // A frozen listener cannot carry its queue flag: it is not queued, and
+    // the write goes on to its other subscribers.
+    _held.push(err, q)
   }
 }
 
