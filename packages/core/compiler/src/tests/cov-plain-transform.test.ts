@@ -270,9 +270,12 @@ const CASES: Case[] = [
 
   // ── class + object literal breadth ───────────────────────────────────────
   {
-    name: 'a class property WITHOUT a value and a static block are skipped',
+    name: 'a class property WITHOUT a value is skipped; a static block is walked',
     code: `${HEADER}let a = state(1)\nexport class K3 { p; q = a; static { log(a) } }\n`,
-    assert: ({ code }) => expect(code).toContain('q = a()'),
+    assert: ({ code }) => {
+      expect(code).toContain('q = a()')
+      expect(code).toContain('static { log(a()) }')
+    },
   },
   {
     name: 'a COMPUTED object key is walked',
