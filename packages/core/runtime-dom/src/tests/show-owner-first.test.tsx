@@ -201,6 +201,7 @@ describe('owned writers do not reorder an unrelated reader (review 2 of #4715)',
         rowRuns++
         measured.update((n) => n + 1)
       })
+
       return h('li', { class: () => theme(), 'data-i': props.i })
     }
     const root = document.createElement('ul')
