@@ -17,6 +17,7 @@
  */
 
 import { getReactiveTrace, type ReactiveTraceEntry } from '@pyreon/reactivity'
+import { _requestOwner } from '@pyreon/reactivity/internal'
 
 // Bundler-agnostic dev gate (see pyreon/no-process-dev-gate).
 export type { ReactiveTraceEntry }
@@ -71,9 +72,16 @@ let _errorHandlers: ErrorHandler[] = []
 export function registerErrorHandler(handler: ErrorHandler): () => void {
   _errorHandlers.push(handler)
   _installReactivityBridge()
-  return () => {
+  const unregister = (): void => {
     _errorHandlers = _errorHandlers.filter((h) => h !== handler)
   }
+  // Registered during a server request (a component, middleware, a loader):
+  // removed when that request ends, so a per-request registration does not
+  // grow the process-wide list forever (#5070). A registration outside any
+  // request (startup, the browser) stays until its unregister is called.
+  _requestOwner()?.add(unregister)
+
+  return unregister
 }
 
 /**
@@ -115,7 +123,10 @@ interface PyreonErrorBridge {
 const _bridgeHost = globalThis as PyreonErrorBridge
 
 function _installReactivityBridge(): void {
-  if (_bridgeHost.__pyreon_report_error__) return
+  // `typeof`, not truthiness: in a browser an element with
+  // `id="__pyreon_report_error__"` is a truthy named global, which must not
+  // stand in for the bridge (it would never be installed).
+  if (typeof _bridgeHost.__pyreon_report_error__ === 'function') return
   _bridgeHost.__pyreon_report_error__ = (err, phase) => {
     reportError({ component: 'Effect', phase, error: err, timestamp: Date.now() })
   }

@@ -55,6 +55,18 @@ const LateWho: ComponentFn = (async () => {
 
 const LatePage: ComponentFn = () => h(Suspense, { fallback: h('i', null, 'wait') }, h(LateWho, null))
 
+/**
+ * Sets a cookie signal on the server (`.set()` updates the render's signal
+ * only), awaits, then reads it back: the value must be this request's own.
+ */
+const SetPage: ComponentFn = (async () => {
+  const who = useCookie('who', '-')
+  who.set(`set-by-${useCookie('id', '?')()}`)
+  await sleep(useCookie('d', 0)())
+
+  return h(Who, null)
+}) as unknown as ComponentFn
+
 /** Reads nothing of the visitor: stays cacheable (no over-marking). */
 const Static: ComponentFn = () => h('p', null, 'static')
 
@@ -62,6 +74,7 @@ const routes = [
   { path: '/q', component: Page, loader: async () => sleep(1) },
   { path: '/r', component: ReqPage },
   { path: '/late', component: LatePage },
+  { path: '/set', component: SetPage },
   { path: '/static', component: Static },
 ]
 
@@ -126,6 +139,14 @@ describe.each(Object.keys(ENTRIES) as Entry[])('%s', (entry) => {
       '<p>who=bob;id=5</p>',
       '<p>who=-;id=6</p>',
     ])
+  })
+
+  it('overlapping requests: a server-side useCookie().set() stays in its own request', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const handler = ENTRIES[entry]()
+    const req = (id: string, delay: number) => new Request('http://x/set', { headers: { cookie: `${c('id', id)}; ${c('d', delay)}` } })
+    const bodies = await Promise.all([req('1', 25), req('2', 0), req('3', 10)].map(async (r) => bodyOf(await (await handler(r)).text())))
+    expect(bodies).toEqual(['<p>who=set-by-1;id=1</p>', '<p>who=set-by-2;id=2</p>', '<p>who=set-by-3;id=3</p>'])
   })
 
   it('overlapping requests: currentRequest() is the request the render serves', async () => {

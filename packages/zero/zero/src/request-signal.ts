@@ -34,9 +34,10 @@ const REGISTRY = 'zero-request-signals'
  */
 export function requestScopedSignal<T>(key: string, base: Signal<T>): Signal<T> {
   const current = (): Signal<T> => {
-    const map = (globalThis as { __PYREON_REQUEST_REGISTRY__?: RegistryResolver }).__PYREON_REQUEST_REGISTRY__?.(
-      REGISTRY,
-    )
+    // `typeof`, not truthiness: in a browser, page markup with
+    // `id="__PYREON_REQUEST_REGISTRY__"` makes that global an element.
+    const resolve: unknown = (globalThis as { __PYREON_REQUEST_REGISTRY__?: unknown }).__PYREON_REQUEST_REGISTRY__
+    const map = typeof resolve === 'function' ? (resolve as RegistryResolver)(REGISTRY) : undefined
     if (map === undefined) return base
     let own = map.get(key) as Signal<T> | undefined
     if (own === undefined) {

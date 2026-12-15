@@ -100,7 +100,8 @@ function getCookieString(): string {
   // Asked even when an accessor answers: read during a page render, it marks
   // the request per-visitor, so a page built from a visitor's cookies is
   // never stored by ISR or a shared cache and served to someone else.
-  const request = (globalThis as { __PYREON_CURRENT_REQUEST__?: CurrentRequestReader }).__PYREON_CURRENT_REQUEST__?.()
+  const read: unknown = (globalThis as { __PYREON_CURRENT_REQUEST__?: unknown }).__PYREON_CURRENT_REQUEST__
+  const request = typeof read === 'function' ? (read as CurrentRequestReader)() : undefined
   if (serverCookieSource !== null) return serverCookieSource() ?? ''
 
   return request?.headers.get('cookie') ?? ''

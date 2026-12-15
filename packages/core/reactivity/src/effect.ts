@@ -192,7 +192,10 @@ export const _errorHandler: (err: unknown) => void = (err) => {
   // 2. Global telemetry bridge (installed by @pyreon/core's
   //    registerErrorHandler). Forwards effect errors into reportError so
   //    Sentry/Datadog wiring captures them alongside component errors.
-  _errorBridge.__pyreon_report_error__?.(err, 'effect')
+  // `typeof`: page markup (`id="__pyreon_report_error__"`) is a truthy named
+  // global in a browser, and calling it would throw out of the error path.
+  const bridge = _errorBridge.__pyreon_report_error__
+  if (typeof bridge === 'function') bridge(err, 'effect')
 }
 
 export function setErrorHandler(fn: (err: unknown) => void): void {

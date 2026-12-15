@@ -104,3 +104,19 @@ describe.each(Object.keys(ENTRIES) as Entry[])('%s', (entry) => {
     expect([theme(), resolvedTheme(), localeSignal()]).toEqual(['system', 'dark', 'de'])
   })
 })
+
+describe('page markup in the registry slot', () => {
+  it('a non-function `__PYREON_REQUEST_REGISTRY__` (a named element in a browser) is no request: the module signals answer', () => {
+    const host = globalThis as { __PYREON_REQUEST_REGISTRY__?: unknown }
+    const saved = host.__PYREON_REQUEST_REGISTRY__
+    host.__PYREON_REQUEST_REGISTRY__ = { id: '__PYREON_REQUEST_REGISTRY__' }
+    try {
+      expect(() => setTheme('dark')).not.toThrow()
+      expect(theme()).toBe('dark')
+      expect(() => setLocale('de', i18n)).not.toThrow()
+      expect(localeSignal()).toBe('de')
+    } finally {
+      host.__PYREON_REQUEST_REGISTRY__ = saved
+    }
+  })
+})
