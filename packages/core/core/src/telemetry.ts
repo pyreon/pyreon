@@ -67,6 +67,7 @@ interface Registration {
   readonly handler: ErrorHandler
   readonly owner: { add(fn: () => void): void } | null
 }
+
 let _errorHandlers: Registration[] = []
 
 /**
@@ -140,6 +141,7 @@ export function reportError(ctx: ErrorContext): void {
 interface PyreonErrorBridge {
   __pyreon_report_error__?: (err: unknown, phase: 'effect') => void
 }
+
 const _bridgeHost = globalThis as PyreonErrorBridge
 
 function _installReactivityBridge(): void {

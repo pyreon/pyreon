@@ -5,9 +5,11 @@ import { h, registerErrorHandler } from '@pyreon/core'
 import { resolvedTheme, setSSRThemeDefault } from '../../theme'
 
 const hits = ((globalThis as { __lazyStartupHits__?: string[] }).__lazyStartupHits__ ??= [])
+
 export const off = registerErrorHandler((ctx) => {
   hits.push('a:' + ctx.component)
 })
+
 setSSRThemeDefault('dark')
 
 export default function Page() {
