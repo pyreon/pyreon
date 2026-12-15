@@ -485,9 +485,9 @@
    "href": "/products/hotkeys",
    "pitch": "Scoped keyboard shortcuts with modifier keys and conflict detection, unregistered when their component unmounts.",
    "proof": {
-    "stat": "1.7–7.5×",
-    "label": "faster dispatch than tinykeys, hotkeys-js and mousetrap",
-    "condition": "one run, overnight pass, bun",
+    "stat": "1",
+    "label": "`Map` lookup for a key that is not a shortcut, however many are registered",
+    "condition": "bindings are bucketed by key",
     "source": "00-brief/BENCHMARKS-2026-11-05.md §10 hotkeys"
    }
   },

@@ -17,7 +17,7 @@
    },
    {
     "key": "CSS engine",
-    "value": "won 4 of 4 timed ops vs Emotion and goober<small>Overnight run, one run, bun.</small>"
+    "value": "won 4 of 4 timed ops vs Emotion and goober<small>Runtime engines only. Overnight run, one run, bun.</small>"
    },
    {
     "key": "dark mode",
@@ -248,10 +248,10 @@
   "cta": "Read the styling guide"
  },
  "benchmarks": {
-  "rival": "vs Emotion, goober, styled-components · bun (JavaScriptCore)",
+  "rival": "vs Emotion, goober · bun (JavaScriptCore)",
   "run": "overnight run, one run",
-  "h": "The fastest CSS-in-JS engine we measured, on all four operations.",
-  "p": "styler is the engine under every rocketstyle component. Static styles resolve once; repeats hit a hash-keyed dedup cache, and SSR collection inserts each rule in constant time. styled-components appears only in SSR collect, where its figure includes a React render pass.",
+  "h": "Ahead of Emotion and goober on all four operations.",
+  "p": "styler is the engine under every rocketstyle component. Static styles resolve once; repeats hit a hash-keyed dedup cache, and SSR collection inserts each rule in constant time. These are runtime engines: Tailwind, vanilla-extract and StyleX do this work at build time and are faster when a style takes a new value on every render. Emotion ran with its default vendor prefixer on, which the others do not have.",
   "rows": [
    {
     "op": "warm dedup (repeat identical CSS)",
@@ -275,7 +275,7 @@
     "rival": null,
     "unit": "x",
     "verdict": "win",
-    "label": "3.56× / 3.99× / 2.30× vs Emotion / goober / styled-components"
+    "label": "3.56× vs Emotion · 3.99× vs goober"
    },
    {
     "op": "cold insert (fresh sheet)",
@@ -300,8 +300,8 @@
    "source": "BENCHMARKS.md 2026-11-05 §9 and §12 (styler row), overnight run, one run"
   },
   {
-   "stat": "2.3×",
-   "label": "faster than styled-components at collecting styles for server rendering (its figure includes a React render pass)",
+   "stat": "3.6×",
+   "label": "faster than Emotion at collecting styles for server rendering",
    "source": "BENCHMARKS.md 2026-11-05 §9 Styler (SSR collect), overnight run, one run"
   }
  ],

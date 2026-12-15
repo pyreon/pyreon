@@ -483,11 +483,14 @@ Reproduce: `bun run bench:reactivity` (add `--runtime node` for V8)
 - At **50 and 200 routes** Pyreon averages **1.00× / 1.03×** of the fastest
   (Pyreon and radix3 trade first place; the average row has no confidence
   interval, so this is a tie) — ahead of find-my-way (1.13–1.14×), Hono (3.3×),
-  Next.js path-to-regexp (2.8–10.6×), TanStack Router (7.7–8.3×), Vue Router
-  (7.7–19×) and React Router (885–3,763×). Per row, Pyreon wins the catch-all
-  miss and trails radix3 or find-my-way on static, dynamic, nested-dynamic and
-  splat matches by 1.2–1.4×, and on nested static by about 2× (21 vs 10ns).
+  Next.js path-to-regexp (2.8–10.6×) and Vue Router (7.7–19×). Per row, Pyreon
+  wins the catch-all miss and trails radix3 or find-my-way on static, dynamic,
+  nested-dynamic and splat matches by 1.2–1.4×, and on nested static by about 2×
+  (21 vs 10ns).
 - At **10 routes Hono leads** (Pyreon 1.91× of best); Hono wins 6 of 7 rows.
+- **React Router and TanStack Router figures are withdrawn.** The bench timed
+  both doing work that their apps do once, not on every match. The bench is
+  fixed; the numbers return when two quiet runs agree.
 
 Reproduce: `bun run bench:router`
 
@@ -495,10 +498,11 @@ Reproduce: `bun run bench:router`
 
 - **`@pyreon/head` vs Unhead** (overnight run): serialize 1.22–1.50× faster at
   5/20/50 tags.
-- **Styler vs Emotion / goober / styled-components** (overnight run): fastest on
-  all four ops — cold insert 3.38× / 3.59×; warm dedup 6.34× / 3.81×; dynamic
-  resolve 5.26× / 2.17×; SSR collect 3.56× / 3.99× / 2.30× (styled-components
-  includes a React render pass).
+- **Styler vs Emotion / goober** (overnight run): ahead on all four ops — cold
+  insert 3.38× / 3.59×; warm dedup 6.34× / 3.81×; dynamic resolve 5.26× / 2.17×;
+  SSR collect 3.56× / 3.99×. These are runtime engines, and Emotion ran with its
+  vendor prefixer on. Tailwind, vanilla-extract and StyleX work at build time and
+  are faster when a style takes a new value on every render.
 - **`@pyreon/validate`** (multi-schema workload re-measured 2026-12-09, two
   runs, against interpreted Zod, Valibot and ArkType 3, every library's issues
   read): fastest in both runs on 8 of the 12 cells. Two cells tie in both runs
@@ -535,16 +539,16 @@ meaningful but their absolute times are not browser-representative.
 | `@pyreon/i18n` | i18next | `t` 12.0×, interpolation 5.1×, plural 3.6×, number 3.1×, date 2.7× faster. |
 | `@pyreon/permissions` | CASL | Fair resolver race 1.3–1.9× faster; exact deny 🤝 tie. Memo-hit rows are a cache read, not a resolver race, and are not claimed. |
 | `@pyreon/http` | ky / ofetch / redaxios / axios | A plain GET is 1.17× faster than ofetch; POST 1.3× and query params 2.4× faster than ofetch; 4.9–21× faster than ky, 1.8–1.9× than redaxios, 9–56× than axios. Creating a client ties redaxios and ofetch; the 5s-timeout GET and middleware tie ofetch. |
-| `@pyreon/hotkeys` | tinykeys / hotkeys-js / mousetrap | Dispatch hit 1.7–7.5×, miss 6–118× faster; register + teardown 1.17× faster than tinykeys. |
-| `@pyreon/url-state` | nuqs | Booleans 1.8×, arrays 1.2–2.1×, float 1.7× faster. **Loss:** integer parse 1.1× slower (nuqs uses a cheaper integer parser). |
-| `@pyreon/form` | @tanstack/form-core | Headless store: update 62×, reset 4.8× faster; setup 🤝 tie. |
+| `@pyreon/hotkeys` | tinykeys / hotkeys-js / mousetrap | Register + teardown 1.17× faster than tinykeys. Dispatch figures are withdrawn: the bench sent hotkeys-js key presses without releases. |
+| `@pyreon/url-state` | nuqs | Booleans 1.8×, arrays 1.2–2.1× faster. **Loss:** integer parse 1.1× slower (nuqs uses a cheaper integer parser). |
+| `@pyreon/form` | @tanstack/form-core | Headless store: reset 4.8× faster; setup 🤝 tie. A field write is 62× cheaper, but not for equal work: TanStack also updates field meta and validates. |
 | `@pyreon/query` ⚠ | @tanstack/react-query | Same query-core underneath. Data change → DOM 5.6× faster with 8× less derivation work; mount 1.2× faster. |
 | `@pyreon/virtual` ⚠ | @tanstack/react-virtual | Scroll → DOM 1.4× faster; mount 1.1× slower here, but 1.15× **faster** in real Chromium. |
 | `@pyreon/table` ⚠ | @tanstack/react-table | Against naive rows: single-cell update 13–18×, replace 1.5×, sort 1.7–1.8× faster. Against memoized rows: single-cell update 1.6× faster at 100 rows, replace 1.4–1.5× faster. **Losses here:** mount 1.3× slower at 1,000 rows, single-cell update 1.2× slower than memoized rows at 1,000, sort 1.3× slower than memoized rows at 100. In real Chromium mount ties or wins (above). |
 | `@pyreon/toast` | react-hot-toast / sonner | Headless 2.5–3.8×; ⚠ create/update/dismiss → DOM 21–31×. Sonner is excluded from the commit rows (it does not render in happy-dom). |
 | `@pyreon/rx` | plain computed / Solid / RxJS | `pipe()` fuses N nodes into one. Per op, filter/map/sum are level with or ahead of a hand-written computed; `pipe` of three stages and `sortBy` read 1.03× a hand computed, but the harness prints no confidence interval, so there is no verdict. |
 | `@pyreon/dnd` ⚠ | raw pragmatic-drag-and-drop | Row-enter fan-out 20× (selector vs naive); mount/unmount 🤝 tie; dispatch adds 5ns. |
-| `@pyreon/hooks` | Solid / Preact counters | Counter 1.27× / 1.47× faster. |
+| `@pyreon/hooks` | the raw signal | Wrapper cost 0–6%. |
 | `@pyreon/validation` | raw zod / valibot / arktype | Wrapper tax of −24 to +436ns over the raw library (largest on ArkType invalid). |
 
 Reproduce: `cd packages/fundamentals/<pkg> && NODE_ENV=production bun bench/<file>.ts`

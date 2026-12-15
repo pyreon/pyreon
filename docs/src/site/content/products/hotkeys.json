@@ -20,8 +20,8 @@
     "value": "one `Map` lookup<small>However many shortcuts are registered.</small>"
    },
    {
-    "key": "vs tinykeys, hotkeys-js, mousetrap",
-    "value": "misses 6.0–118× faster<small>One run, bun/JavaScriptCore, 12 and 48 bindings.</small>"
+    "key": "text fields",
+    "value": "skipped while typing<small>Turn a shortcut on inside inputs when you want it there.</small>"
    },
    {
     "key": "iOS and Android",
@@ -31,14 +31,14 @@
  },
  "proof": [
   {
-   "stat": "6–118×",
-   "label": "faster than tinykeys, hotkeys-js and mousetrap on a key that is not a shortcut (12 and 48 bindings, one run)",
-   "source": "BENCHMARKS.md §10, hotkeys row: miss 6.0–118× · overnight run, one run, bun/JavaScriptCore"
+   "stat": "1",
+   "label": "`Map` lookup for a key that is not a shortcut, with 12 bindings or 48",
+   "source": "packages/fundamentals/hotkeys/src (bindings are bucketed by key)"
   },
   {
-   "stat": "1.7–7.5×",
-   "label": "faster dispatch when the key is a shortcut",
-   "source": "BENCHMARKS.md §10, hotkeys row · vs tinykeys, hotkeys-js, mousetrap"
+   "stat": "1.17×",
+   "label": "faster to register and remove a shortcut than tinykeys",
+   "source": "BENCHMARKS.md §10, hotkeys row · overnight run, one run, bun/JavaScriptCore"
   },
   {
    "stat": "1",
@@ -237,7 +237,7 @@
   },
   {
    "q": "How fast is it?",
-   "a": "Against tinykeys, hotkeys-js and mousetrap: dispatch on a hit 1.7–7.5×, a miss 6.0–118× with 12 and 48 bindings, register plus teardown 1.17× vs tinykeys and 9–14× vs the other two. One run, bun, author-run; the record lists no loss."
+   "a": "A key that is not a shortcut costs one `Map` lookup, however many shortcuts you register, so typing stays cheap. Registering and removing one is 1.17× faster than tinykeys (one run, bun, author-run). We publish no dispatch ratios right now: our bench timed hotkeys-js without key releases, which kept most of its shortcuts from firing. It is fixed, and the numbers return after two runs."
   },
   {
    "q": "Do I need to clean up?",
@@ -272,27 +272,11 @@
   "cta": "Read the hotkeys guide"
  },
  "benchmarks": {
-  "rival": "vs tinykeys 4, hotkeys-js 4, mousetrap 1.6 · bun/JavaScriptCore, 12 and 48 bindings",
+  "rival": "vs tinykeys 4 · bun/JavaScriptCore, 12 and 48 bindings",
   "run": "overnight run, one run",
-  "h": "A key that is not a shortcut: up to 118× cheaper.",
-  "p": "Most keypresses are typing, not shortcuts, so the miss path is the one that runs all day. Pyreon buckets shortcuts by key; a miss is one lookup. Ranges cover the three rivals and both binding counts. No loss or tie is recorded.",
+  "h": "A key that is not a shortcut costs one lookup.",
+  "p": "Most keypresses are typing, not shortcuts, so the miss path is the one that runs all day. Pyreon buckets shortcuts by key; a miss is one `Map` lookup, however many you register. We withdrew our dispatch ratios: the bench sent hotkeys-js key presses without releases, so most of its shortcuts never fired. The bench is fixed, and the numbers return after two runs.",
   "rows": [
-   {
-    "op": "dispatch, key is not a shortcut",
-    "pyreon": null,
-    "rival": null,
-    "unit": "x",
-    "verdict": "win",
-    "label": "6.0–118×"
-   },
-   {
-    "op": "dispatch, key is a shortcut",
-    "pyreon": null,
-    "rival": null,
-    "unit": "x",
-    "verdict": "win",
-    "label": "1.7–7.5×"
-   },
    {
     "op": "register + teardown vs tinykeys",
     "pyreon": null,
@@ -300,14 +284,6 @@
     "unit": "x",
     "verdict": "win",
     "label": "1.17×"
-   },
-   {
-    "op": "register + teardown vs hotkeys-js, mousetrap",
-    "pyreon": null,
-    "rival": null,
-    "unit": "x",
-    "verdict": "win",
-    "label": "9–14×"
    }
   ]
  },

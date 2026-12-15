@@ -3600,7 +3600,7 @@
    "pitch": "content/hooks.json#hero",
    "demo": "content/hooks.json#demo",
    "bench": "content/hooks.json#benchmarks",
-   "benchNote": "Small head-to-head (§10): counter 1.27× / 1.47× vs Solid / Preact counters, overnight run.",
+   "benchNote": "Wrapper cost only (§10): 0–6% over the raw signal, overnight run. The cross-library counter row is withdrawn.",
    "comingFrom": {
     "lib": "react-use",
     "ref": "content/hooks.json#comingFrom[0]"

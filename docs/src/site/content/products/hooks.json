@@ -273,10 +273,10 @@
   "cta": "Read the hooks guide"
  },
  "benchmarks": {
-  "rival": "vs Solid and Preact counters · bun/JavaScriptCore",
+  "rival": "vs the raw Pyreon signal each hook wraps · bun/JavaScriptCore",
   "run": "overnight run, one run",
-  "h": "A faster counter than Solid's or Preact's. The hook layer costs 0–6%.",
-  "p": "`useCounter` increments 1.27× faster than a Solid signal counter and 1.47× faster than a Preact Signals one, and the wrapper measures 0–6% over the raw signal it returns. Synthetic, author-run, one overnight run under bun.",
+  "h": "The hook layer costs 0–6%.",
+  "p": "`useCounter` and `useToggle` measure 0–6% over the signal they return, so reach for the hook and skip writing it again. There is no cross-library row: comparing counters compares the signals underneath, and those have their own rows on the reactivity page, losses included.",
   "rows": [
    {
     "op": "hook overhead vs a raw signal",
@@ -285,22 +285,6 @@
     "unit": "",
     "verdict": "info",
     "label": "0–6%"
-   },
-   {
-    "op": "counter vs Solid createSignal",
-    "pyreon": null,
-    "rival": null,
-    "unit": "x",
-    "verdict": "win",
-    "label": "1.27× faster (one run)"
-   },
-   {
-    "op": "counter vs Preact Signals",
-    "pyreon": null,
-    "rival": null,
-    "unit": "x",
-    "verdict": "win",
-    "label": "1.47× faster (one run)"
    }
   ]
  },

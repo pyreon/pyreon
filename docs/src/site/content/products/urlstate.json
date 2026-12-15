@@ -220,7 +220,7 @@
   },
   {
    "q": "Is it faster than nuqs?",
-   "a": "On parsing, mostly: boolean 1.8×, array parse 2.1×, array serialize 1.2×, float 1.7×. Integer parse is 1.1× slower (8.1 vs 7.0 ns), and string, number serialize and round-trip tie. One run, bun, nanoseconds either way."
+   "a": "On parsing, mostly: boolean 1.8×, array parse 2.1×, array serialize 1.2×. Integer parse is 1.1× slower (8.1 vs 7.0 ns), and string, number serialize and round-trip tie. One run, bun, nanoseconds either way."
   },
   {
    "q": "Do I need a router?",
@@ -258,7 +258,7 @@
   "rival": "vs nuqs 2.10.2 parsers · bun/JavaScriptCore",
   "run": "overnight run, one run",
   "h": "Array parsing 2.1× faster than nuqs.",
-  "p": "The codec work that runs on every read and write: parse the param, serialize it back. Wins on booleans, floats and arrays; integer parse is a nanosecond behind; three rows tie.",
+  "p": "The codec work that runs on every read and write: parse the param, serialize it back. Wins on booleans and arrays; integer parse is a nanosecond behind; three rows tie.",
   "rows": [
    {
     "op": "array parse",
@@ -275,14 +275,6 @@
     "unit": "x",
     "verdict": "win",
     "label": "1.8×"
-   },
-   {
-    "op": "float",
-    "pyreon": null,
-    "rival": null,
-    "unit": "x",
-    "verdict": "win",
-    "label": "1.7×"
    },
    {
     "op": "array serialize",
