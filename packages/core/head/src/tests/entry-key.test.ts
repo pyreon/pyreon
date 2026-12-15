@@ -226,7 +226,7 @@ describe('client sync: a tag with no props or no children', () => {
     function Page(): VNode {
       useHead({
         noscript: [{ children: 'enable js' }],
-        script: [{ src: '/after.js' }],
+        link: [{ rel: 'preload', href: '/after.js', as: 'script' }],
       })
 
       return h('i', null)
@@ -234,7 +234,7 @@ describe('client sync: a tag with no props or no children', () => {
     const container = document.createElement('div')
     const unmount = mount(h(HeadProvider, { context: createHeadContext() }, h(Page, null)), container)
     expect(document.head.querySelector('noscript')?.textContent).toBe('enable js')
-    expect(document.head.querySelector('script[src="/after.js"]')).not.toBeNull()
+    expect(document.head.querySelector('link[href="/after.js"]')).not.toBeNull()
     unmount()
   })
 
@@ -245,7 +245,8 @@ describe('client sync: a tag with no props or no children', () => {
         title: `t${n()}`,
         meta: [{ name: 'description', content: 'd' }],
         link: [{ rel: 'icon', href: '/i.png' }],
-        script: [{ src: '/a.js' }],
+        // A non-JavaScript type: the DOM does not fetch it.
+        script: [{ src: '/a.js', type: 'text/plain' }],
         noscript: [{ children: 'ns' }],
       }))
 

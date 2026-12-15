@@ -4,11 +4,14 @@ import type { HeadEntry, HeadTag, UseHeadInput } from './context'
 import { HeadContext } from './context'
 import { syncDom } from './dom'
 
-/** Cast a strict tag interface to the internal props format, stripping undefined values */
+/**
+ * Cast a strict tag interface to the internal props format, stripping
+ * undefined values and the entry's `key` (a dedupe identity, never an attribute).
+ */
 function toProps(obj: Record<string, string | undefined>): Record<string, string> {
   const result: Record<string, string> = {}
   for (const [k, v] of Object.entries(obj)) {
-    if (v !== undefined) result[k] = v
+    if (v !== undefined && k !== 'key') result[k] = v
   }
   return result
 }
@@ -19,7 +22,7 @@ function toProps(obj: Record<string, string | undefined>): Record<string, string
  * never equals a derived one (`script-0`, a meta `name`, a script `src`).
  */
 function explicitKey(tag: string, key: string | undefined): string | undefined {
-  return key === undefined || key === '' ? undefined : `key:${tag}:${key}`
+  return key ? `key:${tag}:${key}` : undefined
 }
 
 function buildEntry(o: UseHeadInput): HeadEntry {
@@ -36,35 +39,32 @@ function buildEntry(o: UseHeadInput): HeadEntry {
   //
   // An explicit `key` replaces all of that: it is the entry's identity for
   // its tag kind (two components' inline scripts with different keys are
-  // both kept), and it is taken off the props so it is never written out.
+  // both kept), does not count as a use of the name, and `toProps` leaves it
+  // out so it is never written out.
   const metaUses = new Map<string, number>()
-  o.meta?.forEach((meta, i) => {
-    const { key, ...m } = meta
-    const props = toProps(m as Record<string, string | undefined>)
-    const own = explicitKey('meta', key)
-    if (own !== undefined) {
-      tags.push({ tag: 'meta', key: own, props })
-      return
-    }
+  o.meta?.forEach((m, i) => {
     const named = m.name ?? m.property
     const base =
       named === undefined ? `meta-${i}` : m.media !== undefined ? `${named}|${m.media}` : named
     const n = metaUses.get(base) ?? 0
-    metaUses.set(base, n + 1)
-    tags.push({ tag: 'meta', key: n === 0 ? base : `${base}#${n}`, props })
+    if (!m.key) metaUses.set(base, n + 1)
+    tags.push({
+      tag: 'meta',
+      key: explicitKey('meta', m.key) ?? (n === 0 ? base : `${base}#${n}`),
+      props: toProps(m as Record<string, string | undefined>),
+    })
   })
-  o.link?.forEach((link, i) => {
-    const { key, ...l } = link
+  o.link?.forEach((l, i) => {
     tags.push({
       tag: 'link',
       key:
-        explicitKey('link', key) ??
+        explicitKey('link', l.key) ??
         (l.href ? `link-${l.rel || ''}-${l.href}` : l.rel ? `link-${l.rel}` : `link-${i}`),
       props: toProps(l as Record<string, string | undefined>),
     })
   })
   o.script?.forEach((s, i) => {
-    const { children, key, ...rest } = s
+    const { children, ...rest } = s
     // Default `<script src=...>` tags to non-blocking: if the script
     // has a `src` AND the author hasn't picked a load strategy
     // explicitly (no `type`, `async`, OR `defer`), add `defer` so the
@@ -84,16 +84,16 @@ function buildEntry(o: UseHeadInput): HeadEntry {
       : rest
     tags.push({
       tag: 'script',
-      key: explicitKey('script', key) ?? s.src ?? `script-${i}`,
+      key: explicitKey('script', s.key) ?? s.src ?? `script-${i}`,
       props: toProps(propsWithDefault as Record<string, string | undefined>),
       ...(children != null ? { children } : {}),
     })
   })
   o.style?.forEach((s, i) => {
-    const { children, key, ...rest } = s
+    const { children, ...rest } = s
     tags.push({
       tag: 'style',
-      key: explicitKey('style', key) ?? `style-${i}`,
+      key: explicitKey('style', s.key) ?? `style-${i}`,
       props: toProps(rest as Record<string, string | undefined>),
       children,
     })
