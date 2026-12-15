@@ -759,7 +759,7 @@ export function transformPlain(
           }
         }
       } else if (p0?.type === 'Identifier') {
-        for (const d of p0.decorators ?? []) walkExpr(d.expression, true)
+        walkDecorators(p0)
         propsVar = p0.name
         declareBinding(p0.name, { kind: 'shadow' })
       } else {
@@ -805,6 +805,11 @@ export function transformPlain(
     exitSeen = savedExit
   }
 
+  /** A node's decorators are expressions evaluated where it is defined. */
+  function walkDecorators(node: N): void {
+    for (const d of node.decorators ?? []) walkExpr(d.expression, true)
+  }
+
   /**
    * The READS inside a binding or assignment pattern — decorators, defaults,
    * computed keys, a member target's object — never the names it binds.
@@ -813,7 +818,7 @@ export function transformPlain(
    */
   function walkParamDefaults(pat: N): void {
     if (!pat) return
-    for (const d of pat.decorators ?? []) walkExpr(d.expression, true)
+    walkDecorators(pat)
     if (pat.type === 'AssignmentPattern') {
       walkExpr(pat.right, true)
       walkParamDefaults(pat.left)
@@ -1315,7 +1320,7 @@ export function transformPlain(
    * fields, abstract members, static blocks).
    */
   function walkClass(cls: N): void {
-    for (const d of cls.decorators ?? []) walkExpr(d.expression, true)
+    walkDecorators(cls)
     if (cls.superClass) walkExpr(cls.superClass, true)
     for (const el of cls.body?.body ?? []) {
       if (el.type === 'StaticBlock') {
@@ -1324,7 +1329,7 @@ export function transformPlain(
         scopes.pop()
         continue
       }
-      for (const d of el.decorators ?? []) walkExpr(d.expression, true)
+      walkDecorators(el)
       if (el.computed && el.key) walkExpr(el.key, true)
       if ((el.type === 'MethodDefinition' || el.type === 'TSAbstractMethodDefinition') && el.value) {
         walkFunction(el.value, null)
