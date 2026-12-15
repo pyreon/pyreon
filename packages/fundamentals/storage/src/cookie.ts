@@ -48,10 +48,12 @@ type CurrentRequestReader = () => { headers: { get(name: string): string | null 
 export function setCookieSource(source: (() => string | null | undefined) | null): void {
   if (source !== null && typeof source !== 'function') {
     throw new TypeError(
-      '[Pyreon] setCookieSource() takes an accessor or null, not a string: one string is shared by every ' +
-        'request in flight, so concurrent renders read each other\'s cookies. Under createHandler, @pyreon/zero ' +
-        'or runWithRequestContext(fn, { request }), remove the call: useCookie reads the current request by itself. ' +
-        'On a custom server, pass an accessor that returns the CURRENT request\'s Cookie header.',
+      process.env.NODE_ENV !== 'production'
+        ? '[Pyreon] setCookieSource() takes an accessor or null, not a string: one string is shared by every ' +
+            "request in flight, so concurrent renders read each other's cookies. Under createHandler, @pyreon/zero " +
+            'or runWithRequestContext(fn, { request }), remove the call: useCookie reads the current request by itself. ' +
+            "On a custom server, pass an accessor that returns the CURRENT request's Cookie header."
+        : '[Pyreon] setCookieSource() takes an accessor or null, not a string',
     )
   }
   serverCookieSource = source
