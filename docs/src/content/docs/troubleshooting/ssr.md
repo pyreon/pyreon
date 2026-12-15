@@ -140,6 +140,18 @@ A module-level `Map` keyed by a user key (`defineStore('cart')`, `useCookie('ses
 
 ---
 
+### A process-wide list a server request appends to
+
+(`registerErrorHandler` called in a component or middleware, #5070): it grows by one per request forever, and every later error runs every earlier visitor's handler. A registration made during a request is tied to the request's owner scope (`_requestOwner()?.add(unregister)`, `core/src/telemetry.ts`), so it ends with the request; one made outside any request stays. Test: `runtime-server/src/tests/request-error-handler.test.ts`.
+
+---
+
+### A `globalThis` bridge recognised by truthiness
+
+In a browser, an element with `id="<name>"` is a truthy named global, so `if (g.__bridge__) return` never installs the bridge and `g.__bridge__?.(…)` throws "not a function". Check `typeof … === 'function'` both where the bridge is installed and where it is called (`__pyreon_report_error__` in `core/telemetry.ts` and `reactivity/effect.ts`; `__PYREON_REQUEST_REGISTRY__` / `__PYREON_CURRENT_REQUEST__` readers). Tests: `core/src/tests/telemetry.test.ts`, `zero/src/tests/request-scoped-theme-locale.test.ts`. The dev-only `__pyreon_count__?.()` sink (about 120 call sites) still reads by optional call.
+
+---
+
 ### A render API that inherits a non-render request frame.
 
 `renderToString` / `renderToStream` inherited ANY active request context, so an email an API route rendered for carol saw the admin's stores, query cache, context and ids (#5031 round 6, G8). A render API inherits only a RENDER frame (`runWithRequestContext`, a page render, a nested render); from a handler frame it opens a fresh request, exactly as with no frame at all. Its styler bag follows the same rule (`withStylerSSRScope` reuses an active bag only inside a render frame). Test: `runtime-server/src/tests/handler-scope.test.ts`.
