@@ -8,6 +8,7 @@
 // silently changes meaning (a schema parse, the value's JSON and its text read the declared one). `nilKind` is the
 // declared side, `writtenNil` the written side, `nilMismatches` the comparison.
 
+import { irSideTable } from './source-location'
 import type { ExprIR, StatementIR, TypeIR } from './types'
 
 /** `undefined` (also absent), `null`, or `either` (a type with both: natively one nil that cannot say which). */
@@ -135,7 +136,7 @@ type LetStatement = Extract<StatementIR, { kind: 'let' }>
  * IR rather than on it: derived facts must not move the module tag (`moduleTag` hashes the IR), which names every
  * synthesized struct. Weak, keyed on one transform's IR, so nothing outlives it.
  */
-export const nilLocalWrites = new WeakMap<LetStatement, ExprIR[]>()
+export const nilLocalWrites = irSideTable(new WeakMap<LetStatement, ExprIR[]>())
 
 /** The `let`s a `return <binding>` of their own function reads, resolved by scope, for the same reason. */
-export const nilLocalsReturned = new WeakSet<LetStatement>()
+export const nilLocalsReturned = irSideTable(new WeakSet<LetStatement>())
