@@ -142,7 +142,13 @@ A module-level `Map` keyed by a user key (`defineStore('cart')`, `useCookie('ses
 
 ### A process-wide list a server request appends to
 
-(`registerErrorHandler` called in a component or middleware, #5070): it grows by one per request forever, and every later error runs every earlier visitor's handler. A registration made during a request is tied to the request's owner scope (`_requestOwner()?.add(unregister)`, `core/src/telemetry.ts`), so it ends with the request; one made outside any request stays. Test: `runtime-server/src/tests/request-error-handler.test.ts`.
+(`registerErrorHandler` called in a component or middleware, #5070): it grows by one per request forever, and every later error runs every earlier visitor's handler. Each registration is its own RECORD `{ handler, owner }` (`core/src/telemetry.ts`). `owner` is the request's owner scope (`_requestOwner()`), and `owner.add(unregister)` removes the record when the request ends (at once if it already ended). Unregister removes the record, never "every record with this function": the same function registered at startup and during a request is two registrations (class A). A request's records hear only that request's errors. Test: `runtime-server/src/tests/request-error-handler.test.ts`.
+
+---
+
+### A module first loaded during a request runs its top-level code in that request.
+
+On Node, a dynamic `import()` evaluates the module inside the importer's async context. So a lazily loaded layout's top-level `registerErrorHandler` / `setSSRThemeDefault` was treated as per-request: tied to the first request that reached the route, gone or invisible for every later one. Every framework point that first loads app modules while serving goes through ONE seam: `_loadOutsideRequest` (`runtime-server/src/request-scope.ts`, `AsyncLocalStorage.exit`), published as `__PYREON_LOAD_OUTSIDE_REQUEST__` for client-safe callers (router `preloadComponents`, zero's `loadOutsideRequest`). A new load point (a lazy chunk, a manifest of `() => import()` thunks) calls it; never fix a single consumer instead. Bun does not reproduce the inheritance; vitest (Node) does. Test: `zero/src/tests/request-scoped-theme-locale.test.ts` ("a lazily loaded route module…").
 
 ---
 
