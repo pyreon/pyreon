@@ -276,6 +276,12 @@ struct P<'a> {
     read_override_depth: i32,
     /// > 0 inside a `const enum` initializer: a call there is a type error.
     constant_context: i32,
+    /// > 0 inside a `declare` namespace / module / global (enums there are constant).
+    ambient: i32,
+    /// Reads rewritten so far (a decorator that gained one may need parentheses).
+    rewrites: u32,
+    /// Per entered body: merged namespace exports (`n:Name`) and enum members (`e:Name`).
+    merged_stack: Vec<FxHashMap<String, FxHashSet<String>>>,
     destructure_seq: u32,
     split_props_used: bool,
     split_props_name: String,
@@ -405,6 +411,7 @@ impl<'a> P<'a> {
             Bind::State | Bind::Store | Bind::Derived | Bind::ImportedState => {
                 self.ms.append_left(span_end, "()".to_string());
                 self.record_read(name);
+                self.rewrites += 1;
             }
             Bind::Prop {
                 props_var,
@@ -418,6 +425,7 @@ impl<'a> P<'a> {
                 };
                 self.ms.overwrite(span_start, span_end, text);
                 self.record_read(name);
+                self.rewrites += 1;
             }
             Bind::Shadow => {}
         }
@@ -576,11 +584,11 @@ fn collect_declaration_names(decl: &Declaration, into: &mut FxHashSet<String>) {
 /// Mirrors the JS `hoistScan`'s exact key-driven descent: statement
 /// containers only (body/consequent/alternate/block/handler/finalizer/cases)
 /// — never into expressions, never into nested functions.
-fn hoist_scan(body: &FunctionBody, into: &mut FxHashSet<String>) {
+fn hoist_scan<'s, 'a: 's>(stmts: impl IntoIterator<Item = &'s Statement<'a>>, into: &mut FxHashSet<String>) {
     fn visit(s: &Statement, into: &mut FxHashSet<String>) {
         match s {
             Statement::FunctionDeclaration(f) => {
-                if let Some(id) = &f.id {
+                if let (Some(id), FunctionType::FunctionDeclaration) = (&f.id, f.r#type) {
                     into.insert(id.name.to_string());
                 }
                 // do not descend into nested functions
@@ -634,9 +642,80 @@ fn hoist_scan(body: &FunctionBody, into: &mut FxHashSet<String>) {
             _ => {}
         }
     }
-    for s in &body.statements {
+    for s in stmts {
         visit(s, into);
     }
+}
+
+/// The declaration a body-level statement introduces (`export` unwrapped).
+fn body_declaration<'s, 'a>(s: &'s Statement<'a>) -> Option<&'s Declaration<'a>> {
+    match s {
+        Statement::ExportDeclaration(e) => Some(&e.declaration),
+        _ => s.as_declaration(),
+    }
+}
+
+/// A namespace's own statements (the innermost block of `A.B.C`).
+fn namespace_block<'s, 'a>(ns: &'s TSNamespaceDeclaration<'a>) -> &'s TSModuleBlock<'a> {
+    match &ns.body {
+        TSNamespaceDeclarationBody::TSNamespaceDeclaration(inner) => namespace_block(inner),
+        TSNamespaceDeclarationBody::TSModuleBlock(b) => b,
+    }
+}
+
+/// TypeScript's rule (mirror of JS `instantiated`): a namespace holding only
+/// types, const enums and type-only namespaces creates no value.
+fn instantiated(ns: &TSNamespaceDeclaration) -> bool {
+    namespace_block(ns).body.iter().any(|st| {
+        !matches!(
+            body_declaration(st),
+            Some(Declaration::TSTypeAliasDeclaration(_) | Declaration::TSInterfaceDeclaration(_))
+        ) && !matches!(body_declaration(st), Some(Declaration::TSEnumDeclaration(e)) if e.r#const)
+            && !matches!(body_declaration(st), Some(Declaration::TSNamespaceDeclaration(n)) if !instantiated(n))
+    })
+}
+
+/// The value names a namespace body exports (mirror of JS `exportedNames`).
+fn exported_names(ns: &TSNamespaceDeclaration, out: &mut FxHashSet<String>) {
+    for st in &namespace_block(ns).body {
+        let Statement::ExportDeclaration(e) = st else { continue };
+        match &e.declaration {
+            Declaration::VariableDeclaration(v) => {
+                for d in &v.declarations {
+                    collect_pattern_names(&d.id, out);
+                }
+            }
+            Declaration::FunctionDeclaration(f) if f.r#type == FunctionType::FunctionDeclaration => {
+                if let Some(id) = &f.id {
+                    out.insert(id.name.to_string());
+                }
+            }
+            Declaration::ClassDeclaration(c) => {
+                if let Some(id) = &c.id {
+                    out.insert(id.name.to_string());
+                }
+            }
+            Declaration::TSEnumDeclaration(en) => {
+                out.insert(en.id.name.to_string());
+            }
+            Declaration::TSNamespaceDeclaration(n) if instantiated(n) => {
+                out.insert(n.id.name.to_string());
+            }
+            _ => {}
+        }
+    }
+}
+
+fn enum_members(decl: &TSEnumDeclaration) -> FxHashSet<String> {
+    decl.body
+        .members
+        .iter()
+        .filter_map(|m| match &m.id {
+            TSEnumMemberName::Identifier(id) => Some(id.name.to_string()),
+            TSEnumMemberName::String(l) | TSEnumMemberName::ComputedString(l) => l.value.as_str().map(|v| v.to_string()),
+            TSEnumMemberName::ComputedTemplateString(_) => None,
+        })
+        .collect()
 }
 
 // ─── Query visitors (Visit-trait walks mirroring the JS generic walks) ─────
@@ -1115,14 +1194,81 @@ impl<'a> P<'a> {
         }
     }
 
+    /// Mirror of JS `walkDecorators`: a rewritten member chain is parenthesized.
     fn walk_decorators(&mut self, decorators: &oxc_allocator::Vec<'a, Decorator<'a>>) {
         for d in decorators {
-            self.walk_expr(&d.expression, true);
+            let e = &d.expression;
+            let before = self.rewrites;
+            self.walk_expr(e, true);
+            let bare = match e {
+                Expression::Identifier(_) | Expression::ParenthesizedExpression(_) => true,
+                Expression::CallExpression(c) => matches!(c.callee, Expression::Identifier(_)),
+                _ => false,
+            };
+            if self.rewrites > before && !bare {
+                let sp = e.span();
+                self.ms.append_right(sp.start, "(".to_string());
+                self.ms.append_left(sp.end, ")".to_string());
+            }
         }
     }
 
+    /// Mirror of JS `enterBody`: declare everything a body binds before any of
+    /// it runs, and record the merged namespace exports and enum members
+    /// visible inside a same-named declaration. The caller pops `merged_stack`.
+    fn enter_body<'s>(
+        &mut self,
+        stmts: impl IntoIterator<Item = &'s Statement<'a>> + Clone,
+        var_scope: bool,
+    ) -> FxHashSet<String>
+    where
+        'a: 's,
+    {
+        let mut names = FxHashSet::default();
+        if var_scope {
+            hoist_scan(stmts.clone(), &mut names);
+        }
+        let mut merged: FxHashMap<String, FxHashSet<String>> = FxHashMap::default();
+        for st in stmts {
+            match body_declaration(st) {
+                Some(Declaration::FunctionDeclaration(f)) if f.r#type == FunctionType::FunctionDeclaration => {
+                    if let Some(id) = &f.id {
+                        names.insert(id.name.to_string());
+                    }
+                }
+                Some(Declaration::TSEnumDeclaration(e)) => {
+                    names.insert(e.id.name.to_string());
+                    merged.entry(format!("e:{}", e.id.name)).or_default().extend(enum_members(e));
+                }
+                Some(Declaration::TSNamespaceDeclaration(n)) if instantiated(n) => {
+                    names.insert(n.id.name.to_string());
+                    exported_names(n, merged.entry(format!("n:{}", n.id.name)).or_default());
+                }
+                _ => {}
+            }
+        }
+        for n in &names {
+            self.declare_binding(n, Bind::Shadow);
+        }
+        self.merged_stack.push(merged);
+        names
+    }
+
+    /// Mirror of JS `walkBody`: a block-like body in a scope of its own.
+    fn walk_body(&mut self, stmts: &[Statement<'a>], var_scope: bool, pre: Vec<String>) {
+        self.scopes.push(FxHashMap::default());
+        for n in &pre {
+            self.declare_binding(n, Bind::Shadow);
+        }
+        self.enter_body(stmts.iter(), var_scope);
+        for st in stmts {
+            self.walk_stmt(st);
+        }
+        self.merged_stack.pop();
+        self.scopes.pop();
+    }
+
     fn walk_formal_param_defaults(&mut self, param: &FormalParameter<'a>) {
-        self.walk_decorators(&param.decorators);
         if let Some(init) = &param.initializer {
             self.walk_expr(init, true);
         }
@@ -1161,6 +1307,13 @@ impl<'a> P<'a> {
             || contains_jsx_return(&body))
             && !generator;
 
+        // Parameter decorators run where the function is DEFINED, outside its scope.
+        for p in &params.items {
+            self.walk_decorators(&p.decorators);
+        }
+        if let Some(rest) = &params.rest {
+            self.walk_decorators(&rest.decorators);
+        }
         self.func_depth += 1;
         self.scopes.push(FxHashMap::default());
         let saved_cond = self.cond_depth;
@@ -1169,13 +1322,10 @@ impl<'a> P<'a> {
         self.cond_depth = 0;
 
         // Hoisted names shadow before anything in the body runs.
-        let mut hoisted = FxHashSet::default();
-        if let FnBody::Block(b) = &body {
-            hoist_scan(b, &mut hoisted);
-        }
-        for n in &hoisted {
-            self.declare_binding(n, Bind::Shadow);
-        }
+        let hoisted = match &body {
+            FnBody::Block(b) => self.enter_body(b.statements.iter(), true),
+            _ => self.enter_body(std::iter::empty(), true),
+        };
 
         // Params: possibly the props-destructure rewrite; everything else shadows.
         let mut props_var: Option<String> = None;
@@ -1248,7 +1398,6 @@ impl<'a> P<'a> {
                     }
                 }
                 BindingPattern::BindingIdentifier(id) if !has_default => {
-                    self.walk_decorators(&param0.decorators);
                     props_var = Some(id.name.to_string());
                     self.declare_binding(id.name.as_str(), Bind::Shadow);
                 }
@@ -1264,7 +1413,6 @@ impl<'a> P<'a> {
                 self.declare_pattern_as_shadow(&other.pattern);
             }
             if let Some(rest) = &params.rest {
-                self.walk_decorators(&rest.decorators);
                 self.walk_pattern_defaults(&rest.rest.argument);
                 self.declare_pattern_as_shadow(&rest.rest.argument);
             }
@@ -1274,7 +1422,6 @@ impl<'a> P<'a> {
                 self.declare_pattern_as_shadow(&p.pattern);
             }
             if let Some(rest) = &params.rest {
-                self.walk_decorators(&rest.decorators);
                 self.walk_pattern_defaults(&rest.rest.argument);
                 self.declare_pattern_as_shadow(&rest.rest.argument);
             }
@@ -1309,6 +1456,7 @@ impl<'a> P<'a> {
         }
 
         self.fn_stack.pop();
+        self.merged_stack.pop();
         self.scopes.pop();
         self.func_depth -= 1;
         self.cond_depth = saved_cond;
@@ -1496,13 +1644,7 @@ impl<'a> P<'a> {
                     self.exit_seen += 1;
                 }
             }
-            Statement::BlockStatement(b) => {
-                self.scopes.push(FxHashMap::default());
-                for s in &b.body {
-                    self.walk_stmt(s);
-                }
-                self.scopes.pop();
-            }
+            Statement::BlockStatement(b) => self.walk_body(&b.body, false, Vec::new()),
             Statement::ForStatement(f) => {
                 self.scopes.push(FxHashMap::default());
                 if let Some(init) = &f.init {
@@ -1550,6 +1692,7 @@ impl<'a> P<'a> {
                 self.walk_expr(&sw.discriminant, true);
                 self.cond_depth += 1;
                 self.scopes.push(FxHashMap::default());
+                self.enter_body(sw.cases.iter().flat_map(|c| c.consequent.iter()), false);
                 for case in &sw.cases {
                     if let Some(test) = &case.test {
                         self.walk_expr(test, true);
@@ -1558,6 +1701,7 @@ impl<'a> P<'a> {
                         self.walk_stmt(s);
                     }
                 }
+                self.merged_stack.pop();
                 self.scopes.pop();
                 self.cond_depth -= 1;
             }
@@ -1649,31 +1793,30 @@ impl<'a> P<'a> {
     /// `declare module 'x' { … }`: executable code in a block scope of its
     /// own. Only the outermost name of `namespace A.B` is bound (ESTree gives
     /// it as one qualified id).
-    fn walk_module_block(&mut self, block: &TSModuleBlock<'a>) {
-        self.scopes.push(FxHashMap::default());
-        for s in &block.body {
-            self.walk_stmt(s);
+    fn walk_module_block(&mut self, stmts: &[Statement<'a>], declare: bool, pre: Vec<String>) {
+        if declare {
+            self.ambient += 1;
         }
-        self.scopes.pop();
+        self.walk_body(stmts, true, pre);
+        if declare {
+            self.ambient -= 1;
+        }
     }
 
     /// Mirror of JS `walkEnum`.
     fn walk_enum(&mut self, decl: &TSEnumDeclaration<'a>) {
-        self.declare_binding(decl.id.name.as_str(), Bind::Shadow);
         self.scopes.push(FxHashMap::default());
-        for m in &decl.body.members {
-            let name = match &m.id {
-                TSEnumMemberName::Identifier(id) => Some(id.name.to_string()),
-                TSEnumMemberName::String(l) | TSEnumMemberName::ComputedString(l) => {
-                    l.value.as_str().map(|v| v.to_string())
-                }
-                TSEnumMemberName::ComputedTemplateString(_) => None,
-            };
-            if let Some(n) = name {
-                self.declare_binding(&n, Bind::Shadow);
-            }
+        // Every member of every same-named enum here (they merge) is in scope.
+        let members = self
+            .merged_stack
+            .last()
+            .and_then(|m| m.get(&format!("e:{}", decl.id.name)))
+            .cloned()
+            .unwrap_or_else(|| enum_members(decl));
+        for n in &members {
+            self.declare_binding(n, Bind::Shadow);
         }
-        let constant = decl.r#const || decl.declare;
+        let constant = decl.r#const || decl.declare || self.ambient > 0;
         if constant {
             self.constant_context += 1;
         }
@@ -1704,23 +1847,28 @@ impl<'a> P<'a> {
                 }
                 self.walk_class(c);
             }
+            // Mirror of the JS `TSModuleDeclaration` arm: the enclosing body bound
+            // the outermost name (`enter_body`); inside, every segment of `A.B`
+            // and every export of a same-named declaration is in scope.
             Declaration::TSNamespaceDeclaration(ns) => {
-                self.declare_binding(ns.id.name.as_str(), Bind::Shadow);
-                let mut body = &ns.body;
-                loop {
-                    match body {
-                        TSNamespaceDeclarationBody::TSNamespaceDeclaration(inner) => body = &inner.body,
-                        TSNamespaceDeclarationBody::TSModuleBlock(b) => {
-                            self.walk_module_block(b);
-                            break;
-                        }
-                    }
+                let mut pre = Vec::new();
+                let mut inner = &ns.body;
+                while let TSNamespaceDeclarationBody::TSNamespaceDeclaration(n) = inner {
+                    pre.push(n.id.name.to_string());
+                    inner = &n.body;
                 }
+                pre.push(ns.id.name.to_string());
+                if let Some(m) = self.merged_stack.last().and_then(|m| m.get(&format!("n:{}", ns.id.name))) {
+                    pre.extend(m.iter().cloned());
+                }
+                self.walk_module_block(&namespace_block(ns).body, ns.declare, pre);
             }
-            Declaration::TSGlobalDeclaration(g) => self.walk_module_block(&g.body),
+            Declaration::TSGlobalDeclaration(g) => {
+                self.walk_module_block(&g.body.body, g.declare, vec!["global".to_string()])
+            }
             Declaration::TSExternalModuleDeclaration(m) => {
                 if let Some(b) = &m.body {
-                    self.walk_module_block(b);
+                    self.walk_module_block(&b.body, m.declare, Vec::new());
                 }
             }
             Declaration::TSEnumDeclaration(e) => self.walk_enum(e),
@@ -1781,13 +1929,7 @@ impl<'a> P<'a> {
         }
         for el in &cls.body.body {
             match el {
-                ClassElement::StaticBlock(b) => {
-                    self.scopes.push(FxHashMap::default());
-                    for s in &b.body {
-                        self.walk_stmt(s);
-                    }
-                    self.scopes.pop();
-                }
+                ClassElement::StaticBlock(b) => self.walk_body(&b.body, true, Vec::new()),
                 ClassElement::MethodDefinition(m) => {
                     self.walk_decorators(&m.decorators);
                     if m.computed {
@@ -3217,6 +3359,9 @@ pub fn transform_plain(
         read_override: None,
         read_override_depth: -1,
         constant_context: 0,
+        ambient: 0,
+        rewrites: 0,
+        merged_stack: Vec::new(),
         destructure_seq: 0,
         split_props_used: false,
         split_props_name: if module_scope_names.contains("__plainSplitProps") {
@@ -3227,6 +3372,7 @@ pub fn transform_plain(
     };
 
     // ── Run ──
+    p.enter_body(program.body.iter(), true);
     for stmt in &program.body {
         p.walk_stmt(stmt);
     }

@@ -178,6 +178,7 @@ const NAME_KEYS = new Set([
   'superTypeParameters',
   'implements',
   'predicate',
+  'parameters',
 ])
 
 const PATTERN_TYPES = new Set(['ObjectPattern', 'ArrayPattern', 'AssignmentPattern', 'RestElement', 'TSParameterProperty'])
@@ -423,6 +424,12 @@ export function transformPlain(
   let readOverrideDepth = -1
   /** > 0 inside a `const enum` initializer: a call there is a type error. */
   let constantContext = 0
+  /** > 0 inside a \`declare\` namespace / module / global (ambient: enums there are constant). */
+  let ambient = 0
+  /** Reads rewritten so far (a decorator that gained one may need parentheses). */
+  let rewrites = 0
+  /** Per entered body: merged namespace exports (\`n:Name\`) and enum members (\`e:Name\`). */
+  const mergedStack: Array<Map<string, Set<string>>> = []
   const rewriteRead = (node: N): void => {
     const b = lookup(node.name)
     if (!b) return
@@ -442,10 +449,12 @@ export function transformPlain(
     if (b.kind === 'state' || b.kind === 'store' || b.kind === 'derived' || b.kind === 'imported-state') {
       ms.appendLeft(node.end, '()')
       recordRead(node.name)
+      rewrites++
     } else if (b.kind === 'prop') {
       const access = `${b.propsVar}.${b.key}`
       ms.overwrite(node.start, node.end, b.defaultText !== null ? `(${access} ?? ${b.defaultText})` : access)
       recordRead(node.name)
+      rewrites++
     }
   }
 
@@ -509,6 +518,8 @@ export function transformPlain(
         if (s.id?.name) into.add(s.id.name)
         return // do not descend into nested functions
       }
+      // A class's static blocks and a namespace body are scopes of their own.
+      if (s.type === 'ClassDeclaration' || s.type === 'TSModuleDeclaration') return
       if (s.type === 'VariableDeclaration' && s.kind === 'var') {
         for (const d of s.declarations ?? []) collectPatternNames(d.id, into)
       }
@@ -708,6 +719,8 @@ export function transformPlain(
     const isComponent =
       (isPascalCase(componentName ?? undefined) || containsJsxReturn(body)) && !fn.generator
 
+    // Parameter decorators run where the function is DEFINED, outside its scope.
+    for (const p of fn.params ?? []) walkDecorators(p)
     funcDepth++
     scopes.push(new Map())
     const savedCond = condDepth
@@ -716,9 +729,7 @@ export function transformPlain(
     condDepth = 0
 
     // Hoisted names shadow before anything in the body runs.
-    const hoisted = new Set<string>()
-    if (body?.type === 'BlockStatement') hoistScan(body, hoisted)
-    for (const n of hoisted) declareBinding(n, { kind: 'shadow' })
+    const hoisted = enterBody(body?.type === 'BlockStatement' ? body.body : [], true)
 
     // Params: possibly the props-destructure rewrite; everything else shadows.
     const params: N[] = fn.params ?? []
@@ -759,7 +770,6 @@ export function transformPlain(
           }
         }
       } else if (p0?.type === 'Identifier') {
-        walkDecorators(p0)
         propsVar = p0.name
         declareBinding(p0.name, { kind: 'shadow' })
       } else {
@@ -798,6 +808,7 @@ export function transformPlain(
     }
 
     fnStack.pop()
+    mergedStack.pop()
     scopes.pop()
     funcDepth--
     condDepth = savedCond
@@ -805,9 +816,107 @@ export function transformPlain(
     exitSeen = savedExit
   }
 
-  /** A node's decorators are expressions evaluated where it is defined. */
-  function walkDecorators(node: N): void {
-    for (const d of node.decorators ?? []) walkExpr(d.expression, true)
+  /**
+   * A node's decorators are expressions evaluated where it is defined. A
+   * rewritten member chain is parenthesized: \`@count().x\` is not decorator
+   * syntax, \`@(count().x)\` is.
+   */
+  function walkDecorator(d: N): void {
+    const e = d.expression
+    const before = rewrites
+    walkExpr(e, true)
+    if (rewrites > before && e.type !== 'Identifier' && e.type !== 'ParenthesizedExpression' && e.callee?.type !== 'Identifier') {
+      ms.appendRight(e.start, '(')
+      ms.appendLeft(e.end, ')')
+    }
+  }
+  const walkDecorators = (node: N): void => node.decorators?.forEach(walkDecorator)
+
+  /**
+   * Enter a body: declare everything it binds before any of it runs —
+   * functions (and, for a var scope, every \`var\` and nested function), enums
+   * and INSTANTIATED namespaces (a type-only namespace has no value) — and
+   * record the merged members visible inside a same-named namespace or enum
+   * (their exports and members across every declaration of the name here).
+   * Every body kind goes through this one step; the caller pops \`mergedStack\`.
+   */
+  function enterBody(stmts: N[], varScope: boolean): Set<string> {
+    const names = new Set<string>()
+    if (varScope) hoistScan({ body: stmts }, names)
+    const merged = new Map<string, Set<string>>()
+    const add = (key: string, from: Set<string>): void => {
+      const set = merged.get(key) ?? new Set<string>()
+      for (const n of from) set.add(n)
+      merged.set(key, set)
+    }
+    for (const st of stmts) {
+      const d = st.type === 'ExportNamedDeclaration' && st.declaration ? st.declaration : st
+      if (d.type === 'FunctionDeclaration' && d.id) names.add(d.id.name)
+      else if (d.type === 'TSEnumDeclaration') {
+        names.add(d.id.name)
+        add(`e:${d.id.name}`, enumMembers(d))
+      } else if (d.type === 'TSModuleDeclaration' && d.kind !== 'global' && instantiated(d)) {
+        let id = d.id
+        while (id?.type === 'TSQualifiedName') id = id.left
+        if (id?.type === 'Identifier') {
+          names.add(id.name)
+          add(`n:${id.name}`, exportedNames(d))
+        }
+      }
+    }
+    for (const n of names) declareBinding(n, { kind: 'shadow' })
+    mergedStack.push(merged)
+
+    return names
+  }
+
+  /** A block-like body in a scope of its own (\`pre\`: names bound around it). */
+  function walkBody(stmts: N[], varScope: boolean, pre: Iterable<string> = []): void {
+    scopes.push(new Map())
+    for (const n of pre) declareBinding(n, { kind: 'shadow' })
+    enterBody(stmts, varScope)
+    for (const st of stmts) walkStmt(st)
+    mergedStack.pop()
+    scopes.pop()
+  }
+
+  const enumMembers = (decl: N): Set<string> =>
+    new Set(
+      (decl.body?.members ?? []).map((m: N) => (m.id?.type === 'Identifier' ? m.id.name : m.id?.value)).filter(
+        (n: unknown) => typeof n === 'string',
+      ),
+    )
+
+  /** TypeScript's rule: a namespace holding only types, const enums and type-only namespaces creates no value. */
+  function instantiated(ns: N): boolean {
+    return (ns.body?.body ?? []).some((st: N) => {
+      const d = st.type === 'ExportNamedDeclaration' && st.declaration ? st.declaration : st
+      return !(
+        d.type === 'TSTypeAliasDeclaration' ||
+        d.type === 'TSInterfaceDeclaration' ||
+        (d.type === 'TSEnumDeclaration' && d.const) ||
+        (d.type === 'TSModuleDeclaration' && !instantiated(d))
+      )
+    })
+  }
+
+  /** The value names a namespace body exports. */
+  function exportedNames(ns: N): Set<string> {
+    const out = new Set<string>()
+    for (const st of ns.body?.body ?? []) {
+      const d = st.type === 'ExportNamedDeclaration' ? st.declaration : null
+      if (d?.type === 'VariableDeclaration') for (const v of d.declarations) collectPatternNames(v.id, out)
+      else if (
+        d?.id?.type === 'Identifier' &&
+        (d.type === 'FunctionDeclaration' ||
+          d.type === 'ClassDeclaration' ||
+          d.type === 'TSEnumDeclaration' ||
+          (d.type === 'TSModuleDeclaration' && instantiated(d)))
+      )
+        {out.add(d.id.name)}
+    }
+
+    return out
   }
 
   /**
@@ -818,7 +927,6 @@ export function transformPlain(
    */
   function walkParamDefaults(pat: N): void {
     if (!pat) return
-    walkDecorators(pat)
     if (pat.type === 'AssignmentPattern') {
       walkExpr(pat.right, true)
       walkParamDefaults(pat.left)
@@ -964,12 +1072,9 @@ export function transformPlain(
       }
       case 'ClassDeclaration': {
         if (stmt.id?.name) declareBinding(stmt.id.name, { kind: 'shadow' })
-        walkClass(stmt)
+        walkChildren(stmt)
         return
       }
-      case 'ReturnStatement':
-        if (stmt.argument) walkExpr(stmt.argument, true)
-        return
       case 'IfStatement': {
         walkExpr(stmt.test, true)
         condDepth++
@@ -982,13 +1087,9 @@ export function transformPlain(
 
         return
       }
-      case 'BlockStatement': {
-        scopes.push(new Map())
-        for (const s of stmt.body ?? []) walkStmt(s)
-        scopes.pop()
-
+      case 'BlockStatement':
+        walkBody(stmt.body, false)
         return
-      }
       case 'ForStatement': {
         scopes.push(new Map())
         if (stmt.init) {
@@ -1043,10 +1144,15 @@ export function transformPlain(
         walkExpr(stmt.discriminant, true)
         condDepth++
         scopes.push(new Map())
+        enterBody(
+          (stmt.cases ?? []).flatMap((c: N) => c.consequent ?? []),
+          false,
+        )
         for (const c of stmt.cases ?? []) {
           if (c.test) walkExpr(c.test, true)
           for (const s of c.consequent ?? []) walkStmt(s)
         }
+        mergedStack.pop()
         scopes.pop()
         condDepth--
 
@@ -1069,64 +1175,33 @@ export function transformPlain(
 
         return
       }
-      case 'ThrowStatement':
-        walkExpr(stmt.argument, true)
-        return
-      case 'LabeledStatement':
-        walkStmt(stmt.body)
-        return
-      case 'ExportNamedDeclaration':
-        // `export { x }` exports the SIGNAL — the live-binding law. Only a
-        // wrapped declaration is walked.
-        if (stmt.declaration) walkStmt(stmt.declaration)
-        return
-      case 'ExportDefaultDeclaration': {
-        const decl = stmt.declaration
-        if (decl?.type === 'FunctionDeclaration' || decl?.type === 'ClassDeclaration') {
-          walkStmt(decl)
-        } else if (decl) {
-          walkExpr(decl, true)
-        }
-
-        return
-      }
-      case 'ImportDeclaration':
-      case 'EmptyStatement':
-      case 'DebuggerStatement':
-      case 'BreakStatement':
-      case 'ContinueStatement':
-        return
       case 'TSModuleDeclaration': {
-        // `namespace N { … }` / `module M { … }` / `declare global { … }`:
-        // executable code in a block scope of its own.
-        // `namespace A.B` binds `A` (ESTree: a qualified id); `declare global`
-        // and `declare module 'x'` bind nothing.
-        let ns = stmt.kind === 'global' ? null : stmt.id
-        while (ns?.type === 'TSQualifiedName') ns = ns.left
-        if (ns?.type === 'Identifier') declareBinding(ns.name, { kind: 'shadow' })
-        let body = stmt.body
-        while (body?.type === 'TSModuleDeclaration') body = body.body
-        if (body?.type === 'TSModuleBlock') {
-          scopes.push(new Map())
-          for (const s of body.body ?? []) walkStmt(s)
-          scopes.pop()
+        // \`namespace N { … }\` / \`module M { … }\` / \`declare global { … }\`:
+        // executable code in a scope of its own. The enclosing body bound the
+        // outermost name (\`enterBody\`); inside, every segment of \`A.B\` is
+        // in scope, and so is every export of a same-named declaration.
+        if (stmt.body?.type !== 'TSModuleBlock') return
+        const pre: string[] = []
+        let id = stmt.id
+        while (id?.type === 'TSQualifiedName') {
+          pre.push(id.right.name)
+          id = id.left
         }
+        if (id?.type === 'Identifier') pre.push(id.name, ...(mergedStack.at(-1)?.get(`n:${id.name}`) ?? []))
+        if (stmt.declare) ambient++
+        walkBody(stmt.body.body, true, pre)
+        if (stmt.declare) ambient--
 
         return
       }
       case 'TSEnumDeclaration':
         walkEnum(stmt)
         return
-      case 'TSExportAssignment':
-        walkExpr(stmt.expression, true)
-        return
       case 'TSTypeAliasDeclaration':
       case 'TSInterfaceDeclaration':
       case 'TSDeclareFunction':
       case 'TSImportEqualsDeclaration':
-      case 'TSNamespaceExportDeclaration':
-      case 'ExportAllDeclaration':
-        // Types, ambient signatures and module plumbing: no value reads.
+        // Types and ambient signatures: their names are not value reads.
         return
       default:
         walkChildren(stmt)
@@ -1141,16 +1216,12 @@ export function transformPlain(
    * there is reported and left as written.
    */
   function walkEnum(decl: N): void {
-    if (decl.id?.type === 'Identifier') declareBinding(decl.id.name, { kind: 'shadow' })
-    const members: N[] = decl.body?.members ?? decl.members ?? []
     scopes.push(new Map())
-    for (const m of members) {
-      const name = m.id?.type === 'Identifier' ? m.id.name : typeof m.id?.value === 'string' ? m.id.value : null
-      if (name !== null) declareBinding(name, { kind: 'shadow' })
-    }
-    const constant = decl.const === true || decl.declare === true
+    // Every member of every same-named enum here (they merge) is in scope.
+    for (const n of mergedStack.at(-1)?.get(`e:${decl.id.name}`) ?? enumMembers(decl)) declareBinding(n, { kind: 'shadow' })
+    const constant = decl.const || decl.declare || ambient > 0
     if (constant) constantContext++
-    for (const m of members) if (m.initializer) walkExpr(m.initializer, true)
+    for (const m of decl.body.members) if (m.initializer) walkExpr(m.initializer, true)
     if (constant) constantContext--
     scopes.pop()
   }
@@ -1175,7 +1246,8 @@ export function transformPlain(
   }
   function walkAny(n: N): void {
     if (!n || typeof n !== 'object' || typeof n.type !== 'string') return
-    if (n.type === 'Decorator') walkExpr(n.expression, true)
+    if (n.type === 'Decorator') walkDecorator(n)
+    else if (n.type === 'StaticBlock') walkBody(n.body, true)
     else if (n.type.endsWith('Statement') || n.type.endsWith('Declaration')) walkStmt(n)
     else if (PATTERN_TYPES.has(n.type)) walkParamDefaults(n)
     else walkExpr(n, true)
@@ -1314,31 +1386,6 @@ export function transformPlain(
     }
   }
 
-  /**
-   * Every part of a class: decorators, the `extends` expression, and each
-   * element's decorators, computed key and value (methods, fields, `accessor`
-   * fields, abstract members, static blocks).
-   */
-  function walkClass(cls: N): void {
-    walkDecorators(cls)
-    if (cls.superClass) walkExpr(cls.superClass, true)
-    for (const el of cls.body?.body ?? []) {
-      if (el.type === 'StaticBlock') {
-        scopes.push(new Map())
-        for (const s of el.body ?? []) walkStmt(s)
-        scopes.pop()
-        continue
-      }
-      walkDecorators(el)
-      if (el.computed && el.key) walkExpr(el.key, true)
-      if ((el.type === 'MethodDefinition' || el.type === 'TSAbstractMethodDefinition') && el.value) {
-        walkFunction(el.value, null)
-      } else if ((el.type === 'PropertyDefinition' || el.type === 'AccessorProperty') && el.value) {
-        walkExpr(el.value, true)
-      }
-    }
-  }
-
   // ── Tracked-callback machinery (effect / derived) ─────────────────────────
 
   function walkTrackedCallback(fn: N): void {
@@ -1404,13 +1451,6 @@ export function transformPlain(
       case 'Identifier':
         rewriteRead(node)
         return
-      case 'Literal':
-      case 'ThisExpression':
-      case 'Super':
-      case 'MetaProperty':
-      case 'PrivateIdentifier':
-      case 'JSXEmptyExpression':
-        return
       case 'ParenthesizedExpression':
       case 'TSAsExpression':
       case 'TSSatisfiesExpression':
@@ -1418,16 +1458,6 @@ export function transformPlain(
       case 'TSInstantiationExpression':
       case 'ChainExpression':
         walkExpr(node.expression, valueUsed)
-        return
-      case 'TemplateLiteral':
-        for (const e of node.expressions ?? []) walkExpr(e, true)
-        return
-      case 'TaggedTemplateExpression':
-        walkExpr(node.tag, true)
-        walkExpr(node.quasi, true)
-        return
-      case 'ArrayExpression':
-        for (const el of node.elements ?? []) if (el) walkExpr(el, true)
         return
       case 'ObjectExpression':
         for (const p of node.properties ?? []) {
@@ -1479,15 +1509,13 @@ export function transformPlain(
         }
 
         return
-      case 'SpreadElement':
-        walkExpr(node.argument, true)
-        return
       case 'ArrowFunctionExpression':
       case 'FunctionExpression':
+      case 'TSEmptyBodyFunctionExpression':
         walkFunction(node, null)
         return
       case 'ClassExpression':
-        walkClass(node)
+        walkChildren(node)
         return
       case 'CallExpression': {
         const callee = node.callee
@@ -1542,10 +1570,6 @@ export function transformPlain(
 
         return
       }
-      case 'NewExpression':
-        walkExpr(node.callee, true)
-        for (const a of node.arguments ?? []) walkExpr(a, true)
-        return
       case 'MemberExpression':
         recordStorePathIfStatic(node)
         walkExpr(node.object, true)
@@ -1558,22 +1582,9 @@ export function transformPlain(
       case 'UpdateExpression':
         rewriteUpdate(node, valueUsed)
         return
-      case 'UnaryExpression':
-      case 'AwaitExpression': {
-        if (node.type === 'AwaitExpression') {
-          walkExpr(node.argument, true)
-          awaitSeen++
-          return
-        }
+      case 'AwaitExpression':
         walkExpr(node.argument, true)
-        return
-      }
-      case 'YieldExpression':
-        if (node.argument) walkExpr(node.argument, true)
-        return
-      case 'BinaryExpression':
-        walkExpr(node.left, true)
-        walkExpr(node.right, true)
+        awaitSeen++
         return
       case 'LogicalExpression':
         walkExpr(node.left, true)
@@ -1598,46 +1609,11 @@ export function transformPlain(
 
         return
       }
-      case 'ImportExpression':
-        walkExpr(node.source, true)
-        if (node.options) walkExpr(node.options, true)
-        return
-      // ── JSX ──
-      case 'JSXElement': {
-        walkJsxOpening(node.openingElement)
-        for (const c of node.children ?? []) walkJsxChild(c)
-        return
-      }
-      case 'JSXFragment':
-        for (const c of node.children ?? []) walkJsxChild(c)
-        return
-      case 'JSXExpressionContainer':
-        walkExpr(node.expression, true)
-        return
       default:
+        // Literals, templates, \`new\`, unary / binary, \`yield\`, \`import()\`,
+        // JSX and every other kind: no meaning of their own, generic descent.
         walkChildren(node)
-        return
     }
-  }
-
-  function walkJsxOpening(opening: N): void {
-    if (!opening) return
-    for (const attr of opening.attributes ?? []) {
-      if (attr.type === 'JSXSpreadAttribute') {
-        walkExpr(attr.argument, true)
-      } else if (attr.type === 'JSXAttribute' && attr.value) {
-        if (attr.value.type === 'JSXExpressionContainer') walkExpr(attr.value.expression, true)
-        else if (attr.value.type === 'JSXElement' || attr.value.type === 'JSXFragment')
-          {walkExpr(attr.value, true)}
-      }
-    }
-  }
-
-  function walkJsxChild(child: N): void {
-    if (!child || typeof child.type !== 'string') return
-    if (child.type === 'JSXExpressionContainer') walkExpr(child.expression, true)
-    else if (child.type === 'JSXElement' || child.type === 'JSXFragment') walkExpr(child, true)
-    else if (child.type === 'JSXSpreadChild') walkExpr(child.expression, true)
   }
 
   // ── Writes ────────────────────────────────────────────────────────────────
@@ -1964,6 +1940,7 @@ export function transformPlain(
   }
 
   // ── Run ───────────────────────────────────────────────────────────────────
+  enterBody(program.body, true)
   for (const stmt of program.body as N[]) walkStmt(stmt)
 
   // Strip the directive + marker imports — CONTENT only, newlines kept, so

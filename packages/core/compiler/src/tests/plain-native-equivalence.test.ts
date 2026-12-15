@@ -19,6 +19,7 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { transformPlain } from '../plain'
+import { resolveReads, rewrittenReads } from './_scope-oracle'
 
 const require2 = createRequire(import.meta.url)
 
@@ -158,6 +159,21 @@ const CONTAINER_SITES = [
   'class PK { #p; static t(o) { return #p in take(@R@) } }',
 ]
 
+/**
+ * Sites that SHADOW a plain binding `@N@` (its declared name): the scope
+ * oracle (TypeScript's checker) decides which reads are still the state.
+ */
+const SHADOW_SITES = [
+  'class SB { static { log(@N@); function @N@() { return 1 } } }',
+  'namespace NH { export const r = @N@; function @N@() { return 1 } }',
+  'namespace NQ.@N@ { log(@N@) }',
+  'namespace NM { export const @N@ = 1 }\nnamespace NM { log(@N@) }',
+  'namespace NT { namespace @N@ { export type T = 1 }; log(@N@) }',
+  '{ log(@N@); function @N@() { return 1 } }',
+  'switch (k) { case 1: log(@N@); function @N@() { return 1 } }',
+  'function sh(@N@ = 1) { return @N@ + take(1) }',
+]
+
 function generate(seed: number): string {
   const r = rng(seed)
   // Marker imports are sometimes ALIASED — the pre-pass resolves markers by
@@ -291,14 +307,52 @@ function generate(seed: number): string {
   lines.push(
     `export function View${propsShape} {\n${early}  return <div title={${title}}>${children.join('|')}</div>\n}`,
   )
-  // A container site, drawn from its own stream so every earlier seed is unchanged.
+  // A container site (or a shadowing one), drawn from its own stream so every
+  // earlier seed is unchanged. It is always the LAST statement (`/*site*/`).
   const rc = rng((seed ^ 0x85ebca6b) >>> 0)
-  if (rc() < 0.4) lines.push(`/*site*/ ${pick(rc, CONTAINER_SITES).replace(/@R@/g, () => pick(rc, readables))}`)
+  if (rc() < 0.4) {
+    const shadow = bindings.length > 0 && rc() < 0.35
+    const site = shadow
+      ? pick(rc, SHADOW_SITES).replace(/@N@/g, pick(rc, bindings))
+      : pick(rc, CONTAINER_SITES).replace(/@R@/g, () => pick(rc, readables))
+    lines.push(`/*site*/ ${site}`)
+  }
 
   return lines.join('\n') + '\n'
 }
 
 const SEEDS = Math.max(1, Number((process.env as Record<string, string | undefined>).PYREON_FUZZ_SEEDS) || 300)
+
+/**
+ * The scope oracle over a seed's container site: for every plain binding the
+ * seed declares, the reads TypeScript resolves to it inside the site must be
+ * exactly the ones the pre-pass rewrote (the rest of the program has writes,
+ * \`signalOf\` and destructuring rewrites that do not map one to one).
+ */
+function scopeOracle(code: string, seed: number, out: { checked: number; skipped: number; mismatches: string[] }): void {
+  const from = code.indexOf('/*site*/')
+  // A \`const enum\` read is left as written on purpose (a call is a type error there).
+  if (from < 0 || code.includes('const enum', from)) return
+  const compiled = transformPlain(code, `fuzz-${seed}.tsx`)!.code
+  const outFrom = compiled.indexOf('/*site*/')
+  for (const m of code.matchAll(/^let (\w+) = /gm)) {
+    const name = m[1]!
+    const oracle = resolveReads(code, name, from)
+    if (oracle.invalid !== null) {
+      out.skipped++
+      continue
+    }
+    const rewritten = rewrittenReads(compiled, name, outFrom)
+    if (rewritten.length !== oracle.reads.length || rewritten.length === 0) {
+      out.skipped++
+      continue
+    }
+    out.checked++
+    if (rewritten.some((r, i) => r !== oracle.reads[i])) {
+      out.mismatches.push(`seed ${seed}, \`${name}\`: oracle ${JSON.stringify(oracle.reads)} pre-pass ${JSON.stringify(rewritten)}\n${code}`)
+    }
+  }
+}
 
 describeNative(`plain pre-pass fuzz equivalence (${SEEDS} seeds)`, () => {
   it('every seed is byte-identical across implementations', () => {
@@ -320,13 +374,19 @@ describeNative(`plain pre-pass fuzz equivalence (${SEEDS} seeds)`, () => {
       'total-tracking effect': /effect\(/,
       'reactive early return': /return <p>max<\/p>/,
       'container site': /\/\*site\*\//,
+      'shadowing site': /SB \{|NH \{|NQ\.|NM \{|NT \{|\{ log\(\w+\); function|case 1: log|function sh\(/,
     }
     const seen = new Map<string, number>()
+    const oracle = { checked: 0, skipped: 0, mismatches: [] as string[] }
     for (let seed = 1; seed <= SEEDS; seed++) {
       const code = generate(seed)
       for (const [name, re] of Object.entries(FEATURES)) if (re.test(code)) seen.set(name, (seen.get(name) ?? 0) + 1)
       compare(code, `fuzz-${seed}.tsx`)
+      scopeOracle(code, seed, oracle)
     }
+    // The oracle checked real site reads, not an empty region.
+    expect(oracle.checked, JSON.stringify(oracle)).toBeGreaterThan(SEEDS * 0.05)
+    expect(oracle.mismatches, oracle.mismatches.join('\n\n')).toEqual([])
     const floor = Math.max(1, Math.floor(SEEDS * 0.01))
     for (const name of Object.keys(FEATURES)) {
       expect(seen.get(name) ?? 0, `fuzz grammar never generated: ${name}`).toBeGreaterThanOrEqual(floor)
