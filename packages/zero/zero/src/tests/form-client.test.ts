@@ -29,11 +29,13 @@ function fakeRouter() {
 }
 
 let containers: HTMLElement[] = []
+
 function mountInto(vnode: ReturnType<typeof h>) {
   const el = document.createElement('div')
   document.body.appendChild(el)
   containers.push(el)
   const dispose = mount(vnode, el)
+
   return { el, dispose }
 }
 
@@ -228,5 +230,42 @@ describe('<Form> — client', () => {
     expect(form.getAttribute('class')).toBe('a')
     cls.set('b')
     expect(form.getAttribute('class')).toBe('b')
+  })
+})
+
+// #5106 review: `<Form revalidate>` re-runs the page's server loaders through
+// the data endpoint, which runs the page's guards with `from`. It must send the
+// `from` of the navigation that brought the page on screen (a wizard step
+// guard keeps its step), never the page itself.
+describe('useSubmission — revalidate sends the committed `from`', () => {
+  it('after /step1 → /step2, the revalidate data request carries from=/step1', async () => {
+    const { createRouter } = await import('@pyreon/router')
+    const dataFroms: Array<string | null> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const u = new URL(String(url), 'http://localhost')
+        if (u.pathname === '/_pyreon/data') {
+          dataFroms.push(u.searchParams.get('from'))
+          return Response.json({ data: {} })
+        }
+
+        return Response.json({ kind: 'data', status: 200, data: { ok: true } })
+      }),
+    )
+    const C = () => null
+    const router = createRouter({
+      routes: [
+        { path: '/step1', component: C },
+        { path: '/step2', component: C, hasServerLoader: true } as never,
+      ],
+      mode: 'memory',
+      url: '/step1',
+    })
+    setActiveRouter(router)
+    await router.push('/step2')
+    const sub = useSubmission(_actionStub('action_wizard'))
+    await sub.submit({}, { url: 'http://localhost/step2' })
+    expect(dataFroms).toEqual(['/step1', '/step1'])
   })
 })

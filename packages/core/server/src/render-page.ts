@@ -40,6 +40,7 @@ import { renderWithHead } from '@pyreon/head/ssr'
 import type { Router } from '@pyreon/router'
 import {
   getRedirectInfo,
+  isNotFoundError,
   preloadRoute,
   safeRedirectLocation,
   RouterProvider,
@@ -155,6 +156,14 @@ export type RenderPageResult =
   | { kind: 'redirect'; from: string; to: string; status: number }
   /** Nothing matched and `bailOnUnmatched` was set — caller falls through. */
   | { kind: 'unmatched' }
+  /**
+   * A guard or route middleware threw `notFound()` during preload (the
+   * initial navigation). Nothing rendered; callers answer a bare 404
+   * (`createHandler`), record the path as not prerendered (SSG). A loader's
+   * `notFound()` never produces this (it renders the not-found page), and a
+   * `notFound()` thrown while RENDERING is an ordinary render failure.
+   */
+  | { kind: 'guardNotFound' }
   /** Rendered parts for the caller to compose into its template. */
   | {
       kind: 'html'
@@ -225,6 +234,10 @@ export async function renderPage(
       if (info) {
         return { kind: 'redirect' as const, from: path, to: safeRedirectLocation(info.url), status: info.status }
       }
+      // Caught in the PRELOAD step: only the initial navigation's guards and
+      // route middleware reject with `notFound()` here (a loader's is caught
+      // by `preloadRoute` and renders the not-found page).
+      if (isNotFoundError(err)) return { kind: 'guardNotFound' as const }
       throw err
     }
 

@@ -24,6 +24,39 @@ export function productionTruthSpecs(): void {
       .toMatch(/\[Pyreon\][^\n]*\/boom[\s\S]*BOOM_PROBE_loader_failed/)
   })
 
+  // #5102: a guard that THROWS on the server fails closed — the page and the
+  // single-fetch data endpoint answer 500, and the HTML source carries neither
+  // the guarded markup nor its server loader's data.
+  test('a guard that throws on the server answers 500 without the page or its data', async ({ page }) => {
+    for (const path of ['/guard-throws', '/guard-throws?x=1', '/_pyreon/data?path=/guard-throws']) {
+      const res = await page.request.get(path)
+      expect(res.status(), path).toBe(500)
+      expect(res.headers()['cache-control'], path).toBe('no-store')
+      const body = await res.text()
+      expect(body, path).not.toContain('GUARD_PAGE_SENTINEL_r8n3')
+      expect(body, path).not.toContain('GUARD_DATA_SENTINEL_w2c5')
+      expect(body, path).not.toContain('GUARD_PROBE_auth_service_down')
+    }
+    await expect
+      .poll(() => serverStderr(), { timeout: 5000 })
+      .toMatch(/\[Pyreon\][^\n]*\/guard-throws[\s\S]*GUARD_PROBE_auth_service_down/)
+  })
+
+  // #5102: a guard that throws notFound() on the server answers a bare 404:
+  // the HTML source carries nothing of the app (no layout, page or data).
+  test('a guard that throws notFound() on the server answers a bare 404 with nothing of the app', async ({ page }) => {
+    const res = await page.request.get('/guard-not-found')
+    expect(res.status()).toBe(404)
+    expect(res.headers()['cache-control']).toBe('private, no-store')
+    const body = await res.text()
+    expect(body).toBe('Not Found')
+    expect(body).not.toContain('GUARD_NF_PAGE_SENTINEL_h3d7')
+    expect(body).not.toContain('GUARD_NF_DATA_SENTINEL_k5p9')
+    const data = await page.request.get('/_pyreon/data?path=/guard-not-found')
+    expect(data.status()).toBe(404)
+    expect(await data.text()).not.toContain('GUARD_NF_DATA_SENTINEL_k5p9')
+  })
+
   test('app middleware 401s a server-action POST before the handler runs', async ({ page }) => {
     // Loading the page evaluates the action's module on the server (actions
     // register lazily) and gives us the real browser POST.

@@ -87,10 +87,13 @@ export function useLoaderData<T = unknown>(): () => T {
  * thrown error here — the SSR handler's `catch` converts it into a 302/307
  * `Location:` Response.
  *
+ * For a server render use `preloadRoute(router, path, request)` (guards,
+ * lazy components and loaders). This function also gates the initial path
+ * on its guards, but loads no components.
+ *
  * @example
- * const router = createRouter({ routes, url: req.url })
- * await prefetchLoaderData(router, req.url, request)
- * const html = await renderToString(h(App, { router }))
+ * // Warm a route's loader data (link prefetch):
+ * await prefetchLoaderData(router, '/users/42')
  */
 export async function prefetchLoaderData(
   router: RouterInstance,
@@ -98,6 +101,11 @@ export async function prefetchLoaderData(
   request?: Request,
 ): Promise<void> {
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('router.prefetch')
+  // The router's INITIAL path (an SSR recipe built on this function) runs
+  // the initial navigation's guards first, exactly like `preloadRoute`: a
+  // route they did not approve runs no loader; on the server a guard
+  // redirect or a throwing guard rejects here.
+  if (!(await router._approveInitial(path))) return
   const route = router._resolve(path)
   // Use a local AbortController — prefetch is best-effort and must NOT
   // clobber `router._abortController`, which belongs to the active
@@ -147,8 +155,11 @@ const LOADER_NOT_FOUND_KEY = '__pyreonNotFound'
  * Serialize loader data to a JSON-safe plain object for embedding in SSR HTML.
  * Keys are route path patterns (stable across server and client).
  *
+ * Only the rendered chain's data is serialized, and nothing while the
+ * initial navigation's guards are pending or after they cancelled it.
+ *
  * @example — SSR handler:
- * await prefetchLoaderData(router, req.url)
+ * await preloadRoute(router, path, request)
  * const { html, head } = await renderWithHead(h(App, null))
  * const page = `...${head}
  *   <script>window.__PYREON_LOADER_DATA__=${stringifyLoaderDataForScript(serializeLoaderData(router))}</script>
@@ -165,6 +176,9 @@ export function serializeLoaderData(router: RouterInstance): Record<string, unkn
   // `hydrateLoaderData` counts occurrences while walking the SAME matched
   // chain in the SAME order, so the suffixes line up deterministically.
   const result: Record<string, unknown> = {}
+  // Only the APPROVED chain is serialized: while the initial navigation's
+  // guards are pending, or after they cancelled it, nothing was approved.
+  if (router._initialGate?.() === true) return result
   const current = router.currentRoute()
   const matched = current.matched
   // The server rendered the loader-not-found chain: tell the client so it
@@ -180,14 +194,9 @@ export function serializeLoaderData(router: RouterInstance): Record<string, unkn
     seen.set(record.path, n + 1)
     result[n === 0 ? record.path : `${record.path}#${n}`] = router._loaderData.get(record)
   }
-  // Records carrying data but NOT in the current chain (defensive — SSR
-  // renders exactly one chain, so this is normally empty): keep the legacy
-  // path-keyed emit so nothing is dropped.
-  for (const [record, data] of router._loaderData) {
-    if (!matched.includes(record) && !(record.path in result)) {
-      result[record.path] = data
-    }
-  }
+  // Records carrying data but NOT in the current chain (a prefetch of another
+  // path, a loader of a route whose guards did not approve it) are never
+  // serialized: the blob is the rendered chain's data and nothing else.
 
   return result
 }

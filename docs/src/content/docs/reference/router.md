@@ -137,7 +137,7 @@ const User = () => {
 preloadRoute(router: Router, path: string, request?: Request): Promise<void>
 ```
 
-Resolve `path` for a server render: the initial navigation's guards, the matched lazy route components (`router.preloadComponents`), then the matched loaders (`serverLoader` when the record has one, else `loader`) with `request`. Afterwards a `RouterView` for `path` renders final HTML synchronously. A loader's `redirect()` rejects (hosts turn it into HTTP 30x); a loader's `notFound()` puts the router in the not-found state (status 404); a route the initial guards cancel runs no loaders. A free function, so client bundles that never call it do not carry it. `@pyreon/server`'s handler and `renderPage`, zero's SSG and OG images all call it.
+Resolve `path` for a server render: the initial navigation's guards, the matched lazy route components (`router.preloadComponents`), then the matched loaders (`serverLoader` when the record has one, else `loader`) with `request`. Afterwards a `RouterView` for `path` renders final HTML synchronously. A loader's `redirect()` rejects (hosts turn it into HTTP 30x); a loader's `notFound()` puts the router in the not-found state (status 404); a route the initial guards cancel runs no loaders; a guard or route middleware that THROWS rejects with its error and runs no loaders (hosts answer 500, never the route). A free function, so client bundles that never call it do not carry it. `@pyreon/server`'s handler and `renderPage`, zero's SSG and OG images all call it.
 
 **Example**
 
@@ -157,10 +157,10 @@ const html = await renderToString(h(RouterProvider, { router }, h(App, null)))
 ### `runServerLoaders` `function`
 
 ```ts
-runServerLoaders(router: Router, path: string, request?: Request): Promise<{ kind: 'data'; data: Record<number, unknown> } | { kind: 'redirect'; to: string; status: number } | { kind: 'notFound' }>
+runServerLoaders(router: Router, path: string, request?: Request, options?: { from?: string }): Promise<{ kind: 'data'; data: Record<number, unknown> } | { kind: 'redirect'; to: string; status: number } | { kind: 'notFound' } | { kind: 'denied'; status: 403 | 404 } | { kind: 'guardError'; error: unknown }>
 ```
 
-The single-fetch data endpoint's worker (server-only — `serverLoader` functions exist only in the SSR module graph). Runs ONLY the matched chain's `serverLoader` records (NOT isomorphic `loader`s — those run client-side; running them here would double-fire side effects) and keys results by MATCHED-CHAIN INDEX (a layout and its index page share a `path`, so path-keying collided). A `redirect()` thrown by any server loader returns the redirect descriptor instead of data; a `notFound()` returns `{ kind: 'notFound' }`. A free function, so client bundles do not carry it.
+The single-fetch data endpoint's worker (server-only — `serverLoader` functions exist only in the SSR module graph). Runs ONLY the matched chain's `serverLoader` records (NOT isomorphic `loader`s — those run client-side; running them here would double-fire side effects) and keys results by MATCHED-CHAIN INDEX (a layout and its index page share a `path`, so path-keying collided). The target's initial navigation (route `redirect`, route `middleware`, `beforeEnter`, global guards) runs FIRST, as for a server render (create the router with `url: path`): a cancel returns `{ kind: 'denied', status: 403 }`, a guard redirect returns the redirect descriptor, a guard's `notFound()` returns `{ kind: 'denied', status: 404 }` (zero answers a bare 404), and a guard or middleware that throws anything else returns `{ kind: 'guardError', error }` — in all four no server loader runs, because the endpoint is reachable directly. A `redirect()` thrown by any server loader returns the redirect descriptor instead of data; a `notFound()` returns `{ kind: 'notFound' }`. A free function, so client bundles do not carry it.
 
 **Example**
 
@@ -168,6 +168,7 @@ The single-fetch data endpoint's worker (server-only — `serverLoader` function
 // zero's /_pyreon/data endpoint does exactly this:
 const result = await runServerLoaders(router, '/dash', ctx.req)
 if (result.kind === 'redirect') return jsonRedirect(result)
+if (result.kind === 'denied') return json({ error: result.status === 404 ? 'not found' : 'navigation denied' }, result.status)
 return json({ data: result.data }) // keyed by matched-chain index
 ```
 
@@ -175,6 +176,7 @@ return json({ data: result.data }) // keyed by matched-chain index
 
 - Calling it client-side — `serverLoader` is undefined in the client graph; the client router does the single FETCH instead
 - Expecting isomorphic `loader`s to run here — deliberately excluded (double-fire prevention); they run on the client during navigation
+- Handling only `data` / `redirect` / `notFound` — `{ kind: 'denied', status }` (the guards cancelled: 403, or a guard threw `notFound()`: 404) and `{ kind: 'guardError' }` must answer without data
 
 ---
 
@@ -234,7 +236,9 @@ const router = createRouter([
 - Defining route paths without leading `/` in root routes — all root-level paths must start with `/`
 - Using `redirect: "/target"` with a guard on the same route — redirects bypass guards. Use `beforeEnter` to conditionally redirect instead
 - Forgetting the catch-all route — `{ path: "(.*)", component: NotFound }` should be the last route to handle 404s
-- Registering a guard with `router.beforeEach()` AFTER the first `<RouterView>` mounts — the initial navigation (a deep link, a reload, the SSR request URL) runs the guards too, but only the ones registered by then. Pass guards as the `beforeEach` option or register them before mounting. On the server a guard that throws (reads `window`/`localStorage`) defers to the client; gate server-rendered HTML with `!isServer && …` or a loader `redirect()` instead
+- Registering a guard with `router.beforeEach()` AFTER the first `<RouterView>` mounts — the initial navigation (a deep link, a reload, the SSR request URL) runs the guards too, but only the ones registered by then. Pass guards as the `beforeEach` option or register them before mounting. On the server a guard or route middleware that THROWS fails closed: the request answers 500 and neither the route nor its loader data is sent
+- A guard that reads `window` / `localStorage` / a client-side auth store without deciding for the server — it throws during SSR (the deep link answers 500) or returns `false` there. The guard's SERVER answer gates both the page and its `/_pyreon/data` request, so a guard that cannot decide on the server must PASS there (`isServer || isLoggedInLocally()`) and the data must be protected where the credentials are (the `serverLoader` / `loader`, which receive the request, or route middleware). `!isServer && …` (deny on the server) makes the route's server loader unreachable by client navigation: 403 every time
+- Basing an access decision on `from` — on a data request `from` is the route the CLIENT says it navigates from; anyone can send any route. Use it for navigation UX only (a wizard step)
 - With `tabs`, putting a plain `<RouterView />` OUTSIDE the `<Tabs router>` and expecting it to keep a hidden tab's page — only a `<RouterView />` inside a `<Tab>` reads that tab's stack; one outside follows the URL (the active tab) and remounts on every tab switch
 - With `tabs`, omitting a top-level literal route at a tab's `root` — the root is the screen that tab's stack opens on, so native renders a "no route" placeholder (with a compiler warning)
 
@@ -617,7 +621,7 @@ Extract the redirect URL and status from a thrown RedirectError. Returns `null` 
 import { getRedirectInfo } from "@pyreon/router"
 
 try {
-  await prefetchLoaderData(router, path, request)
+  await preloadRoute(router, path, request)
 } catch (err) {
   const info = getRedirectInfo(err)
   if (info) return new Response(null, { status: info.status, headers: { Location: info.url } })
@@ -821,7 +825,7 @@ const page = () => search().page
 notFound(message?: string) => never · NotFoundBoundary(props: { fallback: ComponentFn | VNodeChild; children?: VNodeChild }) => VNodeChild
 ```
 
-The Next.js-style 404 pair. `notFound()` THROWS a branded Error (message defaults to 'Not Found'); `isNotFoundError` detects the brand (`Symbol.for('pyreon.notFound')`, realm-shared). Thrown from a LOADER (`loader` / `serverLoader`) it is flow control, like `redirect()`: the route enters the router's not-found state — `currentRoute()` resolves to the same `notFoundComponent` / `_404.tsx` chain an unmatched URL gets (inside its layouts, `isNotFound: true`, URL/params/query kept), SSR answers HTTP 404 in string and stream mode (404 with an empty chain when no `notFoundComponent` exists), the loader-data blob carries a marker so the hydrating client resolves the same chain, the data endpoint answers `{ notFound: true }`, a client navigation lands on the same page, `onError` is not called, and the next navigation leaves the state. Thrown from a COMPONENT it is caught by the nearest `NotFoundBoundary`, which wraps the core `ErrorBoundary` wraps the core `ErrorBoundary`: it renders `children` normally, and when a `notFound()` is thrown in its subtree it renders `fallback` (invoked as a component with `{ error, reset }` when its arity is &lt;= 1, else returned as a plain VNodeChild). It RE-THROWS any non-notFound error so real errors still propagate to an outer error boundary.
+The Next.js-style 404 pair. `notFound()` THROWS a branded Error (message defaults to 'Not Found'); `isNotFoundError` detects the brand (`Symbol.for('pyreon.notFound')`, realm-shared). Thrown from a LOADER (`loader` / `serverLoader`) it is flow control, like `redirect()`: the route enters the router's not-found state — `currentRoute()` resolves to the same `notFoundComponent` / `_404.tsx` chain an unmatched URL gets (inside its layouts, `isNotFound: true`, URL/params/query kept), SSR answers HTTP 404 in string and stream mode (404 with an empty chain when no `notFoundComponent` exists), the loader-data blob carries a marker so the hydrating client resolves the same chain, the data endpoint answers `{ notFound: true }`, a client navigation lands on the same page, `onError` is not called, and the next navigation leaves the state. Thrown from a GUARD or route middleware on the server it answers a bare 404 (nothing of the app renders; the data endpoint answers 404 too); on the client it cancels the navigation. To show a not-found PAGE, throw it from the route's loader. Thrown from a COMPONENT it is caught by the nearest `NotFoundBoundary`, which wraps the core `ErrorBoundary` wraps the core `ErrorBoundary`: it renders `children` normally, and when a `notFound()` is thrown in its subtree it renders `fallback` (invoked as a component with `{ error, reset }` when its arity is &lt;= 1, else returned as a plain VNodeChild). It RE-THROWS any non-notFound error so real errors still propagate to an outer error boundary.
 
 **Example**
 
@@ -999,13 +1003,13 @@ safeRedirectLocation('javascript:alert(1)')  // '/' — blocked
 serializeLoaderData(router: RouterInstance) => Record<string, unknown> · stringifyLoaderDataForScript(data: object) => string · stringifyLoaderData(loaderData: Record<string, unknown>) => string · hydrateLoaderData(router: RouterInstance, serialized: unknown) => boolean
 ```
 
-The SSR ⇄ client loader-data transit pipeline `@pyreon/server`/`@pyreon/zero` build on. Server side: `serializeLoaderData(router)` collects the matched chain's loader results into a plain object keyed by route path (a layout and its index page can share a path — the SECOND record at the same path gets a `path#1` suffix so neither clobbers the other); `stringifyLoaderDataForScript(data)` then turns that into a JavaScript EXPRESSION ready for an inline `<script>window.X=…</script>` assignment, and `stringifyLoaderData(data)` into script-safe JSON TEXT (a JSON response body or a `<script type="application/json">` block). Both strip functions/symbols, throws a clear `[Pyreon] Loader returned circular reference at "<path>"` naming the offending key on a real cycle (a DAG with a SHARED reference, like two fields pointing at the same ORM instance, is NOT a cycle and serializes fine), and neutralizes the whole `<` character class plus U+2028/U+2029 so an adversarial loader value can never break out of the `<script>` boundary. The `ForScript` form additionally rewrites every `"__proto__"` KEY to the computed `["__proto__"]`, because a JS object literal treats a `"__proto__":` key as a PROTOTYPE SETTER: a user-keyed map holding that key would lose it on the client and every missing-key lookup would inherit the smuggled fields; without such a key its output is byte-identical to `stringifyLoaderData`. Client side: `hydrateLoaderData(router, serialized)` — called once, BEFORE `mount()`, right after `createRouter()` — populates the router's internal loader-data map from the deserialized blob so the initial render uses the server-fetched data instead of re-running loaders. It applies only an object literal (prototype exactly `Object.prototype`; a null-prototype object is refused, because a cross-origin frame's WindowProxy reports prototype `null` and throws on key reads) and returns whether it did, so a client entry runs the loaders on `false`. Pass the global as it is: on a page whose inline script was not written, markup with `id="__PYREON_LOADER_DATA__"` makes `window.__PYREON_LOADER_DATA__` that element (named access on Window), and `?? {}` does not catch an element.
+The SSR ⇄ client loader-data transit pipeline `@pyreon/server`/`@pyreon/zero` build on. Server side: `serializeLoaderData(router)` collects the RENDERED chain's loader results (nothing while the initial navigation's guards are pending or after they cancelled it; never a record outside the chain) into a plain object keyed by route path (a layout and its index page can share a path — the SECOND record at the same path gets a `path#1` suffix so neither clobbers the other); `stringifyLoaderDataForScript(data)` then turns that into a JavaScript EXPRESSION ready for an inline `<script>window.X=…</script>` assignment, and `stringifyLoaderData(data)` into script-safe JSON TEXT (a JSON response body or a `<script type="application/json">` block). Both strip functions/symbols, throws a clear `[Pyreon] Loader returned circular reference at "<path>"` naming the offending key on a real cycle (a DAG with a SHARED reference, like two fields pointing at the same ORM instance, is NOT a cycle and serializes fine), and neutralizes the whole `<` character class plus U+2028/U+2029 so an adversarial loader value can never break out of the `<script>` boundary. The `ForScript` form additionally rewrites every `"__proto__"` KEY to the computed `["__proto__"]`, because a JS object literal treats a `"__proto__":` key as a PROTOTYPE SETTER: a user-keyed map holding that key would lose it on the client and every missing-key lookup would inherit the smuggled fields; without such a key its output is byte-identical to `stringifyLoaderData`. Client side: `hydrateLoaderData(router, serialized)` — called once, BEFORE `mount()`, right after `createRouter()` — populates the router's internal loader-data map from the deserialized blob so the initial render uses the server-fetched data instead of re-running loaders. It applies only an object literal (prototype exactly `Object.prototype`; a null-prototype object is refused, because a cross-origin frame's WindowProxy reports prototype `null` and throws on key reads) and returns whether it did, so a client entry runs the loaders on `false`. Pass the global as it is: on a page whose inline script was not written, markup with `id="__PYREON_LOADER_DATA__"` makes `window.__PYREON_LOADER_DATA__` that element (named access on Window), and `?? {}` does not catch an element.
 
 **Example**
 
 ```tsx
 // Server (SSR handler):
-await prefetchLoaderData(router, req.url)
+await preloadRoute(router, path, request)
 const expr = stringifyLoaderDataForScript(serializeLoaderData(router))
 const html = `...<script>window.__PYREON_LOADER_DATA__=${expr}</script>...`
 
