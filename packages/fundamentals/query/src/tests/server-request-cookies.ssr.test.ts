@@ -11,7 +11,7 @@
 // and no shared cache is granted, so one visitor's page (anonymous included)
 // is never served to another. Driven through real handlers with overlapping
 // requests, string and stream.
-import { type ComponentFn, h } from '@pyreon/core'
+import { type ComponentFn, h, Suspense } from '@pyreon/core'
 import { RouterView } from '@pyreon/router'
 import { createHandler, currentRequest } from '@pyreon/server'
 import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
@@ -43,12 +43,24 @@ const ReqPage: ComponentFn = (async () => {
   return h('p', null, `req=${currentRequest()?.headers.get('x-id') ?? '?'}`)
 }) as unknown as ComponentFn
 
+/**
+ * Reads the visitor's cookies only after an await inside a Suspense boundary:
+ * a streamed page sends its shell (and the handler returns its Response)
+ * before this renders, so the request is marked only while the body is read.
+ */
+const LateWho: ComponentFn = (async () => {
+  await sleep(5)
+  return h(Who, null)
+}) as unknown as ComponentFn
+const LatePage: ComponentFn = () => h(Suspense, { fallback: h('i', null, 'wait') }, h(LateWho, null))
+
 /** Reads nothing of the visitor: stays cacheable (no over-marking). */
 const Static: ComponentFn = () => h('p', null, 'static')
 
 const routes = [
   { path: '/q', component: Page, loader: async () => sleep(1) },
   { path: '/r', component: ReqPage },
+  { path: '/late', component: LatePage },
   { path: '/static', component: Static },
 ]
 const App = () => h(RouterView, null)
@@ -121,7 +133,7 @@ describe.each(Object.keys(ENTRIES) as Entry[])('%s', (entry) => {
     expect(bodies).toEqual(['<p>req=1</p>', '<p>req=2</p>', '<p>req=3</p>'])
   })
 
-  it.each(['/q', '/r'])('%s: alice, then anonymous, then bob: a page that read the visitor is never stored or shared', async (path) => {
+  it.each(['/q', '/r', '/late'])('%s: alice, then anonymous, then bob: a page that read the visitor is never stored or shared', async (path) => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const handler = ENTRIES[entry]()
     const seen: { body: string; isr: string | null; cache: string | null }[] = []
@@ -130,9 +142,9 @@ describe.each(Object.keys(ENTRIES) as Entry[])('%s', (entry) => {
       seen.push({ body: bodyOf(await res.text()), isr: res.headers.get('x-isr-cache'), cache: res.headers.get('cache-control') })
     }
     expect(seen.map((s) => s.body)).toEqual(
-      path === '/q'
-        ? ['<p>who=alice;id=a</p>', '<p>who=-;id=?</p>', '<p>who=bob;id=b</p>', '<p>who=-;id=?</p>']
-        : ['<p>req=a</p>', '<p>req=n</p>', '<p>req=b</p>', '<p>req=n2</p>'],
+      path === '/r'
+        ? ['<p>req=a</p>', '<p>req=n</p>', '<p>req=b</p>', '<p>req=n2</p>']
+        : ['<p>who=alice;id=a</p>', '<p>who=-;id=?</p>', '<p>who=bob;id=b</p>', '<p>who=-;id=?</p>'],
     )
     // Behind ISR every one of them is a bypass, never a HIT of an earlier one.
     for (const s of seen) {
