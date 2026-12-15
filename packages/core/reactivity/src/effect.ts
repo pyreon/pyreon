@@ -642,6 +642,12 @@ export function _bind(fn: () => void): () => void {
   const collected = deps
   try {
     runCollect(run, collected, fn)
+  } catch (err) {
+    // Nobody gets a disposer for a binding whose first run threw: unsubscribe
+    // it now, or it stays linked and re-runs on every write as an orphan.
+    disposed = true
+    cleanupLocalDeps(collected, run)
+    throw err
   } finally {
     deps = exactDeps(collected)
     if (process.env.NODE_ENV !== 'production') _rdCloseBindingFrame()
@@ -767,14 +773,21 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
   // it open to collect later, unrelated writes. The try/finally sits in the
   // dev branch only: Bun's minifier keeps an emptied `finally {}`, so a shared
   // body would change the production output, which stays the bare `run()`.
-  if (process.env.NODE_ENV !== 'production') {
-    _rdOpenBindingFrame(run)
-    try {
-      run()
-    } finally {
-      _rdCloseBindingFrame()
-    }
-  } else run()
+  try {
+    if (process.env.NODE_ENV !== 'production') {
+      _rdOpenBindingFrame(run)
+      try {
+        run()
+      } finally {
+        _rdCloseBindingFrame()
+      }
+    } else run()
+  } catch (err) {
+    // As `_bind`: a first run that threw leaves no subscribed orphan behind.
+    disposed = true
+    cleanupLocalDeps(deps, run)
+    throw err
+  }
 
   // Dead binding (see `_noopDispose`): no dependency was
   // tracked on the first run, so no signal can ever schedule `run` again.
