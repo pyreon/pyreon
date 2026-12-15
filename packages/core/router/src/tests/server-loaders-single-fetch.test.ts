@@ -876,3 +876,39 @@ describe('fetchServerLoaderData — answer edge cases', () => {
     expect(res.path).toBe('/')
   })
 })
+
+// #5092 merged with #5106: a 403/404 data answer WITHOUT `document` is the
+// server's router guards refusing, and cancels; one WITH it is a middleware's
+// own page (covered in the document-load suites above).
+describe('fetchServerLoaderData — a guard refusal cancels', () => {
+  const routes: RouteRecord[] = [{ path: '/', component: Page }, { path: '/x', component: Page, hasServerLoader: true, serverData: SD }]
+
+  for (const [label, res] of [
+    ['403 navigation denied', () => json({ error: 'navigation denied' }, 403)],
+    ["404 (a guard's notFound())", () => json({ error: 'not found' }, 404)],
+    ['403 JSON with an unparseable body (a guard needs no body)', () => new Response('{', { status: 403, headers: { 'content-type': 'application/json' } })],
+  ] as const) {
+    test(label, async () => {
+      const router = makeRouter(routes, '/')
+      const f = stubFetch(res)
+      try {
+        expect(await router.push('/x')).toBe('cancelled')
+        expect(router.currentRoute().path).toBe('/')
+        expect(router.loading()).toBe(false)
+      } finally {
+        f.restore()
+      }
+    })
+  }
+
+  test('a 500 with an unparseable JSON body rejects naming the status', async () => {
+    const router = makeRouter(routes, '/')
+    const f = stubFetch(() => new Response('{', { status: 500, headers: { 'content-type': 'application/json' } }))
+    try {
+      await expect(router.push('/x')).rejects.toThrow(/HTTP 500/)
+      expect(router.currentRoute().path).toBe('/')
+    } finally {
+      f.restore()
+    }
+  })
+})
