@@ -185,6 +185,21 @@ onMount(() => {
     }),
   },
   {
+    pattern: /A request-end callback threw/,
+    diagnose: () => ({
+      cause:
+        "Something registered to run when a server request ends threw. Today that is the removal of an error handler that was registered during the request (`registerErrorHandler` called in middleware, a component or a loader is removed when the request's last part, the page render and any streamed body, has finished). The response was already produced, so it is unaffected; the error is logged because the handler may have stayed registered.",
+      fix: 'Read the stack that follows this line. An error handler registered during a request is removed by the framework; do not wrap or replace the unregister function it returns. A handler that should receive every error belongs at startup, outside any request.',
+      fixCode: `// startup (once): receives every error, stays registered
+registerErrorHandler(reportToSentry)
+
+// middleware: receives only this request's errors, removed when it ends
+const tagRequest: Middleware = (ctx) => {
+  registerErrorHandler((e) => log(ctx.req.headers.get('x-request-id'), e))
+}`,
+    }),
+  },
+  {
     pattern: /Disposing the request registry \([^)]*\) threw/,
     diagnose: () => ({
       cause:
