@@ -84,7 +84,7 @@ export interface Built {
 export interface Shape {
   readonly name: string
   /** The function body for the literal `lit` (`{ id: 'i', <key>: <w> }`, or `{ id: 'i' }` for an omitted key). */
-  readonly build: (lit: string, key: string, w: string | null, fn: string, vType: string, struct: string) => Built
+  readonly build: (lit: string, d: Declared, w: string | null, fn: string, vType: string) => Built
   readonly nested: boolean
   /** The shape writes no value of its own (it reads `m` or `b`): one function per reader, not one per written value. */
   readonly writesNone?: boolean
@@ -125,8 +125,8 @@ export const SHAPES: readonly Shape[] = [
     runs: (d) => [VALUE_B, ...d.bases.map((m) => ({ ...VALUE_B, m }))],
     reaches: (r) => (r.m === 'nil' ? ['lit'] : ['m']),
   },
-  { name: 'spreadOver', build: (_lit, key, w) => plain(`{ ...b${fieldOf(key, w)} }`), nested: false, runs: (d) => d.bases.map((b) => ({ ...VALUE_B, b })), reaches: () => ['lit', 'b'] },
-  { name: 'spreadUnder', build: (_lit, key, w) => plain(`{ ${w === null ? '' : `${key}: ${w}, `}...b }`), nested: false, runs: (d) => d.bases.map((b) => ({ ...VALUE_B, b })), reaches: () => ['lit', 'b'] },
+  { name: 'spreadOver', build: (_lit, d, w) => plain(`{ ...b${fieldOf(d.key, w)} }`), nested: false, runs: (d) => d.bases.map((b) => ({ ...VALUE_B, b })), reaches: () => ['lit', 'b'] },
+  { name: 'spreadUnder', build: (_lit, d, w) => plain(`{ ${w === null ? '' : `${d.key}: ${w}, `}...b }`), nested: false, runs: (d) => d.bases.map((b) => ({ ...VALUE_B, b })), reaches: () => ['lit', 'b'] },
   {
     name: 'spreadCoalesce',
     build: (lit) => plain(`{ ...(m ?? ${lit}) }`),
@@ -152,7 +152,7 @@ export const BINDING_SHAPES: readonly Shape[] = [
   { name: 'stored', build: (lit) => ({ pre: `const o = ${lit}; `, arg: 'o' }), nested: false, runs: () => [VALUE_B], reaches: () => ['lit', 'o'], lowers: declaredStructBuilds },
   {
     name: 'storedSynth',
-    build: (_lit, key, w) => ({ pre: `const o = { id: 'i'${fieldOf(key, w)}, zz: 1 }; `, arg: 'o' }),
+    build: (_lit, d, w) => ({ pre: `const o = { id: 'i'${fieldOf(d.key, w)}, zz: 1 }; `, arg: 'o' }),
     nested: false,
     runs: () => [VALUE_B],
     reaches: () => ['lit', 'o'],
@@ -160,7 +160,7 @@ export const BINDING_SHAPES: readonly Shape[] = [
   },
   {
     name: 'helper',
-    build: (lit, _key, _w, fn, vType) => ({
+    build: (lit, _d, _w, fn, vType) => ({
       pre: '',
       arg: `${fn}_mk(v)`,
       helper: { ts: `export function ${fn}_mk(v: ${vType}) { return ${lit} }`, js: `function ${fn}_mk(v) { return ${lit} }` },
@@ -183,7 +183,7 @@ export const BINDING_SHAPES: readonly Shape[] = [
   ).map(
     ([name, value]): Shape => ({
       name,
-      build: (_lit, key, _w, fn, _vType, struct) => {
+      build: (_lit, { key, struct }, _w, fn) => {
         const get = name === 'helperCall' ? { ts: `export function ${fn}_get(b: ${struct}) { return b.${key} }\n`, js: `function ${fn}_get(b) { return b.${key} }\n` } : { ts: '', js: '' }
         const body = `return { id: 'i', ${key}: ${value(key, fn)} }`
         return { pre: '', arg: `${fn}_mk(b)`, helper: { ts: `${get.ts}export function ${fn}_mk(b: ${struct}) { ${body} }`, js: `${get.js}function ${fn}_mk(b) { ${body} }` } }
@@ -244,7 +244,7 @@ function buildFns(prefix: string, shapes: readonly Shape[], written: readonly Wr
       (shape.writesNone === true ? written.slice(0, 1) : written).flatMap((w, wi) =>
         shape.lowers !== undefined && !shape.lowers(d, w) ? [] : READERS.map(([reader]) => {
           const name = `${prefix}${si}_${d.key}_${wi}_${reader}`
-          return { name, shape, d, w, reader, schema: schemaOf(shape, d, reader), built: shape.build(literalOf(d, w), d.key, w.src, name, w.vType, d.struct) }
+          return { name, shape, d, w, reader, schema: schemaOf(shape, d, reader), built: shape.build(literalOf(d, w), d, w.src, name, w.vType) }
         }),
       ),
     ),
