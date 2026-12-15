@@ -16,6 +16,19 @@ export interface ReactiveVirtualizer<TScrollElement extends Element | Window, TI
 }
 
 /**
+ * A scroll element can be handed over while it is still DETACHED from the live document — Pyreon builds a template
+ * into an inert fragment (the `<template>` element's own document) and inserts it after `onMount` has run, which is
+ * the normal case for a routed page. TanStack reads `scrollElement.ownerDocument.defaultView` when it attaches its
+ * observers, and that is `null` in an inert document, so it attached NO ResizeObserver and no scroll listener: the
+ * scroll rect stayed 0×0 and the list rendered zero rows while `totalSize` was still right. `_willUpdate` skips an
+ * unchanged element, so nothing ever retried. Re-attach once the element is in the document.
+ */
+const needsAttach = (inst: { options: { getScrollElement: () => Element | Window | null } }): boolean => {
+  const el = inst.options.getScrollElement()
+  return el !== null && 'isConnected' in el && !(el as Element).isConnected
+}
+
+/**
  * The shared core of `useVirtualizer` and `useWindowVirtualizer` — they
  * differed only in their platform defaults, and had drifted into two copies.
  *
@@ -76,14 +89,7 @@ export function createReactiveVirtualizer<
     }) as VirtualizerOptions<TScrollElement, TItemElement>
 
   // `more`: load the next page near the end (client-only: it starts checking in onMount).
-  const more = createMoreWatcher(
-    virtualItems,
-    () => ({
-      count: instance!.options.count,
-      lastVisibleIndex: instance!.range === null ? null : instance!.range.endIndex,
-    }),
-    hook,
-  )
+  const more = createMoreWatcher(virtualItems, () => instance!, hook)
 
   // Track reactive options: when signals inside options() change, update the
   // virtualizer. The first run constructs it.
@@ -105,19 +111,6 @@ export function createReactiveVirtualizer<
   let mountCleanup: (() => void) | undefined
   let unmounted = false
 
-
-  /**
-   * A scroll element can be handed over while it is still DETACHED from the live document — Pyreon builds a template
-   * into an inert fragment (the `<template>` element's own document) and inserts it after `onMount` has run, which is
-   * the normal case for a routed page. TanStack reads `scrollElement.ownerDocument.defaultView` when it attaches its
-   * observers, and that is `null` in an inert document, so it attached NO ResizeObserver and no scroll listener: the
-   * scroll rect stayed 0×0 and the list rendered zero rows while `totalSize` was still right. `_willUpdate` skips an
-   * unchanged element, so nothing ever retried. Re-attach once the element is in the document.
-   */
-  const needsAttach = (inst: Virtualizer<TScrollElement, TItemElement>): boolean => {
-    const el = inst.options.getScrollElement() as Element | Window | null
-    return el !== null && 'isConnected' in el && !(el as Element).isConnected
-  }
   const reattachWhenConnected = (inst: Virtualizer<TScrollElement, TItemElement>, frames: number): void => {
     if (unmounted) return
     if (needsAttach(inst)) {

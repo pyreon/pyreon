@@ -134,6 +134,12 @@ function warnFailed(hook: string, error: unknown): void {
   }
 }
 
+/** The part of a TanStack `Virtualizer` the watcher reads. */
+export interface MoreList {
+  readonly options: { readonly count: number }
+  readonly range: { readonly endIndex: number } | null
+}
+
 export interface MoreWatcher {
   /** Record the current options and row count (called on every options pass). */
   sync(options: VirtualMoreOptions, count: number): void
@@ -152,9 +158,13 @@ export interface MoreWatcher {
  */
 export function createMoreWatcher(
   visible: () => unknown,
-  readList: () => MoreListState,
+  list: () => MoreList,
   hook: string,
 ): MoreWatcher {
+  const readList = (): MoreListState => {
+    const { options, range } = list()
+    return { count: options.count, lastVisibleIndex: range === null ? null : range.endIndex }
+  }
   const source = signal<VirtualMoreSource | undefined>(undefined)
   const threshold = signal<number | undefined>(undefined)
   const count = signal(0)
