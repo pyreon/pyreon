@@ -25,6 +25,7 @@
 // an argument, a ternary or an expression-bodied closure is judged.
 
 import { childStatementLists } from './throw-lowering'
+import { ELEMENT_RESULT_METHODS, RECEIVER_RESULT_METHODS } from './in-place-methods'
 import { chainRoot, expressionWrites, MUTATING_METHODS, statementWrites } from './write-sites'
 import type { WriteSite } from './write-sites'
 import type { ExprIR, StatementIR, TypeIR } from './types'
@@ -39,7 +40,6 @@ type Write = Site & { root: string | undefined; display: string; containers: str
  */
 type Read = Site & { path: string; returned?: boolean; onlyLoop?: number }
 
-/** Array methods that change the receiver in place. */
 /** Methods whose result shares nothing with the receiver's elements (a primitive). */
 const PRIMITIVE_RESULT_METHODS = new Set(['join', 'includes', 'indexOf', 'lastIndexOf', 'toString', 'toFixed', 'toLocaleString'])
 /** What a spread or an unknown source stores: nothing below it is proven. */
@@ -409,6 +409,8 @@ interface ReadSinks {
 }
 
 function readValues(s: StatementIR, { use, iterate, closureBody, closureExpr }: ReadSinks, ids: WeakMap<ExprIR, string>): void {
+  // A statement's own call discards its result.
+  const discarded = s.kind === 'expr' ? unwrap(s.expr) : undefined
   const visit = (n: unknown, inClosure: boolean): void => {
     if (Array.isArray(n)) {
       for (const x of n) visit(x, inClosure)
@@ -436,6 +438,10 @@ function readValues(s: StatementIR, { use, iterate, closureBody, closureExpr }: 
       if (receiver !== undefined) {
         const method = node.callee.property
         if (!MUTATING_METHODS.has(method) && !PRIMITIVE_RESULT_METHODS.has(method)) use(`${receiver}[]`, inClosure)
+        // An in-place method's USED result: `reverse` / `sort` / `fill` give the receiver itself (`const ys =
+        // xs.reverse()` holds `xs`), `pop` / `shift` / `splice` its elements. A statement discards it.
+        else if (node !== discarded && RECEIVER_RESULT_METHODS.has(method)) use(receiver, inClosure)
+        else if (node !== discarded && ELEMENT_RESULT_METHODS.has(method)) use(`${receiver}[]`, inClosure)
         visitIndexes(node.callee.object, (i) => visit(i, inClosure))
         visit(node.args, inClosure)
 

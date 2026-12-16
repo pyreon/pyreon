@@ -295,6 +295,8 @@ import {
   unparenExpr,
 } from './render-slots'
 import { expressionWrites } from './write-sites'
+import { IN_PLACE_METHODS, isInPlaceReceiver, pushValueWarning } from './in-place-methods'
+import { describeAccess } from './value-alias'
 import {
   stretchAlignWarning,
   bakedPropDynamicWarning,
@@ -896,11 +898,22 @@ let _swiftModuleAliases: Set<string> = new Set()
  * parameter or a loop variable that is not itself callable.
  */
 function isFunctionInScope(name: string, ref?: object): boolean {
-  if (!_functionNames.has(name)) return false
+  if (!_functionNames.has(name)) return isCallableLocal(name)
   if (!_scopeModuleFunctions.has(name) || _componentScopes === undefined) return true
   const binding = _componentScopes.resolve(name, ref)
 
-  return binding.kind === 'module' || binding.callable
+  return binding.kind === 'module' || binding.callable || isCallableLocal(name)
+}
+
+/**
+ * Whether the innermost TYPED binding of `name` (a parameter, a loop variable, a callback parameter, a body local) is a
+ * function: `cb()` on a `cb: () => void` parameter is a call, never a signal read (#5161). The inference locals are
+ * scoped like the source (set where the binding is introduced, restored where it ends), so a parameter named like a
+ * signal is called inside its function and the signal is read outside it.
+ */
+function isCallableLocal(name: string): boolean {
+  // A callback parameter is seeded into the active context only (`emitSwiftMemberCallArgs`); a parameter into both.
+  return typeIsFunctionOrOptionalFunction(_activeInferCtx.locals.get(name) ?? _exprInferCtx.locals.get(name))
 }
 
 /**
@@ -910,7 +923,7 @@ function isFunctionInScope(name: string, ref?: object): boolean {
 function swiftModuleAlias(name: string): string {
   const vh = _moduleViewHelpersSwift.get(name)
   if (vh === undefined) return `private let ${moduleAliasName(name)} = ${swiftIdent(name)}`
-  const params = vh.params.map((p, i) => `_ a${i}: ${swiftParamType(p.type)}`).join(', ')
+  const params = vh.params.map((p, i) => `_ a${i}: ${swiftFunctionParamType(p.type)}`).join(', ')
   const args = vh.params.map((_, i) => `a${i}`).join(', ')
 
   return `@ViewBuilder private func ${moduleAliasName(name)}(${params}) -> some View { ${swiftIdent(name)}(${args}) }`
@@ -1304,6 +1317,86 @@ function swiftParamType(t: TypeIR): string {
   )
 }
 
+/** Calls whose result is discarded (a statement's own expression, a `forEach` callback's expression body). */
+const _discardedSwift = new WeakSet<ExprIR>()
+
+/**
+ * `xs.reverse()`, `xs.push(v)`, `o.items.sort(cmp)` … on a place: the place changes in place, and the call gives the
+ * web's result (`push` / `unshift` the new length, `pop` / `shift` the removed element or `nil`, `reverse` / `sort` /
+ * `fill` the array). A Swift array is a value, so the place is written directly (the local is a `var`, parse.ts).
+ * `undefined` leaves the call to the method arms (a receiver that is not a place, a shape those arms name).
+ */
+function emitSwiftInPlace(
+  e: Extract<ExprIR, { kind: 'call' }>,
+  prop: string,
+  obj: string,
+  argExprs: readonly string[],
+  recvKind: string | undefined,
+  indent: number,
+): string | undefined {
+  if (e.callee.kind !== 'member' || !IN_PLACE_METHODS.has(prop)) return undefined
+  let args = argExprs
+  if (recvKind !== 'array' && !(recvKind === undefined && (prop === 'push' || prop === 'unshift'))) return undefined
+  const receiver = e.callee.object
+  if (!isInPlaceReceiver(receiver, (x) => inferType(x.object, _activeInferCtx).kind === 'array')) return undefined
+  const discarded = _discardedSwift.has(e)
+  if (prop === 'push' || prop === 'unshift') {
+    // Each added value must fit the element (`fits`); the check may widen an integer literal into a `Double` array.
+    warnPushFit(receiver, e.args, _exprInferCtx)
+    args = e.args.map((a) => emitSwiftExpr(a, indent))
+  }
+  // The statement, and the value the web's call gives (`undefined`: the statement's own value, none).
+  const lowered = ((): { stmt: string; value: string | undefined } | undefined => {
+    switch (prop) {
+      case 'push':
+        if (args.length === 0) return undefined
+        return { stmt: args.length === 1 ? `${obj}.append(${args[0]!})` : `${obj}.append(contentsOf: [${args.join(', ')}])`, value: `${obj}.count` }
+      case 'unshift':
+        if (args.length === 0) return undefined
+        return {
+          stmt: args.length === 1 ? `${obj}.insert(${args[0]!}, at: 0)` : `${obj}.insert(contentsOf: [${args.join(', ')}], at: 0)`,
+          value: `${obj}.count`,
+        }
+      case 'pop':
+        return args.length === 0 ? { stmt: `_ = ${obj}.popLast()`, value: undefined } : undefined
+      case 'shift':
+        return args.length === 0 ? { stmt: `if !${obj}.isEmpty { ${obj}.removeFirst() }`, value: undefined } : undefined
+      case 'reverse':
+        return args.length === 0 ? { stmt: `${obj}.reverse()`, value: obj } : undefined
+      case 'fill':
+        return args.length === 1 ? { stmt: `${obj} = Array(repeating: ${args[0]!}, count: ${obj}.count)`, value: obj } : undefined
+      case 'sort': {
+        const cmp = e.args[0]
+        if (e.args.length !== 1 || cmp?.kind !== 'arrow' || cmp.params.length !== 2 || (cmp.stmts?.length ?? 0) > 0) return undefined
+        const ps = cmp.params.map((p) => swiftIdent(p)).join(', ')
+
+        return { stmt: `${obj}.sort(by: { ${ps} in (${emitSwiftExpr(cmp.body, indent)}) < 0 })`, value: obj }
+      }
+      default:
+        return undefined
+    }
+  })()
+  if (lowered === undefined) return undefined
+  if (discarded) return lowered.stmt
+  // `pop` / `shift` give the removed element, or `nil` on an empty array, as the web's `undefined`.
+  if (prop === 'pop') return `${obj}.popLast()`
+  if (prop === 'shift') return `(${obj}.isEmpty ? nil : ${obj}.removeFirst())`
+
+  return `{ ${lowered.stmt}; return ${lowered.value!} }()`
+}
+
+/**
+ * A function's parameter type. A function-typed parameter is `@escaping`: a JavaScript function value always may outlive
+ * the call (a closure that captures it, a field that stores it, another function that keeps it), and a Swift one
+ * without the attribute cannot be captured by `let g = { cb() }` ("escaping closure captures non-escaping parameter").
+ * An optional function type is escaping already, and the attribute is not allowed on it.
+ */
+function swiftFunctionParamType(t: TypeIR): string {
+  const rendered = swiftParamType(t)
+
+  return t.kind === 'function' ? `@escaping ${rendered}` : rendered
+}
+
 /** number+float OR the source-spelled `Double`/`Float` alias typeRef. */
 function isFloatTypeIR(t: TypeIR): boolean {
   return (
@@ -1345,6 +1438,10 @@ const ELEMENT_FIRST_CALLBACK_METHODS = new Set([
 function emitSwiftMemberCallArgs(e: Extract<ExprIR, { kind: 'call' }>, indent: number): string[] {
   const callee = e.callee
   const cb = e.args[0]
+  // A `forEach` callback's expression body is discarded (`xs.forEach((v) => out.push(v))`).
+  if (callee.kind === 'member' && callee.property === 'forEach' && cb?.kind === 'arrow' && cb.stmts === undefined) {
+    _discardedSwift.add(unparenExpr(cb.body))
+  }
   if (
     callee.kind === 'member' &&
     ELEMENT_FIRST_CALLBACK_METHODS.has(callee.property) &&
@@ -3738,7 +3835,7 @@ function emitSwiftViewHelper(
   indent: number,
 ): string {
   const params = h.params
-    .map((p) => `_ ${swiftIdent(p.name)}: ${swiftParamType(p.type)}`)
+    .map((p) => `_ ${swiftIdent(p.name)}: ${swiftFunctionParamType(p.type)}`)
     .join(', ')
   const vis = visibility === 'private' ? 'private ' : ''
   const locals = h.params.map((p) => [p.name, p.type] as const)
@@ -4029,7 +4126,7 @@ function emitSwiftFunctionIn(
           ? ''
           : ` = ${namedEnum(p.type, _enumTyping) !== undefined ? emitSwiftAgainst(p.type, p.defaultValue, 0) : emitSwiftExpr(p.defaultValue, 0)}`
 
-      return `_ ${swiftIdent(p.name)}: ${swiftParamType(p.type)}${dflt}`
+      return `_ ${swiftIdent(p.name)}: ${swiftFunctionParamType(p.type)}${dflt}`
     })
     .join(', ')
   // Render return-type clause. If the declared type is `unknown`, INFER it
@@ -4346,22 +4443,9 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
 
         return `${target} ${s.expr.op === '++' ? '+=' : '-='} 1`
       }
-      // A bare `arr.sort(cmp)` STATEMENT sorts in place. The value-position
-      // lowering is the non-mutating `sorted(by:)`, whose result a statement
-      // throws away — the array stayed unsorted with only an "unused result"
-      // warning. Statement position takes the mutating `sort(by:)`.
-      if (
-        s.expr.kind === 'call' &&
-        s.expr.callee.kind === 'member' &&
-        s.expr.callee.property === 'sort'
-      ) {
-        const obj = emitSwiftExpr(s.expr.callee.object, indent)
-        const out = emitSwiftExpr(s.expr, indent)
-        if (out.startsWith(`${obj}.sorted(by: `))
-          return `${obj}.sort(by: ${out.slice(obj.length + '.sorted(by: '.length)}`
-
-        return out
-      }
+      // A statement discards its value: an in-place method on it takes the plain mutating form (`xs.reverse()`), not
+      // the value form (`{ xs.reverse(); return xs }()`).
+      _discardedSwift.add(unparenExpr(s.expr))
 
       return emitSwiftExpr(s.expr, indent)
     case 'if': {
@@ -6011,7 +6095,8 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
       // the snapshot doesn't expose lurking gaps prematurely.
       if (e.callee.kind === 'identifier' && e.args.length === 0) {
         if (isFunctionInScope(e.callee.name, e.callee)) {
-          return `${swiftModuleCallableRef(e.callee)}()`
+          // `cb?.()` on an optional callback is Swift's optional call (`cb?()`), like the general call tail.
+          return `${swiftModuleCallableRef(e.callee)}${e.optional === true ? '?' : ''}()`
         }
         // A web service accessor is CALLED (`net()`, `state()`, `s()`); natively
         // the container exposes the value as a property (services.ts
@@ -6128,6 +6213,12 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
             }
             if (prop === 'valueOf') return `(${obj})`
           }
+        }
+        // An in-place method on a place (`xs.reverse()`, `o.items.push(v)`) changes that place, as on the web, and
+        // gives the web's result (in-place-methods.ts).
+        {
+          const inPlace = emitSwiftInPlace(e, prop, obj, argExprs, recvKind, indent)
+          if (inPlace !== undefined) return inPlace
         }
         switch (prop) {
           case 'toString':
@@ -6265,6 +6356,11 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
           // non-trivial pure logic is written, so this blocked it outright.
           case 'push':
             warnPushFit(e.callee.object, e.args, _exprInferCtx)
+            // A receiver that is not a place (`emitSwiftInPlace`): `append` gives nothing where the web gives the length.
+            if (!_discardedSwift.has(e)) {
+              const w = pushValueWarning('push', describeAccess(e.callee.object))
+              if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+            }
             if (e.args.length === 1) {
               return `${obj}${objDot}append(${argExprs[0]!})`
             }

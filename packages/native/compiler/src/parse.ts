@@ -8,7 +8,7 @@ import { nilLocalsReturned, nilLocalWrites } from './nil-kind'
 import { computedReturnsDisagreeWarning } from './type-unify'
 import { collectViewFunctions, viewFunctionWarning } from './view-functions'
 import { aliasedValueLocalWarnings, describeAccess, isCollectionType } from './value-alias'
-import { allWrites, expressionWrites, pushValueUses, statementWrites, writtenRoot } from './write-sites'
+import { allWrites, expressionWrites, statementWrites, writtenRoot } from './write-sites'
 import { collectCollectionBindings, collectReferenceHandles } from './reference-handles'
 import type { WriteSite } from './write-sites'
 import { isDoubleLiteralValue } from './number-literal'
@@ -6238,15 +6238,6 @@ function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx): StatementIR[] {
   markMethodMutatedLocals(out)
   // Judged once per function or handler body (a nested block's writes reach locals of the body around it).
   const bodyLevel = (ctx.statementBlockDepth ?? 0) <= 1
-  for (const call of bodyLevel ? pushValueUses(out) : []) {
-    const method = call.kind === 'call' && call.callee.kind === 'member' ? String(call.callee.property) : 'push'
-    const receiver = call.kind === 'call' && call.callee.kind === 'member' ? describeAccess(call.callee.object) : '…'
-    const message =
-      `${ctx.filename ?? 'input.tsx'}: The result of \`${receiver}.${method}(…)\` is used as a value. On the web it is the array's new ` +
-      `length; Swift's \`append\` returns nothing and Kotlin's \`add\` returns \`true\`, so it does not lower. Call ` +
-      `\`.${method}(…)\` as its own statement and read \`.length\` after it.`
-    if (!ctx.warnings.includes(message)) ctx.warnings.push(message)
-  }
   for (const w of bodyLevel ? aliasedValueLocalWarnings(out, {
           params: ctx.blockParams ?? new Set(),
           handles: ctx.referenceHandles ?? new Set(),
@@ -6293,7 +6284,7 @@ function lineOfOffset(source: string, offset: number): number {
 
 /**
  * Kotlin's List has no `add` — a local ARRAY literal that later receives a
- * mutating method (`push`/`pop`/`shift`/`unshift`/`splice`) must emit as
+ * mutating method (`push`/`pop`/`shift`/`unshift`/`splice`/`reverse`/`sort`/`fill`/`copyWithin`) must emit as
  * `mutableListOf`. Reassignment marking (`mutable`) cannot carry this: `val`
  * is correct for a list that mutates in place (idiomatic Kotlin), only the
  * LIST type must be mutable. Swift needs nothing (collection locals are
@@ -6302,11 +6293,11 @@ function lineOfOffset(source: string, offset: number): number {
 function markMethodMutatedLocals(stmts: StatementIR[]): void {
   // A list changed in place is a Kotlin `mutableListOf`: a mutator on it (`xs.push(v)`) or an element write
   // (`xs[0] = v`, `xs[0]++`), anywhere in the body, closures included (the same write list as the `var` decision).
-  const mutators = new Set(['push', 'pop', 'shift', 'unshift', 'splice'])
+  // Every in-place method (`reverse` / `sort` / `fill` as well: they change the list itself, #5160).
   const names = new Set<string>()
   for (const w of allWrites(stmts)) {
     const t = w.target
-    if (w.kind === 'mutator' && t.kind === 'identifier' && mutators.has(w.method)) names.add(t.name)
+    if (w.kind === 'mutator' && w.collection !== true && t.kind === 'identifier') names.add(t.name)
     if (w.kind !== 'mutator' && t.kind === 'index' && t.object.kind === 'identifier') names.add(t.object.name)
   }
   for (const st of stmts) {

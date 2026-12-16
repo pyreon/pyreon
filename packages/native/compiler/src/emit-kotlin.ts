@@ -281,6 +281,8 @@ import {
   type ViewHelper,
   unparenExpr,
 } from './render-slots'
+import { IN_PLACE_METHODS, inPlaceReceiverWarning, isInPlaceReceiver, pushValueWarning } from './in-place-methods'
+import { describeAccess } from './value-alias'
 import {
   stretchAlignWarning,
   bakedPropDynamicWarning,
@@ -973,11 +975,21 @@ let _kotlinModuleAliases: Set<string> = new Set()
  * parameter or a loop variable that is not itself callable.
  */
 function isFunctionInScope(name: string, ref?: object): boolean {
-  if (!_functionNames.has(name)) return false
+  if (!_functionNames.has(name)) return isCallableLocal(name)
   if (!_scopeModuleFunctions.has(name) || _componentScopes === undefined) return true
   const binding = _componentScopes.resolve(name, ref)
 
-  return binding.kind === 'module' || binding.callable
+  return binding.kind === 'module' || binding.callable || isCallableLocal(name)
+}
+
+/**
+ * Whether the innermost TYPED binding of `name` (a parameter, a loop variable, a callback parameter, a body local) is a
+ * function: `cb()` on a `cb: () => void` parameter is a call, never a signal read (#5161). The inference locals are
+ * scoped like the source (set where the binding is introduced, restored where it ends), so a parameter named like a
+ * signal is called inside its function and the signal is read outside it.
+ */
+function isCallableLocal(name: string): boolean {
+  return typeIsFunctionOrOptionalFunction(_kotlinExprInferCtx.locals.get(name))
 }
 
 /** The file-scope alias of a module callable a prop hides (`__pyreonFn_fmt`). */
@@ -3521,21 +3533,9 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
 
         return `${target} ${s.expr.op === '++' ? '+=' : '-='} 1`
       }
-      // A bare `arr.sort(cmp)` STATEMENT sorts in place: the mutating
-      // `sortWith`, not the value-position `sortedWith` whose result a
-      // statement discards (the array stayed unsorted, silently). Mirror of Swift.
-      if (
-        s.expr.kind === 'call' &&
-        s.expr.callee.kind === 'member' &&
-        s.expr.callee.property === 'sort'
-      ) {
-        const obj = emitKotlinExpr(s.expr.callee.object, indent)
-        const out = emitKotlinExpr(s.expr, indent)
-        if (out.startsWith(`${obj}.sortedWith(`))
-          return `${obj}.sortWith(${out.slice(obj.length + '.sortedWith('.length)}`
-
-        return out
-      }
+      // A statement discards its value: an in-place method on it takes the plain mutating form (`xs.reverse()`), not
+      // the value form (`xs.apply { reverse() }`).
+      _discardedKotlin.add(unparenExpr(s.expr))
 
       return emitKotlinExpr(s.expr, indent)
     case 'if': {
@@ -5055,7 +5055,8 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       // delegated `var by` shape.
       if (e.callee.kind === 'identifier' && e.args.length === 0) {
         if (isFunctionInScope(e.callee.name, e.callee)) {
-          return `${kotlinModuleCallableRef(e.callee)}()`
+          // `cb?.()` on an optional callback invokes through `?.invoke()`, like the general call tail.
+          return `${kotlinModuleCallableRef(e.callee)}${e.optional === true ? '?.invoke' : ''}()`
         }
         // A web service accessor is CALLED (`net()`, `state()`, `s()`);
         // natively the container exposes the value as a property (services.ts
@@ -5149,6 +5150,8 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
             return `${obj}${objDot}${label}(${emitKotlinPlainCallback(cb, indent, label)})`
           }
         }
+        // A `forEach` callback's expression body is discarded (`xs.forEach((v) => out.push(v))`).
+        if (prop === 'forEach' && e.args[0]?.kind === 'arrow' && e.args[0].stmts === undefined) _discardedKotlin.add(unparenExpr(e.args[0].body))
         const argExprs = e.args.map((a) => emitKotlinExpr(a, indent))
         warningsBeforeArms = _emitWarnings.length
         // Map/Set method vocabulary — mirror of the Swift rewrites, typed
@@ -5201,6 +5204,12 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
             }
             if (prop === 'valueOf') return `(${obj})`
           }
+        }
+        // An in-place method on a place (`xs.reverse()`, `o.items.push(v)`) changes that place, as on the web, and
+        // gives the web's result (in-place-methods.ts).
+        {
+          const inPlace = emitKotlinInPlace(e, prop, obj, argExprs, recvKind, indent)
+          if (inPlace !== undefined) return inPlace
         }
         switch (prop) {
           case 'some': {
@@ -5355,10 +5364,10 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
             warnPushFit(e.callee.object, e.args, _kotlinExprInferCtx)
             // Re-emitted: the fit check may have widened an integer literal into the list's `Double`.
             const pushed = e.args.map((a) => emitKotlinExpr(a, indent))
-            // A struct's array FIELD (`o.items.push(x)`) is a read-only `List` property of a data class: append by
-            // assigning the property (`var`), and answer the new length as the web does.
-            if (objDot === '.' && (recvKind === 'array' || recvKind === undefined) && e.args.length > 0 && isStructFieldOfLocal(e.callee.object)) {
-              return `run { ${obj} = ${obj} + listOf(${pushed.join(', ')}); ${obj}.size.toLong() }`
+            // A receiver that is not a place (`emitKotlinInPlace`): `add` gives `true` where the web gives the length.
+            if (!_discardedKotlin.has(e)) {
+              const w = pushValueWarning('push', describeAccess(e.callee.object))
+              if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
             }
             if (e.args.length === 1) {
               return `${obj}${objDot}add(${pushed[0]!})`
@@ -5632,43 +5641,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
                 )
                 break
               }
-              const ps = cmp!.params.map((p) => kotlinIdent(p)).join(', ')
-              const body = emitKotlinExpr(cmp!.body, indent)
-              // A JS comparator returns any NUMBER — only its sign matters.
-              // Kotlin's `Comparator.compare` must return Int, so the natural
-              // `(a, b) => a.price - b.price` over a DOUBLE column emitted a
-              // Double where Int was required: a hard compile error, on
-              // Kotlin only (Swift converts the difference to the Bool its
-              // `sorted(by:)` wants, so it never saw the type). Sorting a
-              // ledger by amount is ordinary app code.
-              //
-              // Convert the sign explicitly when the body is fractional:
-              // `Double.compareTo(0.0)` IS the Int sign. Gated on inferred
-              // float rather than applied always, because a comparator body
-              // need not be numeric at all (`a.name > b.name ? 1 : -1`), and
-              // `compareTo(0.0)` would be wrong on those. An Int body keeps
-              // the raw difference — same sign, same order, unchanged emit.
-              const srcT = inferType(e.callee.object, _kotlinExprInferCtx)
-              const elemT = srcT.kind === 'array' ? srcT.element : undefined
-              let bodyT: TypeIR = { kind: 'unknown' }
-              if (elemT !== undefined) {
-                const cmpCtx = {
-                  ..._kotlinExprInferCtx,
-                  locals: new Map(_kotlinExprInferCtx.locals),
-                }
-                for (const pn of cmp!.params) cmpCtx.locals.set(pn, elemT)
-                bodyT = inferType(cmp!.body, cmpCtx)
-              }
-              // An INTEGER body is Long (see KOTLIN_INT), which `Comparator`
-              // cannot return either — `compareTo(0L)` is its Int sign.
-              const cmpBody =
-                bodyT.kind === 'number' && bodyT.float === true
-                  ? `(${body}).compareTo(0.0)`
-                  : bodyT.kind === 'number'
-                    ? `(${body}).compareTo(0L)`
-                    : body
-
-              return `${obj}${objDot}sortedWith(Comparator { ${ps} -> ${cmpBody} })`
+              return `${obj}${objDot}sortedWith(${kotlinSortComparator(e.callee.object, cmp!, indent)})`
             }
             // Swift twin's rationale — `sort()` with no comparator broke out
             // of this case into the verbatim re-emit, silently.
@@ -11999,6 +11972,155 @@ function isStructFieldOfLocal(e: ExprIR): boolean {
   if (own === undefined) return false
 
   return own.kind === 'typeRef' || own.kind === 'object' || own.kind === 'unknown'
+}
+
+/**
+ * The `Comparator` a JS comparator `(a, b) => <number>` lowers to (an expression body; the caller has checked the
+ * shape): Kotlin's `compare` returns an `Int`, so a `Long` or `Double` difference is turned into its sign.
+ */
+function kotlinSortComparator(receiver: ExprIR, cmp: Extract<ExprIR, { kind: 'arrow' }>, indent: number): string {
+  const ps = cmp.params.map((p) => kotlinIdent(p)).join(', ')
+  const body = emitKotlinExpr(cmp.body, indent)
+  // A JS comparator returns any NUMBER — only its sign matters.
+  // Kotlin's `Comparator.compare` must return Int, so the natural
+  // `(a, b) => a.price - b.price` over a DOUBLE column emitted a
+  // Double where Int was required: a hard compile error, on
+  // Kotlin only (Swift converts the difference to the Bool its
+  // `sorted(by:)` wants, so it never saw the type). Sorting a
+  // ledger by amount is ordinary app code.
+  //
+  // Convert the sign explicitly when the body is fractional:
+  // `Double.compareTo(0.0)` IS the Int sign. Gated on inferred
+  // float rather than applied always, because a comparator body
+  // need not be numeric at all (`a.name > b.name ? 1 : -1`), and
+  // `compareTo(0.0)` would be wrong on those. An Int body keeps
+  // the raw difference — same sign, same order, unchanged emit.
+  const srcT = inferType(receiver, _kotlinExprInferCtx)
+  const elemT = srcT.kind === 'array' ? srcT.element : undefined
+  let bodyT: TypeIR = { kind: 'unknown' }
+  if (elemT !== undefined) {
+    const cmpCtx = {
+      ..._kotlinExprInferCtx,
+      locals: new Map(_kotlinExprInferCtx.locals),
+    }
+    for (const pn of cmp.params) cmpCtx.locals.set(pn, elemT)
+    bodyT = inferType(cmp.body, cmpCtx)
+  }
+  // An INTEGER body is Long (see KOTLIN_INT), which `Comparator`
+  // cannot return either — `compareTo(0L)` is its Int sign.
+  const cmpBody =
+    bodyT.kind === 'number' && bodyT.float === true
+      ? `(${body}).compareTo(0.0)`
+      : bodyT.kind === 'number'
+        ? `(${body}).compareTo(0L)`
+        : body
+
+  return `Comparator { ${ps} -> ${cmpBody} }`
+}
+
+/** Calls whose result is discarded (a statement's own expression, a `forEach` callback's expression body). */
+const _discardedKotlin = new WeakSet<ExprIR>()
+
+/**
+ * `xs.reverse()`, `xs.push(v)`, `o.items.sort(cmp)` … on a place: the place changes in place, and the call gives the
+ * web's result (`push` / `unshift` the new length, `pop` / `shift` the removed element or `null`, `reverse` / `sort` /
+ * `fill` the array). A local array changed in place is a `MutableList` (parse.ts `methodMutated`), changed through
+ * its own methods; a struct's array field is a read-only `List` property, so it is assigned the changed list. Any
+ * other place (an element of a list of lists) is named. `undefined` leaves the call to the method arms.
+ */
+function emitKotlinInPlace(
+  e: Extract<ExprIR, { kind: 'call' }>,
+  prop: string,
+  obj: string,
+  argExprs: readonly string[],
+  recvKind: string | undefined,
+  indent: number,
+): string | undefined {
+  if (e.callee.kind !== 'member' || !IN_PLACE_METHODS.has(prop)) return undefined
+  if (recvKind !== 'array' && !(recvKind === undefined && (prop === 'push' || prop === 'unshift'))) return undefined
+  const receiver = e.callee.object
+  if (!isInPlaceReceiver(receiver, (x) => inferType(x.object, _kotlinExprInferCtx).kind === 'array')) return undefined
+  let args = argExprs
+  if (prop === 'push' || prop === 'unshift') {
+    // Each added value must fit the element (`fits`); the check may widen an integer literal into a `Double` list.
+    warnPushFit(receiver, e.args, _kotlinExprInferCtx)
+    args = e.args.map((a) => emitKotlinExpr(a, indent))
+  }
+  const comparator = (): string | undefined => {
+    const cmp = e.args[0]
+    if (e.args.length !== 1 || cmp?.kind !== 'arrow' || cmp.params.length !== 2 || (cmp.stmts?.length ?? 0) > 0) return undefined
+    return kotlinSortComparator(receiver, cmp, indent)
+  }
+  const discarded = _discardedKotlin.has(e)
+  const local = unparenExpr(receiver).kind === 'identifier'
+  if (local) {
+    // A `MutableList`: its own in-place methods, and `apply` / `run` for the web's result.
+    const lowered = ((): { stmt: string; value: string } | undefined => {
+      switch (prop) {
+        case 'push':
+          if (args.length === 0) return undefined
+          return { stmt: args.length === 1 ? `${obj}.add(${args[0]!})` : `${obj}.addAll(listOf(${args.join(', ')}))`, value: `${obj}.size.toLong()` }
+        case 'unshift':
+          if (args.length === 0) return undefined
+          return { stmt: args.length === 1 ? `${obj}.add(0, ${args[0]!})` : `${obj}.addAll(0, listOf(${args.join(', ')}))`, value: `${obj}.size.toLong()` }
+        case 'pop':
+          return args.length === 0 ? { stmt: `${obj}.removeLastOrNull()`, value: '' } : undefined
+        case 'shift':
+          return args.length === 0 ? { stmt: `${obj}.removeFirstOrNull()`, value: '' } : undefined
+        case 'reverse':
+          return args.length === 0 ? { stmt: `${obj}.reverse()`, value: obj } : undefined
+        case 'fill':
+          return args.length === 1 ? { stmt: `${obj}.fill(${args[0]!})`, value: obj } : undefined
+        case 'sort': {
+          const c = comparator()
+          return c === undefined ? undefined : { stmt: `${obj}.sortWith(${c})`, value: obj }
+        }
+        default:
+          return undefined
+      }
+    })()
+    if (lowered === undefined) return undefined
+    if (discarded || prop === 'pop' || prop === 'shift') return lowered.stmt
+
+    return `run { ${lowered.stmt}; ${lowered.value} }`
+  }
+  if (!isStructFieldOfLocal(unparenExpr(receiver))) {
+    const w = inPlaceReceiverWarning(prop, describeAccess(receiver), 'Kotlin', 'it is an element of a read-only `List`')
+    if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+
+    return undefined
+  }
+  // A struct's `List` field: assign it the changed list.
+  const assigned = ((): { next: string; value: string } | undefined => {
+    switch (prop) {
+      case 'push':
+        return args.length === 0 ? undefined : { next: `${obj} + listOf(${args.join(', ')})`, value: `${obj}.size.toLong()` }
+      case 'unshift':
+        return args.length === 0 ? undefined : { next: `listOf(${args.join(', ')}) + ${obj}`, value: `${obj}.size.toLong()` }
+      case 'pop':
+        return args.length === 0 ? { next: `${obj}.dropLast(1)`, value: '' } : undefined
+      case 'shift':
+        return args.length === 0 ? { next: `${obj}.drop(1)`, value: '' } : undefined
+      case 'reverse':
+        return args.length === 0 ? { next: `${obj}.reversed()`, value: obj } : undefined
+      case 'fill':
+        return args.length === 1 ? { next: `run { val v = ${args[0]!}; List(${obj}.size) { v } }`, value: obj } : undefined
+      case 'sort': {
+        const c = comparator()
+        return c === undefined ? undefined : { next: `${obj}.sortedWith(${c})`, value: obj }
+      }
+      default:
+        return undefined
+    }
+  })()
+  if (assigned === undefined) return undefined
+  if (prop === 'pop' || prop === 'shift') {
+    const taken = prop === 'pop' ? `${obj}.lastOrNull()` : `${obj}.firstOrNull()`
+
+    return discarded ? `${obj} = ${assigned.next}` : `run { val taken = ${taken}; ${obj} = ${assigned.next}; taken }`
+  }
+
+  return discarded ? `${obj} = ${assigned.next}` : `run { ${obj} = ${assigned.next}; ${assigned.value} }`
 }
 
 /** `xs.push(v)`: each pushed value must fit the array's element (`fits`), as an element write must. */

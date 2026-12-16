@@ -132,58 +132,6 @@ function throughProperty(e: ExprIR): boolean {
   return false
 }
 
-/**
- * Each `push` / `unshift` whose RESULT is used (`const n = xs.push(x)`, `String(xs.push(x))`, a ternary branch): JS
- * returns the new length, Swift's `append` returns nothing and Kotlin's `add` returns `true`. A call that is a whole
- * statement, or the body of an expression-bodied closure (`forEach((v) => out.push(v))`), discards it.
- */
-export function pushValueUses(stmts: readonly StatementIR[]): ExprIR[] {
-  const out: ExprIR[] = []
-  const visit = (n: unknown, discarded: boolean): void => {
-    if (Array.isArray(n)) {
-      for (const x of n) visit(x, false)
-      return
-    }
-    if (n === null || typeof n !== 'object') return
-    const node = n as ExprIR
-    if (node.kind === 'arrow') {
-      if (node.stmts !== undefined) walk(node.stmts)
-      visit(node.body, true)
-
-      return
-    }
-    if (node.kind === 'paren') {
-      visit(node.inner, discarded)
-      return
-    }
-    const isPush = node.kind === 'call' && node.callee.kind === 'member' && (node.callee.property === 'push' || node.callee.property === 'unshift')
-    if (isPush && !discarded) out.push(node)
-    for (const [k, v] of Object.entries(node)) if (k !== 'kind') visit(v, false)
-  }
-  const walk = (list: readonly StatementIR[]): void => {
-    for (const s of list) {
-      for (const [k, v] of Object.entries(s)) {
-        if (k === 'kind' || NESTED_STATEMENT_KEYS.has(k)) continue
-        visit(v, s.kind === 'expr' && k === 'expr')
-      }
-      for (const [k, v] of Object.entries(s)) if (NESTED_STATEMENT_KEYS.has(k) && Array.isArray(v)) walkNested(k, v)
-    }
-  }
-  const walkNested = (k: string, v: unknown[]): void => {
-    if (k !== 'cases') {
-      walk(v as StatementIR[])
-      return
-    }
-    for (const c of v as { tests?: unknown; body: StatementIR[] }[]) {
-      visit(c.tests, false)
-      walk(c.body)
-    }
-  }
-  walk(stmts)
-
-  return out
-}
-
 /** Every write in the statements, their nested blocks and every closure inside them (block or expression bodied). */
 export function allWrites(stmts: readonly StatementIR[]): WriteSite[] {
   const out: WriteSite[] = []
