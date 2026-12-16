@@ -137,10 +137,10 @@ export function lazy<P extends object>(
     // server range (`<!--$-->…<!--/$-->`) whatever the chunk renders, which is
     // what lets hydration keep that range while the client chunk is loading.
     return () => {
-      const failed = currentFailure()
-      if (failed) {
-        reported = failed
-        return h(LazyLoadError, { error: failed.error })
+      const now = currentFailure()
+      if (now) {
+        reported = now
+        return h(LazyLoadError, { error: now.error })
       }
       const comp = loaded()
 
