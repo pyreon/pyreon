@@ -2,7 +2,7 @@
 /**
  * Breakout + round-trip ORACLE for every executable `<script>window.X=…</script>`
  * state embed the server emits: loader data (`buildScripts`, `buildScriptsFast`,
- * `renderPage`) and the store-state twin (`renderPage` via the dehydrate bridge).
+ * `renderPage`) and the store state (`renderPage`'s transfer script, `__PYREON_TRANSFER__`).
  *
  * Seeded hostile payloads (script-closing / comment-opening strings, U+2028 and
  * U+2029, own `__proto__` keys at every depth, mixed case, keys that LOOK like a
@@ -17,9 +17,10 @@
  */
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
+import { _provideTransfer } from '@pyreon/reactivity/internal'
 import { createRouter, RouterView, stringifyLoaderDataForScript } from '@pyreon/router'
 import { parse } from 'parse5'
-import { afterEach, describe, expect, test } from 'vitest'
+import { describe, expect, test } from 'vitest'
 import { buildClientEntryTag, buildScripts, buildScriptsFast } from '../html'
 import { renderPage } from '../render-page'
 
@@ -146,8 +147,9 @@ function evaluateEmbed(scriptsHtml: string, inlineCount: number): Record<string,
   const win: Record<string, unknown> = {}
   for (const s of inline) {
     const text = (s.childNodes ?? []).map((c) => c.value ?? '').join('')
-    // The script runs as classic script text: evaluate exactly what the browser would.
-    new Function('window', text)(win)
+    // The script runs as classic script text: evaluate exactly what the
+    // browser would (`self` is `window`; a streamed script reads `document`).
+    new Function('window', 'self', 'document', text)(win, win, { currentScript: null })
   }
   return win
 }
@@ -185,13 +187,6 @@ describe('inline state embed — breakout + round-trip oracle', () => {
 })
 
 describe('renderPage — loader data and store state keep an own __proto__ key', () => {
-  interface Bridge {
-    __PYREON_DEHYDRATE_STORES__?: () => Record<string, Record<string, unknown>>
-  }
-  afterEach(() => {
-    delete (globalThis as Bridge).__PYREON_DEHYDRATE_STORES__
-  })
-
   const Page: ComponentFn = () => h('main', null, 'hi')
 
   test('seeded payloads through the real page pipeline', async () => {
@@ -199,9 +194,13 @@ describe('renderPage — loader data and store state keep an own __proto__ key',
     for (let i = 0; i < 40; i++) {
       const loaderResult = object(r, 0)
       const storeState = { session: object(r, 0) }
-      ;(globalThis as Bridge).__PYREON_DEHYDRATE_STORES__ = () => storeState
+      // What @pyreon/store registers for a request (the transfer channel).
+      const StorePage: ComponentFn = () => {
+        _provideTransfer('store', () => () => storeState)
+        return h('main', null, 'hi')
+      }
       const router = createRouter({
-        routes: [{ path: '/', component: Page, loader: async () => loaderResult }],
+        routes: [{ path: '/', component: StorePage, loader: async () => loaderResult }],
         mode: 'history',
         url: '/',
       })
@@ -209,7 +208,9 @@ describe('renderPage — loader data and store state keep an own __proto__ key',
       if (result.kind !== 'html') throw new Error('expected html')
       const win = evaluateEmbed(result.loaderScript, 2)
       assertSameShape(win.__PYREON_LOADER_DATA__, JSON.parse(JSON.stringify({ '/': loaderResult })), `loader ${i}`)
-      assertSameShape(win.__PYREON_STORE_STATE__, JSON.parse(JSON.stringify(storeState)), `store ${i}`)
+      const transfer = win.__PYREON_TRANSFER__ as Array<{ k: string; v: unknown }>
+      expect(transfer.map((e) => e.k), `store ${i}`).toEqual(['store'])
+      assertSameShape(transfer[0]!.v, JSON.parse(JSON.stringify(storeState)), `store ${i}`)
     }
   })
 

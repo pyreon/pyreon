@@ -104,7 +104,7 @@ A store does not reset when the component that used it unmounts. That is right f
 
 ## Bug 2: the token that ended up in the page source
 
-To hydrate without a flash of default values, a server-rendered app sends the client the state it rendered with. Pyreon writes every store a render touched into the page as `window.__PYREON_STORE_STATE__`; Nuxt does the same with Pinia's state. So a store holding a session token or per-user server data puts that value in the HTML.
+To hydrate without a flash of default values, a server-rendered app sends the client the state it rendered with. Pyreon writes every store a render touched into the page, in string and streamed rendering alike; Nuxt does the same with Pinia's state. So a store holding a session token or per-user server data puts that value in the HTML.
 
 **Symptom:** view-source shows the secret inside an inline script, and so does every cache that stored the page.
 

@@ -64,3 +64,12 @@ export {
 } from './signal'
 export { _resetSentinel } from './singleton-sentinel'
 export { _frameReads, _replayReads, _sampleReads } from './tracking'
+// The server-to-browser state channel (store; query next). See ./transfer.
+export {
+  _collectTransfer,
+  _consumeTransfer,
+  _provideTransfer,
+  TRANSFER_GLOBAL,
+  type TransferEntry,
+  type TransferProducer,
+} from './transfer'

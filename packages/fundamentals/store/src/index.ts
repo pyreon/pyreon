@@ -97,7 +97,7 @@ export { dehydrateStores, hydrateStores } from './hydration'
 
 import { _notifyChange } from './devtools-bus'
 import { getRegistry } from './registry'
-import { consumeHydration, markStoreSsrExcluded } from './hydration'
+import { consumeHydration, markStoreSsrExcluded, provideStoreTransfer } from './hydration'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -201,8 +201,9 @@ export function addStorePlugin(plugin: StorePlugin): () => void {
 /** Per-store options for the setup-function form of `defineStore`. */
 export interface StoreOptions {
   /**
-   * Include this store in the SSR state payload (`window.__PYREON_STORE_STATE__`)
-   * and seed it from that payload on the client. Default `true`.
+   * Send this store's server state to the browser (the page's transfer
+   * scripts, or a custom server's `dehydrateStores()` payload) and seed it from
+   * that state on the client. Default `true`.
    *
    * Set `false` for anything that must never reach the HTML — a session,
    * an auth token, per-user server-only data. Every store in the request
@@ -808,6 +809,9 @@ function defineSetupStore<T extends Record<string, unknown>>(
     // snapshot, and before any render can dehydrate it.
     if (!ssr) markStoreSsrExcluded(api)
     registry.set(id, api)
+    // Server: the request's state goes to the browser through the transfer
+    // channel (one producer per request, registered by its first store).
+    if (ssr) provideStoreTransfer(registry)
     // Seed from server state if an SSR hydration snapshot is in flight (a single
     // null check when it isn't — see hydration.ts). Runs before any subscriber
     // can attach, so it hits the fast no-subscriber patch path.

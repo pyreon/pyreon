@@ -49,6 +49,7 @@ import {
 } from '@pyreon/router'
 import { runWithRequestContext } from '@pyreon/runtime-server'
 import { provideRequestLocals } from './locals'
+import { routeChainApproved, transferScript } from './transfer-script'
 
 /**
  * The router `renderPage` renders against: `createRouter(...)`'s instance or
@@ -181,7 +182,10 @@ export type RenderPageResult =
       htmlAttrs: Record<string, string>
       /** `useHead({ bodyAttrs })`, for the template's `<body>` tag. */
       bodyAttrs: Record<string, string>
-      /** `<script>window.__PYREON_LOADER_DATA__=…</script>` or `''`. */
+      /**
+       * `<script>window.__PYREON_LOADER_DATA__=…</script>` and the transfer
+       * script (store state), each only when there is something to send.
+       */
       loaderScript: string
       /**
        * 404 when the router resolved via the `notFoundComponent` fallback —
@@ -310,20 +314,13 @@ export async function renderPage(
         ? `<script${nonceAttr}>window.__PYREON_LOADER_DATA__=${stringifyLoaderDataForScript(loaderData)}</script>`
         : ''
 
-    // SSR store-state hydration — decoupled bridge (set by @pyreon/store on
-    // import; one null check when the app uses no stores). Runs INSIDE
-    // runWithRequestContext so it snapshots the per-request store registry.
-    // Appended to loaderScript so all consumers (handler / SSG / dev) inject it
-    // with no caller change; the same safe `</script>`-escaping serializer.
-    const dehydrateStores = (
-      globalThis as { __PYREON_DEHYDRATE_STORES__?: () => Record<string, Record<string, unknown>> }
-    ).__PYREON_DEHYDRATE_STORES__
-    if (dehydrateStores) {
-      const storeState = dehydrateStores()
-      if (storeState && Object.keys(storeState).length > 0) {
-        loaderScript += `<script${nonceAttr}>window.__PYREON_STORE_STATE__=${stringifyLoaderDataForScript(storeState)}</script>`
-      }
-    }
+    // Server-to-browser state (`@pyreon/store` today): what the request's
+    // transfer producers hold once the render is done, inside the request's
+    // context so it can only be this request's, and only for a chain the
+    // guards approved (as loader data). Nothing registered (an app without
+    // stores) → `''`. Appended to loaderScript so every consumer
+    // (handler / SSG / dev) writes it with no caller change.
+    if (routeChainApproved(router)) loaderScript += transferScript(nonceAttr, false)
 
     // Store state stays on an islands-only page (above): islands that share
     // a store read it. The route's modules do not: nothing loads them.

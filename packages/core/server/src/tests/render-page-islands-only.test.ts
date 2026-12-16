@@ -12,6 +12,7 @@
  */
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
+import { _provideTransfer } from '@pyreon/reactivity/internal'
 import { createRouter, lazy, type RouteRecord, RouterView, useLoaderData } from '@pyreon/router'
 import { createHandler } from '../handler'
 import { island } from '../island'
@@ -101,17 +102,17 @@ describe('renderPage — islands-only page', () => {
   })
 
   test('store state is still shipped: islands that share a store read it', async () => {
-    const g = globalThis as {
-      __PYREON_DEHYDRATE_STORES__?: () => Record<string, Record<string, unknown>>
+    // What @pyreon/store registers for a request (the transfer channel).
+    const StorePage: ComponentFn = () => {
+      _provideTransfer('store', () => () => ({ cart: { items: 2 } }))
+      return h('main', null, 'page')
     }
-    g.__PYREON_DEHYDRATE_STORES__ = () => ({ cart: { items: 2 } })
-    try {
-      const result = await render(routesWith({ hydrate: 'islands' }))
-      expect(result.loaderScript).toContain('window.__PYREON_STORE_STATE__=')
-      expect(result.loaderScript).not.toContain('__PYREON_LOADER_DATA__')
-    } finally {
-      delete g.__PYREON_DEHYDRATE_STORES__
-    }
+    const result = await render([
+      { path: '/', component: App, meta: { hydrate: 'islands' } as never, children: [{ path: 'page', component: StorePage, loader }] },
+    ])
+    expect(result.loaderScript).toContain('__PYREON_TRANSFER__')
+    expect(result.loaderScript).toContain('{"k":"store","v":{"cart":{"items":2}}}')
+    expect(result.loaderScript).not.toContain('__PYREON_LOADER_DATA__')
   })
 })
 

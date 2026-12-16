@@ -20,6 +20,8 @@
 // exactly once (boot-time one-shot); a later `resetStore` + re-create starts
 // from the store's own `setup()` initial values, not stale boot state.
 
+import { isServer } from '@pyreon/reactivity'
+import { _consumeTransfer, _provideTransfer } from '@pyreon/reactivity/internal'
 import { isObjectLiteral } from './plain-object'
 import { getRegistry } from './registry'
 
@@ -85,7 +87,13 @@ export function markStoreSsrExcluded(api: object): void {
 export function dehydrateStores(
   filter?: (id: string) => boolean,
 ): Record<string, Record<string, unknown>> {
-  const registry = getRegistry()
+  return dehydrateRegistry(getRegistry(), filter)
+}
+
+function dehydrateRegistry(
+  registry: Map<string, unknown>,
+  filter?: (id: string) => boolean,
+): Record<string, Record<string, unknown>> {
   const out: Record<string, Record<string, unknown>> = {}
   for (const [id, api] of registry) {
     // `ssr: false` stores (sessions, tokens, anything user-private) are never
@@ -157,6 +165,47 @@ export function consumeHydration(id: string, api: HydratableStore): void {
   // One-shot: a re-created store seeds from its own setup(), not stale state.
   delete _hydrationData[id]
 }
+
+// ─── The transfer channel (server → browser) ─────────────────────────────────
+//
+// The page writer (`@pyreon/server`) asks the request's producers for state
+// wherever it can write a script: once after a string render; after the
+// shell, after each Suspense swap and at the end of a stream. The store
+// producer answers with the stores whose state changed since it last answered,
+// so a store first written inside a late boundary goes out with that
+// boundary's markup, and one written again later goes out again (the browser
+// applies them in order: the last write wins). `ssr: false` stores are never
+// part of it. Registered on the FIRST store a request creates; it reads that
+// request's registry, never the active one at call time.
+
+/** @internal — called by `defineSetupStore` when a store joins `registry` on the server. */
+export function provideStoreTransfer(registry: Map<string, unknown>): void {
+  if (!isServer) return
+  _provideTransfer('store', () => {
+    const sent = new Map<string, string>()
+
+    return () => {
+      let changed: Record<string, Record<string, unknown>> | undefined
+      const state = dehydrateRegistry(registry)
+      for (const id of Object.keys(state)) {
+        const json = JSON.stringify(state[id])
+        if (sent.get(id) === json) continue
+        sent.set(id, json)
+        changed ??= Object.create(null) as Record<string, Record<string, unknown>>
+        changed[id] = state[id] as Record<string, unknown>
+      }
+
+      return changed
+    }
+  })
+}
+
+// Browser: the server's store state, from every transfer script already in the
+// page and from any parsed later. This module loads before any store exists
+// (`defineStore` imports it), so the first ones land in the stash and seed each
+// store on creation; a later one patches the stores that exist, like a second
+// `hydrateStores` call.
+_consumeTransfer('store', hydrateStores)
 
 /** @internal test-only — clear the hydration stash for cross-test isolation. */
 export function __clearStoreHydrationForTesting(): void {

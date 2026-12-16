@@ -228,11 +228,19 @@ import { setStoreRegistryProvider } from '@pyreon/store'
 configureStoreIsolation(setStoreRegistryProvider)
 ```
 
+### Server state in the browser
+
+Under `@pyreon/server` and `@pyreon/zero`, the state of every store a request
+created is written into the page and the browser seeds the stores with it, in
+string rendering (once) and in streaming (after the shell, after each late
+Suspense boundary, and at the end, each time only what changed). Nothing to
+wire. Each write is a nonce-carrying inline script that pushes onto
+`self.__PYREON_TRANSFER__`; `dehydrateStores` / `hydrateStores` remain for a
+custom server.
+
 ### Keeping a store out of the page
 
-After an SSR render every store in the request registry is serialized into the
-page (`window.__PYREON_STORE_STATE__`) for client hydration. A store that must
-never reach the HTML — a session, an auth token — opts out:
+A store that must never reach the HTML — a session, an auth token — opts out:
 
 ```ts
 const useSession = defineStore('session', () => ({ token: signal('') }), { ssr: false })

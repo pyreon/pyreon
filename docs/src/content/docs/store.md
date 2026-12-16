@@ -1445,9 +1445,23 @@ function getRegistry(): Map<string, unknown> {
 
 With `AsyncLocalStorage`, each request's `als.run(new Map(), ...)` creates a new `Map` that is only visible within that async context. Two simultaneous requests each get their own store instances.
 
+### Sending store state to the browser
+
+Under `@pyreon/server` (`createHandler`, `renderPage`) and `@pyreon/zero` (SSR, SSG, dev), the state of every store a request created goes into the page, and the browser seeds the stores with it before they are read. Nothing to wire: no `dehydrateStores` call on the server, no `hydrateStores` call in the client entry.
+
+- **String rendering** writes it once, after the render.
+- **Streaming** (`mode: 'stream'`) writes it after the shell, after each Suspense boundary that resolves later, and at the end, each time only the stores whose state changed. A store first used inside a late boundary arrives with that boundary's markup. If a store changes after markup that read it has already streamed, the browser gets the final value, so that earlier markup updates when it hydrates.
+- Each write is an inline `<script>` that carries the request's CSP nonce (`ctx.locals.cspNonce`) and pushes onto `self.__PYREON_TRANSFER__`. The state is escaped for the script context (`</script>`, `<!--`, U+2028/U+2029, `__proto__` keys).
+- Only the request's own stores are sent: each request has its own registry, and what it sends is collected inside that request.
+- Nothing is sent for a page that did not render: a redirect, a guard that refused the route, or a guard's `notFound()`.
+- In the browser, `@pyreon/store` applies the state when its module loads, which on a normal page load is after every script of the document ran. A store created later is seeded on creation. State that arrives after a store exists patches it in place, so whatever reads it updates.
+- An app that does not import `@pyreon/store` sends nothing and loads nothing for it.
+
+Values must be JSON-serializable. A `Date`, `Map` or `Set` does not survive the trip: store it as a plain value, or revive it on read.
+
 ### Keeping a store out of the page — `ssr: false`
 
-After an SSR render, every store in the request registry is serialized into the page as `window.__PYREON_STORE_STATE__` so the client can hydrate it. A store holding anything that must never reach the HTML — a session, an auth token, per-user server-only data — opts out at its definition:
+A store holding anything that must never reach the HTML — a session, an auth token, per-user server-only data — opts out at its definition:
 
 ```ts
 const useSession = defineStore('session', () => ({ token: signal('') }), { ssr: false })
@@ -1560,22 +1574,23 @@ Override the store registry provider for concurrent SSR isolation.
 
 ### `dehydrateStores(filter?)`
 
-Serialize the current registry's store state for SSR transfer.
+Snapshot the current registry's store state, for a custom server that writes it into the page itself. `@pyreon/server` and `@pyreon/zero` send store state without it (see [Sending store state to the browser](#sending-store-state-to-the-browser)).
 
 - **`filter`** (`(id: string) => boolean`, optional) -- Include only matching store IDs. Stores defined with `ssr: false` are always skipped.
 - **Returns** `Record<string, Record<string, unknown>>` -- `{ [storeId]: stateSnapshot }`. Escape it before inlining into a `<script>` (escape `<`, U+2028 and U+2029).
 
 ### `hydrateStores(data)`
 
-Seed stores from a server snapshot. Call on the client once, before the app mounts. Stores that already exist are patched in place; stores not yet created are seeded on first use. `ssr: false` stores ignore the data.
+Seed stores from a server snapshot, for a custom server that wrote one with `dehydrateStores()`. Call on the client once, before the app mounts. Stores that already exist are patched in place; stores not yet created are seeded on first use. `ssr: false` stores ignore the data. Pages rendered by `@pyreon/server` or `@pyreon/zero` need no call: the store reads their state from the page by itself.
 
 - **`data`** (`unknown`) -- the object produced by `dehydrateStores()` on the server. Pass the global as it is: anything that is not an object literal is ignored, including the element (or, for `<iframe name>`, the WindowProxy) a browser returns for `window.__PYREON_STORE_STATE__` when page markup has that `id` and no inline script was written (named access on Window).
 
 ```ts
-// server, after render
+// custom server, after render
 const state = dehydrateStores()
+html += `<script>window.__PYREON_STORE_STATE__=${stringifyLoaderDataForScript(state)}</script>`
 
-// client entry, before mount
+// its client entry, before mount
 hydrateStores(window.__PYREON_STORE_STATE__)
 ```
 
