@@ -124,7 +124,13 @@ function normaliseTarget(target: string): string {
   return s.slice(start, end)
 }
 
-export function classifyRedirectTarget(target: string): RedirectClass {
+/**
+ * Classify a redirect target: `external` (an http(s) URL), `internal` (a
+ * same-origin path) or `block` (anything else). A blocked target is reported
+ * in development; `outcome` says what the caller does instead (default: the
+ * router's own `Redirecting to "/" instead.`).
+ */
+export function classifyRedirectTarget(target: string, outcome?: string): RedirectClass {
   const t = normaliseTarget(target)
   if (/^https?:\/\//i.test(t)) return { kind: 'external', url: t }
   // A leading run of AUTHORITY DELIMITERS, not just the `//` spelling. The
@@ -145,11 +151,11 @@ export function classifyRedirectTarget(target: string): RedirectClass {
   // backtrack, so it keeps the linear-time property the normalisation above
   // exists to preserve. "Two or more" needs no quantifier — a run of three
   // delimiters still begins with two.
-  if (/^[/\\]{2}/.test(t)) return blocked(target, 'it begins with an authority delimiter (`//`, `\\\\`, `/\\` or `\\/`), which the URL parser reads as the start of a HOST')
+  if (/^[/\\]{2}/.test(t)) return blocked(target, outcome, 'it begins with an authority delimiter (`//`, `\\\\`, `/\\` or `\\/`), which the URL parser reads as the start of a HOST')
   // Any other explicit scheme (javascript:, data:, mailto:, tel:, …) is not a
   // navigation target — block it. A bare path has no leading `scheme:`.
   if (/^[a-z][a-z0-9+.-]*:/i.test(t))
-    return blocked(target, 'it carries an explicit scheme, and only `http:`/`https:` are navigable')
+    return blocked(target, outcome, 'it carries an explicit scheme, and only `http:`/`https:` are navigable')
   return { kind: 'internal', url: t }
 }
 
@@ -166,10 +172,10 @@ export function classifyRedirectTarget(target: string): RedirectClass {
  * Dev-only, and gated with the bare `process.env.NODE_ENV` check rather than a
  * `__DEV__` alias so bundlers actually fold it (see `no-process-dev-gate`).
  */
-function blocked(target: string, why: string): RedirectClass {
+function blocked(target: string, outcome: string | undefined, why: string): RedirectClass {
   if (process.env.NODE_ENV !== 'production') {
     console.warn(
-      `[Pyreon] Blocked redirect target ${JSON.stringify(target)} — ${why}. Redirecting to "/" instead. ` +
+      `[Pyreon] Blocked redirect target ${JSON.stringify(target)} — ${why}. ${outcome ?? 'Redirecting to "/" instead.'} ` +
         'Use a root-relative path ("/dashboard") for an in-app redirect, or an absolute `https://` URL to leave the site.',
     )
   }

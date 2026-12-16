@@ -28,7 +28,7 @@ import { batch, isServer, signal } from '@pyreon/reactivity'
 import type { Signal } from '@pyreon/reactivity'
 import { useRouter } from '@pyreon/router'
 import type { ActionAnswer } from './action-wire'
-import { ENHANCED_ACTION_HEADER, followActionRedirect, readActionAnswer } from './action-wire'
+import { ENHANCED_ACTION_HEADER, followActionRedirect, readPagePostAnswer } from './action-wire'
 import type { Action, ActionData } from './actions-core'
 
 export { ENHANCED_ACTION_HEADER } from './action-wire'
@@ -293,7 +293,7 @@ function submissionFor<T, TInput>(
         body: formData,
         headers: { [ENHANCED_ACTION_HEADER]: '1', Accept: 'application/json' },
       })
-      answer = await readActionAnswer(response)
+      answer = await readPagePostAnswer(response)
     } catch (err) {
       // The request never reached the action (offline, DNS, CORS).
       answer = { kind: 'error', status: 500, message: err instanceof Error ? err.message : 'Network error' }

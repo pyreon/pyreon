@@ -509,6 +509,140 @@ describe('an answer without the action answer header is never read as one', () =
   )
 })
 
+// ─── A new page posting to an old server (rolling deploy) ──────────────────
+
+describe('a page post answered by a zero server from before the answer header', () => {
+  // What the old server sent: the envelope, no X-Zero-Action-Answer.
+  const old = [
+    ['a success', () => Response.json({ kind: 'data', status: 200, data: { saved: true } }), { kind: 'data', status: 200, data: { saved: true } }],
+    ['a fail(422)', () => Response.json({ kind: 'data', status: 422, data: { error: 'x' } }, { status: 422 }), { kind: 'data', status: 422, data: { error: 'x' } }],
+    ['an error', () => Response.json({ kind: 'error', message: 'Internal server error' }, { status: 500 }), { kind: 'error', status: 500 }],
+  ] as const
+
+  it.each(old.flatMap(([name, make, expected]) => (['useSubmission', 'Form'] as const).map((c) => [name, c, make, expected] as const)))(
+    '%s — %s reads it as before',
+    async (_name, caller, make, expected) => {
+      vi.stubGlobal('fetch', vi.fn(async () => make()))
+      const { sub, onSuccess } = await callAs(caller, 'action_old_server')
+      expect(sub.status()).toBe(expected.status)
+      if (expected.kind === 'data') {
+        expect(sub.result()).toEqual(expected.data)
+        expect(sub.error()).toBeUndefined()
+        if (caller === 'Form') expect(onSuccess).toHaveBeenCalledTimes(expected.status < 400 ? 1 : 0)
+      } else expect(sub.error()).toBe('Internal server error')
+    },
+  )
+
+  it.each(['useSubmission', 'Form'] as const)('a redirect envelope — %s still goes through the one redirect rule', async (caller) => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ kind: 'redirect', to: '/next' })))
+    await callAs(caller, 'action_old_redirect')
+    expect(router.push).toHaveBeenCalledWith('/next')
+    vi.mocked(router.push).mockClear()
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ kind: 'redirect', to: 'javascript:alert(1)' })))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { sub } = await callAs(caller, 'action_old_redirect_js')
+    expect(router.push).not.toHaveBeenCalled()
+    expect(assign).not.toHaveBeenCalled()
+    expect(sub.error()).toMatch(/is not navigable/)
+    warn.mockRestore()
+  })
+
+  const lookalikes = [
+    ['an extra key', () => Response.json({ kind: 'data', status: 200, data: 1, extra: true })],
+    ['a status that differs from the HTTP status', () => Response.json({ kind: 'data', status: 422, data: 1 })],
+    ['a redirect envelope that is not a 200', () => Response.json({ kind: 'redirect', to: '/next' }, { status: 202 })],
+    ['an error envelope with a 2xx', () => Response.json({ kind: 'error', message: 'x' })],
+    ['not JSON', () => new Response(JSON.stringify({ kind: 'data', status: 200, data: 1 }), { headers: { 'Content-Type': 'text/html' } })],
+    [
+      'an envelope reached through a redirect',
+      () => {
+        const res = Response.json({ kind: 'data', status: 200, data: 1 })
+        Object.defineProperty(res, 'redirected', { value: true })
+        Object.defineProperty(res, 'url', { value: `${ORIGIN}/elsewhere` })
+        return res
+      },
+    ],
+  ] as const
+
+  it.each(lookalikes.flatMap(([name, make]) => (['useSubmission', 'Form'] as const).map((c) => [name, c, make] as const)))(
+    '%s — %s is not accepted',
+    async (name, caller, make) => {
+      vi.stubGlobal('fetch', vi.fn(async () => make()))
+      const { sub, onSuccess } = await callAs(caller, 'action_lookalike')
+      expect(onSuccess).not.toHaveBeenCalled()
+      expect(sub.result()).toBeUndefined()
+      if (name === 'an envelope reached through a redirect') expect(assign).toHaveBeenCalledWith(`${ORIGIN}/elsewhere`)
+      else expect(sub.error()).toMatch(/Action failed: HTTP/)
+    },
+  )
+
+  it('the direct call does not accept it: the old endpoint answered it with raw JSON', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ kind: 'data', status: 200, data: { saved: true } })))
+    const { settled } = await callAs('direct', 'action_old_direct')
+    expect(settled?.state).toBe('rejected')
+  })
+})
+
+// ─── A fire-and-forget call (onClick={() => save()}) ───────────────────────
+
+describe('a direct call nobody awaits', () => {
+  /** Run `act` with only this listener on unhandledRejection, and report what it saw. */
+  async function unhandledDuring(act: () => void): Promise<unknown[]> {
+    const seen: unknown[] = []
+    const previous = process.listeners('unhandledRejection')
+    process.removeAllListeners('unhandledRejection')
+    const listener = (reason: unknown) => void seen.push(reason)
+    process.on('unhandledRejection', listener)
+    try {
+      act()
+      for (let n = 0; n < 10; n++) await tick()
+      await new Promise((r) => setTimeout(r, 20))
+    } finally {
+      process.off('unhandledRejection', listener)
+      for (const l of previous) process.on('unhandledRejection', l)
+    }
+
+    return seen
+  }
+
+  it('an in-app redirect is not reported as an unhandled rejection; awaited, it still rejects with the redirect error', async () => {
+    _defineActionWithId('action_go', () => {
+      throw redirect('/next')
+    })
+    const save = _actionStub('action_go')
+    expect(await unhandledDuring(() => void save({}))).toEqual([])
+    expect(router.push).toHaveBeenCalledWith('/next')
+    const settled = await settle(save({}))
+    expect(settled.state === 'rejected' && isRedirectError(settled.error)).toBe(true)
+  })
+
+  it('a real failure is still reported', async () => {
+    _defineActionWithId('action_boom', () => {
+      throw new Error('boom')
+    })
+    const seen = await unhandledDuring(() => void _actionStub('action_boom')({}))
+    expect(seen.length).toBe(1)
+    expect(String((seen[0] as Error).message)).toContain('boom')
+  })
+})
+
+// ─── What a blocked redirect target does ────────────────────────────────────
+
+describe('the development warning for a blocked target', () => {
+  it('says that nothing navigates, never "Redirecting to /"', async () => {
+    _defineActionWithId('action_blocked', () => {
+      throw redirect('javascript:alert(1)')
+    })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.stubGlobal('fetch', vi.fn(async () => actionAnswerResponse({ kind: 'redirect', to: 'javascript:alert(1)' }, 200)))
+    await settle(_actionStub('action_blocked')({}))
+    const text = warn.mock.calls.map((c) => String(c[0])).join('\n')
+    expect(text).toContain('nothing navigates')
+    expect(text).not.toContain('Redirecting to "/"')
+    warn.mockRestore()
+  })
+})
+
 // ─── Base path, two forms of one action, binary arguments ───────────────────
 
 describe('a direct call under base', () => {

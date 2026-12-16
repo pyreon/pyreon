@@ -105,6 +105,42 @@ export async function readActionAnswer(response: Response): Promise<ActionAnswer
   return { kind: 'error', status: marked && ok ? 500 : status, message }
 }
 
+/**
+ * The answer to a page post (`<Form>`, `useSubmission`): everything
+ * {@link readActionAnswer} reads, plus the envelope a zero server from
+ * before {@link ACTION_ANSWER_HEADER} sends (a rolling deploy: a new page
+ * posting to a server still on the old version). Accepted only when nothing
+ * else could have produced it: no redirect was followed, the body is JSON,
+ * and it is exactly that envelope with the status the old server sent with it
+ * (data: the envelope's status; redirect: 200; error: a 4xx/5xx). A redirect
+ * read this way still goes through {@link followActionRedirect}'s one rule.
+ * Not used for the direct call: the old endpoint answered it with raw JSON,
+ * which cannot be told apart from a foreign answer.
+ */
+export async function readPagePostAnswer(response: Response): Promise<ActionAnswer> {
+  const { status } = response
+  if (
+    response.headers.get(ACTION_ANSWER_HEADER) !== '1' &&
+    !response.redirected &&
+    /^application\/json\b/i.test(response.headers.get('Content-Type') ?? '')
+  ) {
+    const b = (await response.json().catch(() => null)) as Record<string, unknown> | null
+    // Exactly the old envelope: its keys and nothing else, at its status.
+    const keys = typeof b === 'object' && b !== null ? Object.keys(b).sort().join() : ''
+    if (
+      (/^(data,)?kind,status$/.test(keys) && b!.kind === 'data' && b!.status === status) ||
+      (keys === 'kind,to' && b!.kind === 'redirect' && typeof b!.to === 'string' && status === 200)
+    ) {
+      return b as ActionAnswer
+    }
+    if (keys === 'kind,message' && b!.kind === 'error' && typeof b!.message === 'string' && status >= 400) {
+      return { kind: 'error', status, message: b!.message }
+    }
+  }
+
+  return readActionAnswer(response)
+}
+
 /** The router a redirect may use (the active one, or the component's). */
 export interface ActionRouter {
   push: (to: string) => Promise<unknown>
@@ -139,7 +175,10 @@ export function followActionRedirect(
   answer: { to: string; document?: boolean },
   router: ActionRouter | null | undefined,
 ): Promise<unknown> | Error | undefined {
-  const target = classifyRedirectTarget(answer.to)
+  const target = classifyRedirectTarget(
+    answer.to,
+    process.env.NODE_ENV !== 'production' ? 'The action redirect is not followed: nothing navigates, and the caller gets an error.' : undefined,
+  )
   if (target.kind === 'block') return new Error(`[Pyreon] Action redirect to ${JSON.stringify(answer.to)} is not navigable`)
   if (target.kind === 'internal' && router && answer.document !== true) return router.push(target.url)
   globalThis.location.assign(target.kind === 'external' ? target.url : actionBase(router) + target.url)

@@ -227,7 +227,20 @@ async function callOnServer<T>(handler: ActionHandler<T>, ctx: ActionContext): P
  * (a sign-in page, an external URL) leaves the call pending: the page is
  * going away. A target that is not navigable rejects.
  */
-async function postAction<T>(id: string, data: unknown): Promise<T> {
+function postAction<T>(id: string, data: unknown): Promise<T> {
+  // The promise the caller gets. An in-app redirect rejects it with the
+  // redirect error, but a fire-and-forget call (`onClick={() => save()}`)
+  // must not report that as an unhandled rejection: the no-op catch is
+  // attached to THIS promise, for that rejection only. A real failure is left
+  // unhandled, so it is still reported when nobody awaits it.
+  const call: Promise<T> = new Promise<T>((resolve, reject) => {
+    sendAction<T>(id, data, () => void call.catch(() => {})).then(resolve, reject)
+  })
+
+  return call
+}
+
+async function sendAction<T>(id: string, data: unknown, redirecting: () => void): Promise<T> {
   // A File, Blob or FormData anywhere in `data` would reach the handler as
   // `{}`: refuse it before sending, from the serialisation itself.
   const body = JSON.stringify(data ?? null, (_key, value: unknown) => {
@@ -259,6 +272,7 @@ async function postAction<T>(id: string, data: unknown): Promise<T> {
   // A document load: the page is going away, there is no value of type `T`.
   if (!followed) return new Promise<T>(() => {})
   await followed
+  redirecting()
 
   return redirect(answer.to, 303)
 }
