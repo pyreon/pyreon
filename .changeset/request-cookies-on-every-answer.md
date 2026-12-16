@@ -4,7 +4,7 @@
 '@pyreon/vite-plugin': patch
 ---
 
-Cookies set while answering a request now reach the browser on every answer, not only on a rendered page (#5176). Middleware rotating a session, a loader, or a server action can set a cookie on `ctx.headers`. Before, that cookie was dropped whenever something other than the page render answered:
+Cookies set while answering a request now reach the browser on every answer, not only on a rendered page and the data endpoint's answer (#5176). Middleware rotating a session, a loader, or a server action can set a cookie on `ctx.headers`. Before, that cookie was dropped whenever something other than the page render answered:
 
 - a gate's redirect or 401, or any Response a middleware or API route returned;
 - a loader's `throw redirect()` (a login loader lost its session) and a failed render;
@@ -25,4 +25,4 @@ Several `Set-Cookie` headers on one answer no longer collapse to the last one:
 - in a no-JS form action's re-render;
 - in `@pyreon/vite-plugin`'s SSR dev server.
 
-Only `Set-Cookie` is carried onto a Response that app code or a middleware returned; its other headers stay its own. The JSON answers zero builds for its own client carry the rest of the middleware's headers too: CORS, `Server-Timing`, the app's own. That covers the action answer, the data endpoint's answer, and the gate envelopes of both. Those answers are always `private, no-store` and never carry shared-cache headers or validators.
+Only `Set-Cookie` is carried onto a Response that app code or a middleware returned; its other headers stay its own. Every JSON answer zero builds for its own client now carries the rest of the middleware's headers too (CORS, `Server-Timing`, the app's own), as the data endpoint's answer already does (#5173): the action answer to the direct call, `useSubmission` and the enhanced `<Form>`, and the gate envelopes of action and data requests. They follow the data answer's rule: `private, no-store`, without shared-cache headers or validators.

@@ -1,5 +1,5 @@
 import type { ComponentFn } from '@pyreon/core'
-import { h } from '@pyreon/core'
+import { h, Suspense } from '@pyreon/core'
 import { notFound, redirect, RouterView } from '@pyreon/router'
 import type { RouteRecord } from '@pyreon/router'
 import { createHandler } from '../handler'
@@ -239,5 +239,68 @@ describe('_withRequestCookies: answers that cannot be rebuilt', () => {
     headers.append('Set-Cookie', 'id=1; Path=/; Secure; Partitioned')
     const res = _withRequestCookies(new Response(null, { headers: { 'Set-Cookie': 'id=2; Path=/; Secure' } }), headers)
     expect(res.headers.getSetCookie()).toEqual(['id=1; Path=/; Secure; Partitioned', 'id=2; Path=/; Secure'])
+  })
+})
+
+// #5163 writes store state into a streamed page at every interleave point,
+// after the response's headers left. Those scripts read only the request's
+// store registry: the cookies and the per-visitor decision are the same
+// with and without them.
+describe('streamed transfer scripts leave the cookies and the private rule alone', () => {
+  const SSR = Symbol.for('pyreon.ssr')
+  const tick = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+
+  /** An entry that follows the transfer writer's contract, in the active request's store registry. */
+  function storeEntry(id: string, state: Record<string, unknown>): void {
+    const resolve = (globalThis as { __PYREON_REQUEST_REGISTRY__?: (n: string) => Map<string, unknown> | undefined })
+      .__PYREON_REQUEST_REGISTRY__
+    resolve!('store')!.set(id, {
+      get state() {
+        return { ...state }
+      },
+      [SSR]: true,
+    })
+  }
+
+  async function Late(props: { state: { n: number } }) {
+    await tick(5)
+    props.state.n = 2
+
+    return h('p', null, 'late')
+  }
+
+  function page(withStore: boolean): ComponentFn {
+    return () => {
+      const state = { n: 1 }
+      if (withStore) storeEntry('counter', state)
+
+      return h('div', null, h('p', null, 'shell'), h(Suspense, { fallback: 'wait' }, h(Late as unknown as ComponentFn, { state })))
+    }
+  }
+
+  const visitor: Middleware = (ctx) => {
+    ctx.headers.append('Set-Cookie', 'sid=rotated; Path=/; HttpOnly')
+    ctx.headers.append('Set-Cookie', 'locale=en; Path=/')
+    ctx.headers.set('Cache-Control', 'public, max-age=60')
+    ctx.locals.user = { id: 'u1' }
+  }
+
+  test('the same Set-Cookie and Cache-Control with and without the scripts', async () => {
+    const answer = async (withStore: boolean) => {
+      // pyreon-lint-disable-next-line pyreon/no-missing-fallback -- a test fixture: one page
+      const handler = createHandler({ App, routes: [{ path: '/', component: page(withStore) }], middleware: [visitor], mode: 'stream', clientEntry: false })
+      const res = await handler(new Request('http://localhost/'))
+
+      return { cookies: sent(res), cache: res.headers.get('cache-control'), html: await res.text() }
+    }
+    const plain = await answer(false)
+    const withScripts = await answer(true)
+    expect(withScripts.html.match(/<script[^>]*>[^<]*__PYREON_TRANSFER__/g)?.length).toBe(2)
+    expect(plain.html).not.toContain('__PYREON_TRANSFER__')
+    expect(withScripts.cookies).toEqual(['sid=rotated; Path=/; HttpOnly', 'locale=en; Path=/'])
+    expect(withScripts.cookies).toEqual(plain.cookies)
+    // The visitor's locals make the page private either way.
+    expect(withScripts.cache).toBe(plain.cache)
+    expect(withScripts.cache).not.toContain('public')
   })
 })
