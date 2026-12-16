@@ -676,11 +676,6 @@ export interface PropUses {
   unresolved: number
   /** `props.<key>` / `__props.<key>` reads whose `props` is the component's own parameter. */
   propsReads: number
-  /**
-   * References to the prop inside an enum initializer, which the pre-pass
-   * does not walk; it keeps the pattern for each.
-   */
-  inEnum: number
 }
 
 /** The props pattern of `Comp`: its first parameter, or the body form's first statement. */
@@ -717,7 +712,7 @@ export function resolvePropUses(code: string, name: string, key: string, file = 
   host.fileExists = (f) => f === fileName
   host.readFile = (f) => (f === fileName ? code : undefined)
   const program = ts.createProgram([fileName], OPTIONS, host)
-  const out: PropUses = { invalid: null, kept: false, prop: newTally(), other: newTally(), unresolved: 0, propsReads: 0, inEnum: 0 }
+  const out: PropUses = { invalid: null, kept: false, prop: newTally(), other: newTally(), unresolved: 0, propsReads: 0 }
   const syntax = program.getSyntacticDiagnostics(sf)
   if (syntax.length > 0) return { ...out, invalid: `syntax: ${ts.flattenDiagnosticMessageText(syntax[0]!.messageText, ' ')}` }
   const ambiguous = program.getSemanticDiagnostics(sf).find((d) => AMBIGUOUS.has(d.code))
@@ -730,7 +725,6 @@ export function resolvePropUses(code: string, name: string, key: string, file = 
   for (const id of occurrences(sf, name)) {
     if (!isReference(id)) continue
     const symbol = symbolFor(checker, id)
-    if (symbol !== undefined && symbol === propSymbol && ts.findAncestor(id, ts.isEnumMember)) out.inEnum++
     if (symbol === undefined) out.unresolved++
     else (symbol === propSymbol ? out.prop : out.other)[useOf(id)]++
   }
@@ -757,7 +751,7 @@ export function resolvePropUses(code: string, name: string, key: string, file = 
  * What is wrong with an output for a destructured prop (empty: nothing). Both
  * directions: where the pattern is replaced, every read became a \`props.<key>\`
  * read and nothing refers to the removed binding; where it is kept (the prop
- * is written, re-declared with \`var\`, or named in an enum initializer), its
+ * is written, re-declared with \`var\`, or a pasted name is re-bound), its
  * uses are exactly as written;
  * every other binding of the name is untouched either way.
  */
@@ -767,9 +761,9 @@ export function propProblems(input: PropUses, output: PropUses, src: string, all
   if (output.unresolved !== input.unresolved) problems.push(`${output.unresolved - input.unresolved} reference(s) to a removed binding`)
   if (show(output.other) !== show(input.other)) problems.push(`another binding's uses changed: ${show(input.other)} → ${show(output.other)}`)
   const writes = input.prop.write + input.prop['for-write']
-  const mayKeep = writes > 0 || /\bvar\s+count\b/.test(src) || input.inEnum > 0 || allowKeep
+  const mayKeep = writes > 0 || /\bvar\s+count\b/.test(src) || allowKeep
   if (output.kept) {
-    if (!mayKeep) problems.push('kept as written with no write, no var of the name, no use in an enum initializer and no re-bound pasted name')
+    if (!mayKeep) problems.push('kept as written with no write, no var of the name and no re-bound pasted name')
     if (show(output.prop) !== show(input.prop)) problems.push(`kept, but its uses changed: ${show(input.prop)} → ${show(output.prop)}`)
   } else {
     if (writes > 0) problems.push('a written prop was replaced by props reads')

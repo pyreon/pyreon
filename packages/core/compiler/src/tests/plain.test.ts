@@ -590,7 +590,7 @@ describe('component props', () => {
     const src = `${HEADER}export function B({ a }) { a = 1; return <i>{a}</i> }\n`
     const r = P(src)!
     expect(r.code).toContain('export function B({ a }) { a = 1; return <i>{a}</i> }')
-    expect(r.warnings.some((w) => w.message.includes('`a` is written in the function'))).toBe(true)
+    expect(r.warnings.some((w) => w.message.includes('`a` is written:'))).toBe(true)
   })
 })
 

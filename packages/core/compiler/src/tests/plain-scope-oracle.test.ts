@@ -269,13 +269,15 @@ describe('Plain Mode pre-pass — destructured props as the tracked binding (Typ
       for (const [shape, read] of Object.entries(READ_SHAPES)) {
         for (const c of CONTAINERS) {
           // A module-only container (an export, a namespace) is not valid inside
-          // a component. An enum initializer is not walked, so a prop read
-          // there keeps the pattern as written — the oracle still holds.
+          // a component.
           if (c.moduleOnly) continue
           // A nested component whose own parameter is \`props\`: the outer
           // prop's \`props.count\` then reads the INNER props (wrong on main
           // too; its own branch, fix/compiler-plain-nested-props).
           if (NESTED_PROPS_SHADOW.has(c.name)) continue
+          // Not walked (an enum initializer): the output there is main's
+          // (\`scripts/plain-no-regression.ts\` checks it byte for byte).
+          if (c.name in PLAIN_NOT_WALKED) continue
           const src = PROPS_PRELUDE + wrapper.replace('@C@', c.src.replace('@J@', read))
           runProp(src, `${c.name} | ${binding} | ${shape}`, binding, out, 'c.tsx')
         }

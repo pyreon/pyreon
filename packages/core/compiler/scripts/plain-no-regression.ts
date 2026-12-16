@@ -33,7 +33,7 @@
  * plain, renamed, defaulted, beside a rest, nested, the body form — × every
  * container × every read and write shape, judged by the prop oracle
  * (`propProblems`: replaced by `props` reads where safe, kept as written
- * where written, re-declared or named in an enum initializer, never a
+ * where written, re-declared or a pasted name is re-bound, never a
  * reference to a removed binding). Plus the liveness inputs (`livenessInputs`:
  * a prop read inside a callback / closure / method parameter, a block, catch
  * or for-of binding, a nested function's `var`, named like another prop, the
@@ -59,7 +59,7 @@ import { fileURLToPath } from 'node:url'
 import { parseSync } from 'oxc-parser'
 import { transformJSX_JS } from '../src/jsx'
 import { transformPlain } from '../src/plain'
-import { CONTAINERS } from '../src/tests/_containers'
+import { CONTAINERS, PLAIN_NOT_WALKED } from '../src/tests/_containers'
 import { generate } from '../src/tests/_plain-fuzz'
 import {
   BINDINGS,
@@ -369,10 +369,28 @@ function checkWrite(input: Input, variants: string[]): void {
 /** An effect callback around the container (its total-tracking prologue). */
 const EFFECT = 'effect(() => {\n@C@\n})'
 
+/**
+ * A props input whose read Plain Mode does not walk (an enum initializer):
+ * the removed local is read there, on main too, so it is not a props-class
+ * input — this tree's output must be exactly the base's.
+ */
+const enumDiffers: Record<string, string[]> = { JS: [], Rust: [] }
+let enumCases = 0
+function checkNotWalked(label: string, src: string): void {
+  enumCases++
+  for (const [backend, { base, head }] of Object.entries(backends)) {
+    if (head(src, 'c.tsx', null) !== base(src, 'c.tsx', null)) enumDiffers[backend]!.push(label)
+  }
+}
+
 for (const [binding, wrapper] of Object.entries(PROP_BINDINGS)) {
   for (const c of CONTAINERS) {
     if (c.moduleOnly) continue
     const place = (shape: string): string => PROPS_PRELUDE + wrapper.replace('@C@', c.src.replace('@J@', shape))
+    if (c.name in PLAIN_NOT_WALKED) {
+      for (const [shape, w] of Object.entries({ ...READ_SHAPES, ...WRITE_SHAPES })) checkNotWalked(`${c.name} | ${binding} | ${shape}`, place(w))
+      continue
+    }
     for (const [shape, w] of Object.entries({ ...READ_SHAPES, ...WRITE_SHAPES })) checkProp(`${c.name} | ${binding} | ${shape}`, binding, place(w), 'c.tsx')
     for (const [shape, w] of Object.entries(WRITE_SHAPES_TS)) checkProp(`${c.name} | ${binding} | ${shape}`, binding, place(w), 'c.ts')
   }
@@ -380,6 +398,12 @@ for (const [binding, wrapper] of Object.entries(PROP_BINDINGS)) {
 }
 
 for (const { label, src, keep } of livenessInputs()) checkProp(label, 'prop: plain', src, 'c.tsx', keep)
+
+/** More enum shapes: a member named like the prop, merged declarations, an enum named like a member. */
+const ENUM_READS = ['enum E { A = count }', 'enum E { A = count, B = A }', 'enum E { A = 1 }\nenum E { B = g(count) }', 'enum count2 { A = count }']
+for (const [binding, wrapper] of Object.entries(PROP_BINDINGS)) {
+  for (const e of ENUM_READS) checkNotWalked(`enum | ${binding} | ${e}`, PROPS_PRELUDE + wrapper.replace('@C@', `${e}\nconst seen = count`))
+}
 
 for (const [mode, { prelude, known }] of Object.entries(MODES)) {
   const withEffect = prelude.replace("import { state } from '@pyreon/core/plain'", "import { state, effect } from '@pyreon/core/plain'")
@@ -494,6 +518,12 @@ for (const [backend, t] of Object.entries(propTally)) {
   console.log(`props keep · ${backend}: ${unkept.length} input(s) built to need a keep that this tree reads live`)
   for (const r of unkept.slice(0, 40)) console.log(`  KEEP LOST ${r}`)
   if (unkept.length > 0) failed = true
+}
+
+for (const [backend, differs] of Object.entries(enumDiffers)) {
+  console.log(`props not walked (enum) · ${backend}: ${enumCases} inputs, ${differs.length} whose output differs from the base's`)
+  for (const d of differs.slice(0, 20)) console.log(`  ENUM DIFFERS ${d}`)
+  if (differs.length > 0) failed = true
 }
 
 const outcomes = (m: Map<PipelineOutcome, number>): string =>

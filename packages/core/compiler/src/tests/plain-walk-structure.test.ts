@@ -51,6 +51,7 @@ const DEFAULT_ARM: Record<string, string> = {
   ExportAllDeclaration: 'names and a module specifier only',
   WithStatement: 'walks its body only, as on main (a syntax error in a module)',
   TSModuleDeclaration: 'not walked: Plain Mode does not rewrite inside namespace / module bodies (documented)',
+  TSEnumDeclaration: 'not walked: Plain Mode does not rewrite enum initializers (documented)',
   TSTypeAliasDeclaration: 'a type',
   TSInterfaceDeclaration: 'a type',
   TSImportEqualsDeclaration: 'an entity name, not a value read',
