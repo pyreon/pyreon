@@ -40,6 +40,7 @@ function flaky(failures: number) {
       ? Promise.reject(new Error(`offline ${calls.n}`))
       : Promise.resolve({ default: () => h('p', { id: 'ok' }, 'loaded') })
   }
+
   return { calls, load }
 }
 
@@ -52,6 +53,7 @@ function withBoundary(child: () => unknown) {
     },
     children: child,
   })
+
   return { vnode, reset: () => reset() }
 }
 

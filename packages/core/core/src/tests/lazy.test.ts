@@ -161,6 +161,7 @@ describe('lazy — the load starts on first use (#5194)', () => {
       calls.n++
       return Promise.resolve({ default: (() => h('i', null, 'in')) as ComponentFn })
     }
+
     return { calls, load }
   }
 
@@ -224,6 +225,7 @@ describe('lazy — a failed load is retried (#5194)', () => {
       calls.n++
       return calls.n <= failures ? Promise.reject(new Error(`try ${calls.n}`)) : Promise.resolve({ default: Inner })
     }
+
     return { calls, load, Inner }
   }
 

@@ -95,6 +95,7 @@ export function lazy<P extends object>(
         error.set(e instanceof Error ? e : new Error(String(e)))
       },
     )
+
     return attempt
   }
 
@@ -131,6 +132,7 @@ export function lazy<P extends object>(
         return h(LazyLoadError, { error: e })
       }
       const comp = loaded()
+
       return comp ? h(comp as ComponentFn, props as Props) : null
     }
   }) as PreloadableLazyComponent<P>
@@ -144,5 +146,6 @@ export function lazy<P extends object>(
   }
   wrapper.__load = start
   wrapper.preload = start
+
   return wrapper
 }
