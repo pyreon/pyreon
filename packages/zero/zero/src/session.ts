@@ -29,6 +29,7 @@ import {
   serializeCookie,
 } from './utils/signed-cookie'
 import type { CookieAttributes } from './utils/signed-cookie'
+import { visitorRequest } from './visitor-request'
 
 /** Browsers cap a cookie (name + value + attributes) at ~4096 bytes. */
 const DEFAULT_MAX_BYTES = 4096
@@ -188,10 +189,14 @@ function missing(): never {
 export function getSession<T extends Record<string, unknown> = Record<string, unknown>>(
   source: MiddlewareContext | Request | { request?: Request | undefined },
 ): Session<T> {
-  if (source instanceof Request) return (byRequest.get(source) as Session<T> | undefined) ?? missing()
+  // A Request the framework built for this visitor (a data request's page
+  // request, a form action's re-render) resolves to the one the middleware
+  // saw (#5173).
+  if (source instanceof Request) return (byRequest.get(visitorRequest(source)) as Session<T> | undefined) ?? missing()
   if ('locals' in source) return (source.locals[SESSION_LOCAL] as Session<T> | undefined) ?? missing()
   const req = source.request
-  return (req ? (byRequest.get(req) as Session<T> | undefined) : undefined) ?? missing()
+
+  return (req ? (byRequest.get(visitorRequest(req)) as Session<T> | undefined) : undefined) ?? missing()
 }
 
 /**
@@ -250,6 +255,7 @@ export function requireUser<T extends Record<string, unknown> = Record<string, u
     const target = new URL(options.redirectTo, ctx.url)
     target.searchParams.set(param, ctx.url.pathname + ctx.url.search)
     headers.set('location', target.origin === ctx.url.origin ? target.pathname + target.search : target.href)
+
     return new Response(null, { status: 302, headers })
   }
 }
