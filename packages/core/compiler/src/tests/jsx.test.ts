@@ -1111,7 +1111,9 @@ describe('JSX transform — template emission', () => {
     // Generic attrs route through the runtime `_setAttr` normalizer (= applyAttrProp)
     // so a dynamic value gets null→removeAttribute / boolean-aria / boolean parity
     // with the h() path (was a raw setAttribute that ToString'd undefined → "undefined").
-    expect(result).toContain('_setAttr(__root, "title", someVar)')
+    // `someVar` may hold an accessor, so it takes the static twin, which binds
+    // a function live (#5182).
+    expect(result).toContain('_setAttrStatic(__root, "title", someVar)')
     expect(result).not.toContain('_bind(')
   })
 
@@ -1408,10 +1410,12 @@ describe('JSX transform — one-time className set in template', () => {
     // the runtime `_setClass` (= applyClassProp): SVG-safe `setAttribute` +
     // cx normalization, the SAME path `applyProp` uses (see attrSetter). The
     // old inline `.className = …` threw on real SVGElements.
+    // `someVar` may hold an accessor, so it takes the static twin, which binds
+    // a function live (#5182).
     const result = t('<div class={someVar}><span /></div>')
     expect(result).toContain('_tpl(')
-    expect(result).toContain('_setClass(__root, someVar)')
-    expect(result).toContain('import { _tpl, _setClass } from "@pyreon/runtime-dom"')
+    expect(result).toContain('_setClassStatic(__root, someVar)')
+    expect(result).toContain('import { _tpl, _setClassStatic } from "@pyreon/runtime-dom"')
     expect(result).not.toContain('.className') // never touches the read-only SVG className
     expect(result).not.toContain('_bind(')
   })
@@ -2833,6 +2837,25 @@ describe('JSX transform — DOM properties use property assignment', () => {
     const result = t('<div><input value={x.y} /></div>')
     expect(result).toContain('_setPropStatic(__e0, "value", x.y)')
     expect(result).not.toContain('setAttribute("value"')
+  })
+
+  test('a static attribute that may hold a function routes through the sink\'s static twin (#5182)', () => {
+    // `title={f}` with `const f = () => size()` must follow `size` as the h()
+    // path does, so a value that may be a function goes through a twin that
+    // binds it live. Values that can never be a function keep the one-shot
+    // setter, and `_setClass` is not imported for a twin-only class.
+    const named = t('function A() { const f = () => n(); return <div><span title={f} class={f} style={f} dangerouslySetInnerHTML={f} /></div> }')
+    expect(named).toContain('_setAttrStatic(__e0, "title", f)')
+    expect(named).toContain('_setClassStatic(__e0, f)')
+    expect(named).toContain('_setStyleOnce(__e0, f)')
+    expect(named).toContain('_setHtmlStatic(__e0, f)')
+    expect(named).not.toMatch(/import \{[^}]*\b_setClass\b/)
+    const never = t('<div><span title={`a${b}`} class={["a", b]} data-n={a + 1} data-c={c ? "x" : "y"} dangerouslySetInnerHTML={{ __html: h }} /></div>')
+    expect(never).not.toContain('Static(')
+    expect(never).toContain('_setClass(__e0, ["a", b])')
+    expect(never).toContain('_setAttr(__e0, "data-c", c ? "x" : "y")')
+    // A conditional with a branch that may be a function takes the twin.
+    expect(t('<div><span title={c ? f : "x"} /></div>')).toContain('_setAttrStatic(__e0, "title", c ? f : "x")')
   })
 
   test('value on a NON-input element writes the plain property (_setProp), not _setValue', () => {

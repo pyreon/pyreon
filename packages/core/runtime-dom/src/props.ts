@@ -467,6 +467,11 @@ export function _markAdoptedHtmlEl(el: Element): void {
  */
 export function applyDangerousHtml(el: Element, value: unknown): void {
   if (process.env.NODE_ENV !== 'production') _rdNoteTarget(el, 'prop', 'innerHTML')
+  // A function is an accessor, as on the h() path (`applyProp`'s function
+  // branch). Resolved BEFORE the adoption skip below: inside a reactive binding
+  // the read must happen on the first run too, or the binding tracks nothing
+  // and never re-runs.
+  if (typeof value === 'function') value = (value as () => unknown)()
   if (_adoptedHtmlEls.has(el)) {
     // Hydration adoption: the server children ARE the parse of __html.
     _adoptedHtmlEls.delete(el)
@@ -605,6 +610,15 @@ export function applyStyleOnce(el: HTMLElement, value: unknown): void {
     el.style.cssText = value
     return
   }
+  // A function is an accessor (`style={styleOf}` with `const styleOf = () => …`,
+  // a helper param, a function-valued prop). No enclosing binding re-runs this
+  // call, so bind it live — the h() path wraps a function prop in a
+  // `renderEffect` too (#5182). The effect registers with the active
+  // EffectScope, so it is disposed with its component.
+  if (typeof value === 'function') {
+    renderEffect(() => applyStyleProp(el, value))
+    return
+  }
   applyStyleProp(el, value)
 }
 
@@ -617,6 +631,9 @@ export function applyStyleOnce(el: HTMLElement, value: unknown): void {
  */
 export function applyStyleProp(el: HTMLElement, value: unknown): void {
   if (process.env.NODE_ENV !== 'production') _rdNoteTarget(el, 'style')
+  // A function is an accessor, as on the h() path. Inside a reactive binding
+  // the call runs in its tracked frame, so the style stays live (#5182).
+  if (typeof value === 'function') value = (value as () => unknown)()
   if (typeof value === 'string') {
     // Skip-if-equal: reactive style effects re-run with unchanged output, and
     // an unconditional cssText assign is a full parse + style invalidation
@@ -703,6 +720,10 @@ export function applyStyleProp(el: HTMLElement, value: unknown): void {
 // once `_tpl` gave them the correct SVG namespace.
 export function applyClassProp(el: Element, value: unknown): void {
   if (process.env.NODE_ENV !== 'production') _rdNoteTarget(el, 'class')
+  // A function is an accessor, as on the h() path; `cx` would read it as an
+  // empty object and write `class=""`. Inside a reactive binding the call runs
+  // in its tracked frame, so the class stays live (#5182).
+  if (typeof value === 'function') value = (value as () => unknown)()
   const resolved = (typeof value === 'string' ? value : cx(value as ClassValue)) || ''
   // Dev: `cx` calls accessor values (`{ on: isOn }`); report the write again
   // after those reads so they are attributed to this element (#4446). Every
@@ -1029,6 +1050,47 @@ export function applyDomPropStatic(el: Element, key: string, value: unknown): vo
     return
   }
   applyDomProp(el, key, value)
+}
+
+/**
+ * The STATIC-position twins of `applyAttrProp` (`_setAttrStatic`),
+ * `applyClassProp` (`_setClassStatic`) and `applyDangerousHtml`
+ * (`_setHtmlStatic`), on the `applyDomPropStatic` pattern. The compiler emits
+ * them where it saw no signal read and the value is not a literal, so nothing
+ * wraps the call in a binding. The compiler cannot tell whether a NAMED value
+ * holds an accessor (`title={label}` with `const label = () => …`, a helper
+ * param, an import, a function-valued prop); the h() path treats any function
+ * prop as one and wraps it in a `renderEffect`, and so do these, so the
+ * attribute follows its signals instead of resolving once (#5182). The effect
+ * registers with the active EffectScope (the component's) and is disposed with
+ * it. The setter itself resolves the function, so `applyAttrProp`'s
+ * event-handler refusal still runs before any user code. Non-function values
+ * pay one `typeof`.
+ */
+export function applyAttrStatic(el: Element, key: string, value: unknown): void {
+  if (typeof value === 'function') {
+    renderEffect(() => applyAttrProp(el, key, value))
+    return
+  }
+  applyAttrProp(el, key, value)
+}
+
+/** See `applyAttrStatic`. */
+export function applyClassStatic(el: Element, value: unknown): void {
+  if (typeof value === 'function') {
+    renderEffect(() => applyClassProp(el, value))
+    return
+  }
+  applyClassProp(el, value)
+}
+
+/** See `applyAttrStatic`. */
+export function applyDangerousHtmlStatic(el: Element, value: unknown): void {
+  if (typeof value === 'function') {
+    renderEffect(() => applyDangerousHtml(el, value))
+    return
+  }
+  applyDangerousHtml(el, value)
 }
 
 /**

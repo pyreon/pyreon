@@ -1557,6 +1557,9 @@ export function transformJSX_JS(
   let needsSetValueImportGlobal = false
   let needsSetPropImportGlobal = false
   let needsSetPropStaticImportGlobal = false
+  let needsSetAttrStaticImportGlobal = false
+  let needsSetClassStaticImportGlobal = false
+  let needsSetHtmlStaticImportGlobal = false
   let needsSetHtmlImportGlobal = false
   let needsSetTextImportGlobal = false
   let needsRefImportGlobal = false
@@ -4265,6 +4268,36 @@ export function transformJSX_JS(
     }
   }
 
+  /** An expression whose value can never be a FUNCTION: a literal, a
+   *  template, `undefined`, an object or array literal, a unary or binary
+   *  operation, a pure coercion or allow-listed pure call, or a conditional
+   *  whose branches are all of these. Everything else (a name, a member read,
+   *  another call, `a || b`) may hold an accessor, which a static-position
+   *  attribute sink must bind live (#5182). Mirrored by `is_never_function_expr` in
+   *  `native/src/lib.rs`. */
+  function isNeverFunctionNode(node: N): boolean {
+    const n = unwrapTypeLayers(node)
+    switch (n.type) {
+      case 'TemplateLiteral':
+      case 'ObjectExpression':
+      case 'ArrayExpression':
+      case 'BinaryExpression':
+      case 'UnaryExpression':
+        return true
+      case 'ConditionalExpression':
+        return isNeverFunctionNode(n.consequent) && isNeverFunctionNode(n.alternate)
+      case 'Identifier':
+        // `cond ? 'true' : undefined` — the attribute-removal idiom.
+        return n.name === 'undefined'
+      case 'CallExpression':
+        // `String(x)` / `Number(x)` / `Boolean(x)` and the allow-listed pure
+        // calls over literal arguments (`Math.max(1, 2)`) return data.
+        return isPureCoercionCall(n) || isPureStaticCall(n)
+      default:
+        return isPrimitiveLiteralNode(n)
+    }
+  }
+
   function unwrapTypeLayers(expr: N): N {
     let cur: N = expr
     while (
@@ -5955,6 +5988,9 @@ export function transformJSX_JS(
     if (needsSetValueImportGlobal) runtimeDomImports.push('_setValue')
     if (needsSetPropImportGlobal) runtimeDomImports.push('_setProp')
     if (needsSetPropStaticImportGlobal) runtimeDomImports.push('_setPropStatic')
+    if (needsSetAttrStaticImportGlobal) runtimeDomImports.push('_setAttrStatic')
+    if (needsSetClassStaticImportGlobal) runtimeDomImports.push('_setClassStatic')
+    if (needsSetHtmlStaticImportGlobal) runtimeDomImports.push('_setHtmlStatic')
     if (needsSetHtmlImportGlobal) runtimeDomImports.push('_setHtml')
     if (needsSetTextImportGlobal) runtimeDomImports.push('_setText')
     if (needsRefImportGlobal) runtimeDomImports.push('_ref')
@@ -6521,6 +6557,9 @@ export function transformJSX_JS(
     let needsSetValue = false
     let needsSetProp = false
     let needsSetPropStatic = false
+    let needsSetAttrStatic = false
+    let needsSetClassStatic = false
+    let needsSetHtmlStatic = false
     let needsSetHtml = false
     let needsSetText = false
     let needsRef = false
@@ -7206,6 +7245,25 @@ export function transformJSX_JS(
         ) {
           needsSetPropStatic = true
           bindLines.push(`_setPropStatic(${varName}, "${htmlAttrName}", ${expr})`)
+          return
+        }
+        // Class, `dangerouslySetInnerHTML` and a generic attribute in static
+        // position: a value that may be a FUNCTION goes through the sink's
+        // static twin, which binds it live (a renderEffect, as the h() path
+        // does) since no enclosing binding will re-run it — `title={label}`
+        // with `const label = () => size()` follows `size` (#5182). A value
+        // that can never be a function keeps the one-shot setter.
+        if (!DOM_PROPS.has(htmlAttrName) && !isNeverFunctionNode(exprNode)) {
+          if (htmlAttrName === 'class') {
+            needsSetClassStatic = true
+            bindLines.push(`_setClassStatic(${varName}, ${expr})`)
+          } else if (htmlAttrName === 'dangerouslySetInnerHTML') {
+            needsSetHtmlStatic = true
+            bindLines.push(`_setHtmlStatic(${varName}, ${expr})`)
+          } else {
+            needsSetAttrStatic = true
+            bindLines.push(`_setAttrStatic(${varName}, "${htmlAttrName}", ${expr})`)
+          }
           return
         }
         bindLines.push(attrSetter(htmlAttrName, varName, expr, tag, false))
@@ -8295,6 +8353,9 @@ export function transformJSX_JS(
     if (needsSetValue) needsSetValueImportGlobal = true
     if (needsSetProp) needsSetPropImportGlobal = true
     if (needsSetPropStatic) needsSetPropStaticImportGlobal = true
+    if (needsSetAttrStatic) needsSetAttrStaticImportGlobal = true
+    if (needsSetClassStatic) needsSetClassStaticImportGlobal = true
+    if (needsSetHtmlStatic) needsSetHtmlStaticImportGlobal = true
     if (needsSetHtml) needsSetHtmlImportGlobal = true
     if (needsSetText) needsSetTextImportGlobal = true
     if (needsRef) needsRefImportGlobal = true

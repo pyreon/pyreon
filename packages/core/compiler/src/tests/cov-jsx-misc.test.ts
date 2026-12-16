@@ -22,14 +22,14 @@ describe('jsx.ts — template element REFS are chained and reused', () => {
   it('REUSES one captured ref across two bindings on the same element', () => {
     const out = t('<div><span/><b id={x} class={y}/></div>')
     expect(out.match(/const __e\d+ =/g)).toHaveLength(1)
-    expect(out).toContain('_setAttr(__e0, "id", x)')
-    expect(out).toContain('_setClass(__e0, y)')
+    expect(out).toContain('_setAttrStatic(__e0, "id", x)')
+    expect(out).toContain('_setClassStatic(__e0, y)')
   })
 
   it('the ROOT element needs no ref at all', () => {
     const out = t('<div id={x}>t</div>')
     expect(out).not.toContain('const __e0 =')
-    expect(out).toContain('_setAttr(__root, "id", x)')
+    expect(out).toContain('_setAttrStatic(__root, "id", x)')
   })
 })
 
