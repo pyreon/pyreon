@@ -1964,12 +1964,7 @@ async function renderSsr(
 	// (loaders, lazy route modules) finished — then it is the render — and
 	// which route matched. A loader failure is tagged by the router itself.
 	let preloaded = false;
-	const devRouter = routerInst as unknown as {
-		currentRoute?: () => { matched?: Array<{ path?: string }> } | undefined;
-		// The route at the path, ungated: a guard-denied page hides its chain
-		// from `currentRoute()`, and the overlay names the route that failed.
-		_routeAtPath?: () => { matched?: Array<{ path?: string }> } | undefined;
-	};
+	const devRouter = routerInst as unknown as DevRouterView;
 
 	let result: Awaited<ReturnType<typeof serverPkg.renderPage>>;
 	try {
@@ -1994,7 +1989,7 @@ async function renderSsr(
 		if (typeof err === "object" && err !== null) {
 			let route: string | undefined;
 			try {
-				route = (devRouter._routeAtPath ?? devRouter.currentRoute)?.()?.matched?.at(-1)?.path;
+				route = devRoutePath(devRouter);
 			} catch {
 				route = undefined;
 			}
@@ -2096,4 +2091,20 @@ function flattenRoutePatterns(
 	}
 
 	return patterns;
+}
+
+/** What the dev error overlay reads of the request's router. */
+interface DevRouterView {
+	currentRoute?: () => { matched?: Array<{ path?: string }> } | undefined;
+	_routeAtPath?: () => { matched?: Array<{ path?: string }> } | undefined;
+}
+
+/**
+ * The matched route the overlay names: the route at the path, ungated (a
+ * guard-denied page hides its chain from `currentRoute()`).
+ */
+function devRoutePath(router: DevRouterView): string | undefined {
+	const read = router._routeAtPath ?? router.currentRoute;
+
+	return read?.()?.matched?.at(-1)?.path;
 }
