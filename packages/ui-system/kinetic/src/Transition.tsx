@@ -1,5 +1,5 @@
 import type { VNode } from '@pyreon/core'
-import { createRef, cx, Show } from '@pyreon/core'
+import { createRef, Show } from '@pyreon/core'
 import { runUntracked, watch } from '@pyreon/reactivity'
 import type {
   ClassTransitionProps,
@@ -9,7 +9,7 @@ import type {
   TransitionProps,
 } from './types'
 import { isDynamicProp, readCallbacks, readLive, readLiveValue } from './live-prop'
-import { decorationClass, decorationStyle, liveDecorationRef } from './live-decoration'
+import { decorationStyle, hiddenRenderProps } from './live-decoration'
 import { showAccessorFrom } from './show-accessor'
 import useAnimationEnd from './useAnimationEnd'
 import { useReducedMotion } from './useReducedMotion'
@@ -352,24 +352,7 @@ const Transition = (props: TransitionProps): VNode | null => {
   // kind from before this PR: keys present in the baked style and absent from
   // the live `enterStyle`/`enterToStyle` persist.
   bakedHiddenClass = hiddenClass
-  // The child's class and style as they are now; `liveDecorationRef` applies
-  // their later changes without touching kinetic's own classes (#5197).
-  const childClass = decorationClass(childProps)
-  const mergedClass = hiddenClass
-    ? cx([childClass, hiddenClass])
-    : undefined
-  const mergedStyle = mergeStyles(decorationStyle(childProps), hiddenStyle)
-
-  // Build extra-props carefully — undefined values must NOT be passed to
-  // cloneVNode because `{...vnode.props, ...extraProps}` spreads them and
-  // overrides any user-set `class`/`style` on the child vnode with undefined.
-  const liveRef = liveDecorationRef(childProps, [
-    ...(mergedClass !== undefined ? (['class'] as const) : []),
-    ...(mergedStyle !== undefined ? (['style'] as const) : []),
-  ])
-  const extra: Record<string, unknown> = { ref: liveRef ? mergeRefs(mergedRef, liveRef) : mergedRef }
-  if (mergedClass !== undefined) extra.class = mergedClass
-  if (mergedStyle !== undefined) extra.style = mergedStyle
+  const extra = hiddenRenderProps(childProps, { class: hiddenClass, style: hiddenStyle }, mergedRef)
 
   return cloneVNode(child, extra)
 }

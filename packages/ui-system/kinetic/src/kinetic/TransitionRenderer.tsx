@@ -1,12 +1,12 @@
 import type { VNode } from '@pyreon/core'
-import { createRef, cx, h, mergeProps, Show } from '@pyreon/core'
+import { createRef, h, mergeProps, Show } from '@pyreon/core'
 import { watch } from '@pyreon/reactivity'
 import type { TransitionCallbacks } from '../types'
 import useAnimationEnd from '../useAnimationEnd'
 import { useReducedMotion } from '../useReducedMotion'
 import { applyReducedMotionEnd } from '../reduced-motion'
 import useTransitionState from '../useTransitionState'
-import { decorationClass, decorationStyle, liveDecorationRef } from '../live-decoration'
+import { decorationStyle, hiddenRenderProps } from '../live-decoration'
 import { isDynamicProp, readCallbacks, readLive, resolveLive } from '../live-prop'
 import {
   addClasses,
@@ -252,27 +252,7 @@ const TransitionRenderer = (props: TransitionRendererProps): VNode | null => {
   // VISIBLE → flash-on-hydration.
   const hiddenClass = props.config.leaveTo ?? props.config.enterFrom
   const hiddenStyle = props.config.leaveToStyle ?? props.config.enterStyle
-  // The user's class and style as they are now; `liveDecorationRef` applies
-  // their later changes without touching kinetic's own classes (#5197).
-  const childClass = decorationClass(props.htmlProps)
-  const mergedClass = hiddenClass
-    ? cx([childClass, hiddenClass])
-    : undefined
-  const mergedStyle = hiddenStyle
-    ? mergeStyles(
-        decorationStyle(props.htmlProps),
-        hiddenStyle,
-      )
-    : undefined
-  const keys = [
-    ...(mergedClass !== undefined ? (['class'] as const) : []),
-    ...(mergedStyle !== undefined ? (['style'] as const) : []),
-  ]
-  const liveRef = liveDecorationRef(props.htmlProps, keys)
-
-  const extra: Record<string, unknown> = { ref: liveRef ? mergeRefs(mergedRef, liveRef) : mergedRef }
-  if (mergedClass !== undefined) extra.class = mergedClass
-  if (mergedStyle !== undefined) extra.style = mergedStyle
+  const extra = hiddenRenderProps(props.htmlProps, { class: hiddenClass, style: hiddenStyle }, mergedRef)
 
   return h(props.config.tag, mergeProps(props.htmlProps, extra), props.children)
 }

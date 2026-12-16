@@ -139,3 +139,30 @@ export const withAddedStyle = (
 
   return extra
 }
+
+/**
+ * The props of the initially-hidden render: the user's class and style (as they
+ * are now) merged with kinetic's hidden state, plus `ref` with the live tracker
+ * merged in. Only a key kinetic actually adds to is overridden; otherwise the
+ * user's own prop flows through untouched and stays live the ordinary way.
+ */
+export const hiddenRenderProps = (
+  holder: object,
+  hidden: { readonly class?: string | undefined; readonly style?: CSSProperties | undefined },
+  ref: (el: HTMLElement | null) => void,
+): Record<string, unknown> => {
+  const extra: Record<string, unknown> = {}
+  const keys: DecorationKey[] = []
+  if (hidden.class) {
+    extra.class = cx([decorationClass(holder), hidden.class])
+    keys.push('class')
+  }
+  if (hidden.style) {
+    extra.style = mergeStyles(decorationStyle(holder), hidden.style)
+    keys.push('style')
+  }
+  const live = liveDecorationRef(holder, keys)
+  extra.ref = live ? mergeRefs(ref, live) : ref
+
+  return extra
+}

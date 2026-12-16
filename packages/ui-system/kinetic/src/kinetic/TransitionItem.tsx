@@ -1,8 +1,8 @@
 import type { VNode } from '@pyreon/core'
-import { createRef, cx, Show } from '@pyreon/core'
+import { createRef, Show } from '@pyreon/core'
 import { watch } from '@pyreon/reactivity'
 import { readCallbacks, readLive, resolveLive } from '../live-prop'
-import { decorationClass, decorationStyle, liveDecorationRef } from '../live-decoration'
+import { decorationStyle, hiddenRenderProps } from '../live-decoration'
 import type { ClassTransitionProps, StyleTransitionProps, TransitionCallbacks } from '../types'
 import useAnimationEnd from '../useAnimationEnd'
 import { useReducedMotion } from '../useReducedMotion'
@@ -254,21 +254,7 @@ const TransitionItem = (props: TransitionItemProps): VNode | null => {
   const hiddenClass = props.leaveTo ?? props.enterFrom
   const hiddenStyle = props.leaveToStyle ?? props.enterStyle
   const childProps = (child?.props ?? {}) as Record<string, unknown>
-  // The child's class and style as they are now; `liveDecorationRef` applies
-  // their later changes without touching kinetic's own classes (#5197).
-  const childClass = decorationClass(childProps)
-  const mergedClass = hiddenClass
-    ? cx([childClass, hiddenClass])
-    : undefined
-  const mergedStyle = mergeStyles(decorationStyle(childProps), hiddenStyle)
-
-  const liveRef = liveDecorationRef(childProps, [
-    ...(mergedClass !== undefined ? (['class'] as const) : []),
-    ...(mergedStyle !== undefined ? (['style'] as const) : []),
-  ])
-  const extra: Record<string, unknown> = { ref: liveRef ? mergeRefs(mergedRef, liveRef) : mergedRef }
-  if (mergedClass !== undefined) extra.class = mergedClass
-  if (mergedStyle !== undefined) extra.style = mergedStyle
+  const extra = hiddenRenderProps(childProps, { class: hiddenClass, style: hiddenStyle }, mergedRef)
 
   return cloneVNode(child, extra)
 }
