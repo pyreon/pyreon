@@ -89,10 +89,11 @@ const User = () => {
       kind: 'function',
       signature: 'preloadRoute(router: Router, path: string, request?: Request): Promise<void>',
       summary:
-        "Resolve `path` for a server render: the initial navigation's guards, the matched lazy route components (`router.preloadComponents`), then the matched loaders (`serverLoader` when the record has one, else `loader`) with `request`. Afterwards a `RouterView` for `path` renders final HTML synchronously. A loader's `redirect()` rejects (hosts turn it into HTTP 30x); a loader's `notFound()` puts the router in the not-found state (status 404); a route the initial guards cancel runs no loaders; a guard or route middleware that THROWS rejects with its error and runs no loaders (hosts answer 500, never the route). A free function, so client bundles that never call it do not carry it. `@pyreon/server`'s handler and `renderPage`, zero's SSG and OG images all call it.",
+        "Resolve `path` for a server render: the initial navigation's guards, the matched lazy route components (`router.preloadComponents`), then the matched loaders (`serverLoader` when the record has one, else `loader`) with `request`. Afterwards a `RouterView` for `path` renders final HTML synchronously. A loader's `redirect()` rejects (hosts turn it into HTTP 30x); a loader's `notFound()` puts the router in the not-found state (status 404); a route the initial guards cancel runs no loaders; a guard or route middleware that THROWS rejects with its error and runs no loaders (hosts answer 500, never the route). A free function, so client bundles that never call it do not carry it. `@pyreon/server`'s handler and `renderPage`, zero's SSG and OG images all call it. Each loader's `ctx.request` is an accessor: reading it (destructuring `{ request }` included) counts as reading `currentRequest()`, so during a page render it marks the request per-visitor (no shared-cache permission; ISR neither stores nor serves the page). A loader that never reads it leaves the page cacheable.",
       mistakes: [
         'Calling `router.preloadComponents(path)` in an SSR host and expecting loader data — it loads code only; `preloadRoute` runs the loaders',
         'Only running `prefetchLoaderData` before `renderToString` — that runs loaders but does not resolve `lazy()` components, so the page renders blank',
+        'Reading `ctx.request` (or destructuring `{ request }`) in the loader of a page that should stay ISR-cached — the read makes the page per-visitor, so it is never stored. Decide visitor-dependent things (auth redirects) in route middleware (zero runs it in front of the ISR cache, for every request) and keep the loader to `params` / `query`',
       ],
       example: `const router = createRouter({ routes, url: path })
 await preloadRoute(router, path, request)
@@ -389,7 +390,7 @@ export async function loader(ctx: LoaderContext) {
 }`,
       mistakes: [
         'Calling `redirect()` outside a loader (in a component body, an event handler, etc.) — the helper expects to be caught by the loader-runner. For imperative redirects from event handlers, use `router.replace(target)` instead.',
-        "Forgetting to make `LoaderContext.request` access optional. It's populated only on SSR; CSR loaders see `request: undefined`. Read both: `ctx.request?.headers.get('cookie') ?? document.cookie`.",
+        "Forgetting to make `LoaderContext.request` access optional. It's populated only on SSR; CSR loaders see `request: undefined`. Read both: `ctx.request?.headers.get('cookie') ?? document.cookie`. Reading it on the server makes the page per-visitor (never ISR-cached).",
         'Using `redirect()` for control-flow that should be a `<Match>` / `<Show>` conditional — the helper is for redirecting the URL, not for branching the rendered output.',
         'Returning `redirect()` instead of throwing it. The helper has return type `never` and throws — `return redirect(...)` is misleading and may suppress the throw under TS strict-null checks.',
         'Picking the wrong status. Default `307` preserves the request method (POST stays POST after redirect). Use `302`/`303` to force GET on the target. Use `301`/`308` for PERMANENT moves (browsers cache them aggressively).',

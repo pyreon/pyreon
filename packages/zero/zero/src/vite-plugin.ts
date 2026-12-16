@@ -368,8 +368,9 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			// request cookie/authorization state is per-user — with the
 			// default cache key (or 'path-only') the runtime REFUSES to
 			// cache it (silent per-request refusal in prod logs). Name the
-			// file now, at build/dev time. A custom cacheKey FUNCTION is
-			// the user opting into per-user caching — suppresses the warn.
+			// file now, at build/dev time. A custom cacheKey FUNCTION skips
+			// the credential refusal, so it suppresses the warn (a LOADER read
+			// is still never cached: the runtime marks it per-visitor).
 			if (typeof config.isr?.cacheKey !== "function") {
 				warnIsrAuthRisk(detectIsrAuthRisk(routes, config.mode ?? "ssr", config.routeRules));
 			}
@@ -1693,7 +1694,10 @@ function markDevPagePerVisitor(res: ServerResponse, locals: Record<string, unkno
 	const before = [...headers.keys()];
 	_privateHeaders(headers);
 	for (const name of before) if (!headers.has(name)) res.removeHeader(name);
-	headers.forEach((value, name) => res.setHeader(name, value));
+	// Built without `set-cookie` above: the response's own cookies stay as they are.
+	headers.forEach((value, name) => {
+		if (name !== "set-cookie") res.setHeader(name, value);
+	});
 }
 
 /**

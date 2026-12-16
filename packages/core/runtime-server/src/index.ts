@@ -694,7 +694,9 @@ function requestRegistry(name: string): Map<string, unknown> | undefined {
  * The active request's `Request` (`currentRequest()` in `@pyreon/server`).
  * Read from a RENDER frame, it marks the request per-visitor: the page now
  * depends on what the visitor sent (#5068). A handler frame (middleware, an
- * API route) answers its own request and is not marked.
+ * API route) answers its own request and is not marked. Every read of the
+ * request goes through here, the router's loader `ctx.request` accessor
+ * included (it calls this through `__PYREON_CURRENT_REQUEST__`, #5132).
  */
 function currentRequestOfFrame(): Request | undefined {
   const active = _contextAls.getStore()
@@ -717,6 +719,98 @@ function currentRequestOfFrame(): Request | undefined {
 // browser), they have no request.
 ;(globalThis as { __PYREON_CURRENT_REQUEST__?: () => Request | undefined }).__PYREON_CURRENT_REQUEST__ =
   currentRequestOfFrame
+
+// ─── A server loader's `ctx.request` (#5132) ────────────────────────────────
+// The router hands a loader its request through `__PYREON_LOADER_REQUEST__`
+// (it cannot import this module, and a browser bundle must not carry the
+// accessor). `request` becomes an accessor: reading it counts as reading
+// `currentRequest()`, so the page becomes per-visitor (no ISR store, no
+// shared-cache grant). It marks TWO frames:
+//
+//   - the OWNER: the render frame the context was built in, i.e. the request
+//     whose data the getter returns. A read from anywhere else (a batcher's
+//     flush timer another request set, a worker started at module load) still
+//     marks the request the data belongs to, and a mark that arrives late is
+//     seen by ISR's late-mark check (`markedNow`) through the same mark;
+//   - the READER: the active frame, as `currentRequest()` marks it (a context
+//     captured by one request and read in another marks that other one too).
+//
+// Assigning `ctx.request` replaces the value later reads return; reading it
+// back still marks (a rewritten Request usually carries the visitor's
+// headers).
+//
+// One unmarked look, for `isPreview(ctx)` in `@pyreon/zero` only: a
+// non-enumerable function under `Symbol.for('pyreon.loaderRequestIn')`
+// answers whether the current request is in a WeakSet, checked with the
+// intrinsic `WeakSet.prototype.has` (a fake set never receives the request).
+// It answers WITHOUT marking only for the framework's own preview set
+// (`Symbol.for('pyreon.zero.previewRequests')`) and only while `ctx.request`
+// is still the request the context was built with: ISR skips its cache for
+// every request carrying the preview cookie, so a preview answer never
+// reaches a stored page. For that request it follows zero's visitor link (a
+// data request's page request answers as the visitor's own, #5173). For any
+// other set, or after an assignment, it marks first, like a read.
+//
+// One renderer copy per process: with two copies of this module loaded
+// (`PYREON_SINGLE_INSTANCE=warn`), the last one owns these globals while
+// renders may run in the other's frames, and a read can then mark nothing.
+
+const _weakSetHas = WeakSet.prototype.has
+const _weakMapGet = WeakMap.prototype.get
+const LOADER_REQUEST_IN: unique symbol = Symbol.for('pyreon.loaderRequestIn') as never
+const PREVIEW_REQUESTS: unique symbol = Symbol.for('pyreon.zero.previewRequests') as never
+// zero's link from a Request the framework built for a visitor (a data
+// request's page request, a form re-render) to the visitor's own (#5173).
+const VISITOR_LINKS: unique symbol = Symbol.for('pyreon.zero.visitorRequest') as never
+
+/** The visitor's own request for a framework-built `request` (zero's link), else `request`. */
+function linkedVisitorRequest(request: Request): Request {
+  const links = (globalThis as Record<symbol, unknown>)[VISITOR_LINKS]
+  if (!(links instanceof WeakMap)) return request
+  const root: unknown = _weakMapGet.call(links, request)
+
+  return root instanceof Request ? root : request
+}
+
+function attachLoaderRequest(ctx: object, request: Request): void {
+  const owner = _contextAls.getStore()
+  const ownerMark = owner !== undefined && owner.kind === 'render' ? owner.mark : undefined
+  let current = request
+  const mark = (): void => {
+    if (ownerMark !== undefined) ownerMark.perVisitor = true
+    currentRequestOfFrame()
+  }
+  Object.defineProperty(ctx, LOADER_REQUEST_IN, {
+    configurable: true,
+    value: (set: WeakSet<Request>): boolean => {
+      // Unmarked, and resolved through zero's visitor link, only for the
+      // preview set and only while the context still holds the request it
+      // was built with: an assigned Request (another visitor's verified one
+      // kept in a module variable) is app input, so asking about it marks
+      // like a read and asks about that request itself.
+      const previewSet = (globalThis as Record<symbol, unknown>)[PREVIEW_REQUESTS]
+      const preview = set === previewSet && current === request
+      if (!preview) mark()
+
+      return _weakSetHas.call(set, preview ? linkedVisitorRequest(current) : current)
+    },
+  })
+  Object.defineProperty(ctx, 'request', {
+    configurable: true,
+    enumerable: true,
+    get: () => {
+      mark()
+
+      return current
+    },
+    set: (next: Request) => {
+      current = next
+    },
+  })
+}
+
+;(globalThis as { __PYREON_LOADER_REQUEST__?: (ctx: object, request: Request) => void }).__PYREON_LOADER_REQUEST__ =
+  attachLoaderRequest
 
 /**
  * Wire up per-request store isolation through an explicit setter.

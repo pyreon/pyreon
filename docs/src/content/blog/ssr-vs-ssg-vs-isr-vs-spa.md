@@ -110,32 +110,11 @@ The precedence is always the same: **a route file's own `renderMode` export (or 
 
 The most expensive mistake: an ISR or CDN-cached route whose HTML depends on a cookie. The cache is keyed by URL, so the first visitor's page is served to the next one. **The symptom:** a support ticket saying "I saw someone else's name in the header", which you cannot reproduce locally because your dev server does not cache.
 
-Pyreon's runtime ISR cache keys by path plus query string, and it is fail-safe by default: a request that carries a `Cookie` or `Authorization` header is not cached unless the response says `Cache-Control: public`, and the build warns about an ISR route that reads those headers without a custom key. To cache per user on purpose, supply a `cacheKey` that includes the session:
+Pyreon's runtime ISR cache keys by path plus query string, and it is fail-safe twice over. A page whose render reads the visitor (a loader reading `ctx.request`, `currentRequest()`, `useCookie`, the session) is marked per-visitor and never stored, whatever the cache key. And a request that carries a `Cookie` or `Authorization` header is not cached under the default key unless the response says `Cache-Control: public`. The build also warns about an ISR route that reads those headers.
 
-```ts
-// vite.config.ts
-import pyreon from '@pyreon/vite-plugin'
-import zero from '@pyreon/zero/server'
+So per-user pages are not cached at all: make them plain SSR, or keep the page the same for everyone and decide visitor-dependent redirects in route middleware, which runs in front of the cache for every request, HITs included.
 
-function sessionIdFrom(req: Request): string {
-  return req.headers.get('cookie')?.match(/(?:^|;\s*)session=([^;]+)/)?.[1] ?? 'anon'
-}
-
-export default {
-  plugins: [
-    pyreon(),
-    zero({
-      mode: 'isr',
-      isr: {
-        revalidate: 60,
-        cacheKey: (req) => `${new URL(req.url).pathname}::${sessionIdFrom(req)}`,
-      },
-    }),
-  ],
-}
-```
-
-Rename `session` to your own cookie's name. The rule to keep in any stack: **if the HTML varies by request, the cache key must vary the same way**, or the route should be plain SSR. The same class of leak exists in server memory too: anything a server module creates at its top level is shared by every visitor the process serves.
+The rule to keep in any stack: **if the HTML varies by request, it must not be stored under a key that does not vary the same way**, so the route should be plain SSR. The same class of leak exists in server memory too: anything a server module creates at its top level is shared by every visitor the process serves.
 
 ### A server mode on a static host
 
@@ -161,7 +140,7 @@ Copy this into your route review:
 - [ ] Does the HTML differ per visitor? → SSR, or SPA if it is never indexed.
 - [ ] Does it change between deploys but stay the same for everyone? → ISR.
 - [ ] Neither? → SSG.
-- [ ] Any cached route (ISR, CDN) reading cookies or auth headers? → its cache key varies on the session, or it is SSR.
+- [ ] Any cached route (ISR, CDN) reading cookies or auth headers in its render? → it is SSR, or the check moves to route middleware.
 - [ ] Dynamic static routes enumerate their params.
 - [ ] Modes are declared per route or in one `routeRules` table, and the build's mode table matches what you expect.
 - [ ] Inference (`mode: 'auto'`) treated as experimental.

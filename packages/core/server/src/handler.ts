@@ -61,10 +61,11 @@ import {
   processCompiledTemplate,
   shellDocumentAttrs,
 } from './html'
-import type { Middleware, ServerErrorHandler } from './middleware'
+import type { Middleware, MiddlewareContext, ServerErrorHandler } from './middleware'
 import { _callOnError as callOnError, _createMiddlewareFront, _setCacheFront } from './cache-front'
 import { provideRequestLocals } from './locals'
 import { createTransferWriter, routeChainApproved } from './transfer-script'
+import { _withRequestCookies } from './request-cookies'
 import { recordResponseError, withResponseHooks } from './response-hooks'
 import { _logSafe } from './log-safe'
 
@@ -339,10 +340,18 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
   // The handler runs the response hooks middleware registered
   // (`response-hooks.ts`: a logger, compression) on every response it answers,
   // unless an outer entry (zero's `createServer`) claimed the request first.
+  // ── Middleware pipeline ──────────────────────────────────────────────────
+  // Every answer of the handler (a loader's redirect, a failed render, a
+  // guard's notFound(), the 405) carries the cookies the request's middleware
+  // and loaders set (#5176); a rendered page has them already.
   const handle = withResponseHooks(async function handler(req: Request): Promise<Response> {
-    // ── Middleware pipeline ────────────────────────────────────────────────────
     const ctx = await front.enter(req)
     if (ctx instanceof Response) return ctx
+
+    return _withRequestCookies(await respond(req, ctx), ctx.headers)
+  })
+
+  async function respond(req: Request, ctx: MiddlewareContext): Promise<Response> {
     const path = ctx.path
 
     // ── PR-S6: HTTP method gating ───────────────────────────────────────────
@@ -514,7 +523,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
       callOnError(onError, err, req, 'render')
       return renderFailedResponse()
     }
-  })
+  }
 
   // The request's HANDLER scope (#5012), outermost: middleware, API routes and
   // response hooks run in it, so request-scoped state they use (stores, a

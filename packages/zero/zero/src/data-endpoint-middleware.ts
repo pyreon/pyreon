@@ -43,7 +43,7 @@ import type { RouteRecord, ServerLoadersResult } from '@pyreon/router'
 import { createRouter, runServerLoaders, stringifyLoaderData } from '@pyreon/router'
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { provideRequestLocals } from '@pyreon/server'
-import { _logSafe } from '@pyreon/server/internal'
+import { _logSafe, _withRequestCookies } from '@pyreon/server/internal'
 import { _isSharedCacheHeader } from '@pyreon/runtime-server/internal'
 import { runWithRequestContext } from '@pyreon/runtime-server'
 import { _linkVisitorRequest } from './visitor-request'
@@ -317,7 +317,7 @@ export function createDataEndpointMiddleware(routes: RouteRecord[]): Middleware 
     if (ctx.req.method !== 'GET' && ctx.req.method !== 'HEAD') {
       return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD', 'Cache-Control': 'no-store' } })
     }
-    const res = withMiddlewareHeaders(await answerDataRequest(routes, ctx), ctx.headers)
+    const res = frameworkAnswer(await answerDataRequest(routes, ctx), ctx.headers)
     // HEAD: the GET answer's status and headers, no body.
     if (ctx.req.method === 'HEAD') {
       void res.body?.cancel().catch(() => {})
@@ -329,22 +329,30 @@ export function createDataEndpointMiddleware(routes: RouteRecord[]): Middleware 
 }
 
 /**
- * The headers middleware set for this request, on the endpoint's answer, as
- * a full page load of the page sends them: a session the middleware rotated
- * or a server loader wrote (`Set-Cookie`) reaches the visitor on a client
- * navigation too (#5173). What describes a body or its caching is the
- * answer's own ({@link envelopeHeaders}).
+ * A JSON answer zero builds for a framework caller (the data endpoint's
+ * answer and gate envelope, an action answer and its gate envelope), with
+ * the headers the request's middleware set (`ctx.headers`), as a full page
+ * load sends them: a session the middleware rotated or a loader or action
+ * wrote (`Set-Cookie`) reaches the visitor (#5173, #5176), and so do CORS,
+ * `Server-Timing` and the app's own headers. The answer's own headers win;
+ * what describes a body or its caching is dropped ({@link envelopeHeaders});
+ * each cookie goes out once, the answer's own winning over the middleware's
+ * for the same name, domain and path.
+ *
+ * @internal
  */
-function withMiddlewareHeaders(res: Response, headers: Headers): Response {
-  const out = new Headers(headers)
-  out.delete('set-cookie')
-  for (const cookie of headers.getSetCookie()) out.append('set-cookie', cookie)
-  for (const cookie of res.headers.getSetCookie()) out.append('set-cookie', cookie)
+export function frameworkAnswer(res: Response, headers: Headers): Response {
+  const out = new Headers()
+  headers.forEach((value, name) => {
+    if (name.toLowerCase() !== 'set-cookie') out.set(name, value)
+  })
   res.headers.forEach((value, name) => {
     if (name.toLowerCase() !== 'set-cookie') out.set(name, value)
   })
+  for (const cookie of res.headers.getSetCookie()) out.append('set-cookie', cookie)
+  const answer = new Response(res.body, { status: res.status, statusText: res.statusText, headers: envelopeHeaders(out) })
 
-  return new Response(res.body, { status: res.status, statusText: res.statusText, headers: envelopeHeaders(out) })
+  return _withRequestCookies(answer, headers)
 }
 
 /**

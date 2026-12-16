@@ -16,7 +16,7 @@
  *
  * @internal
  */
-import { _registerFrameworkLocal } from '@pyreon/server/internal'
+import { _registerFrameworkLocal, _withRequestCookies } from '@pyreon/server/internal'
 import type { RouteRecord } from '@pyreon/router'
 import { safeRedirectLocation } from '@pyreon/router'
 import type { Middleware } from '@pyreon/server'
@@ -84,7 +84,12 @@ export function createActionRerenderMiddleware(): Middleware {
     const state = readCarriedActionState(ctx.req)
     if (!state) return
     Object.assign(ctx.locals, state.locals)
-    state.headers.forEach((value, key) => ctx.headers.set(key, value))
+    // Every `Set-Cookie` value: `set` per entry kept only the last one.
+    state.headers.forEach((value, key) => {
+      if (key.toLowerCase() !== 'set-cookie') ctx.headers.set(key, value)
+    })
+    ctx.headers.delete('set-cookie')
+    for (const cookie of state.headers.getSetCookie()) ctx.headers.append('set-cookie', cookie)
   }
 }
 
@@ -209,18 +214,23 @@ export function createFormActionMiddleware(opts: FormActionMiddlewareOptions): M
     const page = await opts.render(getReq)
     const outHeaders = new Headers(page.headers)
     // Cookies written WHILE the page rendered (a loader's `session.set()`)
-    // land on the POST's headers, after the copy the re-render started from:
-    // send the POST's final cookies, plus any the re-render added itself.
+    // land on the POST's headers, after the copy the re-render started from.
+    // The answer keeps only the cookies the re-render added itself; the
+    // POST's final ones are added once by the server (#5176), and an added
+    // one wins for its name, domain and path.
     const before = new Set(carriedHeaders.getSetCookie())
     const added = page.headers.getSetCookie().filter((cookie) => !before.has(cookie))
     outHeaders.delete('set-cookie')
-    for (const cookie of [...ctx.headers.getSetCookie(), ...added]) outHeaders.append('set-cookie', cookie)
+    for (const cookie of added) outHeaders.append('set-cookie', cookie)
     // A result page is per-submission: never cache it anywhere.
     outHeaders.set('Cache-Control', 'no-store')
 
-    return new Response(page.body, {
-      status: page.status === 200 ? snapshot.status : page.status,
-      headers: outHeaders,
-    })
+    return _withRequestCookies(
+      new Response(page.body, {
+        status: page.status === 200 ? snapshot.status : page.status,
+        headers: outHeaders,
+      }),
+      ctx.headers,
+    )
   }
 }

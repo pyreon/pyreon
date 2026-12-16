@@ -53,6 +53,8 @@ export function storedHeaders(res: Response, req: Request, front: CacheFront | u
   const own = front?.middlewareHeaders(req)
   const out: Record<string, string> = {}
   res.headers.forEach((v, k) => {
+    // A cookie is never stored (`isCacheable` refuses a response with one).
+    if (k === 'set-cookie') return
     if (own !== undefined && k !== 'content-type' && own.has(k)) return
     out[k] = v
   })

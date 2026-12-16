@@ -73,8 +73,11 @@ export async function _handleSsrRequest(
   html = await server.transformIndexHtml(url, html)
 
   res.statusCode = response.status
+  // Every Set-Cookie value: `setHeader` per entry kept only the last one (#5176).
   response.headers.forEach((v, k) => {
-    res.setHeader(k, v)
+    if (k !== 'set-cookie') res.setHeader(k, v)
   })
+  const cookies = response.headers.getSetCookie()
+  if (cookies.length > 0) res.setHeader('set-cookie', cookies)
   res.end(html)
 }

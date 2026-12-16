@@ -1666,6 +1666,8 @@ loader: ({ request }) => {
 }
 ```
 
+**Reading `request` makes the page per-visitor.** `request` is an accessor: reading it (destructuring `{ request }` or spreading the context included) counts as reading `currentRequest()` from `@pyreon/server`. During a page render that marks the request per-visitor: the response gets `Cache-Control: private` and `x-pyreon-per-visitor: locals`, and ISR neither stores nor serves the page, whatever its `cacheKey`, because the loader's data can depend on what this visitor sent. Even `new URL(request.url)` counts, so read `params` and `query` for the URL. A loader that never reads `request` leaves its page cacheable. To gate an ISR page on the visitor and keep it cached, decide in route middleware (zero runs it in front of the cache, for every request). Code that copies a loader context must copy its property descriptors (`Object.defineProperties({}, Object.getOwnPropertyDescriptors(ctx))`), not spread it.
+
 ### Loader Behavior
 
 - **Parallel execution:** All loaders in the matched route stack run in parallel via `Promise.allSettled`.
@@ -1886,7 +1888,7 @@ import { isRedirectError, getRedirectInfo } from '@pyreon/router'
 
 `getRedirectInfo(err)` returns `{ url, status }` for further inspection. Most apps don't need to touch these — the framework handles redirects transparently — but they're available for advanced control flow.
 
-**`LoaderContext.request`** is populated when a loader runs during SSR (via `preloadRoute(router, path, request)` or `prefetchLoaderData(router, path, request)`) AND for serverLoaders run by the data endpoint on client navigations; `undefined` for isomorphic loaders running in the browser. This lets server-side loaders read cookies / auth headers and decide whether to `redirect()` BEFORE the layout renders.
+**`LoaderContext.request`** is populated when a loader runs during SSR (via `preloadRoute(router, path, request)` or `prefetchLoaderData(router, path, request)`) AND for serverLoaders run by the data endpoint on client navigations; `undefined` for isomorphic loaders running in the browser. This lets server-side loaders read cookies / auth headers and decide whether to `redirect()` BEFORE the layout renders. Reading it makes the page per-visitor (see [LoaderContext](#loadercontext)).
 
 ### notFound() — "matched route, missing resource"
 
