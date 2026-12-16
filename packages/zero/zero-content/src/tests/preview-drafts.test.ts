@@ -2,7 +2,7 @@
 // Node env: happy-dom's Headers hide `set-cookie` (a browser-forbidden
 // response header), and the preview cookie is minted server-side.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createRouter, type LoaderContext, preloadRoute } from '@pyreon/router'
+import type { LoaderContext } from '@pyreon/router'
 import { _setRegistry, getCollection } from '../runtime'
 
 const entry = (slug: string, frontmatter: Record<string, unknown> = {}) =>
@@ -47,40 +47,47 @@ describe('preview mode includes drafts in production (getCollection({ request })
 
   // #5132: the documented loader recipe passes the context itself. Preview is
   // then asked WITHOUT reading `ctx.request` (a read would mark the page
-  // per-visitor and turn ISR off for every public visitor).
-  it('getCollection(name, ctx) in a loader: drafts for a verified preview, and the request is never read', async () => {
+  // per-visitor and turn ISR off for every public visitor): the public page is
+  // stored and HITs, the verified preview visitor gets drafts, a forged cookie
+  // does not.
+  it('getCollection(name, ctx) in a loader: drafts for a verified preview, and the public page stays cached', async () => {
     seed()
     vi.stubEnv('NODE_ENV', 'production')
-    const host = globalThis as { __PYREON_CURRENT_REQUEST__?: unknown }
-    const saved = host.__PYREON_CURRENT_REQUEST__
-    let reads = 0
-    host.__PYREON_CURRENT_REQUEST__ = () => {
-      reads++
-      return undefined
-    }
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
-      const slugsFor = async (request: Request): Promise<string[]> => {
-        let slugs: string[] = []
-        const routes = [
-          {
-            path: '/blog',
-            component: () => null,
-            loader: async (ctx: LoaderContext) => {
-              slugs = (await getCollection('docs', ctx)).map((e) => e.slug)
-              return null
-            },
-          },
-        ]
-        await preloadRoute(createRouter({ routes, url: '/blog' }), '/blog', request)
-
-        return slugs
+      const { createServer } = await import('@pyreon/zero/server')
+      const { createPreviewHandler, previewMiddleware } = await import('@pyreon/zero/preview')
+      const { h } = await import('@pyreon/core')
+      const { useLoaderData } = await import('@pyreon/router')
+      const List = () => {
+        const data = useLoaderData<string[]>()
+        return h('p', null, () => `slugs=${data()?.join(',')}`)
       }
-      expect(await slugsFor(await previewRequest(true))).toEqual(['published', 'wip'])
-      expect(await slugsFor(await previewRequest(false))).toEqual(['published'])
-      expect(await slugsFor(new Request('https://x.test/blog'))).toEqual(['published'])
-      expect(reads).toBe(0)
+      // pyreon-lint-disable-next-line pyreon/no-missing-fallback -- a test fixture: only the page under test exists
+      const routes = [
+        { path: '/blog', component: List, loader: async (ctx: LoaderContext) => (await getCollection('docs', ctx)).map((e) => e.slug) },
+      ]
+      const server = createServer({
+        routes,
+        config: { mode: 'isr', ssr: { mode: 'string' }, isr: { revalidate: 60 } },
+        middleware: [previewMiddleware({ secret: SECRET })],
+      })
+      const enable = (await createPreviewHandler({ secret: SECRET, token: 't'.repeat(32) })({
+        req: new Request('https://x.test/api/preview?token=' + 't'.repeat(32)),
+        url: new URL('https://x.test/api/preview?token=' + 't'.repeat(32)),
+        path: '/api/preview', headers: new Headers(), locals: {}, islandLocals: {},
+      })) as Response
+      const cookie = enable.headers.getSetCookie()[0]!.split(';')[0]!
+      const get = async (headers: Record<string, string> = {}) => {
+        const res = await server(new Request('https://x.test/blog', { headers }))
+        return [res.headers.get('x-isr-cache'), (await res.text()).match(/slugs=[^<]*/)?.[0]]
+      }
+      expect(await get()).toEqual(['MISS', 'slugs=published'])
+      expect(await get({ cookie })).toEqual(['BYPASS', 'slugs=published,wip'])
+      expect(await get({ cookie: `${cookie}x` })).toEqual(['BYPASS', 'slugs=published'])
+      expect(await get()).toEqual(['HIT', 'slugs=published'])
     } finally {
-      host.__PYREON_CURRENT_REQUEST__ = saved
+      warn.mockRestore()
     }
   })
 })

@@ -415,6 +415,11 @@ export interface LoaderContext {
    * visitor-dependent redirects in route middleware (in `@pyreon/zero` it
    * runs in front of the ISR cache, for every request).
    *
+   * The mark goes to the request the loader ran for, wherever the read
+   * happens (shared code that reads the context later, in another request
+   * or in none), and to the request reading it. Assigning `ctx.request`
+   * replaces it; reading it back still marks.
+   *
    * @example
    * loader: ({ request }) => {
    *   const cookie = request?.headers.get('cookie') ?? ''

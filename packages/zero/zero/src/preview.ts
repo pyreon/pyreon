@@ -41,7 +41,13 @@ import {
 export const PREVIEW_COOKIE = '__pyreon_preview'
 
 const PREVIEW_LOCAL = '__pyreonPreview'
-const previewRequests = new WeakSet<Request>()
+
+// Requests `previewMiddleware` verified. Registry-keyed: the server renderer's
+// loader-context probe answers WITHOUT marking the page only for this set
+// (see `isPreview`), and every bundled copy of zero shares it.
+const previewRequests: WeakSet<Request> = ((globalThis as unknown as Record<symbol, WeakSet<Request> | undefined>)[
+  Symbol.for('pyreon.zero.previewRequests')
+] ??= new WeakSet<Request>())
 
 export interface PreviewOptions {
   /** Cookie signing secret(s), each ≥ 32 characters. `secret[0]` signs. */
@@ -185,7 +191,7 @@ export function createPreviewHandler(options: PreviewHandlerOptions): Middleware
   }
 }
 
-/** The router's unmarked membership probe on a loader context (`withRequest` in `@pyreon/router`). */
+/** The unmarked membership probe on a server loader's context (`attachLoaderRequest` in `@pyreon/runtime-server`). */
 type RequestIn = (set: WeakSet<Request>) => boolean
 
 /**

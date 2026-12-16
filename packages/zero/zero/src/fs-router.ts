@@ -1649,12 +1649,12 @@ export interface IsrAuthRiskEntry {
 /**
  * Build-time ISR safety check: find routes whose EFFECTIVE mode is `'isr'`
  * and whose source reads request cookie/authorization state (see
- * `RouteFileExports.readsRequestAuth`) — with the default cache key (or the
- * `'path-only'` shorthand) that HTML is cached once and replayed to every
- * user, leaking per-user content. The runtime handler refuses to cache such
- * responses (`Vary: Cookie|Authorization` refusal in `isr.ts`), but that
- * surfaces per-request in production logs; this is the build-time signal
- * that names the file while the author is still editing it.
+ * `RouteFileExports.readsRequestAuth`). At runtime such a page is not
+ * shared: a render that read the visitor is never stored under any key, and
+ * a credentialed request is not cached under the default key (or the
+ * `'path-only'` shorthand) — but that surfaces per-request in production
+ * logs, or not at all; this is the build-time signal that names the file
+ * while the author is still editing it.
  *
  * Effective-mode resolution mirrors the runtime cascade at the file level:
  * own literal > nearest ancestor layout literal (deepest wins; group dirs

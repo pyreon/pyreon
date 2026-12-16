@@ -139,8 +139,9 @@ export interface ISRConfig {
    * reads `request.headers.get('cookie')` from caching one user's HTML
    * under the URL alone, the default is now request-credential-aware:
    * when NO `cacheKey` is configured, a request that ARRIVED with a
-   * `Cookie` or `Authorization` header is **not cached** unless the
-   * response explicitly opts in with `Cache-Control: public`. So a
+   * `Cookie` or `Authorization` header is **not cached** unless the page
+   * response opts in with `Cache-Control: public` (one set by middleware
+   * does not count). So a
    * personalized page renders per request (uncached) instead of leaking
    * across users. A personalized page is NOT cacheable under any key: a
    * render that reads the visitor (a loader's `ctx.request`,
@@ -241,18 +242,19 @@ export interface ISRConfig {
   store?: import('./isr').ISRStore<any>
   /**
    * Construct the `Request` used for background revalidation. Default:
-   * the ORIGINAL user's request (headers, method, URL) — which means a
-   * `cacheKey`-bearing entry triggered by user A is revalidated against
-   * A's cookies / auth headers. For auth-gated `cacheKey` setups this
-   * is risky: if A's session expires before the revalidation runs, the
-   * new render may misbehave (auth-gate hits redirect path, or worse,
-   * still emits A's personalized HTML because the server hasn't yet
-   * invalidated the session token).
+   * the request that found the entry stale (headers, method, URL), so the
+   * re-render runs the app and route middleware with that visitor's
+   * cookies and auth headers. The stored page itself never depends on
+   * them: a render that reads the visitor (a loader reading `ctx.request`,
+   * `currentRequest()`, `useCookie`, visitor data in `ctx.locals`) is never
+   * stored under any key. What the visitor's headers can still change is
+   * the middleware's answer: an auth gate whose session expired redirects,
+   * and the entry is not refreshed.
    *
-   * Supply `revalidateRequest` to construct a request scoped to the
-   * cache key — e.g. anonymous for anonymous entries, service-account
-   * for shared entries. Returning `null` SKIPS revalidation entirely
-   * for this entry (stale stays stale until the next live request).
+   * Supply `revalidateRequest` to construct the request yourself, e.g.
+   * without credentials, or with a service account your gate accepts.
+   * Returning `null` SKIPS revalidation entirely for this entry (stale
+   * stays stale until the next live request).
    *
    * Compatible with `store`: the revalidate path still reads/writes
    * the configured store; this hook only controls what request the
@@ -966,12 +968,13 @@ export interface RouteFileExports {
    * The route file's source reads request cookie / authorization state —
    * a `headers.get('cookie')` / `headers.get('authorization')` call
    * (case-insensitive; header names are case-insensitive). Feeds the
-   * build-time ISR safety warning: an ISR route whose loader varies on
-   * auth state without a custom `isr.cacheKey` FUNCTION caches one
-   * user's HTML and replays it to everyone (the default key — and the
-   * `'path-only'` shorthand — do not vary per user). Source-level scan,
-   * so a read inside middleware/guard counts too; a comment containing
-   * the exact call shape is a tolerable warn-level false positive.
+   * build-time ISR warning: an ISR route that varies on auth state is
+   * not cached the way its author may expect. At runtime a page whose
+   * render read the visitor is never stored, and a credentialed request is
+   * not cached under the default key (or the `'path-only'` shorthand); the
+   * warning names the file at build time. Source-level scan, so a read
+   * inside middleware/guard counts too; a comment containing the exact
+   * call shape is a tolerable warn-level false positive.
    */
   readsRequestAuth: boolean
   /**

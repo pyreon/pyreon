@@ -105,7 +105,7 @@ export function prefetchLoaderData(router: RouterInstance, path: string, request
 /**
  * {@link prefetchLoaderData}'s work. `context` builds each loader's context:
  * link prefetch (always in a browser) keeps the default, so a client bundle
- * never carries the request accessor (`withRequest`).
+ * never calls the request hand-off (`withRequest`).
  * @internal
  */
 export async function prefetchChain(

@@ -1,9 +1,10 @@
 /**
- * #5132: a loader's `ctx.request` is an accessor. Reading it counts as reading
- * `currentRequest()`, through the marking point the server renderer publishes
- * (`globalThis.__PYREON_CURRENT_REQUEST__`), so a page whose loader reads the
- * visitor's request is per-visitor (ISR neither stores nor serves it). This
- * file stands in for the renderer with a spy and checks:
+ * #5132: a loader's `ctx.request` is an accessor installed by the server
+ * renderer (`globalThis.__PYREON_LOADER_REQUEST__`, `attachLoaderRequest` in
+ * `@pyreon/runtime-server`). Reading it counts as reading `currentRequest()`,
+ * so a page whose loader reads the visitor's request is per-visitor (ISR
+ * neither stores nor serves it). This file stands in for the renderer with a
+ * spy accessor and checks:
  *
  *   - every path that hands a loader the request (`preloadRoute`, its
  *     `serverLoader` form, `runServerLoaders`, `prefetchLoaderData`) marks
@@ -14,8 +15,9 @@
  *   - the context still looks the same to a loader (`'request' in ctx`,
  *     enumerable, destructurable) and has no `request` without one.
  *
- * The ISR behaviour end to end is in `@pyreon/zero`'s
- * `loader-request-per-visitor.test.ts`.
+ * The accessor itself (which frames it marks, assignment, the preview probe)
+ * is tested in `@pyreon/runtime-server`'s `loader-request.test.ts`; the ISR
+ * behaviour end to end in `@pyreon/zero`'s `loader-request-per-visitor.test.ts`.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { prefetchLoaderData } from '../loader'
@@ -24,22 +26,34 @@ import { createRouter } from '../router'
 import { preloadRoute, runServerLoaders } from '../server-loaders'
 import type { LoaderContext, RouteRecord, RouterInstance } from '../types'
 
-type Host = { __PYREON_CURRENT_REQUEST__?: unknown }
+type Host = { __PYREON_LOADER_REQUEST__?: unknown }
 const host = globalThis as Host
 let saved: unknown
 let marks = 0
+let attached = 0
+
+/** The renderer's hand-off, as a spy: an enumerable accessor that counts reads. */
+const spyAttach = (ctx: object, req: Request): void => {
+  attached++
+  Object.defineProperty(ctx, 'request', {
+    configurable: true,
+    enumerable: true,
+    get: () => {
+      marks++
+      return req
+    },
+  })
+}
 
 beforeEach(() => {
-  saved = host.__PYREON_CURRENT_REQUEST__
+  saved = host.__PYREON_LOADER_REQUEST__
   marks = 0
-  host.__PYREON_CURRENT_REQUEST__ = () => {
-    marks++
-    return undefined
-  }
+  attached = 0
+  host.__PYREON_LOADER_REQUEST__ = spyAttach
 })
 
 afterEach(() => {
-  host.__PYREON_CURRENT_REQUEST__ = saved
+  host.__PYREON_LOADER_REQUEST__ = saved
 })
 
 const Page = () => null
@@ -108,6 +122,8 @@ describe('every path that hands a loader the request marks on a read, and only t
         expect(marks).toBeGreaterThan(0)
         const leaf = seen.find((s) => s.same !== null)
         expect(leaf).toEqual({ keys: ['params', 'query', 'signal', 'request'], has: true, same: true })
+        // Through the renderer's hand-off, once per loader context it runs.
+        expect(attached).toBe(p === 'runServerLoaders' ? 1 : 2)
       })
 
       it(`${p}${label}: destructuring { request } is a read`, async () => {
@@ -146,48 +162,21 @@ describe('without a request', () => {
 })
 
 describe('with no renderer loaded', () => {
-  it('reading the request still returns it (nothing to mark)', async () => {
-    host.__PYREON_CURRENT_REQUEST__ = undefined
-    const r = at(routesWith(reads), '/layout/7')
-    await preloadRoute(r, '/layout/7', request)
-    expect([...r._loaderData.values()]).toContain('Bearer alice')
+  it('the request is a plain property: read, and assigned (nothing to mark)', async () => {
+    host.__PYREON_LOADER_REQUEST__ = undefined
+    let captured: LoaderContext | undefined
+    const r = at([{ path: '/p', component: Page, loader: async (ctx: LoaderContext) => void (captured = ctx) }], '/p')
+    await preloadRoute(r, '/p', request)
+    expect(captured?.request).toBe(request)
+    const next = new Request('http://x/rewritten')
+    captured!.request = next
+    expect(captured?.request).toBe(next)
   })
 
   it('a non-function global (a named DOM element) is not called', async () => {
-    host.__PYREON_CURRENT_REQUEST__ = { id: '__PYREON_CURRENT_REQUEST__' }
+    host.__PYREON_LOADER_REQUEST__ = { id: '__PYREON_LOADER_REQUEST__' }
     const r = at(routesWith(reads), '/layout/7')
     await preloadRoute(r, '/layout/7', request)
     expect([...r._loaderData.values()]).toContain('Bearer alice')
-  })
-})
-
-describe('the preview probe (the one unmarked look, for isPreview)', () => {
-  const probeOf = async (): Promise<{ ctx: LoaderContext; probe: unknown }> => {
-    let captured: LoaderContext | undefined
-    const r = at(
-      [{ path: '/p', component: Page, loader: async (ctx: LoaderContext) => void (captured = ctx) }],
-      '/p',
-    )
-    await preloadRoute(r, '/p', request)
-
-    return { ctx: captured!, probe: (captured as unknown as Record<symbol, unknown>)[Symbol.for('pyreon.loaderRequestIn')] }
-  }
-
-  it('answers membership in a caller-owned WeakSet without marking, and is not enumerable', async () => {
-    const { ctx, probe } = await probeOf()
-    expect(typeof probe).toBe('function')
-    expect(Object.keys(ctx)).toEqual(['params', 'query', 'signal', 'request'])
-    const answer = probe as (set: WeakSet<Request>) => boolean
-    expect(answer(new WeakSet([request]))).toBe(true)
-    expect(answer(new WeakSet())).toBe(false)
-    expect(marks).toBe(0)
-  })
-
-  it('never hands the request to a fake set', async () => {
-    const { probe } = await probeOf()
-    let stolen: unknown
-    const fake = { has: (r: unknown) => ((stolen = r), true) } as unknown as WeakSet<Request>
-    expect(() => (probe as (set: WeakSet<Request>) => boolean)(fake)).toThrow(TypeError)
-    expect(stolen).toBeUndefined()
   })
 })
