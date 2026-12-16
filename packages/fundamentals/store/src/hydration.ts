@@ -139,8 +139,7 @@ export function hydrateStores(data: unknown): void {
   for (const id of Object.keys(snapshot)) {
     const seed = snapshot[id]
     if (!isObjectLiteral(seed)) continue
-    const earlier = Object.hasOwn(_hydrationData, id) ? _hydrationData[id] : undefined
-    _hydrationData[id] = earlier ? { ...earlier, ...seed } : { ...seed }
+    _hydrationData[id] = { ...(Object.hasOwn(_hydrationData, id) && _hydrationData[id]), ...seed }
   }
 
   // Seed any already-created stores NOW, and drop them from the stash so a

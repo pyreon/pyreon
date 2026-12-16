@@ -174,7 +174,7 @@ describe('stream mode writes the transfer channel (#5137)', () => {
       expect(scripts.length).toBe(1)
       expect(scripts[0]).toContain('{"k":"store","v":{"flaky":{"v":"ok"}}}')
       expect(html.indexOf(scripts[0]!)).toBeGreaterThan(html.indexOf('late'))
-      expect(String(error.mock.calls[0]![0])).toContain('[Pyreon] The "store" state is not JSON-serializable')
+      expect(String(error.mock.calls[0]![0])).toContain('[Pyreon] The "store" state was left out of the page: it is not JSON-serializable')
     } finally {
       error.mockRestore()
     }

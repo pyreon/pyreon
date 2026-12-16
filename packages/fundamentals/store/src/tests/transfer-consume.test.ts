@@ -87,6 +87,18 @@ describe('store state from the transfer queue', () => {
     expect(Array.isArray(g.__PYREON_TRANSFER__)).toBe(true)
   })
 
+  it('an entry whose store state is not an object is skipped; the others still seed', async () => {
+    g.__PYREON_TRANSFER__ = [{ k: 'store', v: { broken: 5, list: ['x'], cart: { count: 4 } } }]
+    const { defineStore } = await freshStore()
+    const { signal } = await import('@pyreon/reactivity')
+    const useBroken = defineStore('broken', () => ({ count: signal(0) }))
+    const useList = defineStore('list', () => ({ count: signal(0) }))
+    const useCart = defineStore('cart', () => ({ count: signal(0) }))
+    expect(useBroken().state).toEqual({ count: 0 })
+    expect(useList().state).toEqual({ count: 0 })
+    expect(useCart().state).toEqual({ count: 4 })
+  })
+
   it('an `ssr: false` store ignores server state', async () => {
     g.__PYREON_TRANSFER__ = [{ k: 'store', v: { session: { token: 'from-server' } } }]
     const { defineStore } = await freshStore()

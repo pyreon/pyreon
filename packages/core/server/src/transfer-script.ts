@@ -121,8 +121,7 @@ function changes(registry: Map<string, unknown>, written: Written, rows: Row[]):
       }
     } catch (err) {
       console.error(
-        `[Pyreon] Store "${id}" holds state that is not JSON-serializable (a BigInt, a cycle or a toJSON ` +
-          'that throws), so it was left out of the page and starts from its setup() values in the browser. ' +
+        `[Pyreon] Store "${id}" holds state that is not JSON-serializable, so it was left out of the page. ` +
           'Keep store state JSON-safe (convert on write), or declare the store with { ssr: false }.',
         err,
       )
@@ -204,7 +203,7 @@ export function createTransferWriter(nonceAttr: string, streamed: boolean): () =
         values.push(stringifyLoaderDataForScript({ k: name, v }))
         record(seen, rows)
       } catch (err) {
-        console.error(`[Pyreon] The "${name}" state is not JSON-serializable and was left out of the page:`, err)
+        console.error(`[Pyreon] The "${name}" state was left out of the page: it is not JSON-serializable.`, err)
       }
     }
     if (values.length > 0) statements.unshift(`${QUEUE}.push(${values.join(',')})`)
@@ -223,7 +222,7 @@ function legacyStoreState(): string {
 
     return state && typeof state === 'object' && Object.keys(state).length > 0 ? stringifyLoaderDataForScript(state) : ''
   } catch (err) {
-    console.error('[Pyreon] The store state could not be serialized and was left out of the page:', err)
+    console.error('[Pyreon] The "store" state was left out of the page: it is not JSON-serializable.', err)
 
     return ''
   }
