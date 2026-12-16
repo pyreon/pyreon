@@ -256,22 +256,47 @@ describe('store state reaches the browser in string AND stream mode (#5137)', ()
     }
   })
 
-  it('stream: an unchanged value is not serialized again at the next write', async () => {
-    let serialized = 0
-    const items = { toJSON: () => (serialized++, ['a']) }
-    const useList = defineStore('list', () => ({ items: signal<unknown>(null), n: signal(0) }))
+  it('stream: an unchanged value is not sent again at the next write', async () => {
+    const useList = defineStore('list', () => ({ items: signal<string[]>([]), owner: signal(''), n: signal(0) }))
     async function Late() {
       await tick(10)
       useList().store.n.set(1)
       return h('p', null, 'late')
     }
     const Page: ComponentFn = () => {
-      useList().store.items.set(items)
+      useList().store.items.set(['a'])
+      useList().store.owner.set('alice')
       return h('div', null, h(Suspense, { fallback: 'x' }, h(Late as unknown as ComponentFn, null)))
     }
     const html = await (await handlerFor([{ path: '/', component: Page }], 'stream')(new Request('http://x/'))).text()
-    expect(storeStateOf(html)).toEqual({ list: { items: ['a'], n: 1 } })
-    // Once by the store's check, once into the page; never again at the late write.
-    expect(serialized).toBe(2)
+    const scripts = transferScripts(html)
+    expect(scripts.length).toBe(2)
+    expect(scripts[1]!.body).toContain('{"k":"store","v":{"list":{"n":1}}}')
+    expect(storeStateOf(html)).toEqual({ list: { items: ['a'], owner: 'alice', n: 1 } })
+  })
+
+  it('stream: a value mutated in place and triggered in a late boundary is sent (array push, nested field)', async () => {
+    const useBag = defineStore('bag', () => ({
+      items: signal<string[]>(['a']),
+      profile: signal<{ name: string; tags: { lang: string } }>({ name: 'ann', tags: { lang: 'en' } }),
+    }))
+    async function Late() {
+      await tick(10)
+      const bag = useBag()
+      bag.store.items().push('b')
+      bag.store.items.trigger()
+      bag.store.profile().tags.lang = 'cs'
+      bag.store.profile.trigger()
+      return h('p', null, () => bag.store.items().join(','))
+    }
+    const Page: ComponentFn = () => {
+      useBag()
+      return h('div', null, h(Suspense, { fallback: 'x' }, h(Late as unknown as ComponentFn, null)))
+    }
+    for (const mode of MODES) {
+      const html = await (await handlerFor([{ path: '/', component: Page }], mode)(new Request('http://x/'))).text()
+      expect(html, mode).toContain('a,b')
+      expect(storeStateOf(html), mode).toEqual({ bag: { items: ['a', 'b'], profile: { name: 'ann', tags: { lang: 'cs' } } } })
+    }
   })
 })

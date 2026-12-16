@@ -20,7 +20,7 @@
 // exactly once (boot-time one-shot); a later `resetStore` + re-create starts
 // from the store's own `setup()` initial values, not stale boot state.
 
-import { _drainTransfer } from '@pyreon/reactivity/internal'
+import { _consumeTransfer } from '@pyreon/reactivity/internal'
 import { isObjectLiteral } from './plain-object'
 import { getRegistry } from './registry'
 
@@ -187,11 +187,12 @@ export function consumeHydration(id: string, api: HydratableStore): void {
 // changed since its previous write. `hydrateStores` merges and patches per
 // field, so a late script never resets a field the visitor changed.
 //
-// Browser: the client entry that hydrates forwards every entry to
-// `__PYREON_HYDRATE_STORES__` (below) once this module has loaded. What was
-// queued before it loaded (a store module in a lazy chunk) is applied here,
-// now, before any store of this module can be created.
-_drainTransfer('store', hydrateStores)
+// Browser: this module applies the page's store state itself — what is
+// queued when it loads (the scripts of the document, or those written before
+// a lazily loaded store module existed), then each script a stream writes
+// later. The client entries call nothing, so an app without stores carries
+// none of it.
+_consumeTransfer('store', hydrateStores)
 
 /** @internal test-only — clear the hydration stash for cross-test isolation. */
 export function __clearStoreHydrationForTesting(): void {

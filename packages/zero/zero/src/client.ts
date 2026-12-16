@@ -2,7 +2,6 @@ import type { ComponentFn } from '@pyreon/core'
 import { h, isServer } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
 import { hydrateLoaderData, RouterProvider } from '@pyreon/router'
-import { _bridgeTransfer } from '@pyreon/reactivity/internal'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { type CreateAppOptions, createApp } from './app'
 import { type IslandsOnlyOptions, isIslandsOnlyPage, startIslandsOnlyPage } from './client-marker'
@@ -187,11 +186,6 @@ export function startClient(options: StartClientOptions) {
     const ssrStoreState = (window as unknown as Record<string, unknown>).__PYREON_STORE_STATE__
     if (isObjectLiteral(ssrStoreState)) hydrateStores(ssrStoreState)
   }
-  // The page's transfer scripts: queued now, and each one a stream writes
-  // later, go to the store bridge once @pyreon/store has loaded. Compiled out
-  // of an app that is SPA everywhere (`__ZERO_HYDRATE__` false): no server
-  // renders its pages, so no script carries state.
-  if (typeof __ZERO_HYDRATE__ === 'undefined' || __ZERO_HYDRATE__) _bridgeTransfer('store', '__PYREON_HYDRATE_STORES__')
 
   // PR-S1: App is router-AGNOSTIC; supply the RouterProvider at this call
   // site (mirrors server createHandler / dev renderSsr / SSG renderPath).

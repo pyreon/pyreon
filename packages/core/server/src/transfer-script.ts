@@ -12,7 +12,7 @@
  * reads each entry through a structural contract ({@link TransferableEntry}),
  * diffs per top-level field against what it already wrote, serializes, and
  * reports an entry it cannot serialize. The browser side is
- * `@pyreon/reactivity/internal`'s `_drainTransfer` / `_bridgeTransfer`.
+ * `@pyreon/reactivity/internal`'s `_consumeTransfer`, which the store calls when its module loads.
  *
  * The values go through `stringifyLoaderDataForScript`, the serializer for
  * loader data: `</script>`, `<!--`, U+2028/9 and `__proto__` keys are neutral.
@@ -107,10 +107,11 @@ function changes(registry: Map<string, unknown>, written: Written, rows: Row[]):
       for (const field of Object.keys(state)) {
         const value = state[field]
         const last = known?.get(field)
-        // Cheap dirty check: the same value (by identity) as last written.
-        // Signals are written with new values, so an unchanged field costs no
-        // serialization at the next write.
-        if (last !== undefined && Object.is(last.value, value)) continue
+        // Cheap dirty check, for primitives only: the same primitive as last
+        // written. An object or array is always compared by its JSON — a
+        // value mutated in place (`items().push(x); items.trigger()`) keeps
+        // its identity but not its content.
+        if (last !== undefined && (typeof value !== 'object' || value === null) && Object.is(last.value, value)) continue
         const json = JSON.stringify(value)
         // `undefined` / a function: not JSON, never sent.
         if (json === undefined || last?.json === json) continue

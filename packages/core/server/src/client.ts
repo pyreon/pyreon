@@ -39,7 +39,6 @@ import {
 import { decodeIslandProps } from './island-decode'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { isServer, runWithContextOwner, type EffectScope } from '@pyreon/reactivity'
-import { _bridgeTransfer } from '@pyreon/reactivity/internal'
 import type { HydrationStrategy, PrefetchStrategy } from './island'
 
 // `island()` is client-safe — it only renders the `<pyreon-island>` marker via
@@ -230,9 +229,6 @@ export function startClient(options: StartClientOptions): () => void {
     const storeState = (window as unknown as Record<string, unknown>).__PYREON_STORE_STATE__
     if (isObjectLiteral(storeState)) hydrateStores(storeState)
   }
-  // The page's transfer scripts (a server with the transfer channel): what is
-  // queued now, and each script a stream writes later, go to the store bridge.
-  _bridgeTransfer('store', '__PYREON_HYDRATE_STORES__')
 
   // Build app tree
   const app = h(RouterProvider, { router }, h(App, null))
@@ -328,9 +324,6 @@ export function hydrateIslands(
 ): () => void {
   /* v8 ignore next */
   if (isServer) return () => {}
-  // Islands that share a store read the server's state: queued and streamed
-  // transfer scripts go to the store bridge (idempotent with startClient's).
-  _bridgeTransfer('store', '__PYREON_HYDRATE_STORES__')
 
   // The root loads at most once for every island this call hydrates, and only
   // when one does. Held by this call's closure, so it lives exactly as long as
