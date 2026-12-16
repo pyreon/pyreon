@@ -12,10 +12,14 @@ export interface MoreSourceState {
 
 /** What the loader needs to know about the list at the moment it checks. */
 export interface MoreListState {
-  /** Total rows (`count`). */
+  /** Total items (`count`). */
   count: number
-  /** Index of the last visible row; `null` while the list has no measured viewport. */
+  /** Index of the last visible item; `null` while the list has no measured viewport. */
   lastVisibleIndex: number | null
+  /** The viewport's size along the scroll axis. */
+  viewport: number
+  /** Whether the viewport has any area: false before layout and while the list is hidden (`display: none`). */
+  shown: boolean
 }
 
 export interface MoreLoader {
@@ -25,71 +29,116 @@ export interface MoreLoader {
   dispose(): void
 }
 
+/** Fetches in a row that may settle without failing and without changing the count before the loader stops. */
+export const MAX_UNCHANGED = 3
+/** Automatic loads in a row that may each grow the viewport before the loader decides the container has no height. */
+export const MAX_GROWING = 10
+
+const IDLE = 0
+const OWN = 1
+const OTHER = 2
+
 /**
- * The next-page policy, separate from the virtualizer so each rule is one line:
+ * The next-page policy. The state belongs to the virtualizer, never to the source object, so a source rebuilt on
+ * every options run changes nothing. At most one fetch is in flight, and the loader decides only when NOTHING is
+ * fetching — not its own fetch (its promise is pending), not the source (`isFetchingNextPage()`, `isFetching?.()`).
+ * A row count seen while a fetch runs (a loading row, a placeholder, a cleared list) is never judged.
  *
- * - **In flight**: nothing starts while `isFetchingNextPage()` is true, or while the promise `fetchNextPage()`
- *   returned has not settled (a hand-written source may not flip its flag synchronously).
- * - **Armed**: one fetch per arrival. After a fetch the loader waits for the row count to change (a page arrived,
- *   the list shrank, the query was reset) or for the end to leave the threshold zone and come back. So short pages
- *   in a tall viewport keep loading until the viewport is full, and a failed fetch — which leaves the count as it
- *   was — is not retried in a loop: it is retried when the user scrolls away from the end and back.
- * - **Settle re-check**: when the fetch's promise settles the loader checks again, because the page's rows may have
- *   arrived while the fetch still counted as in flight.
- * - **Keyed by source**: the state belongs to the SOURCE, not to the `loadMore()` value, so an options accessor that
- *   builds a new `loadMore(query)` on every run neither resets it nor starts a second fetch. A different source
- *   starts fresh, and a fetch of the previous source settling later no longer counts.
+ * When the source goes quiet after a fetch — its own, or one someone else ran (the query's first page, a retry
+ * button, a refetch, a new query key) — the loader compares the count with the count at the last quiet check:
+ *
+ * | count     | the fetch                          | then                                                       |
+ * | --------- | ---------------------------------- | ---------------------------------------------------------- |
+ * | changed   | any                                | load again while still near the end                        |
+ * | unchanged | failed                             | stop                                                       |
+ * | unchanged | did not fail, someone else ran it  | start over: load again while near the end                  |
+ * | unchanged | did not fail, the loader ran it    | load again; after {@link MAX_UNCHANGED} in a row, stop     |
+ *
+ * A fetch failed when its promise rejected or it threw, or `isError?.()` is true after it; a source without
+ * `isError` gives no signal, so an unchanged count counts as failed there.
+ *
+ * Stopped, the loader starts again when the count changes, when the user leaves the end and comes back, or when
+ * someone else's fetch settles without failing. A hidden list (no viewport area) decides nothing. A viewport that
+ * grows with every page is a container without a height: after {@link MAX_GROWING} such loads in a row the loader
+ * stops for good (until the user leaves the end) and says so in development.
  */
 export function createMoreLoader(
   readSource: () => MoreSourceState,
   readList: () => MoreListState,
   hook: string,
 ): MoreLoader {
-  let armed = true
-  let countAtFetch = -1
-  // The pending fetch, as a token: a fetch of an earlier source settling late must not clear a newer one.
-  let inFlight: object | undefined
-  let current: VirtualMoreSource | undefined
+  let fetch = IDLE
+  let pending = false
+  let rejected = false
+  let seen = -1
+  let unchanged = 0
+  let stopped = false
+  let growing = 0
+  let tooTall = false
+  let viewAtStart = Number.POSITIVE_INFINITY
   let disposed = false
 
-  const settled = (token: object) => (): void => {
-    if (inFlight !== token) return
-    inFlight = undefined
-    if (!disposed) check()
+  function settle(more: VirtualMoreSource, count: number): void {
+    const changed = count !== seen
+    const failed = rejected || (more.isError === undefined ? !changed : more.isError())
+    if (changed || (!failed && fetch === OTHER)) {
+      stopped = false
+      unchanged = 0
+    } else if (failed || ++unchanged >= MAX_UNCHANGED) stopped = true
+    fetch = IDLE
+    rejected = false
+  }
+
+  function start(more: VirtualMoreSource, viewport: number): void {
+    // Growth is judged from one automatic load to the next, not reset when the end briefly leaves the threshold
+    // zone: a container without a height shows a new page below the fold until it has grown around it.
+    growing = viewport > viewAtStart ? growing + 1 : 0
+    viewAtStart = viewport
+    if (growing >= MAX_GROWING) {
+      tooTall = true
+      warnTooTall(hook)
+      return
+    }
+    fetch = OWN
+    pending = true
+    const done = (): void => {
+      pending = false
+      if (!disposed) check()
+    }
+    // Called synchronously; a throw, a rejection and a plain return all settle through the promise, a microtask
+    // later at the earliest.
+    new Promise<unknown>((resolve) => resolve(more.fetchNextPage())).then(done, (error: unknown) => {
+      rejected = true
+      warnFailed(hook, error)
+      done()
+    })
   }
 
   function check(): void {
     const { source: more, threshold: t } = readSource()
-    if (more !== current) {
-      current = more
-      armed = true
-      countAtFetch = -1
-      inFlight = undefined
-    }
-    if (disposed || inFlight !== undefined || more === undefined) return
-    const { count, lastVisibleIndex } = readList()
-    const threshold = Math.max(0, t ?? DEFAULT_MORE_THRESHOLD)
-    // An empty list has its end in view. Otherwise wait for a measured viewport: before layout (or with the list
-    // hidden) there is no visible row to measure the distance from.
-    const nearEnd = count === 0 || (lastVisibleIndex !== null && count - 1 - lastVisibleIndex <= threshold)
-    if (!nearEnd) {
-      armed = true
+    if (disposed || more === undefined) return
+    if (pending || more.isFetchingNextPage() || more.isFetching?.() === true) {
+      if (fetch === IDLE) fetch = OTHER
       return
     }
-    if (count !== countAtFetch) armed = true
-    if (!armed || !more.hasNextPage() || more.isFetchingNextPage()) return
+    const { count, lastVisibleIndex, viewport, shown } = readList()
+    if (fetch !== IDLE) settle(more, count)
+    else if (count !== seen) {
+      stopped = false
+      unchanged = 0
+    }
+    seen = count
+    if (!shown) return
+    const threshold = Math.max(0, t ?? DEFAULT_MORE_THRESHOLD)
+    // An empty list has its end in view.
+    if (count > 0 && (lastVisibleIndex === null || count - 1 - lastVisibleIndex > threshold)) {
+      stopped = false
+      tooTall = false
+      unchanged = 0
 
-    armed = false
-    countAtFetch = count
-    const token = {}
-    inFlight = token
-    const settle = settled(token)
-    // Called synchronously; a throw, a rejection and a plain return all settle through the promise, a microtask
-    // later at the earliest.
-    new Promise<unknown>((resolve) => resolve(more.fetchNextPage())).then(settle, (error: unknown) => {
-      warnFailed(hook, error)
-      settle()
-    })
+      return
+    }
+    if (!stopped && !tooTall && more.hasNextPage()) start(more, viewport)
   }
 
   return {
@@ -104,16 +153,27 @@ function warnFailed(hook: string, error: unknown): void {
   if (process.env.NODE_ENV !== 'production') {
     console.warn(
       `[Pyreon] ${hook}: loadMore: fetchNextPage() failed, so the next page did not load. It is not retried on its own: ` +
-        'it loads again when the row count changes or the user scrolls away from the end and back. ' +
-        'Surface the error from your data source (useInfiniteQuery keeps it on `error()`).',
+        'it loads again when the row count changes, when the user scrolls away from the end and back, or when the app ' +
+        'fetches the next page itself (a retry button calling fetchNextPage()). Show the error from your data source ' +
+        '(useInfiniteQuery keeps it on `error()`).',
       error,
+    )
+  }
+}
+
+function warnTooTall(hook: string): void {
+  if (process.env.NODE_ENV !== 'production') {
+    console.warn(
+      `[Pyreon] ${hook}: loadMore stopped: the scroll container grew with each of the last ${MAX_GROWING} pages, so ` +
+        'every row was always on screen and every page would load. Give the scroll container a height (or a ' +
+        'max-height it reaches) so it scrolls.',
     )
   }
 }
 
 /**
  * The loader's wiring into one virtualizer. It re-checks on a new visible window (`virtualItems`, written on scroll
- * and resize), a new count, source or threshold, and the source's two flags (a fetch finishing, `hasNextPage`
+ * and resize), a new count, source or threshold, and the source's flags (a fetch finishing, `hasNextPage`
  * turning true). The source, threshold and count need their OWN signals: TanStack memoizes `getVirtualItems()`, so
  * an option change that moves no visible row writes the same array and notifies nothing. The effect is created
  * untracked, because the virtualizer attaches the loader from inside its options effect, which would otherwise own
@@ -127,8 +187,13 @@ function attachMore(host: MoreHost): MoreController {
   const loader = createMoreLoader(
     () => ({ source: source.peek(), threshold: threshold.peek() }),
     () => {
-      const { options, range } = host.list()
-      return { count: options.count, lastVisibleIndex: range === null ? null : range.endIndex }
+      const { options, range, scrollRect: rect } = host.list()
+      return {
+        count: options.count,
+        lastVisibleIndex: range === null ? null : range.endIndex,
+        viewport: rect === null ? 0 : options.horizontal ? rect.width : rect.height,
+        shown: rect !== null && rect.width + rect.height > 0,
+      }
     },
     host.hook,
   )
@@ -142,6 +207,7 @@ function attachMore(host: MoreHost): MoreController {
       if (more !== undefined) {
         more.hasNextPage()
         more.isFetchingNextPage()
+        more.isFetching?.()
       }
       runUntracked(loader.check)
     }),
@@ -168,8 +234,8 @@ function attachMore(host: MoreHost): MoreController {
  * `useInfiniteQuery()` result as is, or any {@link VirtualMoreSource}.
  *
  * A function rather than a plain option so the loader is in the bundle only when an app pages. Calling it inside
- * the options accessor is fine: the virtualizer keys its state by `source`, so a new value for the same source
- * neither resets it nor starts a second fetch.
+ * the options accessor is fine, even with a source object built there: the loader's state belongs to the
+ * virtualizer, not to the value or the source.
  */
 export function loadMore(source: VirtualMoreSource, options?: LoadMoreOptions): LoadMore {
   return { source, threshold: options?.threshold, _attach: attachMore }

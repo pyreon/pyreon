@@ -719,17 +719,19 @@ const handleKeyDown = (e: KeyboardEvent) => {
 
 ## Infinite Scrolling Pattern
 
-Pass `more: loadMore(source)` and the virtualizer loads the next page when the last visible row comes within `threshold` rows of the end (`loadMore(source, { threshold })`, default `10`). `loadMore` is imported from `@pyreon/virtual`; a list that does not import it does not carry the loader. The source is any object with three methods:
+Pass `more: loadMore(source)` and the virtualizer loads the next page when the last visible item comes within `threshold` items of the end (`loadMore(source, { threshold })`, default `10`). The threshold counts items, not rows: with `lanes: 4` a threshold of `10` is two and a half rows. `loadMore` is imported from `@pyreon/virtual`; a list that does not import it does not carry the loader. The source is any object with three methods, and two optional ones:
 
 ```ts
 interface VirtualMoreSource {
   hasNextPage(): boolean
   isFetchingNextPage(): boolean
   fetchNextPage(): unknown
+  isFetching?(): boolean // any fetch running: a refetch, an invalidation, a new query key
+  isError?(): boolean // the last fetch failed
 }
 ```
 
-`@pyreon/query`'s `useInfiniteQuery()` result has exactly these, so `more: loadMore(query)` works as is ([below](#infinite-query-virtualization)); `@pyreon/virtual` does not depend on it. Signals are callable, so a hand-written source can hand them over directly:
+`@pyreon/query`'s `useInfiniteQuery()` result has all five, so `more: loadMore(query)` works as is ([below](#infinite-query-virtualization)); `@pyreon/virtual` does not depend on it. Signals are callable, so a hand-written source can hand them over directly:
 
 ```tsx
 import { For, Show } from '@pyreon/core'
@@ -752,7 +754,6 @@ function InfiniteList() {
       isLoading.set(false)
     }
   }
-  // Built once, outside the options accessor: the loader keys its state by this object.
   const source = { hasNextPage: hasMore, isFetchingNextPage: isLoading, fetchNextPage: fetchMore }
 
   const virtual = useVirtualizer(() => ({
@@ -785,15 +786,21 @@ The empty list loads its first page too: with no rows, the end is in view.
 
 What `more` guarantees:
 
-- **One fetch at a time.** Nothing starts while `isFetchingNextPage()` is true or while the promise `fetchNextPage()` returned is pending.
-- **Short pages fill the viewport.** When a page arrives and the end is still within the threshold (pages shorter than a tall viewport), the next page loads, until the viewport is full or `hasNextPage()` is false.
-- **No retry loop.** After a fetch the next one waits for the row count to change. A failed fetch leaves the count as it was, so it is not retried on its own; it is retried when the user scrolls away from the end and back. Show the error from your source (`query.error()`).
-- **Shrinking and reset.** A count that shrinks (a filter, a reset query) re-arms the loader; a reset query that refetches its first page loads on from there.
+- **One fetch at a time.** Nothing starts while `isFetchingNextPage()` or `isFetching?.()` is true, or while the promise `fetchNextPage()` returned is pending.
+- **Decided when quiet.** The loader looks at the item count only when nothing is fetching, so a loading row in `count`, a placeholder or a list cleared during a refetch is never mistaken for a page.
+- **Short pages fill the viewport.** When a page arrives and the end is still within the threshold, the next page loads, until the viewport is full or `hasNextPage()` is false.
+- **No retry loop.** A fetch that fails — its promise rejects, it throws, or `isError?.()` is true afterwards — and leaves the count as it was stops the loader. A source without `isError` gives no signal, so there a fetch that leaves the count unchanged counts as failed. A fetch that succeeds without changing the count (a page of zero rows, a fetch cancelled by a refetch) is tried again, at most 3 times in a row.
+- **Recovering.** A stopped loader starts again when the count changes, when the user scrolls away from the end and back, or when someone else's fetch on the source settles: a retry button calling `fetchNextPage()`, a `refetch()`, an invalidation. A list shorter than its viewport cannot scroll away, so give the user a retry button (below).
+- **Something else fetching.** A new query key, `invalidateQueries` or `refetch()` while a page loads: the loader waits for it and judges the result as above, so the list loads on afterwards.
+- **A container without a height.** If the scroll container grows with every page, every row is always on screen and every page would load. After 10 such pages in a row the loader stops and, in development, warns: give the container a height (or a `max-height` it reaches).
+- **Hidden lists.** A list with no viewport area (`display: none`) loads nothing, not even its first page, until it is shown.
 - **Client only.** Nothing is fetched during a server render, and everything stops on unmount.
 
-`count` must follow the rows the source has loaded, as above. `useWindowVirtualizer` takes the same option.
+`count` must follow the items the source has loaded, as above. `useWindowVirtualizer` takes the same option.
 
-Calling `loadMore(...)` inside the options accessor is fine: the virtualizer keys the loader's state by the **source**, so a new `loadMore(query)` value on every run neither resets it nor starts a second fetch. A different source starts fresh — so build a hand-written source once, outside the accessor (a `useInfiniteQuery()` result already is). Passing the source itself (`more: query`) is a type error and, in development, a console error naming `loadMore`.
+The loader's state belongs to the virtualizer, not to the source object, so calling `loadMore(...)` inside the options accessor — even with a source object built there — neither resets it nor starts a second fetch. Switching the list to another dataset (a tab) loads on when the item count changes; if the new dataset has exactly as many items and the loader had stopped, it waits for the user to scroll or for a fetch, as above. Passing the source itself (`more: query`) is a type error and, in development, a console error (once) naming `loadMore`.
+
+`maxPages` does not combine with `more`: once the query holds `maxPages` pages the count stops changing, so the loader loads 3 more pages and stops, and it never loads the earlier pages back when the user scrolls up.
 
 ---
 
@@ -907,7 +914,9 @@ function InfiniteQueryList() {
         <p style="text-align: center">Loading more…</p>
       </Show>
       <Show when={() => query.error()}>
-        <p role="alert">Could not load more. Scroll up and back down to retry.</p>
+        <p role="alert">
+          Could not load more. <button onClick={() => query.fetchNextPage()}>Retry</button>
+        </p>
       </Show>
     </div>
   )
@@ -1296,7 +1305,7 @@ The following are re-exported from `@tanstack/virtual-core` for convenience:
 | `UseWindowVirtualizerOptions` / `UseWindowVirtualizerResult` | Options and result of `useWindowVirtualizer` |
 | `VirtualItemMeasurement` | Return type of `item(index)`: reactive `start()`, `size()`, `lane()` |
 | `ItemRegistry`       | The per-index measurement registry behind `item(index)` |
-| `LoadMore` / `LoadMoreOptions` / `VirtualMoreSource` | What `loadMore(source, options?)` returns and takes: the value `more` accepts, `{ threshold? }`, and the source (`hasNextPage` / `isFetchingNextPage` / `fetchNextPage`) |
+| `LoadMore` / `LoadMoreOptions` / `VirtualMoreSource` | What `loadMore(source, options?)` returns and takes: the value `more` accepts, `{ threshold? }`, and the source (`hasNextPage` / `isFetchingNextPage` / `fetchNextPage`, optional `isFetching` / `isError`) |
 
 ### On iOS and Android
 

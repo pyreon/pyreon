@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider, type UseInfiniteQueryResult, useInfin
 import { signal } from '@pyreon/reactivity'
 import { mountInBrowser } from '@pyreon/test-utils/browser'
 import { describe, expect, it, vi } from 'vitest'
-import { loadMore } from '../more'
+import { loadMore, MAX_GROWING } from '../more'
 import { useVirtualizer } from '../use-virtualizer'
 import { useWindowVirtualizer } from '../use-window-virtualizer'
 
@@ -20,7 +20,7 @@ interface Page {
 
 const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
-function setup(opts: { pages: number; pageSize?: number; failPage?: number; height?: number }) {
+function setup(opts: { pages: number; pageSize?: number; failPage?: number; failOnce?: boolean; height?: number | 'auto' }) {
   const pageSize = opts.pageSize ?? PAGE
   const calls: number[] = []
   let active = 0
@@ -40,7 +40,9 @@ function setup(opts: { pages: number; pageSize?: number; failPage?: number; heig
         maxActive = Math.max(maxActive, active)
         await delay(30)
         active--
-        if (page === opts.failPage) throw new Error('offline')
+        if (page === opts.failPage && (opts.failOnce !== true || calls.filter((c) => c === page).length === 1)) {
+          throw new Error('offline')
+        }
 
         return {
           rows: Array.from({ length: pageSize }, (_, i) => page * pageSize + i),
@@ -67,7 +69,7 @@ function setup(opts: { pages: number; pageSize?: number; failPage?: number; heig
           parentRef.set(el)
           scrollEl = el
         }}
-        style={`height:${opts.height ?? 300}px;overflow:auto;`}
+        style={`height:${opts.height === 'auto' ? 'auto' : `${opts.height ?? 300}px`};overflow:auto;`}
       >
         <div style={() => `height:${v.totalSize()}px;position:relative;`}>
           <For each={() => v.virtualItems()} by={(r) => r.index}>
@@ -165,6 +167,33 @@ describe('useVirtualizer({ more }) — real Chromium scrolling', () => {
     await vi.waitFor(() => expect(t.calls).toEqual([0, 1, 1]))
     await delay(200)
     expect(t.calls).toEqual([0, 1, 1])
+    t.unmount()
+  })
+
+  it('after a failed page, a retry button calling query.fetchNextPage() loads it and the list goes on', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const t = setup({ pages: 20, pageSize: 5, failPage: 1, failOnce: true })
+    await vi.waitFor(() => expect(t.query().error()).toBeInstanceOf(Error))
+    await delay(150)
+    expect(t.calls).toEqual([0, 1])
+    // The user does not scroll (the list is shorter than its viewport and could not): the app's retry button.
+    await t.query().fetchNextPage()
+    // 300 px shows 15 rows; pages of 5 load while count - 1 - 14 <= 10, i.e. up to 30 rows.
+    await vi.waitFor(() => expect(t.query().data()?.pages.length).toBe(6), { timeout: 3000 })
+    await delay(150)
+    expect(t.calls).toEqual([0, 1, 1, 2, 3, 4, 5])
+    expect(t.maxActive()).toBe(1)
+    t.unmount()
+  })
+
+  it('a scroll container without a height stops after MAX_GROWING pages and says how to fix it', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const t = setup({ pages: 1000, height: 'auto' })
+    await delay(1500)
+    // Every row is always on screen, so without the stop every one of the 1000 pages would load.
+    expect(t.calls.length).toBeGreaterThanOrEqual(MAX_GROWING)
+    expect(t.calls.length).toBeLessThanOrEqual(MAX_GROWING + 3)
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes('Give the scroll container a height'))).toHaveLength(1)
     t.unmount()
   })
 

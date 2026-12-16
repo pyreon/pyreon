@@ -188,7 +188,7 @@ const { virtualItems } = useVirtualizer(() => ({
 
 ### Infinite lists (`more: loadMore(...)`)
 
-Both hooks take `more: loadMore(source, { threshold? })`. The next page loads when the last visible row comes within `threshold` rows of the end (default `10`). The source is any `{ hasNextPage(); isFetchingNextPage(); fetchNextPage() }`; a `@pyreon/query` `useInfiniteQuery()` result fits as is, and `@pyreon/virtual` does not depend on it. The loader ships only with `loadMore`, so a list that never pages does not carry it.
+Both hooks take `more: loadMore(source, { threshold? })`. The next page loads when the last visible item comes within `threshold` items of the end (default `10`; it counts items, not rows, with `lanes`). The source is any `{ hasNextPage(); isFetchingNextPage(); fetchNextPage(); isFetching?(); isError?() }`; a `@pyreon/query` `useInfiniteQuery()` result fits as is, and `@pyreon/virtual` does not depend on it. The loader ships only with `loadMore`, so a list that never pages does not carry it.
 
 ```ts
 import { loadMore, useVirtualizer } from '@pyreon/virtual'
@@ -204,7 +204,7 @@ const virtual = useVirtualizer(() => ({
 }))
 ```
 
-One fetch at a time; short pages keep loading until the viewport is full; a failed fetch is not retried in a loop (it retries when the user scrolls away from the end and back); a shrinking count or reset query re-arms; nothing runs on the server, and everything stops on unmount. The state is keyed by the source, so `loadMore(query)` inside the accessor is safe; build a hand-written source once, outside it.
+One fetch at a time, and the count is judged only when nothing is fetching (a loading row in `count` is fine). Short pages keep loading until the viewport is full. A failed fetch stops the loader — no retry loop — until the count changes, the user scrolls away from the end and back, or someone else fetches (a retry button calling `query.fetchNextPage()`, a `refetch()`); a fetch that succeeds without new items is tried at most 3 times in a row. A refetch, an invalidation or a new query key during a page load is waited for, and the list loads on after it. A container without a height (every page grows it) stops after 10 pages with a dev warning; a hidden list loads nothing. Nothing runs on the server, and everything stops on unmount. The state belongs to the virtualizer, so `loadMore(...)` inside the accessor is safe, even with a source object built there. `maxPages` does not combine with `more` (the count stops changing).
 
 ## Re-exports from `@tanstack/virtual-core`
 

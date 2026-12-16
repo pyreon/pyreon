@@ -12,15 +12,28 @@ export interface VirtualMoreSource {
   hasNextPage(): boolean
   /** Whether a next-page fetch is running. Read reactively. */
   isFetchingNextPage(): boolean
-  /** Start loading the next page. A returned promise marks the fetch in flight until it settles. */
+  /**
+   * Start loading the next page. A returned promise marks the fetch in flight until it settles; a rejection (or a
+   * synchronous throw) counts as a failed fetch.
+   */
   fetchNextPage(): unknown
+  /**
+   * Optional: whether ANY fetch is running (a refetch, an invalidation, a new query key). Read reactively. With it the
+   * loader waits for those to finish before it judges the row count, and notices a fetch someone else ran.
+   */
+  isFetching?(): boolean
+  /**
+   * Optional: whether the last fetch failed. Read once a fetch has settled. Without it, a fetch that leaves the row
+   * count unchanged counts as failed.
+   */
+  isError?(): boolean
 }
 
 /** The second argument of `loadMore()`. */
 export interface LoadMoreOptions {
   /**
-   * How many rows from the end the last VISIBLE row may be when the next page starts loading. Default `10`; `0`
-   * waits until the last row is on screen.
+   * How many items from the end the last VISIBLE item may be when the next page starts loading. Default `10`; `0`
+   * waits until the last item is on screen. It counts items, not rows: with `lanes` a row holds several items.
    */
   threshold?: number | undefined
 }
@@ -29,8 +42,12 @@ export interface LoadMoreOptions {
 export interface MoreHost {
   /** The virtualizer's `virtualItems` signal: written on scroll and resize. */
   visible: () => unknown
-  /** The TanStack instance (count and visible range). */
-  list: () => { readonly options: { readonly count: number }; readonly range: { readonly endIndex: number } | null }
+  /** The TanStack instance (count, visible range and viewport). */
+  list: () => {
+    readonly options: { readonly count: number; readonly horizontal: boolean }
+    readonly range: { readonly endIndex: number } | null
+    readonly scrollRect: { readonly width: number; readonly height: number } | null
+  }
   /** The hook's name, for warnings. */
   hook: string
 }

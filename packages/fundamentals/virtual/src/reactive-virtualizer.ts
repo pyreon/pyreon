@@ -31,19 +31,22 @@ const needsAttach = (inst: { options: { getScrollElement: () => Element | Window
 /**
  * Where a `loadMore()` value plugs in. The loader is attached on the first value seen (its code comes with the value,
  * so a list that never pages does not carry it), keeps its state across later values, and starts checking only once
- * mounted, so a server render never fetches. A raw source passed as `more` attaches nothing; a dev error names the fix.
+ * mounted, so a server render never fetches. A raw source passed as `more` attaches nothing; a dev error (once per
+ * list) names the fix.
  */
 function moreSlot(host: MoreHost) {
-  let ctl: MoreController | undefined
+  // `null`: a raw source was reported (development only), so the error is logged once.
+  let ctl: MoreController | null | undefined
   let mounted = false
 
   return {
     sync(value: LoadMore | undefined, count: number): void {
-      if (value !== undefined && ctl === undefined) {
+      if (value !== undefined && ctl == null) {
         if (typeof value._attach === 'function') {
           ctl = value._attach(host)
           if (mounted) ctl.mount()
-        } else if (process.env.NODE_ENV !== 'production') {
+        } else if (process.env.NODE_ENV !== 'production' && ctl === undefined) {
+          ctl = null
           console.error(
             `[Pyreon] ${host.hook}: \`more\` takes loadMore(source) from @pyreon/virtual, not the source itself — ` +
               'write `more: loadMore(query)`.',
