@@ -18,6 +18,44 @@ export { CORE_RULES, GUIDED_TOOLS, type GuidanceRule, WEB_APP_RULES } from './ru
 
 export type PackageManager = 'bun' | 'npm' | 'pnpm' | 'yarn'
 
+/** A `--compat` project: React, Preact, Vue or Solid code running on Pyreon. */
+export type CompatMode = 'react' | 'preact' | 'vue' | 'solid'
+
+interface CompatFacts {
+  readonly framework: string
+  readonly imports: string
+  readonly api: string
+  /** The Vite plugin renames `className` / `htmlFor` (React-shaped JSX only). */
+  readonly renamesClassName: boolean
+}
+
+const COMPAT: Record<CompatMode, CompatFacts> = {
+  react: {
+    framework: 'React',
+    imports: '`react` and `react-dom` imports resolve to `@pyreon/react-compat`',
+    api: '`useState`, `useEffect`, `useMemo`, `useCallback`, `useRef` and `useContext`',
+    renamesClassName: true,
+  },
+  preact: {
+    framework: 'Preact',
+    imports: '`preact`, `preact/hooks`, `preact/compat` and `@preact/signals` imports resolve to `@pyreon/preact-compat`',
+    api: '`useState`, `useEffect`, `useMemo`, `useCallback`, `useRef` and Preact signals',
+    renamesClassName: true,
+  },
+  vue: {
+    framework: 'Vue',
+    imports: '`vue` imports resolve to `@pyreon/vue-compat`',
+    api: '`ref`, `reactive`, `computed`, `watch` and `onMounted`',
+    renamesClassName: false,
+  },
+  solid: {
+    framework: 'Solid',
+    imports: '`solid-js` imports resolve to `@pyreon/solid-compat`',
+    api: '`createSignal`, `createEffect`, `createMemo` and `onMount`',
+    renamesClassName: false,
+  },
+}
+
 const KNOWN_PMS: ReadonlySet<string> = new Set<PackageManager>(['bun', 'npm', 'pnpm', 'yarn'])
 
 /** A package manager and the version that ran it (`undefined` when unknown). */
@@ -125,11 +163,48 @@ export function renderRule(rule: GuidanceRule, index: number): string {
   return `${head}\n\n${indented}`
 }
 
-function renderRules(rules: readonly GuidanceRule[], installed?: ReadonlySet<string>): string {
+function renderRules(
+  rules: readonly GuidanceRule[],
+  installed?: ReadonlySet<string>,
+  compat?: CompatMode,
+): string {
   return rules
     .filter((r) => r.requires === undefined || installed === undefined || installed.has(r.requires))
+    .filter((r) => compat === undefined || r.compat !== false)
     .map(renderRule)
     .join('\n\n')
+}
+
+/**
+ * The sentence after a project file's first line that says how to read the
+ * rules: a Pyreon project is not React; a `--compat` project runs its
+ * framework's code on Pyreon, so its hooks are not a mistake there.
+ */
+export function renderStance(compat?: CompatMode): string {
+  if (compat === undefined) return 'It is not React — follow the rules below rather than React habits.'
+
+  return `It runs ${COMPAT[compat].framework} code on Pyreon through \`@pyreon/${compat}-compat\` — follow the rules below.`
+}
+
+/**
+ * The section a `--compat` project gets instead of "Pyreon is not React":
+ * that project's hooks are real, so telling an assistant they do not exist
+ * would have it rewrite working code.
+ */
+export function renderCompatRules(compat: CompatMode): string {
+  const f = COMPAT[compat]
+  const rules = [
+    `${f.imports}, so ${f.api} work here, and components update the way they do in ${f.framework}. Keep existing code in that style: rewriting it to Pyreon signals is a migration step to take on purpose, not a fix.`,
+    f.renamesClassName
+      ? '`className` and `htmlFor` work: the Vite plugin renames them to `class` and `for`.'
+      : 'Write `class` and `for` in JSX.',
+    'New code may use Pyreon directly: `signal` / `computed` from `@pyreon/reactivity`, `<Show>` and `<For each={…} by={(i) => i.id}>` from `@pyreon/core`. JSX here is compiled by the compat runtime, not the Pyreon compiler, so pass a signal (or a function) as a child to keep it live: `{count}` updates, `{count()}` is read once. Plain Mode (`@pyreon/core/plain`) needs the Pyreon compiler and does not work here.',
+    'A Pyreon-style component whose body calls `provide()`, `onMount()` or `effect()` must be marked with `nativeCompat(Component)` from `@pyreon/core`. Unmarked, the compat layer wraps it and runs its body in its own render context, where those calls do not work.',
+  ]
+
+  return `## ${f.framework} code on Pyreon
+
+${rules.map((r, i) => `${i + 1}. ${r}`).join('\n')}`
 }
 
 /** The framework rules every Pyreon project shares, as a markdown section. */
@@ -145,23 +220,32 @@ ${renderRules(CORE_RULES)}`
  * from a package the project does not install is left out. Omit it to render
  * every rule.
  */
-export function renderWebAppRules(installed?: ReadonlySet<string>): string {
+export function renderWebAppRules(installed?: ReadonlySet<string>, compat?: CompatMode): string {
   return `## Routes and data
 
 - \`src/routes/index.tsx\` → \`/\`, \`about.tsx\` → \`/about\`, \`[id].tsx\` → \`/:id\`, \`_layout.tsx\` wraps its folder, \`(group)/\` adds no URL segment, \`_404.tsx\` is the not-found page.
 - A route file exports \`default\` (the component) and optionally \`loader\`, \`guard\`, \`middleware\`, \`meta\` and \`renderMode\`.
 
-${renderRules(WEB_APP_RULES, installed)}`
+${renderRules(WEB_APP_RULES, installed, compat)}`
 }
 
-/** How to use the MCP server, as a markdown section. */
-export function renderToolsSection(): string {
+/**
+ * How to use the MCP server, as a markdown section. In a React or Preact
+ * `--compat` project `validate` also reports the hooks and `className` as
+ * React habits, which is expected there.
+ */
+export function renderToolsSection(compat?: CompatMode): string {
   const tools = GUIDED_TOOLS.map((t) => `- \`${t.name}\` — ${t.use}.`).join('\n')
+  const note =
+    compat === undefined || !COMPAT[compat].renamesClassName
+      ? ''
+      : `\n\nIn this ${COMPAT[compat].framework}-compat project \`validate\` also reports ${COMPAT[compat].framework}-style code (hooks, \`className\`) as habits to replace. That code is fine here; act on its Pyreon findings.`
+
   return `## Check your work with the Pyreon MCP server
 
 \`.mcp.json\` starts \`@pyreon/mcp\`. Use its tools instead of guessing:
 
-${tools}`
+${tools}${note}`
 }
 
 /**

@@ -151,9 +151,11 @@ async function scaffoldMonorepo(config: ProjectConfig): Promise<void> {
     ...config,
     template: 'app',
     targetDir: webTargetDir,
-    // The monorepo's root scripts call `bun run --filter`, so the web app's
-    // AI files (`.mcp.json`, the commands) name bun whichever tool created it.
+    // The monorepo's root scripts call `bun run --filter`, so the AI files
+    // (`.mcp.json`, the commands) name bun whichever tool created it.
     packageManager: 'bun',
+    // Written at the repository root below, not into `apps/web/`.
+    aiTools: [],
   }
   await scaffoldFlat(webConfig)
 
@@ -172,9 +174,20 @@ async function scaffoldMonorepo(config: ProjectConfig): Promise<void> {
     pyreonVersion: OWN_VERSION,
   })
 
-  // 4. Root package.json — workspace declaration + proxy scripts.
+  // 4. Root package.json — workspace declaration + proxy scripts (and
+  //    `@pyreon/mcp`, which the root `.mcp.json` runs).
   await writeFile(
     join(config.targetDir, 'package.json'),
     generatePackageJson(config, 'monorepo-root'),
+  )
+
+  // 5. AI instruction files and `.mcp.json` at the repository ROOT, where an
+  //    assistant starts (Claude Code reads `CLAUDE.md` / `.mcp.json` from its
+  //    start directory, Codex the root `AGENTS.md`, editors their workspace
+  //    rule folders). The rules are the web app's, with a section saying
+  //    which paths they mean.
+  await applyAiTools(
+    { ...webConfig, aiTools: config.aiTools, targetDir: config.targetDir },
+    { webDir: 'apps/web', scope: projectName },
   )
 }
