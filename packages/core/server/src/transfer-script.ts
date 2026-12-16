@@ -43,12 +43,14 @@ interface TransferableEntry {
 }
 
 /**
- * The request registries whose entries follow {@link TransferableEntry}, and
- * the transfer key each is written under. `@pyreon/store` today; another
- * package joins by keeping its per-request state in a registry of entries
- * that follow the contract.
+ * The registries whose entries follow {@link TransferableEntry}, as
+ * `[transfer key, the global its package publishes the active registry on]`.
+ * The package's own resolver gives the map a store access would use (a
+ * `setRegistryProvider` map first, then the request's); without it (an older
+ * package) the request registry of the same name. `@pyreon/store` today;
+ * another package joins by publishing its registry the same way.
  */
-const TRANSFER_REGISTRIES = ['store'] as const
+const TRANSFER_REGISTRIES: ReadonlyArray<readonly [key: string, resolver: string]> = [['store', '__PYREON_STORE_REGISTRY__']]
 
 /**
  * Whether the page's route chain was approved — the condition under which
@@ -66,8 +68,10 @@ interface RegistryHost {
   __PYREON_DEHYDRATE_STORES__?: unknown
 }
 
-/** The active request's registry `name`, or `undefined` outside a request. */
-function requestRegistry(name: string): Map<string, unknown> | undefined {
+/** The registry `name`'s entries live in now: its package's resolver, else the active request's, else `undefined`. */
+function activeRegistry(name: string, resolver: string): Map<string, unknown> | undefined {
+  const own = (globalThis as Record<string, unknown>)[resolver]
+  if (typeof own === 'function') return (own as () => Map<string, unknown>)()
   const resolve = (globalThis as RegistryHost).__PYREON_REQUEST_REGISTRY__
 
   return typeof resolve === 'function' ? (resolve as (n: string) => Map<string, unknown> | undefined)(name) : undefined
@@ -176,8 +180,8 @@ export function createTransferWriter(nonceAttr: string, streamed: boolean): () =
   return () => {
     const statements: string[] = []
     const values: string[] = []
-    for (const name of TRANSFER_REGISTRIES) {
-      const registry = requestRegistry(name)
+    for (const [name, resolver] of TRANSFER_REGISTRIES) {
+      const registry = activeRegistry(name, resolver)
       if (registry === undefined || registry.size === 0) continue
       if (name === 'store' && !Array.from(registry.values()).every(declaresSsr)) {
         const json = legacyStoreState()

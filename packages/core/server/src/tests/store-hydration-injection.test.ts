@@ -33,15 +33,15 @@ function storeRegistry(): Map<string, unknown> {
   return resolve!('store')!
 }
 
-/** Put one entry per store into the request's registry, as `@pyreon/store` does (`ssr` unset: an older store). */
-function putStores(stores: Record<string, Record<string, unknown>>, ssr: boolean | undefined = true): void {
+/** Put one entry per store into the request's registry, as `@pyreon/store` does (`'legacy'`: an older store, no `ssr` key). */
+function putStores(stores: Record<string, Record<string, unknown>>, ssr: boolean | 'legacy' = true): void {
   for (const [id, state] of Object.entries(stores)) {
-    storeRegistry().set(id, ssr === undefined ? { state } : { state, [SSR]: ssr })
+    storeRegistry().set(id, ssr === 'legacy' ? { state } : { state, [SSR]: ssr })
   }
 }
 
 /** A page whose render fills the request's stores with `stores`. */
-function pageProviding(stores: Record<string, Record<string, unknown>>, ssr: boolean | undefined = true): ComponentFn {
+function pageProviding(stores: Record<string, Record<string, unknown>>, ssr: boolean | 'legacy' = true): ComponentFn {
   return () => {
     putStores(stores, ssr)
     return h('main', { id: 'page' }, 'hi')
@@ -85,8 +85,8 @@ describe('renderPage — the transfer script (server → browser state)', () => 
     expect(result.loaderScript).toBe('')
   })
 
-  test('writes nothing when every producer has nothing to send', async () => {
-    const router = makeRouter([{ path: '/', component: pageProviding(undefined) }], '/')
+  test('writes nothing when no store has a field to send', async () => {
+    const router = makeRouter([{ path: '/', component: pageProviding({ empty: {} }) }], '/')
     const result = await renderPage(() => h(RouterView, null), router as never, '/')
     if (result.kind !== 'html') throw new Error('expected html')
     expect(result.loaderScript).not.toContain('__PYREON_TRANSFER__')
@@ -167,7 +167,7 @@ describe('mixed versions: an @pyreon/store from before the transfer channel', ()
 
   test('its state is written the old way, which its client reads', async () => {
     await withOldStore({ cart: { count: 4 } }, async () => {
-      const router = makeRouter([{ path: '/', component: pageProviding({ cart: { count: 4 } }, undefined) }], '/')
+      const router = makeRouter([{ path: '/', component: pageProviding({ cart: { count: 4 } }, 'legacy') }], '/')
       const result = await renderPage(() => h(RouterView, null), router as never, '/')
       if (result.kind !== 'html') throw new Error('expected html')
       expect(result.loaderScript).toContain('window.__PYREON_STORE_STATE__={"cart":{"count":4}}')
@@ -187,7 +187,7 @@ describe('mixed versions: an @pyreon/store from before the transfer channel', ()
 
   test('an empty old snapshot, or a request without stores, writes nothing', async () => {
     await withOldStore({}, async () => {
-      const router = makeRouter([{ path: '/', component: pageProviding({ cart: { count: 4 } }, undefined) }], '/')
+      const router = makeRouter([{ path: '/', component: pageProviding({ cart: { count: 4 } }, 'legacy') }], '/')
       const result = await renderPage(() => h(RouterView, null), router as never, '/')
       if (result.kind !== 'html') throw new Error('expected html')
       expect(result.loaderScript).toBe('')

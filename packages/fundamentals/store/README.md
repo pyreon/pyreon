@@ -235,8 +235,10 @@ string rendering (once) and in streaming (after the shell, after each late
 Suspense boundary, and at the end). Each write carries only the top-level
 fields that changed, and the browser patches exactly those, so a late write
 never resets a field the visitor changed after hydration. Nothing to wire. Each write is a nonce-carrying inline script that pushes onto
-`self.__PYREON_TRANSFER__`; `dehydrateStores` / `hydrateStores` remain for a
-custom server.
+`self.__PYREON_TRANSFER__`. The server does the serializing and diffing; in the
+browser the client entry that hydrates (`startClient`, `hydrateIslands`) applies
+the scripts, and a store module loaded later applies what was queued before it.
+`dehydrateStores` / `hydrateStores` remain for a custom server.
 
 ### Keeping a store out of the page
 

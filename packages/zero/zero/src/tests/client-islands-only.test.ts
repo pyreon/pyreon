@@ -183,6 +183,34 @@ describe('startClientLazy on an islands-only page', () => {
     }
   })
 
+  it("forwards the page's transfer scripts to the store bridge: queued before islands mount, and streamed later", async () => {
+    serverPage(ISLAND)
+    const order: string[] = []
+    const hydrateStores = vi.fn((v: unknown) => void order.push(`stores:${JSON.stringify(v)}`))
+    g.__PYREON_HYDRATE_STORES__ = hydrateStores
+    g.__PYREON_TRANSFER__ = [{ k: 'store', v: { cart: { items: 2 } } }]
+    const islands = {
+      __pyreonIslandRegistry: {
+        Counter: async () => {
+          order.push('island')
+          return { default: Counter }
+        },
+      },
+      __pyreonIslandsEnabled: true as const,
+    }
+    const cleanup = startClientLazy({ routes: routesLoader(), islands })
+    try {
+      await vi.waitFor(() => expect(order).toContain('island'))
+      expect(order[0]).toBe('stores:{"cart":{"items":2}}')
+      ;(g.__PYREON_TRANSFER__ as unknown[]).push({ k: 'store', v: { cart: { items: 3 } } })
+      expect(hydrateStores).toHaveBeenLastCalledWith({ cart: { items: 3 } })
+      expect(hydrateStores).toHaveBeenCalledTimes(2)
+    } finally {
+      cleanup()
+      delete g.__PYREON_TRANSFER__
+    }
+  })
+
   it('a page with no islands loads nothing, not even the islands runtime', async () => {
     serverPage('')
     // The islands runtime seeds stores first thing (`startIslands`): never
