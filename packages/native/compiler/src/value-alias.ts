@@ -116,12 +116,14 @@ function readBare(s: StatementIR, use: (name: string, inClosure: boolean) => voi
       const object = node.object as ExprIR
       if (object.kind !== 'identifier') visit(object, inClosure)
       if (node.kind === 'index') visit(node.index, inClosure)
+
       return
     }
     if (node.kind === 'arrow') {
       const arrow = node as unknown as Extract<ExprIR, { kind: 'arrow' }>
       if (arrow.stmts !== undefined && arrow.stmts.length > 0) closureBody(arrow.stmts)
       visit(arrow.body, true)
+
       return
     }
     for (const [k, v] of Object.entries(node)) if (k !== 'kind') visit(v, inClosure)
