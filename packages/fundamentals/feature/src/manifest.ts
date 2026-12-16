@@ -24,6 +24,7 @@ import { z } from 'zod'
 const Posts = defineFeature({
   name: 'posts',
   schema: z.object({
+    id: z.string(),
     title: z.string().min(1),
     body: z.string(),
     published: z.boolean(),
