@@ -191,8 +191,14 @@ async function emitNode(
       return emitHeading(node as MdastHeading, headings, opts)
     case 'paragraph':
       return emitParagraph(node as Paragraph, headings, opts)
+    // A soft line break (a newline inside a paragraph) is whitespace, which a
+    // browser shows as one space. JSX does not: it removes whitespace that
+    // holds a newline at the start or end of a text run, so `it.⏎[link]`
+    // became `it.link` and `**bold**⏎word` became `boldword`. The newline is
+    // written as the one space CommonMark gives it (with the spaces around it,
+    // which CommonMark strips). Hard breaks are `break` nodes, not text.
     case 'text':
-      return escapeJsxText((node as Text).value)
+      return escapeJsxText(softBreaksToSpaces((node as Text).value))
     case 'strong': {
       const inner = await emitChildren((node as Strong).children as Nodes[], headings, opts)
       return `<strong>${inner}</strong>`
@@ -230,8 +236,10 @@ async function emitNode(
           : ''
       return `${escapeJsxText(`${marker}${d.name}`)}${label}`
     }
+    // A code span keeps its spaces; only its line endings become spaces
+    // (CommonMark), which JSX would otherwise trim at the span's edges.
     case 'inlineCode':
-      return `<code>${escapeJsxText((node as InlineCode).value)}</code>`
+      return `<code>${escapeJsxText((node as InlineCode).value.replace(/\r?\n/g, ' '))}</code>`
     case 'code':
       return emitCode(node as Code, opts)
     case 'link':
@@ -674,7 +682,9 @@ function mdastChildrenToText(nodes: Nodes[]): string {
   let result = ''
   for (const n of nodes) {
     if (n.type === 'text' || n.type === 'inlineCode') {
-      result += (n as Text | InlineCode).value
+      result += softBreaksToSpaces((n as Text | InlineCode).value)
+    } else if (n.type === 'break') {
+      result += ' '
     } else if ('children' in n) {
       result += mdastChildrenToText((n as { children: Nodes[] }).children)
     }
@@ -701,6 +711,18 @@ export function slugify(input: string): string {
     .trim()
     .replace(/\s+/g, '-')
     .replace(/-+/g, '-')
+}
+
+/**
+ * Write each soft line break in inline text as the single space a browser
+ * renders for it (CommonMark also drops the spaces around it). Used for every
+ * inline text the emitter writes into JSX, where a newline at the edge of a
+ * text run would otherwise be removed with the space it stands for.
+ *
+ * @internal exported for the pipeline + tests
+ */
+export function softBreaksToSpaces(input: string): string {
+  return input.replace(/[ \t]*\r?\n[ \t]*/g, ' ')
 }
 
 /**
