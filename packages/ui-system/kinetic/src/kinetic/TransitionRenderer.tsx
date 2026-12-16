@@ -1,16 +1,18 @@
 import type { VNode } from '@pyreon/core'
 import { createRef, cx, h, mergeProps, Show } from '@pyreon/core'
 import { watch } from '@pyreon/reactivity'
-import type { CSSProperties, TransitionCallbacks } from '../types'
+import type { TransitionCallbacks } from '../types'
 import useAnimationEnd from '../useAnimationEnd'
 import { useReducedMotion } from '../useReducedMotion'
 import { applyReducedMotionEnd } from '../reduced-motion'
 import useTransitionState from '../useTransitionState'
+import { decorationClass, decorationStyle, liveDecorationRef } from '../live-decoration'
 import { isDynamicProp, readCallbacks, readLive, resolveLive } from '../live-prop'
 import {
   addClasses,
   consumerRef,
   mergeRefs,
+  mergeStyles,
   nextFrame,
   removeClasses,
   setTransition,
@@ -147,6 +149,7 @@ const TransitionRenderer = (props: TransitionRendererProps): VNode | null => {
         applyReducedMotion(currentStage, readCallbacks(props.callbacks), complete, () =>
           applyReducedMotionEnd(el, currentStage, props.config),
         )
+
         return
       }
 
@@ -182,6 +185,7 @@ const TransitionRenderer = (props: TransitionRendererProps): VNode | null => {
   // Ecosystem norm (Framer Motion / react-transition-group / react-
   // spring): content is structural, animation is visual.
   const wasInitiallyShown = props.show()
+
   if (wasInitiallyShown) {
     const unmountCanChange = isDynamicProp(props, 'unmount')
     const hiddenFallback = () =>
@@ -198,13 +202,14 @@ const TransitionRenderer = (props: TransitionRendererProps): VNode | null => {
             // the user's style moved.
             mergeProps(props.htmlProps, {
               ref: mergedRef,
-              style: {
-                ...readLive<CSSProperties>(props.htmlProps, 'style'),
-                display: 'none',
-              },
+              style: mergeStyles(
+                decorationStyle(props.htmlProps),
+                { display: 'none' },
+              ),
             }),
             props.children,
           )
+
     return (
       <Show
         when={shouldMount}
@@ -247,15 +252,25 @@ const TransitionRenderer = (props: TransitionRendererProps): VNode | null => {
   // VISIBLE → flash-on-hydration.
   const hiddenClass = props.config.leaveTo ?? props.config.enterFrom
   const hiddenStyle = props.config.leaveToStyle ?? props.config.enterStyle
-  const childClass = props.htmlProps.class
+  // The user's class and style as they are now; `liveDecorationRef` applies
+  // their later changes without touching kinetic's own classes (#5197).
+  const childClass = decorationClass(props.htmlProps)
   const mergedClass = hiddenClass
-    ? cx([childClass as Parameters<typeof cx>[0], hiddenClass])
+    ? cx([childClass, hiddenClass])
     : undefined
   const mergedStyle = hiddenStyle
-    ? { ...(props.htmlProps.style as CSSProperties), ...hiddenStyle }
+    ? mergeStyles(
+        decorationStyle(props.htmlProps),
+        hiddenStyle,
+      )
     : undefined
+  const keys = [
+    ...(mergedClass !== undefined ? (['class'] as const) : []),
+    ...(mergedStyle !== undefined ? (['style'] as const) : []),
+  ]
+  const liveRef = liveDecorationRef(props.htmlProps, keys)
 
-  const extra: Record<string, unknown> = { ref: mergedRef }
+  const extra: Record<string, unknown> = { ref: liveRef ? mergeRefs(mergedRef, liveRef) : mergedRef }
   if (mergedClass !== undefined) extra.class = mergedClass
   if (mergedStyle !== undefined) extra.style = mergedStyle
 

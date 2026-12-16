@@ -2,6 +2,7 @@ import type { VNode } from '@pyreon/core'
 import { createRef, cx, Show } from '@pyreon/core'
 import { watch } from '@pyreon/reactivity'
 import { readCallbacks, readLive, resolveLive } from '../live-prop'
+import { decorationClass, decorationStyle, liveDecorationRef } from '../live-decoration'
 import type { ClassTransitionProps, StyleTransitionProps, TransitionCallbacks } from '../types'
 import useAnimationEnd from '../useAnimationEnd'
 import { useReducedMotion } from '../useReducedMotion'
@@ -113,6 +114,7 @@ const TransitionItem = (props: TransitionItemProps): VNode | null => {
   const unmount = props.unmount ?? true
   // Accessor: resolved inside `useAnimationEnd`'s watch, once per active cycle.
   const timeout = () => resolveLive(props.timeout) ?? 5000
+
   const reducedMotion = useReducedMotion()
   const { stage, ref: stateRef, shouldMount, complete } = useTransitionState({
     show: props.show,
@@ -181,6 +183,7 @@ const TransitionItem = (props: TransitionItemProps): VNode | null => {
         applyReducedMotion(currentStage, readCallbacks(props), complete, () =>
           applyReducedMotionEnd(el, currentStage, transitionConfig),
         )
+
         return
       }
 
@@ -216,6 +219,7 @@ const TransitionItem = (props: TransitionItemProps): VNode | null => {
   // Mirrors the fix in `<Transition>` and `TransitionRenderer`.
   // Ecosystem norm: content is structural, animation is visual.
   const wasInitiallyShown = props.show()
+
   if (wasInitiallyShown) {
     return (
       <Show
@@ -226,9 +230,7 @@ const TransitionItem = (props: TransitionItemProps): VNode | null => {
             : cloneVNode(child, {
                 ref: mergedRef,
                 style: mergeStyles(
-                  (child?.props as Record<string, unknown>)?.style as
-                    | Record<string, string | number | undefined>
-                    | undefined,
+                  decorationStyle((child?.props ?? {}) as object),
                   { display: 'none' },
                 ),
               })
@@ -252,16 +254,19 @@ const TransitionItem = (props: TransitionItemProps): VNode | null => {
   const hiddenClass = props.leaveTo ?? props.enterFrom
   const hiddenStyle = props.leaveToStyle ?? props.enterStyle
   const childProps = (child?.props ?? {}) as Record<string, unknown>
-  const childClass = childProps.class
+  // The child's class and style as they are now; `liveDecorationRef` applies
+  // their later changes without touching kinetic's own classes (#5197).
+  const childClass = decorationClass(childProps)
   const mergedClass = hiddenClass
-    ? cx([childClass as Parameters<typeof cx>[0], hiddenClass])
+    ? cx([childClass, hiddenClass])
     : undefined
-  const mergedStyle = mergeStyles(
-    childProps.style as Record<string, string | number | undefined> | undefined,
-    hiddenStyle,
-  )
+  const mergedStyle = mergeStyles(decorationStyle(childProps), hiddenStyle)
 
-  const extra: Record<string, unknown> = { ref: mergedRef }
+  const liveRef = liveDecorationRef(childProps, [
+    ...(mergedClass !== undefined ? (['class'] as const) : []),
+    ...(mergedStyle !== undefined ? (['style'] as const) : []),
+  ])
+  const extra: Record<string, unknown> = { ref: liveRef ? mergeRefs(mergedRef, liveRef) : mergedRef }
   if (mergedClass !== undefined) extra.class = mergedClass
   if (mergedStyle !== undefined) extra.style = mergedStyle
 

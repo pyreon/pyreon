@@ -5,7 +5,8 @@ import { showAccessorFrom } from './show-accessor'
 import Transition from './Transition'
 import type { CSSProperties, StaggerProps, TransitionCallbacks } from './types'
 import { childProps, flattenChildren } from './child-shape'
-import { cloneVNode, mergeStyles } from './utils'
+import { cloneVNode } from './utils'
+import { withAddedStyle } from './live-decoration'
 
 const Stagger = (props: StaggerProps): VNode | null => {
   const [own, transitionProps] = splitProps(props, [
@@ -31,6 +32,7 @@ const Stagger = (props: StaggerProps): VNode | null => {
   const reverseLeave = own.reverseLeave ?? false
   // CONSTRUCTION-TIME: a first-mount question (see `<Transition>`).
   const appear = own.appear ?? false
+
   // LIVE: each child re-arms its own deadline per cycle, so forward a thunk.
   const timeout = () => readLiveValue<number>(own, 'timeout') ?? 5000
 
@@ -79,8 +81,9 @@ const Stagger = (props: StaggerProps): VNode | null => {
                 ? () => readLive<TransitionCallbacks['onAfterLeave']>(own, 'onAfterLeave')?.()
                 : undefined,
           }),
-          cloneVNode(child as VNode, {
-              style: mergeStyles(childProps(child).style as CSSProperties | string | undefined, {
+          cloneVNode(
+              child as VNode,
+              withAddedStyle(childProps(child), {
                 '--stagger-index': index,
                 '--stagger-interval': `${interval}ms`,
                 // Stable delay sources — survive the `transition` shorthand
@@ -91,7 +94,7 @@ const Stagger = (props: StaggerProps): VNode | null => {
                 '--kinetic-leave-delay': `${leaveDelay}ms`,
                 transitionDelay: `${enterDelay}ms`,
             } as CSSProperties),
-          }),
+          ),
         )
       })}
     </>

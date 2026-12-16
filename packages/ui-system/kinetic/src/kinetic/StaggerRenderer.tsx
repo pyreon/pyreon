@@ -3,7 +3,8 @@ import { h } from '@pyreon/core'
 import { readLive, resolveLive } from '../live-prop'
 import type { CSSProperties, TransitionCallbacks } from '../types'
 import { childProps, flattenChildren } from '../child-shape'
-import { cloneVNode, mergeStyles } from '../utils'
+import { cloneVNode } from '../utils'
+import { withAddedStyle } from '../live-decoration'
 import TransitionItem from './TransitionItem'
 import type { KineticConfig } from './types'
 
@@ -94,8 +95,9 @@ const StaggerRenderer = ({
             : undefined
         }
       >
-        {cloneVNode(child as VNode, {
-          style: mergeStyles(childProps(child).style as CSSProperties | string | undefined, {
+        {cloneVNode(
+          child as VNode,
+          withAddedStyle(childProps(child), {
             '--stagger-index': index,
             '--stagger-interval': `${effectiveInterval}ms`,
             // Stable delay sources — survive the `transition` shorthand reset
@@ -106,7 +108,7 @@ const StaggerRenderer = ({
             '--kinetic-leave-delay': `${leaveDelay}ms`,
             transitionDelay: `${enterDelay}ms`,
           } as CSSProperties),
-        })}
+        )}
       </TransitionItem>
     )
   })

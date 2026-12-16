@@ -2,10 +2,11 @@ import type { VNode } from '@pyreon/core'
 import { createRef, h, mergeProps, Show } from '@pyreon/core'
 import { runUntracked, signal, watch } from '@pyreon/reactivity'
 import { readLive, resolveLive } from '../live-prop'
-import type { CSSProperties, TransitionCallbacks, TransitionStage } from '../types'
+import type { TransitionCallbacks, TransitionStage } from '../types'
 import useAnimationEnd from '../useAnimationEnd'
 import { useReducedMotion } from '../useReducedMotion'
-import { consumerRef, mergeRefs } from '../utils'
+import { consumerRef, mergeRefs, mergeStyles } from '../utils'
+import { decorationStyle, liveDecorationRef } from '../live-decoration'
 import type { KineticConfig } from './types'
 
 type CollapseRendererProps = {
@@ -128,6 +129,7 @@ const CollapseRenderer = ({
           readLive<TransitionCallbacks['onAfterLeave']>(callbacks, 'onAfterLeave')?.()
           stage.set('hidden')
         }
+
         return
       }
 
@@ -192,15 +194,16 @@ const CollapseRenderer = ({
   // one-shot at entered (height:auto) / hidden (height:0px). Split across
   // lines so a single `/* v8 ignore next */` targets ONLY the unreachable
   // tail, leaving the two SSR-covered `?` arms measured.
-  const wrapperStyle: CSSProperties = {
-    ...(htmlProps.style as CSSProperties),
+  // The user's style as it is now (an accessor called, CSS text kept);
+  // `liveDecorationRef` below applies its later changes (#5197).
+  const wrapperStyle = mergeStyles(decorationStyle(htmlProps), {
     ...(stage() !== 'entered' ? { overflow: 'hidden' } : {}),
     ...(stage() === 'hidden'
       ? { height: '0px' }
       : stage() === 'entered'
         ? { height: 'auto' }
         : /* v8 ignore next */ {}),
-  }
+  })
 
   // Initially-visible Collapses keep the original Show-gated inner content,
   // preserving the runtime-unmount semantic that frees the inner subtree
@@ -238,17 +241,21 @@ const CollapseRenderer = ({
   // mergeProps (descriptor-preserving) instead of `{ ...htmlProps }` —
   // every non-style HTML attr keeps its reactive getter; ref + the
   // collapse-controlled style come last so they win (mergeProps is
-  // last-source-wins). The one-time `htmlProps.style` read above that
-  // seeds wrapperStyle is intentional: collapse OWNS the style prop
-  // (height/overflow are animation-driven), so a static merge of the
-  // user's initial style with the collapse overrides is correct here.
+  // last-source-wins). `wrapperStyle` seeds the first render with the
+  // user's style plus the collapse's height/overflow; later changes to the
+  // user's style are applied per declaration by `liveDecorationRef`, which
+  // never rewrites the height/overflow the animation writes.
   //
   // The internal ref winning would drop the consumer's own `ref`, so it is
   // merged in — `wrapperRef` stays an OBJECT for `useAnimationEnd`.
   return h(
     config.tag,
     mergeProps(htmlProps, {
-      ref: mergeRefs<HTMLElement>(wrapperRef, consumerRef<HTMLElement>(htmlProps)),
+      ref: mergeRefs<HTMLElement>(
+        wrapperRef,
+        consumerRef<HTMLElement>(htmlProps),
+        liveDecorationRef(htmlProps, ['style']),
+      ),
       style: wrapperStyle,
     }),
     innerContent,
