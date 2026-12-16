@@ -1542,9 +1542,11 @@ function typeNilLocals(stmts: readonly StatementIR[], ctx: InferenceCtx): void {
       if (t === undefined || t.kind === 'null' || t.kind === 'undefined') continue
       // A `Double` binding takes its integer literals as `Double` (Kotlin does not widen `u = 1` into a `Double?`).
       const inner = unwrapOptionalType(t)
-      // Every write must FIT the one type (`fits`): an `Int` expression is not widened into a `Double`, and `u = []`
-      // alone has no element type.
-      if (!fullyKnown(t) || [...seen].some(([v, vt]) => !fits(vt, t, v))) continue
+      // Every write must FIT the one type (`fits`): an `Int` expression is not widened into a `Double`. A `u = []`
+      // types nothing (as on main): TypeScript narrows `u` to the array after it, Swift keeps the optional, so
+      // `u = []; if (c) u = [n]; u.length` would not build.
+      const empty = (v: ExprIR): boolean => v.kind === 'array' && v.elements.length === 0
+      if (!fullyKnown(t) || [...seen].some(([v, vt]) => !fits(vt, t, empty(v) ? undefined : v))) continue
       if (inner.kind === 'number' && inner.float === true) {
         for (const v of values) if (v.kind === 'literal' && typeof v.value === 'number') v.float = true
       }

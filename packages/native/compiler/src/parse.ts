@@ -7,7 +7,10 @@
 import { nilLocalsReturned, nilLocalWrites } from './nil-kind'
 import { computedReturnsDisagreeWarning } from './type-unify'
 import { collectViewFunctions, viewFunctionWarning } from './view-functions'
-import { aliasedValueLocalWarnings } from './value-alias'
+import { aliasedValueLocalWarnings, describeAccess } from './value-alias'
+import { allWrites, expressionWrites, pushValueUses, statementWrites, writtenRoot } from './write-sites'
+import { collectReferenceHandles } from './reference-handles'
+import type { WriteSite } from './write-sites'
 import { isDoubleLiteralValue } from './number-literal'
 import { desugarGlobalTimers } from './global-timers-desugar'
 import { lowerDateNode } from './date-lowering'
@@ -204,6 +207,8 @@ interface ParseCtx {
   statementBlockDepth?: number
   /** The parameters of the function whose body is being parsed (a handler or a component's callback has none). */
   blockParams?: ReadonlySet<string> | undefined
+  /** Bindings holding a native reference handle (`collectReferenceHandles`): writes through them are not judged. */
+  referenceHandles?: ReadonlySet<string> | undefined
   /**
    * Per-component HOOK-FIELD aliases: a destructured local name →
    * `{ object, field }` where `object` is a synthetic single-binding
@@ -456,6 +461,7 @@ function parsePyreonClassic(
   // `window.setTimeout(…)` / `globalThis.setInterval(…)` are the bare timers (global-timers-desugar.ts).
   desugarGlobalTimers(ast.program as AnyNode)
   ctx.viewFns = collectViewFunctions(ast.program as AnyNode)
+  ctx.referenceHandles = collectReferenceHandles(ast.program as AnyNode)
   ctx.warnings.push(
     ...canonicalizeHookBindings(
       ast.program as AnyNode,
@@ -6224,7 +6230,17 @@ function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx): StatementIR[] {
   markReassignedLocalsMutable(out)
   markMethodMutatedLocals(out)
   // Judged once per function or handler body (a nested block's writes reach locals of the body around it).
-  for (const w of (ctx.statementBlockDepth ?? 0) <= 1 ? aliasedValueLocalWarnings(out, ctx.blockParams ?? new Set()) : []) {
+  const bodyLevel = (ctx.statementBlockDepth ?? 0) <= 1
+  for (const call of bodyLevel ? pushValueUses(out) : []) {
+    const method = call.kind === 'call' && call.callee.kind === 'member' ? String(call.callee.property) : 'push'
+    const receiver = call.kind === 'call' && call.callee.kind === 'member' ? describeAccess(call.callee.object) : '…'
+    const message =
+      `${ctx.filename ?? 'input.tsx'}: The result of \`${receiver}.${method}(…)\` is used as a value. On the web it is the array's new ` +
+      `length; Swift's \`append\` returns nothing and Kotlin's \`add\` returns \`true\`, so it does not lower. Call ` +
+      `\`.${method}(…)\` as its own statement and read \`.length\` after it.`
+    if (!ctx.warnings.includes(message)) ctx.warnings.push(message)
+  }
+  for (const w of bodyLevel ? aliasedValueLocalWarnings(out, { params: ctx.blockParams ?? new Set(), handles: ctx.referenceHandles ?? new Set() }) : []) {
     const message = `${ctx.filename ?? 'input.tsx'}: ${w}`
     if (!ctx.warnings.includes(message)) ctx.warnings.push(message)
   }
@@ -6273,70 +6289,17 @@ function lineOfOffset(source: string, offset: number): number {
  * already `var` value types).
  */
 function markMethodMutatedLocals(stmts: StatementIR[]): void {
+  // A list changed in place is a Kotlin `mutableListOf`: a mutator on it (`xs.push(v)`) or an element write
+  // (`xs[0] = v`, `xs[0]++`), anywhere in the body, closures included (the same write list as the `var` decision).
   const mutators = new Set(['push', 'pop', 'shift', 'unshift', 'splice'])
   const names = new Set<string>()
-  const scanExpr = (e: ExprIR): void => {
-    forEachExpr(e, (x) => {
-      if (
-        x.kind === 'call' &&
-        x.callee.kind === 'member' &&
-        x.callee.object.kind === 'identifier' &&
-        typeof x.callee.property === 'string' &&
-        mutators.has(x.callee.property)
-      ) {
-        names.add(x.callee.object.name)
-      }
-    })
+  for (const w of allWrites(stmts)) {
+    const t = w.target
+    if (w.kind === 'mutator' && t.kind === 'identifier' && mutators.has(w.method)) names.add(t.name)
+    if (w.kind !== 'mutator' && t.kind === 'index' && t.object.kind === 'identifier') names.add(t.object.name)
   }
-  const walk = (list: StatementIR[]): void => {
-    for (const st of list) {
-      if (st.kind === 'let' || st.kind === 'expr') scanExpr(st.expr)
-      if (st.kind === 'return' && st.expr) scanExpr(st.expr)
-      if (st.kind === 'assign') {
-        // An element write (`xs[0] = v`) changes the list in place too (Kotlin `mutableListOf`).
-        if (st.target.kind === 'index' && st.target.object.kind === 'identifier') names.add(st.target.object.name)
-        scanExpr(st.target)
-        scanExpr(st.value)
-      }
-      if (st.kind === 'if') {
-        scanExpr(st.cond)
-        walk(st.then)
-        if (st.elseBody) walk(st.elseBody)
-      }
-      if (st.kind === 'while' || st.kind === 'do-while') {
-        scanExpr(st.cond)
-        walk(st.body)
-      }
-      if (st.kind === 'for-range') {
-        walk(st.body)
-      }
-      if (st.kind === 'for-of') {
-        walk(st.body)
-      }
-      if (st.kind === 'try' || st.kind === 'switch') for (const l of childStatementLists(st)) walk(l)
-      if (st.kind === 'throw' && st.message) scanExpr(st.message)
-    }
-  }
-  walk(stmts)
   for (const st of stmts) {
     if (st.kind === 'let' && names.has(st.name)) st.methodMutated = true
-  }
-}
-
-/** The local an index write `x[k]…[j] = v` is rooted at, through any further index or member steps. */
-function indexRoot(target: ExprIR): string | undefined {
-  const t = chainRoot(target)
-  return t.kind === 'identifier' ? t.name : undefined
-}
-
-/** The root of an access chain, through members, indexes, parentheses and non-null `!` (`xs[0]!.n` → `xs`). */
-function chainRoot(target: ExprIR): ExprIR {
-  let t = target
-  for (;;) {
-    if (t.kind === 'index' || t.kind === 'member') t = t.object
-    else if (t.kind === 'paren') t = t.inner
-    else if (t.kind === 'unary' && t.op === 'non-null') t = t.argument
-    else return t
   }
 }
 
@@ -6346,8 +6309,25 @@ type LetStatement = Extract<StatementIR, { kind: 'let' }>
 const NESTED_STATEMENT_KEYS = new Set(['then', 'elseBody', 'body', 'cases', 'catchBody', 'finallyBody'])
 
 /**
+ * Marks the local each write is rooted at (the innermost `let` of the name in `scopes`), from the ONE list of writes
+ * (`write-sites.ts`) the ownership check reads too: a rebind (`x = v`, `x++`, `xs[i] = v`, `xs.push(v)`: a Swift
+ * Array / `PyreonMap` is a value type, so a `let` rejects it) makes it `mutable`; a write through a property
+ * (`o.tag = x`, #5128, `o.items.push(x)`, `o.n++` anywhere in an expression) puts it in `propertyWrittenLocals`: an
+ * object is a struct VALUE natively, which Swift binds with `var` for the write to compile. Whether the write reaches
+ * the only copy is `value-alias.ts`'s question, over the same list.
+ */
+function markWrites(writes: readonly WriteSite[], scopes: readonly Map<string, LetStatement[]>[], mutate: (name: string) => void): void {
+  for (const w of writes) {
+    const r = writtenRoot(w)
+    if (r === undefined) continue
+    if (r.how === 'rebind') mutate(r.name)
+    else markPropertyWrittenName(r.name, scopes)
+  }
+}
+
+/**
  * Mark each `let` that is written after its declaration `mutable` (emitted `var`), resolving every write to the
- * declaration it actually targets — JavaScript's block scoping (a write is `writtenLocal`).
+ * declaration it actually targets — JavaScript's block scoping.
  *
  * Name-based marking was wrong in both directions of shadowing: a `const ddx` in one loop became `var` because an
  * unrelated `let ddx` in a sibling loop was reassigned, and swiftc warned "variable 'ddx' was never mutated" in every
@@ -6356,70 +6336,6 @@ const NESTED_STATEMENT_KEYS = new Set(['then', 'elseBody', 'body', 'cases', 'cat
  * resolves to it); a loop variable, an arrow parameter, a catch parameter or a `declare` shadows like a `let` but
  * has nothing to mark.
  */
-/**
- * The local a statement writes in place, if any: a reassignment (`x = …`, `x += …`), a subscript write (`r[k] = v`:
- * a Swift Array / `PyreonMap` is a value type, so a `let` rejects it), a bare `x++` statement, or an `out.push(v)`
- * statement (the same value-type reason).
- */
-function writtenLocal(s: StatementIR): string | undefined {
-  if (s.kind === 'assign') {
-    if (s.target.kind === 'identifier') return s.target.name
-    return s.target.kind === 'index' ? indexRoot(s.target) : undefined
-  }
-  if (s.kind !== 'expr') return undefined
-  const e = s.expr
-  if (e.kind === 'update' && e.argument.kind === 'identifier') return e.argument.name
-  if (e.kind !== 'call' || e.callee.kind !== 'member' || e.callee.property !== 'push') return undefined
-
-  return e.callee.object.kind === 'identifier' ? e.callee.object.name : undefined
-}
-
-/** The local a statement writes THROUGH a property (`o.tag = x`, `o.a.b = x`, `o.n++`): the root of the member chain. */
-function propertyWriteRoots(s: StatementIR): string[] {
-  const targets: ExprIR[] = []
-  if (s.kind === 'assign') targets.push(s.target)
-  else if (s.kind === 'expr' && s.expr.kind === 'update') targets.push(s.expr.argument)
-  // An array mutator on a property anywhere in the statement's own expression (`const n = o.items.push(x)`).
-  const own = s.kind === 'let' || s.kind === 'expr' || s.kind === 'return' ? s.expr : s.kind === 'assign' ? s.value : undefined
-  const visit = (n: unknown): void => {
-    if (Array.isArray(n)) {
-      for (const x of n) visit(x)
-    } else if (n !== null && typeof n === 'object') {
-      const m = mutatedProperty(n as ExprIR)
-      if (m !== undefined) targets.push(m)
-      for (const v of Object.values(n)) visit(v)
-    }
-  }
-  visit(own)
-  const names: string[] = []
-  for (const target of targets) {
-    if (target.kind !== 'member') continue
-    const root = chainRoot(target)
-    if (root.kind === 'identifier') names.push(root.name)
-  }
-
-  return names
-}
-
-/** The property an array mutator call changes in place: `o.items` of `o.items.push(x)` (a member receiver only). */
-function mutatedProperty(e: ExprIR): ExprIR | undefined {
-  if (e.kind !== 'call' || e.callee.kind !== 'member' || typeof e.callee.property !== 'string') return undefined
-
-  return ARRAY_MUTATORS.has(e.callee.property) && e.callee.object.kind === 'member' ? e.callee.object : undefined
-}
-
-const ARRAY_MUTATORS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill'])
-
-/**
- * A statement that writes through a property of a local (`const o = { … }; o.tag = x`, #5128, or `const o = mkB();
- * o.n = x`) marks that `let` (the innermost one of the name in `scopes`) in `propertyWrittenLocals`: an object is a
- * struct VALUE natively, which Swift binds with `var` for the write to compile (a `var` holding a class reference is
- * only a toolchain notice). A copy taken before the write is named (`value-alias.ts`).
- */
-function markPropertyWrite(s: StatementIR, scopes: readonly Map<string, LetStatement[]>[]): void {
-  for (const name of propertyWriteRoots(s)) markPropertyWrittenName(name, scopes)
-}
-
 function markPropertyWrittenName(name: string, scopes: readonly Map<string, LetStatement[]>[]): void {
   for (let i = scopes.length - 1; i >= 0; i--) {
     const decls = scopes[i]!.get(name)
@@ -6478,6 +6394,8 @@ function markReassignedLocalsMutable(stmts: StatementIR[]): void {
       try {
         withScope(arrow.params, () => {
           if (arrow.stmts !== undefined && arrow.stmts.length > 0) block(arrow.stmts)
+          // An expression-bodied closure's own writes (`() => o.n++`, `(v) => xs.push(v)`).
+          markWrites(expressionWrites(arrow.body), scopes, mutate)
           expressions(arrow.body)
         })
       } finally {
@@ -6505,10 +6423,8 @@ function markReassignedLocalsMutable(stmts: StatementIR[]): void {
     }
   }
   const statement = (s: StatementIR): void => {
-    markPropertyWrite(s, scopes)
+    markWrites(statementWrites(s), scopes, mutate)
     for (const [k, v] of Object.entries(s)) if (!NESTED_STATEMENT_KEYS.has(k)) expressions(v)
-    const written = writtenLocal(s)
-    if (written !== undefined) mutate(written)
     recordNilEvidence(s)
     switch (s.kind) {
       case 'for-range':

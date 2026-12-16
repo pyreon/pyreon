@@ -18,11 +18,15 @@
 //
 // Every other write to a property or an element (through a parameter, a call's result, another local, an array
 // element, a loop variable, or after such a read) is named. Some of them are safe, and that is accepted: the rule
-// is what can be proven from the body alone. A write through a binding the body CAPTURES (a handler writing the
-// component's state or a hook's handle, such as `ref.current = v`) is not judged: the body cannot see the
-// component's other holders, and those handles are one shared value natively too.
+// is what can be proven from the body alone, and that includes every root the body does not declare (a parameter,
+// a module or component binding). The one exception is a native REFERENCE handle (`reference-handles.ts`: a binding
+// holding the result of a `@pyreon/*` call, such as `ref.current = v`), which is one shared value natively too. The
+// writes come from `write-sites.ts`, the list the `var` decision reads as well, so every `o.n++` in an initialiser,
+// an argument, a ternary or an expression-bodied closure is judged.
 
 import { childStatementLists } from './throw-lowering'
+import { chainRoot, expressionWrites, MUTATING_METHODS, statementWrites } from './write-sites'
+import type { WriteSite } from './write-sites'
 import type { ExprIR, StatementIR } from './types'
 
 type LetStatement = Extract<StatementIR, { kind: 'let' }>
@@ -36,14 +40,19 @@ type Write = Site & { root: string | undefined; display: string; containers: str
 type Read = Site & { path: string; returned?: boolean; onlyLoop?: number }
 
 /** Array methods that change the receiver in place. */
-const MUTATING_METHODS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin'])
 /** Methods whose result shares nothing with the receiver's elements (a primitive). */
 const PRIMITIVE_RESULT_METHODS = new Set(['join', 'includes', 'indexOf', 'lastIndexOf', 'toString', 'toFixed', 'toLocaleString'])
 /** What a spread or an unknown source stores: nothing below it is proven. */
 const UNKNOWN = Symbol('unknown')
 
 /** The warnings for `stmts` (a function or handler body): one per local, or root, written without proof of owning it. */
-export function aliasedValueLocalWarnings(stmts: readonly StatementIR[], params: ReadonlySet<string>): string[] {
+/** The roots a body does not declare that it may write: its parameters (judged), and native reference handles (not). */
+export interface OuterRoots {
+  readonly params: ReadonlySet<string>
+  readonly handles: ReadonlySet<string>
+}
+
+export function aliasedValueLocalWarnings(stmts: readonly StatementIR[], outer: OuterRoots): string[] {
   const scope = resolveScopes(stmts)
   const stored = new Map<string, (ExprIR | typeof UNKNOWN)[]>()
   const store = (path: string, value: ExprIR | typeof UNKNOWN): void => {
@@ -80,13 +89,16 @@ export function aliasedValueLocalWarnings(stmts: readonly StatementIR[], params:
         declLoops.set(declared, [...loops])
         declDepth.set(declared, depth)
       }
-      collectWrite(s, site(depth), { scope, params }, writes, store)
+      recordWrites(statementWrites(s), site(depth), { scope, outer }, writes, store)
       const returned = s.kind === 'return'
       readValues(
         s,
-        (path, closure) => reads.push({ ...site(closure ? depth + 1 : depth), path, returned: returned && !closure }),
-        (path) => reads.push({ ...site(depth), path, onlyLoop: loopSeq + 1 }),
-        (body) => walk(body, depth + 1),
+        {
+          use: (path, closure) => reads.push({ ...site(closure ? depth + 1 : depth), path, returned: returned && !closure }),
+          iterate: (path) => reads.push({ ...site(depth), path, onlyLoop: loopSeq + 1 }),
+          closureBody: (body) => walk(body, depth + 1),
+          closureExpr: (body) => recordWrites(expressionWrites(body), site(depth + 1), { scope, outer }, writes, store),
+        },
         scope.ids,
       )
       const isLoop = s.kind === 'for-of' || s.kind === 'for-range' || s.kind === 'while' || s.kind === 'do-while'
@@ -150,8 +162,8 @@ function freshArrayCall(e: ExprIR): boolean {
   const { object, property } = e.callee
   if (FRESH_ARRAY_METHODS.has(property)) return true
   if (property === 'from' && unwrap(object).kind === 'identifier' && (unwrap(object) as { name?: string }).name === 'Array') return true
-  // `.fill` returns its receiver.
-  if (property === 'fill') {
+  // `.fill`, `.sort`, `.reverse` and `.copyWithin` return their receiver.
+  if (property === 'fill' || property === 'sort' || property === 'reverse' || property === 'copyWithin') {
     const r = unwrap(object)
 
     return r.kind === 'array' || freshArrayCall(r)
@@ -261,6 +273,10 @@ function accessPath(e: ExprIR, ids: WeakMap<ExprIR, string>): string | undefined
 }
 
 /** How a written target reads in the warning: `o.inner.n`, `todos()[…].done`. */
+export function describeAccess(e: ExprIR): string {
+  return display(e)
+}
+
 function display(e: ExprIR): string {
   const x = unwrap(e)
   if (x.kind === 'identifier') return x.name
@@ -281,22 +297,25 @@ function containersOf(path: string, inclusive: boolean): string[] {
   return out
 }
 
-/** Records the statement's own write through a property or element, and the values it stores. */
-function collectWrite(
-  s: StatementIR,
+/** Records each write through a property or element (from `write-sites.ts`), and the values it stores. */
+function recordWrites(
+  ws: readonly WriteSite[],
   at: Site,
-  { scope, params }: { readonly scope: Scopes; readonly params: ReadonlySet<string> },
+  { scope, outer }: { readonly scope: Scopes; readonly outer: OuterRoots },
   writes: Write[],
   store: (path: string, value: ExprIR | typeof UNKNOWN) => void,
 ): void {
   const { ids } = scope
   const record = (target: ExprIR, inclusive: boolean): string | undefined => {
+    // A new array no one else holds (`xs.filter(f).sort(cmp)`, `[a, b].reverse()`) is its own only copy.
+    const direct = unwrap(target)
+    if (direct.kind === 'array' || freshArrayCall(direct)) return undefined
     const path = accessPath(target, ids)
-    // A binding the body captures (the component's state, a hook's handle, a module value) is not judged here: the
-    // body cannot see who else holds it. A parameter is: the caller keeps its own value natively.
-    let root = unwrap(target)
-    while (root.kind === 'member' || root.kind === 'index') root = unwrap(root.object)
-    if (root.kind === 'identifier' && scope.free.has(root) && !params.has(root.name)) return undefined
+    // A native REFERENCE handle the body captures (a hook's handle, `ref.current`, a signal or store) is one shared
+    // value natively too, so its writes are not judged. Every other root the body does not declare (a parameter, a
+    // module or component binding) is: the body cannot see who else holds it.
+    const root = chainRoot(target)
+    if (root.kind === 'identifier' && scope.free.has(root) && !outer.params.has(root.name) && outer.handles.has(root.name)) return undefined
     writes.push({
       ...at,
       root: path === undefined ? undefined : path.split(/[.[]/)[0],
@@ -306,48 +325,25 @@ function collectWrite(
 
     return path
   }
-  if (s.kind === 'assign') {
-    const t = unwrap(s.target)
-    if (t.kind === 'identifier') {
+  for (const w of ws) {
+    const t = unwrap(w.target)
+    if (w.kind === 'assign' && t.kind === 'identifier') {
       const id = ids.get(t)
-      if (id !== undefined) store(id, s.op === '=' ? s.value : UNKNOWN)
-      return
+      if (id !== undefined) store(id, w.op === '=' ? w.value : UNKNOWN)
+      continue
     }
-    if (t.kind !== 'member' && t.kind !== 'index') return
+    if (w.kind === 'mutator') {
+      const path = record(t, true)
+      if (path === undefined) continue
+      const { method, args } = w
+      const added = method === 'splice' ? args.slice(2) : method === 'push' || method === 'unshift' || method === 'fill' ? args.slice(0, method === 'fill' ? 1 : undefined) : []
+      for (const a of added) store(`${path}[]`, a.kind === 'spread' ? UNKNOWN : a)
+      continue
+    }
+    if (t.kind !== 'member' && t.kind !== 'index') continue
     const path = record(t, false)
-    if (path !== undefined) store(path, s.op === '=' ? s.value : UNKNOWN)
-
-    return
+    if (path !== undefined && w.kind === 'assign') store(path, w.op === '=' ? w.value : UNKNOWN)
   }
-  if (s.kind !== 'expr') return
-  const e = unwrap(s.expr)
-  if (e.kind === 'update') {
-    const arg = unwrap(e.argument)
-    if (arg.kind === 'member' || arg.kind === 'index') record(arg, false)
-
-    return
-  }
-  forEachMutatorCall(e, (receiver, method, args) => {
-    const path = record(receiver, true)
-    if (path === undefined) return
-    const added = method === 'splice' ? args.slice(2) : method === 'push' || method === 'unshift' || method === 'fill' ? args.slice(0, method === 'fill' ? 1 : undefined) : []
-    for (const a of added) store(`${path}[]`, a.kind === 'spread' ? UNKNOWN : a)
-  })
-}
-
-/** Each in-place array mutation in `e` (`xs.push(x)`, also inside an expression), with its receiver. */
-function forEachMutatorCall(e: unknown, visit: (receiver: ExprIR, method: string, args: ExprIR[]) => void): void {
-  if (Array.isArray(e)) {
-    for (const x of e) forEachMutatorCall(x, visit)
-    return
-  }
-  if (e === null || typeof e !== 'object') return
-  const node = e as ExprIR
-  if (node.kind === 'arrow') return
-  if (node.kind === 'call' && node.callee.kind === 'member' && typeof node.callee.property === 'string' && MUTATING_METHODS.has(node.callee.property)) {
-    visit(node.callee.object, node.callee.property, node.args)
-  }
-  for (const [k, v] of Object.entries(node)) if (k !== 'kind') forEachMutatorCall(v, visit)
 }
 
 const NESTED_STATEMENT_KEYS = new Set(['then', 'elseBody', 'body', 'cases', 'catchBody', 'finallyBody'])
@@ -358,13 +354,17 @@ const NESTED_STATEMENT_KEYS = new Set(['then', 'elseBody', 'body', 'cases', 'cat
  * receiver's elements (`xs.map(f)` hands them on) unless its result is a primitive. `closureBody` gets each
  * block-bodied closure's statements.
  */
-function readValues(
-  s: StatementIR,
-  use: (path: string, inClosure: boolean) => void,
-  iterate: (path: string) => void,
-  closureBody: (body: readonly StatementIR[]) => void,
-  ids: WeakMap<ExprIR, string>,
-): void {
+interface ReadSinks {
+  readonly use: (path: string, inClosure: boolean) => void
+  /** A `for … of` over the path. */
+  readonly iterate: (path: string) => void
+  /** A block-bodied closure's statements. */
+  readonly closureBody: (body: readonly StatementIR[]) => void
+  /** Every closure's expression body (its own writes are recorded one closure deeper). */
+  readonly closureExpr: (body: ExprIR) => void
+}
+
+function readValues(s: StatementIR, { use, iterate, closureBody, closureExpr }: ReadSinks, ids: WeakMap<ExprIR, string>): void {
   const visit = (n: unknown, inClosure: boolean): void => {
     if (Array.isArray(n)) {
       for (const x of n) visit(x, inClosure)
@@ -400,6 +400,7 @@ function readValues(
     }
     if (node.kind === 'arrow') {
       if (node.stmts !== undefined && node.stmts.length > 0) closureBody(node.stmts)
+      closureExpr(node.body)
       visit(node.body, true)
 
       return

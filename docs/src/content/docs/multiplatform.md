@@ -1540,8 +1540,10 @@ value of unknown type does not fit; an integer LITERAL fits a `Double` slot
 a `Double`, `return n` beside `return 0.5`), since neither target converts it;
 a `Double` never fits an `Int` slot; an empty `[]` fits any typed array. A
 helper whose returns do not all fit is dropped with its named warning; a nil
-local whose writes do not fit (including one only ever written `[]`) is
-warned by name; a property, element, `push` or argument edge whose two types
+local whose writes do not fit is
+warned by name, as is one whose only array write is `[]` (TypeScript narrows
+it to the array after `u = []`, Swift keeps the optional); a property,
+element, `push` or argument edge whose two types
 are both known and do not fit is warned by name (an edge with a type the
 compiler cannot decide, such as a struct it did not synthesise, is left to the
 toolchain). A helper is inferred only after every other helper it calls, so
@@ -1574,9 +1576,15 @@ including one through a parameter, a call's result, another binding, an array
 element or a loop variable, is warned by name. Some safe code is warned (a
 write after the array was passed to a helper that only reads it): take a copy
 for the call (`f([...xs])`) or build the value before handing it on. A write
-through a binding the body captures (a handler writing a hook's handle such as
-`ref.current = v`, or the component's state) is not judged, and a written
-local is a Swift `var`. A `beforeEach` guard that returns nothing (a bare
+anywhere counts: a statement, an initialiser (`const k = o.n++`), an argument,
+a ternary branch, or a closure (block or expression bodied); the same list of
+writes decides which locals are a Swift `var`. A root the body does not
+declare (a parameter, a module or component binding) is named too; only a
+native reference handle is not judged (a binding holding the result of a
+`@pyreon/*` call, such as `ref.current = v` on `useLatest(…)` or a flow
+handle), because natively it is one shared object as on the web. A `push` /
+`unshift` whose result is used (`const n = xs.push(x)`) is named: JavaScript
+returns the new length, neither target does. A `beforeEach` guard that returns nothing (a bare
 `return`, `return undefined`, or falling off the end) allows the navigation, as
 on the web; one that can return anything other than a boolean, including
 through a call to another helper, is dropped with its warning.

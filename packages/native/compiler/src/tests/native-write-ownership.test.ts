@@ -3,8 +3,10 @@
 // by a reviewer:
 //
 //   write shape:  `r.n = 5` · `r.inner.n = 5` · `r[0] = 5` · `r[0].n = 5` · `r.items.push(5)` · `r.n++`
+//   position:     a statement · an initialiser · an argument · a ternary branch · an expression-bodied closure · a
+//                 block-bodied closure (an assignment is a statement, so it takes the first and the last only)
 //   obtained:     a fresh literal · a parameter · a call's result · another local · an array's element · a spread copy
-//                 · a loop variable
+//                 · a module `const` · a module `let` · a loop variable
 //   read after:   through the root · a copy of the root taken before · the written container taken before · the root
 //                 stored in an array before · passed through a function before · read in a closure made before · a
 //                 copy taken in the same loop
@@ -117,7 +119,33 @@ const OBTAINED: readonly Obtained[] = [
     args: () => '',
     bind: (k, s) => `const src${k} = ${s.literal}; const r${k} = ${s.literal.startsWith('[') ? `[...src${k}]` : `{ ...src${k} }`}`,
   },
+  // A module binding: the body does not declare it, so the body cannot see who else holds it (a struct VALUE on iOS).
+  { id: 'module_const', decls: (k, s) => `const r${k}: ${s.type} = ${s.literal}`, params: () => '', args: () => '', bind: () => '' },
+  { id: 'module_let', decls: (k, s) => `let r${k}: ${s.type} = ${s.literal}`, params: () => '', args: () => '', bind: () => '' },
 ]
+
+/**
+ * Where the write sits. An assignment is a statement in PMTC (statement, or a block-bodied closure); an update or a
+ * mutating call is an expression and is crossed with every position: the `var` decision and the ownership check
+ * read one list of writes, so no position may be lowered without being judged.
+ */
+interface Position {
+  readonly id: string
+  readonly expressionOnly: boolean
+  readonly place: (k: number, write: string) => string
+}
+
+const POSITIONS: readonly Position[] = [
+  { id: 'statement', expressionOnly: false, place: (_k, w) => w },
+  { id: 'initialiser', expressionOnly: true, place: (k, w) => `const v${k} = ${w}; String(v${k})` },
+  { id: 'argument', expressionOnly: true, place: (_k, w) => `String(${w})` },
+  { id: 'ternary', expressionOnly: true, place: (k, w) => `[${k}].length > 0 ? ${w} : 0` },
+  { id: 'expr_closure', expressionOnly: true, place: (k, w) => `const w${k} = () => ${w}; w${k}()` },
+  { id: 'block_closure', expressionOnly: false, place: (k, w) => `const w${k} = () => { ${w} }; w${k}()` },
+]
+
+/** The shapes whose write is an expression (`r.n++`, `r.items.push(5)`). */
+const EXPRESSION_SHAPES = new Set(['push', 'update'])
 
 interface ReadAfter {
   readonly id: string
@@ -154,26 +182,33 @@ let k = 0
 const CELLS: Cell[] = []
 
 for (const s of SHAPES) {
+  for (const pos of POSITIONS) {
+  if (pos.expressionOnly && !EXPRESSION_SHAPES.has(s.id)) continue
   for (const o of OBTAINED) {
     for (const rd of READS) {
       const r = o.id === 'param' ? 'r' : `r${k}`
-      const name = `c_own_${s.id}_${o.id}_${rd.id}`
+      const name = `c_own_${s.id}_${pos.id}_${o.id}_${rd.id}`
       const decls = [o.decls(k, s), rd.decls?.(k, s) ?? ''].filter((d) => d !== '').join('\n')
       // The helper's own `r` (a parameter) is renamed per cell so a warning naming it is the cell's own.
       const params = o.params(s).replace(/^r:/, `r${k}:`)
       const root = o.id === 'param' ? `r${k}` : r
-      const body = [o.bind(k, s), rd.before(k, root, s), s.write(root), `return String(${rd.result(k, root, s)})`].filter((x) => x !== '').join('; ')
+      const body = [o.bind(k, s), rd.before(k, root, s), pos.place(k, s.write(root)), `return String(${rd.result(k, root, s)})`].filter((x) => x !== '').join('; ')
       CELLS.push({
         name,
         source: `${decls}\nfunction g${k}(${params}) { ${body} }\nexport function ${name}(): string { return g${k}(${o.args(s)}) }`,
-        own: [`g${k}`, `r${k}`, `c${k}`, `src${k}`, `arr${k}`, `box${k}`, `mk${k}`, `keep${k}`, `get${k}`],
+        own: [`g${k}`, `r${k}`, `c${k}`, `src${k}`, `arr${k}`, `box${k}`, `mk${k}`, `keep${k}`, `get${k}`, `v${k}`, `w${k}`],
         // A spread copy is a fresh container itself: a write to its own slots is proven, one through a part it
         // copied is not.
-        proven: (o.id === 'fresh' || (o.id === 'spread' && ['prop', 'elem', 'update'].includes(s.id))) && (rd.id === 'root' || rd.id === 'closure'),
+        // A `push` whose result is used is named on its own (JS returns the new length, neither target does).
+        proven:
+          (o.id === 'fresh' || (o.id === 'spread' && ['prop', 'elem', 'update'].includes(s.id))) &&
+          (rd.id === 'root' || rd.id === 'closure') &&
+          !(s.id === 'push' && ['initialiser', 'argument', 'ternary'].includes(pos.id)),
         fresh: o.id === 'fresh',
       })
       k++
     }
+  }
   }
 }
 
@@ -214,10 +249,17 @@ for (const [name, body, ids, proven] of EXTRA) {
   CELLS.push({ name, source: `function ${g}() { ${body} }\nexport function ${name}(): string { return ${g}() }`, own: [g, ...ids], proven, fresh: proven })
 }
 
-function excused(cell: Cell, target: 'swift' | 'kotlin'): boolean {
-  const { warnings } = emitCorpus(cell.source, target)
+const excusedCache = new Map<string, boolean>()
 
-  return warnings.some((w) => cell.own.some((id) => new RegExp(`\\b${id}\\b`).test(w)))
+function excused(cell: Cell, target: 'swift' | 'kotlin'): boolean {
+  const key = `${target}:${cell.name}`
+  const hit = excusedCache.get(key)
+  if (hit !== undefined) return hit
+  const { warnings } = emitCorpus(cell.source, target)
+  const out = warnings.some((w) => cell.own.some((id) => new RegExp(`\\b${id}\\b`).test(w)))
+  excusedCache.set(key, out)
+
+  return out
 }
 
 describe('a write through a property or an element: the web result, or a warning naming it', () => {

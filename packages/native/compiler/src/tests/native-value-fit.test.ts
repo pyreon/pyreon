@@ -136,7 +136,8 @@ for (const e of EDGES) {
         name,
         source: `${e.helper(k, v, s)}\nexport function ${name}(): string { return ${s.show(`g${k}(0)`, nil)} + ',' + ${s.show(`g${k}(2)`, nil)} }`,
         own: [`g${k}`, `h${k}`, `u${k}`, `o${k}`, `xs${k}`, `x${k}`],
-        own_kind: v.kind === s.id || (v.kind === 'arr' && s.id === 'arr'),
+        // `u = []` types no nil local (TypeScript narrows `u` after it, Swift keeps the optional): it is named.
+        own_kind: (v.kind === s.id || (v.kind === 'arr' && s.id === 'arr')) && !(e.id === 'nil_local' && v.id === 'ea'),
       })
       k++
     }
