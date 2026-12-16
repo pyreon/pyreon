@@ -1,6 +1,6 @@
 import type { Rule, VisitorCallbacks } from '../../types'
 import { getSpan, isCallTo } from '../../utils/ast'
-import { isTestFile } from '../../utils/file-roles'
+import { isClientOnlyPath, isTestFile } from '../../utils/file-roles'
 import { collectEventOnlyFunctions } from '../../utils/deferred-callbacks'
 import { BROWSER_GLOBALS } from '../../utils/imports'
 
@@ -24,6 +24,12 @@ export const noWindowInSsr: Rule = {
     // SSR/env rule (prefer-isserver, no-private-env-in-client, …). Pre-fix this
     // rule was the odd one out and produced ~60% of its findings inside specs.
     if (isTestFile(context.getFilePath())) return {}
+    // A file whose name marks it client-only (`entry-client.ts`, `*.client.ts`,
+    // `*-client.ts`) is never part of the server render, and a client entry
+    // has to read `location` / `document` at top level (#5181). Only the NAME
+    // counts: an `island(` call or an `@pyreon/server/client` import also
+    // appears in code the server renders.
+    if (isClientOnlyPath(context.getFilePath())) return {}
 
     let safeDepth = 0
     let typeofGuardDepth = 0
@@ -99,6 +105,7 @@ export const noWindowInSsr: Rule = {
       const obj = node.object
       if (obj?.type === 'ThisExpression') return `this.${node.property.name}`
       if (obj?.type === 'Identifier') return `${obj.name}.${node.property.name}`
+
       return null
     }
     /**
@@ -124,6 +131,7 @@ export const noWindowInSsr: Rule = {
       // Bare `typeof X` as a truthiness flag (rare) — string is truthy, so
       // it behaves like the positive form.
       if (expr.type === 'UnaryExpression' && expr.operator === 'typeof') return 'positive'
+
       return null
     }
     /**
@@ -147,6 +155,7 @@ export const noWindowInSsr: Rule = {
       if (test.type === 'LogicalExpression' && test.operator === '&&') {
         return testIsMemberTypeofGuard(test.left) || testIsMemberTypeofGuard(test.right)
       }
+
       return false
     }
     /**
@@ -166,6 +175,7 @@ export const noWindowInSsr: Rule = {
         const negKey = memberPathKey(test.argument)
         if (negKey && memberCapturedTypeof.get(negKey) === 'positive') return true
       }
+
       return false
     }
     function isPositiveTypeofCheck(expr: any): boolean {
@@ -198,6 +208,7 @@ export const noWindowInSsr: Rule = {
         return true
       // Bare `typeof X` as truthiness check (rare).
       if (expr.type === 'UnaryExpression' && expr.operator === 'typeof') return true
+
       return false
     }
     /** Used by VariableDeclaration to decide whether to bind a const. */
@@ -226,6 +237,7 @@ export const noWindowInSsr: Rule = {
         return isTypeofCheckForBinding(expr.test)
       }
       if (expr.type === 'Identifier' && typeofBoundConsts.has(expr.name)) return true
+
       return false
     }
     /**
@@ -265,6 +277,7 @@ export const noWindowInSsr: Rule = {
       if (test.type === 'LogicalExpression' && test.operator === '&&') {
         return testIsTypeofGuard(test.left) || testIsTypeofGuard(test.right)
       }
+
       return false
     }
     // Functions whose body is `return <typeof check expr>` — invoked as
@@ -289,6 +302,7 @@ export const noWindowInSsr: Rule = {
       if (stmts.length !== 1) return false
       const stmt = stmts[0]
       if (stmt?.type !== 'ReturnStatement') return false
+
       return isReturnedTypeofExpr(stmt.argument)
     }
     function isReturnedTypeofExpr(expr: any): boolean {
@@ -302,6 +316,7 @@ export const noWindowInSsr: Rule = {
       }
       // Identifier reference to a previously-bound typeof const.
       if (expr.type === 'Identifier' && typeofBoundConsts.has(expr.name)) return true
+
       return false
     }
 
@@ -362,6 +377,7 @@ export const noWindowInSsr: Rule = {
       if (test.type === 'LogicalExpression' && test.operator === '||') {
         return isNegatedTypeofExpr(test.left) || isNegatedTypeofExpr(test.right)
       }
+
       return false
     }
     function isEarlyReturnTypeofGuard(stmt: any): boolean {
@@ -392,6 +408,7 @@ export const noWindowInSsr: Rule = {
       if (isTerminator(c)) return true
       if (c?.type === 'BlockStatement' && c.body.length >= 1 && isTerminator(c.body.at(-1)))
         return true
+
       return false
     }
     // Per-function counter of how many typeofGuardDepth bumps were
@@ -438,12 +455,14 @@ export const noWindowInSsr: Rule = {
           }
       }
       for (const p of params ?? []) walk(p)
+
       return names
     }
     function isNameShadowed(name: string): boolean {
       for (let i = shadowedNamesStack.length - 1; i >= 0; i--) {
         if (shadowedNamesStack[i]!.has(name)) return true
       }
+
       return false
     }
     // Functions that only ever run in response to a browser event — JSX
@@ -777,6 +796,7 @@ export const noWindowInSsr: Rule = {
         })
       },
     }
+
     return callbacks
   },
 }
