@@ -297,7 +297,7 @@
   "rival": "vs i18next 26.5.11 · bun/JavaScriptCore, one process per operation and library",
   "run": "overnight run, one run",
   "h": "`t()` 12× faster than i18next.",
-  "p": "Every label calls `t()`, so the lookup cost is paid on every screen. i18next runs with `escapeValue: false`, its faster path, so both sides return the same raw string. The record lists no loss and no tie for i18n. The date row compares different default styles, so read it as indicative.",
+  "p": "Every label calls `t()`, so the lookup cost is paid on every screen. i18next runs with `escapeValue: false`, its faster path, so both sides return the same raw string. i18next is the library whose format this package reads, not the fastest rival: compiled Paraglide ties a plain lookup and is about 1.9× ahead on interpolation (one run). The date row compares different default styles, so read it as indicative.",
   "rows": [
    {
     "op": "`t()` lookup",

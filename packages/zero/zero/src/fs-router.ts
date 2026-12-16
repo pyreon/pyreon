@@ -745,6 +745,23 @@ export function generateRouteModuleFromRoutes(
   const emitServerLoaders = options?.serverLoaders ?? false
   const emitHmrIds = options?.hmrIds ?? true
 
+  // A route module's top-level code is startup code even when the first
+  // request that reaches the route is what loads it (a guard or loader runs
+  // BEFORE the lazy component, and on Node a module first imported during a
+  // request evaluates in that request's async context). So in the SERVER
+  // graph every dynamic import of a route module loads outside the request
+  // (`__PYREON_LOAD_OUTSIDE_REQUEST__`, published by @pyreon/runtime-server),
+  // while the guard / loader CALL stays in it. The import stays a literal
+  // `import("…")`, so chunking is unchanged; the client graph emits the plain
+  // import (no bytes).
+  let needsLoadOutside = false
+  const dynImport = (fullPath: string): string => {
+    if (!emitServerLoaders) return `import(${jsStringLiteral(fullPath)})`
+    needsLoadOutside = true
+
+    return `__pyreonLoadOutside(() => import(${jsStringLiteral(fullPath)}))`
+  }
+
   // Track whether we need lazy() at all (omitted in static-only mode and
   // when there are no routes that use it).
   let needsLazyImport = false
@@ -795,7 +812,7 @@ export function generateRouteModuleFromRoutes(
     const optsStr = opts.length > 0 ? `, { ${opts.join(', ')} }` : ''
     // jsStringLiteral for safe-embed — matches the `hmrId` line above.
     imports.push(
-      `const ${name} = lazy(${loaderExpr ?? `() => import(${jsStringLiteral(fullPath)})`}${optsStr})`,
+      `const ${name} = lazy(${loaderExpr ?? `() => ${dynImport(fullPath)}`}${optsStr})`,
     )
 
     return name
@@ -986,10 +1003,10 @@ export function generateRouteModuleFromRoutes(
           modLoader = `_ml${n}`
           imports.push(`let ${modCell}, ${modCell}_pending = 0`)
           imports.push(
-            `const ${modLoader} = () => import(${jsStringLiteral(fullPath)}).then((m) => (${modCell} = m))`,
+            `const ${modLoader} = () => ${dynImport(fullPath)}.then((m) => (${modCell} = m))`,
           )
         }
-        const dyn = modLoader ? `${modLoader}()` : `import(${jsStringLiteral(fullPath)})`
+        const dyn = modLoader ? `${modLoader}()` : dynImport(fullPath)
         const comp = nextLazy(page.filePath, loadingName, errorName, modLoader)
         props.push(`${indent}  component: ${comp}`)
         if (exp.hasLoader) {
@@ -1022,7 +1039,7 @@ export function generateRouteModuleFromRoutes(
           // whole route module into the main chunk — the route lost code
           // splitting and every fresh build printed INEFFECTIVE_DYNAMIC_IMPORT.
           props.push(
-            `${indent}  getStaticPaths: (...args) => import(${jsStringLiteral(fullPath)}).then((m) => m.getStaticPaths(...args))`,
+            `${indent}  getStaticPaths: (...args) => ${dynImport(fullPath)}.then((m) => m.getStaticPaths(...args))`,
           )
         }
         emitInlineMeta(exp, props, indent)
@@ -1031,7 +1048,7 @@ export function generateRouteModuleFromRoutes(
           // thunk through `lazy()` so the router resolves it like any
           // other lazy component when an error fires.
           const errorRef = exp.hasError
-            ? `lazy(() => import(${jsStringLiteral(fullPath)}).then((m) => ({ default: m.error })))`
+            ? `lazy(() => ${dynImport(fullPath)}.then((m) => ({ default: m.error })))`
             : errorName
           if (exp.hasError) needsLazyImport = true
           props.push(`${indent}  errorComponent: ${errorRef}`)
@@ -1086,7 +1103,7 @@ export function generateRouteModuleFromRoutes(
       else if (useStaticOnly) ref = nextImport(page.filePath, 'validateSearch')
       else {
         needsLazyValidateSearch = true
-        ref = `lazyValidateSearch(() => import(${jsStringLiteral(`${routesDir}/${page.filePath}`)}).then((m) => m.validateSearch))`
+        ref = `lazyValidateSearch(() => ${dynImport(`${routesDir}/${page.filePath}`)}.then((m) => m.validateSearch))`
       }
       props.push(`${indent}  validateSearch: ${ref}`)
     }
@@ -1099,7 +1116,7 @@ export function generateRouteModuleFromRoutes(
     // server module graph (SSG sub-build + SSR bundle), as a lazy getter so
     // it never pulls the route module eagerly and never reaches the client.
     if (exp.hasOg && emitServerLoaders) {
-      props.push(`${indent}  og: () => import(${jsStringLiteral(`${routesDir}/${page.filePath}`)}).then((m) => m.og)`)
+      props.push(`${indent}  og: () => ${dynImport(`${routesDir}/${page.filePath}`)}.then((m) => m.og)`)
     }
 
     // Phase 5 — server loaders (uniform across every emission branch).
@@ -1231,6 +1248,15 @@ export function generateRouteModuleFromRoutes(
   if (routerImports.length > 0) lines.push(`import { ${routerImports.join(', ')} } from "@pyreon/router"`, '')
   if (needsServerData) lines.push('const __serverData = serverData()', '')
   lines.push(...imports, '')
+  if (needsLoadOutside) {
+    lines.push(
+      `function __pyreonLoadOutside(load) {`,
+      `  const out = globalThis.__PYREON_LOAD_OUTSIDE_REQUEST__`,
+      `  return typeof out === "function" ? out(load) : load()`,
+      `}`,
+      '',
+    )
+  }
 
   lines.push(
     // Filter out undefined properties at runtime

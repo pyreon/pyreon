@@ -175,8 +175,9 @@ export async function runServerLoaders(
   }
   // The guards' step, called synchronously after `createRouter` so `from`
   // reaches the guards. The initial pipeline first PREPARES the route (loads
-  // its lazy `validateSearch`), then runs middleware and guards, so they and
-  // the loaders below see the same validated search. Its outcome is decided
+  // its lazy `validateSearch`), then runs middleware and guards, so the guards
+  // see the validated search (the loaders below read the raw `query`:
+  // `LoaderContext` has no `search`). Its outcome is decided
   // HERE, where it was caught: a throw from the preparation, a guard or route
   // middleware is never confused with a loader's.
   let approved: boolean

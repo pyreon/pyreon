@@ -288,6 +288,25 @@ export const GET = ({ request }: { request: Request }) =>
       seeAlso: ['createHandler'],
     },
     {
+      name: 'currentRequest',
+      kind: 'function',
+      signature: 'currentRequest(): Request | undefined',
+      summary:
+        'The incoming `Request` of the server request the calling code runs in, or `undefined` outside one (the browser, a script, an SSG build, a bare `renderToString`). Request-scoped: read from the request\'s async context, never a module slot, so concurrent requests each see their own. Defined in middleware, API routes, server actions, loaders and the page render under `createHandler` and `@pyreon/zero`; a custom server passes the request to `runWithRequestContext(fn, { request })` or `renderPage`. Read during a page render it makes the response per-visitor (no shared-cache permission; ISR neither stores nor serves it), because a page built from what the visitor sent is that visitor\'s. `useCookie` (`@pyreon/storage`) reads cookies through it on the server. Server-only.',
+      example: `import { currentRequest } from '@pyreon/server'
+
+function Greeting() {
+  const lang = currentRequest()?.headers.get('accept-language') ?? 'en'
+  return <p>{lang}</p>
+}`,
+      mistakes: [
+        'Copying the request (or a header) into a module variable to read later — that slot is shared by every request in flight; call `currentRequest()` where you need it',
+        'Reading it in a page that should be ISR-cached — the page becomes per-visitor and is rendered for every request; keep a cached page independent of the visitor and render visitor data on the client',
+        'Importing it into client code — it is server-only (`@pyreon/server`); in the browser there is no server request',
+      ],
+      seeAlso: ['createHandler', 'renderPage'],
+    },
+    {
       name: 'remoteAddress',
       kind: 'function',
       signature: 'remoteAddress(request: Request): string | undefined',

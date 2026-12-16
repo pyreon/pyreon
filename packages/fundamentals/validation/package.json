@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/validation",
-  "version": "0.56.0",
+  "version": "0.57.0",
   "description": "Schema validation adapters for Pyreon forms (Zod, Valibot, ArkType)",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/fundamentals/validation#readme",
@@ -81,8 +81,8 @@
     "@pyreon/store": "workspace:^",
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
-    "arktype": "^2.2.9",
-    "valibot": "^1.5.0",
+    "arktype": "^3.0.4",
+    "valibot": "^1.6.0",
     "zod": "^4.6.7"
   },
   "engines": {

@@ -56,12 +56,47 @@ export type ErrorHandler = (ctx: ErrorContext) => void
 // prevented at the bundler layer (`@pyreon/vite-plugin` injects
 // `resolve.dedupe`) and detected at the runtime layer (every package
 // calls `registerSingleton` at module load).
-let _errorHandlers: ErrorHandler[] = []
+//
+// One RECORD per registration, removed by record identity (never by handler
+// identity: the same function registered at startup and again during a
+// request is two registrations, and ending the request removes only its own).
+// `request` is the server request the registration was made in (its identity,
+// shared by every frame of that request: middleware, the page render, a
+// streamed body), or `undefined` outside any request (startup, the browser).
+interface RequestGroup {
+  onEnd(fn: () => void): void
+}
+
+interface Registration {
+  readonly handler: ErrorHandler
+  readonly request: RequestGroup | undefined
+}
+
+let _errorHandlers: Registration[] = []
+
+/**
+ * The active server request's identity, published by `@pyreon/runtime-server`
+ * (`undefined` in a browser or outside a request). `typeof`, not truthiness:
+ * page markup can make a `__PYREON_*` global an element.
+ */
+function activeRequest(): RequestGroup | undefined {
+  const read: unknown = (globalThis as { __PYREON_REQUEST_GROUP__?: unknown }).__PYREON_REQUEST_GROUP__
+
+  return typeof read === 'function' ? (read as () => RequestGroup | undefined)() : undefined
+}
 
 /**
  * Register a global error handler. Called whenever a component throws in any
  * lifecycle phase, OR an effect throws in `@pyreon/reactivity`. Returns an
  * unregister function.
+ *
+ * On a server, a handler registered DURING a request (in middleware, a
+ * component or a loader) belongs to that request: it receives only that
+ * request's errors (middleware's, the page render's, a streamed body's) and is
+ * removed when the request's last part ends (#5070). One registered outside
+ * any request (at startup, in the browser) receives every error and stays
+ * until its unregister function is called. A module's top-level code runs
+ * outside any request even when a request first loads it.
  *
  * Also installs a `globalThis.__pyreon_report_error__` bridge so the
  * reactivity package (which can't depend on core) can forward effect errors
@@ -69,11 +104,18 @@ let _errorHandlers: ErrorHandler[] = []
  * disconnected — Sentry/Datadog wiring missed effect-thrown errors.
  */
 export function registerErrorHandler(handler: ErrorHandler): () => void {
-  _errorHandlers.push(handler)
+  const request = activeRequest()
+  const record: Registration = { handler, request }
+  _errorHandlers = [..._errorHandlers, record]
   _installReactivityBridge()
-  return () => {
-    _errorHandlers = _errorHandlers.filter((h) => h !== handler)
+  const unregister = (): void => {
+    _errorHandlers = _errorHandlers.filter((r) => r !== record)
   }
+  // Ends with its request (at once when the request already ended: a timer
+  // after the response), so it never stays process-wide.
+  request?.onEnd(unregister)
+
+  return unregister
 }
 
 /**
@@ -95,9 +137,12 @@ export function reportError(ctx: ErrorContext): void {
       // Trace capture is diagnostic — never let it swallow the real error.
     }
   }
-  for (const h of _errorHandlers) {
+  // A request's own handlers hear only that request's errors.
+  const request = _errorHandlers.some((r) => r.request !== undefined) ? activeRequest() : undefined
+  for (const r of _errorHandlers) {
+    if (r.request !== undefined && r.request !== request) continue
     try {
-      h(ctx)
+      r.handler(ctx)
     } catch {
       // handler errors must never propagate back into the framework
     }
@@ -112,10 +157,14 @@ export function reportError(ctx: ErrorContext): void {
 interface PyreonErrorBridge {
   __pyreon_report_error__?: (err: unknown, phase: 'effect') => void
 }
+
 const _bridgeHost = globalThis as PyreonErrorBridge
 
 function _installReactivityBridge(): void {
-  if (_bridgeHost.__pyreon_report_error__) return
+  // `typeof`, not truthiness: in a browser an element with
+  // `id="__pyreon_report_error__"` is a truthy named global, which must not
+  // stand in for the bridge (it would never be installed).
+  if (typeof _bridgeHost.__pyreon_report_error__ === 'function') return
   _bridgeHost.__pyreon_report_error__ = (err, phase) => {
     reportError({ component: 'Effect', phase, error: err, timestamp: Date.now() })
   }

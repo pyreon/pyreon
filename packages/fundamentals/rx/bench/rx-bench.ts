@@ -43,7 +43,7 @@
  * ── OBJECTIVITY CONTRACT (same discipline as the other fundamentals benches) ──
  *  - NODE_ENV=production, forced BEFORE any library loads (dev reactive-
  *    devtools registries dominate otherwise).
- *  - Solid imported from its BROWSER build (`solid-js/dist/solid.js`) — the
+ *  - Solid imported from its BROWSER build (`solid-js-2/dist/solid.js`, Solid 2 under the alias the row board uses) — the
  *    bare `solid-js` specifier resolves to the inert SSR stub.
  *  - CORRECTNESS GATE: every impl must produce the SAME derived result AND
  *    rx.pipe must equal the naive rx chain (else the count comparison is moot).
@@ -84,7 +84,8 @@ import {
   createMemo as solidMemo,
   createRoot as solidRoot,
   createSignal as solidSignal,
-} from 'solid-js/dist/solid.js'
+  flush as solidFlush,
+} from '../node_modules/solid-js-2/dist/solid.js'
 import { filter, groupBy, map, pipe, sortBy, sum } from '../src/index'
 import { cpus as benchCpus, loadavg as benchLoadavg } from 'node:os'
 
@@ -134,10 +135,31 @@ const PRED = (r: Row) => r.value > 500
 const MAPFN = (r: Row) => r.value
 const KEY = (r: Row) => r.value
 
+// The same loops `src/` uses, for every arm that writes its own derivation. With `filter`/`map`/`reduce` there, the rows
+// compared JavaScriptCore's callback inlining with a loop, not one library with another.
+const filterRows = (a: Row[]): Row[] => {
+  const out: Row[] = []
+  for (let i = 0; i < a.length; i++) if (i in a && PRED(a[i] as Row)) out.push(a[i] as Row)
+  return out
+}
+const mapRows = (a: Row[]): number[] => {
+  const out = new Array<number>(a.length)
+  for (let i = 0; i < a.length; i++) if (i in a) out[i] = MAPFN(a[i] as Row)
+  return out
+}
+const sumRows = (a: Row[]): number => {
+  let acc = 0
+  for (let i = 0; i < a.length; i++) if (i in a) acc += Number(MAPFN(a[i] as Row))
+  return acc
+}
+
 type Impl = 'native' | 'computed' | 'rx' | 'solid' | 'rxjs'
 const IMPLS: Impl[] = ['native', 'computed', 'rx', 'solid', 'rxjs']
 
 // Each op builds ONE thunk for ONE impl — the child only ever warms that path.
+/** The value the last timed call derived. Storing it keeps the work alive, and the gate compares it across arms. */
+let last: unknown
+
 function buildThunk(op: string, impl: Impl): () => void {
   let flip = false
   const nextData = () => {
@@ -146,13 +168,13 @@ function buildThunk(op: string, impl: Impl): () => void {
   }
 
   if (op === 'filter') {
-    if (impl === 'native') return () => (sink += nextData().filter(PRED).length)
+    if (impl === 'native') return () => (sink += (last = filterRows(nextData())).length)
     if (impl === 'computed') {
       const src = signal(DATA_A)
-      const c = computed(() => src().filter(PRED))
+      const c = computed(() => filterRows(src()))
       return () => {
         src.set(nextData())
-        sink += c().length
+        sink += (last = c()).length
       }
     }
     if (impl === 'rx') {
@@ -160,36 +182,37 @@ function buildThunk(op: string, impl: Impl): () => void {
       const d = filter(src, PRED)
       return () => {
         src.set(nextData())
-        sink += d().length
+        sink += (last = d()).length
       }
     }
     if (impl === 'solid') {
       return solidRoot(() => {
         const [get, set] = solidSignal(DATA_A)
-        const m = solidMemo(() => get().filter(PRED))
+        const m = solidMemo(() => filterRows(get()))
         return () => {
           set(nextData())
-          sink += m().length
+          solidFlush() // Solid 2 queues a write until flush(): without it the memo returns its old value untouched
+          sink += (last = m()).length
         }
       })
     }
     const subj = new BehaviorSubject(DATA_A)
     let latest: Row[] = DATA_A
-    subj.pipe(rxMap((a) => a.filter(PRED))).subscribe((v) => (latest = v))
+    subj.pipe(rxMap(filterRows)).subscribe((v) => (latest = v))
     return () => {
       subj.next(nextData())
-      sink += latest.length
+      sink += (last = latest).length
     }
   }
 
   if (op === 'map') {
-    if (impl === 'native') return () => (sink += nextData().map(MAPFN).length)
+    if (impl === 'native') return () => (sink += (last = mapRows(nextData())).length)
     if (impl === 'computed') {
       const src = signal(DATA_A)
-      const c = computed(() => src().map(MAPFN))
+      const c = computed(() => mapRows(src()))
       return () => {
         src.set(nextData())
-        sink += c().length
+        sink += (last = c()).length
       }
     }
     if (impl === 'rx') {
@@ -197,37 +220,38 @@ function buildThunk(op: string, impl: Impl): () => void {
       const d = map(src, MAPFN)
       return () => {
         src.set(nextData())
-        sink += d().length
+        sink += (last = d()).length
       }
     }
     if (impl === 'solid') {
       return solidRoot(() => {
         const [get, set] = solidSignal(DATA_A)
-        const m = solidMemo(() => get().map(MAPFN))
+        const m = solidMemo(() => mapRows(get()))
         return () => {
           set(nextData())
-          sink += m().length
+          solidFlush() // Solid 2 queues a write until flush(): without it the memo returns its old value untouched
+          sink += (last = m()).length
         }
       })
     }
     const subj = new BehaviorSubject(DATA_A)
     let latest: number[] = []
-    subj.pipe(rxMap((a) => a.map(MAPFN))).subscribe((v) => (latest = v))
+    subj.pipe(rxMap(mapRows)).subscribe((v) => (latest = v))
     return () => {
       subj.next(nextData())
-      sink += latest.length
+      sink += (last = latest).length
     }
   }
 
   if (op === 'sortBy') {
     const nat = (a: Row[]) => [...a].sort((x, y) => KEY(x) - KEY(y))
-    if (impl === 'native') return () => (sink += nat(nextData()).length)
+    if (impl === 'native') return () => (sink += (last = nat(nextData())).length)
     if (impl === 'computed') {
       const src = signal(DATA_A)
       const c = computed(() => nat(src()))
       return () => {
         src.set(nextData())
-        sink += c().length
+        sink += (last = c()).length
       }
     }
     if (impl === 'rx') {
@@ -235,7 +259,7 @@ function buildThunk(op: string, impl: Impl): () => void {
       const d = sortBy(src, KEY)
       return () => {
         src.set(nextData())
-        sink += d().length
+        sink += (last = d()).length
       }
     }
     if (impl === 'solid') {
@@ -244,7 +268,8 @@ function buildThunk(op: string, impl: Impl): () => void {
         const m = solidMemo(() => nat(get()))
         return () => {
           set(nextData())
-          sink += m().length
+          solidFlush() // Solid 2 queues a write until flush(): without it the memo returns its old value untouched
+          sink += (last = m()).length
         }
       })
     }
@@ -253,7 +278,7 @@ function buildThunk(op: string, impl: Impl): () => void {
     subj.pipe(rxMap(nat)).subscribe((v) => (latest = v))
     return () => {
       subj.next(nextData())
-      sink += latest.length
+      sink += (last = latest).length
     }
   }
 
@@ -263,13 +288,13 @@ function buildThunk(op: string, impl: Impl): () => void {
       for (const r of a) (g[r.category] ??= []).push(r)
       return g
     }
-    if (impl === 'native') return () => (sink += Object.keys(nat(nextData())).length)
+    if (impl === 'native') return () => (sink += Object.keys((last = nat(nextData())) as object).length)
     if (impl === 'computed') {
       const src = signal(DATA_A)
       const c = computed(() => nat(src()))
       return () => {
         src.set(nextData())
-        sink += Object.keys(c()).length
+        sink += Object.keys((last = c()) as object).length
       }
     }
     if (impl === 'rx') {
@@ -277,7 +302,7 @@ function buildThunk(op: string, impl: Impl): () => void {
       const d = groupBy(src, (r: Row) => r.category)
       return () => {
         src.set(nextData())
-        sink += Object.keys(d()).length
+        sink += Object.keys((last = d()) as object).length
       }
     }
     if (impl === 'solid') {
@@ -286,7 +311,8 @@ function buildThunk(op: string, impl: Impl): () => void {
         const m = solidMemo(() => nat(get()))
         return () => {
           set(nextData())
-          sink += Object.keys(m()).length
+          solidFlush() // Solid 2 queues a write until flush(): without it the memo returns its old value untouched
+          sink += Object.keys((last = m()) as object).length
         }
       })
     }
@@ -295,19 +321,19 @@ function buildThunk(op: string, impl: Impl): () => void {
     subj.pipe(rxMap(nat)).subscribe((v) => (latest = v))
     return () => {
       subj.next(nextData())
-      sink += Object.keys(latest).length
+      sink += Object.keys((last = latest) as object).length
     }
   }
 
   if (op === 'sum') {
-    const nat = (a: Row[]) => a.reduce((s, r) => s + MAPFN(r), 0)
-    if (impl === 'native') return () => (sink += nat(nextData()))
+    const nat = sumRows
+    if (impl === 'native') return () => (sink += (last = nat(nextData())))
     if (impl === 'computed') {
       const src = signal(DATA_A)
       const c = computed(() => nat(src()))
       return () => {
         src.set(nextData())
-        sink += c()
+        sink += (last = c())
       }
     }
     if (impl === 'rx') {
@@ -315,7 +341,7 @@ function buildThunk(op: string, impl: Impl): () => void {
       const d = sum(src, MAPFN)
       return () => {
         src.set(nextData())
-        sink += d()
+        sink += (last = d())
       }
     }
     if (impl === 'solid') {
@@ -324,7 +350,8 @@ function buildThunk(op: string, impl: Impl): () => void {
         const m = solidMemo(() => nat(get()))
         return () => {
           set(nextData())
-          sink += m()
+          solidFlush() // Solid 2 queues a write until flush(): without it the memo returns its old value untouched
+          sink += (last = m())
         }
       })
     }
@@ -333,7 +360,7 @@ function buildThunk(op: string, impl: Impl): () => void {
     subj.pipe(rxMap(nat)).subscribe((v) => (latest = v))
     return () => {
       subj.next(nextData())
-      sink += latest
+      sink += (last = latest)
     }
   }
 
@@ -343,13 +370,13 @@ function buildThunk(op: string, impl: Impl): () => void {
       .filter((r) => r.value > 200)
       .map((r) => ({ ...r, v2: r.value * 2 }))
       .sort((x, y) => x.v2 - y.v2)
-  if (impl === 'native') return () => (sink += nat(nextData()).length)
+  if (impl === 'native') return () => (sink += (last = nat(nextData())).length)
   if (impl === 'computed') {
     const src = signal(DATA_A)
     const c = computed(() => nat(src()))
     return () => {
       src.set(nextData())
-      sink += c().length
+      sink += (last = c()).length
     }
   }
   if (impl === 'rx') {
@@ -367,7 +394,7 @@ function buildThunk(op: string, impl: Impl): () => void {
     )
     return () => {
       src.set(nextData())
-      sink += (d() as unknown[]).length
+      sink += (last = d() as unknown[]).length
     }
   }
   if (impl === 'solid') {
@@ -376,7 +403,8 @@ function buildThunk(op: string, impl: Impl): () => void {
       const m = solidMemo(() => nat(get()))
       return () => {
         set(nextData())
-        sink += m().length
+        solidFlush() // Solid 2 queues a write until flush(): without it the memo returns its old value untouched
+        sink += (last = m()).length
       }
     })
   }
@@ -385,7 +413,7 @@ function buildThunk(op: string, impl: Impl): () => void {
   subj.pipe(rxMap(nat)).subscribe((v) => (latest = v))
   return () => {
     subj.next(nextData())
-    sink += latest.length
+    sink += (last = latest).length
   }
 }
 
@@ -496,6 +524,33 @@ function eq(a: unknown, b: unknown): boolean {
     return v
   })
   if (!eq(solidCheck, DATA_A.filter(PRED))) throw new Error('[correctness] solid filter')
+  // …and re-derives after a write (Solid 2 only does so once the write is flushed; an arm that skipped the flush
+  // would time a cached read).
+  const solidAfterWrite = solidRoot((dispose) => {
+    const [get, set] = solidSignal(DATA_A)
+    const m = solidMemo(() => get().filter(PRED))
+    m()
+    set(DATA_B)
+    solidFlush()
+    const v = m()
+    dispose()
+    return v
+  })
+  if (!eq(solidAfterWrite, DATA_B.filter(PRED))) throw new Error('[correctness] solid filter after a write')
+
+  // Every arm of every op, after a write: the value it derives must equal the hand-written one.
+  for (const op of OP_ORDER) {
+    for (let write = 0; write < 2; write++) {
+      let want: string | undefined
+      for (const impl of IMPLS) {
+        const thunk = buildThunk(opKey(op), impl)
+        for (let i = 0; i <= write; i++) thunk()
+        const got = JSON.stringify(last)
+        want ??= got
+        if (got !== want) throw new Error(`[correctness] ${op}: ${impl} differs from native after write ${write + 1}`)
+      }
+    }
+  }
 
   // rx.pipe MUST equal the naive rx chain — else the count comparison is moot.
   const ps = signal(DATA_A)

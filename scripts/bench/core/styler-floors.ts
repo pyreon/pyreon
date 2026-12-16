@@ -18,6 +18,20 @@
  * result, so the zero-runtime arms are printed as floors — the per-render
  * cost of not generating CSS at all — and are never the "best rival".
  *
+ * THEY ARE STILL JUDGED. Every op prints a second verdict, "vs best of all
+ * arms", that includes the floors, and the summary carries it: a row where a
+ * zero-runtime arm is ahead reads "win vs ranking rivals; loss vs all arms",
+ * never a bare "win". Quote both halves or neither. On a new value every render
+ * the floors are several times faster than any runtime CSS-in-JS, Pyreon
+ * included; that is the honest cost of generating CSS at run time.
+ *
+ * OPEN: the StyleX arm calls `stylex.props` from this module over styles
+ * compiled in a sibling module (`styler-floors/stylex.compiled.js`). In an app
+ * the babel plugin compiles the call site too and can resolve a static
+ * `props()` at build time, so the static row overstates StyleX's cost. Moving
+ * the call sites into the compiled module needs the plugin re-run over a new
+ * source file and is not done here.
+ *
  * Arms (doc pattern per arm):
  *  - Pyreon styler: `resolve(strings, values, props)` → `normalizeCSS` →
  *    `sheet.insert` — what a `styled()` render runs (same adapter as styler.ts).
@@ -223,6 +237,6 @@ await runRivalBench<Id>({
     }
   },
   footnotes: [
-    'Floors (non-ranking) do no CSS generation at render time; their CSS ships prebuilt. Pyreon is ranked only against Emotion and goober.',
+    'Floors (non-ranking) do no CSS generation at render time; their CSS ships prebuilt. The "best rival" verdict ranks Pyreon against Emotion and goober only; the "best of all arms" verdict includes the floors. Quote both.',
   ],
 })

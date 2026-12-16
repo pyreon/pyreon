@@ -129,6 +129,35 @@ A module-level `Map` keyed by a user key (`defineStore('cart')`, `useCookie('ses
 
 ---
 
+### A module slot written per request on the server.
+
+`setCookieSource(header)` called per request, a module-level theme or locale signal a render writes (`setTheme`, `setSSRThemeDefault`, `setLocale`): one value per PROCESS, so a render that resumes after an await (a loader, an async component, a streamed boundary) reads the value the last request wrote, i.e. another visitor's. A JSDoc "call once at startup" does not stop a per-request call (#5068, #5069). Contract:
+  - Per-request input comes from the request scope, never from a slot a request writes. The request's frames carry its `Request` (a render frame inherits its parent frame's, or takes `runWithRequestContext(fn, { request })` / `renderPage`'s `request`); read it with `currentRequest()` (`@pyreon/server`), or from a client-safe package through `globalThis.__PYREON_CURRENT_REQUEST__` (`useCookie` does). Undefined outside a request.
+  - A module signal apps may write on the server is a request-scoped facade (`requestScopedSignal`, `packages/zero/zero/src/request-signal.ts`): inside a request it reads and writes that request's own signal in `__PYREON_REQUEST_REGISTRY__`, created from the module value; outside one it IS the module signal, so a startup default stays every request's default and no request overwrites it. "Inside a request" is "the registry answers", never a `typeof window` guess.
+  - A setter that is only safe once per process (a string slot) is removed or refused, not dev-warned.
+  - Reading the request during a page render marks it per-visitor, at ONE point (`currentRequestOfFrame` in `runtime-server/src/index.ts`): the page now depends on the visitor (including a visitor who sent no cookie, or an anonymous render would be stored and served to the next visitor). A handler frame is not marked. A STREAMED page renders while its body is read, so ISR reads the mark again after consuming the body (`markedNow` in `isr.ts`), never only when the handler returns.
+  - Tests: `query/src/tests/server-request-cookies.ssr.test.ts` (overlapping requests and Alice → anonymous → Bob through createHandler, zero and createISRHandler, string and stream), `zero/src/tests/request-scoped-theme-locale.test.ts`.
+
+---
+
+### A process-wide list a server request appends to
+
+(`registerErrorHandler` called in a component or middleware, #5070): it grows by one per request forever, and every later error runs every earlier visitor's handler. Each registration is its own RECORD `{ handler, request }` (`core/src/telemetry.ts`). `request` is the request's IDENTITY shared by all its frames (`__PYREON_REQUEST_GROUP__`, keyed by the frames' shared mark in `runtime-server`), never a frame's owner scope: middleware runs in a handler frame and the page in its own render frame, and a per-frame key made a middleware-registered handler deaf to its own page's errors. `request.onEnd(unregister)` removes the record when the request's LAST frame ends (after the render and a streamed body; at once if it already ended). Unregister removes the record, never "every record with this function": the same function registered at startup and during a request is two registrations (class A). A request's records hear only that request's errors. Tests: `runtime-server/src/tests/request-error-handler.test.ts`, `query/src/tests/server-request-error-handlers.ssr.test.ts`.
+
+---
+
+### A module first loaded during a request runs its top-level code in that request.
+
+On Node, a dynamic `import()` evaluates the module inside the importer's async context. So a lazily loaded layout's top-level `registerErrorHandler` / `setSSRThemeDefault` was treated as per-request: tied to the first request that reached the route, gone or invisible for every later one. Every framework point that first loads app modules while serving goes through ONE seam: `_loadOutsideRequest` (`runtime-server/src/request-scope.ts`, `AsyncLocalStorage.exit`), published as `__PYREON_LOAD_OUTSIDE_REQUEST__` for client-safe callers (router `preloadComponents`, zero's `loadOutsideRequest`, and zero's GENERATED server routes, whose page `validateSearch` (loaded first, by the router's prepare step), guards and loaders import the page module before its lazy component: `__pyreonLoadOutside(() => import("…"))`, server graph only, the import kept literal for chunking). A new load point (a lazy chunk, a manifest of `() => import()` thunks) calls it; never fix a single consumer instead. Bun does not reproduce the inheritance; vitest (Node) does. Tests: `zero/src/tests/request-scoped-theme-locale.test.ts` ("a lazily loaded route module…"), `zero/src/tests/request-lazy-route-modules.test.ts` (generated routes from a real folder).
+
+---
+
+### A `globalThis` bridge recognised by truthiness
+
+In a browser, an element with `id="<name>"` is a truthy named global, so `if (g.__bridge__) return` never installs the bridge and `g.__bridge__?.(…)` throws "not a function". Check `typeof … === 'function'` both where the bridge is installed and where it is called (`__pyreon_report_error__` in `core/telemetry.ts` and `reactivity/effect.ts`; `__PYREON_REQUEST_REGISTRY__` / `__PYREON_CURRENT_REQUEST__` readers). Tests: `core/src/tests/telemetry.test.ts`, `zero/src/tests/request-scoped-theme-locale.test.ts`. The dev-only `__pyreon_count__?.()` sink (about 120 call sites) still reads by optional call.
+
+---
+
 ### A render API that inherits a non-render request frame.
 
 `renderToString` / `renderToStream` inherited ANY active request context, so an email an API route rendered for carol saw the admin's stores, query cache, context and ids (#5031 round 6, G8). A render API inherits only a RENDER frame (`runWithRequestContext`, a page render, a nested render); from a handler frame it opens a fresh request, exactly as with no frame at all. Its styler bag follows the same rule (`withStylerSSRScope` reuses an active bag only inside a render frame). Test: `runtime-server/src/tests/handler-scope.test.ts`.

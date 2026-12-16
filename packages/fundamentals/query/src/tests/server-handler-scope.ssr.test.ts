@@ -338,9 +338,10 @@ describe('rounds 1–6: middleware state never reaches the page', () => {
     bodies.push(await isrAlice.text())
     const anon = await isr(new Request('http://x/q'))
     bodies.push(await anon.text())
-    // No locals: nothing marks the request (no over-marking, D3/O1), so the
-    // shared page is cached, and it is the guest page.
-    expect([isrAlice.headers.get('x-isr-cache'), anon.headers.get('x-isr-cache')]).toEqual(['MISS', 'HIT'])
+    // No locals, but the page reads a cookie (`useCookie('prefs')`), so it
+    // depends on the visitor and is never cached (#5068); both render fresh,
+    // and both are the guest page.
+    expect([isrAlice.headers.get('x-isr-cache'), anon.headers.get('x-isr-cache')]).toEqual(['BYPASS', 'BYPASS'])
     for (const body of bodies) {
       expect(body).toContain(GUEST)
       expect(body).not.toContain('alice')

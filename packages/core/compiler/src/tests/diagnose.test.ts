@@ -38,6 +38,16 @@ describe('diagnoseError (browser-safe error catalog)', () => {
     expect(diagnoseError('[Pyreon] SSR render failed for /x: TypeError: boom')?.fix ?? '').not.toContain('Find the cleanup')
   })
 
+  it('explains a request-end callback that threw', () => {
+    const result = diagnoseError('[Pyreon SSR] A request-end callback threw: TypeError: x is not a function')
+    expect(result).not.toBeNull()
+    expect(result!.cause).toContain('registerErrorHandler')
+    expect(result!.fix).toContain('startup')
+    // The effect-cleanup message is a different entry.
+    expect(diagnoseError('[Pyreon SSR] An effect cleanup threw while a request ended:')?.cause ?? '').not.toContain('registerErrorHandler')
+    expect(diagnoseError('totally unrelated message')).toBeNull()
+  })
+
   it('explains a per-request registry whose dispose threw', () => {
     const result = diagnoseError('[Pyreon SSR] Disposing the request registry (__PYREON_STORE_DISPOSE_REGISTRY__) threw: Error: socket closed')
     expect(result).not.toBeNull()

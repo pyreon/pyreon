@@ -6,6 +6,7 @@ import { getRedirectInfo, safeRedirectLocation } from '@pyreon/router'
 import type { MiddlewareContext } from '@pyreon/server'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import { _resetSubmissions } from './form'
+import { loadOutsideRequest } from './load-outside-request'
 import { isStandardSchema } from './standard-schema'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -716,7 +717,7 @@ export async function _resolveAction(id: string): Promise<RegisteredAction | und
   const load = actionModuleLoaders.get(id)
   if (!load) return undefined
   try {
-    await load()
+    await loadOutsideRequest(load)
   } catch (err) {
     console.error(`[Pyreon Action] failed to load the module defining ${id}:`, err)
     return undefined

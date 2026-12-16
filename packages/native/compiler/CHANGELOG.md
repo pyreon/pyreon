@@ -1,5 +1,73 @@
 # @pyreon/native-compiler
 
+## 0.57.0
+
+### Minor Changes
+
+- [#5036](https://github.com/pyreon/pyreon/pull/5036) [`26cdee8`](https://github.com/pyreon/pyreon/commit/26cdee8544127fd5d0e0db8a13c8030807a5d335) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The generated Swift reserved-name list (`src/swift-reserved-names.ts`) now includes the runtime's new types, so a user type with one of these names is renamed in the emitted Swift instead of shadowing the runtime's: `PyreonHttpTimeoutError`, `PyreonTypedNil`, `PyreonUndefined`, `PyreonSchemaNils`, and the schema encoder's `PyreonSchemaArray`, `PyreonSchemaEncoder`, `PyreonSchemaIndexKey`, `PyreonSchemaKeyed`, `PyreonSchemaObject`, `PyreonSchemaSingle`, `PyreonSchemaSlot`, `PyreonSchemaUnkeyed`. The compiler's Swift and Kotlin runtime stubs mirror the schema runtime's new read helpers (`PyreonTypedNil`, `PyreonUndefined`, `PyreonSchemaNils`, `pyreonSchemaPresent` / `pyreonSchemaHasValue`, `pyreonSchemaAbsent`, `pyreonSchemaIsNull`, `pyreonSchemaNilValue`, `pyreonSchemaWithUndefined`, `pyreonSchemaSpread`) and its `missing` / `wrongType` errors.
+
+  An interface property declared `x?: T | null` keeps its optionality in the compiler's type model (it was read as `T | null`); the emitted type is unchanged (`T?`), and so is the text it prints when nil (`null`, marked by an `optionalMember` flag on the added `undefined`). A literal `undefined` in source keeps that spelling in the IR (an `undefined: true` flag on its `null` literal) for the readers that must tell the web's two nils apart, such as a schema `parse({ f: undefined })`; `moduleTag` hashes the node as before, so no synthesized name changes.
+
+  The type inference now types `c ? v : undefined` / `c ? v : null` (and nested, parenthesised and `as`-cast forms of them) as `T | undefined` / `T | null`, as TypeScript does, where it typed them `unknown`, and `x ?? undefined` as `T | undefined` instead of `T | null`. That changes emitted code beyond schemas; every change measured compiles where the old emit did not, or prints what the web prints:
+
+  - A helper returning one (`function pick(b) { return b ? 'x' : undefined }`) gets a return type (`-> String?` / `: String?`); it was skipped with "return type couldn't be inferred", and its callers failed to compile.
+  - A const holding one keeps its optionality, so `if (t)` on it lowers to a nil-and-empty test (Kotlin `t != null && t.isNotEmpty()`, Swift a narrowing), `t!` lowers to `t!` / `(t)!!`, `t !== null` narrows it (Swift `if let t`, Kotlin `pyreonAdd` for `t + 1`), `t?.length ?? 0` reads the JavaScript length (Swift `utf16.count`, Kotlin `.toLong()`), and `const v = b ? true : null; if (v)` is `v == true`. Each failed to compile on one or both targets.
+  - In text, `` `${t}` `` / `` `${c ? v : null}` `` / `` `${x ?? undefined}` `` print the web's `undefined` / `null` when nil (`pyreonOptionalText`); Swift printed a debug description with a warning.
+  - `b ? (c ? 1 : 2.5) : undefined` returned as `number` is `Double` (both targets failed).
+  - `signal(b() ? 'x' : undefined)` and `computed(() => b() ? 'on' : undefined)` are `String?` in Swift (they were `Any`).
+  - An object literal or `style={{ … }}` holding such a const synthesises its struct (`__Obj0`) where it emitted a tuple with a warning (Kotlin failed).
+  - A local declared optional and initialised to nil (`let x: string | null = null`, `let c: number | undefined = undefined`, then reassigned) keeps its annotation in Swift (`var x: String? = nil`; it emitted `var x = nil`, which does not compile).
+
+  No golden fixture's output moved from these.
+
+  `a && b` / `a || b` with an OPTIONAL operand (`string | undefined`, `boolean | null`) is now warned by name like a plain non-boolean one. It was silent on the theory that the optional-condition lowering handled it, but nothing lowers an optional inside `&&` / `||`: `if (b && v)`, `const t = b && v`, `v || undefined` and the same in a schema literal all emitted verbatim and failed both compilers with no warning. The schema plugin's own `a && b` warning, which covered only an inline one in a literal, is removed.
+
+  `@pyreon/form`: `form.values()` is typed natively as an object of the initial values' keys, each a `string` (its reads lower to `values["k"] ?? ""`, never nil). A schema literal reading `form.values().name` used to be recognised as never nil by matching its emitted text; the type now says so, and a read of a key the form does not have is warned like any untyped value. Interpolating such a read no longer wraps it in `pyreonOptionalText`.
+
+  An object spread lowered as a copy of its source (`const o = { ...q, tag: undefined }`, natively `q` with `tag` set to nil) now warns by name when an override writes a nil the source's declared type does not hold (`undefined` into a `tag: T | null`, `null` into a `tag?: T`): the copy is a struct, whose property's nil is read as its declared type says (a schema parse of it, its JSON), where the web value holds the written nil. It was silent. The same check now covers EVERY object literal constructed as a DECLARED struct (one funnel per emitter, the new `nil-kind.ts`): a literal matched to a struct by its field names (stored, returned from an un-annotated helper, or in an expression a schema parse does not lower) that writes a nil the struct's property does not declare, or a nil into a property with none, is warned by name, with the literal's `line:col` and the function it is in. A literal whose nils are the declared ones is unchanged and silent.
+
+  **Public API (why minor):** `@pyreon/native-compiler/plugin-api` exports `nilKind`, `writtenNil` and `NilKind` (what a nil is on the web, read from a TypeScript type or a written value), and `nilWarningTag` / `NilWarningCode`: every warning about a nil the native lowering cannot settle ends with a stable `[<code>: <subject>]` (`nil-struct`, `nil-either`, `nil-unknown`, `nil-spread-order`, `nil-condition`; the subject is the value it is about, as written), which tests and tools match instead of the prose. `EmitContext` gains `localLiteral(name)` (the object literal a body-local was initialized with and never changed from), `localShadowed(name)` (whether a body-local is declared more than once in the function, so its inferred type is not proof of what a read holds) and `helperLiteral(name)`, which returns a `HelperLiteral` (also exported): the literal a file-scope helper's whole body returns, its parameters, its return type, and `inferType(e)`, which types an expression in the helper's scope. A plugin reads what such a value holds from what its literal wrote.
+
+  A literal that omits a property is matched to a declared struct by subset only where TypeScript lets it omit that property: `f?: T` or `f: T | undefined`, no longer `f: T | null` (`typeAdmitsAbsent`, for the subset and the expected-type rungs on both targets). `const o = { id: 'i' }` beside `interface Q { id: string; tag: string | null }` was constructed as `Q(id: "i")`, inventing a `null` the source never wrote (a schema parse of it then saw `tag: null`); it is now a synthesized struct with only `id`. Nothing else in the compiler's suite or the golden fixtures depended on the old rung.
+
+  An empty `{}` that is a spread's operand (`{ ...(c ? { tag: null } : {}) }`) is part of the enclosing literal and contributes nothing; it is no longer warned as an "EMPTY object literal" that emits `()`.
+
+### Patch Changes
+
+- [#5096](https://github.com/pyreon/pyreon/pull/5096) [`4392a2f`](https://github.com/pyreon/pyreon/commit/4392a2f0b58838c20db83b9cce5f1e6610252b07) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `usePayments` / `PyreonPayments` (web, iOS, Android): every store result names the operation it reports on, so a late result never overwrites a newer one ([#5080](https://github.com/pyreon/pyreon/issues/5080)). On iOS the connect-time entitlement read cleared `error`, so a purchase that failed while it was still running (an unknown product, a cancelled sheet) ended with `purchasing == nil` and no error; an older purchase's late failure also ended a newer purchase, and a restore failure reported through `purchaseFailed` ended a purchase in flight.
+
+  A purchase, a restore and a catalog load each start with a token (`purchaseStarted(id)` → `PyreonPurchase`, `restoreStarted()` → `PyreonRestore`, `productsStarted()` → `PyreonProductsLoad`), and their results are reported with it. One rule for the three kinds: a result of an operation that a newer operation of the same kind superseded is dropped, except the ownership a success grants. `error` is cleared by a new purchase, by the latest restore when no failure was recorded after it began, by the latest catalog when the error is a catalog failure, and by a purchase success for the same product as the failed purchase (an Ask to Buy approval now clears its `pending` error). A token another container issued (on the web also a hand-built object: the token types are nominal) is ignored with a `[Pyreon] usePayments.<method>` warning: in development on the web, in debug builds on iOS, on stderr on Android. New: `productsStarted()`, `restoreStarted()`, `restoreFailed(restore, failure)` and `entitled(ids)` (ownership no user asked for). The native runtimes also take a failure as a message, as shared source reports it. Kotlin's transitions are synchronized, so a Billing callback thread may call them.
+
+  Upgrade: an app that wires its own store through `connect` reports results with the operation its action receives:
+
+  ```ts
+  pay.connect(() => ({
+    purchase: (p) =>
+      store.buy(p.productId).then(
+        () => pay.purchaseSucceeded(p),
+        (e) => pay.purchaseFailed(p, String(e)),
+      ),
+    restore: (r) =>
+      store.restorePurchases().then(
+        (ids) => pay.restored(r, ids),
+        (e) => pay.restoreFailed(r, String(e)),
+      ),
+  }))
+  const load = pay.productsStarted()
+  fetchProducts().then(
+    (ps) => pay.productsLoaded(load, ps),
+    (e) => pay.productsFailed(load, String(e)),
+  )
+  ```
+
+  `purchaseSucceeded(id)` → `purchaseSucceeded(p)`; `purchaseFailed(failure)` → `purchaseFailed(p, failure)` (a restore failure → `restoreFailed(r, failure)`); `restored(ids)` → `restored(r, ids)` for a restore the user started, `entitled(ids)` for ownership nobody asked for; `productsLoaded(products)` → `productsLoaded(load, products)`. Swift and Kotlin take the same shapes (`PyreonPaymentActions(purchase: (PyreonPurchase) -> Void, restore: (PyreonRestore) -> Void)`). On iOS and Android, lowering an object literal passed to `connect` is not supported yet ([#5105](https://github.com/pyreon/pyreon/issues/5105)).
+
+  `@pyreon/native-compiler`: the Swift and Kotlin stubs declare `connect`, `PyreonPaymentActions` and the payments transitions (the narrow-stub list loses six members per target), and the generated Swift reserved-name list includes the new payments types. `@pyreon/mcp`: the generated API reference carries the new contract.
+
+- Updated dependencies [[`c7ea403`](https://github.com/pyreon/pyreon/commit/c7ea40309d09ffd1742217eb98597c552a334518), [`5e560da`](https://github.com/pyreon/pyreon/commit/5e560da1d5efc7e76a9289921dc7d577bfad5efc), [`8bf9d50`](https://github.com/pyreon/pyreon/commit/8bf9d5031cfc09e0469ddb519db10a683b38b552), [`07a4e3e`](https://github.com/pyreon/pyreon/commit/07a4e3e84df442f201a55f11484b943b9cdd15e7), [`26cdee8`](https://github.com/pyreon/pyreon/commit/26cdee8544127fd5d0e0db8a13c8030807a5d335), [`26cdee8`](https://github.com/pyreon/pyreon/commit/26cdee8544127fd5d0e0db8a13c8030807a5d335), [`adad019`](https://github.com/pyreon/pyreon/commit/adad0190478bb608e8a78a05352ffb964e77f4b5), [`7056e0f`](https://github.com/pyreon/pyreon/commit/7056e0f9d07044a0a535fc2af287804304d212b7)]:
+  - @pyreon/compiler@0.57.0
+  - @pyreon/native-runtime-swift@0.57.0
+
 ## 0.56.0
 
 ### Minor Changes

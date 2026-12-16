@@ -294,3 +294,53 @@ describe('reportError — reactiveTrace enrichment', () => {
     })
   })
 })
+
+// Page markup can stand in for a global in a browser: an element with
+// `id="__pyreon_report_error__"` is a truthy named property of `window`. The
+// bridge must be recognised by type, never by truthiness (same class as #4887).
+describe('the reactivity error bridge is never a non-function global', () => {
+  const host = globalThis as { __pyreon_report_error__?: unknown }
+
+  test('a truthy non-function in the slot: the bridge is installed and an effect error reaches the handler', async () => {
+    const { effect, signal: sig, setErrorHandler } = await import('@pyreon/reactivity')
+    const saved = host.__pyreon_report_error__
+    const markup = { tagName: 'DIV', id: '__pyreon_report_error__' }
+    host.__pyreon_report_error__ = markup
+    const seen: unknown[] = []
+    setErrorHandler(() => {})
+    try {
+      const off = registerErrorHandler((ctx) => seen.push(ctx.error))
+      expect(typeof host.__pyreon_report_error__).toBe('function')
+      const s = sig(0)
+      const boom = new Error('effect boom')
+      effect(() => {
+        if (s() === 1) throw boom
+      })
+      expect(() => s.set(1)).not.toThrow()
+      expect(seen).toContain(boom)
+      off()
+    } finally {
+      host.__pyreon_report_error__ = saved
+      setErrorHandler(undefined as unknown as (err: unknown) => void)
+    }
+  })
+
+  test('the effect error path does not call a non-function in the slot', async () => {
+    const { effect, signal: sig, setErrorHandler } = await import('@pyreon/reactivity')
+    const saved = host.__pyreon_report_error__
+    host.__pyreon_report_error__ = { id: '__pyreon_report_error__' }
+    const handled: unknown[] = []
+    setErrorHandler((err) => handled.push(err))
+    try {
+      const s = sig(0)
+      effect(() => {
+        if (s() === 1) throw new Error('boom')
+      })
+      expect(() => s.set(1)).not.toThrow()
+      expect(handled).toHaveLength(1)
+    } finally {
+      host.__pyreon_report_error__ = saved
+      setErrorHandler(undefined as unknown as (err: unknown) => void)
+    }
+  })
+})
