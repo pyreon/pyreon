@@ -83,48 +83,7 @@ export function aliasedValueLocalWarnings(stmts: readonly StatementIR[], outer: 
     }
   }
   for (const [decl, id] of scope.decls) store(id, decl.expr)
-  const declaredCollection = new Set([...scope.decls].filter(([decl]) => isCollectionType(decl.declaredType)).map(([, id]) => id))
-  // A receiver known to be a `Map` / `Set`: only there are `set` / `add` / `delete` / `clear` writes. Followed through
-  // what each local was given (`const r = src`, `arr[0]`, `mk()`), since a `Map` / `Set` copies like a struct.
-  const isCollection = (target: ExprIR, seen: ReadonlySet<string> = new Set()): boolean => {
-    const t = unwrap(target)
-    if (t.kind === 'new-collection') return true
-    if (t.kind === 'call') {
-      const callee = unwrap(t.callee)
-
-      return callee.kind === 'identifier' && scope.free.has(callee) && outer.collections.has(callee.name)
-    }
-    const path = accessPath(t, scope.ids)
-    if (path === undefined) return t.kind === 'identifier' && scope.free.has(t) && outer.collections.has(t.name)
-    if (declaredCollection.has(path)) return true
-    if (seen.has(path)) return false
-    const values = stored.get(path) ?? []
-    const next = new Set([...seen, path])
-
-    return values.length > 0 && values.every((v) => v !== UNKNOWN && isCollection(v, next))
-  }
-  const declaredArray = new Set([...scope.decls].filter(([decl]) => decl.declaredType?.kind === 'array').map(([, id]) => id))
-  // A receiver known to be an array: a literal, a new array (`xs.filter(f)`, `s.split(',')`), a typed parameter or
-  // module binding, or a local only ever given one of those.
-  const isArray = (target: ExprIR, seen: ReadonlySet<string> = new Set()): boolean => {
-    const t = unwrap(target)
-    if (t.kind === 'array' || freshArrayCall(t)) return true
-    if (t.kind === 'call') {
-      const callee = unwrap(t.callee)
-
-      return callee.kind === 'identifier' && scope.free.has(callee) && outer.arrays.has(callee.name)
-    }
-    const path = accessPath(t, scope.ids)
-    if (path === undefined) return t.kind === 'identifier' && scope.free.has(t) && outer.arrays.has(t.name)
-    if (declaredArray.has(path)) return true
-    if (seen.has(path)) return false
-    const values = stored.get(path) ?? []
-    const next = new Set([...seen, path])
-
-    return values.length > 0 && values.every((v) => v !== UNKNOWN && isArray(v, next))
-  }
-  const callsNow = (receiver: ExprIR, method: string): boolean =>
-    (ARRAY_CALLBACK_METHODS.has(method) && isArray(receiver)) || (method === 'forEach' && isCollection(receiver))
+  const { isCollection, callsNow } = receiverKinds(scope, stored, outer)
   // The loops each local is declared in: a loop around the declaration makes a NEW binding per iteration, so a read
   // and a write sharing only that loop do not share a value.
   const declLoops = new Map<string, readonly number[]>()
@@ -248,6 +207,43 @@ export function freshArrayCall(e: ExprIR): boolean {
   }
 
   return false
+}
+
+type Stored = ReadonlyMap<string, readonly (ExprIR | typeof UNKNOWN)[]>
+
+/**
+ * What the body knows a receiver to be. A `Map` / `Set`: only there are `set` / `add` / `delete` / `clear` writes. An
+ * array (or a `Map` / `Set` for `forEach`): only there does a built-in run its callback during the call. Followed
+ * through what each local was given (`const r = src`, `arr[0]`, `mk()`), a literal or a new array, a declared type, a
+ * typed parameter, a module binding, or a function declared to return one.
+ */
+function receiverKinds(scope: Scopes, stored: Stored, outer: OuterRoots) {
+  const declared = (is: (t: TypeIR | undefined) => boolean): ReadonlySet<string> =>
+    new Set([...scope.decls].filter(([decl]) => is(decl.declaredType)).map(([, id]) => id))
+  const known = (direct: (t: ExprIR) => boolean, declaredIds: ReadonlySet<string>, names: ReadonlySet<string>) => {
+    const is = (target: ExprIR, seen: ReadonlySet<string>): boolean => {
+      const t = unwrap(target)
+      if (direct(t)) return true
+      const free = (e: ExprIR): boolean => e.kind === 'identifier' && scope.free.has(e) && names.has(e.name)
+      if (t.kind === 'call') return free(unwrap(t.callee))
+      const path = accessPath(t, scope.ids)
+      if (path === undefined) return free(t)
+      if (declaredIds.has(path)) return true
+      if (seen.has(path)) return false
+      const values = stored.get(path) ?? []
+      const next = new Set([...seen, path])
+
+      return values.length > 0 && values.every((v) => v !== UNKNOWN && is(v, next))
+    }
+
+    return (target: ExprIR): boolean => is(target, new Set())
+  }
+  const isCollection = known((t) => t.kind === 'new-collection', declared(isCollectionType), outer.collections)
+  const isArray = known((t) => t.kind === 'array' || freshArrayCall(t), declared((t) => t?.kind === 'array'), outer.arrays)
+  const callsNow = (receiver: ExprIR, method: string): boolean =>
+    (ARRAY_CALLBACK_METHODS.has(method) && isArray(receiver)) || (method === 'forEach' && isCollection(receiver))
+
+  return { isCollection, callsNow }
 }
 
 /** A `Map` / `Set` type as written (`Map<K, V>` parses to a type reference before it is normalised). */
@@ -471,6 +467,26 @@ interface ReadSinks {
 
 function readValues(s: StatementIR, sinks: ReadSinks, ids: WeakMap<ExprIR, string>): void {
   const { use, iterate, closureBody, closureExpr, callsNow, callback } = sinks
+  // `receiver.method(…)`: whether it was handled here (a built-in's callback walked in place, or a method on a local).
+  const methodCall = (node: Extract<ExprIR, { kind: 'call' }>, object: ExprIR, method: string, inClosure: boolean): boolean => {
+    const receiver = accessPath(object, ids)
+    if (callsNow(object, method)) {
+      if (receiver !== undefined) use(`${receiver}[]`, inClosure)
+      visit(receiver === undefined ? object : indexesOf(object), inClosure)
+      for (const a of node.args) {
+        if (a.kind === 'arrow' && a.async !== true) callback({ fn: a, receiver, inClosure, visitBody: () => visit(a.body, inClosure) })
+        else visit(a, inClosure)
+      }
+
+      return true
+    }
+    if (receiver === undefined) return false
+    if (!MUTATING_METHODS.has(method) && !PRIMITIVE_RESULT_METHODS.has(method)) use(`${receiver}[]`, inClosure)
+    visitIndexes(object, (i) => visit(i, inClosure))
+    visit(node.args, inClosure)
+
+    return true
+  }
   const visit = (n: unknown, inClosure: boolean): void => {
     if (Array.isArray(n)) {
       for (const x of n) visit(x, inClosure)
@@ -493,28 +509,7 @@ function readValues(s: StatementIR, sinks: ReadSinks, ids: WeakMap<ExprIR, strin
 
       return
     }
-    if (node.kind === 'call' && node.callee.kind === 'member' && typeof node.callee.property === 'string' && callsNow(node.callee.object, node.callee.property)) {
-      const receiver = accessPath(node.callee.object, ids)
-      if (receiver !== undefined) use(`${receiver}[]`, inClosure)
-      visit(receiver === undefined ? node.callee.object : indexesOf(node.callee.object), inClosure)
-      for (const a of node.args) {
-        if (a.kind === 'arrow' && a.async !== true) callback({ fn: a, receiver, inClosure, visitBody: () => visit(a.body, inClosure) })
-        else visit(a, inClosure)
-      }
-
-      return
-    }
-    if (node.kind === 'call' && node.callee.kind === 'member' && typeof node.callee.property === 'string') {
-      const receiver = accessPath(node.callee.object, ids)
-      if (receiver !== undefined) {
-        const method = node.callee.property
-        if (!MUTATING_METHODS.has(method) && !PRIMITIVE_RESULT_METHODS.has(method)) use(`${receiver}[]`, inClosure)
-        visitIndexes(node.callee.object, (i) => visit(i, inClosure))
-        visit(node.args, inClosure)
-
-        return
-      }
-    }
+    if (node.kind === 'call' && node.callee.kind === 'member' && typeof node.callee.property === 'string' && methodCall(node, node.callee.object, node.callee.property, inClosure)) return
     if (node.kind === 'arrow') {
       if (node.stmts !== undefined && node.stmts.length > 0) closureBody(node.stmts)
       closureExpr(node.body)

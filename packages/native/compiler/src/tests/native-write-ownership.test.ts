@@ -324,6 +324,7 @@ CELLS.push({
   proven: true,
   fresh: true,
 })
+
 CELLS.push({
   name: 'c_own_unknown_callee',
   source: `function eachp2(f: () => void): void { f() }\nfunction gp2(): string { const op2 = { n: 0 }; eachp2(() => { op2.n = 5 }); const cp2 = op2; return String(cp2.n) }\nexport function c_own_unknown_callee(): string { return gp2() }`,
