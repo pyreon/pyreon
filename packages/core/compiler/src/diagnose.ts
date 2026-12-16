@@ -2857,6 +2857,16 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
     }),
   },
   {
+    // #5112: a redirect chain (returned redirects; on the server also guards
+    // and middleware that push() each other) passed the cap of 10 hops.
+    pattern: /\[Pyreon Router\] (?:Navigation to "([^"\n]*)" stopped: more than 10 redirects in one chain|redirect loop)/,
+    diagnose: (m) => ({
+      cause: `The navigation${m[1] ? ` to ${m[1]}` : ''} was stopped after more than 10 redirects in one chain: a redirect loop (guards, middleware or loaders that return each other's path), or on the server guards that navigate to each other (A push()es B, B push()es A, or a guard that push()es its own route). On the client the navigation is cancelled and reported; on the server the request fails with HTTP 500.`,
+      fix: 'Return the redirect target from the guard ("/login") instead of calling router.push() inside it, and make sure every chain ends: the redirect target\'s own guards must approve it.',
+      fixCode: "router.beforeEach((to) => (to.path !== '/login' && !signedIn() ? '/login' : true))",
+    }),
+  },
+  {
     // `runServerLoaders(router, path, request, { from })` after an await: the
     // initial navigation already started with the START route.
     pattern: /A `from` was passed after the initial navigation had started/,

@@ -10,7 +10,7 @@ The four functions you call directly:
 - **`renderToString`** -- render a VNode tree to a complete HTML string
 - **`renderToStream`** -- render a VNode tree to a `ReadableStream<string>` with progressive streaming and out-of-order Suspense
 - **`runWithRequestContext`** -- run an async function with a fresh, isolated context and store registry
-- **`configureStoreIsolation`** -- enable per-request store isolation for concurrent SSR
+- **`configureStoreIsolation`** -- kept for existing callers; store isolation per request is automatic
 
 The package also exports a family of `_ssr*`/`_esc*` helpers the compiler emits for eligible components (the `ssrTemplate` compile-to-string SSR fast path — default-on under `@pyreon/vite-plugin`). You never call these by hand; see [Compile-to-String SSR Fast Path](#compile-to-string-ssr-fast-path-ssrtemplate) below.
 
@@ -578,47 +578,19 @@ const html = await runWithRequestContext(async () => {
 
 ## configureStoreIsolation
 
-Wire up per-request store isolation for concurrent SSR. Call once at server startup. This ensures that `createStore` instances from `@pyreon/store` are isolated between concurrent requests, preventing data leaks.
+You do not need it. Every `renderToString` / `renderToStream` / `runWithRequestContext` call gets its own `@pyreon/store` registry automatically: the renderer publishes a per-request registry resolver on `globalThis`, and the store asks it on every access, so the order in which the two packages load does not matter. When the request ends, its stores are disposed. `@pyreon/storage` and `@pyreon/state-tree` are isolated the same way.
 
-### Basic Setup
+`configureStoreIsolation(setStoreRegistryProvider)` is kept for code that still calls it: it installs a provider that returns the same per-request registry, so it changes nothing. To scope stores to a context of your own, call `setStoreRegistryProvider` from `@pyreon/store` directly: the map your provider returns wins, and where it returns `undefined` the store falls back to the renderer's request registry, then to the process default. See [Store → A custom provider](/docs/store#a-custom-provider-setstoreregistryprovider).
 
-```ts
-import { configureStoreIsolation } from '@pyreon/runtime-server'
-import { setStoreRegistryProvider } from '@pyreon/store'
-
-// Call once at server startup:
-configureStoreIsolation(setStoreRegistryProvider)
-```
-
-### How It Works
-
-Without store isolation, all stores created via `createStore` are shared across all requests in the same Node.js process. This is fine for:
-
-- Static site generation (SSG) where there is only one render at a time
-- Development servers with sequential requests
-- Single-request-at-a-time scenarios
-
-But it is **required for concurrent SSR** where multiple requests are rendered simultaneously. Without it, store state from one request could leak into another.
-
-When `configureStoreIsolation` is called, it sets up a second `AsyncLocalStorage` instance that provides a fresh `Map<string, unknown>` for each render call. Every `createStore` call during a render will register in that request-specific map rather than the global one.
-
-### Full Server Setup with Store Isolation
+### Full Server Setup
 
 ```tsx
 import express from 'express'
-import {
-  renderToString,
-  configureStoreIsolation,
-  runWithRequestContext,
-} from '@pyreon/runtime-server'
-import { setStoreRegistryProvider } from '@pyreon/store'
+import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
 import { h } from '@pyreon/core'
 import { App } from './App'
 
 const app = express()
-
-// Enable store isolation before any renders
-configureStoreIsolation(setStoreRegistryProvider)
 
 app.get('*', async (req, res) => {
   const html = await runWithRequestContext(async () => {
@@ -635,10 +607,6 @@ app.get('*', async (req, res) => {
 
 app.listen(3000)
 ```
-
-### When Store Isolation is Not Active
-
-If `configureStoreIsolation` is never called, the internal `withStoreContext` helper is a no-op -- it simply calls the function directly without wrapping it in an `AsyncLocalStorage` context. This means zero overhead for SSG or development builds that do not need isolation.
 
 ---
 
@@ -827,18 +795,11 @@ export async function handler(req: Request): Promise<Response> {
 
 ```tsx
 import express from 'express'
-import {
-  renderToString,
-  runWithRequestContext,
-  configureStoreIsolation,
-} from '@pyreon/runtime-server'
-import { setStoreRegistryProvider } from '@pyreon/store'
+import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
 import { h } from '@pyreon/core'
 import { App } from './App'
 
 const app = express()
-
-configureStoreIsolation(setStoreRegistryProvider)
 
 app.use(express.static('public'))
 
@@ -875,18 +836,11 @@ app.listen(3000, () => console.log('Server running on port 3000'))
 
 ```tsx
 import { Hono } from 'hono'
-import {
-  renderToString,
-  runWithRequestContext,
-  configureStoreIsolation,
-} from '@pyreon/runtime-server'
-import { setStoreRegistryProvider } from '@pyreon/store'
+import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
 import { h } from '@pyreon/core'
 import { App } from './App'
 
 const app = new Hono()
-
-configureStoreIsolation(setStoreRegistryProvider)
 
 app.get('*', async (c) => {
   try {
@@ -918,16 +872,9 @@ export default app
 
 ```tsx
 import { createServer } from 'node:http'
-import {
-  renderToString,
-  runWithRequestContext,
-  configureStoreIsolation,
-} from '@pyreon/runtime-server'
-import { setStoreRegistryProvider } from '@pyreon/store'
+import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
 import { h } from '@pyreon/core'
 import { App } from './App'
-
-configureStoreIsolation(setStoreRegistryProvider)
 
 const server = createServer(async (req, res) => {
   try {
@@ -1143,22 +1090,11 @@ const html = await renderToString(<App />)
 const stream = renderToStream(<App />)
 ```
 
-### 2. Enable Store Isolation Only When Needed
-
-`configureStoreIsolation` adds an `AsyncLocalStorage` layer. Skip it for SSG builds or single-threaded scenarios:
-
-```ts
-// Only enable for production SSR with concurrent requests
-if (process.env.NODE_ENV === 'production') {
-  configureStoreIsolation(setStoreRegistryProvider)
-}
-```
-
-### 3. Avoid Deep Component Nesting
+### 2. Avoid Deep Component Nesting
 
 Each component call requires a function invocation and potential `await`. Flatten deeply nested component trees where possible to reduce the render call stack depth.
 
-### 4. Prefetch Data Before Render
+### 3. Prefetch Data Before Render
 
 Use `runWithRequestContext` to prefetch all necessary data before calling `renderToString`, rather than having each component independently fetch:
 
@@ -1170,7 +1106,7 @@ const html = await runWithRequestContext(async () => {
 })
 ```
 
-### 5. Parallelize Array Children
+### 4. Parallelize Array Children
 
 The renderer already uses `Promise.all` for array children, meaning sibling async components render in parallel automatically. Structure your component tree to take advantage of this.
 
@@ -1241,7 +1177,7 @@ Keys are URL-encoded (and `-` is escaped), so a user-supplied key can never clos
 | `renderToString(root)`            | `(VNode \| null) => Promise<string>`                           | Render VNode tree to complete HTML string             |
 | `renderToStream(root, options?)`  | `(VNode \| null, RenderToStreamOptions?) => ReadableStream<string>` | Render VNode tree to progressive HTML stream          |
 | `runWithRequestContext(fn)`       | `<T>(fn: () => Promise<T>) => Promise<T>`                      | Run function with isolated context and store registry |
-| `configureStoreIsolation(setter)` | `(setter: (provider: () => Map<string, unknown> \| undefined) => void) => void` | Enable per-request store isolation for concurrent SSR |
+| `configureStoreIsolation(setter)` | `(setter: (provider: () => Map<string, unknown> \| undefined) => void) => void` | Kept for existing callers; per-request store isolation is automatic |
 
 **Compiler-facing API** (the `ssrTemplate` compile-to-string fast path — see [above](#compile-to-string-ssr-fast-path-ssrtemplate)), not meant for hand-written calls:
 

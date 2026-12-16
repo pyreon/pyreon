@@ -30,6 +30,7 @@ import { noTargetBlankWithoutRel } from './security/no-target-blank-without-rel'
 import { noSignalInFormInitialValues } from './form/no-signal-in-form-initial-values'
 import { noSubmitWithoutValidation } from './form/no-submit-without-validation'
 // Form
+import { noIdWithRegisterSpread } from './form/no-id-with-register-spread'
 import { noUnregisteredField } from './form/no-unregistered-field'
 import { preferFieldArray } from './form/prefer-field-array'
 // Frontend (opt-in best-practice)
@@ -260,11 +261,12 @@ export const allRules: Rule[] = [
   noStoreOutsideProvider,
   noMutateStoreState,
   noDuplicateStoreId,
-  // Form (4)
+  // Form (5)
   noUnregisteredField,
   noSubmitWithoutValidation,
   preferFieldArray,
   noSignalInFormInitialValues,
+  noIdWithRegisterSpread,
   // Styling (8)
   noInlineStyleObject,
   noDynamicStyled,
@@ -413,6 +415,7 @@ export {
   noThemeOutsideProvider,
   noUnbatchedUpdates,
   // Form
+  noIdWithRegisterSpread,
   noUnregisteredField,
   // SSR
   noWindowInSsr,

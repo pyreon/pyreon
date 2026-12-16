@@ -37,6 +37,14 @@
  *                      through a prop. A one-off look is a named
  *                      `.multiple()` modifier (`<Card multiple="look" />`);
  *                      `css` is the escape hatch for a selector or at-rule.
+ *  - `register-spread-with-id` — a JSX element that spreads the
+ *                      `register(…)` of a Pyreon form binding AND sets
+ *                      `id`, in either order. `register()` returns its own
+ *                      `id`, which `labelProps()` and focus-on-error use:
+ *                      with the spread last the generated id wins and a
+ *                      `<label for>` points at nothing; with `id` last,
+ *                      `labelProps().for` and `focusFirstError` miss the
+ *                      field. Use `labelProps`.
  *  - `on-click-undefined` — `onClick={undefined}` explicitly; the runtime
  *                       used to crash on this pattern. Omit the prop.
  *  - `signal-write-as-call` — `sig(value)` is a no-op read that ignores
@@ -159,6 +167,7 @@ export type PyreonDiagnosticCode =
   | 'plain-mode'
   | 'for-stale-item-field'
   | 'css-prop-on-component'
+  | 'register-spread-with-id'
 
 export interface PyreonDiagnostic {
   /** Machine-readable code for filtering + programmatic handling */
@@ -242,6 +251,8 @@ interface DetectContext {
    * doctor --only islands-audit`.
    */
   neverIslandNames: Set<string>
+  /** Pyreon bindings a `register(…)` spread is checked against. See `collectFormBindings`. */
+  formBindings: FormBindings
 }
 
 function getNodeText(ctx: DetectContext, node: ts.Node): string {
@@ -288,6 +299,7 @@ export function findJsxAttribute(
       return attr
     }
   }
+
   return undefined
 }
 
@@ -363,6 +375,7 @@ function containsJsx(node: ts.Node): boolean {
       found = true
     }
   }
+
   return found
 }
 
@@ -411,6 +424,7 @@ function unwrapInitializer(expr: ts.Expression): ts.Expression {
     else if (ts.isSatisfiesExpression(cur)) cur = cur.expression
     else if (ts.isNonNullExpression(cur)) cur = cur.expression
   }
+
   return cur
 }
 
@@ -512,6 +526,7 @@ function isTypeofProcess(node: ts.Expression): boolean {
   if (node.operatorToken.kind !== ts.SyntaxKind.ExclamationEqualsEqualsToken) return false
   if (!ts.isTypeOfExpression(node.left)) return false
   if (!ts.isIdentifier(node.left.expression) || node.left.expression.text !== 'process') return false
+
   return ts.isStringLiteral(node.right) && node.right.text === 'undefined'
 }
 
@@ -531,6 +546,7 @@ function isProcessNodeEnvProdGuard(node: ts.Expression): boolean {
   }
   if (!ts.isIdentifier(left.expression.expression)) return false
   if (left.expression.expression.text !== 'process') return false
+
   return ts.isStringLiteral(node.right) && node.right.text === 'production'
 }
 
@@ -696,6 +712,7 @@ function subtreeHas(node: ts.Node, predicate: (n: ts.Node) => boolean): boolean 
     ts.forEachChild(n, walk)
   }
   walk(node)
+
   return found
 }
 
@@ -741,6 +758,123 @@ function detectOnClickUndefined(ctx: DetectContext, node: ts.JsxAttribute): void
     getNodeText(ctx, node),
     `/* omit ${attrName} when the handler is not defined */`,
     // No `migrate_pyreon` tool yet — claiming fixable would mislead.
+    false,
+  )
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Pattern: register-spread-with-id (an author id beside a form register spread)
+// ═══════════════════════════════════════════════════════════════════════════════
+
+/**
+ * The Pyreon bindings of a file a `register(…)` spread is checked against:
+ * names bound to a call of a function imported from a Pyreon package
+ * (`const form = useForm(…)`, `const field = useField(…)`), and a `register`
+ * destructured from one. The form library's `register` returns an `id`;
+ * another library's (react-hook-form's returns none) is not checked. Keyed on
+ * the import's source, not on hook names, so the compiler carries no
+ * knowledge of the form library.
+ */
+interface FormBindings {
+  /** `const form = useX(…)` with `useX` imported from a Pyreon package. */
+  readonly objects: Set<string>
+  /** `const { register } = useX(…)`. */
+  readonly registers: Set<string>
+}
+
+const PYREON_SCOPE = '@pyreon/'
+
+function pyreonImportedNames(sf: ts.SourceFile): Set<string> {
+  const names = new Set<string>()
+  for (const st of sf.statements) {
+    if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier)) continue
+    if (!st.moduleSpecifier.text.startsWith(PYREON_SCOPE)) continue
+    const named = st.importClause?.namedBindings
+    if (named && ts.isNamedImports(named)) for (const el of named.elements) names.add(el.name.text)
+  }
+
+  return names
+}
+
+function collectFormBindings(sf: ts.SourceFile): FormBindings {
+  const objects = new Set<string>()
+  const registers = new Set<string>()
+  const imported = pyreonImportedNames(sf)
+  if (imported.size === 0) return { objects, registers }
+  function walk(node: ts.Node): void {
+    if (
+      ts.isVariableDeclaration(node) &&
+      node.initializer &&
+      ts.isCallExpression(node.initializer) &&
+      ts.isIdentifier(node.initializer.expression) &&
+      imported.has(node.initializer.expression.text)
+    ) {
+      if (ts.isIdentifier(node.name)) objects.add(node.name.text)
+      else if (ts.isObjectBindingPattern(node.name)) {
+        for (const el of node.name.elements) {
+          const prop = el.propertyName ?? el.name
+          if (ts.isIdentifier(prop) && prop.text === 'register' && ts.isIdentifier(el.name)) registers.add(el.name.text)
+        }
+      }
+    }
+    ts.forEachChild(node, walk)
+  }
+  walk(sf)
+
+  return { objects, registers }
+}
+
+/** The spread's `register(…)` call on a Pyreon binding, with the object it is called on, or undefined. */
+function formRegisterCall(
+  ctx: DetectContext,
+  expr: ts.Expression,
+): { call: ts.CallExpression; form: string | undefined } | undefined {
+  if (!ts.isCallExpression(expr)) return undefined
+  const callee = expr.expression
+  if (
+    ts.isPropertyAccessExpression(callee) &&
+    callee.name.text === 'register' &&
+    ts.isIdentifier(callee.expression) &&
+    ctx.formBindings.objects.has(callee.expression.text)
+  ) {
+    return { call: expr, form: callee.expression.text }
+  }
+  if (ts.isIdentifier(callee) && ctx.formBindings.registers.has(callee.text)) return { call: expr, form: undefined }
+
+  return undefined
+}
+
+function detectRegisterSpreadWithId(
+  ctx: DetectContext,
+  node: ts.JsxOpeningElement | ts.JsxSelfClosingElement,
+): void {
+  if (ctx.formBindings.objects.size === 0 && ctx.formBindings.registers.size === 0) return
+  let spread: { call: ts.CallExpression; form: string | undefined } | undefined
+  let idAttr: ts.JsxAttribute | undefined
+  for (const prop of node.attributes.properties) {
+    if (ts.isJsxSpreadAttribute(prop)) spread ??= formRegisterCall(ctx, prop.expression)
+    else if (ts.isJsxAttribute(prop) && ts.isIdentifier(prop.name) && prop.name.text === 'id') idAttr = prop
+  }
+  if (!spread || !idAttr) return
+  const { call, form } = spread
+  // `form.register('email')` → `form.labelProps('email')`; `field.register()`
+  // (useField) → `field.labelProps()`; a destructured `register('email')` →
+  // the form's `labelProps('email')`.
+  const arg = call.arguments[0] ? getNodeText(ctx, call.arguments[0]) : ''
+  const label = `${form ?? 'form'}.labelProps(${arg})`
+  const idFirst = idAttr.pos < call.pos
+
+  pushDiag(
+    ctx,
+    idAttr,
+    'register-spread-with-id',
+    `\`id\` beside \`{...${getNodeText(ctx, call)}}\`: \`register()\` returns its own \`id\`, the one \`labelProps()\` and focus-on-error use. ${
+      idFirst
+        ? 'The spread comes after `id`, so the generated id wins and a `<label for>` naming your id points at nothing (clicking it no longer focuses the field, and screen readers lose the label).'
+        : 'Your `id` comes after the spread, so `labelProps().for` points at an id the field no longer has, and a failed submit cannot focus the field.'
+    } Drop \`id\` and label the field with \`<label {...${label}}>\`.`,
+    getNodeText(ctx, idAttr),
+    `<label {...${label}}>…</label>  /* and no id on the field */`,
     false,
   )
 }
@@ -828,6 +962,7 @@ export function collectAccessorBindings(sf: ts.SourceFile): AccessorBindings {
     if (!init || !ts.isCallExpression(init)) return null
     const callee = init.expression
     if (!ts.isIdentifier(callee)) return null
+
     return callee.text
   }
   function addBoundNames(binding: ts.BindingName): void {
@@ -883,6 +1018,7 @@ export function collectAccessorBindings(sf: ts.SourceFile): AccessorBindings {
     ts.forEachChild(node, walk)
   }
   walk(sf)
+
   return { signals, hooks, zeroArgCalled, otherBound }
 }
 
@@ -938,6 +1074,7 @@ function returnsNullStatement(stmt: ts.Statement): boolean {
   if (ts.isBlock(stmt)) {
     return stmt.statements.length === 1 && returnsNullStatement(stmt.statements[0]!)
   }
+
   return false
 }
 
@@ -963,6 +1100,7 @@ function isComponentShapedFunction(
   if (parent && ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)) {
     return /^[A-Z]/.test(parent.name.text)
   }
+
   return false
 }
 
@@ -1110,6 +1248,7 @@ function nonNullEarlyReturn(stmt: ts.Statement): ts.ReturnStatement | null {
     if (stmt.statements.length !== 1) return null
     return nonNullEarlyReturn(stmt.statements[0]!)
   }
+
   return null
 }
 
@@ -1141,6 +1280,7 @@ function findSignalReadInCondition(
     ts.forEachChild(node, walk)
   }
   walk(cond)
+
   return found
 }
 
@@ -1447,6 +1587,7 @@ function hasJsxAncestor(node: ts.Node): boolean {
     }
     cur = cur.parent
   }
+
   return false
 }
 
@@ -1476,6 +1617,7 @@ function subtreeCallsName(root: ts.Node, name: string): boolean {
     ts.forEachChild(n, walk)
   }
   walk(root)
+
   return found
 }
 
@@ -1659,6 +1801,7 @@ function collectNeverIslandNames(sf: ts.SourceFile): Set<string> {
     ts.forEachChild(node, walk)
   }
   walk(sf)
+
   return names
 }
 
@@ -1702,6 +1845,7 @@ function detectIslandNeverWithRegistry(ctx: DetectContext, node: ts.CallExpressi
 function visitNode(ctx: DetectContext, node: ts.Node): void {
   if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
     detectForKeying(ctx, node)
+    detectRegisterSpreadWithId(ctx, node)
   }
   if (
     ts.isArrowFunction(node) ||
@@ -1849,6 +1993,7 @@ export function detectPyreonPatterns(code: string, filename = 'input.tsx'): Pyre
     zeroArgCalled: bindings.zeroArgCalled,
     otherBound: bindings.otherBound,
     neverIslandNames: collectNeverIslandNames(sf),
+    formBindings: collectFormBindings(sf),
   }
   visit(ctx, sf)
   detectChartsLegacyImports(ctx)
@@ -1863,60 +2008,73 @@ export function detectPyreonPatterns(code: string, filename = 'input.tsx'): Pyre
   return filterSuppressed(ctx.diagnostics, code, 'pyreon-patterns')
 }
 
+/**
+ * The pre-filter's single-pattern tests: a file matching any of them is worth
+ * the AST walk. Every quantifier is bounded or non-overlapping, so each test
+ * is linear in the file length.
+ */
+const PREFILTER_PATTERNS: readonly RegExp[] = [
+  /\bFor\b[^=]*\beach\s*=/,
+  /\btypeof\s+process\b/,
+  /\.theme\s*\(\s*\{\s*\}\s*\)/,
+  /\b(?:add|remove)EventListener\s*\(/,
+  // Bounded `\w{0,60}` cap on the handler identifier — real `on*`
+  // names are at most ~25 chars (`onPointerLeaveCapture`); 60 leaves
+  // headroom. The unbounded `\w*` form was flagged by CodeQL
+  // `js/polynomial-redos` (alert #65) as polynomial-time on inputs
+  // like `onAAAA…` (long runs of `[A-Z]`): per starting position
+  // the greedy `\w*` consumes O(N) chars before the trailing `=`
+  // fails to match, giving O(N²) overall on N starting positions.
+  // The cap keeps the regex linear regardless of input shape.
+  /on[A-Z]\w{0,60}\s*=\s*\{\s*undefined\s*\}/,
+  // css-prop-on-component: a `css=` JSX attribute anywhere.
+  /\scss\s*=\s*["'{]/,
+  // Bounded `{0,500}` / `{1,500}` quantifiers — this is a pre-filter
+  // scan before the precise AST walker, so losing detector recall on
+  // a pathologically long single-line input is acceptable.
+  /=\s*\(\s*\{[^}]{1,500}\}\s*[:)]/,
+  // props-destructured-body: `const { … } = <ident>` anywhere.
+  /\b(?:const|let|var)\s+\{[^}]{0,500}\}\s*=\s*[A-Za-z_$]/,
+  // signal-write-as-call: `const X = signal(` declaration anywhere
+  /\b(?:signal|computed)\s*[<(]/,
+  // accessor-uncalled-* hook tier + static-early-return hook tier:
+  // `const x = useX(` declaration anywhere. Bounded identifier length —
+  // linear-time, same discipline as the other pre-filter lines.
+  /\bconst\s+[A-Za-z_$][\w$]{0,60}\s*=\s*use[A-Z]\w{0,60}\s*\(/,
+  // static-return-null-conditional + props-early-return-conditional:
+  // `if (...) return` anywhere (the props detector takes any returned value).
+  // `[\s{]*` (single class) instead of `\s*\{?\s*` (overlapping
+  // quantifiers) — the latter is polynomial on long whitespace runs.
+  /\bif\s*\([^)]{1,500}\)[\s{]{0,20}return\b/,
+  // props-object-copy: `Object.assign(` or an object literal with a spread
+  // (`= { ...x`, `({ ...x`, `, ...x }`). Bounded identifier, linear-time.
+  /\bObject\.assign\s*\(|(?:[=(,:?]|\breturn)\s*\{\s*\.\.\.|,\s*\.\.\.\s*[A-Za-z_$][\w$]{0,60}\s*[,}]/,
+  // as-unknown-as-vnodechild
+  /\bas\s+unknown\s+as\s+VNodeChild\b/,
+  // query-options-as-function: a query hook called with an object literal
+  /\b(?:useQuery|useInfiniteQuery|useQueries|useSuspenseQuery)\s*\(\s*\{/,
+]
+
+/** Pre-filter tests whose two halves must both appear in the file. */
+const PREFILTER_PAIRS: ReadonlyArray<readonly [RegExp, RegExp]> = [
+  // date-math-random-id
+  [/\bDate\.now\s*\(/, /\bMath\.random\s*\(/],
+  // register-spread-with-id: a `register(` call and an `id=` attribute.
+  [/\bregister\s*\(/, /\sid\s*=/],
+  // island-never-with-registry-entry: a never-strategy declaration AND a
+  // hydrateIslands call must both appear in the same source for the bug
+  // shape to trigger. The AST walker fast-exits when the never-island set
+  // is empty.
+  [/\bisland\s*\(/, /\bhydrate\s*:\s*['"]never['"]/],
+]
+
 /** Fast regex pre-filter — returns true if the code is worth a full AST walk. */
 export function hasPyreonPatterns(code: string): boolean {
   return (
     // charts-legacy-import: any `@pyreon/charts` import (the planner decides).
     code.includes('@pyreon/charts') ||
-    /\bFor\b[^=]*\beach\s*=/.test(code) ||
-    /\btypeof\s+process\b/.test(code) ||
-    /\.theme\s*\(\s*\{\s*\}\s*\)/.test(code) ||
-    /\b(?:add|remove)EventListener\s*\(/.test(code) ||
-    (/\bDate\.now\s*\(/.test(code) && /\bMath\.random\s*\(/.test(code)) ||
-    // Bounded `\w{0,60}` cap on the handler identifier — real `on*`
-    // names are at most ~25 chars (`onPointerLeaveCapture`); 60 leaves
-    // headroom. The unbounded `\w*` form was flagged by CodeQL
-    // `js/polynomial-redos` (alert #65) as polynomial-time on inputs
-    // like `onAAAA…` (long runs of `[A-Z]`): per starting position
-    // the greedy `\w*` consumes O(N) chars before the trailing `=`
-    // fails to match, giving O(N²) overall on N starting positions.
-    // The cap keeps the regex linear regardless of input shape.
-    /on[A-Z]\w{0,60}\s*=\s*\{\s*undefined\s*\}/.test(code) ||
-    // css-prop-on-component: a `css=` JSX attribute anywhere.
-    /\scss\s*=\s*["'{]/.test(code) ||
-    // Bounded `{0,500}` / `{1,500}` quantifiers — this is a pre-filter
-    // scan before the precise AST walker, so losing detector recall on
-    // a pathologically long single-line input is acceptable.
-    /=\s*\(\s*\{[^}]{1,500}\}\s*[:)]/.test(code) ||
-    // props-destructured-body: `const { … } = <ident>` anywhere.
-    /\b(?:const|let|var)\s+\{[^}]{0,500}\}\s*=\s*[A-Za-z_$]/.test(code) ||
-    // signal-write-as-call: `const X = signal(` declaration anywhere
-    /\b(?:signal|computed)\s*[<(]/.test(code) ||
-    // accessor-uncalled-* hook tier + static-early-return hook tier:
-    // `const x = useX(` declaration anywhere. Bounded identifier length —
-    // linear-time, same discipline as the other pre-filter lines.
-    /\bconst\s+[A-Za-z_$][\w$]{0,60}\s*=\s*use[A-Z]\w{0,60}\s*\(/.test(code) ||
-    // static-return-null-conditional + props-early-return-conditional:
-    // `if (...) return` anywhere (the props detector takes any returned value).
-    // `[\s{]*` (single class) instead of `\s*\{?\s*` (overlapping
-    // quantifiers) — the latter is polynomial on long whitespace runs.
-    /\bif\s*\([^)]{1,500}\)[\s{]{0,20}return\b/.test(code) ||
-    // props-object-copy: `Object.assign(` or an object literal with a spread
-    // (`= { ...x`, `({ ...x`, `, ...x }`). Bounded identifier, linear-time.
-    /\bObject\.assign\s*\(|(?:[=(,:?]|\breturn)\s*\{\s*\.\.\.|,\s*\.\.\.\s*[A-Za-z_$][\w$]{0,60}\s*[,}]/.test(
-      code,
-    ) ||
-    // as-unknown-as-vnodechild
-    /\bas\s+unknown\s+as\s+VNodeChild\b/.test(code) ||
-    // query-options-as-function: a query hook called with an object literal
-    /\b(?:useQuery|useInfiniteQuery|useQueries|useSuspenseQuery)\s*\(\s*\{/.test(
-      code,
-    ) ||
-    // island-never-with-registry-entry: a never-strategy declaration AND a
-    // hydrateIslands call must both appear in the same source for the bug
-    // shape to trigger. Pre-filter on EITHER half — the AST walker fast-
-    // exits when the never-island set is empty.
-    (/\bisland\s*\(/.test(code) && /\bhydrate\s*:\s*['"]never['"]/.test(code)) ||
+    PREFILTER_PATTERNS.some((re) => re.test(code)) ||
+    PREFILTER_PAIRS.some(([a, b]) => a.test(code) && b.test(code)) ||
     // plain-mode: the Plain Mode footgun detectors run only on a Plain Mode
     // module — the same test the compiler uses to enter its plain pre-pass.
     detectPlain(code)

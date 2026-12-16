@@ -120,6 +120,7 @@ function getLang(filename: string): 'ts' | 'tsx' | 'js' | 'jsx' {
   if (filename.endsWith('.ts') || filename.endsWith('.mts') || filename.endsWith('.cts')) return 'ts'
   if (filename.endsWith('.jsx') || filename.endsWith('.pyreon')) return 'jsx'
   if (filename.endsWith('.js') || filename.endsWith('.mjs') || filename.endsWith('.cjs')) return 'js'
+
   return 'tsx'
 }
 
@@ -211,7 +212,9 @@ export function transformPlain(
 
   if (!hasDirective && markers.size === 0 && (!options.force || optedOut)) return null
 
-  const ms = new MagicString(code)
+  // `let`: a component props default is rewritten on a scratch copy (see
+  // `rewritePropDefaults`), so the walk can produce text it does not edit in place.
+  let ms = new MagicString(code)
   const warnings: CompilerWarning[] = []
   const posOf = (offset: number): { line: number; column: number } => {
     let line = 1
@@ -222,6 +225,7 @@ export function transformPlain(
         lineStart = i + 1
       }
     }
+
     return { line, column: offset - lineStart }
   }
   const warn = (offset: number, message: string): void => {
@@ -265,6 +269,7 @@ export function transformPlain(
       const b = scopes[i]!.get(name)
       if (b) return b
     }
+
     return null
   }
   // Named `declareBinding`, NOT `declare` — `declare` is a TS contextual
@@ -388,6 +393,8 @@ export function transformPlain(
    */
   let readOverride: Map<string, string> | null = null
   let readOverrideDepth = -1
+  /** Reads rewritten so far (a decorator that gained one needs parentheses). */
+  let rewrites = 0
   const rewriteRead = (node: N): void => {
     const b = lookup(node.name)
     if (!b) return
@@ -399,10 +406,12 @@ export function transformPlain(
     if (b.kind === 'state' || b.kind === 'store' || b.kind === 'derived' || b.kind === 'imported-state') {
       ms.appendLeft(node.end, '()')
       recordRead(node.name)
+      rewrites++
     } else if (b.kind === 'prop') {
       const access = `${b.propsVar}.${b.key}`
       ms.overwrite(node.start, node.end, b.defaultText !== null ? `(${access} ?? ${b.defaultText})` : access)
       recordRead(node.name)
+      rewrites++
     }
   }
 
@@ -450,19 +459,22 @@ export function transformPlain(
       case 'RestElement':
         collectPatternNames(pat.argument, into)
         break
+      case 'TSParameterProperty':
+        collectPatternNames(pat.parameter, into)
+        break
     }
   }
 
-  /** Hoisted names (`var`, function declarations) for a function body. */
-  function hoistScan(body: N, into: Set<string>): void {
-    const stmts = body?.body
-    if (!Array.isArray(stmts)) return
+  /**
+   * The \`var\` names a body hoists, from every nested statement (not from
+   * nested functions, classes or namespaces). Only \`var\` leaves a block:
+   * Plain Mode files are ES modules, always strict, where a function
+   * declaration binds in its nearest block (\`enterBody\` binds it there).
+   */
+  function hoistScan(stmts: N[], into: Set<string>): void {
     const visit = (s: N): void => {
       if (!s || typeof s.type !== 'string') return
-      if (s.type === 'FunctionDeclaration') {
-        if (s.id?.name) into.add(s.id.name)
-        return // do not descend into nested functions
-      }
+      if (/^(FunctionDeclaration|TSDeclareFunction|ClassDeclaration|TSModuleDeclaration)$/.test(s.type)) return
       if (s.type === 'VariableDeclaration' && s.kind === 'var') {
         for (const d of s.declarations ?? []) collectPatternNames(d.id, into)
       }
@@ -510,6 +522,7 @@ export function transformPlain(
       }
     }
     visit(node)
+
     return found
   }
 
@@ -532,6 +545,7 @@ export function transformPlain(
     ) {
       n = n.expression
     }
+
     return n
   }
 
@@ -562,6 +576,7 @@ export function transformPlain(
       }
     }
     visit(fnBody)
+
     return found
   }
 
@@ -575,7 +590,7 @@ export function transformPlain(
    * object have no faithful live form → 'complex' (warned).
    */
   interface PropsPattern {
-    entries: Array<{ key: string; local: string; defaultText: string | null }>
+    entries: Array<{ key: string; local: string; defaultText: string | null; defaultNode: N | null }>
     rest: string | null
     topKeys: string[]
   }
@@ -593,12 +608,13 @@ export function transformPlain(
         const key = `${prefix}${p.key.name}`
         const value = p.value
         if (value?.type === 'Identifier') {
-          out.entries.push({ key, local: value.name, defaultText: null })
+          out.entries.push({ key, local: value.name, defaultText: null, defaultNode: null })
         } else if (value?.type === 'AssignmentPattern' && value.left?.type === 'Identifier') {
           out.entries.push({
             key,
             local: value.left.name,
             defaultText: `(${code.slice(value.right.start, value.right.end)})`,
+            defaultNode: value.right,
           })
         } else if (value?.type === 'ObjectPattern') {
           if (!visit(value, `${key}.`)) return false
@@ -606,8 +622,10 @@ export function transformPlain(
           return false
         }
       }
+
       return true
     }
+
     return visit(pat, '') ? out : 'complex'
   }
   let splitPropsUsed = false
@@ -617,10 +635,30 @@ export function transformPlain(
     return `${splitPropsName}(${propsVar}, [${pattern.topKeys.map((k) => `'${k}'`).join(', ')}])[1]`
   }
   const declarePropsPattern = (pattern: PropsPattern, propsVar: string): void => {
+    const defaulted: Array<{ binding: { defaultText: string | null }; node: N }> = []
     for (const entry of pattern.entries) {
-      declareBinding(entry.local, { kind: 'prop', propsVar, key: entry.key, defaultText: entry.defaultText })
+      const binding = { kind: 'prop' as const, propsVar, key: entry.key, defaultText: entry.defaultText }
+      declareBinding(entry.local, binding)
+      if (entry.defaultNode) defaulted.push({ binding, node: entry.defaultNode })
     }
     if (pattern.rest !== null) declareBinding(pattern.rest, { kind: 'shadow' })
+    // A default is an expression like any other, so its reads are rewritten
+    // (law 1) — with every prop of the pattern in scope, as JS has them. It is
+    // re-emitted at each read site (`(props.k ?? (default))`), so it is
+    // rewritten on a scratch copy rather than in place.
+    for (const { binding, node } of defaulted) binding.defaultText = `(${rewrittenText(node)})`
+  }
+  /** The text of `node` with its reads rewritten, leaving the output untouched. */
+  const rewrittenText = (node: N): string => {
+    const saved = ms
+    ms = new MagicString(code)
+    walkExpr(node, true)
+    // Only the default's own span is rendered (a whole-file render per
+    // default made the pass quadratic).
+    const out = ms.slice(node.start, node.end)
+    ms = saved
+
+    return out
   }
 
   // ── Statement / expression walking ────────────────────────────────────────
@@ -638,6 +676,8 @@ export function transformPlain(
     const isComponent =
       (isPascalCase(componentName ?? undefined) || containsJsxReturn(body)) && !fn.generator
 
+    // Parameter decorators run where the function is DEFINED, outside its scope.
+    for (const p of fn.params ?? []) walkDecorators(p)
     funcDepth++
     scopes.push(new Map())
     const savedCond = condDepth
@@ -645,10 +685,10 @@ export function transformPlain(
     const savedExit = exitSeen
     condDepth = 0
 
+    // A named function expression binds its own name inside itself.
+    if (fn.type === 'FunctionExpression' && fn.id) declareBinding(fn.id.name, { kind: 'shadow' })
     // Hoisted names shadow before anything in the body runs.
-    const hoisted = new Set<string>()
-    if (body?.type === 'BlockStatement') hoistScan(body, hoisted)
-    for (const n of hoisted) declareBinding(n, { kind: 'shadow' })
+    const hoisted = enterBody(body?.type === 'BlockStatement' ? body.body : [])
 
     // Params: possibly the props-destructure rewrite; everything else shadows.
     const params: N[] = fn.params ?? []
@@ -691,6 +731,10 @@ export function transformPlain(
       } else if (p0?.type === 'Identifier') {
         propsVar = p0.name
         declareBinding(p0.name, { kind: 'shadow' })
+      } else {
+        // A defaulted, array or other first param: an ordinary param.
+        walkParamDefaults(p0)
+        declarePatternAsShadow(p0)
       }
       for (const other of params.slice(1)) {
         walkParamDefaults(other)
@@ -730,7 +774,57 @@ export function transformPlain(
     exitSeen = savedExit
   }
 
-  /** Default values in ordinary params are expressions — walk them. */
+  /**
+   * A node's decorators are expressions evaluated where it is defined. One
+   * that gained a call is parenthesized: \`@count().x\` and \`@count()(1)\`
+   * are not decorator syntax, \`@(count().x)\` and \`@(count()(1))\` are.
+   */
+  function walkDecorators(node: N): void {
+    for (const d of node.decorators ?? []) {
+      const e = d.expression
+      const before = rewrites
+      walkExpr(e, true)
+      if (rewrites > before && e.type !== 'Identifier' && e.type !== 'ParenthesizedExpression') {
+        ms.appendRight(e.start, '(')
+        ms.appendLeft(e.end, ')')
+      }
+    }
+  }
+
+  /**
+   * Enter a body: declare everything it binds before any of it runs — the
+   * functions at its own level (body-less \`declare\` / overload signatures
+   * included; strict code binds a function in its nearest block, never
+   * further out) and every \`var\` it hoists. EVERY statement list is walked
+   * after this one step (\`walkBody\`, a function body, a switch body, the
+   * module); \`plain-walk-structure.test.ts\` checks there is no other path.
+   */
+  function enterBody(stmts: N[]): Set<string> {
+    const names = new Set<string>()
+    hoistScan(stmts, names)
+    for (const st of stmts) {
+      const d = st.type === 'ExportNamedDeclaration' && st.declaration ? st.declaration : st
+      if ((d.type === 'FunctionDeclaration' || d.type === 'TSDeclareFunction') && d.id) names.add(d.id.name)
+    }
+    for (const n of names) declareBinding(n, { kind: 'shadow' })
+
+    return names
+  }
+
+  /** A block-like body in a scope of its own. */
+  function walkBody(stmts: N[]): void {
+    scopes.push(new Map())
+    enterBody(stmts)
+    for (const st of stmts) walkStmt(st)
+    scopes.pop()
+  }
+
+  /**
+   * The READS inside a binding or assignment pattern — decorators, defaults,
+   * computed keys, a member target's object — never the names it binds.
+   * Parameters, declarations, catch clauses and for-heads all walk their
+   * pattern through this one function.
+   */
   function walkParamDefaults(pat: N): void {
     if (!pat) return
     if (pat.type === 'AssignmentPattern') {
@@ -738,13 +832,23 @@ export function transformPlain(
       walkParamDefaults(pat.left)
     } else if (pat.type === 'ObjectPattern') {
       for (const p of pat.properties ?? []) {
-        if (p.type === 'RestElement') walkParamDefaults(p.argument)
-        else walkParamDefaults(p.value ?? p.key)
+        if (p.type === 'RestElement') {
+          walkParamDefaults(p.argument)
+          continue
+        }
+        if (p.computed && p.key) walkExpr(p.key, true)
+        walkParamDefaults(p.value ?? p.key)
       }
     } else if (pat.type === 'ArrayPattern') {
       for (const el of pat.elements ?? []) if (el) walkParamDefaults(el)
     } else if (pat.type === 'RestElement') {
       walkParamDefaults(pat.argument)
+    } else if (pat.type === 'TSParameterProperty') {
+      walkParamDefaults(pat.parameter)
+    } else if (pat.type === 'MemberExpression') {
+      // An assignment target: its object (and a computed key) is a read.
+      walkExpr(pat.object, true)
+      if (pat.computed && pat.property) walkExpr(pat.property, true)
     }
   }
 
@@ -772,10 +876,13 @@ export function transformPlain(
           s.start,
           'a reactive early return could not be made live: the statement tail declares a hoisted `function`/`var`. Move those above the conditional, or the branch is evaluated ONCE.',
         )
+
         return null
       }
+
       return s.start
     }
+
     return null
   }
 
@@ -805,6 +912,7 @@ export function transformPlain(
       }
     }
     visit(s)
+
     return found
   }
 
@@ -842,6 +950,7 @@ export function transformPlain(
       }
     }
     visit(expr)
+
     return found
   }
 
@@ -878,14 +987,12 @@ export function transformPlain(
         if (condDepth === 0 && trackStack.length > 0 && statementContainsReturn(stmt)) {
           exitSeen++
         }
+
         return
       }
-      case 'BlockStatement': {
-        scopes.push(new Map())
-        for (const s of stmt.body ?? []) walkStmt(s)
-        scopes.pop()
+      case 'BlockStatement':
+        walkBody(stmt.body)
         return
-      }
       case 'ForStatement': {
         scopes.push(new Map())
         if (stmt.init) {
@@ -898,13 +1005,19 @@ export function transformPlain(
         walkStmt(stmt.body)
         condDepth--
         scopes.pop()
+
         return
       }
       case 'ForOfStatement':
       case 'ForInStatement': {
         scopes.push(new Map())
         if (stmt.left?.type === 'VariableDeclaration') {
-          for (const d of stmt.left.declarations ?? []) declarePatternAsShadow(d.id)
+          for (const d of stmt.left.declarations ?? []) {
+            declarePatternAsShadow(d.id)
+            walkParamDefaults(d.id)
+          }
+        } else if (stmt.left && stmt.left.type !== 'Identifier') {
+          walkParamDefaults(stmt.left)
         } else if (stmt.left?.type === 'Identifier') {
           const b = lookup(stmt.left.name)
           if (b && (b.kind === 'state' || b.kind === 'store' || b.kind === 'derived')) {
@@ -919,6 +1032,7 @@ export function transformPlain(
         walkStmt(stmt.body)
         condDepth--
         scopes.pop()
+
         return
       }
       case 'WhileStatement':
@@ -927,17 +1041,20 @@ export function transformPlain(
         condDepth++
         walkStmt(stmt.body)
         condDepth--
+
         return
       case 'SwitchStatement': {
         walkExpr(stmt.discriminant, true)
         condDepth++
         scopes.push(new Map())
+        enterBody((stmt.cases ?? []).flatMap((c: N) => c.consequent))
         for (const c of stmt.cases ?? []) {
           if (c.test) walkExpr(c.test, true)
           for (const s of c.consequent ?? []) walkStmt(s)
         }
         scopes.pop()
         condDepth--
+
         return
       }
       case 'TryStatement': {
@@ -945,12 +1062,16 @@ export function transformPlain(
         walkStmt(stmt.block)
         if (stmt.handler) {
           scopes.push(new Map())
-          if (stmt.handler.param) declarePatternAsShadow(stmt.handler.param)
+          if (stmt.handler.param) {
+            declarePatternAsShadow(stmt.handler.param)
+            walkParamDefaults(stmt.handler.param)
+          }
           walkStmt(stmt.handler.body)
           scopes.pop()
         }
         if (stmt.finalizer) walkStmt(stmt.finalizer)
         condDepth--
+
         return
       }
       case 'ThrowStatement':
@@ -966,11 +1087,12 @@ export function transformPlain(
         return
       case 'ExportDefaultDeclaration': {
         const decl = stmt.declaration
-        if (decl?.type === 'FunctionDeclaration' || decl?.type === 'ClassDeclaration') {
+        if (decl?.type === 'FunctionDeclaration' || decl?.type === 'ClassDeclaration' || decl?.type === 'TSDeclareFunction') {
           walkStmt(decl)
         } else if (decl) {
           walkExpr(decl, true)
         }
+
         return
       }
       case 'ImportDeclaration':
@@ -979,10 +1101,18 @@ export function transformPlain(
       case 'BreakStatement':
       case 'ContinueStatement':
         return
+      case 'TSDeclareFunction':
+        // A body-less declaration (\`declare function\`, an overload
+        // signature) binds its name and has nothing to rewrite.
+        if (stmt.id?.name) declareBinding(stmt.id.name, { kind: 'shadow' })
+        return
+      case 'TSExportAssignment':
+        walkExpr(stmt.expression, true)
+        return
       default:
-        // TS declarations (interfaces, type aliases, enums) and anything else.
+        // Other TS declarations — \`namespace\` / \`module\` / \`enum\` bodies
+        // included — are not walked (documented: use \`count()\` there).
         if (stmt.type.startsWith('TS')) return
-        // Conservative: walk known statement-ish children.
         if (stmt.body) walkStmt(stmt.body)
         return
     }
@@ -1104,9 +1234,12 @@ export function transformPlain(
         )
       }
 
-      // Ordinary declaration: init is an expression, id shadows.
+      // Ordinary declaration: init is an expression, id shadows, and the
+      // pattern's own defaults and computed keys are reads (with its names in
+      // scope, as JS has them).
       if (d.init) walkExpr(d.init, true)
       declarePatternAsShadow(d.id)
+      walkParamDefaults(d.id)
     }
 
     // `let x = state(0)` → `const` (the binding is never reassigned in the
@@ -1118,16 +1251,34 @@ export function transformPlain(
     }
   }
 
+  /**
+   * Every part of a class: decorators, the `extends` expression, and each
+   * element's decorators, computed key and value (methods, fields, `accessor`
+   * fields, abstract members, static blocks).
+   */
   function walkClass(cls: N): void {
+    walkDecorators(cls)
+    // A named class expression binds its own name inside itself (not in its decorators).
+    const own = cls.type === 'ClassExpression' && cls.id
+    if (own) {
+      scopes.push(new Map())
+      declareBinding(cls.id.name, { kind: 'shadow' })
+    }
     if (cls.superClass) walkExpr(cls.superClass, true)
     for (const el of cls.body?.body ?? []) {
+      if (el.type === 'StaticBlock') {
+        walkBody(el.body)
+        continue
+      }
+      walkDecorators(el)
       if (el.computed && el.key) walkExpr(el.key, true)
-      if (el.type === 'MethodDefinition' && el.value) {
+      if ((el.type === 'MethodDefinition' || el.type === 'TSAbstractMethodDefinition') && el.value) {
         walkFunction(el.value, null)
-      } else if (el.type === 'PropertyDefinition' && el.value) {
+      } else if ((el.type === 'PropertyDefinition' || el.type === 'AccessorProperty') && el.value) {
         walkExpr(el.value, true)
       }
     }
+    if (own) scopes.pop()
   }
 
   // ── Tracked-callback machinery (effect / derived) ─────────────────────────
@@ -1268,6 +1419,7 @@ export function transformPlain(
             }
           }
         }
+
         return
       case 'SpreadElement':
         walkExpr(node.argument, true)
@@ -1295,6 +1447,7 @@ export function transformPlain(
               warn(node.start, 'effect() expects a function callback.')
               for (const a of node.arguments ?? []) walkExpr(a, true)
             }
+
             return
           }
           if (role === 'signalOf') {
@@ -1314,6 +1467,7 @@ export function transformPlain(
               'signalOf() takes exactly one state/derived binding declared in plain code (`signalOf(count)`); this call is left as-is and will throw at runtime.',
             )
             for (const a of args) walkExpr(a, true)
+
             return
           }
           if (role === 'state' || role === 'derived') {
@@ -1327,6 +1481,7 @@ export function transformPlain(
         }
         walkExpr(callee, true)
         for (const a of node.arguments ?? []) walkExpr(a, true)
+
         return
       }
       case 'NewExpression':
@@ -1337,6 +1492,7 @@ export function transformPlain(
         recordStorePathIfStatic(node)
         walkExpr(node.object, true)
         if (node.computed && node.property) walkExpr(node.property, true)
+
         return
       case 'AssignmentExpression':
         rewriteAssignment(node, valueUsed)
@@ -1366,6 +1522,7 @@ export function transformPlain(
         condDepth++
         walkExpr(node.right, true)
         condDepth--
+
         return
       case 'ConditionalExpression':
         walkExpr(node.test, true)
@@ -1373,16 +1530,19 @@ export function transformPlain(
         walkExpr(node.consequent, true)
         walkExpr(node.alternate, true)
         condDepth--
+
         return
       case 'SequenceExpression': {
         const exprs: N[] = node.expressions ?? []
         for (let i = 0; i < exprs.length; i++) {
           walkExpr(exprs[i], valueUsed && i === exprs.length - 1)
         }
+
         return
       }
       case 'ImportExpression':
         walkExpr(node.source, true)
+        if (node.options) walkExpr(node.options, true)
         return
       // ── JSX ──
       case 'JSXElement': {
@@ -1501,6 +1661,7 @@ export function transformPlain(
             if (p.computed && p.key) walkExpr(p.key, true)
             target(p.value, p.shorthand ? p.key.name : null)
           }
+
           return
         default:
           // member-expression target: its object is a read
@@ -1518,6 +1679,7 @@ export function transformPlain(
           used.store = true
           return `${w.name}.set(${emitNames.store}(${tmp}));`
         }
+
         return `${w.name}.set(${tmp});`
       })
       .join(' ')
@@ -1528,6 +1690,7 @@ export function transformPlain(
     ms.overwrite(left.end, node.right.start, ` = ${value}); ${sets} return ${value} })(`)
     walkExpr(node.right, true)
     ms.appendLeft(node.end, ')')
+
     return true
   }
 
@@ -1569,6 +1732,7 @@ export function transformPlain(
           )
           walkExpr(node.right, true)
           ms.appendLeft(node.end, valueUsed ? `)), ${name}())` : '))')
+
           return
         }
         warn(
@@ -1576,6 +1740,7 @@ export function transformPlain(
           `compound assignment on deep state \`${name}\` is not supported — assign a full value (\`${name} = …\`) or mutate a property (\`${name}.key = …\`).`,
         )
         walkExpr(node.right, true)
+
         return
       }
       if (target.kind === 'state') {
@@ -1586,6 +1751,7 @@ export function transformPlain(
           ms.overwrite(left.start, node.right.start, valueUsed ? `(${name}.set(` : `${name}.set(`)
           walkExpr(node.right, true)
           ms.appendLeft(node.end, valueUsed ? `), ${name}())` : ')')
+
           return
         }
         const bin = COMPOUND_OPS[op]
@@ -1595,6 +1761,7 @@ export function transformPlain(
           ms.overwrite(left.start, node.right.start, open)
           walkExpr(node.right, true)
           ms.appendLeft(node.end, valueUsed ? `)), ${name}())` : '))')
+
           return
         }
         const logical = LOGICAL_ASSIGN[op]
@@ -1607,6 +1774,7 @@ export function transformPlain(
           ms.overwrite(left.start, node.right.start, open)
           walkExpr(node.right, true)
           ms.appendLeft(node.end, valueUsed ? `), ${name}()))` : ')')
+
           return
         }
       }
@@ -1640,6 +1808,7 @@ export function transformPlain(
           walkExpr(left.object, true)
           if (left.computed && left.property) walkExpr(left.property, true)
           walkExpr(node.right, true)
+
           return
         }
         if (rb && (rb.kind === 'state' || rb.kind === 'derived')) {
@@ -1660,11 +1829,18 @@ export function transformPlain(
       }
       walkExpr(left, true) // rewrites the root read: `obj().k = v`
       walkExpr(node.right, true)
+
       return
     }
 
-    if (left) walkExpr(left, false)
+    walkAssignTarget(left)
     walkExpr(node.right, true)
+  }
+
+  /** A pattern writing no plain state walks its own reads; anything else is walked as written. */
+  function walkAssignTarget(left: N): void {
+    if (left?.type === 'ObjectPattern' || left?.type === 'ArrayPattern') walkParamDefaults(left)
+    else if (left) walkExpr(left, false)
   }
 
   function rewriteUpdate(node: N, valueUsed: boolean): void {
@@ -1685,6 +1861,7 @@ export function transformPlain(
           `((__v) => (${name}.set(__v ${bin} 1), __v))(${name}())`,
         )
       }
+
       return
     }
     if (arg?.type === 'Identifier' && target && (target.kind === 'derived' || target.kind === 'prop' || target.kind === 'imported-state' || target.kind === 'store')) {
@@ -1694,6 +1871,7 @@ export function transformPlain(
           ? `cannot apply \`${node.operator}\` to deep state \`${arg.name}\` — mutate a property or assign a full value.`
           : `cannot update \`${arg.name}\` — it is not writable state.`,
       )
+
       return
     }
     if (arg?.type === 'MemberExpression') {
@@ -1721,12 +1899,14 @@ export function transformPlain(
         }
       }
       walkExpr(arg, true)
+
       return
     }
     if (arg) walkExpr(arg, valueUsed)
   }
 
   // ── Run ───────────────────────────────────────────────────────────────────
+  enterBody(program.body)
   for (const stmt of program.body as N[]) walkStmt(stmt)
 
   // Strip the directive + marker imports — CONTENT only, newlines kept, so

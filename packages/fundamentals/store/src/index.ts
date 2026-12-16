@@ -45,8 +45,9 @@
  * Call `resetStore(id)` or `resetAllStores()` to clear the registry
  * (useful for testing or HMR).
  *
- * For concurrent SSR, call setStoreRegistryProvider() with an
- * AsyncLocalStorage-backed provider so each request gets isolated store state.
+ * On the server every request gets its own registry automatically (through
+ * @pyreon/runtime-server). setStoreRegistryProvider() is only for a context
+ * of your own (a test harness, another renderer).
  */
 
 import { name as __pkgName, version as __pkgVersion } from '../package.json' with { type: 'json' }

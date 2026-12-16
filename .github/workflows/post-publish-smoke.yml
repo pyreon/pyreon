@@ -28,7 +28,10 @@ on:
     types: [completed]
     # Releases only run on the default branch; without this filter every PR run
     # of the followed workflows would start a run here (check-main-red-watchlist).
-    branches: [main]
+    # `Release Native Binaries` runs on the version TAG, and a tag run reports the
+    # tag as its branch: without the tag patterns (release-native.yml's own) the
+    # smoke never ran after the binaries landed.
+    branches: [main, 'v[0-9]+.[0-9]+.[0-9]+', 'v[0-9]+.[0-9]+.[0-9]+-*']
   schedule:
     # Daily 06:53 UTC — after published-state (05:23) and zero-freshness (06:41).
     - cron: '53 6 * * *'
@@ -148,6 +151,10 @@ jobs:
           EXPECT: ${{ steps.expect.outputs.version || inputs.expect-version || '' }}
         run: |
           set -euo pipefail
+          # A release candidate (1.0.0-rc.0) ships on its own dist-tag (`rc`).
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ] && [[ "$EXPECT" == *-* ]]; then
+            TAG="${EXPECT#*-}"; TAG="${TAG%%.*}"
+          fi
           args=(--tag "$TAG")
           if [ -n "$EXPECT" ]; then args+=(--expect-version "$EXPECT"); fi
           bun scripts/post-publish-smoke.ts "${args[@]}"

@@ -819,3 +819,23 @@ describe('diagnoseError — router guard throws and refused data (#5103, #5130)'
     expect(diagnoseError('[Pyreon Router] something else entirely')).toBeNull()
   })
 })
+
+// #5112: the redirect cap, as the router writes it (dev and production) and
+// in the source-shaped form the catalog gate samples.
+describe('diagnoseError — router redirect cap (#5112)', () => {
+  it('explains the dev message, naming the target', () => {
+    const d = diagnoseError(
+      '[Pyreon Router] Navigation to "/a" stopped: more than 10 redirects in one chain. A redirect loop, or guards (middleware, loaders) that navigate to each other.',
+    )
+    expect(d?.cause).toContain('to /a')
+    expect(d?.fixCode).toContain("'/login'")
+  })
+
+  it('explains the production message', () => {
+    expect(diagnoseError('[Pyreon Router] redirect loop')?.cause).toContain('more than 10 redirects')
+  })
+
+  it('leaves an unrelated router message alone', () => {
+    expect(diagnoseError('[Pyreon Router] Navigation to "/a" was cancelled')).toBeNull()
+  })
+})

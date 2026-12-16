@@ -1,5 +1,12 @@
 # @pyreon/sized-map
 
+## 0.57.0
+
+### Patch Changes
+
+- Updated dependencies [[`26cdee8`](https://github.com/pyreon/pyreon/commit/26cdee8544127fd5d0e0db8a13c8030807a5d335), [`4392a2f`](https://github.com/pyreon/pyreon/commit/4392a2f0b58838c20db83b9cce5f1e6610252b07)]:
+  - @pyreon/native-compiler@0.57.0
+
 ## 0.56.0
 
 ### Patch Changes

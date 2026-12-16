@@ -1,6 +1,19 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { expect, test } from '@playwright/test'
+import { expect, type Page, test } from '@playwright/test'
+
+/**
+ * Restore a file the test edited AND tell Vite, through the same trigger the
+ * edit used. On the CI Linux runner the OS watcher does not deliver a
+ * programmatic write (see the touch endpoint below), so a bare restore leaves
+ * Vite serving the edited module to the client while SSR reads the restored
+ * file: the next test hydrates over a mismatch and the dev overlay's modal
+ * dialog blocks its clicks.
+ */
+async function restore(page: Page, file: string, original: string): Promise<void> {
+  writeFileSync(file, original, 'utf8')
+  await page.request.post(`/__pyreon_hmr_touch__?f=${encodeURIComponent(file)}`).catch(() => undefined)
+}
 
 /**
  * Zero component-HMR regression gate.
@@ -123,7 +136,53 @@ test('editing a route component hot-updates the DOM in place, no reload, signal 
     //     no-reload module swap (signal-preserving HMR).
     await expect(page.getByTestId('hmr-count')).toHaveText('3')
   } finally {
-    // Leave the committed file byte-identical regardless of outcome.
-    writeFileSync(PROBE, original, 'utf8')
+    // Leave the committed file byte-identical regardless of outcome, and make
+    // Vite serve it again.
+    await restore(page, PROBE, original)
+  }
+})
+
+// #5097: the same for a plain `.ts` store module. Before, the plugin returned
+// before the HMR rewrite for every non-JSX module, so this store's signal was
+// recreated with its initial value on every edit.
+const STORE = resolve(process.cwd(), 'examples/fixtures/ssr-showcase/src/hmr-store.ts')
+
+test('editing a .ts store keeps its top-level signal, and importers share the new module', async ({ page }) => {
+  const original = readFileSync(STORE, 'utf8')
+  expect(original).toContain('STORE_V1')
+
+  try {
+    await page.goto('/hmr-probe')
+    await expect(page.getByTestId('hmr-store-marker')).toHaveText('STORE_V1')
+    await expect(page.getByTestId('hmr-store-count')).toHaveText('0')
+    await page.evaluate(() => {
+      ;(window as unknown as Record<string, unknown>).__hmrSentinel = 'alive'
+    })
+    await page.getByTestId('hmr-store-inc').click()
+    await page.getByTestId('hmr-store-inc').click()
+    await expect(page.getByTestId('hmr-store-count')).toHaveText('2')
+
+    // The same readiness gate as the component test above.
+    await page.waitForLoadState('networkidle')
+    await page.waitForFunction(
+      () => typeof (window as unknown as Record<string, unknown>).__pyreon_hmr_swap__ === 'function',
+      undefined,
+      { timeout: 15_000 },
+    )
+
+    writeFileSync(STORE, original.replace('STORE_V1', 'STORE_V2'), 'utf8')
+    const touch = await page.request.post(`/__pyreon_hmr_touch__?f=${encodeURIComponent(STORE)}`)
+    expect(touch.ok()).toBeTruthy()
+
+    // The edit reached the page, in place.
+    await expect(page.getByTestId('hmr-store-marker')).toHaveText('STORE_V2', { timeout: 30_000 })
+    expect(await page.evaluate(() => (window as unknown as Record<string, unknown>).__hmrSentinel)).toBe('alive')
+    // The value survived the edit.
+    await expect(page.getByTestId('hmr-store-count')).toHaveText('2')
+    // One signal: the re-executed store's action updates what the importer shows.
+    await page.getByTestId('hmr-store-inc').click()
+    await expect(page.getByTestId('hmr-store-count')).toHaveText('3')
+  } finally {
+    await restore(page, STORE, original)
   }
 })

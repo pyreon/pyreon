@@ -14,6 +14,7 @@ export type {
   HeadTag,
   LinkTag,
   MetaTag,
+  NoscriptTag,
   ScriptTag,
   SpeculationEagerness,
   SpeculationRule,

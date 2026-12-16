@@ -146,7 +146,7 @@ function useHead(input: UseHeadInput | (() => UseHeadInput)): void
 
 ### Streaming SSR
 
-With `@pyreon/server`'s `mode: 'stream'` (zero's `ssr: { mode: 'stream' }`), the document's `<head>` goes out at the render's **first flush point**: the shell's first real wait (an awaited async component, a `lazy()` whose chunk is still loading, a Promise child or an async template hole, outside Suspense), its first 4 KB, or the end of the shell, whichever comes first. Every `useHead()` registered by then is in `<head>` of that first chunk, so a synchronous shell has its whole head there, as in string mode, and the stylesheets and preloads in your template are never held back longer than that synchronous render. A `useHead()` that registers later (after an await in the shell, or inside a Suspense boundary that resolves later) cannot change the `<head>` already sent: an inline script carries only what changed (added, changed or removed tags by key, the title, the `<html>` / `<body>` attributes), after the shell, after each Suspense swap and at the end. A tag whose key did not change is never touched, so an inline script in the head runs once; a script whose content changes is replaced, and so runs, once more. A shared key (the title, a `description`, `htmlAttrs.class`) goes to the component LATER IN THE TREE, as in string mode and on the client, whatever order Suspense boundaries resolve in: each registration is ranked by its render position (a late boundary takes its slot where it sits in the tree). Inline scripts without `src` get a per-component default key (`script-0`, `script-1`, …), so an inline script in the shell and the first inline script of a late boundary share `script-0`: the final head matches string mode (the later one in the tree), but in stream mode the shell's script has already run before the boundary's replaces it, where string mode runs only one. A script tag takes no `key` (a `key` property would be written out as an attribute): a script with a `src` is keyed by its `src`, and an inline one by its position. So register inline head scripts in the shell only, not inside a Suspense boundary, or give the script a `src`. The streamed head is the head of the document after every swap so far: a Suspense fallback's `useHead()` entries are retracted by the update written with its boundary's swap, and when a boundary times out, throws or is aborted (its fallback stays), the entries its discarded content registered are retracted. In the first chunk a fallback never overrides a key set outside it (the shell's title stays); a key only a fallback sets is written, because it is true of the document as sent, and goes away at the swap. Keep SEO head outside Suspense, and do not set the title in a fallback. The script carries the CSP nonce and is keyed like the client, so hydration adopts its tags. Crawlers that do not run scripts see only the first chunk's head: register a page's title and SEO meta before its first await and outside Suspense. `htmlAttrs` / `bodyAttrs` registered by the first flush point are written into the shell's `<html>` / `<body>` tags, with the same class-token rule and ownership markers as string mode, so a page that only sets `lang` needs no script; a later change goes through the inline script, which follows the client's rule (head removes only the class tokens it added). Under an enforced Trusted Types policy (`require-trusted-types-for 'script'`), a `<script>` tag delivered late is blocked; keep inline head scripts in the shell.
+With `@pyreon/server`'s `mode: 'stream'` (zero's `ssr: { mode: 'stream' }`), the document's `<head>` goes out at the render's **first flush point**: the shell's first real wait (an awaited async component, a `lazy()` whose chunk is still loading, a Promise child or an async template hole, outside Suspense), its first 4 KB, or the end of the shell, whichever comes first. Every `useHead()` registered by then is in `<head>` of that first chunk, so a synchronous shell has its whole head there, as in string mode, and the stylesheets and preloads in your template are never held back longer than that synchronous render. A `useHead()` that registers later (after an await in the shell, or inside a Suspense boundary that resolves later) cannot change the `<head>` already sent: an inline script carries only what changed (added, changed or removed tags by key, the title, the `<html>` / `<body>` attributes), after the shell, after each Suspense swap and at the end. A tag whose key did not change is never touched, so an inline script in the head runs once; a script whose content changes is replaced, and so runs, once more. A shared key (the title, a `description`, `htmlAttrs.class`) goes to the component LATER IN THE TREE, as in string mode and on the client, whatever order Suspense boundaries resolve in: each registration is ranked by its render position (a late boundary takes its slot where it sits in the tree). Inline scripts without `src` or `key` get a per-component default key (`script-0`, `script-1`, …), so an inline script in the shell and the first inline script of a late boundary share `script-0`: the final head matches string mode (the later one in the tree), but in stream mode the shell's script has already run before the boundary's replaces it, where string mode runs only one. Give every inline head script its own `key` (`script: [{ key: 'consent-defaults', children: '…' }]`): scripts with different keys are both kept, and the late one is added without touching the shell's. A script with a `src` and no `key` is keyed by its `src`. The streamed head is the head of the document after every swap so far: a Suspense fallback's `useHead()` entries are retracted by the update written with its boundary's swap, and when a boundary times out, throws or is aborted (its fallback stays), the entries its discarded content registered are retracted. In the first chunk a fallback never overrides a key set outside it (the shell's title stays); a key only a fallback sets is written, because it is true of the document as sent, and goes away at the swap. Keep SEO head outside Suspense, and do not set the title in a fallback. The script carries the CSP nonce and is keyed like the client, so hydration adopts its tags. Crawlers that do not run scripts see only the first chunk's head: register a page's title and SEO meta before its first await and outside Suspense. `htmlAttrs` / `bodyAttrs` registered by the first flush point are written into the shell's `<html>` / `<body>` tags, with the same class-token rule and ownership markers as string mode, so a page that only sets `lang` needs no script; a later change goes through the inline script, which follows the client's rule (head removes only the class tokens it added). Under an enforced Trusted Types policy (`require-trusted-types-for 'script'`), a `<script>` tag delivered late is blocked; keep inline head scripts in the shell.
 
 ## UseHeadInput
 
@@ -156,11 +156,11 @@ The full input interface for `useHead`:
 interface UseHeadInput {
   title?: string
   titleTemplate?: string | ((title: string) => string)
-  meta?: Array<Record<string, string>>
-  link?: Array<Record<string, string>>
-  script?: Array<{ src?: string; children?: string } & Record<string, string | undefined>>
-  style?: Array<{ children: string } & Record<string, string | undefined>>
-  noscript?: Array<{ children: string }>
+  meta?: MetaTag[] // name, property, content, media, … and key?
+  link?: LinkTag[] // rel, href, as, … and key?
+  script?: ScriptTag[] // src, type, async, defer, children, … and key?
+  style?: StyleTag[] // children, media, nonce, … and key?
+  noscript?: NoscriptTag[] // children and key?
   jsonLd?: Record<string, unknown> | Record<string, unknown>[]
   speculationRules?: SpeculationRules
   base?: Record<string, string>
@@ -185,9 +185,9 @@ Use `titleTemplate` to apply a consistent suffix or prefix to all page titles. S
 
 ```tsx
 // Root layout -- sets the template
-function Layout({ children }) {
+function Layout(props) {
   useHead({ titleTemplate: '%s | My App' })
-  return <div>{children}</div>
+  return <div>{props.children}</div>
 }
 
 // Page component -- sets just the title
@@ -489,21 +489,22 @@ useHead({
 ### Article Schema
 
 ```tsx
-function ArticlePage({ article }) {
-  useHead({
+function ArticlePage(props) {
+  // A getter, so the schema follows `props.article` when it changes.
+  useHead(() => ({
     jsonLd: {
       '@context': 'https://schema.org',
       '@type': 'Article',
-      headline: article.title,
+      headline: props.article.title,
       author: {
         '@type': 'Person',
-        name: article.author,
+        name: props.article.author,
       },
-      datePublished: article.publishedAt,
-      dateModified: article.updatedAt,
-      image: article.coverImage,
+      datePublished: props.article.publishedAt,
+      dateModified: props.article.updatedAt,
+      image: props.article.coverImage,
     },
-  })
+  }))
 
   return <article>{/* ... */}</article>
 }
@@ -525,22 +526,37 @@ useHead({
 })
 ```
 
-JSON-LD tags are deduplicated by the key `"jsonld"` -- if multiple components set JSON-LD, the innermost wins. If you need multiple JSON-LD blocks, use the `script` property directly:
+`jsonLd` is one block per page: it is deduplicated by the key `"jsonld"`, so if several components set it, the innermost wins (pass an array to put several objects in that one block). For separate blocks from different components, use a keyed `script` with the JSON-LD type; each key is its own block, and the JSON is escaped the same way:
 
 ```tsx
-useHead({
-  script: [
-    {
-      type: 'application/ld+json',
-      children: JSON.stringify({ '@type': 'Organization' /* ... */ }),
-    },
-    {
-      type: 'application/ld+json',
-      children: JSON.stringify({ '@type': 'WebPage' /* ... */ }),
-    },
-  ],
-})
+function OrganizationSchema() {
+  useHead({
+    script: [
+      {
+        key: 'ld-organization',
+        type: 'application/ld+json',
+        children: JSON.stringify({ '@type': 'Organization' /* ... */ }),
+      },
+    ],
+  })
+  return null
+}
+
+function PageSchema() {
+  useHead({
+    script: [
+      {
+        key: 'ld-webpage',
+        type: 'application/ld+json',
+        children: JSON.stringify({ '@type': 'WebPage' /* ... */ }),
+      },
+    ],
+  })
+  return null
+}
 ```
+
+`speculationRules` is likewise one block per page (key `"speculationrules"`).
 
 ## Speculation Rules
 
@@ -652,27 +668,47 @@ Tags are deduplicated by their `key`. When multiple components register a tag wi
 
 ### Key Generation Rules
 
-| Tag Type   | Key                            | Example                            |
-| ---------- | ------------------------------ | ---------------------------------- |
-| `title`    | `"title"`                      | Always `"title"`                   |
-| `meta`     | `name` or `property` attribute | `"description"`, `"og:title"`      |
-| `link`     | `rel` + `href` combination     | `"link-canonical-https://..."`     |
-| `script`   | `src` attribute                | `"https://cdn.example.com/sdk.js"` |
-| `style`    | Auto-generated index           | `"style-0"`, `"style-1"`           |
-| `noscript` | Auto-generated index           | `"noscript-0"`                     |
-| `jsonLd`   | `"jsonld"`                     | Always `"jsonld"`                  |
-| `base`     | `"base"`                       | Always `"base"`                    |
+| Tag Type   | Key (without an explicit `key`)                                      | Example                            |
+| ---------- | -------------------------------------------------------------------- | ---------------------------------- |
+| `title`    | `"title"`                                                            | Always `"title"`                   |
+| `meta`     | `name` or `property` (plus `media`), else its position in the call   | `"meta:description"`, `"meta:og:title"` |
+| `link`     | `rel` + `href`, else `rel`, else its position                        | `"link-canonical-https://..."`     |
+| `script`   | `src`, else its position                                             | `"script:https://cdn.example.com/sdk.js"`, `"script-0"` |
+| `style`    | its position                                                         | `"style-0"`, `"style-1"`           |
+| `noscript` | its position                                                         | `"noscript-0"`                     |
+| `jsonLd`   | `"jsonld"`                                                           | Always `"jsonld"`                  |
+| `speculationRules` | `"speculationrules"`                                         | Always `"speculationrules"`        |
+| `base`     | `"base"`                                                             | Always `"base"`                    |
+
+Every derived key names its tag kind, so a meta named `title` or `base` never replaces the `<title>` or `<base>` tag. Before 0.58, a meta key was its bare name, so `meta: [{ name: 'title' }]` replaced the page title.
+
+A position key is per `useHead` call, so the first inline script of two different components is `script-0` in both, and the later one in the tree replaces the earlier. To keep both, give each its own `key`. `meta`, `link`, `script`, `style` and `noscript` entries accept `key?: string`; it replaces the derived key, is scoped to its tag kind (a script and a style may share one), and is never written out as an attribute:
+
+```tsx
+function ConsentDefaults() {
+  useHead({ script: [{ key: 'consent-defaults', children: 'window.consent = { ads: false }' }] })
+  return null
+}
+
+function Analytics() {
+  // Kept alongside the consent script: different key.
+  useHead({ script: [{ key: 'analytics', children: 'window.dataLayer = []' }] })
+  return null
+}
+```
+
+When a later entry replaces a script under the same key, the two renderers differ. In a streamed response the update builds a new `<script>`, so the browser runs the new code. On the client (`HeadProvider`, a navigation, a reactive `useHead`), the existing element's text is updated in place, and a browser never re-runs a script whose text changes. So give a script that must run again a new key, or put the work in the app rather than in head.
 
 ### Deduplication Example
 
 ```tsx
 // Parent layout
-function Layout({ children }) {
+function Layout(props) {
   useHead({
     title: 'My App',
     meta: [{ name: 'description', content: 'Default description' }],
   })
-  return <div>{children}</div>
+  return <div>{props.children}</div>
 }
 
 // Child page (innermost wins)
@@ -999,7 +1035,7 @@ import { defineComponent } from '@pyreon/core'
 import { createHeadContext, HeadProvider, useHead } from '@pyreon/head'
 
 // Root layout with global head configuration
-const RootLayout = defineComponent(({ children }) => {
+const RootLayout = defineComponent((props) => {
   useHead({
     titleTemplate: '%s | My SaaS App',
     meta: [
@@ -1029,7 +1065,7 @@ const RootLayout = defineComponent(({ children }) => {
     },
   })
 
-  return () => <div class="app-layout">{children}</div>
+  return () => <div class="app-layout">{props.children}</div>
 })
 
 // Individual page with specific meta

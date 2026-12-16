@@ -634,7 +634,7 @@ if (import.meta.env.DEV) void unregisterServiceWorkers()`,
       name: 'i18nRouting',
       kind: 'function',
       stability: 'deprecated',
-      deprecated: { since: 'next', replacement: 'zero({ i18n })', removeIn: '1.0.0' },
+      deprecated: { since: '0.57.0', replacement: 'zero({ i18n })', removeIn: '1.0.0' },
       signature:
         'function i18nRouting(config: I18nRoutingConfig): Plugin // deprecated, server-only',
       summary:
@@ -1616,7 +1616,7 @@ if (isBypass) {
       seeAlso: ['NoOptimize', 'NoOptimizeContext'],
     },
     {
-      name: 'theme / resolvedTheme / setTheme / toggleTheme / initTheme / ThemeToggle',
+      name: 'theme / resolvedTheme / setTheme / toggleTheme / initTheme / ThemeToggle / themeScript / themeScriptCspHash / setSSRThemeDefault',
       kind: 'component',
       signature:
         "theme: Signal<'light'|'dark'|'system'> · resolvedTheme(): 'light'|'dark' · setTheme(t): void · toggleTheme(): void · initTheme(): void · ThemeToggle(props: { class?; style? }): VNodeChild · themeScript: string · themeScriptCspHash: string · setSSRThemeDefault(v: 'light'|'dark'): void",

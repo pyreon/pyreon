@@ -4,7 +4,7 @@
 
 Pinia-inspired composition stores backed by Pyreon signals.
 
-Global reactive state management built on `@pyreon/reactivity`. Singleton stores defined by a setup function whose signals become tracked state and whose functions become interceptable actions. Returns a structured `StoreApi<T>` with `patch()` / `subscribe()` / `onAction()` / `reset()` / `dispose()`. Fits between component-local signals and a full state-tree — use it for cross-component state, plugin-extensible app stores, and SSR-isolated request state via `setStoreRegistryProvider`.
+Global reactive state management built on `@pyreon/reactivity`. Singleton stores defined by a setup function whose signals become tracked state and whose functions become interceptable actions. Returns a structured `StoreApi<T>` with `patch()` / `subscribe()` / `onAction()` / `reset()` / `dispose()`. Fits between component-local signals and a full state-tree — use it for cross-component state, plugin-extensible app stores, and request state that is isolated per SSR request automatically.
 
 ## Install
 
@@ -206,26 +206,25 @@ Works for sync and async actions; `ctx.after` runs after the action resolves, `c
 
 ## SSR isolation
 
-**Automatic — there is nothing to wire.** On a server this package publishes its
-registry setter on a `globalThis` seam, and `@pyreon/runtime-server` picks it up
-at its render choke point, so every `renderToString` / `renderToStream` /
-`runWithRequestContext` call gets its own registry via `AsyncLocalStorage` and
-one request's store state is never visible to another.
+**Automatic — there is nothing to wire.** `@pyreon/runtime-server` publishes a
+per-request registry resolver on `globalThis`, and this package asks it on every
+store access, so every `renderToString` / `renderToStream` /
+`runWithRequestContext` call gets its own registry (load order does not matter)
+and one request's store state is never visible to another. When the request
+ends, its stores are disposed.
 
-It used to be opt-in, which meant unisolated by default: `@pyreon/server` and
-`@pyreon/zero` own the server and neither depends on this package — that is why
-the API takes a setter as an argument — so the only party who could opt in was
-the application author.
-
-To supply a provider of your own (a shared build-time cache across SSG pages, a
-test double), the explicit call still works and wins:
+To scope stores to a context of your own (a test harness, another renderer, a
+map shared with code outside the render), install a provider. The map it
+returns wins; where it returns `undefined` the store uses the active request's
+registry, else the process default:
 
 ```ts
-// Once at server startup — the OVERRIDE, not the switch:
-import { configureStoreIsolation } from '@pyreon/runtime-server'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { setStoreRegistryProvider } from '@pyreon/store'
 
-configureStoreIsolation(setStoreRegistryProvider)
+const als = new AsyncLocalStorage<Map<string, unknown>>()
+setStoreRegistryProvider(() => als.getStore()) // never `?? new Map()`: a throwaway map
+// als.run(new Map(), () => renderToString(app))
 ```
 
 ### Keeping a store out of the page

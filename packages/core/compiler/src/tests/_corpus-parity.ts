@@ -14,7 +14,8 @@ export type NativeModule = {
   transformPlain?: (code: string, filename: string, known: string[] | null) => { code: string } | null
 }
 
-type JsBackend = typeof transformJSX_JS
+/** A JS compiler build: its JSX transform and its Plain Mode pre-pass. */
+export type JsBackend = { transformJSX_JS: typeof transformJSX_JS; transformPlain: typeof transformPlain }
 
 export interface CorpusResult {
   files: number
@@ -25,7 +26,7 @@ export interface CorpusResult {
   headVsJs: string[]
   baseVsHead: string[]
   baseJsVsJs: string[]
-  /** Informational: the native Plain Mode pre-pass differs from the JS one. */
+  /** The native Plain Mode pre-pass differs from the JS one (also counted in `headVsJs`). */
   plainPrepass: string[]
 }
 
@@ -51,6 +52,25 @@ function run(fn: () => string): string {
   }
 }
 
+/** One backend's whole pipeline for a file: its own pre-pass, then its own JSX transform. */
+function pipelineJs(b: JsBackend, src: string, f: string, ssr: boolean): string {
+  return run(() => {
+    const plained = detectPlain(src) ? b.transformPlain(src, f) : null
+    return b.transformJSX_JS(plained ? plained.code : src, f, { ssr }).code
+  })
+}
+
+function pipelineNative(b: NativeModule, src: string, f: string, ssr: boolean): string {
+  return run(() => {
+    const plained = detectPlain(src) && b.transformPlain ? b.transformPlain(src, f, null) : null
+    return b.transformJsx(plained ? plained.code : src, f, ssr, null).code
+  })
+}
+
+/**
+ * Every backend compiles every file through its OWN pipeline (pre-pass + JSX),
+ * so a Plain Mode file's output reflects each backend's pre-pass too.
+ */
 export function corpusParity(head: NativeModule, base: NativeModule | null, baseJs: JsBackend | null): CorpusResult {
   const files = corpusFiles()
   const r: CorpusResult = {
@@ -63,24 +83,24 @@ export function corpusParity(head: NativeModule, base: NativeModule | null, base
     baseJsVsJs: [],
     plainPrepass: [],
   }
+  const headJs: JsBackend = { transformJSX_JS, transformPlain }
   for (const f of files) {
-    let src = readFileSync(join(repoRoot, f), 'utf8')
+    const src = readFileSync(join(repoRoot, f), 'utf8')
     if (detectPlain(src)) {
       const js = transformPlain(src, f)
       if (js) {
         r.plainFiles++
         if (head.transformPlain && head.transformPlain(src, f, null)?.code !== js.code) r.plainPrepass.push(f)
-        src = js.code
       }
     }
     for (const ssr of [false, true]) {
       r.compilations++
-      const js = run(() => transformJSX_JS(src, f, { ssr }).code)
+      const js = pipelineJs(headJs, src, f, ssr)
       if (js.startsWith('THROW ')) r.jsThrows++
-      const rs = run(() => head.transformJsx(src, f, ssr, null).code)
+      const rs = pipelineNative(head, src, f, ssr)
       if (rs !== js) r.headVsJs.push(`${f} ssr=${ssr}`)
-      if (baseJs && run(() => baseJs(src, f, { ssr }).code) !== js) r.baseJsVsJs.push(`${f} ssr=${ssr}`)
-      if (base && run(() => base.transformJsx(src, f, ssr, null).code) !== rs) r.baseVsHead.push(`${f} ssr=${ssr}`)
+      if (baseJs && pipelineJs(baseJs, src, f, ssr) !== js) r.baseJsVsJs.push(`${f} ssr=${ssr}`)
+      if (base && pipelineNative(base, src, f, ssr) !== rs) r.baseVsHead.push(`${f} ssr=${ssr}`)
     }
   }
 

@@ -19,8 +19,11 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { transformPlain } from '../plain'
+import { generate } from './_plain-fuzz'
+import { resolveReads, rewrittenReads } from './_scope-oracle'
 
 const require2 = createRequire(import.meta.url)
+
 let nativePlain:
   | ((code: string, filename: string, knownSignals: string[] | null) =>
       | {
@@ -30,6 +33,7 @@ let nativePlain:
         }
       | null)
   | null = null
+
 try {
   const native = require2(join(__dirname, '..', '..', 'native', 'pyreon-compiler.node'))
   if (typeof native.transformPlain === 'function') nativePlain = native.transformPlain
@@ -118,156 +122,38 @@ describeNative('plain pre-pass corpus equivalence', () => {
 
 // ─── Seeded fuzz ───────────────────────────────────────────────────────────
 
-function rng(seed: number): () => number {
-  let a = seed >>> 0
-  return () => {
-    a |= 0
-    a = (a + 0x6d2b79f5) | 0
-    let t = Math.imul(a ^ (a >>> 15), 1 | a)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
-const pick = <T,>(r: () => number, arr: readonly T[]): T => arr[Math.floor(r() * arr.length)]!
-const int = (r: () => number, lo: number, hi: number): number => lo + Math.floor(r() * (hi - lo + 1))
+const SEEDS = Math.max(1, Number((process.env as Record<string, string | undefined>).PYREON_FUZZ_SEEDS) || 300)
 
-function generate(seed: number): string {
-  const r = rng(seed)
-  // Marker imports are sometimes ALIASED — the pre-pass resolves markers by
-  // their local name, and the codemod emits `plainState`-style aliases.
-  const aliased = r() > 0.8
-  const S = aliased ? 'plainState' : 'state'
-  const D = aliased ? 'plainDerived' : 'derived'
-  const SO = aliased ? 'plainSignalOf' : 'signalOf'
-  const lines: string[] = [
-    `'use plain'`,
-    aliased
-      ? `import { state as plainState, derived as plainDerived, effect, signalOf as plainSignalOf } from '@pyreon/core/plain'`
-      : `import { state, derived, effect, signalOf } from '@pyreon/core/plain'`,
-  ]
-  const scalars: string[] = []
-  const stores: string[] = []
-  for (let i = 0; i < int(r, 1, 3); i++) {
-    const name = `s${i}`
-    if (r() > 0.5) {
-      lines.push(`let ${name} = ${S}(${int(r, 0, 9)})`)
-      scalars.push(name)
-    } else {
-      lines.push(`let ${name} = ${S}({ n: ${int(r, 0, 9)}, tag: 'x' })`)
-      stores.push(name)
+/**
+ * The scope oracle over a seed's container site: for every plain binding the
+ * seed declares, the reads TypeScript resolves to it inside the site must be
+ * exactly the ones the pre-pass rewrote (the rest of the program has writes,
+ * \`signalOf\` and destructuring rewrites that do not map one to one).
+ */
+function scopeOracle(code: string, seed: number, out: { checked: number; skipped: number; mismatches: string[] }): void {
+  const from = code.indexOf('/*site*/')
+  // Namespace bodies and enum initializers are not walked (documented).
+  if (from < 0 || /namespace|enum/.test(code.slice(from))) return
+  const compiled = transformPlain(code, `fuzz-${seed}.tsx`)!.code
+  const outFrom = compiled.indexOf('/*site*/')
+  for (const m of code.matchAll(/^let (\w+) = /gm)) {
+    const name = m[1]!
+    const oracle = resolveReads(code, name, from)
+    if (oracle.invalid !== null) {
+      out.skipped++
+      continue
+    }
+    const rewritten = rewrittenReads(compiled, name, outFrom)
+    if (rewritten.length !== oracle.reads.length || rewritten.length === 0) {
+      out.skipped++
+      continue
+    }
+    out.checked++
+    if (rewritten.some((r, i) => r !== oracle.reads[i])) {
+      out.mismatches.push(`seed ${seed}, \`${name}\`: oracle ${JSON.stringify(oracle.reads)} pre-pass ${JSON.stringify(rewritten)}\n${code}`)
     }
   }
-  if (r() > 0.6) {
-    lines.push(`let raw0 = ${S}.raw({ big: ${r() > 0.5} })`)
-  }
-  // Adopted library signals (state.from / derived.from).
-  if (r() > 0.6) {
-    lines.push(`let ext0 = ${S}.from(useExternal())`)
-    scalars.push('ext0')
-  }
-  if (r() > 0.7) lines.push(`const ro0 = ${D}.from(lib.total)`)
-  const readables = [...scalars, ...stores.map((s) => `${s}.n`)]
-  if (readables.length === 0) readables.push('0')
-  for (let i = 0; i < int(r, 0, 2); i++) {
-    const body = pick(r, [
-      `${pick(r, readables)} + ${pick(r, readables)}`,
-      `${pick(r, readables)} * 2`,
-      `${pick(r, readables)} > 3 ? ${pick(r, readables)} : -1`,
-    ])
-    lines.push(r() > 0.5 ? `const d${i} = ${D}(${body})` : `const d${i} = ${D}(() => ${body})`)
-    readables.push(`d${i}`)
-  }
-  // mutators
-  let m = 0
-  for (const s of scalars) {
-    lines.push(
-      pick(r, [
-        `export const m${m} = () => { ${s} = ${s} + 1 }`,
-        `export const m${m} = () => { ${s} += ${int(r, 1, 3)} }`,
-        `export const m${m} = () => { ${s}++ }`,
-        `export const m${m} = () => take(${s}--)`,
-        `export const m${m} = () => { ${s} ||= ${int(r, 1, 9)} }`,
-      ]),
-    )
-    m++
-  }
-  for (const s of stores) {
-    lines.push(
-      pick(r, [
-        `export const m${m} = () => { ${s}.n = ${int(r, 0, 9)} }`,
-        `export const m${m} = () => { ${s}.n++ }`,
-        `export const m${m} = () => { ${s} = { n: ${int(r, 0, 9)}, tag: 'y' } }`,
-        `export const m${m} = () => { ${s} += 1 }`,
-      ]),
-    )
-    m++
-  }
-  // Identity uses (signalOf) in every position the codemod emits them.
-  const bindings = [...scalars, ...stores]
-  if (bindings.length > 0 && r() > 0.4) {
-    const b = pick(r, bindings)
-    lines.push(
-      pick(r, [
-        `register(${SO}(${b}))`,
-        `export const box = { ${b}: ${SO}(${b}), other: 1 }`,
-        `use({ items: ${SO}<typeof ${b}>(${b}), by: (x) => x })`,
-        `export const sub = () => ${SO}(${b}).subscribe(() => {})`,
-        `export default ${SO}(${b})`,
-      ]),
-    )
-  }
-  // Destructuring assignment onto state (swap, defaults, rest, nesting, stores).
-  if (scalars.length >= 2 && r() > 0.4) {
-    const [a, b] = [scalars[0]!, scalars[1]!]
-    lines.push(
-      pick(r, [
-        `export const sw = () => { [${a}, ${b}] = [${b}, ${a}] }`,
-        `export const df = (x) => { [${a}, ${b} = ${a}] = x }`,
-        `export const rs = (x) => ([${a}, ...rest0] = x)`,
-        `export const ob = (x) => { ;({ p: ${a}, q: { r: ${b} = 1 } } = x) }`,
-        `export const ex = (x) => take([${a}, ${b}] = x)`,
-      ]),
-    )
-  }
-  if (stores.length > 0 && r() > 0.6) lines.push(`export const ld = (x) => { ;({ ${stores[0]} } = x) }`)
-  // effect with branch/await/nested-fn shapes
-  if (r() > 0.3) {
-    const a = pick(r, readables)
-    const b = pick(r, readables)
-    lines.push(
-      pick(r, [
-        `effect(() => { if (${a} > 2) log(${b}) })`,
-        `effect(() => { log(${a}); if (${a} > 1) return; log(${b}) })`,
-        `effect(async () => { await tick(); log(${a}) })`,
-        `effect(() => { const f = () => log(${a}); if (${b}) f() })`,
-      ]),
-    )
-  }
-  // a component
-  const title = pick(r, readables)
-  const children: string[] = []
-  for (let i = 0; i < int(r, 1, 3); i++) {
-    const v = pick(r, readables)
-    children.push(
-      pick(r, [`{${v}}`, `<span>{${v}}</span>`, `{${v} > 2 ? 'hi' : 'lo'}`, `<b data-v={${v}}>x</b>`]),
-    )
-  }
-  const propsShape = pick(r, [
-    '({ label })',
-    "({ label, size = 'm' })",
-    '(props)',
-    '({ label, ...rest })',
-    '({ label, user: { name, age = 1 } })',
-    '({ label, user: { name }, ...rest })',
-  ])
-  const early = r() > 0.6 && scalars.length > 0 ? `  if (${scalars[0]} > 99) return <p>max</p>\n` : ''
-  lines.push(
-    `export function View${propsShape} {\n${early}  return <div title={${title}}>${children.join('|')}</div>\n}`,
-  )
-  return lines.join('\n') + '\n'
 }
-
-const SEEDS = Math.max(1, Number((process.env as Record<string, string | undefined>).PYREON_FUZZ_SEEDS) || 300)
 
 describeNative(`plain pre-pass fuzz equivalence (${SEEDS} seeds)`, () => {
   it('every seed is byte-identical across implementations', () => {
@@ -288,13 +174,20 @@ describeNative(`plain pre-pass fuzz equivalence (${SEEDS} seeds)`, () => {
       'nested props': /user: \{/,
       'total-tracking effect': /effect\(/,
       'reactive early return': /return <p>max<\/p>/,
+      'container site': /\/\*site\*\//,
+      'shadowing site': /SB \{|try \{ log|function dh\(|\{ log\(\w+\); function|case 1: log|function sh\(/,
     }
     const seen = new Map<string, number>()
+    const oracle = { checked: 0, skipped: 0, mismatches: [] as string[] }
     for (let seed = 1; seed <= SEEDS; seed++) {
       const code = generate(seed)
       for (const [name, re] of Object.entries(FEATURES)) if (re.test(code)) seen.set(name, (seen.get(name) ?? 0) + 1)
       compare(code, `fuzz-${seed}.tsx`)
+      scopeOracle(code, seed, oracle)
     }
+    // The oracle checked real site reads, not an empty region.
+    expect(oracle.checked, JSON.stringify(oracle)).toBeGreaterThan(SEEDS * 0.05)
+    expect(oracle.mismatches, oracle.mismatches.join('\n\n')).toEqual([])
     const floor = Math.max(1, Math.floor(SEEDS * 0.01))
     for (const name of Object.keys(FEATURES)) {
       expect(seen.get(name) ?? 0, `fuzz grammar never generated: ${name}`).toBeGreaterThanOrEqual(floor)

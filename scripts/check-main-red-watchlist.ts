@@ -118,9 +118,11 @@ export function workflowTriggers(text: string): string[] {
   return events
 }
 
-/** The workflow names under `on.workflow_run.workflows` (block list form). */
+/** The workflow names under `on.workflow_run.workflows` (block list or one-line `[A, B]` form). */
 export function watchedNames(alarmText: string): string[] {
   const block = onBlock(alarmText)
+  const flow = block.map((l) => /^ {4}workflows:\s*\[(.+)\]$/.exec(l)?.[1]).find((l) => l !== undefined)
+  if (flow !== undefined) return flow.split(',').map(unquote)
   const start = block.findIndex((l) => /^ {4}workflows:\s*$/.test(l))
   if (start === -1) throw new Error('the alarm has no `workflows:` block list under `on.workflow_run`')
   const names: string[] = []
@@ -148,6 +150,51 @@ function exemptionHolds(reason: ExemptReason, file: string, text: string): strin
   return unbounded.length === 0 ? null : 'a job does not require `github.event.workflow_run.event == \'pull_request\'`'
 }
 
+/** `[main]`, optionally with version-tag patterns (`'v…'`), which no pull request branch matches. */
+const BRANCH_FILTER = /^ {4}branches: \[main(?:, 'v\[0-9\][^']*')*\]$/
+
+/** Runs on a pushed tag and on no branch push: every run reports the tag as its branch. */
+function runsOnTagsOnly(text: string): boolean {
+  const block = onBlock(text).map(stripComment)
+  const start = block.findIndex((l) => /^ {2}push:/.test(l))
+  if (start < 0) return false
+  const end = block.findIndex((l, i) => i > start && /^ {2}\S/.test(l))
+  const push = block.slice(start + 1, end < 0 ? block.length : end)
+
+  return push.some((l) => /^ {4}tags:/.test(l)) && !push.some((l) => /^ {4}branches:/.test(l))
+}
+
+/**
+ * A follower of a tag-run workflow lists the tag patterns, or it never starts
+ * after it: Post-Publish Smoke followed `Release Native Binaries` with
+ * `branches: [main]` and did not run once after a binary publish. The alarm is
+ * excepted: it reports default-branch runs only, and a failed binary publish is
+ * reported by `published-state.yml` (`--native`, daily).
+ */
+function deafFollowers(files: Record<string, string>): string[] {
+  const tagRun = new Set(Object.values(files).filter(runsOnTagsOnly).map(workflowName))
+  const findings: string[] = []
+  for (const [file, text] of Object.entries(files)) {
+    if (file === ALARM_WORKFLOW) continue
+    if (!onBlock(text).some((l) => /^ {2}workflow_run:/.test(l))) continue
+    let followed: string[]
+    try {
+      followed = watchedNames(text)
+    } catch {
+      findings.push(`${file}: the \`workflows:\` list under \`on.workflow_run\` could not be read`)
+      continue
+    }
+    const deaf = followed.filter((name) => tagRun.has(name))
+    if (deaf.length === 0 || onBlock(text).some((l) => /^ {4}branches: \[main, 'v/.test(l))) continue
+    findings.push(
+      `${file} follows "${deaf.join('", "')}", which runs on version tags, but its \`branches:\` filter has no tag ` +
+        "pattern, so it never starts after it: add the followed workflow's `push: tags:` patterns beside `main`",
+    )
+  }
+
+  return findings
+}
+
 /**
  * A `workflow_run` follower that acts on default-branch runs filters the
  * trigger to them: a `workflow_run` run always reports `head_branch: main`,
@@ -170,7 +217,7 @@ function unfilteredFollower(file: string, text: string, reason: ExemptReason | u
   const start = block.findIndex((l) => /^ {2}workflow_run:/.test(l))
   const end = block.findIndex((l, i) => i > start && /^ {2}\S/.test(l))
   const sub = block.slice(start + 1, end < 0 ? block.length : end)
-  if (sub.some((l) => /^ {4}branches: \[main\]$/.test(l.trimEnd()))) return null
+  if (sub.some((l) => BRANCH_FILTER.test(l.trimEnd()))) return null
 
   return (
     `${file}: a \`workflow_run\` follower must declare \`branches: [main]\` under \`on.workflow_run\`, ` +
@@ -233,6 +280,8 @@ export function checkWatchlist(
       findings.push(`${file}: ${(error as Error).message}`)
     }
   }
+
+  findings.push(...deafFollowers(files))
 
   for (const name of watched) {
     if (!nameToFile.has(name)) {
