@@ -1000,9 +1000,7 @@ export function createRouter<TNames extends string = string>(
     coldStart: boolean,
     replace: boolean,
     depth: number,
-    gen: number,
   ): NavigationResult | Promise<NavigationResult> {
-    if (gen !== _navGen) return 'superseded'
     if (isClient && isStaleChunk(error)) return preparationFailed(error, path, coldStart, replace, depth)
     if (isClient && !isNotFoundError(error) && getRedirectInfo(error) === null) {
       reportNavigationFailure(error, path, 'guard')
@@ -1012,6 +1010,16 @@ export function createRouter<TNames extends string = string>(
     }
 
     return 'cancelled'
+  }
+
+  /**
+   * A route middleware threw on a navigation: a stale chunk of the current
+   * navigation becomes `threw` (the same document load as a stale guard,
+   * #5103); any other throw rejects, as before.
+   */
+  function staleOrThrow(error: unknown, gen: number): { action: 'threw'; error: unknown } {
+    if (gen === _navGen && isClient && isStaleChunk(error)) return { action: 'threw', error }
+    throw error
   }
 
   /**
@@ -1356,6 +1364,8 @@ export function createRouter<TNames extends string = string>(
     | { action: 'redirect'; target: string }
     // A revalidate the server answered without the route's data (#5130).
     | { action: 'refused'; error: Error }
+    // A guard (or a stale middleware chunk) threw on a navigation (#5103).
+    | { action: 'threw'; error: unknown }
 
   async function evaluateGuard(
     guard: NavigationGuard,
@@ -1702,8 +1712,8 @@ export function createRouter<TNames extends string = string>(
     to: ResolvedRoute,
     gen: number,
     ac: AbortController,
-    navFrom?: ResolvedRoute,
-    revalidate = false,
+    navFrom: ResolvedRoute | undefined,
+    revalidate: boolean,
   ): Promise<GuardOutcome> {
     if ((globalThis as { __PYREON_ROUTER_LOADERS__?: boolean }).__PYREON_ROUTER_LOADERS__ === false) return { action: 'continue' }
     // Phase 5 — server loaders. On the SERVER the function import exists
@@ -1749,7 +1759,7 @@ export function createRouter<TNames extends string = string>(
         to,
         gen,
         ac,
-        href: to._href ?? withQuery(to),
+        href: hrefOfRoute(to),
         from: dataRequestFromPath(to, navFrom),
         revalidate,
       })
@@ -1798,7 +1808,12 @@ export function createRouter<TNames extends string = string>(
   function dataRequestFromPath(to: ResolvedRoute, navFrom: ResolvedRoute | undefined): string | null {
     const route = dataRequestFrom(to, navFrom)
 
-    return route === null ? null : (route._href ?? withQuery(route))
+    return route === null ? null : hrefOfRoute(route)
+  }
+
+  /** A route's path + query as written (its `_href`), else rebuilt from the parsed query. */
+  function hrefOfRoute(r: ResolvedRoute): string {
+    return r._href ?? withQuery(r)
   }
 
   /**
@@ -2188,20 +2203,10 @@ export function createRouter<TNames extends string = string>(
     }
 
     // Run per-route middleware chain (before guards)
-    let mwResult: Awaited<ReturnType<typeof runMiddleware>>
-    try {
-      mwResult = await runMiddleware(to, from, gen)
-    } catch (err) {
-      loadingSignal.update((n) => n - 1)
-      // A lazy middleware whose chunk a deploy removed: the same document
-      // load as a stale guard (#5103). Any other throw rejects, as before.
-      if (gen === _navGen && isClient && isStaleChunk(err)) {
-        return preparationFailed(err, path, coldStart, replace, redirectDepth)
-      }
-      throw err
-    }
+    const mwResult = await runMiddleware(to, from, gen).catch((err: unknown) => staleOrThrow(err, gen))
     if (mwResult.action !== 'continue') {
       loadingSignal.update((n) => n - 1)
+      if (mwResult.action === 'threw') return preparationFailed(mwResult.error, path, coldStart, replace, redirectDepth)
       if (mwResult.action === 'redirect') {
         return applyRedirect(mwResult.target, replace, redirectDepth + 1, coldStart)
       }
@@ -2209,15 +2214,10 @@ export function createRouter<TNames extends string = string>(
       return gen === _navGen ? 'cancelled' : 'superseded'
     }
 
-    let guardOutcome: GuardOutcome
-    try {
-      guardOutcome = await runAllGuards(to, from, gen)
-    } catch (err) {
-      loadingSignal.update((n) => n - 1)
-      return guardThrew(err, path, coldStart, replace, redirectDepth, gen)
-    }
+    const guardOutcome = await runAllGuards(to, from, gen).catch((error: unknown): GuardOutcome => ({ action: 'threw', error }))
     if (guardOutcome.action !== 'continue') {
       loadingSignal.update((n) => n - 1)
+      if (guardOutcome.action === 'threw' && gen === _navGen) return guardThrew(guardOutcome.error, path, coldStart, replace, redirectDepth)
       if (guardOutcome.action === 'redirect') {
         return applyRedirect(guardOutcome.target, replace, redirectDepth + 1, coldStart)
       }
@@ -2231,7 +2231,7 @@ export function createRouter<TNames extends string = string>(
 
     let loaderOutcome: GuardOutcome
     try {
-      loaderOutcome = await runLoaders(to, gen, ac, from)
+      loaderOutcome = await runLoaders(to, gen, ac, from, false)
     } catch (err) {
       // A rejected loader pass (a failed data request without `onError`)
       // must not leave `loading()` stuck.

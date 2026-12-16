@@ -473,17 +473,19 @@ describe('api-reference', () => {
       expect(entry!.notes).toBeTruthy()
     })
 
-    it('createRouter carries 10 mistakes covering hash mode, memory mode, catch-all, tab stacks and initial-navigation guards', () => {
+    it('createRouter carries 12 mistakes covering hash mode, memory mode, catch-all, tab stacks, initial-navigation guards, guard throws and refused revalidate', () => {
       const entry = API_REFERENCE['router/createRouter']
       expect(entry?.notes).toContain('routes')
       expect(entry?.notes).toContain('Router')
-      expect(entry?.mistakes?.split('\n').length).toBe(10)
+      expect(entry?.mistakes?.split('\n').length).toBe(12)
       expect(entry?.mistakes).toContain('mode: "memory"')
       expect(entry?.mistakes).toContain('initial navigation')
       expect(entry?.mistakes).toContain('fails closed')
       expect(entry?.mistakes).toContain('mode: "hash"')
       expect(entry?.mistakes).toContain('catch-all')
       expect(entry?.mistakes).toContain('With `tabs`')
+      expect(entry?.mistakes).toContain('client guard to throw')
+      expect(entry?.mistakes).toContain('revalidate()')
     })
 
     it('useRouter documents the View Transition await semantics', () => {
