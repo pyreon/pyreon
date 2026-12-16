@@ -1,0 +1,17 @@
+// validateSearch + guard: the router's prepare step imports this module for
+// its validator before the guard runs, i.e. the first request loads it.
+import { h, registerErrorHandler } from '@pyreon/core'
+
+const hits = ((globalThis as { __lazyGuardHits__?: string[] }).__lazyGuardHits__ ??= [])
+
+export const off = registerErrorHandler((ctx) => {
+  hits.push('vs:' + ctx.component)
+})
+
+export const validateSearch = (raw: Record<string, unknown>) => ({ q: String(raw.q ?? '') })
+
+export const guard = () => true
+
+export default function Page() {
+  return h('p', null, 'vs')
+}

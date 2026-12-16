@@ -19,6 +19,7 @@
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
+import { _loadOutsideRequest } from '@pyreon/runtime-server/internal'
 import { decodeIslandProps } from './island-decode'
 import { _localsCarryVisitorData, _provideIslandLocals, provideRequestLocals } from './locals'
 import { _islandLocalsWereRead, type IslandLocals, type RequestLocals } from './middleware'
@@ -69,7 +70,8 @@ export async function renderServerIslandFragment(
     }
   }
 
-  const mod = await entry.loader()
+  // Outside the request: the island module's top-level code is the process's.
+  const mod = await _loadOutsideRequest(() => entry.loader())
   const Component = (
     typeof mod === 'function' ? mod : (mod as { default: ComponentFn }).default
   ) as ComponentFn

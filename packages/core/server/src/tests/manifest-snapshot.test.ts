@@ -22,6 +22,7 @@ describe('gen-docs — server snapshot', () => {
     expect(Object.keys(record).sort()).toEqual([
       'server/activateServerIslands',
       'server/createHandler',
+      'server/currentRequest',
       'server/holdUntilBodyEnds',
       'server/hydrateIslands',
       'server/hydrateIslandsAuto',

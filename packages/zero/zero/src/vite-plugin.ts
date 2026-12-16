@@ -1,4 +1,5 @@
 import { applyDocumentAttrs } from "@pyreon/head/ssr";
+import { loadOutsideRequest } from "./load-outside-request";
 import { readFile } from 'node:fs/promises'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { isAbsolute, join, relative, sep } from 'node:path'
@@ -136,7 +137,9 @@ async function ssrLoadModuleQuiet(
 	server: ViteDevServer,
 	specifier: string,
 ): Promise<Record<string, unknown>> {
-	return withSilent(() => server.ssrLoadModule(specifier));
+	// Outside the request (dev SSR loads app modules while serving one): a
+	// module's top-level code belongs to the process, as in production.
+	return loadOutsideRequest(() => withSilent(() => server.ssrLoadModule(specifier)));
 }
 
 const RESOLVED_VIRTUAL_ROUTES_ID = `\0${VIRTUAL_ROUTES_ID}`;
