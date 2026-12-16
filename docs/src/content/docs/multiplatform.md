@@ -1587,7 +1587,14 @@ on the web. What each framework call lowers to is one table
 (`framework-calls.ts`), so `untrack(() => v)` and `batch(() => v)`, which
 lower to `v` itself, are judged like `v`. `m.set(k, v)`, `s.add(v)`,
 `.delete(k)` and `.clear()` on a `Map` or `Set` are writes too (both are
-value types on Swift), and so is a write in a `case` test. A `push` /
+value types on Swift), and so is a write in a `case` test. A callback that a
+built-in runs during the call (`forEach`, `map`, `filter`, `reduce`, `some`,
+`every`, `find`, `flatMap`, `sort`, and `forEach` on a `Map` or `Set`) on a
+receiver known to be an array, `Map` or `Set` is judged as if its body were a
+loop at that point: `ids.forEach((i) => byId.set(i, …)); return byId` lowers
+silently, while a copy taken in one run, a value the callback returns, and a
+write to the array being walked are named. A callback passed to any other
+function keeps the closure rule. A `push` /
 `unshift` whose result is used (`const n = xs.push(x)`) is named: JavaScript
 returns the new length, neither target does. A `beforeEach` guard that returns nothing (a bare
 `return`, `return undefined`, or falling off the end) allows the navigation, as

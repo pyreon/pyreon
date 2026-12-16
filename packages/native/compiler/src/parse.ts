@@ -9,7 +9,7 @@ import { computedReturnsDisagreeWarning } from './type-unify'
 import { collectViewFunctions, viewFunctionWarning } from './view-functions'
 import { aliasedValueLocalWarnings, describeAccess, isCollectionType } from './value-alias'
 import { allWrites, expressionWrites, statementWrites, writtenRoot } from './write-sites'
-import { collectCollectionBindings, collectReferenceHandles } from './reference-handles'
+import { collectArrayBindings, collectCollectionBindings, collectReferenceHandles } from './reference-handles'
 import type { WriteSite } from './write-sites'
 import { isDoubleLiteralValue } from './number-literal'
 import { desugarGlobalTimers } from './global-timers-desugar'
@@ -212,6 +212,9 @@ interface ParseCtx {
   /** The file's `Map` / `Set` bindings, and the parsed function's `Map` / `Set` parameters (`collectCollectionBindings`). */
   collectionBindings?: ReadonlySet<string> | undefined
   blockCollectionParams?: ReadonlySet<string> | undefined
+  /** The same for arrays (`collectArrayBindings`): a built-in callback on one runs during the call. */
+  arrayBindings?: ReadonlySet<string> | undefined
+  blockArrayParams?: ReadonlySet<string> | undefined
   /**
    * Per-component HOOK-FIELD aliases: a destructured local name →
    * `{ object, field }` where `object` is a synthetic single-binding
@@ -466,6 +469,7 @@ function parsePyreonClassic(
   ctx.viewFns = collectViewFunctions(ast.program as AnyNode)
   ctx.referenceHandles = collectReferenceHandles(ast.program as AnyNode)
   ctx.collectionBindings = collectCollectionBindings(ast.program as AnyNode)
+  ctx.arrayBindings = collectArrayBindings(ast.program as AnyNode)
   ctx.warnings.push(
     ...canonicalizeHookBindings(
       ast.program as AnyNode,
@@ -5994,13 +5998,16 @@ function tryFunctionDeclBody(
   if (body.type === 'BlockStatement') {
     const outerParams = ctx.blockParams
     const outerCollections = ctx.blockCollectionParams
+    const outerArrays = ctx.blockArrayParams
     ctx.blockParams = new Set(params.map((p) => p.name))
     ctx.blockCollectionParams = new Set(params.filter((p) => isCollectionType(p.type)).map((p) => p.name))
+    ctx.blockArrayParams = new Set(params.filter((p) => p.type.kind === 'array').map((p) => p.name))
     try {
       stmts = parseStatementBlock(body, ctx)
     } finally {
       ctx.blockParams = outerParams
       ctx.blockCollectionParams = outerCollections
+      ctx.blockArrayParams = outerArrays
     }
   } else {
     // Concise arrow body (`const fn = () => expr`): wrap as
@@ -6242,6 +6249,7 @@ function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx): StatementIR[] {
           params: ctx.blockParams ?? new Set(),
           handles: ctx.referenceHandles ?? new Set(),
           collections: new Set([...(ctx.collectionBindings ?? []), ...(ctx.blockCollectionParams ?? [])]),
+          arrays: new Set([...(ctx.arrayBindings ?? []), ...(ctx.blockArrayParams ?? [])]),
         }) : []) {
     const message = `${ctx.filename ?? 'input.tsx'}: ${w}`
     if (!ctx.warnings.includes(message)) ctx.warnings.push(message)
