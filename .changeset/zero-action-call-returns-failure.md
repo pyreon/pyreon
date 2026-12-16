@@ -1,5 +1,6 @@
 ---
 '@pyreon/zero': minor
+'@pyreon/compiler': patch
 ---
 
 A server action called directly in the browser returns the failure its type promises (#5136).
@@ -11,10 +12,12 @@ A server action called directly in the browser returns the failure its type prom
 - A redirect is followed by one rule for every caller: a path in the app goes through the active router (so `base` applies; it used `location.assign` with the base-less path), an `http(s)` URL loads as a page (the router used to rewrite it to `/`), and a target that is not navigable (`javascript:`, `//host`) is never followed. A direct call whose action redirects in-app starts the navigation and rejects with the redirect error, as on the server (it resolved with `null`); check `isRedirectError(err)`, now exported from `@pyreon/zero/actions`.
 - When middleware in front of the action redirects (a sign-in gate), the server turns the redirect into an answer the browser's `fetch` can read, and the browser loads the sign-in page, on this origin or another (Auth0, Okta: a cross-origin redirect used to fail as "Failed to fetch"). A `next=` that named `/_zero/actions/<id>` names the page the visitor was on. Any other answer of a gate (`401`, `403`) rejects the call with its status. A `307`/`308` back to the same action request runs the action and returns its answer.
 - An answer without zero's action answer header is never read as an action's answer: a static host's page or a foreign JSON body is an error naming the endpoint to check, with its real status. An unknown action says to reload the page (it was built before the latest deploy).
-- The direct call posts to `<base>/_zero/actions/<id>` (it ignored `base`), and refuses an argument holding a `File`, `Blob` or `FormData`, which JSON sent as `{}`.
+- The direct call posts to `<base>/_zero/actions/<id>` (it ignored `base`; with no active router it uses the `base` the plugin built the app with), and refuses an argument holding a `File`, `Blob` or `FormData`, which JSON sent as `{}`.
 - A handler that returns nothing resolves the call with `undefined` in the browser too (it was `null`), and `useSubmission().result()` is `undefined` after it.
 - A handler that returns or throws a `Response` is reported as an error with a `[Pyreon]` message on every path (a returned one was sent as `{}`).
 - `<Form onSuccess>` runs only when that submission succeeded. A redirect after an earlier success called it again with the old result, and of two forms of one action only the last one submitted got its `onSuccess`.
+
+In production the browser's messages are short (`[Pyreon] Action failed: HTTP <status>`, `… was called directly with a binary argument`, `[Pyreon] Action redirect to "…" is not navigable`); a development build adds the explanation, and `pyreon doctor diagnose` (the MCP `diagnose` tool) explains each short form.
 
 The direct call and `<Form>` send `X-Zero-Action: 1`; `/_zero/actions/<id>` answers that header with the same JSON envelope page form posts use. Other clients of the endpoint get the plain answers as before.
 

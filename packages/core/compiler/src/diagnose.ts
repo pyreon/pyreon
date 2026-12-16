@@ -115,6 +115,51 @@ export const middleware = requireUser({ redirectTo: '/login' })
     }),
   },
   {
+    // #5136: a zero server action's browser caller (direct call, <Form>,
+    // useSubmission) got an answer that is not the action's own outcome.
+    // Production keeps only this short form; development appends the case.
+    pattern: /\[Pyreon\] Action failed: HTTP (\d{3})/,
+    diagnose: (m) => {
+      const status = Number(m[1])
+      const foreign = status < 300
+      return {
+        cause: foreign
+          ? `A zero server action was called from the browser and the answer (HTTP ${status}) did not come from the action endpoint: zero marks every answer it sends with the \`X-Zero-Action-Answer\` header, and this one has none. Something else answered \`<base>/_zero/actions/<id>\` or the page POST: a static host, a CDN or an SPA fallback serving index.html, or an API route on the same path.`
+          : `A zero server action was called from the browser and the request ended with HTTP ${status} before the action answered: a proxy, load balancer, CDN or hosting rule in front of the zero server refused or failed it (a gate inside zero's own pipeline answers with a marked envelope and a message of its own). With the action endpoint's own mark but an unreadable body, the response was cut off or rewritten on the way.`,
+        fix: "Open the browser network tab and look at the request to `<base>/_zero/actions/<id>` (direct call) or the page POST with `?_action=<id>` (<Form>, useSubmission): it must reach the zero server (`createServer` from `@pyreon/zero/server`). Route both to the server on your host instead of the static or SPA fallback, and let them through any proxy rule. A development build prints the case in full.",
+        fixCode: `// netlify.toml / vercel.json: actions go to the server, never to index.html
+// [[redirects]] from = "/_zero/actions/*" to = "/.netlify/functions/server" status = 200`,
+      }
+    },
+  },
+  {
+    // #5136: a direct call of a server action with a File, Blob or FormData
+    // anywhere in its argument (JSON would send it as {}).
+    pattern: /Server action \S+ was called directly with (?:a binary argument|a File|a Blob|FormData)/,
+    diagnose: () => ({
+      cause:
+        'A zero server action was called directly (`await action(input)`) with a File, Blob or FormData somewhere in `input`. A direct call sends its argument as JSON, which turns binary values into `{}`, so the call is refused before anything is sent.',
+      fix: 'Submit files with `<Form action={action}>` or `useSubmission(action).submit(formData)`: both send multipart form data, and the handler reads the file from `ctx.formData`.',
+      fixCode: `const upload = useSubmission(uploadAvatar)
+const fd = new FormData()
+fd.append('avatar', file)
+await upload.submit(fd)   // the handler reads ctx.formData.get('avatar')`,
+    }),
+  },
+  {
+    // #5136: a server action's redirect target that is neither an http(s)
+    // URL nor a same-origin path (the router's classifyRedirectTarget warns
+    // with the reason in development).
+    pattern: /Action redirect to "[^"\n]*" is not navigable/,
+    diagnose: () => ({
+      cause:
+        'A zero server action (or a gate in front of it) redirected to a target the browser must not navigate to: a `javascript:`/`data:` URL or another scheme, or a protocol-relative `//host` path. The caller did not navigate; a direct call rejects with this error and `<Form>`/`useSubmission` show it as the submission error.',
+      fix: 'Redirect to a root-relative path (`redirect(\'/dashboard\')`) for an in-app page, or to an absolute `https://` URL to leave the site.',
+      fixCode: `throw redirect('/dashboard')                    // in-app
+throw redirect('https://id.example.com/login')   // another site`,
+    }),
+  },
+  {
     // A loader's notFound() answered HTTP 500: on router versions
     // before the loader-not-found fix, every path that ran loaders (SSR
     // preload, the /_pyreon/data endpoint) treated the branded error like any

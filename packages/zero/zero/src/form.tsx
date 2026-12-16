@@ -304,13 +304,13 @@ function submissionFor<T, TInput>(
 
     if (answer.kind === 'redirect') {
       const followed = followActionRedirect(answer, router)
-      if (followed.kind === 'blocked') answer = { kind: 'error', status: 500, message: followed.error.message }
+      if (followed instanceof Error) answer = { kind: 'error', status: 500, message: followed.message }
       else {
         batch(() => {
           cell.pending.set(false)
           cell.input.set(undefined)
         })
-        if (followed.kind === 'router') await followed.done
+        await followed
         return answer
       }
     }

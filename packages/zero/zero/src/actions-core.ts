@@ -6,8 +6,8 @@ import { isServer } from '@pyreon/reactivity'
 import { getActiveRouter, getRedirectInfo, redirect, safeRedirectLocation } from '@pyreon/router'
 import type { MiddlewareContext } from '@pyreon/server'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
-import type { ActionAnswer, ActionRouter, EnhancedActionResponse } from './action-wire'
-import { actionAnswerResponse, ENHANCED_ACTION_HEADER, followActionRedirect, readActionAnswer } from './action-wire'
+import type { ActionRouter, EnhancedActionResponse } from './action-wire'
+import { actionAnswerResponse, actionBase, ENHANCED_ACTION_HEADER, followActionRedirect, readActionAnswer } from './action-wire'
 import { _resetSubmissions } from './form'
 import { loadOutsideRequest } from './load-outside-request'
 import { isStandardSchema } from './standard-schema'
@@ -228,45 +228,37 @@ async function callOnServer<T>(handler: ActionHandler<T>, ctx: ActionContext): P
  * going away. A target that is not navigable rejects.
  */
 async function postAction<T>(id: string, data: unknown): Promise<T> {
-  const binary = binaryArgument(data)
-  if (binary !== null) {
-    throw new Error(
-      `[Pyreon] Server action ${id} was called directly with ${binary}, which JSON sends as {}. ` +
-        'Submit files with <Form> or useSubmission(action).submit(formData).',
-    )
-  }
-  const router = getActiveRouter()
-  const base = (router as ActionRouter | null)?._base ?? ''
-  const response = await fetch(`${base}/_zero/actions/${id}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json', [ENHANCED_ACTION_HEADER]: '1' },
-    body: JSON.stringify(data ?? null),
+  // A File, Blob or FormData anywhere in `data` would reach the handler as
+  // `{}`: refuse it before sending, from the serialisation itself.
+  const body = JSON.stringify(data ?? null, (_key, value: unknown) => {
+    if (value instanceof Blob || value instanceof FormData) {
+      throw new Error(
+        process.env.NODE_ENV !== 'production'
+          ? `[Pyreon] Server action ${id} was called directly with ${value instanceof FormData ? 'FormData' : value instanceof File ? 'a File' : 'a Blob'}, ` +
+              'which JSON sends as {}. Submit files with <Form> or useSubmission(action).submit(formData).'
+          : `[Pyreon] Server action ${id} was called directly with a binary argument`,
+      )
+    }
+
+    return value
   })
-
-  return settleDirectCall<T>(await readActionAnswer(response), router as ActionRouter | null)
-}
-
-/** How `data` would lose binary content in JSON (`'a File'`, …), or `null` when it would not. */
-function binaryArgument(data: unknown, depth = 0): string | null {
-  if (typeof data !== 'object' || data === null || depth > 8) return null
-  if (data instanceof FormData) return 'FormData'
-  if (data instanceof Blob) return data instanceof File ? 'a File' : 'a Blob'
-  for (const value of Array.isArray(data) ? data : Object.values(data)) {
-    const found = binaryArgument(value, depth + 1)
-    if (found !== null) return found
-  }
-
-  return null
-}
-
-async function settleDirectCall<T>(answer: ActionAnswer, router: ActionRouter | null): Promise<T> {
-  if (answer.kind === 'data') return (answer.status >= 400 ? fail(answer.status, answer.data) : answer.data) as T
+  const router = getActiveRouter() as ActionRouter | null
+  const answer = await readActionAnswer(
+    await fetch(`${actionBase(router)}/_zero/actions/${id}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', [ENHANCED_ACTION_HEADER]: '1' },
+      body,
+    }),
+  )
+  // A `fail()` the handler returned — built here without `fail()`'s own
+  // argument check, which the server already passed.
+  if (answer.kind === 'data') return (answer.status < 400 ? answer.data : { [FAIL]: true, status: answer.status, data: answer.data }) as T
   if (answer.kind === 'error') throw new Error(answer.message)
   const followed = followActionRedirect(answer, router)
-  if (followed.kind === 'blocked') throw followed.error
-  // The page is going away: there is no value of type `T` to settle with.
-  if (followed.kind === 'document') return new Promise<T>(() => {})
-  await followed.done
+  if (followed instanceof Error) throw followed
+  // A document load: the page is going away, there is no value of type `T`.
+  if (!followed) return new Promise<T>(() => {})
+  await followed
 
   return redirect(answer.to, 303)
 }

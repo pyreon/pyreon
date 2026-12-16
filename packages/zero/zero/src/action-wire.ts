@@ -68,41 +68,41 @@ export function actionAnswerResponse(body: EnhancedActionResponse, status: numbe
   return new Response(JSON.stringify(body), { status, headers: out })
 }
 
-/** Read any answer to an action request sent with {@link ENHANCED_ACTION_HEADER}. */
+/**
+ * Read any answer to an action request sent with {@link ENHANCED_ACTION_HEADER}.
+ *
+ * A request that ended without the action's own outcome is an `error` answer
+ * whose production message is `[Pyreon] Action failed: HTTP <status>`;
+ * development adds what happened and how to fix it (`pyreon doctor` and the
+ * MCP `diagnose` tool explain the short form).
+ */
 export async function readActionAnswer(response: Response): Promise<ActionAnswer> {
-  // The server's own answer first, even when `fetch` followed a redirect to
-  // reach it (a 307/308 in front of the action keeps the method and body,
-  // so the action ran and this is its result).
-  if (response.headers.get(ACTION_ANSWER_HEADER) === '1') {
-    const body = (await response.json().catch(() => null)) as Partial<EnhancedActionResponse> | null
-    const status = response.ok ? 500 : response.status
-    if (body?.kind === 'data' && typeof body.status === 'number') return body as ActionAnswer
-    if (body?.kind === 'redirect' && typeof body.to === 'string') {
-      return body.document === true ? { kind: 'redirect', to: body.to, document: true } : { kind: 'redirect', to: body.to }
+  const { status, ok } = response
+  const marked = response.headers.get(ACTION_ANSWER_HEADER) === '1'
+  let message = `[Pyreon] Action failed: HTTP ${status}`
+  if (marked) {
+    // The server's own answer, even when `fetch` followed a redirect to reach
+    // it (a 307/308 in front of the action keeps the method and body, so the
+    // action ran and this is its result).
+    const body = (await response.json().catch(() => null)) as EnhancedActionResponse | null
+    // The header is the server's own mark: its envelope is read as sent.
+    if (body?.kind === 'data' || body?.kind === 'redirect') return body
+    if (body?.kind === 'error') message = body.message
+    else if (process.env.NODE_ENV !== 'production') message += ' (the action endpoint\'s answer is unreadable)'
+  } else {
+    void response.body?.cancel().catch(() => {})
+    // `fetch` followed a redirect nothing translated (a proxy in front of the
+    // app): the browser is meant to show where it ended.
+    if (response.redirected) return { kind: 'redirect', to: response.url, document: true }
+    if (process.env.NODE_ENV !== 'production') {
+      message += ok
+        ? ': the answer did not come from the action endpoint. Check that <base>/_zero/actions/* and page POSTs ' +
+          'reach the zero server, not a static host or SPA fallback.'
+        : ` ${response.statusText}`.trimEnd()
     }
-    if (body?.kind === 'error') return { kind: 'error', status, message: String(body.message) }
-
-    return { kind: 'error', status, message: `[Pyreon] Action request failed: unreadable answer (HTTP ${response.status}).` }
-  }
-  void response.body?.cancel().catch(() => {})
-  // `fetch` followed a redirect nothing translated (a proxy in front of the
-  // app): the browser is meant to show where it ended.
-  if (response.redirected) return { kind: 'redirect', to: response.url, document: true }
-  if (!response.ok) {
-    return {
-      kind: 'error',
-      status: response.status,
-      message: `[Pyreon] Action request failed: HTTP ${response.status} ${response.statusText}`.trim(),
-    }
   }
 
-  return {
-    kind: 'error',
-    status: response.status,
-    message:
-      `[Pyreon] Action answer (HTTP ${response.status}) did not come from the action endpoint: check that ` +
-      '<base>/_zero/actions/* and page POSTs reach the zero server, not a static host or SPA fallback.',
-  }
+  return { kind: 'error', status: marked && ok ? 500 : status, message }
 }
 
 /** The router a redirect may use (the active one, or the component's). */
@@ -111,42 +111,38 @@ export interface ActionRouter {
   _base?: string
 }
 
-/** What {@link followActionRedirect} did. */
-export type FollowedRedirect =
-  /** An in-app navigation through the router; settles when it does. */
-  | { kind: 'router'; done: Promise<unknown> }
-  /** A document load (`location.assign`): this page is going away. */
-  | { kind: 'document' }
-  /** The target is not navigable (`javascript:`, `//host`): nothing happened. */
-  | { kind: 'blocked'; error: Error }
+// Vite-injected route base (`zero({ base })`), from zero's plugin.
+declare const __ZERO_BASE__: string
+
+/**
+ * The route base action URLs live under: the router's, or — with no router
+ * (a direct call outside any app) — the base zero's plugin compiled in.
+ */
+export function actionBase(router: ActionRouter | null | undefined): string {
+  return router?._base ?? (typeof __ZERO_BASE__ !== 'undefined' ? __ZERO_BASE__.replace(/\/$/, '') : '')
+}
 
 /**
  * Follow a redirect answer — the ONE rule for the direct call,
- * `useSubmission` and `<Form>`. The target is classified once
- * (`classifyRedirectTarget`): an `http(s)` URL loads as a document; a
- * same-origin path goes through `router` unless the answer asks for a
- * document load (or there is no router), then it loads under the router's
- * base; anything else (`javascript:`, `//host`) is never navigated.
+ * `useSubmission` and `<Form>`. The target is classified once by the
+ * router's `classifyRedirectTarget` (which also explains a blocked target in
+ * development): an `http(s)` URL loads as a document; a same-origin path
+ * goes through `router` unless the answer asks for a document load (or there
+ * is no router), then it loads under {@link actionBase}; anything else
+ * (`javascript:`, `//host`) is never navigated.
+ *
+ * Returns the router navigation (settles when it does), `undefined` for a
+ * document load (this page is going away), or an `Error` when nothing
+ * happened because the target is not navigable.
  */
 export function followActionRedirect(
   answer: { to: string; document?: boolean },
   router: ActionRouter | null | undefined,
-): FollowedRedirect {
+): Promise<unknown> | Error | undefined {
   const target = classifyRedirectTarget(answer.to)
-  if (target.kind === 'block') {
-    return {
-      kind: 'blocked',
-      error: new Error(
-        `[Pyreon] Action redirect to ${JSON.stringify(answer.to)} refused: it is not navigable (only http(s) URLs and same-origin paths are).`,
-      ),
-    }
-  }
-  if (target.kind === 'external') {
-    globalThis.location.assign(target.url)
-    return { kind: 'document' }
-  }
-  if (router && answer.document !== true) return { kind: 'router', done: router.push(target.url) }
-  globalThis.location.assign(`${router?._base ?? ''}${target.url}`)
+  if (target.kind === 'block') return new Error(`[Pyreon] Action redirect to ${JSON.stringify(answer.to)} is not navigable`)
+  if (target.kind === 'internal' && router && answer.document !== true) return router.push(target.url)
+  globalThis.location.assign(target.kind === 'external' ? target.url : actionBase(router) + target.url)
 
-  return { kind: 'document' }
+  return undefined
 }

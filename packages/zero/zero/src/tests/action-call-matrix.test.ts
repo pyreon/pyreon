@@ -544,6 +544,61 @@ describe('a direct call under base', () => {
   })
 })
 
+describe('a direct call under base, with no router', () => {
+  const based = createServer({
+    routes: [
+      { path: '/', component: () => h('p', null, 'home') },
+      { path: '*', component: () => h('p', null, 'not found') },
+    ],
+    config: { mode: 'ssr', ssr: { mode: 'string' }, base: '/app/' },
+    middleware: [(ctx) => gate(ctx)],
+  })
+
+  beforeEach(() => {
+    // No router (a direct call from a module outside any app): the base is
+    // the one zero's plugin compiles in as __ZERO_BASE__.
+    setActiveRouter(null as unknown as Router)
+    vi.stubGlobal('__ZERO_BASE__', '/app/')
+    vi.stubGlobal('location', { href: `${ORIGIN}/app/dashboard`, assign })
+    vi.stubGlobal('fetch', vi.fn(browserFetch((req) => based(req))))
+  })
+
+  it('posts to <base>/_zero/actions/<id>', async () => {
+    _defineActionWithId('action_based_norouter', () => ({ ok: true }))
+    expect(await settle(_actionStub('action_based_norouter')({}))).toEqual({ state: 'resolved', value: { ok: true } })
+    expect(vi.mocked(fetch).mock.calls[0]![0]).toBe('/app/_zero/actions/action_based_norouter')
+  })
+
+  it("loads the action's in-app redirect under <base>", async () => {
+    _defineActionWithId('action_based_norouter_go', () => {
+      throw redirect('/done')
+    })
+    expect((await settle(_actionStub('action_based_norouter_go')({}))).state).toBe('pending')
+    expect(assign).toHaveBeenCalledWith('/app/done')
+  })
+})
+
+describe('production messages', () => {
+  // The short forms `pyreon doctor diagnose` explains; development appends the case.
+  beforeEach(() => vi.stubEnv('NODE_ENV', 'production'))
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('an answer from outside the action endpoint is "Action failed: HTTP <status>"', async () => {
+    _defineActionWithId('action_prod_foreign', () => ({ ok: true }))
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ saved: true })))
+    const settled = await settle(_actionStub('action_prod_foreign')({}))
+    expect(settled.state === 'rejected' && (settled.error as Error).message).toBe('[Pyreon] Action failed: HTTP 200')
+  })
+
+  it('a binary argument names the action, not the kind', async () => {
+    _defineActionWithId('action_prod_binary', () => ({ ok: true }))
+    const settled = await settle(_actionStub('action_prod_binary')({ file: new Blob(['x']) }))
+    expect(settled.state === 'rejected' && (settled.error as Error).message).toBe(
+      '[Pyreon] Server action action_prod_binary was called directly with a binary argument',
+    )
+  })
+})
+
 describe('two <Form>s of one action', () => {
   it('each submission gets its own answer, even when a newer one owns the shared state', async () => {
     _defineActionWithId('action_cart', async (ctx: ActionContext) => {

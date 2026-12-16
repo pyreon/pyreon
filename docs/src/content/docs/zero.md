@@ -1303,7 +1303,7 @@ An invalid input never reaches the handler: the action returns `fail(422, { erro
 
 ### Calling an action directly
 
-A `defineAction` result is also a plain async function: `await createPost({ title })` POSTs JSON to `<base>/_zero/actions/<id>`. On the server it calls the handler directly. Either way the call ends the way the action's type says:
+A `defineAction` result is also a plain async function: `await createPost({ title })` POSTs JSON to `<base>/_zero/actions/<id>` (the active router's base, or with no router the `base` zero's plugin built the app with). On the server it calls the handler directly. Either way the call ends the way the action's type says:
 
 ```ts
 import { isActionFailure } from '@pyreon/zero/actions'
@@ -1321,7 +1321,7 @@ if (isActionFailure(result)) {
 - A `fail(status, data)` the handler returned, including a schema's `422`, resolves the call with that failure: `isActionFailure(result)` is true and `status` and `data` are intact, whatever the status.
 - A thrown `redirect()` to a path in the app starts the router navigation, then rejects the call with the redirect error, as the same call throws on the server (where it propagates, so the loader or render that made the call redirects). Tell it apart with `isRedirectError(err)` from `@pyreon/zero/actions`; a `finally` runs. A `redirect()` to an `http(s)` URL loads that page, and the call stays pending while the page goes away. A target that is not navigable (`javascript:`, `//host`) is never followed: the call rejects.
 - A thrown error rejects the call. In the browser its message is the server's (`Internal server error` in production).
-- An answer the action did not produce rejects the call with the HTTP status in the message: a refusal from middleware in front of it (a `401`, an origin `403`, a `413`), an unknown action (the message says to reload the page: it was built before the latest deploy), a proxy's error page, a network failure, and a `2xx` that did not come from the action endpoint (a static host or SPA fallback answering `/_zero/actions/*` with a page).
+- An answer the action did not produce rejects the call with `[Pyreon] Action failed: HTTP <status>` (a development build adds which case it was; `pyreon doctor diagnose` explains the short form): a refusal from middleware in front of it (a `401`, an origin `403`, a `413`), an unknown action (the message says to reload the page: it was built before the latest deploy), a proxy's error page, a network failure, and a `2xx` that did not come from the action endpoint (a static host or SPA fallback answering `/_zero/actions/*` with a page).
 - When middleware in front of the action redirects (a sign-in gate), the browser loads the page it redirected to, on this origin or another (Auth0, Okta): the server turns the redirect into an answer `fetch` can read, and a `next=` that named the action request names the page the visitor was on. A `307`/`308` back to the same action request is followed with its body, and the action's own answer comes back.
 - An argument holding a `File`, `Blob` or `FormData` is refused before sending (JSON would send `{}`): submit files with `<Form>` or `useSubmission(action).submit(formData)`.
 - A handler that returns or throws a `Response` is an error: answer with data, `fail()` or `redirect()`, and use an [API route](#api-routes) for a hand-built response.
