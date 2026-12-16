@@ -41,7 +41,7 @@ import { fileURLToPath } from 'node:url'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { parsePublishResult } from './heal-release-chain'
-import { REGISTRY_LOOKUP_CONCURRENCY, waitForRegistryVisibility } from './wait-for-registry'
+import { REGISTRY_LOOKUP_CONCURRENCY, REGISTRY_VISIBILITY_TIMEOUT_MS, waitForRegistryVisibility } from './wait-for-registry'
 import { compareSemver, DIST_TAG_RE, distTagFor, readPreState } from './release-channel'
 
 export const SENTINELS = ['@pyreon/reactivity', '@pyreon/core', '@pyreon/zero'] as const
@@ -335,7 +335,7 @@ if (import.meta.main) {
         },
         {
           onPending: (pending) => console.warn(
-            `[check-published-state] npm is processing accepted publication(s); waiting up to 5m: ${pending.join(', ')}`,
+            `[check-published-state] npm is processing accepted publication(s); waiting up to ${REGISTRY_VISIBILITY_TIMEOUT_MS / 60_000}m: ${pending.join(', ')}`,
           ),
         },
       )

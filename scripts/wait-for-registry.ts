@@ -6,6 +6,14 @@ export interface RegistryVisibility {
 // The existing existence sweep measured resets with 65 simultaneous requests.
 export const REGISTRY_LOOKUP_CONCURRENCY = 8
 
+/**
+ * How long npm may take to show an accepted publication. Measured: 156 s for
+ * native-cli@0.52.0, 5 min 28 s after the wait began for
+ * native-runtime-kotlin@0.57.0 (a 5-minute window failed that release by 28 s).
+ * The workflow steps that wait need a `timeout-minutes` above this.
+ */
+export const REGISTRY_VISIBILITY_TIMEOUT_MS = 15 * 60_000
+
 /** Bound npm's visibility delay after an accepted publication. No republishing. */
 export async function waitForRegistryVisibility(
   packages: readonly string[],
@@ -16,7 +24,7 @@ export async function waitForRegistryVisibility(
     onPending?: (packages: readonly string[]) => void
   } = {},
 ): Promise<RegistryVisibility> {
-  const timeoutMs = options.timeoutMs ?? 300_000
+  const timeoutMs = options.timeoutMs ?? REGISTRY_VISIBILITY_TIMEOUT_MS
   const intervalMs = options.intervalMs ?? 10_000
   if (
     !Number.isFinite(timeoutMs) ||
