@@ -1,4 +1,5 @@
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
+import { _onEveryAnswer } from './answer-headers'
 import { matchGlob } from './cache-glob'
 import type { HeaderOnlyMiddleware } from './shared-cache-gate'
 import { _headerOnly } from './shared-cache-gate'
@@ -81,23 +82,35 @@ export function cacheMiddleware(config: CacheConfig = {}): Middleware {
   }
 }
 
+const SECURITY_HEADERS: ReadonlyArray<readonly [string, string]> = [
+  ['X-Content-Type-Options', 'nosniff'],
+  ['X-Frame-Options', 'DENY'],
+  ['X-XSS-Protection', '1; mode=block'],
+  ['Referrer-Policy', 'strict-origin-when-cross-origin'],
+  ['Permissions-Policy', 'camera=(), microphone=(), geolocation=()'],
+]
+
 /**
  * Security headers middleware.
- * Adds common security headers to all responses.
+ * Adds common security headers to every answer: a rendered page, zero's own
+ * endpoints and an API route's own Response (a header the answer sets itself
+ * wins).
  */
 export function securityHeaders(): HeaderOnlyMiddleware {
   return _headerOnly((ctx: MiddlewareContext) => {
-    ctx.headers.set('X-Content-Type-Options', 'nosniff')
-    ctx.headers.set('X-Frame-Options', 'DENY')
-    ctx.headers.set('X-XSS-Protection', '1; mode=block')
-    ctx.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')
-    ctx.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
+    const add = new Headers()
+    for (const [name, value] of SECURITY_HEADERS) {
+      ctx.headers.set(name, value)
+      add.set(name, value)
+    }
+    _onEveryAnswer(ctx, add)
   })
 }
 
 /**
  * Compression detection middleware.
- * Sets Vary: Accept-Encoding header so caches can serve compressed variants.
+ * Sets `Vary: Accept-Encoding` on every answer (a page, an API route's own
+ * Response) so caches can serve compressed variants.
  * Actual compression is handled by the runtime (Bun/Node) or reverse proxy.
  */
 export function varyEncoding(): HeaderOnlyMiddleware {
@@ -106,5 +119,6 @@ export function varyEncoding(): HeaderOnlyMiddleware {
     if (!existing?.includes('Accept-Encoding')) {
       ctx.headers.set('Vary', existing ? `${existing}, Accept-Encoding` : 'Accept-Encoding')
     }
+    _onEveryAnswer(ctx, new Headers({ Vary: 'Accept-Encoding' }))
   })
 }

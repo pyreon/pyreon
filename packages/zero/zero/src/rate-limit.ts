@@ -1,4 +1,5 @@
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
+import { _onEveryAnswer } from './answer-headers'
 import { sharedBucketWarning } from './rate-limit-state'
 import { requestPathnames } from './data-request'
 import { trustedClientAddress, trustedProxyHops } from './client-address'
@@ -149,10 +150,16 @@ export function rateLimitMiddleware(config: RateLimitConfig = {}): Middleware {
     const remaining = Math.max(0, max - entry.count)
     const resetSeconds = Math.ceil((entry.resetAt - now) / 1000)
 
-    // Set rate limit headers on all responses
-    ctx.headers.set('X-RateLimit-Limit', String(max))
-    ctx.headers.set('X-RateLimit-Remaining', String(remaining))
-    ctx.headers.set('X-RateLimit-Reset', String(resetSeconds))
+    // Set rate limit headers on every answer: a page and zero's own answers
+    // read `ctx.headers`, an API route's own Response gets them through the
+    // response hook (one it sets itself wins).
+    const limits = new Headers({
+      'X-RateLimit-Limit': String(max),
+      'X-RateLimit-Remaining': String(remaining),
+      'X-RateLimit-Reset': String(resetSeconds),
+    })
+    limits.forEach((value, name) => ctx.headers.set(name, value))
+    _onEveryAnswer(ctx, limits)
 
     if (entry.count > max) {
       if (onLimit) return onLimit(ctx)

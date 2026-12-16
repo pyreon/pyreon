@@ -1544,6 +1544,9 @@ function sendWebResponse(res: ServerResponse, response: Response): void {
 	}
 }
 
+/** Headers of the hooked dev 500 that describe its (empty) body, not the overlay sent instead. */
+const DEV_FAILURE_OWN_HEADERS = new Set(["content-type", "content-length", "content-encoding"]);
+
 /**
  * Dev request pipeline — the SAME `createRequestPipeline` production's
  * `createServer` builds (app middleware → route middleware → API routes →
@@ -1632,7 +1635,14 @@ async function dispatchDevPipeline(
 		answered = await runRequestPipeline(pipeline, ctx);
 	} catch (err) {
 		recordResponseError(webReq, err);
-		await applyResponseHooks(webReq, new Response(null, { status: 500 }));
+		const failed = await applyResponseHooks(webReq, new Response(null, { status: 500 }));
+		// The headers every answer carries (CORS, security headers) reach the
+		// overlay's 500 as production's 500 carries them (#5179): a
+		// cross-origin caller sees the failure, not a CORS block.
+		failed.headers.forEach((value, name) => {
+			// Never a cookie: the failure sets none of the visitor's, and `setHeader` would fold them.
+			if (name !== "set-cookie" && !DEV_FAILURE_OWN_HEADERS.has(name)) res.setHeader(name, value);
+		});
 		throw err;
 	}
 	const response =
