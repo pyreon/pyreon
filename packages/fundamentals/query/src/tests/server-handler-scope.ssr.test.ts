@@ -210,7 +210,7 @@ describe.each([
         await res.text()
       }
     }
-    const outside = warn.mock.calls.map((c) => String(c[0])).filter((m) => /OUTSIDE/.test(m))
+    const outside = (warn.mock.calls as unknown[][]).map((c) => String(c[0])).filter((m) => /OUTSIDE/.test(m))
     expect(outside).toEqual([])
   })
 })
