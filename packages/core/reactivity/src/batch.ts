@@ -335,11 +335,14 @@ export function _ud<A>(fn: (arg: A) => unknown, arg: A): void {
 }
 
 export function _ot<T>(fn: () => T): T {
-  _b.o++
+  // The absolute value, restored in a `finally` (never `++`/`--`): a throw
+  // anywhere inside cannot leave the depth changed.
+  const depth = _b.o
+  _b.o = depth + 1
   try {
     return runUntracked(fn)
   } finally {
-    _b.o--
+    _b.o = depth
   }
 }
 

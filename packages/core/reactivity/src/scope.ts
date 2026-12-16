@@ -104,13 +104,9 @@ export class EffectScope {
     } finally {
       _sc.s = prev
       const collected = _exitCleanupFrame(token)
-      if (collected !== null) {
-        for (const c of collected) {
-          // User code (see `stop`).
-          ;(c as { _u?: 1 })._u = 1
-          this.add(c)
-        }
-      }
+      // Stored as `{ dispose }`: user code (see `stop`), without writing
+      // anything onto the user's function.
+      if (collected !== null) for (const c of collected) this.add({ dispose: c })
     }
   }
 
@@ -154,22 +150,27 @@ export class EffectScope {
       // `runInScope` callback's): one that throws is reported like any effect
       // error and never stops the rest of the scope's teardown — nor the
       // component unmount around it, which left a `<For>` row on screen.
-      // User code run here (a collected `onCleanup`, tagged `_u`; an effect's
-      // or computed's own teardown) runs at depth 0: what it disposes does not
-      // count as removed by an owner. A framework disposer (a render binding's,
-      // a mount's) keeps the depth it was called in.
+      // Entries stored as objects run user code: a collected `onCleanup` or
+      // an `onScopeDispose` callback (stored as `{ dispose }`), an effect's or
+      // a computed's own teardown. They run at owner-teardown depth 0, so what
+      // they dispose does not count as removed by an owner. A bare function is
+      // a framework disposer (a render binding's, a mount's) and keeps the
+      // depth it was called in. The depth is restored in a `finally`: an
+      // error handler that throws here must not leave it changed.
       const depth = _od(0)
-      for (const e of this._effects) {
-        _od(typeof e === 'function' && !(e as { _u?: 1 })._u ? depth : 0)
-        try {
-          if (typeof e === 'function') e()
-          else e.dispose()
-        } catch (err) {
-          _errorHandler(err)
+      try {
+        for (const e of this._effects) {
+          _od(typeof e === 'function' ? depth : 0)
+          try {
+            if (typeof e === 'function') e()
+            else e.dispose()
+          } catch (err) {
+            _errorHandler(err)
+          }
         }
+      } finally {
+        _od(depth)
       }
-      // (Every entry's throw is caught above: no `finally` needed.)
-      _od(depth)
     }
     this._effects = null
     this._updateHooks = null
@@ -451,5 +452,6 @@ export function onScopeDispose(fn: () => void): void {
 
     return
   }
-  scope.add(fn)
+  // User code: stored as `{ dispose }` (see `stop`).
+  scope.add({ dispose: fn })
 }
