@@ -6,10 +6,12 @@ import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import {
+  type LoadMore,
+  type LoadMoreOptions,
+  loadMore,
   useVirtualizer,
   type UseVirtualizerOptions,
   useWindowVirtualizer,
-  type VirtualMoreOptions,
   type VirtualMoreSource,
 } from '../index'
 
@@ -43,12 +45,13 @@ interface Page {
 }
 
 describe('types: what `more` accepts', () => {
-  it('takes a useInfiniteQuery() result as is, and a hand-written object', () => {
+  it('loadMore takes a useInfiniteQuery() result as is, and a hand-written object', () => {
     expectTypeOf<UseInfiniteQueryResult<Page>>().toMatchTypeOf<VirtualMoreSource>()
     expectTypeOf<UseInfiniteQueryResult<Page, Error>>().toMatchTypeOf<VirtualMoreSource>()
     const handWritten = { hasNextPage: () => true, isFetchingNextPage: () => false, fetchNextPage: () => {} }
     expectTypeOf(handWritten).toMatchTypeOf<VirtualMoreSource>()
-    expectTypeOf<VirtualMoreOptions>().toHaveProperty('moreThreshold')
+    expectTypeOf<LoadMoreOptions>().toHaveProperty('threshold')
+    expectTypeOf(loadMore(handWritten)).toEqualTypeOf<LoadMore>()
 
     // Compile-only: the option sits next to TanStack's in both hooks' option bags.
     const typeOnly = (query: UseInfiniteQueryResult<Page>) => {
@@ -56,23 +59,24 @@ describe('types: what `more` accepts', () => {
         count: 0,
         getScrollElement: () => null,
         estimateSize: () => 20,
-        more: query,
-        moreThreshold: 5,
+        more: loadMore(query, { threshold: 5 }),
       })
-      useWindowVirtualizer(() => ({ count: 0, estimateSize: () => 20, more: handWritten }))
+      useWindowVirtualizer(() => ({ count: 0, estimateSize: () => 20, more: loadMore(handWritten) }))
       return opts
     }
     void typeOnly
   })
 
-  it('rejects a source missing a member', () => {
-    const typeOnly = () => {
+  it('rejects a source missing a member, and a raw source passed as `more`', () => {
+    const typeOnly = (query: UseInfiniteQueryResult<Page>) => {
+      // @ts-expect-error — isFetchingNextPage is required: without it a second fetch could start mid-flight
+      loadMore({ hasNextPage: () => true, fetchNextPage: () => {} })
       useVirtualizer(() => ({
         count: 0,
         getScrollElement: () => null,
         estimateSize: () => 20,
-        // @ts-expect-error — isFetchingNextPage is required: without it a second fetch could start mid-flight
-        more: { hasNextPage: () => true, fetchNextPage: () => {} },
+        // @ts-expect-error — `more` takes loadMore(query), not the query
+        more: query,
       }))
     }
     void typeOnly
@@ -98,8 +102,7 @@ describe('useVirtualizer({ more }) with @pyreon/query useInfiniteQuery', () => {
         count: query.data()?.pages.reduce((n, p) => n + p.rows.length, 0) ?? 0,
         getScrollElement: () => scroll,
         estimateSize: () => 20,
-        more: query,
-        moreThreshold: opts.threshold,
+        more: loadMore(query, { threshold: opts.threshold }),
       }))
 
       return null
@@ -239,7 +242,7 @@ describe('useVirtualizer({ more }) with a hand-written source', () => {
         count: count(),
         getScrollElement: () => scroll,
         estimateSize: () => 20,
-        more: s.src,
+        more: loadMore(s.src),
       })),
     )
     expect(s.fetchNextPage).not.toHaveBeenCalled()
@@ -274,7 +277,7 @@ describe('useVirtualizer({ more }) with a hand-written source', () => {
         count: count(),
         getScrollElement: () => scroll,
         estimateSize: () => 20,
-        more: on() ? s.src : undefined,
+        more: on() ? loadMore(s.src) : undefined,
       })),
     )
     expect(s.fetchNextPage).not.toHaveBeenCalled()
@@ -287,7 +290,28 @@ describe('useVirtualizer({ more }) with a hand-written source', () => {
     scroll.remove()
   })
 
-  it('a new moreThreshold re-checks even though no visible row moved', () => {
+  it('switching to another source re-checks at once, with nothing else changing', () => {
+    const a = handSource()
+    const b = handSource()
+    b.hasNext.set(true)
+    const useB = signal(false)
+    const scroll = scrollContainer()
+    const { unmount } = mountWith(() =>
+      useVirtualizer(() => ({
+        count: 5,
+        getScrollElement: () => scroll,
+        estimateSize: () => 20,
+        more: loadMore(useB() ? b.src : a.src),
+      })),
+    )
+    expect(a.fetchNextPage).not.toHaveBeenCalled()
+    useB.set(true)
+    expect(b.fetchNextPage).toHaveBeenCalledTimes(1)
+    unmount()
+    scroll.remove()
+  })
+
+  it('a new threshold re-checks even though no visible row moved', () => {
     const s = handSource()
     s.hasNext.set(true)
     const threshold = signal(10)
@@ -297,8 +321,7 @@ describe('useVirtualizer({ more }) with a hand-written source', () => {
         count: 30,
         getScrollElement: () => scroll,
         estimateSize: () => 20,
-        more: s.src,
-        moreThreshold: threshold(),
+        more: loadMore(s.src, { threshold: threshold() }),
       })),
     )
     // Rows 0..9 visible: 30 - 1 - 9 = 20 rows from the end.
@@ -313,7 +336,7 @@ describe('useVirtualizer({ more }) with a hand-written source', () => {
     const s = handSource()
     const scroll = scrollContainer()
     const { unmount } = mountWith(() =>
-      useVirtualizer(() => ({ count: 0, getScrollElement: () => scroll, estimateSize: () => 20, more: s.src })),
+      useVirtualizer(() => ({ count: 0, getScrollElement: () => scroll, estimateSize: () => 20, more: loadMore(s.src) })),
     )
     unmount()
     s.hasNext.set(true)
@@ -329,6 +352,7 @@ describe('useVirtualizer({ more }) with a hand-written source', () => {
           resolve = r
         }),
     )
+    const src: VirtualMoreSource = { hasNextPage: () => true, isFetchingNextPage: () => false, fetchNextPage }
     const count = signal(5)
     const scroll = scrollContainer()
     const { unmount } = mountWith(() =>
@@ -336,7 +360,7 @@ describe('useVirtualizer({ more }) with a hand-written source', () => {
         count: count(),
         getScrollElement: () => scroll,
         estimateSize: () => 20,
-        more: { hasNextPage: () => true, isFetchingNextPage: () => false, fetchNextPage },
+        more: loadMore(src),
       })),
     )
     expect(fetchNextPage).toHaveBeenCalledTimes(1)
@@ -348,11 +372,93 @@ describe('useVirtualizer({ more }) with a hand-written source', () => {
     scroll.remove()
   })
 
+  for (const where of ['inside the options accessor', 'outside it'] as const) {
+    it(`loadMore created ${where}: accessor re-runs neither reset the state nor start a second fetch`, async () => {
+      let resolve!: () => void
+      const fetchNextPage = vi.fn(
+        () =>
+          new Promise<void>((r) => {
+            resolve = r
+          }),
+      )
+      const src: VirtualMoreSource = { hasNextPage: () => true, isFetchingNextPage: () => false, fetchNextPage }
+      const outside = loadMore(src)
+      const tick = signal(0)
+      const count = signal(15)
+      const scroll2 = scrollContainer()
+      // 15 rows, 10 visible: within the default threshold of the end.
+      const second = mountWith(() =>
+        useVirtualizer(() => {
+          tick()
+          return {
+            count: count(),
+            getScrollElement: () => scroll2,
+            estimateSize: () => 20,
+            more: where === 'outside it' ? outside : loadMore(src),
+          }
+        }),
+      )
+      expect(fetchNextPage).toHaveBeenCalledTimes(1)
+      // In flight: many accessor runs, each building a new value inside, start nothing.
+      for (let i = 1; i <= 5; i++) tick.set(i)
+      expect(fetchNextPage).toHaveBeenCalledTimes(1)
+      // Settled with the count unchanged (a failed page): still disarmed after more accessor runs.
+      resolve()
+      await settle()
+      for (let i = 6; i <= 10; i++) tick.set(i)
+      expect(fetchNextPage).toHaveBeenCalledTimes(1)
+      // A real arrival still loads.
+      count.set(20)
+      expect(fetchNextPage).toHaveBeenCalledTimes(2)
+      second.unmount()
+      scroll2.remove()
+    })
+  }
+
+  it('a raw source passed as `more` is a dev error naming loadMore, and loads nothing', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const fetchNextPage = vi.fn(() => {})
+    const raw: VirtualMoreSource = { hasNextPage: () => true, isFetchingNextPage: () => false, fetchNextPage }
+    const scroll = scrollContainer()
+    const { unmount } = mountWith(() =>
+      useVirtualizer(() => ({
+        count: 0,
+        getScrollElement: () => scroll,
+        estimateSize: () => 20,
+        more: raw as unknown as LoadMore,
+      })),
+    )
+    expect(error.mock.calls.some((c) => String(c[0]).includes('loadMore(source)'))).toBe(true)
+    expect(fetchNextPage).not.toHaveBeenCalled()
+    unmount()
+    scroll.remove()
+  })
+
+  it('the raw-source error is dev-only', () => {
+    vi.stubEnv('NODE_ENV', 'production')
+    try {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const raw: VirtualMoreSource = { hasNextPage: () => true, isFetchingNextPage: () => false, fetchNextPage: () => {} }
+      const { unmount } = mountWith(() =>
+        useVirtualizer(() => ({
+          count: 0,
+          getScrollElement: () => null,
+          estimateSize: () => 20,
+          more: raw as unknown as LoadMore,
+        })),
+      )
+      expect(error).not.toHaveBeenCalled()
+      unmount()
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('useWindowVirtualizer takes the same option', () => {
     const s = handSource()
     s.hasNext.set(true)
     const { unmount } = mountWith(() =>
-      useWindowVirtualizer(() => ({ count: 0, estimateSize: () => 20, more: s.src })),
+      useWindowVirtualizer(() => ({ count: 0, estimateSize: () => 20, more: loadMore(s.src) })),
     )
     expect(s.fetchNextPage).toHaveBeenCalledTimes(1)
     unmount()

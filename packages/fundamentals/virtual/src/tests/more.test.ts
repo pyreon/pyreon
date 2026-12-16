@@ -2,7 +2,14 @@
 // The same rules run through the real virtualizer in `more-virtualizer.test.tsx` and, with real scrolling, in
 // `more.browser.test.tsx`.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createMoreLoader, type MoreListState, type VirtualMoreOptions, type VirtualMoreSource } from '../more'
+import { createMoreLoader, type MoreListState } from '../more'
+import type { VirtualMoreSource } from '../more-types'
+
+/** The test's view of the options: a source and a threshold. */
+interface Opts {
+  more?: VirtualMoreSource
+  moreThreshold?: number
+}
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -29,10 +36,10 @@ function source(init: { hasNext?: boolean; fetching?: boolean } = {}) {
   return { src, state, pending, calls: () => (src.fetchNextPage as ReturnType<typeof vi.fn>).mock.calls.length }
 }
 
-function loader(opts: VirtualMoreOptions, list: MoreListState) {
+function loader(opts: Opts, list: MoreListState) {
   const state = { opts, list }
   const l = createMoreLoader(
-    () => state.opts,
+    () => ({ source: state.opts.more, threshold: state.opts.moreThreshold }),
     () => state.list,
     'useVirtualizer',
   )
@@ -167,7 +174,7 @@ describe('createMoreLoader', () => {
     l.check()
     s.pending[0]!.reject(new Error('offline'))
     await flush()
-    expect(warn.mock.calls.some((c) => String(c[0]).includes('more.fetchNextPage() failed'))).toBe(true)
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('fetchNextPage() failed'))).toBe(true)
     for (let i = 0; i < 5; i++) l.check()
     expect(s.calls()).toBe(1)
     state.list = { count: 30, lastVisibleIndex: 10 }
@@ -265,6 +272,26 @@ describe('createMoreLoader', () => {
     state.opts = {}
     l.check()
     expect(s.calls()).toBe(0)
+  })
+
+  it('a different source starts fresh, and a late settle of the old one does not clear the new fetch', async () => {
+    const a = source()
+    const b = source()
+    const { l, state } = loader({ more: a.src }, { count: 30, lastVisibleIndex: 29 })
+    l.check()
+    expect(a.calls()).toBe(1)
+    state.opts = { more: b.src }
+    l.check()
+    expect(b.calls()).toBe(1)
+    a.pending[0]!.resolve()
+    await flush()
+    // b's fetch is still in flight: a re-check must not start another.
+    state.list = { count: 60, lastVisibleIndex: 59 }
+    l.check()
+    expect(b.calls()).toBe(1)
+    b.pending[0]!.resolve()
+    await flush()
+    expect(b.calls()).toBe(2)
   })
 
   it('starts nothing after dispose, even when a fetch settles later', async () => {

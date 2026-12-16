@@ -5,12 +5,12 @@
 import { h } from '@pyreon/core'
 import { renderToString } from '@pyreon/runtime-server'
 import { describe, expect, it, vi } from 'vitest'
-import { useVirtualizer, useWindowVirtualizer } from '../index'
+import { loadMore, useVirtualizer, useWindowVirtualizer } from '../index'
 
 describe('more on the server', () => {
   it('renders without calling fetchNextPage', async () => {
     const fetchNextPage = vi.fn(() => {})
-    const more = { hasNextPage: () => true, isFetchingNextPage: () => false, fetchNextPage }
+    const more = loadMore({ hasNextPage: () => true, isFetchingNextPage: () => false, fetchNextPage })
     const List = () => {
       const v = useVirtualizer(() => ({ count: 0, getScrollElement: () => null, estimateSize: () => 20, more }))
       const w = useWindowVirtualizer(() => ({ count: 0, estimateSize: () => 20, more }))

@@ -761,5 +761,17 @@ export const SCENARIOS: Scenario[] = [
     pkg: '@pyreon/format',
     dir: 'fundamentals/format',
     imports: ['formatNumber', 'setLocale'],
+  },  {
+    // A virtual list that never pages: the `more` loader comes only with `loadMore()`, so it must stay out.
+    id: '@pyreon/virtual::useVirtualizer',
+    pkg: '@pyreon/virtual',
+    dir: 'fundamentals/virtual',
+    imports: ['useVirtualizer'],
+  },
+  {
+    id: '@pyreon/virtual::useVirtualizer+loadMore',
+    pkg: '@pyreon/virtual',
+    dir: 'fundamentals/virtual',
+    imports: ['useVirtualizer', 'loadMore'],
   },
 ]

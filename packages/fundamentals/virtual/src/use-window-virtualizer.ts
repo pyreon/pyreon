@@ -8,7 +8,7 @@ import {
   windowScroll,
 } from '@tanstack/virtual-core'
 import type { VirtualItemMeasurement } from './item-registry'
-import type { VirtualMoreOptions } from './more'
+import type { VirtualMoreOptions } from './more-types'
 import { createReactiveVirtualizer } from './reactive-virtualizer'
 
 export type UseWindowVirtualizerOptions<TItemElement extends Element> = () => Omit<

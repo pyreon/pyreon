@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider, type UseInfiniteQueryResult, useInfin
 import { signal } from '@pyreon/reactivity'
 import { mountInBrowser } from '@pyreon/test-utils/browser'
 import { describe, expect, it, vi } from 'vitest'
+import { loadMore } from '../more'
 import { useVirtualizer } from '../use-virtualizer'
 import { useWindowVirtualizer } from '../use-window-virtualizer'
 
@@ -57,7 +58,7 @@ function setup(opts: { pages: number; pageSize?: number; failPage?: number; heig
       getScrollElement: () => parentRef(),
       estimateSize: () => ROW,
       overscan: 2,
-      more: query,
+      more: loadMore(query),
     }))
 
     return (
@@ -188,7 +189,7 @@ describe('useWindowVirtualizer({ more }) — real Chromium window scrolling', ()
     const count = signal(100)
     const more = { hasNextPage: () => count() < 300, isFetchingNextPage: () => false, fetchNextPage }
     function WindowList() {
-      const v = useWindowVirtualizer<HTMLElement>(() => ({ count: count(), estimateSize: () => ROW, more }))
+      const v = useWindowVirtualizer<HTMLElement>(() => ({ count: count(), estimateSize: () => ROW, more: loadMore(more) }))
 
       return <div style={() => `height:${v.totalSize()}px;position:relative;`} />
     }

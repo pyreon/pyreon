@@ -202,8 +202,7 @@ The options function should return a `VirtualizerOptions` object. The adapter au
 | `observeElementRect`   | `(instance, cb) => () => void`        | `observeElementRect`    | Custom rect observer (auto-provided)                     |
 | `observeElementOffset` | `(instance, cb) => () => void`        | `observeElementOffset`  | Custom offset observer (auto-provided)                   |
 | `scrollToFn`           | `(offset, options, instance) => void` | `elementScroll`         | Custom scroll function (auto-provided)                   |
-| `more`                 | `VirtualMoreSource`                   | --                      | Load the next page near the end — see [Infinite Scrolling](#infinite-scrolling-pattern) |
-| `moreThreshold`        | `number`                              | `10`                    | Rows between the last visible row and the end at which `more` loads |
+| `more`                 | `LoadMore`                            | --                      | `loadMore(source, { threshold? })`: load the next page near the end — see [Infinite Scrolling](#infinite-scrolling-pattern) |
 
 ### Reactive Options
 
@@ -720,7 +719,7 @@ const handleKeyDown = (e: KeyboardEvent) => {
 
 ## Infinite Scrolling Pattern
 
-Pass `more` and the virtualizer loads the next page when the last visible row comes within `moreThreshold` rows of the end (default `10`). `more` is any object with three methods:
+Pass `more: loadMore(source)` and the virtualizer loads the next page when the last visible row comes within `threshold` rows of the end (`loadMore(source, { threshold })`, default `10`). `loadMore` is imported from `@pyreon/virtual`; a list that does not import it does not carry the loader. The source is any object with three methods:
 
 ```ts
 interface VirtualMoreSource {
@@ -730,12 +729,12 @@ interface VirtualMoreSource {
 }
 ```
 
-`@pyreon/query`'s `useInfiniteQuery()` result has exactly these, so `more: query` works as is ([below](#infinite-query-virtualization)); `@pyreon/virtual` does not depend on it. Signals are callable, so a hand-written source can hand them over directly:
+`@pyreon/query`'s `useInfiniteQuery()` result has exactly these, so `more: loadMore(query)` works as is ([below](#infinite-query-virtualization)); `@pyreon/virtual` does not depend on it. Signals are callable, so a hand-written source can hand them over directly:
 
 ```tsx
 import { For, Show } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
-import { useVirtualizer } from '@pyreon/virtual'
+import { loadMore, useVirtualizer } from '@pyreon/virtual'
 
 function InfiniteList() {
   const parentRef = signal<HTMLElement | null>(null)
@@ -743,7 +742,7 @@ function InfiniteList() {
   const isLoading = signal(false)
   const hasMore = signal(true)
 
-  const loadMore = async () => {
+  const fetchMore = async () => {
     isLoading.set(true)
     try {
       const newItems = await fetchItems(items().length, 50)
@@ -753,12 +752,14 @@ function InfiniteList() {
       isLoading.set(false)
     }
   }
+  // Built once, outside the options accessor: the loader keys its state by this object.
+  const source = { hasNextPage: hasMore, isFetchingNextPage: isLoading, fetchNextPage: fetchMore }
 
   const virtual = useVirtualizer(() => ({
     count: items().length,
     getScrollElement: () => parentRef(),
     estimateSize: () => 50,
-    more: { hasNextPage: hasMore, isFetchingNextPage: isLoading, fetchNextPage: loadMore },
+    more: loadMore(source),
   }))
 
   return (
@@ -790,7 +791,9 @@ What `more` guarantees:
 - **Shrinking and reset.** A count that shrinks (a filter, a reset query) re-arms the loader; a reset query that refetches its first page loads on from there.
 - **Client only.** Nothing is fetched during a server render, and everything stops on unmount.
 
-`count` must follow the rows the source has loaded, as above. `useWindowVirtualizer` takes the same two options.
+`count` must follow the rows the source has loaded, as above. `useWindowVirtualizer` takes the same option.
+
+Calling `loadMore(...)` inside the options accessor is fine: the virtualizer keys the loader's state by the **source**, so a new `loadMore(query)` value on every run neither resets it nor starts a second fetch. A different source starts fresh — so build a hand-written source once, outside the accessor (a `useInfiniteQuery()` result already is). Passing the source itself (`more: query`) is a type error and, in development, a console error naming `loadMore`.
 
 ---
 
@@ -856,13 +859,13 @@ const DataList = defineComponent(() => {
 
 ### Infinite Query + Virtualization
 
-The `useInfiniteQuery()` result is a `more` source as is:
+The `useInfiniteQuery()` result is a `loadMore` source as is:
 
 ```tsx
 import { For, Show } from '@pyreon/core'
 import { useInfiniteQuery } from '@pyreon/query'
 import { computed, signal } from '@pyreon/reactivity'
-import { useVirtualizer } from '@pyreon/virtual'
+import { loadMore, useVirtualizer } from '@pyreon/virtual'
 
 interface Item {
   id: number
@@ -886,7 +889,7 @@ function InfiniteQueryList() {
     count: allItems().length,
     getScrollElement: () => parentRef(),
     estimateSize: () => 50,
-    more: query,
+    more: loadMore(query),
   }))
 
   return (
@@ -1293,7 +1296,7 @@ The following are re-exported from `@tanstack/virtual-core` for convenience:
 | `UseWindowVirtualizerOptions` / `UseWindowVirtualizerResult` | Options and result of `useWindowVirtualizer` |
 | `VirtualItemMeasurement` | Return type of `item(index)`: reactive `start()`, `size()`, `lane()` |
 | `ItemRegistry`       | The per-index measurement registry behind `item(index)` |
-| `VirtualMoreSource` / `VirtualMoreOptions` | The next-page source `more` takes (`hasNextPage` / `isFetchingNextPage` / `fetchNextPage`) and the two options |
+| `LoadMore` / `LoadMoreOptions` / `VirtualMoreSource` | What `loadMore(source, options?)` returns and takes: the value `more` accepts, `{ threshold? }`, and the source (`hasNextPage` / `isFetchingNextPage` / `fetchNextPage`) |
 
 ### On iOS and Android
 
@@ -1307,14 +1310,14 @@ The following are re-exported from `@tanstack/virtual-core` for convenience:
 
 Create a reactive virtualizer for element-based scrolling.
 
-- **`options`** -- `() => VirtualizerOptions<TScrollElement, TItemElement>` (minus `observeElementRect`, `observeElementOffset`, `scrollToFn` which are defaulted; these can be overridden), plus `more?: VirtualMoreSource` and `moreThreshold?: number` (default `10`) for [infinite lists](#infinite-scrolling-pattern)
+- **`options`** -- `() => VirtualizerOptions<TScrollElement, TItemElement>` (minus `observeElementRect`, `observeElementOffset`, `scrollToFn` which are defaulted; these can be overridden), plus `more?: LoadMore` (from `loadMore(source, { threshold? })`) for [infinite lists](#infinite-scrolling-pattern)
 - **Returns** -- `UseVirtualizerResult<TScrollElement, TItemElement>` with `instance`, `virtualItems`, `totalSize`, `isScrolling`, and `item(index)` (fine-grained per-index measurement accessors)
 
 ### useWindowVirtualizer(options)
 
 Create a reactive virtualizer for window-based scrolling.
 
-- **`options`** -- `() => VirtualizerOptions<Window, TItemElement>` (minus `getScrollElement`, `observeElementRect`, `observeElementOffset`, `scrollToFn` which are defaulted for window; these can be overridden), plus `more` / `moreThreshold` as for `useVirtualizer`
+- **`options`** -- `() => VirtualizerOptions<Window, TItemElement>` (minus `getScrollElement`, `observeElementRect`, `observeElementOffset`, `scrollToFn` which are defaulted for window; these can be overridden), plus `more` as for `useVirtualizer`
 - **Returns** -- `UseWindowVirtualizerResult<TItemElement>` with `instance`, `virtualItems`, `totalSize`, `isScrolling`, and `item(index)` (fine-grained per-index measurement accessors)
 
 ### VirtualItem Properties

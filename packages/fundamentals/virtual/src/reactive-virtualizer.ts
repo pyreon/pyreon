@@ -4,7 +4,7 @@ import { batch, effect, signal } from '@pyreon/reactivity'
 import { type VirtualItem, Virtualizer, type VirtualizerOptions } from '@tanstack/virtual-core'
 import { deferDetachedMeasurement, guardDetachedSize } from './detached-measure'
 import { createItemRegistry, type VirtualItemMeasurement } from './item-registry'
-import { createMoreWatcher, type VirtualMoreOptions } from './more'
+import type { MoreController, VirtualMoreOptions } from './more-types'
 
 /** What both hooks return. */
 export interface ReactiveVirtualizer<TScrollElement extends Element | Window, TItemElement extends Element> {
@@ -88,8 +88,10 @@ export function createReactiveVirtualizer<
       },
     }) as VirtualizerOptions<TScrollElement, TItemElement>
 
-  // `more`: load the next page near the end (client-only: it starts checking in onMount).
-  const more = createMoreWatcher(virtualItems, () => instance!, hook)
+  // `more: loadMore(source)`: the loader's code comes with the value (`more.ts`), so a list that never pages does not
+  // carry it. Attached on the first value seen; client-only, it starts checking in onMount.
+  let more: MoreController | undefined
+  let mounted = false
 
   // Track reactive options: when signals inside options() change, update the
   // virtualizer. The first run constructs it.
@@ -104,7 +106,19 @@ export function createReactiveVirtualizer<
     }
     instance._willUpdate()
     emit()
-    more.sync(user, instance.options.count)
+    const m = user.more
+    if (m !== undefined && more === undefined) {
+      if (typeof m._attach === 'function') {
+        more = m._attach({ visible: virtualItems, list: () => instance!, hook })
+        if (mounted) more.mount()
+      } else if (process.env.NODE_ENV !== 'production') {
+        console.error(
+          `[Pyreon] ${hook}: \`more\` takes loadMore(source) from @pyreon/virtual, not the source itself — ` +
+            'write `more: loadMore(query)`.',
+        )
+      }
+    }
+    more?.update(m, instance.options.count)
   })
 
   // Lifecycle: mount observers, clean up on unmount.
@@ -151,7 +165,8 @@ export function createReactiveVirtualizer<
     if (needsAttach(inst)) {
       queueMicrotask(() => reattachWhenConnected(inst, 60))
     }
-    more.mount()
+    mounted = true
+    more?.mount()
 
     return undefined
   })
@@ -159,7 +174,7 @@ export function createReactiveVirtualizer<
   onUnmount(() => {
     unmounted = true
     watch.dispose()
-    more.dispose()
+    more?.dispose()
     mountCleanup?.()
   })
 

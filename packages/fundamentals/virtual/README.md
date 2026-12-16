@@ -186,11 +186,13 @@ const { virtualItems } = useVirtualizer(() => ({
 // filteredItems.set(allItems.filter(…)) → automatic recalculation
 ```
 
-### Infinite lists (`more`)
+### Infinite lists (`more: loadMore(...)`)
 
-Both hooks take `more` — any `{ hasNextPage(); isFetchingNextPage(); fetchNextPage() }` — and `moreThreshold` (default `10`). The next page loads when the last visible row comes within `moreThreshold` rows of the end. A `@pyreon/query` `useInfiniteQuery()` result fits as is; `@pyreon/virtual` does not depend on it.
+Both hooks take `more: loadMore(source, { threshold? })`. The next page loads when the last visible row comes within `threshold` rows of the end (default `10`). The source is any `{ hasNextPage(); isFetchingNextPage(); fetchNextPage() }`; a `@pyreon/query` `useInfiniteQuery()` result fits as is, and `@pyreon/virtual` does not depend on it. The loader ships only with `loadMore`, so a list that never pages does not carry it.
 
 ```ts
+import { loadMore, useVirtualizer } from '@pyreon/virtual'
+
 const query = useInfiniteQuery(() => ({ queryKey: ['items'], queryFn, initialPageParam: 0, getNextPageParam }))
 const rows = computed(() => query.data()?.pages.flat() ?? [])
 
@@ -198,11 +200,11 @@ const virtual = useVirtualizer(() => ({
   count: rows().length, // the rows loaded so far
   getScrollElement: () => parentRef(),
   estimateSize: () => 50,
-  more: query,
+  more: loadMore(query),
 }))
 ```
 
-One fetch at a time; short pages keep loading until the viewport is full; a failed fetch is not retried in a loop (it retries when the user scrolls away from the end and back); a shrinking count or reset query re-arms; nothing runs on the server, and everything stops on unmount.
+One fetch at a time; short pages keep loading until the viewport is full; a failed fetch is not retried in a loop (it retries when the user scrolls away from the end and back); a shrinking count or reset query re-arms; nothing runs on the server, and everything stops on unmount. The state is keyed by the source, so `loadMore(query)` inside the accessor is safe; build a hand-written source once, outside it.
 
 ## Re-exports from `@tanstack/virtual-core`
 
