@@ -75,6 +75,7 @@ export function isNarrowablePath(e: ExprIR, propsParamName: string | undefined, 
     if (x.object.kind === 'identifier' && x.object.name === propsParamName) return true
     return isNarrowablePath(x.object, propsParamName, ctx)
   }
+
   return false
 }
 
@@ -89,6 +90,7 @@ function truthOf(t: TypeIR): TruthExtra {
   if (t.kind === 'string') return 'string'
   if (t.kind === 'number') return 'number'
   if (t.kind === 'boolean') return 'boolean'
+
   return null
 }
 
@@ -150,12 +152,14 @@ export function unnarrowableSubject(
         const asserted = y.kind === 'unary' && y.op === 'non-null'
         const same = JSON.stringify(unparen(asserted ? y.argument : y)) === key
         if (same && !asserted) hit = true
+
         return same && asserted
       },
       replacement: r,
       shadow: '\u0000',
     })
   }
+
   return hit ? n.subject : null
 }
 
@@ -173,6 +177,7 @@ function analyzeCond(
     const t = inferType(s, ctx)
     if (!typeIsOptional(t)) return null
     const unwrapped = unwrapOptionalType(t)
+
     return { subject: s, presentWhenTrue, unwrapped, truth: truthiness ? truthOf(unwrapped) : null }
   }
   if (c.kind === 'unary' && c.op === '!') return make(c.argument, false, true)
@@ -180,8 +185,10 @@ function analyzeCond(
     const leftNull = c.left.kind === 'literal' && c.left.value === null
     const rightNull = c.right.kind === 'literal' && c.right.value === null
     if (leftNull === rightNull) return null
+
     return make(leftNull ? c.right : c.left, c.op === '!=', false)
   }
+
   return make(c, true, true)
 }
 
@@ -196,6 +203,7 @@ function pathRoot(e: ExprIR): string {
   if (x.kind === 'identifier') return x.name
   if (x.kind === 'call') return pathRoot(x.callee)
   if (x.kind === 'member') return pathRoot(x.object)
+
   return ''
 }
 
@@ -210,6 +218,7 @@ export function readsSubject(e: ExprIR, subject: ExprIR): boolean {
     replacement: e,
     shadow: '\u0000',
   })
+
   return hit
 }
 
@@ -230,8 +239,10 @@ export function binderName(subject: ExprIR, readers: readonly ExprIR[]): string 
       replacement: { kind: 'literal', value: null },
       shadow: '\u0000',
     })
+
     return rewritten !== null && exprReferencesIdent(rewritten, base)
   })
+
   return taken ? `${base}Value` : base
 }
 
@@ -251,11 +262,13 @@ function writesSignal(e: ExprIR, subject: ExprIR): boolean {
       ) {
         hit = true
       }
+
       return false
     },
     replacement: e,
     shadow: '\u0000',
   })
+
   return hit
 }
 
@@ -289,6 +302,7 @@ export function narrowStmts(stmts: readonly StatementIR[], subject: ExprIR, bind
     if (next === null) return null
     out.push(next)
   }
+
   return out
 }
 
@@ -314,6 +328,7 @@ function narrowStmt(
       if (readsSubject(s.target, subject)) return null
       const target = ex(s.target)
       const value = ex(s.value)
+
       return target === null || value === null ? null : { ...s, target, value }
     }
     case 'if': {
@@ -321,6 +336,7 @@ function narrowStmt(
       const then = list(s.then)
       const elseBody = s.elseBody ? list(s.elseBody) : undefined
       if (cond === null || then === null || elseBody === null) return null
+
       return elseBody === undefined ? { ...s, cond, then } : { ...s, cond, then, elseBody }
     }
     case 'return': {
@@ -345,6 +361,7 @@ function narrowStmt(
       if (s.item === binder) return null
       const iterable = ex(s.iterable)
       const body = list(s.body)
+
       return iterable === null || body === null ? null : { ...s, iterable, body }
     }
     case 'for-range': {
@@ -354,6 +371,7 @@ function narrowStmt(
       const step = s.step ? ex(s.step) : undefined
       const body = list(s.body)
       if (from === null || to === null || step === null || body === null) return null
+
       return step === undefined ? { ...s, from, to, body } : { ...s, from, to, step, body }
     }
     case 'switch': {
@@ -366,6 +384,7 @@ function narrowStmt(
         if (tests.some((t) => t === null) || body === null) return null
         cases.push({ tests: tests as ExprIR[], body })
       }
+
       return { ...s, discriminant, cases }
     }
     case 'throw': {
@@ -380,6 +399,7 @@ function narrowStmt(
       const catchBody = s.catchBody ? list(s.catchBody) : undefined
       const finallyBody = s.finallyBody ? list(s.finallyBody) : undefined
       if (body === null || catchBody === null || finallyBody === null) return null
+
       return {
         ...s,
         body,
@@ -396,6 +416,7 @@ export function exits(stmts: readonly StatementIR[]): boolean {
   if (last === undefined) return false
   if (last.kind === 'return' || last.kind === 'break' || last.kind === 'continue' || last.kind === 'throw') return true
   if (last.kind === 'if') return last.elseBody !== undefined && exits(last.then) && exits(last.elseBody)
+
   return false
 }
 
@@ -429,6 +450,7 @@ export function planGuard(
   const binder = binderName(n.subject, readers)
   const rewritten = narrowStmts(rest, n.subject, binder)
   if (rewritten === null) return null
+
   return { narrowing: n, binder, exitBody: s.then, rest: rewritten }
 }
 
@@ -490,6 +512,7 @@ function restExprs(stmts: readonly StatementIR[]): ExprIR[] {
     }
   }
   walk(stmts)
+
   return out
 }
 

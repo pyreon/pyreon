@@ -6372,6 +6372,15 @@ function markPropertyWrittenName(name: string, scopes: readonly Map<string, LetS
   }
 }
 
+// `xs.reverse()` / `o.items.push(v)`: the `let`s its root names here, the only receivers that lower in place
+// (in-place-methods.ts). A nested block is walked again from each enclosing body, the outermost last, so the entry
+// that stays is resolved against the whole function body.
+function recordInPlaceRoot(x: ExprIR, resolve: (name: string) => LetStatement[]): void {
+  if (x.kind !== 'call' || x.callee.kind !== 'member' || !IN_PLACE_METHODS.has(x.callee.property)) return
+  const root = receiverRootName(x.callee.object)
+  inPlaceLocals.set(x, root === undefined ? [] : resolve(root))
+}
+
 function markReassignedLocalsMutable(stmts: StatementIR[]): void {
   // name → the `let`s that declare it in this scope (empty: a non-`let` binding that shadows outer ones).
   type Scope = Map<string, LetStatement[]>
@@ -6414,7 +6423,7 @@ function markReassignedLocalsMutable(stmts: StatementIR[]): void {
     }
     if (n === null || typeof n !== 'object') return
     const node = n as Record<string, unknown> & { kind?: string }
-    recordInPlaceRoot(node as unknown as ExprIR)
+    recordInPlaceRoot(node as unknown as ExprIR, resolve)
     if (node.kind === 'arrow') {
       const arrow = node as unknown as Extract<ExprIR, { kind: 'arrow' }>
       arrowDepth++
@@ -6434,25 +6443,15 @@ function markReassignedLocalsMutable(stmts: StatementIR[]): void {
     for (const v of Object.values(node)) expressions(v)
   }
   // What a plain `x = v` writes, and whether `return x` reads the binding: the evidence an un-annotated
-  // `let x = undefined` is typed from (#5077).
-  // `xs.reverse()` / `o.items.push(v)`: the `let`s its root names here, the only receivers that lower in place
-  // (in-place-methods.ts). A nested block is walked again from each enclosing body, the outermost last, so the entry
-  // that stays is resolved against the whole function body.
-  const recordInPlaceRoot = (x: ExprIR): void => {
-    if (x.kind !== 'call' || x.callee.kind !== 'member' || !IN_PLACE_METHODS.has(x.callee.property)) return
-    const root = receiverRootName(x.callee.object)
-    inPlaceLocals.set(x, root === undefined ? [] : resolve(root))
-  }
+  // `let x = undefined` is typed from (#5077). `xs = ys` on a list local changed in place also makes it a Kotlin
+  // `var` `MutableList`, assigned a mutable copy.
   const recordNilEvidence = (s: StatementIR): void => {
-    // `xs = ys` on a list local changed in place: a Kotlin `var` `MutableList`, assigned a mutable copy.
     if (s.kind === 'assign' && s.op === '=' && s.target.kind === 'identifier') {
       const lets = resolve(s.target.name)
       assignedLets.set(s, lets)
-      for (const d of lets) reassignedLists.add(d)
-    }
-    // A block re-walks its nested blocks (each was already walked when it was parsed), so record a value once.
-    if (s.kind === 'assign' && s.op === '=' && s.target.kind === 'identifier') {
-      for (const d of resolve(s.target.name)) {
+      // A block re-walks its nested blocks (each was already walked when it was parsed), so record a value once.
+      for (const d of lets) {
+        reassignedLists.add(d)
         const values = nilLocalWrites.get(d) ?? []
         if (!values.includes(s.value)) values.push(s.value)
         nilLocalWrites.set(d, values)
