@@ -451,9 +451,9 @@ export function _createISRHandler(
   //
   // `hasCacheKey` is set at handler-init time (config.cacheKey is a
   // FUNCTION). When the user supplied a cacheKey function they've taken
-  // ownership of per-user keying (the documented escape hatch), so the
-  // request-credential + Vary refusals are skipped — they're keying by
-  // cookie/auth themselves. The `'path-only'` shorthand is NOT a custom
+  // ownership of keying, so the request-credential + Vary refusals are
+  // skipped. That never stores a per-visitor render: a render that read
+  // the visitor is marked and dropped before `isCacheable` runs (#5132). The `'path-only'` shorthand is NOT a custom
   // key (it varies by nothing user-specific), so it stays subject to
   // both refusals exactly like the default.
   const hasCacheKey = typeof config.cacheKey === 'function'
@@ -502,8 +502,8 @@ export function _createISRHandler(
           .includes('public')
 
       // Vary: Cookie / Vary: Authorization → response varies per-user.
-      // Safe when user opted into per-user caching via `cacheKey`; otherwise
-      // sharing across users via `pathname`-only key is a leak.
+      // A `cacheKey` function takes ownership of keying; otherwise sharing
+      // across users via the URL-only key is a leak.
       const vary = res.headers.get('vary')?.toLowerCase() ?? ''
       // Match whole tokens to avoid false-positives on field names like
       // `Vary: Accept-Cookie-Format` (hypothetical but defensive).
@@ -513,8 +513,9 @@ export function _createISRHandler(
           console.warn(
             '[Pyreon ISR] Response has `Vary: Cookie` (or Authorization / *) ' +
               'but no `cacheKey` is configured — refusing to cache to prevent ' +
-              'cross-user data leak. Supply `cacheKey: (req) => ...` keyed on the ' +
-              'cookie identity to enable per-user caching for this page.',
+              'cross-user data leak. A page that varies by visitor is not cached ' +
+              'under any key (serve it with mode: "ssr"); drop the Vary header if the ' +
+              'page is the same for everyone.',
           )
         }
 
@@ -546,9 +547,9 @@ export function _createISRHandler(
             + '`cacheKey` function is configured — refusing to cache it. The URL-only default '
             + 'key would otherwise serve this per-user render to other visitors '
             + '(a cross-user data leak); such visitors get a fresh render (anonymous ones '
-            + 'still share the cached page). To cache their pages too, supply '
-            + '`cacheKey: (req) => ...` keyed on the user identity: one in-process entry per '
-            + 'user, never shared with a CDN. A `Cache-Control: public` set by middleware does '
+            + 'still share the cached page). A page whose render reads the visitor is never '
+            + 'cached under any key; if the page is the same for every visitor, a `cacheKey` '
+            + 'function lifts this refusal. A `Cache-Control: public` set by middleware does '
             + 'not lift this. See https://docs.pyreon.com/zero#isr-handler-runtime.',
           )
         }
@@ -569,10 +570,12 @@ export function _createISRHandler(
   //
   // Two trade-offs callers should know about (the dev warning below
   // names both):
-  //   1. **Auth-gated content** — `pathname + search` is still NOT safe
-  //      when the loader reads cookies / Authorization headers. Supply
-  //      `cacheKey: (req) => ...` that includes the session/user
-  //      identifier in the key. See `ISRConfig.cacheKey` JSDoc.
+  //   1. **Auth-gated content** — the key never covers the visitor. A
+  //      render that reads the visitor through a first-party channel (a
+  //      loader's `ctx.request`, `currentRequest()`, `useCookie`,
+  //      `ctx.locals`) is marked per-visitor and never stored, under ANY
+  //      key (#5132); a credentialed request is refused under the default
+  //      key as a backstop. Gate in route middleware instead.
   //   2. **High-cardinality query params** — analytics tokens
   //      (`utm_source`, `fbclid`, etc.) cause cache explosion (one
   //      entry per click variant). Strip them with `cacheKey: (req) =>
@@ -612,9 +615,10 @@ export function _createISRHandler(
     console.warn(
       '[Pyreon ISR] No `cacheKey` configured — using default '
       + '`url.pathname + url.search`. Two caveats:\n'
-      + '  1. AUTH-UNSAFE for loaders that read cookies / Authorization. '
-      + 'Supply `cacheKey: (req) => `${pathname}::${session}`` to vary '
-      + 'by user identifier.\n'
+      + '  1. AUTH-UNSAFE to cache per user: a page whose render reads the visitor '
+      + '(a loader reading ctx.request, currentRequest(), useCookie, ctx.locals) is never '
+      + 'stored under any key, and a credentialed request is not cached. Gate on the '
+      + 'visitor in route middleware so the page itself stays the same for everyone.\n'
       + '  2. HIGH-CARDINALITY query params (utm_*, fbclid) cause cache '
       + 'explosion. Use `cacheKey: (req) => new URL(req.url).pathname` '
       + 'if your route ignores query strings.\n'

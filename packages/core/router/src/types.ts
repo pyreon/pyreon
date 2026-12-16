@@ -393,8 +393,10 @@ export interface LoaderContext {
   /** Aborted when a newer navigation supersedes this one */
   signal: AbortSignal
   /**
-   * The incoming HTTP `Request` — populated only when the loader runs during
-   * SSR (via `prefetchLoaderData`); `undefined` on every CSR navigation.
+   * The incoming HTTP `Request` — populated only when the loader runs on the
+   * server with one (`preloadRoute`, the data endpoint's `runServerLoaders`,
+   * `prefetchLoaderData` given a request); `undefined` on every CSR
+   * navigation and in a build with no request (zero's SSG).
    * A `serverLoader` on zero's data endpoint gets a `Request` for the PAGE's
    * URL (query as written) with the visitor's headers: what a full page load
    * of the same URL gives it (also as `currentRequest()`). The headers the
@@ -402,6 +404,21 @@ export interface LoaderContext {
    * `Sec-Fetch-Dest`, and `Referer` (the page on screen).
    * Lets server-side loaders read cookies / auth headers and decide whether
    * to `throw redirect('/login')` BEFORE the layout renders.
+   *
+   * An accessor: reading it (destructuring `{ request }` or spreading the
+   * context included) counts as reading `currentRequest()`. During a page
+   * render that marks the request per-visitor: its response grants no
+   * shared-cache permission and ISR neither stores nor serves the page,
+   * because the loader's result can depend on what this visitor sent (even a
+   * read of `request.url` counts). A loader that never reads it leaves the
+   * page cacheable: read `params` / `query` for the URL, and decide
+   * visitor-dependent redirects in route middleware (in `@pyreon/zero` it
+   * runs in front of the ISR cache, for every request).
+   *
+   * The mark goes to the request the loader ran for, wherever the read
+   * happens (shared code that reads the context later, in another request
+   * or in none), and to the request reading it. Assigning `ctx.request`
+   * replaces it; reading it back still marks.
    *
    * @example
    * loader: ({ request }) => {

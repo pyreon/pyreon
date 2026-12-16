@@ -10,6 +10,7 @@ import {
   isInPlaceReplace,
   stringifyQuery,
 } from './match'
+import { loaderContext } from './loader-context'
 import { setLoaderData } from './loader-data-store'
 import { isStaleChunk, loadWithRetry } from './stale-chunk'
 import { encodeQueryKeys } from './query-keys'
@@ -1670,7 +1671,7 @@ export function createRouter<TNames extends string = string>(
     gen: number,
     ac: AbortController,
   ): Promise<GuardOutcome> {
-    const loaderCtx: LoaderContext = { params: to.params, query: to.query, signal: ac.signal }
+    const loaderCtx = loaderContext(to, ac.signal)
     const results = await Promise.allSettled(records.map((r) => executeLoader(r, loaderCtx, to)))
     if (gen !== _navGen) return { action: 'cancel' }
     for (let i = 0; i < records.length; i++) {
@@ -1688,7 +1689,7 @@ export function createRouter<TNames extends string = string>(
 
   /** Fire-and-forget background revalidation for stale-while-revalidate routes. */
   function revalidateSwrLoaders(records: RouteRecord[], to: ResolvedRoute, ac: AbortController) {
-    const loaderCtx: LoaderContext = { params: to.params, query: to.query, signal: ac.signal }
+    const loaderCtx = loaderContext(to, ac.signal)
     for (const r of records) {
       if (!r.loader) continue
       // Bypass cache for revalidation — always fetch fresh

@@ -2,6 +2,7 @@ import type { Context } from '@pyreon/core'
 import { createContext, useContext } from '@pyreon/core'
 import { type Computed, computed } from '@pyreon/reactivity'
 import type { RouterInstance } from './types'
+import { loaderContext, withRequest } from './loader-context'
 import { setLoaderData } from './loader-data-store'
 import { isNotFoundError } from './not-found'
 
@@ -97,10 +98,20 @@ export function useLoaderData<T = unknown>(): () => T {
  * // Warm a route's loader data (link prefetch):
  * await prefetchLoaderData(router, '/users/42')
  */
-export async function prefetchLoaderData(
+export function prefetchLoaderData(router: RouterInstance, path: string, request?: Request): Promise<void> {
+  return prefetchChain(router, path, (route, signal) => withRequest(loaderContext(route, signal), request))
+}
+
+/**
+ * {@link prefetchLoaderData}'s work. `context` builds each loader's context:
+ * link prefetch (always in a browser) keeps the default, so a client bundle
+ * never calls the request hand-off (`withRequest`).
+ * @internal
+ */
+export async function prefetchChain(
   router: RouterInstance,
   path: string,
-  request?: Request,
+  context: typeof loaderContext = loaderContext,
 ): Promise<void> {
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('router.prefetch')
   // The router's INITIAL path (an SSR recipe built on this function) runs
@@ -137,12 +148,7 @@ export async function prefetchLoaderData(
         try {
           data = await router._executeLoader(
             r,
-            {
-              params: route.params,
-              query: route.query,
-              signal: ac.signal,
-              ...(request ? { request } : {}),
-            },
+            context(route, ac.signal),
             route,
           )
         } catch (err) {
