@@ -1,3 +1,4 @@
+/* oxlint-disable complexity -- the seeded grammar is one decision tree per program, moved verbatim from plain-native-equivalence.test.ts (where the baseline held it); splitting it would reorder the PRNG draws and change every seed */
 /**
  * The seeded Plain Mode program generator, shared by
  * `plain-native-equivalence.test.ts` (JS ≡ native fuzz + the scope oracle over
