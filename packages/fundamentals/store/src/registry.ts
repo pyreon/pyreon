@@ -51,6 +51,7 @@ export function getRegistry(): Map<string, unknown> {
 
 interface RequestRegistryHost {
   __PYREON_STORE_DISPOSE_REGISTRY__?: (registry: Map<string, unknown>) => void
+  __PYREON_STORE_REGISTRY__?: () => Map<string, unknown>
 }
 
 // The registry DISPOSER: `@pyreon/runtime-server` calls it with a request's
@@ -66,4 +67,7 @@ if (isServer) {
     for (const api of Array.from(registry.values())) (api as { dispose?: () => void }).dispose?.()
     registry.clear()
   }
+  // The registry a store access uses right now (provider, request, default),
+  // for `@pyreon/server`'s page writer, which sends the stores' state from it.
+  ;(globalThis as RequestRegistryHost).__PYREON_STORE_REGISTRY__ = getRegistry
 }

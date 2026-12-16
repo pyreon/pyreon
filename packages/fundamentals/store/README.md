@@ -227,11 +227,22 @@ setStoreRegistryProvider(() => als.getStore()) // never `?? new Map()`: a throwa
 // als.run(new Map(), () => renderToString(app))
 ```
 
+### Server state in the browser
+
+Under `@pyreon/server` and `@pyreon/zero`, the state of every store a request
+created is written into the page and the browser seeds the stores with it, in
+string rendering (once) and in streaming (after the shell, after each late
+Suspense boundary, and at the end). Each write carries only the top-level
+fields that changed, and the browser patches exactly those, so a late write
+never resets a field the visitor changed after hydration. Nothing to wire. Each write is a nonce-carrying inline script that pushes onto
+`self.__PYREON_TRANSFER__`. The server does the serializing and diffing; in the
+browser the store module applies the scripts itself (those already in the page
+when it loads, then each later one), so the client entries carry none of it.
+`dehydrateStores` / `hydrateStores` remain for a custom server.
+
 ### Keeping a store out of the page
 
-After an SSR render every store in the request registry is serialized into the
-page (`window.__PYREON_STORE_STATE__`) for client hydration. A store that must
-never reach the HTML — a session, an auth token — opts out:
+A store that must never reach the HTML — a session, an auth token — opts out:
 
 ```ts
 const useSession = defineStore('session', () => ({ token: signal('') }), { ssr: false })
