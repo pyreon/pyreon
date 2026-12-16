@@ -1,0 +1,484 @@
+// A write through a property or an element lowers only where the written local provably OWNS what it writes.
+//
+// On the web an object or array is one shared value: `const p = o; o.n = 5; p.n` reads 5. Natively an object is a
+// Swift struct VALUE (and an array a value too), so every binding, element, argument or closure that took it before
+// the write holds its own copy and reads 0; Kotlin's data class is shared, as on the web. Rather than guessing which
+// copies are harmless, a write is lowered silently only when it is PROVEN that nothing else holds what it changes:
+//
+// - the path's root is a local of this body (a `const` / `let`, declared once),
+// - every container along the path (the local, and each object or array the path walks through, up to the object or
+//   array the write changes) only ever holds FRESH literals: the local's initializer and every value stored into
+//   that container (`o.inner = …`, `xs.push(…)`, `xs[i] = …`) is an object or array literal (a spread makes the parts
+//   it brings in unknown), and
+// - none of those containers, nor anything that holds one, was read as a value (bound, stored, passed, returned,
+//   used as a method's receiver) before the write: earlier in the body, anywhere in the same loop, inside a
+//   closure the local is not declared in, or anywhere at all when the write itself is inside such a closure. A
+//   spread (`[...xs]`) hands on only the elements, and a `for … of` only walks the array (a write inside that loop
+//   is named: natively the loop walks a copy).
+//
+// Every other write to a property or an element (through a parameter, a call's result, another local, an array
+// element, a loop variable, or after such a read) is named. Some of them are safe, and that is accepted: the rule
+// is what can be proven from the body alone, and that includes every root the body does not declare (a parameter,
+// a module or component binding). The one exception is a native REFERENCE handle (`reference-handles.ts`: a binding
+// holding the result of a `@pyreon/*` call, such as `ref.current = v`), which is one shared value natively too. The
+// writes come from `write-sites.ts`, the list the `var` decision reads as well, so every `o.n++` in an initialiser,
+// an argument, a ternary or an expression-bodied closure is judged.
+
+import { childStatementLists } from './throw-lowering'
+import { chainRoot, expressionWrites, MUTATING_METHODS, statementWrites } from './write-sites'
+import type { WriteSite } from './write-sites'
+import type { ExprIR, StatementIR, TypeIR } from './types'
+
+type LetStatement = Extract<StatementIR, { kind: 'let' }>
+/** Where a read or write sits: its order in the body, the loops around it, and how many closures deep it is. */
+type Site = { seq: number; loops: readonly number[]; depth: number }
+type Write = Site & { root: string | undefined; display: string; containers: string[] }
+/**
+ * `returned`: the value leaves the body (or closure) it is read in, so no later write of that run can reach it.
+ * `onlyLoop`: a `for … of` iteration of the path, which only a write inside that loop's body can disturb.
+ */
+type Read = Site & { path: string; returned?: boolean; onlyLoop?: number }
+
+/** Array methods that change the receiver in place. */
+/** Methods whose result shares nothing with the receiver's elements (a primitive). */
+const PRIMITIVE_RESULT_METHODS = new Set(['join', 'includes', 'indexOf', 'lastIndexOf', 'toString', 'toFixed', 'toLocaleString'])
+/** What a spread or an unknown source stores: nothing below it is proven. */
+const UNKNOWN = Symbol('unknown')
+
+/** The warnings for `stmts` (a function or handler body): one per local, or root, written without proof of owning it. */
+/** The roots a body does not declare that it may write: its parameters (judged), and native reference handles (not). */
+export interface OuterRoots {
+  readonly params: ReadonlySet<string>
+  readonly handles: ReadonlySet<string>
+  /** Roots the body does not declare that are a `Map` or a `Set` (a module or component binding, a typed parameter). */
+  readonly collections: ReadonlySet<string>
+}
+
+export function aliasedValueLocalWarnings(stmts: readonly StatementIR[], outer: OuterRoots): string[] {
+  const scope = resolveScopes(stmts)
+  const stored = new Map<string, (ExprIR | typeof UNKNOWN)[]>()
+  const store = (path: string, value: ExprIR | typeof UNKNOWN): void => {
+    stored.set(path, [...(stored.get(path) ?? []), value])
+    if (value === UNKNOWN) return
+    const v = unwrap(value)
+    if (v.kind === 'object') {
+      for (const f of v.fields) store(`${path}.${f.name}`, f.value)
+      if ((v.spreads?.length ?? 0) > 0) store(`${path}.*`, UNKNOWN)
+    } else if (v.kind === 'array') {
+      for (const el of v.elements) store(`${path}[]`, el.kind === 'spread' ? UNKNOWN : el)
+    } else if (freshArrayCall(v)) {
+      store(`${path}[]`, UNKNOWN)
+    }
+  }
+  for (const [decl, id] of scope.decls) store(id, decl.expr)
+  const declaredCollection = new Set([...scope.decls].filter(([decl]) => isCollectionType(decl.declaredType)).map(([, id]) => id))
+  // A receiver known to be a `Map` / `Set`: only there are `set` / `add` / `delete` / `clear` writes. Followed through
+  // what each local was given (`const r = src`, `arr[0]`, `mk()`), since a `Map` / `Set` copies like a struct.
+  const isCollection = (target: ExprIR, seen: ReadonlySet<string> = new Set()): boolean => {
+    const t = unwrap(target)
+    if (t.kind === 'new-collection') return true
+    if (t.kind === 'call') {
+      const callee = unwrap(t.callee)
+
+      return callee.kind === 'identifier' && scope.free.has(callee) && outer.collections.has(callee.name)
+    }
+    const path = accessPath(t, scope.ids)
+    if (path === undefined) return t.kind === 'identifier' && scope.free.has(t) && outer.collections.has(t.name)
+    if (declaredCollection.has(path)) return true
+    if (seen.has(path)) return false
+    const values = stored.get(path) ?? []
+    const next = new Set([...seen, path])
+
+    return values.length > 0 && values.every((v) => v !== UNKNOWN && isCollection(v, next))
+  }
+  // The loops each local is declared in: a loop around the declaration makes a NEW binding per iteration, so a read
+  // and a write sharing only that loop do not share a value.
+  const declLoops = new Map<string, readonly number[]>()
+  // How many closures deep each local is declared: a closure reads or writes a local of its own like the body does.
+  const declDepth = new Map<string, number>()
+
+  const writes: Write[] = []
+  const reads: Read[] = []
+  let seq = 0
+  let loopSeq = 0
+  const loops: number[] = []
+  const site = (depth: number): Site => ({ seq, loops: [...loops], depth })
+  const walk = (list: readonly StatementIR[], depth: number): void => {
+    for (const s of list) {
+      seq++
+      const declared = s.kind === 'let' ? scope.decls.get(s) : undefined
+      if (declared !== undefined) {
+        declLoops.set(declared, [...loops])
+        declDepth.set(declared, depth)
+      }
+      recordWrites(statementWrites(s), site(depth), { scope, outer, isCollection }, writes, store)
+      const returned = s.kind === 'return'
+      readValues(
+        s,
+        {
+          use: (path, closure) => reads.push({ ...site(closure ? depth + 1 : depth), path, returned: returned && !closure }),
+          iterate: (path) => reads.push({ ...site(depth), path, onlyLoop: loopSeq + 1 }),
+          closureBody: (body) => walk(body, depth + 1),
+          closureExpr: (body) => recordWrites(expressionWrites(body), site(depth + 1), { scope, outer, isCollection }, writes, store),
+        },
+        scope.ids,
+      )
+      const isLoop = s.kind === 'for-of' || s.kind === 'for-range' || s.kind === 'while' || s.kind === 'do-while'
+      if (isLoop) loops.push(++loopSeq)
+      for (const child of childStatementLists(s)) walk(child, depth)
+      if (isLoop) loops.pop()
+    }
+  }
+  walk(stmts, 0)
+
+  const fresh = (path: string): boolean => {
+    const values = stored.get(path)
+    if (values === undefined || values.length === 0) return false
+    const parentWildcard = /^(.*)\.[^.[\]]+$/.exec(path)
+    if (parentWildcard !== null && stored.has(`${parentWildcard[1]}.*`)) return false
+
+    return values.every((v) => v !== UNKNOWN && (['object', 'array', 'new-collection'].includes(unwrap(v).kind) || freshArrayCall(unwrap(v))))
+  }
+  const holds = (read: string, container: string): boolean =>
+    container === read || container.startsWith(`${read}.`) || container.startsWith(`${read}[`)
+  const before = (r: Read, w: Write): boolean => {
+    const own = w.root === undefined ? [] : (declLoops.get(w.root) ?? [])
+    const dd = w.root === undefined ? 0 : (declDepth.get(w.root) ?? 0)
+    // Iterating it: only a write inside that loop changes what the iteration walks (natively it walks a copy).
+    if (r.onlyLoop !== undefined) return w.loops.includes(r.onlyLoop)
+    // Returned from the body or closure that owns the local: nothing of that run writes it afterwards.
+    if (r.returned === true && r.depth <= dd && w.depth <= dd) return false
+
+    return r.depth > dd || w.depth > dd || r.seq < w.seq || r.loops.some((l) => w.loops.includes(l) && !own.includes(l))
+  }
+
+  const out = new Map<string, string>()
+  for (const w of writes) {
+    const proven =
+      w.root !== undefined &&
+      w.containers.every(fresh) &&
+      !reads.some((r) => before(r, w) && w.containers.some((c) => holds(r.path, c)))
+    const key = w.root ?? w.display
+    if (!proven && !out.has(key)) out.set(key, aliasedValueLocalWarning(w.display))
+  }
+
+  return [...out.values()]
+}
+
+export function aliasedValueLocalWarning(write: string): string {
+  return (
+    `The write to \`${write}\` is not proven to reach the only copy of what it changes: what it writes through comes ` +
+    `from a parameter, a call, another binding or an element, or was bound, stored, passed or captured before the ` +
+    `write. On the web all of those are one object, so every holder sees the write; natively an object is a struct ` +
+    `VALUE on iOS, so a copy taken earlier keeps the old value (Kotlin's data class is shared, as on the web). Build ` +
+    `the value in a fresh literal local and write it before handing it on, or build the final value in one literal.`
+  )
+}
+
+/** Array methods and constructors whose result is a NEW array (its elements are not proven fresh). */
+const FRESH_ARRAY_METHODS = new Set(['map', 'filter', 'slice', 'concat', 'flat', 'flatMap', 'toSorted', 'toReversed', 'toSpliced', 'with'])
+
+/** `xs.map(f)`, `xs.slice()`, `Array.from(…)`, `str.split(sep)`, `new Array(n).fill(0)`: a new array no one else holds. */
+function freshArrayCall(e: ExprIR): boolean {
+  if (e.kind !== 'call' || e.callee.kind !== 'member' || typeof e.callee.property !== 'string') return false
+  const { object, property } = e.callee
+  if (FRESH_ARRAY_METHODS.has(property)) return true
+  const owner = unwrap(object)
+  if (property === 'from' && owner.kind === 'identifier' && owner.name === 'Array') return true
+  // `str.split(sep)`: a new array of new strings (no array method is named `split`).
+  if (property === 'split') return true
+  // `.fill`, `.sort`, `.reverse` and `.copyWithin` return their receiver.
+  if (property === 'fill' || property === 'sort' || property === 'reverse' || property === 'copyWithin') {
+    const r = unwrap(object)
+
+    return r.kind === 'array' || freshArrayCall(r)
+  }
+
+  return false
+}
+
+/** A `Map` / `Set` type as written (`Map<K, V>` parses to a type reference before it is normalised). */
+export function isCollectionType(t: TypeIR | undefined): boolean {
+  if (t === undefined) return false
+  if (t.kind === 'map' || t.kind === 'set') return true
+
+  return t.kind === 'typeRef' && (t.name === 'Map' || t.name === 'Set')
+}
+
+function unwrap(e: ExprIR): ExprIR {
+  let x = e
+  while (x.kind === 'paren' || (x.kind === 'unary' && x.op === 'non-null')) x = x.kind === 'paren' ? x.inner : x.argument
+
+  return x
+}
+
+/** Which `let` each identifier of the body reads (by its declaration's id), and each declaration's id. */
+interface Scopes {
+  readonly ids: WeakMap<ExprIR, string>
+  readonly decls: Map<LetStatement, string>
+  /** Identifiers bound by nothing in the body: a parameter, or a binding captured from the component or module. */
+  readonly free: WeakSet<ExprIR>
+}
+
+/**
+ * Resolves every identifier of the body to the `let` it names, by block scope: a block's `let`s are visible in the
+ * whole block and the blocks inside it, a loop variable or a closure parameter shadows them (and is not judged), and
+ * two `let`s of one name in two blocks are two locals.
+ */
+function resolveScopes(stmts: readonly StatementIR[]): Scopes {
+  const ids = new WeakMap<ExprIR, string>()
+  const decls = new Map<LetStatement, string>()
+  const free = new WeakSet<ExprIR>()
+  let next = 0
+  const stack: Map<string, string | null>[] = []
+  const lookup = (name: string): string | null | undefined => {
+    for (let i = stack.length - 1; i >= 0; i--) if (stack[i]!.has(name)) return stack[i]!.get(name)
+
+    return undefined
+  }
+  const expr = (n: unknown): void => {
+    if (Array.isArray(n)) {
+      for (const x of n) expr(x)
+      return
+    }
+    if (n === null || typeof n !== 'object') return
+    const node = n as ExprIR
+    if (node.kind === 'identifier') {
+      const id = lookup(node.name)
+      if (typeof id === 'string') ids.set(node, id)
+      else if (id === undefined) free.add(node)
+
+      return
+    }
+    if (node.kind === 'arrow') {
+      stack.push(new Map(node.params.map((p) => [p, null] as const)))
+      if (node.stmts !== undefined) block(node.stmts)
+      expr(node.body)
+      stack.pop()
+
+      return
+    }
+    for (const [k, v] of Object.entries(node)) if (k !== 'kind') expr(v)
+  }
+  const block = (list: readonly StatementIR[]): void => {
+    const own = new Map<string, string | null>()
+    for (const s of list) {
+      if (s.kind !== 'let') continue
+      const id = `${s.name}#${next++}`
+      own.set(s.name, id)
+      decls.set(s, id)
+    }
+    stack.push(own)
+    for (const s of list) {
+      const children = childStatementLists(s)
+      for (const [k, v] of Object.entries(s)) {
+        if (k === 'kind' || (s.kind === 'let' && k === 'name') || NESTED_STATEMENT_KEYS.has(k)) continue
+        expr(v)
+      }
+      // A case test (`case o.n++:`) is the switch's own expression; its bodies are the nested lists.
+      if (s.kind === 'switch') for (const c of s.cases) expr(c.tests)
+      const item = s.kind === 'for-of' || s.kind === 'for-range' ? s.item : undefined
+      if (item !== undefined) stack.push(new Map([[item, null]]))
+      for (const child of children) block(child)
+      if (item !== undefined) stack.pop()
+    }
+    stack.pop()
+  }
+  block(stmts)
+
+  return { ids, decls, free }
+}
+
+/** The path of an access chain rooted at a body local (`o.inner.n`, `xs[]`, `o.items[].n`), or undefined. */
+function accessPath(e: ExprIR, ids: WeakMap<ExprIR, string>): string | undefined {
+  const x = unwrap(e)
+  if (x.kind === 'identifier') return ids.get(x)
+  if (x.kind === 'member' && typeof x.property === 'string') {
+    const base = accessPath(x.object, ids)
+
+    return base === undefined ? undefined : `${base}.${x.property}`
+  }
+  if (x.kind === 'index') {
+    const base = accessPath(x.object, ids)
+
+    return base === undefined ? undefined : `${base}[]`
+  }
+
+  return undefined
+}
+
+/** How a written target reads in the warning: `o.inner.n`, `todos()[…].done`. */
+export function describeAccess(e: ExprIR): string {
+  return display(e)
+}
+
+function display(e: ExprIR): string {
+  const x = unwrap(e)
+  if (x.kind === 'identifier') return x.name
+  if (x.kind === 'member') return `${display(x.object)}.${String(x.property)}`
+  if (x.kind === 'index') return `${display(x.object)}[…]`
+  if (x.kind === 'call') return `${display(x.callee)}(…)`
+
+  return '…'
+}
+
+/** The containers a write changes or walks through: every prefix of `target` (and `target` itself when `inclusive`). */
+function containersOf(path: string, inclusive: boolean): string[] {
+  const out: string[] = []
+  const re = /[.[]/g
+  for (let m = re.exec(path); m !== null; m = re.exec(path)) out.push(path.slice(0, m.index))
+  if (inclusive) out.push(path)
+
+  return out
+}
+
+/** Records each write through a property or element (from `write-sites.ts`), and the values it stores. */
+function recordWrites(
+  ws: readonly WriteSite[],
+  at: Site,
+  { scope, outer, isCollection }: { readonly scope: Scopes; readonly outer: OuterRoots; readonly isCollection: (target: ExprIR) => boolean },
+  writes: Write[],
+  store: (path: string, value: ExprIR | typeof UNKNOWN) => void,
+): void {
+  const { ids } = scope
+  const record = (target: ExprIR, inclusive: boolean): string | undefined => {
+    // A new array no one else holds (`xs.filter(f).sort(cmp)`, `[a, b].reverse()`) is its own only copy.
+    const direct = unwrap(target)
+    if (direct.kind === 'array' || freshArrayCall(direct)) return undefined
+    const path = accessPath(target, ids)
+    // A native REFERENCE handle the body captures (a hook's handle, `ref.current`, a signal or store) is one shared
+    // value natively too, so its writes are not judged. Every other root the body does not declare (a parameter, a
+    // module or component binding) is: the body cannot see who else holds it.
+    const root = chainRoot(target)
+    if (root.kind === 'identifier' && scope.free.has(root) && !outer.params.has(root.name) && outer.handles.has(root.name)) return undefined
+    writes.push({
+      ...at,
+      root: path === undefined ? undefined : path.split(/[.[]/)[0],
+      display: display(target),
+      containers: path === undefined ? [] : containersOf(path, inclusive),
+    })
+
+    return path
+  }
+  for (const w of ws) {
+    const t = unwrap(w.target)
+    if (w.kind === 'assign' && t.kind === 'identifier') {
+      const id = ids.get(t)
+      if (id !== undefined) store(id, w.op === '=' ? w.value : UNKNOWN)
+      continue
+    }
+    if (w.kind === 'mutator') {
+      if (w.collection === true && !isCollection(t)) continue
+      const path = record(t, true)
+      if (path === undefined) continue
+      for (const a of storedByMutator(w)) store(`${path}[]`, a.kind === 'spread' ? UNKNOWN : a)
+      continue
+    }
+    if (t.kind !== 'member' && t.kind !== 'index') continue
+    const path = record(t, false)
+    if (path !== undefined && w.kind === 'assign') store(path, w.op === '=' ? w.value : UNKNOWN)
+  }
+}
+
+/** The values a mutating call stores in its receiver (`xs.push(a, b)`, `xs.splice(i, n, a)`, `m.set(k, v)`, `s.add(v)`). */
+function storedByMutator({ method, args, collection }: Extract<WriteSite, { kind: 'mutator' }>): readonly ExprIR[] {
+  if (method === 'splice') return args.slice(2)
+  if (method === 'fill') return args.slice(0, 1)
+  if (method === 'push' || method === 'unshift' || method === 'add') return args
+  if (method === 'set' && collection === true) return args.slice(1, 2)
+
+  return []
+}
+
+const NESTED_STATEMENT_KEYS = new Set(['then', 'elseBody', 'body', 'cases', 'catchBody', 'finallyBody'])
+
+/**
+ * Calls `use` with the path of each VALUE read of a body local or a part of one in the statement's own expressions:
+ * the longest access chain that is not itself accessed further, assigned or mutated. A method call reads its
+ * receiver's elements (`xs.map(f)` hands them on) unless its result is a primitive. `closureBody` gets each
+ * block-bodied closure's statements.
+ */
+interface ReadSinks {
+  readonly use: (path: string, inClosure: boolean) => void
+  /** A `for … of` over the path. */
+  readonly iterate: (path: string) => void
+  /** A block-bodied closure's statements. */
+  readonly closureBody: (body: readonly StatementIR[]) => void
+  /** Every closure's expression body (its own writes are recorded one closure deeper). */
+  readonly closureExpr: (body: ExprIR) => void
+}
+
+function readValues(s: StatementIR, { use, iterate, closureBody, closureExpr }: ReadSinks, ids: WeakMap<ExprIR, string>): void {
+  const visit = (n: unknown, inClosure: boolean): void => {
+    if (Array.isArray(n)) {
+      for (const x of n) visit(x, inClosure)
+      return
+    }
+    if (n === null || typeof n !== 'object') return
+    const node = n as ExprIR
+    // `[...xs]` / `f(...xs)` hands on the elements, not the array: a later write to `xs[i]` changes no copy.
+    const spread = node.kind === 'spread' ? accessPath(node.argument, ids) : undefined
+    if (spread !== undefined && node.kind === 'spread') {
+      use(`${spread}[]`, inClosure)
+      visitIndexes(node.argument, (i) => visit(i, inClosure))
+
+      return
+    }
+    const path = accessPath(node, ids)
+    if (path !== undefined) {
+      use(path, inClosure)
+      visitIndexes(node, (i) => visit(i, inClosure))
+
+      return
+    }
+    if (node.kind === 'call' && node.callee.kind === 'member' && typeof node.callee.property === 'string') {
+      const receiver = accessPath(node.callee.object, ids)
+      if (receiver !== undefined) {
+        const method = node.callee.property
+        if (!MUTATING_METHODS.has(method) && !PRIMITIVE_RESULT_METHODS.has(method)) use(`${receiver}[]`, inClosure)
+        visitIndexes(node.callee.object, (i) => visit(i, inClosure))
+        visit(node.args, inClosure)
+
+        return
+      }
+    }
+    if (node.kind === 'arrow') {
+      if (node.stmts !== undefined && node.stmts.length > 0) closureBody(node.stmts)
+      closureExpr(node.body)
+      visit(node.body, true)
+
+      return
+    }
+    for (const [k, v] of Object.entries(node)) if (k !== 'kind') visit(v, inClosure)
+  }
+  const own: unknown[] = []
+  if (s.kind === 'assign') {
+    // The target is written, not read; its index expressions and the value are read.
+    visitIndexes(s.target, (i) => own.push(i))
+    own.push(s.value)
+  } else if (s.kind === 'for-of' && accessPath(s.iterable, ids) !== undefined) {
+    // Each element is handed to the loop variable; the array itself is only walked.
+    const path = accessPath(s.iterable, ids)!
+    use(`${path}[]`, false)
+    iterate(path)
+    visitIndexes(s.iterable, (i) => own.push(i))
+  } else if (s.kind === 'expr' && s.expr.kind === 'update') {
+    visitIndexes(s.expr.argument, (i) => own.push(i))
+  } else {
+    for (const [k, v] of Object.entries(s)) {
+      if (s.kind === 'let' && k === 'name') continue
+      if (!NESTED_STATEMENT_KEYS.has(k) && k !== 'kind') own.push(v)
+    }
+    if (s.kind === 'switch') for (const c of s.cases) own.push(c.tests)
+  }
+  visit(own, false)
+}
+
+/** The index expressions along an access chain (`xs[i].n` → `i`). */
+function visitIndexes(e: ExprIR, visit: (i: ExprIR) => void): void {
+  let x = unwrap(e)
+  while (x.kind === 'member' || x.kind === 'index') {
+    if (x.kind === 'index') visit(x.index)
+    x = unwrap(x.object)
+  }
+}

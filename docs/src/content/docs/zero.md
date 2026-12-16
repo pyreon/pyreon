@@ -1303,13 +1303,55 @@ An invalid input never reaches the handler: the action returns `fail(422, { erro
 
 ### Calling an action directly
 
-A `defineAction` result is also a plain async function: `await createPost({ title })` POSTs JSON to `/_zero/actions/<id>` and resolves with the handler's return value. On the server it calls the handler directly. The `ActionContext` exposes `request`, `json` (for JSON bodies), `formData` (for form and multipart bodies) and `headers`.
+A `defineAction` result is also a plain async function: `await createPost({ title })` POSTs JSON to `<base>/_zero/actions/<id>` (the active router's base, or with no router the `base` zero's plugin built the app with). On the server it calls the handler directly. Either way the call ends the way the action's type says:
+
+```ts
+import { isActionFailure } from '@pyreon/zero/actions'
+
+const result = await createPost({ title })
+if (isActionFailure(result)) {
+  // A fail(status, data) the action returned, its schema's 422 included:
+  // result.status === 422, result.data.fields.title
+} else {
+  // the handler's return value
+}
+```
+
+- The handler's return value resolves the call. A handler that returns nothing resolves it with `undefined`, in the browser too.
+- A `fail(status, data)` the handler returned, including a schema's `422`, resolves the call with that failure: `isActionFailure(result)` is true and `status` and `data` are intact, whatever the status.
+- A thrown `redirect()` to a path in the app starts the router navigation, then rejects the call with the redirect error, as the same call throws on the server (where it propagates, so the loader or render that made the call redirects). Tell it apart with `isRedirectError(err)` from `@pyreon/zero/actions`; a `finally` runs. A call nobody awaits (`onClick={() => save()}`) is not reported as an unhandled rejection for the redirect (a real failure still is). If the navigation the redirect starts fails, the router reports it once (`onError`, else the console), as for a `<Form>` redirect or a `<Link>` click, and the call still rejects with the redirect error. Code that awaits the call and shows its error must let the redirect pass:
+
+  ```ts
+  import { isRedirectError } from '@pyreon/zero/actions'
+
+  async function onSave() {
+    try {
+      await save(input)
+    } catch (e) {
+      if (isRedirectError(e)) return // the router is already navigating
+      show((e as Error).message)
+    }
+  }
+  ```
+ A `redirect()` to an `http(s)` URL loads that page, and the call stays pending while the page goes away. A target that is not navigable (`javascript:`, `//host`) is never followed: the call rejects.
+- A thrown error rejects the call. In the browser its message is the server's (`Internal server error` in production).
+- An answer the action did not produce rejects the call with `[Pyreon] Action failed: HTTP <status>` (a development build adds which case it was; `pyreon doctor diagnose` explains the short form): a refusal from middleware in front of it (a `401`, an origin `403`, a `413`), an unknown action (the message says to reload the page: it was built before the latest deploy), a proxy's error page, a network failure, and a `2xx` that did not come from the action endpoint (a static host or SPA fallback answering `/_zero/actions/*` with a page).
+- When middleware in front of the action redirects (a sign-in gate), the browser loads the page it redirected to, on this origin or another (Auth0, Okta): the server turns the redirect into an answer `fetch` can read, and a `next=` that named the action request names the page the visitor was on. A `307`/`308` back to the same action request is followed with its body, and the action's own answer comes back.
+- An argument holding a `File`, `Blob` or `FormData` is refused before sending (JSON would send `{}`): submit files with `<Form>` or `useSubmission(action).submit(formData)`.
+- A handler that returns or throws a `Response` is an error: answer with data, `fail()` or `redirect()`, and use an [API route](#api-routes) for a hand-built response.
+
+During a rolling deploy, `<Form>` and `useSubmission` on a new page still read the answer of a zero server from before the answer header: only its exact envelope, at the status it was sent with, and not one reached through a redirect. The direct call cannot (the old endpoint answered it with plain JSON): it rejects until the server is updated.
+
+`<Form>` and `useSubmission` read the answer and follow redirects the same way: `result()` and `status()` hold a `fail()`'s data and status, and `error()` and `status()` hold a refusal's message and status (`500` for a network failure). `onSuccess` and the form reset run only when that submission succeeded, never after a redirect. Two forms of one action (one per product) each get their own answer; the shared `useSubmission` state is the newest submission's.
+
+The `ActionContext` exposes `request`, `json` (for JSON bodies), `formData` (for form and multipart bodies) and `headers`.
 
 ### Security
 
 `createServer` mounts actions for you, after your app middleware and the route middleware of the page that **declares** the action (its layouts' and its own), so an auth gate on the page also gates its action. That holds whichever URL the action is called on: `/_zero/actions/<id>`, or a form posted to another page with `?_action=<id>` (that page's middleware runs too). An action defined outside a page module (a shared `src/actions.ts`) has no declaring page; in an app with route middleware it is refused with `403` rather than run without a gate, so define each action in the page (or the page's `.server.ts` sibling) whose middleware should guard it.
 
 - **Origin check.** A cross-origin POST is rejected with `403` on both `/_zero/actions/*` and page form posts. Allow specific origins with `createServer({ actions: { corsOrigins: ['https://admin.example.com'] } })`. Still set `SameSite=Lax` (or `Strict`) on auth cookies.
+- **Calling actions from another origin** (`useSubmission(action).submit(data, { url })` or a direct call from a page on another origin) also needs the browser's CORS: the request sends `X-Zero-Action`, and the caller reads the answer only under `X-Zero-Action-Answer`. With `corsMiddleware`, allow the one and expose the other: `corsMiddleware({ origin: ['https://admin.example.com'], allowedHeaders: ['Content-Type', 'Authorization', 'X-Zero-Action'], exposedHeaders: ['X-Zero-Action-Answer'] })`. Without the exposed header every answer reads as `Action failed: HTTP <status>` (it did not come from the action endpoint).
 - **Body limit.** Action requests over 1 MiB are rejected with `413` before the handler runs, checked on `Content-Length` and again while reading, so a missing header does not bypass it. Raise it for uploads with `actions: { bodyLimit: 10 * 1024 * 1024 }`.
 - **Every action is reachable from a fresh server.** At build time zero scans `src/` for `defineAction` calls and gives the server a manifest of every action id and the module that defines it, so an action request loads that module on demand. Navigating client-side straight to a page and submitting its form works before any server render has loaded the page. Under `vite dev` the manifest updates when a file that defines actions is added, edited or removed.
 - **Handlers stay on the server.** Each action's id is derived at build time by zero's Vite plugin from the defining module's path and the name the action is assigned to, so the client and server bundles agree on it. The plugin removes the handler from the client bundle, along with imports that only the handler used. `defineAction` therefore requires `zero()` in your Vite config: without it, a call in the browser throws in production and warns in development.

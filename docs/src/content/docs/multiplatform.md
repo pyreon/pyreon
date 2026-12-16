@@ -1468,7 +1468,7 @@ every warning; treat any warning as "this construct is outside v1."
 | a hook or store imported from another source file | a whole `const x = useX(…)` statement in a component body inlines the hook (`inline-hooks.ts`), from a `.ts` or `.tsx` module, whatever its arity — a `use*` function is a hook, never read as a component; a store a compiled `.tsx` file defines LOWERS in the importer, also inside a closure (`createHttp({ use: [bearer(() => useAuth().store.token())] })`, see the next row); a function a compiled file declares is called as one. Any other call left after inlining (a closure, a handler, module scope) is NAMED on both targets exactly when no compiled file's output declares it (#4953): a `.ts` home, a home outside the build's input set, a non-function export. Resolved through the module index, so `export { f }`, a default export, a barrel and a `tsconfig` path alias count as the build counts them; an alias that resolves to no file is named without claiming more than PMTC knows |
 | `sig.set(v)` / `sig.update(fn)` | lower to native assignment; `.update` needs a single-param expression-body arrow whose param isn't shadowed |
 | `sig.subscribe(fn)` / `sig.direct(fn)` / `sig.trigger()` / `sig.debug()` / a computed's `.dispose()` / a storage signal's `.remove()` | NOT lowered — NAMED. Natively a signal is a plain property holding the value, not a signal object; the warning says what to write instead (an `effect()` for a subscription, `.set(initial)` to reset a storage signal, whose stored entry is then overwritten rather than deleted). `native-signal-object-methods.test.ts` |
-| object literals | construct declared structs / synthesized types; an **anonymous all-scalar-literal** object (`{ id: 1, name: 'a' }`) matching no declared struct **synthesizes** a module-scope struct (Swift `Codable`) / data class (Kotlin), deduped by field name:type shape (`__Obj0`, …; cross-target names align) — replaces the old labelled-tuple emit (illegal single-field Swift tuple; tuple key-paths break `ForEach(id:)`). A **non-literal field whose type INFERS to a scalar** (`{ id: count(), name: label() }` — signal reads) now synthesizes too; a CONDITIONAL field (`flag ? ['a'] : ['b']`, `flag ? ['a'] : []`, `flag ? { a: 1 } : { a: 2 }`) has the type its branches share (an untyped `[]` branch takes the other branch's array type) and a typed empty array (`[] as string[]`) types itself (#4956); a conditional whose branches share no type is NAMED on both targets. A read whose inferred type is an array of scalars or an optional scalar (`list()`, `maybe()?.id`, `xs() ?? []`) types its field too. A field whose value is a struct / class read keeps the tuple emit and is NAMED: every literal the synthesis rejects carries a cause (a generic one when no specific rule explains it), reported when the tuple reaches the final emit. A struct initializer keeps JavaScript's source evaluation order of its values (Swift binds two effectful values in source order when declaration order would swap them; Kotlin passes them in source order). `{ ...t, field: v }` becomes Swift IIFE-copy / Kotlin `.copy(...)` for ANY source expression whose type is known — the signal-read update `u.set({ ...u(), age: n })`, a member `{ ...props.user, … }`, a call — and the result keeps the source's type, so a `computed` returning it is typed; a source whose type cannot be inferred is emitted with its overrides and named by a warning (before, every non-identifier source dropped the spread entirely, silently). A struct property holds ONE native nil, read as its declared type says, so a literal (or a spread override) that writes a nil the struct does not declare (`{ id, tag: undefined }` matched to a struct with `tag: string \| null`, `null` into `tag?: string`) is warned by name at the literal (with its line and function, code `nil-struct`); both emitters check every object literal they construct as a declared struct (`nil-kind.ts`; a struct the compiler synthesizes takes its types from the literals). A literal that omits a property matches a declared struct by subset only where TypeScript lets it omit that property (`f?: T` / `f: T \| undefined`, not `f: T \| null`), so no `null` is constructed that the source did not write |
+| object literals | construct declared structs / synthesized types; an **anonymous all-scalar-literal** object (`{ id: 1, name: 'a' }`) matching no declared struct **synthesizes** a module-scope struct (Swift `Codable`) / data class (Kotlin), deduped by field name:type shape (`__Obj0`, …; cross-target names align) — replaces the old labelled-tuple emit (illegal single-field Swift tuple; tuple key-paths break `ForEach(id:)`). A **non-literal field whose type INFERS to a scalar** (`{ id: count(), name: label() }` — signal reads) now synthesizes too; a CONDITIONAL field (`flag ? ['a'] : ['b']`, `flag ? ['a'] : []`, `flag ? { a: 1 } : { a: 2 }`) has the type its branches share (an untyped `[]` branch takes the other branch's array type) and a typed empty array (`[] as string[]`) types itself (#4956); a conditional whose branches share no type is NAMED on both targets. A read whose inferred type is an array of scalars or an optional scalar (`list()`, `maybe()?.id`, `xs() ?? []`) types its field too. A field whose value is a struct / class read keeps the tuple emit and is NAMED: every literal the synthesis rejects carries a cause (a generic one when no specific rule explains it), reported when the tuple reaches the final emit. A struct initializer keeps JavaScript's source evaluation order of its values (Swift binds two effectful values in source order when declaration order would swap them; Kotlin passes them in source order). `{ ...t, field: v }` becomes Swift IIFE-copy / Kotlin `.copy(...)` for ANY source expression whose type is known — the signal-read update `u.set({ ...u(), age: n })`, a member `{ ...props.user, … }`, a call — and the result keeps the source's type, so a `computed` returning it is typed; a source whose type cannot be inferred is emitted with its overrides and named by a warning (before, every non-identifier source dropped the spread entirely, silently). A struct property holds ONE native nil, read as its declared type says, so a literal (or a spread override) that writes a nil the struct does not declare (`{ id, tag: undefined }` matched to a struct with `tag: string \| null`, `null` into `tag?: string`) is warned by name at the literal (with its line and function, code `nil-struct`); both emitters check every object literal they construct as a declared struct (`nil-kind.ts`; a struct the compiler synthesizes takes its types from the literals). A literal that omits a property matches a declared struct by subset only where TypeScript lets it omit that property (`f?: T` / `f: T \| undefined`, not `f: T \| null`), so no `null` is constructed that the source did not write. Where several declared structs have the literal's field names, the literal (and an un-annotated function returning it) is the one whose properties declare the nils it writes (`{ id, tag: null }` is `Q { tag: string \| null }`, not a `P { tag?: string }` declared first); none holds them: the first, warned `nil-struct` (#5079). An un-annotated function returning an annotated local (`const q: Q = …; return q`) returns the annotation's type (#5079), and one returning a literal no declared struct describes returns a struct of its own named after it (`mk` → `MkResult`), so its callers build (#5111). A scalar cast to a type with a nil (`tag: 'a' as string \| null`) types the synthesized field optional, and a literal `const` written through a property later (`o.tag = x`) is a Swift `var` (#5128) |
 | array literals + spreads | `[...xs, item]` → concatenation |
 | a component, `const`, helper or store EXPORTED by another `.tsx` file of the app | the app's files compile into one Swift module / Kotlin package. An exported binding ANOTHER COMPILED FILE IMPORTS AND USES (directly, or through a hook inlined into it) is declared module-visible (Swift `let` / internal, Kotlin `internal val`) and the importer reads it (#4968); every other export stays file-private, so two files exporting a common name (`TITLE`, `styles`, `config`) still build. An imported component's call site is lowered from the props its own file declares — `on*` callbacks, spreads, render props, children, Swift's declaration-order arguments, and its inline prop structs (#4969); a store imported from the file that defines it reads that file's singleton, inline (`useAuth().store.token()`, also inside a `bearer(() => …)` token) or bound (`const auth = useAuth()`) (#4953); a call of a module function or closure const (this file's or an imported one) keeps its call, unless a closer binding of that name shadows it where the call is written (a signal, computed, const, destructured prop, local function, callback or loop parameter, a handler's own local, a `catch` parameter), exactly as in TypeScript; a prop read as `props.x` shadows nothing. Resolved through named, default and aliased exports, re-exports, barrels and `tsconfig`/`jsconfig` `paths` + `baseUrl`, resolved as TypeScript resolves them (`extends`, and a solution-style `references` layout such as Vite's `tsconfig.app.json`; `module-index.ts`, `module-resolve.ts`). `native check --source=<file or subdirectory>` knows the whole app source tree (`--app-source`, else the package's `src/` or the top-level folder holding `--source`, such as `app/`) and reports only on what `--source` names. NAMED: an import under another name than the declaration's, a namespace import read as `UI.Panel`, a value from a `.ts` module or a `.tsx` outside the build, an import whose module or export is not found, and — by `build` / `check` — a module-visible name another file also declares (a redeclaration natively). Module `signal()` state stays file-local (named, see below) |
 | zero-param accessor arrows in condition positions | unwrap to their body (`when={() => cond()}`) |
@@ -1509,6 +1509,90 @@ its non-simple component-scope shapes now warn loudly too, where they
 previously vanished silently.)
 `<For>` remains the idiom for RENDERING a list; these loops are for
 in-body data work.
+
+**Top-level functions: component or helper** — the BODY decides, not the
+parameter count. A camelCase `function` with no JSX in any `return` is a
+plain helper (Swift `func`, Kotlin `fun`) whether it takes parameters or not,
+exported or not, with its return type inferred from the body when it has no
+annotation (through calls to the file's other helpers too); its call sites
+are calls (`computeTotal()`). A PascalCase function, or one that returns JSX,
+is a component. A zero-parameter `use*` function with no return annotation
+is a hook, inlined where a component calls it. Until 0.58 a zero-parameter helper without a return
+annotation was emitted as a view: `struct computeTotal: View` (does not
+compile) and a Kotlin `@Composable` returning `Unit` (compiles, and every
+caller got the wrong value). A zero-parameter ARROW `const` stays a module
+closure, called the same way. An un-annotated `let u = undefined` (or
+`= null`) takes its type from the function's optional return annotation when
+it is returned, else from the values later written to it (`if (n > 1) u = 'x'`
+→ `String?`); one whose writes do not share a type (`u = 1` and `u = 'x'`), or
+are made inside a callback, is warned by name — annotate it
+(`let u: string | undefined = undefined`).
+
+An INFERRED type is used only when all of its evidence fits it: every
+`return` of an un-annotated function, every value written to a local
+initialised to `undefined`, every returned object literal (same field names,
+each field's values one type), and every value a declared struct's property
+receives when a literal is matched to it (`{ id: v }` with a string `v` is not
+a `Row { id: number }`). "Fits" is one rule at every edge (a return, a write
+to a nil local, a property or element write, a `push`, a helper argument): a
+value of unknown type does not fit; an integer LITERAL fits a `Double` slot
+(it is spelled as a double), but an integer EXPRESSION does not (`n / 2` into
+a `Double`, `return n` beside `return 0.5`), since neither target converts it;
+a `Double` never fits an `Int` slot; an empty `[]` fits any typed array. A
+helper whose returns do not all fit is dropped with its named warning; a nil
+local whose writes do not fit is
+warned by name, as is one whose only array write is `[]` (TypeScript narrows
+it to the array after `u = []`, Swift keeps the optional); a property,
+element, `push` or argument edge whose two types
+are both known and do not fit is warned by name (an edge with a type the
+compiler cannot decide, such as a struct it did not synthesise, is left to the
+toolchain). A helper is inferred only after every other helper it calls, so
+declaration order does not change its type.
+
+A function is a VIEW function, never a value helper, when what it RETURNS is a
+view in any form: an element, an array of elements, a `.map` / `.flatMap` to
+elements (or an array method passing one on: `slice`, `filter`, `concat`, …), a
+local holding one, a conditional with one in a branch, or a call to another
+view function. A function that only builds JSX inside a callback it does not
+return is a value helper. A view function keeps the component path and the
+named "calls a JSX-returning helper as a FUNCTION" warning where it is called.
+
+A write through a property or an element (`o.n = x`, `xs[i] = x`,
+`o.items.push(x)`, `o.n++`) lowers silently only when the written local is
+PROVEN to own what it changes, because natively an object is a struct VALUE on
+iOS (every earlier binding, element, argument or closure holds its own copy)
+while on the web it is one shared object. Proven means: the local is declared
+in this body and initialised from a fresh object or array literal (every object
+or array the write walks through is itself a fresh literal, also when stored
+later), and neither it nor any part the write walks through was read as a value
+(bound, stored, passed, captured, used as a method's receiver) before the
+write, where "before" also covers anything in the same loop, anything inside a
+closure that does not own the local, and everything when the write itself is
+in such a closure. A value returned from the body that owns it is not a read
+(nothing of that run writes after it), a spread copy `[...xs]` holds the
+elements and not the array, and a `for … of` only walks the array (a write
+inside that loop is named: natively the loop walks a copy). Every other write,
+including one through a parameter, a call's result, another binding, an array
+element or a loop variable, is warned by name. Some safe code is warned (a
+write after the array was passed to a helper that only reads it): take a copy
+for the call (`f([...xs])`) or build the value before handing it on. A write
+anywhere counts: a statement, an initialiser (`const k = o.n++`), an argument,
+a ternary branch, or a closure (block or expression bodied); the same list of
+writes decides which locals are a Swift `var`. A root the body does not
+declare (a parameter, a module or component binding) is named too; only a
+native reference handle is not judged (a binding holding the result of a
+framework call that lowers to a class, such as `ref.current = v` on
+`useLatest(…)` or a flow handle), because natively it is one shared object as
+on the web. What each framework call lowers to is one table
+(`framework-calls.ts`), so `untrack(() => v)` and `batch(() => v)`, which
+lower to `v` itself, are judged like `v`. `m.set(k, v)`, `s.add(v)`,
+`.delete(k)` and `.clear()` on a `Map` or `Set` are writes too (both are
+value types on Swift), and so is a write in a `case` test. A `push` /
+`unshift` whose result is used (`const n = xs.push(x)`) is named: JavaScript
+returns the new length, neither target does. A `beforeEach` guard that returns nothing (a bare
+`return`, `return undefined`, or falling off the end) allows the navigation, as
+on the web; one that can return anything other than a boolean, including
+through a call to another helper, is dropped with its warning.
 
 **Error handling** — `throw` and `try`/`catch`/`finally` lower in helper,
 handler and computed bodies. `throw new Error(message)` (any `…Error`

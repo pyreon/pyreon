@@ -7,8 +7,25 @@
 // form produces (no IIFE, no closure-invocation noise).
 
 import { swiftIdent } from './identifier-safety'
+import { irSideTable } from './source-location'
 import { hashServiceDeclsAsLegacy, itemLegacyList } from './registry-lookup'
-import type { AttrIR, ChildIR, DeclIR, ExprIR, ParseResult, StructIR, TypeIR } from './types'
+import type { AttrIR, ChildIR, DeclIR, ExprIR, ParseResult, StatementIR, StructIR, TypeIR } from './types'
+
+/**
+ * The body `const`s initialized with an object literal that a later statement writes THROUGH a property
+ * (`const o = { tag: 'a' }; o.tag = x`, #5128). The literal is a struct VALUE natively, so Swift has to bind it with
+ * `var` (Kotlin's `val` holds a reference to a data class with `var` properties, which takes the write). Marked by
+ * the parse's write analysis; a side table so the IR (and the module tag hashed from it) is unchanged.
+ */
+/**
+ * A scalar literal cast to a type with a nil (`'a' as string | null`, #5128) → that type. The cast is how the source
+ * says a literal seeds a field that later holds a nil; read without it the field was typed by the literal (`String`)
+ * and the later `o.tag = null` / `o.tag = x` did not compile. Recorded by the parse of the cast, a side table so the IR
+ * (and the module tag hashed from it) is unchanged.
+ */
+export const optionalLiteralCasts = irSideTable(new WeakMap<ExprIR, TypeIR>())
+
+export const propertyWrittenLocals = irSideTable(new WeakSet<Extract<StatementIR, { kind: 'let' }>>())
 
 /**
  * Per-component map of `const name → scalar-literal value` for COMPONENT-SCOPE
@@ -566,6 +583,11 @@ function inferredFieldType(value: ExprIR, inferred: TypeIR): TypeIR | null {
   return !literalShape && (isScalarArray(inferred) || isOptionalScalar(inferred)) ? inferred : null
 }
 
+/** A scalar literal's type; a literal cast to a type with a nil (`'a' as string | null`) is typed by the cast (#5128). */
+function castOrScalarLiteralType(value: ExprIR): TypeIR | null {
+  return optionalLiteralCasts.get(value) ?? scalarLiteralType(value)
+}
+
 function synthFieldType(
   value: ExprIR,
   structs: StructIR[],
@@ -573,7 +595,7 @@ function synthFieldType(
   inferField?: (e: ExprIR) => TypeIR,
   isEnum?: (name: string) => boolean,
 ): TypeIR | null {
-  const scalar = scalarLiteralType(value)
+  const scalar = castOrScalarLiteralType(value)
   if (scalar !== null) return scalar
   if (inferField !== undefined) {
     const t = inferField(value)

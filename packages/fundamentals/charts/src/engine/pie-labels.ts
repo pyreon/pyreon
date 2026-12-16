@@ -223,7 +223,8 @@ export function layoutPieLabels(
           tx[i] = farthest
         }
       }
-      const moved = shiftOnY(list, ty, rh, view.y, view.y + view.h)
+      // A copy: `ty` is written below, and natively a passed array is a separate value.
+      const moved = shiftOnY(list, [...ty], rh, view.y, view.y + view.h)
       for (let k = 0; k < moved.order.length; k++) ty[moved.order[k]!] = moved.ys[k]!
       if (moved.adjusted && o.alignTo === 'none') {
         // Slide each label back onto the ellipse its guide lines trace, per half of the pie.

@@ -4,6 +4,13 @@
 // starter fixtures use are recognised. Anything outside that set is
 // either passed through as unknown or surfaces a warning.
 
+import { nilLocalsReturned, nilLocalWrites } from './nil-kind'
+import { computedReturnsDisagreeWarning } from './type-unify'
+import { collectViewFunctions, viewFunctionWarning } from './view-functions'
+import { aliasedValueLocalWarnings, describeAccess, isCollectionType } from './value-alias'
+import { allWrites, expressionWrites, pushValueUses, statementWrites, writtenRoot } from './write-sites'
+import { collectCollectionBindings, collectReferenceHandles } from './reference-handles'
+import type { WriteSite } from './write-sites'
 import { isDoubleLiteralValue } from './number-literal'
 import { desugarGlobalTimers } from './global-timers-desugar'
 import { lowerDateNode } from './date-lowering'
@@ -14,7 +21,7 @@ import { GESTURE_EVENTS, isGestureEventName } from './gesture-events'
 import { THIRD_PARTY_SCHEMA_LIBRARIES } from './verbatim-call-warning'
 import { widenLiteralsInDoubleContexts } from './contextual-double-literals'
 import { forEachExpr } from './expr-walk'
-import { liftBlockAccessors } from './block-accessor-lift'
+import { alwaysReturns, liftBlockAccessors } from './block-accessor-lift'
 import { CORE_LOWERED_SURFACE, PLUGIN_OWNED_MODULES } from './plugin-packages'
 import { WEB_ONLY_PACKAGES } from './web-only-packages'
 import { activeRegistries, withRegistries, type CompilerRegistries } from './active-registries'
@@ -62,8 +69,10 @@ import { detectPlain, transformPlain } from '@pyreon/compiler/plain'
 import {
   typeIsOptional,
   buildInferenceCtx,
+  computedReturnsDisagree,
   buildModuleConstTypes,
   inferReturnType,
+  returnedLiteralType,
   inferType,
   moduleConstType,
   type InferenceCtx,
@@ -96,9 +105,9 @@ import { liftModuleInlineObjectTypes } from './module-inline-object-types'
 import { liftSlotParamStructs, planViewBlock, unparenExpr } from './render-slots'
 import { disambiguateValueTypeNames } from './value-type-namespaces'
 import { DEFAULT_THEME, mergeTheme, parseThemeDefinition, type ThemeTable } from './theme-native'
-import { typeShapeKey, lowerRouteParams } from './expr-utils'
+import { optionalLiteralCasts, propertyWrittenLocals, typeShapeKey, lowerRouteParams } from './expr-utils'
 import { bodyReturnsValue } from './async-function'
-import { recordSourceLocation } from './source-location'
+import { carryIrSideTables, recordSourceLocation } from './source-location'
 
 // oxc-parser's typed AST is rich; for Phase 0 we walk it loosely via
 // `any` to keep the parser readable. As the IR coverage grows we can
@@ -192,6 +201,17 @@ interface ParseCtx {
    * them is inlined there, so its own declaration having no output here is expected. Empty for a lone `transform`.
    */
   importedElsewhere?: ReadonlySet<string> | undefined
+  /** The file's top-level functions that return a view in any form (`collectViewFunctions`): never value helpers. */
+  viewFns?: ReadonlySet<string> | undefined
+  /** How many statement blocks enclose the one being parsed (1: a function or handler body). */
+  statementBlockDepth?: number
+  /** The parameters of the function whose body is being parsed (a handler or a component's callback has none). */
+  blockParams?: ReadonlySet<string> | undefined
+  /** Bindings holding a native reference handle (`collectReferenceHandles`): writes through them are not judged. */
+  referenceHandles?: ReadonlySet<string> | undefined
+  /** The file's `Map` / `Set` bindings, and the parsed function's `Map` / `Set` parameters (`collectCollectionBindings`). */
+  collectionBindings?: ReadonlySet<string> | undefined
+  blockCollectionParams?: ReadonlySet<string> | undefined
   /**
    * Per-component HOOK-FIELD aliases: a destructured local name →
    * `{ object, field }` where `object` is a synthetic single-binding
@@ -443,6 +463,9 @@ function parsePyreonClassic(
   ctx.warnings.push(...desugarTsEnums(ast.program as AnyNode))
   // `window.setTimeout(…)` / `globalThis.setInterval(…)` are the bare timers (global-timers-desugar.ts).
   desugarGlobalTimers(ast.program as AnyNode)
+  ctx.viewFns = collectViewFunctions(ast.program as AnyNode)
+  ctx.referenceHandles = collectReferenceHandles(ast.program as AnyNode)
+  ctx.collectionBindings = collectCollectionBindings(ast.program as AnyNode)
   ctx.warnings.push(
     ...canonicalizeHookBindings(
       ast.program as AnyNode,
@@ -602,7 +625,12 @@ function parsePyreonClassic(
     // same silent-mis-emit class the `function dbl(){}` helper form closed, for
     // the arrow-const declaration form. Routes it to `helperFns` so the shared
     // helper emission + return-inference + Int×Double coercion all apply.
-    if (tryHelperFnFromArrowConst(node, ctx)) continue
+    const arrowHelper = tryHelperFnFromArrowConst(node, ctx)
+    // A view function renders nothing, as its `function` form does: a component with an empty body.
+    if (typeof arrowHelper === 'object') {
+      components.push({ name: arrowHelper.viewFunction, props: [], propsParamName: undefined, decls: [], returnExpr: { kind: 'jsx-fragment', children: [] } })
+    }
+    if (arrowHelper !== false) continue
     // A declaration a plugin's scan marked as metadata (`const api = createHttp({ … })`): it has no
     // native runtime, so it must not fall through to the module-decl catch-all and emit an
     // unresolved binding that fails the native build (the same treatment defineTheme gets).
@@ -754,7 +782,7 @@ function parsePyreonClassic(
   // built (a helper param/return can reference a declared struct). A body whose
   // type still can't be determined is warned + dropped (never a broken emit).
   // Router guards are shaped first: their parameter is the native path, which return inference needs.
-  lowerRouterGuards(components, ctx.helperFns, ctx.warnings, buildInferenceCtx([], structs, [], undefined, undefined, moduleConsts))
+  const guardsToCheck = lowerRouterGuards(components, ctx.helperFns, ctx.warnings)
   typeJsonParseReturns([...ctx.helperFns, ...components.flatMap((c) => c.decls.filter((d) => d.kind === 'function'))])
   // `const x: T = JSON.parse(s)` decodes into `T` at module scope and as a component's `const` too, not only as a
   // function-body local: both were left untyped and emitted the call as `""` — at module scope with no warning.
@@ -771,8 +799,41 @@ function parsePyreonClassic(
     [...ctx.responseDecodes, ...typedJsonParseTargets([ctx.helperFns, components, moduleDecls]).map((type) => ({ type, response: undefined }))],
     ctx.warnings,
   )
+  // A helper returning an object literal no declared struct describes (`return { id: 'i' }`, #5111) returns a struct of
+  // its own, lifted like an annotated inline return (`MkResult`): before, the inference had no name for it, the helper
+  // was dropped and every caller failed to build.
+  const literalReturners = ctx.helperFns.filter((h) => {
+    if (h.returnType.kind !== 'unknown') return false
+    const literal = returnedLiteralType(h.params, h.body, buildInferenceCtx([], structs, [], undefined, undefined, moduleConsts))
+    if (literal !== undefined) h.returnType = literal
+
+    return literal !== undefined
+  })
+  if (literalReturners.length > 0) {
+    structs.push(
+      ...liftModuleInlineObjectTypes({
+        moduleDecls: [],
+        helperFns: literalReturners,
+        structs,
+        taken: new Set([
+          ...declaredTypeNames,
+          ...enums.map((e) => e.name),
+          ...components.map((c) => c.name),
+          ...moduleDecls.map((md) => md.name),
+          ...ctx.helperFns.map((h) => h.name),
+        ]),
+      }),
+    )
+  }
   refineHelperReturns(ctx.helperFns, structs, ctx.warnings, moduleConsts)
   for (const helper of ctx.helperFns) helperReturnSeed.set(helper.name, helper.returnType)
+  checkGuardReturns(components, ctx.helperFns, guardsToCheck, ctx.warnings, buildInferenceCtx([], structs, [], undefined, helperReturnSeed, moduleConsts))
+  for (const c of components) {
+    const cctx = componentCtx(c)
+    for (const d of c.decls) {
+      if (d.kind === 'computed' && d.body !== undefined && computedReturnsDisagree(d.body, cctx)) ctx.warnings.push(computedReturnsDisagreeWarning(d.name))
+    }
+  }
 
   // Last of the float passes: a Double the declarations and signatures now agree
   // on reaches the integer literals sitting in those positions (see the module).
@@ -2931,7 +2992,7 @@ function unsupportedHelperParams(fn: AnyNode, name: string, ctx: ParseCtx): bool
   return true
 }
 
-function tryHelperFnFromArrowConst(node: AnyNode, ctx: ParseCtx): boolean {
+function tryHelperFnFromArrowConst(node: AnyNode, ctx: ParseCtx): boolean | { viewFunction: string } {
   let varDecl: AnyNode | null = null
   if (node.type === 'VariableDeclaration' && node.kind === 'const') {
     varDecl = node
@@ -2951,7 +3012,9 @@ function tryHelperFnFromArrowConst(node: AnyNode, ctx: ParseCtx): boolean {
   if (d.id?.type !== 'Identifier') return false
   const arrow = d.init as AnyNode | undefined
   if (arrow?.type !== 'ArrowFunctionExpression') return false
-  // A helper takes value parameters. A no-param arrow is not routed.
+  // A helper takes value parameters. A no-param arrow is not routed: it stays a module closure, which compiles and
+  // is called as one (`total()`). Routing it like a zero-parameter `function` (#5044) drops what the return
+  // inference cannot type (a factory returning a callback, `() => openEventStream(…)`), so that needs a fallback first.
   if (((arrow.params as AnyNode[] | undefined)?.length ?? 0) === 0) return false
   const decl = tryFunctionDecl(d.id.name as string, arrow, ctx)
   // A COMPONENT arrow returns JSX (directly or through a conditional root) —
@@ -2960,8 +3023,13 @@ function tryHelperFnFromArrowConst(node: AnyNode, ctx: ParseCtx): boolean {
     (s): s is Extract<StatementIR, { kind: 'return' }> => s.kind === 'return',
   )
   if (topLevelReturns.length === 0) return false // void body — not a clear helper
-  if (topLevelReturns.some((r) => r.expr !== undefined && returnContainsJsx(r.expr))) {
-    return false
+  if (topLevelReturns.some((r) => r.expr !== undefined && returnContainsJsx(r.expr))) return false
+  // Returns views some other way (`xs.map((s) => <Text>{s}</Text>)`): no value helper and no closure can hold that
+  // natively, so it is not emitted, and named; its calls render nothing with their own warning.
+  if (ctx.viewFns?.has(d.id.name as string) === true) {
+    ctx.warnings.push(viewFunctionWarning(d.id.name as string))
+
+    return { viewFunction: d.id.name as string }
   }
   if (!unsupportedHelperParams(arrow, d.id.name as string, ctx)) ctx.helperFns.push(decl)
 
@@ -3110,6 +3178,11 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
   // bodies that never reference the param (legitimate no-props shape).
   warnIfUntypedPropsParam(name, fn.params as AnyNode[] | undefined, propsParamName, body, ctx)
   const deferredPropsWarnings = maybeHelper ? ctx.warnings.splice(propsWarnMark) : []
+  // Everything the component walk below says is said about a COMPONENT. When the function turns out to be a helper,
+  // `collectHelper` drops it and re-parses the body as a helper, which reports what applies to that reading: a
+  // helper `f` was told "Component f: a top-level reassignment isn't emitted" about a statement its emit kept (and
+  // that is not even a reassignment when it writes a property), and an `{}` was reported twice (#5128, #5022).
+  const componentWalkMark = ctx.warnings.length
 
   const decls: DeclIR[] = []
   let returnExpr: ExprIR | null = null
@@ -3323,7 +3396,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
         // initial value. NAMED-warn so it's never silent. (`void x` / unary /
         // logical discards stay silent — they carry no effect; only genuine
         // reassignments warn.)
-        ctx.warnings.push(
+        droppedStmtWarnings.push(
           `Component ${name}: a top-level reassignment isn't emitted on native (PMTC) — a component body emits declarations + the return JSX, not setup-time statements. Compute the final value directly (\`const x = …\`) or use a signal.`,
         )
       }
@@ -3373,6 +3446,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
   // Collect this function as a pure-logic HELPER, or name why it cannot be one. Shared by the two helper gates
   // below: the ordinary one (a top-level `return`) and the nested-return one.
   const collectHelper = (): null => {
+    ctx.warnings.splice(componentWalkMark)
     // A GENERIC helper (`function first<T>(xs: T[]): T`) can NOT be emitted:
     // the IR has no generic-parameter representation, so a referenced `T`
     // degrades to `unknown` and the emitted signature is uncompilable. Keep
@@ -3517,13 +3591,17 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
   // language this compiles.
   const first = name.charAt(0)
   const isCamelCase = first === first.toLowerCase() && first !== first.toUpperCase()
-  const hasValueParams = ((fn.params as AnyNode[] | undefined)?.length ?? 0) > 0
-  if (
-    (hasValueParams || hasNonViewReturnAnnotation) &&
-    isCamelCase &&
-    !returnContainsJsx(returnExpr) &&
-    !returnsNothing
-  ) {
+  // The parameter count does NOT decide it (#5044). A zero-parameter `function computeTotal() { return 1 + 2 }` was
+  // read as a component because it had neither parameters nor a non-view annotation, and emitted `struct
+  // computeTotal: View { 1 + 2 }` (swiftc rejects it, sometimes only after a long type-check) and a Kotlin
+  // `@Composable fun computeTotal() { 1L + 2L }` that returns `Unit`, so every caller silently got the wrong value.
+  // A camelCase function cannot be rendered as a JSX component at all, so its body decides: no JSX in any return
+  // makes it a helper, with any number of parameters; its call sites emit `()`. Except a zero-parameter `use*` with
+  // no return annotation: that is a HOOK, inlined where a component calls it (below).
+  const isHook = /^use[A-Z0-9]/.test(name) && ((fn.params as AnyNode[] | undefined)?.length ?? 0) === 0 && !hasNonViewReturnAnnotation
+  // A function that produces a view some other way (a `.map` to elements, a local, a call to a view function) is not
+  // a value helper either (`view-functions.ts`).
+  if (isCamelCase && !isHook && !returnContainsJsx(returnExpr) && !returnsNothing && ctx.viewFns?.has(name) !== true) {
     return collectHelper()
   }
 
@@ -3538,7 +3616,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
   // A hook reaching here was NOT inlined into any component of this file (an inlined one is removed first), so it
   // lowers nowhere unless another compiled file of the build imports it and inlines it there. Said, not dropped
   // silently: it used to emit as a View around its raw body (`useQuery(` verbatim), which at least failed to build.
-  if (/^use[A-Z0-9]/.test(name) && !returnContainsJsx(returnExpr)) {
+  if (/^use[A-Z0-9]/.test(name) && !returnContainsJsx(returnExpr) && ctx.viewFns?.has(name) !== true) {
     ctx.componentDeclRequests.clear()
     if (ctx.importedElsewhere?.has(name) !== true) {
       ctx.warnings.push(
@@ -3550,6 +3628,15 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
     }
 
     return null
+  }
+  // A view function whose return is not an element (`xs.map((s) => <Text>{s}</Text>)`, a local holding one) has no
+  // native body: emitted as written it is a struct whose body is an ARRAY (or an unbound name) and does not compile.
+  // It renders nothing natively, said by name; a call to it is named again where it is made.
+  if (isCamelCase && ctx.viewFns?.has(name) === true && !returnContainsJsx(returnExpr) && !returnsNothing) {
+    ctx.componentDeclRequests.clear()
+    ctx.warnings.push(viewFunctionWarning(name))
+
+    return { name, props, propsParamName, decls: [], returnExpr: { kind: 'jsx-fragment', children: [] } }
   }
   for (const w of deferredPropsWarnings) ctx.warnings.push(w)
   for (const w of droppedStmtWarnings) ctx.warnings.push(w)
@@ -3624,7 +3711,6 @@ function hasNestedValueReturns(fn: AnyNode, name: string, ctx: ParseCtx): boolea
     returnAnno !== undefined ? ctx.source.slice(returnAnno.start as number, returnAnno.end as number).trim() : ''
   const nonViewAnno =
     annoText !== '' && !/^(VNodeChild|JSX\.Element|Element|ReactNode|VNode|void|null)$/.test(annoText)
-  if (((fn.params as AnyNode[] | undefined)?.length ?? 0) === 0 && !nonViewAnno) return false
   const args: AnyNode[] = []
   let bare = false
   const visit = (node: unknown): void => {
@@ -3930,6 +4016,70 @@ function returnContainsJsx(expr: ExprIR): boolean {
 }
 
 /**
+ * Each helper's return type, inferred over the file's helpers (see `refineHelperReturns`) in dependency order: a helper
+ * is inferred once every other helper it calls is settled, so its type is never a guess built on a callee that was
+ * still unknown (`a()` returning `b() + 1` typed `number` when `b` came later in the file, and kept it after `b` turned
+ * out to return a string). A worklist, so each helper is inferred once. A helper calling one that failed, or caught in a
+ * cycle with another, is not inferred; its own call is the only one allowed to stay open (a recursive helper).
+ */
+function inferHelperReturnsToFixedPoint(
+  helperFns: readonly Extract<DeclIR, { kind: 'function' }>[],
+  structs: StructIR[],
+  moduleConsts: Map<string, TypeIR>,
+): Map<Extract<DeclIR, { kind: 'function' }>, TypeIR> {
+  type Helper = Extract<DeclIR, { kind: 'function' }>
+  const known = new Map<string, TypeIR>()
+  for (const h of helperFns) if (h.returnType.kind !== 'unknown') known.set(h.name, h.returnType)
+  const ctx = buildInferenceCtx([], structs, [], undefined, known, moduleConsts)
+  const inferred = new Map<Helper, TypeIR>()
+  // An unknown return with a value, or a `number` one (refined Int / Double from the body); nothing else is inferred.
+  const open = helperFns.filter(
+    (h) => h.returnType.kind === 'number' || (h.returnType.kind === 'unknown' && bodyReturnsValue(h.body)),
+  )
+  const pending = new Set(open.map((h) => h.name))
+  const failed = new Set<string>()
+  const callees = new Map(open.map((h) => [h, helperCallees(h.body, pending, h.name)]))
+  const dependents = new Map<string, Helper[]>()
+  for (const [h, names] of callees) for (const n of names) dependents.set(n, [...(dependents.get(n) ?? []), h])
+  const queue = [...open]
+  for (let i = 0; i < queue.length; i++) {
+    const h = queue[i]!
+    const deps = [...callees.get(h)!]
+    if (!pending.has(h.name) || deps.some((d) => pending.has(d))) continue
+    pending.delete(h.name)
+    const t = deps.some((d) => failed.has(d)) ? undefined : inferReturnType(h.params, h.body, ctx)
+    if (t !== undefined && t.kind !== 'unknown') {
+      inferred.set(h, t)
+      known.set(h.name, t)
+    } else if (h.returnType.kind === 'unknown') {
+      failed.add(h.name)
+    }
+    queue.push(...(dependents.get(h.name) ?? []))
+  }
+
+  return inferred
+}
+
+/** The names of `names` that `body` calls, other than `self`. */
+function helperCallees(body: readonly StatementIR[], names: ReadonlySet<string>, self: string): Set<string> {
+  const out = new Set<string>()
+  const visit = (n: unknown): void => {
+    if (Array.isArray(n)) {
+      for (const x of n) visit(x)
+      return
+    }
+    if (n === null || typeof n !== 'object') return
+    const node = n as { kind?: string; callee?: { kind?: string; name?: string } }
+    const name = node.kind === 'call' && node.callee?.kind === 'identifier' ? node.callee.name : undefined
+    if (name !== undefined && name !== self && names.has(name)) out.add(name)
+    for (const v of Object.values(n)) visit(v)
+  }
+  visit(body)
+
+  return out
+}
+
+/**
  * Shape-A follow-up (B): infer the return type of any collected helper function
  * that was declared WITHOUT an explicit `: T` annotation (`returnType: unknown`),
  * so it can be emitted natively — dropping the v1 annotation requirement.
@@ -3959,7 +4109,12 @@ function refineHelperReturns(
   // signals/computeds (a pure helper reads only its own params and the file's
   // top-level bindings — `x * RATE` must see RATE, or it types Int and the
   // emitted signature rejects its own Double body).
-  const ctx = buildInferenceCtx([], structs, [], undefined, undefined, moduleConsts)
+  // Every helper whose return is already known (annotated, or inferred in an earlier round) types the calls to it,
+  // so `function total() { return base() + 1 }` types through `base()`. Without it, a helper returning a call to
+  // another un-annotated helper was dropped (#5044 made that the common case: a zero-parameter helper is a helper
+  // now, and is usually called by another). Rounds run until nothing new is inferred; what stays unknown then is
+  // genuinely un-inferable (or a cycle) and is warned below.
+  const inferredInRound = inferHelperReturnsToFixedPoint(helperFns, structs, moduleConsts)
   for (let i = helperFns.length - 1; i >= 0; i--) {
     const h = helperFns[i]!
     // Infer from the body when the return is UNKNOWN (no annotation), OR when
@@ -3973,7 +4128,7 @@ function refineHelperReturns(
     // A body with no `return <value>` is a VOID helper: an `unknown` return already emits as a plain `func` / `fun`
     // with no result type, which is exactly right. There is nothing to infer, and failing to infer it must not drop it.
     if (h.returnType.kind === 'unknown' && !bodyReturnsValue(h.body)) continue
-    const inferred = inferReturnType(h.params, h.body, ctx)
+    const inferred = inferredInRound.get(h) ?? { kind: 'unknown' }
     if (inferred.kind === 'unknown') {
       if (h.returnType.kind === 'number') continue // keep the `number` annotation
       warnings.push(
@@ -5219,8 +5374,8 @@ function lowerRouterGuards(
   components: readonly { name: string; decls: DeclIR[] }[],
   helperFns: Extract<DeclIR, { kind: 'function' }>[],
   warnings: string[],
-  inferCtx: ReturnType<typeof buildInferenceCtx>,
-): void {
+): Set<Extract<DeclIR, { kind: 'function' }>> {
+  const guardsToCheck = new Set<Extract<DeclIR, { kind: 'function' }>>()
   for (const component of components) {
     for (const decl of component.decls) {
       if (decl.kind !== 'router') continue
@@ -5238,7 +5393,7 @@ function lowerRouterGuards(
 
             return false
           }
-          if (fn === undefined || lowerGuardFn(fn, key, warnings, inferCtx)) return true
+          if (fn === undefined || lowerGuardFn(fn, key, warnings, guardsToCheck)) return true
           // A dropped INLINE guard leaves nothing behind: its synthesized helper existed only to be this guard, and
           // emitted half-lowered it would not compile. A named function is the author's own and stays.
           if (name.startsWith('__pyreonGuard')) helperFns.splice(helperFns.indexOf(fn), 1)
@@ -5256,6 +5411,8 @@ function lowerRouterGuards(
       }
     }
   }
+
+  return guardsToCheck
 }
 
 /** Whether a returned expression can evaluate to a string literal — through `? :` branches and `&&` / `||` / `??`. */
@@ -5272,7 +5429,7 @@ function lowerGuardFn(
   fn: Extract<DeclIR, { kind: 'function' }>,
   key: string,
   warnings: string[],
-  inferCtx: ReturnType<typeof buildInferenceCtx>,
+  guardsToCheck?: Set<Extract<DeclIR, { kind: 'function' }>>,
 ): boolean {
   const label = fn.name.startsWith('__pyreonGuard') ? 'an inline guard' : `guard \`${fn.name}\``
   const drop = (why: string): false => {
@@ -5324,15 +5481,75 @@ function lowerGuardFn(
   if (fn.params[0] !== undefined) fn.params[0].type = { kind: 'string' }
   if (key === 'beforeEach') {
     // A web guard may also return a redirect path (or nothing). Native answers allow/block only, so anything the body
-    // can return that is not a boolean is refused here, by name, rather than emitted into a `-> Bool` it cannot fit.
-    const returned = inferReturnType(fn.params, fn.body, inferCtx)
-    if (redirects || (returned.kind !== 'boolean' && returned.kind !== 'unknown')) {
-      return drop('can return something other than true / false (a redirect path?); a native guard answers allow or block.')
-    }
+    // can return that is not a boolean is refused by name rather than emitted into a `-> Bool` it cannot fit. Returning
+    // nothing ALLOWS on the web (a bare `return`, `return undefined`, or falling off the end), so those return `true`.
+    // What the other returns are is checked once every helper's return type is known (`checkGuardReturns`): a guard
+    // returning `pathFor()` returns whatever that helper does.
+    if (redirects) return drop(GUARD_NOT_BOOLEAN)
     fn.returnType = { kind: 'boolean' }
+    guardsToCheck?.add(fn)
   }
 
   return true
+}
+
+const GUARD_NOT_BOOLEAN = 'can return something other than true / false (a redirect path?); a native guard answers allow or block.'
+
+/** A guard's bare `return` / `return undefined` returns `true`, and so does a body that can end without returning. */
+function allowWhenNothingIsReturned(body: StatementIR[]): void {
+  const allow = (): Extract<StatementIR, { kind: 'return' }> => ({ kind: 'return', expr: { kind: 'literal', value: true } })
+  const visit = (list: StatementIR[]): void => {
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i]!
+      if (s.kind === 'return' && (s.expr === undefined || (s.expr.kind === 'literal' && s.expr.value === null && s.expr.undefined === true))) {
+        list[i] = allow()
+      }
+      for (const child of childStatementLists(s)) visit(child)
+    }
+  }
+  visit(body)
+  if (!alwaysReturns(body)) body.push(allow())
+}
+
+/**
+ * The second half of a `beforeEach` guard's lowering, run once every helper's return type is inferred: each return
+ * must be a boolean. `inferReturnType` sees through calls to other helpers now, so `return pathFor()` (a path) is
+ * refused like `return '/login'` — before, a return the inference could not type was accepted and declared `Bool`.
+ */
+function checkGuardReturns(
+  components: readonly { decls: DeclIR[] }[],
+  helperFns: Extract<DeclIR, { kind: 'function' }>[],
+  guards: ReadonlySet<Extract<DeclIR, { kind: 'function' }>>,
+  warnings: string[],
+  inferCtx: ReturnType<typeof buildInferenceCtx>,
+): void {
+  for (const fn of guards) {
+    if (!helperFns.includes(fn)) continue
+    const allowing = structuredClone(fn.body)
+    carryIrSideTables(fn.body, allowing)
+    allowWhenNothingIsReturned(allowing)
+    if (inferReturnType(fn.params, allowing, inferCtx).kind === 'boolean') {
+      fn.body = allowing
+      continue
+    }
+    // Not a guard natively: the function keeps its own body and the type it returns, or is dropped when that has none.
+    const own = inferReturnType(fn.params, fn.body, inferCtx)
+    if (own.kind === 'unknown') helperFns.splice(helperFns.indexOf(fn), 1)
+    else fn.returnType = own
+    const label = fn.name.startsWith('__pyreonGuard') ? 'an inline guard' : `guard \`${fn.name}\``
+    warnings.push(
+      `[pyreon-native] router \`beforeEach\`: ${label} ${GUARD_NOT_BOOLEAN} It is dropped, so the navigation is NOT gated on iOS/Android.`,
+    )
+    if (fn.name.startsWith('__pyreonGuard') && helperFns.includes(fn)) helperFns.splice(helperFns.indexOf(fn), 1)
+    for (const c of components) {
+      for (const d of c.decls) {
+        if (d.kind !== 'router' || d.beforeEach === undefined) continue
+        d.beforeEach = d.beforeEach.filter((n) => n !== fn.name)
+        if (d.beforeEach.length === 0) delete d.beforeEach
+        if (d.zeroArgGuards !== undefined) d.zeroArgGuards = d.zeroArgGuards.filter((n) => n !== fn.name || (d.afterEach ?? []).includes(n))
+      }
+    }
+  }
 }
 
 /**
@@ -5775,7 +5992,16 @@ function tryFunctionDeclBody(
   const body = arrow.body as AnyNode
   let stmts: StatementIR[]
   if (body.type === 'BlockStatement') {
-    stmts = parseStatementBlock(body, ctx)
+    const outerParams = ctx.blockParams
+    const outerCollections = ctx.blockCollectionParams
+    ctx.blockParams = new Set(params.map((p) => p.name))
+    ctx.blockCollectionParams = new Set(params.filter((p) => isCollectionType(p.type)).map((p) => p.name))
+    try {
+      stmts = parseStatementBlock(body, ctx)
+    } finally {
+      ctx.blockParams = outerParams
+      ctx.blockCollectionParams = outerCollections
+    }
   } else {
     // Concise arrow body (`const fn = () => expr`): wrap as
     // `{ return expr }` for uniformity. The emitter pattern-matches
@@ -5783,6 +6009,8 @@ function tryFunctionDeclBody(
     // the explicit `return` keyword on Swift.
     stmts = [{ kind: 'return', expr: parseExpr(body, ctx) }]
   }
+
+  typeNilLocalsFromReturn(stmts, returnType)
 
   // Prepend the destructure prelude (`let a = __pN.a`) so the body's
   // references to the destructured locals resolve.
@@ -5794,6 +6022,35 @@ function tryFunctionDeclBody(
     body: destructurePrelude.length > 0 ? [...destructurePrelude, ...stmts] : stmts,
     ...(arrow.async === true ? { async: true } : {}),
   }
+}
+
+/** A top-level `{}` that becomes a value: it has no native lowering (see its push site in `parseExpr`). */
+const EMPTY_OBJECT_LITERAL_WARNING =
+  'An EMPTY object literal `{}` has no native lowering — it emits `()` (Void on Swift), so the value is not an object on either target. Give the literal its fields (`{ name: "" }`), or model the state as separate signals.'
+
+/**
+ * An un-annotated `let u = undefined` (or `= null`) has no type of its own: Swift's bare `nil` needs a contextual
+ * type and Kotlin types `null` as `Nothing?`, so `var u = nil` / `var u = null` did not compile, with no warning
+ * (#5077). When the function returns the binding itself (`return u`) and declares an OPTIONAL return type, that type
+ * is the binding's. The other source, the values later assigned to it, needs the inference and is read in
+ * `seedHandlerLocals`; what neither types is warned by name by the emitters.
+ */
+function typeNilLocalsFromReturn(stmts: readonly StatementIR[], returnType: TypeIR): void {
+  if (returnType.kind === 'unknown' || !typeIsOptional(returnType)) return
+  const visit = (list: readonly StatementIR[]): void => {
+    for (const s of list) {
+      if (s.kind === 'let' && s.declaredType === undefined && nilLocalsReturned.has(s) && isNilLiteral(s.expr)) {
+        s.declaredType = returnType
+      }
+      for (const child of childStatementLists(s)) visit(child)
+    }
+  }
+  visit(stmts)
+}
+
+/** `undefined` / `null` as a literal initializer. */
+function isNilLiteral(e: ExprIR): boolean {
+  return e.kind === 'literal' && e.value === null
 }
 
 /**
@@ -5810,7 +6067,12 @@ function parseStatementBlock(block: AnyNode, ctx: ParseCtx): StatementIR[] {
         : [],
   )
 
-  return withoutPluginAliases(bindings, ctx, () => parseStatementBlockBody(block, ctx))
+  ctx.statementBlockDepth = (ctx.statementBlockDepth ?? 0) + 1
+  try {
+    return withoutPluginAliases(bindings, ctx, () => parseStatementBlockBody(block, ctx))
+  } finally {
+    ctx.statementBlockDepth = (ctx.statementBlockDepth ?? 1) - 1
+  }
 }
 
 function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx): StatementIR[] {
@@ -5974,6 +6236,25 @@ function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx): StatementIR[] {
   foldAbsenceDefaults(out)
   markReassignedLocalsMutable(out)
   markMethodMutatedLocals(out)
+  // Judged once per function or handler body (a nested block's writes reach locals of the body around it).
+  const bodyLevel = (ctx.statementBlockDepth ?? 0) <= 1
+  for (const call of bodyLevel ? pushValueUses(out) : []) {
+    const method = call.kind === 'call' && call.callee.kind === 'member' ? String(call.callee.property) : 'push'
+    const receiver = call.kind === 'call' && call.callee.kind === 'member' ? describeAccess(call.callee.object) : '…'
+    const message =
+      `${ctx.filename ?? 'input.tsx'}: The result of \`${receiver}.${method}(…)\` is used as a value. On the web it is the array's new ` +
+      `length; Swift's \`append\` returns nothing and Kotlin's \`add\` returns \`true\`, so it does not lower. Call ` +
+      `\`.${method}(…)\` as its own statement and read \`.length\` after it.`
+    if (!ctx.warnings.includes(message)) ctx.warnings.push(message)
+  }
+  for (const w of bodyLevel ? aliasedValueLocalWarnings(out, {
+          params: ctx.blockParams ?? new Set(),
+          handles: ctx.referenceHandles ?? new Set(),
+          collections: new Set([...(ctx.collectionBindings ?? []), ...(ctx.blockCollectionParams ?? [])]),
+        }) : []) {
+    const message = `${ctx.filename ?? 'input.tsx'}: ${w}`
+    if (!ctx.warnings.includes(message)) ctx.warnings.push(message)
+  }
   applyDestructureAbsenceToLets(out, (s, m) => {
     const line = statementLines.get(s)
     const where = line === undefined ? '' : `${ctx.filename ?? 'input.tsx'}:${line}: `
@@ -6019,59 +6300,18 @@ function lineOfOffset(source: string, offset: number): number {
  * already `var` value types).
  */
 function markMethodMutatedLocals(stmts: StatementIR[]): void {
+  // A list changed in place is a Kotlin `mutableListOf`: a mutator on it (`xs.push(v)`) or an element write
+  // (`xs[0] = v`, `xs[0]++`), anywhere in the body, closures included (the same write list as the `var` decision).
   const mutators = new Set(['push', 'pop', 'shift', 'unshift', 'splice'])
   const names = new Set<string>()
-  const scanExpr = (e: ExprIR): void => {
-    forEachExpr(e, (x) => {
-      if (
-        x.kind === 'call' &&
-        x.callee.kind === 'member' &&
-        x.callee.object.kind === 'identifier' &&
-        typeof x.callee.property === 'string' &&
-        mutators.has(x.callee.property)
-      ) {
-        names.add(x.callee.object.name)
-      }
-    })
+  for (const w of allWrites(stmts)) {
+    const t = w.target
+    if (w.kind === 'mutator' && t.kind === 'identifier' && mutators.has(w.method)) names.add(t.name)
+    if (w.kind !== 'mutator' && t.kind === 'index' && t.object.kind === 'identifier') names.add(t.object.name)
   }
-  const walk = (list: StatementIR[]): void => {
-    for (const st of list) {
-      if (st.kind === 'let' || st.kind === 'expr') scanExpr(st.expr)
-      if (st.kind === 'return' && st.expr) scanExpr(st.expr)
-      if (st.kind === 'assign') {
-        scanExpr(st.target)
-        scanExpr(st.value)
-      }
-      if (st.kind === 'if') {
-        scanExpr(st.cond)
-        walk(st.then)
-        if (st.elseBody) walk(st.elseBody)
-      }
-      if (st.kind === 'while' || st.kind === 'do-while') {
-        scanExpr(st.cond)
-        walk(st.body)
-      }
-      if (st.kind === 'for-range') {
-        walk(st.body)
-      }
-      if (st.kind === 'for-of') {
-        walk(st.body)
-      }
-      if (st.kind === 'try' || st.kind === 'switch') for (const l of childStatementLists(st)) walk(l)
-      if (st.kind === 'throw' && st.message) scanExpr(st.message)
-    }
-  }
-  walk(stmts)
   for (const st of stmts) {
     if (st.kind === 'let' && names.has(st.name)) st.methodMutated = true
   }
-}
-
-/** The local an index write `x[k]…[j] = v` is rooted at, through any further index or member steps. */
-function indexRoot(target: ExprIR): string | undefined {
-  let t = target
-  while (t.kind === 'index' || t.kind === 'member') t = t.object
-  return t.kind === 'identifier' ? t.name : undefined
 }
 
 type LetStatement = Extract<StatementIR, { kind: 'let' }>
@@ -6080,8 +6320,27 @@ type LetStatement = Extract<StatementIR, { kind: 'let' }>
 const NESTED_STATEMENT_KEYS = new Set(['then', 'elseBody', 'body', 'cases', 'catchBody', 'finallyBody'])
 
 /**
+ * Marks the local each write is rooted at (the innermost `let` of the name in `scopes`), from the ONE list of writes
+ * (`write-sites.ts`) the ownership check reads too: a rebind (`x = v`, `x++`, `xs[i] = v`, `xs.push(v)`: a Swift
+ * Array / `PyreonMap` is a value type, so a `let` rejects it) makes it `mutable`; a write through a property
+ * (`o.tag = x`, #5128, `o.items.push(x)`, `o.n++` anywhere in an expression) puts it in `propertyWrittenLocals`: an
+ * object is a struct VALUE natively, which Swift binds with `var` for the write to compile. Whether the write reaches
+ * the only copy is `value-alias.ts`'s question, over the same list.
+ */
+function markWrites(writes: readonly WriteSite[], scopes: readonly Map<string, LetStatement[]>[], mutate: (name: string) => void): void {
+  for (const w of writes) {
+    // A `Map` / `Set` local is already a Swift `var` by its own lowering; `count.set(v)` on a signal is no write.
+    if (w.kind === 'mutator' && w.collection === true) continue
+    const r = writtenRoot(w)
+    if (r === undefined) continue
+    if (r.how === 'rebind') mutate(r.name)
+    else markPropertyWrittenName(r.name, scopes)
+  }
+}
+
+/**
  * Mark each `let` that is written after its declaration `mutable` (emitted `var`), resolving every write to the
- * declaration it actually targets — JavaScript's block scoping (a write is `writtenLocal`).
+ * declaration it actually targets — JavaScript's block scoping.
  *
  * Name-based marking was wrong in both directions of shadowing: a `const ddx` in one loop became `var` because an
  * unrelated `let ddx` in a sibling loop was reassigned, and swiftc warned "variable 'ddx' was never mutated" in every
@@ -6090,36 +6349,31 @@ const NESTED_STATEMENT_KEYS = new Set(['then', 'elseBody', 'body', 'cases', 'cat
  * resolves to it); a loop variable, an arrow parameter, a catch parameter or a `declare` shadows like a `let` but
  * has nothing to mark.
  */
-/**
- * The local a statement writes in place, if any: a reassignment (`x = …`, `x += …`), a subscript write (`r[k] = v`:
- * a Swift Array / `PyreonMap` is a value type, so a `let` rejects it), a bare `x++` statement, or an `out.push(v)`
- * statement (the same value-type reason).
- */
-function writtenLocal(s: StatementIR): string | undefined {
-  if (s.kind === 'assign') {
-    if (s.target.kind === 'identifier') return s.target.name
-    return s.target.kind === 'index' ? indexRoot(s.target) : undefined
-  }
-  if (s.kind !== 'expr') return undefined
-  const e = s.expr
-  if (e.kind === 'update' && e.argument.kind === 'identifier') return e.argument.name
-  if (e.kind !== 'call' || e.callee.kind !== 'member' || e.callee.property !== 'push') return undefined
+function markPropertyWrittenName(name: string, scopes: readonly Map<string, LetStatement[]>[]): void {
+  for (let i = scopes.length - 1; i >= 0; i--) {
+    const decls = scopes[i]!.get(name)
+    if (decls === undefined) continue
+    for (const d of decls) propertyWrittenLocals.add(d)
 
-  return e.callee.object.kind === 'identifier' ? e.callee.object.name : undefined
+    return
+  }
 }
 
 function markReassignedLocalsMutable(stmts: StatementIR[]): void {
   // name → the `let`s that declare it in this scope (empty: a non-`let` binding that shadows outer ones).
   type Scope = Map<string, LetStatement[]>
   const scopes: Scope[] = []
-  const mutate = (name: string): void => {
+  let arrowDepth = 0
+  const resolve = (name: string): LetStatement[] => {
     for (let i = scopes.length - 1; i >= 0; i--) {
       const decls = scopes[i]!.get(name)
-      if (decls === undefined) continue
-      for (const d of decls) d.mutable = true
-
-      return
+      if (decls !== undefined) return decls
     }
+
+    return []
+  }
+  const mutate = (name: string): void => {
+    for (const d of resolve(name)) d.mutable = true
   }
   const withScope = (bindings: readonly string[], run: () => void): void => {
     scopes.push(new Map(bindings.map((b) => [b, []])))
@@ -6149,19 +6403,42 @@ function markReassignedLocalsMutable(stmts: StatementIR[]): void {
     const node = n as Record<string, unknown> & { kind?: string }
     if (node.kind === 'arrow') {
       const arrow = node as unknown as Extract<ExprIR, { kind: 'arrow' }>
-      withScope(arrow.params, () => {
-        if (arrow.stmts !== undefined && arrow.stmts.length > 0) block(arrow.stmts)
-        expressions(arrow.body)
-      })
+      arrowDepth++
+      try {
+        withScope(arrow.params, () => {
+          if (arrow.stmts !== undefined && arrow.stmts.length > 0) block(arrow.stmts)
+          // An expression-bodied closure's own writes (`() => o.n++`, `(v) => xs.push(v)`).
+          markWrites(expressionWrites(arrow.body), scopes, mutate)
+          expressions(arrow.body)
+        })
+      } finally {
+        arrowDepth--
+      }
 
       return
     }
     for (const v of Object.values(node)) expressions(v)
   }
+  // What a plain `x = v` writes, and whether `return x` reads the binding: the evidence an un-annotated
+  // `let x = undefined` is typed from (#5077).
+  const recordNilEvidence = (s: StatementIR): void => {
+    // A block re-walks its nested blocks (each was already walked when it was parsed), so record a value once.
+    if (s.kind === 'assign' && s.op === '=' && s.target.kind === 'identifier') {
+      for (const d of resolve(s.target.name)) {
+        const values = nilLocalWrites.get(d) ?? []
+        if (!values.includes(s.value)) values.push(s.value)
+        nilLocalWrites.set(d, values)
+      }
+    }
+    // A `return` inside a callback returns from the callback, not from the function that declares the binding.
+    if (s.kind === 'return' && s.expr?.kind === 'identifier' && arrowDepth === 0) {
+      for (const d of resolve(s.expr.name)) nilLocalsReturned.add(d)
+    }
+  }
   const statement = (s: StatementIR): void => {
+    markWrites(statementWrites(s), scopes, mutate)
     for (const [k, v] of Object.entries(s)) if (!NESTED_STATEMENT_KEYS.has(k)) expressions(v)
-    const written = writtenLocal(s)
-    if (written !== undefined) mutate(written)
+    recordNilEvidence(s)
     switch (s.kind) {
       case 'for-range':
       case 'for-of':
@@ -6440,8 +6717,16 @@ function parseStatementBody(node: AnyNode, ctx: ParseCtx): StatementIR | null {
         return { kind: 'declare', name: declName, declaredType }
       }
       if (declaredType === undefined) return { kind: 'let', name: declName, expr: parseExpr(d.init, ctx) }
+      const mark = ctx.warnings.length
+      const init = parseExpr(d.init, ctx)
+      // `const r: Record<string, V> = {}` is an empty MAP on both targets (the annotation types it), not the Void
+      // value the EMPTY-object warning is about, so that warning does not apply to it (#5022).
+      if (declaredType.kind === 'map' && init.kind === 'object' && init.fields.length === 0) {
+        const at = ctx.warnings.indexOf(EMPTY_OBJECT_LITERAL_WARNING, mark)
+        if (at !== -1) ctx.warnings.splice(at, 1)
+      }
 
-      return { kind: 'let', name: declName, expr: typeJsonParse(parseExpr(d.init, ctx), declaredType), declaredType }
+      return { kind: 'let', name: declName, expr: typeJsonParse(init, declaredType), declaredType }
     }
     case 'IfStatement': {
       const cond = parseExpr(node.test, ctx)
@@ -7957,9 +8242,7 @@ function parseExpr(node: AnyNode, ctx: ParseCtx): ExprIR {
       // field and the reason. Warning here as well would report an unrelated
       // cause for a shape that now works.
       if (fields.length === 0 && spreads.length === 0 && _objectLiteralDepth === 0) {
-        ctx.warnings.push(
-          'An EMPTY object literal `{}` has no native lowering — it emits `()` (Void on Swift), so the value is not an object on either target. Give the literal its fields (`{ name: "" }`), or model the state as separate signals.',
-        )
+        ctx.warnings.push(EMPTY_OBJECT_LITERAL_WARNING)
       }
 
       const literal: ExprIR = spreads.length > 0 ? { kind: 'object', fields, spreads } : { kind: 'object', fields }
@@ -8042,6 +8325,13 @@ function parseExpr(node: AnyNode, ctx: ParseCtx): ExprIR {
         const castType = parseTypeAnnotation(node.typeAnnotation, ctx)
         if (castType.kind === 'array') {
           return { kind: 'array', elements: [], elementType: castType.element }
+        }
+      }
+      // `'a' as string | null`: the literal seeds a value that later holds a nil — keep the cast's type (#5128).
+      if (inner.kind === 'literal' && inner.value !== null && node.typeAnnotation) {
+        const castType = parseTypeAnnotation(node.typeAnnotation, ctx)
+        if (castType.kind === 'union' && castType.branches.some((b) => b.kind === 'null' || b.kind === 'undefined')) {
+          optionalLiteralCasts.set(inner, castType)
         }
       }
 
