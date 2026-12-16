@@ -12,6 +12,7 @@ import { renderPage } from '../render-page'
 const App: ComponentFn = () => h(RouterView, null)
 const Page: ComponentFn = () => h('p', null, 'page')
 
+// pyreon-lint-disable-next-line pyreon/no-missing-fallback -- a test fixture: an unmatched URL must stay unmatched
 const routes = (): RouteRecord[] => [
   { path: '/', component: Page },
   { path: '/x', component: () => h('p', null, 'SECRET-X'), meta: { title: 'SECRET-TITLE' }, beforeEnter: () => false },
