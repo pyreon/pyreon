@@ -99,6 +99,8 @@ const PLAIN_SOURCE = '@pyreon/core/plain'
  */
 export const SIGNAL_OF_MARK = '/*@pyreon:signal*/'
 const REACTIVITY_SOURCE = '@pyreon/reactivity'
+/** What TypeScript allows around an assignment target: `(x as T)`, `x!`, `(x satisfies T)`, `(<T>x)`, `(x)`. */
+const TARGET_WRAPPERS = new Set(['TSAsExpression', 'TSSatisfiesExpression', 'TSNonNullExpression', 'TSTypeAssertion', 'ParenthesizedExpression'])
 
 /**
  * Cheap pre-parse gate — callers use it to skip the parse entirely.
@@ -462,6 +464,11 @@ export function transformPlain(
       case 'TSParameterProperty':
         collectPatternNames(pat.parameter, into)
         break
+      default: {
+        // A wrapped assignment target (`[count!] = …`) writes its name.
+        const id = targetIdentifier(pat)
+        if (id) into.add(id.name)
+      }
     }
   }
 
@@ -547,6 +554,21 @@ export function transformPlain(
     }
 
     return n
+  }
+
+  /**
+   * The identifier an assignment target writes, seen through every wrapper
+   * TypeScript allows on a target (`as`, `!`, `satisfies`, `<T>`) and
+   * parentheses, in any nesting — or null when the target is not a name.
+   * Every write site (`=`, compound, `++` / `--`, destructuring, for-in /
+   * for-of) asks this one function, so a wrapped name is the same write as a
+   * bare one.
+   */
+  function targetIdentifier(target: N): N | null {
+    let n = target
+    while (n && TARGET_WRAPPERS.has(n.type)) n = n.expression
+
+    return n?.type === 'Identifier' ? n : null
   }
 
   // ── Component detection ───────────────────────────────────────────────────
@@ -687,8 +709,11 @@ export function transformPlain(
 
     // A named function expression binds its own name inside itself.
     if (fn.type === 'FunctionExpression' && fn.id) declareBinding(fn.id.name, { kind: 'shadow' })
-    // Hoisted names shadow before anything in the body runs.
-    const hoisted = enterBody(body?.type === 'BlockStatement' ? body.body : [])
+    // The parameters' scope: a default sees the parameters and the outer
+    // scopes, never the body's own `var` / function names (they bind in the
+    // body's scope, pushed after the parameters below).
+    const bodyStmts: N[] = body?.type === 'BlockStatement' ? body.body : []
+    const hoisted = bodyNames(bodyStmts)
 
     // Params: possibly the props-destructure rewrite; everything else shadows.
     const params: N[] = fn.params ?? []
@@ -748,6 +773,8 @@ export function transformPlain(
     }
 
     fnStack.push({ propsVar, isComponent, body })
+    scopes.push(new Map())
+    enterBody(bodyStmts)
 
     if (body?.type === 'BlockStatement') {
       for (const stmt of body.body ?? []) walkStmt(stmt)
@@ -767,6 +794,7 @@ export function transformPlain(
     }
 
     fnStack.pop()
+    scopes.pop()
     scopes.pop()
     funcDepth--
     condDepth = savedCond
@@ -799,14 +827,18 @@ export function transformPlain(
    * after this one step (\`walkBody\`, a function body, a switch body, the
    * module); \`plain-walk-structure.test.ts\` checks there is no other path.
    */
-  function enterBody(stmts: N[]): Set<string> {
+  function enterBody(stmts: N[]): void {
+    for (const n of bodyNames(stmts)) declareBinding(n, { kind: 'shadow' })
+  }
+
+  /** The names `enterBody` binds: the body's level functions and its `var`s. */
+  function bodyNames(stmts: N[]): Set<string> {
     const names = new Set<string>()
     hoistScan(stmts, names)
     for (const st of stmts) {
       const d = st.type === 'ExportNamedDeclaration' && st.declaration ? st.declaration : st
       if ((d.type === 'FunctionDeclaration' || d.type === 'TSDeclareFunction') && d.id) names.add(d.id.name)
     }
-    for (const n of names) declareBinding(n, { kind: 'shadow' })
 
     return names
   }
@@ -1016,16 +1048,17 @@ export function transformPlain(
             declarePatternAsShadow(d.id)
             walkParamDefaults(d.id)
           }
-        } else if (stmt.left && stmt.left.type !== 'Identifier') {
-          walkParamDefaults(stmt.left)
-        } else if (stmt.left?.type === 'Identifier') {
-          const b = lookup(stmt.left.name)
+        } else if (targetIdentifier(stmt.left)) {
+          const id = targetIdentifier(stmt.left)!
+          const b = lookup(id.name)
           if (b && (b.kind === 'state' || b.kind === 'store' || b.kind === 'derived')) {
             warn(
-              stmt.left.start,
-              `\`for (${stmt.left.name} of …)\` writes plain state per iteration — not rewritten. Use a local loop variable and assign once.`,
+              id.start,
+              `\`for (${id.name} of …)\` writes plain state per iteration — not rewritten. Use a local loop variable and assign once.`,
             )
           }
+        } else if (stmt.left) {
+          walkParamDefaults(stmt.left)
         }
         walkExpr(stmt.right, true)
         condDepth++
@@ -1357,6 +1390,7 @@ export function transformPlain(
       case 'TSAsExpression':
       case 'TSSatisfiesExpression':
       case 'TSNonNullExpression':
+      case 'TSTypeAssertion':
       case 'TSInstantiationExpression':
       case 'ChainExpression':
         walkExpr(node.expression, valueUsed)
@@ -1636,12 +1670,13 @@ export function transformPlain(
     readOverrideDepth = funcDepth
     const target = (t: N, shorthandKey: string | null): void => {
       if (!t) return
+      const id = targetIdentifier(t)
+      if (id) {
+        const tmp = temp.get(id.name)
+        if (tmp && lookup(id.name)) ms.overwrite(id.start, id.end, shorthandKey !== null ? `${shorthandKey}: ${tmp}` : tmp)
+        return
+      }
       switch (t.type) {
-        case 'Identifier': {
-          const tmp = temp.get(t.name)
-          if (tmp && lookup(t.name)) ms.overwrite(t.start, t.end, shorthandKey !== null ? `${shorthandKey}: ${tmp}` : tmp)
-          return
-        }
         case 'AssignmentPattern':
           target(t.left, shorthandKey)
           walkExpr(t.right, true)
@@ -1695,30 +1730,34 @@ export function transformPlain(
   }
 
   function rewriteAssignment(node: N, valueUsed: boolean): void {
+    // A write to a name — bare or wrapped (`(count as any) = 1`, `count! = 1`,
+    // `(count) = 1`): the rewrite replaces everything from the assignment's
+    // start (its wrappers and parentheses included) up to the value.
     const left = node.left
-    const target = left?.type === 'Identifier' ? lookup(left.name) : null
+    const id = targetIdentifier(left)
+    const target = id ? lookup(id.name) : null
 
-    if (left?.type === 'Identifier' && target) {
+    if (id && target) {
       if (target.kind === 'derived') {
-        warn(left.start, `cannot assign to derived value \`${left.name}\` — derive it differently or make it state.`)
+        warn(id.start, `cannot assign to derived value \`${id.name}\` — derive it differently or make it state.`)
         walkExpr(node.right, true)
         return
       }
       if (target.kind === 'imported-state') {
         warn(
-          left.start,
-          `cannot assign to imported state \`${left.name}\` — ESM imports are read-only. Export a setter function from the owning module.`,
+          id.start,
+          `cannot assign to imported state \`${id.name}\` — ESM imports are read-only. Export a setter function from the owning module.`,
         )
         walkExpr(node.right, true)
         return
       }
       if (target.kind === 'prop') {
-        warn(left.start, `cannot assign to prop \`${left.name}\` — props flow down; lift the state up.`)
+        warn(id.start, `cannot assign to prop \`${id.name}\` — props flow down; lift the state up.`)
         walkExpr(node.right, true)
         return
       }
       if (target.kind === 'store') {
-        const name = left.name
+        const name = id.name
         if (node.operator === '=') {
           // Whole reassignment of DEEP state: wrap the new value in a fresh
           // store (so member reads/writes on it stay tracked) and replace
@@ -1726,7 +1765,7 @@ export function transformPlain(
           // but correct; per-key updates come from mutating properties.
           used.store = true
           ms.overwrite(
-            left.start,
+            node.start,
             node.right.start,
             valueUsed ? `(${name}.set(${emitNames.store}(` : `${name}.set(${emitNames.store}(`,
           )
@@ -1736,7 +1775,7 @@ export function transformPlain(
           return
         }
         warn(
-          left.start,
+          id.start,
           `compound assignment on deep state \`${name}\` is not supported — assign a full value (\`${name} = …\`) or mutate a property (\`${name}.key = …\`).`,
         )
         walkExpr(node.right, true)
@@ -1744,11 +1783,11 @@ export function transformPlain(
         return
       }
       if (target.kind === 'state') {
-        const name = left.name
+        const name = id.name
         const op = node.operator
         if (op === '=') {
           // `x = v` → `x.set(v)`; expression position → `(x.set(v), x())`.
-          ms.overwrite(left.start, node.right.start, valueUsed ? `(${name}.set(` : `${name}.set(`)
+          ms.overwrite(node.start, node.right.start, valueUsed ? `(${name}.set(` : `${name}.set(`)
           walkExpr(node.right, true)
           ms.appendLeft(node.end, valueUsed ? `), ${name}())` : ')')
 
@@ -1758,7 +1797,7 @@ export function transformPlain(
         if (bin) {
           // `x += v` → `x.set(x() + (v))`.
           const open = valueUsed ? `(${name}.set(${name}() ${bin} (` : `${name}.set(${name}() ${bin} (`
-          ms.overwrite(left.start, node.right.start, open)
+          ms.overwrite(node.start, node.right.start, open)
           walkExpr(node.right, true)
           ms.appendLeft(node.end, valueUsed ? `)), ${name}())` : '))')
 
@@ -1771,7 +1810,7 @@ export function transformPlain(
           const open = valueUsed
             ? `(${name}() ${logical} (${name}.set(`
             : `${name}() ${logical} ${name}.set(`
-          ms.overwrite(left.start, node.right.start, open)
+          ms.overwrite(node.start, node.right.start, open)
           walkExpr(node.right, true)
           ms.appendLeft(node.end, valueUsed ? `), ${name}()))` : ')')
 
@@ -1845,9 +1884,10 @@ export function transformPlain(
 
   function rewriteUpdate(node: N, valueUsed: boolean): void {
     const arg = node.argument
-    const target = arg?.type === 'Identifier' ? lookup(arg.name) : null
-    if (arg?.type === 'Identifier' && target?.kind === 'state') {
-      const name = arg.name
+    const id = targetIdentifier(arg)
+    const target = id ? lookup(id.name) : null
+    if (id && target?.kind === 'state') {
+      const name = id.name
       const bin = node.operator === '++' ? '+' : '-'
       if (!valueUsed) {
         ms.overwrite(node.start, node.end, `${name}.set(${name}() ${bin} 1)`)
@@ -1864,12 +1904,12 @@ export function transformPlain(
 
       return
     }
-    if (arg?.type === 'Identifier' && target && (target.kind === 'derived' || target.kind === 'prop' || target.kind === 'imported-state' || target.kind === 'store')) {
+    if (id && target && (target.kind === 'derived' || target.kind === 'prop' || target.kind === 'imported-state' || target.kind === 'store')) {
       warn(
-        arg.start,
+        id.start,
         target.kind === 'store'
-          ? `cannot apply \`${node.operator}\` to deep state \`${arg.name}\` — mutate a property or assign a full value.`
-          : `cannot update \`${arg.name}\` — it is not writable state.`,
+          ? `cannot apply \`${node.operator}\` to deep state \`${id.name}\` — mutate a property or assign a full value.`
+          : `cannot update \`${id.name}\` — it is not writable state.`,
       )
 
       return

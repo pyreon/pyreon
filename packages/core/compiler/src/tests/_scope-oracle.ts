@@ -49,6 +49,44 @@ function isDeclarationName(id: ts.Identifier): boolean {
   return p.name === id && !ts.isPropertyAccessExpression(p) && !ts.isQualifiedName(p)
 }
 
+/**
+ * The binding an occurrence refers to — the checker's answer, except in two
+ * places where TypeScript and the language disagree (checked against Node):
+ *
+ * - a decorator of a NAMED class expression (`@dec(count) class count {}`):
+ *   the language evaluates class decorators outside the class, before its
+ *   own name is bound; the checker resolves the name to the class itself;
+ * - a parameter default and a function declared in the body
+ *   (`function f(a = count) { function count() {} }`): a function with
+ *   parameter expressions binds its body's declarations in a separate scope
+ *   the defaults cannot see; the checker resolves the name to the function.
+ *
+ * There the oracle resolves the name as the scope around the class
+ * expression, or around the function's parameters, does.
+ */
+function symbolFor(checker: ts.TypeChecker, id: ts.Identifier): ts.Symbol | undefined {
+  const symbol = ts.isShorthandPropertyAssignment(id.parent) && id.parent.name === id
+    ? checker.getShorthandAssignmentValueSymbol(id.parent)
+    : checker.getSymbolAtLocation(id)
+  const outside = (n: ts.Node): ts.Symbol | undefined =>
+    checker.getSymbolsInScope(n.parent, ts.SymbolFlags.Value | ts.SymbolFlags.Alias).find((s) => s.name === id.text)
+  for (let n: ts.Node = id; n.parent; n = n.parent) {
+    const cls = n.parent
+    if (ts.isDecorator(n) && ts.isClassExpression(cls) && cls.name?.text === id.text && symbol === checker.getSymbolAtLocation(cls.name)) {
+      return outside(cls)
+    }
+  }
+  const decl = symbol?.valueDeclaration
+  const fn = decl && ts.isFunctionDeclaration(decl) && ts.isBlock(decl.parent) ? decl.parent.parent : undefined
+  if (fn && ts.isFunctionLike(fn) && fn.parameters.some((p) => p.pos <= id.pos && id.end <= p.end)) {
+    if (ts.isFunctionExpression(fn) && fn.name?.text === id.text) return checker.getSymbolAtLocation(fn.name)
+
+    return outside(fn)
+  }
+
+  return symbol
+}
+
 /** The script kind a file is parsed as — the pre-pass's own choice (`.pyreon` is JSX). */
 export function kindOf(file: string): ts.ScriptKind {
   if (file.endsWith('.ts')) return ts.ScriptKind.TS
@@ -93,7 +131,7 @@ export function resolveReads(code: string, name: string, from = 0, file = 'c.tsx
   if (clash) return { reads: [], invalid: `redeclares the plain binding \`${name}\`` }
 
   return {
-    reads: occurrences(sf, name, from).map((id) => !isDeclarationName(id) && checker.getSymbolAtLocation(id) === state),
+    reads: occurrences(sf, name, from).map((id) => !isDeclarationName(id) && symbolFor(checker, id) === state),
     invalid: null,
   }
 }
@@ -137,6 +175,15 @@ export const BINDINGS: Record<string, string> = {
   'function in a switch case': 'switch (k) { case 1: function count() { return 1 } }\n@C@',
   'function in a labelled block': 'L: { function count() { return 1 } }\n@C@',
   'overload pair in a block': '{ function count(a: number): void; function count(a?: number) { return 1 } }\n@C@',
+  // A parameter default runs in the parameters' scope: the body's own \`var\`,
+  // function and \`let\` names are not in it (the container sits in a default).
+  'body var, container in a parameter default': 'function h(a = (() => {\n@C@\n})()) {\nvar count = 1\n}',
+  'body function, container in a parameter default': 'function h(a = (() => {\n@C@\n})()) {\nfunction count() { return 1 }\n}',
+  'body let, container in a parameter default (control)': 'function h(a = (() => {\n@C@\n})()) {\nlet count = 1\n}',
+  'arrow body var, container in a parameter default': 'const h = (a = (() => {\n@C@\n})()) => {\nvar count = 1\n}',
+  'method body var, container in a parameter default': 'class W { m(a = (() => {\n@C@\n})()) {\nvar count = 1\n} }',
+  // ...but the parameters themselves are.
+  'parameter, container in a later parameter default': 'function h(count, a = (() => {\n@C@\n})()) {}',
 }
 
 /** Whole programs outside the container × binding grid. */
@@ -164,6 +211,20 @@ export const EXTRA: Record<string, string> = {
   'try block hoisting': `${PRELUDE}try { g(count); function count() { return 1 } } catch {}`,
   'catch block hoisting': `${PRELUDE}try {} catch (e) { g(count); function count() { return 1 } }`,
   'finally block hoisting': `${PRELUDE}try {} finally { g(count); function count() { return 1 } }`,
+  // Class decorators run outside the class: its own name is not bound there yet.
+  'decorator of a named class expression reads the state': `${PRELUDE}const K = @dec(count) class count { static m() { return count } }`,
+  'bare decorator of a named class expression': `${PRELUDE}g(@count class count {})`,
+  'member decorator of a named class expression sees the class': `${PRELUDE}const K = class count { @dec(count) m() {} }`,
+  'decorator of a named class expression, arrow parameter shadows': `${PRELUDE}const K = @dec((count) => count) class count {}`,
+  // A parameter default does not see the body's own names; the parameters it does.
+  'parameter default, body var': `${PRELUDE}function f(a = count) { var count = 1; return a }`,
+  'parameter default, body function': `${PRELUDE}function f(a = count) { function count() {} return a }`,
+  'parameter default closure, body var': `${PRELUDE}function f(a = () => count) { var count = 1; return a }`,
+  'arrow parameter default, body var': `${PRELUDE}const f = (a = count) => { var count = 1; return a }`,
+  'method parameter default, body var': `${PRELUDE}class K { m(a = count) { var count = 1; return a } }`,
+  'destructured parameter default, body var': `${PRELUDE}function f({ a = count }) { var count = 1; return a }`,
+  'parameter default, body var read in the body': `${PRELUDE}function f(a = count) { g(count); var count = 1 }`,
+  'an earlier parameter shadows a default': `${PRELUDE}function f(count, a = count) { var count2 = 1; return a }`,
 }
 
 /**
@@ -324,3 +385,195 @@ export const REVIEW_PROBES_3: string[] = [
   'g(function count() { return count })',
 ],
 ]
+
+// ── Writes: the use oracle ──────────────────────────────────────────────────
+
+/** How an occurrence of the name is used: rewritten read, signal method, write, or plain. */
+export type Use = 'call' | 'set' | 'peek' | 'write' | 'for-write' | 'bare'
+export type UseTally = Record<Use, number>
+
+const newTally = (): UseTally => ({ call: 0, set: 0, peek: 0, write: 0, 'for-write': 0, bare: 0 })
+
+export interface UseResult {
+  /** Uses of the plain binding. */
+  state: UseTally
+  /** Uses of every OTHER binding of the name (a shadow, an undeclared global). */
+  other: UseTally
+  invalid: string | null
+}
+
+const isAssertion = (n: ts.Node): n is ts.Node & { expression: ts.Expression } =>
+  ts.isParenthesizedExpression(n) ||
+  ts.isAsExpression(n) ||
+  ts.isSatisfiesExpression(n) ||
+  ts.isNonNullExpression(n) ||
+  ts.isTypeAssertionExpression(n)
+
+/** An array / object literal that is itself a destructuring assignment target. */
+function isPatternLiteral(n: ts.Node): boolean {
+  return (ts.isArrayLiteralExpression(n) || ts.isObjectLiteralExpression(n)) && writeKind(n) !== null
+}
+
+/**
+ * Is `node` written — seen through every \`as\` / \`!\` / \`satisfies\` / \`<T>\`
+ * and parenthesis: an assignment's left side, a \`++\` / \`--\` operand, a
+ * destructuring assignment target, or a for-in / for-of head?
+ */
+function writeKind(node: ts.Node): 'write' | 'for-write' | null {
+  let n = node
+  while (isAssertion(n.parent) && n.parent.expression === n) n = n.parent
+  const p = n.parent
+  const assigns = (k: ts.SyntaxKind): boolean => k >= ts.SyntaxKind.FirstAssignment && k <= ts.SyntaxKind.LastAssignment
+  if (ts.isBinaryExpression(p) && p.left === n && assigns(p.operatorToken.kind)) {
+    // A default inside a destructuring target (\`[x = 1] = …\`) writes through the pattern.
+    return p.operatorToken.kind === ts.SyntaxKind.EqualsToken && isPatternLiteral(p.parent) ? writeKind(p.parent) : 'write'
+  }
+  const op = ts.isPrefixUnaryExpression(p) || ts.isPostfixUnaryExpression(p) ? p.operator : null
+  if (op === ts.SyntaxKind.PlusPlusToken || op === ts.SyntaxKind.MinusMinusToken) return 'write'
+  if ((ts.isForInStatement(p) || ts.isForOfStatement(p)) && p.initializer === n) return 'for-write'
+
+  return elementWriteKind(n, p)
+}
+
+/** An element of a destructuring assignment target writes as its pattern does. */
+function elementWriteKind(n: ts.Node, p: ts.Node): 'write' | 'for-write' | null {
+  const literal =
+    (ts.isShorthandPropertyAssignment(p) && p.name === n) ||
+    (ts.isPropertyAssignment(p) && p.initializer === n) ||
+    ts.isSpreadElement(p) ||
+    ts.isSpreadAssignment(p)
+      ? p.parent
+      : ts.isArrayLiteralExpression(p)
+        ? p
+        : null
+
+  return literal && isPatternLiteral(literal) ? writeKind(literal) : null
+}
+
+/** A use of the name, not a property name or a declaration's own name. */
+function isReference(id: ts.Identifier): boolean {
+  const p = id.parent
+  if (ts.isPropertyAccessExpression(p) && p.name === id) return false
+  if (ts.isQualifiedName(p) && p.right === id) return false
+  if (ts.isShorthandPropertyAssignment(p)) return true
+
+  return !isDeclarationName(id)
+}
+
+function useOf(id: ts.Identifier): Use {
+  const w = writeKind(id)
+  if (w) return w
+  const p = id.parent
+  if (ts.isCallExpression(p) && p.expression === id && p.arguments.length === 0) return 'call'
+  if (ts.isPropertyAccessExpression(p) && p.expression === id && ts.isCallExpression(p.parent) && p.parent.expression === p) {
+    if (p.name.text === 'set') return 'set'
+    if (p.name.text === 'peek') return 'peek'
+  }
+
+  return 'bare'
+}
+
+/**
+ * Every use of `name` in `code` (parsed as `file` is), split into the plain
+ * binding's (its first \`let\` / \`const\` declaration or \`import\`) and every
+ * other binding's — the TypeScript checker decides which is which. Run on a
+ * source and on the pre-pass's output, it checks both directions without
+ * lining occurrences up (a write becomes \`count.set(…)\`, a compound write
+ * also reads): the plain binding's writes became \`.set\` calls and its reads
+ * \`count()\` calls, while every other binding's uses are exactly as written.
+ */
+export function resolveUses(code: string, name: string, file = 'c.tsx'): UseResult {
+  const kind = kindOf(file)
+  const fileName = kind === ts.ScriptKind.TS ? '/case.ts' : kind === ts.ScriptKind.JSX ? '/case.jsx' : '/case.tsx'
+  const host = ts.createCompilerHost(OPTIONS)
+  const sf = ts.createSourceFile(fileName, code, ts.ScriptTarget.ESNext, true, kind)
+  host.getSourceFile = (f) => (f === fileName ? sf : undefined)
+  host.fileExists = (f) => f === fileName
+  host.readFile = (f) => (f === fileName ? code : undefined)
+  const program = ts.createProgram([fileName], OPTIONS, host)
+  const state = newTally()
+  const other = newTally()
+  const syntax = program.getSyntacticDiagnostics(sf)
+  if (syntax.length > 0) return { state, other, invalid: `syntax: ${ts.flattenDiagnosticMessageText(syntax[0]!.messageText, ' ')}` }
+  const ambiguous = program.getSemanticDiagnostics(sf).find((d) => AMBIGUOUS.has(d.code))
+  if (ambiguous) return { state, other, invalid: `ambiguous: ${ts.flattenDiagnosticMessageText(ambiguous.messageText, ' ')}` }
+  const checker = program.getTypeChecker()
+  const decl = occurrences(sf, name).find(
+    (id) => (ts.isVariableDeclaration(id.parent) || ts.isImportSpecifier(id.parent)) && id.parent.name === id,
+  )
+  if (!decl) throw new Error(`[oracle] no declaration of the plain binding \`${name}\``)
+  const stateSymbol = checker.getSymbolAtLocation(decl)
+  const clash = sf.statements.some(
+    (st) => (ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) && st.name?.text === name,
+  )
+  if (clash) return { state, other, invalid: `redeclares the plain binding \`${name}\`` }
+  for (const id of occurrences(sf, name)) {
+    if (!isReference(id)) continue
+    ;(symbolFor(checker, id) === stateSymbol ? state : other)[useOf(id)]++
+  }
+
+  return { state, other, invalid: null }
+}
+
+/**
+ * Writes to the name through every wrapper TypeScript allows on a target, in
+ * expression position (\`@J@\` of a container). \`(<T>x)\` is TypeScript-only:
+ * it runs under \`.ts\` (in \`.tsx\` it is JSX).
+ */
+export const WRITE_SHAPES: Record<string, string> = {
+  '= bare (control)': '(count = 1)',
+  '= parenthesized': '((count) = 1)',
+  '= as': '((count as any) = 1)',
+  '= non-null': '(count! = 1)',
+  '= satisfies': '((count satisfies number) = 1)',
+  '= nested wrappers': '((((count as any)!) satisfies number) = 1)',
+  'compound as': '((count as any) += 2)',
+  'logical non-null': '(count! ||= 2)',
+  'logical satisfies': '((count satisfies number) ??= 3)',
+  'postfix as': '((count as any)++)',
+  'prefix non-null': '(--count!)',
+  'prefix parenthesized': '(++(count))',
+  'array destructuring as': '([(count as any)] = [1])',
+  'array destructuring default non-null': '([count! = 5] = [])',
+  'array rest non-null': '([...count!] = [])',
+  'object destructuring satisfies': '({ a: (count satisfies number) } = { a: 1 })',
+  'object destructuring default as': '({ a: (count as any) = 2 } = {})',
+  'nested destructuring': '({ a: [(count!)] } = { a: [1] })',
+}
+
+/** The TypeScript-only assertion form, run under \`.ts\` (no JSX there). */
+export const WRITE_SHAPES_TS: Record<string, string> = {
+  '= angle assertion': '((<any>count) = 1)',
+  'postfix angle assertion': '((<number>count)--)',
+  'array destructuring angle assertion': '([(<any>count)] = [1])',
+}
+
+/** For-in / for-of heads (statement position): written per iteration, wrapped or not. */
+export const FOR_WRITES: Record<string, string> = {
+  'for-of bare (control)': 'for (count of xs) {}',
+  'for-of as': 'for ((count as any) of xs) {}',
+  'for-in non-null': 'for (count! in o) {}',
+  'for-of satisfies': 'for ((count satisfies number) of xs) {}',
+  'for-of array pattern non-null': 'for ([count!] of xs) {}',
+}
+
+/**
+ * What is wrong with a pre-pass output, by the use oracle (empty: nothing).
+ * Both directions: the plain binding's reads became \`count()\` and its writes
+ * \`.set\` calls; every other binding's uses are exactly as written. Writes
+ * the pre-pass does not rewrite stay as written: a for-in / for-of head (it
+ * warns), and every write to IMPORTED state (read-only; it warns).
+ */
+export function useProblems(input: UseResult, output: UseResult, imported: boolean): string[] {
+  const problems: string[] = []
+  const kept = imported ? input.state.write : 0
+  const show = (t: UseTally): string => JSON.stringify(t)
+  if (show(output.other) !== show(input.other)) problems.push(`another binding's uses changed: ${show(input.other)} → ${show(output.other)}`)
+  if (output.state.bare !== 0) problems.push(`${output.state.bare} read(s) of the state left bare`)
+  if (output.state.write !== kept) problems.push(`${output.state.write} write(s) to the state left as written (expected ${kept})`)
+  if (output.state['for-write'] !== input.state['for-write']) problems.push('a for-in / for-of head changed')
+  const sets = input.state.set + input.state.write - kept
+  if (output.state.set !== sets) problems.push(`${output.state.set} .set call(s) (expected ${sets})`)
+
+  return problems
+}

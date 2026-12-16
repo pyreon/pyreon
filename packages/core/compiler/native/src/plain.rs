@@ -544,7 +544,12 @@ fn collect_assignment_target_names(target: &AssignmentTarget, into: &mut FxHashS
                     from_target(&rest.target, into);
                 }
             }
-            _ => {}
+            // A wrapped target (`[count!] = …`) writes its name.
+            _ => {
+                if let Some(id) = target_identifier(t) {
+                    into.insert(id.name.to_string());
+                }
+            }
         }
     }
     from_target(target, into)
@@ -863,6 +868,27 @@ impl<'a, 'q, 'p> Visit<'a> for ReactiveMention<'q, 'p> {
     }
 }
 
+/// The names `enter_body` binds: the body's level functions and its `var`s
+/// (mirror of JS `bodyNames`).
+fn body_names<'s, 'a: 's>(stmts: impl IntoIterator<Item = &'s Statement<'a>> + Clone) -> FxHashSet<String> {
+    let mut names = FxHashSet::default();
+    hoist_scan(stmts.clone(), &mut names);
+    for st in stmts {
+        let f = match st {
+            Statement::FunctionDeclaration(f) => Some(f),
+            Statement::ExportDeclaration(e) => match &e.declaration {
+                Declaration::FunctionDeclaration(f) => Some(f),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(id) = f.and_then(|f| f.id.as_ref()) {
+            names.insert(id.name.to_string());
+        }
+    }
+    names
+}
+
 // ─── TS/paren unwrap ───────────────────────────────────────────────────────
 
 fn unwrap_ts<'b, 'a>(mut e: &'b Expression<'a>) -> &'b Expression<'a> {
@@ -874,6 +900,37 @@ fn unwrap_ts<'b, 'a>(mut e: &'b Expression<'a>) -> &'b Expression<'a> {
             Expression::TSInstantiationExpression(x) => e = &x.expression,
             Expression::ParenthesizedExpression(x) => e = &x.expression,
             _ => return e,
+        }
+    }
+}
+
+/// The identifier an assignment target writes, seen through every wrapper
+/// TypeScript allows on a target (`as`, `!`, `satisfies`, `<T>`) and
+/// parentheses, in any nesting (mirror of JS `targetIdentifier`). Every write
+/// site (`=`, compound, `++` / `--`, destructuring, for-in / for-of) asks this
+/// one function, so a wrapped name is the same write as a bare one.
+fn target_identifier<'b, 'a>(t: &'b AssignmentTarget<'a>) -> Option<&'b IdentifierReference<'a>> {
+    t.as_simple_assignment_target().and_then(simple_target_identifier)
+}
+
+fn simple_target_identifier<'b, 'a>(t: &'b SimpleAssignmentTarget<'a>) -> Option<&'b IdentifierReference<'a>> {
+    let mut e = match t {
+        SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => return Some(id),
+        SimpleAssignmentTarget::TSAsExpression(x) => &x.expression,
+        SimpleAssignmentTarget::TSSatisfiesExpression(x) => &x.expression,
+        SimpleAssignmentTarget::TSNonNullExpression(x) => &x.expression,
+        SimpleAssignmentTarget::TSTypeAssertion(x) => &x.expression,
+        _ => return None,
+    };
+    loop {
+        match e {
+            Expression::TSAsExpression(x) => e = &x.expression,
+            Expression::TSSatisfiesExpression(x) => e = &x.expression,
+            Expression::TSNonNullExpression(x) => e = &x.expression,
+            Expression::TSTypeAssertion(x) => e = &x.expression,
+            Expression::ParenthesizedExpression(x) => e = &x.expression,
+            Expression::Identifier(id) => return Some(id),
+            _ => return None,
         }
     }
 }
@@ -1142,29 +1199,13 @@ impl<'a> P<'a> {
 
     /// Mirror of JS `enterBody`: declare everything a body binds before any of
     /// it runs. EVERY statement list is walked after this one step.
-    fn enter_body<'s>(&mut self, stmts: impl IntoIterator<Item = &'s Statement<'a>> + Clone) -> FxHashSet<String>
+    fn enter_body<'s>(&mut self, stmts: impl IntoIterator<Item = &'s Statement<'a>> + Clone)
     where
         'a: 's,
     {
-        let mut names = FxHashSet::default();
-        hoist_scan(stmts.clone(), &mut names);
-        for st in stmts {
-            let f = match st {
-                Statement::FunctionDeclaration(f) => Some(f),
-                Statement::ExportDeclaration(e) => match &e.declaration {
-                    Declaration::FunctionDeclaration(f) => Some(f),
-                    _ => None,
-                },
-                _ => None,
-            };
-            if let Some(id) = f.and_then(|f| f.id.as_ref()) {
-                names.insert(id.name.to_string());
-            }
-        }
-        for n in &names {
+        for n in &body_names(stmts) {
             self.declare_binding(n, Bind::Shadow);
         }
-        names
     }
 
     /// Mirror of JS `walkBody`: a block-like body in a scope of its own.
@@ -1242,10 +1283,12 @@ impl<'a> P<'a> {
         if let Some(n) = own_name {
             self.declare_binding(n, Bind::Shadow);
         }
-        // Hoisted names shadow before anything in the body runs.
+        // The parameters' scope: a default sees the parameters and the outer
+        // scopes, never the body's own `var` / function names (they bind in the
+        // body's scope, pushed after the parameters below).
         let hoisted = match &body {
-            FnBody::Block(b) => self.enter_body(b.statements.iter()),
-            _ => self.enter_body(std::iter::empty()),
+            FnBody::Block(b) => body_names(b.statements.iter()),
+            _ => FxHashSet::default(),
         };
 
         // Params: possibly the props-destructure rewrite; everything else shadows.
@@ -1352,6 +1395,10 @@ impl<'a> P<'a> {
             props_var,
             is_component,
         });
+        self.scopes.push(FxHashMap::default());
+        if let FnBody::Block(b) = &body {
+            self.enter_body(b.statements.iter());
+        }
 
         match &body {
             FnBody::Block(b) => {
@@ -1377,6 +1424,7 @@ impl<'a> P<'a> {
         }
 
         self.fn_stack.pop();
+        self.scopes.pop();
         self.scopes.pop();
         self.func_depth -= 1;
         self.cond_depth = saved_cond;
@@ -1707,22 +1755,23 @@ impl<'a> P<'a> {
                     self.walk_pattern_defaults(&d.id);
                 }
             }
-            ForStatementLeft::AssignmentTargetIdentifier(id) => {
-                let warnable = matches!(
-                    self.lookup(id.name.as_str()),
-                    Some(Bind::State) | Some(Bind::Store) | Some(Bind::Derived)
-                );
-                if warnable {
-                    let msg = format!(
-                        "`for ({} of …)` writes plain state per iteration — not rewritten. Use a local loop variable and assign once.",
-                        id.name
-                    );
-                    self.warn(id.span.start, &msg);
-                }
-            }
             other => {
                 if let Some(t) = other.as_assignment_target() {
-                    self.walk_target_reads(t);
+                    if let Some(id) = target_identifier(t) {
+                        let warnable = matches!(
+                            self.lookup(id.name.as_str()),
+                            Some(Bind::State) | Some(Bind::Store) | Some(Bind::Derived)
+                        );
+                        if warnable {
+                            let msg = format!(
+                                "`for ({} of …)` writes plain state per iteration — not rewritten. Use a local loop variable and assign once.",
+                                id.name
+                            );
+                            self.warn(id.span.start, &msg);
+                        }
+                    } else {
+                        self.walk_target_reads(t);
+                    }
                 }
             }
         }
@@ -2022,6 +2071,7 @@ impl<'a> P<'a> {
             Expression::TSAsExpression(x) => self.walk_expr(&x.expression, value_used),
             Expression::TSSatisfiesExpression(x) => self.walk_expr(&x.expression, value_used),
             Expression::TSNonNullExpression(x) => self.walk_expr(&x.expression, value_used),
+            Expression::TSTypeAssertion(x) => self.walk_expr(&x.expression, value_used),
             Expression::TSInstantiationExpression(x) => self.walk_expr(&x.expression, value_used),
             Expression::ChainExpression(c) => match &c.expression {
                 ChainElement::CallExpression(call) => self.handle_call(call, value_used),
@@ -2571,10 +2621,12 @@ impl<'a> P<'a> {
     }
 
     fn destructure_target(&mut self, t: &AssignmentTarget<'a>, temps: &[(String, String)]) {
+        if let Some(id) = target_identifier(t) {
+            self.destructure_ident(id.name.as_str(), id.span.start, id.span.end, false, temps);
+            return;
+        }
         match t {
-            AssignmentTarget::AssignmentTargetIdentifier(id) => {
-                self.destructure_ident(id.name.as_str(), id.span.start, id.span.end, false, temps);
-            }
+            AssignmentTarget::AssignmentTargetIdentifier(_) => {}
             AssignmentTarget::ArrayAssignmentTarget(a) => {
                 for el in a.elements.iter().flatten() {
                     self.destructure_maybe_default(el, temps);
@@ -2620,7 +2672,10 @@ impl<'a> P<'a> {
     fn rewrite_assignment(&mut self, node: &AssignmentExpression<'a>, value_used: bool) {
         let left = &node.left;
 
-        if let AssignmentTarget::AssignmentTargetIdentifier(id) = left {
+        // A write to a name — bare or wrapped (`(count as any) = 1`, `count! = 1`,
+        // `(count) = 1`): the rewrite replaces everything from the assignment's
+        // start (its wrappers and parentheses included) up to the value.
+        if let Some(id) = target_identifier(left) {
             if let Some(target) = self.lookup(id.name.as_str()).cloned() {
                 let name = id.name.to_string();
                 match target {
@@ -2657,7 +2712,7 @@ impl<'a> P<'a> {
                                 format!("{name}.set({}(", self.emit.store)
                             };
                             self.ms
-                                .overwrite(id.span.start, node.right.span().start, open);
+                                .overwrite(node.span.start, node.right.span().start, open);
                             self.walk_expr(&node.right, true);
                             let close = if value_used {
                                 format!(")), {name}())")
@@ -2683,7 +2738,7 @@ impl<'a> P<'a> {
                                 format!("{name}.set(")
                             };
                             self.ms
-                                .overwrite(id.span.start, node.right.span().start, open);
+                                .overwrite(node.span.start, node.right.span().start, open);
                             self.walk_expr(&node.right, true);
                             let close = if value_used {
                                 format!("), {name}())")
@@ -2700,7 +2755,7 @@ impl<'a> P<'a> {
                                 format!("{name}.set({name}() {bin} (")
                             };
                             self.ms
-                                .overwrite(id.span.start, node.right.span().start, open);
+                                .overwrite(node.span.start, node.right.span().start, open);
                             self.walk_expr(&node.right, true);
                             let close = if value_used {
                                 format!(")), {name}())")
@@ -2717,7 +2772,7 @@ impl<'a> P<'a> {
                                 format!("{name}() {logical} {name}.set(")
                             };
                             self.ms
-                                .overwrite(id.span.start, node.right.span().start, open);
+                                .overwrite(node.span.start, node.right.span().start, open);
                             self.walk_expr(&node.right, true);
                             let close = if value_used {
                                 format!("), {name}()))")
@@ -2848,7 +2903,7 @@ impl<'a> P<'a> {
 
     fn rewrite_update(&mut self, node: &UpdateExpression<'a>, value_used: bool) {
         let arg = &node.argument;
-        if let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = arg {
+        if let Some(id) = simple_target_identifier(arg) {
             let target = self.lookup(id.name.as_str()).cloned();
             match target {
                 Some(Bind::State) => {
@@ -3036,7 +3091,11 @@ fn collect_assignment_target_names_ordered(target: &AssignmentTarget, into: &mut
                     walk_t(&rest.target, into);
                 }
             }
-            _ => {}
+            _ => {
+                if let Some(id) = target_identifier(t) {
+                    push(into, id.name.as_str());
+                }
+            }
         }
     }
     walk_t(target, into);

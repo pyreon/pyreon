@@ -22,13 +22,18 @@ import { CONTAINERS, PLAIN_NOT_WALKED } from './_containers'
 import {
   BINDINGS,
   EXTRA,
+  FOR_WRITES,
   MODES,
   PRELUDE,
   PRELUDE_IMPORTED,
   READ_SHAPES,
   REVIEW_PROBES_3,
   resolveReads,
+  resolveUses,
   rewrittenReads,
+  useProblems,
+  WRITE_SHAPES,
+  WRITE_SHAPES_TS,
 } from './_scope-oracle'
 
 type NativePlain = (code: string, filename: string, known: string[] | null) => { code: string } | null
@@ -128,4 +133,94 @@ describe('Plain Mode pre-pass — a shadowed name is never rewritten (TypeScript
     expect(out.invalid).toEqual([])
     expect(out.countChanged).toEqual([])
   })
+})
+
+/**
+ * Writes: through every wrapper TypeScript allows on a target (`as`, `!`,
+ * `satisfies`, `<T>`, parentheses), for `=`, compound and logical
+ * assignment, `++` / `--`, destructuring and for-in / for-of heads. The use
+ * oracle (`resolveUses`) runs on the source and on the output, so both
+ * directions are checked without lining occurrences up: a write to the state
+ * became a `.set` call (or, where the pre-pass does not rewrite it — imported
+ * state, a for-in / for-of head — stayed exactly as written), every read of it
+ * a `count()` call, and a shadowing binding's uses are exactly as written.
+ *
+ * The full container × binding × shape grid runs in
+ * `scripts/plain-no-regression.ts`; here: every shape in every container
+ * with no shadow and under a parameter, and every shape under every binding
+ * in three containers.
+ */
+function runUses(src: string, label: string, out: Outcome, known: string[] | null, file: string): void {
+  const input = resolveUses(src, 'count', file)
+  if (input.invalid !== null) {
+    out.invalid.push(`${label}: ${input.invalid}`)
+    return
+  }
+  const js = transformPlain(src, file, known ? { knownSignals: known } : {})
+  if (!js) throw new Error(`[test] not a Plain Mode module: ${label}`)
+  if (nativePlain) {
+    const rs = nativePlain(src, file, known)
+    if (rs?.code !== js.code) {
+      out.mismatches.push(`${label}: Rust ≢ JS\n--- JS\n${js.code}\n--- Rust\n${rs?.code}`)
+      return
+    }
+  }
+  const output = resolveUses(js.code, 'count', file)
+  out.checked++
+  const problems = output.invalid !== null ? [`output: ${output.invalid}`] : useProblems(input, output, known !== null)
+  if (problems.length > 0) out.mismatches.push(`${label}: ${problems.join('; ')}\n${js.code}`)
+}
+
+const WRITE_GRID_BINDINGS = ['no shadow (control)', 'parameter', 'body var, container in a parameter default']
+const WRITE_GRID_CONTAINERS = ['expression statement', 'arrow concise body', 'class static block']
+
+describe('Plain Mode pre-pass — a write through any wrapper is a write (TypeScript checker use oracle)', () => {
+  const shapes = (): Array<[string, string, string]> => [
+    ...Object.entries(WRITE_SHAPES).map(([k, v]): [string, string, string] => [k, v, 'c.tsx']),
+    ...Object.entries(WRITE_SHAPES_TS).map(([k, v]): [string, string, string] => [k, v, 'c.ts']),
+  ]
+  for (const [mode, { prelude, known }] of Object.entries(MODES)) {
+    describe(mode, () => {
+      for (const binding of WRITE_GRID_BINDINGS) {
+        it(`every shape in every container: ${binding}`, { timeout: 120_000 }, () => {
+          const out: Outcome = { checked: 0, mismatches: [], countChanged: [], invalid: [] }
+          for (const [shape, write, file] of shapes()) {
+            for (const c of CONTAINERS) {
+              if (c.name in PLAIN_NOT_WALKED) continue
+              const src = prelude + BINDINGS[binding]!.replace('@C@', c.src.replace('@J@', write))
+              runUses(src, `${c.name} | ${shape} | ${file}`, out, known, file)
+            }
+          }
+          expect(out.mismatches, out.mismatches.slice(0, 20).join('\n\n')).toEqual([])
+          expect(out.checked, JSON.stringify(out.invalid.slice(0, 5))).toBeGreaterThan(CONTAINERS.length * 10)
+        })
+      }
+
+      it('every shape under every binding', { timeout: 120_000 }, () => {
+        const out: Outcome = { checked: 0, mismatches: [], countChanged: [], invalid: [] }
+        for (const [binding, wrapper] of Object.entries(BINDINGS)) {
+          for (const [shape, write, file] of shapes()) {
+            for (const name of WRITE_GRID_CONTAINERS) {
+              const c = CONTAINERS.find((x) => x.name === name)!
+              const src = prelude + wrapper.replace('@C@', c.src.replace('@J@', write))
+              runUses(src, `${name} | ${binding} | ${shape} | ${file}`, out, known, file)
+            }
+          }
+        }
+        expect(out.mismatches, out.mismatches.slice(0, 20).join('\n\n')).toEqual([])
+        expect(out.checked).toBeGreaterThan(Object.keys(BINDINGS).length * 40)
+      })
+
+      it('for-in / for-of heads stay as written, wrapped or not, under every binding', () => {
+        const out: Outcome = { checked: 0, mismatches: [], countChanged: [], invalid: [] }
+        for (const [binding, wrapper] of Object.entries(BINDINGS)) {
+          for (const [shape, head] of Object.entries(FOR_WRITES)) {
+            runUses(prelude + wrapper.replace('@C@', head), `${binding} | ${shape}`, out, known, 'c.tsx')
+          }
+        }
+        expect(out.mismatches, out.mismatches.slice(0, 20).join('\n\n')).toEqual([])
+        expect(out.checked).toBeGreaterThan(Object.keys(BINDINGS).length * 3)
+      })
+    })
+  }
 })

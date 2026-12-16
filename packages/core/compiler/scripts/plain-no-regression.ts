@@ -8,12 +8,26 @@
  *   bun packages/core/compiler/scripts/plain-no-regression.ts \
  *     --base=/path/to/main/pyreon-compiler.node --base-js=/path/to/main/compiler/src/plain.ts
  *
+ * `--base` is the base build's native addon. `--base-js` is the base tree's
+ * `src/plain.ts` — a checkout of `packages/core/compiler/src` (e.g.
+ * `git archive origin/main packages/core/compiler/src | tar -x -C <dir>`) with
+ * the workspace's `node_modules` reachable from it (symlink the repo root's
+ * and the compiler package's into the same relative places); its sibling
+ * `jsx.ts` is the base JSX transform for the full-pipeline check.
+ *
  * Inputs: every container × every binding position (the oracle test's grid,
  * the namespace / enum bindings, an effect callback) × every read shape (a
  * read, a named function expression, a named class expression); the oracle
  * test's whole programs; the #5127 reviews' probe programs; the container site
  * of each fuzz seed (`--seeds=N`, default 1000). Each under `.tsx`, and under
  * `.ts` / `.jsx` / `.pyreon` wherever this tree's pre-pass accepts it.
+ *
+ * Writes (#5149): every container × binding × write shape (`=`, compound,
+ * logical, `++` / `--`, destructuring, through every `as` / `!` /
+ * `satisfies` / `<T>` / parenthesis), and every for-in / for-of head ×
+ * binding, checked by the use oracle (`resolveUses` on the source and on each
+ * output — both directions, see `useProblems`): if the base output passes,
+ * this tree's must too.
  *
  * Also: every input through the full `transformJSX` pipeline on both backends
  * (pre-pass + JSX transform) must give identical output that parses; and a
@@ -35,6 +49,7 @@ import { generate } from '../src/tests/_plain-fuzz'
 import {
   BINDINGS,
   EXTRA,
+  FOR_WRITES,
   MODES,
   NAMESPACE_BINDINGS,
   PRELUDE,
@@ -42,7 +57,11 @@ import {
   REVIEW_PROBES,
   REVIEW_PROBES_3,
   resolveReads,
+  resolveUses,
   rewrittenReads,
+  useProblems,
+  WRITE_SHAPES,
+  WRITE_SHAPES_TS,
 } from '../src/tests/_scope-oracle'
 
 type NativeModule = {
@@ -116,6 +135,9 @@ type Tally = {
 const newTally = (): Tally => ({ cases: 0, baseAgrees: 0, headAgrees: 0, improved: 0, regressions: [], countChanges: new Map() })
 const tally: Record<string, Record<string, Tally>> = {}
 for (const mode of Object.keys(MODES)) tally[mode] = { JS: newTally(), Rust: newTally() }
+/** The write class (use oracle), per mode and backend. */
+const writeTally: Record<string, Record<string, Tally>> = {}
+for (const mode of Object.keys(MODES)) writeTally[mode] = { JS: newTally(), Rust: newTally() }
 const files = { accepted: 0, skipped: 0 }
 const pipeline = { cases: 0, baseDiverges: 0, divergences: [] as string[] }
 let invalid = 0
@@ -197,6 +219,46 @@ function check(input: Input): void {
   checkPipeline(input)
 }
 
+/**
+ * A write input on one file variant: does each output pass the use oracle
+ * (both directions)? Base vs this tree, per backend; an output both builds
+ * share is judged once.
+ */
+function checkWriteFile({ mode, label, src, known }: Input, file: string): void {
+  const input = resolveUses(src, 'count', file)
+  if (input.invalid !== null) return
+  const verdicts = new Map<string | null, boolean>()
+  const passes = (out: string | null): boolean => {
+    if (!verdicts.has(out)) {
+      const output = out !== null && parses(out, file) ? resolveUses(out, 'count', file) : null
+      verdicts.set(out, output !== null && output.invalid === null && useProblems(input, output, known !== null).length === 0)
+    }
+
+    return verdicts.get(out)!
+  }
+  for (const [backend, { base, head }] of Object.entries(backends)) {
+    const t = writeTally[mode]![backend]!
+    const bOk = passes(base(src, file, known))
+    const hOk = passes(head(src, file, known))
+    t.cases++
+    if (bOk) t.baseAgrees++
+    if (hOk) t.headAgrees++
+    if (bOk && !hOk) t.regressions.push(`${label} [${file}]`)
+    if (!bOk && hOk) t.improved++
+  }
+}
+
+function checkWrite(input: Input, variants: string[]): void {
+  if (resolveUses(input.src, 'count', variants[0]).invalid !== null) {
+    invalid++
+    return
+  }
+  for (const file of variants) {
+    if (accepted(input.src, file, input.known)) checkWriteFile(input, file)
+  }
+  if (variants.includes('c.tsx')) checkPipeline(input)
+}
+
 /** An effect callback around the container (its total-tracking prologue). */
 const EFFECT = 'effect(() => {\n@C@\n})'
 
@@ -214,6 +276,21 @@ for (const [mode, { prelude, known }] of Object.entries(MODES)) {
   const swap = (src: string): string => (src.startsWith(PRELUDE) ? prelude + src.slice(PRELUDE.length) : src)
   for (const [label, src] of Object.entries(EXTRA)) check({ mode, label, src: swap(src), known })
   REVIEW_PROBES.forEach((p, i) => check({ mode, label: `review probe ${i}: ${p.split('\n')[0]}`, src: prelude + p, known }))
+  // Writes through every wrapper; for-in / for-of heads.
+  for (const [binding, wrapper] of Object.entries({ ...BINDINGS, ...NAMESPACE_BINDINGS })) {
+    for (const c of CONTAINERS) {
+      const place = (w: string): string => prelude + wrapper.replace('@C@', c.src.replace('@J@', w))
+      for (const [shape, w] of Object.entries(WRITE_SHAPES)) {
+        checkWrite({ mode, label: `${c.name} | ${binding} | ${shape}`, src: place(w), known }, ['c.tsx', 'c.ts', 'c.jsx', 'c.pyreon'])
+      }
+      for (const [shape, w] of Object.entries(WRITE_SHAPES_TS)) {
+        checkWrite({ mode, label: `${c.name} | ${binding} | ${shape}`, src: place(w), known }, ['c.ts'])
+      }
+    }
+    for (const [shape, head] of Object.entries(FOR_WRITES)) {
+      checkWrite({ mode, label: `for head | ${binding} | ${shape}`, src: prelude + wrapper.replace('@C@', head), known }, ['c.tsx', 'c.ts', 'c.jsx', 'c.pyreon'])
+    }
+  }
   REVIEW_PROBES_3.forEach((p, i) => {
     const body = p.startsWith('KS:') ? p.slice(3) : p
     check({ mode, label: `review-3 probe ${i}: ${body.split('\n')[0]}`, src: prelude + body, known })
@@ -251,6 +328,24 @@ for (const [mode, byBackend] of Object.entries(tally)) {
     for (const r of t.regressions) {
       const parts = r.replace(/ \[c\.\w+\] \(\w+\)$/, '').split(' | ')
       const key = parts.length >= 3 ? `${parts[1]} | ${parts[2]}` : parts[0]!.replace(/ \d+.*$/, '')
+      classes.set(key, (classes.get(key) ?? 0) + 1)
+    }
+    for (const [k, n] of [...classes].sort((a, b) => b[1] - a[1])) console.log(`  regressed class: ${k} — ${n}`)
+    for (const r of t.regressions.slice(0, 40)) console.log(`  REGRESSION ${r}`)
+    if (t.regressions.length > 40) console.log(`  … ${t.regressions.length - 40} more`)
+    if (t.regressions.length > 0) failed = true
+  }
+}
+
+for (const [mode, byBackend] of Object.entries(writeTally)) {
+  for (const [backend, t] of Object.entries(byBackend)) {
+    console.log(
+      `writes · ${mode} · ${backend}: ${t.cases} cases — base passes the use oracle on ${t.baseAgrees}, this tree on ${t.headAgrees}; ${t.improved} improved, ${t.regressions.length} regressed`,
+    )
+    const classes = new Map<string, number>()
+    for (const r of t.regressions) {
+      const parts = r.replace(/ \[c\.\w+\]$/, '').split(' | ')
+      const key = `${parts[1]} | ${parts[2]}`
       classes.set(key, (classes.get(key) ?? 0) + 1)
     }
     for (const [k, n] of [...classes].sort((a, b) => b[1] - a[1])) console.log(`  regressed class: ${k} — ${n}`)
