@@ -31,7 +31,10 @@ let gate: Middleware = () => undefined
 let offline = false
 
 const server = createServer({
-  routes: [{ path: '/', component: () => h('p', null, 'home') }],
+  routes: [
+    { path: '/', component: () => h('p', null, 'home') },
+    { path: '*', component: () => h('p', null, 'not found') },
+  ],
   config: { mode: 'ssr', ssr: { mode: 'string' } },
   middleware: [(ctx) => gate(ctx)],
 })
@@ -55,6 +58,7 @@ async function serverFetch(input: string | URL | Request, init?: RequestInit): P
       Object.defineProperty(res, 'redirected', { value: true })
       Object.defineProperty(res, 'url', { value: url.href })
     }
+
     return res
   }
   throw new TypeError('Too many redirects')
@@ -115,6 +119,7 @@ function expectDirect(settled: Settled, expected: Expected): void {
       if (settled.state !== 'resolved') return
       expect(isActionFailure(settled.value)).toBe(true)
       expect(settled.value).toMatchObject({ status: expected.status, data: expected.data })
+
       return
     case 'redirect':
       // The browser navigates; the call never settles with a value its type does not have.
@@ -126,7 +131,6 @@ function expectDirect(settled: Settled, expected: Expected): void {
       if (settled.state !== 'rejected') return
       expect(settled.error).toBeInstanceOf(Error)
       expect((settled.error as Error).message).toMatch(expected.message)
-      return
   }
 }
 
@@ -146,7 +150,6 @@ function expectSubmission(sub: ReturnType<typeof useSubmission>, expected: Expec
       expect(sub.status()).toBe(500)
       expect(sub.error()).toMatch(expected.message)
       expect(sub.result()).toBeUndefined()
-      return
   }
 }
 
