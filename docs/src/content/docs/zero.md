@@ -1303,7 +1303,30 @@ An invalid input never reaches the handler: the action returns `fail(422, { erro
 
 ### Calling an action directly
 
-A `defineAction` result is also a plain async function: `await createPost({ title })` POSTs JSON to `/_zero/actions/<id>` and resolves with the handler's return value. On the server it calls the handler directly. The `ActionContext` exposes `request`, `json` (for JSON bodies), `formData` (for form and multipart bodies) and `headers`.
+A `defineAction` result is also a plain async function: `await createPost({ title })` POSTs JSON to `/_zero/actions/<id>`. On the server it calls the handler directly. Either way the call ends the way the action's type says:
+
+```ts
+import { isActionFailure } from '@pyreon/zero/actions'
+
+const result = await createPost({ title })
+if (isActionFailure(result)) {
+  // A fail(status, data) the action returned, its schema's 422 included:
+  // result.status === 422, result.data.fields.title
+} else {
+  // the handler's return value
+}
+```
+
+- The handler's return value resolves the call. A handler that returns nothing resolves it with `undefined`, in the browser too.
+- A `fail(status, data)` the handler returned, including a schema's `422`, resolves the call with that failure: `isActionFailure(result)` is true and `status` and `data` are intact, whatever the status.
+- A thrown `redirect()` navigates in the browser (through the router, so `base` applies) and the call never settles. On the server it propagates, so the loader or render that made the call redirects.
+- A thrown error rejects the call. In the browser its message is the server's (`Internal server error` in production).
+- An answer the action did not produce rejects the call with the HTTP status in the message: a refusal from middleware in front of it (a `401`, an origin `403`, a `413`), an unknown action, an error page from a proxy, a network failure. When middleware redirects the request (a login gate), the browser loads the page it redirected to.
+- A handler that returns or throws a `Response` is an error: answer with data, `fail()` or `redirect()`, and use an [API route](#api-routes) for a hand-built response.
+
+`<Form>` and `useSubmission` read the answer the same way: `result()` and `status()` hold a `fail()`'s data and status, and `error()` and `status()` hold a refusal's message and status (`500` for a network failure). `onSuccess` runs only when that submission succeeded, never after a redirect.
+
+The `ActionContext` exposes `request`, `json` (for JSON bodies), `formData` (for form and multipart bodies) and `headers`.
 
 ### Security
 

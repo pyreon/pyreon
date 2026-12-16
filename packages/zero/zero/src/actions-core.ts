@@ -2,9 +2,12 @@
 // `actions.ts` re-exports the public names; the `_`-prefixed internals
 // (plugin-generated-code helpers, the action registry, test resets) are
 // reachable only through `@pyreon/zero/internal`.
-import { getRedirectInfo, safeRedirectLocation } from '@pyreon/router'
+import { isServer } from '@pyreon/reactivity'
+import { getActiveRouter, getRedirectInfo, safeRedirectLocation } from '@pyreon/router'
 import type { MiddlewareContext } from '@pyreon/server'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
+import type { ActionAnswer, EnhancedActionResponse } from './action-wire'
+import { ENHANCED_ACTION_HEADER, readActionAnswer } from './action-wire'
 import { _resetSubmissions } from './form'
 import { loadOutsideRequest } from './load-outside-request'
 import { isStandardSchema } from './standard-schema'
@@ -147,8 +150,8 @@ export function _defineActionWithId<T = unknown>(
 
   const callable = async (data?: unknown): Promise<T> => {
     // Server-side: execute handler directly (no network round-trip)
-    if (typeof globalThis.window === 'undefined') {
-      return handler({
+    if (isServer) {
+      return callOnServer(handler, {
         request: new Request(`http://localhost/_zero/actions/${id}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -181,23 +184,65 @@ export function _actionStub<T = unknown>(id: string): Action<T> {
   return callable as Action<T>
 }
 
+/**
+ * An action handler may answer with data, `fail(status, data)` or a thrown
+ * `redirect()` — never a `Response`, which no caller can receive as its
+ * declared result.
+ */
+function responseMisuse(how: 'returned' | 'threw'): Error {
+  return new Error(
+    `[Pyreon] A server action ${how} a Response. Actions answer with data, fail(status, data) for an ` +
+      'expected failure (its status and data reach every caller), or throw redirect(to). Use an API route ' +
+      'for a hand-built Response.',
+  )
+}
+
+/**
+ * A direct call on the server: the handler's result as is — a `fail()` is
+ * returned, a `redirect()` or an error propagates to the loader or render that
+ * made the call. A `Response` is refused as on the endpoint.
+ */
+async function callOnServer<T>(handler: ActionHandler<T>, ctx: ActionContext): Promise<T> {
+  let result: T
+  try {
+    result = await handler(ctx)
+  } catch (err) {
+    throw err instanceof Response ? responseMisuse('threw') : err
+  }
+  if (result instanceof Response) throw responseMisuse('returned')
+
+  return result
+}
+
+/**
+ * A direct call in the browser. Ends the way the same call ends on the server:
+ * the handler's value; a `fail()` it returned as an {@link ActionFailure}
+ * (status and data intact); a rejection when it threw, or when the action
+ * never ran (refused, not found, network failure). A redirect navigates —
+ * through the active router for the action's `redirect()`, as a page load when
+ * middleware in front of it redirected — and the call does not settle.
+ */
 async function postAction<T>(id: string, data: unknown): Promise<T> {
   const response = await fetch(`/_zero/actions/${id}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json', [ENHANCED_ACTION_HEADER]: '1' },
     body: JSON.stringify(data ?? null),
   })
-  const redirectTo = response.headers.get(ACTION_REDIRECT_HEADER)
-  if (redirectTo !== null) {
-    globalThis.location.assign(redirectTo)
-    return null as T
-  }
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}))
-    throw new Error((body as { error?: string }).error ?? `Action failed: ${response.statusText}`)
-  }
 
-  return response.json()
+  return settleDirectCall<T>(await readActionAnswer(response))
+}
+
+function settleDirectCall<T>(answer: ActionAnswer): Promise<T> {
+  if (answer.kind === 'data') {
+    return Promise.resolve((answer.status >= 400 ? fail(answer.status, answer.data) : answer.data) as T)
+  }
+  if (answer.kind === 'error') return Promise.reject(new Error(answer.message))
+  const router = answer.document ? null : getActiveRouter()
+  if (router) void router.push(answer.to)
+  else globalThis.location.assign(answer.to)
+
+  // The page is navigating away: there is no value of type `T` to resolve with.
+  return new Promise<T>(() => {})
 }
 
 /** Get all registered actions. Useful for testing. */
@@ -564,11 +609,16 @@ export async function runActionHandler(
     if (isActionFailure(result)) return { kind: 'data', status: result.status, data: result.data }
     const returned = getRedirectInfo(result)
     if (returned) return { kind: 'redirect', status: returned.status, to: returned.url }
+    if (result instanceof Response) throw responseMisuse('returned')
 
-    return { kind: 'data', status: 200, data: result ?? null }
-  } catch (err) {
-    const info = getRedirectInfo(err)
+    // `undefined` stays `undefined` (absent from the JSON envelope), so a
+    // handler that returns nothing resolves a direct call with `undefined`
+    // in the browser too, not `null`.
+    return { kind: 'data', status: 200, data: result }
+  } catch (thrown) {
+    const info = getRedirectInfo(thrown)
     if (info) return { kind: 'redirect', status: info.status, to: info.url }
+    const err = thrown instanceof Response ? responseMisuse('threw') : thrown
     console.error('[Pyreon Action] handler failed:', err)
     // The server's `onError` hook (createServer / createHandler) — the error
     // is caught here, so the handler's own catch never sees it.
@@ -577,6 +627,25 @@ export async function runActionHandler(
 
     return { kind: 'error', message: isProduction || !(err instanceof Error) ? 'Internal server error' : err.message }
   }
+}
+
+/**
+ * The answer to a framework caller ({@link ENHANCED_ACTION_HEADER}): the
+ * outcome as an {@link EnhancedActionResponse}, under the status a plain
+ * client would get. Shared by `/_zero/actions/*` and page form posts.
+ *
+ * @internal
+ */
+export function enhancedActionResponse(outcome: ActionOutcome): Response {
+  const body: EnhancedActionResponse =
+    outcome.kind === 'redirect'
+      ? { kind: 'redirect', to: safeRedirectLocation(outcome.to) }
+      : outcome.kind === 'error'
+        ? { kind: 'error', message: outcome.message }
+        : { kind: 'data', status: outcome.status, data: outcome.data }
+  const status = outcome.kind === 'data' ? outcome.status : outcome.kind === 'error' ? 500 : 200
+
+  return Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } })
 }
 
 /**
@@ -609,9 +678,14 @@ export function createActionMiddleware(
 
     const actionId = pathname.slice('/_zero/actions/'.length)
     const action = await _resolveAction(actionId)
+    // A framework caller (the direct call in the browser) gets the envelope;
+    // any other client keeps the plain JSON answers below.
+    const enhanced = ctx.req.headers.get(ENHANCED_ACTION_HEADER) === '1'
 
     if (!action) {
-      return Response.json({ error: 'Action not found' }, { status: 404 })
+      return enhanced
+        ? Response.json({ kind: 'error', message: 'Action not found' } satisfies EnhancedActionResponse, { status: 404 })
+        : Response.json({ error: 'Action not found' }, { status: 404 })
     }
 
     if (ctx.req.method !== 'POST') {
@@ -636,6 +710,7 @@ export function createActionMiddleware(
     if (payload instanceof Response) return payload
 
     const outcome = await runActionHandler(action.handler, ctx.req, payload, ctx)
+    if (enhanced) return enhancedActionResponse(outcome)
     if (outcome.kind === 'error') return Response.json({ error: outcome.message }, { status: 500 })
     if (outcome.kind === 'redirect') {
       // A fetch() would silently FOLLOW a 3xx and hand the caller the target
@@ -646,7 +721,7 @@ export function createActionMiddleware(
       })
     }
 
-    return Response.json(outcome.data, { status: outcome.status })
+    return Response.json(outcome.data ?? null, { status: outcome.status })
   }
 }
 
