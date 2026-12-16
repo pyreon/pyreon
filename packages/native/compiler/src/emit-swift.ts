@@ -263,6 +263,7 @@ import {
   narrowExpr,
   narrowingFor,
   narrowingLogical,
+  narrowingTernary,
   narrowStmts,
   planGuard,
   readsSubject,
@@ -296,7 +297,16 @@ import {
   unparenExpr,
 } from './render-slots'
 import { expressionWrites } from './write-sites'
-import { inPlaceGate, isInPlaceReceiver, markForEachBodyDiscarded, pushValueWarning, sortComparator } from './in-place-methods'
+import {
+  copiedReceiverWarning,
+  copyingShape,
+  discardedCalls,
+  inPlaceGate,
+  isInPlaceReceiver,
+  markForEachBodyDiscarded,
+  receiverRootName,
+  sortComparator,
+} from './in-place-methods'
 import type { InPlaceCall, InPlaceForm } from './in-place-methods'
 import { describeAccess } from './value-alias'
 import {
@@ -1329,15 +1339,14 @@ const _discardedSwift = new WeakSet<ExprIR>()
  * `undefined` leaves the call to the method arms (a receiver that is not a place, a shape those arms name).
  */
 function emitSwiftInPlace(c: InPlaceCall): string | undefined {
-  const gate = inPlaceGate(c, 'Swift', describeAccess)
-  if (gate !== 'go') {
-    if (gate !== 'skip' && gate !== '' && !_emitWarnings.includes(gate)) _emitWarnings.push(gate)
-
-    return undefined
-  }
   const { e, prop, obj } = c
   if (e.callee.kind !== 'member') return undefined
   const receiver = e.callee.object
+  const discarded = _discardedSwift.has(e) || discardedCalls.has(e)
+  const gate = inPlaceGate(c, 'Swift', describeAccess, swiftLetIsVar)
+  if (gate === 'copy') warnSwiftCopiedReceiver(e, discarded)
+  else if (gate !== 'go' && gate !== 'skip' && gate !== '' && !_emitWarnings.includes(gate)) _emitWarnings.push(gate)
+  if (gate !== 'go') return undefined
   if (!isInPlaceReceiver(receiver, (x) => inferType(x.object, _activeInferCtx).kind === 'array')) return undefined
   let args = c.argExprs
   if (prop === 'push' || prop === 'unshift') {
@@ -1347,12 +1356,32 @@ function emitSwiftInPlace(c: InPlaceCall): string | undefined {
   }
   const lowered = swiftInPlaceForm(c, args)
   if (lowered === undefined) return undefined
-  if (_discardedSwift.has(e) || e.resultDiscarded === true) return lowered.stmt
+  if (discarded) return lowered.stmt
   // `pop` / `shift` give the removed element, or `nil` on an empty array, as the web's `undefined`.
   if (prop === 'pop') return `${obj}.popLast()`
   if (prop === 'shift') return `(${obj}.isEmpty ? nil : ${obj}.removeFirst())`
 
   return `{ ${lowered.stmt}; return ${lowered.value!} }()`
+}
+
+/**
+ * `reverse` / `sort` / `fill` on a place that is not a local `var` keeps its copying form: named where it differs from
+ * the web (in-place-methods.ts). A `sort` statement is not: its form is the mutating `sort(by:)` (`emitSwiftStatement`).
+ */
+function warnSwiftCopiedReceiver(e: Extract<ExprIR, { kind: 'call' }>, discarded: boolean): void {
+  if (e.callee.kind !== 'member') return
+  const prop = e.callee.property
+  if ((prop !== 'reverse' && prop !== 'sort' && prop !== 'fill') || !copyingShape(e, prop)) return
+  if (discarded && prop === 'sort') return
+  const root = receiverRootName(e.callee.object)
+  if (root === undefined) return
+  const w = copiedReceiverWarning(prop, describeAccess(e.callee.object), 'Swift', discarded, root === _activePropsParamName)
+  if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+}
+
+/** Whether a body `let` is emitted as a Swift `var` (`emitSwiftStatement`): an in-place method may change it. */
+function swiftLetIsVar(s: Extract<StatementIR, { kind: 'let' }>): boolean {
+  return s.mutable === true || s.expr.kind === 'new-collection' || propertyWrittenLocals.has(s)
 }
 
 /** The Swift statement of an in-place call on a place, and the value the web's call gives. */
@@ -1478,18 +1507,9 @@ function emitSwiftMemberCallArgs(e: Extract<ExprIR, { kind: 'call' }>, indent: n
     cb.params.length >= 1
   ) {
     const recvT = inferType(callee.object, _activeInferCtx)
-    if (recvT.kind === 'array') {
-      const p = cb.params[0]!
-      const had = _activeInferCtx.locals.has(p)
-      const prev = _activeInferCtx.locals.get(p)
-      _activeInferCtx.locals.set(p, recvT.element)
-      try {
-        return e.args.map((a) => emitSwiftExpr(a, indent))
-      } finally {
-        if (had) _activeInferCtx.locals.set(p, prev!)
-        else _activeInferCtx.locals.delete(p)
-      }
-    }
+    // Typed in BOTH contexts (`withSwiftLocals`): a narrowing over the element (`v !== undefined && v.length > 1`,
+    // #5078) reads the expression context.
+    if (recvT.kind === 'array') return withSwiftLocals([[cb.params[0]!, recvT.element]], () => e.args.map((a) => emitSwiftExpr(a, indent)))
   }
   // `reduce((acc, el) => …, seed)` — the element is the SECOND param and the
   // accumulator the first, so the element-first seeding above misses it and
@@ -3697,6 +3717,9 @@ function emitSwiftNarrowedTernary(
           ? '.flatMap { $0 ? true : nil }'
           : ''
   const b = swiftIdent(binder)
+  // An optional chain (`o?.items`) is parenthesized: `o?.items.map { … }` would chain `.map` onto the ARRAY.
+  const raw = emitSwiftExpr(n.subject, indent)
+  const subject = raw.includes('?.') ? `(${raw})` : raw
   const { inner, innerOptional } = withSwiftLocals([[binder, n.unwrapped]], () => ({
     inner: emitSwiftExpr(rewritten, indent),
     innerOptional: typeIsOptional(inferType(rewritten, _exprInferCtx)),
@@ -3708,10 +3731,10 @@ function emitSwiftNarrowedTernary(
   if (innerOptional) {
     const otherOptional = typeIsOptional(inferType(other, _exprInferCtx)) || (other.kind === 'literal' && other.value === null)
     const fallback = otherOptional ? emitSwiftExpr(other, indent) : `.some(${emitSwiftExpr(other, indent)})`
-    return `(${emitSwiftExpr(n.subject, indent)}${filter}.map { ${b} in ${inner} } ?? ${fallback})`
+    return `(${subject}${filter}.map { ${b} in ${inner} } ?? ${fallback})`
   }
 
-  return `(${emitSwiftExpr(n.subject, indent)}${filter}.map { ${b} in ${inner} } ?? ${emitSwiftExpr(other, indent)})`
+  return `(${subject}${filter}.map { ${b} in ${inner} } ?? ${emitSwiftExpr(other, indent)})`
 }
 
 /**
@@ -4282,7 +4305,7 @@ function emitSwiftFunctionIn(
  */
 function swiftCondition(e: ExprIR, emit: (x: ExprIR) => string): string {
   // `if (v && v.length > 1)`: as a condition, a truthiness `&&` / `||` that narrows is its ternary (#5078).
-  const narrowing = narrowingLogical(e, _exprInferCtx, _activePropsParamName, true)
+  const narrowing = narrowingLogical(e, _activeInferCtx, _activePropsParamName, true, pushEmitWarning)
   if (narrowing !== null) return emit(narrowing)
   // JS truthiness on an optional string / number / boolean is more than a nil
   // test: '' / 0 / false are falsy too. Without this, `if (s)` took the branch
@@ -4401,7 +4424,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
             ? `: ${swiftType(annotatedBindingType(s.declaredType!, _enumTyping))}`
             : ''
       // A literal written through a property later (`o.tag = x`, #5128) is a struct value: `let` rejects the write.
-      const kw = s.mutable || s.expr.kind === 'new-collection' || propertyWrittenLocals.has(s) ? 'var' : 'let'
+      const kw = swiftLetIsVar(s) ? 'var' : 'let'
       const prevTyped = _typedClosureLet
       if (s.expr.kind === 'arrow') _typedClosureLet = true
       // `const e: LegendEntry = { label, color }` — the ANNOTATION names the
@@ -4477,6 +4500,22 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       // A statement discards its value: an in-place method on it takes the plain mutating form (`xs.reverse()`), not
       // the value form (`{ xs.reverse(); return xs }()`).
       _discardedSwift.add(unparenExpr(s.expr))
+      // A bare `arr.sort(cmp)` STATEMENT on a receiver that is not a local `var` (in-place-methods.ts) sorts in place
+      // too. The value-position lowering is the non-mutating `sorted(by:)`, whose result a statement throws away —
+      // the array stayed unsorted with only an "unused result" warning. Statement position takes the mutating
+      // `sort(by:)`.
+      if (
+        s.expr.kind === 'call' &&
+        s.expr.callee.kind === 'member' &&
+        s.expr.callee.property === 'sort'
+      ) {
+        const obj = emitSwiftExpr(s.expr.callee.object, indent)
+        const out = emitSwiftExpr(s.expr, indent)
+        if (out.startsWith(`${obj}.sorted(by: `))
+          return `${obj}.sort(by: ${out.slice(obj.length + '.sorted(by: '.length)}`
+
+        return out
+      }
 
       return emitSwiftExpr(s.expr, indent)
     case 'if': {
@@ -6387,11 +6426,6 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
           // non-trivial pure logic is written, so this blocked it outright.
           case 'push':
             warnPushFit(e.callee.object, e.args, _exprInferCtx)
-            // A receiver that is not a place (`emitSwiftInPlace`): `append` gives nothing where the web gives the length.
-            if (!_discardedSwift.has(e) && e.resultDiscarded !== true) {
-              const w = pushValueWarning('push', describeAccess(e.callee.object))
-              if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
-            }
             if (e.args.length === 1) {
               return `${obj}${objDot}append(${argExprs[0]!})`
             }
@@ -7411,7 +7445,7 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
       }
       {
         // `v !== undefined && v.length > 0`: the narrowing ternary it is (optional-narrowing.ts), #5078.
-        const narrowing = narrowingLogical(e, _exprInferCtx, _activePropsParamName, false)
+        const narrowing = narrowingLogical(e, _activeInferCtx, _activePropsParamName, false, pushEmitWarning)
         if (narrowing !== null) return emitSwiftExpr(narrowing, indent)
       }
       if (e.op === '||') {
@@ -7436,6 +7470,11 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
 
       return `${emitSwiftExpr(e.left, indent)} ${e.op} ${emitSwiftExpr(e.right, indent)}`
     case 'ternary': {
+      {
+        // `a !== undefined && b !== undefined ? a > b : false`: one nested ternary per test, each narrowing what follows (#5078).
+        const nested = narrowingTernary(e, _activeInferCtx, _activePropsParamName)
+        if (nested !== null) return emitSwiftExpr(nested, indent)
+      }
       // Swift ternary syntax is identical to JS — EXCEPT Swift requires the
       // condition to be a `Bool`. JS treats an OPTIONAL as truthy-when-present
       // (`const t = todos.find(...); t ? a : b`) and `!optional` as truthy-
@@ -13355,11 +13394,18 @@ function emitSwiftArrow(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number): 
           types.length === e.params.length &&
           types.every((t) => t !== undefined && t.kind !== 'unknown')
         ) {
-          return `(${e.params.map((n, i) => `${swiftIdent(n)}: ${swiftType(types[i]!)}`).join(', ')})`
+          return `(${e.params.map((n, i) => `${swiftIdent(n)}: ${swiftType(types[i]!)}`).join(', ')})${returnClause()}`
         }
 
         return e.params.map(swiftIdent).join(', ')
       }
+      // A standalone closure's declared return type (`const top = (): It | undefined => pool[0]`) is its type: inferred
+      // from the body alone it was `It`, and a later `top() !== undefined` / `top()!` did not build.
+      function returnClause(): string {
+        const r = e.returnAnnot
+        return standaloneClosure && r !== undefined && r.kind !== 'unknown' ? ` -> ${swiftType(r)}` : ''
+      }
+      const typedNoParams = (): string | undefined => (standaloneClosure && e.params.length === 0 && returnClause() !== '' ? `()${returnClause()} in ` : undefined)
       if (e.stmts !== undefined && e.stmts.length > 0) {
         const inlined = inlineValueConstsInStmts(e.stmts)
         // Bind ANNOTATED closure params into both ctxs — the body's
@@ -13394,11 +13440,11 @@ function emitSwiftArrow(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number): 
           if (hadA) _activeInferCtx.locals.set(pn, prevA!)
           else _activeInferCtx.locals.delete(pn)
         }
-        const params = e.params.length > 0 ? `${swiftClosureParams()} in` : ''
+        const params = e.params.length > 0 ? `${swiftClosureParams()} in` : (typedNoParams()?.trimEnd() ?? '')
 
         return `{ ${params}\n${lines}\n${' '.repeat(indent)}}`
       }
-      if (e.params.length === 0) return `{ ${emitSwiftExpr(e.body, indent)} }`
+      if (e.params.length === 0) return `{ ${typedNoParams() ?? ''}${emitSwiftExpr(e.body, indent)} }`
 
       return `{ ${swiftClosureParams()} in ${emitSwiftExpr(e.body, indent)} }`
     },

@@ -25,7 +25,7 @@
 // an argument, a ternary or an expression-bodied closure is judged.
 
 import { childStatementLists } from './throw-lowering'
-import { ELEMENT_RESULT_METHODS, RECEIVER_RESULT_METHODS } from './in-place-methods'
+import { discardedCalls, ELEMENT_RESULT_METHODS, RECEIVER_RESULT_METHODS } from './in-place-methods'
 import { chainRoot, expressionWrites, MUTATING_METHODS, statementWrites } from './write-sites'
 import type { WriteSite } from './write-sites'
 import type { ExprIR, StatementIR, TypeIR } from './types'
@@ -486,8 +486,8 @@ function readValues(s: StatementIR, sinks: ReadSinks, ids: WeakMap<ExprIR, strin
     if (!MUTATING_METHODS.has(method) && !PRIMITIVE_RESULT_METHODS.has(method)) use(`${receiver}[]`, inClosure)
     // An in-place method's USED result: `reverse` / `sort` / `fill` give the receiver itself (`const ys =
     // xs.reverse()` holds `xs`), `pop` / `shift` / `splice` its elements. A statement discards it.
-    else if (node !== discarded && node.resultDiscarded !== true && RECEIVER_RESULT_METHODS.has(method)) use(receiver, inClosure)
-    else if (node !== discarded && node.resultDiscarded !== true && ELEMENT_RESULT_METHODS.has(method)) use(`${receiver}[]`, inClosure)
+    else if (node !== discarded && !discardedCalls.has(node) && RECEIVER_RESULT_METHODS.has(method)) use(receiver, inClosure)
+    else if (node !== discarded && !discardedCalls.has(node) && ELEMENT_RESULT_METHODS.has(method)) use(`${receiver}[]`, inClosure)
     visitIndexes(object, (i) => visit(i, inClosure))
     visit(node.args, inClosure)
 

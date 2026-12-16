@@ -78,7 +78,7 @@ const ALLOWED: Record<string, readonly (readonly [string, string])[]> = {
   ],
   'native/compiler/src/optional-narrowing.ts': [
     ['const key = JSON.stringify(n.subject)', STRUCTURAL],
-    ['if (JSON.stringify(unparen(x)) === key)', STRUCTURAL],
+    ['const same = JSON.stringify(unparen(asserted ? y.argument : y)) === key', STRUCTURAL],
   ],
   'native/compiler/src/emit-swift.ts': [
     ['const before = JSON.stringify(cur)', STRUCTURAL],

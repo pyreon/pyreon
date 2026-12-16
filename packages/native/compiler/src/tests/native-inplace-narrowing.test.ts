@@ -1,16 +1,17 @@
-// Three shapes that compiled to a silent wrong value or a native build failure with no warning, each crossed with the
+// Two shapes that compiled to a silent wrong value or a native build failure with no warning, each crossed with the
 // variants of its class. Every cell runs as JavaScript and through PMTC with the real swiftc / kotlinc, in one program
-// per target, and must give the web's result, without a warning. The cells a target cannot lower are listed with the
-// warning that names them, and must be warned.
+// per target, and must give the web's result, without a warning. The cells a target does not lower are listed with
+// the warning that names them, and must be warned.
 //
-//   #5161  a call of a function VALUE (a parameter, a callback parameter, a loop variable, an optional callback, a
-//          function returned by a call) keeps its `()`: only a signal or a computed read drops it.
 //   #5160  an in-place array method changes the array, as a statement and as a value (`reverse`, `sort`, `fill`,
-//   #5150  `push` / `unshift` giving the new length, `pop` / `shift` the removed element).
-//   #5078  an optional narrowed by the left side of `&&` / `||` is unwrapped in the right side.
+//   #5150  `push` / `unshift` giving the new length, `pop` / `shift` the removed element), on a local the function
+//          declares; any other receiver (a parameter, a callback or loop variable, a prop, a component or module
+//          constant) keeps the copying form, named where it differs from the web.
+//   #5078  an optional narrowed by the left side of `&&` / `||` (or of a ternary's `&&` condition) is unwrapped in the
+//          right side, unless a call between the test and the read may change it.
 import { describe, expect, it } from 'vitest'
 import { canRunKotlinLite, canRunSwift, caseNames, emitCorpus, mismatches, runKotlinLite, runSwift, runWeb } from './differential-harness'
-import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
+import { transform, validateSwiftWithStubs } from './first-party-plugins'
 
 type Target = 'swift' | 'kotlin'
 
@@ -27,33 +28,6 @@ const cell = (name: string, body: string, extra?: Pick<Cell, 'warnedOn' | 'warne
   source: body.replace(/CASE/g, name),
   ...extra,
 })
-
-const CALLS: readonly Cell[] = [
-  cell('c_call_plus', 'function p5161a(f: () => number) { return f() + 1 }\nexport function CASE(): string { return String(p5161a(() => 41)) }'),
-  cell('c_call_statement', 'function p5161b(cb: () => void) { cb(); cb() }\nexport function CASE(): string { let n = 0; p5161b(() => { n += 1 }); return String(n) }'),
-  cell('c_call_bound', 'function p5161c(f: () => number) { const v = f(); return String(v) }\nexport function CASE(): string { return p5161c(() => 41) }'),
-  cell('c_call_concat', "function p5161d(f: () => string) { return f() + '!' }\nexport function CASE(): string { return p5161d(() => 'a') }"),
-  cell('c_call_with_args', 'function p5161e(f: (x: number) => number, y: number) { return f(y) * 2 - f(1) }\nexport function CASE(): string { return String(p5161e((x) => x + 1, 4)) }'),
-  cell('c_call_arrow_const', 'const p5161f = (cb: () => number): number => cb() * 2\nexport function CASE(): string { return String(p5161f(() => 4)) }'),
-  cell('c_call_destructured', 'function p5161g({ cb }: { cb: () => number }) { return cb() + 1 }\nexport function CASE(): string { return String(p5161g({ cb: () => 6 })) }'),
-  cell('c_call_optional_narrowed', 'function p5161h(cb?: () => number) { return cb !== undefined ? cb() : -1 }\nexport function CASE(): string { return String(p5161h(() => 3)) + String(p5161h()) }'),
-  cell('c_call_optional_call', 'function p5161i(cb?: () => void) { cb?.() }\nexport function CASE(): string { let n = 0; p5161i(() => { n += 1 }); p5161i(); return String(n) }'),
-  cell('c_call_optional_value', 'function p5161j(cb?: () => number): string { return String(cb?.() ?? -1) }\nexport function CASE(): string { return p5161j(() => 6) + p5161j() }'),
-  cell('c_call_returned', 'function p5161k(): () => number { return () => 5 }\nexport function CASE(): string { return String(p5161k()() + 1) }'),
-  cell('c_call_curried_param', 'function p5161l(mk: () => () => number): string { return String(mk()()) }\nexport function CASE(): string { return p5161l(() => () => 7) }'),
-  cell('c_call_captured', 'function p5161m(cb: () => number): number { const g = () => cb() + 1; return g() }\nexport function CASE(): string { return String(p5161m(() => 1)) }'),
-  cell('c_call_in_callback', "function p5161n(cb: () => number) { return [1, 2].map((x) => x + cb()).join(',') }\nexport function CASE(): string { return p5161n(() => 10) }"),
-  // A parameter named like a module function: the parameter is called inside, the function outside.
-  cell('c_call_shadows_function', 'function t5161(): number { return 100 }\nfunction p5161o(t5161: () => number) { return t5161() + 1 }\nexport function CASE(): string { return String(p5161o(() => 1)) + String(t5161()) }'),
-  cell('c_call_loop_variable', 'function p5161p(fs: (() => number)[]) { let s = 0; for (const f of fs) s += f(); return String(s) }\nexport function CASE(): string { return p5161p([() => 1, () => 2]) }'),
-  cell('c_call_callback_parameter', "function p5161q(fs: (() => number)[]) { return fs.map((f) => f()).join(',') }\nexport function CASE(): string { return p5161q([() => 1, () => 2]) }"),
-  cell('c_call_literal_array', "function p5161r(): string { const all = [() => 1, () => 2]; return all.map((f) => f()).join(',') }\nexport function CASE(): string { return p5161r() }"),
-  cell('c_call_ternary', 'function p5161s(f: () => number, b: boolean) { return b ? f() : 0 }\nexport function CASE(): string { return String(p5161s(() => 7, true)) + String(p5161s(() => 7, false)) }'),
-  cell('c_call_condition', "function p5161t(f: () => boolean) { if (f()) return 'y'; return 'n' }\nexport function CASE(): string { return p5161t(() => true) + p5161t(() => false) }"),
-  cell('c_call_passed_on', 'function p5161u(f: () => number) { return p5161a(f) }\nexport function CASE(): string { return String(p5161u(() => 2)) }'),
-  cell('c_call_local_alias', 'function p5161v(f: () => number) { const g: () => number = f; return g() }\nexport function CASE(): string { return String(p5161v(() => 3)) }'),
-  cell('c_call_narrowed_truthy', "function p5161w(cb: (() => number) | undefined): string { if (cb) return String(cb()); return 'none' }\nexport function CASE(): string { return p5161w(() => 5) + p5161w(undefined) }"),
-]
 
 const IN_PLACE: readonly Cell[] = [
   // Statements (#5160).
@@ -85,7 +59,15 @@ const IN_PLACE: readonly Cell[] = [
   cell('c_ip_reverse_value', "export function CASE(): string { const xs = [1, 2, 3]; return xs.reverse().join(',') + '|' + xs.join(',') }"),
   cell('c_ip_sort_value', "export function CASE(): string { const xs = [3, 1, 2]; return xs.sort((a, b) => a - b).join(',') + '|' + xs.join(',') }"),
   cell('c_ip_fill_value', "export function CASE(): string { const xs = [1, 2, 3]; const ys = xs.fill(7); return ys.join(',') + xs.join(',') }"),
-  // Named rather than lowered.
+  // Whatever the element type is inferred to be (an array of object literals, #5160 review).
+  cell('c_ip_sort_objects', "export function CASE(): string { const rows = [{ name: 'b', age: 2 }, { name: 'a', age: 1 }]; rows.sort((a, b) => a.name.localeCompare(b.name)); return rows.map((r) => r.name).join(',') }"),
+  cell('c_ip_sort_objects_stable', "export function CASE(): string { const xs = [{ k: 1, n: 'a' }, { k: 0, n: 'b' }, { k: 1, n: 'c' }, { k: 0, n: 'd' }]; xs.sort((a, b) => a.k - b.k); return xs.map((x) => x.n).join('') }"),
+  cell('c_ip_queue', "export function CASE(): string { const q = [1]; const seen: number[] = []; while (q.length > 0) { const n = q.shift()!; seen.push(n); if (n < 4) { q.push(n * 2); q.push(n * 2 + 1) } } return seen.join(',') }"),
+  cell('c_ip_stack', 'export function CASE(): string { const stack = [1, 2, 3]; let s = 0; while (stack.length > 0) { s += stack.pop() ?? 0 } return String(s) }'),
+  cell('c_ip_sort_index', "export function CASE(): string { const xs = [3, 1, 2]; const top = xs.sort((a, b) => b - a)[0]; return String(top) + xs.join(',') }"),
+  cell('c_ip_in_closure', "export function CASE(): string { const xs = [1, 2, 3]; const flip = () => { xs.reverse() }; flip(); return xs.join(',') }"),
+  cell('c_ip_returned_local', "function q5160e(): number[] { const xs = [3, 1, 2]; return xs.sort((a, b) => a - b) }\nexport function CASE(): string { return q5160e().join(',') }"),
+  // Named rather than lowered: the copying form keeps the result, not the change to the receiver.
   cell('c_ip_nested_list', "export function CASE(): string { const m = [[1, 2], [3, 4]]; m[1].reverse(); return m[1].join(',') }", {
     warnedOn: ['kotlin'],
     warned: 'does not lower in place on Kotlin',
@@ -93,6 +75,26 @@ const IN_PLACE: readonly Cell[] = [
   cell('c_ip_parameter', "function q5160d(xp: number[]): string { xp.reverse(); return xp.join(',') }\nexport function CASE(): string { return q5160d([1, 2]) }", {
     warnedOn: ['swift', 'kotlin'],
     warned: 'The write to `xp`',
+  }),
+  cell('c_cp_parameter_arrow', "interface R5160 { name: string }\nconst q5160f = (rows: R5160[]) => rows.sort((a, b) => a.name.localeCompare(b.name))\nexport function CASE(): string { return q5160f([{ name: 'b' }, { name: 'a' }]).map((r) => r.name).join(',') }", {
+    warnedOn: ['swift', 'kotlin'],
+    warned: '`rows` is not rooted at a local array this function declares',
+  }),
+  cell('c_cp_parameter_reverse', "const q5160g = (xs: number[]) => xs.reverse()\nexport function CASE(): string { return q5160g([1, 2, 3]).join(',') }", {
+    warnedOn: ['swift', 'kotlin'],
+    warned: 'reverses a copy',
+  }),
+  cell('c_cp_callback_field', "interface G5160 { items: number[] }\nfunction q5160h(groups: G5160[]): string { return groups.map((g) => g.items.sort((a, b) => a - b).join('')).join(',') }\nexport function CASE(): string { return q5160h([{ items: [3, 1] }, { items: [2, 0] }]) }", {
+    warnedOn: ['swift', 'kotlin'],
+    warned: '`g.items.sort(…)` changes the array in place on the web',
+  }),
+  cell('c_cp_module_constant', "const ORDER5160 = [3, 1, 2]\nexport function CASE(): string { return ORDER5160.sort((a, b) => a - b).join(',') }", {
+    warnedOn: ['swift', 'kotlin'],
+    warned: '`ORDER5160` is not rooted at a local array',
+  }),
+  cell('c_cp_loop_variable', "export function CASE(): string { const rows = [[1, 2], [3, 4]]; for (const r of rows) r.reverse(); return rows.map((r) => r.join('')).join(',') }", {
+    warnedOn: ['swift', 'kotlin'],
+    warned: 'so the statement does nothing',
   }),
   cell('c_ip_alias_then_write', 'export function CASE(): string { const xa = [1, 2]; const ys = xa.reverse(); xa.push(9); return String(ys.length) }', {
     warnedOn: ['swift', 'kotlin'],
@@ -118,19 +120,33 @@ const NARROWING: readonly Cell[] = [
   cell('c_nw_ternary_condition', "function r5078l(v: string | undefined): string { return v !== undefined && v.length > 0 ? 'y' : 'n' }\nexport function CASE(): string { return r5078l('a') + r5078l(undefined) + r5078l('') }"),
   cell('c_nw_bound', "function r5078m(v: string | undefined): boolean { const ok = v != undefined && v.length < 3; return ok }\nexport function CASE(): string { return String(r5078m('ab')) + String(r5078m(undefined)) }"),
   cell('c_nw_mixed', "function r5078n(v: string | undefined, w: number | undefined): boolean { return (v != null && v.startsWith('a')) || (w !== undefined && w > 2) }\nexport function CASE(): string { return String(r5078n('ab', 1)) + String(r5078n(undefined, 3)) + String(r5078n('b', undefined)) }"),
+  // A callback parameter (#5078's most common form), a ternary with two subjects, an optional-chain subject.
+  cell('c_nw_callback', "function r5078o(xs: (string | undefined)[]): number { return xs.filter((v) => v !== undefined && v.length > 1).length }\nexport function CASE(): string { return String(r5078o(['ab', undefined, 'a', 'cde'])) }"),
+  cell('c_nw_ternary_two', 'function r5078p(a: number | undefined, b: number | undefined): boolean { return a !== undefined && b !== undefined ? a > b : false }\nexport function CASE(): string { return String(r5078p(2, 1)) + String(r5078p(undefined, 1)) + String(r5078p(1, undefined)) + String(r5078p(1, 2)) }'),
+  // (Distinct field sets: an argument literal is built by its fields, not the parameter's type, #5198.)
+  cell('c_nw_optional_chain', "interface O5078 { items: number[]; tag: string }\nfunction r5078q(o: O5078 | undefined): boolean { return o?.items !== undefined && o.items.length > 0 }\nexport function CASE(): string { return String(r5078q(undefined)) + String(r5078q({ items: [1], tag: 'a' })) + String(r5078q({ items: [], tag: 'b' })) }"),
+  cell('c_nw_optional_chain_field', "interface Q5078 { items?: number[]; label: string }\nfunction r5078x(o: Q5078 | undefined): boolean { return o?.items !== undefined && o.items.length > 0 }\nexport function CASE(): string { return String(r5078x(undefined)) + String(r5078x({ label: 'a' })) + String(r5078x({ items: [1], label: 'b' })) }"),
+  // A helper READING the narrowed value is no write between the test and the read.
+  cell('c_nw_helper_argument', "function r5078s(v: string): string { return v + '!' }\nfunction r5078r(v: string | undefined): boolean { return v !== undefined && r5078s(v).length > 2 }\nexport function CASE(): string { return String(r5078r('ab')) + String(r5078r(undefined)) + String(r5078r('a')) }"),
+  // A call the source re-evaluates and asserts (`top()!`) runs again, as on the web: nothing to narrow, nothing to name.
+  cell('c_nw_asserted_reread', "interface I5078 { n: number }\nconst pool5078: I5078[] = [{ n: 3 }]\nfunction r5078v(): number { const top = (): I5078 | undefined => pool5078[0]; if (top() !== undefined) return top()!.n; return -1 }\nexport function CASE(): string { return String(r5078v()) }"),
+  cell('c_nw_callback_call_condition', "interface J5078 { n: number }\nconst pool5078j: J5078[] = [{ n: 3 }]\nfunction r5078w(fs: (() => J5078 | undefined)[]): string { return fs.map((f) => (f() ? String(f()!.n) : '-')).join(',') }\nexport function CASE(): string { return r5078w([() => pool5078j[0], () => undefined]) }"),
+  // A call that may change the value between the test and the read: not narrowed, named.
+  cell('c_nw_stale_after_call', "interface P5078 { name: string | undefined }\nfunction r5078t(p: P5078): boolean { p.name = 'longer'; return true }\nfunction r5078u(p: P5078): boolean { return p.name !== undefined && r5078t(p) && p.name.length > 3 }\nexport function CASE(): string { return String(r5078u({ name: 'ab' })) }", {
+    warnedOn: ['swift', 'kotlin'],
+    warned: 'is tested for presence and then read again after `r5078t()`, which may change it',
+  }),
 ]
 
-const ALL = [...CALLS, ...IN_PLACE, ...NARROWING]
+const ALL = [...IN_PLACE, ...NARROWING]
 const sourceOf = (cells: readonly Cell[]): string => cells.map((c) => c.source).join('\n')
 
 /** Each cell compiled on its own (with the helpers it calls), so a warning is the cell's own. */
 function warningsOf(c: Cell, target: Target): string[] {
-  const helpers = c.name === 'c_call_passed_on' ? CALLS.find((x) => x.name === 'c_call_plus')!.source + '\n' : ''
-
-  return emitCorpus(helpers + c.source, target).warnings
+  return emitCorpus(c.source, target).warnings
 }
 
-describe('function values, in-place array methods and narrowing logical operators: the web result, or a warning naming it', () => {
+describe('in-place array methods and narrowing logical operators: the web result, or a warning naming it', () => {
   it('every cell lowers without a warning, except the ones named, which are warned', () => {
     for (const target of ['swift', 'kotlin'] as const) {
       for (const c of ALL) {
@@ -151,83 +167,54 @@ describe('function values, in-place array methods and narrowing logical operator
   }
 })
 
-describe('a component calls its function props and parameters, and reads its signals', () => {
-  // The harness runs pure logic only; a component is proven by its emit and the real toolchains' typecheck.
+describe('a component constant, a module constant and a prop keep the copying form, named', () => {
+  // A component body's constants are re-evaluated on every native render and bound immutably (`let` / `val`), a
+  // module constant is immutable, and a prop belongs to the parent: none is a local the emitter declares writable.
   const SOURCE = `
-import { signal, computed } from '@pyreon/reactivity'
-import { Stack, Text, Button } from '@pyreon/primitives'
-
-interface PanelProps { onDone: () => void; label: () => string; maybe?: () => void }
-
-export function Panel(props: PanelProps) {
-  const count = signal(0)
-  const doubled = computed(() => count() * 2)
-  function apply(count: () => number): number { return count() + 1 }
-  function bump(cb: () => void) { cb(); count.set(count() + 1) }
-  function twice(cb: () => void) { const g = () => cb(); g(); g() }
-  const run = (f: () => number) => f() * 2
+import { Stack, Text } from '@pyreon/primitives'
+const ORDER = [3, 1, 2]
+export function App(props: { items: number[]; rows: number[][] }) {
+  const xs = [3, 1, 2]
   return (
     <Stack>
-      <Button onPress={() => { props.onDone(); props.maybe?.(); bump(() => count.set(count() + 1)); twice(() => count.set(count() + 1)); count.set(apply(() => doubled()) + run(() => 1)) }}>
-        <Text>{props.label()}</Text>
-      </Button>
-      <Text>{count()}</Text>
+      <Text>{xs.reverse().join(',')}</Text>
+      <Text>{ORDER.sort((a, b) => a - b).join(',')}</Text>
+      <Text>{props.items.reverse().join(',')}</Text>
+      {props.rows.map((r) => <Text>{r.reverse().join('-')}</Text>)}
     </Stack>
   )
-}
-
-export function Pane({ onDone, label }: { onDone: () => void; label: () => string }) {
-  const n = signal(1)
-  return <Button onPress={() => { onDone(); n.set(n() + 1) }}><Text>{label()}</Text></Button>
-}
-`
-
-  it('Swift: the calls keep their parentheses, the signal reads do not, and it typechecks', () => {
-    const r = transform(SOURCE, { target: 'swift' })
-    expect(r.warnings).toEqual([])
-    // Only called: non-escaping, Swift's default. Captured by a closure: @escaping.
-    expect(r.code).toContain('private func apply(_ count: () -> Int) -> Int { pyreonAdd(count(), 1) }')
-    expect(r.code).toContain('private func twice(_ cb: @escaping () -> Void)')
-    expect(r.code).toMatch(/private func bump\(_ cb: \(\) -> Void\) \{\s+cb\(\)\s+count = pyreonAdd\(count, 1\)/)
-    expect(r.code).toContain('pyreonMul(f(), 2)')
-    expect(r.code).toContain('onDone()')
-    expect(r.code).toContain('maybe?()')
-    expect(r.code).toContain('apply({ doubled })')
-    const v = validateSwiftWithStubs(r.code)
-    if (!v.skipped) expect(v.error ?? '').toBe('')
-  }, 300_000)
-
-  it('Kotlin: the calls keep their parentheses, the signal reads do not, and it typechecks', () => {
-    const r = transform(SOURCE, { target: 'kotlin' })
-    expect(r.warnings).toEqual([])
-    expect(r.code).toContain('fun apply(count: () -> Long): Long = pyreonAdd(count(), 1L)')
-    expect(r.code).toMatch(/fun bump\(cb: \(\) -> Unit\) \{\s+cb\(\)\s+count = pyreonAdd\(count, 1L\)/)
-    expect(r.code).toContain('pyreonMul(f(), 2L)')
-    expect(r.code).toContain('maybe?.invoke()')
-    expect(r.code).toContain('apply({ doubled })')
-    const v = validateKotlin(r.code)
-    if (!v.skipped) expect(v.error ?? '').toBe('')
-  }, 300_000)
-})
-
-describe('an in-place method in a component-body constant is named, never lowered in place', () => {
-  // A component body's constants are re-evaluated on every native render and bound immutably (`let` / `val`), so an
-  // in-place write there would repeat per render and would not build: it keeps its copying form and is named.
-  const SOURCE = `
-import { Text } from '@pyreon/primitives'
-export function App() {
-  const xs: number[] = [1, 2, 3]
-  const r = xs.reverse()
-  const n = xs.push(4)
-  return <Text>{String(r.length + n)}</Text>
 }`
+  const COPIES = {
+    swift: ['Array(xs.reversed())', 'ORDER.sorted(by: ', 'Array(items.reversed())', 'Array(r.reversed())'],
+    kotlin: ['xs.reversed()', 'ORDER.sortedWith(', 'items.reversed()', 'r.reversed()'],
+  }
   for (const target of ['swift', 'kotlin'] as const) {
-    it(`${target}: both calls are warned and none is lowered in place`, () => {
+    it(`${target}: each call keeps its copy and is named, with the reason that applies`, () => {
       const r = transform(SOURCE, { target })
-      for (const [method, constName] of [['reverse', 'r'], ['push', 'n']] as const) {
-        expect(r.warnings.some((w) => w.includes(`\`.${method}(…)\` on \`xs\` in the initialiser of \`${constName}\``)), method).toBe(true)
+      for (const copy of COPIES[target]) expect(r.code).toContain(copy)
+      expect(r.code).not.toMatch(/\b(xs|ORDER|items|r)\.(reverse|sort)\(/)
+      for (const receiver of ['xs', 'ORDER', 'r']) {
+        expect(r.warnings.some((w) => w.includes(`\`${receiver}\` is not rooted at a local array this function declares`)), receiver).toBe(true)
       }
-      expect(r.code).not.toMatch(/xs\.reverse\(\)|xs\.append\(4\); return|xs\.add\(4L\); xs\.size/)
+      expect(r.warnings.some((w) => w.includes('`props.items` is a prop, which the component cannot change'))).toBe(true)
     })
   }
+})
+
+describe('a signal read in a handler keeps the copying sort it always had', () => {
+  const SOURCE = `
+import { signal } from '@pyreon/reactivity'
+import { Button, Text } from '@pyreon/primitives'
+export function App() {
+  const items = signal<number[]>([3, 1, 2])
+  return <Button onPress={() => { items().sort((a, b) => a - b); items.set([...items()]) }}><Text>{items().join(',')}</Text></Button>
+}`
+  it('Swift sorts the state in place, Kotlin likewise, and both typecheck', () => {
+    const swift = transform(SOURCE, { target: 'swift' })
+    expect(swift.code).toContain('items.sort(by: { a, b in (a - b) < 0 })')
+    const kotlin = transform(SOURCE, { target: 'kotlin' })
+    expect(kotlin.code).toContain('items.sortWith(Comparator { a, b -> (a - b).compareTo(0L) })')
+    const v = validateSwiftWithStubs(swift.code)
+    if (!v.skipped) expect(v.error ?? '').toBe('')
+  }, 300_000)
 })

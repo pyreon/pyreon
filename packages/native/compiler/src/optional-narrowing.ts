@@ -24,6 +24,7 @@
  */
 
 import { exprReferencesIdent, substituteMatching } from './expr-utils'
+import { forEachExpr } from './expr-walk'
 import { inferType, sameOptionalBase, typeIsOptional, unwrapOptionalType } from './infer-type'
 import type { InferenceCtx } from './infer-type'
 import type { ExprIR, StatementIR, TypeIR } from './types'
@@ -56,17 +57,32 @@ function unparen(e: ExprIR): ExprIR {
  * binding it once is the same as reading it again: an identifier, a
  * zero-argument signal / computed read, or a member chain over those (optional
  * links allowed). A call with arguments (`items().find(…)`) or an index read
- * is not one: re-reading it is not the same expression.
+ * is not one: re-reading it is not the same expression. Neither is a call of
+ * anything but a signal, computed or service read (`next()` on a function
+ * value or a helper, #5161): each call may give another value, and the web
+ * calls it every time it is read. Without `ctx` (a caller that only spells
+ * the subject) every zero-argument call counts.
  */
-export function isNarrowablePath(e: ExprIR, propsParamName: string | undefined): boolean {
+export function isNarrowablePath(e: ExprIR, propsParamName: string | undefined, ctx?: InferenceCtx): boolean {
   const x = unparen(e)
   if (x.kind === 'identifier') return x.name !== 'undefined' && x.name !== propsParamName
-  if (x.kind === 'call') return x.args.length === 0 && x.callee.kind === 'identifier'
+  if (x.kind === 'call') {
+    if (x.args.length !== 0 || x.callee.kind !== 'identifier') return false
+
+    return ctx === undefined || isReactiveRead(x.callee.name, ctx)
+  }
   if (x.kind === 'member') {
     if (x.object.kind === 'identifier' && x.object.name === propsParamName) return true
-    return isNarrowablePath(x.object, propsParamName)
+    return isNarrowablePath(x.object, propsParamName, ctx)
   }
   return false
+}
+
+/** Whether `name()` reads a signal, a computed or a service (not shadowed by a local): reading it again is the same value. */
+function isReactiveRead(name: string, ctx: InferenceCtx): boolean {
+  if (ctx.locals.has(name)) return false
+
+  return ctx.signals.has(name) || ctx.computeds.has(name) || ctx.services.has(name)
 }
 
 function truthOf(t: TypeIR): TruthExtra {
@@ -119,16 +135,22 @@ export function unnarrowableSubject(
   propsParamName: string | undefined,
 ): ExprIR | null {
   const n = analyzeCond(cond, ctx, propsParamName, false)
-  if (n === null || isNarrowablePath(n.subject, propsParamName)) return null
+  if (n === null || isNarrowablePath(n.subject, propsParamName, ctx)) return null
   // Structural equality over the whole IR (a `.find` carries an arrow, which
-  // the path comparison does not descend into).
+  // the path comparison does not descend into). A read the source asserts
+  // non-null (`top()!.n`) is evaluated again, as on the web, and builds on both
+  // targets: only an unasserted read needs the narrowing PMTC cannot give.
   const key = JSON.stringify(n.subject)
   let hit = false
   for (const r of readers) {
     substituteMatching(r, {
       matches: (x) => {
-        if (JSON.stringify(unparen(x)) === key) hit = true
-        return false
+        // `top()!`: matched as a whole (so its argument is not visited), and no hit.
+        const y = unparen(x)
+        const asserted = y.kind === 'unary' && y.op === 'non-null'
+        const same = JSON.stringify(unparen(asserted ? y.argument : y)) === key
+        if (same && !asserted) hit = true
+        return same && asserted
       },
       replacement: r,
       shadow: '\u0000',
@@ -146,7 +168,7 @@ function analyzeCond(
   const c = unparen(cond)
   const make = (subject: ExprIR, presentWhenTrue: boolean, truthiness: boolean): Narrowing | null => {
     const s = unparen(subject)
-    if (requirePath && !isNarrowablePath(s, propsParamName)) return null
+    if (requirePath && !isNarrowablePath(s, propsParamName, ctx)) return null
     if (s.kind === 'literal') return null
     const t = inferType(s, ctx)
     if (!typeIsOptional(t)) return null
@@ -559,6 +581,7 @@ export function narrowingLogical(
   ctx: InferenceCtx,
   propsParamName: string | undefined,
   condition: boolean,
+  stale?: (warning: string) => void,
 ): ExprIR | null {
   const x = unparen(e)
   if (x.kind !== 'logical' || (x.op !== '&&' && x.op !== '||')) return null
@@ -566,19 +589,129 @@ export function narrowingLogical(
   if (left.kind === 'logical' && left.op === x.op) {
     const inner: ExprIR = { kind: 'logical', op: x.op, left: left.right, right: x.right }
     const outer: ExprIR = { kind: 'logical', op: x.op, left: left.left, right: inner }
-    const whole = narrowingLogical(outer, ctx, propsParamName, condition)
+    const whole = narrowingLogical(outer, ctx, propsParamName, condition, stale)
     if (whole !== null) return whole
-    const rest = narrowingLogical(inner, ctx, propsParamName, condition)
+    const rest = narrowingLogical(inner, ctx, propsParamName, condition, stale)
 
     return rest === null ? null : { kind: 'logical', op: x.op, left: left.left, right: rest }
   }
   const n = narrowingFor(left, ctx, propsParamName)
-  if (n === null || n.presentWhenTrue !== (x.op === '&&') || !readsSubject(x.right, n.subject)) return null
+  if (n === null || n.presentWhenTrue !== (x.op === '&&')) return null
+  // `o?.items !== undefined && o.items.length > 0`: past the test `o.items` is `o?.items` (`o` is not nullish either).
+  const read = readsSubject(x.right, n.subject) ? x.right : respellOptionalChain(x.right, n.subject)
+  if (read === null) return null
   const booleanLeft = left.kind === 'comparison' || (left.kind === 'unary' && left.op === '!')
   if (!booleanLeft && !condition) return null
-  const right = narrowingLogical(x.right, ctx, propsParamName, condition) ?? x.right
+  // The value is bound once at the test; a call or a write before the read may change it, which the web would see.
+  const writer = possibleWriter(read, n.subject, ctx)
+  if (writer !== undefined) {
+    stale?.(staleNarrowingWarning(describeSubject(n.subject), writer))
+
+    return null
+  }
+  const right = narrowingLogical(read, ctx, propsParamName, condition, stale) ?? read
 
   return x.op === '&&'
     ? { kind: 'ternary', cond: left, then: right, otherwise: { kind: 'literal', value: false } }
     : { kind: 'ternary', cond: left, then: { kind: 'literal', value: true }, otherwise: right }
+}
+
+/**
+ * `(A && B) ? T : E` where `A` narrows an optional that `B` or `T` reads (`a !== undefined && b !== undefined ? a > b :
+ * false`): the nested ternary `A ? (B ? T : E) : E`, the same value in the same order (`E` runs once at most), so each
+ * test narrows what follows it. Null when `A` narrows nothing that is read after it.
+ */
+export function narrowingTernary(e: ExprIR, ctx: InferenceCtx, propsParamName: string | undefined): ExprIR | null {
+  const x = unparen(e)
+  if (x.kind !== 'ternary') return null
+  const cond = unparen(x.cond)
+  if (cond.kind !== 'logical' || cond.op !== '&&') return null
+  const n = narrowingFor(cond.left, ctx, propsParamName)
+  if (n === null || !n.presentWhenTrue) return null
+  if (!readsSubject(cond.right, n.subject) && !readsSubject(x.then, n.subject)) return null
+  if (possibleWriter({ kind: 'array', elements: [cond.right, x.then] }, n.subject, ctx) !== undefined) return null
+  const inner: ExprIR = { kind: 'ternary', cond: cond.right, then: x.then, otherwise: x.otherwise }
+
+  return { kind: 'ternary', cond: cond.left, then: narrowingTernary(inner, ctx, propsParamName) ?? inner, otherwise: x.otherwise }
+}
+
+/** `right` with each non-optional spelling of an optional-chain `subject` (`o.items` for `o?.items`) respelled as it. */
+function respellOptionalChain(right: ExprIR, subject: ExprIR): ExprIR | null {
+  const key = plainChainKey(unparen(subject), true)
+  if (key === undefined || !describeSubject(subject).includes('?.')) return null
+  let hit = false
+  const out = substituteMatching(right, {
+    matches: (n) => {
+      const same = plainChainKey(unparen(n), false) === key
+      if (same) hit = true
+      return same
+    },
+    replacement: subject,
+    shadow: '\u0000',
+  })
+
+  return hit ? out : null
+}
+
+/** `o.items` for a chain of names and property reads (`o?.items` too when `optionalLinks`); undefined otherwise. */
+function plainChainKey(e: ExprIR, optionalLinks: boolean): string | undefined {
+  if (e.kind === 'identifier') return e.name
+  if (e.kind !== 'member' || (e.optional === true && !optionalLinks)) return undefined
+  const object = plainChainKey(unparen(e.object), optionalLinks)
+
+  return object === undefined ? undefined : `${object}.${e.property}`
+}
+
+/** Calls the web runs without changing any value PMTC narrows. */
+const PURE_GLOBAL_CALLS = new Set(['String', 'Number', 'Boolean', 'parseInt', 'parseFloat', 'isNaN', 'isFinite'])
+
+/**
+ * The first thing in `e` that may change the narrowed `subject` before a later read of it: a write (`n++`, a closure
+ * with statements), or a call of a function (`bump()`, a helper, a function value) rather than a signal, computed or
+ * service read, a pure global, or a method. A read inside the call's own arguments (`fmt(v)`) comes before the call
+ * runs, so only a read AFTER the call counts (the web evaluates left to right). Undefined when there is none.
+ */
+function possibleWriter(e: ExprIR, subject: ExprIR, ctx: InferenceCtx): string | undefined {
+  const order: ExprIR[] = []
+  forEachExpr(e, (n) => order.push(n))
+  const readAfter = (from: number): boolean => order.slice(from).some((n) => samePath(n, subject))
+  for (let i = 0; i < order.length; i++) {
+    const n = order[i]!
+    let size = 0
+    forEachExpr(n, () => size++)
+    const writer = writerName(n, ctx)
+    if (writer !== undefined && readAfter(i + size)) return writer
+  }
+
+  return undefined
+}
+
+/** What `n` itself may write through, if anything (`possibleWriter`). */
+function writerName(n: ExprIR, ctx: InferenceCtx): string | undefined {
+  if (n.kind === 'update') return describeSubject(n.argument) + n.op
+  if (n.kind === 'arrow' && n.stmts !== undefined && n.stmts.length > 0) return 'a closure with statements'
+  if (n.kind !== 'call' || n.callee.kind !== 'identifier') return undefined
+  const name = n.callee.name
+  if (n.args.length === 0 && !ctx.locals.has(name) && (ctx.signals.has(name) || ctx.computeds.has(name) || ctx.services.has(name))) return undefined
+
+  return PURE_GLOBAL_CALLS.has(name) ? undefined : `${name}()`
+}
+
+function describeSubject(e: ExprIR): string {
+  const x = unparen(e)
+  if (x.kind === 'identifier') return x.name
+  if (x.kind === 'call') return `${describeSubject(x.callee)}()`
+  if (x.kind === 'member') return `${describeSubject(x.object)}${x.optional === true ? '?.' : '.'}${x.property}`
+
+  return '…'
+}
+
+/** `v !== undefined && bump() && v.length > 3`: the narrowing is declined, and named. */
+export function staleNarrowingWarning(subject: string, writer: string): string {
+  return (
+    `\`${subject}\` is tested for presence and then read again after \`${writer}\`, which may change it. On the web the ` +
+    `read sees any change; a narrowed native binding would hold the value of the test, so PMTC does not narrow it here ` +
+    `and the read stays optional (Swift does not build it; Kotlin builds it only for a stable local). Read ` +
+    `\`${subject}\` into a local after \`${writer}\` and test that.`
+  )
 }

@@ -253,6 +253,7 @@ import {
   narrowExpr,
   narrowingFor,
   narrowingLogical,
+  narrowingTernary,
   narrowStmts,
   planGuard,
   readsSubject,
@@ -283,7 +284,21 @@ import {
   type ViewHelper,
   unparenExpr,
 } from './render-slots'
-import { inPlaceGate, inPlaceReceiverWarning, isInPlaceReceiver, markForEachBodyDiscarded, pushValueWarning, sortComparator } from './in-place-methods'
+import {
+  assignedLets,
+  copiedReceiverWarning,
+  copyingShape,
+  discardedCalls,
+  inPlaceGate,
+  inPlaceLocals,
+  inPlaceReceiverWarning,
+  isInPlaceReceiver,
+  markForEachBodyDiscarded,
+  pushValueWarning,
+  reassignedLists,
+  receiverRootName,
+  sortComparator,
+} from './in-place-methods'
 import type { InPlaceCall, InPlaceForm } from './in-place-methods'
 import {
   stretchAlignWarning,
@@ -2702,6 +2717,15 @@ function kotlinNeedsNarrowingTernary(x: ExprIR): boolean {
   return kotlinNeedsNarrowingTernary(x.then) || kotlinNeedsNarrowingTernary(x.otherwise)
 }
 
+/** The stable identifiers a narrowing ternary chain (`narrowingLogical`) unwraps for what follows each test, typed. */
+function kotlinSmartCastBindings(x: ExprIR): (readonly [string, TypeIR])[] {
+  if (x.kind !== 'ternary') return []
+  const n = narrowingFor(x.cond, _kotlinExprInferCtx, _activePropsParamName)
+  if (n === null || n.subject.kind !== 'identifier' || !kotlinSmartCasts(n)) return []
+
+  return [[n.subject.name, n.unwrapped], ...kotlinSmartCastBindings(n.presentWhenTrue ? x.then : x.otherwise)]
+}
+
 function kotlinSmartCasts(n: Narrowing): boolean {
   const x = n.subject
   // A stable identifier smart-casts even under a truthiness test, because
@@ -2844,12 +2868,9 @@ function emitKotlinStmtLines(
   // The closure names a list declares are callable for the rest of that list only.
   const savedFunctions = _functionNames
   _functionNames = new Set(savedFunctions)
-  const savedLists = _kotlinReassignedLists
-  _kotlinReassignedLists = new Set(savedLists)
   try {
     return emitKotlinStmtLinesScoped(stmts, indent, ctx)
   } finally {
-    _kotlinReassignedLists = savedLists
     _functionNames = savedFunctions
     _kotlinExprInferCtx.locals = saved
   }
@@ -3334,7 +3355,7 @@ function emitKotlinFunctionBody(d: Extract<DeclIR, { kind: 'function' }>, ctx: K
  */
 function kotlinCondition(e: ExprIR, emit: (x: ExprIR) => string): string {
   // `if (v && v.length > 1)`: as a condition, a truthiness `&&` / `||` that narrows is its ternary (#5078).
-  const narrowing = narrowingLogical(e, _kotlinExprInferCtx, _activePropsParamName, true)
+  const narrowing = narrowingLogical(e, _kotlinExprInferCtx, _activePropsParamName, true, pushEmitWarning)
   if (narrowing !== null && kotlinNeedsNarrowingTernary(narrowing)) return emit(narrowing)
   // JS truthiness on an optional string / number / boolean — see the Swift
   // twin. A stable identifier keeps the explicit `x != null && …` form so the
@@ -3452,15 +3473,13 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
         s.expr.kind === 'array'
       ) {
         const el = kotlinType(s.declaredType.element)
-        if (s.reassigned === true) _kotlinReassignedLists.add(s.name)
-        return `${s.reassigned === true ? 'var' : 'val'} ${kotlinIdent(s.name)}: MutableList<${el}> = mutableListOf()`
+        return `${kotlinListKeyword(s)} ${kotlinIdent(s.name)}: MutableList<${el}> = mutableListOf()`
       }
       // A NON-empty array literal that is method-mutated: mutableListOf
       // infers its element type from the elements — no annotation needed.
       if (s.methodMutated === true && s.expr.kind === 'array' && s.expr.elements.length > 0) {
         // Reassigned as well (`xs.reverse(); xs = xs.concat(ys)`): a `var`, given a `MutableList` each time.
-        const kw = s.reassigned === true ? 'var' : 'val'
-        if (s.reassigned === true) _kotlinReassignedLists.add(s.name)
+        const kw = kotlinListKeyword(s)
         // A spread is not an element: the list it builds, made mutable.
         if (s.expr.elements.some((el2) => el2.kind === 'spread')) return `${kw} ${kotlinIdent(s.name)} = (${emitKotlinExpr(s.expr, indent)}).toMutableList()`
         const els = s.expr.elements.map((el2) => emitKotlinExpr(el2, indent)).join(', ')
@@ -3470,7 +3489,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       // A NEW array from a call (`s.split(',')`, `xs.filter(f)`, `xs.map(f)`) that is then mutated: Kotlin's are
       // read-only `List`s with no `add`. Nothing else holds it, so a mutable copy is the same value.
       if (s.methodMutated === true && freshArrayCall(s.expr)) {
-        return `val ${kotlinIdent(s.name)} = (${emitKotlinExpr(s.expr, indent)}).toMutableList()`
+        return `${kotlinListKeyword(s)} ${kotlinIdent(s.name)} = (${emitKotlinExpr(s.expr, indent)}).toMutableList()`
       }
       // A declared OPTIONAL type over a non-optional value (`const m: string | null = n ?? null`, which emits `n`)
       // keeps its annotation: without it the local is a non-null `String`, and a later `m === null ? … : m` is
@@ -3527,7 +3546,8 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       const target = emitKotlinExpr(s.target, indent)
       // A list local changed in place is a `MutableList`: a new value assigned to it is made one (a copy, as the web's
       // `xs = xs.concat(ys)` is a new array).
-      if (s.op === '=' && s.target.kind === 'identifier' && _kotlinReassignedLists.has(s.target.name)) return `${target} = (${coerced}).toMutableList()`
+      const lists = assignedLets.get(s)
+      if (s.op === '=' && lists !== undefined && lists.length > 0 && lists.every(kotlinLetIsMutableList)) return `${target} = (${coerced}).toMutableList()`
       // `x += y` over two integers through the overflow-safe helper, as the binary operator is (Kotlin's wraps).
       if (coerced === value && s.op.length === 2 && kotlinNumericKind(s.target) === 'int' && kotlinNumericKind(s.value) === 'int') {
         const helper = integerOpHelper(s.op[0]!, s.target, s.value)
@@ -3569,8 +3589,23 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
         return `${target} ${s.expr.op === '++' ? '+=' : '-='} 1`
       }
       // A statement discards its value: an in-place method on it takes the plain mutating form (`xs.reverse()`), not
-      // the value form (`xs.apply { reverse() }`).
+      // the value form (`run { xs.reverse(); xs }`).
       _discardedKotlin.add(unparenExpr(s.expr))
+      // A bare `arr.sort(cmp)` STATEMENT on a receiver that is not a `MutableList` local (in-place-methods.ts) sorts in
+      // place too: the mutating `sortWith`, not the value-position `sortedWith` whose result a statement discards
+      // (the array stayed unsorted, silently). Mirror of Swift.
+      if (
+        s.expr.kind === 'call' &&
+        s.expr.callee.kind === 'member' &&
+        s.expr.callee.property === 'sort'
+      ) {
+        const obj = emitKotlinExpr(s.expr.callee.object, indent)
+        const out = emitKotlinExpr(s.expr, indent)
+        if (out.startsWith(`${obj}.sortedWith(`))
+          return `${obj}.sortWith(${out.slice(obj.length + '.sortedWith('.length)}`
+
+        return out
+      }
 
       return emitKotlinExpr(s.expr, indent)
     case 'if': {
@@ -5398,10 +5433,10 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
             warnPushFit(e.callee.object, e.args, _kotlinExprInferCtx)
             // Re-emitted: the fit check may have widened an integer literal into the list's `Double`.
             const pushed = e.args.map((a) => emitKotlinExpr(a, indent))
-            // A receiver that is not a place (`emitKotlinInPlace`): `add` gives `true` where the web gives the length.
-            if (!_discardedKotlin.has(e) && e.resultDiscarded !== true) {
-              const w = pushValueWarning('push', describeAccess(e.callee.object))
-              if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+            // A struct's array FIELD (`o.items.push(x)`) is a read-only `List` property of a data class: append by
+            // assigning the property (`var`), and answer the new length as the web does.
+            if (objDot === '.' && (recvKind === 'array' || recvKind === undefined) && e.args.length > 0 && isStructFieldOfLocal(e.callee.object)) {
+              return `run { ${obj} = ${obj} + listOf(${pushed.join(', ')}); ${obj}.size.toLong() }`
             }
             if (e.args.length === 1) {
               return `${obj}${objDot}add(${pushed[0]!})`
@@ -6103,8 +6138,14 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         // `v !== undefined && v.length > 0`: the narrowing ternary it is (optional-narrowing.ts), #5078.
         // kotlinc smart-casts a stable subject (a local, a parameter) itself, so only a subject it cannot (a data-class
         // `var` field, a signal) is bound; the operator stays as written otherwise.
-        const narrowing = narrowingLogical(e, _kotlinExprInferCtx, _activePropsParamName, false)
+        const narrowing = narrowingLogical(e, _kotlinExprInferCtx, _activePropsParamName, false, pushEmitWarning)
         if (narrowing !== null && kotlinNeedsNarrowingTernary(narrowing)) return emitKotlinExpr(narrowing, indent)
+        // The operator as written: kotlinc smart-casts the right side, so it is emitted with the subjects unwrapped
+        // too (an argument it passes them to sees `String`, not `String?`).
+        const smart = narrowing === null ? [] : kotlinSmartCastBindings(narrowing)
+        if (smart.length > 0 && withKotlinLocals(smart, () => inferType(e.right, _kotlinExprInferCtx)).kind === 'boolean') {
+          return `${emitKotlinExpr(e.left, indent)} ${e.op} ${withKotlinLocals(smart, () => emitKotlinExpr(e.right, indent))}`
+        }
       }
       if (e.op === '||') {
         const lt = inferType(e.left, _kotlinExprInferCtx)
@@ -6127,6 +6168,12 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
 
       return `${emitKotlinExpr(e.left, indent)} ${e.op} ${emitKotlinExpr(e.right, indent)}`
     case 'ternary': {
+      {
+        // `a !== undefined && b !== undefined ? a > b : false` on subjects kotlinc does not smart-cast: one nested
+        // ternary per test, each narrowing what follows (#5078).
+        const nested = narrowingTernary(e, _kotlinExprInferCtx, _activePropsParamName)
+        if (nested !== null && kotlinNeedsNarrowingTernary(nested)) return emitKotlinExpr(nested, indent)
+      }
       // Kotlin doesn't have a ternary operator; the idiomatic form is an
       // if-expression. The `if` condition must be `Boolean`; JS treats an
       // OPTIONAL as truthy-when-present (`const t = todos.find(...); t ? a : b`)
@@ -11901,7 +11948,6 @@ function emitKotlinArrow(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number):
  * and transforms unrelated fixtures in both orders against a fresh process.
  */
 function resetKotlinEmitState(): void {
-  _kotlinReassignedLists = new Set()
   _enumNames = new Set()
   _enumCasesKotlin = new Map()
   _enumTypingKotlin = undefined
@@ -12051,18 +12097,37 @@ function kotlinSortComparator(receiver: ExprIR, cmp: Extract<ExprIR, { kind: 'ar
   }
   // An INTEGER body is Long (see KOTLIN_INT), which `Comparator`
   // cannot return either — `compareTo(0L)` is its Int sign.
+  // A body the inference cannot type (the elements are object literals no struct names yet, `a.k - b.k`) is still a
+  // JS number: its sign, whatever numeric type kotlinc gives it.
   const cmpBody =
     bodyT.kind === 'number' && bodyT.float === true
       ? `(${body}).compareTo(0.0)`
       : bodyT.kind === 'number'
         ? `(${body}).compareTo(0L)`
-        : body
+        : bodyT.kind === 'unknown'
+          ? `((${body}) as Number).toDouble().compareTo(0.0)`
+          : body
 
   return `Comparator { ${ps} -> ${cmpBody} }`
 }
 
-/** The list locals of the statement lists being emitted that are changed in place AND reassigned (a `MutableList` var). */
-let _kotlinReassignedLists: Set<string> = new Set()
+/**
+ * Whether a body `let` is emitted as a Kotlin `MutableList` (`emitKotlinStatement`): an array literal or a fresh list
+ * that is changed in place. Only such a local lowers an in-place method through the list's own methods.
+ */
+function kotlinLetIsMutableList(s: Extract<StatementIR, { kind: 'let' }>): boolean {
+  if (s.expr.kind === 'array' && s.expr.elements.length === 0) {
+    return (s.mutable === true || s.methodMutated === true) && s.declaredType?.kind === 'array'
+  }
+  if (s.methodMutated !== true) return false
+
+  return s.expr.kind === 'array' || freshArrayCall(s.expr)
+}
+
+/** A `MutableList` local that is assigned a whole new value as well: a `var`. */
+function kotlinListKeyword(s: Extract<StatementIR, { kind: 'let' }>): 'var' | 'val' {
+  return reassignedLists.has(s) ? 'var' : 'val'
+}
 
 /** Calls whose result is discarded (a statement's own expression, a `forEach` callback's expression body). */
 const _discardedKotlin = new WeakSet<ExprIR>()
@@ -12075,15 +12140,17 @@ const _discardedKotlin = new WeakSet<ExprIR>()
  * other place (an element of a list of lists) is named. `undefined` leaves the call to the method arms.
  */
 function emitKotlinInPlace(c: InPlaceCall): string | undefined {
-  const gate = inPlaceGate(c, 'Kotlin', describeAccess)
-  if (gate !== 'go') {
-    if (gate !== 'skip' && gate !== '' && !_emitWarnings.includes(gate)) _emitWarnings.push(gate)
-
-    return undefined
-  }
   const { e, prop } = c
   if (e.callee.kind !== 'member') return undefined
   const receiver = e.callee.object
+  const discarded = _discardedKotlin.has(e) || discardedCalls.has(e)
+  // A list local changes through its own methods (a `MutableList`); a field chain is assigned the changed list, on
+  // a local holding the data class (`kotlinFieldInPlace`).
+  const direct = unparenExpr(receiver).kind === 'identifier'
+  const gate = inPlaceGate(c, 'Kotlin', describeAccess, direct ? kotlinLetIsMutableList : () => true)
+  if (gate === 'copy') warnKotlinCopiedReceiver(e, discarded)
+  else if (gate !== 'go' && gate !== 'skip' && gate !== '' && !_emitWarnings.includes(gate)) _emitWarnings.push(gate)
+  if (gate !== 'go') return undefined
   if (!isInPlaceReceiver(receiver, (x) => inferType(x.object, _kotlinExprInferCtx).kind === 'array')) return undefined
   let args = c.argExprs
   if (prop === 'push' || prop === 'unshift') {
@@ -12091,8 +12158,7 @@ function emitKotlinInPlace(c: InPlaceCall): string | undefined {
     warnPushFit(receiver, e.args, _kotlinExprInferCtx)
     args = e.args.map((a) => emitKotlinExpr(a, c.indent))
   }
-  const discarded = _discardedKotlin.has(e) || e.resultDiscarded === true
-  if (unparenExpr(receiver).kind === 'identifier') {
+  if (direct) {
     // A `MutableList`: its own in-place methods, and `run` for the web's result.
     const lowered = kotlinListInPlaceForm(c, args, receiver)
     if (lowered === undefined) return undefined
@@ -12108,6 +12174,25 @@ function emitKotlinInPlace(c: InPlaceCall): string | undefined {
   }
 
   return kotlinFieldInPlace(c, args, receiver, discarded)
+}
+
+/**
+ * An in-place call whose receiver keeps its copying form (in-place-methods.ts), named where that differs from the
+ * web: `reverse` / `sort` / `fill` (a `sort` statement is the mutating `sortWith`, `emitKotlinStatement`), and a used
+ * `push` / `unshift` result on a body local that is not a `MutableList` (the parse names the other receivers).
+ */
+function warnKotlinCopiedReceiver(e: Extract<ExprIR, { kind: 'call' }>, discarded: boolean): void {
+  if (e.callee.kind !== 'member') return
+  const prop = e.callee.property
+  const root = receiverRootName(e.callee.object)
+  if (root === undefined) return
+  let w: string | undefined
+  if (prop === 'push' || prop === 'unshift') {
+    if (!discarded && (inPlaceLocals.get(e)?.length ?? 0) > 0) w = pushValueWarning(prop, describeAccess(e.callee.object))
+  } else if ((prop === 'reverse' || prop === 'fill' || prop === 'sort') && copyingShape(e, prop) && !(discarded && prop === 'sort')) {
+    w = copiedReceiverWarning(prop, describeAccess(e.callee.object), 'Kotlin', discarded, root === _activePropsParamName)
+  }
+  if (w !== undefined && !_emitWarnings.includes(w)) _emitWarnings.push(w)
 }
 
 /** A `MutableList` local's in-place statement, and the value the web's call gives. */

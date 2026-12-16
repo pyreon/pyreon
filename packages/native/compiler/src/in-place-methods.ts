@@ -1,14 +1,48 @@
 // An array method that changes its receiver (`xs.reverse()`, `xs.push(v)`, `o.items.sort(cmp)`) lowers IN PLACE when
-// the receiver is a place the native code can write: an access chain rooted at a name (`xs`, `o.items`, `rows[i]`).
-// The web changes the one array every holder shares; a copying lowering (`Array(xs.reversed())`) is right only for a
-// receiver no one else holds (`[...xs].reverse()`, `s.split('').reverse()`), and as a statement it did nothing at all
-// (#5160). Who else holds the receiver is `value-alias.ts`'s question: it names every write it cannot prove reaches
-// the only copy, these included (`write-sites.ts`).
+// its receiver is rooted at a local the emitter itself declares writable: a Swift `var`, a Kotlin `MutableList` (a
+// field chain: a Swift `var` struct, a Kotlin local holding a data class). The parse resolves each call's root name
+// to the `let`s it names, scope by scope (`inPlaceLocals`), so a parameter, a loop or callback variable, a component
+// or module constant and a shadowing name never qualify. Every other receiver keeps the copying form it always had
+// (`Array(xs.reversed())`, `xs.sorted(by:)`, `xs.asReversed()`); where that form differs from the web (the web changes
+// the receiver itself, which every holder of it sees) the call is named (`copiedReceiverWarning`). Who else holds a
+// local receiver is `value-alias.ts`'s question: it names every write it cannot prove reaches the only copy, these
+// included (`write-sites.ts`).
 //
 // What each call gives back is the web's as well (#5150): `push` / `unshift` the new length, `pop` / `shift` the
 // removed element (or `undefined`), `reverse` / `sort` / `fill` the array itself.
 
-import type { ExprIR } from './types'
+import { irSideTable } from './source-location'
+import type { ExprIR, StatementIR } from './types'
+
+type LetStatement = Extract<StatementIR, { kind: 'let' }>
+
+/**
+ * Each in-place method call whose receiver is rooted at a name → the `let`s of the function body that name resolves
+ * to (empty: a parameter, a loop or callback variable, a catch binding, or a name declared outside the body). Filled
+ * by the parse's scope walk (`markReassignedLocalsMutable`); the emitters lower in place only through it.
+ */
+export const inPlaceLocals = irSideTable(new WeakMap<ExprIR, readonly LetStatement[]>())
+
+/**
+ * Calls whose result is discarded although they are not a statement of their own: the only statement of a
+ * block-bodied arrow (`() => { xs.reverse() }`), collapsed by the parse to the arrow's expression body.
+ */
+export const discardedCalls = irSideTable(new WeakSet<ExprIR>())
+
+/** List locals changed in place that are ALSO assigned a new value (`xs = xs.concat(ys)`): a Kotlin `var` `MutableList`. */
+export const reassignedLists = irSideTable(new WeakSet<LetStatement>())
+
+/** Each `x = v` statement whose target name resolves to body `let`s → those `let`s (for the Kotlin `MutableList` copy). */
+export const assignedLets = irSideTable(new WeakMap<StatementIR, readonly LetStatement[]>())
+
+/** The name an access chain (`xs`, `o.items`, `rows[i]`) is rooted at. */
+export function receiverRootName(e: ExprIR): string | undefined {
+  let x = e
+  while (x.kind === 'member' || x.kind === 'index' || x.kind === 'paren') x = x.kind === 'paren' ? x.inner : x.object
+
+  return x.kind === 'identifier' ? x.name : undefined
+}
+
 
 /** The in-place methods PMTC lowers on a place receiver (`splice` and `copyWithin` stay named, see unlowered-props.ts). */
 export const IN_PLACE_METHODS: ReadonlySet<string> = new Set(['push', 'unshift', 'pop', 'shift', 'reverse', 'sort', 'fill'])
@@ -62,63 +96,6 @@ export function pushValueWarning(method: string, receiver: string): string {
   )
 }
 
-/**
- * Marks every in-place method call in a component-body constant's initialiser (`const r = xs.reverse()` at component
- * level) as not lowering in place, and returns one warning per call. Natively a component body's constants are
- * re-evaluated on every render and bound immutably, so the write would repeat per render and does not build; the call
- * keeps its copying form and is named.
- */
-export function componentConstInPlaceWarnings(
-  component: string,
-  constName: string,
-  init: ExprIR,
-  forEach: (e: ExprIR, visit: (n: ExprIR) => void) => void,
-): string[] {
-  const out: string[] = []
-  forEach(init, (n) => {
-    if (n.kind !== 'call' || n.callee.kind !== 'member' || !IN_PLACE_METHODS.has(n.callee.property)) return
-    let root: ExprIR = n.callee.object
-    while (root.kind === 'member' || root.kind === 'index' || root.kind === 'paren') root = root.kind === 'paren' ? root.inner : root.object
-    if (root.kind !== 'identifier') return
-    n.notInPlace = true
-    out.push(
-      `Component ${component}: \`.${n.callee.property}(…)\` on \`${root.name}\` in the initialiser of \`${constName}\` ` +
-        `changes the array in place on the web once, but a component body's constants are re-evaluated on every ` +
-        `native render, so it does not lower in place. Do it in onMount or a handler, or copy first ` +
-        `(\`[...${root.name}].${n.callee.property}(…)\`).`,
-    )
-  })
-
-  return out
-}
-
-/**
- * Marks every in-place method call in a function body whose receiver IS one of the function's array parameters (and
- * not a local of the same name) as not lowering in place. A parameter is a `let` on Swift and a read-only `List` on
- * Kotlin, and natively a copy of the caller's array, so the write could not reach the caller anyway: the call keeps
- * its copying form (a value position still gives the web's result), and `value-alias.ts` names the write the caller
- * does not see. A FIELD of a parameter (`o.items.push(x)`) is not marked: a Kotlin data class is shared as on the web,
- * so assigning its `List` field reaches the caller.
- */
-export function markParameterInPlaceCalls(body: unknown, params: ReadonlySet<string>, locals: ReadonlySet<string>): void {
-  if (params.size === 0) return
-  const visit = (node: unknown): void => {
-    if (Array.isArray(node)) {
-      for (const n of node) visit(n)
-      return
-    }
-    if (node === null || typeof node !== 'object') return
-    const n = node as ExprIR
-    if (n.kind === 'call' && n.callee.kind === 'member' && IN_PLACE_METHODS.has(n.callee.property)) {
-      let receiver: ExprIR = n.callee.object
-      while (receiver.kind === 'paren') receiver = receiver.inner
-      if (receiver.kind === 'identifier' && params.has(receiver.name) && !locals.has(receiver.name)) n.notInPlace = true
-    }
-    for (const value of Object.values(node)) visit(value)
-  }
-  visit(body)
-}
-
 /** One in-place method call as an emitter sees it: the call, its method, the emitted receiver and arguments. */
 export interface InPlaceCall {
   readonly e: Extract<ExprIR, { kind: 'call' }>
@@ -136,22 +113,70 @@ export interface InPlaceForm {
 }
 
 /**
- * Whether the call may lower in place, before its receiver is looked at: `'skip'` leaves it to the method arms (not an
- * in-place method, marked `notInPlace`, or a receiver of another kind), and a string is the warning for an optional
- * receiver (`t?.reverse()`), which keeps the copying path. `pop` / `shift` / `unshift` there are named by
- * unlowered-props, so they get no second warning (`''`).
+ * Whether the call lowers in place. `'skip'`: not an in-place method, or a receiver known to be something other than
+ * an array (a `Map`, a string). `'copy'`: its root is not a local the emitter declares writable (`writable` says
+ * whether one `let` is), so the method arms keep their copying form. A string: the warning for an optional receiver
+ * (`t?.reverse()`), which keeps the copying path too; `pop` / `shift` / `unshift` there are named by unlowered-props,
+ * so they get no second warning (`''`). `'go'`: in place, whatever the element type is inferred to be.
  */
-export function inPlaceGate(c: InPlaceCall, target: 'Swift' | 'Kotlin', describe: (e: ExprIR) => string): 'go' | 'skip' | string {
+export function inPlaceGate(
+  c: InPlaceCall,
+  target: 'Swift' | 'Kotlin',
+  describe: (e: ExprIR) => string,
+  writable: (s: LetStatement) => boolean,
+): 'go' | 'copy' | 'skip' | string {
   const { e, prop, recvKind } = c
-  if (e.callee.kind !== 'member' || !IN_PLACE_METHODS.has(prop) || e.notInPlace === true) return 'skip'
+  if (e.callee.kind !== 'member' || !IN_PLACE_METHODS.has(prop)) return 'skip'
+  if (recvKind !== undefined && recvKind !== 'array') return 'skip'
   if (e.callee.optional === true || e.optional === true) {
     const named = prop === 'reverse' || prop === 'sort' || prop === 'fill'
 
     return named ? inPlaceReceiverWarning(prop, describe(e.callee.object), target, 'it is optional (`?.`)') : ''
   }
-  const addsUnknown = recvKind === undefined && (prop === 'push' || prop === 'unshift')
+  const lets = inPlaceLocals.get(e)
 
-  return recvKind === 'array' || addsUnknown ? 'go' : 'skip'
+  return lets !== undefined && lets.length > 0 && lets.every(writable) ? 'go' : 'copy'
+}
+
+/**
+ * `xs.reverse()` / `xs.sort(cmp)` / `xs.fill(v)` on a place that does not lower in place (`inPlaceGate`'s `'copy'`):
+ * the copying form gives the web's result, but the web ALSO changes the receiver, which every holder of it sees. As a
+ * statement the copy is thrown away, so the call does nothing at all.
+ */
+export function copiedReceiverWarning(
+  method: string,
+  receiver: string,
+  target: 'Swift' | 'Kotlin',
+  statement: boolean,
+  isProp: boolean,
+): string {
+  const verb = method === 'reverse' ? 'reverses' : method === 'sort' ? 'sorts' : 'fills'
+  const why = isProp
+    ? `\`${receiver}\` is a prop, which the component cannot change`
+    : `\`${receiver}\` is not rooted at a local array this function declares (a parameter, a loop or callback variable, ` +
+      `a component or module constant is a read-only copy natively)`
+  const effect = statement
+    ? `${target} ${verb} a copy and throws it away, so the statement does nothing`
+    : `${target} ${verb} a copy: the call's result is the web's, but \`${receiver}\` itself (and everything that holds it) ` +
+      `keeps its old contents`
+  const remedy = isProp
+    ? `Copy it first (\`[...${receiver}].${method}(${method === 'reverse' ? '' : '…'})\`) and use the copy.`
+    : `Copy it into a local first (\`const ys = [...${receiver}]\`), change that, and use it.`
+
+  const args = method === 'reverse' ? '' : '…'
+
+  return `\`${receiver}.${method}(${args})\` changes the array in place on the web, but ${why}, so ${effect}. ${remedy}`
+}
+
+/**
+ * Whether `reverse()` / `sort(cmp)` / `fill(v)` has the argument shape the copying form lowers (another shape is
+ * emitted as written and named by the arity check, not by `copiedReceiverWarning`).
+ */
+export function copyingShape(e: Extract<ExprIR, { kind: 'call' }>, method: string): boolean {
+  if (method === 'reverse') return e.args.length === 0
+  if (method === 'fill') return e.args.length === 1
+
+  return method === 'sort' && sortComparator(e) !== undefined
 }
 
 /** The comparator of `xs.sort(cmp)` when it is a two-parameter expression-bodied arrow, the shape that lowers. */

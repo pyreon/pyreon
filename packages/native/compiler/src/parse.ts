@@ -7,8 +7,8 @@
 import { nilLocalsReturned, nilLocalWrites } from './nil-kind'
 import { computedReturnsDisagreeWarning } from './type-unify'
 import { collectViewFunctions, viewFunctionWarning } from './view-functions'
-import { aliasedValueLocalWarnings, isCollectionType } from './value-alias'
-import { allWrites, expressionWrites, statementWrites, writtenRoot } from './write-sites'
+import { aliasedValueLocalWarnings, describeAccess, isCollectionType } from './value-alias'
+import { allWrites, expressionWrites, pushValueUses, statementWrites, writtenRoot } from './write-sites'
 import { collectArrayBindings, collectCollectionBindings, collectReferenceHandles } from './reference-handles'
 import type { WriteSite } from './write-sites'
 import { isDoubleLiteralValue } from './number-literal'
@@ -21,7 +21,7 @@ import { GESTURE_EVENTS, isGestureEventName } from './gesture-events'
 import { THIRD_PARTY_SCHEMA_LIBRARIES } from './verbatim-call-warning'
 import { widenLiteralsInDoubleContexts } from './contextual-double-literals'
 import { forEachExpr } from './expr-walk'
-import { componentConstInPlaceWarnings, markParameterInPlaceCalls } from './in-place-methods'
+import { assignedLets, discardedCalls, IN_PLACE_METHODS, inPlaceLocals, reassignedLists, receiverRootName } from './in-place-methods'
 import { alwaysReturns, liftBlockAccessors } from './block-accessor-lift'
 import { CORE_LOWERED_SURFACE, PLUGIN_OWNED_MODULES } from './plugin-packages'
 import { WEB_ONLY_PACKAGES } from './web-only-packages'
@@ -3252,9 +3252,6 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
         if (decl !== null && decl.kind === 'value' && containsRenderTimeTimer(decl.expr)) {
           droppedStmtWarnings.push(renderTimeTimerWarning(name, decl.name))
         }
-        if (decl !== null && decl.kind === 'value') {
-          droppedStmtWarnings.push(...componentConstInPlaceWarnings(name, decl.name, decl.expr, forEachExpr))
-        }
         // A plain `let` that a CLOSURE reassigns is component state in everything but name. As a value-const it
         // emits an immutable `let`/`val` (Swift: not in scope of the helper func; Kotlin: "val cannot be reassigned"),
         // so it becomes the signal-backed `@State`/`mutableStateOf` it behaves as — reads stay bare identifiers.
@@ -6249,18 +6246,18 @@ function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx): StatementIR[] {
   markMethodMutatedLocals(out)
   // Judged once per function or handler body (a nested block's writes reach locals of the body around it).
   const bodyLevel = (ctx.statementBlockDepth ?? 0) <= 1
-  if (bodyLevel && ctx.blockParams !== undefined) {
-    // A local of the same name anywhere in the body (a nested block's included) keeps the in-place lowering.
-    const locals = new Set<string>()
-    const collectLets = (node: unknown): void => {
-      if (Array.isArray(node)) for (const n of node) collectLets(n)
-      else if (node !== null && typeof node === 'object') {
-        if ((node as StatementIR).kind === 'let') locals.add((node as LetStatement).name)
-        for (const v of Object.values(node)) collectLets(v)
-      }
-    }
-    collectLets(out)
-    markParameterInPlaceCalls(out, ctx.blockParams, locals)
+  // A `push` / `unshift` whose result is used on a receiver no body local roots (a parameter, a prop, a constant): it
+  // keeps the plain `append` / `add`, whose result is not the web's new length. One rooted at a local lowers in place
+  // with the web's result (in-place-methods.ts; Kotlin names a local that is not a `MutableList` itself).
+  for (const call of bodyLevel ? pushValueUses(out) : []) {
+    if ((inPlaceLocals.get(call)?.length ?? 0) > 0) continue
+    const method = call.kind === 'call' && call.callee.kind === 'member' ? String(call.callee.property) : 'push'
+    const receiver = call.kind === 'call' && call.callee.kind === 'member' ? describeAccess(call.callee.object) : '…'
+    const message =
+      `${ctx.filename ?? 'input.tsx'}: The result of \`${receiver}.${method}(…)\` is used as a value. On the web it is the array's new ` +
+      `length; Swift's \`append\` returns nothing and Kotlin's \`add\` returns \`true\`, so it does not lower. Call ` +
+      `\`.${method}(…)\` as its own statement and read \`.length\` after it.`
+    if (!ctx.warnings.includes(message)) ctx.warnings.push(message)
   }
   for (const w of bodyLevel ? aliasedValueLocalWarnings(out, {
           params: ctx.blockParams ?? new Set(),
@@ -6320,18 +6317,13 @@ function markMethodMutatedLocals(stmts: StatementIR[]): void {
   // (`xs[0] = v`, `xs[0]++`), anywhere in the body, closures included (the same write list as the `var` decision).
   // Every in-place method (`reverse` / `sort` / `fill` as well: they change the list itself, #5160).
   const names = new Set<string>()
-  const reassigned = new Set<string>()
   for (const w of allWrites(stmts)) {
     const t = w.target
     if (w.kind === 'mutator' && w.collection !== true && t.kind === 'identifier') names.add(t.name)
-    if (w.kind === 'assign' && t.kind === 'identifier') reassigned.add(t.name)
     if (w.kind !== 'mutator' && t.kind === 'index' && t.object.kind === 'identifier') names.add(t.object.name)
   }
   for (const st of stmts) {
-    if (st.kind === 'let' && names.has(st.name)) {
-      st.methodMutated = true
-      if (reassigned.has(st.name)) st.reassigned = true
-    }
+    if (st.kind === 'let' && names.has(st.name)) st.methodMutated = true
   }
 }
 
@@ -6422,6 +6414,7 @@ function markReassignedLocalsMutable(stmts: StatementIR[]): void {
     }
     if (n === null || typeof n !== 'object') return
     const node = n as Record<string, unknown> & { kind?: string }
+    recordInPlaceRoot(node as unknown as ExprIR)
     if (node.kind === 'arrow') {
       const arrow = node as unknown as Extract<ExprIR, { kind: 'arrow' }>
       arrowDepth++
@@ -6442,7 +6435,21 @@ function markReassignedLocalsMutable(stmts: StatementIR[]): void {
   }
   // What a plain `x = v` writes, and whether `return x` reads the binding: the evidence an un-annotated
   // `let x = undefined` is typed from (#5077).
+  // `xs.reverse()` / `o.items.push(v)`: the `let`s its root names here, the only receivers that lower in place
+  // (in-place-methods.ts). A nested block is walked again from each enclosing body, the outermost last, so the entry
+  // that stays is resolved against the whole function body.
+  const recordInPlaceRoot = (x: ExprIR): void => {
+    if (x.kind !== 'call' || x.callee.kind !== 'member' || !IN_PLACE_METHODS.has(x.callee.property)) return
+    const root = receiverRootName(x.callee.object)
+    inPlaceLocals.set(x, root === undefined ? [] : resolve(root))
+  }
   const recordNilEvidence = (s: StatementIR): void => {
+    // `xs = ys` on a list local changed in place: a Kotlin `var` `MutableList`, assigned a mutable copy.
+    if (s.kind === 'assign' && s.op === '=' && s.target.kind === 'identifier') {
+      const lets = resolve(s.target.name)
+      assignedLets.set(s, lets)
+      for (const d of lets) reassignedLists.add(d)
+    }
     // A block re-walks its nested blocks (each was already walked when it was parsed), so record a value once.
     if (s.kind === 'assign' && s.op === '=' && s.target.kind === 'identifier') {
       for (const d of resolve(s.target.name)) {
@@ -8122,7 +8129,7 @@ function parseExpr(node: AnyNode, ctx: ParseCtx): ExprIR {
 
           const collapsed = parseExpr(inner, ctx)
           // `{ xs.reverse() }` discards the call's result; the collapsed `() => xs.reverse()` would return it.
-          if (only.type === 'ExpressionStatement' && collapsed.kind === 'call') collapsed.resultDiscarded = true
+          if (only.type === 'ExpressionStatement' && collapsed.kind === 'call') discardedCalls.add(collapsed)
 
           return {
             kind: 'arrow',
