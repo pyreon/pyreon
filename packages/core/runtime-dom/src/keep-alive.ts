@@ -1,7 +1,7 @@
 import type { Props, VNodeChild } from '@pyreon/core'
 import { createRef, h, nativeCompat, onMount } from '@pyreon/core'
 import { effect, runUntracked } from '@pyreon/reactivity'
-import { _ownerTeardown } from '@pyreon/reactivity/internal'
+import { _ot } from '@pyreon/reactivity/internal'
 import { mountOwned } from './mount'
 
 export interface KeepAliveProps extends Props {
@@ -71,7 +71,7 @@ function KeepAlive(props: KeepAliveProps): VNodeChild {
       e.dispose()
       // This cleanup runs as an `onMount` cleanup (user code), but removing
       // the kept children is the framework's own teardown of what it mounted.
-      if (childCleanup) _ownerTeardown(childCleanup)
+      if (childCleanup) _ot(childCleanup)
     }
   })
 

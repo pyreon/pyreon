@@ -6,7 +6,7 @@
  * `user() !== null` and a binding inside it that reads `user()!.email`. The
  * flush order is unchanged: when the boundary's test reads a module-level
  * computed, the binding runs first and throws on the null. The flush goes on,
- * the boundary removes the binding in its teardown (`_ownerTeardown`), and the
+ * the boundary removes the binding in its teardown (`_ot`), and the
  * error of a watcher its owner removed in the same flush is dropped. Before,
  * the write threw and left the stale `<p>` in the DOM.
  *

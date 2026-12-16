@@ -1,4 +1,4 @@
-import { _ownerDepth } from './batch'
+import { _od } from './batch'
 import { _enterCleanupFrame, _errorHandler, _exitCleanupFrame } from './effect'
 import { _rdSetOwnerReader } from './reactive-devtools'
 export class EffectScope {
@@ -104,7 +104,13 @@ export class EffectScope {
     } finally {
       _sc.s = prev
       const collected = _exitCleanupFrame(token)
-      if (collected !== null) for (const c of collected) this.add(c)
+      if (collected !== null) {
+        for (const c of collected) {
+          // User code (see `stop`).
+          ;(c as { _u?: 1 })._u = 1
+          this.add(c)
+        }
+      }
     }
   }
 
@@ -148,23 +154,22 @@ export class EffectScope {
       // `runInScope` callback's): one that throws is reported like any effect
       // error and never stops the rest of the scope's teardown — nor the
       // component unmount around it, which left a `<For>` row on screen.
-      // What a scope's entries run is user code (cleanups, effects'
-      // cleanups): what it disposes does not count as removed by an owner.
-      // (A framework disposer, tagged `_fw`, keeps the depth it was called in.)
-      const depth = _ownerDepth(0)
-      try {
-        for (const e of this._effects) {
-          _ownerDepth((e as { _fw?: 1 })._fw ? depth : 0)
-          try {
-            if (typeof e === 'function') e()
-            else e.dispose()
-          } catch (err) {
-            _errorHandler(err)
-          }
+      // User code run here (a collected `onCleanup`, tagged `_u`; an effect's
+      // or computed's own teardown) runs at depth 0: what it disposes does not
+      // count as removed by an owner. A framework disposer (a render binding's,
+      // a mount's) keeps the depth it was called in.
+      const depth = _od(0)
+      for (const e of this._effects) {
+        _od(typeof e === 'function' && !(e as { _u?: 1 })._u ? depth : 0)
+        try {
+          if (typeof e === 'function') e()
+          else e.dispose()
+        } catch (err) {
+          _errorHandler(err)
         }
-      } finally {
-        _ownerDepth(depth)
       }
+      // (Every entry's throw is caught above: no `finally` needed.)
+      _od(depth)
     }
     this._effects = null
     this._updateHooks = null

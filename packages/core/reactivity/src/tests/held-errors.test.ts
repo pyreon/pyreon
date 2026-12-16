@@ -13,7 +13,7 @@ import { cpSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { _ownerTeardown } from '../batch'
+import { _ot } from '../batch'
 import { computed } from '../computed'
 import { effect, renderEffect, setErrorHandler } from '../effect'
 import { signal } from '../signal'
@@ -119,7 +119,7 @@ describe('two loaded copies of the package', () => {
     })
     const sa = signal(0)
     renderEffect(() => {
-      if (sa() === 1) _ownerTeardown(() => disposeB())
+      if (sa() === 1) _ot(() => disposeB())
     })
     B.renderEffect(() => {
       if (sb() === 1) sa.set(1)

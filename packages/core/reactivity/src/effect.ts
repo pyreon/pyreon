@@ -815,8 +815,6 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
     if (_of.d > 0) _of.l.push(dispose)
   } else {
     // Auto-register with scope so render effects are disposed during teardown
-    // Framework disposal, not user code (see `_ownerDepth` in scope.stop).
-    ;(dispose as { _fw?: 1 })._fw = 1
     _ownerScope()?.add(dispose)
   }
 

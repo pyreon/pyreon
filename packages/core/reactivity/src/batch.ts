@@ -43,7 +43,7 @@ interface BatchState {
   r: boolean
   /** Current inline recursion depth of `propagateLazyDirty`. */
   c: number
-  /** Depth of owner teardowns running now (see `_ownerTeardown`). */
+  /** Depth of owner teardowns running now (see `_ot`). */
   o: number
 }
 const _b: BatchState = {
@@ -317,13 +317,24 @@ function settle(): void {
  * disposes in a teardown counts as removed by its owner, never what user code
  * disposes there (a root it stops, a subscription it drops).
  */
-export function _ownerDepth(d: number): number {
+export function _od(d: number): number {
   const prev = _b.o
   _b.o = d
   return prev
 }
 
-export function _ownerTeardown<T>(fn: () => T): T {
+/** @internal Run user teardown code `fn(arg)` at owner-teardown depth 0 (see `_od`). */
+export function _ud<A>(fn: (arg: A) => unknown, arg: A): void {
+  const depth = _b.o
+  _b.o = 0
+  try {
+    fn(arg)
+  } finally {
+    _b.o = depth
+  }
+}
+
+export function _ot<T>(fn: () => T): T {
   _b.o++
   try {
     return runUntracked(fn)

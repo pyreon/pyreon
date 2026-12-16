@@ -54,7 +54,7 @@ import {
   _captureRun,
   _frameReads,
   _releaseRun,
-  _ownerTeardown,
+  _ot,
 } from '@pyreon/reactivity/internal'
 import { setupDelegation } from './delegate'
 import { guardTeardown, releaseRef } from './teardown'
@@ -110,11 +110,7 @@ if (process.env.NODE_ENV !== 'production') _devScopeIds = new WeakMap()
  * a mount made inside a template bind hands its cleanup to the scope.
  */
 export function ownByScope(cleanup: () => void): void {
-  if (cleanup !== noop && cleanup !== _noopDispose) {
-    // The framework's own disposal (see `_ownerDepth` in reactivity's scope.stop).
-    ;(cleanup as { _fw?: 1 })._fw = 1
-    _currentScope()?.add(cleanup)
-  }
+  if (cleanup !== noop && cleanup !== _noopDispose) _currentScope()?.add(cleanup)
 }
 
 /**
@@ -1197,7 +1193,7 @@ export function createPolyTextCore(
       const myGen = ++applyGen
       if (isPolyTextish(v)) {
         if (mode === 'sub') {
-          _ownerTeardown(subCleanup)
+          _ot(subCleanup)
           subCleanup = noop
           // Restore the text node at the marker's LIVE position.
           const p = marker!.parentNode ?? parentAtSetup
@@ -1223,7 +1219,7 @@ export function createPolyTextCore(
         // cannot run the same cleanup a second time.
         const previous = subCleanup
         subCleanup = noop
-        _ownerTeardown(previous)
+        _ot(previous)
       }
       const liveParent = marker!.parentNode ?? parentAtSetup
       // `mountOwned`: this mount can run at SETUP time (a signal that ALREADY

@@ -5,13 +5,13 @@
  * reads `user()!.email`. `user.set(null)` reaches both, and when the binding
  * runs first it throws on the null just before the boundary removes it. The
  * order is not changed; since the flush goes on after a throw, the error is
- * held with the watcher that threw, and an owner teardown (`_ownerTeardown`,
+ * held with the watcher that threw, and an owner teardown (`_ot`,
  * which runtime-dom's boundaries run their unmount in) that disposes that
  * watcher drops it. Anything else that disposes a watcher (itself, user code
  * stopping a scope, a sibling) leaves its error to be reported as usual.
  */
 import { afterEach, describe, expect, it } from 'vitest'
-import { _ownerDepth, _ownerTeardown, batch } from '../batch'
+import { _od, _ot, batch } from '../batch'
 import { _bind, effect, renderEffect, setErrorHandler } from '../effect'
 import { effectScope } from '../scope'
 import { signal } from '../signal'
@@ -36,7 +36,7 @@ function boundary(user: ReturnType<typeof signal<User>>, mountChild: () => () =>
     if (!on && unmount) {
       const u = unmount
       unmount = null
-      _ownerTeardown(u)
+      _ot(u)
     } else if (on && !unmount) unmount = mountChild()
   })
 }
@@ -118,13 +118,13 @@ describe('an error from a watcher disposed for any other reason is still reporte
     })
     renderEffect(() => {
       if (!show()) {
-        _ownerTeardown(() => {
+        _ot(() => {
           // what the teardown runs as USER code (an onUnmount, a ref release)
-          const depth = _ownerDepth(0)
+          const depth = _od(0)
           try {
             dispose()
           } finally {
-            _ownerDepth(depth)
+            _od(depth)
           }
         })
       }

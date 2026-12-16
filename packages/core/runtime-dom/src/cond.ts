@@ -4,7 +4,7 @@ import { batch, runUntracked } from '@pyreon/reactivity'
 import {
   _effectOwned,
   _frameReads,
-  _ownerTeardown,
+  _ot,
   _rdDropBinding,
   _rdLabelBinding,
   _rdLabelDirect,
@@ -188,7 +188,7 @@ export function _cond(
     // inside this one under the batch contract, and the mount and the slot
     // hydrator report a user-code throw instead of letting it escape.)
     key = k
-    if (cl) _ownerTeardown(cl)
+    if (cl) _ot(cl)
     // OBTAIN the arm: adopt the server nodes (the first hydrated run: the
     // value goes to the slot hydrator as an accessor that reads NOTHING, so
     // adoption and divergence reports are exactly `_mountSlot`'s, #4582 in
