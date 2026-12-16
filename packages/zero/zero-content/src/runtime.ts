@@ -172,9 +172,14 @@ async function loadEntries(collection: CollectionRuntime<unknown>): Promise<Coll
 export interface GetCollectionOptions<TData = Record<string, unknown>> {
   includeDrafts?: boolean
   /**
-   * The SSR request (a loader's `request`). When it is in verified preview
-   * mode (`previewMiddleware` from `@pyreon/zero/preview`), drafts are
-   * included even in production. An explicit `includeDrafts` still wins.
+   * The SSR request. When it is in verified preview mode (`previewMiddleware`
+   * from `@pyreon/zero/preview`), drafts are included even in production. An
+   * explicit `includeDrafts` still wins.
+   *
+   * In a loader, pass the loader's context itself as the options
+   * (`getCollection('blog', ctx)`): preview is then checked without reading
+   * `ctx.request`, so the page stays ISR-cached for everyone else. Passing
+   * `{ request }` works too, but reading `request` makes the page per-visitor.
    */
   request?: Request | undefined
   filter?: (entry: CollectionEntry<TData>) => boolean
@@ -206,7 +211,9 @@ export async function getCollection(
   // shows them so authors preview their work-in-progress freely.
   const includeDrafts =
     options?.includeDrafts
-    ?? (isPreview(options?.request) ? true : undefined)
+    // The options object itself, never `options.request`: a loader context
+    // passed as the options is asked without reading its request (#5132).
+    ?? (isPreview(options) ? true : undefined)
     ?? (typeof process !== 'undefined'
       ? process.env['NODE_ENV'] !== 'production'
       : true)

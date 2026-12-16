@@ -11,6 +11,7 @@ import { createServer, type ViteDevServer } from "vite";
 import { testCacheDir } from "../vite-test-cache";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { actionId } from "../../actions-transform";
+import { createSigner } from "../../utils/signed-cookie";
 import { zeroPlugin } from "../../vite-plugin";
 import { DEV_SERVER_BOOT_TIMEOUT_MS, DEV_SERVER_TEST_TIMEOUT_MS, devFetch } from "./dev-server-budget";
 
@@ -254,5 +255,75 @@ describe("zero dev runs the production request pipeline", { timeout: DEV_SERVER_
 		});
 		expect(res.status).toBe(201);
 		expect(await res.text()).toBe("echoed");
+	});
+
+	// #5173: the loader's `request` is not the Request the pipeline's
+	// middleware keyed the session by (dev builds its own for the page render,
+	// the data endpoint one for the page URL). Both must find the session, and
+	// the loader's session write must reach the visitor.
+	const SESSION_SECRET = "dev-pipeline-fixture-session-secret-0123456789";
+	const sessionCookie = async (data: Record<string, unknown>) =>
+		`pyreon_session=${await createSigner([SESSION_SECRET], "pyreon-session").sign(data, 3600)}`;
+	const sessionSent = async (res: Response) => {
+		const set = res.headers.getSetCookie().filter((c) => c.startsWith("pyreon_session="));
+		expect(set).toHaveLength(1);
+		return createSigner([SESSION_SECRET], "pyreon-session").verify(set[0]!.slice("pyreon_session=".length).split(";")[0]!);
+	};
+
+	it("a page load's loader reads the session by its request, and its write goes out (#5173)", async () => {
+		const res = await devFetch(`${baseUrl}/visitor`, "page reading the session", {
+			observe: state,
+			headers: { accept: "text/html", cookie: await sessionCookie({ userId: "u1" }) },
+		});
+		expect(res.status).toBe(200);
+		expect(await res.text()).toContain("user:u1");
+		expect(await sessionSent(res)).toEqual({ userId: "u1", visits: 1 });
+	});
+
+	it("a sign-in action called from the client sends its session, with the middleware's headers (#5176)", async () => {
+		await devFetch(`${baseUrl}/`, "home (registers the action)", { observe: state, headers: { accept: "text/html" } });
+		const id = actionId("src/routes/index.ts", "signIn");
+		const res = await devFetch(`${baseUrl}/_zero/actions/${id}`, "sign-in action call", {
+			observe: state,
+			method: "POST",
+			headers: { "content-type": "application/json", accept: "application/json", "x-zero-action": "1" },
+			body: "{}",
+		});
+		expect(res.status).toBe(200);
+		expect(await sessionSent(res)).toEqual({ userId: "u2" });
+		expect(res.headers.get("x-entry-mw")).toBe("1");
+		expect(res.headers.get("cache-control")).toBe("private, no-store");
+	});
+
+	it("a middleware's own answer carries the session an earlier middleware rotated (#5176)", async () => {
+		const id = actionId("src/routes/index.ts", "echo");
+		const res = await devFetch(`${baseUrl}/_zero/actions/${id}`, "gated action call after a rotation", {
+			observe: state,
+			method: "POST",
+			headers: { "content-type": "application/json", "x-block": "1", "x-rotate": "1", cookie: await sessionCookie({ userId: "u1" }) },
+			body: "{}",
+		});
+		expect(res.status).toBe(403);
+		expect(await sessionSent(res)).toEqual({ userId: "u1", rotated: 1 });
+	});
+
+	it("a loader that writes the session and redirects sends the session (#5176)", async () => {
+		const res = await devFetch(`${baseUrl}/visitor?then-redirect`, "page loader redirect after a write", {
+			observe: state,
+			redirect: "manual",
+			headers: { accept: "text/html", cookie: await sessionCookie({ userId: "u1" }) },
+		});
+		expect([301, 302, 303, 307, 308]).toContain(res.status);
+		expect(await sessionSent(res)).toEqual({ userId: "u1", visits: 1 });
+	});
+
+	it("a data request's loader reads the session by its request, and its write goes out (#5173)", async () => {
+		const res = await devFetch(`${baseUrl}/_pyreon/data?path=/visitor`, "data request reading the session", {
+			observe: state,
+			headers: { cookie: await sessionCookie({ userId: "u1" }) },
+		});
+		expect(res.status).toBe(200);
+		expect(JSON.stringify(await res.json())).toContain('"user":"u1"');
+		expect(await sessionSent(res)).toEqual({ userId: "u1", visits: 1 });
 	});
 });

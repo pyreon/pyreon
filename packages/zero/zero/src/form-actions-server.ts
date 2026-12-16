@@ -16,7 +16,7 @@
  *
  * @internal
  */
-import { _registerFrameworkLocal } from '@pyreon/server/internal'
+import { _registerFrameworkLocal, _withRequestCookies } from '@pyreon/server/internal'
 import type { RouteRecord } from '@pyreon/router'
 import { safeRedirectLocation } from '@pyreon/router'
 import type { Middleware } from '@pyreon/server'
@@ -34,6 +34,7 @@ import {
 import type { ActionSnapshot } from './form'
 import { _setActionSnapshotReader, ACTION_QUERY_PARAM } from './form'
 import { warmRouteModules } from './server-islands-middleware'
+import { _linkVisitorRequest } from './visitor-request'
 
 /** `ctx.locals` key the generated route-middleware sets to the matched route's `action`. */
 export const ROUTE_ACTION_LOCAL = 'zero:routeAction'
@@ -83,7 +84,12 @@ export function createActionRerenderMiddleware(): Middleware {
     const state = readCarriedActionState(ctx.req)
     if (!state) return
     Object.assign(ctx.locals, state.locals)
-    state.headers.forEach((value, key) => ctx.headers.set(key, value))
+    // Every `Set-Cookie` value: `set` per entry kept only the last one.
+    state.headers.forEach((value, key) => {
+      if (key.toLowerCase() !== 'set-cookie') ctx.headers.set(key, value)
+    })
+    ctx.headers.delete('set-cookie')
+    for (const cookie of state.headers.getSetCookie()) ctx.headers.append('set-cookie', cookie)
   }
 }
 
@@ -138,6 +144,7 @@ export function createFormActionMiddleware(opts: FormActionMiddlewareOptions): M
             'Wrap it: `export const action = defineAction(async (ctx) => { … })` — that is also what keeps ' +
             'its handler out of the client bundle.',
         )
+
         return text(500, 'Internal Server Error')
       }
       id = routeAction.actionId
@@ -198,15 +205,32 @@ export function createFormActionMiddleware(opts: FormActionMiddlewareOptions): M
     headers.delete('content-type')
     headers.delete('content-length')
     const getReq = new Request(getUrl, { method: 'GET', headers })
-    carried.set(getReq, { snapshot, locals: { ...ctx.locals }, headers: new Headers(ctx.headers) })
+    // The same visitor: the page's loaders find the session and the preview
+    // mark the POST's middleware keyed by `ctx.req` (#5173).
+    _linkVisitorRequest(getReq, ctx.req)
+    const carriedHeaders = new Headers(ctx.headers)
+    carried.set(getReq, { snapshot, locals: { ...ctx.locals }, headers: carriedHeaders })
 
     const page = await opts.render(getReq)
     const outHeaders = new Headers(page.headers)
+    // Cookies written WHILE the page rendered (a loader's `session.set()`)
+    // land on the POST's headers, after the copy the re-render started from.
+    // The answer keeps only the cookies the re-render added itself; the
+    // POST's final ones are added once by the server (#5176), and an added
+    // one wins for its name, domain and path.
+    const before = new Set(carriedHeaders.getSetCookie())
+    const added = page.headers.getSetCookie().filter((cookie) => !before.has(cookie))
+    outHeaders.delete('set-cookie')
+    for (const cookie of added) outHeaders.append('set-cookie', cookie)
     // A result page is per-submission: never cache it anywhere.
     outHeaders.set('Cache-Control', 'no-store')
-    return new Response(page.body, {
-      status: page.status === 200 ? snapshot.status : page.status,
-      headers: outHeaders,
-    })
+
+    return _withRequestCookies(
+      new Response(page.body, {
+        status: page.status === 200 ? snapshot.status : page.status,
+        headers: outHeaders,
+      }),
+      ctx.headers,
+    )
   }
 }

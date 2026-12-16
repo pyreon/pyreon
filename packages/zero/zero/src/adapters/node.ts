@@ -311,8 +311,12 @@ const server = createServer(async (req, res) => {
       return
     }
 
+    // Every Set-Cookie value, as an array: copying the headers into an object
+    // one entry at a time kept only the last cookie (#5176).
     const responseHeaders = {}
-    response.headers.forEach((v, k) => { responseHeaders[k] = v })
+    response.headers.forEach((v, k) => { if (k !== "set-cookie") responseHeaders[k] = v })
+    const cookies = response.headers.getSetCookie()
+    if (cookies.length > 0) responseHeaders["set-cookie"] = cookies
     res.writeHead(response.status, responseHeaders)
 
     // Pipe the Response body stream directly to res instead of buffering

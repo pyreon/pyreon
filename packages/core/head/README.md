@@ -103,10 +103,12 @@ Tags with the same `key` replace each other — innermost component wins.
 | Tag                  | Key generation                                   |
 | -------------------- | ------------------------------------------------ |
 | `title`              | always `'title'`                                 |
-| `meta`               | `key` → `meta:` + `name` / `property` (+ `media`) → index |
-| `link`               | `key` → `href + rel` → `rel` → index             |
+| `meta`               | `key` → `meta:` + `name` / `property` / `http-equiv` / `itemprop` (+ `media`) → index |
+| `link`               | `key` → `rel + href + hreflang + type + media + sizes` → `rel` → index; `canonical` → `rel` |
 | `script`             | `key` → `script:` + `src` → index                |
 | `style` / `noscript` | `key` → index                                    |
+
+Two links are one tag only when `rel`, `href` and every set `hreflang` / `type` / `media` / `sizes` are equal, so `en-US` and `x-default` alternates on one URL, RSS and Atom feeds on one href, and icons in two sizes are all kept. `canonical` is one per page: a page's replaces its layout's whatever the href.
 
 An index key is per `useHead` call: two components' first inline scripts are both `script-0`, so the later one replaces the earlier. Give each its own `key` to keep both (`script: [{ key: 'consent', children: '…' }]`). The key is scoped to its tag kind and never written out as an attribute. Derived keys name their kind too, so a meta named `title` never replaces `<title>`. `jsonLd` is one block per page; for several, use keyed `script` entries with `type: 'application/ld+json'`.
 

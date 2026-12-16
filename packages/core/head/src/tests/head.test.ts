@@ -1463,7 +1463,7 @@ describe('serializeHead', () => {
     expect(head).toContain('<title>T</title>')
     expect(head).toContain('<meta name="description" content="d" data-pyreon-head="meta:description" />')
     expect(head).toContain(
-      '<link rel="canonical" href="/c" data-pyreon-head="link-canonical-/c" />',
+      '<link rel="canonical" href="/c" data-pyreon-head="link-canonical" />',
     )
     expect(head).toContain('data-pyreon-head="jsonld">')
     expect(serializeHead([{ tag: 'meta', key: 'a"b<', props: { name: 'x' } }])).toBe(

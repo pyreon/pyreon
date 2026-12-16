@@ -15,7 +15,7 @@ import {
 } from '@pyreon/core'
 import { computed, isClient, signal } from '@pyreon/reactivity'
 import { announceRouteChange } from './announcer'
-import { createLoaderDataCell, LoaderDataContext, type LoaderDataCell, prefetchLoaderData } from './loader'
+import { createLoaderDataCell, LoaderDataContext, type LoaderDataCell, prefetchChain } from './loader'
 import { _setDefaultChromeLayout, sameParams } from './match'
 import { getActiveRouter, isLazy, RouterContext, RouterTabContext, setActiveRouter } from './router'
 import type { LazyComponent, NavigateOptions, ResolvedRoute, RouteRecord, Router, RouterInstance } from './types'
@@ -722,7 +722,7 @@ function prefetchRoute(router: RouterInstance, path: string): void {
     set.delete(first)
   }
   set.add(path)
-  prefetchLoaderData(router, path).catch(() => {
+  prefetchChain(router, path).catch(() => {
     // Silently ignore — prefetch is best-effort
     set?.delete(path)
   })

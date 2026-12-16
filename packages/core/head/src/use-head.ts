@@ -47,7 +47,11 @@ function buildEntry(o: UseHeadInput): HeadEntry {
   // out so it is never written out.
   const metaUses = new Map<string, number>()
   o.meta?.forEach((m, i) => {
-    const named = m.name ?? m.property
+    // A meta without a name/property is keyed by the header or item it
+    // declares (`http-equiv`, `itemprop`). A position key made a layout's
+    // `charset` (meta-0) and a page's first `http-equiv` (also meta-0) one
+    // tag, so the page's replaced the layout's charset.
+    const named = m.name ?? m.property ?? m['http-equiv'] ?? m.itemprop
     const base =
       named === undefined ? `meta-${i}` : `meta:${m.media !== undefined ? `${named}|${m.media}` : named}`
     const n = metaUses.get(base) ?? 0
@@ -61,9 +65,19 @@ function buildEntry(o: UseHeadInput): HeadEntry {
   o.link?.forEach((l, i) => {
     tags.push({
       tag: 'link',
+      // `rel` + `href` + every attribute that makes two links to one URL mean
+      // different things: an alternate's language (`x-default` and `en-US`
+      // often share a URL), a feed's format (RSS and Atom), an icon's `sizes`,
+      // a `media` condition. Two links are one tag only when all are equal, so
+      // a page still replaces its layout's identical link. `canonical` is one
+      // per page whatever its href: a page's replaces its layout's.
       key:
         explicitKey('link', l.key) ??
-        (l.href ? `link-${l.rel || ''}-${l.href}` : l.rel ? `link-${l.rel}` : `link-${i}`),
+        (l.href && l.rel !== 'canonical'
+          ? ['link', l.rel, l.href, l.hreflang, l.type, l.media, l.sizes].join('|')
+          : l.rel
+            ? `link-${l.rel}`
+            : `link-${i}`),
       props: toProps(l as Record<string, string | undefined>),
     })
   })

@@ -5,6 +5,7 @@
     "@pyreon/router",
     "@pyreon/head",
     "@pyreon/server",
+    "@pyreon/store",
     "@pyreon/flow",
     "@pyreon/code",
     "@pyreon/rich-text",

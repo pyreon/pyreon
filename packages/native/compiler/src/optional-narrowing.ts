@@ -24,7 +24,7 @@
  */
 
 import { exprReferencesIdent, substituteMatching } from './expr-utils'
-import { inferType, sameOptionalBase, typeIsOptional, unwrapOptionalType } from './infer-type'
+import { inferType, sameOptionalBase, typeIsFunctionOrOptionalFunction, typeIsOptional, unwrapOptionalType } from './infer-type'
 import type { InferenceCtx } from './infer-type'
 import type { ExprIR, StatementIR, TypeIR } from './types'
 
@@ -56,15 +56,22 @@ function unparen(e: ExprIR): ExprIR {
  * binding it once is the same as reading it again: an identifier, a
  * zero-argument signal / computed read, or a member chain over those (optional
  * links allowed). A call with arguments (`items().find(…)`) or an index read
- * is not one: re-reading it is not the same expression.
+ * is not one: re-reading it is not the same expression. Neither is a call of a
+ * FUNCTION value (`next()` on a `next: () => T | undefined` parameter, #5161):
+ * each call may give another value, and the web calls it every time it is read
+ * (pass `ctx` to tell one from a signal read).
  */
-export function isNarrowablePath(e: ExprIR, propsParamName: string | undefined): boolean {
+export function isNarrowablePath(e: ExprIR, propsParamName: string | undefined, ctx?: InferenceCtx): boolean {
   const x = unparen(e)
   if (x.kind === 'identifier') return x.name !== 'undefined' && x.name !== propsParamName
-  if (x.kind === 'call') return x.args.length === 0 && x.callee.kind === 'identifier'
+  if (x.kind === 'call') {
+    if (x.args.length !== 0 || x.callee.kind !== 'identifier') return false
+
+    return ctx === undefined || !typeIsFunctionOrOptionalFunction(ctx.locals.get(x.callee.name))
+  }
   if (x.kind === 'member') {
     if (x.object.kind === 'identifier' && x.object.name === propsParamName) return true
-    return isNarrowablePath(x.object, propsParamName)
+    return isNarrowablePath(x.object, propsParamName, ctx)
   }
   return false
 }
@@ -119,7 +126,7 @@ export function unnarrowableSubject(
   propsParamName: string | undefined,
 ): ExprIR | null {
   const n = analyzeCond(cond, ctx, propsParamName, false)
-  if (n === null || isNarrowablePath(n.subject, propsParamName)) return null
+  if (n === null || isNarrowablePath(n.subject, propsParamName, ctx)) return null
   // Structural equality over the whole IR (a `.find` carries an arrow, which
   // the path comparison does not descend into).
   const key = JSON.stringify(n.subject)
@@ -146,7 +153,7 @@ function analyzeCond(
   const c = unparen(cond)
   const make = (subject: ExprIR, presentWhenTrue: boolean, truthiness: boolean): Narrowing | null => {
     const s = unparen(subject)
-    if (requirePath && !isNarrowablePath(s, propsParamName)) return null
+    if (requirePath && !isNarrowablePath(s, propsParamName, ctx)) return null
     if (s.kind === 'literal') return null
     const t = inferType(s, ctx)
     if (!typeIsOptional(t)) return null

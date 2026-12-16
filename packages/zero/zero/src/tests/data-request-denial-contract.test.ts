@@ -257,7 +257,7 @@ describe('a lazy validator chunk that fails on the server fails closed', () => {
       server(probe, string, { validator: broken }, (e) => void seen.push(e))(new Request(dataUrl('/lazy?page=%s'))),
     )
     expect(res.status).toBe(500)
-    expect(res.headers.get('Cache-Control')).toBe('no-store')
+    expect(res.headers.get('Cache-Control')).toBe('private, no-store')
     expect(await res.json()).toEqual({ error: 'route preparation failed', failed: 'preparation' })
     expect(probe.guardSaw).toEqual([])
     expect(probe.loaders).toBe(0)
@@ -323,7 +323,7 @@ describe('a throwing guard behind a lazy validator fails closed', () => {
     const res = await server(probe, string, { guard: throwing })(new Request(dataUrl('/lazy?page=7')))
     const text = await res.text()
     expect(res.status).toBe(500)
-    expect(res.headers.get('Cache-Control')).toBe('no-store')
+    expect(res.headers.get('Cache-Control')).toBe('private, no-store')
     expect(JSON.parse(text)).toEqual({ error: 'guard or middleware failed', failed: 'guard' })
     expect(text).not.toContain('LAZY-SECRET-42')
     expect(probe.guardSaw).toEqual([{ search: { page: 7 }, from: '/' }])

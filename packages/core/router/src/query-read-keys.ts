@@ -281,7 +281,9 @@ function createQueryReadKeying(host: LoaderKeyHost): LoaderKeying {
       // Spreading or destructuring the context reads it (conservative).
       let tracker: QueryTracker | null = null
       let late: (() => void) | null = null
-      const ctx = { ...loaderCtx }
+      // A DESCRIPTOR copy, never a spread: a spread reads every getter, and
+      // reading `request` marks a server render per-visitor (#5132).
+      const ctx = Object.defineProperties({}, Object.getOwnPropertyDescriptors(loaderCtx)) as LoaderContext
       Object.defineProperty(ctx, 'query', {
         configurable: true,
         enumerable: true,

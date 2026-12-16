@@ -896,11 +896,22 @@ let _swiftModuleAliases: Set<string> = new Set()
  * parameter or a loop variable that is not itself callable.
  */
 function isFunctionInScope(name: string, ref?: object): boolean {
-  if (!_functionNames.has(name)) return false
+  if (!_functionNames.has(name)) return isCallableLocal(name)
   if (!_scopeModuleFunctions.has(name) || _componentScopes === undefined) return true
   const binding = _componentScopes.resolve(name, ref)
 
-  return binding.kind === 'module' || binding.callable
+  return binding.kind === 'module' || binding.callable || isCallableLocal(name)
+}
+
+/**
+ * Whether the innermost TYPED binding of `name` (a parameter, a loop variable, a callback parameter, a body local) is a
+ * function: `cb()` on a `cb: () => void` parameter is a call, never a signal read (#5161). The inference locals are
+ * scoped like the source (set where the binding is introduced, restored where it ends), so a parameter named like a
+ * signal is called inside its function and the signal is read outside it.
+ */
+function isCallableLocal(name: string): boolean {
+  // A callback parameter is seeded into the active context only (`emitSwiftMemberCallArgs`); a parameter into both.
+  return typeIsFunctionOrOptionalFunction(_activeInferCtx.locals.get(name) ?? _exprInferCtx.locals.get(name))
 }
 
 /**
@@ -910,7 +921,7 @@ function isFunctionInScope(name: string, ref?: object): boolean {
 function swiftModuleAlias(name: string): string {
   const vh = _moduleViewHelpersSwift.get(name)
   if (vh === undefined) return `private let ${moduleAliasName(name)} = ${swiftIdent(name)}`
-  const params = vh.params.map((p, i) => `_ a${i}: ${swiftParamType(p.type)}`).join(', ')
+  const params = vh.params.map((p, i) => `_ a${i}: ${swiftFunctionParamType(p.type, p.name, [vh.body, vh.block])}`).join(', ')
   const args = vh.params.map((_, i) => `a${i}`).join(', ')
 
   return `@ViewBuilder private func ${moduleAliasName(name)}(${params}) -> some View { ${swiftIdent(name)}(${args}) }`
@@ -1302,6 +1313,45 @@ function swiftParamType(t: TypeIR): string {
       _synthExprStructKeys,
     ),
   )
+}
+
+/**
+ * A function's parameter type. A function-typed parameter the body does anything with but call directly is
+ * `@escaping`: a closure that captures it (`let g = { cb() }`), a field or local that stores it, or another function it
+ * is passed to may keep it, and Swift rejects that for a non-escaping parameter ("escaping closure captures
+ * non-escaping parameter"). One that is only called stays non-escaping, Swift's default. An optional function type is
+ * escaping already, and the attribute is not allowed on it.
+ */
+function swiftFunctionParamType(t: TypeIR, name: string, body: unknown): string {
+  const rendered = swiftParamType(t)
+
+  return t.kind === 'function' && paramEscapes(name, body) ? `@escaping ${rendered}` : rendered
+}
+
+/**
+ * Whether the parameter `name` is used in `body` (any IR: statements, expressions, a view block) other than as the
+ * callee of a direct call outside every closure. A use inside an arrow, as a value, or a rebinding all count; a shadowing
+ * inner binding is not told apart, which only adds an `@escaping` that is never wrong.
+ */
+function paramEscapes(name: string, body: unknown): boolean {
+  const visit = (node: unknown, inClosure: boolean): boolean => {
+    if (Array.isArray(node)) return node.some((n) => visit(n, inClosure))
+    if (node === null || typeof node !== 'object') return false
+    const n = node as { kind?: unknown; name?: unknown; callee?: unknown }
+    if (n.kind === 'identifier' && n.name === name) return true
+    const closure = inClosure || n.kind === 'arrow'
+    for (const [key, value] of Object.entries(node)) {
+      const directCallee =
+        !closure && n.kind === 'call' && key === 'callee' &&
+        (value as { kind?: unknown; name?: unknown }).kind === 'identifier' &&
+        (value as { name?: unknown }).name === name
+      if (!directCallee && visit(value, closure)) return true
+    }
+
+    return false
+  }
+
+  return visit(body, false)
 }
 
 /** number+float OR the source-spelled `Double`/`Float` alias typeRef. */
@@ -3738,7 +3788,7 @@ function emitSwiftViewHelper(
   indent: number,
 ): string {
   const params = h.params
-    .map((p) => `_ ${swiftIdent(p.name)}: ${swiftParamType(p.type)}`)
+    .map((p) => `_ ${swiftIdent(p.name)}: ${swiftFunctionParamType(p.type, p.name, [h.body, h.block])}`)
     .join(', ')
   const vis = visibility === 'private' ? 'private ' : ''
   const locals = h.params.map((p) => [p.name, p.type] as const)
@@ -4029,7 +4079,7 @@ function emitSwiftFunctionIn(
           ? ''
           : ` = ${namedEnum(p.type, _enumTyping) !== undefined ? emitSwiftAgainst(p.type, p.defaultValue, 0) : emitSwiftExpr(p.defaultValue, 0)}`
 
-      return `_ ${swiftIdent(p.name)}: ${swiftParamType(p.type)}${dflt}`
+      return `_ ${swiftIdent(p.name)}: ${swiftFunctionParamType(p.type, p.name, d.body)}${dflt}`
     })
     .join(', ')
   // Render return-type clause. If the declared type is `unknown`, INFER it
@@ -6011,7 +6061,8 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
       // the snapshot doesn't expose lurking gaps prematurely.
       if (e.callee.kind === 'identifier' && e.args.length === 0) {
         if (isFunctionInScope(e.callee.name, e.callee)) {
-          return `${swiftModuleCallableRef(e.callee)}()`
+          // `cb?.()` on an optional callback is Swift's optional call (`cb?()`), like the general call tail.
+          return `${swiftModuleCallableRef(e.callee)}${e.optional === true ? '?' : ''}()`
         }
         // A web service accessor is CALLED (`net()`, `state()`, `s()`); natively
         // the container exposes the value as a property (services.ts

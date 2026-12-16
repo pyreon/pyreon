@@ -26,6 +26,8 @@ const routes: RouteRecord[] = [
     component: Dash,
     loader: ({ request }: { request?: Request }) => ({ who: request?.headers.get('cookie')?.match(/sid=(\w+)/)?.[1] ?? 'anon' }),
   },
+  // Reads nothing of the visitor: the page ISR may store.
+  { path: '/plain', component: Dash, loader: () => ({ who: 'everyone' }) },
 ]
 
 afterEach(() => {
@@ -41,7 +43,10 @@ describe('a `public` set by MIDDLEWARE never lifts the ISR credential guard (rev
       const res = await s(new Request('http://localhost/dash', cookie ? { headers: { cookie } } : {}))
       seen.push(`${res.headers.get('x-isr-cache')} ${(await res.text()).match(/hello \w+/)?.[0]}`)
     }
-    expect(seen).toEqual(['BYPASS hello alice', 'MISS hello anon', 'HIT hello anon'])
+    // The loader reads the request, so every render is per-visitor (#5132):
+    // the anonymous render is not stored either, and Bob gets his own page,
+    // never the anonymous one as a HIT.
+    expect(seen).toEqual(['BYPASS hello alice', 'BYPASS hello anon', 'BYPASS hello bob'])
   })
 })
 
@@ -161,7 +166,7 @@ describe('review 4 nits', () => {
     const s = createServer({ routes, config: { mode: 'isr', ssr: { mode: 'string' }, isr: { cacheKey: 'path-only' } as never } })
     const states: Array<string | null> = []
     for (let i = 0; i < 2; i++) {
-      const res = await s(new Request('http://localhost/dash'))
+      const res = await s(new Request('http://localhost/plain'))
       await res.text()
       states.push(res.headers.get('x-isr-cache'))
     }

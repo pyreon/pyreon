@@ -61,9 +61,11 @@ import {
   processCompiledTemplate,
   shellDocumentAttrs,
 } from './html'
-import type { Middleware, ServerErrorHandler } from './middleware'
+import type { Middleware, MiddlewareContext, ServerErrorHandler } from './middleware'
 import { _callOnError as callOnError, _createMiddlewareFront, _setCacheFront } from './cache-front'
 import { provideRequestLocals } from './locals'
+import { createTransferWriter, routeChainApproved } from './transfer-script'
+import { _withRequestCookies } from './request-cookies'
 import { recordResponseError, withResponseHooks } from './response-hooks'
 import { _logSafe } from './log-safe'
 
@@ -338,10 +340,18 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
   // The handler runs the response hooks middleware registered
   // (`response-hooks.ts`: a logger, compression) on every response it answers,
   // unless an outer entry (zero's `createServer`) claimed the request first.
+  // ── Middleware pipeline ──────────────────────────────────────────────────
+  // Every answer of the handler (a loader's redirect, a failed render, a
+  // guard's notFound(), the 405) carries the cookies the request's middleware
+  // and loaders set (#5176); a rendered page has them already.
   const handle = withResponseHooks(async function handler(req: Request): Promise<Response> {
-    // ── Middleware pipeline ────────────────────────────────────────────────────
     const ctx = await front.enter(req)
     if (ctx instanceof Response) return ctx
+
+    return _withRequestCookies(await respond(req, ctx), ctx.headers)
+  })
+
+  async function respond(req: Request, ctx: MiddlewareContext): Promise<Response> {
     const path = ctx.path
 
     // ── PR-S6: HTTP method gating ───────────────────────────────────────────
@@ -513,7 +523,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
       callOnError(onError, err, req, 'render')
       return renderFailedResponse()
     }
-  })
+  }
 
   // The request's HANDLER scope (#5012), outermost: middleware, API routes and
   // response hooks run in it, so request-scoped state they use (stores, a
@@ -632,6 +642,18 @@ async function renderStreamResponse(
   const shellTail = (): string => p2 + (sawIsland ? `${islandPreloads}\n  ` : '') + scripts + p3
   const head = streamShellHead(compiled, islandsOnly ? '' : preload.app, nonce, reportStreamError)
   const renderShell = head.renderShell
+  // Server-to-browser state (store) goes out wherever the stream can write a
+  // script: after the shell, after each Suspense swap (a store first written
+  // inside a late boundary arrives with that boundary's markup), and at the
+  // end — each time only what changed, and always inside the render's request
+  // context, before the request ends. The client entry runs after the whole
+  // document is parsed, so every write is queued before hydration reads it.
+  const safeNonce = nonce ? nonce.replace(/["'<>\s]/g, '') : ''
+  const transferNonce = safeNonce ? ` nonce="${safeNonce}"` : ''
+  // A chain the guards refused rendered nothing of the page: nothing is sent.
+  const transfer = routeChainApproved(router)
+  const writeTransfer = transfer ? createTransferWriter(transferNonce, true) : null
+  const interleave = (): string => head.interleave() + (writeTransfer ? writeTransfer() : '')
   // The first app chunk always starts with the shell (`shellPrefix`), so once
   // a chunk went out the client has it.
   let shellSent = false
@@ -648,7 +670,7 @@ async function renderStreamResponse(
     nonce?: string
     shellPrefix: () => string
     interleave: () => string
-  } = { shellPrefix: renderShell, interleave: head.interleave }
+  } = { shellPrefix: renderShell, interleave }
   if (signal !== undefined) streamOptions.signal = signal
   if (suspenseTimeoutMs !== undefined) streamOptions.suspenseTimeoutMs = suspenseTimeoutMs
   if (nonce) streamOptions.nonce = nonce

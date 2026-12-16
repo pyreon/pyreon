@@ -54,6 +54,9 @@ function plainText(node: Nodes): string {
     case 'text':
     case 'inlineCode':
       return node.value
+    // A hard break separates words like the soft one the text already holds.
+    case 'break':
+      return ' '
     case 'image':
     case 'imageReference':
     case 'html':

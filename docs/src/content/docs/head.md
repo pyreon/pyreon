@@ -671,14 +671,18 @@ Tags are deduplicated by their `key`. When multiple components register a tag wi
 | Tag Type   | Key (without an explicit `key`)                                      | Example                            |
 | ---------- | -------------------------------------------------------------------- | ---------------------------------- |
 | `title`    | `"title"`                                                            | Always `"title"`                   |
-| `meta`     | `name` or `property` (plus `media`), else its position in the call   | `"meta:description"`, `"meta:og:title"` |
-| `link`     | `rel` + `href`, else `rel`, else its position                        | `"link-canonical-https://..."`     |
+| `meta`     | `name`, `property`, `http-equiv` or `itemprop` (plus `media`), else its position in the call | `"meta:description"`, `"meta:og:title"`, `"meta:refresh"` |
+| `link`     | `rel` + `href` + `hreflang` + `type` + `media` + `sizes`; `canonical` by `rel` alone; without `href`, `rel`, else its position | `"link\|alternate\|https://example.com/\|x-default\|\|\|"`, `"link-canonical"` |
 | `script`   | `src`, else its position                                             | `"script:https://cdn.example.com/sdk.js"`, `"script-0"` |
 | `style`    | its position                                                         | `"style-0"`, `"style-1"`           |
 | `noscript` | its position                                                         | `"noscript-0"`                     |
 | `jsonLd`   | `"jsonld"`                                                           | Always `"jsonld"`                  |
 | `speculationRules` | `"speculationrules"`                                         | Always `"speculationrules"`        |
 | `base`     | `"base"`                                                             | Always `"base"`                    |
+
+Two links are one tag only when every attribute that gives them a distinct meaning is equal: `rel`, `href`, and `hreflang`, `type`, `media` and `sizes` when set. So the `en-US` and `x-default` alternates of a multilingual page keep both tags when they share a URL, as do an RSS and an Atom feed on one href, or an icon in two sizes. A page still replaces its layout's link when they are the same link (a different `title` or `crossorigin` does not make a new one). `canonical` is one per page whatever its `href`: a page's canonical replaces its layout's. Before 0.58, links were keyed by `rel` + `href` only (the `en-US` alternate was lost when `x-default` had the same URL) and a layout's and a page's canonicals with different hrefs were both written.
+
+A meta without `name` or `property` is keyed by the header or item it declares (`http-equiv`, `itemprop`). Before 0.58 it was keyed by its position, so a layout's `charset` and a page's first `http-equiv` were one tag. A `charset` meta is still keyed by its position.
 
 Every derived key names its tag kind, so a meta named `title` or `base` never replaces the `<title>` or `<base>` tag. Before 0.58, a meta key was its bare name, so `meta: [{ name: 'title' }]` replaced the page title.
 

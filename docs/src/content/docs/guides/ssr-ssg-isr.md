@@ -102,14 +102,18 @@ There are **two separate ISR mechanisms**, both named `revalidate` — different
    })
    ```
 
-   ISR keys the cache by `pathname + search` by default. Cookies/Authorization are **not** included by default — a request that arrives WITH credentials is fail-safe by default (not cached, re-rendered every time) unless the response marks itself `Cache-Control: public`. **For a cacheable auth-gated page, supply `cacheKey`** so one user's HTML isn't served to another:
+   ISR keys the cache by `pathname + search` by default. Cookies/Authorization are **not** part of the key — a request that arrives WITH credentials is fail-safe by default (not cached, re-rendered every time) unless the response marks itself `Cache-Control: public`.
+
+   **A page that reads the visitor is never cached, under any key.** A render that reads the request (a loader's `ctx.request`, `currentRequest()`, `useCookie`, the session) or receives visitor data through `ctx.locals` is per-visitor: ISR neither stores nor serves it, and a `cacheKey` does not change that (the framework cannot know the key covers everything the render read). Gate on the visitor in route middleware, which runs in front of the cache for every request, and keep the page's loaders to `params` / `query`; serve pages that render per-user data with `mode: 'ssr'`.
+
+   A `cacheKey` decides which entry a request uses — for example, stripping analytics parameters:
 
    ```ts
    zero({
      mode: 'isr',
      isr: {
        revalidate: 60,
-       cacheKey: (req) => `${new URL(req.url).pathname}::${sessionOf(req)}`,
+       cacheKey: (req) => new URL(req.url).pathname, // or the shorthand 'path-only'
      },
    })
    ```
@@ -121,7 +125,7 @@ There are **two separate ISR mechanisms**, both named `revalidate` — different
 
    const handler = createISRHandler(
      async (req) => new Response(await renderPage(req)),
-     { revalidate: 60, cacheKey: (req) => `${new URL(req.url).pathname}::${sessionOf(req)}` },
+     { revalidate: 60, cacheKey: (req) => new URL(req.url).pathname },
    )
    ```
 
@@ -131,7 +135,7 @@ There are **two separate ISR mechanisms**, both named `revalidate` — different
 - **Dynamic route without `getStaticPaths` under SSG.** No page is emitted for it — the build prints a `` [Pyreon] SSG: dynamic route "…" has no `getStaticPaths` `` warning naming the fix (enumerate it, hand-list it in `ssg.paths`, or declare `renderMode = 'spa'` if the client shell is intended). Also caught earlier, at edit time, by `pyreon doctor --only ssg-audit` and the `pyreon/missing-get-static-paths` lint rule.
 - **`revalidate` as a non-literal.** `export const revalidate = TTL` is a `[Pyreon]` build error naming the route (zero reads the value without running the module) — inline the number: `export const revalidate = 3600` (`3_600`, `3_600 as const` work too). The `pyreon/revalidate-not-pure-literal` lint rule reports it at edit time with the same wording.
 - **Confusing the two `revalidate` knobs.** A route file's `export const revalidate` is build-time-only (the platform-manifest signal) and does NOT set the runtime ISR TTL — `zero({ isr: { revalidate } })` is the separate runtime knob.
-- **ISR on an auth-reading page without a custom `cacheKey` FUNCTION.** No longer leaks by default (the fail-safe default refuses to cache a credentialed request unless the response is `Cache-Control: public`) — but it silently degrades to uncached-per-request SSR, and the build warns when it detects a cookie/Authorization read on an ISR route with no custom `cacheKey`. Supply a `cacheKey` that varies on the session identifier to actually cache it.
+- **ISR on an auth-reading page.** It does not leak (a render that reads the request is per-visitor and never stored, and a credentialed request is not cached under the default key), but it silently degrades to uncached SSR, and the build warns when it finds a cookie/Authorization read on an ISR route. A `cacheKey` does not make it cacheable: move the visitor check to route middleware, or declare the route `renderMode = 'ssr'`.
 
 ## Related
 

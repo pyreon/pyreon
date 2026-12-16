@@ -6,8 +6,17 @@
  *  - `createISRHandler` skips its cache for that visitor (no HIT, no store),
  *  - `previewMiddleware` marks every response `Cache-Control: private,
  *    no-store`, so a draft render can never be cached or served to others,
- *  - `isPreview(request)` is `true`, and `@pyreon/zero-content`'s
- *    `getCollection(name, { request })` includes `draft: true` entries.
+ *  - `isPreview(ctx)` is `true` for a loader's context, and
+ *    `@pyreon/zero-content`'s `getCollection(name, ctx)` includes
+ *    `draft: true` entries.
+ *
+ * Asked with a LOADER CONTEXT, neither reads `ctx.request` (a read would make
+ * the page per-visitor, so ISR would stop caching it for everyone, #5132):
+ * they ask the router whether the request is one this middleware verified,
+ * without marking it. That is safe because ISR skips its cache for every
+ * request that carries the preview cookie (verified or not): a preview answer
+ * is never stored, and a request without the cookie always gets the public
+ * page.
  *
  * Preview only affects SERVER-rendered responses (SSR / ISR routes, and every
  * route under `zero dev`). An SSG page is a static file on the host — no
@@ -27,12 +36,19 @@ import {
   replaceSetCookie,
   serializeCookie,
 } from './utils/signed-cookie'
+import { visitorRequest } from './visitor-request'
 
 /** The preview cookie name. `createISRHandler` bypasses its cache when present. */
 export const PREVIEW_COOKIE = '__pyreon_preview'
 
 const PREVIEW_LOCAL = '__pyreonPreview'
-const previewRequests = new WeakSet<Request>()
+
+// Requests `previewMiddleware` verified. Registry-keyed: the server renderer's
+// loader-context probe answers WITHOUT marking the page only for this set
+// (see `isPreview`), and every bundled copy of zero shares it.
+const previewRequests: WeakSet<Request> = ((globalThis as unknown as Record<symbol, WeakSet<Request> | undefined>)[
+  Symbol.for('pyreon.zero.previewRequests')
+] ??= new WeakSet<Request>())
 
 export interface PreviewOptions {
   /** Cookie signing secret(s), each ≥ 32 characters. `secret[0]` signs. */
@@ -176,23 +192,36 @@ export function createPreviewHandler(options: PreviewHandlerOptions): Middleware
   }
 }
 
+/** The unmarked membership probe on a server loader's context (`attachLoaderRequest` in `@pyreon/runtime-server`). */
+type RequestIn = (set: WeakSet<Request>) => boolean
+
 /**
- * Whether this request is in (verified) preview mode. Accepts a `Request`, a
- * middleware context, or a loader context (`{ request }`). Always `false` on
- * the client and when `previewMiddleware` did not run.
+ * Whether this request is in (verified) preview mode. Accepts a loader
+ * context, a `Request`, a middleware context, or `{ request }`. Always
+ * `false` on the client and when `previewMiddleware` did not run.
+ *
+ * Pass a loader's context itself: it is asked WITHOUT reading `ctx.request`,
+ * so the page stays cacheable for everyone else. `isPreview({ request })`
+ * gives the same answer, but destructuring `request` reads it and makes the
+ * page per-visitor (never ISR-cached).
  *
  * @example
  * ```ts
- * export const loader = ({ request }: LoaderContext) =>
- *   getCollection('blog', { includeDrafts: isPreview({ request }) })
+ * export const loader = (ctx: LoaderContext) =>
+ *   getCollection('blog', { includeDrafts: isPreview(ctx) })
  * ```
  */
 export function isPreview(
   source: Request | MiddlewareContext | { request?: Request | undefined } | undefined,
 ): boolean {
   if (!source) return false
-  if (source instanceof Request) return previewRequests.has(source)
+  if (source instanceof Request) return previewRequests.has(visitorRequest(source))
   if ('locals' in source) return source.locals[PREVIEW_LOCAL] === true
+  const requestIn: unknown = (source as Record<symbol, unknown>)[Symbol.for('pyreon.loaderRequestIn')]
+  if (typeof requestIn === 'function') return (requestIn as RequestIn)(previewRequests)
 
-  return source.request ? previewRequests.has(source.request) : false
+  // A Request the framework built for this visitor (a data request's page
+  // request, a form action's re-render) resolves to the one the middleware
+  // verified (#5173).
+  return source.request ? previewRequests.has(visitorRequest(source.request)) : false
 }

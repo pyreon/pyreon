@@ -4,6 +4,7 @@
 // `var x by remember { mutableStateOf(initial) }`, computeds to
 // `derivedStateOf { ... }`, JSX elements to Composable function calls.
 
+import { freshArrayCall } from './value-alias'
 import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
 import { unloweredSignalMethodWarning } from './signal-object-methods'
 import { bitwiseHelper, integerOpHelper, isNumericConstant, numericKind } from './integer-arithmetic'
@@ -973,11 +974,21 @@ let _kotlinModuleAliases: Set<string> = new Set()
  * parameter or a loop variable that is not itself callable.
  */
 function isFunctionInScope(name: string, ref?: object): boolean {
-  if (!_functionNames.has(name)) return false
+  if (!_functionNames.has(name)) return isCallableLocal(name)
   if (!_scopeModuleFunctions.has(name) || _componentScopes === undefined) return true
   const binding = _componentScopes.resolve(name, ref)
 
-  return binding.kind === 'module' || binding.callable
+  return binding.kind === 'module' || binding.callable || isCallableLocal(name)
+}
+
+/**
+ * Whether the innermost TYPED binding of `name` (a parameter, a loop variable, a callback parameter, a body local) is a
+ * function: `cb()` on a `cb: () => void` parameter is a call, never a signal read (#5161). The inference locals are
+ * scoped like the source (set where the binding is introduced, restored where it ends), so a parameter named like a
+ * signal is called inside its function and the signal is read outside it.
+ */
+function isCallableLocal(name: string): boolean {
+  return typeIsFunctionOrOptionalFunction(_kotlinExprInferCtx.locals.get(name))
 }
 
 /** The file-scope alias of a module callable a prop hides (`__pyreonFn_fmt`). */
@@ -3428,6 +3439,11 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
         const els = s.expr.elements.map((el2) => emitKotlinExpr(el2, indent)).join(', ')
         return `val ${kotlinIdent(s.name)} = mutableListOf(${els})`
       }
+      // A NEW array from a call (`s.split(',')`, `xs.filter(f)`, `xs.map(f)`) that is then mutated: Kotlin's are
+      // read-only `List`s with no `add`. Nothing else holds it, so a mutable copy is the same value.
+      if (s.methodMutated === true && freshArrayCall(s.expr)) {
+        return `val ${kotlinIdent(s.name)} = (${emitKotlinExpr(s.expr, indent)}).toMutableList()`
+      }
       // A declared OPTIONAL type over a non-optional value (`const m: string | null = n ?? null`, which emits `n`)
       // keeps its annotation: without it the local is a non-null `String`, and a later `m === null ? … : m` is
       // kotlinc's "elvis operator always returns the left operand".
@@ -5055,7 +5071,8 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       // delegated `var by` shape.
       if (e.callee.kind === 'identifier' && e.args.length === 0) {
         if (isFunctionInScope(e.callee.name, e.callee)) {
-          return `${kotlinModuleCallableRef(e.callee)}()`
+          // `cb?.()` on an optional callback invokes through `?.invoke()`, like the general call tail.
+          return `${kotlinModuleCallableRef(e.callee)}${e.optional === true ? '?.invoke' : ''}()`
         }
         // A web service accessor is CALLED (`net()`, `state()`, `s()`);
         // natively the container exposes the value as a property (services.ts

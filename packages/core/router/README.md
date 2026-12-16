@@ -171,7 +171,7 @@ router.push({ name: 'typo' }) // ❌ TypeScript error
 {
   path: '/user/:id',
   component: User,
-  loader: async ({ params, request }) => {
+  loader: async ({ params }) => {
     const r = await fetch(`/api/users/${params.id}`)
     if (!r.ok) notFound()
     return r.json()
@@ -192,6 +192,8 @@ const data = useLoaderData<{ name: string }>()
 ```
 
 `LoaderContext.request?: Request` is populated on SSR (via `prefetchLoaderData(router, path, request)`) and for serverLoaders run by the data endpoint; `undefined` for isomorphic loaders running in the browser.
+
+**Reading `request` makes the page per-visitor.** `ctx.request` is an accessor: reading it (destructuring `{ request }` and spreading the context included) counts as reading `currentRequest()`. During a page render that marks the request per-visitor, so the response grants no shared-cache permission and ISR neither stores nor serves the page, whatever its cache key: the loader's data can depend on what this visitor sent (even `request.url` counts). The mark goes to the request the loader ran for, even when shared code reads the context later (a batcher, a worker), and to the request reading it. Assigning `ctx.request` replaces it; reading it back still marks. A loader that never reads it keeps the page cacheable. To keep a page cached, read `params` / `query` for the URL and decide visitor-dependent redirects in route middleware (in `@pyreon/zero` it runs in front of the ISR cache, for every request).
 
 ### Server loaders + single-fetch
 
@@ -244,7 +246,7 @@ data().user
 import { notFound, redirect } from '@pyreon/router'
 
 // In a loader
-loader: async ({ params, request }) => {
+loader: async ({ params }) => {
   const user = await fetchUser(params.id)
   if (!user) notFound()                     // → NotFoundBoundary fallback
   if (!user.isVerified) redirect('/verify') // → router.replace, or HTTP 302/307 on SSR
@@ -264,9 +266,9 @@ Pair with `<NotFoundBoundary fallback={<NotFoundPage />}>...</NotFoundBoundary>`
 import { safeRedirectLocation } from '@pyreon/router'
 
 // `next` is attacker-controlled (a query param) — never redirect to it raw.
-loader: async ({ request }) => {
-  const next = new URL(request.url).searchParams.get('next') ?? '/'
-  redirect(safeRedirectLocation(next))
+// Read it from `query`, not `request.url`: reading the request makes the page per-visitor.
+loader: async ({ query }) => {
+  redirect(safeRedirectLocation(query.next ?? '/'))
 }
 ```
 

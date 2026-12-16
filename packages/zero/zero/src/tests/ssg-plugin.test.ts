@@ -73,6 +73,25 @@ describe('ssgPlugin', () => {
       expect(renderPathBody).not.toContain('runWithRequestContext')
       expect(renderPathBody).not.toContain('serializeLoaderData')
     })
+
+    it('a prerender runs no request middleware, so no middleware cookie can reach a prerendered file (#5176)', () => {
+      // A session or locale middleware sets its cookie on `ctx.headers` of a
+      // REQUEST. A prerendered page is built from `renderPage` alone, with no
+      // request context and no response headers, so the file and its build
+      // record carry nothing any middleware set.
+      const entry = _internal.renderSsrEntrySource()
+      const renderPathBody = entry.slice(
+        entry.indexOf('export default async function renderPath'),
+        entry.indexOf('// ─── getStaticPaths'),
+      )
+      // Code only: comments and the notFound() message name route middleware.
+      const code = renderPathBody
+        .split('\n')
+        .filter((line) => !line.trim().startsWith('//') && !line.includes('throw new Error'))
+        .join('\n')
+      expect(code).not.toMatch(/middleware|ctx\.headers|set-cookie|createHandler|createServer/i)
+      expect(code).not.toMatch(/headers\s*:/)
+    })
   })
 
   describe('path resolution', () => {

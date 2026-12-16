@@ -17,6 +17,7 @@
 import { _holdEventStream, _markPerVisitor } from '@pyreon/runtime-server/internal'
 import { _localsCarryVisitorData, _newLocals } from './locals'
 import type { Middleware, MiddlewareContext, ServerErrorHandler, ServerErrorPhase } from './middleware'
+import { _withRequestCookies } from './request-cookies'
 import { recordResponseError } from './response-hooks'
 
 type RequestHandler = (req: Request) => Promise<Response>
@@ -188,7 +189,8 @@ export function _createMiddlewareFront(middleware: readonly Middleware[], onErro
     try {
       for (const mw of middleware) {
         const result = await mw(ctx)
-        if (result instanceof Response) return _holdEventStream(result, req)
+        // The cookies earlier middleware set go out with it (#5176).
+        if (result instanceof Response) return _withRequestCookies(_holdEventStream(result, req), ctx.headers)
       }
       if (inFront && _localsCarryVisitorData(ctx.locals)) _markPerVisitor()
     } catch (err) {
@@ -197,7 +199,9 @@ export function _createMiddlewareFront(middleware: readonly Middleware[], onErro
       recordResponseError(req, err)
       _callOnError(onError, err, req, 'middleware')
 
-      return new Response('Internal Server Error', { status: 500, headers: { 'Content-Type': 'text/plain' } })
+      const failed = new Response('Internal Server Error', { status: 500, headers: { 'Content-Type': 'text/plain' } })
+
+      return _withRequestCookies(failed, ctx.headers)
     }
     names.set(req, _headerNames(ctx.headers))
 

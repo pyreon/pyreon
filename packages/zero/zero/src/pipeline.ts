@@ -16,12 +16,14 @@ import { _holdEventStream, _openHandlerScope } from '@pyreon/runtime-server/inte
 import type { RouteRecord } from '@pyreon/router'
 import { resolveRoute } from '@pyreon/router'
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
+import { _withRequestCookies } from '@pyreon/server/internal'
 import type { CreateActionMiddlewareOptions } from './actions-core'
 import { _actionDeclaringRoute, _isKnownAction, createActionMiddleware, resolveActionOptions } from './actions-core'
 import { ACTION_QUERY_PARAM } from './form'
 import { _markDataRequest } from './data-request'
 import { ROUTE_GATE_TAG } from './route-gate'
 import { actionGateAnswer, actionGateRequest } from './action-gate'
+import { ACTION_ANSWER_HEADER } from './action-wire'
 import { createFormActionMiddleware } from './form-actions-server'
 import type { ApiRouteEntry } from './api-routes'
 import { createApiMiddleware, matchApiRoute } from './api-routes'
@@ -30,6 +32,7 @@ import {
   dataEndpointTarget,
   dataEndpointTargetPathname,
   dataRequestAnswer,
+  frameworkAnswer,
 } from './data-endpoint-middleware'
 import { createLocaleMiddleware } from './locale-negotiation'
 import { createOgImageMiddleware } from './og-route'
@@ -148,16 +151,16 @@ export function createRequestPipeline(options: RequestPipelineOptions): RequestP
     const resolvedActions = resolveActionOptions(
       typeof options.actions === 'object' ? options.actions : undefined,
     )
-    middleware.push(createActionMiddleware(resolvedActions))
+    middleware.push(actionAnswers(createActionMiddleware(resolvedActions)))
     // Page form posts (`<Form>` without JS, a route's `action` export):
     // the SAME origin check + body limit, after every middleware above.
     middleware.push(
-      createFormActionMiddleware({
+      actionAnswers(createFormActionMiddleware({
         routes: options.routes,
         ...(options.renderActionPage ? { render: options.renderActionPage } : {}),
         options: resolvedActions,
         base: config.base && config.base !== '/' ? trimTrailingSlashes(config.base) : '',
-      }),
+      })),
     )
   }
 
@@ -172,6 +175,27 @@ export function createRequestPipeline(options: RequestPipelineOptions): RequestP
   }
 
   return { middleware, isEndpoint }
+}
+
+/**
+ * `res` with the request's middleware headers when it is an action answer
+ * (marked {@link ACTION_ANSWER_HEADER}) zero built for a framework caller
+ * (the direct call, `useSubmission`, the enhanced `<Form>`): the session an
+ * action wrote, CORS and the app's own headers reach the caller (#5176).
+ * Anything else (a gate's 307/308 that repeats the action, a form's 303, an
+ * answer the app built) gets only the request's cookies, from the server.
+ */
+function withAnswerHeaders(res: Response, ctx: MiddlewareContext): Response {
+  return res.headers.get(ACTION_ANSWER_HEADER) === '1' ? frameworkAnswer(res, ctx.headers) : res
+}
+
+/** `mw` with {@link withAnswerHeaders} on its answer. */
+function actionAnswers(mw: Middleware): Middleware {
+  return async (ctx) => {
+    const res = await mw(ctx)
+
+    return res instanceof Response ? withAnswerHeaders(res, ctx) : res
+  }
 }
 
 /**
@@ -226,7 +250,7 @@ function createGatePhase(gates: readonly Middleware[], config: ZeroConfig): Midd
       const requestUrl = ctx.url
       const answer = await runGates(ctx)
 
-      return answer === undefined ? undefined : actionGateAnswer(answer, action, requestUrl, base)
+      return answer === undefined ? undefined : withAnswerHeaders(actionGateAnswer(answer, action, requestUrl, base), ctx)
     }
     const { url, path } = ctx
     _markDataRequest(ctx, { endpointUrl: url, page })
@@ -240,7 +264,7 @@ function createGatePhase(gates: readonly Middleware[], config: ZeroConfig): Midd
       ctx.path = path
     }
 
-    return answer === undefined ? undefined : dataRequestAnswer(answer, page, base, ctx.req.method === 'HEAD')
+    return answer === undefined ? undefined : frameworkAnswer(dataRequestAnswer(answer, page, base, ctx.req.method === 'HEAD'), ctx.headers)
   }
 }
 
@@ -300,7 +324,8 @@ export async function runRequestPipeline(
     answered = await scope.run(async () => {
       for (const mw of pipeline.middleware) {
         const result = await mw(ctx)
-        if (result instanceof Response) return _holdEventStream(result, ctx.req)
+        // The cookies earlier middleware set go out with it, as in production (#5176).
+        if (result instanceof Response) return _withRequestCookies(_holdEventStream(result, ctx.req), ctx.headers)
       }
 
       return undefined

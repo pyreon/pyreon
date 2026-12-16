@@ -52,7 +52,19 @@ export interface OuterRoots {
   readonly handles: ReadonlySet<string>
   /** Roots the body does not declare that are a `Map` or a `Set` (a module or component binding, a typed parameter). */
   readonly collections: ReadonlySet<string>
+  /** Roots the body does not declare that are an array (a module or component binding, a typed parameter). */
+  readonly arrays: ReadonlySet<string>
 }
+
+/**
+ * Built-in methods that call their callback during the call and do not keep it: its writes happen at that point, once
+ * per element, like the body of a loop there. Only on a receiver known to be an array (or a `Map` / `Set` for
+ * `forEach`): a user object's own `forEach` may keep the callback.
+ */
+const ARRAY_CALLBACK_METHODS = new Set([
+  'forEach', 'map', 'filter', 'reduce', 'reduceRight', 'some', 'every', 'find', 'findIndex', 'findLast', 'findLastIndex',
+  'flatMap', 'sort', 'toSorted',
+])
 
 export function aliasedValueLocalWarnings(stmts: readonly StatementIR[], outer: OuterRoots): string[] {
   const scope = resolveScopes(stmts)
@@ -71,26 +83,7 @@ export function aliasedValueLocalWarnings(stmts: readonly StatementIR[], outer: 
     }
   }
   for (const [decl, id] of scope.decls) store(id, decl.expr)
-  const declaredCollection = new Set([...scope.decls].filter(([decl]) => isCollectionType(decl.declaredType)).map(([, id]) => id))
-  // A receiver known to be a `Map` / `Set`: only there are `set` / `add` / `delete` / `clear` writes. Followed through
-  // what each local was given (`const r = src`, `arr[0]`, `mk()`), since a `Map` / `Set` copies like a struct.
-  const isCollection = (target: ExprIR, seen: ReadonlySet<string> = new Set()): boolean => {
-    const t = unwrap(target)
-    if (t.kind === 'new-collection') return true
-    if (t.kind === 'call') {
-      const callee = unwrap(t.callee)
-
-      return callee.kind === 'identifier' && scope.free.has(callee) && outer.collections.has(callee.name)
-    }
-    const path = accessPath(t, scope.ids)
-    if (path === undefined) return t.kind === 'identifier' && scope.free.has(t) && outer.collections.has(t.name)
-    if (declaredCollection.has(path)) return true
-    if (seen.has(path)) return false
-    const values = stored.get(path) ?? []
-    const next = new Set([...seen, path])
-
-    return values.length > 0 && values.every((v) => v !== UNKNOWN && isCollection(v, next))
-  }
+  const { isCollection, callsNow } = receiverKinds(scope, stored, outer)
   // The loops each local is declared in: a loop around the declaration makes a NEW binding per iteration, so a read
   // and a write sharing only that loop do not share a value.
   const declLoops = new Map<string, readonly number[]>()
@@ -101,6 +94,10 @@ export function aliasedValueLocalWarnings(stmts: readonly StatementIR[], outer: 
   const reads: Read[] = []
   let seq = 0
   let loopSeq = 0
+  // A callback run during the call is a loop of its own (negative ids, so the next statement loop's id stays known).
+  let callbackSeq = 0
+  // How many such callbacks the walk is inside: a `return` there hands a value to the call, not out of the body.
+  let inCallback = 0
   const loops: number[] = []
   const site = (depth: number): Site => ({ seq, loops: [...loops], depth })
   const walk = (list: readonly StatementIR[], depth: number): void => {
@@ -116,10 +113,25 @@ export function aliasedValueLocalWarnings(stmts: readonly StatementIR[], outer: 
       readValues(
         s,
         {
-          use: (path, closure) => reads.push({ ...site(closure ? depth + 1 : depth), path, returned: returned && !closure }),
+          use: (path, closure) =>
+            reads.push({ ...site(closure ? depth + 1 : depth), path, returned: returned && !closure && inCallback === 0 }),
           iterate: (path) => reads.push({ ...site(depth), path, onlyLoop: loopSeq + 1 }),
           closureBody: (body) => walk(body, depth + 1),
           closureExpr: (body) => recordWrites(expressionWrites(body), site(depth + 1), { scope, outer, isCollection }, writes, store),
+          callsNow,
+          callback: ({ fn, receiver, inClosure, visitBody }) => {
+            const d = inClosure ? depth + 1 : depth
+            const id = -++callbackSeq
+            loops.push(id)
+            inCallback++
+            // The call walks its receiver: a write to it from the callback is seen by the web's walk, not by a copy's.
+            if (receiver !== undefined) reads.push({ ...site(d), path: receiver, onlyLoop: id })
+            if (fn.stmts !== undefined && fn.stmts.length > 0) walk(fn.stmts, d)
+            recordWrites(expressionWrites(fn.body), site(d), { scope, outer, isCollection }, writes, store)
+            visitBody()
+            inCallback--
+            loops.pop()
+          },
         },
         scope.ids,
       )
@@ -179,7 +191,7 @@ export function aliasedValueLocalWarning(write: string): string {
 const FRESH_ARRAY_METHODS = new Set(['map', 'filter', 'slice', 'concat', 'flat', 'flatMap', 'toSorted', 'toReversed', 'toSpliced', 'with'])
 
 /** `xs.map(f)`, `xs.slice()`, `Array.from(…)`, `str.split(sep)`, `new Array(n).fill(0)`: a new array no one else holds. */
-function freshArrayCall(e: ExprIR): boolean {
+export function freshArrayCall(e: ExprIR): boolean {
   if (e.kind !== 'call' || e.callee.kind !== 'member' || typeof e.callee.property !== 'string') return false
   const { object, property } = e.callee
   if (FRESH_ARRAY_METHODS.has(property)) return true
@@ -195,6 +207,43 @@ function freshArrayCall(e: ExprIR): boolean {
   }
 
   return false
+}
+
+type Stored = ReadonlyMap<string, readonly (ExprIR | typeof UNKNOWN)[]>
+
+/**
+ * What the body knows a receiver to be. A `Map` / `Set`: only there are `set` / `add` / `delete` / `clear` writes. An
+ * array (or a `Map` / `Set` for `forEach`): only there does a built-in run its callback during the call. Followed
+ * through what each local was given (`const r = src`, `arr[0]`, `mk()`), a literal or a new array, a declared type, a
+ * typed parameter, a module binding, or a function declared to return one.
+ */
+function receiverKinds(scope: Scopes, stored: Stored, outer: OuterRoots) {
+  const declared = (is: (t: TypeIR | undefined) => boolean): ReadonlySet<string> =>
+    new Set([...scope.decls].filter(([decl]) => is(decl.declaredType)).map(([, id]) => id))
+  const known = (direct: (t: ExprIR) => boolean, declaredIds: ReadonlySet<string>, names: ReadonlySet<string>) => {
+    const is = (target: ExprIR, seen: ReadonlySet<string>): boolean => {
+      const t = unwrap(target)
+      if (direct(t)) return true
+      const free = (e: ExprIR): boolean => e.kind === 'identifier' && scope.free.has(e) && names.has(e.name)
+      if (t.kind === 'call') return free(unwrap(t.callee))
+      const path = accessPath(t, scope.ids)
+      if (path === undefined) return free(t)
+      if (declaredIds.has(path)) return true
+      if (seen.has(path)) return false
+      const values = stored.get(path) ?? []
+      const next = new Set([...seen, path])
+
+      return values.length > 0 && values.every((v) => v !== UNKNOWN && is(v, next))
+    }
+
+    return (target: ExprIR): boolean => is(target, new Set())
+  }
+  const isCollection = known((t) => t.kind === 'new-collection', declared(isCollectionType), outer.collections)
+  const isArray = known((t) => t.kind === 'array' || freshArrayCall(t), declared((t) => t?.kind === 'array'), outer.arrays)
+  const callsNow = (receiver: ExprIR, method: string): boolean =>
+    (ARRAY_CALLBACK_METHODS.has(method) && isArray(receiver)) || (method === 'forEach' && isCollection(receiver))
+
+  return { isCollection, callsNow }
 }
 
 /** A `Map` / `Set` type as written (`Map<K, V>` parses to a type reference before it is normalised). */
@@ -406,9 +455,38 @@ interface ReadSinks {
   readonly closureBody: (body: readonly StatementIR[]) => void
   /** Every closure's expression body (its own writes are recorded one closure deeper). */
   readonly closureExpr: (body: ExprIR) => void
+  /** Whether `receiver.method(cb)` runs `cb` during the call, and the walk of such a callback in place. */
+  readonly callsNow: (receiver: ExprIR, method: string) => boolean
+  readonly callback: (c: {
+    readonly fn: Extract<ExprIR, { kind: 'arrow' }>
+    readonly receiver: string | undefined
+    readonly inClosure: boolean
+    readonly visitBody: () => void
+  }) => void
 }
 
-function readValues(s: StatementIR, { use, iterate, closureBody, closureExpr }: ReadSinks, ids: WeakMap<ExprIR, string>): void {
+function readValues(s: StatementIR, sinks: ReadSinks, ids: WeakMap<ExprIR, string>): void {
+  const { use, iterate, closureBody, closureExpr, callsNow, callback } = sinks
+  // `receiver.method(…)`: whether it was handled here (a built-in's callback walked in place, or a method on a local).
+  const methodCall = (node: Extract<ExprIR, { kind: 'call' }>, object: ExprIR, method: string, inClosure: boolean): boolean => {
+    const receiver = accessPath(object, ids)
+    if (callsNow(object, method)) {
+      if (receiver !== undefined) use(`${receiver}[]`, inClosure)
+      visit(receiver === undefined ? object : indexesOf(object), inClosure)
+      for (const a of node.args) {
+        if (a.kind === 'arrow' && a.async !== true) callback({ fn: a, receiver, inClosure, visitBody: () => visit(a.body, inClosure) })
+        else visit(a, inClosure)
+      }
+
+      return true
+    }
+    if (receiver === undefined) return false
+    if (!MUTATING_METHODS.has(method) && !PRIMITIVE_RESULT_METHODS.has(method)) use(`${receiver}[]`, inClosure)
+    visitIndexes(object, (i) => visit(i, inClosure))
+    visit(node.args, inClosure)
+
+    return true
+  }
   const visit = (n: unknown, inClosure: boolean): void => {
     if (Array.isArray(n)) {
       for (const x of n) visit(x, inClosure)
@@ -431,17 +509,7 @@ function readValues(s: StatementIR, { use, iterate, closureBody, closureExpr }: 
 
       return
     }
-    if (node.kind === 'call' && node.callee.kind === 'member' && typeof node.callee.property === 'string') {
-      const receiver = accessPath(node.callee.object, ids)
-      if (receiver !== undefined) {
-        const method = node.callee.property
-        if (!MUTATING_METHODS.has(method) && !PRIMITIVE_RESULT_METHODS.has(method)) use(`${receiver}[]`, inClosure)
-        visitIndexes(node.callee.object, (i) => visit(i, inClosure))
-        visit(node.args, inClosure)
-
-        return
-      }
-    }
+    if (node.kind === 'call' && node.callee.kind === 'member' && typeof node.callee.property === 'string' && methodCall(node, node.callee.object, node.callee.property, inClosure)) return
     if (node.kind === 'arrow') {
       if (node.stmts !== undefined && node.stmts.length > 0) closureBody(node.stmts)
       closureExpr(node.body)
@@ -472,6 +540,13 @@ function readValues(s: StatementIR, { use, iterate, closureBody, closureExpr }: 
     if (s.kind === 'switch') for (const c of s.cases) own.push(c.tests)
   }
   visit(own, false)
+}
+
+function indexesOf(e: ExprIR): ExprIR[] {
+  const out: ExprIR[] = []
+  visitIndexes(e, (i) => out.push(i))
+
+  return out
 }
 
 /** The index expressions along an access chain (`xs[i].n` → `i`). */
