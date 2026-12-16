@@ -1,5 +1,9 @@
 # @pyreon/compiler-win32-x64-msvc
 
+## 0.57.0
+
+No changes in this release.
+
 ## 0.56.0
 
 No changes in this release.
