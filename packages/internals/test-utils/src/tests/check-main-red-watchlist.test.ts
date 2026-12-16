@@ -122,6 +122,19 @@ describe('check-main-red-watchlist — fails closed', () => {
     expect(checkWatchlist({ ...files, 'size.yml': pushFiltered }, exempt)[0]).toContain('must declare `branches: [main]`')
   })
 
+  it('a follower of a workflow that runs on version tags lists the tag patterns, or it never starts after it', () => {
+    const tagRun = "name: Binaries\non:\n  workflow_dispatch:\n  push:\n    tags:\n      - 'v[0-9]+.[0-9]+.[0-9]+'\njobs: {}\n"
+    const smoke = (branches: string) =>
+      `name: Smoke\non:\n  workflow_run:\n    workflows: [CI, Binaries]\n    types: [completed]\n    branches: ${branches}\njobs: {}\n`
+    const files = { ...base, [ALARM_WORKFLOW]: alarm(['CI', 'Nightly', 'Binaries', 'Smoke']), 'binaries.yml': tagRun }
+    const deaf = checkWatchlist({ ...files, 'smoke.yml': smoke('[main]') }, exempt)
+    expect(deaf).toHaveLength(1)
+    expect(deaf[0]).toContain('smoke.yml follows "Binaries", which runs on version tags')
+    expect(checkWatchlist({ ...files, 'smoke.yml': smoke("[main, 'v[0-9]+.[0-9]+.[0-9]+']") }, exempt)).toEqual([])
+    // Only version tags may join `main`: any other branch is a wider filter.
+    expect(checkWatchlist({ ...files, 'smoke.yml': smoke("[main, 'feat/*']") }, exempt)[0]).toContain('must declare')
+  })
+
   it('only the alarm itself can be exempt as "self"', () => {
     const findings = checkWatchlist(base, { ...exempt, 'ci.yml': 'self' })
     expect(findings.join('\n')).toContain('ci.yml is exempt ("self") and also watched')

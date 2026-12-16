@@ -299,7 +299,7 @@ jobs:
       # scheduled companion (`published-state.yml`) catches the class where
       # this whole workflow crashed before reaching this step.
       - name: Verify npm received the release
-        timeout-minutes: 10
+        timeout-minutes: 20
         # PUBLISH path only. On the Version-PR path nothing publishes, so
         # repo-version > npm-latest is the EXPECTED state whenever a prior
         # release is pending — the gate would (and did, 2026-06-11) fail
@@ -449,7 +449,7 @@ jobs:
       - name: Build + republish (idempotent — already-published versions are skipped)
         run: bun run release
       - name: Verify npm now matches the released version
-        timeout-minutes: 10
+        timeout-minutes: 20
         run: bun scripts/check-published-state.ts --wait-for-publish
 
   # Not usable while `.changeset/pre.json` exists: `changeset version

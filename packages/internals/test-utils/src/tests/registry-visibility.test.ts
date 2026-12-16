@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { publicationVisibilityTargets } from '../../../../../scripts/check-published-state'
-import { waitForRegistryVisibility } from '../../../../../scripts/wait-for-registry'
+import { REGISTRY_VISIBILITY_TIMEOUT_MS, waitForRegistryVisibility } from '../../../../../scripts/wait-for-registry'
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -48,6 +50,23 @@ describe('accepted publication visibility', () => {
     expect(await work).toEqual({ pending: [], timedOut: false })
     expect(lookup.mock.calls.map(([pkg]) => pkg)).toEqual(['ready', 'pending', 'pending'])
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('by default outlasts the slowest visibility measured (0.57.0: 5 min 28 s)', async () => {
+    const start = Date.now()
+    const work = waitForRegistryVisibility(['slow'], async () => Date.now() - start >= 328_000)
+    await vi.advanceTimersByTimeAsync(340_000)
+    expect(await work).toEqual({ pending: [], timedOut: false })
+  })
+
+  it('every workflow step that waits has a timeout above the wait', () => {
+    const release = readFileSync(resolve(__dirname, '../../../../../.github/workflows/release.yml'), 'utf8')
+    const steps = release.split(/\n {6}- /).filter((s) => /run: .*--wait-for-publish/.test(s))
+    expect(steps).toHaveLength(2)
+    for (const step of steps) {
+      const minutes = Number(/timeout-minutes: (\d+)/.exec(step)?.[1])
+      expect(minutes * 60_000).toBeGreaterThan(REGISTRY_VISIBILITY_TIMEOUT_MS)
+    }
   })
 
   it('reports a permanently invisible accepted package at the hard deadline', async () => {
