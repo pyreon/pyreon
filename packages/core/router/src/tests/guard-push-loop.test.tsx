@@ -303,3 +303,48 @@ describe('#5112: a navigation the user starts during a guard starts its own coun
     router.destroy()
   })
 })
+
+// Review of #5140: the cap counts CAUSALITY (a navigation started while a
+// step that can navigate is running), never concurrency. Navigations started
+// back to back by app code (a burst of replace() calls in one task) are each
+// a chain of their own, exactly as on main: the last one commits.
+describe('#5140 review: a burst of navigations in one task is not a chain', () => {
+  for (const guarded of [false, true]) {
+    test(`12 synchronous replace() calls ${guarded ? '(an async guard on the route)' : '(no guards)'}: the last commits, nothing reported`, async () => {
+      const onError = vi.fn()
+      const routes: RouteRecord[] = [
+        { path: '/', component: Page },
+        {
+          path: '/list',
+          component: Page,
+          ...(guarded ? { beforeEnter: () => new Promise<boolean>((r) => setTimeout(() => r(true), 5)) } : {}),
+        },
+      ]
+      const router = createRouter({ routes, mode: 'history', onError })
+      await router.push('/list')
+      const results: Array<Promise<string>> = []
+      for (let i = 1; i <= 12; i++) results.push(router.replace(`/list?f=${i}`))
+      const out = await Promise.all(results)
+      await new Promise<void>((r) => setTimeout(r, 30))
+      expect(out.at(-1)).toBe('committed')
+      // None is cancelled: each one commits or is superseded by the next.
+      expect(out.every((o) => o === 'committed' || o === 'superseded')).toBe(true)
+      expect(router.currentRoute().query.f).toBe('12')
+      expect(window.location.search).toBe('?f=12')
+      expect(onError).not.toHaveBeenCalled()
+      expect(router.loading()).toBe(false)
+      router.destroy()
+    })
+  }
+
+  test('12 synchronous push() calls from a click handler commit the last one', async () => {
+    const onError = vi.fn()
+    const router = createRouter({ routes: [{ path: '/', component: Page }], mode: 'history', onError })
+    await router.push('/')
+    const out = await Promise.all(Array.from({ length: 12 }, (_, i) => router.push(`/?n=${i}`)))
+    expect(out.at(-1)).toBe('committed')
+    expect(router.currentRoute().query.n).toBe('11')
+    expect(onError).not.toHaveBeenCalled()
+    router.destroy()
+  })
+})

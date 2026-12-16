@@ -916,6 +916,12 @@ export interface RouterInstance extends Router {
   /** Normalized base path (e.g. "/app"), empty string if none */
   _base: string
   _currentPath: Signal<string>
+  /**
+   * The route at the current path, ignoring the initial gate (`currentRoute()`
+   * hides a refused initial chain). For hosts that ask "does this URL match a
+   * route", not "may it be shown" (dev SSR's unmatched check, error overlays).
+   */
+  _routeAtPath: () => ResolvedRoute
   _currentRoute: Computed<ResolvedRoute>
   _componentCache: SizedMap<RouteRecord, ComponentFn>
   /** Navigations in flight (`loading()`): a balanced counter, never a re-render trigger. */

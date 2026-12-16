@@ -1133,6 +1133,7 @@ export function createRouter<TNames extends string = string>(
         _suppressTimer = undefined
       }
       if (poppedIdx !== null) _histIdx = poppedIdx
+
       return
     }
     const target = normalizeTrailingSlash(getCurrentLocation(), trailingSlash)
@@ -1328,7 +1329,7 @@ export function createRouter<TNames extends string = string>(
   ): Promise<GuardOutcome> {
     let result: NavigationGuardResult
     try {
-      result = await guard(to, from)
+      result = await step(gen, () => guard(to, from))
     } catch (err) {
       if (gen !== _navGen) return { action: 'cancel' }
       if (process.env.NODE_ENV !== 'production') {
@@ -2003,7 +2004,7 @@ export function createRouter<TNames extends string = string>(
       const mws = Array.isArray(record.middleware) ? record.middleware : [record.middleware]
       for (const mw of mws) {
         if (gen !== _navGen) return { action: 'cancel' }
-        const result = await mw(ctx)
+        const result = await step(gen, () => mw(ctx))
         if (result === false) return { action: 'cancel' }
         if (typeof result === 'string') return { action: 'redirect', target: result }
       }
@@ -2085,6 +2086,40 @@ export function createRouter<TNames extends string = string>(
   /** Client: advanced by a task after each chain slot opens (never on the server). */
   let _epoch = 0
 
+  /**
+   * The step of navigation `_stepGen` that can start a navigation (its route
+   * `redirect` function, middleware, a guard, its loaders, the commit with
+   * its `afterEach` hooks) and how many of them are running. A navigation
+   * joins a chain only when one is: a burst of `replace()` calls from app
+   * code (a filter typed fast, a click handler) is concurrency, not a loop,
+   * and each of them starts its own count (as on main).
+   */
+  let _stepGen = -1
+  let _stepCount = 0
+
+  /** Run `run` as a step of navigation `gen` (sync or async; the count drops when it settles). */
+  function step<T>(gen: number, run: () => T): T {
+    if (_stepGen !== gen) {
+      _stepGen = gen
+      _stepCount = 0
+    }
+    _stepCount++
+    const done = (): void => {
+      if (_stepGen === gen) _stepCount--
+    }
+    let out: T
+    try {
+      out = run()
+    } catch (err) {
+      done()
+      throw err
+    }
+    if (out instanceof Promise) out.then(done, done)
+    else done()
+
+    return out
+  }
+
   /** Open the chain slot for navigation `gen` at `depth`. */
   function openChain(gen: number, depth: number): void {
     _chainGen = gen
@@ -2113,7 +2148,12 @@ export function createRouter<TNames extends string = string>(
     // `hops` counts this chain's returned redirects; `redirectDepth` also
     // counts the navigations that started it.
     const redirectDepth =
-      _chainGen === _navGen && _epoch === _chainEpoch && call.user !== true && !fromBrowser
+      _chainGen === _navGen &&
+      _stepGen === _navGen &&
+      _stepCount > 0 &&
+      _epoch === _chainEpoch &&
+      call.user !== true &&
+      !fromBrowser
         ? Math.max(hops, _chainDepth + 1)
         : hops
     if (redirectDepth > 10) {
@@ -2167,7 +2207,7 @@ export function createRouter<TNames extends string = string>(
       // and the in-place check see the records the URL resolves to).
       const from = routeAtPath()
 
-      const redirectTarget = resolveRedirect(to)
+      const redirectTarget = step(gen, () => resolveRedirect(to))
       if (redirectTarget !== null) return navigate(redirectTarget, replace, redirectDepth + 1)
 
       const blockerResult = await checkBlockers(to, from, gen)
@@ -2208,7 +2248,7 @@ export function createRouter<TNames extends string = string>(
       const ac = new AbortController()
       router._abortController = ac
 
-      const loaderOutcome = await runLoaders(to, gen, ac, from)
+      const loaderOutcome = await step(gen, () => runLoaders(to, gen, ac, from))
       if (loaderOutcome.action !== 'continue') {
         if (loaderOutcome.action === 'redirect') {
           return applyRedirect(loaderOutcome.target, replace, redirectDepth + 1, coldStart)
@@ -2217,7 +2257,7 @@ export function createRouter<TNames extends string = string>(
         return gen === _navGen ? 'cancelled' : 'superseded'
       }
 
-      await commitNavigation(path, replace, to, from, fromBrowser, tabPlan, call.options)
+      await step(gen, () => commitNavigation(path, replace, to, from, fromBrowser, tabPlan, call.options))
 
       return 'committed'
     } finally {
@@ -2351,7 +2391,7 @@ export function createRouter<TNames extends string = string>(
     const prep = await prepareInitial(to, gen)
     if (prep !== null) return prep
 
-    const redirectTarget = resolveRedirect(to)
+    const redirectTarget = step(gen, () => resolveRedirect(to))
     if (redirectTarget !== null) return { kind: 'redirect', target: redirectTarget }
 
     try {
@@ -2372,7 +2412,7 @@ export function createRouter<TNames extends string = string>(
     for (const guard of all) {
       let result: NavigationGuardResult
       try {
-        result = await guard(to, from)
+        result = await step(gen, () => guard(to, from))
       } catch (err) {
         return initialThrow('Navigation guard', err)
       }
@@ -2452,6 +2492,7 @@ export function createRouter<TNames extends string = string>(
     _base: base,
     currentRoute,
     _currentPath: currentPath,
+    _routeAtPath: () => routeAtPath(),
     _currentRoute: currentRoute,
     _componentCache: componentCache,
     _loadingSignal: loadingSignal,

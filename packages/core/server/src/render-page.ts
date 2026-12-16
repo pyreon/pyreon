@@ -242,9 +242,13 @@ export async function renderPage(
     }
 
     const resolved = router.currentRoute()
+    // "Unmatched" is about the URL, not the guards: the route at the path,
+    // ungated (a guard-denied page hides its chain from `currentRoute()` and
+    // must render like production, not as the dev 404).
+    const atPath = (router as unknown as { _routeAtPath?: () => typeof resolved })._routeAtPath?.() ?? resolved
     if (
       options.bailOnUnmatched === true
-      && (!resolved?.matched || resolved.matched.length === 0)
+      && (!atPath?.matched || atPath.matched.length === 0)
     ) {
       return { kind: 'unmatched' as const }
     }

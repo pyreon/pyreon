@@ -1966,6 +1966,9 @@ async function renderSsr(
 	let preloaded = false;
 	const devRouter = routerInst as unknown as {
 		currentRoute?: () => { matched?: Array<{ path?: string }> } | undefined;
+		// The route at the path, ungated: a guard-denied page hides its chain
+		// from `currentRoute()`, and the overlay names the route that failed.
+		_routeAtPath?: () => { matched?: Array<{ path?: string }> } | undefined;
 	};
 
 	let result: Awaited<ReturnType<typeof serverPkg.renderPage>>;
@@ -1991,7 +1994,7 @@ async function renderSsr(
 		if (typeof err === "object" && err !== null) {
 			let route: string | undefined;
 			try {
-				route = devRouter.currentRoute?.()?.matched?.at(-1)?.path;
+				route = (devRouter._routeAtPath ?? devRouter.currentRoute)?.()?.matched?.at(-1)?.path;
 			} catch {
 				route = undefined;
 			}
