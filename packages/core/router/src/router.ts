@@ -2131,7 +2131,7 @@ export function createRouter<TNames extends string = string>(
       } else {
         if (process.env.NODE_ENV !== 'production') {
           // oxlint-disable-next-line no-console
-          console.warn('%s', err.message)
+          console.warn(err)
         }
         if (onError) onError(err, resolveRoute(rawPath, routes))
       }

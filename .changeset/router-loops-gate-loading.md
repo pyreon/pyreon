@@ -1,5 +1,6 @@
 ---
 '@pyreon/router': minor
+'@pyreon/compiler': patch
 ---
 
 Navigation safety: guard push loops stop at the redirect cap, the initial gate opens with the path, and `loading()` always returns to false.
@@ -10,3 +11,5 @@ Navigation safety: guard push loops stop at the redirect cap, the initial gate o
 - **`loading()` / `useTransition()` return to false after every navigation (#5104, #5109).** A throw from a route `redirect` function, a blocker, route middleware or the commit no longer leaves the count up, and a lazy route component loading in `<RouterView>` no longer counts as a navigation (it left `loading()` true for the page's life).
 
 Upgrade: code reading `useRoute()().meta` or `matched` outside `<RouterView>` before the initial navigation is approved now sees an empty `meta` and no records until it is. A guard that navigates should return the path instead of calling `push()`.
+
+`pyreon doctor diagnose` explains the redirect-cap message.
