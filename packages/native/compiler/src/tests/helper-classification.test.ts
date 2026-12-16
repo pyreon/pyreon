@@ -105,3 +105,32 @@ function widget(p: P): VNodeChild {
     expect(parsed.helperFns.map((h) => h.name)).not.toContain('widget')
   })
 })
+
+// #5128 / #5022 — what the component walk says is said about a COMPONENT. A function that turns out to be a helper is
+// re-parsed as one, so the walk's warnings are dropped: a helper `f` was told "Component f: a top-level reassignment
+// isn't emitted" about statements its emit kept, and every `{}` was reported twice. An annotated empty `Record` is an
+// empty map on both targets, not the Void value the EMPTY-object warning is about.
+describe('warnings the component walk gives are not given for a helper', () => {
+  const SRC = `
+type V = 'plain' | 'list-view'
+export function h(n: number) { let a = 1; a = n; a += 2; return a }
+export function build(k: string): Record<string, V> { const r: Record<string, V> = {}; r[k] = 'plain'; return r }
+export function bare(): number { const m = {}; return 1 }
+`
+  it('no "Component …" warning names a helper, and each `{}` is reported once', () => {
+    for (const target of ['swift', 'kotlin'] as const) {
+      const { warnings } = transform(SRC, { target })
+      expect(warnings.filter((w) => w.startsWith('Component ')), target).toEqual([])
+      expect(warnings.filter((w) => w.includes('EMPTY object literal')), target).toHaveLength(1)
+    }
+  })
+
+  it('a genuine component still names its dropped reassignment, once', () => {
+    const src = `import { Text } from '@pyreon/primitives'
+export function Card() { let a = 1; a = 2; return <Text>{String(a)}</Text> }`
+    for (const target of ['swift', 'kotlin'] as const) {
+      const { warnings } = transform(src, { target })
+      expect(warnings.filter((w) => w.startsWith('Component Card: a top-level reassignment')), target).toHaveLength(1)
+    }
+  })
+})

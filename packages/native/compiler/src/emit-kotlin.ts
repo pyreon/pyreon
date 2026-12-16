@@ -214,7 +214,8 @@ import {
   typeWantsInteger,
 } from './integer-field-coercion'
 import { buildObjectConstFields, planObjectSpread, resolveSpreadFields, spreadNilWarning } from './spread-lowering'
-import { structLiteralNilWarning } from './nil-kind'
+import { argumentFitWarning, propertyWriteClashWarning, widenLiteralForSlot } from './type-unify'
+import { literalValuesFit, structHoldingWrittenNils, structLiteralNilWarning, untypedNilLocalWarning } from './nil-kind'
 import { sourceLocationOf } from './source-location'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
 import type { SpreadResolver } from './spread-lowering'
@@ -1277,6 +1278,7 @@ export function emitKotlin(
   aliasImports: Map<string, { source: string; imported: string }> = new Map(),
   crossFile: CrossFileFacts | undefined = undefined,
 ): { code: string; warnings: string[] } {
+  resetKotlinEmitState()
   const typedHelpers = [...helperFns, ...(crossFile?.helperFns ?? [])]
   _exportedNames = new Set(crossFile?.exported ?? [])
   _kotlinModuleAliases = new Set()
@@ -1495,11 +1497,12 @@ export function emitKotlin(
     }
   }
   const parts: string[] = []
-  if (components.length > 0 || structs.length > 0) {
-    parts.push(
-      '// Pyreon TS-compat extensions\nprivate val <T> List<T>.length: Long get() = size.toLong()',
-    )
-  }
+  // The TS-compat prelude. It is file-private, so a file that reads `xs.length` on a list needs its own copy: a file
+  // of top-level functions only used to have none, and its `xs.length` did not compile (#5077). Emitted for every
+  // file with a component or a struct, as before, and for any other file whose emitted code reads `.length`
+  // (decided once the rest of the file is emitted, below).
+  const preludeAt = parts.length
+  const alwaysPrelude = components.length > 0 || structs.length > 0
   // Gap 4 v1: store-hook → store id map for use-site chain rewriting.
   // Gap 3 PR-3.2 — reset Suspense-wrapper flag per transform run.
   // Gap 3 PR-3.3 — reset ErrorBoundary-wrapper flag per transform.
@@ -1560,6 +1563,7 @@ export function emitKotlin(
   for (const cp of componentParts) parts.push(cp)
   // A module function a function prop hides inside a component is called there through its file-scope alias.
   for (const name of _kotlinModuleAliases) parts.push(kotlinModuleAlias(name))
+  if (alwaysPrelude || parts.some((part) => /\.length\b/.test(part))) parts.splice(preludeAt, 0, KOTLIN_TS_COMPAT_PRELUDE)
   _kotlinModuleAliases = new Set()
   _enumNames = new Set()
   _enumCasesKotlin = new Map()
@@ -3356,6 +3360,10 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       // implicit null (Swift's `var x: T?` does), and the bare declaration was "variable 'x' must be initialized".
       return `var ${kotlinIdent(s.name)}: ${kotlinType(s.declaredType, ctx)}${typeIsOptional(s.declaredType) ? ' = null' : ''}`
     case 'let':
+      // Kotlin types a bare `null` as `Nothing?`, which only a binding that is never written can live with.
+      if (s.declaredType === undefined && s.mutable === true && s.expr.kind === 'literal' && s.expr.value === null) {
+        _emitWarnings.push(untypedNilLocalWarning(s.name))
+      }
       if (bindsFunction(s)) {
         _functionNames.add(s.name)
         // A function's value: `::go` for a `fun`. An OPTIONAL annotation is kept (`var cb: (() -> String)? = ::go`), so a
@@ -3415,6 +3423,8 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       // A NON-empty array literal that is method-mutated: mutableListOf
       // infers its element type from the elements — no annotation needed.
       if (s.methodMutated === true && s.expr.kind === 'array' && s.expr.elements.length > 0) {
+        // A spread is not an element: the list it builds, made mutable.
+        if (s.expr.elements.some((el2) => el2.kind === 'spread')) return `val ${kotlinIdent(s.name)} = (${emitKotlinExpr(s.expr, indent)}).toMutableList()`
         const els = s.expr.elements.map((el2) => emitKotlinExpr(el2, indent)).join(', ')
         return `val ${kotlinIdent(s.name)} = mutableListOf(${els})`
       }
@@ -3459,6 +3469,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       if (s.op === '=' && s.target.kind === 'identifier' && _functionNames.has(s.target.name) && refersToFunDecl(s.value)) {
         return `${emitKotlinExpr(s.target, indent)} = ${emitKotlinFunctionValue(s.value, indent)}`
       }
+      warnPropertyWriteClash(s.target, s.op, s.value, _kotlinExprInferCtx)
       const value = emitKotlinExpr(s.value, indent)
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed
       // config property takes a Double: a whole-number literal or an Int expression would not compile).
@@ -5340,14 +5351,23 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
           // `arr.push(x)` is Kotlin's `add` on a MutableList. Mirrors the
           // Swift `append` mapping; see that comment for why this shape
           // matters.
-          case 'push':
+          case 'push': {
+            warnPushFit(e.callee.object, e.args, _kotlinExprInferCtx)
+            // Re-emitted: the fit check may have widened an integer literal into the list's `Double`.
+            const pushed = e.args.map((a) => emitKotlinExpr(a, indent))
+            // A struct's array FIELD (`o.items.push(x)`) is a read-only `List` property of a data class: append by
+            // assigning the property (`var`), and answer the new length as the web does.
+            if (objDot === '.' && (recvKind === 'array' || recvKind === undefined) && e.args.length > 0 && isStructFieldOfLocal(e.callee.object)) {
+              return `run { ${obj} = ${obj} + listOf(${pushed.join(', ')}); ${obj}.size.toLong() }`
+            }
             if (e.args.length === 1) {
-              return `${obj}${objDot}add(${argExprs[0]!})`
+              return `${obj}${objDot}add(${pushed[0]!})`
             }
             if (e.args.length > 1) {
-              return `${obj}${objDot}addAll(listOf(${argExprs.join(', ')}))`
+              return `${obj}${objDot}addAll(listOf(${pushed.join(', ')}))`
             }
             break
+          }
           case 'charAt':
             // JS `str.charAt(i)` returns the UTF-16 unit at `i` as a STRING, or "" out of range. Kotlin indexes
             // UTF-16 units natively; `getOrNull` gives the web's "" where `str[i]` threw (Swift: `pyreonCharAt`).
@@ -5703,6 +5723,13 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       const callee = emitKotlinExpr(e.callee, indent)
       const params =
         e.callee.kind === 'identifier' ? _helperParamTypesKotlin.get(e.callee.name) : undefined
+      if (params !== undefined && e.callee.kind === 'identifier') {
+        for (const [i, a] of e.args.entries()) {
+          const p = params[i]
+          const w = p === undefined ? undefined : argumentFitWarning(e.callee.name, i, p, inferType(a, _kotlinExprInferCtx), a)
+          if (w !== undefined && !_emitWarnings.includes(w)) _emitWarnings.push(w)
+        }
+      }
       const args = e.args.map((a, i) => kotlinTypedArgument(a, params?.[i], indent)).join(', ')
       // Optional call `f?.()` → Kotlin's nullable-function invocation
       // `f?.invoke(args)` (a bare `f?()` is not Kotlin syntax — a nullable
@@ -6125,8 +6152,16 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         if (narrowed !== null) return narrowed
       }
       const condStr = kotlinCondition(e.cond, (x) => emitKotlinExpr(x, indent))
-      let thenStr = emitKotlinExpr(e.then, indent)
-      let elseStr = emitKotlinExpr(e.otherwise, indent)
+      // kotlinc smart-casts the subject in the branch where it is present, so that branch is inferred with the
+      // unwrapped type too (an argument or a slot it reaches sees `Double`, not `Double?`).
+      const smart = narrowingFor(e.cond, _kotlinExprInferCtx, _activePropsParamName)
+      const smartName = smart !== null && kotlinSmartCasts(smart) && smart.subject.kind === 'identifier' ? smart.subject.name : undefined
+      const inBranch = (branch: ExprIR, present: boolean): string =>
+        smartName !== undefined && smart !== null && present
+          ? withKotlinLocals([[smartName, smart.unwrapped]], () => emitKotlinExpr(branch, indent))
+          : emitKotlinExpr(branch, indent)
+      let thenStr = inBranch(e.then, smart?.presentWhenTrue === true)
+      let elseStr = inBranch(e.otherwise, smart?.presentWhenTrue === false)
       // Mixed Int/Double branches — Kotlin's `if`-expression does NOT
       // auto-widen (unlike its arithmetic), so `if (b) 1 else 2.5` infers the
       // `{Comparable<*> & Number}` LUB rather than Double. Coerce the Int
@@ -6239,7 +6274,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       //   [...a, 9]       → (a + listOf(9))
       //   [9, ...a]       → (listOf(9) + a)
       //   [...a, 9, ...b] → (a + listOf(9) + b)
-      //   [...a]          → a
+      //   [...a]          → a.toList() (a copy, as on the web)
       // Parenthesised for ≥2 parts so a method on the literal binds to the
       // whole concat (`[...a, ...b].map { … }` → `(a + b).map { … }`, not the
       // pre-fix `a + listOf(b).map { … }` which both wrapped b — a kotlinc
@@ -6256,7 +6291,10 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         (el) => (stringSpreads.has(el) ? `pyreonCodePoints(${emitKotlinExpr(el, indent)})` : emitKotlinExpr(el, indent)),
         (r) => `listOf(${r})`,
       )
-      if (spreadConcat !== null) return spreadConcat
+      // `[...a]` alone is a COPY on the web; bare `a` would share a `MutableList` (written by index or a mutator). A
+      // spread that already lowers to a new list (`[...m.keys()]` → `m.keys.toList()`) is left as it is.
+      const lone = e.elements.length === 1 && e.elements[0]!.kind === 'spread' && !stringSpreads.has(e.elements[0]!.argument)
+      if (spreadConcat !== null) return lone && !/\.to(Mutable)?List\(\)$/.test(spreadConcat) ? `${spreadConcat}.toList()` : spreadConcat
       const elT = _expectedTypeKotlin?.kind === 'array' ? _expectedTypeKotlin.element : undefined
 
       // An integer literal element of a `List<Double>` is spelled as a Double (`listOf(2L)` is a `List<Long>`); an
@@ -6381,10 +6419,15 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
           .map((f) => f.name)
           .sort()
           .join(',')
+        const typeOf = (x: ExprIR): TypeIR => inferType(x, _kotlinExprInferCtx)
+        // A struct picked by NAMES must also hold the literal's values (`literalValuesFit`).
+        const fitting = _declaredStructs.filter((st) => literalValuesFit(e.fields, st, typeOf))
+        const byName = _structFieldsToName.get(fieldSet)
         const structName =
           expectedStructForKotlin(e.fields) ??
           (typedKey !== null ? _structTypedKeyToName.get(typedKey) : undefined) ??
-          _structFieldsToName.get(fieldSet) ??
+          structHoldingWrittenNils(e.fields, _kotlinStructDefs, typeOf) ??
+          (byName !== undefined && (fitting.some((st) => st.name === byName) || !_declaredStructs.some((st) => st.name === byName)) ? byName : undefined) ??
           stateClassForLiteralKotlin(e.fields)
         if (structName !== undefined) {
           const args = kotlinStructCtorArgs(e.fields, structName, indent)
@@ -6400,7 +6443,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         // rejects it at the declaration.
         const subset = subsetStructName(
           e.fields.map((f) => f.name),
-          _declaredStructs,
+          fitting,
           typeAdmitsAbsent,
         )
         if (subset !== null) {
@@ -11829,4 +11872,144 @@ function emitKotlinArrow(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number):
       return `{ ${ktLambdaParams()} -> ${emitKotlinExpr(e.body, indent)} }`
     },
   )
+}
+
+/**
+ * Every piece of module-level emitter state, back to its declared initial value (#5076).
+ *
+ * The emitter keeps its per-transform state in module-level bindings, so whatever one transform leaves in them is
+ * read by the next one in the same process (a multi-file build, the dev server, a test runner). A component const
+ * from one file (`_componentValueConstExprs`) was substituted into an unrelated helper of the next file with a local
+ * of the same name — wrong code, no warning. Resetting a hand-picked subset at entry is how that happened: a new
+ * binding was added and nobody added it to the list. So `emitKotlin` calls this first, and
+ * `emitter-state-reset.test.ts` fails when a top-level `let` (or a mutable top-level collection) is missing here,
+ * and transforms unrelated fixtures in both orders against a fresh process.
+ */
+function resetKotlinEmitState(): void {
+  _enumNames = new Set()
+  _enumCasesKotlin = new Map()
+  _enumTypingKotlin = undefined
+  _structFieldsToName = new Map()
+  _structTypedKeyToName = new Map()
+  _declaredStructs = []
+  _synthExprStructs = []
+  _synthStateClassesKotlin = new Map<string, { name: string; fields: { name: string; type: TypeIR }[] }>()
+  _synthExprStructKeys = new Map()
+  _kotlinExprInferCtx = buildInferenceCtx([])
+  _componentNames = new Set()
+  _jsxFnNames = new Set()
+  _aliasImports = new Map()
+  _componentPropsMapKotlin = new Map()
+  _componentSlotsMapKotlin = new Map()
+  _importedComponentNames = new Set()
+  _exportedNames = new Set()
+  _componentPropClassesKotlin = new Map()
+  _activeSlotsKotlin = new Map()
+  _moduleViewHelpersKotlin = new Map()
+  _moduleClosureNames = new Set()
+  _viewHelpersKotlin = new Map()
+  _activeComponentName = ''
+  _activeFunctionName = undefined
+  _signalEnumTypes = new Map()
+  _activeEnumType = undefined
+  _expectedTypeKotlin = undefined
+  _currentReturnTypeKotlin = undefined
+  _returnsFromTypedFunctionKotlin = false
+  _signalNames = new Set()
+  _moduleItems = []
+  _asyncDeclsKotlin = []
+  _functionNames = new Set()
+  _componentFunNamesK = new Set()
+  _helperFnNames = new Set()
+  _scopeModuleFunctions = new Set()
+  _componentScopes = undefined
+  _activeFunctionProps = new Map()
+  _kotlinModuleAliases = new Set()
+  _helperReturns = new Map()
+  _helperDecls = new Map()
+  _moduleConstTypes = new Map()
+  _helperParamTypesKotlin = new Map()
+  _zeroArgFnNames = new Set()
+  _zeroArgHelperNames = new Set()
+  _valueArgFnNames = new Set()
+  _valueArgHelperNames = new Set()
+  _routerRoutes = new Map()
+  _routerTabs = new Map()
+  _activeRouterTabsKotlin = null
+  _layoutComponentNames = new Set()
+  _emittingLayoutComponentKotlin = false
+  _hasAsyncHandler = false
+  _needsAndroidContext = false
+  _emitWarnings = []
+  _kotlinThrowingFns = new Set()
+  _kotlinThrowCtx = 'none'
+  _needsKotlinThrown = false
+  _constStringMapKotlin = new Map()
+  _moduleConstExprsKotlin = new Map()
+  _componentConstMapKotlin = new Map()
+  _componentObjectConstsKotlin = new Map()
+  _componentValueConstExprsKotlin = new Map()
+  _componentParamsInfoKotlin = new Map()
+  _serviceBindingsKotlin = new Map()
+  _activeMemberReceiverKotlin = undefined
+  _activeKotlinCtx = undefined
+  _componentSynthKotlin = undefined
+  _typeSynthesisSuppressedKotlin = false
+  _activePropsParamName = undefined
+  _componentValueNamesK = new Set()
+  _kotlinStructDefs = []
+  _moduleStateNamesKt = new Set()
+  _moduleStateShadowKt = new Set()
+  _moduleStateAllKt = []
+  _typedLambdaLet = false
+  _needsKotlinKeepAliveWrapper = false
+  _scrollFrames = []
+  _scrollRenderers = new Map()
+  _slotScrollFrames = new Map()
+  _activeRouteDispatchKotlin = null
+  _pluginScope = createPluginScope()
+  _moduleScope = _pluginScope
+  _colorScope = null
+  _kotlinRethrowingArrows.clear()
+  _kotlinLayout.reset()
+}
+
+/** The file-private TS-compat extensions (`xs.length` on a `List`). */
+const KOTLIN_TS_COMPAT_PRELUDE = '// Pyreon TS-compat extensions\nprivate val <T> List<T>.length: Long get() = size.toLong()'
+
+/** `propertyWriteClashWarning` for a plain `o.v = value` statement, once per build. */
+function warnPropertyWriteClash(target: ExprIR, op: string, value: ExprIR, ctx: InferenceCtx): void {
+  if (op !== '=' || (target.kind !== 'member' && target.kind !== 'index')) return
+  const slot = inferType(target, ctx)
+  widenLiteralForSlot(value, slot)
+  const w = propertyWriteClashWarning(target, slot, inferType(value, ctx), value)
+  if (w !== undefined && !_emitWarnings.includes(w)) _emitWarnings.push(w)
+}
+
+/**
+ * `o.items` / `o.inner.items` where `o` is a local holding a struct value: every step a property of a declared or
+ * synthesized data class, whose properties are `var`.
+ */
+function isStructFieldOfLocal(e: ExprIR): boolean {
+  if (e.kind !== 'member' || e.optional === true) return false
+  let root = e.object
+  while (root.kind === 'member' && root.optional !== true) root = root.object
+  if (root.kind !== 'identifier') return false
+  const own = _kotlinExprInferCtx.locals.get(root.name)
+  if (own === undefined) return false
+
+  return own.kind === 'typeRef' || own.kind === 'object' || own.kind === 'unknown'
+}
+
+/** `xs.push(v)`: each pushed value must fit the array's element (`fits`), as an element write must. */
+function warnPushFit(receiver: ExprIR, args: readonly ExprIR[], ctx: InferenceCtx): void {
+  const t = inferType(receiver, ctx)
+  const element = t.kind === 'array' ? t.element : undefined
+  if (element === undefined) return
+  for (const a of args) {
+    if (a.kind === 'spread') continue
+    widenLiteralForSlot(a, element)
+    const w = propertyWriteClashWarning({ kind: 'index', object: receiver, index: { kind: 'literal', value: 0 } }, element, inferType(a, ctx), a)
+    if (w !== undefined && !_emitWarnings.includes(w)) _emitWarnings.push(w)
+  }
 }

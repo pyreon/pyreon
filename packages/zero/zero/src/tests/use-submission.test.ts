@@ -9,6 +9,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { _actionStub, _resetActions } from '../internal'
 import { useSubmission } from '../actions'
 
+/** The server's answer to a framework caller: zero marks every one it sends. */
+const actionAnswer = (body: unknown): Response => Response.json(body, { headers: { 'X-Zero-Action-Answer': '1' } })
+
 function deferredFetch() {
   const pending: Array<(body: unknown) => void> = []
   vi.stubGlobal(
@@ -16,10 +19,11 @@ function deferredFetch() {
     vi.fn(
       () =>
         new Promise<Response>((resolve) => {
-          pending.push((body) => resolve(Response.json(body)))
+          pending.push((body) => resolve(actionAnswer(body)))
         }),
     ),
   )
+
   return pending
 }
 

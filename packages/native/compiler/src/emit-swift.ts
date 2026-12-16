@@ -126,6 +126,7 @@ import {
   synthStructName,
   untypeableLiteralConsequence,
   untypeableTupleLabel,
+  propertyWrittenLocals,
 } from './expr-utils'
 import {
   asyncValueReturnWarning,
@@ -191,7 +192,7 @@ import {
   typeIsFunctionOrOptionalFunction,
 } from './infer-type'
 import { emitEnumAsString, enumRawStringEnv } from './enum-raw-string'
-import type { EnumTyping } from './infer-type'
+import type { EnumTyping, InferenceCtx } from './infer-type'
 import {
   enumBranchesAsString,
   enumFromRawValue,
@@ -223,7 +224,8 @@ import {
   typeWantsInteger,
 } from './integer-field-coercion'
 import { buildObjectConstFields, planObjectSpread, resolveSpreadFields, spreadNilWarning } from './spread-lowering'
-import { structLiteralNilWarning } from './nil-kind'
+import { argumentFitWarning, propertyWriteClashWarning, widenLiteralForSlot } from './type-unify'
+import { literalValuesFit, structHoldingWrittenNils, structLiteralNilWarning, untypedNilLocalWarning } from './nil-kind'
 import { sourceLocationOf } from './source-location'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
 import type { SpreadResolver } from './spread-lowering'
@@ -292,6 +294,7 @@ import {
   type ViewHelper,
   unparenExpr,
 } from './render-slots'
+import { expressionWrites } from './write-sites'
 import {
   stretchAlignWarning,
   bakedPropDynamicWarning,
@@ -1454,6 +1457,7 @@ export function emitSwift(
   aliasImports: Map<string, { source: string; imported: string }> = new Map(),
   crossFile: CrossFileFacts | undefined = undefined,
 ): { code: string; warnings: string[] } {
+  resetSwiftEmitState()
   const importedHelpers = crossFile?.helperFns ?? []
   const typedHelpers = [...helperFns, ...importedHelpers]
   _exportedNames = new Set(crossFile?.exported ?? [])
@@ -4214,6 +4218,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       return `var ${swiftIdent(s.name)}: ${swiftType(s.declaredType)}`
     case 'let':
       if (bindsFunction(s)) _functionNames.add(s.name)
+      if (s.declaredType === undefined && s.expr.kind === 'literal' && s.expr.value === null) _emitWarnings.push(untypedNilLocalWarning(s.name))
     // `var` when a later `assign` reassigns this local (markReassigned-
     // LocalsMutable), else immutable `let`.
     // A collection local is ALWAYS `var` — subscript-assign (`m[k] = v`)
@@ -4267,7 +4272,8 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
           : optionalEnumString
             ? `: ${swiftType(annotatedBindingType(s.declaredType!, _enumTyping))}`
             : ''
-      const kw = s.mutable || s.expr.kind === 'new-collection' ? 'var' : 'let'
+      // A literal written through a property later (`o.tag = x`, #5128) is a struct value: `let` rejects the write.
+      const kw = s.mutable || s.expr.kind === 'new-collection' || propertyWrittenLocals.has(s) ? 'var' : 'let'
       const prevTyped = _typedClosureLet
       if (s.expr.kind === 'arrow') _typedClosureLet = true
       // `const e: LegendEntry = { label, color }` — the ANNOTATION names the
@@ -4289,6 +4295,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       }
     }
     case 'assign': {
+      warnPropertyWriteClash(s.target, s.op, s.value, _activeInferCtx)
       const value = emitSwiftExpr(s.value, indent)
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed
       // config property takes a Double; an Int expression would not compile).
@@ -4527,7 +4534,14 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
           // case BODIES must keep string literals as strings.
           const prevEnum = _activeEnumType
           if (discEnumName !== undefined) _activeEnumType = discEnumName
-          const labels = c.tests.map((t) => emitSwiftExpr(t, indent)).join(', ')
+          // A test that WRITES (`case o.n++:`) is an expression, not a pattern: Swift parses a closure in pattern
+          // position as a pattern and cannot build it. Bound to the subject and compared in a `where`, it runs in the
+          // same order and only when the cases before it did not match, as on the web. Every item of the case binds
+          // the subject then, since the items of one case must bind the same names.
+          const writes = c.tests.some((t) => expressionWrites(t).length > 0)
+          const labels = c.tests
+            .map((t) => (writes ? `let __subject where __subject == ${emitSwiftExpr(t, indent)}` : emitSwiftExpr(t, indent)))
+            .join(', ')
           _activeEnumType = prevEnum
 
           return `${pad}  case ${labels}:\n${body}`
@@ -4719,11 +4733,17 @@ function resolveSwiftObjectStructName(fields: { name: string; value: ExprIR }[])
     .map((f) => f.name)
     .sort()
     .join(',')
-  const exact = _structFieldsToName.get(fieldSet)
+  const typeOf = (x: ExprIR): TypeIR => inferType(x, _exprInferCtx)
+  // A struct picked by NAMES must also hold the literal's values (`literalValuesFit`).
+  const fitting = _declaredStructs.filter((st) => literalValuesFit(fields, st, typeOf))
+  const byName = _structFieldsToName.get(fieldSet)
+  const exact =
+    structHoldingWrittenNils(fields, _declaredStructs, typeOf) ??
+    (byName !== undefined && (fitting.some((st) => st.name === byName) || !_declaredStructs.some((st) => st.name === byName)) ? byName : undefined)
   if (exact !== undefined) return exact
   const subset = subsetStructName(
     fields.map((f) => f.name),
-    _declaredStructs,
+    fitting,
     typeAdmitsAbsent,
   )
   if (subset !== null) return subset
@@ -6244,6 +6264,7 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
           // shape (`const out: T[] = []` then push in a loop) is how most
           // non-trivial pure logic is written, so this blocked it outright.
           case 'push':
+            warnPushFit(e.callee.object, e.args, _exprInferCtx)
             if (e.args.length === 1) {
               return `${obj}${objDot}append(${argExprs[0]!})`
             }
@@ -6793,6 +6814,13 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
       const callee = emitSwiftExpr(e.callee, indent)
       const params =
         e.callee.kind === 'identifier' ? _helperParamTypes.get(e.callee.name) : undefined
+      if (params !== undefined && e.callee.kind === 'identifier') {
+        for (const [i, a] of e.args.entries()) {
+          const p = params[i]
+          const w = p === undefined ? undefined : argumentFitWarning(e.callee.name, i, p, inferType(a, _exprInferCtx), a)
+          if (w !== undefined && !_emitWarnings.includes(w)) _emitWarnings.push(w)
+        }
+      }
       const args = e.args.map((a, i) => swiftTypedArgument(a, params?.[i], indent)).join(', ')
       // Optional call `f?.()` → Swift's optional-call syntax `f?(args)`
       // (short-circuits to nil if the callee is nil). The optional-function
@@ -13243,4 +13271,130 @@ function emitSwiftArrow(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number): 
       return `{ ${swiftClosureParams()} in ${emitSwiftExpr(e.body, indent)} }`
     },
   )
+}
+
+/**
+ * Every piece of module-level emitter state, back to its declared initial value (#5076).
+ *
+ * The emitter keeps its per-transform state in module-level bindings, so whatever one transform leaves in them is
+ * read by the next one in the same process (a multi-file build, the dev server, a test runner). A component const
+ * from one file (`_componentValueConstExprs`) was substituted into an unrelated helper of the next file with a local
+ * of the same name — wrong code, no warning. Resetting a hand-picked subset at entry is how that happened: a new
+ * binding was added and nobody added it to the list. So `emitSwift` calls this first, and
+ * `emitter-state-reset.test.ts` fails when a top-level `let` (or a mutable top-level collection) is missing here,
+ * and transforms unrelated fixtures in both orders against a fresh process.
+ */
+function resetSwiftEmitState(): void {
+  _enumNames = new Set()
+  _enumCases = new Map()
+  _enumTyping = undefined
+  _componentNames = new Set()
+  _jsxFnNames = new Set()
+  _aliasImports = new Map()
+  _componentPropsMap = new Map()
+  _componentSlotsMap = new Map()
+  _importedComponentNames = new Set()
+  _exportedNames = new Set()
+  _activeSlots = new Map()
+  _optionalSlotsAsRequired = new Set()
+  _moduleViewHelpersSwift = new Map()
+  _moduleClosureNames = new Set()
+  _viewHelpersSwift = new Map()
+  _activeComponentName = ''
+  _activeFunctionName = undefined
+  _structFieldsToName = new Map()
+  _structTypedKeyToName = new Map()
+  _declaredStructs = []
+  _synthExprStructs = []
+  _synthExprStructKeys = new Map()
+  _exprInferCtx = buildInferenceCtx([])
+  _componentParamsInfo = new Map()
+  _signalEnumTypes = new Map()
+  _activeEnumType = undefined
+  _expectedType = undefined
+  _currentReturnType = undefined
+  _returnsFromTypedFunction = false
+  _signalNames = new Set()
+  _serviceBindings = new Map()
+  _moduleItems = []
+  _asyncDeclsSwift = []
+  _functionNames = new Set()
+  _helperFnNames = new Set()
+  _scopeModuleFunctions = new Set()
+  _componentScopes = undefined
+  _activeMemberPropNames = new Set()
+  _swiftModuleAliases = new Set()
+  _helperReturns = new Map()
+  _helperDecls = new Map()
+  _moduleConstTypes = new Map()
+  _helperParamTypes = new Map()
+  _zeroArgFnNames = new Set()
+  _zeroArgHelperNames = new Set()
+  _valueArgFnNames = new Set()
+  _valueArgHelperNames = new Set()
+  _usesRouter = false
+  _usesColorScheme = false
+  _usesSizeClass = false
+  _routerRoutes = new Map()
+  _routerTabs = new Map()
+  _activeRouterTabsSwift = null
+  _activeHomeRouteSwift = null
+  _layoutComponentNames = new Set()
+  _emittingLayoutComponentSwift = false
+  _emitWarnings = []
+  _fontMap = {}
+  _constStringMap = new Map()
+  _moduleConstExprs = new Map()
+  _componentConstMap = new Map()
+  _componentObjectConsts = new Map()
+  _componentValueConstExprs = new Map()
+  _activeInferCtx = emptyInferenceCtx()
+  _effectEquatableStructs = new Set()
+  _moduleStateNames = new Set()
+  _moduleStateShadow = new Set()
+  _moduleStateAll = []
+  _structDefs = []
+  _siblingSignalSeeds = new Map()
+  _componentSynth = new Map()
+  _propSeededSignals = new Set()
+  _propSeedInits = new Map()
+  _activeMemberReceiver = undefined
+  _activePropsParamName = undefined
+  _typedClosureLet = false
+  _activeSynth = undefined
+  _typeSynthesisSuppressed = false
+  _needsSwiftKeepAliveWrapper = false
+  _swiftThrowingFns = new Set()
+  _swiftThrowCtx = 'none'
+  _needsSwiftThrown = false
+  _activeRouterSlotSwift = null
+  _pluginScope = createPluginScope()
+  _moduleScope = _pluginScope
+  _swiftHostStateSeq = 0
+  _colorScope = null
+  _hostStateDecls = []
+  _swiftRethrowingArrows.clear()
+  _swiftLayout.reset()
+}
+
+/** `propertyWriteClashWarning` for a plain `o.v = value` statement, once per build. */
+function warnPropertyWriteClash(target: ExprIR, op: string, value: ExprIR, ctx: InferenceCtx): void {
+  if (op !== '=' || (target.kind !== 'member' && target.kind !== 'index')) return
+  const slot = inferType(target, ctx)
+  widenLiteralForSlot(value, slot)
+  const w = propertyWriteClashWarning(target, slot, inferType(value, ctx), value)
+  if (w !== undefined && !_emitWarnings.includes(w)) _emitWarnings.push(w)
+}
+
+/** `xs.push(v)`: each pushed value must fit the array's element (`fits`), as an element write must. */
+function warnPushFit(receiver: ExprIR, args: readonly ExprIR[], ctx: InferenceCtx): void {
+  const t = inferType(receiver, ctx)
+  const element = t.kind === 'array' ? t.element : undefined
+  if (element === undefined) return
+  for (const a of args) {
+    if (a.kind === 'spread') continue
+    widenLiteralForSlot(a, element)
+    const w = propertyWriteClashWarning({ kind: 'index', object: receiver, index: { kind: 'literal', value: 0 } }, element, inferType(a, ctx), a)
+    if (w !== undefined && !_emitWarnings.includes(w)) _emitWarnings.push(w)
+  }
 }

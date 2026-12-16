@@ -1826,7 +1826,7 @@ fun layoutPieLabels(arcs: List<ArcGeometry>, center: PyreonChartPt, radius: Doub
             tx[(i).toInt()] = farthest
           }
         }
-        val moved = shiftOnY(list, ty, rh, view.y, view.y + view.h)
+        val moved = shiftOnY(list, ty.toList(), rh, view.y, view.y + view.h)
         for (k in 0L until moved.order.length) {
           ty[(moved.order[(k).toInt()]).toInt()] = moved.ys[(k).toInt()]
         }
@@ -5561,7 +5561,7 @@ fun squarify(values: List<Double>, rect: PyreonChartRect): List<PyreonChartRect>
         val v = values[(i).toInt()]
         val side = if (w >= h) h else w
         if (row.length > 0L) {
-          val before = worstRatio(row, side, areaScale)
+          val before = worstRatio(row.toList(), side, areaScale)
           val candidate: MutableList<Double> = mutableListOf()
           for (r in row) {
             candidate.add(r)
@@ -7940,7 +7940,7 @@ fun hitCalendarIndex(layout: CalendarLayout, px: Double, py: Double): Long {
     return hit
   }
 
-fun mapRamp(mode: String): List<String> = if (mode == "dark") GEO_RAMP_DARK else GEO_RAMP_LIGHT
+fun mapRamp(mode: String): List<String> = if (mode == "dark") GEO_RAMP_DARK.toList() else GEO_RAMP_LIGHT.toList()
 
 fun geoValueOf(values: List<GeoValue>, name: String): Double {
     for (v in values) {
@@ -8109,7 +8109,7 @@ fun layoutGeoShapes(shapes: List<GeoShape>, box: PyreonChartRect, options: GeoOp
       val bbox = if (bseen == 0L) PyreonChartRect(x = box.x, y = box.y, w = 0.0, h = 0.0) else PyreonChartRect(x = bx0, y = by0, w = bx1 - bx0, h = by1 - by0)
       val fallback = PyreonChartPt(x = bbox.x + bbox.w / 2.0, y = bbox.y + bbox.h / 2.0)
       val centroid = if (bestAt < 0L) fallback else (ringCentroid(rings[(bestAt).toInt()]) ?: fallback)
-      val host = ((r.holeHost ?: listOf()))
+      val host = ((r.holeHost ?: listOf())).toList()
       val fills = rings.mapIndexed({ pyreonIdx, ring -> val ri = pyreonIdx.toLong(); bridgeHoles(ring, holes.filterIndexed({ pyreonIdx, _h -> val k = pyreonIdx.toLong(); k < host.length && host[(k).toInt()] == ri })) })
       return@map GeoRegion(name = r.name, label = (r.label ?: r.name), rings = rings, holes = holes, fills = fills, holeHost = host, centroid = centroid, bbox = bbox)
     })

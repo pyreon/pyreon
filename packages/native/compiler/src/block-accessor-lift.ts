@@ -95,7 +95,7 @@ export function valueBlockOf(e: ExprIR): StatementIR[] | undefined {
 }
 
 /** Whether every path through `stmts` ends in a `return` (or a `throw`). */
-function alwaysReturns(stmts: readonly StatementIR[]): boolean {
+export function alwaysReturns(stmts: readonly StatementIR[]): boolean {
   const last = stmts[stmts.length - 1]
   if (last === undefined) return false
   if (last.kind === 'return' || (last.kind as string) === 'throw') return true

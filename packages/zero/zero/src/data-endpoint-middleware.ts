@@ -131,14 +131,14 @@ export function dataEndpointTargetPathname(url: URL): string | null {
   return q === -1 ? target : target.slice(0, q)
 }
 
-const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
+export const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 
 /**
  * Response headers that describe the gate's own answer (its body, its
  * caching), not the visitor: the envelope replaces them. Everything else —
  * `Set-Cookie` above all, `Vary`, `WWW-Authenticate` — is kept.
  */
-const ENVELOPE_REPLACED_HEADERS = [
+export const ENVELOPE_REPLACED_HEADERS = [
   'location',
   'content-type',
   'content-length',
@@ -185,7 +185,10 @@ const ENVELOPE_REPLACED_HEADERS = [
  */
 export function dataRequestAnswer(res: Response, page: URL, base: string, head: boolean): Response {
   const location = res.headers.get('location')
-  const to = REDIRECT_STATUSES.has(res.status) && location !== null ? redirectTarget(location, page, base) : null
+  const to =
+    REDIRECT_STATUSES.has(res.status) && location !== null
+      ? gateRedirectTarget(location, page, base, (url) => dataUrlPage(url, base))
+      : null
   const body = to === null ? '{"document":true}' : JSON.stringify({ redirect: { to, status: res.status } })
   const headers = envelopeHeaders(new Headers(res.headers))
   // The gate's body is replaced; release it.
@@ -198,8 +201,25 @@ export function dataRequestAnswer(res: Response, page: URL, base: string, head: 
 
 const isHttp = (url: URL): boolean => url.protocol === 'http:' || url.protocol === 'https:'
 
-/** The router-facing target of a gate's `Location`, or `null` to load the page as a document instead. */
-function redirectTarget(location: string, page: URL, base: string): string | null {
+/**
+ * Which internal endpoint URL a gate's redirect may name, and the page it
+ * stands for: `null` when `url` is not one, the page (on `url`'s origin) when
+ * it is, `undefined` when it is one with no valid page.
+ */
+export type InternalUrlPage = (url: URL) => URL | null | undefined
+
+/**
+ * The router-facing target of a gate's `Location`, or `null` when it cannot
+ * be followed (not http(s), or an internal endpoint with no page). Shared by
+ * the data endpoint (#5084) and action requests: `Location` is resolved
+ * against the PAGE; a target that IS an internal endpoint URL, and a query
+ * parameter holding one (`next=`), become the page they stand for, so the
+ * internal URL never reaches the address bar; a target on this origin under
+ * `base` becomes a router path, anything else stays absolute.
+ *
+ * @internal
+ */
+export function gateRedirectTarget(location: string, page: URL, base: string, internalPage: InternalUrlPage): string | null {
   let url: URL
   try {
     url = new URL(location, page)
@@ -209,12 +229,12 @@ function redirectTarget(location: string, page: URL, base: string): string | nul
   if (!isHttp(url)) return null
   // The endpoint URL itself (a middleware that rebuilt `ctx.req.url`: a
   // scheme or canonical-host redirect) → the page it serves, on that origin.
-  const own = dataUrlPage(url, base)
+  const own = internalPage(url)
   if (own === undefined) return null
   if (own !== null) url = own
-  // `next=<the data URL>` (a middleware that read `ctx.req.url`) → the page.
-  // Only that pair is rewritten; the rest of the query keeps its encoding.
-  url.search = rewriteDataUrlParams(url.search, page, base)
+  // `next=<the endpoint URL>` (a middleware that read `ctx.req.url`) → the
+  // page. Only that pair is rewritten; the rest of the query keeps its encoding.
+  url.search = rewriteInternalUrlParams(url.search, page, internalPage)
   if (url.origin !== page.origin) return url.href
   const inBase = base === '' || url.pathname === base || url.pathname.startsWith(`${base}/`)
   if (!inBase) return url.href
@@ -223,8 +243,8 @@ function redirectTarget(location: string, page: URL, base: string): string | nul
   return path + url.search + url.hash
 }
 
-/** `search` with each parameter whose value is a data-endpoint URL replaced by its page; other pairs untouched. */
-function rewriteDataUrlParams(search: string, page: URL, base: string): string {
+/** `search` with each parameter whose value is an internal endpoint URL replaced by its page; other pairs untouched. */
+function rewriteInternalUrlParams(search: string, page: URL, internalPage: InternalUrlPage): string {
   if (search.length <= 1) return search
   const pairs = search.slice(1).split('&')
   let changed = false
@@ -241,7 +261,7 @@ function rewriteDataUrlParams(search: string, page: URL, base: string): string {
       continue
     }
     if (!isHttp(ref)) continue
-    const served = dataUrlPage(ref, base)
+    const served = internalPage(ref)
     if (served === null) continue
     const replacement = served === undefined ? page : served
     const text = /^https?:/i.test(value) ? replacement.href : replacement.pathname + replacement.search
