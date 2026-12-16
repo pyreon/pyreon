@@ -9,7 +9,7 @@
  * a core→fundamentals layering violation). The store package's own tests
  * (`stream-transfer.ssr.test.ts`) cover the real store in both modes.
  *
- * Bisect anchor: removing the `transferScript` call in render-page.ts makes
+ * Bisect anchor: removing the transfer writer call in render-page.ts makes
  * "writes the producers' state" fail (the script is absent).
  */
 import type { ComponentFn } from '@pyreon/core'
@@ -26,7 +26,7 @@ function makeRouter(routes: import('@pyreon/router').RouteRecord[], url: string)
 /** A page that registers `state` under `key` for its request, as a store does. */
 function pageProviding(key: string, state: unknown): ComponentFn {
   return () => {
-    _provideTransfer(key, () => () => state)
+    _provideTransfer(key, () => ({ collect: () => state }))
     return h('main', { id: 'page' }, 'hi')
   }
 }
@@ -88,10 +88,12 @@ describe('renderPage — the transfer script (server → browser state)', () => 
     console.error = (...args: unknown[]) => void errors.push(args)
     try {
       const Page: ComponentFn = () => {
-        _provideTransfer('broken', () => () => {
-          throw new Error('boom')
-        })
-        _provideTransfer('store', () => () => ({ ok: { yes: 1 } }))
+        _provideTransfer('broken', () => ({
+          collect: () => {
+            throw new Error('boom')
+          },
+        }))
+        _provideTransfer('store', () => ({ collect: () => ({ ok: { yes: 1 } }) }))
         return h('main', null, 'hi')
       }
       const router = makeRouter([{ path: '/', component: Page }], '/')
@@ -108,7 +110,7 @@ describe('renderPage — the transfer script (server → browser state)', () => 
   test('nothing is written for a chain a guard refused', async () => {
     const router = makeRouter(
       [{ path: '/', component: pageProviding('store', { a: { b: 1 } }), beforeEnter: () => {
-        _provideTransfer('store', () => () => ({ fromGuard: { x: 1 } }))
+        _provideTransfer('store', () => ({ collect: () => ({ fromGuard: { x: 1 } }) }))
         return false
       } }],
       '/',
@@ -116,5 +118,46 @@ describe('renderPage — the transfer script (server → browser state)', () => 
     const result = await renderPage(() => h(RouterView, null), router as never, '/')
     if (result.kind !== 'html') throw new Error('expected html')
     expect(result.loaderScript).not.toContain('__PYREON_TRANSFER__')
+  })
+})
+
+describe('mixed versions: an @pyreon/store from before the transfer channel', () => {
+  const g = globalThis as { __PYREON_DEHYDRATE_STORES__?: unknown }
+
+  /** Act as an old store: the bridge it registers, and no producer. */
+  function withOldStore<T>(state: Record<string, unknown>, run: () => Promise<T>): Promise<T> {
+    const previous = g.__PYREON_DEHYDRATE_STORES__
+    g.__PYREON_DEHYDRATE_STORES__ = () => state
+    return run().finally(() => {
+      g.__PYREON_DEHYDRATE_STORES__ = previous
+    })
+  }
+
+  test('its state is written the old way, which its client reads', async () => {
+    await withOldStore({ cart: { count: 4 } }, async () => {
+      const router = makeRouter([{ path: '/', component: () => h('main', null, 'hi') }], '/')
+      const result = await renderPage(() => h(RouterView, null), router as never, '/')
+      if (result.kind !== 'html') throw new Error('expected html')
+      expect(result.loaderScript).toContain('window.__PYREON_STORE_STATE__={"cart":{"count":4}}')
+    })
+  })
+
+  test('nothing is written the old way when the request has a store producer (the current store)', async () => {
+    await withOldStore({ cart: { count: 4 } }, async () => {
+      const router = makeRouter([{ path: '/', component: pageProviding('store', { cart: { count: 4 } }) }], '/')
+      const result = await renderPage(() => h(RouterView, null), router as never, '/')
+      if (result.kind !== 'html') throw new Error('expected html')
+      expect(result.loaderScript).not.toContain('__PYREON_STORE_STATE__')
+      expect(result.loaderScript).toContain('__PYREON_TRANSFER__')
+    })
+  })
+
+  test('an empty old snapshot writes nothing', async () => {
+    await withOldStore({}, async () => {
+      const router = makeRouter([{ path: '/', component: () => h('main', null, 'hi') }], '/')
+      const result = await renderPage(() => h(RouterView, null), router as never, '/')
+      if (result.kind !== 'html') throw new Error('expected html')
+      expect(result.loaderScript).toBe('')
+    })
   })
 })

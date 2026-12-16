@@ -20,7 +20,7 @@ import { h, Suspense } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { redirect, type RouteRecord, RouterView } from '@pyreon/router'
 import { createHandler } from '@pyreon/server'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { defineStore, resetAllStores } from '../index'
 
 const TEMPLATE =
@@ -122,6 +122,8 @@ describe('store state reaches the browser in string AND stream mode (#5137)', ()
     expect(scripts[0]!.body).toContain('"late"')
     expect(scripts[1]!.body).toContain('"count":9')
     expect(scripts[1]!.body).not.toContain('"late"')
+    // Only the FIELD that changed: a late script never resets another field.
+    expect(scripts[1]!.body).not.toContain('"owner"')
     expect(storeStateOf(html)).toEqual({ cart: { count: 9, owner: 'nobody' }, late: { ready: true } })
   })
 
@@ -225,5 +227,51 @@ describe('store state reaches the browser in string AND stream mode (#5137)', ()
   it.each(MODES)('%s: a page that uses no store writes no transfer script', async (mode) => {
     const html = await (await handlerFor([{ path: '/', component: () => h('p', null, 'plain') }], mode)(new Request('http://x/'))).text()
     expect(html).not.toContain('__PYREON_TRANSFER__')
+  })
+
+  it('stream: a store that cannot be serialized is reported and left out; every other store is sent', async () => {
+    const useBad = defineStore('bad', () => ({ big: signal<unknown>(0) }))
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      async function Late() {
+        await tick(10)
+        // JSON-safe again: now it goes out.
+        useBad().store.big.set(7)
+        return h('p', null, 'late')
+      }
+      const Page: ComponentFn = () => {
+        useCart().store.count.set(1)
+        useBad().store.big.set(10n)
+        return h('div', null, h(Suspense, { fallback: 'x' }, h(Late as unknown as ComponentFn, null)))
+      }
+      const html = await (await handlerFor([{ path: '/', component: Page }], 'stream')(new Request('http://x/'))).text()
+      const scripts = transferScripts(html)
+      expect(scripts[0]!.body).toContain('"cart"')
+      expect(scripts[0]!.body).not.toContain('"bad"')
+      expect(storeStateOf(html)).toEqual({ cart: { count: 1, owner: 'nobody' }, bad: { big: 7 } })
+      const reported = error.mock.calls.map((c) => String(c[0]))
+      expect(reported.some((m) => m.includes('[Pyreon] Store "bad" holds state that is not JSON-serializable'))).toBe(true)
+    } finally {
+      error.mockRestore()
+    }
+  })
+
+  it('stream: an unchanged value is not serialized again at the next write', async () => {
+    let serialized = 0
+    const items = { toJSON: () => (serialized++, ['a']) }
+    const useList = defineStore('list', () => ({ items: signal<unknown>(null), n: signal(0) }))
+    async function Late() {
+      await tick(10)
+      useList().store.n.set(1)
+      return h('p', null, 'late')
+    }
+    const Page: ComponentFn = () => {
+      useList().store.items.set(items)
+      return h('div', null, h(Suspense, { fallback: 'x' }, h(Late as unknown as ComponentFn, null)))
+    }
+    const html = await (await handlerFor([{ path: '/', component: Page }], 'stream')(new Request('http://x/'))).text()
+    expect(storeStateOf(html)).toEqual({ list: { items: ['a'], n: 1 } })
+    // Once by the store's check, once into the page; never again at the late write.
+    expect(serialized).toBe(2)
   })
 })

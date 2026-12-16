@@ -1450,14 +1450,17 @@ With `AsyncLocalStorage`, each request's `als.run(new Map(), ...)` creates a new
 Under `@pyreon/server` (`createHandler`, `renderPage`) and `@pyreon/zero` (SSR, SSG, dev), the state of every store a request created goes into the page, and the browser seeds the stores with it before they are read. Nothing to wire: no `dehydrateStores` call on the server, no `hydrateStores` call in the client entry.
 
 - **String rendering** writes it once, after the render.
-- **Streaming** (`mode: 'stream'`) writes it after the shell, after each Suspense boundary that resolves later, and at the end, each time only the stores whose state changed. A store first used inside a late boundary arrives with that boundary's markup. If a store changes after markup that read it has already streamed, the browser gets the final value, so that earlier markup updates when it hydrates.
+- **Streaming** (`mode: 'stream'`) writes it after the shell, after each Suspense boundary that resolves later, and at the end. A store first used inside a late boundary arrives with that boundary's markup. If a store changes after markup that read it has already streamed, the browser gets the final value, so that earlier markup updates when it hydrates. A boundary that timed out still ran on the server, so what it wrote to a store is still sent.
+- **The rule for what is sent, per top-level field:** a field is sent when its value differs from what the page already carries for it; the first write sends every field. The browser patches exactly the fields it receives. So when a late boundary changes `note`, the late script carries `note` only, and a `count` the visitor changed after hydration is kept. Unchanged values are not serialized again (the check is by identity, as signals are written with new values: a value mutated in place without `.set()` is not detected after it was first sent).
 - Each write is an inline `<script>` that carries the request's CSP nonce (`ctx.locals.cspNonce`) and pushes onto `self.__PYREON_TRANSFER__`. The state is escaped for the script context (`</script>`, `<!--`, U+2028/U+2029, `__proto__` keys).
 - Only the request's own stores are sent: each request has its own registry, and what it sends is collected inside that request.
 - Nothing is sent for a page that did not render: a redirect, a guard that refused the route, or a guard's `notFound()`.
 - In the browser, `@pyreon/store` applies the state when its module loads, which on a normal page load is after every script of the document ran. A store created later is seeded on creation. State that arrives after a store exists patches it in place, so whatever reads it updates.
 - An app that does not import `@pyreon/store` sends nothing and loads nothing for it.
 
-Values must be JSON-serializable. A `Date`, `Map` or `Set` does not survive the trip: store it as a plain value, or revive it on read.
+Values must be JSON-serializable. A `Date`, `Map` or `Set` does not survive the trip: store it as a plain value, or revive it on read. A store whose state cannot be serialized (a `BigInt`, a cycle, a `toJSON` that throws) is reported with its id and left out, and starts from its `setup()` values in the browser; every other store is still sent, and the store is sent once its state is serializable again.
+
+An older `@pyreon/store` (from before this channel) with a current `@pyreon/server` still gets its state: the server writes it the old way, `window.__PYREON_STORE_STATE__`, which that version's client reads.
 
 ### Keeping a store out of the page — `ssr: false`
 

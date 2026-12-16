@@ -34,11 +34,22 @@ export interface TransferEntry {
 }
 
 /**
- * Called by the page writer at each point it can write a script. Returns the
- * JSON-safe state that changed since its previous call, or `undefined` for
- * nothing new.
+ * A key's producer in one request. The page writer calls `collect` at each
+ * point it can write a script, then `sent` once that value is in the page (it
+ * is not called when the value could not be written). `collect` returns the
+ * JSON-safe state that changed since the last value that was SENT, or
+ * `undefined` for nothing new.
  */
-export type TransferProducer = () => unknown
+export interface TransferProducer {
+  collect: () => unknown
+  sent?: () => void
+}
+
+/** What {@link _collectTransfer} hands the page writer. */
+export interface CollectedTransfer extends TransferEntry {
+  /** Call once the entry is written into the page. */
+  readonly sent: () => void
+}
 
 /** The registry name `@pyreon/runtime-server` keeps per request for producers. */
 const REGISTRY_NAME = 'pyreon:transfer'
@@ -46,25 +57,52 @@ const REGISTRY_NAME = 'pyreon:transfer'
 /** The page-global queue every transfer script pushes onto. */
 export const TRANSFER_GLOBAL = '__PYREON_TRANSFER__'
 
-function requestProducers(): Map<string, unknown> | undefined {
+interface Registration {
+  create: () => TransferProducer
+  producer: TransferProducer
+}
+
+function requestProducers(): Map<string, Registration> | undefined {
   const resolve: unknown = (globalThis as { __PYREON_REQUEST_REGISTRY__?: unknown }).__PYREON_REQUEST_REGISTRY__
 
   return typeof resolve === 'function'
-    ? (resolve as (name: string) => Map<string, unknown> | undefined)(REGISTRY_NAME)
+    ? (resolve as (name: string) => Map<string, Registration> | undefined)(REGISTRY_NAME)
     : undefined
 }
 
 /**
  * Server: register the producer for `key` in the active request, created by
- * `create` the first time `key` is provided in that request (later calls keep
- * the first producer, so its record of what it already sent survives). Does
- * nothing in a browser or outside a request.
+ * `create` the first time `key` is provided in that request. Returns `true`
+ * when this call registered it; `false` outside a request, or when `key`
+ * already has a producer (a later call with the same `create` keeps the first
+ * producer, so its record of what it already sent survives; a different
+ * `create` is a key collision between two packages, reported in development).
+ *
+ * "Outside a request" is the only condition: a server with a `document`
+ * (happy-dom, a DOM polyfill) still renders requests.
  */
-export function _provideTransfer(key: string, create: () => TransferProducer): void {
-  if (!isServer) return
+export function _provideTransfer(key: string, create: () => TransferProducer): boolean {
   const producers = requestProducers()
-  if (producers === undefined || producers.has(key)) return
-  producers.set(key, create())
+  if (producers === undefined) return false
+  const existing = producers.get(key)
+  if (existing !== undefined) {
+    if (existing.create !== create && process.env.NODE_ENV !== 'production') {
+      console.error(
+        `[Pyreon] Two producers claim the "${key}" transfer key in one request; the first one is kept and the ` +
+          'second is never sent. Give each package its own key.',
+      )
+    }
+
+    return false
+  }
+  producers.set(key, { create, producer: create() })
+
+  return true
+}
+
+/** Server: whether the active request has a producer for `key`. */
+export function _hasTransfer(key: string): boolean {
+  return requestProducers()?.has(key) === true
 }
 
 /**
@@ -72,14 +110,14 @@ export function _provideTransfer(key: string, create: () => TransferProducer): v
  * that have something to send, in registration order. A producer that throws
  * is reported and skipped; the page still renders. Empty outside a request.
  */
-export function _collectTransfer(): TransferEntry[] {
+export function _collectTransfer(): CollectedTransfer[] {
   const producers = requestProducers()
   if (producers === undefined || producers.size === 0) return []
-  const out: TransferEntry[] = []
-  for (const [k, produce] of producers) {
+  const out: CollectedTransfer[] = []
+  for (const [k, { producer }] of producers) {
     try {
-      const v = (produce as TransferProducer)()
-      if (v !== undefined) out.push({ k, v })
+      const v = producer.collect()
+      if (v !== undefined) out.push({ k, v, sent: () => producer.sent?.() })
     } catch (err) {
       console.error(`[Pyreon] The "${k}" state could not be prepared for the browser and was left out of the page:`, err)
     }
@@ -99,6 +137,15 @@ interface TransferQueue extends Array<unknown> {
 
 function isEntry(value: unknown): value is TransferEntry {
   return typeof value === 'object' && value !== null && typeof (value as { k?: unknown }).k === 'string'
+}
+
+/** Call one listener; a throw is reported and never stops the page's script or another listener. */
+function deliver(fn: Listener, entry: TransferEntry): void {
+  try {
+    fn(entry.v)
+  } catch (err) {
+    console.error(`[Pyreon] Applying the server's "${entry.k}" state in the browser failed:`, err)
+  }
 }
 
 /**
@@ -126,7 +173,7 @@ function pageQueue(): TransferQueue {
 export function _consumeTransfer(key: string, apply: Listener): () => void {
   if (isServer) return () => {}
   const queue = pageQueue()
-  for (const entry of queue) if (isEntry(entry) && entry.k === key) apply(entry.v)
+  for (const entry of queue) if (isEntry(entry) && entry.k === key) deliver(apply, entry)
 
   let listeners = queue[LISTENERS]
   if (listeners === undefined) {
@@ -139,7 +186,7 @@ export function _consumeTransfer(key: string, apply: Listener): () => void {
       for (const entry of entries) {
         if (!isEntry(entry)) continue
         const forKey = byKey.get(entry.k)
-        if (forKey !== undefined) for (const fn of [...forKey]) fn(entry.v)
+        if (forKey !== undefined) for (const fn of [...forKey]) deliver(fn, entry)
       }
 
       return length

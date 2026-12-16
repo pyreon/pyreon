@@ -196,7 +196,7 @@ describe('renderPage — loader data and store state keep an own __proto__ key',
       const storeState = { session: object(r, 0) }
       // What @pyreon/store registers for a request (the transfer channel).
       const StorePage: ComponentFn = () => {
-        _provideTransfer('store', () => () => storeState)
+        _provideTransfer('store', () => ({ collect: () => storeState }))
         return h('main', null, 'hi')
       }
       const router = createRouter({

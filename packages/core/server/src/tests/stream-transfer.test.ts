@@ -12,9 +12,10 @@
  */
 import type { ComponentFn } from '@pyreon/core'
 import { h, Suspense } from '@pyreon/core'
+import type { TransferProducer } from '@pyreon/reactivity/internal'
 import { _provideTransfer } from '@pyreon/reactivity/internal'
 import { RouterView } from '@pyreon/router'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createHandler } from '../handler'
 
 const TEMPLATE =
@@ -25,12 +26,18 @@ const App: ComponentFn = () => h(RouterView, null)
 const tick = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
 /** A producer over `state` that reports it only when it changed since its last report. */
-function changesOf(state: { n: number }): () => unknown {
+function changesOf(state: { n: number }): TransferProducer {
   let last: number | undefined
-  return () => {
-    if (state.n === last) return undefined
-    last = state.n
-    return { n: state.n }
+  let pending: number | undefined
+  return {
+    collect: () => {
+      if (state.n === last) return undefined
+      pending = state.n
+      return { n: state.n }
+    },
+    sent: () => {
+      last = pending
+    },
   }
 }
 
@@ -101,7 +108,7 @@ describe('stream mode writes the transfer channel (#5137)', () => {
     const handler = createHandler({
       App,
       routes: [{ path: '/', component: Page, beforeEnter: () => {
-        _provideTransfer('guard', () => () => ({ leaked: true }))
+        _provideTransfer('guard', () => ({ collect: () => ({ leaked: true }) }))
         return false
       } }],
       mode: 'stream',
@@ -111,4 +118,27 @@ describe('stream mode writes the transfer channel (#5137)', () => {
     const html = await (await handler(new Request('http://x/'))).text()
     expect(html).not.toContain('__PYREON_TRANSFER__')
   })
+
+  it('a value the writer cannot serialize is left out and never counted as sent; the others are written', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const badSent = vi.fn()
+      const goodSent = vi.fn()
+      const Page: ComponentFn = () => {
+        _provideTransfer('bad', () => ({ collect: () => ({ n: 1n }), sent: badSent }))
+        _provideTransfer('good', () => ({ collect: () => ({ n: 1 }), sent: goodSent }))
+        return h('p', null, 'x')
+      }
+      const handler = createHandler({ App, routes: [{ path: '/', component: Page }], mode: 'stream', template: TEMPLATE, clientEntry: false })
+      const html = await (await handler(new Request('http://x/'))).text()
+      expect(html).toContain('{"k":"good","v":{"n":1}}')
+      expect(html).not.toContain('"bad"')
+      expect(goodSent).toHaveBeenCalled()
+      expect(badSent).not.toHaveBeenCalled()
+      expect(String(error.mock.calls[0]![0])).toContain('[Pyreon] The "bad" state is not JSON-serializable')
+    } finally {
+      error.mockRestore()
+    }
+  })
 })
+

@@ -64,7 +64,7 @@ import {
 import type { Middleware, ServerErrorHandler } from './middleware'
 import { _callOnError as callOnError, _createMiddlewareFront, _setCacheFront } from './cache-front'
 import { provideRequestLocals } from './locals'
-import { routeChainApproved, transferScript } from './transfer-script'
+import { createTransferWriter, routeChainApproved } from './transfer-script'
 import { recordResponseError, withResponseHooks } from './response-hooks'
 import { _logSafe } from './log-safe'
 
@@ -643,7 +643,8 @@ async function renderStreamResponse(
   const transferNonce = safeNonce ? ` nonce="${safeNonce}"` : ''
   // A chain the guards refused rendered nothing of the page: nothing is sent.
   const transfer = routeChainApproved(router)
-  const interleave = (): string => head.interleave() + (transfer ? transferScript(transferNonce, true) : '')
+  const writeTransfer = transfer ? createTransferWriter(transferNonce, true) : null
+  const interleave = (): string => head.interleave() + (writeTransfer ? writeTransfer() : '')
   // The first app chunk always starts with the shell (`shellPrefix`), so once
   // a chunk went out the client has it.
   let shellSent = false

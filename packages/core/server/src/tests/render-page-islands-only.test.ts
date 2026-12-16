@@ -104,7 +104,7 @@ describe('renderPage — islands-only page', () => {
   test('store state is still shipped: islands that share a store read it', async () => {
     // What @pyreon/store registers for a request (the transfer channel).
     const StorePage: ComponentFn = () => {
-      _provideTransfer('store', () => () => ({ cart: { items: 2 } }))
+      _provideTransfer('store', () => ({ collect: () => ({ cart: { items: 2 } }) }))
       return h('main', null, 'page')
     }
     const result = await render([

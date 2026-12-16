@@ -35,13 +35,27 @@ describe('store state from the transfer queue', () => {
     g.__PYREON_TRANSFER__ = [
       { k: 'store', v: { cart: { count: 1, owner: 'alice' } } },
       { k: 'other', v: { ignored: true } },
-      // Each entry carries a changed store's whole state.
-      { k: 'store', v: { cart: { count: 4, owner: 'bob' } } },
+      // A later entry carries only the fields that changed.
+      { k: 'store', v: { cart: { owner: 'bob' } } },
     ]
     const { defineStore } = await freshStore()
     const { signal } = await import('@pyreon/reactivity')
     const useCart = defineStore('cart', () => ({ count: signal(0), owner: signal('nobody') }))
-    expect(useCart().state).toEqual({ count: 4, owner: 'bob' })
+    // The later, partial entry never drops a field the earlier one seeded.
+    expect(useCart().state).toEqual({ count: 1, owner: 'bob' })
+  })
+
+  it('a late entry patches only its fields: a field the visitor changed is kept', async () => {
+    g.__PYREON_TRANSFER__ = [{ k: 'store', v: { cart: { count: 3, note: 'server-shell' } } }]
+    const { defineStore } = await freshStore()
+    const { signal } = await import('@pyreon/reactivity')
+    const useCart = defineStore('cart', () => ({ count: signal(0), note: signal('init') }))
+    const cart = useCart()
+    expect(cart.state).toEqual({ count: 3, note: 'server-shell' })
+    cart.store.count.set(99)
+    // A late boundary changed `note` on the server.
+    ;(g.__PYREON_TRANSFER__ as unknown[]).push({ k: 'store', v: { cart: { note: 'server-late' } } })
+    expect(cart.state).toEqual({ count: 99, note: 'server-late' })
   })
 
   it('an entry pushed after the module loaded patches an existing store and seeds a later one', async () => {
@@ -101,5 +115,26 @@ describe('_consumeTransfer', () => {
     const late: unknown[] = []
     _consumeTransfer('a', (v) => late.push(v))
     expect(late).toEqual([1, 3, 5])
+  })
+
+  it('a listener that throws is reported and never stops another listener or the page script', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      g.__PYREON_TRANSFER__ = [{ k: 'a', v: 1 }]
+      const seen: unknown[] = []
+      _consumeTransfer('a', () => {
+        throw new Error('broken consumer')
+      })
+      _consumeTransfer('a', (v) => seen.push(v))
+      const queue = g.__PYREON_TRANSFER__ as unknown[]
+      expect(() => queue.push({ k: 'a', v: 2 })).not.toThrow()
+      expect(queue.length).toBe(2)
+      expect(seen).toEqual([1, 2])
+      // Once on replay, once on the push.
+      expect(error).toHaveBeenCalledTimes(2)
+      expect(String(error.mock.calls[0]![0])).toContain('[Pyreon] Applying the server\'s "a" state in the browser failed')
+    } finally {
+      error.mockRestore()
+    }
   })
 })

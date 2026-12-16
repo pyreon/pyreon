@@ -233,8 +233,9 @@ configureStoreIsolation(setStoreRegistryProvider)
 Under `@pyreon/server` and `@pyreon/zero`, the state of every store a request
 created is written into the page and the browser seeds the stores with it, in
 string rendering (once) and in streaming (after the shell, after each late
-Suspense boundary, and at the end, each time only what changed). Nothing to
-wire. Each write is a nonce-carrying inline script that pushes onto
+Suspense boundary, and at the end). Each write carries only the top-level
+fields that changed, and the browser patches exactly those, so a late write
+never resets a field the visitor changed after hydration. Nothing to wire. Each write is a nonce-carrying inline script that pushes onto
 `self.__PYREON_TRANSFER__`; `dehydrateStores` / `hydrateStores` remain for a
 custom server.
 

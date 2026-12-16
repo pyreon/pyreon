@@ -19,6 +19,10 @@ import { afterEach, describe, expect, it } from 'vitest'
 declare module 'vitest/browser' {
   interface BrowserCommands {
     renderStreamedStorePage: (mode?: 'stream' | 'string') => Promise<string[]>
+    loadSlowStreamedStorePage: () => Promise<{
+      probe: { atEntry: { queued: number; lateArrived: boolean }; hydrated: unknown; final: unknown }
+      problems: string[]
+    }>
   }
 }
 
@@ -98,4 +102,21 @@ describe('streamed page → store hydration in Chromium (#5137)', () => {
     expect(cartP!.textContent).toBe('alice has 4')
     expect(lateP!.textContent).toBe('late pending')
   })
+
+  it('a real page load over a slow stream: hydrates with the shell state, then the late field patches in place', async () => {
+    const { probe, problems } = await commands.loadSlowStreamedStorePage()
+    // Under the strict CSP every script ran: no violation, no error.
+    expect(problems).toEqual([])
+    // The client entry ran after the shell's transfer script and before the
+    // late boundary arrived (the stream was still open).
+    expect(probe.atEntry.lateArrived).toBe(false)
+    expect(probe.atEntry.queued).toBeGreaterThan(0)
+    expect(probe.hydrated).toEqual({ cart: { count: 3, note: 'server-shell' }, text: '3:server-shell' })
+    // The visitor set count to 99; the late script changed only `note`.
+    expect(probe.final).toEqual({
+      cart: { count: 99, note: 'server-late' },
+      late: { ready: true },
+      text: '99:server-late',
+    })
+  }, 30_000)
 })

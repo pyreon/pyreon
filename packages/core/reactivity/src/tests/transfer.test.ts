@@ -8,7 +8,8 @@
  * runs under happy-dom.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { _collectTransfer, _consumeTransfer, _provideTransfer } from '../internal'
+import type { CollectedTransfer, TransferProducer } from '../internal'
+import { _collectTransfer, _consumeTransfer, _hasTransfer, _provideTransfer } from '../internal'
 
 type Resolver = (name: string) => Map<string, unknown> | undefined
 const g = globalThis as { __PYREON_REQUEST_REGISTRY__?: Resolver | unknown }
@@ -32,11 +33,17 @@ afterEach(() => {
 })
 
 describe('transfer — server', () => {
+  /** A producer that only collects `value`. */
+  const always = (value: unknown) => (): TransferProducer => ({ collect: () => value })
+  const kv = (entries: CollectedTransfer[]) => entries.map(({ k, v }) => ({ k, v }))
+
   it('collects what each producer of the active request reports, in registration order', () => {
     inRequest(new Map())
-    _provideTransfer('store', () => () => ({ cart: { n: 1 } }))
-    _provideTransfer('query:default', () => () => [1, 2])
-    expect(_collectTransfer()).toEqual([
+    expect(_provideTransfer('store', always({ cart: { n: 1 } }))).toBe(true)
+    expect(_provideTransfer('query:default', always([1, 2]))).toBe(true)
+    expect(_hasTransfer('store')).toBe(true)
+    expect(_hasTransfer('other')).toBe(false)
+    expect(kv(_collectTransfer())).toEqual([
       { k: 'store', v: { cart: { n: 1 } } },
       { k: 'query:default', v: [1, 2] },
     ])
@@ -45,28 +52,49 @@ describe('transfer — server', () => {
   it('keeps the first producer for a key, so what it already sent survives', () => {
     inRequest(new Map())
     let n = 0
-    const first = vi.fn(() => () => ++n)
-    _provideTransfer('store', first)
-    _provideTransfer('store', () => () => 'second')
-    expect(first).toHaveBeenCalledTimes(1)
-    expect(_collectTransfer()).toEqual([{ k: 'store', v: 1 }])
-    expect(_collectTransfer()).toEqual([{ k: 'store', v: 2 }])
+    const create = vi.fn((): TransferProducer => ({ collect: () => ++n }))
+    expect(_provideTransfer('store', create)).toBe(true)
+    expect(_provideTransfer('store', create)).toBe(false)
+    expect(create).toHaveBeenCalledTimes(1)
+    expect(kv(_collectTransfer())).toEqual([{ k: 'store', v: 1 }])
+    expect(kv(_collectTransfer())).toEqual([{ k: 'store', v: 2 }])
+  })
+
+  it('reports a second package claiming a key, and keeps the first', () => {
+    inRequest(new Map())
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    _provideTransfer('store', always('first'))
+    expect(_provideTransfer('store', always('second'))).toBe(false)
+    expect(String(error.mock.calls[0]![0])).toContain('[Pyreon] Two producers claim the "store" transfer key')
+    expect(kv(_collectTransfer())).toEqual([{ k: 'store', v: 'first' }])
+  })
+
+  it('tells the producer an entry was sent only through the entry', () => {
+    inRequest(new Map())
+    const sent = vi.fn()
+    _provideTransfer('store', () => ({ collect: () => 1, sent }))
+    const [entry] = _collectTransfer()
+    expect(sent).not.toHaveBeenCalled()
+    entry!.sent()
+    expect(sent).toHaveBeenCalledTimes(1)
   })
 
   it('skips a producer with nothing to send', () => {
     inRequest(new Map())
-    _provideTransfer('quiet', () => () => undefined)
+    _provideTransfer('quiet', always(undefined))
     expect(_collectTransfer()).toEqual([])
   })
 
   it('reports and skips a producer that throws', () => {
     inRequest(new Map())
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
-    _provideTransfer('broken', () => () => {
-      throw new Error('boom')
-    })
-    _provideTransfer('ok', () => () => 1)
-    expect(_collectTransfer()).toEqual([{ k: 'ok', v: 1 }])
+    _provideTransfer('broken', () => ({
+      collect: () => {
+        throw new Error('boom')
+      },
+    }))
+    _provideTransfer('ok', always(1))
+    expect(kv(_collectTransfer())).toEqual([{ k: 'ok', v: 1 }])
     expect(error).toHaveBeenCalledTimes(1)
     expect(String(error.mock.calls[0]![0])).toContain('[Pyreon] The "broken" state')
   })
@@ -75,22 +103,23 @@ describe('transfer — server', () => {
     const a = new Map<string, Map<string, unknown>>()
     const b = new Map<string, Map<string, unknown>>()
     inRequest(a)
-    _provideTransfer('store', () => () => 'A')
+    _provideTransfer('store', always('A'))
     inRequest(b)
-    _provideTransfer('store', () => () => 'B')
-    expect(_collectTransfer()).toEqual([{ k: 'store', v: 'B' }])
+    _provideTransfer('store', always('B'))
+    expect(kv(_collectTransfer())).toEqual([{ k: 'store', v: 'B' }])
     inRequest(a)
-    expect(_collectTransfer()).toEqual([{ k: 'store', v: 'A' }])
+    expect(kv(_collectTransfer())).toEqual([{ k: 'store', v: 'A' }])
   })
 
   it('outside a request, providing does nothing and there is nothing to collect', () => {
-    const create = vi.fn(() => () => 1)
-    _provideTransfer('store', create)
+    const create = vi.fn(always(1))
+    expect(_provideTransfer('store', create)).toBe(false)
     expect(create).not.toHaveBeenCalled()
     expect(_collectTransfer()).toEqual([])
+    expect(_hasTransfer('store')).toBe(false)
     // A non-function under the name (named access on Window) is no resolver.
     g.__PYREON_REQUEST_REGISTRY__ = {}
-    _provideTransfer('store', create)
+    expect(_provideTransfer('store', create)).toBe(false)
     expect(create).not.toHaveBeenCalled()
   })
 

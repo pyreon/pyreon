@@ -49,7 +49,7 @@ import {
 } from '@pyreon/router'
 import { runWithRequestContext } from '@pyreon/runtime-server'
 import { provideRequestLocals } from './locals'
-import { routeChainApproved, transferScript } from './transfer-script'
+import { createTransferWriter, routeChainApproved } from './transfer-script'
 
 /**
  * The router `renderPage` renders against: `createRouter(...)`'s instance or
@@ -320,7 +320,7 @@ export async function renderPage(
     // guards approved (as loader data). Nothing registered (an app without
     // stores) → `''`. Appended to loaderScript so every consumer
     // (handler / SSG / dev) writes it with no caller change.
-    if (routeChainApproved(router)) loaderScript += transferScript(nonceAttr, false)
+    if (routeChainApproved(router)) loaderScript += createTransferWriter(nonceAttr, false)()
 
     // Store state stays on an islands-only page (above): islands that share
     // a store read it. The route's modules do not: nothing loads them.

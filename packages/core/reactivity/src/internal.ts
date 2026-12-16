@@ -68,7 +68,9 @@ export { _frameReads, _replayReads, _sampleReads } from './tracking'
 export {
   _collectTransfer,
   _consumeTransfer,
+  _hasTransfer,
   _provideTransfer,
+  type CollectedTransfer,
   TRANSFER_GLOBAL,
   type TransferEntry,
   type TransferProducer,
