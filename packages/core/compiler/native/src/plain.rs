@@ -26,6 +26,7 @@ use oxc_ast_visit::{walk, Visit};
 use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType};
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::rc::Rc;
 
 use crate::CompilerWarning;
 
@@ -240,7 +241,7 @@ enum Bind {
         props_index: Option<usize>,
         /// The free names of the default AS PASTED, with the scope each resolved
         /// to (mirror of JS `defaultReads`).
-        default_reads: Vec<(String, Option<usize>)>,
+        default_reads: Vec<DefaultRead>,
     },
 }
 
@@ -292,7 +293,7 @@ struct Emit {
     store: String,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 struct Used {
     state: bool,
     derived: bool,
@@ -347,7 +348,7 @@ struct P<'a> {
     /// Props patterns found unsafe during this pass (mirror of JS `found`).
     found: FxHashMap<u32, String>,
     /// While a props default is rendered: the names it reads from outside itself.
-    default_sink: Option<(Vec<(String, Option<usize>)>, usize)>,
+    default_sink: Option<(Vec<DefaultRead>, usize)>,
     /// The `...rest` local of each replaced props pattern: (scope index, name) → owner.
     rest_owners: FxHashMap<(usize, String), u32>,
     /// While an enum's initializers are probed (mirror of JS `enumProbe`).
@@ -467,17 +468,18 @@ impl<'a> P<'a> {
         }
         // A prop is pasted as `(props_var.key ?? (its default))`: those are the
         // names (its own reads are already flattened — mirror of JS).
-        let found: Vec<(String, Option<usize>)> = match self.lookup(name) {
+        let found: Vec<DefaultRead> = match self.lookup(name) {
             Some(Bind::Prop { props_var, props_index, default_reads, .. }) => {
-                let mut v = vec![(props_var.clone(), *props_index)];
-                v.extend(default_reads.iter().cloned());
+                let hop = |rest: Option<Rc<Via>>| Some(Rc::new(Via { name: name.to_string(), rest }));
+                let mut v = vec![DefaultRead { name: props_var.clone(), index: *props_index, via: hop(None) }];
+                v.extend(default_reads.iter().map(|r| DefaultRead { name: r.name.clone(), index: r.index, via: hop(r.via.clone()) }));
                 v
             }
-            _ => vec![(name.to_string(), index)],
+            _ => vec![DefaultRead { name: name.to_string(), index, via: None }],
         };
         if let Some((reads, _)) = self.default_sink.as_mut() {
             for r in found {
-                if !reads.contains(&r) {
+                if !reads.iter().any(|x| x.name == r.name && x.index == r.index) {
                     reads.push(r);
                 }
             }
@@ -500,7 +502,7 @@ impl<'a> P<'a> {
             self.keep_props_local(
                 *owner,
                 &format!("`{name}` is read in an enum initializer, which Plain Mode does not walk"),
-                &format!("Read `props.{key}` there."),
+                &format!("Read `props.{key}` there{}.", skips_default(default_text.is_some())),
             );
         }
         let access = format!("{props_var}.{key}");
@@ -510,10 +512,11 @@ impl<'a> P<'a> {
                 &format!("`{name}` is read where `{props_var}` names another binding"),
                 &format!("Rename that `{props_var}`."),
             );
-        } else if let Some(m) = default_reads.iter().find(|(n, i)| self.scope_index_of(n) != *i).map(|(n, _)| n.clone()) {
+        } else if let Some(r) = default_reads.iter().find(|r| self.scope_index_of(&r.name) != r.index) {
+            let (m, via) = (r.name.clone(), via_text(&r.via));
             self.keep_props_local(
                 *owner,
-                &format!("the default of `{name}` reads `{m}`, but where `{name}` is read another `{m}` is in scope"),
+                &format!("the default of `{name}` reads `{m}`{via}, but where `{name}` is read another `{m}` is in scope"),
                 &format!("Rename that inner `{m}`."),
             );
         }
@@ -524,9 +527,12 @@ impl<'a> P<'a> {
     /// Mirror of JS `notePropWrite`.
     fn note_prop_write(&mut self, name: &str) {
         let (owner, fix) = match self.lookup(name) {
-            Some(Bind::Prop { owner, key, .. }) => (
+            Some(Bind::Prop { owner, key, default_text, .. }) => (
                 Some(*owner),
-                format!("Copy it into your own local or state and write that, or read `props.{key}` directly."),
+                format!(
+                    "Copy it into your own local or state and write that, or read `props.{key}` directly{}.",
+                    skips_default(default_text.is_some())
+                ),
             ),
             Some(Bind::Shadow) => (
                 self.scope_index_of(name).and_then(|i| self.rest_owners.get(&(i, name.to_string())).copied()),
@@ -969,6 +975,44 @@ impl<'a, 'q, 'p> Visit<'a> for ReactiveMention<'q, 'p> {
     }
 }
 
+/// The props a default reaches a name through, as a shared list (mirror of JS `Via`).
+struct Via {
+    name: String,
+    rest: Option<Rc<Via>>,
+}
+
+/// A free name of a props default as pasted (mirror of JS `DefaultRead`).
+#[derive(Clone)]
+struct DefaultRead {
+    name: String,
+    index: Option<usize>,
+    via: Option<Rc<Via>>,
+}
+
+/// Mirror of JS `viaText`.
+fn via_text(via: &Option<Rc<Via>>) -> String {
+    let mut names = Vec::new();
+    let mut v = via.as_deref();
+    while let Some(node) = v {
+        names.push(format!("`{}`", node.name));
+        v = node.rest.as_deref();
+    }
+    if names.is_empty() {
+        String::new()
+    } else {
+        format!(" through {}", names.join(", then "))
+    }
+}
+
+/// Mirror of JS `skipsDefault`.
+fn skips_default(has_default: bool) -> &'static str {
+    if has_default {
+        " (that skips its default value)"
+    } else {
+        ""
+    }
+}
+
 /// The warning for a props pattern kept as written (mirror of JS `keptMessage`).
 fn kept_message(why: &str, fix: &str) -> String {
     format!("{why} — the props destructuring is kept as written, so these props are read ONCE, not live. {fix}")
@@ -1186,7 +1230,7 @@ impl<'a> P<'a> {
             .or_else(|| shape.rest.clone().filter(|r| vars.contains(r)));
         let l = local?;
         let fix = match shape.entries.iter().find(|(_, el, _)| *el == l) {
-            Some((key, _, _)) => format!("Rename the `var`, or read `props.{key}` directly."),
+            Some((key, _, d)) => format!("Rename the `var`, or read `props.{key}` directly{}.", skips_default(d.is_some())),
             None => "Rename the `var`.".to_string(),
         };
         Some(kept_message(&format!("`{l}` is re-declared with `var` in the body"), &fix))
@@ -1873,6 +1917,27 @@ impl<'a> P<'a> {
     /// a prop read there keeps its props pattern as written. Probed on a
     /// scratch copy with the walk's scopes; every other effect is undone.
     fn note_enum_prop_reads(&mut self, e: &TSEnumDeclaration<'a>) {
+        let enum_name = e.id.name.to_string();
+        let members: Vec<String> = e.body.members.iter().map(|m| m.id.static_name().display().to_string()).collect();
+        // Declarations of one enum in one scope merge (mirror of JS): an
+        // earlier one's members are in scope here, remembered under keys no
+        // identifier can spell.
+        let prefix = format!("#enum {enum_name} ");
+        let mut visible: FxHashSet<String> = members.iter().cloned().collect();
+        if let Some(top) = self.scopes.last_mut() {
+            for k in top.keys() {
+                if let Some(m) = k.strip_prefix(prefix.as_str()) {
+                    visible.insert(m.to_string());
+                }
+            }
+            for m in &members {
+                top.insert(format!("{prefix}{m}"), Bind::Shadow);
+            }
+        }
+        // Nothing to protect: no props pattern is in scope.
+        if !self.scopes.iter().any(|sc| sc.values().any(|b| matches!(b, Bind::Prop { .. }))) {
+            return;
+        }
         let saved = (
             self.warnings.len(),
             self.destructure_seq,
@@ -1880,19 +1945,29 @@ impl<'a> P<'a> {
             self.split_props_used,
             self.rendered_bytes,
             self.enum_probe,
+            self.used,
         );
         self.enum_probe = true;
+        // The initializers see the enum's own name and its members.
+        let mut probe_scope: FxHashMap<String, Bind> = FxHashMap::default();
+        probe_scope.insert(enum_name, Bind::Shadow);
+        for m in visible {
+            probe_scope.insert(m, Bind::Shadow);
+        }
+        self.scopes.push(probe_scope);
         for m in &e.body.members {
             if let Some(init) = &m.initializer {
                 self.rewritten_text(init);
             }
         }
+        self.scopes.pop();
         self.enum_probe = saved.5;
         self.warnings.truncate(saved.0);
         self.destructure_seq = saved.1;
         self.rewrites = saved.2;
         self.split_props_used = saved.3;
         self.rendered_bytes = saved.4;
+        self.used = saved.6;
     }
 
     fn walk_declaration(&mut self, decl: &Declaration<'a>) {

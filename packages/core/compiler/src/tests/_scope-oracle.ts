@@ -593,6 +593,7 @@ export const PROP_BINDINGS: Record<string, string> = {
   'prop: renamed': 'export function Comp({ total: count }) {\n@C@\nreturn null\n}',
   'prop: defaulted': 'export function Comp({ count = 1 }) {\n@C@\nreturn null\n}',
   'prop: defaulted from another prop': 'export function Comp({ base, count = base }) {\n@C@\nreturn null\n}',
+  'prop: defaulted from state': 'export function Comp({ count = other }) {\n@C@\nreturn null\n}',
   'prop: beside a rest': 'export function Comp({ count, ...rest }) {\n@C@\nreturn rest\n}',
   'prop: nested': 'export function Comp({ data: { count } }) {\n@C@\nreturn null\n}',
   'prop: body form': 'export function Comp(props) {\nconst { count } = props;\n@C@\nreturn null\n}',
@@ -650,6 +651,13 @@ export function livenessInputs(): Array<{ label: string; src: string; keep: bool
           src: `${PROPS_PRELUDE}export function Comp(${pattern}) {\n${body}\nreturn <p>{count}</p>\n}`,
           // The read names the inner binding when it IS \`count\`: nothing pasted there.
           keep: x !== 'count' && moves.includes(x) && !(x === 'props' && LIVENESS_DECLARES.has(bname)),
+        })
+        // The same binder enclosing NO read of the prop: a pasted name bound
+        // somewhere else in the function never keeps the pattern.
+        out.push({
+          label: `liveness | ${pname} | ${bname} | ${x} (encloses no read)`,
+          src: `${PROPS_PRELUDE}export function Comp(${pattern}) {\n${binder.replaceAll('@X@', x).replace('@R@', '0')}\nreturn <p>{count}</p>\n}`,
+          keep: false,
         })
       }
     }

@@ -126,6 +126,24 @@ function getLang(filename: string): 'ts' | 'tsx' | 'js' | 'jsx' {
   return 'tsx'
 }
 
+/** The props a default reaches a name through (\`b\` → \`a\` → \`count\`: \`a\`), as a shared list. */
+type Via = { name: string; rest: Via } | null
+/** A free name of a props default as pasted, the scope index it resolved to, and the props it was reached through. */
+type DefaultRead = { name: string; index: number; via: Via }
+
+/** \` through \`a\`, then \`b\`\` for a path, or nothing. */
+/** Reading \`props.<key>\` instead of a defaulted prop skips its default: say so. */
+function skipsDefault(hasDefault: boolean): string {
+  return hasDefault ? ' (that skips its default value)' : ''
+}
+
+function viaText(via: Via): string {
+  const names: string[] = []
+  for (let v = via; v !== null; v = v.rest) names.push(`\`${v.name}\``)
+
+  return names.length > 0 ? ` through ${names.join(', then ')}` : ''
+}
+
 type BindingKind =
   | { kind: 'state' }
   | { kind: 'store' }
@@ -146,7 +164,7 @@ type BindingKind =
        * resolved to: a prop the default reads contributes its props variable
        * and its own default's names (transitively), not its local name.
        */
-      defaultReads: Array<{ name: string; index: number }>
+      defaultReads: DefaultRead[]
     }
 
 interface TrackFrame {
@@ -443,27 +461,30 @@ function plainPass(
   let enumProbe = false
   /** Notes a prop read inside an enum initializer (the output would read the removed local there). */
   const noteEnumRead = (name: string, b: Extract<BindingKind, { kind: 'prop' }>): void => {
-    if (enumProbe) keepPropsLocal(b.owner, `\`${name}\` is read in an enum initializer, which Plain Mode does not walk`, `Read \`props.${b.key}\` there.`)
+    if (enumProbe) {
+      keepPropsLocal(b.owner, `\`${name}\` is read in an enum initializer, which Plain Mode does not walk`, `Read \`props.${b.key}\` there${skipsDefault(b.defaultText !== null)}.`)
+    }
   }
   /** While a props default is rendered: the names it reads from outside itself. */
-  let defaultSink: { reads: Array<{ name: string; index: number }>; depth: number } | null = null
+  let defaultSink: { reads: DefaultRead[]; depth: number } | null = null
   const noteDefaultRead = (name: string): void => {
     if (defaultSink === null) return
     const index = scopeIndexOf(name)
     if (index >= defaultSink.depth) return
     const reads = defaultSink.reads
-    const add = (n: string, i: number): void => {
-      if (!reads.some((r) => r.name === n && r.index === i)) reads.push({ name: n, index: i })
+    const add = (n: string, i: number, via: Via): void => {
+      if (!reads.some((r) => r.name === n && r.index === i)) reads.push({ name: n, index: i, via })
     }
     const b = lookup(name)
     if (b?.kind === 'prop') {
       // Pasted as \`(propsVar.key ?? (its default))\`: those are the names.
       // Its own reads are already flattened, so a chain is linear and a
-      // cycle (a TDZ error in JS) ends at a default not rendered yet.
-      add(b.propsVar, b.propsIndex)
-      for (const r of b.defaultReads) add(r.name, r.index)
+      // cycle (a TDZ error in JS) ends at a default not rendered yet. The
+      // path is a shared list, so a long chain stays linear too.
+      add(b.propsVar, b.propsIndex, { name, rest: null })
+      for (const r of b.defaultReads) add(r.name, r.index, { name, rest: r.via })
     } else {
-      add(name, index)
+      add(name, index, null)
     }
   }
   /**
@@ -486,7 +507,7 @@ function plainPass(
       if (moved) {
         keepPropsLocal(
           b.owner,
-          `the default of \`${name}\` reads \`${moved.name}\`, but where \`${name}\` is read another \`${moved.name}\` is in scope`,
+          `the default of \`${name}\` reads \`${moved.name}\`${viaText(moved.via)}, but where \`${name}\` is read another \`${moved.name}\` is in scope`,
           `Rename that inner \`${moved.name}\`.`,
         )
       }
@@ -764,7 +785,7 @@ function plainPass(
         defaultText: entry.defaultText,
         owner,
         propsIndex: scopeIndexOf(propsVar),
-        defaultReads: [] as Array<{ name: string; index: number }>,
+        defaultReads: [] as DefaultRead[],
       }
       declareBinding(entry.local, binding)
       if (entry.defaultNode) defaulted.push({ binding, node: entry.defaultNode })
@@ -779,7 +800,7 @@ function plainPass(
     // rewritten on a scratch copy rather than in place.
     for (const { binding, node } of defaulted) {
       const saved = defaultSink
-      const reads: Array<{ name: string; index: number }> = []
+      const reads: DefaultRead[] = []
       defaultSink = { reads, depth: scopes.length }
       binding.defaultText = `(${rewrittenText(node)})`
       binding.defaultReads = reads
@@ -802,7 +823,10 @@ function plainPass(
     if (local === null) return null
     const entry = pattern.entries.find((e) => e.local === local)
 
-    return keptMessage(`\`${local}\` is re-declared with \`var\` in the body`, entry ? `Rename the \`var\`, or read \`props.${entry.key}\` directly.` : 'Rename the `var`.')
+    return keptMessage(
+      `\`${local}\` is re-declared with \`var\` in the body`,
+      entry ? `Rename the \`var\`, or read \`props.${entry.key}\` directly${skipsDefault(entry.defaultText !== null)}.` : 'Rename the `var`.',
+    )
   }
   /**
    * A write to a destructured prop or its rest: the pattern is kept as written
@@ -815,7 +839,7 @@ function plainPass(
     if (owner === undefined) return
     const fix =
       b?.kind === 'prop'
-        ? `Copy it into your own local or state and write that, or read \`props.${b.key}\` directly.`
+        ? `Copy it into your own local or state and write that, or read \`props.${b.key}\` directly${skipsDefault(b.defaultText !== null)}.`
         : 'Copy it into your own local and write that.'
     keepPropsLocal(owner, `\`${name}\` is written in the function`, fix)
   }
@@ -1115,16 +1139,41 @@ function plainPass(
    * tracked reads, emit counters. Mirror of \`note_enum_prop_reads\`.
    */
   function noteEnumPropReads(stmt: N): void {
-    const saved = { warnings: warnings.length, seq: destructureSeq, rewrites, split: splitPropsUsed, probe: enumProbe }
+    const top = scopes[scopes.length - 1]!
+    const enumName: string | undefined = stmt.id?.name
+    const members: string[] = []
+    for (const m of stmt.body?.members ?? []) {
+      const id = m.id
+      const n = id?.type === 'Identifier' ? id.name : id?.type === 'Literal' ? String(id.value) : id?.quasis?.[0]?.value?.cooked
+      if (typeof n === 'string') members.push(n)
+    }
+    // Declarations of one enum in one scope merge: a bare member name of an
+    // earlier one is \`E.member\` in a later one's initializers (TypeScript
+    // and oxc emit it so). Remembered in the scope under keys no identifier
+    // can spell.
+    const memberKey = (m: string): string => `#enum ${enumName} ${m}`
+    const visible = new Set<string>(members)
+    for (const k of top.keys()) if (k.startsWith(`#enum ${enumName} `)) visible.add(k.slice(`#enum ${enumName} `.length))
+    if (enumName !== undefined) for (const m of members) top.set(memberKey(m), { kind: 'shadow' })
+    // Nothing to protect: no props pattern is in scope.
+    if (!scopes.some((sc) => [...sc.values()].some((v) => v.kind === 'prop'))) return
+    const saved = { warnings: warnings.length, seq: destructureSeq, rewrites, split: splitPropsUsed, used: { ...used }, probe: enumProbe }
     enumProbe = true
+    // The initializers see the enum's own name and its members.
+    const probeScope = new Map<string, BindingKind>()
+    if (enumName !== undefined) probeScope.set(enumName, { kind: 'shadow' })
+    for (const m of visible) probeScope.set(m, { kind: 'shadow' })
+    scopes.push(probeScope)
     for (const m of stmt.body?.members ?? []) {
       if (m.initializer) rewrittenText(m.initializer)
     }
+    scopes.pop()
     enumProbe = saved.probe
     warnings.length = saved.warnings
     destructureSeq = saved.seq
     rewrites = saved.rewrites
     splitPropsUsed = saved.split
+    Object.assign(used, saved.used)
   }
 
   /** Does an expression mention a binding this pass treats as reactive? */

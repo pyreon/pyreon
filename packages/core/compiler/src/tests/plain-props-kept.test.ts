@@ -92,6 +92,10 @@ const SHAPES: Array<[string, number, string]> = [
   ['default chain reads state, body var of that name', 3, `function Comp({ a = count, b = a }) { var count = 5; return b }\n__o.v = Comp({})`],
   ['a prop read where a closure binds props', 0, `function Comp({ a }) { const f = (props) => a; return f({ a: 'inner' }) }\n__o.v = Comp({ a: 'outer' })`],
   ['a defaulted prop read where a closure binds props', 0, `function Comp({ a = 'd' }) { const f = (props) => a; return f({ a: 'inner' }) }\n__o.v = Comp({})`],
+  // enums: members (of merged declarations too) are in scope in the initializers (third review)
+  ['an enum member named like a prop', 0, `function Comp({ A }) { enum E { A = 1, B = A } return [A, E.B] }\n__o.v = Comp({ A: 'given' })`],
+  ['a merged enum member named like a prop', 0, `function Comp({ A }) { enum E { A = 1 } enum E { B = A } return [A, E.B] }\n__o.v = Comp({ A: 'given' })`],
+  ['another enum\'s member named like a prop', 0, `function Comp({ A }) { enum F { A = 1 } enum E { B = A } return [A, E.B] }\n__o.v = Comp({ A: 7 })`],
   // controls: no collision, rewritten to props reads as before
   ['plain props', 0, `function Comp({ a, b = 'd' }) { return a + b }\n__o.v = Comp({ a: 'x' })`],
   ['default reads state', 5, `function Comp({ a = count }) { return a }\n__o.v = Comp({})`],
@@ -137,6 +141,16 @@ describe('Plain Mode props — the output computes what the source does', () => 
       '<p>{props.a}{E.A}</p>',
     ],
     [
+      'an enum member named like the prop (third review, E12)',
+      `export function C({ A }) { enum E { A = 1, B = A } return <p>{A}{E.B}</p> }`,
+      '<p>{props.A}{E.B}</p>',
+    ],
+    [
+      'a member of an earlier declaration of the same enum',
+      `export function C({ A }) { enum E { A = 1 } enum E { B = A } return <p>{A}{E.B}</p> }`,
+      '<p>{props.A}{E.B}</p>',
+    ],
+    [
       'a chain of defaults reads state through another prop',
       `export function C({ a = count, b = a }) { return <p>{b}</p> }`,
       '<p>{(props.b ?? ((props.a ?? (count()))))}</p>',
@@ -159,7 +173,7 @@ describe('Plain Mode props — the output computes what the source does', () => 
       const js = transformPlain(plain(0, body), 'c.tsx')!
       expect(js.code).toContain('export function C({ a = count(), b = a })')
       expect(js.warnings.map((w) => w.message)).toEqual([
-        '[plain] the default of `b` reads `count`, but where `b` is read another `count` is in scope — the props destructuring is kept as written, so these props are read ONCE, not live. Rename that inner `count`.',
+        '[plain] the default of `b` reads `count` through `a`, but where `b` is read another `count` is in scope — the props destructuring is kept as written, so these props are read ONCE, not live. Rename that inner `count`.',
       ])
       if (nativePlain) expect(nativePlain(plain(0, body), 'c.tsx', null)?.code).toBe(js.code)
     }
@@ -176,6 +190,26 @@ describe('Plain Mode props — the output computes what the source does', () => 
     if (nativePlain) expect(nativePlain(plain(0, body), 'c.tsx', null)?.code).toBe(js.code)
     const cycle = transformPlain(plain(0, `export function C({ a = b, b = a }) { return <p>{a}{b}</p> }`), 'c.tsx')
     expect(cycle).not.toBeNull()
+  })
+
+  it('the enum probe leaves no trace: state, derived, effect and store inside an initializer add no import', () => {
+    for (const inner of [
+      'let z = state(1); return 1',
+      'const d = derived(1); return 1',
+      'effect(() => 1); return 1',
+      'let z = state({ q: 1 }); z.q = 2; return 1',
+    ]) {
+      const src = `'use plain'\nimport { state, derived, effect } from '@pyreon/core/plain'\nexport function C({ a }) { enum E { X = (() => { ${inner} })() } return <p>{a}</p> }`
+      const js = transformPlain(src, 'c.tsx')!
+      expect(js.code).not.toContain('@pyreon/reactivity')
+      expect(js.code).toContain('<p>{props.a}</p>')
+      if (nativePlain) expect(nativePlain(src, 'c.tsx', null)?.code).toBe(js.code)
+    }
+  })
+
+  it('advice to read props.<key> says it skips a default', () => {
+    const r = transformPlain(plain(0, `export function Comp({ a = 1 }) { a = 2; return a }`), 'c.tsx')!
+    expect(r.warnings[0]!.message).toContain('or read `props.a` directly (that skips its default value).')
   })
 
   it('a written prop advises copying it; a written rest too', () => {

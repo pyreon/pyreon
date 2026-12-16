@@ -249,6 +249,8 @@ function checkPipeline({ mode, label, src, known }: Input): void {
 
 /** Liveness regressions per backend: the base read the prop live and correctly, this tree does not. */
 const livenessLost: Record<string, string[]> = { JS: [], Rust: [] }
+/** Keep violations per backend: an input built to need a keep (a pasted name re-bound at the read) that this tree reads live. */
+const keepLost: Record<string, string[]> = { JS: [], Rust: [] }
 
 /** An output's verdict: correct by the prop oracle, and how it reads the prop. */
 type PropVerdict = { ok: boolean; live: boolean; propsReads: number; wrappers: number }
@@ -298,6 +300,9 @@ function checkProp(label: string, binding: string, src: string, file: string, al
     if (b.ok && b.live && !allowKeep && (!h.live || h.propsReads < b.propsReads || h.wrappers !== b.wrappers)) {
       livenessLost[backend]!.push(`${label} [${file}]`)
     }
+    // Built so a pasted name is re-bound at the read: live output reads the
+    // inner binding, whatever the value oracle says — the pattern must be kept.
+    if (allowKeep && h.live) keepLost[backend]!.push(`${label} [${file}]`)
   }
   if (file === 'c.tsx') checkPipeline({ mode: 'props', label, src, known: null })
 }
@@ -480,6 +485,10 @@ for (const [backend, t] of Object.entries(propTally)) {
   console.log(`props liveness · ${backend}: ${lost.length} input(s) the base reads live and correctly that this tree does not`)
   for (const r of lost.slice(0, 40)) console.log(`  LIVENESS LOST ${r}`)
   if (lost.length > 0) failed = true
+  const unkept = keepLost[backend]!
+  console.log(`props keep · ${backend}: ${unkept.length} input(s) built to need a keep that this tree reads live`)
+  for (const r of unkept.slice(0, 40)) console.log(`  KEEP LOST ${r}`)
+  if (unkept.length > 0) failed = true
 }
 
 const outcomes = (m: Map<PipelineOutcome, number>): string =>
