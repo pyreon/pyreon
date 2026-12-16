@@ -74,6 +74,25 @@ export function productionTruthSpecs(): void {
     await page.getByTestId('action-probe').click()
     const ok = await allowed
     expect(ok.status()).toBe(200)
-    expect(await ok.json()).toEqual({ secret: 'ACTION_HANDLER_SENTINEL_z3k8' })
+    // The in-page call sends `X-Zero-Action: 1`, so the endpoint answers with
+    // the marked envelope every framework caller reads.
+    expect(ok.request().headers()['x-zero-action']).toBe('1')
+    expect(ok.headers()['x-zero-action-answer']).toBe('1')
+    expect(await ok.json()).toEqual({ kind: 'data', status: 200, data: { secret: 'ACTION_HANDLER_SENTINEL_z3k8' } })
+
+    // A client without the header (curl, another service) still gets the
+    // handler's value as plain JSON, unmarked. Same origin as the page, so the
+    // CSRF origin check admits it; the credential admits it past the middleware.
+    const plain = await page.request.post(ok.url(), {
+      headers: {
+        'x-demo-auth': 'let-me-in',
+        origin: new URL(page.url()).origin,
+        'content-type': ok.request().headers()['content-type'] ?? 'application/json',
+      },
+      data: ok.request().postData() ?? '[]',
+    })
+    expect(plain.status()).toBe(200)
+    expect(plain.headers()['x-zero-action-answer']).toBeUndefined()
+    expect(await plain.json()).toEqual({ secret: 'ACTION_HANDLER_SENTINEL_z3k8' })
   })
 }
