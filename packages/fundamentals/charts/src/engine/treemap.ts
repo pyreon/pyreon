@@ -123,7 +123,8 @@ function squarify(values: Double[], rect: Rect): Rect[] {
       const v = values[i]!
       const side = w >= h ? h : w
       if (row.length > 0) {
-        const before = worstRatio(row, side, areaScale)
+        // A copy: `row` grows below, and natively a passed array is a separate value.
+        const before = worstRatio([...row], side, areaScale)
         const candidate: Double[] = []
         for (const r of row) candidate.push(r)
         candidate.push(v)

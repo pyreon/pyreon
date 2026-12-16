@@ -61,12 +61,12 @@ describe('nil closure: binding shape × written value × declared property × re
   it('generates the cells combinatorially', () => {
     // Per reader (× 5): `stored` lowers the literal to the declared struct, which builds for the omitted key of `Qa`
     // and the 6 written values that are not a bare `undefined` / `null` variable for each of `Qb`/`Qc`/`Qd` (19);
-    // `helper` the same for `Qb`/`Qc`/`Qd` without the omitted key (15); `storedSynth` builds for a written variable or the omitted key
+    // `helper` the same (19: the omitted key returns a struct of the helper's own, #5111); `storedSynth` builds for a written variable or the omitted key
     // (4 × 4); `wholeTernary` for every written value (8 × 4); `wholeTyped` writes none (4), nor do the helpers reading
     // `b` (`b.f` and `get(b)` for each struct, 4 each; `b.f ?? null` for the three whose `f` can hold a `null`, 3).
     // The combinations left out fail the build, warned by name (`lowers`).
-    expect(M.fns).toHaveLength(5 * (19 + 16 + 15 + 4 + 3 + 4 + 32 + 4))
-    expect(M.cells).toHaveLength(1125)
+    expect(M.fns).toHaveLength(5 * (19 + 16 + 19 + 4 + 3 + 4 + 32 + 4))
+    expect(M.cells).toHaveLength(1145)
     const at = (shape: string, key: string, w: string, reader: string) =>
       M.cells.find((c) => c.fn.shape.name === shape && c.fn.d.key === key && c.fn.w.name === w && c.fn.reader === reader)!
     // The reviewer's M1 shape: `const o = { id: 'i' }; Nul.parse(o)` fails on the web (`fb` missing).

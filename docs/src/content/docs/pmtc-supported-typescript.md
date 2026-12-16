@@ -131,7 +131,9 @@ A function whose name does not start with `use` is a plain helper and keeps the 
 ### ✅ Function declarations
 
 ```ts
-function deleteAt(index: number) { items.value.splice(index, 1) }
+function deleteAt(items: string[], index: number): string[] {
+  return items.filter((_, i) => i !== index)
+}
 ```
 
 | Shape | Status | Notes |

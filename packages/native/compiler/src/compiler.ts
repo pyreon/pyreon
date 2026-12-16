@@ -36,12 +36,12 @@ import {
 import { assertPluginExtensions, assertPluginShape } from './plugin-shape'
 import { orderPlugins, selectDiscovered } from './service-registry'
 import type { TargetLanguage, TransformResult, ExprIR, ComponentIR, TypeIR } from './types'
-import { carrySourceLocations } from './source-location'
+import { carryIrSideTables } from './source-location'
 
-/** `structuredClone`, keeping the parsed source positions of the nodes it copies (see `source-location.ts`). */
+/** `structuredClone`, keeping the side-table facts (source positions, parse facts) of the nodes it copies (see `source-location.ts`). */
 function cloneWithLocations<T>(value: T): T {
   const copy = structuredClone(value)
-  carrySourceLocations(value, copy)
+  carryIrSideTables(value, copy)
 
   return copy
 }
