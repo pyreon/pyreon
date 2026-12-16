@@ -31,7 +31,8 @@ export function productionTruthSpecs(): void {
     for (const path of ['/guard-throws', '/guard-throws?x=1', '/_pyreon/data?path=/guard-throws']) {
       const res = await page.request.get(path)
       expect(res.status(), path).toBe(500)
-      expect(res.headers()['cache-control'], path).toBe('no-store')
+      // The data answer is always `private, no-store` (#5173); the page keeps `no-store`.
+      expect(res.headers()['cache-control'], path).toBe(path.startsWith('/_pyreon/data') ? 'private, no-store' : 'no-store')
       const body = await res.text()
       expect(body, path).not.toContain('GUARD_PAGE_SENTINEL_r8n3')
       expect(body, path).not.toContain('GUARD_DATA_SENTINEL_w2c5')

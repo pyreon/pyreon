@@ -220,7 +220,7 @@ describe.each(TOPOLOGIES)('OPT-IN (isr.sharedCache) — %s', (_name, make) => {
     // A redirect has no HTML body: the decision leaves it as the middleware made it.
     expect([go.status, go.headers.get('cache-control')]).toEqual([302, null])
     const data = await get(s, '/_pyreon/data?path=/news')
-    expect(data.headers.get('cache-control')).toBe('no-store')
+    expect(data.headers.get('cache-control')).toBe('private, no-store')
     const api = await get(s, '/api/x')
     expect([api.status, api.headers.get('cache-control')]).toEqual([200, null])
   })

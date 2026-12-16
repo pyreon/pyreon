@@ -44,6 +44,7 @@ import { createRouter, runServerLoaders, stringifyLoaderData } from '@pyreon/rou
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { provideRequestLocals } from '@pyreon/server'
 import { _logSafe } from '@pyreon/server/internal'
+import { _isSharedCacheHeader } from '@pyreon/runtime-server/internal'
 import { runWithRequestContext } from '@pyreon/runtime-server'
 import { _linkVisitorRequest } from './visitor-request'
 
@@ -189,10 +190,7 @@ export function dataRequestAnswer(res: Response, page: URL, base: string, head: 
       ? gateRedirectTarget(location, page, base, (url) => dataUrlPage(url, base))
       : null
   const body = to === null ? '{"document":true}' : JSON.stringify({ redirect: { to, status: res.status } })
-  const headers = new Headers(res.headers)
-  for (const name of ENVELOPE_REPLACED_HEADERS) headers.delete(name)
-  headers.set('Content-Type', 'application/json')
-  headers.set('Cache-Control', 'private, no-store')
+  const headers = envelopeHeaders(new Headers(res.headers))
   // The gate's body is replaced; release it.
   void res.body?.cancel().catch(() => {})
 
@@ -292,7 +290,11 @@ function dataUrlPage(url: URL, base: string): URL | null | undefined {
  * with the visitor's method, headers (cookies, auth) and abort signal. A
  * full page load of the same URL gives the loader that request, so the data
  * a client navigation shows is the data SSR renders (#5095). Middleware
- * still tells the two apart (`dataRequestOf(ctx)`).
+ * still tells the two apart (`dataRequestOf(ctx)`). It is linked to the
+ * visitor's request and carries what the runtime attached to it (the socket
+ * address, Cloudflare's `cf`): `_linkVisitorRequest`. The headers a browser
+ * sets for a `fetch` stay the fetch's own: `Accept`, `Sec-Fetch-*` and
+ * `Referer` differ from a page load's.
  */
 function pageRequest(req: Request, path: string): Request {
   const endpoint = new URL(req.url)
@@ -307,7 +309,7 @@ function pageRequest(req: Request, path: string): Request {
 
 /** An answer of this endpoint: JSON, never cacheable (per-request data). */
 const json = (body: string, status = 200): Response =>
-  new Response(body, { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } })
+  new Response(body, { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' } })
 
 export function createDataEndpointMiddleware(routes: RouteRecord[]): Middleware {
   return async (ctx) => {
@@ -330,19 +332,55 @@ export function createDataEndpointMiddleware(routes: RouteRecord[]): Middleware 
  * The headers middleware set for this request, on the endpoint's answer, as
  * a full page load of the page sends them: a session the middleware rotated
  * or a server loader wrote (`Set-Cookie`) reaches the visitor on a client
- * navigation too (#5173). The answer's own `Content-Type` (JSON) and
- * `Cache-Control` (`no-store`: per-request data) win.
+ * navigation too (#5173). What describes a body or its caching is the
+ * answer's own ({@link envelopeHeaders}).
  */
 function withMiddlewareHeaders(res: Response, headers: Headers): Response {
-  for (const [name, value] of headers) {
-    // Lower-cased here: not every `Headers` implementation iterates names lower-cased.
-    const key = name.toLowerCase()
-    if (key === 'content-type' || key === 'cache-control' || key === 'set-cookie') continue
-    res.headers.set(key, value)
-  }
-  for (const cookie of headers.getSetCookie()) res.headers.append('set-cookie', cookie)
+  const out = new Headers(headers)
+  out.delete('set-cookie')
+  for (const cookie of headers.getSetCookie()) out.append('set-cookie', cookie)
+  for (const cookie of res.headers.getSetCookie()) out.append('set-cookie', cookie)
+  res.headers.forEach((value, name) => {
+    if (name.toLowerCase() !== 'set-cookie') out.set(name, value)
+  })
 
-  return res
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers: envelopeHeaders(out) })
+}
+
+/**
+ * Drops from `headers` what must never reach a framework caller's JSON
+ * answer (a data request's, an action request's): what describes another
+ * body or its caching ({@link ENVELOPE_REPLACED_HEADERS}) and every header
+ * that grants a shared cache permission over `Cache-Control`
+ * (`CDN-Cache-Control`, `Surrogate-Control`, …), which Cloudflare and Fastly
+ * obey over `Cache-Control`. `Set-Cookie`, `Vary`, `WWW-Authenticate` and
+ * the rest stay. The one list both envelopes use.
+ *
+ * @internal
+ */
+export function dropEnvelopeHeaders(headers: Headers): Headers {
+  for (const name of ENVELOPE_REPLACED_HEADERS) headers.delete(name)
+  const shared: string[] = []
+  headers.forEach((_value, name) => {
+    if (_isSharedCacheHeader(name.toLowerCase())) shared.push(name)
+  })
+  for (const name of shared) headers.delete(name)
+
+  return headers
+}
+
+/**
+ * The headers of every answer of this endpoint (a gate's envelope, a loader
+ * answer): a JSON body for THIS visitor, never stored by any cache
+ * ({@link dropEnvelopeHeaders}, then `Cache-Control: private, no-store`): the
+ * answer can hold session data.
+ */
+function envelopeHeaders(headers: Headers): Headers {
+  dropEnvelopeHeaders(headers)
+  headers.set('Content-Type', 'application/json')
+  headers.set('Cache-Control', 'private, no-store')
+
+  return headers
 }
 
 async function answerDataRequest(routes: RouteRecord[], ctx: MiddlewareContext): Promise<Response> {

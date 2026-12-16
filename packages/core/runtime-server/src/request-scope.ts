@@ -193,9 +193,9 @@ export const PER_VISITOR_HEADER = 'x-pyreon-per-visitor'
  * (`CDN-Cache-Control` and every vendor's `*-CDN-Cache-Control`) and any other
  * vendor `*-Cache-Control` (`Akamai-Cache-Control`), Fastly's and Akamai's
  * `Surrogate-Control` / `Edge-Control`, and nginx's `X-Accel-Expires`. Each
- * overrides `Cache-Control` at the cache it targets.
+ * overrides `Cache-Control` at the cache it targets. `name` lower-cased.
  */
-function isSharedCacheHeader(name: string): boolean {
+export function _isSharedCacheHeader(name: string): boolean {
   return (
     (name !== 'cache-control' && name.endsWith('cache-control')) ||
     name === 'surrogate-control' ||
@@ -231,7 +231,7 @@ export function _privateHeaders(headers: Headers, reason: 'locals' | 'locale' = 
   headers.set('cache-control', _privateCacheControl(headers.get('cache-control')))
   const targeted: string[] = []
   headers.forEach((_v, name) => {
-    if (isSharedCacheHeader(name.toLowerCase())) targeted.push(name)
+    if (_isSharedCacheHeader(name.toLowerCase())) targeted.push(name)
   })
   for (const name of targeted) headers.delete(name)
   headers.set(PER_VISITOR_HEADER, reason)

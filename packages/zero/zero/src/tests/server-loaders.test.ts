@@ -125,7 +125,7 @@ describe('/_pyreon/data endpoint', () => {
     const mw = createDataEndpointMiddleware(routes)
     const res = (await mw(ctxFor('http://x/_pyreon/data?path=%2Fdash'))) as Response
     expect(res.status).toBe(200)
-    expect(res.headers.get('Cache-Control')).toBe('no-store')
+    expect(res.headers.get('Cache-Control')).toBe('private, no-store')
     const body = (await res.json()) as { data: Record<string, { session: string }> }
     // Matched-chain index keying (review fix C): the only matched record is
     // at index 0. (Pre-fix this was keyed by record.path, which collided for
@@ -164,7 +164,7 @@ describe('/_pyreon/data endpoint', () => {
     const mw = createDataEndpointMiddleware(routes)
     const res = (await mw(ctxFor('http://x/_pyreon/data?path=%2Fitems%2F9999'))) as Response
     expect(res.status).toBe(200)
-    expect(res.headers.get('Cache-Control')).toBe('no-store')
+    expect(res.headers.get('Cache-Control')).toBe('private, no-store')
     expect(await res.json()).toEqual({ notFound: true })
   })
 
