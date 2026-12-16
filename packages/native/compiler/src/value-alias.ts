@@ -80,7 +80,7 @@ export function aliasedValueLocalWarnings(stmts: readonly StatementIR[], params:
         declLoops.set(declared, [...loops])
         declDepth.set(declared, depth)
       }
-      collectWrite(s, site(depth), scope, params, writes, store)
+      collectWrite(s, site(depth), { scope, params }, writes, store)
       const returned = s.kind === 'return'
       readValues(
         s,
@@ -285,8 +285,7 @@ function containersOf(path: string, inclusive: boolean): string[] {
 function collectWrite(
   s: StatementIR,
   at: Site,
-  scope: Scopes,
-  params: ReadonlySet<string>,
+  { scope, params }: { readonly scope: Scopes; readonly params: ReadonlySet<string> },
   writes: Write[],
   store: (path: string, value: ExprIR | typeof UNKNOWN) => void,
 ): void {

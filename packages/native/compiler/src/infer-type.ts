@@ -763,6 +763,8 @@ function unifiedReturnType(stmts: readonly StatementIR[], ctx: InferenceCtx): Ty
   // expression is not widened by either target.
   // A return of exactly the unified type is the first-evidence typing main always made (unknown parts included).
   if (unified === undefined || !evidence.every(([e, t]) => sameType(t, unified) || fits(t, unified, e))) return { kind: 'unknown' }
+  // Only empty `[]` returns say nothing of the element: no array type (main typed `[]` unknown as well).
+  if (unified.kind === 'array' && unified.element.kind === 'unknown') return { kind: 'unknown' }
 
   return literals.every((o) => literalFitsReturn(o, unwrapOptionalType(unified), ctx)) ? unified : { kind: 'unknown' }
 }
@@ -895,13 +897,13 @@ export function returnedLiteralType(
   // A literal that omits only optional properties of a declared struct IS that struct, as the emitters construct it
   // (`{ id: 'i' }` for `Q { id: string; tag?: string }`).
   const declared = [...ctx.structs].map(([name, fields]) => ({ name, fields: [...fields].map(([n, type]) => ({ name: n, type })) }))
-  const fits = declared.filter((st) => unified.fields.every((f) => {
+  const fitting = declared.filter((st) => unified.fields.every((f) => {
     const prop = st.fields.find((p) => p.name === f.name)
 
     // A fraction against an integer property clashes here: the literal's own type is unified from its values.
     return prop === undefined || !typesClash(f.type, prop.type, true)
   }))
-  const subset = subsetStructName(unified.fields.map((f) => f.name), fits, typeAdmitsAbsent)
+  const subset = subsetStructName(unified.fields.map((f) => f.name), fitting, typeAdmitsAbsent)
 
   return subset !== null ? { kind: 'typeRef', name: subset, args: [] } : unified
 }

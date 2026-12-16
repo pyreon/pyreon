@@ -152,6 +152,7 @@ interface Cell {
 
 let k = 0
 const CELLS: Cell[] = []
+
 for (const s of SHAPES) {
   for (const o of OBTAINED) {
     for (const rd of READS) {
@@ -175,6 +176,7 @@ for (const s of SHAPES) {
     }
   }
 }
+
 // A loop variable, and a copy taken in the same loop as the write (the next iteration writes after it).
 CELLS.push({
   name: 'c_own_loop_variable',
@@ -182,12 +184,14 @@ CELLS.push({
   own: ['gl1', 'xsl1', 't'],
   proven: false,
 })
+
 CELLS.push({
   name: 'c_own_loop_copy',
   source: `function gl2() { const rl2 = { n: 0 }; let sl2 = ''; for (let i = 0; i < 2; i++) { const cl2 = rl2; rl2.n = rl2.n + 1; sl2 = sl2 + String(cl2.n) } return sl2 }\nexport function c_own_loop_copy(): string { return gl2() }`,
   own: ['gl2', 'rl2', 'cl2', 'sl2'],
   proven: false,
 })
+
 // Where the rule draws its other lines: a closure that owns its local, a `for … of` (a write inside it is named, since
 // natively the loop walks a copy; one after it is not), a spread copy (it holds the elements, not the array), and a
 // non-null `!` on the path.
@@ -204,6 +208,7 @@ const EXTRA: readonly (readonly [string, string, readonly string[], boolean])[] 
   ['c_own_spread_element_object', 'const xx5 = [{ n: 0 }]; const cx5 = [...xx5]; xx5[0].n = 5; return String(cx5[0].n)', ['xx5', 'cx5'], false],
   ['c_own_non_null', 'const xx6: { n: number }[] = [{ n: 0 }]; xx6[0]!.n = 5; return String(xx6[0]!.n)', ['xx6'], true],
 ]
+
 for (const [name, body, ids, proven] of EXTRA) {
   const g = `g_${name}`
   CELLS.push({ name, source: `function ${g}() { ${body} }\nexport function ${name}(): string { return ${g}() }`, own: [g, ...ids], proven, fresh: proven })

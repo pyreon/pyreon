@@ -6291,9 +6291,10 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         (el) => (stringSpreads.has(el) ? `pyreonCodePoints(${emitKotlinExpr(el, indent)})` : emitKotlinExpr(el, indent)),
         (r) => `listOf(${r})`,
       )
-      // `[...a]` alone is a COPY on the web; bare `a` would share a `MutableList` (written by index or a mutator).
+      // `[...a]` alone is a COPY on the web; bare `a` would share a `MutableList` (written by index or a mutator). A
+      // spread that already lowers to a new list (`[...m.keys()]` → `m.keys.toList()`) is left as it is.
       const lone = e.elements.length === 1 && e.elements[0]!.kind === 'spread' && !stringSpreads.has(e.elements[0]!.argument)
-      if (spreadConcat !== null) return lone ? `${spreadConcat}.toList()` : spreadConcat
+      if (spreadConcat !== null) return lone && !/\.to(Mutable)?List\(\)$/.test(spreadConcat) ? `${spreadConcat}.toList()` : spreadConcat
       const elT = _expectedTypeKotlin?.kind === 'array' ? _expectedTypeKotlin.element : undefined
 
       // An integer literal element of a `List<Double>` is spelled as a Double (`listOf(2L)` is a `List<Long>`); an

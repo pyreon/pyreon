@@ -73,14 +73,6 @@ export function sameType(a: unknown, b: unknown): boolean {
 const PRIMITIVES = new Set(['string', 'number', 'boolean'])
 
 /**
- * Whether a value of type `t` certainly does NOT fit a property declared `declared`: both are primitives
- * (`string` / `number` / `boolean`, the declared one possibly optional) of different kinds. With `fractions`, also a
- * fractional number against an integer property: only where the caller knows the value is not converted (a whole-valued
- * `Double` such as `Date.now()` or `Math.floor(x)` IS converted into an integer struct field). Anything else (an enum, a literal union, a struct, an unknown type) is not judged here, so a
- * struct pick that used to resolve keeps resolving; this only stops a pick the value plainly contradicts
- * (`{ id: 'a' }` as `Row { id: number }`).
- */
-/**
  * THE fit decision, used at every edge a value crosses into a typed slot: a return into the function's type, a write
  * into a local, a property or an element, an argument into a parameter. A value fits when the slot holds it with no
  * conversion the emitters do not make: the same type; an integer LITERAL into a `Double` (the emitters widen
@@ -95,32 +87,41 @@ export function fits(valueIn: TypeIR, slotIn: TypeIR, expr?: ExprIR): boolean {
   while (e?.kind === 'paren') e = e.inner
   // `[]` infers no element; it is a new empty list of whatever typed array takes it.
   if (e?.kind === 'array' && e.elements.length === 0) {
-    const target = slot.kind === 'union' ? slot.branches.find((b) => b.kind !== 'null' && b.kind !== 'undefined') : slot
+    const target = slot.kind === 'union' ? slot.branches.find((b) => !isNil(b)) : slot
 
     return target?.kind === 'array' && fullyKnown(target)
   }
-  if (slot.kind === 'union') {
-    const nil = slot.branches.some((b) => b.kind === 'null' || b.kind === 'undefined')
-    if (value.kind === 'null' || value.kind === 'undefined') return nil
-    if (value.kind === 'union') return value.branches.every((b) => fits(b, slot))
-
-    return slot.branches.some((b) => b.kind !== 'null' && b.kind !== 'undefined' && fits(value, b, e))
-  }
+  if (slot.kind === 'union') return fitsUnionSlot(value, slot, e)
   if (value.kind === 'union') return value.branches.every((b) => fits(b, slot))
   if (value.kind === 'unknown' || slot.kind === 'unknown' || !fullyKnown(slot)) return false
+
+  return fitsKnown(value, slot, e)
+}
+
+function isNil(t: TypeIR): boolean {
+  return t.kind === 'null' || t.kind === 'undefined'
+}
+
+/** A value into an optional or a union slot: a nil needs a nil branch, anything else some value branch. */
+function fitsUnionSlot(value: TypeIR, slot: Extract<TypeIR, { kind: 'union' }>, e: ExprIR | undefined): boolean {
+  if (isNil(value)) return slot.branches.some(isNil)
+  if (value.kind === 'union') return value.branches.every((b) => fits(b, slot))
+
+  return slot.branches.some((b) => !isNil(b) && fits(value, b, e))
+}
+
+/** Two known, non-union types: numbers by width, arrays by element, a string literal into a string enum. */
+function fitsKnown(value: TypeIR, slot: TypeIR, e: ExprIR | undefined): boolean {
   if (value.kind === 'number' && slot.kind === 'number') {
     if (slot.float === true && value.float !== true) return numericLiteralsOnly(e)
-    if (value.float === true && slot.float !== true) return false
 
-    return true
+    return !(value.float === true && slot.float !== true)
   }
   if (value.kind === 'array' && slot.kind === 'array') {
-    if (e?.kind === 'array' && e.elements.length === 0) return true
-    if (value.element.kind === 'number' && slot.element.kind === 'number' && slot.element.float === true && value.element.float !== true) {
-      return false
-    }
+    const intIntoDouble =
+      value.element.kind === 'number' && slot.element.kind === 'number' && slot.element.float === true && value.element.float !== true
 
-    return fits(value.element, slot.element)
+    return !intIntoDouble && fits(value.element, slot.element)
   }
   if (value.kind === 'string' && slot.kind === 'typeRef') return e?.kind === 'literal' && typeof e.value === 'string'
 
@@ -192,6 +193,14 @@ export function fullyKnown(t: TypeIR): boolean {
   }
 }
 
+/**
+ * Whether a value of type `t` certainly does NOT fit a property declared `declared`: both are primitives
+ * (`string` / `number` / `boolean`, the declared one possibly optional) of different kinds. With `fractions`, also a
+ * fractional number against an integer property: only where the caller knows the value is not converted (a whole-valued
+ * `Double` such as `Date.now()` or `Math.floor(x)` IS converted into an integer struct field). Anything else (an enum, a literal union, a struct, an unknown type) is not judged here, so a
+ * struct pick that used to resolve keeps resolving; this only stops a pick the value plainly contradicts
+ * (`{ id: 'a' }` as `Row { id: number }`).
+ */
 export function typesClash(t: TypeIR, declared: TypeIR, fractions = false): boolean {
   const branches = declared.kind === 'union' ? declared.branches.filter((b) => b.kind !== 'null' && b.kind !== 'undefined') : [declared]
   const target = branches.length === 1 ? branches[0]! : undefined

@@ -56,24 +56,28 @@ function producesView(e: Node, locals: ReadonlyMap<string, Node>, views: Readonl
 
       return again(init)
     }
-    case 'CallExpression': {
-      const callee = e.callee as Node
-      if (callee.type === 'Identifier') return views.has(callee.name as string)
-      if (callee.type !== 'MemberExpression' && callee.type !== 'StaticMemberExpression') return false
-      const method = (callee.property as { name?: string } | undefined)?.name
-      const fn = ((e.arguments as Node[] | undefined) ?? [])[0]
-      const callbackViews =
-        (method === 'map' || method === 'flatMap') &&
-        fn !== undefined &&
-        (fn.type === 'ArrowFunctionExpression' || fn.type === 'FunctionExpression') &&
-        returnedExprs(fn).some((r) => producesView(r, new Map([...locals, ...localInitializers(fn)]), views, seen))
-
-      // `rows().slice(1)`, `views.filter(…)`: the receiver's views come back.
-      return callbackViews || (method !== undefined && ARRAY_PASSING.has(method) && again(callee.object))
-    }
+    case 'CallExpression':
+      return callProducesView(e, locals, views, seen)
     default:
       return false
   }
+}
+
+/** A call to a view function, a `.map` / `.flatMap` whose callback returns a view, or an array method passing views on. */
+function callProducesView(e: Node, locals: ReadonlyMap<string, Node>, views: ReadonlySet<string>, seen: Set<string>): boolean {
+  const callee = e.callee as Node
+  if (callee.type === 'Identifier') return views.has(callee.name as string)
+  if (callee.type !== 'MemberExpression' && callee.type !== 'StaticMemberExpression') return false
+  const method = (callee.property as { name?: string } | undefined)?.name
+  const fn = ((e.arguments as Node[] | undefined) ?? [])[0]
+  const callbackViews =
+    (method === 'map' || method === 'flatMap') &&
+    fn !== undefined &&
+    (fn.type === 'ArrowFunctionExpression' || fn.type === 'FunctionExpression') &&
+    returnedExprs(fn).some((r) => producesView(r, new Map([...locals, ...localInitializers(fn)]), views, seen))
+
+  // `rows().slice(1)`, `views.filter(…)`: the receiver's views come back.
+  return callbackViews || (method !== undefined && ARRAY_PASSING.has(method) && producesView(callee.object as Node, locals, views, seen))
 }
 
 /** Array methods whose result holds the receiver's own elements. */
