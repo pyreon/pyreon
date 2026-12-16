@@ -744,13 +744,33 @@ function currentRequestOfFrame(): Request | undefined {
 // answers whether the current request is in a WeakSet, checked with the
 // intrinsic `WeakSet.prototype.has` (a fake set never receives the request).
 // It answers WITHOUT marking only for the framework's own preview set
-// (`Symbol.for('pyreon.zero.previewRequests')`): ISR skips its cache for
+// (`Symbol.for('pyreon.zero.previewRequests')`) and only while `ctx.request`
+// is still the request the context was built with: ISR skips its cache for
 // every request carrying the preview cookie, so a preview answer never
-// reaches a stored page. For any other set it marks first, like a read.
+// reaches a stored page. For that request it follows zero's visitor link (a
+// data request's page request answers as the visitor's own, #5173). For any
+// other set, or after an assignment, it marks first, like a read.
+//
+// One renderer copy per process: with two copies of this module loaded
+// (`PYREON_SINGLE_INSTANCE=warn`), the last one owns these globals while
+// renders may run in the other's frames, and a read can then mark nothing.
 
 const _weakSetHas = WeakSet.prototype.has
+const _weakMapGet = WeakMap.prototype.get
 const LOADER_REQUEST_IN: unique symbol = Symbol.for('pyreon.loaderRequestIn') as never
 const PREVIEW_REQUESTS: unique symbol = Symbol.for('pyreon.zero.previewRequests') as never
+// zero's link from a Request the framework built for a visitor (a data
+// request's page request, a form re-render) to the visitor's own (#5173).
+const VISITOR_LINKS: unique symbol = Symbol.for('pyreon.zero.visitorRequest') as never
+
+/** The visitor's own request for a framework-built `request` (zero's link), else `request`. */
+function linkedVisitorRequest(request: Request): Request {
+  const links = (globalThis as Record<symbol, unknown>)[VISITOR_LINKS]
+  if (!(links instanceof WeakMap)) return request
+  const root: unknown = _weakMapGet.call(links, request)
+
+  return root instanceof Request ? root : request
+}
 
 function attachLoaderRequest(ctx: object, request: Request): void {
   const owner = _contextAls.getStore()
@@ -763,9 +783,16 @@ function attachLoaderRequest(ctx: object, request: Request): void {
   Object.defineProperty(ctx, LOADER_REQUEST_IN, {
     configurable: true,
     value: (set: WeakSet<Request>): boolean => {
-      if (set !== (globalThis as Record<symbol, unknown>)[PREVIEW_REQUESTS]) mark()
+      // Unmarked, and resolved through zero's visitor link, only for the
+      // preview set and only while the context still holds the request it
+      // was built with: an assigned Request (another visitor's verified one
+      // kept in a module variable) is app input, so asking about it marks
+      // like a read and asks about that request itself.
+      const previewSet = (globalThis as Record<symbol, unknown>)[PREVIEW_REQUESTS]
+      const preview = set === previewSet && current === request
+      if (!preview) mark()
 
-      return _weakSetHas.call(set, current)
+      return _weakSetHas.call(set, preview ? linkedVisitorRequest(current) : current)
     },
   })
   Object.defineProperty(ctx, 'request', {

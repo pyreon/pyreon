@@ -127,6 +127,40 @@ describe('the preview probe', () => {
     bob.scope.release()
   })
 
+  test('follows zero’s visitor link for the preview set (a data request’s page request), unmarked', async () => {
+    const g = globalThis as unknown as Record<symbol, WeakMap<Request, Request> | undefined>
+    const links = (g[Symbol.for('pyreon.zero.visitorRequest')] ??= new WeakMap<Request, Request>())
+    const bob = await visitor('bob')
+    const verified = new Request('http://x/visitor')
+    previewSet().add(verified)
+    links.set(bob.req, verified)
+    expect(bob.ctx[PROBE]!(previewSet())).toBe(true)
+    expect(bob.scope.perVisitor).toBe(false)
+    // Another set never follows the link.
+    expect(bob.ctx[PROBE]!(new WeakSet([verified]))).toBe(false)
+    bob.scope.release()
+  })
+
+  test('after an assignment the probe marks first and asks about the assigned request itself', async () => {
+    const g = globalThis as unknown as Record<symbol, WeakMap<Request, Request> | undefined>
+    const links = (g[Symbol.for('pyreon.zero.visitorRequest')] ??= new WeakMap<Request, Request>())
+    const bob = await visitor('bob')
+    // Another visitor's verified preview request, kept by app code.
+    const kept = new Request('http://x/editor')
+    previewSet().add(kept)
+    bob.ctx.request = kept
+    expect(bob.ctx[PROBE]!(previewSet())).toBe(true)
+    expect(bob.scope.perVisitor).toBe(true)
+    // An assigned request is not resolved through the link.
+    const derived = new Request('http://x/derived')
+    links.set(derived, kept)
+    const other = await visitor('carol')
+    other.ctx.request = derived
+    expect(other.ctx[PROBE]!(previewSet())).toBe(false)
+    bob.scope.release()
+    other.scope.release()
+  })
+
   test('any other set (an app `loggedIn` set) marks the request, like a read', async () => {
     const bob = await visitor('bob')
     const loggedIn = new WeakSet([bob.req])

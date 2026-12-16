@@ -184,3 +184,63 @@ describe('the unmarked probe answers only for the framework’s preview set', ()
     expect(anon[1]).toBe('data=public-content')
   })
 })
+
+describe('the preview probe after merging the visitor link (#5173)', () => {
+  const enableCookie = async (): Promise<string> => {
+    const enable = (await createPreviewHandler({ secret: SECRET, token: TOKEN })({
+      req: R(`/api/preview?token=${TOKEN}`),
+      url: new URL(`http://x/api/preview?token=${TOKEN}`),
+      path: '/api/preview',
+      headers: new Headers(),
+      locals: {},
+    })) as Response
+
+    return enable.headers.getSetCookie()[0]!.split(';')[0]!
+  }
+
+  it('isPreview(ctx) on a data request answers for the visitor’s verified request', async () => {
+    // pyreon-lint-disable-next-line pyreon/no-missing-fallback -- a test fixture: only the page under test exists
+    const previewRoutes: RouteRecord[] = [
+      { path: '/draft', component: Show, serverLoader: async (ctx: LoaderContext) => (isPreview(ctx) ? 'DRAFT' : 'published') },
+    ]
+    const s = createServer({
+      routes: previewRoutes,
+      config: { mode: 'isr', ssr: { mode: 'string' }, isr: { revalidate: 60 } },
+      middleware: [previewMiddleware({ secret: SECRET })],
+    })
+    const cookie = await enableCookie()
+    const data = await s(R('/_pyreon/data?path=%2Fdraft', { cookie }))
+    expect(await data.json()).toEqual({ data: { 0: 'DRAFT' } })
+    const forged = await s(R('/_pyreon/data?path=%2Fdraft', { cookie: `${cookie}x` }))
+    expect(await forged.json()).toEqual({ data: { 0: 'published' } })
+  })
+
+  it('a loader that assigns a kept verified preview request: the draft is marked, never stored for the next visitor', async () => {
+    let kept: Request | undefined
+    // pyreon-lint-disable-next-line pyreon/no-missing-fallback -- a test fixture: only the page under test exists
+    const assignRoutes: RouteRecord[] = [
+      {
+        path: '/assign-preview',
+        component: Show,
+        loader: async (ctx: LoaderContext) => {
+          if (kept) ctx.request = kept
+          return isPreview(ctx) ? 'DRAFT' : 'published'
+        },
+      },
+    ]
+    const s = createServer({
+      routes: assignRoutes,
+      config: { mode: 'isr', ssr: { mode: 'string' }, isr: { revalidate: 60 } },
+      middleware: [
+        previewMiddleware({ secret: SECRET }),
+        (ctx) => {
+          if (isPreview(ctx)) kept = ctx.req
+        },
+      ],
+    })
+    await (await s(R('/assign-preview', { cookie: await enableCookie() }))).text()
+    expect(await seen(await s(R('/assign-preview')))).toEqual(['BYPASS', 'data=DRAFT'])
+    const again = await seen(await s(R('/assign-preview')))
+    expect(again[0]).not.toBe('HIT')
+  })
+})
