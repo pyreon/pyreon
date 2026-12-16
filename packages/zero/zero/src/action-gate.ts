@@ -24,7 +24,7 @@ import type { MiddlewareContext } from '@pyreon/server'
 import { actionAnswerResponse, ENHANCED_ACTION_HEADER } from './action-wire'
 import { _actionDeclaringRoute } from './actions-core'
 import type { InternalUrlPage } from './data-endpoint-middleware'
-import { ENVELOPE_REPLACED_HEADERS, gateRedirectTarget, REDIRECT_STATUSES } from './data-endpoint-middleware'
+import { dropEnvelopeHeaders, gateRedirectTarget, REDIRECT_STATUSES } from './data-endpoint-middleware'
 import { ACTION_QUERY_PARAM } from './form'
 
 const ACTION_ENDPOINT_PREFIX = '/_zero/actions/'
@@ -116,8 +116,7 @@ export function actionGateAnswer(answer: Response, request: ActionGateRequest, r
     REDIRECT_STATUSES.has(answer.status) && location !== null
       ? gateRedirectTarget(location, request.page, base, internalPage)
       : null
-  const headers = new Headers(answer.headers)
-  for (const name of ENVELOPE_REPLACED_HEADERS) headers.delete(name)
+  const headers = dropEnvelopeHeaders(new Headers(answer.headers))
   void answer.body?.cancel().catch(() => {})
   if (to !== null) return actionAnswerResponse({ kind: 'redirect', to, document: true }, 200, headers)
   const status = answer.status >= 400 && answer.status <= 599 ? answer.status : 502

@@ -348,21 +348,35 @@ function withMiddlewareHeaders(res: Response, headers: Headers): Response {
 }
 
 /**
- * The headers of every answer of this endpoint (a gate's envelope, a loader
- * answer): a JSON body for THIS visitor, never stored by any cache. What
- * describes another body or its caching goes ({@link ENVELOPE_REPLACED_HEADERS}),
- * every header that grants a shared cache permission over `Cache-Control`
- * (`CDN-Cache-Control`, `Surrogate-Control`, …) goes, and `Cache-Control` is
- * `private, no-store`: the answer can hold session data, and Cloudflare and
- * Fastly obey their own headers over `Cache-Control`.
+ * Drops from `headers` what must never reach a framework caller's JSON
+ * answer (a data request's, an action request's): what describes another
+ * body or its caching ({@link ENVELOPE_REPLACED_HEADERS}) and every header
+ * that grants a shared cache permission over `Cache-Control`
+ * (`CDN-Cache-Control`, `Surrogate-Control`, …), which Cloudflare and Fastly
+ * obey over `Cache-Control`. `Set-Cookie`, `Vary`, `WWW-Authenticate` and
+ * the rest stay. The one list both envelopes use.
+ *
+ * @internal
  */
-function envelopeHeaders(headers: Headers): Headers {
+export function dropEnvelopeHeaders(headers: Headers): Headers {
   for (const name of ENVELOPE_REPLACED_HEADERS) headers.delete(name)
   const shared: string[] = []
   headers.forEach((_value, name) => {
     if (_isSharedCacheHeader(name.toLowerCase())) shared.push(name)
   })
   for (const name of shared) headers.delete(name)
+
+  return headers
+}
+
+/**
+ * The headers of every answer of this endpoint (a gate's envelope, a loader
+ * answer): a JSON body for THIS visitor, never stored by any cache
+ * ({@link dropEnvelopeHeaders}, then `Cache-Control: private, no-store`): the
+ * answer can hold session data.
+ */
+function envelopeHeaders(headers: Headers): Headers {
+  dropEnvelopeHeaders(headers)
   headers.set('Content-Type', 'application/json')
   headers.set('Cache-Control', 'private, no-store')
 

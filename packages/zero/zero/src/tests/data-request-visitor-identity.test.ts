@@ -240,6 +240,20 @@ describe('the data answer is this visitor’s and never cacheable (#5173 review)
     expect(res.headers.get('cache-control')).toBe('private, no-store')
     expect(shared.filter((name) => res.headers.has(name))).toEqual([])
   })
+
+  it('an action request’s gate envelope (#5159) drops the same list', async () => {
+    _defineActionWithId('a_cdn', () => 'ran')
+    const action = new Request(`${ORIGIN}/_zero/actions/a_cdn`, {
+      method: 'POST',
+      body: new URLSearchParams({ x: '1' }),
+      headers: { 'x-refuse': '1', 'X-Zero-Action': '1', origin: ORIGIN, 'content-type': 'application/x-www-form-urlencoded' },
+    })
+    const res = await cdnApp()(action)
+    expect(res.status).toBe(401)
+    expect(res.headers.get('cache-control')).toBe('private, no-store')
+    expect(shared.filter((name) => res.headers.has(name))).toEqual([])
+    expect(res.headers.get('content-security-policy')).toBe("default-src 'self'")
+  })
 })
 
 describe('the derived Request carries what the runtime attached to the visitor’s (#5173 review)', () => {
