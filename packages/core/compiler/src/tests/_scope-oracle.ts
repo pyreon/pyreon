@@ -577,3 +577,127 @@ export function useProblems(input: UseResult, output: UseResult, imported: boole
 
   return problems
 }
+
+// ── Destructured props as the tracked binding ────────────────────────────────
+
+/** A module with plain state of another name, so the props rewrite runs. */
+export const PROPS_PRELUDE = `'use plain';\nimport { state } from '@pyreon/core/plain';\nlet other = state(0);\n`
+
+/**
+ * Component \`Comp\` with \`count\` as a destructured prop — plain, renamed,
+ * defaulted, defaulted from another prop, beside a rest, nested, and the body
+ * form — and \`@C@\` in its body. The read and write shapes name \`count\`.
+ */
+export const PROP_BINDINGS: Record<string, string> = {
+  'prop: plain': 'export function Comp({ count }) {\n@C@\nreturn null\n}',
+  'prop: renamed': 'export function Comp({ total: count }) {\n@C@\nreturn null\n}',
+  'prop: defaulted': 'export function Comp({ count = 1 }) {\n@C@\nreturn null\n}',
+  'prop: defaulted from another prop': 'export function Comp({ base, count = base }) {\n@C@\nreturn null\n}',
+  'prop: beside a rest': 'export function Comp({ count, ...rest }) {\n@C@\nreturn rest\n}',
+  'prop: nested': 'export function Comp({ data: { count } }) {\n@C@\nreturn null\n}',
+  'prop: body form': 'export function Comp(props) {\nconst { count } = props;\n@C@\nreturn null\n}',
+}
+
+export interface PropUses {
+  invalid: string | null
+  /** The output still declares the prop (its pattern was kept as written). */
+  kept: boolean
+  prop: UseTally
+  other: UseTally
+  /** References to `name` that resolve to nothing — a removed binding. */
+  unresolved: number
+  /** `props.<key>` / `__props.<key>` reads. */
+  propsReads: number
+  /**
+   * Occurrences of `name` (any identifier) inside an enum initializer, which
+   * the pre-pass does not walk; it keeps the pattern for any such name.
+   */
+  inEnum: number
+}
+
+/** The props pattern of `Comp`: its first parameter, or the body form's first statement. */
+function propsPattern(sf: ts.SourceFile): ts.ObjectBindingPattern | null {
+  const comp = sf.statements.find((s): s is ts.FunctionDeclaration => ts.isFunctionDeclaration(s) && s.name?.text === 'Comp')
+  if (!comp) return null
+  const p0 = comp.parameters[0]?.name
+  if (p0 && ts.isObjectBindingPattern(p0)) return p0
+  const first = comp.body?.statements[0]
+  const d = first && ts.isVariableStatement(first) ? first.declarationList.declarations[0] : undefined
+
+  return d && ts.isObjectBindingPattern(d.name) ? d.name : null
+}
+
+function findElement(pattern: ts.ObjectBindingPattern, name: string): ts.BindingElement | undefined {
+  for (const el of pattern.elements) {
+    if (ts.isIdentifier(el.name) && el.name.text === name) return el
+    if (ts.isObjectBindingPattern(el.name)) {
+      const inner = findElement(el.name, name)
+      if (inner) return inner
+    }
+  }
+
+  return undefined
+}
+
+/** Every use of the destructured prop `name` (key `key`) of `Comp`, split from every other binding of the name. */
+export function resolvePropUses(code: string, name: string, key: string, file = 'c.tsx'): PropUses {
+  const kind = kindOf(file)
+  const fileName = kind === ts.ScriptKind.TS ? '/case.ts' : kind === ts.ScriptKind.JSX ? '/case.jsx' : '/case.tsx'
+  const host = ts.createCompilerHost(OPTIONS)
+  const sf = ts.createSourceFile(fileName, code, ts.ScriptTarget.ESNext, true, kind)
+  host.getSourceFile = (f) => (f === fileName ? sf : undefined)
+  host.fileExists = (f) => f === fileName
+  host.readFile = (f) => (f === fileName ? code : undefined)
+  const program = ts.createProgram([fileName], OPTIONS, host)
+  const out: PropUses = { invalid: null, kept: false, prop: newTally(), other: newTally(), unresolved: 0, propsReads: 0, inEnum: 0 }
+  const syntax = program.getSyntacticDiagnostics(sf)
+  if (syntax.length > 0) return { ...out, invalid: `syntax: ${ts.flattenDiagnosticMessageText(syntax[0]!.messageText, ' ')}` }
+  const ambiguous = program.getSemanticDiagnostics(sf).find((d) => AMBIGUOUS.has(d.code))
+  if (ambiguous) return { ...out, invalid: `ambiguous: ${ts.flattenDiagnosticMessageText(ambiguous.messageText, ' ')}` }
+  const checker = program.getTypeChecker()
+  const pattern = propsPattern(sf)
+  const el = pattern ? findElement(pattern, name) : undefined
+  out.kept = el !== undefined
+  const propSymbol = el ? checker.getSymbolAtLocation(el.name) : undefined
+  for (const id of occurrences(sf, name)) {
+    if (ts.findAncestor(id, ts.isEnumMember)) out.inEnum++
+    if (!isReference(id)) continue
+    const symbol = symbolFor(checker, id)
+    if (symbol === undefined) out.unresolved++
+    else (symbol === propSymbol ? out.prop : out.other)[useOf(id)]++
+  }
+  const visit = (n: ts.Node): void => {
+    if (ts.isPropertyAccessExpression(n) && n.getText(sf).replace(/^_*props\./, '') === key && /^_*props\./.test(n.getText(sf))) out.propsReads++
+    ts.forEachChild(n, visit)
+  }
+  visit(sf)
+
+  return out
+}
+
+/**
+ * What is wrong with an output for a destructured prop (empty: nothing). Both
+ * directions: where the pattern is replaced, every read became a \`props.<key>\`
+ * read and nothing refers to the removed binding; where it is kept (the prop
+ * is written, re-declared with \`var\`, or named in an enum initializer), its
+ * uses are exactly as written;
+ * every other binding of the name is untouched either way.
+ */
+export function propProblems(input: PropUses, output: PropUses, src: string): string[] {
+  const problems: string[] = []
+  const show = (t: UseTally): string => JSON.stringify(t)
+  if (output.unresolved !== input.unresolved) problems.push(`${output.unresolved - input.unresolved} reference(s) to a removed binding`)
+  if (show(output.other) !== show(input.other)) problems.push(`another binding's uses changed: ${show(input.other)} → ${show(output.other)}`)
+  const writes = input.prop.write + input.prop['for-write']
+  const mayKeep = writes > 0 || /\bvar\s+count\b/.test(src) || input.inEnum > 0
+  if (output.kept) {
+    if (!mayKeep) problems.push('kept as written with no write, no var of the name and no use in an enum initializer')
+    if (show(output.prop) !== show(input.prop)) problems.push(`kept, but its uses changed: ${show(input.prop)} → ${show(output.prop)}`)
+  } else {
+    if (writes > 0) problems.push('a written prop was replaced by props reads')
+    const reads = input.prop.call + input.prop.bare + input.prop.set + input.prop.peek
+    if (output.propsReads < reads) problems.push(`${reads} read(s), ${output.propsReads} props read(s)`)
+  }
+
+  return problems
+}

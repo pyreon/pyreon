@@ -29,8 +29,17 @@
  * output — both directions, see `useProblems`): if the base output passes,
  * this tree's must too.
  *
+ * Destructured props (#5149 review): `count` as a prop of a component —
+ * plain, renamed, defaulted, beside a rest, nested, the body form — × every
+ * container × every read and write shape, judged by the prop oracle
+ * (`propProblems`: replaced by `props` reads where safe, kept as written
+ * where written, re-declared or named in an enum initializer, never a
+ * reference to a removed binding).
+ *
  * Also: every input through the full `transformJSX` pipeline on both backends
- * (pre-pass + JSX transform) must give identical output that parses; and a
+ * (pre-pass + JSX transform), each outcome reported as ok / backends differ /
+ * throws / output does not parse (an input whose own source does not parse is
+ * skipped); an input ok on the base build must be ok here too. And a
  * case whose output changes the NUMBER of occurrences is reported as its own
  * class with a reason — an unexplained one fails, never passes.
  *
@@ -53,6 +62,10 @@ import {
   MODES,
   NAMESPACE_BINDINGS,
   PRELUDE,
+  PROP_BINDINGS,
+  PROPS_PRELUDE,
+  propProblems,
+  resolvePropUses,
   READ_SHAPES,
   REVIEW_PROBES,
   REVIEW_PROBES_3,
@@ -107,7 +120,7 @@ const backends: Record<string, { base: Plain; head: Plain }> = {
 const parses = (out: string, file: string): boolean =>
   parseSync(file.endsWith('.ts') ? 'out.ts' : 'out.tsx', out).errors.length === 0
 
-/** The language the pre-pass parses a file as (\`.pyreon\` is JSX). */
+/** The language the pre-pass parses a file as (`.pyreon` is JSX). */
 const langOf = (file: string): 'ts' | 'tsx' | 'jsx' => (file.endsWith('.ts') ? 'ts' : file.endsWith('.tsx') ? 'tsx' : 'jsx')
 
 /** A filename variant runs only on a source that is valid in that file's language. */
@@ -139,7 +152,17 @@ for (const mode of Object.keys(MODES)) tally[mode] = { JS: newTally(), Rust: new
 const writeTally: Record<string, Record<string, Tally>> = {}
 for (const mode of Object.keys(MODES)) writeTally[mode] = { JS: newTally(), Rust: newTally() }
 const files = { accepted: 0, skipped: 0 }
-const pipeline = { cases: 0, baseDiverges: 0, divergences: [] as string[] }
+/** Full-pipeline outcome of one build: the same output on both backends that parses, or why not. */
+type PipelineOutcome = 'ok' | 'backends differ' | 'throws' | 'output does not parse'
+const pipeline = {
+  cases: 0,
+  sourceInvalid: 0,
+  base: new Map<PipelineOutcome, number>(),
+  head: new Map<PipelineOutcome, number>(),
+  divergences: [] as string[],
+}
+/** The props class (no mode: the props rewrite does not depend on imported state), per backend. */
+const propTally: Record<string, Tally> = { JS: newTally(), Rust: newTally() }
 let invalid = 0
 
 function agrees(out: string | null, expected: boolean[], name: string, outFrom: number, file: string): boolean {
@@ -193,16 +216,56 @@ function checkFile(input: Input, file: string, from: number): void {
  * native and parses — required wherever the base pipeline had that already.
  */
 function checkPipeline({ mode, label, src, known }: Input): void {
+  // An input whose own source does not parse says nothing about the pipeline.
+  if (!parses(src, 'c.tsx')) {
+    pipeline.sourceInvalid++
+    return
+  }
   pipeline.cases++
-  const ok = (plainJs: typeof transformPlain, jsx: typeof transformJSX_JS, native: NativeModule): boolean => {
+  const outcome = (plainJs: typeof transformPlain, jsx: typeof transformJSX_JS, native: NativeModule): PipelineOutcome => {
     const opts = known ? { knownSignals: known } : {}
     const js = run(() => jsx(plainJs(src, 'c.tsx', opts)?.code ?? src, 'c.tsx', opts).code)
     const rs = run(() => native.transformJsx(native.transformPlain(src, 'c.tsx', known)?.code ?? src, 'c.tsx', false, known).code)
+    if (js === null || rs === null) return 'throws'
+    if (js !== rs) return 'backends differ'
 
-    return js !== null && js === rs && parses(js, 'c.tsx')
+    return parses(js, 'c.tsx') ? 'ok' : 'output does not parse'
   }
-  if (!ok(baseJs, baseJsx, baseNative)) pipeline.baseDiverges++
-  else if (!ok(headJs, transformJSX_JS, headNative)) pipeline.divergences.push(`${mode} | ${label}`)
+  const b = outcome(baseJs, baseJsx, baseNative)
+  const h = outcome(headJs, transformJSX_JS, headNative)
+  pipeline.base.set(b, (pipeline.base.get(b) ?? 0) + 1)
+  pipeline.head.set(h, (pipeline.head.get(h) ?? 0) + 1)
+  if (b === 'ok' && h !== 'ok') pipeline.divergences.push(`${mode} | ${label}: ${h}`)
+}
+
+/** A destructured-prop input: base vs this tree by the prop oracle, per backend. */
+function checkProp(label: string, binding: string, src: string, file: string): void {
+  const key = binding === 'prop: renamed' ? 'total' : binding === 'prop: nested' ? 'data.count' : 'count'
+  const input = resolvePropUses(src, 'count', key, file)
+  if (input.invalid !== null) {
+    invalid++
+    return
+  }
+  const verdicts = new Map<string | null, boolean>()
+  const passes = (out: string | null): boolean => {
+    if (!verdicts.has(out)) {
+      const output = out !== null && parses(out, file) ? resolvePropUses(out, 'count', key, file) : null
+      verdicts.set(out, output !== null && output.invalid === null && propProblems(input, output, src).length === 0)
+    }
+
+    return verdicts.get(out)!
+  }
+  for (const [backend, { base, head }] of Object.entries(backends)) {
+    const t = propTally[backend]!
+    const bOk = passes(base(src, file, null))
+    const hOk = passes(head(src, file, null))
+    t.cases++
+    if (bOk) t.baseAgrees++
+    if (hOk) t.headAgrees++
+    if (bOk && !hOk) t.regressions.push(`${label} [${file}]`)
+    if (!bOk && hOk) t.improved++
+  }
+  if (file === 'c.tsx') checkPipeline({ mode: 'props', label, src, known: null })
 }
 
 function check(input: Input): void {
@@ -261,6 +324,16 @@ function checkWrite(input: Input, variants: string[]): void {
 
 /** An effect callback around the container (its total-tracking prologue). */
 const EFFECT = 'effect(() => {\n@C@\n})'
+
+for (const [binding, wrapper] of Object.entries(PROP_BINDINGS)) {
+  for (const c of CONTAINERS) {
+    if (c.moduleOnly) continue
+    const place = (shape: string): string => PROPS_PRELUDE + wrapper.replace('@C@', c.src.replace('@J@', shape))
+    for (const [shape, w] of Object.entries({ ...READ_SHAPES, ...WRITE_SHAPES })) checkProp(`${c.name} | ${binding} | ${shape}`, binding, place(w), 'c.tsx')
+    for (const [shape, w] of Object.entries(WRITE_SHAPES_TS)) checkProp(`${c.name} | ${binding} | ${shape}`, binding, place(w), 'c.ts')
+  }
+  for (const [shape, head] of Object.entries(FOR_WRITES)) checkProp(`for head | ${binding} | ${shape}`, binding, PROPS_PRELUDE + wrapper.replace('@C@', head), 'c.tsx')
+}
 
 for (const [mode, { prelude, known }] of Object.entries(MODES)) {
   const withEffect = prelude.replace("import { state } from '@pyreon/core/plain'", "import { state, effect } from '@pyreon/core/plain'")
@@ -355,9 +428,28 @@ for (const [mode, byBackend] of Object.entries(writeTally)) {
   }
 }
 
+for (const [backend, t] of Object.entries(propTally)) {
+  console.log(
+    `props · ${backend}: ${t.cases} cases — base passes the prop oracle on ${t.baseAgrees}, this tree on ${t.headAgrees}; ${t.improved} improved, ${t.regressions.length} regressed`,
+  )
+  const classes = new Map<string, number>()
+  for (const r of t.regressions) {
+    const parts = r.replace(/ \[c\.\w+\]$/, '').split(' | ')
+    classes.set(`${parts[1]} | ${parts[2]}`, (classes.get(`${parts[1]} | ${parts[2]}`) ?? 0) + 1)
+  }
+  for (const [k, n] of [...classes].sort((a, b) => b[1] - a[1])) console.log(`  regressed class: ${k} — ${n}`)
+  for (const r of t.regressions.slice(0, 40)) console.log(`  REGRESSION ${r}`)
+  if (t.regressions.length > 0) failed = true
+}
+
+const outcomes = (m: Map<PipelineOutcome, number>): string =>
+  (['ok', 'backends differ', 'throws', 'output does not parse'] as const).map((k) => `${k} ${m.get(k) ?? 0}`).join(', ')
 console.log(
-  `full pipeline (pre-pass + JSX, JS vs native): ${pipeline.cases} inputs; base already diverged on ${pipeline.baseDiverges}; this tree newly diverges on ${pipeline.divergences.length}`,
+  `full pipeline (pre-pass + JSX, both backends): ${pipeline.cases} inputs (${pipeline.sourceInvalid} more skipped: the source itself does not parse)`,
 )
+console.log(`  base:      ${outcomes(pipeline.base)}`)
+console.log(`  this tree: ${outcomes(pipeline.head)}`)
+console.log(`  ok on base, not on this tree: ${pipeline.divergences.length}`)
 
 for (const d of pipeline.divergences.slice(0, 20)) console.log(`  PIPELINE ${d}`)
 if (pipeline.divergences.length > 0) failed = true

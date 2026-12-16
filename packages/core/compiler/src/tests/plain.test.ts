@@ -586,10 +586,11 @@ describe('component props', () => {
     expect(r.code).toContain(`function helper({ x }) { return x + 1 }`)
   })
 
-  it('assigning to a prop warns', () => {
+  it('a written prop keeps its destructuring as written, with a warning', () => {
     const src = `${HEADER}export function B({ a }) { a = 1; return <i>{a}</i> }\n`
     const r = P(src)!
-    expect(r.warnings.some((w) => w.message.includes('cannot assign to prop'))).toBe(true)
+    expect(r.code).toContain('export function B({ a }) { a = 1; return <i>{a}</i> }')
+    expect(r.warnings.some((w) => w.message.includes('`a` is written in the function'))).toBe(true)
   })
 })
 

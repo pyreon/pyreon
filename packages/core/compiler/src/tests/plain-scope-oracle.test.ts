@@ -26,7 +26,11 @@ import {
   MODES,
   PRELUDE,
   PRELUDE_IMPORTED,
+  PROP_BINDINGS,
+  PROPS_PRELUDE,
+  propProblems,
   READ_SHAPES,
+  resolvePropUses,
   REVIEW_PROBES_3,
   resolveReads,
   resolveUses,
@@ -223,4 +227,86 @@ describe('Plain Mode pre-pass — a write through any wrapper is a write (TypeSc
       })
     })
   }
+})
+
+/**
+ * Destructured props as the tracked binding (`count` is the prop): where the
+ * pattern is replaced, every read became a `props.<key>` read and nothing
+ * refers to the removed binding; where it is kept (a write, a `var` of the
+ * name), the prop's uses are exactly as written; a shadowing binding of the
+ * name is untouched either way. Read shapes in every container, write shapes
+ * in three.
+ */
+const PROP_KEY: Record<string, string> = { 'prop: renamed': 'total', 'prop: nested': 'data.count' }
+
+function runProp(src: string, label: string, binding: string, out: Outcome, file: string): void {
+  const key = PROP_KEY[binding] ?? 'count'
+  const input = resolvePropUses(src, 'count', key, file)
+  if (input.invalid !== null) {
+    out.invalid.push(`${label}: ${input.invalid}`)
+    return
+  }
+  const js = transformPlain(src, file, {})
+  if (!js) throw new Error(`[test] not a Plain Mode module: ${label}`)
+  if (nativePlain && nativePlain(src, file, null)?.code !== js.code) {
+    out.mismatches.push(`${label}: Rust ≢ JS`)
+    return
+  }
+  const output = resolvePropUses(js.code, 'count', key, file)
+  out.checked++
+  const problems = output.invalid !== null ? [`output: ${output.invalid}`] : propProblems(input, output, src)
+  if (problems.length > 0) out.mismatches.push(`${label}: ${problems.join('; ')}\n${js.code}`)
+}
+
+describe('Plain Mode pre-pass — destructured props as the tracked binding (TypeScript checker)', () => {
+  for (const [binding, wrapper] of Object.entries(PROP_BINDINGS)) {
+    it(`${binding}: every read shape in every container`, { timeout: 120_000 }, () => {
+      const out: Outcome = { checked: 0, mismatches: [], countChanged: [], invalid: [] }
+      for (const [shape, read] of Object.entries(READ_SHAPES)) {
+        for (const c of CONTAINERS) {
+          // A module-only container (an export, a namespace) is not valid inside
+          // a component. An enum initializer is not walked, so a prop read
+          // there keeps the pattern as written — the oracle still holds.
+          if (c.moduleOnly) continue
+          const src = PROPS_PRELUDE + wrapper.replace('@C@', c.src.replace('@J@', read))
+          runProp(src, `${c.name} | ${binding} | ${shape}`, binding, out, 'c.tsx')
+        }
+      }
+      expect(out.mismatches, out.mismatches.slice(0, 20).join('\n\n')).toEqual([])
+      expect(out.checked).toBeGreaterThan(CONTAINERS.length)
+    })
+
+    it(`${binding}: every write shape`, { timeout: 120_000 }, () => {
+      const out: Outcome = { checked: 0, mismatches: [], countChanged: [], invalid: [] }
+      const shapes: Array<[string, string, string]> = [
+        ...Object.entries(WRITE_SHAPES).map(([k, v]): [string, string, string] => [k, v, 'c.tsx']),
+        ...Object.entries(WRITE_SHAPES_TS).map(([k, v]): [string, string, string] => [k, v, 'c.ts']),
+      ]
+      for (const [shape, write, file] of shapes) {
+        for (const name of WRITE_GRID_CONTAINERS) {
+          const c = CONTAINERS.find((x) => x.name === name)!
+          const src = PROPS_PRELUDE + wrapper.replace('@C@', c.src.replace('@J@', write))
+          runProp(src, `${name} | ${binding} | ${shape} | ${file}`, binding, out, file)
+        }
+      }
+      for (const [shape, head] of Object.entries(FOR_WRITES)) {
+        runProp(PROPS_PRELUDE + wrapper.replace('@C@', head), `${binding} | ${shape}`, binding, out, 'c.tsx')
+      }
+      expect(out.mismatches, out.mismatches.slice(0, 20).join('\n\n')).toEqual([])
+      expect(out.checked).toBeGreaterThan(40)
+    })
+  }
+
+  it('a body var of the prop name, and a default against a body binding', () => {
+    const out: Outcome = { checked: 0, mismatches: [], countChanged: [], invalid: [] }
+    const cases: Array<[string, string]> = [
+      ['prop: plain', 'export function Comp({ count }) { var count = String(count); return count }'],
+      ['prop: plain', 'export function Comp({ count }) { if (x) { var count = 1 } return count }'],
+      ['prop: plain', 'export function Comp({ count }) { var count; g(() => count) }'],
+      ['prop: body form', 'export function Comp(props) { let { count } = props; count = 1; return count }'],
+    ]
+    for (const [binding, src] of cases) runProp(PROPS_PRELUDE + src, src, binding, out, 'c.tsx')
+    expect(out.mismatches, out.mismatches.join('\n\n')).toEqual([])
+    expect(out.checked).toBe(cases.length)
+  })
 })

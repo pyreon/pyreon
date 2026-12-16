@@ -132,7 +132,16 @@ type BindingKind =
   | { kind: 'derived' }
   | { kind: 'imported-state' }
   | { kind: 'shadow' }
-  | { kind: 'prop'; propsVar: string; key: string; defaultText: string | null }
+  | {
+      kind: 'prop'
+      propsVar: string
+      key: string
+      defaultText: string | null
+      /** Start of the props pattern that declared it (its identity across passes). */
+      owner: number
+      /** Each name the default reads from OUTSIDE itself, with the scope index it resolved to. */
+      defaultReads: Array<{ name: string; index: number }>
+    }
 
 interface TrackFrame {
   /** Bindings read at least once unconditionally (sync, top level, pre-await). */
@@ -160,6 +169,25 @@ export function transformPlain(
   code: string,
   filename = 'input.tsx',
   options: PlainOptions = {},
+): PlainTransformResult | null {
+  // A props pattern found unsafe to replace by `props.x` (see `keepPropsLocal`)
+  // is kept as written; the pass then runs again with every such pattern known
+  // before it is reached. Each rerun adds a pattern, so this ends.
+  const kept = new Map<number, string>()
+  for (;;) {
+    const unsafe = new Map<number, string>()
+    const out = plainPass(code, filename, options, kept, unsafe)
+    if (out === null || unsafe.size === 0) return out
+    for (const [owner, reason] of unsafe) kept.set(owner, reason)
+  }
+}
+
+function plainPass(
+  code: string,
+  filename: string,
+  options: PlainOptions,
+  kept: ReadonlyMap<number, string>,
+  unsafe: Map<number, string>,
 ): PlainTransformResult | null {
   if (!detectPlain(code) && !options.force) return null
 
@@ -278,8 +306,11 @@ export function transformPlain(
   // keyword, and Bun 1.3.14's TypeScript parser treats statement-position
   // `declare (…)` as an ambient-declaration modifier and desyncs (the file
   // failed to PARSE under the repo's pinned CI bun while 1.4.0 accepted it).
+  /** The \`...rest\` local of each replaced props pattern, by \`<scope index>:<name>\` → the pattern's owner. */
+  const restOwners = new Map<string, number>()
   const declareBinding = (name: string, b: BindingKind): void => {
     scopes[scopes.length - 1]!.set(name, b)
+    restOwners.delete(`${scopes.length - 1}:${name}`)
   }
   const isMarker = (name: string): 'state' | 'derived' | 'effect' | 'signalOf' | null => {
     if (!markers.has(name)) return null
@@ -397,7 +428,31 @@ export function transformPlain(
   let readOverrideDepth = -1
   /** Reads rewritten so far (a decorator that gained one needs parentheses). */
   let rewrites = 0
+  /** While a props default is rendered: the names it reads from outside itself. */
+  let defaultSink: { reads: Array<{ name: string; index: number }>; depth: number } | null = null
+  const noteDefaultRead = (name: string): void => {
+    if (defaultSink === null) return
+    const index = scopeIndexOf(name)
+    if (index < defaultSink.depth) defaultSink.reads.push({ name, index })
+  }
+  /**
+   * Keep the props pattern `owner` as written: its props are read once, not
+   * live. Noted during a pass; the next pass (`transformPlain`) applies it.
+   */
+  const keepPropsLocal = (owner: number, reason: string): void => {
+    if (!kept.has(owner) && !unsafe.has(owner)) unsafe.set(owner, reason)
+  }
+  /** The text a prop read becomes — pasting its default needs every name the default reads to mean the same here. */
+  const propText = (name: string, b: Extract<BindingKind, { kind: 'prop' }>): string => {
+    const access = `${b.propsVar}.${b.key}`
+    if (b.defaultText === null) return access
+    const moved = b.defaultReads.find((r) => scopeIndexOf(r.name) !== r.index)
+    if (moved) keepPropsLocal(b.owner, `the default of \`${name}\` reads \`${moved.name}\`, which is bound differently where \`${name}\` is read`)
+
+    return `(${access} ?? ${b.defaultText})`
+  }
   const rewriteRead = (node: N): void => {
+    noteDefaultRead(node.name)
     const b = lookup(node.name)
     if (!b) return
     const tmp = readOverride !== null && funcDepth === readOverrideDepth ? readOverride.get(node.name) : undefined
@@ -410,8 +465,7 @@ export function transformPlain(
       recordRead(node.name)
       rewrites++
     } else if (b.kind === 'prop') {
-      const access = `${b.propsVar}.${b.key}`
-      ms.overwrite(node.start, node.end, b.defaultText !== null ? `(${access} ?? ${b.defaultText})` : access)
+      ms.overwrite(node.start, node.end, propText(node.name, b))
       recordRead(node.name)
       rewrites++
     }
@@ -656,19 +710,55 @@ export function transformPlain(
     splitPropsUsed = true
     return `${splitPropsName}(${propsVar}, [${pattern.topKeys.map((k) => `'${k}'`).join(', ')}])[1]`
   }
-  const declarePropsPattern = (pattern: PropsPattern, propsVar: string): void => {
-    const defaulted: Array<{ binding: { defaultText: string | null }; node: N }> = []
+  const declarePropsPattern = (pattern: PropsPattern, propsVar: string, owner: number): void => {
+    const defaulted: Array<{ binding: Extract<BindingKind, { kind: 'prop' }>; node: N }> = []
     for (const entry of pattern.entries) {
-      const binding = { kind: 'prop' as const, propsVar, key: entry.key, defaultText: entry.defaultText }
+      const binding = { kind: 'prop' as const, propsVar, key: entry.key, defaultText: entry.defaultText, owner, defaultReads: [] }
       declareBinding(entry.local, binding)
       if (entry.defaultNode) defaulted.push({ binding, node: entry.defaultNode })
     }
-    if (pattern.rest !== null) declareBinding(pattern.rest, { kind: 'shadow' })
+    if (pattern.rest !== null) {
+      declareBinding(pattern.rest, { kind: 'shadow' })
+      restOwners.set(`${scopes.length - 1}:${pattern.rest}`, owner)
+    }
     // A default is an expression like any other, so its reads are rewritten
     // (law 1) — with every prop of the pattern in scope, as JS has them. It is
     // re-emitted at each read site (`(props.k ?? (default))`), so it is
     // rewritten on a scratch copy rather than in place.
-    for (const { binding, node } of defaulted) binding.defaultText = `(${rewrittenText(node)})`
+    for (const { binding, node } of defaulted) {
+      const saved = defaultSink
+      defaultSink = { reads: binding.defaultReads, depth: scopes.length }
+      binding.defaultText = `(${rewrittenText(node)})`
+      defaultSink = saved
+    }
+  }
+  /**
+   * Why a props pattern cannot be replaced by `props.x` reads, before its body
+   * is walked: a recorded reason, or a local the body re-declares with `var`
+   * (that `var` starts with the prop's value). A write to a local, or a default
+   * whose names mean something else at a read site, is found during the walk.
+   */
+  const propsLocalReason = (pattern: PropsPattern, owner: number, bodyStmts: N[]): string | null => {
+    const recorded = kept.get(owner)
+    if (recorded !== undefined) return recorded
+    const vars = new Set<string>()
+    hoistScan(bodyStmts, vars)
+    const local = pattern.entries.find((e) => vars.has(e.local))?.local ?? (pattern.rest !== null && vars.has(pattern.rest) ? pattern.rest : null)
+
+    return local !== null ? `\`${local}\` is re-declared with \`var\` in the body` : null
+  }
+  /**
+   * A write to a destructured prop or its rest: the pattern is kept as written
+   * (\`(a as any) = 2\` would write a removed binding, \`rest = {}\` the emitted
+   * \`const\`).
+   */
+  const notePropWrite = (name: string): void => {
+    const b = lookup(name)
+    const owner = b?.kind === 'prop' ? b.owner : b?.kind === 'shadow' ? restOwners.get(`${scopeIndexOf(name)}:${name}`) : undefined
+    if (owner !== undefined) keepPropsLocal(owner, `\`${name}\` is written in the function`)
+  }
+  const warnPropsKept = (at: number, reason: string): void => {
+    warn(at, `${reason} — the props destructuring is kept as written, so these props are read ONCE, not live. Rename the local, or read \`props.<key>\` directly.`)
   }
   /** The text of `node` with its reads rewritten, leaving the output untouched. */
   const rewrittenText = (node: N): string => {
@@ -722,11 +812,17 @@ export function transformPlain(
       const p0 = params[0]
       if (p0?.type === 'ObjectPattern') {
         const simple = analyzePropsPattern(p0)
+        const keptReason = simple === 'complex' ? null : propsLocalReason(simple, p0.start, bodyStmts)
         if (simple === 'complex') {
           warn(
             p0.start,
             'complex props destructuring (rest / nested / computed) is not rewritten — it captures values ONCE and loses reactivity. Take `props` and read properties directly.',
           )
+          declarePatternAsShadow(p0)
+        } else if (keptReason !== null) {
+          // Kept as written: an ordinary parameter, its defaults evaluated where JS evaluates them.
+          warnPropsKept(p0.start, keptReason)
+          walkParamDefaults(p0)
           declarePatternAsShadow(p0)
         } else {
           const names = new Set<string>()
@@ -742,7 +838,7 @@ export function transformPlain(
               : 'props'
           const annStart: number | undefined = p0.typeAnnotation?.start
           ms.overwrite(p0.start, annStart ?? p0.end, propsVar)
-          declarePropsPattern(simple, propsVar)
+          declarePropsPattern(simple, propsVar, p0.start)
           if (simple.rest !== null) {
             const decl = `const ${simple.rest} = ${restInit(propsVar, simple)};`
             if (body?.type === 'BlockStatement') {
@@ -948,6 +1044,34 @@ export function transformPlain(
     return found
   }
 
+  /**
+   * Enum initializers are not walked, so a prop read there would reach the
+   * output as the local the props rewrite removes: keep that pattern as
+   * written. Every identifier counts (conservative); mirror of
+   * \`note_enum_prop_reads\`.
+   */
+  function noteEnumPropReads(stmt: N): void {
+    const names: string[] = []
+    const visit = (n: N): void => {
+      if (!n || typeof n !== 'object') return
+      if (Array.isArray(n)) {
+        for (const c of n) visit(c)
+        return
+      }
+      if (typeof n.type !== 'string') return
+      if (n.type === 'Identifier' || n.type === 'JSXIdentifier') names.push(n.name)
+      for (const key of Object.keys(n)) {
+        const v = n[key]
+        if (v && typeof v === 'object') visit(v)
+      }
+    }
+    for (const m of stmt.body?.members ?? []) visit(m.initializer)
+    for (const name of names) {
+      const b = lookup(name)
+      if (b?.kind === 'prop') keepPropsLocal(b.owner, `\`${name}\` is read in an enum initializer, which Plain Mode does not walk`)
+    }
+  }
+
   /** Does an expression mention a binding this pass treats as reactive? */
   function mentionsReactive(expr: N): boolean {
     let found = false
@@ -1050,6 +1174,7 @@ export function transformPlain(
           }
         } else if (targetIdentifier(stmt.left)) {
           const id = targetIdentifier(stmt.left)!
+          notePropWrite(id.name)
           const b = lookup(id.name)
           if (b && (b.kind === 'state' || b.kind === 'store' || b.kind === 'derived')) {
             warn(
@@ -1058,6 +1183,9 @@ export function transformPlain(
             )
           }
         } else if (stmt.left) {
+          const names = new Set<string>()
+          collectPatternNames(stmt.left, names)
+          for (const n of names) notePropWrite(n)
           walkParamDefaults(stmt.left)
         }
         walkExpr(stmt.right, true)
@@ -1141,6 +1269,9 @@ export function transformPlain(
         return
       case 'TSExportAssignment':
         walkExpr(stmt.expression, true)
+        return
+      case 'TSEnumDeclaration':
+        noteEnumPropReads(stmt)
         return
       default:
         // Other TS declarations — \`namespace\` / \`module\` / \`enum\` bodies
@@ -1252,19 +1383,23 @@ export function transformPlain(
         decls.length === 1
       ) {
         const simple = analyzePropsPattern(d.id)
-        if (simple !== 'complex') {
+        const keptReason = kept.get(d.id.start)
+        if (simple !== 'complex' && keptReason !== undefined) {
+          warnPropsKept(d.id.start, keptReason)
+        } else if (simple !== 'complex') {
           if (simple.rest !== null) {
             ms.overwrite(stmt.start, stmt.end, `const ${simple.rest} = ${restInit(fnInfo.propsVar, simple)}`)
           } else {
             ms.remove(stmt.start, stmt.end)
           }
-          declarePropsPattern(simple, fnInfo.propsVar)
+          declarePropsPattern(simple, fnInfo.propsVar, d.id.start)
           continue
+        } else {
+          warn(
+            d.id.start,
+            'complex props destructuring (rest / nested / computed) is not rewritten — it captures values ONCE and loses reactivity. Read properties off `props` directly.',
+          )
         }
-        warn(
-          d.id.start,
-          'complex props destructuring (rest / nested / computed) is not rewritten — it captures values ONCE and loses reactivity. Read properties off `props` directly.',
-        )
       }
 
       // Ordinary declaration: init is an expression, id shadows, and the
@@ -1433,16 +1568,13 @@ export function transformPlain(
           }
           if (p.shorthand && p.value?.type === 'Identifier') {
             // `{ count }` — appending `()` in place would be invalid: expand.
+            noteDefaultRead(p.value.name)
             const b = lookup(p.value.name)
             if (b && (b.kind === 'state' || b.kind === 'store' || b.kind === 'derived' || b.kind === 'imported-state')) {
               ms.appendLeft(p.value.end, `: ${p.value.name}()`)
               recordRead(p.value.name)
             } else if (b?.kind === 'prop') {
-              const access = `${b.propsVar}.${b.key}`
-              ms.appendLeft(
-                p.value.end,
-                `: ${b.defaultText !== null ? `(${access} ?? ${b.defaultText})` : access}`,
-              )
+              ms.appendLeft(p.value.end, `: ${propText(p.value.name, b)}`)
               recordRead(p.value.name)
             }
           } else if (p.value) {
@@ -1648,10 +1780,16 @@ export function transformPlain(
     for (const n of names) {
       const b = lookup(n)
       if (!b) continue
-      if (b.kind === 'derived' || b.kind === 'imported-state' || b.kind === 'prop') {
+      if (b.kind === 'shadow') notePropWrite(n)
+      if (b.kind === 'prop') {
+        notePropWrite(n)
+        walkExpr(node.right, true)
+        return true
+      }
+      if (b.kind === 'derived' || b.kind === 'imported-state') {
         warn(
           left.start,
-          `destructuring assignment onto \`${n}\` is not possible — ${b.kind === 'derived' ? 'derived values are read-only' : b.kind === 'prop' ? 'props flow down' : 'ESM imports are read-only'}.`,
+          `destructuring assignment onto \`${n}\` is not possible — ${b.kind === 'derived' ? 'derived values are read-only' : 'ESM imports are read-only'}.`,
         )
         walkExpr(node.right, true)
         return true
@@ -1736,6 +1874,7 @@ export function transformPlain(
     const left = node.left
     const id = targetIdentifier(left)
     const target = id ? lookup(id.name) : null
+    if (id && target?.kind === 'shadow') notePropWrite(id.name)
 
     if (id && target) {
       if (target.kind === 'derived') {
@@ -1752,7 +1891,7 @@ export function transformPlain(
         return
       }
       if (target.kind === 'prop') {
-        warn(id.start, `cannot assign to prop \`${id.name}\` — props flow down; lift the state up.`)
+        notePropWrite(id.name)
         walkExpr(node.right, true)
         return
       }
@@ -1886,6 +2025,7 @@ export function transformPlain(
     const arg = node.argument
     const id = targetIdentifier(arg)
     const target = id ? lookup(id.name) : null
+    if (id && target?.kind === 'shadow') notePropWrite(id.name)
     if (id && target?.kind === 'state') {
       const name = id.name
       const bin = node.operator === '++' ? '+' : '-'
@@ -1904,7 +2044,11 @@ export function transformPlain(
 
       return
     }
-    if (id && target && (target.kind === 'derived' || target.kind === 'prop' || target.kind === 'imported-state' || target.kind === 'store')) {
+    if (id && target?.kind === 'prop') {
+      notePropWrite(id.name)
+      return
+    }
+    if (id && target && (target.kind === 'derived' || target.kind === 'imported-state' || target.kind === 'store')) {
       warn(
         id.start,
         target.kind === 'store'
