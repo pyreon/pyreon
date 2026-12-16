@@ -583,6 +583,11 @@ function inferredFieldType(value: ExprIR, inferred: TypeIR): TypeIR | null {
   return !literalShape && (isScalarArray(inferred) || isOptionalScalar(inferred)) ? inferred : null
 }
 
+/** A scalar literal's type; a literal cast to a type with a nil (`'a' as string | null`) is typed by the cast (#5128). */
+function castOrScalarLiteralType(value: ExprIR): TypeIR | null {
+  return optionalLiteralCasts.get(value) ?? scalarLiteralType(value)
+}
+
 function synthFieldType(
   value: ExprIR,
   structs: StructIR[],
@@ -590,9 +595,7 @@ function synthFieldType(
   inferField?: (e: ExprIR) => TypeIR,
   isEnum?: (name: string) => boolean,
 ): TypeIR | null {
-  const cast = optionalLiteralCasts.get(value)
-  if (cast !== undefined) return cast
-  const scalar = scalarLiteralType(value)
+  const scalar = castOrScalarLiteralType(value)
   if (scalar !== null) return scalar
   if (inferField !== undefined) {
     const t = inferField(value)
