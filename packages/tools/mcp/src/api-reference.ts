@@ -1280,6 +1280,63 @@ type Props = ExtractProps<typeof Iterator>
 }`,
     notes: `Typed HOC pattern where \`HOP\` is the props the HOC adds and \`P\` is the wrapped component's own props. The resulting component accepts both sets of props. See also: ExtractProps.`,
   },
+
+  'core/state / state.raw / state.from': {
+    signature: `state<T>(initial: T): T · state.raw<T>(initial: T): T · state.from<T>(source: Signal<T>): T  (from '@pyreon/core/plain')`,
+    example: `import { state } from '@pyreon/core/plain'
+
+let count = state(0)
+let todos = state([{ text: 'ship', done: false }]) // deep: push / member writes notify
+let snapshot = state.raw({ rows: [] as string[] }) // shallow: replace to notify
+
+export function Counter() {
+  const inc = () => {
+    count = count + 1
+    todos.push({ text: \`#\${count}\`, done: false })
+    snapshot = { rows: [...snapshot.rows, 'x'] }
+  }
+  return <button onClick={inc}>{count} / {todos.length}</button>
+}`,
+    notes: '[EXPERIMENTAL] Plain Mode (experimental subpath `@pyreon/core/plain`): declare reactive state you read and assign like a variable. A compile-time marker: the compiler lowers `let count = state(0)` to `const count = signal(0)`, every read to a tracked call and every assignment (`=`, `+=`, `++`) to `.set(...)`. A literal object/array initializer is DEEP (`signal(createStore(...))`: `todos.push(t)`, `user.name = x` notify per key); `state.raw` keeps a literal shallow (replace semantics); `state.from(sig)` adopts an existing signal. `export let x = state(0)` exports the live signal. Needs the `pyreon()` Vite plugin (in tests too). See also: derived / derived.from, signalOf, signal. Added in v0.52.0.',
+    mistakes: `- Calling the binding (\`count()\`) in a plain file — a plain read is a read: write \`count\`; the compiler adds the call
+- Calling \`.set()\` on it — assign instead (\`count = 5\`); \`count.set(5)\` is a call on a number
+- Mutating \`state.raw\` state or a non-literal initializer (\`cfg.key = v\`) — shallow state does not notify on member writes (the compiler warns); replace the object (\`cfg = { ...cfg, key: v }\`)
+- Compound assignment or \`++\` on a DEEP binding (\`todos += …\`) — unsupported shape, the compiler warns; assign a new value or mutate a member
+- Assigning to an imported plain export (\`count = 1\` in another module) — warns; export a function that writes it
+- Running plain code without the \`pyreon()\` plugin (a test runner with only a generic JSX setting) — the marker throws \`[Pyreon] state() … reached the runtime\``,
+  },
+
+  'core/derived / derived.from': {
+    signature: `derived<T>(expr: T | (() => T)): T · derived.from<T>(source: () => T): T  (from '@pyreon/core/plain')`,
+    example: `import { derived, state } from '@pyreon/core/plain'
+
+let price = state(10)
+let qty = state(2)
+const total = derived(price * qty)
+
+export function Cart() {
+  return <p>Total: {total}</p>
+}`,
+    notes: '[EXPERIMENTAL] Plain Mode (experimental subpath `@pyreon/core/plain`): a value derived from state, read like a variable. Compiles to `computed(() => expr)`; `derived(() => expr)` is the same with a thunk. `derived.from(source)` adopts an existing read-only reactive value (a `computed`, a query field, any `() => T`). Assigning to a derived binding is a compile-time error. See also: state / state.raw / state.from, signalOf, computed. Added in v0.52.0.',
+    mistakes: `- Assigning to it (\`total = 5\`) — derived values are read-only; write the state it reads
+- Calling it (\`total()\`) in a plain file — read it as \`total\`
+- Expecting \`derived(expr)\` to run once — the expression re-evaluates whenever a state it mentions changes`,
+  },
+
+  'core/signalOf': {
+    signature: `signalOf<T>(binding: T): Signal<NoInfer<T>>  (from '@pyreon/core/plain')`,
+    example: `import { signalOf, state } from '@pyreon/core/plain'
+
+let email = state('')
+const fields = { email: signalOf(email) } // the signal itself
+
+export function EmailInput() {
+  return <input value={email} onInput={(e) => (email = e.currentTarget.value)} />
+}`,
+    notes: '[EXPERIMENTAL] Plain Mode (experimental subpath `@pyreon/core/plain`): the underlying signal of a plain `state` / `derived` binding, for an API that needs signal IDENTITY rather than the value (`useStorage`, a store field, a two-way-bound child, a value stored for later). Compiles to the bare signal (no read, no subscription). Only a binding declared with `state` / `derived` (or an imported plain export) is accepted; anything else warns at compile time and throws at runtime. See also: state / state.raw / state.from, derived / derived.from. Added in v0.52.0.',
+    mistakes: `- Passing the plain binding where a signal is expected (\`useThing(email)\`) — that passes the current VALUE; pass \`signalOf(email)\`
+- Calling \`signalOf\` on a non-plain value (a prop, a classic signal) — warns and throws at runtime; a classic signal is already a signal`,
+  },
   // <gen-docs:api-reference:end @pyreon/core>
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -1780,7 +1837,7 @@ const diags = detectPyreonPatterns(
   "A.tsx",
 )
 console.log(diags[0]?.code) // "props-destructured-body"`,
-    notes: 'AST-based (TypeScript compiler API) detector for "using Pyreon wrong" mistakes — 24 codes today (`for-missing-by`, `for-with-key`, `props-destructured`, `props-destructured-body`, `process-dev-gate`, `empty-theme`, `raw-add-event-listener`, `raw-remove-event-listener`, `date-math-random-id`, `on-click-undefined`, `signal-write-as-call`, `static-return-null-conditional`, `static-early-return-conditional`, `props-early-return-conditional`, `props-object-copy`, `as-unknown-as-vnodechild`, `island-never-with-registry-entry`, `query-options-as-function`, `accessor-uncalled-in-template`, `accessor-uncalled-in-condition`, `charts-legacy-import`, `plain-mode`, `for-stale-item-field`, `css-prop-on-component`). The detector arm behind the MCP `validate` tool and `pyreon doctor` `pyreon-patterns` gate. Diagnostics report `fixable: true` ONLY for the 3 codes `migratePyreonCode` can auto-fix mechanically (`signal-write-as-call`, `for-with-key`, `as-unknown-as-vnodechild` — kept in sync via `AUTO_FIXABLE_PYREON_CODES`); every other code is `fixable: false`. See also: hasPyreonPatterns, detectReactPatterns, analyzeReactivity.',
+    notes: 'AST-based (TypeScript compiler API) detector for "using Pyreon wrong" mistakes — 25 codes today (`for-missing-by`, `for-with-key`, `props-destructured`, `props-destructured-body`, `process-dev-gate`, `empty-theme`, `raw-add-event-listener`, `raw-remove-event-listener`, `date-math-random-id`, `on-click-undefined`, `signal-write-as-call`, `static-return-null-conditional`, `static-early-return-conditional`, `props-early-return-conditional`, `props-object-copy`, `as-unknown-as-vnodechild`, `island-never-with-registry-entry`, `query-options-as-function`, `accessor-uncalled-in-template`, `accessor-uncalled-in-condition`, `charts-legacy-import`, `plain-mode`, `for-stale-item-field`, `css-prop-on-component`, `register-spread-with-id`). The detector arm behind the MCP `validate` tool and `pyreon doctor` `pyreon-patterns` gate. Diagnostics report `fixable: true` ONLY for the 3 codes `migratePyreonCode` can auto-fix mechanically (`signal-write-as-call`, `for-with-key`, `as-unknown-as-vnodechild` — kept in sync via `AUTO_FIXABLE_PYREON_CODES`); every other code is `fixable: false`. See also: hasPyreonPatterns, detectReactPatterns, analyzeReactivity.',
     mistakes: `- Reading \`fixable\` as sometimes-true — it is an enforced \`false\` invariant for every Pyreon code; wiring auto-fix UX off it applies nothing
 - Expecting it to flag \`const { x } = props.nested\` or an \`onMount\`-scoped destructure — \`props-destructured-body\` is deliberately scoped to the canonical \`= props\` body-scope shape for zero false positives`,
   },
@@ -1975,6 +2032,8 @@ const router = createRouter({
 - Forgetting the catch-all route — \`{ path: "(.*)", component: NotFound }\` should be the last route to handle 404s
 - Registering a guard with \`router.beforeEach()\` AFTER the first \`<RouterView>\` mounts — the initial navigation (a deep link, a reload, the SSR request URL) runs the guards too, but only the ones registered by then. Pass guards as the \`beforeEach\` option or register them before mounting. On the server a guard or route middleware that THROWS fails closed: the request answers 500 and neither the route nor its loader data is sent
 - A guard that reads \`window\` / \`localStorage\` / a client-side auth store without deciding for the server — it throws during SSR (the deep link answers 500) or returns \`false\` there. The guard's SERVER answer gates both the page and its \`/_pyreon/data\` request, so a guard that cannot decide on the server must PASS there (\`isServer || isLoggedInLocally()\`) and the data must be protected where the credentials are (the \`serverLoader\` / \`loader\`, which receive the request, or route middleware). \`!isServer && …\` (deny on the server) makes the route's server loader unreachable by client navigation: 403 every time
+- Calling \`router.push()\` from a guard (or middleware, loader, \`afterEach\`) instead of RETURNING the path — it works once, but guards that push each other loop: in the browser nothing stops them (only RETURNED redirects are capped there, at 10: cancelled, \`onError\` gets "more than 10 redirects in one chain"); on the server the pushed navigation joins the request's redirect chain, so the request fails with 500 no-store after 10
+- Reading \`useRoute().meta\` (a title, a breadcrumb) outside \`<RouterView>\` and expecting it before the initial navigation approved the route — while the initial gate is set, \`currentRoute()\` carries the URL but no \`matched\` records and no \`meta\`
 - Basing an access decision on \`from\` — on a data request \`from\` is the route the CLIENT says it navigates from; anyone can send any route. Use it for navigation UX only (a wizard step)
 - With \`tabs\`, putting a plain \`<RouterView />\` OUTSIDE the \`<Tabs router>\` and expecting it to keep a hidden tab's page — only a \`<RouterView />\` inside a \`<Tab>\` reads that tab's stack; one outside follows the URL (the active tab) and remounts on every tab switch
 - With \`tabs\`, omitting a top-level literal route at a tab's \`root\` — the root is the screen that tab's stack opens on, so native renders a "no route" placeholder (with a compiler warning)`,
@@ -2091,7 +2150,7 @@ setParams({ page: 2 })  // ?page=2 — other params kept, via router.replace`,
 <Show when={isTransitioning()}>
   <ProgressBar />
 </Show>`,
-    notes: 'Returns a reactive accessor for route transition state. The accessor is true during navigation (while guards run + loaders resolve), false when the new route is mounted. Call it inside a reactive scope. Useful for progress bars and global loading indicators. See also: useRouter, useRoute.',
+    notes: 'Returns a reactive accessor for route transition state: `router.loading()`, the number of navigations in flight above zero. True while a navigation runs (guards, loaders), false once every navigation settled, whatever the outcome: committed, cancelled, superseded, redirected, or a step that threw. A lazy route component loading in RouterView does not count. Call it inside a reactive scope. Useful for progress bars and global loading indicators. See also: useRouter, useRoute.',
   },
 
   'router/useMiddlewareData': {
@@ -2528,7 +2587,7 @@ const bodyAttrs = ctx.resolveBodyAttrs()   // Record<string, string>`,
   },
 
   'head/ScriptTag': {
-    signature: 'interface ScriptTag { src?: string; type?: string; async?: string; defer?: string; crossorigin?: string; integrity?: string; nomodule?: string; referrerpolicy?: string; fetchpriority?: string; children?: string }',
+    signature: 'interface ScriptTag { src?: string; type?: string; async?: string; defer?: string; crossorigin?: string; integrity?: string; nomodule?: string; referrerpolicy?: string; fetchpriority?: string; children?: string; key?: string }',
     example: `// External script auto-gets defer unless author overrides
 useHead({
   script: [
@@ -2536,6 +2595,7 @@ useHead({
     { src: '/async.js', async: '' },  // author intent: <script src="/async.js" async></script>
     { src: '/module.js', type: 'module' },  // module defers by spec: <script src="/module.js" type="module"></script>
     { children: 'console.log(1)' },  // inline: <script>console.log(1)</script> (no defer added)
+    { key: 'consent', children: 'window.consent = {}' },  // dedupe identity only: no key attribute
   ]
 })`,
     notes: `Standard \`<script>\` tag attributes passed to \`useHead({ script: [...] })\`. External scripts (with \`src\`) default to \`defer=''\` unless the author explicitly sets \`type\` (e.g. \`module\`), \`async\`, or \`defer\`. This prevents render-blocking—aligns with Lighthouse / Core Web Vitals best practice. Inline scripts (no \`src\`) are never touched; \`type="module"\` and \`type="importmap"\` skip the defer default per HTML spec (modules defer by spec; importmap executes synchronously). See also: UseHeadInput, useHead.`,
@@ -2543,6 +2603,7 @@ useHead({
 - Assuming inline scripts get deferred — they don't; defer only applies to external src + no explicit load strategy
 - Setting \`type="module"\` expecting defer to be added — modules are deferred by spec; adding defer is a no-op (and the code skips it)
 - Passing \`type="text/javascript"\` or \`type="application/javascript"\` then expecting defer — the \`type\` field blocks the default; use no \`type\` attr to get the default
+- Leaving inline scripts from two components without a \`key\` — both are keyed \`script-0\` and the later replaces the earlier; give each its own \`key\`
 - Expecting JSON-LD via \`jsonLd\` convenience property to be affected by defer logic — \`jsonLd\` auto-wraps as \`type="application/ld+json"\`, so defer is never added (type blocks it)`,
   },
   // <gen-docs:api-reference:end @pyreon/head>
@@ -3745,16 +3806,15 @@ const data = await runWithRequestContext(async () => {
   },
 
   'runtime-server/configureStoreIsolation': {
-    signature: 'configureStoreIsolation(setStoreRegistryProvider: (fn: () => Map<string, unknown>) => void): void',
+    signature: 'configureStoreIsolation(setStoreRegistryProvider: (fn: () => Map<string, unknown> | undefined) => void): void',
     example: `import { configureStoreIsolation } from "@pyreon/runtime-server"
 import { setStoreRegistryProvider } from "@pyreon/store"
 
-// once, at server startup:
+// Not needed: isolation is automatic. Existing calls keep working.
 configureStoreIsolation(setStoreRegistryProvider)`,
-    notes: `OVERRIDE per-request \`@pyreon/store\` isolation with a provider of your own. You do NOT need to call this to be isolated: \`@pyreon/store\` publishes its setter on a \`globalThis\` seam when it loads on a server, and the renderer wires it at its own choke point, so every \`renderToString\` / \`renderToStream\` / \`runWithRequestContext\` call already gets a fresh registry via ALS. \`@pyreon/storage\` and \`@pyreon/state-tree\` are wired through the same choke point via their own seams; this function overrides the STORE's provider only. It was opt-in before, which meant unisolated by default — the two layers that own the server (\`@pyreon/server\`, \`@pyreon/zero\`) cannot call it, because neither depends on \`@pyreon/store\`, so the only party who could opt in was the application author. Reach for it to supply a custom registry (a shared build-time cache across SSG pages, a test double); the last call wins. See also: runWithRequestContext, renderToString.`,
-    mistakes: `- Believing you must call it — isolation is automatic as of the seam; this is the override, not the switch. A pre-seam app that DID call it keeps working unchanged
-- Calling it per request instead of once at startup — it only needs to wire the provider once; the per-request fresh \`Map\` is handled internally by the ALS run
-- Passing something other than the \`setStoreRegistryProvider\` exported by \`@pyreon/store\` — the contract is specifically that provider-setter shape`,
+    notes: `Kept for code that calls it; you do not need it. \`@pyreon/store\` asks this renderer's per-request registry resolver on every access, so every \`renderToString\` / \`renderToStream\` / \`runWithRequestContext\` call already gets its own store registry, disposed when the request ends (\`@pyreon/storage\` and \`@pyreon/state-tree\` likewise). Calling it installs a provider that returns that same per-request registry, so it changes nothing. To scope stores to a context of your own, call \`setStoreRegistryProvider\` from \`@pyreon/store\` directly: the map your provider returns wins, and \`undefined\` falls back to this renderer's request registry, then the process default. See also: runWithRequestContext, renderToString.`,
+    mistakes: `- Believing you must call it — isolation per request is automatic; existing calls are harmless
+- Calling it to supply your own registry — it installs the renderer's own per-request registry; use \`setStoreRegistryProvider(() => als.getStore())\` from \`@pyreon/store\` for a registry of your own`,
   },
 
   'runtime-server/decodeKeyFromMarker': {
@@ -3774,7 +3834,7 @@ decodeKeyFromMarker("a%2Db") // "a-b"`,
   // <gen-docs:api-reference:start @pyreon/store>
 
   'store/defineStore': {
-    signature: '<T extends Record<string, unknown>>(id: string, setup: () => T) => () => StoreApi<T>',
+    signature: '<T extends Record<string, unknown>>(id: string, setup: () => T, options?: StoreOptions) => () => StoreApi<T>',
     example: `const useCounter = defineStore('counter', () => {
   const count = signal(0)
   const double = computed(() => count() * 2)
@@ -3785,8 +3845,11 @@ decodeKeyFromMarker("a%2Db") // "a-b"`,
 const { store, patch, subscribe, reset } = useCounter()
 store.count()       // 0
 store.increment()   // reactive update
-patch({ count: 42 })`,
-    notes: `Define a composition-style store. The setup function runs once per store ID — inside a store-OWNED effect scope, so \`computed()\`/\`effect()\` created in setup belong to the STORE (disposed by \`dispose()\`), never to the component whose mount happened to create the store first (a component unmount cannot freeze a singleton's computeds). Setup returns an object whose signals become tracked state and whose functions become interceptable actions. Returns a hook function that produces a StoreApi with \`.store\` (user state/actions), \`.patch()\`, \`.subscribe()\`, \`.onAction()\`, \`.reset()\`, and \`.dispose()\`. Stores are singletons — calling the hook twice with the same ID returns the same instance; redefining an ID from a DIFFERENT setup function dev-warns once (the existing instance wins). See also: StoreApi, addStorePlugin, resetStore, defineSchemaStore.`,
+patch({ count: 42 })
+
+// Never serialized into the page, never seeded from it:
+const useSession = defineStore('session', () => ({ token: signal('') }), { ssr: false })`,
+    notes: `Define a composition-style store. The setup function runs once per store ID — inside a store-OWNED effect scope, so \`computed()\`/\`effect()\` created in setup belong to the STORE (disposed by \`dispose()\`), never to the component whose mount happened to create the store first (a component unmount cannot freeze a singleton's computeds). Setup returns an object whose signals become tracked state and whose functions become interceptable actions. Returns a hook function that produces a StoreApi with \`.store\` (user state/actions), \`.patch()\`, \`.subscribe()\`, \`.onAction()\`, \`.reset()\`, and \`.dispose()\`. Stores are singletons — calling the hook twice with the same ID returns the same instance; redefining an ID from a DIFFERENT setup function dev-warns once (the existing instance wins). \`options.ssr\` (default \`true\`) includes the store in the SSR state payload; \`ssr: false\` keeps it out of the HTML (a session, a token) and ignores any incoming server snapshot. See also: StoreApi, addStorePlugin, resetStore, defineSchemaStore.`,
     mistakes: `- Calling \`useCounter()\` expecting a new instance — stores are singletons by ID. The setup runs once; the registry returns the same \`StoreApi\` for every later call with that ID until \`resetStore(id)\` / \`resetAllStores()\`
 - Reading \`store.count\` without calling it — signals are functions; use \`store.count()\` to read
 - Calling \`store.count.set()\` for multi-field updates instead of \`patch()\` — separate \`.set()\` calls each notify subscribers; \`patch()\` batches them into ONE \`type: "patch"\` mutation
@@ -3935,14 +3998,17 @@ addStorePlugin((api) => {
   },
 
   'store/setStoreRegistryProvider': {
-    signature: '(provider: () => Map<string, StoreApi<any>>) => void',
+    signature: '(provider: () => Map<string, unknown> | undefined) => void',
     example: `import { setStoreRegistryProvider } from '@pyreon/store'
 import { AsyncLocalStorage } from 'node:async_hooks'
 
-const als = new AsyncLocalStorage<Map<string, any>>()
-setStoreRegistryProvider(() => als.getStore() ?? new Map())`,
-    notes: 'Replace the default global store registry with a provider function. Essential for concurrent SSR — pass an AsyncLocalStorage-backed provider so each request gets isolated store state instead of sharing a single global map across concurrent requests. See also: defineStore.',
-    mistakes: '- Forgetting to call this on the SSR server — all concurrent requests share the same store instances, causing cross-request state leaks',
+const als = new AsyncLocalStorage<Map<string, unknown>>()
+setStoreRegistryProvider(() => als.getStore()) // undefined outside als.run
+// als.run(new Map(), () => renderToString(app))`,
+    notes: `Install a store registry of your own. Not needed for SSR isolation: with \`@pyreon/runtime-server\` (and so \`@pyreon/server\` / \`@pyreon/zero\`) every request already gets its own registry, disposed when the request ends. Use it to scope stores to a context the renderer does not know about (a test harness, another renderer, a worker). The map the provider returns wins, also during a \`@pyreon/runtime-server\` render; where it returns \`undefined\` the store uses the active request's registry, else the process default. See also: defineStore.`,
+    mistakes: `- Returning a fresh map for "no scope" (\`() => als.getStore() ?? new Map()\`) — that map is thrown away after the call, so a store written there is silently lost on the next read. Return \`undefined\`
+- Calling it to get per-request isolation with \`@pyreon/runtime-server\` — that is automatic; a custom provider replaces it wherever the provider returns a map
+- Restoring the default in a test with \`setStoreRegistryProvider(() => new Map())\` — that is a throwaway map per call; restore with \`setStoreRegistryProvider(() => undefined)\``,
   },
 
   'store/resetStore': {
@@ -3962,7 +4028,7 @@ setStoreRegistryProvider(() => als.getStore() ?? new Map())`,
     mistakes: `- Forgetting it in test cleanup — THE store-test footgun: a store mutated in one test persists into the next, causing order-dependent failures that pass in isolation. \`afterEach(() => resetAllStores())\` is mandatory boilerplate
 - Expecting it to also clear registered plugins — \`addStorePlugin\` registrations are global and survive \`resetAllStores()\`. Stores re-created afterward still run the previously-registered plugins
 - Calling it mid-render in a live app — every component holding a destructured store keeps its orphaned instance while new hook calls build fresh ones; you get a split-brain UI. This is a test/SSR-isolation tool, not runtime state management
-- Relying on it for SSR request isolation instead of \`setStoreRegistryProvider\` — calling \`resetAllStores()\` per request is racy under concurrency (one request wipes stores belonging to a concurrent request mid-flight); use an AsyncLocalStorage-backed registry provider`,
+- Calling it per request for SSR isolation — it is racy under concurrency (one request wipes stores belonging to a concurrent request mid-flight) and unnecessary: with \`@pyreon/runtime-server\` (and so \`@pyreon/server\` / \`@pyreon/zero\`) every request already gets its own registry`,
   },
 
   'store/dehydrateStores': {
@@ -10437,7 +10503,7 @@ lint({
     "pyreon/no-window-in-ssr": { exemptPaths: ["src/foundation/"] },
   },
 })`,
-    notes: '144 rules across 26 categories. Auto-loads `.pyreonlintrc.json`. Presets: `recommended`, `strict`, `app`, `lib`, `best-practices`, composable with the `readable` / `readable-strict` layers (`preset: ["recommended", "readable"]`). Per-rule options via tuple form in config (`["error", { exemptPaths: [...] }]`) or `ruleOptionsOverrides`. `exemptPaths` is honoured CENTRALLY for every rule (the runner skips an exempt file before the rule runs), so it means the same thing everywhere rather than only in rules that opted in. Wrong-typed options surface on `result.configDiagnostics`, as does a `rules`/`groups`/`settings` key that names nothing — a mistyped rule id used to be silently ignored, which is indistinguishable from working. Uses `oxc-parser` with AST caching. See also: lintFile, lintAsync, getPreset, AstCache.',
+    notes: '145 rules across 26 categories. Auto-loads `.pyreonlintrc.json`. Presets: `recommended`, `strict`, `app`, `lib`, `best-practices`, composable with the `readable` / `readable-strict` layers (`preset: ["recommended", "readable"]`). Per-rule options via tuple form in config (`["error", { exemptPaths: [...] }]`) or `ruleOptionsOverrides`. `exemptPaths` is honoured CENTRALLY for every rule (the runner skips an exempt file before the rule runs), so it means the same thing everywhere rather than only in rules that opted in. Wrong-typed options surface on `result.configDiagnostics`, as does a `rules`/`groups`/`settings` key that names nothing — a mistyped rule id used to be silently ignored, which is indistinguishable from working. Uses `oxc-parser` with AST caching. See also: lintFile, lintAsync, getPreset, AstCache.',
   },
 
   'lint/lintAsync': {
@@ -10471,7 +10537,7 @@ const result = lintFile("app.tsx", source, allRules, config, cache, configSink)`
 pyreon-lint --fix                       # auto-fix
 pyreon-lint --watch src/                # watch mode
 pyreon-lint --init                      # scaffold .pyreonlintrc.json for this project
-pyreon-lint --list                      # list all 144 rules
+pyreon-lint --list                      # list all 145 rules
 pyreon-lint --why-off no-window-in-ssr  # why a rule will (or will not) run here
 pyreon-lint --format json               # machine-readable
 pyreon-lint --format gha                # GitHub Actions annotations
@@ -14382,7 +14448,7 @@ if (isBypass) {
 - Assuming the hook's value is stable across re-renders — it responds dynamically to boundary mount/unmount, so guards/memoization may be needed`,
   },
 
-  'zero/theme / resolvedTheme / setTheme / toggleTheme / initTheme / ThemeToggle': {
+  'zero/theme / resolvedTheme / setTheme / toggleTheme / initTheme / ThemeToggle / themeScript / themeScriptCspHash / setSSRThemeDefault': {
     signature: `theme: Signal<'light'|'dark'|'system'> · resolvedTheme(): 'light'|'dark' · setTheme(t): void · toggleTheme(): void · initTheme(): void · ThemeToggle(props: { class?; style? }): VNodeChild · themeScript: string · themeScriptCspHash: string · setSSRThemeDefault(v: 'light'|'dark'): void`,
     example: `// index.html <head>, BEFORE any stylesheet:
 <script>{themeScript}</script>

@@ -68,8 +68,8 @@ function lintWithRuleEnabled(ruleId: string, source: string, filePath?: string) 
 // ── Rule Metadata ───────────────────────────────────────────────────────────
 
 describe('Rule metadata', () => {
-  it('should have 144 rules', () => {
-    expect(allRules.length).toBe(144)
+  it('should have 145 rules', () => {
+    expect(allRules.length).toBe(145)
   })
 
   it('should have unique rule IDs', () => {
@@ -134,7 +134,7 @@ describe('Rule metadata', () => {
     expect(counts.ssr).toBe(5)
     expect(counts.architecture).toBe(11)
     expect(counts.store).toBe(3)
-    expect(counts.form).toBe(4)
+    expect(counts.form).toBe(5)
     expect(counts.styling).toBe(8)
     expect(counts.hooks).toBe(3)
     expect(counts.accessibility).toBe(3)
@@ -161,7 +161,7 @@ describe('Rule metadata', () => {
     // How code reads — the `readable` preset layers.
     expect(counts.style).toBe(7)
     const total = Object.values(counts).reduce((a, b) => a + b, 0)
-    expect(total).toBe(144)
+    expect(total).toBe(145)
   })
 })
 
@@ -1774,6 +1774,44 @@ describe('Form rules', () => {
     expect(result.diagnostics.length).toBe(0)
   })
 
+  // #5098 review: only a @pyreon/form binding; the message names what breaks.
+  it('pyreon/no-id-with-register-spread: an id after the spread names labelProps and focus, not aria-describedby', () => {
+    const result = lintWith(
+      'pyreon/no-id-with-register-spread',
+      `import { useForm } from '@pyreon/form'\nexport function F() { const form = useForm({}); return <input {...form.register('email')} id="email" /> }`,
+      'a.tsx',
+    )
+    expect(result.diagnostics.length).toBe(1)
+    expect(result.diagnostics[0]!.message).toContain('`labelProps().for` points at an id the field no longer has')
+    expect(result.diagnostics[0]!.message).not.toContain('aria-describedby')
+  })
+
+  it('pyreon/no-id-with-register-spread: useField suggests field.labelProps(); a destructured register is checked', () => {
+    const field = lintWith(
+      'pyreon/no-id-with-register-spread',
+      `import { useField } from '@pyreon/form'\nexport function F() { const email = useField('email'); return <input id="e" {...email.register()} /> }`,
+      'a.tsx',
+    )
+    expect(field.diagnostics[0]!.message).toContain('email.labelProps()')
+    const destructured = lintWith(
+      'pyreon/no-id-with-register-spread',
+      `import { useForm } from '@pyreon/form'\nexport function F() { const { register } = useForm({}); return <input id="e" {...register('e')} /> }`,
+      'a.tsx',
+    )
+    expect(destructured.diagnostics.length).toBe(1)
+  })
+
+  it('pyreon/no-id-with-register-spread: react-hook-form (a compat project) is not reported', () => {
+    for (const body of ['const { register } = useForm(); return <input id="email" {...register(\'email\')} />', 'const form = useForm(); return <input id="email" {...form.register(\'email\')} />']) {
+      const result = lintWith(
+        'pyreon/no-id-with-register-spread',
+        `import { useForm } from 'react-hook-form'\nexport function F() { ${body} }`,
+        'a.tsx',
+      )
+      expect(result.diagnostics.length).toBe(0)
+    }
+  })
+
   it('pyreon/prefer-field-array: flags signal([]) in form files', () => {
     const result = lintWith(
       'pyreon/prefer-field-array',
@@ -2102,7 +2140,7 @@ describe('Ignore filter', () => {
 describe('Presets', () => {
   it('recommended should include all rules (opt-in ones forced off)', () => {
     const config = getPreset('recommended')
-    expect(Object.keys(config.rules).length).toBe(144)
+    expect(Object.keys(config.rules).length).toBe(145)
     // Opt-in best-practice rules are present as keys but disabled.
     for (const rule of allRules) {
       if (rule.meta.optIn === true) {

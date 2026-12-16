@@ -87,9 +87,10 @@ The split fails closed. If a bundler ever hands the browser build to a process t
 
 ## What is still open
 
+*Corrected:* an earlier version of this list said API routes, server actions and middleware ran outside the request ([#5012](https://github.com/pyreon/pyreon/issues/5012)). [#5067](https://github.com/pyreon/pyreon/pull/5067) gives them a request scope of their own, and it shipped in 0.56.0, so a module-level client is per request there too.
+
 A fix you can trust says where it stops. These are documented on the [query docs page](https://pyreon.dev/docs/query) and warned about in development where they can be detected:
 
-- **API routes, server actions and middleware** run before the render, outside the request ([#5012](https://github.com/pyreon/pyreon/issues/5012)). A module-level client used there is one cache for every such caller. Create a client per call there, or wrap the code in `runWithRequestContext`. The change that runs them inside the request scope, so stores and query clients behave the same there as in a render, is in review.
 - **Objects obtained inside a request and kept past it.** Your client and its Pyreon caches are safe to keep. A `Query`, a `Mutation` or an observer built during a request is that request's own: kept in a module variable, it carries that request's data into the next.
 - **A lost async context.** A callback that loses the request's context reads the shared client.
 - **Two copies of `@pyreon/reactivity` in one server process** turn isolation off. `npm ls @pyreon/reactivity` shows whether you have them.

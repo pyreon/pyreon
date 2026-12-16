@@ -5,7 +5,7 @@ description: "Global state management — Pinia-inspired composition stores retu
 
 > **Generated** from `store`'s `src/manifest.ts` — the same source that powers `llms.txt` and MCP `get_api`. Do not edit this page by hand; edit the manifest. For the conceptual guide, see [store](/docs/store).
 
-Composition-style global state management built on @pyreon/reactivity signals. Stores are singletons identified by string ID — the setup function runs once, returning signals (auto-tracked as state), computeds (pass-through), and functions (auto-wrapped as actions with onAction interception). The returned StoreApi provides batch patching, mutation subscription, action hooks, reset, and dispose. For concurrent SSR, setStoreRegistryProvider() swaps the store map to an AsyncLocalStorage-backed provider so each request gets isolated state. Under @pyreon/server and @pyreon/zero each request's store state reaches the browser by itself, in string AND streamed rendering (after the shell, after each late Suspense boundary, at the end; only the top-level fields that changed, which the browser patches, so a late write never resets a field the visitor changed; an unserializable store is reported and left out; CSP nonce; never for a redirected or guard-refused page; `ssr: false` stores never), through the page's `__PYREON_TRANSFER__` scripts, which the store applies when its module loads.
+Composition-style global state management built on @pyreon/reactivity signals. Stores are singletons identified by string ID — the setup function runs once, returning signals (auto-tracked as state), computeds (pass-through), and functions (auto-wrapped as actions with onAction interception). The returned StoreApi provides batch patching, mutation subscription, action hooks, reset, and dispose. On the server every request gets its own store registry automatically (through @pyreon/runtime-server); setStoreRegistryProvider() installs a registry of your own for other contexts. Under @pyreon/server and @pyreon/zero each request's store state reaches the browser by itself, in string AND streamed rendering (after the shell, after each late Suspense boundary, at the end; only the top-level fields that changed, which the browser patches, so a late write never resets a field the visitor changed; an unserializable store is reported and left out; CSP nonce; never for a redirected or guard-refused page; `ssr: false` stores never): the server writes the page's `__PYREON_TRANSFER__` scripts from the registry a store access uses (your provider's included), and the client entry that hydrates applies them (a store module loaded later applies what is queued).
 
 ## Multiplatform
 
@@ -22,7 +22,7 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 - Store-owned effect scope — setup/plugin computeds+effects die on dispose(), never with the first-creating component
 - StoreApi with patch(), subscribe(), onAction(), reset(), dispose()
 - Global plugin system via addStorePlugin() — plugins may return a dispose-time cleanup
-- SSR isolation via setStoreRegistryProvider() with AsyncLocalStorage
+- SSR isolation per request, automatic with @pyreon/runtime-server; setStoreRegistryProvider() for a registry of your own
 - Devtools subpath export — live registry introspection (getRegisteredStores/getStoreById/onStoreChange)
 - Persistence by composition — return useStorage() signals from setup (no persist middleware needed)
 
@@ -76,11 +76,12 @@ addStorePlugin((api) => {
   })
 })
 
-// SSR isolation — each request gets its own store registry:
+// SSR: each request gets its own store registry automatically.
+// A registry of your own (a test harness, another renderer):
 import { setStoreRegistryProvider } from '@pyreon/store'
 import { AsyncLocalStorage } from 'node:async_hooks'
-const als = new AsyncLocalStorage<Map<string, any>>()
-setStoreRegistryProvider(() => als.getStore() ?? new Map())
+const als = new AsyncLocalStorage<Map<string, unknown>>()
+setStoreRegistryProvider(() => als.getStore()) // undefined: no scope of yours
 ```
 
 ## Exports
@@ -95,11 +96,11 @@ setStoreRegistryProvider(() => als.getStore() ?? new Map())
 | [`SchemaStoreContext`](#schemastorecontext-type) | type | Argument passed to the schema-mode `setup` function. |
 | [`StoreApi`](#storeapi-type) | type | The object the `defineStore` hook returns. |
 | [`addStorePlugin`](#addstoreplugin-function) | function | Register a global store plugin. |
-| [`setStoreRegistryProvider`](#setstoreregistryprovider-function) | function | Replace the default global store registry with a provider function. |
+| [`setStoreRegistryProvider`](#setstoreregistryprovider-function) | function | Install a store registry of your own. |
 | [`resetStore`](#resetstore-function) | function | Remove ONE store from the registry by ID. |
 | [`resetAllStores`](#resetallstores-function) | function | Clear the ENTIRE store registry. |
 | [`dehydrateStores`](#dehydratestores-function) | function | For a CUSTOM server: under `@pyreon/server` / `@pyreon/zero` store state reaches the browser by itself (string and… |
-| [`hydrateStores`](#hydratestores-function) | function | For a CUSTOM server's snapshot: pages rendered by `@pyreon/server` / `@pyreon/zero` need no call (the store applies… |
+| [`hydrateStores`](#hydratestores-function) | function | For a CUSTOM server's snapshot: pages rendered by `@pyreon/server` / `@pyreon/zero` need no call (their client entry, or… |
 | [`StoreState`](#storestate-type) | type | Derive the UNWRAPPED per-field value shape of a store from its api object — the inverse of `SignalsOf`. |
 | [`StoreActions`](#storeactions-type) | type | Derive the ACTIONS surface of a store from its api object — the plain function fields of the setup return (schema… |
 | [`signal`](#signal-function) | function | Convenience re-exports of the four `@pyreon/reactivity` primitives a `setup()` function reaches for constantly, so a… |
@@ -109,10 +110,10 @@ setStoreRegistryProvider(() => als.getStore() ?? new Map())
 ### `defineStore` `function`
 
 ```ts
-<T extends Record<string, unknown>>(id: string, setup: () => T) => () => StoreApi<T>
+<T extends Record<string, unknown>>(id: string, setup: () => T, options?: StoreOptions) => () => StoreApi<T>
 ```
 
-Define a composition-style store. The setup function runs once per store ID — inside a store-OWNED effect scope, so `computed()`/`effect()` created in setup belong to the STORE (disposed by `dispose()`), never to the component whose mount happened to create the store first (a component unmount cannot freeze a singleton's computeds). Setup returns an object whose signals become tracked state and whose functions become interceptable actions. Returns a hook function that produces a StoreApi with `.store` (user state/actions), `.patch()`, `.subscribe()`, `.onAction()`, `.reset()`, and `.dispose()`. Stores are singletons — calling the hook twice with the same ID returns the same instance; redefining an ID from a DIFFERENT setup function dev-warns once (the existing instance wins).
+Define a composition-style store. The setup function runs once per store ID — inside a store-OWNED effect scope, so `computed()`/`effect()` created in setup belong to the STORE (disposed by `dispose()`), never to the component whose mount happened to create the store first (a component unmount cannot freeze a singleton's computeds). Setup returns an object whose signals become tracked state and whose functions become interceptable actions. Returns a hook function that produces a StoreApi with `.store` (user state/actions), `.patch()`, `.subscribe()`, `.onAction()`, `.reset()`, and `.dispose()`. Stores are singletons — calling the hook twice with the same ID returns the same instance; redefining an ID from a DIFFERENT setup function dev-warns once (the existing instance wins). `options.ssr` (default `true`) includes the store in the SSR state payload; `ssr: false` keeps it out of the HTML (a session, a token) and ignores any incoming server snapshot.
 
 **Example**
 
@@ -128,6 +129,9 @@ const { store, patch, subscribe, reset } = useCounter()
 store.count()       // 0
 store.increment()   // reactive update
 patch({ count: 42 })
+
+// Never serialized into the page, never seeded from it:
+const useSession = defineStore('session', () => ({ token: signal('') }), { ssr: false })
 ```
 
 **Common mistakes**
@@ -390,10 +394,10 @@ addStorePlugin((api) => {
 ### `setStoreRegistryProvider` `function`
 
 ```ts
-(provider: () => Map<string, StoreApi<any>>) => void
+(provider: () => Map<string, unknown> | undefined) => void
 ```
 
-Replace the default global store registry with a provider function. Essential for concurrent SSR — pass an AsyncLocalStorage-backed provider so each request gets isolated store state instead of sharing a single global map across concurrent requests.
+Install a store registry of your own. Not needed for SSR isolation: with `@pyreon/runtime-server` (and so `@pyreon/server` / `@pyreon/zero`) every request already gets its own registry, disposed when the request ends. Use it to scope stores to a context the renderer does not know about (a test harness, another renderer, a worker). The map the provider returns wins, also during a `@pyreon/runtime-server` render; where it returns `undefined` the store uses the active request's registry, else the process default.
 
 **Example**
 
@@ -401,13 +405,16 @@ Replace the default global store registry with a provider function. Essential fo
 import { setStoreRegistryProvider } from '@pyreon/store'
 import { AsyncLocalStorage } from 'node:async_hooks'
 
-const als = new AsyncLocalStorage<Map<string, any>>()
-setStoreRegistryProvider(() => als.getStore() ?? new Map())
+const als = new AsyncLocalStorage<Map<string, unknown>>()
+setStoreRegistryProvider(() => als.getStore()) // undefined outside als.run
+// als.run(new Map(), () => renderToString(app))
 ```
 
 **Common mistakes**
 
-- Forgetting to call this on the SSR server — all concurrent requests share the same store instances, causing cross-request state leaks
+- Returning a fresh map for "no scope" (`() => als.getStore() ?? new Map()`) — that map is thrown away after the call, so a store written there is silently lost on the next read. Return `undefined`
+- Calling it to get per-request isolation with `@pyreon/runtime-server` — that is automatic; a custom provider replaces it wherever the provider returns a map
+- Restoring the default in a test with `setStoreRegistryProvider(() => new Map())` — that is a throwaway map per call; restore with `setStoreRegistryProvider(() => undefined)`
 
 **See also:** `defineStore`
 
@@ -457,7 +464,7 @@ afterEach(() => resetAllStores()) // canonical test isolation
 - Forgetting it in test cleanup — THE store-test footgun: a store mutated in one test persists into the next, causing order-dependent failures that pass in isolation. `afterEach(() => resetAllStores())` is mandatory boilerplate
 - Expecting it to also clear registered plugins — `addStorePlugin` registrations are global and survive `resetAllStores()`. Stores re-created afterward still run the previously-registered plugins
 - Calling it mid-render in a live app — every component holding a destructured store keeps its orphaned instance while new hook calls build fresh ones; you get a split-brain UI. This is a test/SSR-isolation tool, not runtime state management
-- Relying on it for SSR request isolation instead of `setStoreRegistryProvider` — calling `resetAllStores()` per request is racy under concurrency (one request wipes stores belonging to a concurrent request mid-flight); use an AsyncLocalStorage-backed registry provider
+- Calling it per request for SSR isolation — it is racy under concurrency (one request wipes stores belonging to a concurrent request mid-flight) and unnecessary: with `@pyreon/runtime-server` (and so `@pyreon/server` / `@pyreon/zero`) every request already gets its own registry
 
 **See also:** `resetStore` · `setStoreRegistryProvider`
 
@@ -504,7 +511,7 @@ html = html.replace('</head>',
 (data: unknown) => void
 ```
 
-For a CUSTOM server's snapshot: pages rendered by `@pyreon/server` / `@pyreon/zero` need no call (the store applies their state when its module loads). CLIENT side of the manual SSR store-hydration handshake. Call once at boot BEFORE the app mounts — it seeds stores from the server snapshot so components/islands read the hydrated values immediately (no flash of default state). Stores that already exist are patched in place; stores not yet created (the common lazy-island case) are seeded on their first use. Each store seeds exactly once (a boot-time one-shot) — a later `resetStore` + re-create falls back to the store's own `setup()` initial values, not stale boot state. Unknown keys in the snapshot are ignored (patch writes only the store's declared signal keys). Pass the global as it is: anything that is not an object literal is ignored — including the element (or, for `<iframe name>`, the WindowProxy) a browser returns for `window.__PYREON_STORE_STATE__` when page markup has that `id` and no inline script was written (named access on Window).
+For a CUSTOM server's snapshot: pages rendered by `@pyreon/server` / `@pyreon/zero` need no call (their client entry, or the store module when it loads later, applies the state). CLIENT side of the manual SSR store-hydration handshake. Call once at boot BEFORE the app mounts — it seeds stores from the server snapshot so components/islands read the hydrated values immediately (no flash of default state). Stores that already exist are patched in place; stores not yet created (the common lazy-island case) are seeded on their first use. Each store seeds exactly once (a boot-time one-shot) — a later `resetStore` + re-create falls back to the store's own `setup()` initial values, not stale boot state. Unknown keys in the snapshot are ignored (patch writes only the store's declared signal keys). Pass the global as it is: anything that is not an object literal is ignored — including the element (or, for `<iframe name>`, the WindowProxy) a browser returns for `window.__PYREON_STORE_STATE__` when page markup has that `id` and no inline script was written (named access on Window).
 
 **Example**
 
@@ -616,7 +623,7 @@ export const useCounter = defineStore('counter', () => {
 
 > **Singleton semantics:** Stores are singletons by ID — the setup function runs once. Calling the returned hook multiple times returns the same StoreApi instance. Use `resetStore(id)` or `resetAllStores()` to force re-creation.
 
-> **SSR state isolation:** Without `setStoreRegistryProvider()`, all concurrent SSR requests share one global store map. Call it once at server startup with an AsyncLocalStorage-backed provider.
+> **SSR state isolation:** Automatic: with `@pyreon/runtime-server` (and so `@pyreon/server` / `@pyreon/zero`) every request gets its own store registry, with nothing to call. `setStoreRegistryProvider()` is only for a context of your own (a test harness, another renderer); where its provider returns `undefined`, the store uses the request registry, then the process default. Outside a request (a browser, a script) there is one process-wide map.
 
 > **Action classification:** Only plain functions in the setup return become actions. Signals and computeds are classified by duck-typing (`.set` + `.peek` for signals, `.dispose` for computeds). Arrow functions assigned to variables are classified as actions.
 

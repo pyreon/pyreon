@@ -84,7 +84,7 @@ Both functions tree-shake away from an app that does not call them.
 
 Here is the part we care most about. The same matcher decides in four places:
 
-- **The server.** Pyreon Zero's `i18nRouting` picks a locale from `Accept-Language`, and in 0.56 it delegates that choice to `matchLocale`. Before, it matched the exact tag and then the first configured locale with the same base language.
+- **The server.** Pyreon Zero's locale detection (`zero({ i18n })`) picks a locale from `Accept-Language`, and since 0.56 it delegates that choice to `matchLocale`. Before, it matched the exact tag and then the first configured locale with the same base language. Since 0.57 the detection runs in production as well as in `zero dev`, and the old `i18nRouting()` plugin is deprecated.
 - **The browser** runs the TypeScript implementation.
 - **iOS and Android.** Both calls compile to a native runtime, `PyreonLocales`, in Swift and Kotlin. Its CLDR tables are generated from the TypeScript source, so they cannot drift by hand.
 
@@ -94,7 +94,7 @@ And all of them answer to **one table of 119 cases** ([`locale-match-cases.ts`](
 
 `preferredLocales()` reads the device, and a server has no device: there it returns `[]` and warns once in development. Calling it during a server render would make the server render the default while the client picks the user's locale, which is a hydration mismatch.
 
-So in a server-rendered app, keep the locale in the URL (`/es-419/…`) with Zero's `i18nRouting`, and let the server's `Accept-Language` detection, now the same matcher, choose where a first visit lands. Use `preferredLocales()` in client-only apps, Web Workers, and on iOS and Android, where the first render already has the device's list.
+So in a server-rendered app, keep the locale in the URL (`/es-419/…`) with `zero({ i18n })`, and let the server's `Accept-Language` detection, now the same matcher, choose where a first visit lands. Use `preferredLocales()` in client-only apps, Web Workers, and on iOS and Android, where the first render already has the device's list.
 
 ## Upgrading
 

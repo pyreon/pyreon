@@ -11,7 +11,8 @@
  * package's OWN `package.json` at runtime (no manual updates per release).
  *
  * For monorepo templates, three shapes are emitted:
- *   - `monorepo-root`: workspace declaration + proxy scripts; no deps.
+ *   - `monorepo-root`: workspace declaration + proxy scripts, plus `@pyreon/mcp`
+ *                      when the root `.mcp.json` is scaffolded.
  *   - `monorepo-web` : same as flat, name="web", + `@<scope>/ui` and
  *                      `@<scope>/types` workspace deps.
  *   - flat (default) : current behavior — project name + all deps.
@@ -62,7 +63,8 @@ export type PackageJsonKind = 'flat' | 'monorepo-root' | 'monorepo-web'
 /**
  * Generate a `package.json` body. `kind` controls the shape:
  *   - `flat`           — current behavior (project name + all deps).
- *   - `monorepo-root`  — workspace declaration + proxy scripts; no deps.
+ *   - `monorepo-root`  — workspace declaration + proxy scripts, plus
+ *                        `@pyreon/mcp` when the root `.mcp.json` is scaffolded.
  *   - `monorepo-web`   — same as flat but name="web" + workspace deps for
  *                        `@<projectName>/ui` and `@<projectName>/types`.
  */
@@ -228,13 +230,13 @@ export function generatePackageJson(
 
 /**
  * Root `package.json` for the monorepo template. Declares Bun workspaces
- * and proxies dev/build/preview/typecheck to the web app via
+ * and proxies dev/build/preview/doctor/typecheck to the web app via
  * `bun run --filter='web' <script>` (Bun picks up the workspace by name).
  *
- * Intentionally has no `dependencies` / `devDependencies` — every dep is
- * declared at the workspace package level (`apps/web/`, `packages/ui/`,
- * `packages/types/`). The root is the dispatcher, not a code-bearing
- * package.
+ * Every code dependency is declared at the workspace package level
+ * (`apps/web/`, `packages/ui/`, `packages/types/`); the root is the
+ * dispatcher. Its one devDependency is `@pyreon/mcp` when MCP is selected,
+ * because the root `.mcp.json` runs it from the root.
  */
 function generateMonorepoRootPackageJson(config: ProjectConfig): string {
   const pkg = {
@@ -247,8 +249,16 @@ function generateMonorepoRootPackageJson(config: ProjectConfig): string {
       dev: "bun run --filter='web' dev",
       build: "bun run --filter='web' build",
       preview: "bun run --filter='web' preview",
+      doctor: "bun run --filter='web' doctor",
       typecheck: "bun run --filter='*' typecheck",
     },
+    // The root `.mcp.json` runs `bunx @pyreon/mcp` from the root, so the bin
+    // must be installed there (Bun's isolated workspace installs do not
+    // expose a workspace's bins at the root, and `bunx` would otherwise
+    // download whatever version npm has).
+    ...(config.aiTools.includes('mcp')
+      ? { devDependencies: { '@pyreon/mcp': pyreonVersion('@pyreon/mcp') } }
+      : {}),
   }
 
   return `${JSON.stringify(pkg, null, 2)}\n`

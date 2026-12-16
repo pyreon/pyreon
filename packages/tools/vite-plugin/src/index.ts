@@ -57,6 +57,7 @@ import {
   _skipStringLiteral,
 } from './source-scan'
 import { compatAttributeEdits, foldNodeEnvProduction, islandCallOffsets } from './ast-rewrite'
+import { createAppScriptFilter, storeSignalEdits } from './store-hmr'
 import {
   detectPlain,
   type CollapsibleSite,
@@ -691,6 +692,9 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
   // which may go through a symlink (macOS `/var` → `/private/var`), so the
   // skip set is kept RELATIVE to the root to compare across the two.
   let viteRoot: string | undefined
+  // App script modules whose top-level signals hot reload keeps (#5097): the
+  // root is read on first use, after `configResolved` set it.
+  const isAppScript = createAppScriptFilter(() => viteRoot ?? projectRoot)
   // `include`/`exclude` — see the option docs. The default `exclude` keeps
   // third-party `node_modules` out of the transform while letting the
   // `@pyreon/*` packages (resolved via the `bun` condition to their `.tsx`
@@ -1205,10 +1209,39 @@ export default function pyreonPlugin(options?: PyreonPluginOptions): Plugin<any>
       // file (created later, outside the walked root) — so a `.ts` module's
       // exported signals are registered every time it is transformed, the
       // same way a `.tsx` one's are. Cheap: two regexes per module.
-      if (ext === '.ts' || ext === '.mts' || ext === '.js' || ext === '.mjs')
-        scanSignalExports(code, normalizeModuleId(id), signalExportRegistry)
-      if (ext !== '.tsx' && ext !== '.jsx' && ext !== '.pyreon' && !isPlainTs)
+      const isScript = ext === '.ts' || ext === '.mts' || ext === '.js' || ext === '.mjs'
+      if (isScript) scanSignalExports(code, normalizeModuleId(id), signalExportRegistry)
+      if (ext !== '.tsx' && ext !== '.jsx' && ext !== '.pyreon' && !isPlainTs) {
+        // ── Dev: keep a script module's top-level signals across hot reload ──
+        // A store in `src/stores/app.ts` is the state a developer most
+        // expects an edit to keep, and it never reaches the JSX compile
+        // below, where `.tsx` modules get the same rewrite (#5097). Only app
+        // modules that import `signal` from a Pyreon package and declare one
+        // at the top level (read from the AST, see `store-hmr.ts`): two
+        // `includes` calls are the whole cost for every other file. The
+        // footer self-accepts, so the module's `dispose` runs and saves the
+        // values, then invalidates, so every importer re-executes against the
+        // new module and no importer keeps the old signal.
+        if (
+          isScript &&
+          !isBuild &&
+          !compat &&
+          code.includes('signal') &&
+          code.includes('@pyreon/') &&
+          isAppScript(id)
+        ) {
+          const edits = storeSignalEdits(code, id, id.split('?')[0]!)
+          if (edits.length > 0) {
+            const chain = new SourceMapChain(code, id, hookInput)
+            chain.edit(edits)
+            chain.append(hmrFooter(id, true))
+
+            return { code: chain.code, map: chain.map() }
+          }
+        }
+
         return folded ? { code, map: null } : undefined
+      }
 
       // In compat mode, skip Pyreon's reactive JSX transform but apply
       // attribute renames (className → class, htmlFor → for) so source code
@@ -1922,16 +1955,32 @@ function signalNameEdits(
  */
 function hmrEdits(code: string, moduleId: string): { edits: TextEdit[]; footer: string } | null {
   // `includes` first — the regex needs the literal `signal` and scans line by line.
-  const hasSignals = code.includes('signal') && SIGNAL_PREFIX_RE.test(code)
+  const mentionsSignal = code.includes('signal')
+  const regexHit = mentionsSignal && SIGNAL_PREFIX_RE.test(code)
   SIGNAL_PREFIX_RE.lastIndex = 0
+  // The top-level declarations read from the AST, as for a `.ts` store: a
+  // typed binding and several declarators in one statement included. The
+  // line regex stays the fallback for a module whose `signal` is not a direct
+  // Pyreon import the AST pass recognises.
+  const astEdits = mentionsSignal ? storeSignalEdits(code, moduleId, moduleId.split('?')[0]!) : []
+  const hasSignals = regexHit || astEdits.length > 0
 
   const hasComponentExport = EXPORT_COMPONENT_RE.test(code)
 
   // Only inject HMR if the module exports components or has module-scope signals
   if (!hasComponentExport && !hasSignals) return null
 
-  const edits = hasSignals ? rewriteSignalEdits(code, moduleId) : []
+  const edits = astEdits.length > 0 ? astEdits : regexHit ? rewriteSignalEdits(code, moduleId) : []
 
+  return { edits, footer: hmrFooter(moduleId, hasSignals) }
+}
+
+/**
+ * The HMR footer of a module: dispose (saving module-scope signal values when
+ * it has any), then self-accept and hand the fresh module to Pyreon's HMR
+ * coordinator, invalidating when nothing swapped it.
+ */
+function hmrFooter(moduleId: string, hasSignals: boolean): string {
   // Build the HMR footer
   const escapedId = JSON.stringify(moduleId)
   const lines: string[] = []
@@ -1980,7 +2029,7 @@ function hmrEdits(code: string, moduleId: string): { edits: TextEdit[]; footer: 
   lines.push(`  });`)
   lines.push(`}`)
 
-  return { edits, footer: `\n\n${lines.join('\n')}\n` }
+  return `\n\n${lines.join('\n')}\n`
 }
 
 // ── Compat attribute transforms ──────────────────────────────────────────────

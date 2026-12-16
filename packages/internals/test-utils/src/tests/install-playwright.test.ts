@@ -72,14 +72,19 @@ if (name === 'node') {
         // A surviving apt still owns the lock; a zombie no longer does.
         if (existsSync('/proc/' + pid + '/stat') && !readFileSync('/proc/' + pid + '/stat', 'utf8').includes(') Z ')) process.exit(93)
       }
-      process.exit(process.env.SCENARIO === 'deps-fail' || process.env.SCENARIO === 'repair-fail' || (process.env.SCENARIO === 'deps-retry' && n === 1) ? 124 : 0)
+      process.exit(process.env.SCENARIO === 'deps-fail' || ['repair-fail', 'dpkg-stuck'].includes(process.env.SCENARIO) || (['deps-retry', 'dpkg-busy'].includes(process.env.SCENARIO) && n === 1) ? 124 : 0)
     }
   } else if (args.includes('install')) {
     const n = count('downloads')
     process.exit(process.env.SCENARIO === 'download-fail' || (process.env.SCENARIO === 'download-retry' && n === 1) ? 1 : 0)
   } else process.exit(94)
 }
-if (name === 'dpkg') process.exit(process.env.SCENARIO === 'repair-fail' ? 1 : 0)
+if (name === 'dpkg') {
+  // dpkg exits 2 when another dpkg holds its lock, 1 when a package fails to configure.
+  if (process.env.SCENARIO === 'dpkg-stuck') process.exit(2)
+  if (process.env.SCENARIO === 'dpkg-busy' && count('repairs') <= 2) process.exit(2)
+  process.exit(process.env.SCENARIO === 'repair-fail' ? 1 : 0)
+}
 if (name === 'grep') process.exit(1)
 if (name !== 'node') process.exit(0)
 `
@@ -106,7 +111,7 @@ function install(scenario: string, engines = ['webkit', 'firefox']) {
       join(dir, 'apt/sources.list.d/ubuntu.sources'),
       'Types: deb\nURIs: http://azure.archive.ubuntu.com/ubuntu\nSuites: noble noble-updates\nComponents: main universe\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n',
     )
-    for (const command of ['sudo', 'timeout', 'gnutimeout', 'node', 'dpkg', 'tee', 'grep', 'xargs']) {
+    for (const command of ['sudo', 'timeout', 'gnutimeout', 'node', 'dpkg', 'sleep', 'tee', 'grep', 'xargs']) {
       const file = join(dir, command)
       writeFileSync(file, COMMAND)
       chmodSync(file, 0o755)
@@ -188,6 +193,25 @@ describe('Playwright install entry', () => {
     expect(
       result.calls.filter((c) => c.name === 'node' && c.args.includes('install-deps')),
     ).toHaveLength(1)
+    expect(result.calls.some((c) => c.name === 'sleep')).toBe(false)
+  })
+
+  it('waits for a dpkg that outlived the timeout, then repairs and retries', () => {
+    const result = install('dpkg-busy')
+    expect(result.status).toBe(0)
+    expect(
+      result.calls
+        .filter((c) => c.name === 'dpkg' || c.name === 'sleep' || c.args.includes('install-deps'))
+        .filter((c) => c.name !== 'sudo' && c.name !== 'timeout')
+        .map((c) => c.name),
+    ).toEqual(['node', 'dpkg', 'sleep', 'dpkg', 'sleep', 'dpkg', 'node'])
+  })
+
+  it('gives up on a dpkg lock that is never released', () => {
+    const result = install('dpkg-stuck')
+    expect(result.status).toBe(2)
+    expect(result.calls.filter((c) => c.name === 'sleep')).toHaveLength(12)
+    expect(result.calls.some((c) => c.args.includes('install'))).toBe(false)
   })
 
   it('retries a transient browser download but fails a persistent outage', () => {

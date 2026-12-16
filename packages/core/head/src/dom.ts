@@ -1,4 +1,4 @@
-import { HEAD_ATTR as ATTR, type HeadContextValue } from './context'
+import { HEAD_ATTR as ATTR, type HeadContextValue, type HeadTag } from './context'
 import { isElementEventHandlerAttr } from '@pyreon/core'
 import { isHeadAttrSafe } from './attr-guard'
 import { applyTitleTemplate } from './title'
@@ -13,23 +13,17 @@ const managedElements = new Map<string, Element>()
  * Also syncs htmlAttrs, bodyAttrs, and applies titleTemplate.
  * No-op on the server (typeof document === "undefined").
  */
-function patchExistingTag(
-  found: Element,
-  tag: { props: Record<string, unknown>; children: string },
-  kept: Set<string>,
-): void {
+// A tag may have no props (`noscript`) and no children (`meta`, `link`): an
+// absent one is "none", never a crash (it took the whole sync down) and never
+// the text "undefined".
+function patchExistingTag(found: Element, tag: HeadTag, kept: Set<string>): void {
   kept.add(found.getAttribute(ATTR) as string)
-  patchAttrs(found, tag.props as Record<string, string>)
-  const content = String(tag.children)
+  patchAttrs(found, tag.props ?? {})
+  const content = tag.children ?? ''
   if (found.textContent !== content) found.textContent = content
 }
 
-function createNewTag(tag: {
-  tag: string
-  props: Record<string, unknown>
-  children: string
-  key: unknown
-}): void {
+function createNewTag(tag: HeadTag): void {
   // SSR guard: only ever reached via the (also-guarded) `syncDom`, but
   // keep the guard local so the contract is self-evident and SSR-safe
   // even if a future caller invokes this directly. `syncDom` already
@@ -40,7 +34,7 @@ function createNewTag(tag: {
   const el = document.createElement(tag.tag)
   const key = tag.key as string
   el.setAttribute(ATTR, key)
-  for (const [k, v] of Object.entries(tag.props as Record<string, string>)) {
+  for (const [k, v] of Object.entries(tag.props ?? {})) {
     // The CLIENT half of the same guard `serializeHead` runs. Head has two
     // renderers and the guard existed in neither; fixing only the string one
     // would leave a hydrated page writing what the server refused — and here a
@@ -90,15 +84,13 @@ export function syncDom(ctx: HeadContextValue): void {
     const found = managedElements.get(key)
 
     if (found && found.tagName.toLowerCase() === tag.tag) {
-      patchExistingTag(found, tag as { props: Record<string, unknown>; children: string }, kept)
+      patchExistingTag(found, tag, kept)
     } else {
       if (found) {
         found.remove()
         managedElements.delete(key)
       }
-      createNewTag(
-        tag as { tag: string; props: Record<string, unknown>; children: string; key: unknown },
-      )
+      createNewTag(tag)
       kept.add(key)
     }
   }

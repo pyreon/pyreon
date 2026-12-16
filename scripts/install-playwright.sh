@@ -42,6 +42,22 @@ Acquire::https::Timeout "30";
 DPkg::Lock::Timeout "60";
 APT
 
+# apt runs dpkg in a session of its own, so the deadline below kills apt but not
+# the dpkg it started: that one finishes its current batch, holding the lock.
+# `dpkg` has no lock timeout (DPkg::Lock::Timeout is apt's) and exits 2 at once,
+# so wait for the lock here. Any other failure is a real one: report it.
+repair_dpkg() {
+  local status try
+  for ((try = 1; try <= 13; try++)); do
+    status=0
+    sudo "$TIMEOUT" --signal=KILL 60s dpkg --configure -a || status=$?
+    if [ "$status" -ne 2 ]; then return "$status"; fi
+    if [ "$try" -lt 13 ]; then sleep 10; fi
+  done
+  echo '::error::dpkg was still locked two minutes after the OS dependency install timed out' >&2
+  return 2
+}
+
 deps_ready=false
 deps_attempts=2
 deps_timeout=300s
@@ -61,7 +77,7 @@ for ((attempt = 1; attempt <= deps_attempts; attempt++)); do
   if [ "$attempt" -lt "$deps_attempts" ] || [ "$*" = chromium ]; then
     # A timeout during configuration can leave dpkg interrupted. Repair it
     # before retrying, under the same root-owned process-group bound.
-    sudo "$TIMEOUT" --signal=KILL 60s dpkg --configure -a
+    repair_dpkg
   fi
 done
 

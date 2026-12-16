@@ -4,18 +4,34 @@ import type { HeadEntry, HeadTag, UseHeadInput } from './context'
 import { HeadContext } from './context'
 import { syncDom } from './dom'
 
-/** Cast a strict tag interface to the internal props format, stripping undefined values */
+/**
+ * Cast a strict tag interface to the internal props format, stripping
+ * undefined values and the entry's `key` (a dedupe identity, never an attribute).
+ */
 function toProps(obj: Record<string, string | undefined>): Record<string, string> {
   const result: Record<string, string> = {}
   for (const [k, v] of Object.entries(obj)) {
-    if (v !== undefined) result[k] = v
+    if (v !== undefined && k !== 'key') result[k] = v
   }
+
   return result
+}
+
+/**
+ * The dedupe key of an entry that names its own `key`. Namespaced by tag kind,
+ * so a script and a style that share a key are two tags, and an author key
+ * never equals a derived one (`script-0`, a meta `name`, a script `src`).
+ */
+function explicitKey(tag: string, key: string | undefined): string | undefined {
+  return key ? `key:${tag}:${key}` : undefined
 }
 
 function buildEntry(o: UseHeadInput): HeadEntry {
   const tags: HeadTag[] = []
   if (o.title != null) tags.push({ tag: 'title', key: 'title', children: o.title })
+  // Every derived key names its tag kind (`meta:`, `script:` for a `src`,
+  // `link-`, `style-`, …), so a meta named `title` or `base`, or a script
+  // whose src is `base`, never replaces the <title> or <base> tag.
   // A meta tag is keyed by its name/property, so a page's `og:title`
   // replaces the layout's. Two cases share a name on purpose and must not
   // collapse into one tag: the same name for different `media`
@@ -24,23 +40,30 @@ function buildEntry(o: UseHeadInput): HeadEntry {
   // part of the key, and the 2nd, 3rd… use of a key in ONE `useHead` call
   // is keyed `<key>#1`, `<key>#2`… — still replaced position-by-position
   // by a later entry that sets the same list.
+  //
+  // An explicit `key` replaces all of that: it is the entry's identity for
+  // its tag kind (two components' inline scripts with different keys are
+  // both kept), does not count as a use of the name, and `toProps` leaves it
+  // out so it is never written out.
   const metaUses = new Map<string, number>()
   o.meta?.forEach((m, i) => {
     const named = m.name ?? m.property
     const base =
-      named === undefined ? `meta-${i}` : m.media !== undefined ? `${named}|${m.media}` : named
+      named === undefined ? `meta-${i}` : `meta:${m.media !== undefined ? `${named}|${m.media}` : named}`
     const n = metaUses.get(base) ?? 0
-    metaUses.set(base, n + 1)
+    if (!m.key) metaUses.set(base, n + 1)
     tags.push({
       tag: 'meta',
-      key: n === 0 ? base : `${base}#${n}`,
+      key: explicitKey('meta', m.key) ?? (n === 0 ? base : `${base}#${n}`),
       props: toProps(m as Record<string, string | undefined>),
     })
   })
   o.link?.forEach((l, i) => {
     tags.push({
       tag: 'link',
-      key: l.href ? `link-${l.rel || ''}-${l.href}` : l.rel ? `link-${l.rel}` : `link-${i}`,
+      key:
+        explicitKey('link', l.key) ??
+        (l.href ? `link-${l.rel || ''}-${l.href}` : l.rel ? `link-${l.rel}` : `link-${i}`),
       props: toProps(l as Record<string, string | undefined>),
     })
   })
@@ -65,7 +88,7 @@ function buildEntry(o: UseHeadInput): HeadEntry {
       : rest
     tags.push({
       tag: 'script',
-      key: s.src ?? `script-${i}`,
+      key: explicitKey('script', s.key) ?? (s.src ? `script:${s.src}` : `script-${i}`),
       props: toProps(propsWithDefault as Record<string, string | undefined>),
       ...(children != null ? { children } : {}),
     })
@@ -74,13 +97,17 @@ function buildEntry(o: UseHeadInput): HeadEntry {
     const { children, ...rest } = s
     tags.push({
       tag: 'style',
-      key: `style-${i}`,
+      key: explicitKey('style', s.key) ?? `style-${i}`,
       props: toProps(rest as Record<string, string | undefined>),
       children,
     })
   })
   o.noscript?.forEach((ns, i) => {
-    tags.push({ tag: 'noscript', key: `noscript-${i}`, children: ns.children })
+    tags.push({
+      tag: 'noscript',
+      key: explicitKey('noscript', ns.key) ?? `noscript-${i}`,
+      children: ns.children,
+    })
   })
   if (o.jsonLd) {
     tags.push({
@@ -104,6 +131,7 @@ function buildEntry(o: UseHeadInput): HeadEntry {
       key: 'base',
       props: toProps(o.base as Record<string, string | undefined>),
     })
+
   return {
     tags,
     titleTemplate: o.titleTemplate,

@@ -6,7 +6,7 @@ export default defineManifest({
   tagline:
     'SSR/SSG VNode→HTML renderer — renderToString, renderToStream (out-of-order Suspense), per-request ALS context/store isolation',
   description:
-    "Pyreon's server-side renderer: walks a VNode tree and produces HTML. Signal accessors are called synchronously to SNAPSHOT their current value — no effects, no reactivity on the server (reactivity resumes post-hydration on the client). Async component functions are awaited, and so is a `lazy()` component whose chunk has not loaded yet. `renderToStream` flushes progressively and resolves Suspense boundaries out-of-order (fallback first, then a `<template>` + inline swap script). Concurrency-safe: every `renderToString` / `renderToStream` / `runWithRequestContext` call runs in its own `AsyncLocalStorage` store so concurrent requests never share context frames; the key-addressed registries in `@pyreon/store`, `@pyreon/storage` and `@pyreon/state-tree` are isolated the same way AUTOMATICALLY — each publishes its setter on a `globalThis` seam when it loads on a server and this renderer picks it up per render, so a consumer cannot forget to wire it; `configureStoreIsolation()` stays as the explicit override for a custom provider. Most apps consume this transitively through `@pyreon/server` (`createHandler` / `prerender`) rather than calling it directly.",
+    "Pyreon's server-side renderer: walks a VNode tree and produces HTML. Signal accessors are called synchronously to SNAPSHOT their current value — no effects, no reactivity on the server (reactivity resumes post-hydration on the client). Async component functions are awaited, and so is a `lazy()` component whose chunk has not loaded yet. `renderToStream` flushes progressively and resolves Suspense boundaries out-of-order (fallback first, then a `<template>` + inline swap script). Concurrency-safe: every `renderToString` / `renderToStream` / `runWithRequestContext` call runs in its own `AsyncLocalStorage` store so concurrent requests never share context frames; the key-addressed registries in `@pyreon/store`, `@pyreon/storage` and `@pyreon/state-tree` are isolated the same way AUTOMATICALLY — this renderer publishes one per-request registry resolver (`__PYREON_REQUEST_REGISTRY__`) on `globalThis`, and each package asks it on every access, so load order does not matter and a consumer cannot forget to wire it; `configureStoreIsolation()` is kept for existing callers and changes nothing. Most apps consume this transitively through `@pyreon/server` (`createHandler` / `prerender`) rather than calling it directly.",
   category: 'server',
   multiplatform: {
     tier: 'web-only',
@@ -18,7 +18,7 @@ export default defineManifest({
     'renderToStream(vnode, { signal?, suspenseTimeoutMs?, nonce?, shellPrefix?, interleave? }) → ReadableStream<string> — progressive, out-of-order Suspense (default 30s per-boundary timeout, configurable; signal threads AbortSignal end-to-end; nonce goes on every inline script/style it emits; shellPrefix writes what the render collected up to its first flush point ahead of it; interleave writes extra top-level markup after the shell, each swap and at the end)',
     'Per-request ALS context isolation — concurrent requests never share provide() frames',
     'runWithRequestContext(fn) — isolated context+store for Pyreon APIs called outside renderToString',
-    'configureStoreIsolation(setStoreRegistryProvider) — override per-request @pyreon/store isolation (wired automatically when @pyreon/store is loaded)',
+    'configureStoreIsolation(setStoreRegistryProvider) — kept for existing callers; per-request @pyreon/store isolation is automatic',
     'Compiler-emitted reactive props resolved via makeReactiveProps (parity with CSR mount.ts)',
     'For-list key markers URL-encoded so user keys can never break out of the HTML comment',
     'decodeKeyFromMarker — symmetric inverse of the For-key marker encoder (devtools/future hydration)',
@@ -86,18 +86,17 @@ const data = await runWithRequestContext(async () => {
       name: 'configureStoreIsolation',
       kind: 'function',
       signature:
-        'configureStoreIsolation(setStoreRegistryProvider: (fn: () => Map<string, unknown>) => void): void',
+        'configureStoreIsolation(setStoreRegistryProvider: (fn: () => Map<string, unknown> | undefined) => void): void',
       summary:
-        "OVERRIDE per-request `@pyreon/store` isolation with a provider of your own. You do NOT need to call this to be isolated: `@pyreon/store` publishes its setter on a `globalThis` seam when it loads on a server, and the renderer wires it at its own choke point, so every `renderToString` / `renderToStream` / `runWithRequestContext` call already gets a fresh registry via ALS. `@pyreon/storage` and `@pyreon/state-tree` are wired through the same choke point via their own seams; this function overrides the STORE's provider only. It was opt-in before, which meant unisolated by default — the two layers that own the server (`@pyreon/server`, `@pyreon/zero`) cannot call it, because neither depends on `@pyreon/store`, so the only party who could opt in was the application author. Reach for it to supply a custom registry (a shared build-time cache across SSG pages, a test double); the last call wins.",
+        "Kept for code that calls it; you do not need it. `@pyreon/store` asks this renderer's per-request registry resolver on every access, so every `renderToString` / `renderToStream` / `runWithRequestContext` call already gets its own store registry, disposed when the request ends (`@pyreon/storage` and `@pyreon/state-tree` likewise). Calling it installs a provider that returns that same per-request registry, so it changes nothing. To scope stores to a context of your own, call `setStoreRegistryProvider` from `@pyreon/store` directly: the map your provider returns wins, and `undefined` falls back to this renderer's request registry, then the process default.",
       example: `import { configureStoreIsolation } from "@pyreon/runtime-server"
 import { setStoreRegistryProvider } from "@pyreon/store"
 
-// once, at server startup:
+// Not needed: isolation is automatic. Existing calls keep working.
 configureStoreIsolation(setStoreRegistryProvider)`,
       mistakes: [
-        'Believing you must call it — isolation is automatic as of the seam; this is the override, not the switch. A pre-seam app that DID call it keeps working unchanged',
-        'Calling it per request instead of once at startup — it only needs to wire the provider once; the per-request fresh `Map` is handled internally by the ALS run',
-        'Passing something other than the `setStoreRegistryProvider` exported by `@pyreon/store` — the contract is specifically that provider-setter shape',
+        'Believing you must call it — isolation per request is automatic; existing calls are harmless',
+        'Calling it to supply your own registry — it installs the renderer\'s own per-request registry; use `setStoreRegistryProvider(() => als.getStore())` from `@pyreon/store` for a registry of your own',
       ],
       seeAlso: ['runWithRequestContext', 'renderToString'],
     },

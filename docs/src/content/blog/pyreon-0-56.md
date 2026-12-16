@@ -34,7 +34,7 @@ export const getQueryClient = defineQueryClient(
 
 The request scoping is server code, and it stays on the server: `@pyreon/query` now has a `browser` build without it, and a new `pyreon-server` export condition, which `@pyreon/vite-plugin` sets for every server environment, picks the protected build ([#5021](https://github.com/pyreon/pyreon/pull/5021)). If a bundler ever hands the browser build to a server process that renders with `@pyreon/runtime-server`, every client call throws a `[Pyreon]` error that names the fix, instead of sharing data in silence.
 
-One boundary is still open, and documented: API routes, server actions and middleware still run outside the request scope ([#5012](https://github.com/pyreon/pyreon/issues/5012)). There, create a client per call or wrap the code in `runWithRequestContext`. The change that runs them inside the request scope is in review.
+API routes, server actions and middleware run in a request scope of their own too ([#5012](https://github.com/pyreon/pyreon/issues/5012), fixed by [#5067](https://github.com/pyreon/pyreon/pull/5067), which shipped in 0.56.0). An earlier version of this post said that boundary was still open; it was not. Nothing middleware puts in its scope reaches the page: `ctx.locals` is the one channel between them.
 
 ## Private by default, on the web and on the phone
 

@@ -46,6 +46,17 @@ describe('get_api lookup', () => {
     expect(lookup.find('@pyreon/server/client', 'island')?.key).toBe('server/island')
   })
 
+  // #5101 / #5049: names the scaffolded guidance teaches must resolve.
+  it('finds the Plain Mode markers through core/plain, and the theme script exports', () => {
+    for (const symbol of ['state', 'state.raw', 'state.from', 'derived', 'derived.from', 'signalOf']) {
+      expect(lookup.find('@pyreon/core/plain', symbol)?.key, symbol).toMatch(/^core\//)
+    }
+    for (const symbol of ['themeScript', 'themeScriptCspHash', 'setSSRThemeDefault']) {
+      expect(lookup.find('zero', symbol)?.key, symbol).toMatch(/^zero\/theme /)
+    }
+    expect(lookup.find('store', 'setStoreRegistryProvider')?.entry.example).not.toContain('?? new Map()')
+  })
+
   it('does not index the last word of a descriptive key as a symbol', () => {
     expect(apiKeyNames('query/Persistence subpath re-exports')).not.toContain('re-exports')
   })

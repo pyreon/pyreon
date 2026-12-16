@@ -369,6 +369,11 @@ const FIXTURES: Record<string, Fixture> = {
   },
 
   // ── form ─────────────────────────────────────────────────────────────────
+  'pyreon/no-id-with-register-spread': {
+    file: 'src/a.tsx',
+    bad: `import { useForm } from '@pyreon/form'\nexport function C() { const form = useForm({}); return <input id="email" {...form.register('email')} /> }`,
+    good: `import { useForm } from '@pyreon/form'\nexport function C() { const form = useForm({}); return <><label {...form.labelProps('email')}>Email</label><input {...form.register('email')} /></> }`,
+  },
   'pyreon/no-unregistered-field': {
     file: 'src/a.tsx',
     bad: `import { useField } from '@pyreon/form'\nexport function C() { const f = useField('name'); return <input /> }`,
