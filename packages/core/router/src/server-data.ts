@@ -331,8 +331,12 @@ function revalidateWithoutData(
   res: Response,
   payload: DataPayload,
 ): ServerDataOutcome {
-  // The guards approved and the loader failed: the data stays.
-  if (payload.failed === 'loader') throw httpError(res)
+  // The guards approved and the loader failed, or a 5xx that names no step
+  // (a gateway's JSON error, `502 { message }`): the server failed, it
+  // refused nobody, so the data stays (as for a 5xx page, `pageAnswer`).
+  if (payload.failed === 'loader' || (payload.failed === undefined && payload.document !== true && res.status >= 500)) {
+    throw httpError(res)
+  }
 
   return refuseShownData(host, request.href, res.status)
 }

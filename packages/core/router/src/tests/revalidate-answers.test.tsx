@@ -9,8 +9,8 @@
  *   minute), else the route shows its error state. A 401/403 envelope or an
  *   HTML login page used to leave the old data on screen.
  * - A SERVER failure (the loader failed: the endpoint says so in a
- *   machine-readable `failed` field; a 5xx HTML page from a proxy; the
- *   network) keeps the data: `onError` hears of it and `revalidate()`
+ *   machine-readable `failed` field; a 5xx that names no step, an HTML page
+ *   from a proxy or a gateway's JSON error; the network) keeps the data: `onError` hears of it and `revalidate()`
  *   rejects. It used to reload the page.
  * - A refusal never reloads over a navigation in flight, and a successful
  *   revalidate clears the error state a refusal left.
@@ -137,6 +137,8 @@ describe('revalidate(): a server failure keeps the data, reports and rejects', (
     ['the loader failed (500, failed: loader)', () => json({ error: 'loader failed', failed: 'loader' }, 500)],
     ['a 502 HTML page from a proxy', () => html(502)],
     ['a 503 HTML page from a proxy', () => html(503)],
+    ['a 502 JSON error from a gateway (no failed field)', () => json({ message: 'Bad Gateway' }, 502)],
+    ['a 500 JSON error that names no step', () => json({ error: 'internal' }, 500)],
     ['the network is down', () => Promise.reject(new TypeError('Failed to fetch'))],
   ] as const) {
     it(label, async () => {

@@ -130,7 +130,8 @@ describe('a server loader sees the same request on a page load and a data reques
         tags: ['a', 'b'],
         pathname: '/t',
         cookie: 'sid=1',
-        query: { tag: 'b', flag: '', q: 'a b' },
+        // The first value of a repeated key, as `URLSearchParams.get()`.
+        query: { tag: 'a', flag: '', q: 'a b' },
       })
       expect(data).toEqual(full)
     } finally {

@@ -30,8 +30,8 @@ export function _setDefaultChromeLayout(component: RouteComponent): void {
 // ─── Query string ─────────────────────────────────────────────────────────────
 
 /**
- * Parse a query string into key-value pairs. Duplicate keys are overwritten
- * (last value wins). Use `parseQueryMulti` to preserve duplicates as arrays.
+ * Parse a query string into key-value pairs. A repeated key keeps its
+ * FIRST value, as `URLSearchParams.get()` does. Use `parseQueryMulti` to preserve duplicates as arrays.
  */
 /**
  * URI-decode, returning the RAW text when the input is not valid
@@ -103,13 +103,12 @@ export function parseQuery(qs: string): Record<string, string> {
   const result = emptyQueryRecord<string>()
   for (const part of qs.split('&')) {
     const eqIdx = part.indexOf('=')
-    if (eqIdx < 0) {
-      const key = decodeQueryComponent(part)
-      if (key && !DANGEROUS_QUERY_KEYS.has(key)) result[key] = ''
-    } else {
-      const key = decodeQueryComponent(part.slice(0, eqIdx))
-      const val = decodeQueryComponent(part.slice(eqIdx + 1))
-      if (key && !DANGEROUS_QUERY_KEYS.has(key)) result[key] = val
+    const key = decodeQueryComponent(eqIdx < 0 ? part : part.slice(0, eqIdx))
+    // The FIRST value of a repeated key, as `URLSearchParams.get()` returns:
+    // a guard reading `to.query` and a loader reading its `request.url` must
+    // see the same value (`?role=admin&role=x`).
+    if (key && !DANGEROUS_QUERY_KEYS.has(key) && !(key in result)) {
+      result[key] = eqIdx < 0 ? '' : decodeQueryComponent(part.slice(eqIdx + 1))
     }
   }
   return result

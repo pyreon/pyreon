@@ -108,6 +108,8 @@ describe('a data request: guard, useRoute and loader read one URL, the one a ful
     '/t?role=a%26b&tag=1&tag=2&flag',
     '/t?role=x#admin',
     '/t?role=admin',
+    '/t?role=admin&role=x',
+    '/t?role=x&role=admin',
   ]
 
   for (const target of accepted) {
@@ -132,6 +134,29 @@ describe('a data request: guard, useRoute and loader read one URL, the one a ful
       // `useRoute` on the full page load shows that query too.
       if (full.route.length > 0) expect(full.route[0]).toEqual(full.guard[0])
       // Nobody gets the admin data past a guard that refuses it.
+      expect(data.body).not.toContain('ADMIN-SECRET')
+      expect(pageHtml).not.toContain('ADMIN-SECRET')
+    })
+  }
+
+  // A repeated key: the router keeps the FIRST value, as the loader's
+  // `URLSearchParams.get()` does. With last-wins the guard approved
+  // `role=admin&role=x` (it read `x`) and the loader returned the admin data.
+  for (const [target, role] of [
+    ['/t?role=admin&role=x', 'admin'],
+    ['/t?role=x&role=admin', 'x'],
+  ] as const) {
+    it(`${JSON.stringify(target)}: the guard reads the value the loader reads (${role})`, async () => {
+      const page = await handler(new Request(`${ORIGIN}${target}`))
+      const pageHtml = await page.text()
+      const full = take()
+      const data = await dataRequest(target)
+      const viaData = take()
+      for (const seen of [full, viaData]) {
+        expect(seen.guard.map((q) => q.role)).toEqual([role])
+        // The loader runs only past the guard, and then reads the same value.
+        expect(seen.loaderRole).toEqual(role === 'admin' ? [] : [role])
+      }
       expect(data.body).not.toContain('ADMIN-SECRET')
       expect(pageHtml).not.toContain('ADMIN-SECRET')
     })

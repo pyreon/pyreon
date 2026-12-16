@@ -601,7 +601,7 @@ describe('fetchServerLoaderData — the document-load funnel refuses loops and o
     ['+ vs %20', '/dash?q=a+b', '/dash?q=a%20b'],
     ['an unencoded slash in the query', '/dash?next=/a/b', '/dash?next=%2Fa%2Fb'],
     ['a bare flag', '/dash?flag', '/dash?flag='],
-    ['a repeated key', '/dash?a=1&a=2', '/dash?a=2'],
+    ['a repeated key', '/dash?a=1&a=2', '/dash?a=1'],
   ] as const) {
     test(`the page on screen spelled differently (${label}) is never reloaded`, async () => {
       const res = await at(url, undefined, (r) => r.replace(replay), html)

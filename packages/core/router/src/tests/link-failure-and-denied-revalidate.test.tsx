@@ -146,15 +146,17 @@ describe('a revalidate() the server refuses (#5130)', () => {
     return r
   }
 
-  for (const [label, status] of [
-    ['a guard returns false (403)', 403],
-    ["a guard's notFound() (404)", 404],
-    ['a guard throws (500)', 500],
+  for (const [label, status, body] of [
+    ['a guard returns false (403)', 403, { error: 'x' }],
+    ["a guard's notFound() (404)", 404, { error: 'x' }],
+    // zero's endpoint names the failed step; a 5xx that names none is a
+    // server failure and keeps the data (`revalidate-answers.test.tsx`).
+    ['a guard throws (500)', 500, { error: 'guard or middleware failed', failed: 'guard' }],
   ] as const) {
     it(`${label}: the page loads as a document (a reload of the URL on screen)`, async () => {
       const { router } = await onDash()
       try {
-        answer = () => json({ error: 'x' }, status)
+        answer = () => json(body, status)
         await router.revalidate()
         expect(reload).toHaveBeenCalledTimes(1)
       } finally {
