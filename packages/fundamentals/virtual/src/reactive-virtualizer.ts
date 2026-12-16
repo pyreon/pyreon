@@ -4,7 +4,7 @@ import { batch, effect, signal } from '@pyreon/reactivity'
 import { type VirtualItem, Virtualizer, type VirtualizerOptions } from '@tanstack/virtual-core'
 import { deferDetachedMeasurement, guardDetachedSize } from './detached-measure'
 import { createItemRegistry, type VirtualItemMeasurement } from './item-registry'
-import type { MoreController, VirtualMoreOptions } from './more-types'
+import type { LoadMore, MoreController, MoreHost, VirtualMoreOptions } from './more-types'
 
 /** What both hooks return. */
 export interface ReactiveVirtualizer<TScrollElement extends Element | Window, TItemElement extends Element> {
@@ -26,6 +26,38 @@ export interface ReactiveVirtualizer<TScrollElement extends Element | Window, TI
 const needsAttach = (inst: { options: { getScrollElement: () => Element | Window | null } }): boolean => {
   const el = inst.options.getScrollElement()
   return el !== null && 'isConnected' in el && !(el as Element).isConnected
+}
+
+/**
+ * Where a `loadMore()` value plugs in. The loader is attached on the first value seen (its code comes with the value,
+ * so a list that never pages does not carry it), keeps its state across later values, and starts checking only once
+ * mounted, so a server render never fetches. A raw source passed as `more` attaches nothing; a dev error names the fix.
+ */
+function moreSlot(host: MoreHost) {
+  let ctl: MoreController | undefined
+  let mounted = false
+
+  return {
+    sync(value: LoadMore | undefined, count: number): void {
+      if (value !== undefined && ctl === undefined) {
+        if (typeof value._attach === 'function') {
+          ctl = value._attach(host)
+          if (mounted) ctl.mount()
+        } else if (process.env.NODE_ENV !== 'production') {
+          console.error(
+            `[Pyreon] ${host.hook}: \`more\` takes loadMore(source) from @pyreon/virtual, not the source itself — ` +
+              'write `more: loadMore(query)`.',
+          )
+        }
+      }
+      ctl?.update(value, count)
+    },
+    mount(): void {
+      mounted = true
+      ctl?.mount()
+    },
+    dispose: (): void => ctl?.dispose(),
+  }
 }
 
 /**
@@ -88,10 +120,8 @@ export function createReactiveVirtualizer<
       },
     }) as VirtualizerOptions<TScrollElement, TItemElement>
 
-  // `more: loadMore(source)`: the loader's code comes with the value (`more.ts`), so a list that never pages does not
-  // carry it. Attached on the first value seen; client-only, it starts checking in onMount.
-  let more: MoreController | undefined
-  let mounted = false
+  // `more: loadMore(source)`: the loader's code comes with the value (`more.ts`), not from here.
+  const more = moreSlot({ visible: virtualItems, list: () => instance!, hook })
 
   // Track reactive options: when signals inside options() change, update the
   // virtualizer. The first run constructs it.
@@ -106,19 +136,7 @@ export function createReactiveVirtualizer<
     }
     instance._willUpdate()
     emit()
-    const m = user.more
-    if (m !== undefined && more === undefined) {
-      if (typeof m._attach === 'function') {
-        more = m._attach({ visible: virtualItems, list: () => instance!, hook })
-        if (mounted) more.mount()
-      } else if (process.env.NODE_ENV !== 'production') {
-        console.error(
-          `[Pyreon] ${hook}: \`more\` takes loadMore(source) from @pyreon/virtual, not the source itself — ` +
-            'write `more: loadMore(query)`.',
-        )
-      }
-    }
-    more?.update(m, instance.options.count)
+    more.sync(user.more, instance.options.count)
   })
 
   // Lifecycle: mount observers, clean up on unmount.
@@ -165,8 +183,7 @@ export function createReactiveVirtualizer<
     if (needsAttach(inst)) {
       queueMicrotask(() => reattachWhenConnected(inst, 60))
     }
-    mounted = true
-    more?.mount()
+    more.mount()
 
     return undefined
   })
@@ -174,7 +191,7 @@ export function createReactiveVirtualizer<
   onUnmount(() => {
     unmounted = true
     watch.dispose()
-    more?.dispose()
+    more.dispose()
     mountCleanup?.()
   })
 
