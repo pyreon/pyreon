@@ -20,8 +20,7 @@
 // exactly once (boot-time one-shot); a later `resetStore` + re-create starts
 // from the store's own `setup()` initial values, not stale boot state.
 
-import type { TransferProducer } from '@pyreon/reactivity/internal'
-import { _consumeTransfer, _provideTransfer } from '@pyreon/reactivity/internal'
+import { _drainTransfer } from '@pyreon/reactivity/internal'
 import { isObjectLiteral } from './plain-object'
 import { getRegistry } from './registry'
 
@@ -39,14 +38,20 @@ interface HydratableStore {
 // pays ~nothing when SSR hydration isn't used.
 let _hydrationData: Record<string, Record<string, unknown>> | null = null
 
-// Stores declared `ssr: false` — never serialized into the page, never seeded
-// from a server snapshot. Keyed by the store's api OBJECT (not its id) so the
-// mark dies with the instance: a WeakSet has no eviction contract to get wrong.
-const _ssrExcluded = new WeakSet<object>()
+/**
+ * Every store carries its `ssr` option under this key. It is the store's half
+ * of the contract with `@pyreon/server`'s page writer, which walks the
+ * request's store registry itself: an entry with `[SSR]: true` sends its
+ * `state`, one with `false` is never sent (and never seeded from server
+ * state), and an entry without the key comes from an `@pyreon/store` older
+ * than that contract, whose state the writer gets through the old
+ * `__PYREON_DEHYDRATE_STORES__` bridge instead.
+ */
+export const SSR = Symbol.for('pyreon.ssr')
 
-/** @internal — called by `defineStore` for a store declared `{ ssr: false }`. */
-export function markStoreSsrExcluded(api: object): void {
-  _ssrExcluded.add(api)
+/** Whether `api` is a store declared `{ ssr: false }`. */
+function ssrExcluded(api: unknown): boolean {
+  return (api as { [SSR]?: boolean })[SSR] === false
 }
 
 /**
@@ -99,7 +104,7 @@ function dehydrateRegistry(
     // `ssr: false` stores (sessions, tokens, anything user-private) are never
     // inlined into the HTML — the per-store opt-out the app-wide `filter`
     // could only express from the server entry, far from the store itself.
-    if (_ssrExcluded.has(api as object)) continue
+    if (ssrExcluded(api)) continue
     if (filter && !filter(id)) continue
     // `.state` already returns a fresh snapshot object of the signal values.
     out[id] = (api as HydratableStore).state
@@ -144,7 +149,7 @@ export function hydrateStores(data: unknown): void {
   for (const id of Object.keys(snapshot)) {
     const existing = registry.get(id) as HydratableStore | undefined
     if (existing && Object.hasOwn(_hydrationData, id)) {
-      if (_ssrExcluded.has(existing)) {
+      if (ssrExcluded(existing)) {
         delete _hydrationData[id]
         continue
       }
@@ -166,7 +171,7 @@ export function consumeHydration(id: string, api: HydratableStore): void {
   // treated as a functional updater and threw on.
   const seed = Object.hasOwn(_hydrationData, id) ? _hydrationData[id] : undefined
   if (seed === undefined) return
-  if (_ssrExcluded.has(api)) {
+  if (ssrExcluded(api)) {
     delete _hydrationData[id]
     return
   }
@@ -177,99 +182,16 @@ export function consumeHydration(id: string, api: HydratableStore): void {
 
 // ─── The transfer channel (server → browser) ─────────────────────────────────
 //
-// The page writer (`@pyreon/server`) asks the request's producers for state
-// wherever it can write a script: once after a string render; after the
-// shell, after each Suspense swap and at the end of a stream.
+// `@pyreon/server` writes the request's store state into the page itself (it
+// walks the store registry, see `SSR` above): per top-level FIELD, only what
+// changed since its previous write. `hydrateStores` merges and patches per
+// field, so a late script never resets a field the visitor changed.
 //
-// The rule, per top-level FIELD of each store: a field is sent when its JSON
-// differs from what the page already carries for it (the first write sends
-// every field). The browser patches exactly the fields it receives, so a late
-// script that carries a field the server changed inside a boundary never
-// resets another field the visitor changed after hydration. Any later writer
-// of store state into a live page (a client navigation's data answer) must
-// follow the same rule: never send a field the server did not change.
-//
-// A store whose state cannot be serialized (a BigInt, a cycle, a throwing
-// `toJSON`) is reported with its id and left out; every other store is still
-// sent. What was sent is recorded only once the page writer confirms the
-// script was written. `ssr: false` stores are never part of it. The producer
-// reads the registry of the request that created it, never the active one.
-
-/** Per store, per field: the value last written into the page, and its JSON. */
-type Written = Map<string, Map<string, { value: unknown; json: string }>>
-
-function createStoreProducer(): TransferProducer {
-  const registry = getRegistry()
-  const written: Written = new Map()
-  let pending: Array<{ id: string; field: string; value: unknown; json: string }> = []
-
-  return {
-    collect: () => {
-      pending = []
-      let out: Record<string, Record<string, unknown>> | undefined
-      for (const [id, api] of registry) {
-        if (_ssrExcluded.has(api as object)) continue
-        const state = (api as HydratableStore).state
-        const known = written.get(id)
-        const rows: typeof pending = []
-        let delta: Record<string, unknown> | undefined
-        try {
-          for (const field of Object.keys(state)) {
-            const value = state[field]
-            const last = known?.get(field)
-            // Cheap dirty check: the same value (by identity) as last written.
-            // Signals are written with new values, so an unchanged field
-            // costs no serialization at the next boundary.
-            if (last !== undefined && Object.is(last.value, value)) continue
-            const json = JSON.stringify(value)
-            // `undefined` / a function: not JSON, never sent.
-            if (json === undefined || last?.json === json) continue
-            delta ??= Object.create(null) as Record<string, unknown>
-            delta[field] = value
-            rows.push({ id, field, value, json })
-          }
-        } catch (err) {
-          console.error(
-            `[Pyreon] Store "${id}" holds state that is not JSON-serializable (a BigInt, a cycle or a toJSON ` +
-              'that throws), so it was left out of the page and starts from its setup() values in the browser. ' +
-              'Keep store state JSON-safe (convert on write), or declare the store with { ssr: false }.',
-            err,
-          )
-          continue
-        }
-        if (delta === undefined) continue
-        out ??= Object.create(null) as Record<string, Record<string, unknown>>
-        out[id] = delta
-        pending.push(...rows)
-      }
-
-      return out
-    },
-    sent: () => {
-      for (const row of pending) {
-        let fields = written.get(row.id)
-        if (fields === undefined) {
-          fields = new Map()
-          written.set(row.id, fields)
-        }
-        fields.set(row.field, { value: row.value, json: row.json })
-      }
-      pending = []
-    },
-  }
-}
-
-/** @internal — called by `defineSetupStore` when an `ssr` store joins a registry. */
-export function provideStoreTransfer(): void {
-  _provideTransfer('store', createStoreProducer)
-}
-
-// Browser: the server's store state, from every transfer script already in the
-// page and from any parsed later. This module loads before any store exists
-// (`defineStore` imports it), so the first ones land in the stash and seed each
-// store on creation; a later one patches the stores that exist, like a second
-// `hydrateStores` call.
-_consumeTransfer('store', hydrateStores)
+// Browser: the client entry that hydrates forwards every entry to
+// `__PYREON_HYDRATE_STORES__` (below) once this module has loaded. What was
+// queued before it loaded (a store module in a lazy chunk) is applied here,
+// now, before any store of this module can be created.
+_drainTransfer('store', hydrateStores)
 
 /** @internal test-only — clear the hydration stash for cross-test isolation. */
 export function __clearStoreHydrationForTesting(): void {

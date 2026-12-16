@@ -1,19 +1,18 @@
 // @vitest-environment node
 /**
  * #5137: the streamed page writes the transfer channel too. Before, the
- * stream branch built its scripts from the loader data only, so state a
- * request's producers held (`@pyreon/store`) never reached a streamed page.
+ * stream branch built its scripts from the loader data only, so the state of
+ * a request's stores never reached a streamed page.
  *
  * The stream writes it wherever `renderToStream` lets it write a script
  * (`interleave`): after the shell, after each Suspense swap, at the end; each
- * time only what a producer reports as changed, with the CSP nonce, and each
- * script removes itself (it lands inside the app container). FAKE producers
- * here; `@pyreon/store`'s `stream-transfer.ssr.test.ts` runs the real store.
+ * time only the fields that changed, with the CSP nonce, and each script
+ * removes itself (it lands inside the app container). FAKE registry entries
+ * here (the writer's structural contract); `@pyreon/store`'s
+ * `stream-transfer.ssr.test.ts` runs the real store.
  */
 import type { ComponentFn } from '@pyreon/core'
 import { h, Suspense } from '@pyreon/core'
-import type { TransferProducer } from '@pyreon/reactivity/internal'
-import { _provideTransfer } from '@pyreon/reactivity/internal'
 import { RouterView } from '@pyreon/router'
 import { describe, expect, it, vi } from 'vitest'
 import { createHandler } from '../handler'
@@ -25,20 +24,22 @@ const TEMPLATE =
 const App: ComponentFn = () => h(RouterView, null)
 const tick = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
-/** A producer over `state` that reports it only when it changed since its last report. */
-function changesOf(state: { n: number }): TransferProducer {
-  let last: number | undefined
-  let pending: number | undefined
-  return {
-    collect: () => {
-      if (state.n === last) return undefined
-      pending = state.n
-      return { n: state.n }
+const SSR = Symbol.for('pyreon.ssr')
+
+/**
+ * Put an entry that follows the writer's contract (what `@pyreon/store` puts
+ * there: a `state` snapshot and its `ssr` option under `Symbol.for('pyreon.ssr')`)
+ * into the active request's store registry.
+ */
+function storeEntry(id: string, state: Record<string, unknown>, ssr = true): void {
+  const resolve = (globalThis as { __PYREON_REQUEST_REGISTRY__?: (n: string) => Map<string, unknown> | undefined })
+    .__PYREON_REQUEST_REGISTRY__
+  resolve!('store')!.set(id, {
+    get state() {
+      return { ...state }
     },
-    sent: () => {
-      last = pending
-    },
-  }
+    [SSR]: ssr,
+  })
 }
 
 function scriptsWith(html: string, needle: string): string[] {
@@ -53,16 +54,17 @@ describe('stream mode writes the transfer channel (#5137)', () => {
       return h('p', null, 'late')
     }
     const Page: ComponentFn = () => {
-      const state = { n: 1 }
-      _provideTransfer('counter', () => changesOf(state))
+      const state = { n: 1, kept: 'x' }
+      storeEntry('counter', state)
       return h('div', null, h('p', null, 'shell'), h(Suspense, { fallback: 'wait' }, h(Late as unknown as ComponentFn, { state })))
     }
     const handler = createHandler({ App, routes: [{ path: '/', component: Page }], mode: 'stream', template: TEMPLATE, clientEntry: false })
     const html = await (await handler(new Request('http://x/'))).text()
     const scripts = scriptsWith(html, '__PYREON_TRANSFER__')
     expect(scripts.length).toBe(2)
-    expect(scripts[0]).toContain('{"k":"counter","v":{"n":1}}')
-    expect(scripts[1]).toContain('{"k":"counter","v":{"n":2}}')
+    expect(scripts[0]).toContain('{"k":"store","v":{"counter":{"n":1,"kept":"x"}}}')
+    // Only the field that changed.
+    expect(scripts[1]).toContain('{"k":"store","v":{"counter":{"n":2}}}')
     // The second write comes after the boundary's markup.
     expect(html.indexOf(scripts[1]!)).toBeGreaterThan(html.indexOf('late'))
     // Inside the app container, so each removes itself before hydration.
@@ -71,7 +73,7 @@ describe('stream mode writes the transfer channel (#5137)', () => {
 
   it('every transfer script carries the request nonce', async () => {
     const Page: ComponentFn = () => {
-      _provideTransfer('counter', () => changesOf({ n: 1 }))
+      storeEntry('counter', { n: 1 })
       return h('p', null, 'x')
     }
     const handler = createHandler({
@@ -88,27 +90,36 @@ describe('stream mode writes the transfer channel (#5137)', () => {
     expect(scripts[0]).toMatch(/^<script nonce="r4nd">/)
   })
 
-  it('a page with no producer streams no transfer script', async () => {
+  it('a page with no store, or only `ssr: false` ones, streams no transfer script', async () => {
     const handler = createHandler({
       App,
-      routes: [{ path: '/', component: () => h('p', null, 'plain') }],
+      routes: [
+        {
+          path: '/',
+          component: () => {
+            storeEntry('session', { token: 's3cret' }, false)
+            return h('p', null, 'plain')
+          },
+        },
+      ],
       mode: 'stream',
       template: TEMPLATE,
       clientEntry: false,
     })
     const html = await (await handler(new Request('http://x/'))).text()
     expect(html).not.toContain('__PYREON_TRANSFER__')
+    expect(html).not.toContain('s3cret')
   })
 
   it('nothing is streamed for a chain a guard refused', async () => {
     const Page: ComponentFn = () => {
-      _provideTransfer('counter', () => changesOf({ n: 1 }))
+      storeEntry('counter', { n: 1 })
       return h('p', null, 'x')
     }
     const handler = createHandler({
       App,
       routes: [{ path: '/', component: Page, beforeEnter: () => {
-        _provideTransfer('guard', () => ({ collect: () => ({ leaked: true }) }))
+        storeEntry('guard', { leaked: true })
         return false
       } }],
       mode: 'stream',
@@ -119,26 +130,53 @@ describe('stream mode writes the transfer channel (#5137)', () => {
     expect(html).not.toContain('__PYREON_TRANSFER__')
   })
 
-  it('a value the writer cannot serialize is left out and never counted as sent; the others are written', async () => {
+  it('a store that cannot be serialized is reported and left out; the others are written', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
-      const badSent = vi.fn()
-      const goodSent = vi.fn()
       const Page: ComponentFn = () => {
-        _provideTransfer('bad', () => ({ collect: () => ({ n: 1n }), sent: badSent }))
-        _provideTransfer('good', () => ({ collect: () => ({ n: 1 }), sent: goodSent }))
+        storeEntry('bad', { n: 1n })
+        storeEntry('good', { n: 1 })
         return h('p', null, 'x')
       }
       const handler = createHandler({ App, routes: [{ path: '/', component: Page }], mode: 'stream', template: TEMPLATE, clientEntry: false })
       const html = await (await handler(new Request('http://x/'))).text()
-      expect(html).toContain('{"k":"good","v":{"n":1}}')
+      expect(html).toContain('{"k":"store","v":{"good":{"n":1}}}')
       expect(html).not.toContain('"bad"')
-      expect(goodSent).toHaveBeenCalled()
-      expect(badSent).not.toHaveBeenCalled()
-      expect(String(error.mock.calls[0]![0])).toContain('[Pyreon] The "bad" state is not JSON-serializable')
+      expect(String(error.mock.calls[0]![0])).toContain('[Pyreon] Store "bad" holds state that is not JSON-serializable')
+    } finally {
+      error.mockRestore()
+    }
+  })
+
+  it('a value that could not be written is not recorded as sent: the next write offers it again', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      // Serializes for the diff, then throws in the page serializer: once.
+      let calls = 0
+      const flaky = {
+        toJSON: () => {
+          calls++
+          if (calls === 2) throw new Error('flaky')
+          return 'ok'
+        },
+      }
+      async function Late() {
+        await tick(10)
+        return h('p', null, 'late')
+      }
+      const Page: ComponentFn = () => {
+        storeEntry('flaky', { v: flaky })
+        return h('div', null, h(Suspense, { fallback: 'wait' }, h(Late as unknown as ComponentFn, null)))
+      }
+      const handler = createHandler({ App, routes: [{ path: '/', component: Page }], mode: 'stream', template: TEMPLATE, clientEntry: false })
+      const html = await (await handler(new Request('http://x/'))).text()
+      const scripts = scriptsWith(html, '__PYREON_TRANSFER__')
+      expect(scripts.length).toBe(1)
+      expect(scripts[0]).toContain('{"k":"store","v":{"flaky":{"v":"ok"}}}')
+      expect(html.indexOf(scripts[0]!)).toBeGreaterThan(html.indexOf('late'))
+      expect(String(error.mock.calls[0]![0])).toContain('[Pyreon] The "store" state is not JSON-serializable')
     } finally {
       error.mockRestore()
     }
   })
 })
-

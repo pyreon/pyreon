@@ -12,11 +12,20 @@
  */
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
-import { _provideTransfer } from '@pyreon/reactivity/internal'
 import { createRouter, lazy, type RouteRecord, RouterView, useLoaderData } from '@pyreon/router'
 import { createHandler } from '../handler'
 import { island } from '../island'
 import { hasIslandToHydrate, ISLANDS_ONLY_MARKER, isIslandsOnlyMeta, renderPage } from '../render-page'
+
+const SSR = Symbol.for('pyreon.ssr')
+
+/** What @pyreon/store puts into the request's store registry: a `state` snapshot and its `ssr` option. */
+function putStore(id: string, state: unknown): void {
+  const resolve = (globalThis as { __PYREON_REQUEST_REGISTRY__?: (n: string) => Map<string, unknown> | undefined })
+    .__PYREON_REQUEST_REGISTRY__
+  resolve!('store')!.set(id, { state, [SSR]: true })
+}
+
 
 const App: ComponentFn = () => h(RouterView, null)
 
@@ -102,9 +111,9 @@ describe('renderPage — islands-only page', () => {
   })
 
   test('store state is still shipped: islands that share a store read it', async () => {
-    // What @pyreon/store registers for a request (the transfer channel).
+    // What @pyreon/store puts into the request's store registry.
     const StorePage: ComponentFn = () => {
-      _provideTransfer('store', () => ({ collect: () => ({ cart: { items: 2 } }) }))
+      putStore('cart', { items: 2 })
       return h('main', null, 'page')
     }
     const result = await render([

@@ -97,7 +97,7 @@ export { dehydrateStores, hydrateStores } from './hydration'
 
 import { _notifyChange } from './devtools-bus'
 import { getRegistry } from './registry'
-import { consumeHydration, markStoreSsrExcluded, provideStoreTransfer } from './hydration'
+import { consumeHydration, SSR } from './hydration'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -805,13 +805,11 @@ function defineSetupStore<T extends Record<string, unknown>>(
       Object.defineProperty(api, '_setupFn', { value: setup, configurable: true })
     }
 
-    // Mark BEFORE `consumeHydration` so a client-only store ignores the server
-    // snapshot, and before any render can dehydrate it.
-    if (!ssr) markStoreSsrExcluded(api)
+    // The `ssr` option, set BEFORE `consumeHydration` so a client-only store
+    // ignores the server snapshot, and before any page writer can read the
+    // registry (see `SSR` in hydration.ts).
+    ;(api as { [SSR]?: boolean })[SSR] = ssr
     registry.set(id, api)
-    // Server: the request's state goes to the browser through the transfer
-    // channel (one producer per request, registered by its first store).
-    if (ssr) provideStoreTransfer()
     // Seed from server state if an SSR hydration snapshot is in flight (a single
     // null check when it isn't — see hydration.ts). Runs before any subscriber
     // can attach, so it hits the fast no-subscriber patch path.

@@ -1,17 +1,24 @@
 /**
- * The page writer of the server-to-browser state channel
- * (`@pyreon/reactivity/internal`'s transfer protocol): one inline script with
- * whatever the active request's producers have to send at this point.
+ * The page writer of the server-to-browser state channel: one inline script
+ * with the state of the active request that the page does not carry yet.
  *
  * `renderPage` writes it once, after the render. The stream branch writes it
  * at every point `renderToStream` lets it write (`interleave`: after the shell,
  * after each Suspense swap, at the end), each time with only what changed.
  *
+ * The writer does ALL of the server's work, so the packages that own the
+ * state ship none of it to the browser: it walks the request's registries
+ * (`__PYREON_REQUEST_REGISTRY__`, published by `@pyreon/runtime-server`),
+ * reads each entry through a structural contract ({@link TransferableEntry}),
+ * diffs per top-level field against what it already wrote, serializes, and
+ * reports an entry it cannot serialize. The browser side is
+ * `@pyreon/reactivity/internal`'s `_drainTransfer` / `_bridgeTransfer`.
+ *
  * The values go through `stringifyLoaderDataForScript`, the serializer for
  * loader data: `</script>`, `<!--`, U+2028/9 and `__proto__` keys are neutral.
  */
 import { stringifyLoaderDataForScript } from '@pyreon/router'
-import { _collectTransfer, _hasTransfer, TRANSFER_GLOBAL } from '@pyreon/reactivity/internal'
+import { TRANSFER_GLOBAL } from '@pyreon/reactivity/internal'
 
 // Named access on Window can make the global an element (markup with that
 // id): only an array is the queue.
@@ -20,6 +27,28 @@ const QUEUE = `(self.${TRANSFER_GLOBAL}=Array.isArray(self.${TRANSFER_GLOBAL})?s
 // hydration never meets it (as the streamed head's scripts do), without
 // declaring a global.
 const SELF_REMOVE = ';document.currentScript&&document.currentScript.remove()'
+
+/** The key an entry declares its `ssr` option under (`@pyreon/store`'s `SSR`). */
+const SSR = Symbol.for('pyreon.ssr')
+
+/**
+ * What the writer needs from an entry of a request registry it sends: its
+ * `state`, a fresh plain snapshot of its top-level fields, and `[SSR]`,
+ * whether that state may go into the page (`false`: never sent). An entry
+ * without `[SSR]` predates this contract (see the legacy store path below).
+ */
+interface TransferableEntry {
+  readonly state: Record<string, unknown>
+  readonly [SSR]?: boolean
+}
+
+/**
+ * The request registries whose entries follow {@link TransferableEntry}, and
+ * the transfer key each is written under. `@pyreon/store` today; another
+ * package joins by keeping its per-request state in a registry of entries
+ * that follow the contract.
+ */
+const TRANSFER_REGISTRIES = ['store'] as const
 
 /**
  * Whether the page's route chain was approved — the condition under which
@@ -31,9 +60,93 @@ export function routeChainApproved(router: object): boolean {
   return (router as { _initialGate?: () => boolean })._initialGate?.() !== true
 }
 
-/** The store bridge an `@pyreon/store` from before the transfer channel registers. */
-interface LegacyStoreBridge {
+interface RegistryHost {
+  __PYREON_REQUEST_REGISTRY__?: unknown
+  /** The store bridge an `@pyreon/store` from before the transfer channel reads its state through. */
   __PYREON_DEHYDRATE_STORES__?: unknown
+}
+
+/** The active request's registry `name`, or `undefined` outside a request. */
+function requestRegistry(name: string): Map<string, unknown> | undefined {
+  const resolve = (globalThis as RegistryHost).__PYREON_REQUEST_REGISTRY__
+
+  return typeof resolve === 'function' ? (resolve as (n: string) => Map<string, unknown> | undefined)(name) : undefined
+}
+
+/** What the page carries per entry and field: the value last written and its JSON. */
+type Written = Map<string, Map<string, { value: unknown; json: string }>>
+
+interface Row {
+  id: string
+  field: string
+  value: unknown
+  json: string
+}
+
+/**
+ * The fields of `registry`'s entries that the page does not carry yet, as
+ * `{ [id]: { [field]: value } }`, or `undefined` for nothing new. The rows to
+ * record once the script is written go into `rows`. An entry whose state
+ * cannot be serialized (a BigInt, a cycle, a throwing `toJSON`) is reported
+ * with its id and left out; every other entry is still sent.
+ */
+function changes(registry: Map<string, unknown>, written: Written, rows: Row[]): Record<string, Record<string, unknown>> | undefined {
+  let out: Record<string, Record<string, unknown>> | undefined
+  for (const [id, raw] of registry) {
+    const entry = raw as TransferableEntry
+    if (entry[SSR] !== true) continue
+    const known = written.get(id)
+    const own: Row[] = []
+    let delta: Record<string, unknown> | undefined
+    try {
+      const state = entry.state
+      for (const field of Object.keys(state)) {
+        const value = state[field]
+        const last = known?.get(field)
+        // Cheap dirty check: the same value (by identity) as last written.
+        // Signals are written with new values, so an unchanged field costs no
+        // serialization at the next write.
+        if (last !== undefined && Object.is(last.value, value)) continue
+        const json = JSON.stringify(value)
+        // `undefined` / a function: not JSON, never sent.
+        if (json === undefined || last?.json === json) continue
+        delta ??= Object.create(null) as Record<string, unknown>
+        delta[field] = value
+        own.push({ id, field, value, json })
+      }
+    } catch (err) {
+      console.error(
+        `[Pyreon] Store "${id}" holds state that is not JSON-serializable (a BigInt, a cycle or a toJSON ` +
+          'that throws), so it was left out of the page and starts from its setup() values in the browser. ' +
+          'Keep store state JSON-safe (convert on write), or declare the store with { ssr: false }.',
+        err,
+      )
+      continue
+    }
+    if (delta === undefined) continue
+    out ??= Object.create(null) as Record<string, Record<string, unknown>>
+    out[id] = delta
+    rows.push(...own)
+  }
+
+  return out
+}
+
+/** Whether `entry` follows the contract (an `@pyreon/store` from before it does not). */
+function declaresSsr(entry: unknown): boolean {
+  return typeof entry === 'object' && entry !== null && SSR in entry
+}
+
+/** Record `rows` as what the page now carries. */
+function record(written: Written, rows: Row[]): void {
+  for (const row of rows) {
+    let fields = written.get(row.id)
+    if (fields === undefined) {
+      fields = new Map()
+      written.set(row.id, fields)
+    }
+    fields.set(row.field, { value: row.value, json: row.json })
+  }
 }
 
 /**
@@ -42,14 +155,14 @@ interface LegacyStoreBridge {
  * the request's render context, once for a string render, at every
  * interleave point of a stream.
  *
- * An entry that cannot be serialized is reported and left out; the others
- * are written. A producer hears that its value was `sent` only once its
- * entry is in the script, so a value that could not be written is offered
- * again at the next point.
+ * The rule, per top-level FIELD of each entry: a field is sent when its JSON
+ * differs from what the page already carries for it (the first write sends
+ * every field). What was written is recorded only once the script holds it,
+ * so a value that could not be written is offered again at the next point.
  *
- * Mixed versions: when the request has no `store` producer but an
- * `@pyreon/store` from before the channel left its bridge
- * (`__PYREON_DEHYDRATE_STORES__`), its state is written the old way
+ * Mixed versions: when the request's store registry holds an entry from an
+ * `@pyreon/store` older than the contract (no `[SSR]`), its state is written
+ * the old way, through that version's `__PYREON_DEHYDRATE_STORES__`
  * (`window.__PYREON_STORE_STATE__`, the whole snapshot, again whenever it
  * changed), which that version's client reads.
  *
@@ -57,36 +170,56 @@ interface LegacyStoreBridge {
  * @param streamed the scripts are written into the streamed app markup
  */
 export function createTransferWriter(nonceAttr: string, streamed: boolean): () => string {
+  const written = new Map<string, Written>()
   let legacy = ''
 
   return () => {
-    const entries = _collectTransfer()
     const statements: string[] = []
     const values: string[] = []
-    for (const entry of entries) {
-      try {
-        values.push(stringifyLoaderDataForScript({ k: entry.k, v: entry.v }))
-        entry.sent()
-      } catch (err) {
-        console.error(`[Pyreon] The "${entry.k}" state is not JSON-serializable and was left out of the page:`, err)
-      }
-    }
-    if (values.length > 0) statements.push(`${QUEUE}.push(${values.join(',')})`)
-    const bridge = (globalThis as LegacyStoreBridge).__PYREON_DEHYDRATE_STORES__
-    if (!_hasTransfer('store') && typeof bridge === 'function') {
-      try {
-        const state: unknown = bridge()
-        const json = state && typeof state === 'object' && Object.keys(state).length > 0 ? stringifyLoaderDataForScript(state) : ''
+    for (const name of TRANSFER_REGISTRIES) {
+      const registry = requestRegistry(name)
+      if (registry === undefined || registry.size === 0) continue
+      if (name === 'store' && !Array.from(registry.values()).every(declaresSsr)) {
+        const json = legacyStoreState()
         if (json !== '' && json !== legacy) {
           legacy = json
           statements.push(`window.__PYREON_STORE_STATE__=${json}`)
         }
+        continue
+      }
+      let seen = written.get(name)
+      if (seen === undefined) {
+        seen = new Map()
+        written.set(name, seen)
+      }
+      const rows: Row[] = []
+      const v = changes(registry, seen, rows)
+      if (v === undefined) continue
+      try {
+        values.push(stringifyLoaderDataForScript({ k: name, v }))
+        record(seen, rows)
       } catch (err) {
-        console.error('[Pyreon] The store state could not be serialized and was left out of the page:', err)
+        console.error(`[Pyreon] The "${name}" state is not JSON-serializable and was left out of the page:`, err)
       }
     }
+    if (values.length > 0) statements.unshift(`${QUEUE}.push(${values.join(',')})`)
     if (statements.length === 0) return ''
 
     return `<script${nonceAttr}>${statements.join(';')}${streamed ? SELF_REMOVE : ''}</script>`
+  }
+}
+
+/** The whole store snapshot from a pre-contract `@pyreon/store`'s bridge, as script JSON, or `''`. */
+function legacyStoreState(): string {
+  const bridge = (globalThis as RegistryHost).__PYREON_DEHYDRATE_STORES__
+  if (typeof bridge !== 'function') return ''
+  try {
+    const state: unknown = bridge()
+
+    return state && typeof state === 'object' && Object.keys(state).length > 0 ? stringifyLoaderDataForScript(state) : ''
+  } catch (err) {
+    console.error('[Pyreon] The store state could not be serialized and was left out of the page:', err)
+
+    return ''
   }
 }

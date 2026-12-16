@@ -17,12 +17,21 @@
  */
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
-import { _provideTransfer } from '@pyreon/reactivity/internal'
 import { createRouter, RouterView, stringifyLoaderDataForScript } from '@pyreon/router'
 import { parse } from 'parse5'
 import { describe, expect, test } from 'vitest'
 import { buildClientEntryTag, buildScripts, buildScriptsFast } from '../html'
 import { renderPage } from '../render-page'
+
+const SSR = Symbol.for('pyreon.ssr')
+
+/** What @pyreon/store puts into the request's store registry: a `state` snapshot and its `ssr` option. */
+function putStore(id: string, state: unknown): void {
+  const resolve = (globalThis as { __PYREON_REQUEST_REGISTRY__?: (n: string) => Map<string, unknown> | undefined })
+    .__PYREON_REQUEST_REGISTRY__
+  resolve!('store')!.set(id, { state, [SSR]: true })
+}
+
 
 function rng(seed: number) {
   let s = seed >>> 0
@@ -194,9 +203,9 @@ describe('renderPage — loader data and store state keep an own __proto__ key',
     for (let i = 0; i < 40; i++) {
       const loaderResult = object(r, 0)
       const storeState = { session: object(r, 0) }
-      // What @pyreon/store registers for a request (the transfer channel).
+      // What @pyreon/store puts into the request's store registry.
       const StorePage: ComponentFn = () => {
-        _provideTransfer('store', () => ({ collect: () => storeState }))
+        putStore('session', storeState.session)
         return h('main', null, 'hi')
       }
       const router = createRouter({
