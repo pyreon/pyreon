@@ -397,7 +397,7 @@ addStorePlugin((api) => {
 (provider: () => Map<string, unknown> | undefined) => void
 ```
 
-Install a store registry of your own. Not needed for SSR isolation: with `@pyreon/runtime-server` (and so `@pyreon/server` / `@pyreon/zero`) every request already gets its own registry, disposed when the request ends. Use it to scope stores to a context the renderer does not know about (a test harness, another renderer, a worker). The map the provider returns wins, also during a `@pyreon/runtime-server` render; where it returns `undefined` the store uses the renderer's request registry if a render is in progress, else the process default.
+Install a store registry of your own. Not needed for SSR isolation: with `@pyreon/runtime-server` (and so `@pyreon/server` / `@pyreon/zero`) every request already gets its own registry, disposed when the request ends. Use it to scope stores to a context the renderer does not know about (a test harness, another renderer, a worker). The map the provider returns wins, also during a `@pyreon/runtime-server` render; where it returns `undefined` the store uses the active request's registry, else the process default.
 
 **Example**
 
@@ -464,7 +464,7 @@ afterEach(() => resetAllStores()) // canonical test isolation
 - Forgetting it in test cleanup — THE store-test footgun: a store mutated in one test persists into the next, causing order-dependent failures that pass in isolation. `afterEach(() => resetAllStores())` is mandatory boilerplate
 - Expecting it to also clear registered plugins — `addStorePlugin` registrations are global and survive `resetAllStores()`. Stores re-created afterward still run the previously-registered plugins
 - Calling it mid-render in a live app — every component holding a destructured store keeps its orphaned instance while new hook calls build fresh ones; you get a split-brain UI. This is a test/SSR-isolation tool, not runtime state management
-- Relying on it for SSR request isolation instead of `setStoreRegistryProvider` — calling `resetAllStores()` per request is racy under concurrency (one request wipes stores belonging to a concurrent request mid-flight); use an AsyncLocalStorage-backed registry provider
+- Calling it per request for SSR isolation — it is racy under concurrency (one request wipes stores belonging to a concurrent request mid-flight) and unnecessary: with `@pyreon/runtime-server` (and so `@pyreon/server` / `@pyreon/zero`) every request already gets its own registry
 
 **See also:** `resetStore` · `setStoreRegistryProvider`
 
@@ -623,7 +623,7 @@ export const useCounter = defineStore('counter', () => {
 
 > **Singleton semantics:** Stores are singletons by ID — the setup function runs once. Calling the returned hook multiple times returns the same StoreApi instance. Use `resetStore(id)` or `resetAllStores()` to force re-creation.
 
-> **SSR state isolation:** Without `setStoreRegistryProvider()`, all concurrent SSR requests share one global store map. Call it once at server startup with an AsyncLocalStorage-backed provider.
+> **SSR state isolation:** Automatic: with `@pyreon/runtime-server` (and so `@pyreon/server` / `@pyreon/zero`) every request gets its own store registry, with nothing to call. `setStoreRegistryProvider()` is only for a context of your own (a test harness, another renderer); where its provider returns `undefined`, the store uses the request registry, then the process default. Outside a request (a browser, a script) there is one process-wide map.
 
 > **Action classification:** Only plain functions in the setup return become actions. Signals and computeds are classified by duck-typing (`.set` + `.peek` for signals, `.dispose` for computeds). Arrow functions assigned to variables are classified as actions.
 

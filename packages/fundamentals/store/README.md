@@ -215,8 +215,8 @@ ends, its stores are disposed.
 
 To scope stores to a context of your own (a test harness, another renderer, a
 map shared with code outside the render), install a provider. The map it
-returns wins; where it returns `undefined` the store uses the renderer's request
-registry during a render, else the process default:
+returns wins; where it returns `undefined` the store uses the active request's
+registry, else the process default:
 
 ```ts
 import { AsyncLocalStorage } from 'node:async_hooks'

@@ -1408,11 +1408,11 @@ describe('isolated registry tests', () => {
 
 ### Isolation is automatic on the server
 
-A server renders many requests at once in one process, so a single module-level registry would hand one visitor's store state to another. It does not: when `@pyreon/store` is loaded on a server, `@pyreon/runtime-server` installs a per-request registry backed by `AsyncLocalStorage`, and every render (`renderToString`, `renderToStream`, `runWithRequestContext`, and therefore `createHandler`, `createServer` and Zero) gets its own instance of every store. When the request ends, its stores are disposed: each store's `effectScope` is stopped and its plugin cleanups run. In a browser the module-level registry is used, because one process serves one user. You do not need to call anything for this. Code that runs outside a render (middleware, API routes, server actions, startup code) has no request registry and uses the process-wide one, so keep per-visitor state out of stores there; see [Server rendering and per-visitor data](/docs/ssr#server-rendering-and-per-visitor-data).
+A server renders many requests at once in one process, so a single module-level registry would hand one visitor's store state to another. It does not: when `@pyreon/store` is loaded on a server, `@pyreon/runtime-server` installs a per-request registry backed by `AsyncLocalStorage`, and every render (`renderToString`, `renderToStream`, `runWithRequestContext`, and therefore `createHandler`, `createServer` and Zero) gets its own instance of every store. When the request ends, its stores are disposed: each store's `effectScope` is stopped and its plugin cleanups run. In a browser the module-level registry is used, because one process serves one user. You do not need to call anything for this. Middleware, API routes and server actions served by `createHandler` or Zero run in a request scope of their own, so a store they read belongs to that request too; but the page render is a separate frame with its own registry, so a store is not a way to hand data from middleware to the page (use `ctx.locals`). Code that runs outside every request (startup code, a script) uses the process-wide registry, so keep per-visitor state out of stores there; see [Server rendering and per-visitor data](/docs/ssr#server-rendering-and-per-visitor-data).
 
 ### A custom provider: `setStoreRegistryProvider`
 
-You do not need a provider for SSR isolation. Install one to scope stores to a context of your own: a test harness, another renderer, or a map you share with code outside the render. The map your provider returns wins, also during a `@pyreon/runtime-server` render. Where it returns `undefined`, the store uses the renderer's request registry if a render is in progress, else the process-wide one. `configureStoreIsolation(setStoreRegistryProvider)` from `@pyreon/runtime-server` installs the renderer's own per-request registry, so it changes nothing; it is kept for code that still calls it.
+You do not need a provider for SSR isolation. Install one to scope stores to a context of your own: a test harness, another renderer, or a map you share with code outside the render. The map your provider returns wins, also during a `@pyreon/runtime-server` render. Where it returns `undefined`, the store uses the active request's registry, else the process-wide one. `configureStoreIsolation(setStoreRegistryProvider)` from `@pyreon/runtime-server` installs the renderer's own per-request registry, so it changes nothing; it is kept for code that still calls it.
 
 ```ts
 import { AsyncLocalStorage } from 'node:async_hooks'
@@ -1445,7 +1445,7 @@ function getRegistry(): Map<string, unknown> {
 }
 ```
 
-`requestRegistry()` asks the resolver `@pyreon/runtime-server` publishes on `globalThis` for the active request's map (`undefined` outside a render, and in a browser). It is asked on every access, so a request opened before the store module first loaded is isolated too.
+`requestRegistry()` asks the resolver `@pyreon/runtime-server` publishes on `globalThis` for the active request's map (`undefined` outside a request, and in a browser). It is asked on every access, so a request opened before the store module first loaded is isolated too.
 
 ### Keeping a store out of the page — `ssr: false`
 
@@ -1558,7 +1558,7 @@ The structured result returned by every store hook.
 
 Install a store registry of your own. Not needed for SSR isolation, which `@pyreon/runtime-server` provides per request.
 
-- **`fn`** (`() => Map<string, unknown> | undefined`) -- Function that returns the registry map for the current context. Called on every store access; the map it returns wins. Return `undefined` where you have no scope: the store then uses the renderer's request registry during a render, else the process-wide registry. Never return a fresh `Map` for "no scope".
+- **`fn`** (`() => Map<string, unknown> | undefined`) -- Function that returns the registry map for the current context. Called on every store access; the map it returns wins. Return `undefined` where you have no scope: the store then uses the active request's registry, else the process-wide registry. Never return a fresh `Map` for "no scope".
 
 ### `dehydrateStores(filter?)`
 

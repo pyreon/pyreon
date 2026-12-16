@@ -4003,7 +4003,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 const als = new AsyncLocalStorage<Map<string, unknown>>()
 setStoreRegistryProvider(() => als.getStore()) // undefined outside als.run
 // als.run(new Map(), () => renderToString(app))`,
-    notes: `Install a store registry of your own. Not needed for SSR isolation: with \`@pyreon/runtime-server\` (and so \`@pyreon/server\` / \`@pyreon/zero\`) every request already gets its own registry, disposed when the request ends. Use it to scope stores to a context the renderer does not know about (a test harness, another renderer, a worker). The map the provider returns wins, also during a \`@pyreon/runtime-server\` render; where it returns \`undefined\` the store uses the renderer's request registry if a render is in progress, else the process default. See also: defineStore.`,
+    notes: `Install a store registry of your own. Not needed for SSR isolation: with \`@pyreon/runtime-server\` (and so \`@pyreon/server\` / \`@pyreon/zero\`) every request already gets its own registry, disposed when the request ends. Use it to scope stores to a context the renderer does not know about (a test harness, another renderer, a worker). The map the provider returns wins, also during a \`@pyreon/runtime-server\` render; where it returns \`undefined\` the store uses the active request's registry, else the process default. See also: defineStore.`,
     mistakes: `- Returning a fresh map for "no scope" (\`() => als.getStore() ?? new Map()\`) — that map is thrown away after the call, so a store written there is silently lost on the next read. Return \`undefined\`
 - Calling it to get per-request isolation with \`@pyreon/runtime-server\` — that is automatic; a custom provider replaces it wherever the provider returns a map
 - Restoring the default in a test with \`setStoreRegistryProvider(() => new Map())\` — that is a throwaway map per call; restore with \`setStoreRegistryProvider(() => undefined)\``,
@@ -4026,7 +4026,7 @@ setStoreRegistryProvider(() => als.getStore()) // undefined outside als.run
     mistakes: `- Forgetting it in test cleanup — THE store-test footgun: a store mutated in one test persists into the next, causing order-dependent failures that pass in isolation. \`afterEach(() => resetAllStores())\` is mandatory boilerplate
 - Expecting it to also clear registered plugins — \`addStorePlugin\` registrations are global and survive \`resetAllStores()\`. Stores re-created afterward still run the previously-registered plugins
 - Calling it mid-render in a live app — every component holding a destructured store keeps its orphaned instance while new hook calls build fresh ones; you get a split-brain UI. This is a test/SSR-isolation tool, not runtime state management
-- Relying on it for SSR request isolation instead of \`setStoreRegistryProvider\` — calling \`resetAllStores()\` per request is racy under concurrency (one request wipes stores belonging to a concurrent request mid-flight); use an AsyncLocalStorage-backed registry provider`,
+- Calling it per request for SSR isolation — it is racy under concurrency (one request wipes stores belonging to a concurrent request mid-flight) and unnecessary: with \`@pyreon/runtime-server\` (and so \`@pyreon/server\` / \`@pyreon/zero\`) every request already gets its own registry`,
   },
 
   'store/dehydrateStores': {
