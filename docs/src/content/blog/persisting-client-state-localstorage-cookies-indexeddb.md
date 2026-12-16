@@ -99,24 +99,19 @@ Each hook returns a signal: read it by calling (`density()`), write it with `.se
 
 On the server there is no `localStorage`, `sessionStorage` or IndexedDB. Those hooks render their **default value**, and the browser swaps in the stored value after hydration. For a density class, a brief change is acceptable. For layout, it is a visible jump: the server renders an open sidebar, the client reads "closed" and collapses it.
 
-Cookies are the fix, and they need one line of server setup: tell `useCookie` where the request's cookies are. The simple form, `setCookieSource(request.headers.get('cookie') ?? '')`, stores a string in a **single module-level slot**. On a server that renders requests concurrently, request B can overwrite it while request A is still rendering, and A's page renders with B's cookies. Pass an accessor bound to the current request instead. In a server entry that renders with `renderToString`:
+Cookies are the fix. Under `@pyreon/server`'s `createHandler` and `@pyreon/zero` they need no server setup: on the server, `useCookie` reads the `Cookie` header of the request being rendered, from the request's async context, so concurrent requests each read their own. A server entry that renders with `renderToString` directly passes the request to the render's context:
 
 ```tsx
 // entry-server.tsx
-import { AsyncLocalStorage } from 'node:async_hooks'
-import { renderToString } from '@pyreon/runtime-server'
-import { setCookieSource } from '@pyreon/storage'
+import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
 import { App } from './App'
 
-const requestCookies = new AsyncLocalStorage<string>()
-setCookieSource(() => requestCookies.getStore() ?? '')
-
 export function render(request: Request): Promise<string> {
-  return requestCookies.run(request.headers.get('cookie') ?? '', () => renderToString(<App />))
+  return runWithRequestContext(() => renderToString(<App />), { request })
 }
 ```
 
-`AsyncLocalStorage` keeps one value per request across every `await` in the render, so each request reads its own cookies. Without any cookie source, `useCookie` renders its default on the server and you are back to the post-hydration jump.
+Without a current request, `useCookie` renders its default on the server and you are back to the post-hydration jump. A page that reads a cookie on the server depends on the visitor, so it is never stored by ISR or a shared cache: keep cookie-driven rendering to pages that are per-visitor anyway.
 
 Two smaller SSR rules: a value that only exists in `localStorage` can never be in server HTML, so do not try to "fix" the jump by reading it earlier; and if a preference needs to be both fast on the client and right on the server, keep it in a cookie and skip the `localStorage` copy.
 
@@ -141,7 +136,7 @@ Only `localStorage` does: the browser fires a `storage` event in other tabs, and
 | Mistake | Symptom |
 | --- | --- |
 | A layout preference in `localStorage` with SSR | The page renders one layout, then jumps after hydration. |
-| `setCookieSource('…string…')` on a concurrent server | Rare pages rendered with another visitor's cookie values. |
+| A cookie value kept in your own module variable per request | Rare pages rendered with another visitor's cookie values. |
 | Appending to an IndexedDB list before `ready()` | Previously saved items disappear. |
 | `maxAge: 86_400_000` meant as one day in milliseconds | A cookie that lives for about 2.7 years (the value is in seconds). |
 | No `onError` | Settings silently reset after reload when storage is full or blocked. |

@@ -86,7 +86,7 @@
     "@pyreon/vitest-config": "workspace:*",
     "@pyreon/zero-content": "workspace:*",
     "@vitest/browser-playwright": "^5.1.0",
-    "axios": "^1.21.1",
+    "axios": "^1.22.0",
     "happy-dom": "^21.0.4",
     "ky": "^2.2.0",
     "oxc-parser": "^0.159.0",

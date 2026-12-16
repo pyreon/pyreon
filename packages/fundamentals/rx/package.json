@@ -39,7 +39,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint .",
-    "bench": "NODE_ENV=production bun bench/rx-bench.ts"
+    "bench": "bun ../../../scripts/bench/folded.ts bench/rx-bench.ts"
   },
   "peerDependencies": {
     "@pyreon/reactivity": "workspace:^",
@@ -57,7 +57,7 @@
     "@pyreon/typescript": "workspace:^",
     "@pyreon/vitest-config": "workspace:*",
     "rxjs": "^7.8.2",
-    "solid-js": "^1.9.19"
+    "solid-js-2": "npm:solid-js@2.0.3"
   },
   "engines": {
     "node": ">=22"

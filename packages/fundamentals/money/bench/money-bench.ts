@@ -94,7 +94,6 @@ const EXPECTED = { addTwo: '20.00', times3: '59.97', vat: '24.19', split3: ['33.
 
 await runRivalBench<Id>({
   title: '@pyreon/money vs dinero.js v2, currency.js and big.js',
-  file: import.meta.path,
   pyreon: 'pyreon',
   arms: ARMS,
   sink: () => sink,

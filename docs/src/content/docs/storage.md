@@ -17,7 +17,7 @@ Five backends share one API shape, so you can swap persistence strategy by chang
 | ------------------- | ---------------- | --------------- | -------------- | ------------ |
 | `useStorage`        | `localStorage`   | reloads + tabs  | ✅ yes          | no (default) |
 | `useSessionStorage` | `sessionStorage` | reloads (per-tab) | ❌ no         | no (default) |
-| `useCookie`         | cookies          | configurable expiry | ❌ no      | ✅ via `setCookieSource` |
+| `useCookie`         | cookies          | configurable expiry | ❌ no      | ✅ the current request's |
 | `useIndexedDB`      | IndexedDB        | reloads + tabs (large data) | ❌ no | no (default) |
 | `useMemoryStorage`  | in-memory `Map`  | nothing (ephemeral) | ❌ no      | ✅ safe fallback |
 
@@ -224,38 +224,50 @@ The browser default for `sameSite` has tightened across vendors. Choose delibera
 Cookies are sent on every request to their `path`/`domain`, so keep them small — server-readable preference flags, locale, theme. For large client-side data, reach for `useIndexedDB`.
 :::
 
-#### SSR support — `setCookieSource()`
+#### SSR support
 
-On the server there is no `document.cookie`. Tell `useCookie` where to read by passing the request's raw `Cookie` header to `setCookieSource()` at the top of your request handler — then SSR renders with the user's actual cookie state instead of the default.
+On the server there is no `document.cookie`. `useCookie` reads the `Cookie` header of the request being rendered instead, with no setup, under `@pyreon/server`'s `createHandler` and `@pyreon/zero`: the page renders with the visitor's actual cookie state, and the browser hydrates from the same cookies.
 
 ```tsx
-import { setCookieSource, useCookie } from '@pyreon/storage'
-import { renderToString } from '@pyreon/runtime-server'
+import { useCookie } from '@pyreon/storage'
 
-// In your SSR request handler:
-setCookieSource(request.headers.get('cookie') ?? '')
-
-// Now useCookie reads from the request header on the server.
-const html = await renderToString(<App />)
+function LocaleBadge() {
+  const locale = useCookie('locale', 'en') // this visitor's cookie, on the server too
+  return <span>{locale()}</span>
+}
 ```
 
-In the browser `useCookie` reads `document.cookie` directly; the source set by `setCookieSource` is only consulted on the server.
+Each request reads its own header from the request's async context, so concurrent requests never see each other's cookies.
 
-`setCookieSource` also accepts an **accessor** `() => string` (evaluated lazily at each cookie read) or `null` to clear. The accessor is the concurrency-safe form — see the warning below.
+:::warning[A page that reads a cookie on the server is per-visitor]
+Its HTML depends on what the visitor sent, including sending no cookie at all. So the response grants no shared-cache permission (`Cache-Control: private`, every CDN header removed), and ISR neither stores nor serves it: every visitor gets a fresh render. Pages that read no cookie are cached as before. If a page should stay cached, read the cookie on the client only (in `onMount`) or move the visitor-specific part into a small client island.
+:::
+
+A custom server that renders without `createHandler` passes the request to the render's context, and every `useCookie` inside reads it:
+
+```tsx
+import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
+
+const html = await runWithRequestContext(() => renderToString(<App />), { request })
+```
+
+`currentRequest()` from `@pyreon/server` returns that same request (or `undefined` outside one) for your own server code; reading it during a page render also makes the page per-visitor.
+
+##### `setCookieSource(accessor)` — a custom host's own context
+
+If your server keeps the request in its own context (its own `AsyncLocalStorage`), give `useCookie` an accessor once at startup. It runs at each cookie read and must return the CURRENT request's header; it takes precedence over the request context. `null` clears it.
 
 ```ts
-// Concurrency-safe: read the current request's cookies out of your per-request
-// context (e.g. the AsyncLocalStorage that `runWithRequestContext` maintains).
-setCookieSource(() => currentRequest().headers.get('cookie') ?? '')
+import { setCookieSource } from '@pyreon/storage'
+
+setCookieSource(() => requestStore.getStore()?.headers.get('cookie') ?? '')
 ```
 
-:::warning[Set the cookie source before SSR render]
-If you skip `setCookieSource`, `useCookie` falls back to its `defaultValue` on every server render — the page hydrates correctly on the client, but flashes the default first (wrong locale/theme on first paint). Call `setCookieSource(request.headers.get('cookie') ?? '')` before `renderToString`.
+:::danger[`setCookieSource(string)` is refused]
+Before 0.57 this page told you to call `setCookieSource(request.headers.get('cookie') ?? '')` at the top of each request. That wrote ONE module-wide slot: with concurrent requests, a render that resumed after an await (a loader, an async component) read whichever visitor's header was written last, so one visitor's page could render another visitor's cookie values (session ids, preferences). Passing a string now throws. Delete the call under `createHandler` / zero; on a custom server use `runWithRequestContext(fn, { request })` or an accessor.
 :::
 
-:::warning[The cookie source is a single module-level slot]
-A bare STRING source is shared across concurrent requests — safe only when rendering is serialized per process. On a server handling **concurrent** requests, pass an **accessor** bound to your per-request context so each request resolves its own cookies. Re-call `setCookieSource` after any operation that should change the cookie set (login, redirect) so later loaders see the new value.
-:::
+`HttpOnly` cookies are readable on the server but not in the browser, so reading one in a component makes the server HTML and the hydrating client disagree. Read them in a loader or middleware instead.
 
 ### `useIndexedDB()` — large data
 
@@ -488,7 +500,7 @@ const theme = useStorage('theme', 'light')
 // SSR HTML: <strong>light</strong>
 ```
 
-**`useCookie` is the exception** — it reads from the request via `setCookieSource(request.headers.get('cookie'))`, so the SSR markup reflects the client's *actual* cookie state.
+**`useCookie` is the exception** — on the server it reads the current request's `Cookie` header, so the SSR markup reflects the client's *actual* cookie state (and the page is per-visitor, never ISR-cached).
 
 **On client hydration**, browser-backed signals re-read the real stored value and patch the DOM if it differs from the SSR default. A user with `localStorage.theme = 'dark'` may see a brief `light → dark` flash. For preferences that change rendering critically (theme, language), mirror the choice into a cookie so SSR reads the right value on first paint — no flash:
 
@@ -496,7 +508,7 @@ const theme = useStorage('theme', 'light')
 // Companion cookie writes alongside the localStorage signal.
 const themeCookie = useCookie('theme', 'light', { maxAge: 60 * 60 * 24 * 365 })
 const theme = useStorage('theme', themeCookie())
-// SSR reads the cookie (via setCookieSource) → renders the right theme on first paint.
+// SSR reads the request's cookie → renders the right theme on first paint.
 // Client hydrates with the matching localStorage value → no flash.
 ```
 
@@ -576,7 +588,7 @@ On iOS and Android (PMTC), the `useStorage` family lowers to the native storage 
 | Export                            | Signature                                                                                                  | Description                                              |
 | --------------------------------- | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
 | `createStorage(backend, name?)`   | `(backend: StorageBackend, backendName?: string) => <T>(key, default, options?) => StorageSignal<T>`        | Build a custom-backend hook with the `useStorage` shape. |
-| `setCookieSource(cookieHeader)`   | `(cookieHeader: string) => void`                                                                            | Tell `useCookie` the raw request `Cookie` header for SSR.|
+| `setCookieSource(accessor)`       | `(source: (() => string \| null \| undefined) \| null) => void`                                            | Custom hosts: an accessor returning the CURRENT request's `Cookie` header. |
 
 ### Utilities
 

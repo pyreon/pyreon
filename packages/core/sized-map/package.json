@@ -39,6 +39,8 @@
     "native/kotlin"
   ],
   "scripts": {
+    "bench": "NODE_ENV=production bun bench/sized-map-rivals.ts",
+    "bench:v8": "NODE_ENV=production bun build bench/sized-map-rivals.ts --target=node --outfile=node_modules/.bench/sized-map-rivals.mjs && NODE_ENV=production node node_modules/.bench/sized-map-rivals.mjs",
     "build": "vl_rolldown_build",
     "lint": "oxlint .",
     "test": "vitest run",
@@ -50,6 +52,9 @@
     "@pyreon/native-compiler": "workspace:*",
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
+    "lru-cache": "^11.5.4",
+    "mnemonist": "^0.40.8",
+    "quick-lru": "^8.0.0",
     "vitest": "^5.1.0"
   },
   "engines": {

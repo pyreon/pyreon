@@ -51,13 +51,15 @@ export interface HandlerScope {
 /** What the renderer installs. */
 export interface RequestScopeImpl {
   /** Open a handler scope for `request`, or join the active one opened for the same `Request`. */
-  openHandler(request: object): HandlerScope
+  openHandler(request: Request): HandlerScope
   /** One more hold on the ACTIVE handler scope, or `undefined` outside one. */
   holdActive(): HandlerScope | undefined
   /** Mark the active request (handler or render frame) per-visitor. */
   markPerVisitor(): void
   /** Whether the active request is per-visitor. */
   perVisitor(): boolean
+  /** The active request's `Request` (see {@link _currentRequest}). */
+  currentRequest(): Request | undefined
   /** Run `fn` outside every request: no handler or render frame, no styler bag. */
   outside<T>(fn: () => T): T
 }
@@ -88,7 +90,7 @@ export function _setRequestScopeImpl(next: RequestScopeImpl): void {
  * action's re-render) gets its own scope. The caller must `finish` or
  * `release` it exactly once.
  */
-export function _openHandlerScope(request: object): HandlerScope {
+export function _openHandlerScope(request: Request): HandlerScope {
   const impl = getImpl()
   if (impl !== undefined) return impl.openHandler(request)
 
@@ -130,6 +132,49 @@ export function _markPerVisitor(): void {
 /** Whether the active request is per-visitor (see {@link _markPerVisitor}). */
 export function _requestPerVisitor(): boolean {
   return getImpl()?.perVisitor() === true
+}
+
+/**
+ * The incoming `Request` of the active server request, or `undefined` outside
+ * one (a browser, a script, an SSG build, a bare `renderToString` with no
+ * request). A handler frame knows the `Request` it serves; a render frame
+ * inherits it from the frame it opens in, or takes it from
+ * `runWithRequestContext(fn, { request })`.
+ *
+ * Read during a page render, it marks the request per-visitor
+ * ({@link _markPerVisitor}): whatever the render reads from the request
+ * (cookies, `Authorization`, any header) can vary by visitor, so the response
+ * grants no shared-cache permission and ISR neither stores nor serves it.
+ * Middleware, API routes and actions (a handler frame) answer their own
+ * request and are not marked by reading it.
+ *
+ * `@pyreon/server` exports it as `currentRequest`; client-safe packages that
+ * cannot import this module (`@pyreon/storage`) read it through
+ * `globalThis.__PYREON_CURRENT_REQUEST__`, which the renderer publishes.
+ */
+export function _currentRequest(): Request | undefined {
+  return getImpl()?.currentRequest()
+}
+
+/**
+ * Load a module OUTSIDE the active request: `load()` (a dynamic `import()`)
+ * runs with no request frame active, so whatever the module does while it
+ * first evaluates (a top-level `registerErrorHandler`, `setSSRThemeDefault`,
+ * any startup registration) belongs to the process, not to the request that
+ * happened to load it. On Node a module first imported during a request
+ * evaluates inside that request's async context, so without this a lazily
+ * loaded route module's startup code was tied to the first request that
+ * reached it. The caller's own `await` resumes in its request as before.
+ *
+ * Every framework point that first loads app modules while serving calls it:
+ * the router's lazy route components, server islands, OG images, server
+ * actions, zero's route warm-up. Client-safe packages reach it through
+ * `globalThis.__PYREON_LOAD_OUTSIDE_REQUEST__`.
+ */
+export function _loadOutsideRequest<T>(load: () => Promise<T>): Promise<T> {
+  const impl = getImpl()
+
+  return impl === undefined ? load() : impl.outside(load)
 }
 
 /**

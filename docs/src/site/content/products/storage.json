@@ -86,7 +86,7 @@
    },
    {
     "name": "`useCookie`",
-    "text": "`maxAge`, `sameSite`, `secure`, and SSR reads through `setCookieSource`."
+    "text": "`maxAge`, `sameSite`, `secure`, and SSR reads of the current request's cookies."
    },
    {
     "name": "`useIndexedDB`",
@@ -168,7 +168,7 @@
   },
   {
    "title": "Concurrent SSR needs an accessor",
-   "text": "Pass `setCookieSource` a function that reads the current request, and render inside `renderToString` or `runWithRequestContext`, which isolate the cached signals per request. A plain string is one shared slot."
+   "text": "Under `createHandler` or zero, `useCookie` reads the Cookie header of the request being rendered, and each request has its own cached signals; a custom server passes the request to `runWithRequestContext(fn, { request })`. A page that reads a cookie on the server is never ISR-cached."
   },
   {
    "title": "One key, one set of options",
@@ -267,7 +267,7 @@
   {
    "title": "A theme with no flash, on a busy server",
    "text": "The cookie decides the server render, localStorage keeps other tabs in step, and concurrent requests each read their own cookie.",
-   "code": "import { runWithRequestContext } from '@pyreon/runtime-server'\nimport { setCookieSource, useCookie, useStorage } from '@pyreon/storage'\nimport { AsyncLocalStorage } from 'node:async_hooks'\n\n// server: each concurrent request reads its own Cookie header.\n// runWithRequestContext (renderToString does the same) isolates the signal registry per request.\nconst current = new AsyncLocalStorage<Request>()\nsetCookieSource(() => current.getStore()?.headers.get('cookie') ?? '')\n\nconst handle = <T>(req: Request, render: () => Promise<T>) =>\n  current.run(req, () => runWithRequestContext(render))\n\n// shared: the cookie decides the first paint; localStorage mirrors it for fast reads and other tabs\nfunction useTheme() {\n  const cookie = useCookie<'light' | 'dark'>('theme', 'light', { maxAge: 60 * 60 * 24 * 365, sameSite: 'lax' })\n  const local = useStorage('theme', cookie())\n  const set = (next: 'light' | 'dark') => {\n    local.set(next)\n    cookie.set(next)\n  }\n  return { theme: local, set }\n}"
+   "code": "import { runWithRequestContext } from '@pyreon/runtime-server'\nimport { useCookie, useStorage } from '@pyreon/storage'\n\n// server: under createHandler or zero, useCookie reads the Cookie header of the\n// request being rendered; concurrent requests each read their own. A custom\n// server passes the request to the render's context:\nconst handle = <T>(req: Request, render: () => Promise<T>) => runWithRequestContext(render, { request: req })\n\n// shared: the cookie decides the first paint; localStorage mirrors it for fast reads and other tabs\nfunction useTheme() {\n  const cookie = useCookie<'light' | 'dark'>('theme', 'light', { maxAge: 60 * 60 * 24 * 365, sameSite: 'lax' })\n  const local = useStorage('theme', cookie())\n  const set = (next: 'light' | 'dark') => {\n    local.set(next)\n    cookie.set(next)\n  }\n  return { theme: local, set }\n}"
   },
   {
    "title": "Reshape stored data without losing it",

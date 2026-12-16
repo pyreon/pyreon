@@ -216,7 +216,7 @@
   "rival": "vs Solid modular-forms, React Hook Form, Formik, vee-validate (Vue), Felte (Svelte), TanStack Form · real Chromium",
   "run": "overnight run, one run",
   "h": "Fastest of seven form libraries on all four timed operations.",
-  "p": "One 12-field form, one shared Zod schema, each library written the way its own docs recommend, inside its own framework. The closest rival is Solid's modular-forms, which also keeps the lightest heap.",
+  "p": "One 12-field form, one shared Zod schema, each library written the way its own docs recommend, inside its own framework. The closest rival is Solid's modular-forms, which also keeps the lightest heap. The operations are ones where updating a single field pays off, so read them as that, not as every form. The headless row compares unequal work: TanStack also updates field meta and validates on each write.",
   "rows": [
    {
     "op": "mount 12 fields",

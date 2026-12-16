@@ -7,18 +7,22 @@
 
 import { signal } from '@pyreon/reactivity'
 import type { I18nRoutingConfig } from './i18n-routing'
+import { requestScopedSignal } from './request-signal'
+
+/** The process-wide locale: the default every request starts from. */
+const defaultLocale = signal('en')
 
 /**
- * Current locale signal — set by `setLocale()` on the client, and to the
- * default locale when the routes module registers the i18n config.
+ * Current locale signal — set by `setLocale()`, and to the default locale
+ * when the routes module registers the i18n config.
  *
  * Only the fallback of `useLocale()`: with `zero({ i18n })` the locale comes
- * from the URL's locale prefix, the same answer on the server (every request
- * its own URL, so concurrent renders cannot see each other's locale) and on
- * the hydrating client. Reading this signal on the server is racy across
- * concurrent requests; use `useLocale()`.
+ * from the URL's locale prefix, the same answer on the server and on the
+ * hydrating client. Per request on the server: a `setLocale()` /
+ * `localeSignal.set()` during a server request changes that request's locale
+ * only, starting from the registered default (#5069).
  */
-export const localeSignal = signal('en')
+export const localeSignal = requestScopedSignal('locale', defaultLocale)
 
 let _i18nConfig: I18nRoutingConfig | undefined
 
@@ -30,7 +34,9 @@ let _i18nConfig: I18nRoutingConfig | undefined
  */
 export function _registerI18nConfig(config: I18nRoutingConfig | undefined): void {
   _i18nConfig = config
-  if (config) localeSignal.set(config.defaultLocale)
+  // The process default, never a request's: the routes module can first load
+  // during a request (a lazy server chunk), and the default is every request's.
+  if (config) defaultLocale.set(config.defaultLocale)
 }
 
 /** The config `_registerI18nConfig` recorded, or `undefined` when i18n is off. */

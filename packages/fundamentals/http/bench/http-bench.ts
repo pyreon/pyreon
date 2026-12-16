@@ -235,10 +235,10 @@ interface OpSpec {
 }
 
 const OPS: Record<string, OpSpec> = {
-  'GET → decoded JSON': {
-    note: 'the headline row — full idiomatic request + body decode per lib',
+  'GET → decoded JSON (library defaults)': {
+    note: 'the headline request with each client at its OUT-OF-THE-BOX config — pyreon (30 s) and ky (10 s) pay their default timeout wiring, which every other row turns off; ofetch/redaxios/axios have no default timeout. bare = plain fetch, no timeout.',
     make: () => {
-      const c = makeClients()
+      const c = makeDefaultClients()
       return {
         pyreon: async () => {
           const d = (await c.pyreon.get('users/1').json()) as { id: number }
@@ -249,7 +249,7 @@ const OPS: Record<string, OpSpec> = {
           sink += d.id
         },
         ofetch: async () => {
-          const d = (await c.ofetch<{ id: number }>('/users/1'))
+          const d = await c.ofetch<{ id: number }>('/users/1')
           sink += d.id
         },
         redaxios: async () => {
@@ -272,10 +272,10 @@ const OPS: Record<string, OpSpec> = {
       }
     },
   },
-  'GET → decoded JSON (library defaults)': {
-    note: 'the headline request with each client at its OUT-OF-THE-BOX config — pyreon (30 s) and ky (10 s) pay their default timeout wiring, which every other row turns off; ofetch/redaxios/axios have no default timeout. bare = plain fetch, no timeout.',
+  'GET → decoded JSON': {
+    note: 'the headline row — full idiomatic request + body decode per lib',
     make: () => {
-      const c = makeDefaultClients()
+      const c = makeClients()
       return {
         pyreon: async () => {
           const d = (await c.pyreon.get('users/1').json()) as { id: number }
@@ -286,7 +286,7 @@ const OPS: Record<string, OpSpec> = {
           sink += d.id
         },
         ofetch: async () => {
-          const d = await c.ofetch<{ id: number }>('/users/1')
+          const d = (await c.ofetch<{ id: number }>('/users/1'))
           sink += d.id
         },
         redaxios: async () => {
