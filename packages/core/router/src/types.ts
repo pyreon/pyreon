@@ -268,6 +268,7 @@ export function _pendingSearchValidators(
 // ─── Navigation guard ─────────────────────────────────────────────────────────
 
 export type NavigationGuardResult = boolean | string | undefined
+
 /**
  * A route guard (`beforeEnter`, `beforeEach`). Returns `true` / `undefined`
  * to allow, `false` to cancel, or a path to redirect.
@@ -935,6 +936,13 @@ export interface RouterInstance extends Router {
   _scrollPositions: Map<string, number>
   _scrollBehavior: RouterOptions['scrollBehavior']
   _onError: RouterOptions['onError']
+  /**
+   * Report a navigation the framework started and nobody awaits (a link
+   * click, a locale switch, a form's revalidate): `onError`, else the
+   * console; once per error. A rejected `push()` from such a caller goes
+   * here, never to an unhandled rejection.
+   */
+  _reportFailure: (error: unknown, path: string) => void
   _linkConfig: LinkConfig | undefined
   _maxCacheSize: number
   /**
@@ -973,7 +981,7 @@ export interface RouterInstance extends Router {
   /** Reload the document once for a stale chunk (per-tab belt); `false` when it already did. */
   _reloadForStaleChunk: (path: string) => boolean
   /** Why the initial navigation failed, if it did (RouterView shows an error state). */
-  _initialError: () => { error: unknown } | null
+  _initialError: Signal<{ error: unknown } | null>
   /** AbortController for the in-flight loader batch — aborted when a newer navigation starts */
   _abortController: AbortController | null
   /** Registered navigation blockers */
@@ -1005,7 +1013,7 @@ export interface RouterInstance extends Router {
    * cancelled / redirected it on the server. `RouterView` renders nothing
    * while it is set, so a guarded deep link never shows its content first.
    */
-  _initialGate: () => boolean
+  _initialGate: Signal<boolean>
   /** Resolves the isReady() promise after initial navigation completes */
   _readyResolve: (() => void) | null
   /** The isReady() promise instance */

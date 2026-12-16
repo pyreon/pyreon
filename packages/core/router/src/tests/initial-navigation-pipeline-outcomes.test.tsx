@@ -51,8 +51,8 @@ describe('initial navigation — route middleware outcomes (client)', () => {
     expect(el.querySelector('#admin')).toBeNull()
   })
 
-  it('middleware that THROWS on the client cancels and warns, naming the stage', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  it('middleware that THROWS on the client cancels, reports once and shows the error state', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
       const router = createRouter({
         routes: withMiddleware(() => {
@@ -65,11 +65,11 @@ describe('initial navigation — route middleware outcomes (client)', () => {
       await tick()
       expect(internals(router)._initialGate()).toBe(true)
       expect(el.querySelector('#admin')).toBeNull()
-      expect(warn.mock.calls.some((c) => String(c[0]).includes('Route middleware threw on the initial navigation'))).toBe(
-        true,
-      )
+      expect(internals(router)._initialError()).not.toBeNull()
+      const reports = error.mock.calls.filter((c) => String(c[0]).includes('threw on the navigation to'))
+      expect(reports).toHaveLength(1)
     } finally {
-      warn.mockRestore()
+      error.mockRestore()
     }
   })
 
@@ -112,8 +112,8 @@ describe('initial navigation — guard outcomes (client)', () => {
     expect(internals(router)._initialGate()).toBe(false)
   })
 
-  it('a guard that THROWS on the client cancels and warns', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  it('a guard that THROWS on the client cancels, reports once and shows the error state', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
       const router = createRouter({
         url: '/admin',
@@ -128,11 +128,11 @@ describe('initial navigation — guard outcomes (client)', () => {
       await tick()
       expect(internals(router)._initialGate()).toBe(true)
       expect(el.querySelector('#admin')).toBeNull()
-      expect(warn.mock.calls.some((c) => String(c[0]).includes('Navigation guard threw on the initial navigation'))).toBe(
-        true,
-      )
+      expect(internals(router)._initialError()).not.toBeNull()
+      const reports = error.mock.calls.filter((c) => String(c[0]).includes('threw on the navigation to'))
+      expect(reports).toHaveLength(1)
     } finally {
-      warn.mockRestore()
+      error.mockRestore()
     }
   })
 

@@ -2828,15 +2828,15 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
     // #5130: a revalidate() the server answered without the route's data.
     pattern: /\[Pyreon Router\] (?:revalidate\(\) of "([^"\n]*)": the server answered HTTP (\d*)|The server refused the data of "([^"\n]*)" on revalidate\(\))/,
     diagnose: (m) => ({
-      cause: `\`router.revalidate()\` of ${m[1] || m[3] || 'the route on screen'} was answered ${m[2] ? `HTTP ${m[2]}` : 'with a refusal'} by the data endpoint (a guard denied it, after a logout say, or a guard, middleware or loader failed), so the data on screen is no longer vouched for. The router reloads the page once so the server answers it as on a full page load; when it cannot (a hash or memory router, or the same URL was already reloaded within a minute) the route shows its error state.`,
+      cause: `\`router.revalidate()\` of ${m[1] || m[3] || 'the route on screen'} was answered ${m[2] ? `HTTP ${m[2]}` : 'with a refusal'} by the data endpoint without the route's data: a guard or middleware denied it (after a logout, say) or failed, or a page (a sign-in page, an SPA fallback) answered instead. The data on screen is no longer vouched for. (A loader failure, a proxy's 5xx page or a network failure keeps the data: revalidate() rejects and onError hears of it.) The router reloads the page once so the server answers it as on a full page load; when it cannot (a hash or memory router, or the same URL was already reloaded within a minute) the route shows its error state.`,
       fix: 'Expected after a logout. To land somewhere better than the error state, make the server guard redirect (return "/login") instead of returning false, or navigate away yourself after the logout action.',
     }),
   },
   {
-    // #5130: a RouterLink navigation rejected and no onError was passed.
+    // #5130: a navigation nobody awaited (or a revalidate) failed and no onError was passed.
     pattern: /\[Pyreon Router\] The navigation to "([^"\n]*)" failed\. Pass `onError`/,
     diagnose: (m) => ({
-      cause: `A <RouterLink> navigation to ${m[1] || 'a route'} failed (its server-data request answered an error status or the network was down, or a route middleware threw), and the router has no \`onError\` to report it to.`,
+      cause: `A navigation to ${m[1] || 'a route'} that nobody awaited failed (a <RouterLink> or zero <Link> click, a locale switch, a <Form> redirect or revalidate, or a revalidate(): its server-data request answered an error status or the network was down), and the router has no \`onError\` to report it to.`,
       fix: 'Pass `onError` to createRouter to report navigation failures (an error tracker, a toast). The route on screen stays; the navigation did not commit.',
       fixCode: "createRouter({ routes, onError: (error, to) => reportError(error, { path: to.path }) })",
     }),

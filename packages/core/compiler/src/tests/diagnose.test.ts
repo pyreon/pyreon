@@ -790,7 +790,7 @@ describe('diagnoseError — router guard throws and refused data (#5103, #5130)'
 
   it('explains a refused revalidate, with or without the status', () => {
     const a = diagnoseError(
-      '[Pyreon Router] revalidate() of "/dash": the server answered HTTP 403 instead of the route\'s data (its guards refused it).',
+      '[Pyreon Router] revalidate() of "/dash": the server answered HTTP 403 without the route\'s data (its guards or middleware refused it, or a page answered instead), so the data on screen is no longer shown.',
     )
     expect(a?.cause).toContain('/dash')
     expect(a?.cause).toContain('HTTP 403')

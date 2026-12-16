@@ -7,13 +7,15 @@
  *    of it and the browser logged an unhandled rejection. Now the failure
  *    reaches `onError` (the dev console without one), never an unhandled
  *    rejection.
- * 2. A `revalidate()` the server refuses (a guard denial, 403/404, or an
- *    error answer, 5xx: after a logout, say) used to be cancelled and leave
+ * 2. A `revalidate()` the server refuses (a guard denial, 403/404, or a
+ *    500 that is not a loader failure: after a logout, say) used to be cancelled and leave
  *    the earlier, now unauthorised data on screen. It now loads the page as a
  *    document (a reload of the URL on screen), so the server answers it as on
  *    a full page load. A second refusal for the same URL within a minute
  *    (the reload came back to an app that revalidates straight away) does not
- *    reload again: the route is replaced by its error state.
+ *    reload again: the route is replaced by its error state. The other
+ *    refusals, and the answers that keep the data (a loader failure, a
+ *    proxy's 5xx page, the network), are in `revalidate-answers.test.tsx`.
  *
  * The same flow against zero's real data endpoint (logout, then revalidate,
  * with a server guard that returns false, redirects and throws) is in zero's

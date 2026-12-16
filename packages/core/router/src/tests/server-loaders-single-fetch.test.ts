@@ -563,10 +563,11 @@ describe('fetchServerLoaderData — the document-load funnel refuses loops and o
     expect(res.outcome).toMatch(/already on screen/)
   })
 
-  test('a revalidate of the page on screen answered { document: true } fails into the boundary, no reload', async () => {
+  test('a revalidate of the page on screen answered { document: true } loads no other URL (the refusal reloads it, #5143)', async () => {
     const res = await at('/dash', undefined, (r) => r.revalidate(), refused)
     expect(res.assigned).toEqual([])
-    expect(res.outcome).toMatch(/already on screen/)
+    // A refusal, not a failure: revalidate() resolves (revalidate-answers.test.tsx).
+    expect(res.outcome).toBeUndefined()
   })
 
   for (const [label, url, base] of [
