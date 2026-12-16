@@ -10,6 +10,7 @@ export { featureTableFeatures } from './table-features'
 export type {
   Feature,
   FeatureConfig,
+  FeatureErrorResponse,
   FeatureFormOptions,
   FeatureFormState,
   FeatureTableOptions,

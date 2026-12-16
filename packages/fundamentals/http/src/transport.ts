@@ -4,7 +4,8 @@
  * Its one job beyond calling `fetch` is normalising the rejection channel:
  * `fetch` rejects with a bare `TypeError` for a network failure and a
  * `DOMException{name:'AbortError'}` for cancellation, and those two must not
- * be conflated (see `errors.ts`).
+ * be conflated (see `errors.ts`). Any other rejection is the error of the
+ * fetch implementation itself and passes through unchanged.
  */
 
 import { AbortError, NetworkError, abortErrorFor, isAbortError } from './errors'
@@ -79,6 +80,7 @@ export function createFetchTransport(fetchImpl?: typeof fetch): Transport {
         res._wiredRaw = raw
         res._wiredSignal = request.signal
       }
+
       return res
     } catch (cause) {
       // `fetch` rejects with the signal's REASON, which need not be abort-shaped
@@ -86,10 +88,20 @@ export function createFetchTransport(fetchImpl?: typeof fetch): Transport {
       // the signal, so neither is ever reported as a network failure.
       if (request.signal?.aborted) throw abortErrorFor(request.signal, request)
       if (isAbortError(cause)) throw new AbortError(request)
-      throw new NetworkError(cause, request)
+      // The Fetch spec rejects a network failure with a `TypeError` and with
+      // nothing else. Any other rejection is the fetch implementation's own
+      // error: an injected `fetchImpl` that read a 409 and threw a typed error
+      // had a response, so labelling that a transport failure would be wrong.
+      // It passes through unchanged (#5195). The name check covers a
+      // `TypeError` from another realm.
+      if (isFetchNetworkFailure(cause)) throw new NetworkError(cause, request)
+      throw cause
     }
   }
 }
+
+const isFetchNetworkFailure = (cause: unknown): boolean =>
+  cause instanceof TypeError || (cause as { name?: unknown } | null)?.name === 'TypeError'
 
 /** The shared default transport instance. */
 export const fetchTransport: Transport = createFetchTransport()

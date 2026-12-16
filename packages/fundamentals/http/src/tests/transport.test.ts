@@ -72,6 +72,38 @@ describe('createFetchTransport', () => {
     expect((error as NetworkError).message).toContain('https://api.test/x')
   })
 
+  it('passes an injected fetch implementation’s own error through unchanged (#5195)', async () => {
+    // A fetcher that read a 409 and threw its own typed error had a response:
+    // it is not a transport failure, and must not be relabelled as one.
+    class Conflict extends Error {
+      readonly code = 'name_taken'
+    }
+    const thrown = new Conflict('name_taken')
+    const impl = vi.fn(async () => {
+      throw thrown
+    })
+    const error = await createFetchTransport(impl as unknown as typeof fetch)(request()).catch(
+      (e: unknown) => e,
+    )
+
+    expect(error).toBe(thrown)
+    expect(error).not.toBeInstanceOf(NetworkError)
+  })
+
+  it('a non-Error rejection passes through too; a TypeError from another realm is a NetworkError', async () => {
+    const raw = await createFetchTransport((async () => {
+      throw 'nope'
+    }) as unknown as typeof fetch)(request()).catch((e: unknown) => e)
+    expect(raw).toBe('nope')
+
+    const foreign = { name: 'TypeError', message: 'Failed to fetch' }
+    const net = await createFetchTransport((async () => {
+      throw foreign
+    }) as unknown as typeof fetch)(request()).catch((e: unknown) => e)
+    expect(net).toBeInstanceOf(NetworkError)
+    expect((net as NetworkError).cause).toBe(foreign)
+  })
+
   it('maps a DOMException abort to AbortError, keeping it out of NetworkError', async () => {
     const impl = vi.fn(async () => {
       throw new DOMException('The operation was aborted.', 'AbortError')

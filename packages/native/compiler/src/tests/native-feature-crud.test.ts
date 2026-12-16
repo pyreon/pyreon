@@ -190,6 +190,13 @@ export function A(props: { id: string }) { const one = Todo.useById(() => props.
       ['a non-literal api', feature("api: BASE + '/todos'") + list, '`api` is not a string literal'],
       ['a missing api', feature("initialValues: {}") + list, 'declares no `api`'],
       ['a custom fetcher', feature(`api: '${API}', fetcher: fetch`) + list, 'custom `fetcher`'],
+      ['updateMethod', feature(`api: '${API}', updateMethod: 'PATCH'`) + list, 'sets `updateMethod`, which the native requests do not apply yet'],
+      [
+        'mapError and unwrapList',
+        feature(`api: '${API}', mapError: (r) => new Error(String(r.status)), unwrapList: (b) => b.items`) + list,
+        'sets `mapError`, `unwrapList`',
+      ],
+      ['queryKeyPrefix', feature(`api: '${API}', queryKeyPrefix: ['t1']`) + list, 'sets `queryKeyPrefix`'],
       ['a path token in api', feature("api: 'https://x.dev/:tenant/todos'") + list, '`:param` token in its PATH'],
     ])('%s drops the hook with the fix named', (_label, src, expected) => {
       for (const r of [swiftOf(src), kotlinOf(src)]) {

@@ -1,0 +1,256 @@
+/**
+ * Putting an existing REST API on `defineFeature` (#5195).
+ *
+ * - An error the `fetcher` throws reaches the caller unchanged. It used to be
+ *   wrapped as `NetworkError: failed before a response was received`, though a
+ *   response had been received.
+ * - `updateMethod`, `mapError`, `unwrapList` and `queryKeyPrefix` adapt the
+ *   request method, the error, the list envelope and the cache keys.
+ */
+import { QueryClient, QueryClientProvider } from '@pyreon/query'
+import { signal } from '@pyreon/reactivity'
+import { mount } from '@pyreon/runtime-dom'
+import { NetworkError } from '@pyreon/http'
+import { z } from 'zod'
+import { defineFeature } from '../define-feature'
+
+function Capture<T>({ fn }: { fn: () => T }) {
+  fn()
+  return null
+}
+
+const cleanups: Array<() => void> = []
+
+afterEach(() => {
+  for (const c of cleanups.splice(0)) c()
+})
+
+function mountWith<T>(client: QueryClient, fn: () => T): T {
+  let result: T | undefined
+  const el = document.createElement('div')
+  document.body.appendChild(el)
+  const unmount = mount(
+    <QueryClientProvider client={client}>
+      <Capture
+        fn={() => {
+          result = fn()
+        }}
+      />
+    </QueryClientProvider>,
+    el,
+  )
+  cleanups.push(() => {
+    unmount()
+    el.remove()
+  })
+
+  return result as T
+}
+
+const makeClient = (): QueryClient =>
+  new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+
+const schema = z.object({ name: z.string() })
+
+type Call = { method: string; url: string }
+
+/** A fake server: records each request and answers with `reply(call)`. */
+function fakeFetch(reply: (call: Call) => Response): { fetcher: typeof fetch; calls: Call[] } {
+  const calls: Call[] = []
+  const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const call = { method: init?.method ?? 'GET', url: String(input) }
+    calls.push(call)
+
+    return reply(call)
+  }) as typeof fetch
+
+  return { fetcher, calls }
+}
+
+const json = (status: number, body: unknown): Response =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+const settle = (ms = 30): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+class TypedError extends Error {
+  constructor(readonly code: string) {
+    super(code)
+  }
+}
+
+describe('an error the fetcher throws reaches the caller unchanged', () => {
+  it('a typed error thrown for a 409 is not relabelled as a NetworkError', async () => {
+    const thrown = new TypedError('name_taken')
+    const fetcher = (async () => {
+      throw thrown
+    }) as unknown as typeof fetch
+    const items = defineFeature({ name: 'items-throw', schema, api: '/v1/items', fetcher })
+    const update = mountWith(makeClient(), () => items.useUpdate())
+    const error = await update.mutateAsync({ id: 1, data: { name: 'x' } }).catch((e: unknown) => e)
+    expect(error).toBe(thrown)
+    expect(error).not.toBeInstanceOf(NetworkError)
+  })
+
+  it('a TypeError (how fetch reports a network failure) is still a NetworkError', async () => {
+    const fetcher = (async () => {
+      throw new TypeError('Failed to fetch')
+    }) as unknown as typeof fetch
+    const items = defineFeature({ name: 'items-net', schema, api: '/v1/items', fetcher })
+    const update = mountWith(makeClient(), () => items.useUpdate())
+    const error = await update.mutateAsync({ id: 1, data: { name: 'x' } }).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(NetworkError)
+  })
+})
+
+describe('updateMethod', () => {
+  it('PATCH is sent by useUpdate and by an edit-mode form submit; PUT stays the default', async () => {
+    const { fetcher, calls } = fakeFetch(() => json(200, { name: 'x' }))
+    const patching = defineFeature({
+      name: 'items-patch',
+      schema,
+      api: '/v1/items',
+      fetcher,
+      updateMethod: 'PATCH',
+    })
+    const putting = defineFeature({ name: 'items-put', schema, api: '/v1/items', fetcher })
+    const client = makeClient()
+    const [patch, put] = mountWith(client, () => [patching.useUpdate(), putting.useUpdate()] as const)
+    await patch.mutateAsync({ id: 1, data: { name: 'x' } })
+    await put.mutateAsync({ id: 2, data: { name: 'y' } })
+    const form = mountWith(client, () => patching.useForm({ mode: 'edit', id: 3 }))
+    await settle()
+    await form.handleSubmit()
+    const writes = calls.filter((c) => c.method !== 'GET')
+    expect(writes.map((c) => `${c.method} ${new URL(c.url, 'http://x').pathname}`)).toEqual([
+      'PATCH /v1/items/1',
+      'PUT /v1/items/2',
+      'PATCH /v1/items/3',
+    ])
+  })
+})
+
+describe('mapError', () => {
+  it('builds the thrown error from the status and the parsed body', async () => {
+    const { fetcher } = fakeFetch(() => json(409, { error: { code: 'name_taken' } }))
+    const seen: unknown[] = []
+    const items = defineFeature({
+      name: 'items-maperror',
+      schema,
+      api: '/v1/items',
+      fetcher,
+      mapError: (res) => {
+        seen.push({ status: res.status, body: res.body, method: res.method, url: res.url })
+        return new TypedError((res.body as { error: { code: string } }).error.code)
+      },
+    })
+    const update = mountWith(makeClient(), () => items.useUpdate())
+    const error = await update.mutateAsync({ id: 1, data: { name: 'x' } }).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(TypedError)
+    expect((error as TypedError).code).toBe('name_taken')
+    expect(seen).toEqual([
+      { status: 409, body: { error: { code: 'name_taken' } }, method: 'PUT', url: '/v1/items/1' },
+    ])
+  })
+
+  it('receives undefined for a body that is not JSON', async () => {
+    const { fetcher } = fakeFetch(() => new Response('Bad Gateway', { status: 502 }))
+    let body: unknown = 'unset'
+    const items = defineFeature({
+      name: 'items-maperror-text',
+      schema,
+      api: '/v1/items',
+      fetcher,
+      mapError: (res) => {
+        body = res.body
+        return new Error(`status ${res.status}`)
+      },
+    })
+    const del = mountWith(makeClient(), () => items.useDelete())
+    const error = await del.mutateAsync(1).catch((e: unknown) => e)
+    expect((error as Error).message).toBe('status 502')
+    expect(body).toBeUndefined()
+  })
+
+  it('without it, the default error keeps message, status and errors', async () => {
+    const { fetcher } = fakeFetch(() => json(422, { message: 'invalid', errors: { name: 'short' } }))
+    const items = defineFeature({ name: 'items-default-error', schema, api: '/v1/items', fetcher })
+    const create = mountWith(makeClient(), () => items.useCreate())
+    const error = (await create.mutateAsync({ name: 'x' }).catch((e: unknown) => e)) as Error & {
+      status: number
+      errors: unknown
+    }
+    expect(error.message).toBe('invalid')
+    expect(error.status).toBe(422)
+    expect(error.errors).toEqual({ name: 'short' })
+  })
+})
+
+describe('unwrapList', () => {
+  it('reads the records out of an envelope for useList and useSearch', async () => {
+    const { fetcher } = fakeFetch(() => json(200, { items: [{ name: 'a' }, { name: 'b' }], total: 2 }))
+    const items = defineFeature({
+      name: 'items-envelope',
+      schema,
+      api: '/v1/items',
+      fetcher,
+      unwrapList: (body) => (body as { items: { name: string }[] }).items,
+    })
+    const term = signal('a')
+    const [list, search] = mountWith(makeClient(), () => [items.useList(), items.useSearch(term)] as const)
+    await settle()
+    expect(list.data()).toEqual([{ name: 'a' }, { name: 'b' }])
+    expect(search.data()).toEqual([{ name: 'a' }, { name: 'b' }])
+  })
+})
+
+describe('queryKeyPrefix', () => {
+  it('a static prefix starts every key the feature builds', async () => {
+    const { fetcher } = fakeFetch(() => json(200, [{ name: 'a' }]))
+    const items = defineFeature({
+      name: 'items',
+      schema,
+      api: '/v1/items',
+      fetcher,
+      queryKeyPrefix: ['api', 'tenant-1'],
+    })
+    const client = makeClient()
+    mountWith(client, () => [items.useList(), items.useById(7)])
+    await settle()
+    const keys = client
+      .getQueryCache()
+      .getAll()
+      .map((q) => q.queryKey)
+    expect(keys).toEqual([
+      ['api', 'tenant-1', 'items', 'list', {}],
+      ['api', 'tenant-1', 'items', 7],
+    ])
+    expect(items.queryKey()).toEqual(['api', 'tenant-1', 'items'])
+    expect(items.queryKey('list')).toEqual(['api', 'tenant-1', 'items', 'list'])
+  })
+
+  it('an accessor prefix re-keys the queries when it changes, and mutations invalidate under it', async () => {
+    const { fetcher, calls } = fakeFetch((call) =>
+      call.method === 'GET' ? json(200, [{ name: 'a' }]) : json(200, { name: 'a' }),
+    )
+    const tenant = signal('t1')
+    const items = defineFeature({
+      name: 'items',
+      schema,
+      api: '/v1/items',
+      fetcher,
+      queryKeyPrefix: () => ['tenant', tenant()],
+    })
+    const client = makeClient()
+    const [, create] = mountWith(client, () => [items.useList(), items.useCreate()] as const)
+    await settle()
+    tenant.set('t2')
+    await settle()
+    expect(client.getQueryData(['tenant', 't1', 'items', 'list', {}])).toEqual([{ name: 'a' }])
+    expect(client.getQueryData(['tenant', 't2', 'items', 'list', {}])).toEqual([{ name: 'a' }])
+    const listReads = () => calls.filter((c) => c.method === 'GET').length
+    expect(listReads()).toBe(2)
+    await create.mutateAsync({ name: 'b' })
+    await settle()
+    expect(listReads()).toBe(3)
+  })
+})
