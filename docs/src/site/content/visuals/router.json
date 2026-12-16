@@ -4,7 +4,7 @@
   "src": "/media/og/products/router.png",
   "width": 1200,
   "height": 630,
-  "alt": "Router: Every navigation runs your guards. The Back button too. 885× faster route matching than React Router, and up to 3,763× (8 routers, 1,344-cell correctness gate before timing)"
+  "alt": "Router: Every navigation runs your guards. The Back button too. 3 answers from every push(): committed, cancelled or superseded, so code never guesses where the user is"
  },
  "hero": {
   "kind": "svg",
