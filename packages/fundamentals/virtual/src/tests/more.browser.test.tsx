@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider, type UseInfiniteQueryResult, useInfin
 import { signal } from '@pyreon/reactivity'
 import { mountInBrowser } from '@pyreon/test-utils/browser'
 import { describe, expect, it, vi } from 'vitest'
-import { loadMore, MAX_GROWING } from '../more'
+import { loadMore } from '../more'
 import { useVirtualizer } from '../use-virtualizer'
 import { useWindowVirtualizer } from '../use-window-virtualizer'
 
@@ -20,7 +20,15 @@ interface Page {
 
 const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
-function setup(opts: { pages: number; pageSize?: number; failPage?: number; failOnce?: boolean; height?: number | 'auto' }) {
+function setup(opts: {
+  pages: number
+  pageSize?: number
+  failPage?: number
+  failOnce?: boolean
+  height?: number | 'auto'
+  maxHeight?: number
+  delayMs?: number
+}) {
   const pageSize = opts.pageSize ?? PAGE
   const calls: number[] = []
   let active = 0
@@ -38,7 +46,7 @@ function setup(opts: { pages: number; pageSize?: number; failPage?: number; fail
         calls.push(page)
         active++
         maxActive = Math.max(maxActive, active)
-        await delay(30)
+        await delay(opts.delayMs ?? 30)
         active--
         if (page === opts.failPage && (opts.failOnce !== true || calls.filter((c) => c === page).length === 1)) {
           throw new Error('offline')
@@ -69,7 +77,7 @@ function setup(opts: { pages: number; pageSize?: number; failPage?: number; fail
           parentRef.set(el)
           scrollEl = el
         }}
-        style={`height:${opts.height === 'auto' ? 'auto' : `${opts.height ?? 300}px`};overflow:auto;`}
+        style={`height:${opts.height === 'auto' ? 'auto' : `${opts.height ?? 300}px`};${opts.maxHeight === undefined ? '' : `max-height:${opts.maxHeight}px;`}overflow:auto;`}
       >
         <div style={() => `height:${v.totalSize()}px;position:relative;`}>
           <For each={() => v.virtualItems()} by={(r) => r.index}>
@@ -186,14 +194,35 @@ describe('useVirtualizer({ more }) — real Chromium scrolling', () => {
     t.unmount()
   })
 
-  it('a scroll container without a height stops after MAX_GROWING pages and says how to fix it', async () => {
+  for (const [pageSize, delayMs] of [
+    [2, 5],
+    [2, 50],
+    [50, 5],
+  ] as const) {
+    it(`a scroll container without a height stops once it outgrows the window (pages of ${pageSize}, ${delayMs} ms)`, async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const t = setup({ pages: 1000, pageSize, delayMs, height: 'auto' })
+      await delay(2000)
+      // It stops at the first load where the container has grown past the window: every row up to there, plus the
+      // page in flight and one page of layout lag at most. Without the stop all 1000 pages would load.
+      const windowRows = Math.ceil(window.innerHeight / ROW)
+      const rows = t.calls.length * pageSize
+      expect(rows).toBeGreaterThanOrEqual(windowRows)
+      expect(rows).toBeLessThanOrEqual(windowRows + 3 * pageSize)
+      expect(warn.mock.calls.filter((c) => String(c[0]).includes('Give the scroll container a height'))).toHaveLength(1)
+      t.unmount()
+    })
+  }
+
+  it('a max-height container filling up with 2-item pages loads until it scrolls, with no warning', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const t = setup({ pages: 1000, height: 'auto' })
+    const t = setup({ pages: 1000, pageSize: 2, delayMs: 5, height: 'auto', maxHeight: 400 })
     await delay(1500)
-    // Every row is always on screen, so without the stop every one of the 1000 pages would load.
-    expect(t.calls.length).toBeGreaterThanOrEqual(MAX_GROWING)
-    expect(t.calls.length).toBeLessThanOrEqual(MAX_GROWING + 3)
-    expect(warn.mock.calls.filter((c) => String(c[0]).includes('Give the scroll container a height'))).toHaveLength(1)
+    // 400 px shows 20 rows; the loader goes on while the end is within 10 items: about 30 rows, then stops.
+    const rows = t.calls.length * 2
+    expect(rows).toBeGreaterThanOrEqual(30)
+    expect(rows).toBeLessThanOrEqual(36)
+    expect(warn).not.toHaveBeenCalled()
     t.unmount()
   })
 
@@ -230,6 +259,30 @@ describe('useWindowVirtualizer({ more }) — real Chromium window scrolling', ()
     await delay(100)
     expect(fetchNextPage).toHaveBeenCalledTimes(1)
     window.scrollTo(0, 0)
+    unmount()
+  })
+
+  it('a first page shorter than the window loads on until the window is full, with no warning', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const count = signal(5)
+    const fetchNextPage = vi.fn(() => {
+      count.set(count() + 5)
+    })
+    function WindowList() {
+      const v = useWindowVirtualizer<HTMLElement>(() => ({
+        count: count(),
+        estimateSize: () => ROW,
+        more: loadMore({ hasNextPage: () => count() < 1000, isFetchingNextPage: () => false, fetchNextPage }),
+      }))
+
+      return <div style={() => `height:${v.totalSize()}px;position:relative;`} />
+    }
+    const { unmount } = mountInBrowser(<WindowList />)
+    await delay(300)
+    const windowRows = Math.ceil(window.innerHeight / ROW)
+    expect(count()).toBeGreaterThanOrEqual(windowRows + 10)
+    expect(count()).toBeLessThanOrEqual(windowRows + 20)
+    expect(warn).not.toHaveBeenCalled()
     unmount()
   })
 })

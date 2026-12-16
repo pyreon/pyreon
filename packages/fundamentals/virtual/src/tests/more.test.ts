@@ -2,7 +2,7 @@
 // The same rules run through the real virtualizer in `more-virtualizer.test.tsx` and, with real scrolling, in
 // `more.browser.test.tsx`.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createMoreLoader, MAX_GROWING, MAX_UNCHANGED, type MoreListState } from '../more'
+import { createMoreLoader, MAX_UNCHANGED, type MoreListState } from '../more'
 import type { VirtualMoreSource } from '../more-types'
 
 afterEach(() => vi.restoreAllMocks())
@@ -12,11 +12,14 @@ interface Deferred {
   reject(error: unknown): void
 }
 
-/** A list of `count` items whose last visible item is `last`, in a shown 200px viewport. */
-const at = (count: number, last: number | null, viewport = 200): MoreListState => ({
+/** The window the tests' lists are shown in. */
+const SCREEN = 1000
+
+/** A list of `count` items whose last visible item is `last`, in a shown container laid out at `size` px. */
+const at = (count: number, last: number | null, size = 200): MoreListState => ({
   count,
   lastVisibleIndex: last,
-  viewport,
+  measure: () => ({ size, screen: SCREEN }),
   shown: true,
 })
 
@@ -102,7 +105,7 @@ describe('createMoreLoader — when to fetch', () => {
 
   it('an empty, shown list has its end in view; a hidden one decides nothing', () => {
     const s = source()
-    const { l, state } = loader(s.src, { count: 0, lastVisibleIndex: null, viewport: 0, shown: false })
+    const { l, state } = loader(s.src, { count: 0, lastVisibleIndex: null, measure: () => ({ size: 0, screen: SCREEN }), shown: false })
     l.check()
     expect(s.calls()).toBe(0)
     state.list = at(0, null)
@@ -359,49 +362,63 @@ describe('createMoreLoader — leaving the stopped state', () => {
 })
 
 describe('createMoreLoader — a container without a height', () => {
-  it(`stops after ${MAX_GROWING} loads in a row that each grew the viewport, and warns once`, async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  /** Loads pages of 2 items into a container that is `size(page)` px tall at that page's load; returns the calls. */
+  async function grow(size: (page: number) => number, pages = 60) {
     const s = source()
-    const { l, state } = loader(s.src, at(10, 9, 200))
+    const { l, state } = loader(s.src, at(2, 1, size(0)))
     l.check()
-    for (let i = 1; s.pending[i - 1] !== undefined && i <= MAX_GROWING + 5; i++) {
-      // Each page lands below the fold first, then the container grows around it.
-      state.list = at(10 + i * 10, i * 10 - 5, 200 * i)
+    for (let i = 1; i <= pages && s.pending[i - 1] !== undefined; i++) {
+      // The end stays in view, as it does in a container that grows around its rows.
+      state.list = at(2 + i * 2, 1 + i * 2, size(i))
       s.pending[i - 1]!.resolve()
       await flush()
-      state.list = at(10 + i * 10, 9 + i * 10, 200 * (i + 1))
-      l.check()
     }
-    for (let i = 0; i < 5; i++) l.check()
-    expect(s.calls()).toBe(MAX_GROWING)
+    for (let i = 0; i < 3; i++) l.check()
+
+    return s.calls()
+  }
+
+  it('stops, and warns once, at the first load where it has grown past the window', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    // 40 px a page: larger than the 1000 px window from page 26 on.
+    expect(await grow((p) => 40 * (p + 1))).toBe(25)
     expect(warn.mock.calls.filter((c) => String(c[0]).includes('Give the scroll container a height'))).toHaveLength(1)
   })
 
-  it('a viewport that keeps its size keeps loading short pages', async () => {
+  it('stops whatever the page size: one large page past the window is enough once it grew', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    expect(await grow((p) => 1200 * (p + 1))).toBe(1)
+  })
+
+  it('a container filling up to a max-height within the window keeps loading', async () => {
+    expect(await grow((p) => Math.min(40 * (p + 1), 600), 40)).toBe(41)
+  })
+
+  it('a fixed container larger than the window keeps loading: it does not grow', async () => {
+    expect(await grow(() => 3000, 30)).toBe(31)
+  })
+
+  it('leaving the end resumes nothing for a container that is still too tall', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
     const s = source()
-    const { l, state } = loader(s.src, at(1, 0))
+    const { l, state } = loader(s.src, at(2, 1, 900))
     l.check()
-    for (let i = 1; i <= MAX_GROWING + 5; i++) {
-      state.list = at(1 + i, i)
-      s.pending[i - 1]!.resolve()
-      await flush()
-    }
-    expect(s.calls()).toBe(MAX_GROWING + 6)
+    state.list = at(4, 3, 1100)
+    s.pending[0]!.resolve()
+    await flush()
+    expect(s.calls()).toBe(1)
+    state.list = at(30, 0, 1100)
+    l.check()
+    state.list = at(30, 29, 1100)
+    l.check()
+    expect(s.calls()).toBe(1)
   })
 
   it('warns only in development', async () => {
     vi.stubEnv('NODE_ENV', 'production')
     try {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-      const s = source()
-      const { l, state } = loader(s.src, at(10, 9, 200))
-      l.check()
-      for (let i = 1; i <= MAX_GROWING + 1; i++) {
-        state.list = at(10 + i * 10, 9 + i * 10, 200 * (i + 1))
-        s.pending[i - 1]?.resolve()
-        await flush()
-      }
-      expect(s.calls()).toBe(MAX_GROWING)
+      expect(await grow((p) => 600 * (p + 1))).toBe(1)
       expect(warn).not.toHaveBeenCalled()
     } finally {
       vi.unstubAllEnvs()
@@ -525,7 +542,7 @@ async function randomRun(seed: number) {
     () => ({ source: shape.fresh ? make() : stable, threshold: undefined }),
     () => {
       const c = count()
-      return { count: c, lastVisibleIndex: c === 0 ? null : Math.min(c - 1, 9), viewport: 200, shown: true }
+      return { count: c, lastVisibleIndex: c === 0 ? null : Math.min(c - 1, 9), measure: () => ({ size: 200, screen: SCREEN }), shown: true }
     },
     'useVirtualizer',
   )

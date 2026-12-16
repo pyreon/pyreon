@@ -47,6 +47,7 @@ export interface MoreHost {
     readonly options: { readonly count: number; readonly horizontal: boolean }
     readonly range: { readonly endIndex: number } | null
     readonly scrollRect: { readonly width: number; readonly height: number } | null
+    readonly scrollElement: Element | Window | null
   }
   /** The hook's name, for warnings. */
   hook: string

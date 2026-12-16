@@ -16,8 +16,11 @@ export interface MoreListState {
   count: number
   /** Index of the last visible item; `null` while the list has no measured viewport. */
   lastVisibleIndex: number | null
-  /** The viewport's size along the scroll axis. */
-  viewport: number
+  /**
+   * The scroll container's laid-out size along the scroll axis, and the window's (the screen it is shown on). Read
+   * from layout when called, so only at an automatic load: a window scroller reports its own size for both.
+   */
+  measure(): { size: number; screen: number }
   /** Whether the viewport has any area: false before layout and while the list is hidden (`display: none`). */
   shown: boolean
 }
@@ -31,8 +34,6 @@ export interface MoreLoader {
 
 /** Fetches in a row that may settle without failing and without changing the count before the loader stops. */
 export const MAX_UNCHANGED = 3
-/** Automatic loads in a row that may each grow the viewport before the loader decides the container has no height. */
-export const MAX_GROWING = 10
 
 const IDLE = 0
 const OWN = 1
@@ -58,9 +59,14 @@ const OTHER = 2
  * `isError` gives no signal, so an unchanged count counts as failed there.
  *
  * Stopped, the loader starts again when the count changes, when the user leaves the end and comes back, or when
- * someone else's fetch settles without failing. A hidden list (no viewport area) decides nothing. A viewport that
- * grows with every page is a container without a height: after {@link MAX_GROWING} such loads in a row the loader
- * stops for good (until the user leaves the end) and says so in development.
+ * someone else's fetch settles without failing. A hidden list (no viewport area) decides nothing.
+ *
+ * A container without a height grows with its rows, so its end is always on screen and every page would load. At
+ * each automatic load the loader reads the container's size from layout (never from a resize observation, whose
+ * timing depends on how fast pages arrive): once it has grown since the previous load AND is larger than the window,
+ * it can no longer be a scroll container that is filling up — it stops for good (until the user leaves the end) and
+ * says so in development. A container that is filling up to a fixed height or a `max-height` within the window, and
+ * a window scroller, never meet that.
  */
 export function createMoreLoader(
   readSource: () => MoreSourceState,
@@ -73,9 +79,9 @@ export function createMoreLoader(
   let seen = -1
   let unchanged = 0
   let stopped = false
-  let growing = 0
   let tooTall = false
-  let viewAtStart = Number.POSITIVE_INFINITY
+  // The container's size at the previous automatic load; none yet, so the first load never counts as growth.
+  let lastSize = Number.POSITIVE_INFINITY
   let disposed = false
 
   function settle(more: VirtualMoreSource, count: number): void {
@@ -89,16 +95,15 @@ export function createMoreLoader(
     rejected = false
   }
 
-  function start(more: VirtualMoreSource, viewport: number): void {
-    // Growth is judged from one automatic load to the next, not reset when the end briefly leaves the threshold
-    // zone: a container without a height shows a new page below the fold until it has grown around it.
-    growing = viewport > viewAtStart ? growing + 1 : 0
-    viewAtStart = viewport
-    if (growing >= MAX_GROWING) {
+  function start(more: VirtualMoreSource, measure: MoreListState['measure']): void {
+    const { size, screen } = measure()
+    if (size > lastSize && size > screen) {
       tooTall = true
       warnTooTall(hook)
+
       return
     }
+    lastSize = size
     fetch = OWN
     pending = true
     const done = (): void => {
@@ -121,7 +126,7 @@ export function createMoreLoader(
       if (fetch === IDLE) fetch = OTHER
       return
     }
-    const { count, lastVisibleIndex, viewport, shown } = readList()
+    const { count, lastVisibleIndex, measure, shown } = readList()
     if (fetch !== IDLE) settle(more, count)
     else if (count !== seen) {
       stopped = false
@@ -138,7 +143,7 @@ export function createMoreLoader(
 
       return
     }
-    if (!stopped && !tooTall && more.hasNextPage()) start(more, viewport)
+    if (!stopped && !tooTall && more.hasNextPage()) start(more, measure)
   }
 
   return {
@@ -164,11 +169,20 @@ function warnFailed(hook: string, error: unknown): void {
 function warnTooTall(hook: string): void {
   if (process.env.NODE_ENV !== 'production') {
     console.warn(
-      `[Pyreon] ${hook}: loadMore stopped: the scroll container grew with each of the last ${MAX_GROWING} pages, so ` +
-        'every row was always on screen and every page would load. Give the scroll container a height (or a ' +
+      `[Pyreon] ${hook}: loadMore stopped: the scroll container grows with its rows and is now larger than the ` +
+        'window, so its end is always on screen and every page would load. Give the scroll container a height (or a ' +
         'max-height it reaches) so it scrolls.',
     )
   }
+}
+
+/** The container's laid-out size and the window's, along the scroll axis. A window scroller never outgrows itself. */
+function measureContainer(el: Element | Window | null, horizontal: boolean): { size: number; screen: number } {
+  if (el === null || !('clientHeight' in el)) return { size: 0, screen: 0 }
+  const view = el.ownerDocument.defaultView
+  const size = horizontal ? el.clientWidth : el.clientHeight
+
+  return { size, screen: view === null ? size : horizontal ? view.innerWidth : view.innerHeight }
 }
 
 /**
@@ -187,12 +201,12 @@ function attachMore(host: MoreHost): MoreController {
   const loader = createMoreLoader(
     () => ({ source: source.peek(), threshold: threshold.peek() }),
     () => {
-      const { options, range, scrollRect: rect } = host.list()
+      const { options, range, scrollRect: rect, scrollElement: el } = host.list()
       return {
         count: options.count,
         lastVisibleIndex: range === null ? null : range.endIndex,
-        viewport: rect === null ? 0 : options.horizontal ? rect.width : rect.height,
         shown: rect !== null && rect.width + rect.height > 0,
+        measure: () => measureContainer(el, options.horizontal),
       }
     },
     host.hook,

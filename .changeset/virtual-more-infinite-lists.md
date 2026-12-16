@@ -25,7 +25,7 @@ The source is structural (`VirtualMoreSource`: `hasNextPage()`, `isFetchingNextP
 - Short pages keep loading until the viewport is full.
 - No retry loop: a fetch that fails (rejects, throws, or `isError()` afterwards; without `isError`, any fetch that leaves the count unchanged) stops the loader until the count changes, the user scrolls away from the end and back, or the app fetches (a retry button calling `query.fetchNextPage()`). A fetch that succeeds without new items is tried at most 3 times in a row.
 - A refetch, an invalidation or a new query key during a page load is waited for, and the list loads on afterwards.
-- A scroll container without a height grows with every page; the loader stops after 10 such pages and warns in development. A hidden list loads nothing.
+- A scroll container without a height grows with every page; once it has grown past the window, the loader stops and warns in development (the size is read from layout at each automatic load, so page size and speed do not matter). A hidden list loads nothing.
 - The state belongs to the virtualizer, so `loadMore(...)` inside the options accessor is safe, even with a source object built there.
 - `maxPages` does not combine with `more`: the count stops changing, so the loader stops after 3 pages.
 - Nothing is fetched during a server render, and everything is disposed on unmount. Passing the source itself as `more` is a type error and, in development, a console error (once) naming `loadMore`.
