@@ -113,19 +113,23 @@ function carriesCookies(response: Response): boolean {
   return !grantsSharedCache(response.headers)
 }
 
-/** `public` or `s-maxage` in `Cache-Control`, or a CDN header that does not forbid storing. */
+/**
+ * `public` or `s-maxage` in `Cache-Control`, or a CDN header that does not
+ * forbid storing. `no-store` anywhere (in `Cache-Control` or a CDN header)
+ * wins: such an answer grants nothing, carries the cookie and goes out private.
+ */
 function grantsSharedCache(headers: Headers): boolean {
-  const cc = (headers.get('cache-control') ?? '').toLowerCase()
-  if (cc.split(',').some((d) => {
-    const name = d.trim().split('=')[0]
-    return name === 'public' || name === 's-maxage'
-  })) return true
-  let cdn = false
+  const directives = (headers.get('cache-control') ?? '').toLowerCase().split(',').map((d) => d.trim().split('=')[0])
+  if (directives.includes('no-store')) return false
+  let grants = directives.includes('public') || directives.includes('s-maxage')
+  let forbids = false
   headers.forEach((value, name) => {
-    if (_isSharedCacheHeader(name.toLowerCase()) && !/no-store|private|^\s*0\s*$/i.test(value)) cdn = true
+    if (!_isSharedCacheHeader(name.toLowerCase())) return
+    if (/no-store/i.test(value)) forbids = true
+    else if (!/private|^\s*0\s*$/i.test(value)) grants = true
   })
 
-  return cdn
+  return grants && !forbids
 }
 
 /** `response` with `headers`, its body, status and Cloudflare's `encodeBody` kept. */

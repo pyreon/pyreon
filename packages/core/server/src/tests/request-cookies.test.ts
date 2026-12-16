@@ -103,6 +103,19 @@ describe('the request’s cookies reach every answer (#5176)', () => {
     })
   }
 
+  for (const [label, grant] of [
+    ['public, no-store', { 'Cache-Control': 'public, no-store' }],
+    ['a CDN no-store next to public', { 'Cache-Control': 'public, max-age=60', 'CDN-Cache-Control': 'no-store' }],
+  ] as const) {
+    test(`no-store wins (${label}): the cookie is carried and the answer goes out private`, async () => {
+      const handler = createHandler({ App, routes, middleware: [rotate, () => new Response('{}', { headers: grant })] })
+      const res = await handler(new Request('http://localhost/'))
+      expect(sent(res)).toEqual(['sid=rotated; Path=/; HttpOnly'])
+      expect(res.headers.get('cache-control')).toMatch(/private/)
+      expect(res.headers.get('cache-control')).not.toMatch(/public/)
+    })
+  }
+
   test('a CDN header that forbids storing grants nothing: the cookie is carried', async () => {
     const handler = createHandler({
       App,

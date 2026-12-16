@@ -28,7 +28,7 @@ import { _handleSsrRequest } from '../internal'
 
 interface Captured {
   status?: number
-  headers: Record<string, string>
+  headers: Record<string, string | string[]>
   body?: string
   nexted: boolean
 }
@@ -59,7 +59,7 @@ function harness(opts: {
   const res = {
     set statusCode(v: number) { cap.status = v },
     get statusCode() { return cap.status ?? 200 },
-    setHeader: (k: string, v: string) => { cap.headers[k.toLowerCase()] = v },
+    setHeader: (k: string, v: string | string[]) => { cap.headers[k.toLowerCase()] = v },
     // Assigning only when defined: under exactOptionalPropertyTypes an
     // explicit `undefined` is not the same as an absent key, and the
     // specs below distinguish "responded with nothing" from "fell
@@ -104,6 +104,20 @@ describe('the dev handler renders and transforms', () => {
     expect(h.cap.status).toBe(404)
     expect(h.cap.headers['x-a']).toBe('1')
     expect(h.cap.headers['x-b']).toBe('2')
+  })
+
+  it('sends every Set-Cookie, not only the last one (#5176)', async () => {
+    const h = harness({
+      handler: async () => {
+        const headers = new Headers({ 'content-type': 'text/html' })
+        headers.append('Set-Cookie', 'sid=s1; Path=/; HttpOnly')
+        headers.append('Set-Cookie', 'locale=en; Path=/')
+
+        return new Response('x', { headers })
+      },
+    })
+    await h.run('/')
+    expect(h.cap.headers['set-cookie']).toEqual(['sid=s1; Path=/; HttpOnly', 'locale=en; Path=/'])
   })
 
   it('falls through when the entry exports NO handler', async () => {
