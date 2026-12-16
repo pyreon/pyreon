@@ -1329,7 +1329,7 @@ export function createRouter<TNames extends string = string>(
   ): Promise<GuardOutcome> {
     let result: NavigationGuardResult
     try {
-      result = await step(gen, () => guard(to, from))
+      result = await guard(to, from)
     } catch (err) {
       if (gen !== _navGen) return { action: 'cancel' }
       if (process.env.NODE_ENV !== 'production') {
@@ -2004,7 +2004,7 @@ export function createRouter<TNames extends string = string>(
       const mws = Array.isArray(record.middleware) ? record.middleware : [record.middleware]
       for (const mw of mws) {
         if (gen !== _navGen) return { action: 'cancel' }
-        const result = await step(gen, () => mw(ctx))
+        const result = await mw(ctx)
         if (result === false) return { action: 'cancel' }
         if (typeof result === 'string') return { action: 'redirect', target: result }
       }
@@ -2064,13 +2064,17 @@ export function createRouter<TNames extends string = string>(
   }
 
   /**
-   * The navigation whose chain a navigation started NOW joins (#5112): the
-   * generation and redirect depth of the navigation in flight. A `push()` or
-   * `replace()` from its route `redirect` function, middleware, guard, loader
-   * or `afterEach` inherits that depth + 1, so navigations that keep starting
-   * each other meet the same cap as returned redirects. Only the CURRENT
-   * navigation counts (`_chainGen === _navGen`); it clears the slot when it
-   * settles.
+   * The chain a navigation started NOW joins (#5112): the redirect depth of
+   * the navigation in flight. A `push()` or `replace()` started while that
+   * navigation's STEPS run (its route `redirect` function, then middleware,
+   * guards, loaders and the commit with its `afterEach` hooks: `_stepGen`)
+   * inherits that depth + 1, so navigations that keep starting each other
+   * meet the same cap as returned redirects. Causality, not concurrency: a
+   * burst of `replace()` calls from app code (a filter typed fast, a click
+   * handler) lands while the navigation before it waits on its blockers or
+   * preparation, outside its steps, and each starts its own count (as on
+   * main). Only the CURRENT navigation counts (`_stepGen === _navGen`); it
+   * closes its steps when it settles.
    *
    * On the client the chain also ends at a macrotask boundary (`_epoch`): a
    * loop that never yields (what locks a tab) is always in one burst of
@@ -2078,51 +2082,16 @@ export function createRouter<TNames extends string = string>(
    * a click) is a task of its own and must not add up across a slow guard.
    * A navigation the user starts through RouterLink or Back/Forward never
    * joins, even in the same task. The server has no user navigations: there
-   * every navigation started while one runs joins its chain.
+   * every navigation started while one's steps run joins its chain.
    */
-  let _chainGen = -1
+  let _stepGen = -1
   let _chainDepth = 0
   let _chainEpoch = 0
   /** Client: advanced by a task after each chain slot opens (never on the server). */
   let _epoch = 0
 
-  /**
-   * The step of navigation `_stepGen` that can start a navigation (its route
-   * `redirect` function, middleware, a guard, its loaders, the commit with
-   * its `afterEach` hooks) and how many of them are running. A navigation
-   * joins a chain only when one is: a burst of `replace()` calls from app
-   * code (a filter typed fast, a click handler) is concurrency, not a loop,
-   * and each of them starts its own count (as on main).
-   */
-  let _stepGen = -1
-  let _stepCount = 0
-
-  /** Run `run` as a step of navigation `gen` (sync or async; the count drops when it settles). */
-  function step<T>(gen: number, run: () => T): T {
-    if (_stepGen !== gen) {
-      _stepGen = gen
-      _stepCount = 0
-    }
-    _stepCount++
-    const done = (): void => {
-      if (_stepGen === gen) _stepCount--
-    }
-    let out: T
-    try {
-      out = run()
-    } catch (err) {
-      done()
-      throw err
-    }
-    if (out instanceof Promise) out.then(done, done)
-    else done()
-
-    return out
-  }
-
-  /** Open the chain slot for navigation `gen` at `depth`. */
-  function openChain(gen: number, depth: number): void {
-    _chainGen = gen
+  /** Open the chain slot at `depth` (the navigation's steps open it to joiners, `_stepGen`). */
+  function openChain(depth: number): void {
     _chainDepth = depth
     _chainEpoch = _epoch
     if (isClient) setTimeout(() => _epoch++)
@@ -2148,9 +2117,7 @@ export function createRouter<TNames extends string = string>(
     // `hops` counts this chain's returned redirects; `redirectDepth` also
     // counts the navigations that started it.
     const redirectDepth =
-      _chainGen === _navGen &&
       _stepGen === _navGen &&
-      _stepCount > 0 &&
       _epoch === _chainEpoch &&
       call.user !== true &&
       !fromBrowser
@@ -2184,7 +2151,7 @@ export function createRouter<TNames extends string = string>(
     const tabPlan = tabCtl !== null ? (tabPlanIn ?? tabCtl.plan(path, replace)) : null
     if (_initialNav === null) void startInitialNavigation('navigate')
     const gen = ++_navGen
-    openChain(gen, redirectDepth)
+    openChain(redirectDepth)
     // ONE increment, released by the ONE `finally` below on every exit: a
     // commit, a cancel, a supersede, a redirect (the redirect's own
     // navigation has counted itself by then), and a throw from any step.
@@ -2207,7 +2174,9 @@ export function createRouter<TNames extends string = string>(
       // and the in-place check see the records the URL resolves to).
       const from = routeAtPath()
 
-      const redirectTarget = step(gen, () => resolveRedirect(to))
+      _stepGen = gen
+      const redirectTarget = resolveRedirect(to)
+      _stepGen = -1
       if (redirectTarget !== null) return navigate(redirectTarget, replace, redirectDepth + 1)
 
       const blockerResult = await checkBlockers(to, from, gen)
@@ -2226,6 +2195,8 @@ export function createRouter<TNames extends string = string>(
       }
 
       // Run per-route middleware chain (before guards)
+      // From here every await is a step that can navigate (see `_stepGen`).
+      _stepGen = gen
       const mwResult = await runMiddleware(to, from, gen)
       if (mwResult.action !== 'continue') {
         if (mwResult.action === 'redirect') {
@@ -2248,7 +2219,7 @@ export function createRouter<TNames extends string = string>(
       const ac = new AbortController()
       router._abortController = ac
 
-      const loaderOutcome = await step(gen, () => runLoaders(to, gen, ac, from))
+      const loaderOutcome = await runLoaders(to, gen, ac, from)
       if (loaderOutcome.action !== 'continue') {
         if (loaderOutcome.action === 'redirect') {
           return applyRedirect(loaderOutcome.target, replace, redirectDepth + 1, coldStart)
@@ -2257,12 +2228,12 @@ export function createRouter<TNames extends string = string>(
         return gen === _navGen ? 'cancelled' : 'superseded'
       }
 
-      await step(gen, () => commitNavigation(path, replace, to, from, fromBrowser, tabPlan, call.options))
+      await commitNavigation(path, replace, to, from, fromBrowser, tabPlan, call.options)
 
       return 'committed'
     } finally {
       loadingSignal.update((n) => n - 1)
-      if (_chainGen === gen) _chainGen = -1
+      if (_stepGen === gen) _stepGen = -1
     }
   }
 
@@ -2375,11 +2346,11 @@ export function createRouter<TNames extends string = string>(
     const gen = ++_navGen
     // The initial navigation is depth 0 of its chain: a guard that `push()`es
     // starts depth 1 (#5112).
-    openChain(gen, 0)
+    openChain(0)
     try {
       return await initialSteps(to, gen)
     } finally {
-      if (_chainGen === gen) _chainGen = -1
+      if (_stepGen === gen) _stepGen = -1
     }
   }
 
@@ -2391,7 +2362,9 @@ export function createRouter<TNames extends string = string>(
     const prep = await prepareInitial(to, gen)
     if (prep !== null) return prep
 
-    const redirectTarget = step(gen, () => resolveRedirect(to))
+    // Its steps from here on can navigate (see `_stepGen`).
+    _stepGen = gen
+    const redirectTarget = resolveRedirect(to)
     if (redirectTarget !== null) return { kind: 'redirect', target: redirectTarget }
 
     try {
@@ -2412,7 +2385,7 @@ export function createRouter<TNames extends string = string>(
     for (const guard of all) {
       let result: NavigationGuardResult
       try {
-        result = await step(gen, () => guard(to, from))
+        result = await guard(to, from)
       } catch (err) {
         return initialThrow('Navigation guard', err)
       }
