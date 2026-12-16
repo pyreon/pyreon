@@ -559,6 +559,7 @@ describe('a page post answered by a zero server from before the answer header', 
         const res = Response.json({ kind: 'data', status: 200, data: 1 })
         Object.defineProperty(res, 'redirected', { value: true })
         Object.defineProperty(res, 'url', { value: `${ORIGIN}/elsewhere` })
+
         return res
       },
     ],
