@@ -98,7 +98,7 @@ export { dehydrateStores, hydrateStores } from './hydration'
 
 import { _notifyChange } from './devtools-bus'
 import { getRegistry } from './registry'
-import { consumeHydration, markStoreSsrExcluded } from './hydration'
+import { consumeHydration, SSR } from './hydration'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -202,8 +202,9 @@ export function addStorePlugin(plugin: StorePlugin): () => void {
 /** Per-store options for the setup-function form of `defineStore`. */
 export interface StoreOptions {
   /**
-   * Include this store in the SSR state payload (`window.__PYREON_STORE_STATE__`)
-   * and seed it from that payload on the client. Default `true`.
+   * Send this store's server state to the browser (the page's transfer
+   * scripts, or a custom server's `dehydrateStores()` payload) and seed it from
+   * that state on the client. Default `true`.
    *
    * Set `false` for anything that must never reach the HTML — a session,
    * an auth token, per-user server-only data. Every store in the request
@@ -805,9 +806,10 @@ function defineSetupStore<T extends Record<string, unknown>>(
       Object.defineProperty(api, '_setupFn', { value: setup, configurable: true })
     }
 
-    // Mark BEFORE `consumeHydration` so a client-only store ignores the server
-    // snapshot, and before any render can dehydrate it.
-    if (!ssr) markStoreSsrExcluded(api)
+    // The `ssr` option, set BEFORE `consumeHydration` so a client-only store
+    // ignores the server snapshot, and before any page writer can read the
+    // registry (see `SSR` in hydration.ts).
+    ;(api as { [SSR]?: boolean })[SSR] = ssr
     registry.set(id, api)
     // Seed from server state if an SSR hydration snapshot is in flight (a single
     // null check when it isn't — see hydration.ts). Runs before any subscriber

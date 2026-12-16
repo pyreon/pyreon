@@ -17,6 +17,16 @@ import { createHandler } from '../handler'
 import { island } from '../island'
 import { hasIslandToHydrate, ISLANDS_ONLY_MARKER, isIslandsOnlyMeta, renderPage } from '../render-page'
 
+const SSR = Symbol.for('pyreon.ssr')
+
+/** What @pyreon/store puts into the request's store registry: a `state` snapshot and its `ssr` option. */
+function putStore(id: string, state: unknown): void {
+  const resolve = (globalThis as { __PYREON_REQUEST_REGISTRY__?: (n: string) => Map<string, unknown> | undefined })
+    .__PYREON_REQUEST_REGISTRY__
+  resolve!('store')!.set(id, { state, [SSR]: true })
+}
+
+
 const App: ComponentFn = () => h(RouterView, null)
 
 const Page: ComponentFn = () => {
@@ -101,17 +111,17 @@ describe('renderPage — islands-only page', () => {
   })
 
   test('store state is still shipped: islands that share a store read it', async () => {
-    const g = globalThis as {
-      __PYREON_DEHYDRATE_STORES__?: () => Record<string, Record<string, unknown>>
+    // What @pyreon/store puts into the request's store registry.
+    const StorePage: ComponentFn = () => {
+      putStore('cart', { items: 2 })
+      return h('main', null, 'page')
     }
-    g.__PYREON_DEHYDRATE_STORES__ = () => ({ cart: { items: 2 } })
-    try {
-      const result = await render(routesWith({ hydrate: 'islands' }))
-      expect(result.loaderScript).toContain('window.__PYREON_STORE_STATE__=')
-      expect(result.loaderScript).not.toContain('__PYREON_LOADER_DATA__')
-    } finally {
-      delete g.__PYREON_DEHYDRATE_STORES__
-    }
+    const result = await render([
+      { path: '/', component: App, meta: { hydrate: 'islands' } as never, children: [{ path: 'page', component: StorePage, loader }] },
+    ])
+    expect(result.loaderScript).toContain('__PYREON_TRANSFER__')
+    expect(result.loaderScript).toContain('{"k":"store","v":{"cart":{"items":2}}}')
+    expect(result.loaderScript).not.toContain('__PYREON_LOADER_DATA__')
   })
 })
 
