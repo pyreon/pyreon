@@ -1588,14 +1588,11 @@ describe('RouterLink', () => {
   test('click with replace prop uses router.replace', async () => {
     const el = container()
     const router = createRouter({ routes, url: '/' })
-    // RouterLink starts the USER's navigation (`_linkNavigate`, #5112) with
-    // the `replace` flag.
     let replaceCalled = false
-    const inst = router as unknown as RouterInstance
-    const origNavigate = inst._linkNavigate
-    inst._linkNavigate = (path, replace, options) => {
-      replaceCalled = replace
-      return origNavigate(path, replace, options)
+    const origReplace = router.replace.bind(router)
+    router.replace = async (location: string | { name: string }) => {
+      replaceCalled = true
+      return origReplace(location as string)
     }
     mount(
       h(RouterProvider, { router }, h(RouterLink, { to: '/about', replace: true }, 'About')),

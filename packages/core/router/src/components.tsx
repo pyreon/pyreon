@@ -486,9 +486,12 @@ const RouterLinkImpl: ComponentFn<RouterLinkProps> = (props) => {
     // Pre-fix preventDefault ran first, swallowing the click → dead link.
     if (!router) return
     e.preventDefault()
-    // The user's own navigation: it starts its own redirect count even while
-    // a guard of another navigation runs (#5112).
-    router._linkNavigate(toRouterPath(props.to), props.replace === true, linkNavigateOptions(props))
+    const path = toRouterPath(props.to)
+    if (props.replace) {
+      router.replace(path, linkNavigateOptions(props))
+    } else {
+      router.push(path, linkNavigateOptions(props))
+    }
   }
 
   const triggerPrefetch = () => {

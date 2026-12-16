@@ -155,11 +155,6 @@ interface NavigateCall {
    * document-load fallback consults the reload belt (`server-data.ts`).
    */
   coldStart?: boolean
-  /**
-   * The user started it (a RouterLink click): never part of another
-   * navigation's redirect chain (#5112). Back/Forward (`fromBrowser`) too.
-   */
-  user?: boolean
 }
 
 // Dev-mode gate: see `pyreon/no-process-dev-gate` lint rule for why this
@@ -2066,38 +2061,22 @@ export function createRouter<TNames extends string = string>(
   }
 
   /**
-   * The chain a navigation started NOW joins (#5112): the redirect depth of
-   * the navigation in flight. A `push()` or `replace()` started while that
-   * navigation's STEPS run (its route `redirect` function, then middleware,
-   * guards, loaders and the commit with its `afterEach` hooks: `_stepGen`)
-   * inherits that depth + 1, so navigations that keep starting each other
-   * meet the same cap as returned redirects. Causality, not concurrency: a
-   * burst of `replace()` calls from app code (a filter typed fast, a click
-   * handler) lands while the navigation before it waits on its blockers or
-   * preparation, outside its steps, and each starts its own count (as on
-   * main). Only the CURRENT navigation counts (`_stepGen === _navGen`); it
-   * closes its steps when it settles.
+   * SERVER ONLY (#5112): the chain a navigation started NOW joins. A `push()`
+   * or `replace()` started while the current navigation's STEPS run (its
+   * route `redirect` function, then middleware, guards, loaders and the
+   * commit with its `afterEach` hooks: `_stepGen`) inherits that
+   * navigation's depth + 1, so guards that keep pushing each other during a
+   * request meet the same cap as returned redirects and the request ends in
+   * an error instead of hanging. Only the CURRENT navigation counts
+   * (`_stepGen === _navGen`); it closes its steps when it settles.
    *
-   * On the client the chain also ends at a macrotask boundary (`_epoch`): a
-   * loop that never yields (what locks a tab) is always in one burst of
-   * microtasks, while a user's input (a keystroke through `useSearchParams`,
-   * a click) is a task of its own and must not add up across a slow guard.
-   * A navigation the user starts through RouterLink or Back/Forward never
-   * joins, even in the same task. The server has no user navigations: there
-   * every navigation started while one's steps run joins its chain.
+   * The client does not inherit: there app code legitimately starts
+   * navigations from navigations (an `afterEach` that normalises the URL, a
+   * run of `replace()` calls), and no rule based on timing tells those from
+   * a loop. On the client only RETURNED redirects are capped.
    */
   let _stepGen = -1
   let _chainDepth = 0
-  let _chainEpoch = 0
-  /** Client: advanced by a task after each chain slot opens (never on the server). */
-  let _epoch = 0
-
-  /** Open the chain slot at `depth` (the navigation's steps open it to joiners, `_stepGen`). */
-  function openChain(depth: number): void {
-    _chainDepth = depth
-    _chainEpoch = _epoch
-    if (isClient) setTimeout(() => _epoch++)
-  }
   /** The last navigation `push`/`replace` started (the server awaits a guard's chain). */
   let _lastNav: Promise<NavigationResult> | null = null
   /** Server: the redirect-loop error of a guard's chain; `_approveInitial` fails the request with it. */
@@ -2113,18 +2092,9 @@ export function createRouter<TNames extends string = string>(
     const tabPlanIn = call.tabPlan
     if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('router.navigate')
     router._navigationStartTime = Date.now()
-    // Started while another navigation is still running (from one of its
-    // steps): part of that navigation's chain. A navigation the user started
-    // (a RouterLink click, Back/Forward) begins its own count.
-    // `hops` counts this chain's returned redirects; `redirectDepth` also
-    // counts the navigations that started it.
-    const redirectDepth =
-      _stepGen === _navGen &&
-      _epoch === _chainEpoch &&
-      call.user !== true &&
-      !fromBrowser
-        ? Math.max(hops, _chainDepth + 1)
-        : hops
+    // `hops` counts this chain's returned redirects; on the server
+    // `redirectDepth` also counts the navigations that started it (`_stepGen`).
+    const redirectDepth = !isClient && _stepGen === _navGen ? Math.max(hops, _chainDepth + 1) : hops
     if (redirectDepth > 10) {
       // Cancelled. On the server the request that started the chain fails
       // with this error (`_approveInitial`: the host answers 500, no-store)
@@ -2153,7 +2123,7 @@ export function createRouter<TNames extends string = string>(
     const tabPlan = tabCtl !== null ? (tabPlanIn ?? tabCtl.plan(path, replace)) : null
     if (_initialNav === null) void startInitialNavigation('navigate')
     const gen = ++_navGen
-    openChain(redirectDepth)
+    _chainDepth = redirectDepth
     // ONE increment, released by the ONE `finally` below on every exit: a
     // commit, a cancel, a supersede, a redirect (the redirect's own
     // navigation has counted itself by then), and a throw from any step.
@@ -2348,7 +2318,7 @@ export function createRouter<TNames extends string = string>(
     const gen = ++_navGen
     // The initial navigation is depth 0 of its chain: a guard that `push()`es
     // starts depth 1 (#5112).
-    openChain(0)
+    _chainDepth = 0
     try {
       return await initialSteps(to, gen)
     } finally {
@@ -2558,9 +2528,6 @@ export function createRouter<TNames extends string = string>(
     ) {
       return (_lastNav = navigate(locationToPath(location), true, 0, navOptions ? { options: navOptions } : {}))
     },
-
-    _linkNavigate: (path: string, replace: boolean, navOptions?: NavigateOptions) =>
-      navigate(locationToPath(path), replace, 0, navOptions ? { user: true, options: navOptions } : { user: true }),
 
     back() {
       if (memory) memoryGo(-1)

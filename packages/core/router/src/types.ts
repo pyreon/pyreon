@@ -933,8 +933,6 @@ export interface RouterInstance extends Router {
    * without touching the navigation counter (#5109).
    */
   _viewTick: Signal<number>
-  /** A navigation the user started (RouterLink): never part of another navigation's redirect chain (#5112). */
-  _linkNavigate: (path: string, replace: boolean, options?: NavigateOptions) => Promise<NavigationResult>
   _resolve(rawPath: string): ResolvedRoute
   _scrollPositions: Map<string, number>
   _scrollBehavior: RouterOptions['scrollBehavior']

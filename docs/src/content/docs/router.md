@@ -1555,14 +1555,12 @@ const routes = [
 
 #### Redirect loops
 
-A navigation chain is capped at 10 redirects. The chain counts every redirect a route `redirect`, middleware, guard or loader returns or throws, and every navigation a step STARTS while its navigation runs: a `router.push()` / `router.replace()` from a guard, middleware, `redirect` function, loader or `afterEach` belongs to that navigation's chain. So two guards that push each other, or a guard that pushes its own route, stop at the cap instead of looping forever.
+A navigation chain is capped at 10 redirects. What counts:
 
-- On the client the navigation past the cap is cancelled and reported: `onError` receives an `Error` ("more than 10 redirects in one chain"), and the dev console logs it.
-- On the server the request fails: `preloadRoute` / `renderPage` reject with that error, so the host answers 500 with `Cache-Control: no-store`, and `runServerLoaders` answers `{ kind: 'guardError' }` (the data endpoint's JSON 500).
-- A navigation the USER starts while a guard runs (a `<RouterLink>` click, Back/Forward) is not part of the chain: it starts its own count.
-- Only a navigation started while one of those steps is RUNNING joins the chain. Navigations started back to back by app code (twelve `router.replace()` calls in one click handler, a filter typed fast) are concurrency, not a loop: each starts its own count, the newest wins and the others are superseded.
-- On the client the chain also ends at a task boundary: a navigation started in a later task (from an input handler, a timer, or after a network response) starts its own count, so per-keystroke `useSearchParams` updates during a slow async guard never add up to the cap. A loop that waits for a task between hops does not lock the tab, and it is not stopped either ([#5146](https://github.com/pyreon/pyreon/issues/5146)). On the server there are no user navigations: every navigation started while one runs belongs to its chain, whatever it awaited.
-- Return the path from the guard instead of navigating.
+- **Everywhere:** every redirect a route `redirect`, middleware, guard or loader RETURNS or throws. On the client the navigation past the cap is cancelled and reported: `onError` receives an `Error` ("more than 10 redirects in one chain"), and the dev console logs it.
+- **On the server only:** also every navigation a step STARTS while its navigation runs. A `router.push()` / `router.replace()` from a guard, middleware, `redirect` function, loader or `afterEach` during a request belongs to that navigation's chain, so guards that push each other stop at the cap. The request then fails: `preloadRoute` / `renderPage` reject with that error, so the host answers 500 with `Cache-Control: no-store`, and `runServerLoaders` answers `{ kind: 'guardError' }` (the data endpoint's JSON 500).
+- **Not on the client:** a navigation started with `push()` / `replace()` in the browser always starts its own count. App code legitimately starts navigations from navigations (an `afterEach` that normalises the URL, a run of `replace()` calls from a filter), so the router does not guess which of them is a loop. Guards that `push()` each other in the browser loop until something stops them ([#5146](https://github.com/pyreon/pyreon/issues/5146)).
+- Return the path from the guard instead of navigating: a returned path is capped everywhere.
 
 #### Async Guards
 
