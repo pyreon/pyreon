@@ -366,17 +366,9 @@ Pass these inside `isr: { ... }` on `createServer({ config })`. `revalidate` is 
 The default cache key is `url.pathname + url.search`. Query strings vary the cache (`/posts?id=42` vs `?id=99` are correctly distinct). **Cookies and `Authorization` headers are NOT included by default.**
 
 :::warning{title="Credentialed requests are not cached with the default key"}
-With the default key (or `'path-only'`), a request that carries a `Cookie` or `Authorization` header is not cached — it is passed through with `x-isr-cache: BYPASS` — unless the response sets `Cache-Control: public`. This prevents one user's personalized render from being replayed to others, but it also means a page rendered for signed-in users is never cached. For personalized pages that you do want cached, supply a `cacheKey` that varies on the session identifier (or use plain `mode: 'ssr'` for those routes):
+With the default key (or `'path-only'`), a request that carries a `Cookie` or `Authorization` header is not cached — it is passed through with `x-isr-cache: BYPASS` — unless the response sets `Cache-Control: public`. This prevents one user's personalized render from being replayed to others.
 
-```ts
-isr: {
-  revalidate: 60,
-  cacheKey: (req) => {
-    const session = req.headers.get('cookie')?.match(/session=([^;]+)/)?.[1] ?? 'anon'
-    return `${new URL(req.url).pathname}::${session}`
-  },
-}
-```
+A `cacheKey` function lifts that refusal, but it does **not** make a personalized page cacheable. A render that read the visitor — a loader reading `ctx.request`, `currentRequest()`, `useCookie`, the session, or `ctx.locals` holding visitor data — is per-visitor, and ISR never stores or serves it, whatever the key: the framework cannot know the key covers everything the render read, and `cacheKey: (req) => new URL(req.url).pathname` (the documented way to strip analytics parameters) would otherwise store one user's page for everyone. Serve personalized routes with `mode: 'ssr'`, or keep the page the same for everyone (gate in route middleware, personalise a server island) so ISR can cache it.
 :::
 
 :::warning{title="High-cardinality query params explode the cache"}
@@ -754,7 +746,7 @@ When you outgrow the per-request render cost but the content can tolerate brief 
 
 1. Change `mode: 'ssr'` → `mode: 'isr'` in `vite.config.ts`
 2. Author `src/entry-server.ts` (if you don't already have one) and pass `config: { mode: 'isr', isr: { revalidate: 60 } }` — the synthetic entry can't carry `isr` config
-3. **If your loaders read cookies / `Authorization`**, supply a `cacheKey` that varies on the session identifier — the auto-warning at handler init names this trade-off
+3. **If your loaders read the request** (cookies, `Authorization`, even its URL), those pages are per-visitor and ISR will not cache them under any key: move the visitor check to route middleware and read `params` / `query` instead, or keep those routes on `mode: 'ssr'`
 4. **If your URLs have high-cardinality query params** (`utm_*`, `fbclid`), supply `cacheKey: (req) => new URL(req.url).pathname` to strip them
 5. Consider a shared `store` (Redis / KV) for multi-instance deploys, or `createFsStore` for a single box
 

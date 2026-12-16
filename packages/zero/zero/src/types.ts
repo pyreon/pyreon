@@ -142,8 +142,12 @@ export interface ISRConfig {
    * `Cookie` or `Authorization` header is **not cached** unless the
    * response explicitly opts in with `Cache-Control: public`. So a
    * personalized page renders per request (uncached) instead of leaking
-   * across users. To CACHE a personalized page, supply a `cacheKey` that
-   * varies on the auth identifier (session cookie, user-id header, etc.).
+   * across users. A personalized page is NOT cacheable under any key: a
+   * render that reads the visitor (a loader's `ctx.request`,
+   * `currentRequest()`, `useCookie`, the session, `ctx.locals`) is marked
+   * per-visitor and never stored (#5132), because the key cannot be shown
+   * to cover what the render read. A `cacheKey` function skips the
+   * credential refusal, for pages that read nothing of the visitor.
    * To cache a page that IS the same for every credentialed visitor, mark
    * the response `Cache-Control: public`. A truly-public page (no request
    * credentials) caches normally with no changes. Fires a one-per-handler
@@ -157,17 +161,6 @@ export interface ISRConfig {
    * `cacheKey: (req) => new URL(req.url).pathname`. A dev-mode warning
    * fires at handler init when no explicit `cacheKey` is configured
    * (once per handler instance, never in production).
-   *
-   * @example
-   * // Vary cache by session cookie (auth-gated pages):
-   * isr: {
-   *   revalidate: 60,
-   *   cacheKey: (req) => {
-   *     const url = new URL(req.url)
-   *     const session = req.headers.get('cookie')?.match(/session=([^;]+)/)?.[1] ?? 'anon'
-   *     return `${url.pathname}::${session}`
-   *   },
-   * }
    *
    * @example
    * // Strip query string entirely (high-cardinality analytics params):
@@ -189,9 +182,10 @@ export interface ISRConfig {
    * @example
    * // Shorthand: key by pathname only — strips EVERY query param, the
    * // one-liner fix for analytics-param cache explosion (utm_*, fbclid).
-   * // NOTE: does NOT make cookie-varying pages safe to cache — responses
-   * // with `Vary: Cookie`/`Authorization` are still refused unless a
-   * // custom cacheKey FUNCTION varies by user identity.
+   * // NOTE: not a custom key for the auth checks — responses with
+   * // `Vary: Cookie`/`Authorization` and credentialed requests are still
+   * // refused (a cacheKey FUNCTION skips those, but never stores a render
+   * // that read the visitor).
    * isr: { revalidate: 60, cacheKey: 'path-only' }
    */
   cacheKey?: ((req: Request) => string) | 'path-only'

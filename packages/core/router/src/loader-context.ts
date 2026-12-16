@@ -3,6 +3,19 @@ import type { LoaderContext, ResolvedRoute } from './types'
 /** The marking point a server renderer publishes (`currentRequest()` in `@pyreon/server`). */
 type CurrentRequestReader = () => Request | undefined
 
+/**
+ * The ONE unmarked look at a loader's request, for `@pyreon/zero`'s
+ * `isPreview(ctx)` only (#5132): a non-enumerable property under this
+ * registry symbol holds a function that answers whether the request is in a
+ * `WeakSet` the CALLER owns. It answers membership, never the request: the
+ * set is checked with the intrinsic `WeakSet.prototype.has` (captured when
+ * the context is built), so a fake set cannot capture the argument. Preview may look without
+ * marking because ISR skips its cache for every request that carries the
+ * preview cookie: a preview answer can never reach a stored page. Internal:
+ * not an API for reading the request unmarked.
+ */
+const REQUEST_IN_KEY = 'pyreon.loaderRequestIn'
+
 /** A route loader's context without a request: every client-side run (navigation, link prefetch). */
 export function loaderContext(route: Pick<ResolvedRoute, 'params' | 'query'>, signal: AbortSignal): LoaderContext {
   return { params: route.params, query: route.query, signal }
@@ -32,6 +45,11 @@ export function loaderContext(route: Pick<ResolvedRoute, 'params' | 'query'>, si
  */
 export function withRequest(ctx: LoaderContext, request: Request | undefined): LoaderContext {
   if (!request) return ctx
+  const weakHas = WeakSet.prototype.has
+  Object.defineProperty(ctx, Symbol.for(REQUEST_IN_KEY), {
+    configurable: true,
+    value: (set: WeakSet<Request>): boolean => weakHas.call(set, request),
+  })
 
   return Object.defineProperty(ctx, 'request', {
     configurable: true,

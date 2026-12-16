@@ -160,3 +160,34 @@ describe('with no renderer loaded', () => {
     expect([...r._loaderData.values()]).toContain('Bearer alice')
   })
 })
+
+describe('the preview probe (the one unmarked look, for isPreview)', () => {
+  const probeOf = async (): Promise<{ ctx: LoaderContext; probe: unknown }> => {
+    let captured: LoaderContext | undefined
+    const r = at(
+      [{ path: '/p', component: Page, loader: async (ctx: LoaderContext) => void (captured = ctx) }],
+      '/p',
+    )
+    await preloadRoute(r, '/p', request)
+
+    return { ctx: captured!, probe: (captured as unknown as Record<symbol, unknown>)[Symbol.for('pyreon.loaderRequestIn')] }
+  }
+
+  it('answers membership in a caller-owned WeakSet without marking, and is not enumerable', async () => {
+    const { ctx, probe } = await probeOf()
+    expect(typeof probe).toBe('function')
+    expect(Object.keys(ctx)).toEqual(['params', 'query', 'signal', 'request'])
+    const answer = probe as (set: WeakSet<Request>) => boolean
+    expect(answer(new WeakSet([request]))).toBe(true)
+    expect(answer(new WeakSet())).toBe(false)
+    expect(marks).toBe(0)
+  })
+
+  it('never hands the request to a fake set', async () => {
+    const { probe } = await probeOf()
+    let stolen: unknown
+    const fake = { has: (r: unknown) => ((stolen = r), true) } as unknown as WeakSet<Request>
+    expect(() => (probe as (set: WeakSet<Request>) => boolean)(fake)).toThrow(TypeError)
+    expect(stolen).toBeUndefined()
+  })
+})

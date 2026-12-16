@@ -207,10 +207,10 @@ export default defineComponents({ Playground, APIReference })
 ### `getCollection` `function`
 
 ```ts
-getCollection<K extends keyof CollectionSchemas>(name: K): Promise<CollectionEntry<CollectionSchemas[K]>[]>
+getCollection<K extends keyof CollectionSchemas>(name: K, options?: { includeDrafts?: boolean; request?: Request; filter?: (entry) => boolean } | LoaderContext): Promise<CollectionEntry<CollectionSchemas[K]>[]>
 ```
 
-Runtime query — returns every entry in a collection. `data` is the collection schema's PARSED output (defaults applied, values typed as the schema outputs them — a `Date` stays a `Date`), matching the generated `.pyreon/content-types.d.ts`. Entries come from the collection's metadata chunk (frontmatter, headings, `wordCount`, `excerpt` — no bodies); `render()` loads the entry's page component on demand, so a listing never pulls in bodies.
+Runtime query — returns every entry in a collection. `data` is the collection schema's PARSED output (defaults applied, values typed as the schema outputs them — a `Date` stays a `Date`), matching the generated `.pyreon/content-types.d.ts`. Entries come from the collection's metadata chunk (frontmatter, headings, `wordCount`, `excerpt` — no bodies); `render()` loads the entry's page component on demand, so a listing never pulls in bodies. Drafts (and future-dated entries) are left out in production; `includeDrafts` overrides, and a request in verified preview mode (`@pyreon/zero/preview`) includes them. In a loader, pass the loader's context itself (`getCollection('blog', ctx)`): preview is checked without reading `ctx.request`, so the page stays ISR-cached for public visitors.
 
 **Example**
 
@@ -229,6 +229,7 @@ for (const post of posts) {
 
 - Calling `getCollection` in a component body without `await`. It returns a Promise. Wrap in an async setup function, use a loader, or await it during SSG render.
 - Prefixing the collection to `entry.slug` twice — `slug` is collection-relative (`'hello'` for `src/content/blog/hello.md`), the same key `getEntry` takes
+- Passing `{ request }` from a destructured loader parameter for preview (`({ request }) => getCollection('blog', { request })`) — it works, but reading `request` makes the page per-visitor (never ISR-cached). Pass the context itself: `(ctx) => getCollection('blog', ctx)`
 - Passing a string that isn't a defined collection. TypeScript catches this once `.pyreon/content-types.d.ts` is generated; without it, you'd get a runtime error.
 
 **See also:** `getEntry` · `getEntries`

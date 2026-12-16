@@ -3,7 +3,7 @@ import type { RouteRecord } from '@pyreon/router'
 import { useLoaderData } from '@pyreon/router'
 import type { MiddlewareContext } from '@pyreon/server'
 import { createHandler } from '@pyreon/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createApp } from '../app'
 import { createISRHandler } from '../isr'
 import { PREVIEW_COOKIE, createPreviewHandler, isPreview, previewMiddleware } from '../preview'
@@ -22,6 +22,7 @@ async function enableCookie(): Promise<string> {
   )) as Response
   expect(res.status).toBe(307)
   expect(res.headers.get('location')).toBe('/blog/draft')
+
   return res.headers.getSetCookie()[0]!.split(';')[0]!
 }
 
@@ -125,37 +126,27 @@ describe('previewMiddleware — no cookie, and isPreview source shapes', () => {
 })
 
 describe('preview × ISR — a preview visitor bypasses the cache and never populates it', () => {
-  it('a preview visitor gets a fresh draft render that never reaches the public', async () => {
-    let version = 'published-v1'
+  /** A page whose loader asks for preview the documented way: the context itself (#5132). */
+  function previewSite(loader: RouteRecord['loader']) {
     const Page = () => {
       const data = useLoaderData<{ v: string }>()
       return h('p', null, () => `${data()?.v}`)
     }
-    const routes: RouteRecord[] = [
-      {
-        path: '/',
-        component: Page,
-        loader: ({ request }) => ({ v: isPreview({ request }) ? 'DRAFT' : version }),
-      },
-    ]
+    const routes: RouteRecord[] = [{ path: '/', component: Page, loader }]
     const { App } = createApp({ routes, url: '/' })
-    const handler = createHandler({
-      App,
-      routes,
-      middleware: [previewMiddleware({ secret: SECRET })],
-    })
-    const isr = createISRHandler(handler, {
-      revalidate: 3600,
-      cacheKey: (r) => new URL(r.url).pathname,
-    })
+    const handler = createHandler({ App, routes, middleware: [previewMiddleware({ secret: SECRET })] })
 
-    // The loader reads the request (to ask whether this is a preview), so the
-    // page is per-visitor and never stored (#5132): every public visitor gets
-    // a fresh render too. What must hold: no draft ever reaches the public.
+    return createISRHandler(handler, { revalidate: 3600, cacheKey: (r) => new URL(r.url).pathname })
+  }
+
+  it('published page cached for the public; preview visitor gets a fresh draft render', async () => {
+    let version = 'published-v1'
+    const isr = previewSite(async (ctx) => ({ v: isPreview(ctx) ? 'DRAFT' : version }))
+
     const pub1 = await isr(new Request('https://x.test/'))
     expect(await pub1.text()).toContain('published-v1')
-    expect(pub1.headers.get('x-isr-cache')).toBe('BYPASS')
-    version = 'published-v2' // the origin changed
+    expect(pub1.headers.get('x-isr-cache')).toBe('MISS')
+    version = 'published-v2' // origin changed; cache still holds v1
 
     const prev = await isr(
       new Request('https://x.test/', { headers: { cookie: await enableCookie() } }),
@@ -164,11 +155,58 @@ describe('preview × ISR — a preview visitor bypasses the cache and never popu
     expect(prev.headers.get('x-isr-cache')).toBe('BYPASS')
     expect(prev.headers.get('cache-control')).toBe('private, no-store')
 
-    // The public gets a fresh published render: the draft never entered the cache.
+    // The public still gets the cached published page — the draft never entered the cache.
     const pub2 = await isr(new Request('https://x.test/'))
     const body = await pub2.text()
-    expect(pub2.headers.get('x-isr-cache')).toBe('BYPASS')
-    expect(body).toContain('published-v2')
+    expect(pub2.headers.get('x-isr-cache')).toBe('HIT')
+    expect(body).toContain('published-v1')
     expect(body).not.toContain('DRAFT')
+  })
+
+  it('a forged, unverified or expired preview cookie: no draft, nothing stored, the public keeps its HIT', async () => {
+    const isr = previewSite(async (ctx) => ({ v: isPreview(ctx) ? 'DRAFT' : 'published' }))
+    const pub1 = await isr(new Request('https://x.test/'))
+    expect(pub1.headers.get('x-isr-cache')).toBe('MISS')
+    await pub1.text()
+
+    // Signed with another secret, garbage, and a valid cookie past its expiry.
+    const otherSecret = (await createPreviewHandler({ secret: 'q'.repeat(32), token: TOKEN })(
+      ctxFor(`https://x.test/api/preview?token=${TOKEN}`),
+    )) as Response
+    const unverified = otherSecret.headers.getSetCookie()[0]!.split(';')[0]!
+    const forged = `${PREVIEW_COOKIE}=true`
+    const shortLived = (await createPreviewHandler({ secret: SECRET, token: TOKEN, maxAge: 1 })(
+      ctxFor(`https://x.test/api/preview?token=${TOKEN}`),
+    )) as Response
+    const expired = shortLived.headers.getSetCookie()[0]!.split(';')[0]!
+    vi.useFakeTimers({ now: Date.now() + 10_000, toFake: ['Date'] })
+    try {
+      for (const cookie of [unverified, forged, expired]) {
+        const res = await isr(new Request('https://x.test/', { headers: { cookie } }))
+        // Not a preview (the cookie does not verify), and still never served
+        // from or stored in the cache (ISR bypasses on the cookie's presence).
+        expect(await res.text()).toContain('published')
+        expect(res.headers.get('x-isr-cache')).toBe('BYPASS')
+      }
+      const pub2 = await isr(new Request('https://x.test/'))
+      const body = await pub2.text()
+      expect(pub2.headers.get('x-isr-cache')).toBe('HIT')
+      expect(body).not.toContain('DRAFT')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('the destructured form gives the same answer but makes the page per-visitor (never stored)', async () => {
+    const isr = previewSite(async ({ request }) => ({ v: isPreview({ request }) ? 'DRAFT' : 'published' }))
+    const states: (string | null)[] = []
+    for (let i = 0; i < 2; i++) {
+      const res = await isr(new Request('https://x.test/'))
+      expect(await res.text()).toContain('published')
+      states.push(res.headers.get('x-isr-cache'))
+    }
+    expect(states).toEqual(['BYPASS', 'BYPASS'])
+    const prev = await isr(new Request('https://x.test/', { headers: { cookie: await enableCookie() } }))
+    expect(await prev.text()).toContain('DRAFT')
   })
 })

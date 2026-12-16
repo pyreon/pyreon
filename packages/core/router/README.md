@@ -171,7 +171,7 @@ router.push({ name: 'typo' }) // ❌ TypeScript error
 {
   path: '/user/:id',
   component: User,
-  loader: async ({ params, request }) => {
+  loader: async ({ params }) => {
     const r = await fetch(`/api/users/${params.id}`)
     if (!r.ok) notFound()
     return r.json()
@@ -246,7 +246,7 @@ data().user
 import { notFound, redirect } from '@pyreon/router'
 
 // In a loader
-loader: async ({ params, request }) => {
+loader: async ({ params }) => {
   const user = await fetchUser(params.id)
   if (!user) notFound()                     // → NotFoundBoundary fallback
   if (!user.isVerified) redirect('/verify') // → router.replace, or HTTP 302/307 on SSR
@@ -266,9 +266,9 @@ Pair with `<NotFoundBoundary fallback={<NotFoundPage />}>...</NotFoundBoundary>`
 import { safeRedirectLocation } from '@pyreon/router'
 
 // `next` is attacker-controlled (a query param) — never redirect to it raw.
-loader: async ({ request }) => {
-  const next = new URL(request.url).searchParams.get('next') ?? '/'
-  redirect(safeRedirectLocation(next))
+// Read it from `query`, not `request.url`: reading the request makes the page per-visitor.
+loader: async ({ query }) => {
+  redirect(safeRedirectLocation(query.next ?? '/'))
 }
 ```
 

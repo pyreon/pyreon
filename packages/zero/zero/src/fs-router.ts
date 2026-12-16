@@ -1663,7 +1663,9 @@ export interface IsrAuthRiskEntry {
  * own build warning.
  *
  * Pure — the caller decides suppression (a custom `isr.cacheKey` FUNCTION
- * means the user opted into per-user caching) and emission.
+ * skips the runtime's credential refusal; a loader read is still never
+ * cached, but this file-level scan cannot tell it from a middleware read)
+ * and emission.
  */
 export function detectIsrAuthRisk(
   routes: FileRoute[],
@@ -1704,8 +1706,9 @@ export function warnIsrAuthRisk(offenders: IsrAuthRiskEntry[]): void {
         + `such responses, making the route effectively uncached SSR. A read in a LOADER makes `
         + `the page per-visitor, never cached under any cacheKey: gate in route middleware `
         + `(it runs in front of the cache) and keep the loader to params/query, or declare `
-        + `export const renderMode = 'ssr'. A read in middleware or a guard: supply `
-        + `isr: { cacheKey: (req) => ... } keyed on the auth state, or drop the auth read.`,
+        + `export const renderMode = 'ssr'. A read in middleware or a guard: requests that `
+        + `carry credentials are not cached under the default key; if the page itself is the `
+        + `same for every visitor, a cacheKey FUNCTION lifts that refusal.`,
     )
   }
 }
