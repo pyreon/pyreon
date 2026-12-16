@@ -34,6 +34,10 @@ export function c_subset_types$(): string { return mk$('a').id }`,
   `export interface Row$ { id: number; label?: string }
 function mk$(v: number) { return { id: v } }
 export function c_subset_fits$(): string { return String(mk$(4).id) }`,
+  `export interface Id$ { id: number }
+function idOf$(n: number): Id$ { return { id: n } }
+function label$(s: string) { const o$ = { id: s }; return o$.id + '!' }
+export function c_local_types$(): string { return label$('x') + String(idOf$(2).id) }`,
   // A nil local's writes.
   `function h$(n: number) { let u$ = undefined; if (n > 1) u$ = 'x'; return u$ ?? 'none' }
 export function c_nil_one$(): string { return h$(0) + ',' + h$(2) }`,
@@ -58,6 +62,10 @@ export function c_alias_element$(): string { return al$(5) }`,
 export function c_closure_write$(): string { return cl$(2) }`,
   `function f$(x: number) { const o$ = { a: { b: 1 } }; o$.a.b = x; return String(o$.a.b) }
 export function c_nested_write$(): string { return f$(5) }`,
+  `export interface Bag$ { items: number[] }
+function mkBag$(): Bag$ { return { items: [1] } }
+function grow$(x: number) { const o$ = { items: [1] }; o$.items.push(x); const b$ = mkBag$(); if (x > 0) b$.items.push(x, x); return String(o$.items.length) + ',' + String(b$.items.length) }
+export function c_field_push$(): string { return grow$(5) }`,
   // An enum field's `??` fallback outside the union, as for a parameter.
   `type Mode$ = 'a' | 'b'
 function g$(x: Mode$ | null) { const o$ = { m: 'a' as Mode$ | null }; o$.m = x; return o$.m ?? 'none' }

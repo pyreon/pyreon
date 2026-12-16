@@ -5350,6 +5350,11 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
           // Swift `append` mapping; see that comment for why this shape
           // matters.
           case 'push':
+            // A struct's array FIELD (`o.items.push(x)`) is a read-only `List` property of a data class: append by
+            // assigning the property (`var`), and answer the new length as the web does.
+            if (objDot === '.' && recvKind === 'array' && e.args.length > 0 && isStructFieldOfLocal(e.callee.object)) {
+              return `run { ${obj} = ${obj} + listOf(${argExprs.join(', ')}); ${obj}.size.toLong() }`
+            }
             if (e.args.length === 1) {
               return `${obj}${objDot}add(${argExprs[0]!})`
             }
@@ -11955,4 +11960,13 @@ function warnPropertyWriteClash(target: ExprIR, op: string, value: ExprIR, ctx: 
   const fraction = value.kind === 'literal' && typeof value.value === 'number' && !Number.isInteger(value.value)
   const w = propertyWriteClashWarning(target, inferType(target, ctx), inferType(value, ctx), fraction)
   if (w !== undefined && !_emitWarnings.includes(w)) _emitWarnings.push(w)
+}
+
+/** `o.items` where `o` is a local holding a struct value (a declared or synthesized data class, whose properties are `var`). */
+function isStructFieldOfLocal(e: ExprIR): boolean {
+  if (e.kind !== 'member' || e.optional === true || e.object.kind !== 'identifier') return false
+  const own = _kotlinExprInferCtx.locals.get(e.object.name)
+  if (own === undefined) return false
+
+  return own.kind === 'typeRef' || own.kind === 'object' || own.kind === 'unknown'
 }

@@ -6337,13 +6337,31 @@ function writtenLocal(s: StatementIR): string | undefined {
 }
 
 /** The local a statement writes THROUGH a property (`o.tag = x`, `o.a.b = x`, `o.n++`): the root of the member chain. */
-function propertyWrittenLocal(s: StatementIR): string | undefined {
-  const target = s.kind === 'assign' ? s.target : s.kind === 'expr' ? (s.expr.kind === 'update' ? s.expr.argument : mutatedProperty(s.expr)) : undefined
-  if (target === undefined || target.kind !== 'member') return undefined
-  let root: ExprIR = target
-  while (root.kind === 'member' || root.kind === 'index' || root.kind === 'paren') root = root.kind === 'paren' ? root.inner : root.object
+function propertyWriteRoots(s: StatementIR): string[] {
+  const targets: ExprIR[] = []
+  if (s.kind === 'assign') targets.push(s.target)
+  else if (s.kind === 'expr' && s.expr.kind === 'update') targets.push(s.expr.argument)
+  // An array mutator on a property anywhere in the statement's own expression (`const n = o.items.push(x)`).
+  const own = s.kind === 'let' || s.kind === 'expr' || s.kind === 'return' ? s.expr : s.kind === 'assign' ? s.value : undefined
+  const visit = (n: unknown): void => {
+    if (Array.isArray(n)) {
+      for (const x of n) visit(x)
+    } else if (n !== null && typeof n === 'object') {
+      const m = mutatedProperty(n as ExprIR)
+      if (m !== undefined) targets.push(m)
+      for (const v of Object.values(n)) visit(v)
+    }
+  }
+  visit(own)
+  const names: string[] = []
+  for (const target of targets) {
+    if (target.kind !== 'member') continue
+    let root: ExprIR = target
+    while (root.kind === 'member' || root.kind === 'index' || root.kind === 'paren') root = root.kind === 'paren' ? root.inner : root.object
+    if (root.kind === 'identifier') names.push(root.name)
+  }
 
-  return root.kind === 'identifier' ? root.name : undefined
+  return names
 }
 
 /** The property an array mutator call changes in place: `o.items` of `o.items.push(x)` (a member receiver only). */
@@ -6362,8 +6380,10 @@ const ARRAY_MUTATORS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'so
  * only a toolchain notice). A copy taken before the write is named (`value-alias.ts`).
  */
 function markPropertyWrite(s: StatementIR, scopes: readonly Map<string, LetStatement[]>[]): void {
-  const name = propertyWrittenLocal(s)
-  if (name === undefined) return
+  for (const name of propertyWriteRoots(s)) markPropertyWrittenName(name, scopes)
+}
+
+function markPropertyWrittenName(name: string, scopes: readonly Map<string, LetStatement[]>[]): void {
   for (let i = scopes.length - 1; i >= 0; i--) {
     const decls = scopes[i]!.get(name)
     if (decls === undefined) continue
