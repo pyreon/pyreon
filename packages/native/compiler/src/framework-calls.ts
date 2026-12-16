@@ -1,6 +1,8 @@
 // What a framework call's RESULT lowers to natively, for every call a first-party lowering recognizes. The ownership
-// check (`value-alias.ts`) exempts a write only through a `reference`: a runtime CLASS (`PyreonLatest`,
-// `PyreonFlowState`), one shared object on every target as on the web. A `value` is a struct, an array, a
+// check (`value-alias.ts`) exempts a write only through a `reference`: what a write or a method call through it
+// changes is one shared native object on every target, as on the web. That is a runtime CLASS (`PyreonLatest`,
+// `PyreonFlowState`), or a handle that holds no state of its own and forwards each method to one (the router
+// handle: `router.push('/x')` navigates, it does not append to an array). A `value` is a struct, an array, a
 // dictionary, an accessor or a function natively (or the call lowers to its argument, as `untrack(() => v)` and
 // `batch(() => v)` do), so a write through it is judged like any other. A call missing from the table is a `value`;
 // `framework-calls.test.ts` fails when a lowering adds a call without classifying it here.
@@ -40,6 +42,9 @@ export const FRAMEWORK_CALL_RESULTS: Readonly<Record<string, LoweredResult>> = O
   // @pyreon/flow
   createFlow: 'reference', // `PyreonFlowState<T>` (a final class on Swift, a class on Kotlin)
   useFlow: 'reference',
+  // @pyreon/router: `PyreonRouterHandle` (a stateless struct on Swift forwarding to the environment's router, a class
+  // holding the router on Kotlin). Its `push` / `replace` / `back` navigate the one router.
+  useRouter: 'reference',
   // Every other first-party lowering: not classified as a class, so its writes are judged.
   useForm: 'value',
   useFieldArray: 'value',
@@ -48,7 +53,6 @@ export const FRAMEWORK_CALL_RESULTS: Readonly<Record<string, LoweredResult>> = O
   useHotkey: 'value',
   useColorMode: 'value',
   useNavigate: 'value',
-  useRouter: 'value',
   useParams: 'value',
   useLoaderData: 'value',
   useNativeModule: 'value',
