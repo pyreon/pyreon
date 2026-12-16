@@ -192,7 +192,7 @@ import {
   typeIsFunctionOrOptionalFunction,
 } from './infer-type'
 import { emitEnumAsString, enumRawStringEnv } from './enum-raw-string'
-import type { EnumTyping } from './infer-type'
+import type { EnumTyping, InferenceCtx } from './infer-type'
 import {
   enumBranchesAsString,
   enumFromRawValue,
@@ -224,7 +224,8 @@ import {
   typeWantsInteger,
 } from './integer-field-coercion'
 import { buildObjectConstFields, planObjectSpread, resolveSpreadFields, spreadNilWarning } from './spread-lowering'
-import { structHoldingWrittenNils, structLiteralNilWarning, untypedNilLocalWarning } from './nil-kind'
+import { propertyWriteClashWarning } from './type-unify'
+import { literalValuesFit, structHoldingWrittenNils, structLiteralNilWarning, untypedNilLocalWarning } from './nil-kind'
 import { sourceLocationOf } from './source-location'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
 import type { SpreadResolver } from './spread-lowering'
@@ -4294,6 +4295,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
     }
     case 'assign': {
       const value = emitSwiftExpr(s.value, indent)
+      warnPropertyWriteClash(s.target, s.op, s.value, _activeInferCtx)
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed
       // config property takes a Double; an Int expression would not compile).
       const spelled = lowerPluginAssignValue(
@@ -4723,12 +4725,17 @@ function resolveSwiftObjectStructName(fields: { name: string; value: ExprIR }[])
     .map((f) => f.name)
     .sort()
     .join(',')
+  const typeOf = (x: ExprIR): TypeIR => inferType(x, _exprInferCtx)
+  // A struct picked by NAMES must also hold the literal's values (`literalValuesFit`).
+  const fitting = _declaredStructs.filter((st) => literalValuesFit(fields, st, typeOf))
+  const byName = _structFieldsToName.get(fieldSet)
   const exact =
-    structHoldingWrittenNils(fields, _declaredStructs, (x) => inferType(x, _exprInferCtx)) ?? _structFieldsToName.get(fieldSet)
+    structHoldingWrittenNils(fields, _declaredStructs, typeOf) ??
+    (byName !== undefined && (fitting.some((st) => st.name === byName) || !_declaredStructs.some((st) => st.name === byName)) ? byName : undefined)
   if (exact !== undefined) return exact
   const subset = subsetStructName(
     fields.map((f) => f.name),
-    _declaredStructs,
+    fitting,
     typeAdmitsAbsent,
   )
   if (subset !== null) return subset
@@ -13352,4 +13359,13 @@ function resetSwiftEmitState(): void {
   _hostStateDecls = []
   _swiftRethrowingArrows.clear()
   _swiftLayout.reset()
+}
+
+/** `propertyWriteClashWarning` for a plain `o.v = value` statement, once per build. */
+function warnPropertyWriteClash(target: ExprIR, op: string, value: ExprIR, ctx: InferenceCtx): void {
+  if (op !== '=' || target.kind !== 'member') return
+  // A fraction LITERAL is written as is; a whole-valued Double expression is converted, as at a struct's init.
+  const fraction = value.kind === 'literal' && typeof value.value === 'number' && !Number.isInteger(value.value)
+  const w = propertyWriteClashWarning(target, inferType(target, ctx), inferType(value, ctx), fraction)
+  if (w !== undefined && !_emitWarnings.includes(w)) _emitWarnings.push(w)
 }

@@ -18,13 +18,13 @@
 // that would require a real type checker. It covers the shapes the
 // emitter actually emits, which is a fixed-and-growing surface.
 
-import { nilLocalWrites } from './nil-kind'
+import { literalValuesFit, nilLocalWrites, structHoldingWrittenNils } from './nil-kind'
+import { typesClash, unifyTypes } from './type-unify'
 import { indexReadsOptionally } from './destructure-absence'
 import { isDoubleLiteralValue } from './number-literal'
 import { DATE_RUNTIME_RESULTS } from './date-lowering'
 import { exprHasOptionalLink, exprReferencesIdent, isReReadableExpr, optionalLiteralCasts, subsetStructName } from './expr-utils'
 import { childStatementLists } from './throw-lowering'
-import { structHoldingWrittenNils } from './nil-kind'
 import type { ComponentIR, DeclIR, EnumIR, ExprIR, ExtDecl, ExtModuleItem, ModuleDeclIR, StatementIR, StructIR, TypeIR } from './types'
 import { rootReceiverName } from './expr-lowering'
 import { ECMASCRIPT_MATH_CONSTANTS } from './math-lowering'
@@ -653,10 +653,7 @@ function inferComputedReturnType(
   ctx: InferenceCtx,
 ): TypeIR {
   if (d.expr !== undefined) return inferType(d.expr, ctx)
-  if (d.body !== undefined) {
-    const ret = findFirstReturnExpr(d.body, ctx)
-    if (ret) return inferType(ret, ctx)
-  }
+  if (d.body !== undefined) return unifiedReturnType(d.body, ctx)
 
   return { kind: 'unknown' }
 }
@@ -671,55 +668,145 @@ function findFirstReturnExpr(
   stmts: StatementIR[],
   ctx: InferenceCtx,
 ): ExprIR | undefined {
+  let found: ExprIR | undefined
+  forEachReturn(stmts, ctx, (e) => {
+    found = e
+
+    return e !== undefined
+  })
+
+  return found
+}
+
+/**
+ * Every `return` of a body, in source order, each visited with the body's `let`s above it bound in `ctx.locals` (so
+ * its expression infers through them). A bare `return` is visited with `undefined`. `visit` answers true to stop.
+ * Returns true when it was stopped.
+ */
+function forEachReturn(
+  stmts: readonly StatementIR[],
+  ctx: InferenceCtx,
+  visit: (e: ExprIR | undefined) => boolean,
+): boolean {
   for (const s of stmts) {
     if (s.kind === 'let') {
-      // The ANNOTATION is the local's type (#5079): `const q: Q = { … }; return q` returns `Q`. Inferred from the
-      // initializer, the literal named the FIRST struct with its field names (`P`), and the function was declared
-      // `-> P` around a body that builds and returns a `Q`.
-      ctx.locals.set(s.name, s.declaredType !== undefined ? annotatedBindingType(s.declaredType, ctx.enums) : inferType(s.expr, ctx))
-      // Also record an object-literal const so a downstream `o.count` resolves
-      // the FIELD's type from the literal (see `objectLocals`). Paren-unwrap
-      // the initializer; spread objects bail.
-      let initExpr = s.expr
-      while (initExpr.kind === 'paren') initExpr = initExpr.inner
-      if (initExpr.kind === 'object' && (initExpr.spreads?.length ?? 0) === 0 && s.declaredType === undefined) {
-        ctx.objectLocals.set(s.name, initExpr)
-      }
+      bindReturnWalkLocal(s, ctx)
       continue
     }
-    if (s.kind === 'return' && s.expr !== undefined) return s.expr
-    if (s.kind === 'if') {
-      const t = findFirstReturnExpr(s.then, ctx)
-      if (t) return t
-      if (s.elseBody) {
-        const e = findFirstReturnExpr(s.elseBody, ctx)
-        if (e) return e
-      }
-    }
-    // SWITCH + loop bodies carry returns too — a switch-in-computed
-    // (`switch (x) { case 1: return "one"; … }`) previously typed `Any`
-    // because the walk never entered case bodies (a SILENT fail once a
-    // typed consumer touched the result).
-    if (s.kind === 'switch') {
-      for (const c of s.cases) {
-        const r = findFirstReturnExpr(c.body, ctx)
-        if (r) return r
-      }
-    }
-    if (s.kind === 'while' || s.kind === 'for-of') {
-      const r = findFirstReturnExpr(s.body, ctx)
-      if (r) return r
-    }
-    // A `try`'s body and catch both return the function's value (`finally` cannot — it is lowered as a `defer`).
-    if (s.kind === 'try') {
-      for (const body of [s.body, s.catchBody ?? []]) {
-        const r = findFirstReturnExpr(body, ctx)
-        if (r) return r
-      }
-    }
+    if (s.kind === 'return' && visit(s.expr)) return true
+    if (childReturnLists(s).some((body) => forEachReturn(body, ctx, visit))) return true
   }
 
-  return undefined
+  return false
+}
+
+/**
+ * The statement lists of `s` whose `return`s return the function's value: both branches of an `if`, SWITCH cases
+ * and loop bodies (a switch-in-computed — `switch (x) { case 1: return "one"; … }` — typed `Any` when the walk never
+ * entered case bodies, a SILENT fail once a typed consumer touched the result), and a `try`'s body and catch (`finally`
+ * cannot return — it is lowered as a `defer`).
+ */
+function childReturnLists(s: StatementIR): readonly (readonly StatementIR[])[] {
+  if (s.kind === 'if') return s.elseBody !== undefined ? [s.then, s.elseBody] : [s.then]
+  if (s.kind === 'switch') return s.cases.map((c) => c.body)
+  if (s.kind === 'while' || s.kind === 'for-of') return [s.body]
+  if (s.kind === 'try') return [s.body, s.catchBody ?? []]
+
+  return []
+}
+
+function bindReturnWalkLocal(s: Extract<StatementIR, { kind: 'let' }>, ctx: InferenceCtx): void {
+  // The ANNOTATION is the local's type (#5079): `const q: Q = { … }; return q` returns `Q`. Inferred from the
+  // initializer, the literal named the FIRST struct with its field names (`P`), and the function was declared
+  // `-> P` around a body that builds and returns a `Q`.
+  ctx.locals.set(s.name, s.declaredType !== undefined ? annotatedBindingType(s.declaredType, ctx.enums) : inferType(s.expr, ctx))
+  // Also record an object-literal const so a downstream `o.count` resolves
+  // the FIELD's type from the literal (see `objectLocals`). Paren-unwrap
+  // the initializer; spread objects bail.
+  let initExpr = s.expr
+  while (initExpr.kind === 'paren') initExpr = initExpr.inner
+  if (initExpr.kind === 'object' && (initExpr.spreads?.length ?? 0) === 0 && s.declaredType === undefined) {
+    ctx.objectLocals.set(s.name, initExpr)
+  }
+}
+
+/**
+ * The ONE type every `return` of a body fits (`unifyTypes`), or `unknown`. A body whose returns are all nil keeps the
+ * first nil's type, as the first-return reading did.
+ */
+function unifiedReturnType(stmts: readonly StatementIR[], ctx: InferenceCtx): TypeIR {
+  const types: TypeIR[] = []
+  // Object literals no struct names (`return { ok: false }`): the emitters build a returned literal as the function's
+  // declared type, so they fit a struct the other returns name when its fields take them.
+  const literals: Extract<ExprIR, { kind: 'object' }>[] = []
+  let values = 0
+  forEachReturn(stmts, ctx, (e) => {
+    if (e !== undefined) values++
+    const t: TypeIR = e === undefined ? { kind: 'undefined' } : inferType(e, ctx)
+    let inner = e
+    while (inner?.kind === 'paren') inner = inner.inner
+    if (t.kind === 'unknown' && inner?.kind === 'object' && (inner.spreads?.length ?? 0) === 0) literals.push(inner)
+    else types.push(t)
+
+    return false
+  })
+  // Only bare `return`s: a void body, no value to type.
+  if (values === 0) return { kind: 'unknown' }
+  if (types.length === 0) return { kind: 'unknown' }
+  if (types.every((t) => t.kind === 'null' || t.kind === 'undefined')) return literals.length === 0 ? types[0]! : { kind: 'unknown' }
+  const unified = unifyTypes(types)
+  if (unified === undefined) return { kind: 'unknown' }
+
+  return literals.every((o) => literalFitsReturn(o, unwrapOptionalType(unified), ctx)) ? unified : { kind: 'unknown' }
+}
+
+/**
+ * Whether a computed body's returns have types that do not share one: two or more value returns, at least one of
+ * them typed, and no single type takes them all. The computed then has no native type (`Any`), so this is what a
+ * warning reports.
+ */
+function isIntegerNumber(t: TypeIR | undefined): boolean {
+  const inner = t === undefined ? undefined : unwrapOptionalType(t)
+
+  return inner?.kind === 'number' && inner.float !== true
+}
+
+export function computedReturnsDisagree(body: readonly StatementIR[], ctx: InferenceCtx): boolean {
+  const savedLocals = ctx.locals
+  const savedObjects = ctx.objectLocals
+  ctx.locals = new Map()
+  ctx.objectLocals = new Map()
+  let values = 0
+  let typed = 0
+  forEachReturn(body, ctx, (e) => {
+    if (e === undefined) return false
+    values++
+    if (inferType(e, ctx).kind !== 'unknown') typed++
+
+    return false
+  })
+  const disagree = values >= 2 && typed > 0 && unifiedReturnType(body, ctx).kind === 'unknown'
+  ctx.locals = savedLocals
+  ctx.objectLocals = savedObjects
+
+  return disagree
+}
+
+/** Whether a returned object literal can be built as `t`: a struct whose properties take its keys and values. */
+function literalFitsReturn(o: Extract<ExprIR, { kind: 'object' }>, t: TypeIR, ctx: InferenceCtx): boolean {
+  let fields: Map<string, TypeIR> | undefined
+  if (t.kind === 'object') fields = new Map(t.fields.map((f) => [f.name, f.type]))
+  else if (t.kind === 'typeRef') fields = ctx.structs.get(t.name)
+  else return false
+  // A struct the emitter synthesizes later is not in the inference's registry: built as declared.
+  if (fields === undefined) return true
+  const struct = { name: t.kind === 'typeRef' ? t.name : '', fields: [...fields].map(([name, type]) => ({ name, type })) }
+
+  return (
+    o.fields.every((f) => fields.has(f.name)) &&
+    struct.fields.every((f) => o.fields.some((x) => x.name === f.name) || typeAdmitsAbsent(f.type)) &&
+    literalValuesFit(o.fields, struct, (x) => inferType(x, ctx))
+  )
 }
 
 /**
@@ -756,18 +843,24 @@ export function inferReturnType(
     objectLocals: new Map(ctx.objectLocals),
   }
   for (const p of params) scratch.locals.set(p.name, p.type)
-  const ret = findFirstReturnExpr(body, scratch)
+  // An un-annotated `let u = undefined` the body returns takes its type from its writes first (#5077), as the emit
+  // will: before, `return u` typed as the bare nil and the helper was dropped.
+  typeNilLocals(body, scratch)
 
-  return ret ? inferType(ret, scratch) : { kind: 'unknown' }
+  return unifiedReturnType(body, scratch)
 }
 
 /**
- * The type of a returned object LITERAL whose field names match no declared struct exactly (#5111): the declared
- * struct it fills by omitting optional properties, else its inline object type: `return { id: 'i' }` →
- * `{ id: string }`, which the parse lifts to a declared struct named after the function (`MkResult`) so the
- * signature, the literal and every caller's `mk(v).id` read one type. Undefined when the first return is not such a
- * literal (spread, or matched by a declared struct — `inferReturnType` names that one), or when a field's type is
- * not known (or is a bare nil, which has no type of its own): the caller keeps its warning.
+ * The type of the object LITERALS a function returns when their field names match no declared struct exactly (#5111):
+ * the declared struct every one of them fills by omitting optional properties, else their inline object type:
+ * `return { id: 'i' }` → `{ id: string }`, which the parse lifts to a declared struct named after the function
+ * (`MkResult`) so the signature, the literal and every caller's `mk(v).id` read one type.
+ *
+ * EVERY return decides, not the first: each must be such a literal, all with the same field names, and each field's
+ * values must unify (`unifyTypes`) — `{ v: 1 }` beside `{ v: 'x' }` has no type, and neither has `{ id }` beside
+ * `{ id, extra }`. A declared struct is taken only when every value fits its property (`typesClash`): `{ id: v }`
+ * with `v: string` is not a `Row { id: number }`. Undefined otherwise (a spread, a struct `inferReturnType` already
+ * names, a field whose type is not known or is a bare nil): the caller keeps its warning.
  */
 export function returnedLiteralType(
   params: { name: string; type: TypeIR }[],
@@ -776,31 +869,62 @@ export function returnedLiteralType(
 ): TypeIR | undefined {
   const scratch: InferenceCtx = { ...ctx, locals: new Map(ctx.locals), objectLocals: new Map(ctx.objectLocals) }
   for (const p of params) scratch.locals.set(p.name, p.type)
-  let ret = findFirstReturnExpr(body, scratch)
-  while (ret?.kind === 'paren') ret = ret.inner
-  if (ret?.kind !== 'object' || inferType(ret, scratch).kind !== 'unknown') return undefined
+  const literals: Extract<TypeIR, { kind: 'object' }>[] = []
+  let other = false
+  forEachReturn(body, scratch, (e) => {
+    let ret = e
+    while (ret?.kind === 'paren') ret = ret.inner
+    const t = ret?.kind === 'object' && inferType(ret, scratch).kind === 'unknown' ? literalObjectType(ret, scratch) : undefined
+    if (t === undefined) other = true
+    else literals.push(t)
+
+    return other
+  })
+  const unified = other ? undefined : unifyObjectTypes(literals)
+  if (unified === undefined) return undefined
   // A literal that omits only optional properties of a declared struct IS that struct, as the emitters construct it
   // (`{ id: 'i' }` for `Q { id: string; tag?: string }`).
-  if ((ret.spreads?.length ?? 0) === 0) {
-    const declared = [...ctx.structs].map(([name, fields]) => ({ name, fields: [...fields].map(([n, type]) => ({ name: n, type })) }))
-    const subset = subsetStructName(ret.fields.map((f) => f.name), declared, typeAdmitsAbsent)
-    if (subset !== null) return { kind: 'typeRef', name: subset, args: [] }
-  }
-  const literal = (o: Extract<ExprIR, { kind: 'object' }>): Extract<TypeIR, { kind: 'object' }> | undefined => {
-    if ((o.spreads?.length ?? 0) > 0 || o.fields.length === 0) return undefined
-    const fields: { name: string; type: TypeIR }[] = []
-    for (const f of o.fields) {
-      let v = f.value
-      while (v.kind === 'paren') v = v.inner
-      const t = v.kind === 'object' && inferType(v, scratch).kind === 'unknown' ? literal(v) : inferType(v, scratch)
-      if (t === undefined || t.kind === 'unknown' || t.kind === 'null' || t.kind === 'undefined') return undefined
-      fields.push({ name: f.name, type: t })
-    }
+  const declared = [...ctx.structs].map(([name, fields]) => ({ name, fields: [...fields].map(([n, type]) => ({ name: n, type })) }))
+  const fits = declared.filter((st) => unified.fields.every((f) => {
+    const prop = st.fields.find((p) => p.name === f.name)
 
-    return { kind: 'object', fields }
+    // A fraction against an integer property clashes here: the literal's own type is unified from its values.
+    return prop === undefined || !typesClash(f.type, prop.type, true)
+  }))
+  const subset = subsetStructName(unified.fields.map((f) => f.name), fits, typeAdmitsAbsent)
+
+  return subset !== null ? { kind: 'typeRef', name: subset, args: [] } : unified
+}
+
+/** A spread-free, non-empty object literal's inline type, each field typed where it is written; undefined if one is not. */
+function literalObjectType(o: Extract<ExprIR, { kind: 'object' }>, ctx: InferenceCtx): Extract<TypeIR, { kind: 'object' }> | undefined {
+  if ((o.spreads?.length ?? 0) > 0 || o.fields.length === 0) return undefined
+  const fields: { name: string; type: TypeIR }[] = []
+  for (const f of o.fields) {
+    let v = f.value
+    while (v.kind === 'paren') v = v.inner
+    const t = v.kind === 'object' && inferType(v, ctx).kind === 'unknown' ? literalObjectType(v, ctx) : inferType(v, ctx)
+    if (t === undefined || t.kind === 'unknown' || t.kind === 'null' || t.kind === 'undefined') return undefined
+    fields.push({ name: f.name, type: t })
   }
 
-  return literal(ret)
+  return { kind: 'object', fields }
+}
+
+/** One object type for several literals with the same field names, each field's types unified; else undefined. */
+function unifyObjectTypes(types: readonly Extract<TypeIR, { kind: 'object' }>[]): Extract<TypeIR, { kind: 'object' }> | undefined {
+  const first = types[0]
+  if (first === undefined) return undefined
+  const names = (t: Extract<TypeIR, { kind: 'object' }>): string => t.fields.map((f) => f.name).sort().join(',')
+  if (types.some((t) => names(t) !== names(first))) return undefined
+  const fields: { name: string; type: TypeIR }[] = []
+  for (const f of first.fields) {
+    const type = unifyTypes(types.map((t) => t.fields.find((x) => x.name === f.name)!.type))
+    if (type === undefined) return undefined
+    fields.push({ name: f.name, type })
+  }
+
+  return { kind: 'object', fields }
 }
 
 /**
@@ -1225,6 +1349,15 @@ function forEachNestedBody(s: StatementIR, visit: (body: StatementIR[]) => void)
  */
 const localLiterals = new WeakMap<TypeIR, Extract<ExprIR, { kind: 'object' }>>()
 
+/**
+ * The object literal a body-local `const` was initialized with, kept for its FIELD TYPES even when a property is
+ * written later (`o.m = x` cannot change what type `m` has): when the local has no named type, a read `o.m` types as
+ * the literal's field, the type its synthesized struct declares, in the emitters as in the return inference (where
+ * `objectLocals` does it). A local typed by a declared struct reads the struct's field. Keyed like
+ * {@link localLiterals}.
+ */
+const literalFieldTypes = new WeakMap<TypeIR, Extract<ExprIR, { kind: 'object' }>>()
+
 /** The object literal the body-local `name` was initialized with (and never changed from), in `ctx`'s scope. */
 export function localObjectLiteral(name: string, ctx: InferenceCtx): Extract<ExprIR, { kind: 'object' }> | undefined {
   const t = ctx.locals.get(name)
@@ -1300,9 +1433,10 @@ export function seedHandlerLocals(
       const local = t.kind === 'unknown' && s.declaredType !== undefined ? annotatedBindingType(s.declaredType, ctx.enums) : t
       let init = s.expr
       while (init.kind === 'paren') init = init.inner
-      if (init.kind === 'object' && (init.spreads === undefined || init.spreads.length === 0) && s.mutable !== true && !changesLocal(stmts, s.name)) {
+      if (init.kind === 'object' && (init.spreads === undefined || init.spreads.length === 0) && s.mutable !== true) {
         const own: TypeIR = { ...local }
-        localLiterals.set(own, init)
+        if (!changesLocal(stmts, s.name)) localLiterals.set(own, init)
+        literalFieldTypes.set(own, init)
         ctx.locals.set(s.name, own)
       } else {
         ctx.locals.set(s.name, local)
@@ -1323,9 +1457,9 @@ export function seedHandlerLocals(
  * optional. The nil the source wrote (`undefined` or `null`) stays that nil (#5036).
  *
  * Each value is typed WHERE it is written: the walk keeps the block-scoped locals in scope at that statement, so
- * `if (…) { let v = …; u = v }` types `u` through the inner `v`. The first value the inference can type decides. A
- * write inside a callback is not followed (its parameters are untyped here), and a binding nothing types keeps no
- * type and is warned by name where it is emitted.
+ * `if (…) { let v = …; u = v }` types `u` through the inner `v`. EVERY value written must fit the one type (`u = 1`
+ * then `u = 'x'` has none). A write inside a callback is not followed (its parameters are untyped here), so it leaves
+ * the binding unverified, and a binding with no type keeps none and is warned by name where it is emitted.
  */
 function typeNilLocals(stmts: readonly StatementIR[], ctx: InferenceCtx): void {
   type Let = Extract<StatementIR, { kind: 'let' }>
@@ -1342,12 +1476,27 @@ function typeNilLocals(stmts: readonly StatementIR[], ctx: InferenceCtx): void {
   if (pending.length === 0) return
   const nilOf = (s: Let): TypeIR =>
     s.expr.kind === 'literal' && s.expr.undefined === true ? { kind: 'undefined' } : { kind: 'null' }
-  // A plain `x = v` types every pending `let` it writes (the first typeable value decides).
+  // A plain `x = v` is typed where it is written, for every pending `let` it writes; the binding is typed once ALL of
+  // its writes are seen and fit one type (`unifyTypes`).
+  const written = new Map<Let, Map<ExprIR, TypeIR>>()
   const typeWrites = (value: ExprIR): void => {
     for (const p of pending) {
-      if (p.declaredType !== undefined || nilLocalWrites.get(p)?.includes(value) !== true) continue
-      const t = inferType(value, ctx)
-      if (t.kind === 'unknown' || t.kind === 'null' || t.kind === 'undefined') continue
+      const values = nilLocalWrites.get(p) ?? []
+      if (p.declaredType !== undefined || !values.includes(value)) continue
+      const seen = written.get(p) ?? new Map<ExprIR, TypeIR>()
+      seen.set(value, inferType(value, ctx))
+      written.set(p, seen)
+      const types = [...seen.values()]
+      if (types.length < values.filter((v) => !isNilLiteral(v)).length) continue
+      const t = unifyTypes(types)
+      if (t === undefined || t.kind === 'null' || t.kind === 'undefined') continue
+      // A `Double` binding takes its integer literals as `Double` (Kotlin does not widen `u = 1` into a `Double?`).
+      const inner = unwrapOptionalType(t)
+      if (inner.kind === 'number' && inner.float === true) {
+        // An integer-typed expression (`u = n`) is not widened at the write on either target: no single type then.
+        if ([...seen].some(([v, vt]) => v.kind !== 'literal' && isIntegerNumber(vt))) continue
+        for (const v of values) if (v.kind === 'literal' && typeof v.value === 'number') v.float = true
+      }
       p.declaredType = typeIsOptional(t) ? t : { kind: 'union', branches: [t, nilOf(p)] }
       ctx.locals.set(p.name, p.declaredType)
     }
@@ -2438,7 +2587,8 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // bare `return o` is unaffected — `o`'s own type stays whatever `locals`
       // holds (never the nameless object type).
       if (objLit.kind === 'identifier') {
-        const rec = ctx.objectLocals.get(objLit.name)
+        const own = ctx.locals.get(objLit.name)
+        const rec = ctx.objectLocals.get(objLit.name) ?? (own?.kind === 'unknown' ? literalFieldTypes.get(own) : undefined)
         if (rec) {
           const f = rec.fields.find((fld) => fld.name === expr.property)
           if (f) {
@@ -2794,7 +2944,12 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // without the emitter's per-run registry — a separate follow-up).
       if (expr.spreads === undefined || expr.spreads.length === 0) {
         const fieldSet = expr.fields.map((f) => f.name).sort().join(',')
-        const matches = [...ctx.structs].filter(([, fields]) => [...fields.keys()].sort().join(',') === fieldSet)
+        // …and whose properties hold its values (`literalValuesFit`), as the emitters pick.
+        const matches = [...ctx.structs].filter(
+          ([name, fields]) =>
+            [...fields.keys()].sort().join(',') === fieldSet &&
+            literalValuesFit(expr.fields, { name, fields: [...fields].map(([n, type]) => ({ name: n, type })) }, (x) => inferType(x, ctx)),
+        )
         // Of several, the one that declares the nils the literal writes (#5079) — the emitters' pick, one rule.
         const holding =
           matches.length < 2

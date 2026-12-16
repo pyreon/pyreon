@@ -1523,9 +1523,32 @@ compile) and a Kotlin `@Composable` returning `Unit` (compiles, and every
 caller got the wrong value). A zero-parameter ARROW `const` stays a module
 closure, called the same way. An un-annotated `let u = undefined` (or
 `= null`) takes its type from the function's optional return annotation when
-it is returned, else from the first value later written to it that the
-compiler can type (`if (n > 1) u = 'x'` → `String?`); one nothing types is
-warned by name — annotate it (`let u: string | undefined = undefined`).
+it is returned, else from the values later written to it (`if (n > 1) u = 'x'`
+→ `String?`); one whose writes do not share a type (`u = 1` and `u = 'x'`), or
+are made inside a callback, is warned by name — annotate it
+(`let u: string | undefined = undefined`).
+
+An INFERRED type is used only when all of its evidence fits it: every
+`return` of an un-annotated function (an `Int` beside a `Double` widens to
+`Double`, a nil makes it optional), every value written to a local, every
+returned object literal (same field names, each field's values one type), and
+every value a declared struct's property receives when a literal is matched to
+it (`{ id: v }` with a string `v` is not a `Row { id: number }`). Otherwise the
+helper is dropped with its named warning (a `computed` whose returns share no
+type is warned by name). A helper is inferred only after
+every other helper it calls, so declaration order does not change its type.
+A function whose body produces a view in any form (`.map` to elements, an
+array of elements, a local holding one, a call to another view function) is
+not a value helper: it keeps the component path and the named "calls a
+JSX-returning helper as a FUNCTION" warning where it is called. A local
+written through a property (`o.n = x`, `o.items.push(x)`) is a Swift `var`;
+when a copy of it was taken before the write (another binding, an array or
+object element, an argument, a closure) the copy is a separate struct value on
+iOS and keeps the old value, so that is warned by name. A `beforeEach` guard
+that returns nothing (a bare `return`, `return undefined`, or falling off the
+end) allows the navigation, as on the web; one that can return anything other
+than a boolean, including through a call to another helper, is dropped with
+its warning.
 
 **Error handling** — `throw` and `try`/`catch`/`finally` lower in helper,
 handler and computed bodies. `throw new Error(message)` (any `…Error`

@@ -214,7 +214,8 @@ import {
   typeWantsInteger,
 } from './integer-field-coercion'
 import { buildObjectConstFields, planObjectSpread, resolveSpreadFields, spreadNilWarning } from './spread-lowering'
-import { structHoldingWrittenNils, structLiteralNilWarning, untypedNilLocalWarning } from './nil-kind'
+import { propertyWriteClashWarning } from './type-unify'
+import { literalValuesFit, structHoldingWrittenNils, structLiteralNilWarning, untypedNilLocalWarning } from './nil-kind'
 import { sourceLocationOf } from './source-location'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
 import type { SpreadResolver } from './spread-lowering'
@@ -3467,6 +3468,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
         return `${emitKotlinExpr(s.target, indent)} = ${emitKotlinFunctionValue(s.value, indent)}`
       }
       const value = emitKotlinExpr(s.value, indent)
+      warnPropertyWriteClash(s.target, s.op, s.value, _kotlinExprInferCtx)
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed
       // config property takes a Double: a whole-number literal or an Int expression would not compile).
       const coerced =
@@ -6388,11 +6390,15 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
           .map((f) => f.name)
           .sort()
           .join(',')
+        const typeOf = (x: ExprIR): TypeIR => inferType(x, _kotlinExprInferCtx)
+        // A struct picked by NAMES must also hold the literal's values (`literalValuesFit`).
+        const fitting = _declaredStructs.filter((st) => literalValuesFit(e.fields, st, typeOf))
+        const byName = _structFieldsToName.get(fieldSet)
         const structName =
           expectedStructForKotlin(e.fields) ??
           (typedKey !== null ? _structTypedKeyToName.get(typedKey) : undefined) ??
-          structHoldingWrittenNils(e.fields, _kotlinStructDefs, (x) => inferType(x, _kotlinExprInferCtx)) ??
-          _structFieldsToName.get(fieldSet) ??
+          structHoldingWrittenNils(e.fields, _kotlinStructDefs, typeOf) ??
+          (byName !== undefined && (fitting.some((st) => st.name === byName) || !_declaredStructs.some((st) => st.name === byName)) ? byName : undefined) ??
           stateClassForLiteralKotlin(e.fields)
         if (structName !== undefined) {
           const args = kotlinStructCtorArgs(e.fields, structName, indent)
@@ -6408,7 +6414,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         // rejects it at the declaration.
         const subset = subsetStructName(
           e.fields.map((f) => f.name),
-          _declaredStructs,
+          fitting,
           typeAdmitsAbsent,
         )
         if (subset !== null) {
@@ -11941,3 +11947,12 @@ function resetKotlinEmitState(): void {
 
 /** The file-private TS-compat extensions (`xs.length` on a `List`). */
 const KOTLIN_TS_COMPAT_PRELUDE = '// Pyreon TS-compat extensions\nprivate val <T> List<T>.length: Long get() = size.toLong()'
+
+/** `propertyWriteClashWarning` for a plain `o.v = value` statement, once per build. */
+function warnPropertyWriteClash(target: ExprIR, op: string, value: ExprIR, ctx: InferenceCtx): void {
+  if (op !== '=' || target.kind !== 'member') return
+  // A fraction LITERAL is written as is; a whole-valued Double expression is converted, as at a struct's init.
+  const fraction = value.kind === 'literal' && typeof value.value === 'number' && !Number.isInteger(value.value)
+  const w = propertyWriteClashWarning(target, inferType(target, ctx), inferType(value, ctx), fraction)
+  if (w !== undefined && !_emitWarnings.includes(w)) _emitWarnings.push(w)
+}

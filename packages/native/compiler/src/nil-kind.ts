@@ -9,6 +9,7 @@
 // declared side, `writtenNil` the written side, `nilMismatches` the comparison.
 
 import { irSideTable } from './source-location'
+import { typesClash } from './type-unify'
 import type { ExprIR, StatementIR, StructIR, TypeIR } from './types'
 
 /** `undefined` (also absent), `null`, or `either` (a type with both: natively one nil that cannot say which). */
@@ -95,8 +96,9 @@ export function nilMismatches(
 
 /**
  * Of the declared structs with exactly the literal's field names, the one whose properties declare the nil each key
- * WRITES (#5079): `{ id, tag: null }` is a `Q { tag: string | null }`, not a `P { tag?: string }` declared first, whose
- * `tag` would read the `null` as an absent key. Undefined when fewer than two structs have those names (the name index
+ * WRITES (#5079) and hold each value it writes: `{ id, tag: null }` is a `Q { tag: string | null }`, not a
+ * `P { tag?: string }` declared first, whose `tag` would read the `null` as an absent key; `{ id, n: 'y' }` is a
+ * `B { n: string }`, not an `A { n: number }` (`typesClash`). Undefined when fewer than two structs have those names (the name index
  * decides) or none holds every written nil (the first is used, and the struct-literal check warns). The emitters'
  * literal construction and the return inference (`inferType`'s object case) pick through this one rule.
  */
@@ -108,8 +110,27 @@ export function structHoldingWrittenNils(
   const names = fields.map((f) => f.name).sort().join(',')
   const candidates = structs.filter((st) => st.fields.map((f) => f.name).sort().join(',') === names)
   if (candidates.length < 2) return undefined
+  const declared = (st: StructIR) => (n: string) => st.fields.find((f) => f.name === n)?.type
 
-  return candidates.find((st) => nilMismatches(fields, (n) => st.fields.find((f) => f.name === n)?.type, typeOf).length === 0)?.name
+  return candidates.find((st) => literalValuesFit(fields, st, typeOf) && nilMismatches(fields, declared(st), typeOf).length === 0)?.name
+}
+
+/**
+ * Whether no value of a literal plainly contradicts the property it would fill in `struct` (`typesClash`): `{ v: 'x' }`
+ * is not a `Row { v: number }`, whatever its field names say. Every struct pick by NAMES (the exact name index, a
+ * subset, several candidates) passes through it, in both emitters and in the inference, so two structs of one file
+ * with the same field names (a declared one and one lifted from a helper's literal) are told apart by their types.
+ */
+export function literalValuesFit(
+  fields: readonly { readonly name: string; readonly value: ExprIR }[],
+  struct: StructIR,
+  typeOf: (e: ExprIR) => TypeIR,
+): boolean {
+  return fields.every((f) => {
+    const type = struct.fields.find((p) => p.name === f.name)?.type
+
+    return type === undefined || !typesClash(typeOf(f.value), type)
+  })
 }
 
 /**
@@ -135,13 +156,14 @@ export function structLiteralNilWarning(
 
 /**
  * An un-annotated `let x = undefined` / `= null` that nothing types (#5077): no optional return annotation returns it
- * and none of the values later written to it can be typed. Swift's bare `nil` needs a contextual type and Kotlin types
+ * and the values later written to it do not all fit one type. Swift's bare `nil` needs a contextual type and Kotlin types
  * `null` as `Nothing?`, so the declaration does not compile; named instead of left to a toolchain error.
  */
 export function untypedNilLocalWarning(name: string): string {
   return (
-    `The local \`${name}\` is initialised to \`undefined\` / \`null\` with no type annotation, and none of the values ` +
-    `written to it later could be typed, so its native declaration has no type (Swift \`var ${name} = nil\` does not ` +
+    `The local \`${name}\` is initialised to \`undefined\` / \`null\` with no type annotation, and the values written ` +
+    `to it later do not share one type (one could not be typed, one is written inside a callback, or two have different ` +
+    `types), so its native declaration has no type (Swift \`var ${name} = nil\` does not ` +
     `compile; Kotlin types it \`Nothing?\`, which accepts no other value). Annotate it: ` +
     `\`let ${name}: string | undefined = undefined\`.`
   )
