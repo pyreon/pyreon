@@ -287,6 +287,7 @@ describe('store state reaches the browser in string AND stream mode (#5137)', ()
       bag.store.items.trigger()
       bag.store.profile().tags.lang = 'cs'
       bag.store.profile.trigger()
+
       return h('p', null, () => bag.store.items().join(','))
     }
     const Page: ComponentFn = () => {
