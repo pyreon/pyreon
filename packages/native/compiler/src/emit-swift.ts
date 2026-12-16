@@ -294,6 +294,7 @@ import {
   type ViewHelper,
   unparenExpr,
 } from './render-slots'
+import { expressionWrites } from './write-sites'
 import {
   stretchAlignWarning,
   bakedPropDynamicWarning,
@@ -4533,7 +4534,14 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
           // case BODIES must keep string literals as strings.
           const prevEnum = _activeEnumType
           if (discEnumName !== undefined) _activeEnumType = discEnumName
-          const labels = c.tests.map((t) => emitSwiftExpr(t, indent)).join(', ')
+          // A test that WRITES (`case o.n++:`) is an expression, not a pattern: Swift parses a closure in pattern
+          // position as a pattern and cannot build it. Bound to the subject and compared in a `where`, it runs in the
+          // same order and only when the cases before it did not match, as on the web. Every item of the case binds
+          // the subject then, since the items of one case must bind the same names.
+          const writes = c.tests.some((t) => expressionWrites(t).length > 0)
+          const labels = c.tests
+            .map((t) => (writes ? `let __subject where __subject == ${emitSwiftExpr(t, indent)}` : emitSwiftExpr(t, indent)))
+            .join(', ')
           _activeEnumType = prevEnum
 
           return `${pad}  case ${labels}:\n${body}`

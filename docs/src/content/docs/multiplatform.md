@@ -1581,8 +1581,13 @@ a ternary branch, or a closure (block or expression bodied); the same list of
 writes decides which locals are a Swift `var`. A root the body does not
 declare (a parameter, a module or component binding) is named too; only a
 native reference handle is not judged (a binding holding the result of a
-`@pyreon/*` call, such as `ref.current = v` on `useLatest(…)` or a flow
-handle), because natively it is one shared object as on the web. A `push` /
+framework call that lowers to a class, such as `ref.current = v` on
+`useLatest(…)` or a flow handle), because natively it is one shared object as
+on the web. What each framework call lowers to is one table
+(`framework-calls.ts`), so `untrack(() => v)` and `batch(() => v)`, which
+lower to `v` itself, are judged like `v`. `m.set(k, v)`, `s.add(v)`,
+`.delete(k)` and `.clear()` on a `Map` or `Set` are writes too (both are
+value types on Swift), and so is a write in a `case` test. A `push` /
 `unshift` whose result is used (`const n = xs.push(x)`) is named: JavaScript
 returns the new length, neither target does. A `beforeEach` guard that returns nothing (a bare
 `return`, `return undefined`, or falling off the end) allows the navigation, as

@@ -10,13 +10,27 @@ import type { ExprIR, StatementIR } from './types'
 export const MUTATING_METHODS = new Set(['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin'])
 
 /**
+ * `Map` / `Set` methods that change the receiver in place (both are value types on Swift). The names are
+ * common (`count.set(v)` is a signal write), so such a write is a `collection` write: a consumer counts it only on a
+ * receiver it knows is a `Map` or a `Set`.
+ */
+export const COLLECTION_METHODS = new Set(['set', 'add', 'delete', 'clear'])
+
+/**
  * One in-place write: `target = value` (a statement), `target++` / `target--` (anywhere), or a mutating array method
  * on `target` (anywhere, `target` being the receiver).
  */
 export type WriteSite =
   | { readonly kind: 'assign'; readonly target: ExprIR; readonly op: string; readonly value: ExprIR }
   | { readonly kind: 'update'; readonly target: ExprIR }
-  | { readonly kind: 'mutator'; readonly target: ExprIR; readonly method: string; readonly args: readonly ExprIR[] }
+  | {
+      readonly kind: 'mutator'
+      readonly target: ExprIR
+      readonly method: string
+      readonly args: readonly ExprIR[]
+      /** A `Map` / `Set` method name: a write only on a receiver known to be one. */
+      readonly collection?: true
+    }
 
 const NESTED_STATEMENT_KEYS = new Set(['then', 'elseBody', 'body', 'cases', 'catchBody', 'finallyBody'])
 
@@ -32,6 +46,8 @@ export function statementWrites(s: StatementIR): WriteSite[] {
     collect(v, out)
   }
   if (s.kind === 'assign') collectIndexes(s.target, out)
+  // A case test (`case o.n++:`) is the switch's own expression; the case bodies are nested statement lists.
+  if (s.kind === 'switch') for (const c of s.cases) collect(c.tests, out)
 
   return out
 }
@@ -58,8 +74,10 @@ function collect(n: unknown, out: WriteSite[]): void {
 
     return
   }
-  if (node.kind === 'call' && node.callee.kind === 'member' && typeof node.callee.property === 'string' && MUTATING_METHODS.has(node.callee.property)) {
-    out.push({ kind: 'mutator', target: node.callee.object, method: node.callee.property, args: node.args })
+  if (node.kind === 'call' && node.callee.kind === 'member' && typeof node.callee.property === 'string') {
+    const method = node.callee.property
+    if (MUTATING_METHODS.has(method)) out.push({ kind: 'mutator', target: node.callee.object, method, args: node.args })
+    else if (COLLECTION_METHODS.has(method)) out.push({ kind: 'mutator', target: node.callee.object, method, args: node.args, collection: true })
   }
   for (const [k, v] of Object.entries(node)) if (k !== 'kind') collect(v, out)
 }

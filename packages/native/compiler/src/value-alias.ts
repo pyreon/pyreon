@@ -27,7 +27,7 @@
 import { childStatementLists } from './throw-lowering'
 import { chainRoot, expressionWrites, MUTATING_METHODS, statementWrites } from './write-sites'
 import type { WriteSite } from './write-sites'
-import type { ExprIR, StatementIR } from './types'
+import type { ExprIR, StatementIR, TypeIR } from './types'
 
 type LetStatement = Extract<StatementIR, { kind: 'let' }>
 /** Where a read or write sits: its order in the body, the loops around it, and how many closures deep it is. */
@@ -50,6 +50,8 @@ const UNKNOWN = Symbol('unknown')
 export interface OuterRoots {
   readonly params: ReadonlySet<string>
   readonly handles: ReadonlySet<string>
+  /** Roots the body does not declare that are a `Map` or a `Set` (a module or component binding, a typed parameter). */
+  readonly collections: ReadonlySet<string>
 }
 
 export function aliasedValueLocalWarnings(stmts: readonly StatementIR[], outer: OuterRoots): string[] {
@@ -69,6 +71,26 @@ export function aliasedValueLocalWarnings(stmts: readonly StatementIR[], outer: 
     }
   }
   for (const [decl, id] of scope.decls) store(id, decl.expr)
+  const declaredCollection = new Set([...scope.decls].filter(([decl]) => isCollectionType(decl.declaredType)).map(([, id]) => id))
+  // A receiver known to be a `Map` / `Set`: only there are `set` / `add` / `delete` / `clear` writes. Followed through
+  // what each local was given (`const r = src`, `arr[0]`, `mk()`), since a `Map` / `Set` copies like a struct.
+  const isCollection = (target: ExprIR, seen: ReadonlySet<string> = new Set()): boolean => {
+    const t = unwrap(target)
+    if (t.kind === 'new-collection') return true
+    if (t.kind === 'call') {
+      const callee = unwrap(t.callee)
+
+      return callee.kind === 'identifier' && scope.free.has(callee) && outer.collections.has(callee.name)
+    }
+    const path = accessPath(t, scope.ids)
+    if (path === undefined) return t.kind === 'identifier' && scope.free.has(t) && outer.collections.has(t.name)
+    if (declaredCollection.has(path)) return true
+    if (seen.has(path)) return false
+    const values = stored.get(path) ?? []
+    const next = new Set([...seen, path])
+
+    return values.length > 0 && values.every((v) => v !== UNKNOWN && isCollection(v, next))
+  }
   // The loops each local is declared in: a loop around the declaration makes a NEW binding per iteration, so a read
   // and a write sharing only that loop do not share a value.
   const declLoops = new Map<string, readonly number[]>()
@@ -89,7 +111,7 @@ export function aliasedValueLocalWarnings(stmts: readonly StatementIR[], outer: 
         declLoops.set(declared, [...loops])
         declDepth.set(declared, depth)
       }
-      recordWrites(statementWrites(s), site(depth), { scope, outer }, writes, store)
+      recordWrites(statementWrites(s), site(depth), { scope, outer, isCollection }, writes, store)
       const returned = s.kind === 'return'
       readValues(
         s,
@@ -97,7 +119,7 @@ export function aliasedValueLocalWarnings(stmts: readonly StatementIR[], outer: 
           use: (path, closure) => reads.push({ ...site(closure ? depth + 1 : depth), path, returned: returned && !closure }),
           iterate: (path) => reads.push({ ...site(depth), path, onlyLoop: loopSeq + 1 }),
           closureBody: (body) => walk(body, depth + 1),
-          closureExpr: (body) => recordWrites(expressionWrites(body), site(depth + 1), { scope, outer }, writes, store),
+          closureExpr: (body) => recordWrites(expressionWrites(body), site(depth + 1), { scope, outer, isCollection }, writes, store),
         },
         scope.ids,
       )
@@ -115,7 +137,7 @@ export function aliasedValueLocalWarnings(stmts: readonly StatementIR[], outer: 
     const parentWildcard = /^(.*)\.[^.[\]]+$/.exec(path)
     if (parentWildcard !== null && stored.has(`${parentWildcard[1]}.*`)) return false
 
-    return values.every((v) => v !== UNKNOWN && (unwrap(v).kind === 'object' || unwrap(v).kind === 'array' || freshArrayCall(unwrap(v))))
+    return values.every((v) => v !== UNKNOWN && (['object', 'array', 'new-collection'].includes(unwrap(v).kind) || freshArrayCall(unwrap(v))))
   }
   const holds = (read: string, container: string): boolean =>
     container === read || container.startsWith(`${read}.`) || container.startsWith(`${read}[`)
@@ -156,12 +178,15 @@ export function aliasedValueLocalWarning(write: string): string {
 /** Array methods and constructors whose result is a NEW array (its elements are not proven fresh). */
 const FRESH_ARRAY_METHODS = new Set(['map', 'filter', 'slice', 'concat', 'flat', 'flatMap', 'toSorted', 'toReversed', 'toSpliced', 'with'])
 
-/** `xs.map(f)`, `xs.slice()`, `Array.from(…)`, `new Array(n).fill(0)`: a new array no one else holds. */
+/** `xs.map(f)`, `xs.slice()`, `Array.from(…)`, `str.split(sep)`, `new Array(n).fill(0)`: a new array no one else holds. */
 function freshArrayCall(e: ExprIR): boolean {
   if (e.kind !== 'call' || e.callee.kind !== 'member' || typeof e.callee.property !== 'string') return false
   const { object, property } = e.callee
   if (FRESH_ARRAY_METHODS.has(property)) return true
-  if (property === 'from' && unwrap(object).kind === 'identifier' && (unwrap(object) as { name?: string }).name === 'Array') return true
+  const owner = unwrap(object)
+  if (property === 'from' && owner.kind === 'identifier' && owner.name === 'Array') return true
+  // `str.split(sep)`: a new array of new strings (no array method is named `split`).
+  if (property === 'split') return true
   // `.fill`, `.sort`, `.reverse` and `.copyWithin` return their receiver.
   if (property === 'fill' || property === 'sort' || property === 'reverse' || property === 'copyWithin') {
     const r = unwrap(object)
@@ -170,6 +195,14 @@ function freshArrayCall(e: ExprIR): boolean {
   }
 
   return false
+}
+
+/** A `Map` / `Set` type as written (`Map<K, V>` parses to a type reference before it is normalised). */
+export function isCollectionType(t: TypeIR | undefined): boolean {
+  if (t === undefined) return false
+  if (t.kind === 'map' || t.kind === 'set') return true
+
+  return t.kind === 'typeRef' && (t.name === 'Map' || t.name === 'Set')
 }
 
 function unwrap(e: ExprIR): ExprIR {
@@ -242,6 +275,8 @@ function resolveScopes(stmts: readonly StatementIR[]): Scopes {
         if (k === 'kind' || (s.kind === 'let' && k === 'name') || NESTED_STATEMENT_KEYS.has(k)) continue
         expr(v)
       }
+      // A case test (`case o.n++:`) is the switch's own expression; its bodies are the nested lists.
+      if (s.kind === 'switch') for (const c of s.cases) expr(c.tests)
       const item = s.kind === 'for-of' || s.kind === 'for-range' ? s.item : undefined
       if (item !== undefined) stack.push(new Map([[item, null]]))
       for (const child of children) block(child)
@@ -301,7 +336,7 @@ function containersOf(path: string, inclusive: boolean): string[] {
 function recordWrites(
   ws: readonly WriteSite[],
   at: Site,
-  { scope, outer }: { readonly scope: Scopes; readonly outer: OuterRoots },
+  { scope, outer, isCollection }: { readonly scope: Scopes; readonly outer: OuterRoots; readonly isCollection: (target: ExprIR) => boolean },
   writes: Write[],
   store: (path: string, value: ExprIR | typeof UNKNOWN) => void,
 ): void {
@@ -333,10 +368,18 @@ function recordWrites(
       continue
     }
     if (w.kind === 'mutator') {
+      if (w.collection === true && !isCollection(t)) continue
       const path = record(t, true)
       if (path === undefined) continue
       const { method, args } = w
-      const added = method === 'splice' ? args.slice(2) : method === 'push' || method === 'unshift' || method === 'fill' ? args.slice(0, method === 'fill' ? 1 : undefined) : []
+      const added =
+        method === 'splice'
+          ? args.slice(2)
+          : method === 'push' || method === 'unshift' || method === 'fill' || method === 'add'
+            ? args.slice(0, method === 'fill' ? 1 : undefined)
+            : method === 'set' && w.collection === true
+              ? args.slice(1, 2)
+              : []
       for (const a of added) store(`${path}[]`, a.kind === 'spread' ? UNKNOWN : a)
       continue
     }
@@ -425,6 +468,7 @@ function readValues(s: StatementIR, { use, iterate, closureBody, closureExpr }: 
       if (s.kind === 'let' && k === 'name') continue
       if (!NESTED_STATEMENT_KEYS.has(k) && k !== 'kind') own.push(v)
     }
+    if (s.kind === 'switch') for (const c of s.cases) own.push(c.tests)
   }
   visit(own, false)
 }

@@ -2,7 +2,8 @@
 // writes (`value-alias.ts`); every other one is named. The cells are GENERATED, so the next gap is found here and not
 // by a reviewer:
 //
-//   write shape:  `r.n = 5` · `r.inner.n = 5` · `r[0] = 5` · `r[0].n = 5` · `r.items.push(5)` · `r.n++`
+//   write shape:  `r.n = 5` · `r.inner.n = 5` · `r[0] = 5` · `r[0].n = 5` · `r.items.push(5)` · `r.n++` · `m.set(k, v)` ·
+//                 `s.add(v)` (a Map / Set: statement and closure positions)
 //   position:     a statement · an initialiser · an argument · a ternary branch · an expression-bodied closure · a
 //                 block-bodied closure (an assignment is a statement, so it takes the first and the last only)
 //   obtained:     a fresh literal · a parameter · a call's result · another local · an array's element · a spread copy
@@ -30,6 +31,8 @@ interface Shape {
   readonly container: (r: string) => string
   /** The written slot read through an expression `c` of the container's type. */
   readonly slotOfContainer: (c: string) => string
+  /** A `Map` / `Set`: its write returns the collection itself, so it is crossed with the discarding positions only. */
+  readonly collection?: true
 }
 
 const SHAPES: readonly Shape[] = [
@@ -86,6 +89,26 @@ const SHAPES: readonly Shape[] = [
     slot: (x) => `${x}.n`,
     container: (r) => r,
     slotOfContainer: (c) => `${c}.n`,
+  },
+  {
+    id: 'map_set',
+    type: 'Map<string, number>',
+    literal: 'new Map<string, number>()',
+    write: (r) => `${r}.set('a', 5)`,
+    slot: (x) => `${x}.size`,
+    container: (r) => r,
+    slotOfContainer: (c) => `${c}.size`,
+    collection: true,
+  },
+  {
+    id: 'set_add',
+    type: 'Set<number>',
+    literal: 'new Set<number>()',
+    write: (r) => `${r}.add(5)`,
+    slot: (x) => `${x}.size`,
+    container: (r) => r,
+    slotOfContainer: (c) => `${c}.size`,
+    collection: true,
   },
 ]
 
@@ -145,7 +168,9 @@ const POSITIONS: readonly Position[] = [
 ]
 
 /** The shapes whose write is an expression (`r.n++`, `r.items.push(5)`). */
-const EXPRESSION_SHAPES = new Set(['push', 'update'])
+const EXPRESSION_SHAPES = new Set(['push', 'update', 'map_set', 'set_add'])
+/** The positions a collection write is crossed with (its result, the collection, is discarded there). */
+const DISCARDING_POSITIONS = new Set(['statement', 'expr_closure', 'block_closure'])
 
 interface ReadAfter {
   readonly id: string
@@ -184,7 +209,10 @@ const CELLS: Cell[] = []
 for (const s of SHAPES) {
   for (const pos of POSITIONS) {
   if (pos.expressionOnly && !EXPRESSION_SHAPES.has(s.id)) continue
+  if (s.collection === true && !DISCARDING_POSITIONS.has(pos.id)) continue
   for (const o of OBTAINED) {
+    // A spread copies an object or an array, not a `Map` / `Set`.
+    if (s.collection === true && o.id === 'spread') continue
     for (const rd of READS) {
       const r = o.id === 'param' ? 'r' : `r${k}`
       const name = `c_own_${s.id}_${pos.id}_${o.id}_${rd.id}`
@@ -241,6 +269,16 @@ const EXTRA: readonly (readonly [string, string, readonly string[], boolean])[] 
   ],
   ['c_own_spread_then_write', 'const xx4 = [0, 1]; const cx4 = [...xx4]; xx4[0] = 5; return String(cx4[0]) + String(xx4[0])', ['xx4', 'cx4'], true],
   ['c_own_spread_element_object', 'const xx5 = [{ n: 0 }]; const cx5 = [...xx5]; xx5[0].n = 5; return String(cx5[0].n)', ['xx5', 'cx5'], false],
+  // A string's pieces are a new array: reversing them in place writes nothing shared.
+  ['c_own_split_reverse', "const tx7 = String(12) + 'ab'; return tx7.split('').reverse().join('')", ['tx7'], true],
+  // A case test that writes (`case o.n++:`) runs only until a case matches, in order, on every target.
+  [
+    'c_own_switch_case_update',
+    "const ox9 = { n: 0 }; const dx9 = 1; let sx9 = ''; switch (dx9) { case ox9.n++: sx9 = 'a'; break; case ox9.n++: sx9 = 'b'; break; case ox9.n++: sx9 = 'c'; break } return sx9 + String(ox9.n)",
+    ['ox9', 'dx9', 'sx9'],
+    true,
+  ],
+  ['c_own_switch_case_aliased', "const ox10 = { n: 0 }; const px10 = ox10; switch (1) { case ox10.n++: break } return String(px10.n)", ['ox10', 'px10'], false],
   ['c_own_non_null', 'const xx6: { n: number }[] = [{ n: 0 }]; xx6[0]!.n = 5; return String(xx6[0]!.n)', ['xx6'], true],
 ]
 

@@ -7,9 +7,9 @@
 import { nilLocalsReturned, nilLocalWrites } from './nil-kind'
 import { computedReturnsDisagreeWarning } from './type-unify'
 import { collectViewFunctions, viewFunctionWarning } from './view-functions'
-import { aliasedValueLocalWarnings, describeAccess } from './value-alias'
+import { aliasedValueLocalWarnings, describeAccess, isCollectionType } from './value-alias'
 import { allWrites, expressionWrites, pushValueUses, statementWrites, writtenRoot } from './write-sites'
-import { collectReferenceHandles } from './reference-handles'
+import { collectCollectionBindings, collectReferenceHandles } from './reference-handles'
 import type { WriteSite } from './write-sites'
 import { isDoubleLiteralValue } from './number-literal'
 import { desugarGlobalTimers } from './global-timers-desugar'
@@ -209,6 +209,9 @@ interface ParseCtx {
   blockParams?: ReadonlySet<string> | undefined
   /** Bindings holding a native reference handle (`collectReferenceHandles`): writes through them are not judged. */
   referenceHandles?: ReadonlySet<string> | undefined
+  /** The file's `Map` / `Set` bindings, and the parsed function's `Map` / `Set` parameters (`collectCollectionBindings`). */
+  collectionBindings?: ReadonlySet<string> | undefined
+  blockCollectionParams?: ReadonlySet<string> | undefined
   /**
    * Per-component HOOK-FIELD aliases: a destructured local name →
    * `{ object, field }` where `object` is a synthetic single-binding
@@ -462,6 +465,7 @@ function parsePyreonClassic(
   desugarGlobalTimers(ast.program as AnyNode)
   ctx.viewFns = collectViewFunctions(ast.program as AnyNode)
   ctx.referenceHandles = collectReferenceHandles(ast.program as AnyNode)
+  ctx.collectionBindings = collectCollectionBindings(ast.program as AnyNode)
   ctx.warnings.push(
     ...canonicalizeHookBindings(
       ast.program as AnyNode,
@@ -5989,11 +5993,14 @@ function tryFunctionDeclBody(
   let stmts: StatementIR[]
   if (body.type === 'BlockStatement') {
     const outerParams = ctx.blockParams
+    const outerCollections = ctx.blockCollectionParams
     ctx.blockParams = new Set(params.map((p) => p.name))
+    ctx.blockCollectionParams = new Set(params.filter((p) => isCollectionType(p.type)).map((p) => p.name))
     try {
       stmts = parseStatementBlock(body, ctx)
     } finally {
       ctx.blockParams = outerParams
+      ctx.blockCollectionParams = outerCollections
     }
   } else {
     // Concise arrow body (`const fn = () => expr`): wrap as
@@ -6240,7 +6247,11 @@ function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx): StatementIR[] {
       `\`.${method}(…)\` as its own statement and read \`.length\` after it.`
     if (!ctx.warnings.includes(message)) ctx.warnings.push(message)
   }
-  for (const w of bodyLevel ? aliasedValueLocalWarnings(out, { params: ctx.blockParams ?? new Set(), handles: ctx.referenceHandles ?? new Set() }) : []) {
+  for (const w of bodyLevel ? aliasedValueLocalWarnings(out, {
+          params: ctx.blockParams ?? new Set(),
+          handles: ctx.referenceHandles ?? new Set(),
+          collections: new Set([...(ctx.collectionBindings ?? []), ...(ctx.blockCollectionParams ?? [])]),
+        }) : []) {
     const message = `${ctx.filename ?? 'input.tsx'}: ${w}`
     if (!ctx.warnings.includes(message)) ctx.warnings.push(message)
   }
@@ -6318,6 +6329,8 @@ const NESTED_STATEMENT_KEYS = new Set(['then', 'elseBody', 'body', 'cases', 'cat
  */
 function markWrites(writes: readonly WriteSite[], scopes: readonly Map<string, LetStatement[]>[], mutate: (name: string) => void): void {
   for (const w of writes) {
+    // A `Map` / `Set` local is already a Swift `var` by its own lowering; `count.set(v)` on a signal is no write.
+    if (w.kind === 'mutator' && w.collection === true) continue
     const r = writtenRoot(w)
     if (r === undefined) continue
     if (r.how === 'rebind') mutate(r.name)
