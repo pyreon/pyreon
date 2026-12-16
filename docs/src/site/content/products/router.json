@@ -13,7 +13,7 @@
   "facts": [
    {
     "key": "matching",
-    "value": "885–3,763× React Router<small>Level with radix3 at 50 and 200 routes. One run, synthetic, author-run.</small>"
+    "value": "level with radix3<small>On average at 50 and 200 routes. Hono leads at 10. One run, synthetic, author-run.</small>"
    },
    {
     "key": "push() returns",
@@ -219,10 +219,10 @@
   "cta": "Read the router guide"
  },
  "benchmarks": {
-  "rival": "vs radix3, find-my-way, Hono, Next.js path-to-regexp, TanStack Router, Vue Router, React Router",
+  "rival": "vs radix3, find-my-way, Hono, Next.js path-to-regexp, Vue Router",
   "run": "final pass, one run (Hono's timed arm changed afterwards, PR #4142)",
-  "h": "Matching at radix-tree speed, hundreds of times ahead of React Router.",
-  "p": "At 50 and 200 routes the average ties radix3, the fastest standalone matcher. Framework routers trail by 2.8× to more than 3,000×. Hono wins small tables, and radix3 or find-my-way win most single-shape rows; both stay in the table.",
+  "h": "Matching at radix-tree speed.",
+  "p": "At 50 and 200 routes the average ties radix3, the fastest standalone matcher. Hono wins small tables, and radix3 or find-my-way win most single-shape rows; both stay in the table. Earlier React Router and TanStack Router figures are withdrawn: our bench timed them doing work their apps do once, and they return after two runs with the fixed bench.",
   "rows": [
    {
     "op": "50 routes, average",
@@ -257,28 +257,12 @@
     "label": "2.8–10.6× faster on average; no CI, no verdict"
    },
    {
-    "op": "vs TanStack Router",
-    "pyreon": null,
-    "rival": null,
-    "unit": "x",
-    "verdict": "info",
-    "label": "7.7–8.3× faster on average; no CI, no verdict"
-   },
-   {
     "op": "vs Vue Router",
     "pyreon": null,
     "rival": null,
     "unit": "x",
     "verdict": "info",
     "label": "7.7–19.0× faster on average; no CI, no verdict"
-   },
-   {
-    "op": "vs React Router",
-    "pyreon": null,
-    "rival": null,
-    "unit": "x",
-    "verdict": "info",
-    "label": "885–3,763× faster on average; no CI, no verdict"
    },
    {
     "op": "single-shape rows (static, dynamic, splat), 50–200 routes",
@@ -301,19 +285,19 @@
  "glyphSvg": "<path d=\"M22 98 V64 C22 46 34 38 50 38 H90\" stroke=\"currentColor\" stroke-width=\"10\" fill=\"none\"/><path d=\"M78 24 L94 38 L78 52\" stroke=\"currentColor\" stroke-width=\"10\" fill=\"none\"/><circle cx=\"22\" cy=\"98\" r=\"12\" fill=\"url(#eg)\"/>",
  "proof": [
   {
-   "stat": "885×",
-   "label": "faster route matching than React Router, and up to 3,763× (8 routers, 1,344-cell correctness gate before timing)",
-   "source": "BENCHMARKS.md 2026-11-05 §9, final pass, one run"
-  },
-  {
-   "stat": "7.7–19×",
-   "label": "faster matching than Vue Router, and 7.7–8.3× faster than TanStack Router",
-   "source": "BENCHMARKS.md 2026-11-05 §9, one run"
+   "stat": "3",
+   "label": "answers from every `push()`: committed, cancelled or superseded, so code never guesses where the user is",
+   "source": "packages/core/router/src/manifest.ts"
   },
   {
    "stat": "1.00×",
-   "label": "the best average at 50 routes, a tie with radix3 (1.01×), the fastest standalone matcher",
+   "label": "the average at 50 routes, level with radix3 (1.01×), the fastest standalone matcher we measured",
    "source": "BENCHMARKS.md 2026-11-05 §9, one run, no CI on the average row"
+  },
+  {
+   "stat": "26 ns",
+   "label": "to turn away a path no route knows, against 57 ns for find-my-way (50 and 200 routes)",
+   "source": "BENCHMARKS.md 2026-11-05 §9, one run"
   }
  ],
  "comingFrom": [
@@ -373,8 +357,9 @@
  ],
  "sources": [
   {
-   "claim": "Router bench figures: 50/200 ties with radix3, miss→catch-all 26 vs 57–59 ns, ahead of find-my-way avg, Hono 50/200 3.3×, Next.js path-to-regexp 2.8–10.6×, Vue Router 7.7–19.0×, TanStack 7.7–8.3×, React Router 885–3,763×, per-row losses, Hono 1.91× at 10 routes",
-   "path": "00-brief/BENCHMARKS-2026-11-05.md §9 (final pass, one run, 8 routers, 1,344-cell correctness gate)"
+   "claim": "Router bench figures: 50/200 ties with radix3, miss→catch-all 26 vs 57–59 ns, ahead of find-my-way avg, Hono 50/200 3.3×, Next.js path-to-regexp 2.8–10.6×, Vue Router 7.7–19.0×, per-row losses, Hono 1.91× at 10 routes",
+   "path": "00-brief/BENCHMARKS-2026-11-05.md §9 (final pass, one run, 8 routers, 1,344-cell correctness gate)",
+   "note": "Withdrawn 2026-12-15: React Router was timed through matchRoutes() without its precomputed branches, and TanStack Router through matchRoutes() including match-object work. Both arms are fixed in scripts/bench/core/router.ts; no ratio is published until two quiet runs agree."
   },
   {
    "claim": "Hono arm changed after the figures (PR #4142); its rows will move up",

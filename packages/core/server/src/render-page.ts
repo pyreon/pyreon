@@ -109,7 +109,9 @@ export interface RenderPageOptions {
   /**
    * The incoming request (runtime SSR). Forwarded to `preloadRoute` so
    * loaders can read cookies / auth headers and `throw redirect()` BEFORE
-   * the layout renders. Omit for build-time (SSG) renders.
+   * the layout renders, and served by the render's request context, so
+   * `currentRequest()` and `useCookie` read it. Omit for build-time (SSG)
+   * renders.
    */
   request?: Request
   /**
@@ -221,6 +223,9 @@ export async function renderPage(
   path: string,
   options: RenderPageOptions = {},
 ): Promise<RenderPageResult> {
+  // `request` is the request the render serves: `currentRequest()` (so
+  // `useCookie`) reads it. Inside a server entry's handler frame the render
+  // already inherits it; passing it covers a custom host too.
   return runWithRequestContext(async () => {
     const router = typeof routerOrFactory === 'function' ? routerOrFactory() : routerOrFactory
     if (options.locals) provideRequestLocals(options.locals)
@@ -343,5 +348,5 @@ export async function renderPage(
       routeModules,
       hydrate: islandsOnly ? ('islands' as const) : ('app' as const),
     }
-  })
+  }, { request: options.request })
 }

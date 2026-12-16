@@ -44,7 +44,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint .",
-    "bench:xstate": "NODE_ENV=production bun bench/machine-bench.ts",
+    "bench:xstate": "bun ../../../scripts/bench/folded.ts bench/machine-bench.ts",
     "bench:rivals": "NODE_ENV=production bun bench/machine-rivals.ts"
   },
   "peerDependencies": {
@@ -63,7 +63,7 @@
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
     "robot3": "1.4.0",
-    "xstate": "^5.33.4"
+    "xstate": "^5.33.5"
   },
   "engines": {
     "node": ">=22"

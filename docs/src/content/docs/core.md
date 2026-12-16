@@ -1924,6 +1924,8 @@ const unregister = registerErrorHandler((ctx) => {
 unregister()
 ```
 
+Register at startup: a handler is global and receives every error. On a server, a handler registered during a request (in a component, middleware or a loader) is removed when that request ends, so a per-request registration cannot grow the list. A startup registration stays until you call `unregister()`.
+
 ### ErrorContext Interface
 
 ```ts

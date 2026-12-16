@@ -79,7 +79,7 @@ const secret = useEncrypted('api-key', '')
 | [`useCookie`](#usecookie-hook) | hook | Reactive signal backed by browser cookies. |
 | [`useSessionStorage`](#usesessionstorage-hook) | hook | Per-tab ephemeral reactive storage. |
 | [`useMemoryStorage`](#usememorystorage-hook) | hook | In-memory reactive signal that mimics the storage hook shape — useful as an SSR-safe fallback (its byte store is… |
-| [`setCookieSource`](#setcookiesource-function) | function | Tell `useCookie` how to read cookies during SSR. |
+| [`setCookieSource`](#setcookiesource-function) | function | For a CUSTOM server only: an accessor `() => string` that returns the CURRENT request's `Cookie` header (evaluated at… |
 | [`useIndexedDB`](#useindexeddb-hook) | hook | Reactive signal backed by IndexedDB for large data. |
 | [`createStorage`](#createstorage-function) | function | Factory for custom storage backends. |
 | [`removeStorage`](#removestorage-function) | function | Imperatively remove a single key from storage and RESET its signal to the default value. |
@@ -124,7 +124,7 @@ theme.set('dark') // persists again
 <T>(key: string, defaultValue: T, options?: CookieOptions) => StorageSignal<T>
 ```
 
-Reactive signal backed by browser cookies. SSR-readable — on the server, reads from the request cookie header via `setCookieSource()`. Options include `maxAge`, `path`, `domain`, `sameSite`, `secure`. Same `StorageSignal<T>` return type as other hooks.
+Reactive signal backed by browser cookies. SSR-readable with no setup: on the server it reads the `Cookie` header of the request being rendered (under `createHandler`, `@pyreon/zero`, or `runWithRequestContext(fn, { request })`; a custom host can supply an accessor with `setCookieSource()`), and the signal is per request. A page that reads a cookie on the server is per-visitor: ISR does not store it and no shared cache is granted. Options include `maxAge`, `path`, `domain`, `sameSite`, `secure`. Same `StorageSignal<T>` return type as other hooks.
 
 **Example**
 
@@ -135,7 +135,9 @@ locale.set('fr')
 
 **Common mistakes**
 
-- Forgetting `setCookieSource(req.headers.get("cookie"))` on SSR — without it the server-side render starts from `defaultValue`, not the user's actual cookie; the page flashes the wrong locale/theme until client-side hydration corrects it.
+- Rendering with a custom server that neither uses `createHandler` / zero nor passes `runWithRequestContext(fn, { request })` — there is no current request, so the server render starts from `defaultValue` and the page flashes the wrong locale/theme until hydration corrects it.
+- Expecting a cookie-reading page to be ISR-cached — it depends on the visitor (even one with no cookie), so it is rendered per request. Keep visitor-specific reads in a small client-only part, or accept the per-request render.
+- Reading an `HttpOnly` cookie in a component — the server can read it, the browser cannot, so the server HTML and the hydrating client disagree. Read `HttpOnly` cookies in a loader or middleware instead.
 - Omitting `sameSite` for auth-style cookies — the browser default has tightened across vendors. Be explicit: `sameSite: "lax"` (default for nav) or `"strict"` (login cookies) or `"none"` (cross-origin embeds with `secure: true`).
 - Setting `maxAge` in milliseconds — it's in SECONDS (matches the HTTP spec). `maxAge: 86400` is one DAY, not one minute.
 - Storing &gt; 4KB in a cookie — browsers enforce a ~4KB per-cookie limit. Reach for `useIndexedDB` for large values; cookies are for small server-readable state.
@@ -197,27 +199,24 @@ draft.set('typing...')
 ### `setCookieSource` `function`
 
 ```ts
-setCookieSource(source: string | (() => string) | null) => void
+setCookieSource(source: (() => string | null | undefined) | null) => void
 ```
 
-Tell `useCookie` how to read cookies during SSR. Pass the raw cookie header string, an accessor `() => string` returning it, or `null` to clear. The source is a single module-level slot: a bare STRING is shared across concurrent requests (safe only when rendering is serialized per process), so on a server handling concurrent requests pass an ACCESSOR bound to your per-request context (e.g. reading the current request's `Cookie` header out of `runWithRequestContext`'s AsyncLocalStorage) — the accessor is evaluated LAZILY at each cookie read, so each request resolves its own cookies without this module holding per-request state. The signal registry that caches cookie signals per key is itself isolated per request under `@pyreon/runtime-server`, which is what makes the accessor reachable on every request rather than only the first.
+For a CUSTOM server only: an accessor `() => string` that returns the CURRENT request's `Cookie` header (evaluated at each cookie read), or `null` to clear. Call it once at startup. Under `createHandler`, `@pyreon/zero` or `runWithRequestContext(fn, { request })` no setup is needed: `useCookie` reads the request being rendered, and an accessor set here takes precedence. A string throws: one module-wide string is shared by every request in flight, so a server handling concurrent requests rendered one visitor's cookies for another (the recipe documented before 0.57 did exactly that).
 
 **Example**
 
 ```tsx
 import { setCookieSource } from '@pyreon/storage'
 
-// Inside an SSR handler:
-setCookieSource(request.headers.get('cookie') ?? '')
-const html = await renderToString(<App />)
+// A custom server with its own per-request context (once, at startup):
+setCookieSource(() => requestStore.getStore()?.headers.get('cookie') ?? '')
 ```
 
 **Common mistakes**
 
-- Forgetting to call setCookieSource on SSR — `useCookie` falls back to `defaultValue` on every request, ignoring the user's real cookie state. The page hydrates correctly on the client but flashes the default first.
-- Passing a bare STRING source on a CONCURRENTLY-rendering server — the source is one module-level slot, so request A's string can leak into request B's render. Pass an accessor `() => currentRequest().cookieHeader` bound to your per-request context (it's evaluated lazily at read time) so each request resolves its own cookies.
-- Passing a stale cookie source after redirect or login — the source is captured once; re-call after any operation that should change the cookie set.
-- Calling setCookieSource(null) too early — call it at request CLEANUP (after the response is sent), not before render. Cleaning up mid-render erases the source from later loaders.
+- Calling it per request with the header string — refused (it throws). The string was one module slot shared by every request in flight. Under createHandler / zero, delete the call; on a custom server, pass an accessor or use `runWithRequestContext(fn, { request })`.
+- An accessor that returns a value captured from ONE request (a closure over a variable assigned per request) — the same leak in a different shape. It must resolve the current request from an AsyncLocalStorage (or similar) at each call.
 
 **See also:** `useCookie`
 
@@ -338,7 +337,7 @@ clearStorage('all')     // every backend
 
 ## Package-level notes
 
-> **SSR safety:** Browser-backed hooks (`useStorage`, `useSessionStorage`, `useIndexedDB`) return the default value on the server. `useCookie` is SSR-readable via `setCookieSource()` which reads from the request headers. Under `@pyreon/runtime-server` the signal registry is isolated per request automatically, so concurrent renders never share a cached signal — pass an ACCESSOR cookie source bound to your request context to make use of it.
+> **SSR safety:** Browser-backed hooks (`useStorage`, `useSessionStorage`, `useIndexedDB`) return the default value on the server. `useCookie` reads the Cookie header of the request being rendered (createHandler, zero, or `runWithRequestContext(fn, { request })`; a custom host can pass an accessor to `setCookieSource()`). The signal registry is isolated per request, so concurrent renders never share a cached signal, and a page that read a cookie is per-visitor (never ISR-stored or shared-cached).
 
 > **Cross-tab sync:** Only `useStorage` (localStorage) syncs across tabs via `storage` events. `useSessionStorage` is per-tab. Cookies and IndexedDB have no built-in cross-tab notification.
 

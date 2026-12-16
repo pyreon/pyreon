@@ -42,6 +42,8 @@
     "LICENSE"
   ],
   "scripts": {
+    "bench": "NODE_ENV=production bun bench/recurrence-rivals.ts",
+    "bench:v8": "NODE_ENV=production bun build bench/recurrence-rivals.ts --target=node --outfile=node_modules/.bench/recurrence-rivals.mjs && NODE_ENV=production node node_modules/.bench/recurrence-rivals.mjs",
     "build": "vl_rolldown_build",
     "dev": "vl_rolldown_build-watch",
     "test": "vitest run --maxWorkers=2",
@@ -59,7 +61,8 @@
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
     "happy-dom": "^21.0.4",
-    "rrule": "2.8.1"
+    "rrule": "^2.8.1",
+    "rrule-temporal": "^2.3.1"
   },
   "engines": {
     "node": ">=22"

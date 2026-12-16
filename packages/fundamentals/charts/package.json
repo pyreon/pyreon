@@ -56,7 +56,8 @@
     "test:browser": "vitest run --config ./vitest.browser.config.ts",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint .",
-    "bench:engine": "NODE_ENV=production bun bench/plot-engine.bench.ts"
+    "bench:engine": "NODE_ENV=production bun bench/plot-engine.bench.ts",
+    "bench:geo": "NODE_ENV=production bun bench/geo-rivals.ts"
   },
   "peerDependencies": {
     "@pyreon/core": "workspace:^",
@@ -71,9 +72,13 @@
     "@pyreon/test-utils": "workspace:^",
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
+    "@types/d3-geo": "^3.1.1",
+    "@types/topojson-client": "^3.1.5",
     "@vitest/browser-playwright": "^5.1.0",
+    "d3-geo": "^3.1.2",
     "echarts": "^6.1.0",
     "happy-dom": "^21.0.4",
+    "topojson-client": "^3.1.0",
     "typescript": "^6.0.3"
   },
   "engines": {

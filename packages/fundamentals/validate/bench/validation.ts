@@ -1,16 +1,19 @@
 #!/usr/bin/env bun
 /**
- * Validation-library comparison benchmark — Pyreon `s` vs the six most-used
- * TypeScript validators, in seven entries (Zod appears twice: interpreted, and
- * through the compiler it shipped in 4.5). Three of them JIT-compile.
+ * Validation-library comparison benchmark — Pyreon `s` vs ten TypeScript
+ * validators, in eleven entries (Zod appears twice: interpreted, and through
+ * the compiler it shipped in 4.5). Five of them JIT-compile.
  *
  *   pyreon    @pyreon/validate `s`      (JIT: lazy codegen on first parse)
  *   zod       zod 4                     (interpreted)
  *   zod-c     zod 4 `z.compile(schema)` (JIT — new in Zod 4.5)
  *   valibot   valibot 1                 (interpreted, tree-shakeable)
- *   arktype   arktype 2                 (JIT at schema-definition time)
- *   typebox   @sinclair/typebox         (JIT via `TypeCompiler.Compile`)
- *   typia     typia 14                  (AHEAD-OF-TIME: codegen from a TS type)
+ *   arktype   arktype 3                 (JIT at schema-definition time)
+ *   typebox   typebox 1                 (JIT via `Compile`)
+ *   sury      sury 11                   (JIT per operation: `parseAsResult`, `isInput`)
+ *   effect    effect 4 `Schema`         (interpreted)
+ *   ajv       ajv 8 + ajv-formats       (JIT from JSON Schema; check axis only)
+ *   typia     typia 15                  (AHEAD-OF-TIME: codegen from a TS type)
  *   yup       yup 1                     (interpreted)
  *   joi       joi 18                    (interpreted)
  *
@@ -21,25 +24,25 @@
  *                     THIS run rather than against an older one. Excluded from
  *                     every winner and tie set.
  *
- * DELIBERATELY NOT INCLUDED, so the omissions are choices rather than gaps:
- * `superstruct` (2.0.2, last published 2024, does not implement Standard Schema)
- * and `effect/Schema` (Standard Schema only through an explicit adapter, and its
- * schema surface is not expressible in the same terms as the others without
- * changing what each cell measures). Both can be added — the lib table is the
- * only thing that would change — but neither is a JIT competitor, which is the
- * question this suite exists to answer.
+ * DELIBERATELY NOT INCLUDED, so the omission is a choice rather than a gap:
+ * `superstruct` (2.0.2, last published 2024, does not implement Standard
+ * Schema). Adding it changes only the lib table.
  *
  * TWO AXES, because these libraries do not all return the same thing:
  *
- *   parse — produce a validated OUTPUT value. Pyreon/Zod/Valibot/Yup/Joi
+ *   parse — produce a validated OUTPUT value AND read the outcome (the success
+ *           flag, and on failure the number of issues), so a library that
+ *           builds its errors lazily (ArkType 3) is timed for the same work
+ *           as one that builds them eagerly. Pyreon/Zod/Valibot/Yup/Joi
  *           return a new (stripped/cast) object; ArkType returns the input
  *           ALIASED on success (it does not clone, so it structurally pays
- *           less — a standing, disclosed asymmetry). TypeBox has no
- *           output-producing equivalent to these, so it does NOT run on this
+ *           less — a standing, disclosed asymmetry). TypeBox and AJV have no
+ *           output-producing equivalent to these, so they do NOT run on this
  *           axis rather than be given a cheaper call and scored against it.
  *   check — boolean verdict only, each library's cheapest such API:
  *           pyreon `.is`, valibot `v.is`, arktype `.allows`,
- *           typebox `.Check`, yup `.isValidSync`, joi `.validate().error`.
+ *           typebox `.Check`, sury `isInput`, effect `Schema.is`, ajv's
+ *           compiled function, yup `.isValidSync`, joi `.validate().error`.
  *           **Zod has no boolean-only API** (neither interpreted nor
  *           compiled), so its `check` cells run a full `safeParse().success`
  *           — it is doing strictly more work there, and that is a property
@@ -52,8 +55,8 @@
  *    one's OWN idiom. Casting is disabled where a library casts by default
  *    (yup `strict: true`, joi `convert: false`) — otherwise they would
  *    ACCEPT inputs the others reject and the row would compare different
- *    work. TypeBox has no built-in `email`, so the scenarios that need one
- *    register a format explicitly; that regex is OURS, not TypeBox's, and
+ *    work. Effect Schema has no built-in `email`, so the scenarios that need
+ *    one use a pattern check; that regex is OURS, not Effect's, and
  *    is labelled at the bottom of the report.
  *  - CORRECTNESS GATE before timing: every library must agree on the verdict
  *    for every scenario, on BOTH axes, for every entry of every rotated
@@ -93,13 +96,19 @@
  *      bun bench/validation.ts --only du.
  *      bun bench/validation.ts --cell K        (internal worker mode)
  */
+// The rivals added on 2026-12-07. Static imports are hoisted, so their place above the next line changes nothing at run time.
+import * as Sury from 'sury'
+import { Result as EffectResult, Schema as E } from 'effect'
+import Ajv from 'ajv'
+import addFormats from 'ajv-formats'
+
 process.env.NODE_ENV = 'production'
 
 import { z } from 'zod'
 import * as v from 'valibot'
 import { type } from 'arktype'
-import { Type, FormatRegistry, type TSchema } from '@sinclair/typebox'
-import { TypeCompiler } from '@sinclair/typebox/compiler'
+import Type, { type TSchema } from 'typebox'
+import { Compile } from 'typebox/compile'
 import * as yup from 'yup'
 import Joi from 'joi'
 // Pre-compiled ahead of time — typia builds its validators from a TYPE at
@@ -133,6 +142,9 @@ const ALL_LIBS = [
   'arktype',
   'typebox',
   'typia',
+  'sury',
+  'effect',
+  'ajv',
   'yup',
   'joi',
 ] as const
@@ -146,11 +158,15 @@ interface Bound {
   check: (i: unknown) => boolean
 }
 
-// TypeBox ships no `email` validator; register the same shape the other
-// libraries accept so the correctness gate can pass. DISCLOSED in the footer:
-// this regex is ours, so a TypeBox email cell measures our scanner, not theirs.
+// Effect Schema ships no `email` check, so its email cells use this regex. DISCLOSED in the footer: the regex is ours,
+// so an Effect email cell measures our scanner, not theirs. (TypeBox 1.x has its own `email` format now.)
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-FormatRegistry.Set('email', (x) => EMAIL_RE.test(x))
+const effectEmail = E.String.check(E.isPattern(EMAIL_RE))
+
+// One AJV instance, as AJV recommends: formats from `ajv-formats` (its own email), and the `discriminator` keyword on, so a
+// tagged union dispatches on the tag instead of trying each member.
+const ajv = new Ajv({ discriminator: true })
+addFormats(ajv)
 
 const YUP_OPTS = { strict: true, abortEarly: false } as const
 const JOI_OPTS = { convert: false, abortEarly: false } as const
@@ -253,9 +269,23 @@ function bootstrapCI95(samples: number[], resamples = 1000): { lo: number; hi: n
 // Each takes that library's OWN schema object and returns the call forms we
 // time. Written out per library so every competitor's idiomatic call form is
 // reviewable in one place.
+/**
+ * Every `parse` call also READS its outcome, the way a caller does: the success flag and, on failure, how many issues
+ * came back. Without that a library that builds its errors lazily is timed for noticing a failure while the others are
+ * timed for describing it. Measured: ArkType 3 returns a failed object parse in 34ns and takes 463ns once `.issues` is
+ * read. The count goes to `issuesSeen` so the read cannot be optimised away.
+ */
+let issuesSeen = 0
+
 const bind = {
-  pyreon: (S: { parse(i: unknown): { ok: boolean }; is(i: unknown): boolean }): Bound => ({
-    parse: (i) => S.parse(i),
+  pyreon: (S: { parse(i: unknown): { ok: boolean; issues?: readonly unknown[] }; is(i: unknown): boolean }): Bound => ({
+    parse: (i) => {
+      const r = S.parse(i)
+
+      if (!r.ok) issuesSeen += (r.issues as readonly unknown[]).length
+
+      return r
+    },
     check: (i) => S.is(i),
   }),
   /**
@@ -274,22 +304,50 @@ const bind = {
     check: (i) => S.parse(i).ok,
   }),
   zod: (S: z.ZodType): Bound => ({
-    parse: (i) => S.safeParse(i),
+    parse: (i) => {
+      const r = S.safeParse(i)
+
+      if (!r.success) issuesSeen += r.error.issues.length
+
+      return r
+    },
     // Zod exposes no boolean-only API — this is a full safeParse. Disclosed.
     check: (i) => S.safeParse(i).success,
   }),
   'zod-c': (S: z.ZodType): Bound => {
     const c = z.compile(S) // ahead-of-time; setup cost measured separately
-    return { parse: (i) => c.safeParse(i), check: (i) => c.safeParse(i).success }
+    return {
+      parse: (i) => {
+        const r = c.safeParse(i)
+
+        if (!r.success) issuesSeen += r.error.issues.length
+
+        return r
+      },
+      check: (i) => c.safeParse(i).success,
+    }
   },
   valibot: (S: v.GenericSchema): Bound => ({
-    parse: (i) => v.safeParse(S, i),
+    parse: (i) => {
+      const r = v.safeParse(S, i)
+
+      if (!r.success) issuesSeen += r.issues.length
+
+      return r
+    },
     check: (i) => v.is(S, i),
   }),
   arktype: (S: { (i: unknown): unknown; allows(i: unknown): boolean }): Bound => ({
     // NOTE: on success ArkType returns the input ALIASED (no clone), so it
     // structurally pays less than the cloning libraries on the parse axis.
-    parse: (i) => S(i),
+    parse: (i) => {
+      const r = S(i)
+
+      // ArkType 3 builds the errors when `.issues` is first read.
+      if (r instanceof type.errors) issuesSeen += (r as unknown as { issues: readonly unknown[] }).issues.length
+
+      return r
+    },
     check: (i) => S.allows(i),
   }),
   /**
@@ -308,26 +366,78 @@ const bind = {
    * carrying extra keys `createIs` answers a slightly different question.
    */
   typia: (S: TypiaPair): Bound => ({
-    parse: (i) => S.validate(i),
+    parse: (i) => {
+      const r = S.validate(i)
+
+      if (!r.success) issuesSeen += (r as unknown as { errors: readonly unknown[] }).errors.length
+
+      return r
+    },
     check: (i) => S.is(i),
   }),
   typebox: (S: TSchema): Bound => {
-    const c = TypeCompiler.Compile(S) // ahead-of-time; setup cost measured separately
+    const c = Compile(S) // ahead-of-time; setup cost measured separately
     // No output-producing equivalent — `check` axis only (see file header).
     return { check: (i) => c.Check(i) }
+  },
+  /** Sury compiles each operation when it is created from the schema alone: one parse and one input check, both reused. */
+  sury: (Sc: Sury.Schema<unknown, unknown>): Bound => {
+    const parse = Sury.parseAsResult(Sc)
+    const check = Sury.isInput(Sc)
+
+    return {
+      parse: (i) => {
+        const r = parse(i) as { success: boolean; issues?: readonly unknown[] }
+
+        if (!r.success) issuesSeen += (r.issues as readonly unknown[]).length
+
+        return r
+      },
+      check: (i) => check(i),
+    }
+  },
+  effect: (Sc: E.Top): Bound => {
+    const parse = E.decodeUnknownResult(Sc as never)
+    const check = E.is(Sc as never)
+
+    return {
+      parse: (i) => {
+        const r = parse(i)
+
+        // Effect returns one structured error; reading it is the equivalent of reading an issue list.
+        if (EffectResult.isFailure(r)) issuesSeen += (r as unknown as { failure: unknown }).failure === undefined ? 0 : 1
+
+        return r
+      },
+      check: (i) => check(i),
+    }
+  },
+  /** AJV compiles a JSON Schema to a boolean function. It produces no output value, so it runs the `check` axis only. */
+  ajv: (Sc: object): Bound => {
+    const validate = ajv.compile(Sc)
+
+    return { check: (i) => validate(i) as boolean }
   },
   yup: (S: yup.Schema): Bound => ({
     parse: (i) => {
       try {
         return S.validateSync(i, YUP_OPTS)
       } catch (e) {
+        issuesSeen += (e as { errors?: readonly unknown[] }).errors?.length ?? 0
+
         return e
       }
     },
     check: (i) => S.isValidSync(i, YUP_OPTS),
   }),
   joi: (S: Joi.Schema): Bound => ({
-    parse: (i) => S.validate(i, JOI_OPTS),
+    parse: (i) => {
+      const r = S.validate(i, JOI_OPTS)
+
+      if (r.error !== undefined) issuesSeen += r.error.details.length
+
+      return r
+    },
     check: (i) => S.validate(i, JOI_OPTS).error === undefined,
   }),
 } as const
@@ -346,6 +456,9 @@ interface SchemaSet {
   valibot: v.GenericSchema
   arktype: Parameters<(typeof bind)['arktype']>[0]
   typebox: TSchema
+  sury: Sury.Schema<unknown, unknown>
+  effect: E.Top
+  ajv: object
   typia: TypiaPair
   yup: yup.Schema
   joi: Joi.Schema
@@ -415,6 +528,9 @@ function scenarios(): Scenario[] {
       valibot: v.pipe(v.string(), v.email()),
       arktype: type('string.email'),
       typebox: Type.String({ format: 'email' }),
+      sury: Sury.email,
+      effect: effectEmail,
+      ajv: { type: 'string', format: 'email' },
       typia: { is: typiaGen.isStringEmail, validate: typiaGen.validateStringEmail },
       yup: yup.string().required().email(),
       joi: Joi.string().email({ tlds: false }).required(),
@@ -432,6 +548,9 @@ function scenarios(): Scenario[] {
       valibot: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(150)),
       arktype: type('0 <= number.integer <= 150'),
       typebox: Type.Integer({ minimum: 0, maximum: 150 }),
+      sury: Sury.integer.with(Sury.gte, 0).with(Sury.lte, 150),
+      effect: E.Int.check(E.isBetween({ minimum: 0, maximum: 150 })),
+      ajv: { type: 'integer', minimum: 0, maximum: 150 },
       typia: { is: typiaGen.isNumberRange, validate: typiaGen.validateNumberRange },
       yup: yup.number().required().integer().min(0).max(150),
       joi: Joi.number().integer().min(0).max(150).required(),
@@ -474,6 +593,28 @@ function scenarios(): Scenario[] {
         email: Type.String({ format: 'email' }),
         tags: Type.Array(Type.String()),
       }),
+      sury: Sury.schema({
+        name: Sury.string.with(Sury.minLength, 2),
+        age: Sury.integer.with(Sury.gte, 0).with(Sury.lte, 150),
+        email: Sury.email,
+        tags: Sury.array(Sury.string),
+      }),
+      effect: E.Struct({
+        name: E.String.check(E.isMinLength(2)),
+        age: E.Int.check(E.isBetween({ minimum: 0, maximum: 150 })),
+        email: effectEmail,
+        tags: E.Array(E.String),
+      }),
+      ajv: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', minLength: 2 },
+          age: { type: 'integer', minimum: 0, maximum: 150 },
+          email: { type: 'string', format: 'email' },
+          tags: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['name', 'age', 'email', 'tags'],
+      },
       typia: { is: typiaGen.isUser, validate: typiaGen.validateUser },
       yup: yup.object({
         name: yup.string().required().min(2),
@@ -516,6 +657,16 @@ function scenarios(): Scenario[] {
           age: Type.Integer({ minimum: 0, maximum: 150 }),
         }),
       ),
+      sury: Sury.array(Sury.schema({ name: Sury.string.with(Sury.minLength, 2), age: Sury.integer.with(Sury.gte, 0).with(Sury.lte, 150) })),
+      effect: E.Array(E.Struct({ name: E.String.check(E.isMinLength(2)), age: E.Int.check(E.isBetween({ minimum: 0, maximum: 150 })) })),
+      ajv: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: { name: { type: 'string', minLength: 2 }, age: { type: 'integer', minimum: 0, maximum: 150 } },
+          required: ['name', 'age'],
+        },
+      },
       typia: { is: typiaGen.isNameAgeArray, validate: typiaGen.validateNameAgeArray },
       yup: yup
         .array()
@@ -580,6 +731,39 @@ function scenarios(): Scenario[] {
           }),
         }),
       }),
+      sury: Sury.schema({
+        id: Sury.integer,
+        user: Sury.schema({
+          name: Sury.string.with(Sury.minLength, 2),
+          address: Sury.schema({ city: Sury.string.with(Sury.minLength, 1), zip: Sury.string.with(Sury.length, 5) }),
+        }),
+      }),
+      effect: E.Struct({
+        id: E.Int,
+        user: E.Struct({
+          name: E.String.check(E.isMinLength(2)),
+          address: E.Struct({ city: E.String.check(E.isMinLength(1)), zip: E.String.check(E.isMinLength(5), E.isMaxLength(5)) }),
+        }),
+      }),
+      ajv: {
+        type: 'object',
+        properties: {
+          id: { type: 'integer' },
+          user: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', minLength: 2 },
+              address: {
+                type: 'object',
+                properties: { city: { type: 'string', minLength: 1 }, zip: { type: 'string', minLength: 5, maxLength: 5 } },
+                required: ['city', 'zip'],
+              },
+            },
+            required: ['name', 'address'],
+          },
+        },
+        required: ['id', 'user'],
+      },
       typia: { is: typiaGen.isDeep, validate: typiaGen.validateDeep },
       yup: yup.object({
         id: yup.number().required().integer(),
@@ -653,6 +837,29 @@ function scenarios(): Scenario[] {
           }),
         ),
       }),
+      sury: Sury.schema({
+        page: Sury.integer.with(Sury.gte, 0),
+        items: Sury.array(Sury.schema({ id: Sury.integer, title: Sury.string.with(Sury.minLength, 1), done: Sury.boolean })),
+      }),
+      effect: E.Struct({
+        page: E.Int.check(E.isGreaterThanOrEqualTo(0)),
+        items: E.Array(E.Struct({ id: E.Int, title: E.String.check(E.isMinLength(1)), done: E.Boolean })),
+      }),
+      ajv: {
+        type: 'object',
+        properties: {
+          page: { type: 'integer', minimum: 0 },
+          items: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: { id: { type: 'integer' }, title: { type: 'string', minLength: 1 }, done: { type: 'boolean' } },
+              required: ['id', 'title', 'done'],
+            },
+          },
+        },
+        required: ['page', 'items'],
+      },
       typia: { is: typiaGen.isPage, validate: typiaGen.validatePage },
       yup: yup.object({
         page: yup.number().required().integer().min(0),
@@ -737,6 +944,26 @@ function scenarios(): Scenario[] {
         Type.Object({ kind: Type.Literal('rect'), w: Type.Number(), h: Type.Number() }),
         Type.Object({ kind: Type.Literal('label'), text: Type.String(), size: Type.Number() }),
       ]),
+      sury: Sury.union([
+        Sury.schema({ kind: 'circle', radius: Sury.number }),
+        Sury.schema({ kind: 'rect', w: Sury.number, h: Sury.number }),
+        Sury.schema({ kind: 'label', text: Sury.string, size: Sury.number }),
+      ]),
+      effect: E.Union([
+        E.Struct({ kind: E.Literal('circle'), radius: E.Number }),
+        E.Struct({ kind: E.Literal('rect'), w: E.Number, h: E.Number }),
+        E.Struct({ kind: E.Literal('label'), text: E.String, size: E.Number }),
+      ]),
+      ajv: {
+        type: 'object',
+        discriminator: { propertyName: 'kind' },
+        required: ['kind'],
+        oneOf: [
+          { properties: { kind: { const: 'circle' }, radius: { type: 'number' } }, required: ['kind', 'radius'] },
+          { properties: { kind: { const: 'rect' }, w: { type: 'number' }, h: { type: 'number' } }, required: ['kind', 'w', 'h'] },
+          { properties: { kind: { const: 'label' }, text: { type: 'string' }, size: { type: 'number' } }, required: ['kind', 'text', 'size'] },
+        ],
+      },
       typia: { is: typiaGen.isShape, validate: typiaGen.validateShape },
       yup: yup.lazy((value: unknown) => {
         const k = (value as { kind?: string } | null | undefined)?.kind
@@ -834,7 +1061,7 @@ if (cellArg !== -1) {
     })
   }
   // `sink` is reported so the consuming comparison above is observably used
-  process.stdout.write(JSON.stringify({ samples, sink: SINK }))
+  process.stdout.write(JSON.stringify({ samples, sink: SINK + issuesSeen }))
   process.exit(0)
 }
 
@@ -843,8 +1070,9 @@ const setupArg = process.argv.indexOf('--setup')
 if (setupArg !== -1) {
   const key = process.argv[setupArg + 1]!
   const [scName, lib] = key.split('|') as [string, Lib]
-  // AHEAD-OF-TIME COMPILE COST — only the two libraries that expose an
-  // explicit compile CALL can be measured this way, and only they need to be:
+  // AHEAD-OF-TIME COMPILE COST — only the libraries that expose an explicit
+  // compile CALL (zod-c, typebox, sury's operations, ajv) can be measured this
+  // way, and only they need to be:
   // they are the ones asking you to trade a one-off cost for steady-state
   // speed. Pyreon compiles lazily on first parse and ArkType at schema
   // DEFINITION time, so neither has a separable step to time here; they report
@@ -861,8 +1089,18 @@ if (setupArg !== -1) {
     lib === 'zod-c'
       ? () => void z.compile(schema as z.ZodType)
       : lib === 'typebox'
-        ? () => void TypeCompiler.Compile(schema as TSchema)
-        : null
+        ? () => void Compile(schema as TSchema)
+        : lib === 'sury'
+          ? () => void (Sury.parseAsResult(schema as Sury.Schema<unknown, unknown>), Sury.isInput(schema as Sury.Schema<unknown, unknown>))
+          : lib === 'ajv'
+            ? (() => {
+                // AJV caches a compiled schema by object identity: every timed call compiles its own copy.
+                const copies = Array.from({ length: 14 }, () => structuredClone(schema) as object)
+                let next = 0
+
+                return () => void ajv.compile(copies[next++] as object)
+              })()
+            : null
   if (compile === null) {
     process.stdout.write(JSON.stringify({ ms: null }))
     process.exit(0)
@@ -933,6 +1171,7 @@ const AXES: Axis[] = axisFilter ? [axisFilter] : ['parse', 'check']
     }
   }
   console.log(`✓ correctness gate passed — ${LIBS.length} libraries agree on every scenario, both axes\n`)
+  if (process.env.BENCH_GATE_ONLY === '1') process.exit(0)
 }
 
 /** Did this library's parse-axis return value represent success? */
@@ -954,7 +1193,12 @@ function parseSucceeded(lib: Lib, out: unknown): boolean {
     case 'typebox':
       return out as boolean
     case 'typia':
+    case 'sury':
       return (out as { success: boolean }).success
+    case 'effect':
+      return EffectResult.isSuccess(out as never)
+    case 'ajv':
+      return out as boolean
   }
 }
 
@@ -1034,12 +1278,21 @@ for (const sc of scenarios()) {
 }
 
 // ─── output ───────────────────────────────────────────────────────────
+/** The version actually installed, read from the package itself, so a saved run names what it measured. */
+function installedVersion(name: string): string {
+  try {
+    return (require(`${name}/package.json`) as { version: string }).version
+  } catch {
+    return '?'
+  }
+}
+
 const fmt = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(2)}µs` : `${n.toFixed(0)}ns`)
 const opsPerSec = (ns: number) => Math.round(1e9 / ns).toLocaleString('en-US')
 
 console.log(`\nValidation benchmark — ${LIBS.join(' / ')}`)
 console.log(
-  `versions: zod ${z.core?.version ? `${z.core.version.major}.${z.core.version.minor}.${z.core.version.patch}` : '4'}, valibot 1, arktype 2, typebox 0.34, typia 14, yup 1, joi 18`,
+  `versions: ${['zod', 'valibot', 'arktype', 'typebox', 'sury', 'effect', 'ajv', 'ajv-formats', 'typia', 'yup', 'joi'].map((name) => `${name} ${installedVersion(name)}`).join(', ')}`,
 )
 console.log(
   `${benchRuntimeBanner()}, NODE_ENV=${process.env.NODE_ENV}`,
@@ -1093,7 +1346,7 @@ for (const axis of AXES) {
   }
 }
 
-const AOT: Lib[] = LIBS.filter((l) => l === 'zod-c' || l === 'typebox')
+const AOT: Lib[] = LIBS.filter((l) => l === 'zod-c' || l === 'typebox' || l === 'sury' || l === 'ajv')
 if (AOT.length > 0) {
   console.log(`\n### ahead-of-time compile cost — the explicit compile CALL only (ms, median of 9)\n`)
   console.log(['scenario', ...AOT].map((h, i) => h.padEnd(i === 0 ? 24 : 12)).join(''))
@@ -1113,13 +1366,19 @@ if (AOT.length > 0) {
 
 console.log(`
 NOTES — read these before quoting any number above.
+  · parse axis: every call also reads its outcome (success flag; on failure the
+    issue count). ArkType 3 builds errors lazily: unread, a failed object parse
+    takes 34ns; read, 463ns. The numbers above include the read for everyone.
   · parse axis: ArkType returns the input ALIASED on success (no clone), so it
-    structurally does less work than the cloning libraries. TypeBox has no
-    output-producing equivalent and is absent from this axis by design.
+    structurally does less work than the cloning libraries. TypeBox and AJV
+    have no output-producing equivalent and are absent from this axis by design.
   · check axis: Zod exposes no boolean-only API, so its cells run a full
     safeParse(). That is Zod's API surface, not a harness artifact.
-  · TypeBox has no built-in email validator; the email scenarios register a
-    format whose regex is OURS. Those TypeBox cells measure our scanner.
+  · Effect Schema has no built-in email check; its email cells use a pattern
+    whose regex is OURS. Those Effect cells measure our scanner. Every other
+    library uses its own email rule (AJV through ajv-formats).
+  · AJV runs with the discriminator keyword on, so the tagged union dispatches
+    on the tag; it checks types and never coerces (no coerceTypes).
   · yup runs with { strict: true } and joi with { convert: false } — both cast
     by default, which would make them ACCEPT inputs every other library
     rejects, i.e. a different amount of work.

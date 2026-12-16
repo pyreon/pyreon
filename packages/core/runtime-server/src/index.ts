@@ -391,14 +391,81 @@ async function untilInDocument(frame: BufferFrame | undefined): Promise<void> {
  */
 interface VisitorMark {
   perVisitor: boolean
+  /**
+   * Frames of this request still open (handler, render, nested renders). The
+   * mark is the one object every frame of a request shares, so it is also the
+   * request's IDENTITY for code that must span them all (an error handler
+   * registered in middleware hears the page render's errors).
+   */
+  live: number
+  /** Run when the last frame ends (`registerErrorHandler`'s removal); `null` once it has. */
+  ended: (() => void)[] | null
+}
+
+function newMark(): VisitorMark {
+  return { perVisitor: false, live: 0, ended: [] }
+}
+
+/**
+ * The active request's identity, shared by all its frames (`globalThis.
+ * __PYREON_REQUEST_GROUP__`, read by `@pyreon/core`'s `registerErrorHandler`):
+ * `onEnd(fn)` runs `fn` when the request's LAST frame ends (after the page
+ * render and a streamed body), at once if it already has. `undefined` outside
+ * a request.
+ */
+interface RequestGroup {
+  onEnd(fn: () => void): void
+}
+
+const _groups = new WeakMap<VisitorMark, RequestGroup>()
+
+function groupOf(mark: VisitorMark): RequestGroup {
+  let g = _groups.get(mark)
+  if (g === undefined) {
+    g = {
+      onEnd(fn) {
+        if (mark.ended === null) fn()
+        else mark.ended.push(fn)
+      },
+    }
+    _groups.set(mark, g)
+  }
+
+  return g
+}
+
+;(globalThis as { __PYREON_REQUEST_GROUP__?: () => RequestGroup | undefined }).__PYREON_REQUEST_GROUP__ = () => {
+  const active = _contextAls.getStore()
+
+  return active === undefined ? undefined : groupOf(active.mark)
+}
+
+/** One frame of `mark`'s request ended: the last one runs its end callbacks. */
+function frameEnded(mark: VisitorMark): void {
+  if (--mark.live > 0 || mark.ended === null) return
+  const ended = mark.ended
+  mark.ended = null
+  for (const fn of ended) {
+    try {
+      fn()
+    } catch (err) {
+      console.error('[Pyreon SSR] A request-end callback threw:', err)
+    }
+  }
 }
 
 /** One server request: what everything rendered inside it is scoped to. */
 interface RequestCtx {
   /** See the section comment: a server entry's handler frame, or a render frame. */
   readonly kind: 'handler' | 'render'
-  /** The `Request` a handler frame serves (a nested entry for the same one joins it). */
-  readonly request: object | undefined
+  /**
+   * The `Request` this request serves. A handler frame's own (a nested entry
+   * for the same one joins it); a render frame inherits its parent frame's, or
+   * takes `runWithRequestContext`'s `request` option. Read by
+   * `currentRequest()` (`@pyreon/server`), so a render reads the cookies of
+   * ITS request, never a value another request left in a module slot.
+   */
+  readonly request: Request | undefined
   /** See {@link VisitorMark}. */
   readonly mark: VisitorMark
   /** A handler frame's own styler bag (see `handlerScope`). */
@@ -474,7 +541,9 @@ const _fallbackStack: Map<symbol, unknown>[] = []
 setContextStackProvider(() => _contextAls.getStore()?.stack ?? _fallbackStack)
 _setRequestOwnerReader(() => _contextAls.getStore()?.scope)
 
-function newRequestCtx(kind: 'handler' | 'render', request: object | undefined, mark: VisitorMark): RequestCtx {
+function newRequestCtx(kind: 'handler' | 'render', request: Request | undefined, mark: VisitorMark): RequestCtx {
+  mark.live++
+
   return {
     kind,
     request,
@@ -570,6 +639,7 @@ function releaseRequest(req: RequestCtx): void {
       console.error(`[Pyreon SSR] Disposing the request registry (${key}) threw:`, err)
     }
   }
+  frameEnded(req.mark)
 }
 
 // ─── Per-request registry isolation ──────────────────────────────────────────
@@ -621,6 +691,34 @@ function requestRegistry(name: string): Map<string, unknown> | undefined {
 ).__PYREON_REQUEST_REGISTRY__ = requestRegistry
 
 /**
+ * The active request's `Request` (`currentRequest()` in `@pyreon/server`).
+ * Read from a RENDER frame, it marks the request per-visitor: the page now
+ * depends on what the visitor sent (#5068). A handler frame (middleware, an
+ * API route) answers its own request and is not marked.
+ */
+function currentRequestOfFrame(): Request | undefined {
+  const active = _contextAls.getStore()
+  if (active === undefined || active.request === undefined) return undefined
+  if (active.kind === 'render') active.mark.perVisitor = true
+
+  return active.request
+}
+
+// `_loadOutsideRequest` (request-scope.ts) for client-safe packages: the
+// router's lazy route components and zero's generated loaders first load app
+// modules through it, so a module's top-level code never runs in the request
+// that happened to load it.
+;(globalThis as { __PYREON_LOAD_OUTSIDE_REQUEST__?: <T>(load: () => Promise<T>) => Promise<T> }).__PYREON_LOAD_OUTSIDE_REQUEST__ =
+  (load) => _contextAls.exit(() => _stylerSSRAls.exit(load))
+
+// Client-safe packages that cannot import this module (`@pyreon/storage`'s
+// `useCookie`) read the request through this, as they read the registries
+// through `__PYREON_REQUEST_REGISTRY__`. Absent (no renderer loaded: a
+// browser), they have no request.
+;(globalThis as { __PYREON_CURRENT_REQUEST__?: () => Request | undefined }).__PYREON_CURRENT_REQUEST__ =
+  currentRequestOfFrame
+
+/**
  * Wire up per-request store isolation through an explicit setter.
  *
  * No longer needed: `@pyreon/store` resolves its registry through the
@@ -646,10 +744,13 @@ export function configureStoreIsolation(
  * created on first use — and run `fn` inside it. The opener holds the request
  * and must `releaseRequest` it exactly once.
  */
-function openRequest<T>(fn: (req: RequestCtx) => T): T {
+function openRequest<T>(fn: (req: RequestCtx) => T, request?: Request): T {
   // A render opened inside a handler (or another render) shares its mark, so
-  // visitor data this render receives marks the response that frame sends.
-  const req = newRequestCtx('render', undefined, _contextAls.getStore()?.mark ?? { perVisitor: false })
+  // visitor data this render receives marks the response that frame sends,
+  // and serves the same `Request` (its cookies are this visitor's, never a
+  // module slot's: #5068).
+  const active = _contextAls.getStore()
+  const req = newRequestCtx('render', request ?? active?.request, active?.mark ?? newMark())
 
   return _contextAls.run(req, fn, req)
 }
@@ -694,7 +795,7 @@ _setRequestScopeImpl({
       return handlerScope(holdRequest(active))
     }
 
-    return handlerScope(newRequestCtx('handler', request, { perVisitor: false }))
+    return handlerScope(newRequestCtx('handler', request, newMark()))
   },
   holdActive() {
     const active = _contextAls.getStore()
@@ -709,6 +810,7 @@ _setRequestScopeImpl({
   perVisitor() {
     return _contextAls.getStore()?.mark.perVisitor === true
   },
+  currentRequest: currentRequestOfFrame,
   outside: (fn) => _contextAls.exit(() => _stylerSSRAls.exit(fn)),
 })
 
@@ -908,12 +1010,28 @@ export async function renderToString(root: VNode | null): Promise<string> {
   return openRequest((req) => renderHeld(req, root))
 }
 
+/** Options of {@link runWithRequestContext}. */
+export interface RequestContextOptions {
+  /**
+   * The incoming `Request` this context serves, for a custom server that
+   * renders without `createHandler` / zero: `currentRequest()` (and so
+   * `useCookie` during the render) then reads THIS request. Omitted, the
+   * context serves the request of the frame it opens in (a `createHandler` /
+   * zero request), or none.
+   */
+  request?: Request | undefined
+}
+
 /**
  * Run an async function with a fresh, isolated context stack and store registry.
  * Useful when you need to call Pyreon APIs (e.g. useHead, prefetchLoaderData)
  * outside of renderToString but still want per-request isolation.
+ *
+ * @example
+ * // A custom server: every render inside reads this request's cookies.
+ * const html = await runWithRequestContext(() => renderToString(h(App, null)), { request })
  */
-export function runWithRequestContext<T>(fn: () => Promise<T>): Promise<T> {
+export function runWithRequestContext<T>(fn: () => Promise<T>, options?: RequestContextOptions): Promise<T> {
   // A request context is also a styler SSR scope: every string-mode consumer
   // (`renderPage` — createHandler, zero dev SSR, SSG) renders AND reads its
   // styles inside this call, so the rules one request inserts can no longer
@@ -929,7 +1047,7 @@ export function runWithRequestContext<T>(fn: () => Promise<T>): Promise<T> {
       } finally {
         releaseRequest(req)
       }
-    }),
+    }, options?.request),
   )
 }
 
@@ -1545,6 +1663,7 @@ async function streamNode(
     flushStream()
     const value = await (node as unknown as Promise<VNodeChild>)
     await streamNode(value, enqueue)
+
     return
   }
   // Any other non-VNode value is TEXT by the shared child-text rule — see the
@@ -1586,6 +1705,7 @@ async function streamPart(p: unknown, enqueue: (s: string) => void): Promise<voi
     flushStream()
     const value: unknown = await p
     await streamPart(value, enqueue)
+
     return
   }
   enqueue(holeToString(p))
@@ -1673,7 +1793,7 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
   // `?? newRequestCtx()` is defensive — the streaming pipeline always runs
   // inside an active `_contextAls` run, so `getStore()` is defined here.
   /* v8 ignore next */
-  const req = _contextAls.getStore() ?? newRequestCtx('render', undefined, { perVisitor: false })
+  const req = _contextAls.getStore() ?? newRequestCtx('render', undefined, newMark())
 
   // Stream the fallback synchronously (no await on children)
   enqueue(`<div id="pyreon-s-${id}">`)

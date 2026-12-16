@@ -6,7 +6,6 @@
  *   - @pyreon/styler   — Pyreon's engine (resolve → normalizeCSS → FNV-1a → insert)
  *   - @emotion/css     — framework-agnostic emotion (stylis serialize → hash → insert)
  *   - goober           — ~1.3KB agnostic engine (the tiny-bundle leader)
- *   - styled-components — market leader (SSR row only, via ServerStyleSheet)
  *
  * Usage: bun scripts/bench/core/styler.ts
  *
@@ -44,13 +43,8 @@
  * (serialize → hash → dedup → SSR-collect). In Node there is no `document`, so
  * all three agnostic engines buffer rules instead of hitting a live CSSOM
  * `insertRule` — the fair, deterministic surface (real-DOM `insertRule` cost is
- * browser-uniform and dominated by the engine, not the library). styled-components
- * appears in the SSR row only and its number INCLUDES a React `renderToStaticMarkup`
- * pass (its CSS can't be collected without rendering) — it is a component-model
- * lib, not a bare engine, so a per-call engine row would time React, not the CSS
- * work; that's disclosed inline. vanilla-extract is intentionally ABSENT — it is
- * a ZERO-RUNTIME build-time extractor (`.css.ts` compiled to a static stylesheet),
- * a different paradigm with no runtime resolve/insert to time.
+ * browser-uniform and dominated by the engine, not the library).
+ * Emotion runs without its vendor prefixer. styled-components is absent: its CSS needs a React render to collect.
  */
 
 // Must run before any framework/competitor module evaluates its dev gates.
@@ -81,11 +75,18 @@ const tt = (arr: string[]): TemplateStringsArray =>
 
 // ─── Stats harness ─────────────────────────────────────────────────────────────
 
+/** Every op's output length lands here and is printed at the end, so no engine can drop unused work. */
+let sink = 0
+
 interface Sample {
   lib: string
   median: number // ops/sec
   lo: number // CI95 low
   hi: number // CI95 high
+}
+
+const consume = (out: unknown): void => {
+  if (typeof out === 'string') sink += out.length
 }
 
 /** Percentile of a sorted array (linear interpolation). */
@@ -121,7 +122,7 @@ function bootstrapCI(samples: number[], B = 1000): { median: number; lo: number;
 function measure(
   lib: string,
   makeCtx: () => unknown,
-  op: (ctx: any, i: number) => void,
+  op: (ctx: any, i: number) => unknown,
   opsPerWindow: number,
   windows = 30,
   warmupWindows = 6,
@@ -130,13 +131,13 @@ function measure(
   // Warmup (discarded) — amortize each lib's compile/JIT tiering.
   for (let w = 0; w < warmupWindows; w++) {
     const ctx = makeCtx()
-    for (let j = 0; j < opsPerWindow; j++) op(ctx, counter++)
+    for (let j = 0; j < opsPerWindow; j++) consume(op(ctx, counter++))
   }
   const opsPerSec: number[] = []
   for (let w = 0; w < windows; w++) {
     const ctx = makeCtx()
     const start = performance.now()
-    for (let j = 0; j < opsPerWindow; j++) op(ctx, counter++)
+    for (let j = 0; j < opsPerWindow; j++) consume(op(ctx, counter++))
     const dt = performance.now() - start
     opsPerSec.push((opsPerWindow / dt) * 1000)
   }
@@ -190,6 +191,9 @@ const DYN_STRINGS = tt(['color: ', '; background: ', '; padding: 10px; border-ra
 
 type Emotion = ReturnType<typeof createEmotion>
 
+/** `stylisPlugins: []` turns off Emotion's vendor prefixer. Neither Pyreon nor goober prefixes by default, so it would be extra work on one side. */
+const newEmotion = (key: string): Emotion => createEmotion({ key, stylisPlugins: [] })
+
 const styler = {
   makeCtx: () => createSheet(),
   cold: (s: ReturnType<typeof createSheet>, i: number) =>
@@ -208,7 +212,7 @@ const styler = {
 }
 
 const emotion = {
-  makeCtx: () => createEmotion({ key: `e${(Math.random() * 1e6) | 0}` }),
+  makeCtx: () => newEmotion(`e${(Math.random() * 1e6) | 0}`),
   cold: (e: Emotion, i: number) => e.css(COLD_STRINGS, i),
   warm: (e: Emotion) => e.css(WARM_STRINGS),
   dyn: (e: Emotion, i: number) => e.css(DYN_STRINGS, `rgb(${i & 255},0,0)`, `rgb(0,${i & 255},0)`),
@@ -242,7 +246,7 @@ function assertCorrect(): void {
     throw new Error(`[styler-bench] correctness FAIL: styler dyn (${sDyn})`)
 
   // emotion
-  const e = createEmotion({ key: 'egate' })
+  const e = newEmotion('egate')
   const eCls = e.css(COLD_STRINGS, 42)
   const eCss = Object.values(e.cache.inserted).join('')
   if (typeof eCls !== 'string' || !eCls || !eCss.includes('padding:42px') || !eCss.includes(eCls))
@@ -269,11 +273,9 @@ const SSR_N = 100
 // `performance.now()` granularity). This is the realistic SSR/SSG scenario —
 // render one page, collect its critical CSS once.
 //
-// styled-components (market leader) appears here only, via ServerStyleSheet. Its
-// CSS can't be collected without a React render, so this row INCLUDES that
-// render (disclosed inline + in the legend). Lazy-imported so a styled-components
-// / react resolution problem can't take down the agnostic-engine rows above.
-async function ssrRow(): Promise<Sample[]> {
+// styled-components is not here: its CSS cannot be collected without a React render, so a row for it would time
+// React's renderer against string building.
+function ssrRow(): Sample[] {
   const rows: Sample[] = []
   const COLLECTS_PER_WINDOW = 20
 
@@ -287,7 +289,7 @@ async function ssrRow(): Promise<Sample[]> {
         const base = i * SSR_N
         for (let k = 0; k < SSR_N; k++)
           s.insert(normalizeCSS(resolve(COLD_STRINGS, [base + k], {})))
-        void s.getStyleTag()
+        sink += s.getStyleTag().length
       },
       COLLECTS_PER_WINDOW,
     ),
@@ -299,10 +301,10 @@ async function ssrRow(): Promise<Sample[]> {
       '@emotion/css',
       () => null,
       (_: null, i) => {
-        const e = createEmotion({ key: `es${i & 0xffff}` })
+        const e = newEmotion(`es${i & 0xffff}`)
         const base = i * SSR_N
         for (let k = 0; k < SSR_N; k++) e.css(COLD_STRINGS, base + k)
-        void Object.values(e.cache.inserted).join('')
+        sink += Object.values(e.cache.inserted).join('').length
       },
       COLLECTS_PER_WINDOW,
     ),
@@ -317,47 +319,11 @@ async function ssrRow(): Promise<Sample[]> {
         gooberExtract()
         const base = i * SSR_N
         for (let k = 0; k < SSR_N; k++) gooberCss(COLD_STRINGS, base + k)
-        void gooberExtract()
+        sink += gooberExtract().length
       },
       COLLECTS_PER_WINDOW,
     ),
   )
-
-  // styled-components: ServerStyleSheet + React renderToStaticMarkup (INCLUDES render).
-  try {
-    const React = (await import('react')).default
-    const { renderToStaticMarkup } = await import('react-dom/server')
-    const sc = await import('styled-components')
-    const scStyled = sc.default
-    const ServerStyleSheet = sc.ServerStyleSheet
-    // N distinct styled components (dynamic padding via a transient prop).
-    const Box = scStyled.div<{ $p: number }>`
-      display: flex; align-items: center; justify-content: center; border-radius: 4px;
-      padding: ${(p) => p.$p}px; margin: 8px; background: #f0f0f0;
-      box-shadow: 0 2px 4px rgba(0,0,0,0.1);
-    `
-    rows.push(
-      measure(
-        'styled-components*',
-        () => null,
-        (_: null, i) => {
-          const sheet = new ServerStyleSheet()
-          const base = i * SSR_N
-          const children = []
-          for (let k = 0; k < SSR_N; k++)
-            children.push(React.createElement(Box, { key: k, $p: base + k }))
-          renderToStaticMarkup(
-            sheet.collectStyles(React.createElement(React.Fragment, null, children)),
-          )
-          void sheet.getStyleTags()
-          sheet.seal()
-        },
-        COLLECTS_PER_WINDOW,
-      ),
-    )
-  } catch (err) {
-    console.error('  (styled-components SSR row skipped:', (err as Error).message, ')')
-  }
 
   return rows
 }
@@ -366,7 +332,7 @@ async function ssrRow(): Promise<Sample[]> {
 
 async function main(): Promise<void> {
   console.log('CSS-in-JS Engine Benchmark (Bun / JSC)')
-  console.log('@pyreon/styler vs @emotion/css vs goober vs styled-components')
+  console.log('@pyreon/styler vs @emotion/css (prefixer off) vs goober')
   console.log('='.repeat(72))
   assertCorrect()
 
@@ -393,11 +359,11 @@ async function main(): Promise<void> {
     measure('goober', goober.makeCtx, goober.dyn, COLD_N),
   ])
 
-  report(`SSR collect — ${SSR_N} distinct rules → <style> string (* = incl. React render)`, await ssrRow())
+  report(`SSR collect — ${SSR_N} distinct rules → <style> string`, ssrRow())
 
   console.log()
   console.log('  🥇 fastest · 🤝 CI95 overlaps the leader (statistical tie)')
-  console.log('  * styled-components number includes a React renderToStaticMarkup pass.')
+  console.log(`  sink ${sink}`)
   console.log(
     '  Note: styler is O(1) per insert (Map + buffer); goober is O(n) (string append),\n' +
       '  so goober edges closer only at tiny pages (≲50 rules) and falls furthest behind at scale.',

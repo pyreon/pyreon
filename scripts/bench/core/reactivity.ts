@@ -161,7 +161,7 @@ const SECTIONS: Section[] = [
     label: 'effect propagation',
     libs: LIBS,
   },
-  { id: 'batch', title: 'Batch 50 Signals (1 effect)', label: 'batch 50 signals', libs: LIBS },
+  { id: 'batch', title: 'Batch 50 Signals (1 effect)', label: 'batch 50 signals', libs: LIBS.filter((l) => l !== 'vue') },
   {
     id: 'chain',
     title: `Deep Dependency Chain (depth ${DEPTH}, 100 updates)`,
@@ -1153,8 +1153,9 @@ function alienCase(section: string, A: any): Case {
 /**
  * `@vue/reactivity`: `ref` (what Vue's docs recommend for a primitive),
  * `computed`, and `effect`, which runs synchronously. Vue has NO public batch
- * API (`startBatch`/`endBatch` are internal and absent from its typings), so
- * the `batch` arm writes unbatched and its effect runs once per write.
+ * API (`startBatch`/`endBatch` are internal and absent from its typings), so it
+ * is not in the batch section: its effect would run 50 times against everyone
+ * else's once, while Vue apps group writes through the scheduler.
  */
 // biome-ignore lint: dynamic module shape
 function vueCase(section: string, V: any): Case {
@@ -1200,28 +1201,6 @@ function vueCase(section: string, V: any): Case {
           return runs - before
         },
         check: (v) => expectEq('effect runs', v, 100),
-      }
-    }
-    case 'batch': {
-      const signals = Array.from({ length: 50 }, (_, i) => V.ref(i))
-      let sum = 0
-      let runs = 0
-      V.effect(() => {
-        let t = 0
-        for (let i = 0; i < 50; i++) t += signals[i].value
-        sum = t
-        runs++
-      })
-      let k = 0
-      return {
-        run: () => {
-          const before = runs
-          k++
-          for (let i = 0; i < 50; i++) signals[i].value = i + k
-          return runs - before + (sum === 1225 + 50 * k ? 0 : 1000)
-        },
-        // No public batch: one effect run per write (see the doc comment).
-        check: (v) => expectEq('batch (unbatched: 50 effect runs, sum correct)', v, 50),
       }
     }
     case 'chain': {
