@@ -974,11 +974,21 @@ let _kotlinModuleAliases: Set<string> = new Set()
  * parameter or a loop variable that is not itself callable.
  */
 function isFunctionInScope(name: string, ref?: object): boolean {
-  if (!_functionNames.has(name)) return false
+  if (!_functionNames.has(name)) return isCallableLocal(name)
   if (!_scopeModuleFunctions.has(name) || _componentScopes === undefined) return true
   const binding = _componentScopes.resolve(name, ref)
 
-  return binding.kind === 'module' || binding.callable
+  return binding.kind === 'module' || binding.callable || isCallableLocal(name)
+}
+
+/**
+ * Whether the innermost TYPED binding of `name` (a parameter, a loop variable, a callback parameter, a body local) is a
+ * function: `cb()` on a `cb: () => void` parameter is a call, never a signal read (#5161). The inference locals are
+ * scoped like the source (set where the binding is introduced, restored where it ends), so a parameter named like a
+ * signal is called inside its function and the signal is read outside it.
+ */
+function isCallableLocal(name: string): boolean {
+  return typeIsFunctionOrOptionalFunction(_kotlinExprInferCtx.locals.get(name))
 }
 
 /** The file-scope alias of a module callable a prop hides (`__pyreonFn_fmt`). */
@@ -5061,7 +5071,8 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       // delegated `var by` shape.
       if (e.callee.kind === 'identifier' && e.args.length === 0) {
         if (isFunctionInScope(e.callee.name, e.callee)) {
-          return `${kotlinModuleCallableRef(e.callee)}()`
+          // `cb?.()` on an optional callback invokes through `?.invoke()`, like the general call tail.
+          return `${kotlinModuleCallableRef(e.callee)}${e.optional === true ? '?.invoke' : ''}()`
         }
         // A web service accessor is CALLED (`net()`, `state()`, `s()`);
         // natively the container exposes the value as a property (services.ts

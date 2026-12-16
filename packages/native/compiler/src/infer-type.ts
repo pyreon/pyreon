@@ -2950,6 +2950,12 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
           returnType: expr.returnAnnot,
         }
       }
+      // A parameterless expression-bodied arrow (`() => 1`) is a function returning its body's type: an array of them
+      // types its elements, so `fs.map((f) => f())` calls each one (#5161) instead of reading it as a signal.
+      if (expr.params.length === 0 && expr.stmts === undefined && expr.async !== true) {
+        const returnType = inferType(expr.body, ctx)
+        if (returnType.kind !== 'unknown') return { kind: 'function', params: [], returnType }
+      }
 
       return { kind: 'unknown' }
     case 'jsx-element':
