@@ -1516,7 +1516,8 @@ plain helper (Swift `func`, Kotlin `fun`) whether it takes parameters or not,
 exported or not, with its return type inferred from the body when it has no
 annotation (through calls to the file's other helpers too); its call sites
 are calls (`computeTotal()`). A PascalCase function, or one that returns JSX,
-is a component. Until 0.58 a zero-parameter helper without a return
+is a component. A zero-parameter `use*` function with no return annotation
+is a hook, inlined where a component calls it. Until 0.58 a zero-parameter helper without a return
 annotation was emitted as a view: `struct computeTotal: View` (does not
 compile) and a Kotlin `@Composable` returning `Unit` (compiles, and every
 caller got the wrong value). A zero-parameter ARROW `const` stays a module

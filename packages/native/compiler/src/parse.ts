@@ -3531,8 +3531,10 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
   // computeTotal: View { 1 + 2 }` (swiftc rejects it, sometimes only after a long type-check) and a Kotlin
   // `@Composable fun computeTotal() { 1L + 2L }` that returns `Unit`, so every caller silently got the wrong value.
   // A camelCase function cannot be rendered as a JSX component at all, so its body decides: no JSX in any return
-  // makes it a helper, with any number of parameters; its call sites emit `()`.
-  if (isCamelCase && !returnContainsJsx(returnExpr) && !returnsNothing) {
+  // makes it a helper, with any number of parameters; its call sites emit `()`. Except a zero-parameter `use*` with
+  // no return annotation: that is a HOOK, inlined where a component calls it (below).
+  const isHook = /^use[A-Z0-9]/.test(name) && ((fn.params as AnyNode[] | undefined)?.length ?? 0) === 0 && !hasNonViewReturnAnnotation
+  if (isCamelCase && !isHook && !returnContainsJsx(returnExpr) && !returnsNothing) {
     return collectHelper()
   }
 
