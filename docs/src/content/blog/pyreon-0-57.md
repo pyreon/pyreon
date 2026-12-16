@@ -9,7 +9,7 @@ cover: /blog/covers/pyreon-0-57.png
 
 Two visitors hit your server at the same moment. Alice has a dark-theme cookie and a session; Bob has neither. In Pyreon 0.57, each render reads its own visitor's cookies, keeps the theme and locale it sets to itself, and reports its errors only to the handlers its own request registered. None of it needs setup: under `createHandler` and Pyreon Zero, the framework knows which request it is serving.
 
-0.56 made the query cache request-scoped. 0.57 finishes the job for the module-level values that were still shared, and it tightens what a route sends before its guards have said yes: a guard that throws on the server now stops the request, and the data endpoint behind client navigation runs the same guards as the page. Here is what is in the release, and the steps to upgrade.
+0.56 made the query cache request-scoped. 0.57 does the same for cookies, theme, locale and error handlers, and it tightens what a route sends before its guards have said yes: a guard that throws on the server now stops the request, and the data endpoint behind client navigation runs the same guards as the page. Here is what is in the release, and the steps to upgrade.
 
 ```bash
 pyreon upgrade --to 0.57.0 --write
