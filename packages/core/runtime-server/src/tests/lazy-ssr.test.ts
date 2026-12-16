@@ -101,3 +101,47 @@ describe('lazy() — renderToString', () => {
     await expect(renderToString(h('main', null, h(Broken, {})))).rejects.toThrow('chunk 404')
   })
 })
+
+// #5194 — the module-level lazy is shared by every request. A failed load used
+// to be kept forever: one dropped chunk request broke that component on every
+// later request until the server restarted. The failing request still throws;
+// the next request loads again. And a lazy no request has rendered yet loads
+// nothing.
+describe('lazy() — a failed load is retried by the next request (#5194)', () => {
+  it('request 1 rejects, request 2 loads and renders', async () => {
+    let calls = 0
+    const Flaky = lazy<{ who?: string }>(() => {
+      calls++
+      return calls === 1 ? Promise.reject(new Error('chunk 404')) : Promise.resolve({ default: Quote })
+    })
+    await expect(renderToString(h('main', null, h(Flaky, {})))).rejects.toThrow('chunk 404')
+    const html = await renderToString(h('main', null, h(Flaky, { who: 'r' })))
+    expect(html).toBe('<main><!--$--><p class="q">quote:r</p><!--/$--></main>')
+    expect(calls).toBe(2)
+  })
+
+  it('a streamed request after a failure swaps the retried content in', async () => {
+    let calls = 0
+    const Flaky = lazy<{ who?: string }>(() => {
+      calls++
+      return calls === 1 ? Promise.reject(new Error('chunk 404')) : Promise.resolve({ default: Quote })
+    })
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const first = await read(renderToStream(h(Suspense, { fallback: h('i', null, 'fb') }, h(Flaky, {}))))
+    err.mockRestore()
+    expect(first).not.toContain('quote:')
+    const second = await read(renderToStream(h(Suspense, { fallback: h('i', null, 'fb') }, h(Flaky, { who: 's' }))))
+    expect(second).toContain('quote:s')
+  })
+
+  it('a lazy no render has used yet requests nothing', async () => {
+    let calls = 0
+    lazy(() => {
+      calls++
+      return Promise.resolve({ default: Quote })
+    })
+    await renderToString(h('main', null, 'x'))
+    expect(calls).toBe(0)
+  })
+})
+

@@ -1610,11 +1610,20 @@ function Dashboard() {
 
 ### How lazy Works
 
-1. `lazy()` starts the dynamic `import()` immediately.
+1. `lazy()` itself loads nothing. The dynamic `import()` starts on first use: the first render, a `Suspense` (or the SSR / hydration renderer) checking whether it is still loading, or an explicit `preload()`. A lazy for a component that only renders in some states downloads nothing until it does.
 2. The wrapper renders through an accessor: nothing while loading, the component once the module resolves. It exposes a `__loading()` signal that returns `true` meanwhile, and a `__load()` promise that settles when the import does.
 3. `Suspense` detects `__loading()` and renders the fallback instead.
 4. Once the module resolves, the signal flips and `Suspense` renders the actual component.
 5. If the import fails, the error is thrown during rendering and can be caught by `ErrorBoundary` (a failure that arrives after the wrapper mounted reaches the boundary too).
+6. A failed import is retried. The render that meets the failure throws it once; the next use — the boundary's `reset()` rendering it again, a later mount, the next server request, `preload()` — calls the loader again. A dropped request or a chunk replaced by a deploy does not leave the component broken until a full reload.
+
+To start the download before the component renders (on hover, on idle), call `preload()`. It returns a promise that settles when the load has (it never rejects):
+
+```tsx
+const Settings = lazy(() => import('./Settings'))
+
+<a href="/settings" onPointerEnter={() => Settings.preload()}>Settings</a>
+```
 
 ### lazy and SSR / hydration
 
@@ -1623,8 +1632,12 @@ On the server, `renderToString` and `renderToStream` wait for a still-loading ch
 The server output of a lazy is bracketed `<!--$-->…<!--/$-->`, the same range markers any reactive child gets: that range is what hydration keeps standing while the chunk loads.
 
 ```ts
-function lazy<P extends Props>(load: () => Promise<{ default: ComponentFn<P> }>): LazyComponent<P>
+function lazy<P extends Props>(
+  load: () => Promise<{ default: ComponentFn<P> }>,
+): LazyComponent<P> & { preload: () => Promise<void> }
 ```
+
+`lazy` takes no options. Route components use `@pyreon/router`'s own `lazy(loader, { loading, error })`, a different function that returns a route descriptor.
 
 ## Defer
 

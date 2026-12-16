@@ -54,7 +54,7 @@ describe('lazy', () => {
     const Inner: ComponentFn<{ name: string }> = (props) => h('span', null, props.name)
     const Comp = lazy(() => Promise.resolve({ default: Inner }))
 
-    await new Promise((r) => setTimeout(r, 0))
+    await Comp.preload()
 
     expect(Comp.__loading()).toBe(false)
     const result = render(Comp, { name: 'test' })
@@ -66,7 +66,7 @@ describe('lazy', () => {
   test('throws on import error', async () => {
     const Comp = lazy<Props>(() => Promise.reject(new Error('load failed')))
 
-    await new Promise((r) => setTimeout(r, 0))
+    await Comp.preload()
 
     expect(Comp.__loading()).toBe(false)
     expect(() => Comp({})).toThrow('load failed')
@@ -75,7 +75,7 @@ describe('lazy', () => {
   test('wraps non-Error rejection in Error', async () => {
     const Comp = lazy<Props>(() => Promise.reject('string-error'))
 
-    await new Promise((r) => setTimeout(r, 0))
+    await Comp.preload()
 
     expect(() => Comp({})).toThrow('string-error')
   })
@@ -83,7 +83,7 @@ describe('lazy', () => {
   test('wraps numeric rejection in Error', async () => {
     const Comp = lazy<Props>(() => Promise.reject(404))
 
-    await new Promise((r) => setTimeout(r, 0))
+    await Comp.preload()
 
     expect(() => Comp({})).toThrow('404')
   })
@@ -109,7 +109,7 @@ describe('lazy', () => {
     const Inner: ComponentFn = () => h('div', null, 'content')
     const Comp = lazy(() => Promise.resolve({ default: Inner }))
 
-    await new Promise((r) => setTimeout(r, 0))
+    await Comp.preload()
 
     const result1 = render(Comp, {})
     const result2 = render(Comp, {})
@@ -121,7 +121,7 @@ describe('lazy', () => {
     const Inner: ComponentFn<{ count: number }> = (props) => h('span', null, String(props.count))
     const Comp = lazy(() => Promise.resolve({ default: Inner }))
 
-    await new Promise((r) => setTimeout(r, 0))
+    await Comp.preload()
 
     const result = render(Comp, { count: 42 })
     expect((result as VNode).props).toEqual({ count: 42 })
@@ -150,3 +150,164 @@ describe('lazy', () => {
     await first
   })
 })
+
+const tick = () => new Promise((r) => setTimeout(r, 0))
+
+// #5194 — the chunk is requested on first use, not when `lazy()` is called.
+describe('lazy — the load starts on first use (#5194)', () => {
+  const counted = () => {
+    const calls = { n: 0 }
+    const load = () => {
+      calls.n++
+      return Promise.resolve({ default: (() => h('i', null, 'in')) as ComponentFn })
+    }
+    return { calls, load }
+  }
+
+  test('defining a lazy loads nothing', async () => {
+    const { calls, load } = counted()
+    lazy(load)
+    await tick()
+    expect(calls.n).toBe(0)
+  })
+
+  test('the first render starts the load, once', async () => {
+    const { calls, load } = counted()
+    const Comp = lazy(load)
+    const out = Comp({}) as () => VNodeChild
+    Comp({})
+    expect(calls.n).toBe(1)
+    await tick()
+    expect((out() as VNode).type).not.toBeNull()
+    Comp({})
+    expect(calls.n).toBe(1)
+  })
+
+  test.each(['__loading', '__load', 'preload'] as const)('%s starts the load, once', async (probe) => {
+    const { calls, load } = counted()
+    const Comp = lazy(load)
+    const call = () => (probe === '__load' ? Comp.__load!() : probe === 'preload' ? Comp.preload() : Comp.__loading())
+    call()
+    call()
+    expect(calls.n).toBe(1)
+    // The probe answers for the load it started: still loading.
+    expect(Comp.__loading()).toBe(true)
+    await Comp.__load!()
+    expect(Comp.__loading()).toBe(false)
+    expect(calls.n).toBe(1)
+  })
+
+  test('a signal the loader reads is not tracked by whoever probed it', async () => {
+    const { signal, effect } = await import('@pyreon/reactivity')
+    const lang = signal('en')
+    const Comp = lazy(() => {
+      lang()
+      return Promise.resolve({ default: (() => null) as ComponentFn })
+    })
+    let runs = 0
+    const e = effect(() => {
+      runs++
+      Comp.__loading()
+    })
+    lang.set('cs')
+    expect(runs).toBe(1)
+    e.dispose()
+  })
+})
+
+// #5194 — a failed load is retried once a render has reported the failure.
+describe('lazy — a failed load is retried (#5194)', () => {
+  const flaky = (failures: number) => {
+    const calls = { n: 0 }
+    const Inner: ComponentFn = () => h('i', null, 'in')
+    const load = (): Promise<{ default: ComponentFn }> => {
+      calls.n++
+      return calls.n <= failures ? Promise.reject(new Error(`try ${calls.n}`)) : Promise.resolve({ default: Inner })
+    }
+    return { calls, load, Inner }
+  }
+
+  test('the render that meets the failure throws it; the next render loads again', async () => {
+    const { calls, load, Inner } = flaky(1)
+    const Comp = lazy(load)
+    await Comp.preload()
+    expect(() => Comp({})).toThrow('try 1')
+    // A later render (an ErrorBoundary reset, a remount) retries.
+    const out = Comp({}) as () => VNodeChild
+    expect(calls.n).toBe(2)
+    expect(out()).toBeNull()
+    expect(Comp.__loading()).toBe(true)
+    await Comp.__load!()
+    expect((out() as VNode).type).toBe(Inner)
+    expect(Comp.__loading()).toBe(false)
+  })
+
+  test('a failure nobody has reported yet is not retried by a probe', async () => {
+    const { calls, load } = flaky(1)
+    const Comp = lazy(load)
+    const first = Comp.preload()
+    await first
+    // `__load` / `__loading` (the SSR and hydration probes) hand the failure to
+    // the render that follows them instead of starting over.
+    expect(Comp.__load!()).toBe(first)
+    expect(Comp.__loading()).toBe(false)
+    expect(calls.n).toBe(1)
+    expect(() => Comp({})).toThrow('try 1')
+  })
+
+  test('a failure AFTER mount is reported by the accessor, and the next render retries', async () => {
+    const { calls, load, Inner } = flaky(1)
+    const Comp = lazy(load)
+    const out = Comp({}) as () => VNodeChild
+    await Comp.__load!()
+    const child = out() as VNode
+    expect(() => (child.type as ComponentFn)(child.props)).toThrow('try 1')
+    const again = Comp({}) as () => VNodeChild
+    expect(calls.n).toBe(2)
+    await Comp.__load!()
+    expect((again() as VNode).type).toBe(Inner)
+  })
+
+  test('a retry that fails again is reported again, then retried again', async () => {
+    const { calls, load, Inner } = flaky(2)
+    const Comp = lazy(load)
+    await Comp.preload()
+    expect(() => Comp({})).toThrow('try 1')
+    Comp({})
+    await Comp.__load!()
+    expect(() => Comp({})).toThrow('try 2')
+    const out = Comp({}) as () => VNodeChild
+    await Comp.__load!()
+    expect((out() as VNode).type).toBe(Inner)
+    expect(calls.n).toBe(3)
+  })
+
+  test('a loader that throws synchronously fails the attempt and is retried', async () => {
+    let calls = 0
+    const Inner: ComponentFn = () => null
+    const Comp = lazy(() => {
+      calls++
+      if (calls === 1) throw new Error('sync')
+      return Promise.resolve({ default: Inner })
+    })
+    await Comp.preload()
+    expect(() => Comp({})).toThrow('sync')
+    const out = Comp({}) as () => VNodeChild
+    await Comp.__load!()
+    expect((out() as VNode).type).toBe(Inner)
+  })
+
+  test('the server shape: a request that failed throws, the next request retries', async () => {
+    const { calls, load, Inner } = flaky(1)
+    const Comp = lazy(load)
+    // Request 1: the renderer waits for the chunk, then renders it.
+    if (Comp.__loading()) await Comp.__load!()
+    expect(() => Comp({})).toThrow('try 1')
+    // Request 2: the probe retries and the renderer waits again.
+    expect(Comp.__loading()).toBe(true)
+    await Comp.__load!()
+    expect((render(Comp, {}) as VNode).type).toBe(Inner)
+    expect(calls.n).toBe(2)
+  })
+})
+

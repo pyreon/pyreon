@@ -65,6 +65,7 @@ export type {
 export type { DeferProps } from './defer'
 export { Defer } from './defer'
 export { lazy } from './lazy'
+export type { PreloadableLazyComponent } from './lazy'
 export { onErrorCaptured, onMount, onUnmount, onUpdate } from './lifecycle'
 export { mapArray } from './map-array'
 export type { PortalProps } from './portal'

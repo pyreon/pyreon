@@ -1,8 +1,20 @@
-import { signal } from '@pyreon/reactivity'
+import { batch, runUntracked, signal } from '@pyreon/reactivity'
 import { h } from './h'
 import { useContext } from './context'
 import { type LazyComponent, SuspenseBoundaryContext } from './suspense'
 import type { ComponentFn, Props, VNodeChild } from './types'
+
+/** What `lazy()` returns: the component, plus `preload()` to start the load early. */
+export type PreloadableLazyComponent<P extends object = Props> = LazyComponent<P> & {
+  /**
+   * Start loading the chunk now instead of at first render, e.g. on hover or
+   * once the page is idle. Resolves once the load has settled (loaded or
+   * failed; never rejects). Calling it again while a load is in flight, or
+   * after it succeeded, returns the same promise; after a failure that a
+   * render has already reported, it starts a new attempt.
+   */
+  preload: () => Promise<void>
+}
 
 /**
  * Stands where a lazy whose chunk failed AFTER it mounted was: its setup
@@ -14,28 +26,94 @@ function LazyLoadError(props: { error: Error }): VNodeChild {
   throw props.error
 }
 
+/**
+ * Wrap a dynamic import for code splitting.
+ *
+ * The chunk is requested on FIRST USE, not when `lazy()` is called: the first
+ * render, the `<Suspense>` / SSR / hydration probes (`__loading` / `__load`), or
+ * an explicit `preload()`. A module-level `lazy()` for a component that only
+ * renders in some states therefore downloads nothing until it does.
+ *
+ * A failed load is RETRIED. The failure is reported once: the render that
+ * sees it throws, so the nearest `<ErrorBoundary>` shows its fallback. The
+ * next use after that (the boundary's `reset()` rendering it again, a later
+ * mount, another server request, `preload()`) calls `load()` again, so a
+ * dropped request or a redeployed chunk does not leave the component broken
+ * until a full reload.
+ */
 export function lazy<P extends object>(
   load: () => Promise<{ default: ComponentFn<P> }>,
-): LazyComponent<P> {
+): PreloadableLazyComponent<P> {
   const loaded = signal<ComponentFn<P> | null>(null)
   const error = signal<Error | null>(null)
+  // The current (or last) attempt. Settles, never rejects, once the chunk has
+  // loaded OR failed — the failure is surfaced by a render throwing, not by
+  // this promise. The SSR renderers WAIT on it instead of rendering a
+  // still-loading wrapper as nothing (see `__load`), and hydration DEFERS a
+  // still-loading lazy's server range until it settles.
+  let attempt: Promise<void> | null = null
+  // A load is in flight. Not reactive: it only changes together with a signal
+  // write (a settle) or before anything has read the new attempt's state.
+  let inFlight = false
+  // The failure a render has already thrown. Holding it, rather than the
+  // signal, as "reported" is what makes the NEXT use retry while the render
+  // that first meets a failure still throws it — on the server too, where the
+  // render right after `await __load()` must throw rather than start over.
+  let reported: Error | null = null
 
-  // Settles (never rejects) once the chunk has loaded OR failed — the failure is
-  // surfaced by the wrapper throwing on its next render, not by this promise.
-  // Kept so the SSR renderers can WAIT for a chunk that has not landed yet
-  // instead of rendering the still-loading wrapper as nothing (see `__load`),
-  // and so hydration can DEFER a still-loading lazy's server range until it has.
-  const settled: Promise<void> = load().then(
-    (m) => loaded.set(m.default),
-    (e: unknown) => error.set(e instanceof Error ? e : new Error(String(e))),
-  )
+  const start = (): Promise<void> => {
+    if (attempt !== null && (inFlight || loaded.peek() !== null)) return attempt
+    const failed = error.peek()
+    // A failure nobody has thrown yet is kept for the render that will throw it.
+    if (attempt !== null && failed !== null && failed !== reported) return attempt
+    inFlight = true
+    // The previous failure stays in `error` until this attempt settles, so a
+    // render already showing it is not re-run mid-mount by a write here; every
+    // reader treats a failure as current only while nothing is in flight.
+    // Untracked: `start` runs inside the `<Suspense>` accessor (via
+    // `__loading`), and a signal the loader happens to read must not make that
+    // accessor re-run.
+    let pending: Promise<{ default: ComponentFn<P> }>
+    try {
+      pending = runUntracked(load)
+    } catch (e) {
+      // A loader that throws synchronously fails this attempt like a
+      // rejection, instead of leaving it marked in flight forever.
+      pending = Promise.reject(e)
+    }
+    attempt = pending.then(
+      (m) => {
+        inFlight = false
+        reported = null
+        batch(() => {
+          error.set(null)
+          loaded.set(m.default)
+        })
+      },
+      (e: unknown) => {
+        inFlight = false
+        error.set(e instanceof Error ? e : new Error(String(e)))
+      },
+    )
+    return attempt
+  }
+
+  /** The failure to report now, or `null` (none, or a retry is in flight). */
+  const currentFailure = (): Error | null => {
+    const e = error()
+    return e !== null && !inFlight ? e : null
+  }
 
   const wrapper = ((props: P) => {
+    const settled = start()
     // Already failed at setup: throw synchronously, so a `<Suspense>` /
     // `<ErrorBoundary>` / `renderToString` sees it the way it sees any
     // component that throws while rendering.
-    const err = error()
-    if (err) throw err
+    const err = currentFailure()
+    if (err) {
+      reported = err
+      throw err
+    }
     // Still loading below a `<Suspense>`: register with the NEAREST boundary,
     // wherever it is above — not only as its direct child — so it shows its
     // fallback until this chunk lands (the React / Vue model).
@@ -47,14 +125,24 @@ export function lazy<P extends object>(
     // server range (`<!--$-->…<!--/$-->`) whatever the chunk renders, which is
     // what lets hydration keep that range while the client chunk is loading.
     return () => {
-      const e = error()
-      if (e) return h(LazyLoadError, { error: e })
+      const e = currentFailure()
+      if (e) {
+        reported = e
+        return h(LazyLoadError, { error: e })
+      }
       const comp = loaded()
       return comp ? h(comp as ComponentFn, props as Props) : null
     }
-  }) as LazyComponent<P>
+  }) as PreloadableLazyComponent<P>
 
-  wrapper.__loading = () => loaded() === null && error() === null
-  wrapper.__load = () => settled
+  // The `<Suspense>`, SSR and hydration probes are a use: each starts the load
+  // (or the retry of a reported failure) before answering, so a `<Suspense>`
+  // whose direct child is this lazy shows its fallback AND gets the chunk.
+  wrapper.__loading = () => {
+    start()
+    return loaded() === null && currentFailure() === null
+  }
+  wrapper.__load = start
+  wrapper.preload = start
   return wrapper
 }
