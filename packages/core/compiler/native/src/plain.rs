@@ -628,12 +628,8 @@ fn collect_declaration_names(decl: &Declaration, into: &mut FxHashSet<String>) {
 fn hoist_scan<'s, 'a: 's>(stmts: impl IntoIterator<Item = &'s Statement<'a>>, into: &mut FxHashSet<String>) {
     fn visit(s: &Statement, into: &mut FxHashSet<String>) {
         match s {
-            Statement::FunctionDeclaration(f) => {
-                if let Some(id) = &f.id {
-                    into.insert(id.name.to_string());
-                }
-                // do not descend into nested functions
-            }
+            // Only `var` leaves a block: Plain Mode files are ES modules, always
+            // strict, where a function binds in its nearest block (`enter_body`).
             Statement::VariableDeclaration(v) => {
                 if v.kind == VariableDeclarationKind::Var {
                     for d in &v.declarations {
@@ -1146,18 +1142,12 @@ impl<'a> P<'a> {
 
     /// Mirror of JS `enterBody`: declare everything a body binds before any of
     /// it runs. EVERY statement list is walked after this one step.
-    fn enter_body<'s>(
-        &mut self,
-        stmts: impl IntoIterator<Item = &'s Statement<'a>> + Clone,
-        var_scope: bool,
-    ) -> FxHashSet<String>
+    fn enter_body<'s>(&mut self, stmts: impl IntoIterator<Item = &'s Statement<'a>> + Clone) -> FxHashSet<String>
     where
         'a: 's,
     {
         let mut names = FxHashSet::default();
-        if var_scope {
-            hoist_scan(stmts.clone(), &mut names);
-        }
+        hoist_scan(stmts.clone(), &mut names);
         for st in stmts {
             let f = match st {
                 Statement::FunctionDeclaration(f) => Some(f),
@@ -1178,9 +1168,9 @@ impl<'a> P<'a> {
     }
 
     /// Mirror of JS `walkBody`: a block-like body in a scope of its own.
-    fn walk_body(&mut self, stmts: &[Statement<'a>], var_scope: bool) {
+    fn walk_body(&mut self, stmts: &[Statement<'a>]) {
         self.scopes.push(FxHashMap::default());
-        self.enter_body(stmts.iter(), var_scope);
+        self.enter_body(stmts.iter());
         for st in stmts {
             self.walk_stmt(st);
         }
@@ -1204,17 +1194,19 @@ impl<'a> P<'a> {
             Some(b) => FnBody::Block(b),
             None => FnBody::None,
         };
-        self.walk_function_core(&f.params, body, f.generator, f.r#async, component_name);
+        // A named function expression binds its own name inside itself.
+        let own = if f.r#type == FunctionType::FunctionExpression { f.id.as_ref() } else { None };
+        self.walk_function_core(&f.params, body, f.generator, f.r#async, component_name, own.map(|id| id.name.as_str()));
     }
 
     fn walk_arrow(&mut self, f: &ArrowFunctionExpression<'a>) {
         match &f.body {
             ArrowFunctionBody::FunctionBody(b) => {
-                self.walk_function_core(&f.params, FnBody::Block(b), false, f.r#async, None)
+                self.walk_function_core(&f.params, FnBody::Block(b), false, f.r#async, None, None)
             }
             other => match other.as_expression() {
-                Some(e) => self.walk_function_core(&f.params, FnBody::Expr(e), false, f.r#async, None),
-                None => self.walk_function_core(&f.params, FnBody::None, false, f.r#async, None),
+                Some(e) => self.walk_function_core(&f.params, FnBody::Expr(e), false, f.r#async, None, None),
+                None => self.walk_function_core(&f.params, FnBody::None, false, f.r#async, None, None),
             },
         }
     }
@@ -1226,6 +1218,7 @@ impl<'a> P<'a> {
         generator: bool,
         is_async: bool,
         component_name: Option<&str>,
+        own_name: Option<&str>,
     ) {
         let is_component = (component_name.is_some_and(is_pascal_case)
             || contains_jsx_return(&body))
@@ -1245,10 +1238,14 @@ impl<'a> P<'a> {
         let saved_exit = self.exit_seen;
         self.cond_depth = 0;
 
+        // A named function expression's own name (mirror of JS `walkFunction`).
+        if let Some(n) = own_name {
+            self.declare_binding(n, Bind::Shadow);
+        }
         // Hoisted names shadow before anything in the body runs.
         let hoisted = match &body {
-            FnBody::Block(b) => self.enter_body(b.statements.iter(), true),
-            _ => self.enter_body(std::iter::empty(), true),
+            FnBody::Block(b) => self.enter_body(b.statements.iter()),
+            _ => self.enter_body(std::iter::empty()),
         };
 
         // Params: possibly the props-destructure rewrite; everything else shadows.
@@ -1567,7 +1564,7 @@ impl<'a> P<'a> {
                     self.exit_seen += 1;
                 }
             }
-            Statement::BlockStatement(b) => self.walk_body(&b.body, false),
+            Statement::BlockStatement(b) => self.walk_body(&b.body),
             Statement::ForStatement(f) => {
                 self.scopes.push(FxHashMap::default());
                 if let Some(init) = &f.init {
@@ -1615,7 +1612,7 @@ impl<'a> P<'a> {
                 self.walk_expr(&sw.discriminant, true);
                 self.cond_depth += 1;
                 self.scopes.push(FxHashMap::default());
-                self.enter_body(sw.cases.iter().flat_map(|c| c.consequent.iter()), false);
+                self.enter_body(sw.cases.iter().flat_map(|c| c.consequent.iter()));
                 for case in &sw.cases {
                     if let Some(test) = &case.test {
                         self.walk_expr(test, true);
@@ -1629,7 +1626,7 @@ impl<'a> P<'a> {
             }
             Statement::TryStatement(t) => {
                 self.cond_depth += 1;
-                self.walk_body(&t.block.body, false);
+                self.walk_body(&t.block.body);
                 if let Some(h) = &t.handler {
                     self.scopes.push(FxHashMap::default());
                     if let Some(param) = &h.param {
@@ -1637,11 +1634,11 @@ impl<'a> P<'a> {
                         self.walk_pattern_defaults(&param.pattern);
                     }
                     // (JS walkStmt(handler.body) gives the block its own scope)
-                    self.walk_body(&h.body.body, false);
+                    self.walk_body(&h.body.body);
                     self.scopes.pop();
                 }
                 if let Some(f) = &t.finalizer {
-                    self.walk_body(&f.body, false);
+                    self.walk_body(&f.body);
                 }
                 self.cond_depth -= 1;
             }
@@ -1741,12 +1738,19 @@ impl<'a> P<'a> {
     /// value (methods, fields, `accessor` fields, abstract members, static blocks).
     fn walk_class(&mut self, cls: &Class<'a>) {
         self.walk_decorators(&cls.decorators);
+        // A named class expression binds its own name inside itself (not in its
+        // decorators). Mirror of JS `walkClass`.
+        let own = if cls.r#type == ClassType::ClassExpression { cls.id.as_ref() } else { None };
+        if let Some(id) = own {
+            self.scopes.push(FxHashMap::default());
+            self.declare_binding(id.name.as_str(), Bind::Shadow);
+        }
         if let Some(h) = &cls.heritage {
             self.walk_expr(&h.expression, true);
         }
         for el in &cls.body.body {
             match el {
-                ClassElement::StaticBlock(b) => self.walk_body(&b.body, true),
+                ClassElement::StaticBlock(b) => self.walk_body(&b.body),
                 ClassElement::MethodDefinition(m) => {
                     self.walk_decorators(&m.decorators);
                     if m.computed {
@@ -1780,6 +1784,9 @@ impl<'a> P<'a> {
                 }
                 ClassElement::TSIndexSignature(_) => {}
             }
+        }
+        if own.is_some() {
+            self.scopes.pop();
         }
     }
 
@@ -3185,7 +3192,7 @@ pub fn transform_plain(
     };
 
     // ── Run ──
-    p.enter_body(program.body.iter(), true);
+    p.enter_body(program.body.iter());
     for stmt in &program.body {
         p.walk_stmt(stmt);
     }

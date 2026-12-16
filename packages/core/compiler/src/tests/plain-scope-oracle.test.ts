@@ -19,7 +19,17 @@ import { fileURLToPath } from 'node:url'
 import { parseSync } from 'oxc-parser'
 import { transformPlain } from '../plain'
 import { CONTAINERS, PLAIN_NOT_WALKED } from './_containers'
-import { BINDINGS, EXTRA, PRELUDE, resolveReads, rewrittenReads } from './_scope-oracle'
+import {
+  BINDINGS,
+  EXTRA,
+  MODES,
+  PRELUDE,
+  PRELUDE_IMPORTED,
+  READ_SHAPES,
+  REVIEW_PROBES_3,
+  resolveReads,
+  rewrittenReads,
+} from './_scope-oracle'
 
 type NativePlain = (code: string, filename: string, known: string[] | null) => { code: string } | null
 
@@ -47,18 +57,18 @@ function parses(code: string): string | null {
   return errors.length > 0 ? errors[0]!.message : null
 }
 
-function run(src: string, label: string, out: Outcome): void {
+function run(src: string, label: string, out: Outcome, known: string[] | null = null): void {
   const oracle = resolveReads(src, 'count')
   if (oracle.invalid !== null) {
     out.invalid.push(`${label}: ${oracle.invalid}`)
     return
   }
-  const js = transformPlain(src, 'c.tsx')
+  const js = transformPlain(src, 'c.tsx', known ? { knownSignals: known } : {})
   if (!js) throw new Error(`[test] not a Plain Mode module: ${label}`)
   const jsError = parses(js.code)
   if (jsError) out.mismatches.push(`${label}: JS output does not parse (${jsError})\n${js.code}`)
   if (nativePlain) {
-    const rs = nativePlain(src, 'c.tsx', null)
+    const rs = nativePlain(src, 'c.tsx', known)
     if (rs?.code !== js.code) {
       out.mismatches.push(`${label}: Rust ≢ JS\n--- JS\n${js.code}\n--- Rust\n${rs?.code}`)
       return
@@ -76,18 +86,25 @@ function run(src: string, label: string, out: Outcome): void {
 }
 
 describe('Plain Mode pre-pass — a shadowed name is never rewritten (TypeScript checker oracle)', () => {
-  for (const [binding, wrapper] of Object.entries(BINDINGS)) {
-    it(binding, { timeout: 120_000 }, () => {
-      const out: Outcome = { checked: 0, mismatches: [], countChanged: [], invalid: [] }
-      for (const c of CONTAINERS) {
-        if (c.name in PLAIN_NOT_WALKED) continue
-        const src = PRELUDE + wrapper.replace('@C@', c.src.replace('@J@', 'g(count)'))
-        run(src, `${c.name} | ${binding}`, out)
+  for (const [mode, { prelude, known }] of Object.entries(MODES)) {
+    describe(mode, () => {
+      for (const [binding, wrapper] of Object.entries(BINDINGS)) {
+        it(binding, { timeout: 120_000 }, () => {
+          const out: Outcome = { checked: 0, mismatches: [], countChanged: [], invalid: [] }
+          for (const [shape, read] of Object.entries(READ_SHAPES)) {
+            for (const c of CONTAINERS) {
+              if (c.name in PLAIN_NOT_WALKED) continue
+              const src = prelude + wrapper.replace('@C@', c.src.replace('@J@', read))
+              run(src, `${c.name} | ${binding} | ${shape}`, out, known)
+            }
+          }
+          expect(out.mismatches, out.mismatches.join('\n\n')).toEqual([])
+          // A changed occurrence count is never a silent pass: each is listed with its reason.
+          expect(out.countChanged.filter((l) => !(l.split(' | ')[0]! in COUNT_CHANGES))).toEqual([])
+          // Most containers form a valid program in every binding position.
+          expect(out.checked, JSON.stringify(out)).toBeGreaterThan(CONTAINERS.length)
+        })
       }
-      expect(out.mismatches, out.mismatches.join('\n\n')).toEqual([])
-      expect(out.countChanged.filter((l) => !(l.split(' | ')[0]! in COUNT_CHANGES))).toEqual([])
-      // Most containers form a valid program in every binding position.
-      expect(out.checked, JSON.stringify(out)).toBeGreaterThan(CONTAINERS.length / 3)
     })
   }
 
@@ -98,5 +115,17 @@ describe('Plain Mode pre-pass — a shadowed name is never rewritten (TypeScript
     expect(out.invalid).toEqual([])
     expect(out.countChanged).toEqual([])
     expect(out.checked).toBe(Object.keys(EXTRA).length)
+  })
+
+  it('the third review: block functions under imported state, and own names', () => {
+    const out: Outcome = { checked: 0, mismatches: [], countChanged: [], invalid: [] }
+    for (const probe of REVIEW_PROBES_3) {
+      const imported = probe.startsWith('KS:')
+      const src = imported ? PRELUDE_IMPORTED + probe.slice(3) : PRELUDE + probe
+      run(src, probe, out, imported ? ['count'] : null)
+    }
+    expect(out.mismatches, out.mismatches.join('\n\n')).toEqual([])
+    expect(out.invalid).toEqual([])
+    expect(out.countChanged).toEqual([])
   })
 })

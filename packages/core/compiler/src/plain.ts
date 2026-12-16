@@ -465,16 +465,16 @@ export function transformPlain(
     }
   }
 
-  /** Hoisted names (`var`, function declarations) of a var-scope body. */
+  /**
+   * The \`var\` names a body hoists, from every nested statement (not from
+   * nested functions, classes or namespaces). Only \`var\` leaves a block:
+   * Plain Mode files are ES modules, always strict, where a function
+   * declaration binds in its nearest block (\`enterBody\` binds it there).
+   */
   function hoistScan(stmts: N[], into: Set<string>): void {
     const visit = (s: N): void => {
       if (!s || typeof s.type !== 'string') return
-      if (/^(FunctionDeclaration|TSDeclareFunction)$/.test(s.type)) {
-        if (s.id?.name) into.add(s.id.name)
-        return // do not descend into nested functions
-      }
-      // A class's static blocks and a namespace body are scopes of their own.
-      if (/^(ClassDeclaration|TSModuleDeclaration)$/.test(s.type)) return
+      if (/^(FunctionDeclaration|TSDeclareFunction|ClassDeclaration|TSModuleDeclaration)$/.test(s.type)) return
       if (s.type === 'VariableDeclaration' && s.kind === 'var') {
         for (const d of s.declarations ?? []) collectPatternNames(d.id, into)
       }
@@ -685,8 +685,10 @@ export function transformPlain(
     const savedExit = exitSeen
     condDepth = 0
 
+    // A named function expression binds its own name inside itself.
+    if (fn.type === 'FunctionExpression' && fn.id) declareBinding(fn.id.name, { kind: 'shadow' })
     // Hoisted names shadow before anything in the body runs.
-    const hoisted = enterBody(body?.type === 'BlockStatement' ? body.body : [], true)
+    const hoisted = enterBody(body?.type === 'BlockStatement' ? body.body : [])
 
     // Params: possibly the props-destructure rewrite; everything else shadows.
     const params: N[] = fn.params ?? []
@@ -790,16 +792,16 @@ export function transformPlain(
   }
 
   /**
-   * Enter a body: declare everything it binds before any of it runs —
+   * Enter a body: declare everything it binds before any of it runs — the
    * functions at its own level (body-less \`declare\` / overload signatures
-   * included) and, for a var scope, every \`var\` and nested function. EVERY
-   * statement list is walked after this one step (\`walkBody\`, a function
-   * body, a switch body, the module); \`plain-scope-oracle.test.ts\` checks
-   * there is no other path.
+   * included; strict code binds a function in its nearest block, never
+   * further out) and every \`var\` it hoists. EVERY statement list is walked
+   * after this one step (\`walkBody\`, a function body, a switch body, the
+   * module); \`plain-walk-structure.test.ts\` checks there is no other path.
    */
-  function enterBody(stmts: N[], varScope: boolean): Set<string> {
+  function enterBody(stmts: N[]): Set<string> {
     const names = new Set<string>()
-    if (varScope) hoistScan(stmts, names)
+    hoistScan(stmts, names)
     for (const st of stmts) {
       const d = st.type === 'ExportNamedDeclaration' && st.declaration ? st.declaration : st
       if ((d.type === 'FunctionDeclaration' || d.type === 'TSDeclareFunction') && d.id) names.add(d.id.name)
@@ -810,9 +812,9 @@ export function transformPlain(
   }
 
   /** A block-like body in a scope of its own. */
-  function walkBody(stmts: N[], varScope: boolean): void {
+  function walkBody(stmts: N[]): void {
     scopes.push(new Map())
-    enterBody(stmts, varScope)
+    enterBody(stmts)
     for (const st of stmts) walkStmt(st)
     scopes.pop()
   }
@@ -989,7 +991,7 @@ export function transformPlain(
         return
       }
       case 'BlockStatement':
-        walkBody(stmt.body, false)
+        walkBody(stmt.body)
         return
       case 'ForStatement': {
         scopes.push(new Map())
@@ -1045,10 +1047,7 @@ export function transformPlain(
         walkExpr(stmt.discriminant, true)
         condDepth++
         scopes.push(new Map())
-        enterBody(
-          (stmt.cases ?? []).flatMap((c: N) => c.consequent),
-          false,
-        )
+        enterBody((stmt.cases ?? []).flatMap((c: N) => c.consequent))
         for (const c of stmt.cases ?? []) {
           if (c.test) walkExpr(c.test, true)
           for (const s of c.consequent ?? []) walkStmt(s)
@@ -1259,10 +1258,16 @@ export function transformPlain(
    */
   function walkClass(cls: N): void {
     walkDecorators(cls)
+    // A named class expression binds its own name inside itself (not in its decorators).
+    const own = cls.type === 'ClassExpression' && cls.id
+    if (own) {
+      scopes.push(new Map())
+      declareBinding(cls.id.name, { kind: 'shadow' })
+    }
     if (cls.superClass) walkExpr(cls.superClass, true)
     for (const el of cls.body?.body ?? []) {
       if (el.type === 'StaticBlock') {
-        walkBody(el.body, true)
+        walkBody(el.body)
         continue
       }
       walkDecorators(el)
@@ -1273,6 +1278,7 @@ export function transformPlain(
         walkExpr(el.value, true)
       }
     }
+    if (own) scopes.pop()
   }
 
   // ── Tracked-callback machinery (effect / derived) ─────────────────────────
@@ -1900,7 +1906,7 @@ export function transformPlain(
   }
 
   // ── Run ───────────────────────────────────────────────────────────────────
-  enterBody(program.body, true)
+  enterBody(program.body)
   for (const stmt of program.body as N[]) walkStmt(stmt)
 
   // Strip the directive + marker imports — CONTENT only, newlines kept, so

@@ -12,7 +12,7 @@
 import ts from 'typescript'
 
 /** Duplicate / redeclaration errors: the binding is ambiguous, so no oracle. */
-const AMBIGUOUS = new Set([2300, 2395, 2440, 2451, 2567, 2813, 2814, 2433, 2434])
+const AMBIGUOUS = new Set([2300, 2395, 2440, 2451, 2567, 2652, 2813, 2814, 2433, 2434])
 
 export interface OracleResult {
   /** Per occurrence of `name` in source order: does it read the plain state? */
@@ -23,6 +23,7 @@ export interface OracleResult {
 
 const OPTIONS: ts.CompilerOptions = {
   noLib: true,
+  allowJs: true,
   noEmit: true,
   target: ts.ScriptTarget.ESNext,
   module: ts.ModuleKind.ESNext,
@@ -48,14 +49,24 @@ function isDeclarationName(id: ts.Identifier): boolean {
   return p.name === id && !ts.isPropertyAccessExpression(p) && !ts.isQualifiedName(p)
 }
 
+/** The script kind a file is parsed as — the pre-pass's own choice (`.pyreon` is JSX). */
+export function kindOf(file: string): ts.ScriptKind {
+  if (file.endsWith('.ts')) return ts.ScriptKind.TS
+  if (file.endsWith('.jsx') || file.endsWith('.pyreon')) return ts.ScriptKind.JSX
+  return ts.ScriptKind.TSX
+}
+
 /**
- * Resolve every occurrence of `name` in `code` (a `.tsx` module whose first
- * declaration of `name` is the plain binding), from offset `from` on.
+ * Resolve every occurrence of `name` in `code` (a module whose first
+ * declaration of `name` is the plain binding), from offset `from` on, parsed
+ * as `file` is (a \`.jsx\` file is JavaScript: \`a<b>function f(){}\` is a
+ * comparison there, so \`f\` is an expression, not a hoisted declaration).
  */
-export function resolveReads(code: string, name: string, from = 0): OracleResult {
-  const fileName = '/case.tsx'
+export function resolveReads(code: string, name: string, from = 0, file = 'c.tsx'): OracleResult {
+  const kind = kindOf(file)
+  const fileName = kind === ts.ScriptKind.TS ? '/case.ts' : kind === ts.ScriptKind.JSX ? '/case.jsx' : '/case.tsx'
   const host = ts.createCompilerHost(OPTIONS)
-  const sf = ts.createSourceFile(fileName, code, ts.ScriptTarget.ESNext, true, ts.ScriptKind.TSX)
+  const sf = ts.createSourceFile(fileName, code, ts.ScriptTarget.ESNext, true, kind)
   host.getSourceFile = (f) => (f === fileName ? sf : undefined)
   host.fileExists = (f) => f === fileName
   host.readFile = (f) => (f === fileName ? code : undefined)
@@ -65,9 +76,21 @@ export function resolveReads(code: string, name: string, from = 0): OracleResult
   const ambiguous = program.getSemanticDiagnostics(sf).find((d) => AMBIGUOUS.has(d.code))
   if (ambiguous) return { reads: [], invalid: `ambiguous: ${ts.flattenDiagnosticMessageText(ambiguous.messageText, ' ')}` }
   const checker = program.getTypeChecker()
-  const decl = occurrences(sf, name).find((id) => ts.isVariableDeclaration(id.parent) && id.parent.name === id)
-  if (!decl) throw new Error(`[oracle] no \`let ${name} = state(…)\` declaration`)
+  // The plain binding: a \`let ${name} = state(…)\` declaration, or an
+  // \`import { ${name} }\` (imported state, passed to the pre-pass as knownSignals).
+  const decl = occurrences(sf, name).find(
+    (id) => (ts.isVariableDeclaration(id.parent) || ts.isImportSpecifier(id.parent)) && id.parent.name === id,
+  )
+  if (!decl) throw new Error(`[oracle] no declaration of the plain binding \`${name}\``)
   const state = checker.getSymbolAtLocation(decl)
+  // A module-level function / class declaration of the plain binding's own
+  // name is a redeclaration — a SyntaxError in JavaScript, which TypeScript
+  // reports under other codes (\`export default\`) or not at all (an
+  // unresolved import).
+  const clash = sf.statements.some(
+    (st) => (ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) && st.name?.text === name,
+  )
+  if (clash) return { reads: [], invalid: `redeclares the plain binding \`${name}\`` }
 
   return {
     reads: occurrences(sf, name, from).map((id) => !isDeclarationName(id) && checker.getSymbolAtLocation(id) === state),
@@ -76,8 +99,8 @@ export function resolveReads(code: string, name: string, from = 0): OracleResult
 }
 
 /** Per occurrence of `name` in compiled `code` (from offset `from`): was it rewritten to a call (`name()`)? */
-export function rewrittenReads(code: string, name: string, from = 0): boolean[] {
-  const sf = ts.createSourceFile('/out.tsx', code, ts.ScriptTarget.ESNext, true, ts.ScriptKind.TSX)
+export function rewrittenReads(code: string, name: string, from = 0, file = 'c.tsx'): boolean[] {
+  const sf = ts.createSourceFile('/out.tsx', code, ts.ScriptTarget.ESNext, true, kindOf(file))
 
   return occurrences(sf, name, from).map(
     (id) => ts.isCallExpression(id.parent) && id.parent.expression === id && id.parent.arguments.length === 0,
@@ -105,6 +128,15 @@ export const BINDINGS: Record<string, string> = {
   'finally body function hoisted after use': 'try {} finally {\n@C@\nfunction count() { return 1 }\n}',
   'declare function': 'function h() {\n@C@\ndeclare function count(): void\n}',
   'overload signatures': 'function h() {\nfunction count(a: number): number\nfunction count(a?: number) { return 1 }\n@C@\n}',
+  // Strict code (every Plain Mode file is an ES module): a function binds in its
+  // nearest block only, so none of these is in scope at the container.
+  'function in a nested block, outside it': 'function h() {\n{ function count() { return 1 } }\n@C@\n}',
+  'function in a sibling block': '{ function count() { return 1 } }\n@C@',
+  'function in an if block': 'if (x) { function count() { return 1 } }\n@C@',
+  'function in a try block': 'try { function count() { return 1 } } catch {}\n@C@',
+  'function in a switch case': 'switch (k) { case 1: function count() { return 1 } }\n@C@',
+  'function in a labelled block': 'L: { function count() { return 1 } }\n@C@',
+  'overload pair in a block': '{ function count(a: number): void; function count(a?: number) { return 1 } }\n@C@',
 }
 
 /** Whole programs outside the container × binding grid. */
@@ -238,5 +270,57 @@ export const REVIEW_PROBES: string[] = [
   'export abstract class K { abstract m(count: number): void }',
   'export class K { m(count: number): void; m(x: any) {} }',
   'export class K { constructor(count: number); constructor(x: any) {} }',
+],
+]
+
+/** Imported plain state: the pre-pass gets \`count\` as a known signal. */
+export const PRELUDE_IMPORTED = `'use plain';\nimport { count } from './store';\n`
+
+/** The two ways a plain binding reaches a module: declared here, or imported. */
+export const MODES: Record<string, { prelude: string; known: string[] | null }> = {
+  'local state': { prelude: PRELUDE, known: null },
+  'imported state (knownSignals)': { prelude: PRELUDE_IMPORTED, known: ['count'] },
+}
+
+/** What \`@J@\` becomes: a read, and expressions that bind the name themselves. */
+export const READ_SHAPES: Record<string, string> = {
+  read: 'g(count)',
+  'named function expression': 'function count() { return count }',
+  'named class expression': 'class count { static m() { return count } }',
+}
+
+/**
+ * The third review's probes: \`KS:\` ones run with imported state
+ * (knownSignals), the rest after \`PRELUDE\`.
+ */
+export const REVIEW_PROBES_3: string[] = [
+  ...[
+  'KS:g(count)',
+  'KS:if (x) { function count() {} }\ng(count)',
+  'KS:{ function count() {} }\ng(count)',
+  'KS:try { function count() {} } catch {}\ng(count)',
+  'KS:switch (k) { case 1: function count() {} }\ng(count)',
+  'KS:L: { function count() {} }\ng(count)',
+  'KS:export function C() { return <i>{count}</i> }\nif (x) { function count() {} }',
+  'KS:function h() { return count }\n{ function count() {} }',
+  'KS:class K { static { function count() {} } }\ng(count)',
+  'KS:{ function count(a: number): void; function count(a) {} }\ng(count)',
+],
+  ...[
+  'const { a = function count() { return count } } = o',
+  'const { a = class count { static m() { return count } } } = o',
+  'function f(a = function count() { return count }) { return a }',
+  'for (const { a = function count() { return count } } of xs) g(a)',
+  'try {} catch ({ a = function count() { return count } }) { g(a) }',
+  '({ a = function count() { return count } } = o)',
+  '@dec(function count() { return count }) class A {}',
+  'class A { @dec(class count { x = count }) m() {} }',
+  'class A { static { g(function count() { return count }) } }',
+  'class A { accessor x = function count() { return count } }',
+  'export function C({ a = class count { static v = count } }) { return <i>{a.v}</i> }',
+  'import("x", { with: { f: function count() { return count } } })',
+  // same shapes in containers main already walked (listed, wrong on main too)
+  'const h = function count() { return count }',
+  'g(function count() { return count })',
 ],
 ]
