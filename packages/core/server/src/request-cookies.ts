@@ -14,10 +14,28 @@
  * in any other way. zero's JSON answers to a framework caller (the data
  * endpoint, the action answer) carry the middleware's other headers too,
  * through their own envelope.
+ *
+ * Never carried (the Response is returned untouched):
+ * - onto an answer that grants a shared cache permission itself (`public`,
+ *   `s-maxage`, a CDN header such as `CDN-Cache-Control`): an OG image, a
+ *   public API feed. A locale or A/B cookie must not turn the CDN off, and a
+ *   cookie must never be stored with a shared answer. Such an answer never
+ *   carries the request's cookies; its own `Set-Cookie` keeps today's rules.
+ * - onto a protocol switch (`101`, or a Cloudflare `webSocket` answer):
+ *   its object cannot be rebuilt.
+ *
+ * The answer is COPIED, never edited in place: an app may return one
+ * module-level Response to every visitor (a `const DENIED = new Response(…)`),
+ * and editing it would hand one visitor's cookie to the next. The copy keeps
+ * Cloudflare's `encodeBody`.
  */
-import { _markPerVisitor } from '@pyreon/runtime-server/internal'
+import { _isSharedCacheHeader, _markPerVisitor } from '@pyreon/runtime-server/internal'
 
-/** A cookie's identity in the browser's jar: name, domain and path (RFC 6265 §5.3). */
+/**
+ * A cookie's identity in the browser's jar: name, domain and path (RFC 6265
+ * §5.3), and whether it is `Partitioned` (CHIPS keeps a partitioned cookie
+ * apart from an unpartitioned one of the same name).
+ */
 function cookieKey(cookie: string): string {
   const parts = cookie.split(';')
   const first = parts[0] ?? ''
@@ -25,6 +43,7 @@ function cookieKey(cookie: string): string {
   const name = (eq === -1 ? first : first.slice(0, eq)).trim()
   let domain = ''
   let path = ''
+  let partitioned = false
   for (let i = 1; i < parts.length; i++) {
     const attr = parts[i] ?? ''
     const at = attr.indexOf('=')
@@ -32,9 +51,10 @@ function cookieKey(cookie: string): string {
     const value = at === -1 ? '' : attr.slice(at + 1).trim()
     if (key === 'domain') domain = value.toLowerCase().replace(/^\./, '')
     else if (key === 'path') path = value
+    else if (key === 'partitioned') partitioned = true
   }
 
-  return `${name}\u0000${domain}\u0000${path}`
+  return `${name}\u0000${domain}\u0000${path}\u0000${partitioned ? 'p' : ''}`
 }
 
 /**
@@ -54,7 +74,7 @@ function cookieKey(cookie: string): string {
  */
 export function _withRequestCookies(response: Response, headers: Headers): Response {
   const carried = headers.getSetCookie()
-  if (carried.length === 0) return response
+  if (carried.length === 0 || !carriesCookies(response)) return response
   const own = response.headers.getSetCookie()
   const taken = new Set(own.map(cookieKey))
   const latest = new Map<string, string>()
@@ -72,5 +92,47 @@ export function _withRequestCookies(response: Response, headers: Headers): Respo
   for (const cookie of own) out.append('set-cookie', cookie)
   _markPerVisitor()
 
-  return new Response(response.body, { status: response.status, statusText: response.statusText, headers: out })
+  return copyResponse(response, out)
+}
+
+/** Cloudflare's extensions of a Response and its init (absent elsewhere). */
+interface PlatformResponse extends Response {
+  readonly webSocket?: unknown
+  readonly encodeBody?: 'automatic' | 'manual'
+}
+
+interface PlatformResponseInit extends ResponseInit {
+  encodeBody?: 'automatic' | 'manual'
+}
+
+/** Whether `response` may carry the request's cookies (see the module doc). */
+function carriesCookies(response: Response): boolean {
+  const platform = response as PlatformResponse
+  if (response.status === 101 || (platform.webSocket !== undefined && platform.webSocket !== null)) return false
+
+  return !grantsSharedCache(response.headers)
+}
+
+/** `public` or `s-maxage` in `Cache-Control`, or a CDN header that does not forbid storing. */
+function grantsSharedCache(headers: Headers): boolean {
+  const cc = (headers.get('cache-control') ?? '').toLowerCase()
+  if (cc.split(',').some((d) => {
+    const name = d.trim().split('=')[0]
+    return name === 'public' || name === 's-maxage'
+  })) return true
+  let cdn = false
+  headers.forEach((value, name) => {
+    if (_isSharedCacheHeader(name.toLowerCase()) && !/no-store|private|^\s*0\s*$/i.test(value)) cdn = true
+  })
+
+  return cdn
+}
+
+/** `response` with `headers`, its body, status and Cloudflare's `encodeBody` kept. */
+function copyResponse(response: Response, headers: Headers): Response {
+  const init: PlatformResponseInit = { status: response.status, statusText: response.statusText, headers }
+  const encodeBody = (response as PlatformResponse).encodeBody
+  if (encodeBody !== undefined) init.encodeBody = encodeBody
+
+  return new Response(response.body, init)
 }

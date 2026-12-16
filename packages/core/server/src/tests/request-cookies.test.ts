@@ -74,21 +74,68 @@ describe('the request’s cookies reach every answer (#5176)', () => {
     expect(sent(res)).toEqual(['theme=dark; Path=/', 'sid=; Path=/; Max-Age=0'])
   })
 
-  test('an answer that gains a cookie is private: no shared-cache permission survives', async () => {
+  test('an answer that gains a cookie is private: it keeps no cache permission', async () => {
+    const handler = createHandler({
+      App,
+      routes,
+      middleware: [rotate, () => new Response('{}', { headers: { 'Cache-Control': 'max-age=60' } })],
+    })
+    const res = await handler(new Request('http://localhost/'))
+    expect(sent(res)).toEqual(['sid=rotated; Path=/; HttpOnly'])
+    expect(res.headers.get('cache-control')).toMatch(/private/)
+  })
+
+  // A locale or A/B cookie must not turn the CDN off, and a cookie must never
+  // be stored with a shared answer: such an answer never carries cookies.
+  for (const [label, grant] of [
+    ['public', { 'Cache-Control': 'public, max-age=60' }],
+    ['s-maxage', { 'Cache-Control': 'max-age=0, s-maxage=600' }],
+    ['CDN-Cache-Control', { 'CDN-Cache-Control': 'max-age=60' }],
+    ['Surrogate-Control', { 'Surrogate-Control': 'max-age=60' }],
+  ] as const) {
+    test(`an answer that grants shared caching itself (${label}) stays exactly as it is`, async () => {
+      const own = new Response('{}', { headers: grant })
+      const handler = createHandler({ App, routes, middleware: [rotate, () => own] })
+      const res = await handler(new Request('http://localhost/'))
+      expect(res).toBe(own)
+      expect(sent(res)).toEqual([])
+      expect(res.headers.get('x-pyreon-per-visitor')).toBeNull()
+    })
+  }
+
+  test('a CDN header that forbids storing grants nothing: the cookie is carried', async () => {
+    const handler = createHandler({
+      App,
+      routes,
+      middleware: [rotate, () => new Response('{}', { headers: { 'CDN-Cache-Control': 'no-store' } })],
+    })
+    expect(sent(await handler(new Request('http://localhost/')))).toEqual(['sid=rotated; Path=/; HttpOnly'])
+  })
+
+  test('an answer that sets a cookie of its own and grants shared caching keeps it, as before', async () => {
+    const own = new Response('{}', { headers: { 'Cache-Control': 'public, max-age=60', 'Set-Cookie': 'ab=b; Path=/' } })
+    const handler = createHandler({ App, routes, middleware: [rotate, () => own] })
+    const res = await handler(new Request('http://localhost/'))
+    expect(res).toBe(own)
+    expect(sent(res)).toEqual(['ab=b; Path=/'])
+  })
+
+  test('one module-level Response returned to every visitor is never edited', async () => {
+    const DENIED = new Response(null, { status: 401, headers: { 'X-Static': '1' } })
     const handler = createHandler({
       App,
       routes,
       middleware: [
-        rotate,
-        () => new Response('{}', { headers: { 'Cache-Control': 'public, max-age=60', 'CDN-Cache-Control': 'max-age=60', 'Surrogate-Control': 'max-age=60' } }),
+        (ctx) => {
+          ctx.headers.append('Set-Cookie', `sid=${ctx.req.headers.get('x-visitor')}; Path=/`)
+        },
+        () => DENIED,
       ],
     })
-    const res = await handler(new Request('http://localhost/'))
-    expect(sent(res)).toEqual(['sid=rotated; Path=/; HttpOnly'])
-    expect(res.headers.get('cache-control')).not.toMatch(/public/)
-    expect(res.headers.get('cache-control')).toMatch(/private/)
-    expect(res.headers.get('cdn-cache-control')).toBeNull()
-    expect(res.headers.get('surrogate-control')).toBeNull()
+    const a = await handler(new Request('http://localhost/', { headers: { 'x-visitor': 'a' } }))
+    const b = await handler(new Request('http://localhost/', { headers: { 'x-visitor': 'b' } }))
+    expect([sent(a), sent(b)]).toEqual([['sid=a; Path=/'], ['sid=b; Path=/']])
+    expect([...DENIED.headers]).toEqual([['x-static', '1']])
   })
 
   test('only Set-Cookie is carried onto a Response something returned', async () => {
@@ -135,5 +182,49 @@ describe('_withRequestCookies', () => {
     const headers = new Headers({ 'Set-Cookie': 'a=1; Path=/' })
     const res = new Response(null, { headers: { 'Set-Cookie': 'a=1; Path=/' } })
     expect(_withRequestCookies(res, headers)).toBe(res)
+  })
+})
+
+describe('_withRequestCookies: answers that cannot be rebuilt', () => {
+  const carried = new Headers({ 'Set-Cookie': 'locale=en; Path=/' })
+
+  test('a protocol switch (101) is returned untouched', () => {
+    // A spec-conforming Response constructor refuses 101, so fake its status.
+    const switching = new Response(null, { status: 200 })
+    Object.defineProperty(switching, 'status', { value: 101 })
+    expect(_withRequestCookies(switching, carried)).toBe(switching)
+  })
+
+  test('a Cloudflare WebSocket answer is returned untouched', () => {
+    const upgrade = new Response(null, { status: 200 })
+    Object.defineProperty(upgrade, 'webSocket', { value: {} })
+    expect(_withRequestCookies(upgrade, carried)).toBe(upgrade)
+  })
+
+  test('the copy keeps Cloudflare’s encodeBody', () => {
+    const inits: ResponseInit[] = []
+    const Real = globalThis.Response
+    class Recording extends Real {
+      constructor(body?: BodyInit | null, init?: ResponseInit) {
+        super(body, init)
+        if (init !== undefined) inits.push(init)
+      }
+    }
+    const precompressed = new Real('gz', { headers: { 'Content-Encoding': 'gzip' } })
+    Object.defineProperty(precompressed, 'encodeBody', { value: 'manual' })
+    vi.stubGlobal('Response', Recording)
+    try {
+      _withRequestCookies(precompressed, carried)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    expect(inits.at(-1)).toMatchObject({ encodeBody: 'manual' })
+  })
+
+  test('Partitioned is part of a cookie’s identity', () => {
+    const headers = new Headers()
+    headers.append('Set-Cookie', 'id=1; Path=/; Secure; Partitioned')
+    const res = _withRequestCookies(new Response(null, { headers: { 'Set-Cookie': 'id=2; Path=/; Secure' } }), headers)
+    expect(res.headers.getSetCookie()).toEqual(['id=1; Path=/; Secure; Partitioned', 'id=2; Path=/; Secure'])
   })
 })
