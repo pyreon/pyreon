@@ -486,8 +486,8 @@ function readValues(s: StatementIR, sinks: ReadSinks, ids: WeakMap<ExprIR, strin
     if (!MUTATING_METHODS.has(method) && !PRIMITIVE_RESULT_METHODS.has(method)) use(`${receiver}[]`, inClosure)
     // An in-place method's USED result: `reverse` / `sort` / `fill` give the receiver itself (`const ys =
     // xs.reverse()` holds `xs`), `pop` / `shift` / `splice` its elements. A statement discards it.
-    else if (node !== discarded && RECEIVER_RESULT_METHODS.has(method)) use(receiver, inClosure)
-    else if (node !== discarded && ELEMENT_RESULT_METHODS.has(method)) use(`${receiver}[]`, inClosure)
+    else if (node !== discarded && node.resultDiscarded !== true && RECEIVER_RESULT_METHODS.has(method)) use(receiver, inClosure)
+    else if (node !== discarded && node.resultDiscarded !== true && ELEMENT_RESULT_METHODS.has(method)) use(`${receiver}[]`, inClosure)
     visitIndexes(object, (i) => visit(i, inClosure))
     visit(node.args, inClosure)
 

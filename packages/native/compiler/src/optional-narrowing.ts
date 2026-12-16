@@ -540,3 +540,45 @@ export function splitAbsenceGuards(stmts: StatementIR[]): void {
     i += split.length - 1
   }
 }
+
+/**
+ * `v !== undefined && R(v)` / `v === undefined || R(v)` (#5078): TypeScript narrows `v` in `R`, Swift never does, and
+ * Kotlin smart-casts only a stable value. Both operators are a ternary over the same left operand, so they lower
+ * through the narrowing ternary (`(v.map { v in R } ?? false)`, `when (val v = …)`): the left is evaluated once, the
+ * right only when the left lets it run, in the web's order.
+ *
+ *   L && R  ≡  L ? R : false      L || R  ≡  L ? true : R      (L a boolean: a nil test, `!v`)
+ *
+ * A bare truthiness test (`v && R`) gives `v` itself when it is falsy, which is not a boolean, so it is the ternary
+ * only where the value is used as a condition (`condition`). A chain `(A && B) && R` is re-associated to
+ * `A && (B && R)` (the same value and order), so every operand narrows what follows it. Null when no operand narrows
+ * an optional the right side reads.
+ */
+export function narrowingLogical(
+  e: ExprIR,
+  ctx: InferenceCtx,
+  propsParamName: string | undefined,
+  condition: boolean,
+): ExprIR | null {
+  const x = unparen(e)
+  if (x.kind !== 'logical' || (x.op !== '&&' && x.op !== '||')) return null
+  const left = unparen(x.left)
+  if (left.kind === 'logical' && left.op === x.op) {
+    const inner: ExprIR = { kind: 'logical', op: x.op, left: left.right, right: x.right }
+    const outer: ExprIR = { kind: 'logical', op: x.op, left: left.left, right: inner }
+    const whole = narrowingLogical(outer, ctx, propsParamName, condition)
+    if (whole !== null) return whole
+    const rest = narrowingLogical(inner, ctx, propsParamName, condition)
+
+    return rest === null ? null : { kind: 'logical', op: x.op, left: left.left, right: rest }
+  }
+  const n = narrowingFor(left, ctx, propsParamName)
+  if (n === null || n.presentWhenTrue !== (x.op === '&&') || !readsSubject(x.right, n.subject)) return null
+  const booleanLeft = left.kind === 'comparison' || (left.kind === 'unary' && left.op === '!')
+  if (!booleanLeft && !condition) return null
+  const right = narrowingLogical(x.right, ctx, propsParamName, condition) ?? x.right
+
+  return x.op === '&&'
+    ? { kind: 'ternary', cond: left, then: right, otherwise: { kind: 'literal', value: false } }
+    : { kind: 'ternary', cond: left, then: { kind: 'literal', value: true }, otherwise: right }
+}

@@ -7,7 +7,7 @@
 import { nilLocalsReturned, nilLocalWrites } from './nil-kind'
 import { computedReturnsDisagreeWarning } from './type-unify'
 import { collectViewFunctions, viewFunctionWarning } from './view-functions'
-import { aliasedValueLocalWarnings, describeAccess, isCollectionType } from './value-alias'
+import { aliasedValueLocalWarnings, isCollectionType } from './value-alias'
 import { allWrites, expressionWrites, statementWrites, writtenRoot } from './write-sites'
 import { collectArrayBindings, collectCollectionBindings, collectReferenceHandles } from './reference-handles'
 import type { WriteSite } from './write-sites'
@@ -21,6 +21,7 @@ import { GESTURE_EVENTS, isGestureEventName } from './gesture-events'
 import { THIRD_PARTY_SCHEMA_LIBRARIES } from './verbatim-call-warning'
 import { widenLiteralsInDoubleContexts } from './contextual-double-literals'
 import { forEachExpr } from './expr-walk'
+import { componentConstInPlaceWarnings, markParameterInPlaceCalls } from './in-place-methods'
 import { alwaysReturns, liftBlockAccessors } from './block-accessor-lift'
 import { CORE_LOWERED_SURFACE, PLUGIN_OWNED_MODULES } from './plugin-packages'
 import { WEB_ONLY_PACKAGES } from './web-only-packages'
@@ -3251,6 +3252,9 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
         if (decl !== null && decl.kind === 'value' && containsRenderTimeTimer(decl.expr)) {
           droppedStmtWarnings.push(renderTimeTimerWarning(name, decl.name))
         }
+        if (decl !== null && decl.kind === 'value') {
+          droppedStmtWarnings.push(...componentConstInPlaceWarnings(name, decl.name, decl.expr, forEachExpr))
+        }
         // A plain `let` that a CLOSURE reassigns is component state in everything but name. As a value-const it
         // emits an immutable `let`/`val` (Swift: not in scope of the helper func; Kotlin: "val cannot be reassigned"),
         // so it becomes the signal-backed `@State`/`mutableStateOf` it behaves as — reads stay bare identifiers.
@@ -6245,6 +6249,19 @@ function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx): StatementIR[] {
   markMethodMutatedLocals(out)
   // Judged once per function or handler body (a nested block's writes reach locals of the body around it).
   const bodyLevel = (ctx.statementBlockDepth ?? 0) <= 1
+  if (bodyLevel && ctx.blockParams !== undefined) {
+    // A local of the same name anywhere in the body (a nested block's included) keeps the in-place lowering.
+    const locals = new Set<string>()
+    const collectLets = (node: unknown): void => {
+      if (Array.isArray(node)) for (const n of node) collectLets(n)
+      else if (node !== null && typeof node === 'object') {
+        if ((node as StatementIR).kind === 'let') locals.add((node as LetStatement).name)
+        for (const v of Object.values(node)) collectLets(v)
+      }
+    }
+    collectLets(out)
+    markParameterInPlaceCalls(out, ctx.blockParams, locals)
+  }
   for (const w of bodyLevel ? aliasedValueLocalWarnings(out, {
           params: ctx.blockParams ?? new Set(),
           handles: ctx.referenceHandles ?? new Set(),
@@ -6303,13 +6320,18 @@ function markMethodMutatedLocals(stmts: StatementIR[]): void {
   // (`xs[0] = v`, `xs[0]++`), anywhere in the body, closures included (the same write list as the `var` decision).
   // Every in-place method (`reverse` / `sort` / `fill` as well: they change the list itself, #5160).
   const names = new Set<string>()
+  const reassigned = new Set<string>()
   for (const w of allWrites(stmts)) {
     const t = w.target
     if (w.kind === 'mutator' && w.collection !== true && t.kind === 'identifier') names.add(t.name)
+    if (w.kind === 'assign' && t.kind === 'identifier') reassigned.add(t.name)
     if (w.kind !== 'mutator' && t.kind === 'index' && t.object.kind === 'identifier') names.add(t.object.name)
   }
   for (const st of stmts) {
-    if (st.kind === 'let' && names.has(st.name)) st.methodMutated = true
+    if (st.kind === 'let' && names.has(st.name)) {
+      st.methodMutated = true
+      if (reassigned.has(st.name)) st.reassigned = true
+    }
   }
 }
 
@@ -8098,13 +8120,17 @@ function parseExpr(node: AnyNode, ctx: ParseCtx): ExprIR {
               body: { kind: 'literal', value: '' },
             }
 
+          const collapsed = parseExpr(inner, ctx)
+          // `{ xs.reverse() }` discards the call's result; the collapsed `() => xs.reverse()` would return it.
+          if (only.type === 'ExpressionStatement' && collapsed.kind === 'call') collapsed.resultDiscarded = true
+
           return {
             kind: 'arrow',
             async: node.async === true,
             params,
             paramTypes,
             returnAnnot,
-            body: parseExpr(inner, ctx),
+            body: collapsed,
           }
         }
         // MULTIPLE statements (or a single non-expr/return statement like an

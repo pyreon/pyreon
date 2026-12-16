@@ -262,6 +262,7 @@ import {
   binderName,
   narrowExpr,
   narrowingFor,
+  narrowingLogical,
   narrowStmts,
   planGuard,
   readsSubject,
@@ -295,7 +296,7 @@ import {
   unparenExpr,
 } from './render-slots'
 import { expressionWrites } from './write-sites'
-import { IN_PLACE_METHODS, isInPlaceReceiver, pushValueWarning } from './in-place-methods'
+import { IN_PLACE_METHODS, inPlaceReceiverWarning, isInPlaceReceiver, pushValueWarning } from './in-place-methods'
 import { describeAccess } from './value-alias'
 import {
   stretchAlignWarning,
@@ -923,7 +924,7 @@ function isCallableLocal(name: string): boolean {
 function swiftModuleAlias(name: string): string {
   const vh = _moduleViewHelpersSwift.get(name)
   if (vh === undefined) return `private let ${moduleAliasName(name)} = ${swiftIdent(name)}`
-  const params = vh.params.map((p, i) => `_ a${i}: ${swiftFunctionParamType(p.type)}`).join(', ')
+  const params = vh.params.map((p, i) => `_ a${i}: ${swiftFunctionParamType(p.type, p.name, [vh.body, vh.block])}`).join(', ')
   const args = vh.params.map((_, i) => `a${i}`).join(', ')
 
   return `@ViewBuilder private func ${moduleAliasName(name)}(${params}) -> some View { ${swiftIdent(name)}(${args}) }`
@@ -1334,12 +1335,21 @@ function emitSwiftInPlace(
   recvKind: string | undefined,
   indent: number,
 ): string | undefined {
-  if (e.callee.kind !== 'member' || !IN_PLACE_METHODS.has(prop)) return undefined
+  if (e.callee.kind !== 'member' || !IN_PLACE_METHODS.has(prop) || e.notInPlace === true) return undefined
+  // `t?.pop()`: an optional receiver is not a place the native code can write; it keeps the copying path, named here for
+  // the methods whose copying form would silently do nothing (`pop` / `shift` / `unshift` are named by unlowered-props).
+  if (e.callee.optional === true || e.optional === true) {
+    if (prop === 'reverse' || prop === 'sort' || prop === 'fill') {
+      const w = inPlaceReceiverWarning(prop, describeAccess(e.callee.object), 'Swift', 'it is optional (`?.`)')
+      if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+    }
+    return undefined
+  }
   let args = argExprs
   if (recvKind !== 'array' && !(recvKind === undefined && (prop === 'push' || prop === 'unshift'))) return undefined
   const receiver = e.callee.object
   if (!isInPlaceReceiver(receiver, (x) => inferType(x.object, _activeInferCtx).kind === 'array')) return undefined
-  const discarded = _discardedSwift.has(e)
+  const discarded = _discardedSwift.has(e) || e.resultDiscarded === true
   if (prop === 'push' || prop === 'unshift') {
     // Each added value must fit the element (`fits`); the check may widen an integer literal into a `Double` array.
     warnPushFit(receiver, e.args, _exprInferCtx)
@@ -1386,15 +1396,42 @@ function emitSwiftInPlace(
 }
 
 /**
- * A function's parameter type. A function-typed parameter is `@escaping`: a JavaScript function value always may outlive
- * the call (a closure that captures it, a field that stores it, another function that keeps it), and a Swift one
- * without the attribute cannot be captured by `let g = { cb() }` ("escaping closure captures non-escaping parameter").
- * An optional function type is escaping already, and the attribute is not allowed on it.
+ * A function's parameter type. A function-typed parameter the body does anything with but call directly is
+ * `@escaping`: a closure that captures it (`let g = { cb() }`), a field or local that stores it, or another function it
+ * is passed to may keep it, and Swift rejects that for a non-escaping parameter ("escaping closure captures
+ * non-escaping parameter"). One that is only called stays non-escaping, Swift's default. An optional function type is
+ * escaping already, and the attribute is not allowed on it.
  */
-function swiftFunctionParamType(t: TypeIR): string {
+function swiftFunctionParamType(t: TypeIR, name: string, body: unknown): string {
   const rendered = swiftParamType(t)
 
-  return t.kind === 'function' ? `@escaping ${rendered}` : rendered
+  return t.kind === 'function' && paramEscapes(name, body) ? `@escaping ${rendered}` : rendered
+}
+
+/**
+ * Whether the parameter `name` is used in `body` (any IR: statements, expressions, a view block) other than as the
+ * callee of a direct call outside every closure. A use inside an arrow, as a value, or a rebinding all count; a shadowing
+ * inner binding is not told apart, which only adds an `@escaping` that is never wrong.
+ */
+function paramEscapes(name: string, body: unknown): boolean {
+  const visit = (node: unknown, inClosure: boolean): boolean => {
+    if (Array.isArray(node)) return node.some((n) => visit(n, inClosure))
+    if (node === null || typeof node !== 'object') return false
+    const n = node as { kind?: unknown; name?: unknown; callee?: unknown }
+    if (n.kind === 'identifier' && n.name === name) return true
+    const closure = inClosure || n.kind === 'arrow'
+    for (const [key, value] of Object.entries(node)) {
+      const directCallee =
+        !closure && n.kind === 'call' && key === 'callee' &&
+        (value as { kind?: unknown; name?: unknown }).kind === 'identifier' &&
+        (value as { name?: unknown }).name === name
+      if (!directCallee && visit(value, closure)) return true
+    }
+
+    return false
+  }
+
+  return visit(body, false)
 }
 
 /** number+float OR the source-spelled `Double`/`Float` alias typeRef. */
@@ -3835,7 +3872,7 @@ function emitSwiftViewHelper(
   indent: number,
 ): string {
   const params = h.params
-    .map((p) => `_ ${swiftIdent(p.name)}: ${swiftFunctionParamType(p.type)}`)
+    .map((p) => `_ ${swiftIdent(p.name)}: ${swiftFunctionParamType(p.type, p.name, [h.body, h.block])}`)
     .join(', ')
   const vis = visibility === 'private' ? 'private ' : ''
   const locals = h.params.map((p) => [p.name, p.type] as const)
@@ -4126,7 +4163,7 @@ function emitSwiftFunctionIn(
           ? ''
           : ` = ${namedEnum(p.type, _enumTyping) !== undefined ? emitSwiftAgainst(p.type, p.defaultValue, 0) : emitSwiftExpr(p.defaultValue, 0)}`
 
-      return `_ ${swiftIdent(p.name)}: ${swiftFunctionParamType(p.type)}${dflt}`
+      return `_ ${swiftIdent(p.name)}: ${swiftFunctionParamType(p.type, p.name, d.body)}${dflt}`
     })
     .join(', ')
   // Render return-type clause. If the declared type is `unknown`, INFER it
@@ -4253,6 +4290,9 @@ function emitSwiftFunctionIn(
  * sites — see `classifyOptionalCondition` for the shared form definition.
  */
 function swiftCondition(e: ExprIR, emit: (x: ExprIR) => string): string {
+  // `if (v && v.length > 1)`: as a condition, a truthiness `&&` / `||` that narrows is its ternary (#5078).
+  const narrowing = narrowingLogical(e, _exprInferCtx, _activePropsParamName, true)
+  if (narrowing !== null) return emit(narrowing)
   // JS truthiness on an optional string / number / boolean is more than a nil
   // test: '' / 0 / false are falsy too. Without this, `if (s)` took the branch
   // on an empty string, which the web never does.
@@ -6357,7 +6397,7 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
           case 'push':
             warnPushFit(e.callee.object, e.args, _exprInferCtx)
             // A receiver that is not a place (`emitSwiftInPlace`): `append` gives nothing where the web gives the length.
-            if (!_discardedSwift.has(e)) {
+            if (!_discardedSwift.has(e) && e.resultDiscarded !== true) {
               const w = pushValueWarning('push', describeAccess(e.callee.object))
               if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
             }
@@ -7377,6 +7417,11 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
         } finally {
           _activeEnumType = prev
         }
+      }
+      {
+        // `v !== undefined && v.length > 0`: the narrowing ternary it is (optional-narrowing.ts), #5078.
+        const narrowing = narrowingLogical(e, _exprInferCtx, _activePropsParamName, false)
+        if (narrowing !== null) return emitSwiftExpr(narrowing, indent)
       }
       if (e.op === '||') {
         const lt = inferType(e.left, _activeInferCtx)

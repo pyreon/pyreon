@@ -4683,7 +4683,7 @@ public func renderGauge(_ value: Double, _ box: PyreonChartRect, _ opts: GaugeOp
     return [PyreonDrawCmd(kind: "polygon", fill: opts.trackColor, points: arcPolygon(center, radius, inner, start, start + opts.sweep)), PyreonDrawCmd(kind: "polygon", fill: opts.valueColor, points: arcPolygon(center, radius, inner, start, start + opts.sweep * t))]
   }
 
-public func layoutPieLabels(_ arcs: [ArcGeometry], _ center: PyreonChartPt, _ radius: Double, _ inner: Double, _ view: PyreonChartRect, _ o: PieLabelOptions, _ measure: (String, Double) -> Double) -> [PieLabel] {
+public func layoutPieLabels(_ arcs: [ArcGeometry], _ center: PyreonChartPt, _ radius: Double, _ inner: Double, _ view: PyreonChartRect, _ o: PieLabelOptions, _ measure: @escaping (String, Double) -> Double) -> [PieLabel] {
     var idx: [Int] = []
     var texts: [String] = []
     var tx: [Double] = []
@@ -5303,7 +5303,7 @@ public func valueTickTarget(_ width: Double, _ height: Double, _ fontSize: Doubl
     return autoTickCount(height - 8.0 - (fontSize + 10.0), Y_TICK_SPACING)
   }
 
-public func computeLayout(_ cfg: LayoutConfig, _ measure: (String, Double) -> Double) -> PlotLayout {
+public func computeLayout(_ cfg: LayoutConfig, _ measure: @escaping (String, Double) -> Double) -> PlotLayout {
     let padTop = 8.0
     let padRight = 12.0
     let labelGap = 6.0
@@ -5322,9 +5322,9 @@ public func computeLayout(_ cfg: LayoutConfig, _ measure: (String, Double) -> Do
     let provisionalLabels = cfg.horizontal == true ? cfg.showYAxis ? sideLabels : [] : cfg.showYAxis ? valueTicksY(cfg.height, 0.0).map({ t in t.label }) : []
     let yProvisional = labelSample(provisionalLabels, cfg.fontSize, 0.0, measure)
     let widest = yProvisional.widest
-    let yTitleH = cfg.yTitle != nil && cfg.yTitle != "" && cfg.showYAxis ? titleH : 0.0
+    let yTitleH = (cfg.yTitle.map { yTitle in yTitle != "" && cfg.showYAxis } ?? false) ? titleH : 0.0
     let yBand = (cfg.showYAxis ? widest + labelGap + tickLen : 0.0) + yTitleH
-    let xTitleH = cfg.xTitle != nil && cfg.xTitle != "" && cfg.showXAxis ? titleH : 0.0
+    let xTitleH = (cfg.xTitle.map { xTitle in xTitle != "" && cfg.showXAxis } ?? false) ? titleH : 0.0
     let y2dom = (cfg.y2Domain ?? Domain(min: 0.0, max: 1.0))
     let hasY2 = cfg.y2Domain != nil && cfg.horizontal != true && cfg.showYAxis
     var widest2 = 0.0
@@ -5336,7 +5336,7 @@ public func computeLayout(_ cfg: LayoutConfig, _ measure: (String, Double) -> Do
         }
       }
     }
-    let y2TitleH = hasY2 && cfg.y2Title != nil && cfg.y2Title != "" ? titleH : 0.0
+    let y2TitleH = hasY2 && (cfg.y2Title.map { y2Title in y2Title != "" } ?? false) ? titleH : 0.0
     let left = yBand
     let right = (hasY2 ? widest2 + labelGap + tickLen : padRight) + y2TitleH + ((cfg.rightReserve ?? 0.0))
     let provisionalW = max(0.0, cfg.width - left - right)
@@ -6613,7 +6613,7 @@ public func seriesMaxLength(_ series: [Series]) -> Int {
     return n
   }
 
-public func layoutChart(_ raw: ChartSpec, _ measure: (String, Double) -> Double) -> PlotLayout {
+public func layoutChart(_ raw: ChartSpec, _ measure: @escaping (String, Double) -> Double) -> PlotLayout {
     let spec = geometrySpec(raw)
     let n = seriesMaxLength(spec.series)
     let isLog = raw.yScale == "log"
@@ -6773,7 +6773,7 @@ public func keyedBar(_ key: String, _ enter: PyreonChartRect, _ cmd: PyreonDrawC
     return cmd
   }
 
-public func renderChart(_ spec: ChartSpec, _ measure: (String, Double) -> Double) -> [PyreonDrawCmd] { renderChartIn(spec, measure, layoutChart(spec, measure)) }
+public func renderChart(_ spec: ChartSpec, _ measure: @escaping (String, Double) -> Double) -> [PyreonDrawCmd] { renderChartIn(spec, measure, layoutChart(spec, measure)) }
 
 public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Double, _ l: PlotLayout) -> [PyreonDrawCmd] {
     let spec = geometrySpec(raw)
@@ -7490,7 +7490,7 @@ public func symbolCommand(_ cell: PyreonChartRect, _ symbol: String, _ fill: Str
 
 public func pictorialBar(_ s: Series, _ bar: PyreonChartRect, _ horizontal: Bool, _ fill: String) -> PictorialBar { PictorialBar(bar: bar, horizontal: horizontal, symbol: (s.symbol ?? "rect"), repeat: s.symbolRepeat == true, fill: fill) }
 
-public func barsFor(_ spec: ChartSpec, _ index: Int, _ measure: (String, Double) -> Double) -> [PyreonChartRect] { barsForIn(spec, index, layoutChart(spec, measure).plot) }
+public func barsFor(_ spec: ChartSpec, _ index: Int, _ measure: @escaping (String, Double) -> Double) -> [PyreonChartRect] { barsForIn(spec, index, layoutChart(spec, measure).plot) }
 
 public func barsForIn(_ raw: ChartSpec, _ index: Int, _ plot: PyreonChartRect) -> [PyreonChartRect] {
     let spec = geometrySpec(raw)
@@ -7535,7 +7535,7 @@ public func barsForIn(_ raw: ChartSpec, _ index: Int, _ plot: PyreonChartRect) -
     return spec.horizontal == true ? barsLaidH(spec, index, plot, dom) : barsLaid(spec, index, plot, dom)
   }
 
-public func stackedHitAt(_ spec: ChartSpec, _ measure: (String, Double) -> Double, _ px: Double, _ py: Double) -> Int { stackedHitIn(spec, layoutChart(spec, measure).plot, px, py) }
+public func stackedHitAt(_ spec: ChartSpec, _ measure: @escaping (String, Double) -> Double, _ px: Double, _ py: Double) -> Int { stackedHitIn(spec, layoutChart(spec, measure).plot, px, py) }
 
 public func markerAnchor(_ spec: ChartSpec, _ seriesIdx: Double, _ idx: Int, _ plot: PyreonChartRect, _ yDomain: Domain) -> [PyreonChartPt] {
     var out: [PyreonChartPt] = []
@@ -8168,10 +8168,10 @@ public func valuePoint(_ s: VisualStrip, _ at: PyreonChartPt, _ v: Double) -> Py
   }
 
 public func pieceContains(_ p: VisualPiece, _ v: Double) -> Bool {
-    if p.min != nil && v < ((p.min ?? v)) {
+    if (p.min.map { min in v < (min) } ?? false) {
       return false
     }
-    if p.max != nil && v > ((p.max ?? v)) {
+    if (p.max.map { max in v > (max) } ?? false) {
       return false
     }
     return true
@@ -12769,7 +12769,7 @@ public func hitSingleAxis(_ layout: SingleAxisLayout, _ px: Double, _ py: Double
     return best
   }
 
-public func candlestickFrame(_ candles: [Ohlc], _ w: Double, _ h: Double, _ categories: [String], _ fontSize: Double, _ measure: (String, Double) -> Double, _ format: ((Double) -> String)? = nil) -> CandlestickFrame {
+public func candlestickFrame(_ candles: [Ohlc], _ w: Double, _ h: Double, _ categories: [String], _ fontSize: Double, _ measure: @escaping (String, Double) -> Double, _ format: ((Double) -> String)? = nil) -> CandlestickFrame {
     let ticks = valueTickTarget(w, h, fontSize, false)
     let domain = niceDomain(ohlcExtent(candles), ticks)
     let n = candles.count
@@ -12778,7 +12778,7 @@ public func candlestickFrame(_ candles: [Ohlc], _ w: Double, _ h: Double, _ cate
     return CandlestickFrame(candles: candles, domain: domain, layout: layout)
   }
 
-public func renderCandlestickChart(_ candles: [Ohlc], _ w: Double, _ h: Double, _ categories: [String], _ theme: ChartTheme, _ options: CandleOptions?, _ measure: (String, Double) -> Double, _ format: ((Double) -> String)? = nil) -> [PyreonDrawCmd] {
+public func renderCandlestickChart(_ candles: [Ohlc], _ w: Double, _ h: Double, _ categories: [String], _ theme: ChartTheme, _ options: CandleOptions?, _ measure: @escaping (String, Double) -> Double, _ format: ((Double) -> String)? = nil) -> [PyreonDrawCmd] {
     let f = candlestickFrame(candles, w, h, categories, theme.fontSize, measure, format)
     let l = f.layout
     var cmds: [PyreonDrawCmd] = []
@@ -12804,7 +12804,7 @@ public func renderCandlestickChart(_ candles: [Ohlc], _ w: Double, _ h: Double, 
     return cmds
   }
 
-public func hitCandlestickChart(_ candles: [Ohlc], _ w: Double, _ h: Double, _ categories: [String], _ fontSize: Double, _ measure: (String, Double) -> Double, _ px: Double, _ py: Double, _ format: ((Double) -> String)? = nil) -> Int {
+public func hitCandlestickChart(_ candles: [Ohlc], _ w: Double, _ h: Double, _ categories: [String], _ fontSize: Double, _ measure: @escaping (String, Double) -> Double, _ px: Double, _ py: Double, _ format: ((Double) -> String)? = nil) -> Int {
     let f = candlestickFrame(candles, w, h, categories, fontSize, measure, format)
     return hitCandle(candles.count, f.layout.plot, px, py)
   }
@@ -12954,14 +12954,14 @@ public func hitBox(_ count: Int, _ plot: PyreonChartRect, _ px: Double, _ py: Do
     return idx
   }
 
-public func boxplotFrame(_ rows: [FiveNumber], _ width: Double, _ height: Double, _ categories: [String], _ fontSize: Double, _ measure: (String, Double) -> Double, _ format: ((Double) -> String)? = nil) -> BoxplotFrame {
+public func boxplotFrame(_ rows: [FiveNumber], _ width: Double, _ height: Double, _ categories: [String], _ fontSize: Double, _ measure: @escaping (String, Double) -> Double, _ format: ((Double) -> String)? = nil) -> BoxplotFrame {
     let ticks = valueTickTarget(width, height, fontSize, false)
     let domain = niceDomain(boxplotExtent(rows), ticks)
     let cfg = LayoutConfig(width: width, height: height, xDomain: Domain(min: 0.0, max: rows.count > 1 ? Double(pyreonSub(rows.count, 1)) : 1.0), yDomain: domain, categories: categories, fontSize: fontSize, xTickCount: 0.0, yTickCount: ticks, showXAxis: true, showYAxis: true, yFormat: format)
     return BoxplotFrame(domain: domain, layout: computeLayout(cfg, measure))
   }
 
-public func renderBoxplotChart(_ rows: [FiveNumber], _ width: Double, _ height: Double, _ categories: [String], _ theme: ChartTheme, _ options: BoxplotOptions, _ measure: (String, Double) -> Double, _ format: ((Double) -> String)? = nil, _ progress: Double? = nil) -> [PyreonDrawCmd] {
+public func renderBoxplotChart(_ rows: [FiveNumber], _ width: Double, _ height: Double, _ categories: [String], _ theme: ChartTheme, _ options: BoxplotOptions, _ measure: @escaping (String, Double) -> Double, _ format: ((Double) -> String)? = nil, _ progress: Double? = nil) -> [PyreonDrawCmd] {
     let f = boxplotFrame(rows, width, height, categories, theme.fontSize, measure, format)
     let l = f.layout
     var out: [PyreonDrawCmd] = []
@@ -12980,7 +12980,7 @@ public func renderBoxplotChart(_ rows: [FiveNumber], _ width: Double, _ height: 
     return out
   }
 
-public func hitBoxplotChart(_ count: Int, _ width: Double, _ height: Double, _ categories: [String], _ fontSize: Double, _ measure: (String, Double) -> Double, _ px: Double, _ py: Double, _ rows: [FiveNumber], _ format: ((Double) -> String)? = nil) -> Int {
+public func hitBoxplotChart(_ count: Int, _ width: Double, _ height: Double, _ categories: [String], _ fontSize: Double, _ measure: @escaping (String, Double) -> Double, _ px: Double, _ py: Double, _ rows: [FiveNumber], _ format: ((Double) -> String)? = nil) -> Int {
     let f = boxplotFrame(rows, width, height, categories, fontSize, measure, format)
     return hitBox(count, f.layout.plot, px, py)
   }
@@ -13040,7 +13040,7 @@ public func heatPlotFor(_ grid: HeatGrid, _ w: Double, _ h: Double, _ fontSize: 
     return PyreonChartRect(x: left, y: 4.0, w: max(0.0, w - left - 4.0), h: max(0.0, h - 4.0 - bottom))
   }
 
-public func renderHeatChart(_ grid: HeatGrid, _ w: Double, _ h: Double, _ theme: ChartTheme, _ stops: [String], _ gap: Double, _ measure: (String, Double) -> Double, _ progress: Double? = nil, _ selection: HeatSelection? = nil) -> [PyreonDrawCmd] {
+public func renderHeatChart(_ grid: HeatGrid, _ w: Double, _ h: Double, _ theme: ChartTheme, _ stops: [String], _ gap: Double, _ measure: @escaping (String, Double) -> Double, _ progress: Double? = nil, _ selection: HeatSelection? = nil) -> [PyreonDrawCmd] {
     let plot = heatPlotFor(grid, w, h, theme.fontSize, measure)
     var cmds: [PyreonDrawCmd] = []
     let cells = renderHeat(HeatmapOptions(grid: grid, plot: plot, stops: stops, gap: gap, progress: (progress ?? 1.0), inRange: selection?.inRange, outBands: selection?.outBands, outColor: selection?.outColor, domain: selection?.domain))
@@ -13070,9 +13070,9 @@ public func renderHeatChart(_ grid: HeatGrid, _ w: Double, _ h: Double, _ theme:
     return cmds
   }
 
-public func hitHeatChart(_ grid: HeatGrid, _ w: Double, _ h: Double, _ fontSize: Double, _ gap: Double, _ measure: (String, Double) -> Double, _ px: Double, _ py: Double) -> Int { hitHeatCell(grid, heatPlotFor(grid, w, h, fontSize, measure), gap, px, py) }
+public func hitHeatChart(_ grid: HeatGrid, _ w: Double, _ h: Double, _ fontSize: Double, _ gap: Double, _ measure: @escaping (String, Double) -> Double, _ px: Double, _ py: Double) -> Int { hitHeatCell(grid, heatPlotFor(grid, w, h, fontSize, measure), gap, px, py) }
 
-public func plotHitBars(_ spec: ChartSpec, _ measure: (String, Double) -> Double, _ px: Double, _ py: Double) -> Int { plotHitBarsIn(spec, layoutChart(spec, measure), px, py) }
+public func plotHitBars(_ spec: ChartSpec, _ measure: @escaping (String, Double) -> Double, _ px: Double, _ py: Double) -> Int { plotHitBarsIn(spec, layoutChart(spec, measure), px, py) }
 
 public func plotHitBarsIn(_ spec: ChartSpec, _ l: PlotLayout, _ px: Double, _ py: Double) -> Int {
     for i in 0..<spec.series.count {
@@ -13088,7 +13088,7 @@ public func plotHitBarsIn(_ spec: ChartSpec, _ l: PlotLayout, _ px: Double, _ py
     return stackedHitIn(spec, l.plot, px, py)
   }
 
-public func plotHitIndex(_ spec: ChartSpec, _ measure: (String, Double) -> Double, _ px: Double, _ py: Double) -> Int { plotHitIndexIn(spec, layoutChart(spec, measure), px, py) }
+public func plotHitIndex(_ spec: ChartSpec, _ measure: @escaping (String, Double) -> Double, _ px: Double, _ py: Double) -> Int { plotHitIndexIn(spec, layoutChart(spec, measure), px, py) }
 
 public func plotHitIndexIn(_ raw: ChartSpec, _ l: PlotLayout, _ px: Double, _ py: Double) -> Int {
     let barHit = plotHitBarsIn(raw, l, px, py)
@@ -13162,7 +13162,7 @@ public func plotHitSeriesIn(_ spec: ChartSpec, _ l: PlotLayout, _ px: Double, _ 
 
 public func renderTitle(_ text: String, _ subtitle: String?, _ box: PyreonChartRect, _ opts: TitleOptions) -> TitleLayout {
     var cmds: [PyreonDrawCmd] = []
-    if text == "" && (subtitle == nil || subtitle == "") {
+    if text == "" && ((subtitle.map { subtitle in subtitle == "" } ?? true)) {
       return TitleLayout(cmds: cmds, height: 0.0)
     }
     let align = (opts.align ?? "start")
@@ -13175,7 +13175,7 @@ public func renderTitle(_ text: String, _ subtitle: String?, _ box: PyreonChartR
       cmds.append(PyreonDrawCmd(kind: "text", fill: opts.color, text: text, at: PyreonChartPt(x: x, y: y), size: opts.fontSize, align: align, baseline: "top"))
       y = y + opts.fontSize
     }
-    if subtitle != nil && subtitle != "" {
+    if (subtitle.map { subtitle in subtitle != "" } ?? false) {
       if text != "" {
         y = y + gap / 2.0
       }
@@ -13214,7 +13214,7 @@ public func ceilPositive(_ v: Double) -> Double {
     return f < v ? f + 1.0 : f
   }
 
-public func renderLegend(_ entries: [LegendEntry], _ box: PyreonChartRect, _ opts: LegendOptions, _ measure: (String, Double) -> Double) -> LegendLayout {
+public func renderLegend(_ entries: [LegendEntry], _ box: PyreonChartRect, _ opts: LegendOptions, _ measure: @escaping (String, Double) -> Double) -> LegendLayout {
     var cmds: [PyreonDrawCmd] = []
     var boxes: [PyreonChartRect] = []
     if entries.count == 0 {
@@ -13281,7 +13281,7 @@ public func legendColumnWidth(_ entries: [LegendEntry], _ opts: LegendOptions, _
     return w
   }
 
-public func placeLegend(_ entries: [LegendEntry], _ area: PyreonChartRect, _ position: LegendPosition, _ opts: LegendOptions, _ measure: (String, Double) -> Double) -> LegendPlacement {
+public func placeLegend(_ entries: [LegendEntry], _ area: PyreonChartRect, _ position: LegendPosition, _ opts: LegendOptions, _ measure: @escaping (String, Double) -> Double) -> LegendPlacement {
     let empty = LegendPlacement(cmds: [], top: 0.0, bottom: 0.0, left: 0.0, right: 0.0, boxes: [])
     if entries.count == 0 {
       return empty

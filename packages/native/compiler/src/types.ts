@@ -463,8 +463,10 @@ export type StatementIR =
        * `listOf()`. The annotation is the only place that element type exists.
        */
       declaredType?: TypeIR
-      /** an ARRAY-literal local later mutated via push/pop/shift/unshift/splice — Kotlin must emit mutableListOf */
+      /** an ARRAY-literal local later changed in place (any array mutator: push, reverse, sort, …) — Kotlin must emit mutableListOf */
       methodMutated?: boolean | undefined
+      /** Assigned a whole new value later (`xs = xs.concat(ys)`), besides being changed in place: Kotlin's `var` of a `MutableList`. */
+      reassigned?: boolean | undefined
     }
   /**
    * `let out: string` — a DECLARATION with no initializer, assigned later
@@ -653,7 +655,19 @@ export type ExprIR =
    * optional-call form: JS short-circuits to undefined if the callee is
    * nullish). Lowers to Swift `f?(args)` / Kotlin `f?.invoke(args)`.
    */
-  | { kind: 'call'; callee: ExprIR; args: ExprIR[]; optional?: boolean }
+  | {
+      kind: 'call'
+      callee: ExprIR
+      args: ExprIR[]
+      optional?: boolean
+      /**
+       * The call is a block-bodied arrow's only statement (`() => { xs.reverse() }`), collapsed to the arrow's
+       * expression body: its result is discarded, as a statement's is (an in-place method takes its plain form).
+       */
+      resultDiscarded?: true
+      /** An in-place method in a component-body constant's initialiser: keeps its copying form (in-place-methods.ts). */
+      notInPlace?: true
+    }
   /**
    * The open expression: a plugin's own expression (`<receiver>.<method>(…)` its `methodCalls` recognizer, or a
    * call its `callExprs` recognizer, claimed), rendered and typed by the same plugin's `exprs[type]`. The compiler stamps `plugin`; `payload`

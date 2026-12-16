@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { TS_UTILITY_TYPE_NAMES } from '../parse'
+import { IN_PLACE_METHODS } from '../in-place-methods'
 import { UNMAPPED_ARRAY_METHODS, UNMAPPED_STRING_METHODS } from '../unlowered-props'
 
 const SRC = resolve(import.meta.dirname, '..')
@@ -42,10 +43,22 @@ describe('the unmapped-method sets stay in sync with the emitters', () => {
 
   // The direction that rots: someone MAPS one of these and forgets to remove
   // it, so the emitter both lowers it correctly and warns that it cannot.
+  // An in-place method (`pop`, `shift`, `unshift`) lowers on a place receiver only, in the in-place helper, which
+  // returns before the verbatim fallthrough that warns; on any other receiver it stays named. Its `case`s live in that
+  // helper and nowhere else.
+  const outsideInPlace = (src: string, helper: string): string => {
+    const start = src.indexOf(`function ${helper}(`)
+    const end = src.indexOf('\nfunction ', start + 1)
+    expect(start, `${helper} exists`).toBeGreaterThan(-1)
+    return src.slice(0, start) + src.slice(end)
+  }
+  const swiftRest = outsideInPlace(swift, 'emitSwiftInPlace')
+  const kotlinRest = outsideInPlace(kotlin, 'emitKotlinInPlace')
   it.each(all)('`%s` has no `case` in either emitter (it would be double-handled)', (m) => {
     const pattern = new RegExp(`case '${m}':`)
-    expect(pattern.test(swift), `emit-swift.ts has case '${m}'`).toBe(false)
-    expect(pattern.test(kotlin), `emit-kotlin.ts has case '${m}'`).toBe(false)
+    const [sw, kt] = IN_PLACE_METHODS.has(m) ? [swiftRest, kotlinRest] : [swift, kotlin]
+    expect(pattern.test(sw), `emit-swift.ts has case '${m}'`).toBe(false)
+    expect(pattern.test(kt), `emit-kotlin.ts has case '${m}'`).toBe(false)
   })
 
   it('the two halves do not overlap (a name belongs to one receiver kind)', () => {

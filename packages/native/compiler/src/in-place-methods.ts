@@ -61,3 +61,59 @@ export function pushValueWarning(method: string, receiver: string): string {
     `returns \`true\`, so it does not lower. Call \`.${method}(…)\` as its own statement and read \`.length\` after it.`
   )
 }
+
+/**
+ * Marks every in-place method call in a component-body constant's initialiser (`const r = xs.reverse()` at component
+ * level) as not lowering in place, and returns one warning per call. Natively a component body's constants are
+ * re-evaluated on every render and bound immutably, so the write would repeat per render and does not build; the call
+ * keeps its copying form and is named.
+ */
+export function componentConstInPlaceWarnings(
+  component: string,
+  constName: string,
+  init: ExprIR,
+  forEach: (e: ExprIR, visit: (n: ExprIR) => void) => void,
+): string[] {
+  const out: string[] = []
+  forEach(init, (n) => {
+    if (n.kind !== 'call' || n.callee.kind !== 'member' || !IN_PLACE_METHODS.has(n.callee.property)) return
+    let root: ExprIR = n.callee.object
+    while (root.kind === 'member' || root.kind === 'index' || root.kind === 'paren') root = root.kind === 'paren' ? root.inner : root.object
+    if (root.kind !== 'identifier') return
+    n.notInPlace = true
+    out.push(
+      `Component ${component}: \`.${n.callee.property}(…)\` on \`${root.name}\` in the initialiser of \`${constName}\` ` +
+        `changes the array in place on the web once, but a component body's constants are re-evaluated on every ` +
+        `native render, so it does not lower in place. Do it in onMount or a handler, or copy first ` +
+        `(\`[...${root.name}].${n.callee.property}(…)\`).`,
+    )
+  })
+  return out
+}
+
+/**
+ * Marks every in-place method call in a function body whose receiver IS one of the function's array parameters (and
+ * not a local of the same name) as not lowering in place. A parameter is a `let` on Swift and a read-only `List` on
+ * Kotlin, and natively a copy of the caller's array, so the write could not reach the caller anyway: the call keeps
+ * its copying form (a value position still gives the web's result), and `value-alias.ts` names the write the caller
+ * does not see. A FIELD of a parameter (`o.items.push(x)`) is not marked: a Kotlin data class is shared as on the web,
+ * so assigning its `List` field reaches the caller.
+ */
+export function markParameterInPlaceCalls(body: unknown, params: ReadonlySet<string>, locals: ReadonlySet<string>): void {
+  if (params.size === 0) return
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      for (const n of node) visit(n)
+      return
+    }
+    if (node === null || typeof node !== 'object') return
+    const n = node as ExprIR
+    if (n.kind === 'call' && n.callee.kind === 'member' && IN_PLACE_METHODS.has(n.callee.property)) {
+      let receiver: ExprIR = n.callee.object
+      while (receiver.kind === 'paren') receiver = receiver.inner
+      if (receiver.kind === 'identifier' && params.has(receiver.name) && !locals.has(receiver.name)) n.notInPlace = true
+    }
+    for (const value of Object.values(node)) visit(value)
+  }
+  visit(body)
+}
