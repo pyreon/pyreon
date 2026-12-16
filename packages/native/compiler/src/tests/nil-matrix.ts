@@ -168,9 +168,9 @@ export const BINDING_SHAPES: readonly Shape[] = [
     nested: false,
     runs: () => [VALUE_B],
     reaches: () => ['lit', 'helper'],
-    // A helper returning `{ id: 'i' }` matches no declared struct by its fields, so its return type is not inferred:
-    // the helper is skipped, warned by name, and its call does not build (#5111).
-    lowers: (d, w) => w.src !== null && declaredStructBuilds(d, w),
+    // A helper returning `{ id: 'i' }` matches no declared struct by its fields: it returns a struct of its own
+    // (`…MkResult`, #5111), whose missing key a parse reads as absent, as the web does.
+    lowers: declaredStructBuilds,
   },
   // A helper whose literal reads its parameter (`b.f`), coalesces it (`b.f ?? null`) or calls another helper with it:
   // the value the literal wrote is typed in the helper's scope, by the parameter's declared struct.

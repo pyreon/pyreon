@@ -9,7 +9,7 @@
 // declared side, `writtenNil` the written side, `nilMismatches` the comparison.
 
 import { irSideTable } from './source-location'
-import type { ExprIR, StatementIR, TypeIR } from './types'
+import type { ExprIR, StatementIR, StructIR, TypeIR } from './types'
 
 /** `undefined` (also absent), `null`, or `either` (a type with both: natively one nil that cannot say which). */
 export type NilKind = 'undefined' | 'null' | 'either'
@@ -91,6 +91,25 @@ export function nilMismatches(
   })
 
   return [...written, ...absent]
+}
+
+/**
+ * Of the declared structs with exactly the literal's field names, the one whose properties declare the nil each key
+ * WRITES (#5079): `{ id, tag: null }` is a `Q { tag: string | null }`, not a `P { tag?: string }` declared first, whose
+ * `tag` would read the `null` as an absent key. Undefined when fewer than two structs have those names (the name index
+ * decides) or none holds every written nil (the first is used, and the struct-literal check warns). The emitters'
+ * literal construction and the return inference (`inferType`'s object case) pick through this one rule.
+ */
+export function structHoldingWrittenNils(
+  fields: readonly { readonly name: string; readonly value: ExprIR }[],
+  structs: readonly StructIR[],
+  typeOf: (e: ExprIR) => TypeIR,
+): string | undefined {
+  const names = fields.map((f) => f.name).sort().join(',')
+  const candidates = structs.filter((st) => st.fields.map((f) => f.name).sort().join(',') === names)
+  if (candidates.length < 2) return undefined
+
+  return candidates.find((st) => nilMismatches(fields, (n) => st.fields.find((f) => f.name === n)?.type, typeOf).length === 0)?.name
 }
 
 /**

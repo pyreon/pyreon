@@ -126,6 +126,7 @@ import {
   synthStructName,
   untypeableLiteralConsequence,
   untypeableTupleLabel,
+  propertyWrittenLocals,
 } from './expr-utils'
 import {
   asyncValueReturnWarning,
@@ -223,7 +224,7 @@ import {
   typeWantsInteger,
 } from './integer-field-coercion'
 import { buildObjectConstFields, planObjectSpread, resolveSpreadFields, spreadNilWarning } from './spread-lowering'
-import { structLiteralNilWarning, untypedNilLocalWarning } from './nil-kind'
+import { structHoldingWrittenNils, structLiteralNilWarning, untypedNilLocalWarning } from './nil-kind'
 import { sourceLocationOf } from './source-location'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
 import type { SpreadResolver } from './spread-lowering'
@@ -4269,7 +4270,8 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
           : optionalEnumString
             ? `: ${swiftType(annotatedBindingType(s.declaredType!, _enumTyping))}`
             : ''
-      const kw = s.mutable || s.expr.kind === 'new-collection' ? 'var' : 'let'
+      // A literal written through a property later (`o.tag = x`, #5128) is a struct value: `let` rejects the write.
+      const kw = s.mutable || s.expr.kind === 'new-collection' || propertyWrittenLocals.has(s) ? 'var' : 'let'
       const prevTyped = _typedClosureLet
       if (s.expr.kind === 'arrow') _typedClosureLet = true
       // `const e: LegendEntry = { label, color }` — the ANNOTATION names the
@@ -4721,7 +4723,8 @@ function resolveSwiftObjectStructName(fields: { name: string; value: ExprIR }[])
     .map((f) => f.name)
     .sort()
     .join(',')
-  const exact = _structFieldsToName.get(fieldSet)
+  const exact =
+    structHoldingWrittenNils(fields, _declaredStructs, (x) => inferType(x, _exprInferCtx)) ?? _structFieldsToName.get(fieldSet)
   if (exact !== undefined) return exact
   const subset = subsetStructName(
     fields.map((f) => f.name),

@@ -22,8 +22,9 @@ import { nilLocalWrites } from './nil-kind'
 import { indexReadsOptionally } from './destructure-absence'
 import { isDoubleLiteralValue } from './number-literal'
 import { DATE_RUNTIME_RESULTS } from './date-lowering'
-import { exprHasOptionalLink, exprReferencesIdent, isReReadableExpr } from './expr-utils'
+import { exprHasOptionalLink, exprReferencesIdent, isReReadableExpr, optionalLiteralCasts, subsetStructName } from './expr-utils'
 import { childStatementLists } from './throw-lowering'
+import { structHoldingWrittenNils } from './nil-kind'
 import type { ComponentIR, DeclIR, EnumIR, ExprIR, ExtDecl, ExtModuleItem, ModuleDeclIR, StatementIR, StructIR, TypeIR } from './types'
 import { rootReceiverName } from './expr-lowering'
 import { ECMASCRIPT_MATH_CONSTANTS } from './math-lowering'
@@ -672,13 +673,16 @@ function findFirstReturnExpr(
 ): ExprIR | undefined {
   for (const s of stmts) {
     if (s.kind === 'let') {
-      ctx.locals.set(s.name, inferType(s.expr, ctx))
+      // The ANNOTATION is the local's type (#5079): `const q: Q = { … }; return q` returns `Q`. Inferred from the
+      // initializer, the literal named the FIRST struct with its field names (`P`), and the function was declared
+      // `-> P` around a body that builds and returns a `Q`.
+      ctx.locals.set(s.name, s.declaredType !== undefined ? annotatedBindingType(s.declaredType, ctx.enums) : inferType(s.expr, ctx))
       // Also record an object-literal const so a downstream `o.count` resolves
       // the FIELD's type from the literal (see `objectLocals`). Paren-unwrap
       // the initializer; spread objects bail.
       let initExpr = s.expr
       while (initExpr.kind === 'paren') initExpr = initExpr.inner
-      if (initExpr.kind === 'object' && (initExpr.spreads?.length ?? 0) === 0) {
+      if (initExpr.kind === 'object' && (initExpr.spreads?.length ?? 0) === 0 && s.declaredType === undefined) {
         ctx.objectLocals.set(s.name, initExpr)
       }
       continue
@@ -755,6 +759,48 @@ export function inferReturnType(
   const ret = findFirstReturnExpr(body, scratch)
 
   return ret ? inferType(ret, scratch) : { kind: 'unknown' }
+}
+
+/**
+ * The type of a returned object LITERAL whose field names match no declared struct exactly (#5111): the declared
+ * struct it fills by omitting optional properties, else its inline object type: `return { id: 'i' }` →
+ * `{ id: string }`, which the parse lifts to a declared struct named after the function (`MkResult`) so the
+ * signature, the literal and every caller's `mk(v).id` read one type. Undefined when the first return is not such a
+ * literal (spread, or matched by a declared struct — `inferReturnType` names that one), or when a field's type is
+ * not known (or is a bare nil, which has no type of its own): the caller keeps its warning.
+ */
+export function returnedLiteralType(
+  params: { name: string; type: TypeIR }[],
+  body: StatementIR[],
+  ctx: InferenceCtx,
+): TypeIR | undefined {
+  const scratch: InferenceCtx = { ...ctx, locals: new Map(ctx.locals), objectLocals: new Map(ctx.objectLocals) }
+  for (const p of params) scratch.locals.set(p.name, p.type)
+  let ret = findFirstReturnExpr(body, scratch)
+  while (ret?.kind === 'paren') ret = ret.inner
+  if (ret?.kind !== 'object' || inferType(ret, scratch).kind !== 'unknown') return undefined
+  // A literal that omits only optional properties of a declared struct IS that struct, as the emitters construct it
+  // (`{ id: 'i' }` for `Q { id: string; tag?: string }`).
+  if ((ret.spreads?.length ?? 0) === 0) {
+    const declared = [...ctx.structs].map(([name, fields]) => ({ name, fields: [...fields].map(([n, type]) => ({ name: n, type })) }))
+    const subset = subsetStructName(ret.fields.map((f) => f.name), declared, typeAdmitsAbsent)
+    if (subset !== null) return { kind: 'typeRef', name: subset, args: [] }
+  }
+  const literal = (o: Extract<ExprIR, { kind: 'object' }>): Extract<TypeIR, { kind: 'object' }> | undefined => {
+    if ((o.spreads?.length ?? 0) > 0 || o.fields.length === 0) return undefined
+    const fields: { name: string; type: TypeIR }[] = []
+    for (const f of o.fields) {
+      let v = f.value
+      while (v.kind === 'paren') v = v.inner
+      const t = v.kind === 'object' && inferType(v, scratch).kind === 'unknown' ? literal(v) : inferType(v, scratch)
+      if (t === undefined || t.kind === 'unknown' || t.kind === 'null' || t.kind === 'undefined') return undefined
+      fields.push({ name: f.name, type: t })
+    }
+
+    return { kind: 'object', fields }
+  }
+
+  return literal(ret)
 }
 
 /**
@@ -1742,6 +1788,8 @@ export function inferType(expr: ExprIR, ctx: InferenceCtx): TypeIR {
 
 /** The declared property type before optional-chain short-circuiting. */
 export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
+  const cast = optionalLiteralCasts.get(expr)
+  if (cast !== undefined) return cast
   if (ctx.moduleItems?.size && (expr.kind === 'call' || expr.kind === 'member')) {
     const root = rootReceiverName(expr)
     if (root !== undefined && !ctx.locals.has(root) && !ctx.signals.has(root) &&
@@ -2746,13 +2794,19 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // without the emitter's per-run registry — a separate follow-up).
       if (expr.spreads === undefined || expr.spreads.length === 0) {
         const fieldSet = expr.fields.map((f) => f.name).sort().join(',')
-        for (const [name, fields] of ctx.structs) {
-          if ([...fields.keys()].sort().join(',') === fieldSet) {
-            return { kind: 'typeRef', name, args: [] }
-          }
-        }
+        const matches = [...ctx.structs].filter(([, fields]) => [...fields.keys()].sort().join(',') === fieldSet)
+        // Of several, the one that declares the nils the literal writes (#5079) — the emitters' pick, one rule.
+        const holding =
+          matches.length < 2
+            ? undefined
+            : structHoldingWrittenNils(
+                expr.fields,
+                matches.map(([name, fields]) => ({ name, fields: [...fields].map(([n, type]) => ({ name: n, type })) })),
+                (x) => inferType(x, ctx),
+              )
+        const picked = holding ?? matches[0]?.[0]
 
-        return { kind: 'unknown' }
+        return picked !== undefined ? { kind: 'typeRef', name: picked, args: [] } : { kind: 'unknown' }
       }
       // `{ ...src, k: v }` has the type of `src` when every source is the same struct and every written field is
       // one of its fields — exactly the case the spread lowering emits as a copy / override of the source
