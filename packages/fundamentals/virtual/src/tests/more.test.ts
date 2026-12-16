@@ -187,7 +187,7 @@ describe('createMoreLoader', () => {
     expect(s.calls()).toBe(1)
   })
 
-  it('a fetchNextPage that throws synchronously is warned and not retried in a loop', () => {
+  it('a fetchNextPage that throws synchronously is warned and not retried in a loop', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const fetchNextPage = vi.fn(() => {
       throw new Error('boom')
@@ -198,11 +198,13 @@ describe('createMoreLoader', () => {
     )
     l.check()
     l.check()
+    await flush()
+    l.check()
     expect(fetchNextPage).toHaveBeenCalledTimes(1)
     expect(warn).toHaveBeenCalledTimes(1)
   })
 
-  it('warns only in development', () => {
+  it('warns only in development', async () => {
     vi.stubEnv('NODE_ENV', 'production')
     try {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -219,13 +221,14 @@ describe('createMoreLoader', () => {
         { count: 30, lastVisibleIndex: 29 },
       )
       l.check()
+      await flush()
       expect(warn).not.toHaveBeenCalled()
     } finally {
       vi.unstubAllEnvs()
     }
   })
 
-  it('a synchronous fetchNextPage (no promise) is not in flight after it returns', () => {
+  it('a synchronous fetchNextPage (no promise) settles a microtask later and re-checks', async () => {
     const fetchNextPage = vi.fn(() => undefined)
     const { l, state } = loader(
       { more: { hasNextPage: () => true, isFetchingNextPage: () => false, fetchNextPage } },
@@ -233,7 +236,7 @@ describe('createMoreLoader', () => {
     )
     l.check()
     state.list = { count: 60, lastVisibleIndex: 59 }
-    l.check()
+    await flush()
     expect(fetchNextPage).toHaveBeenCalledTimes(2)
   })
 

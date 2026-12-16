@@ -230,7 +230,7 @@ describe('useVirtualizer({ more }) with a hand-written source', () => {
     }
   }
 
-  it('re-checks when hasNextPage turns true, and when a growing count still ends near the viewport', () => {
+  it('re-checks when hasNextPage turns true, and when a growing count still ends near the viewport', async () => {
     const s = handSource()
     const count = signal(5)
     const scroll = scrollContainer()
@@ -245,14 +245,17 @@ describe('useVirtualizer({ more }) with a hand-written source', () => {
     expect(s.fetchNextPage).not.toHaveBeenCalled()
     s.hasNext.set(true)
     expect(s.fetchNextPage).toHaveBeenCalledTimes(1)
+    await settle()
     count.set(10)
     expect(s.fetchNextPage).toHaveBeenCalledTimes(2)
+    await settle()
     // While the source reports a fetch, a new arrival waits for it.
     s.fetching.set(true)
     count.set(15)
     expect(s.fetchNextPage).toHaveBeenCalledTimes(2)
     s.fetching.set(false)
     expect(s.fetchNextPage).toHaveBeenCalledTimes(3)
+    await settle()
     // Far from the end: nothing.
     count.set(1000)
     expect(s.fetchNextPage).toHaveBeenCalledTimes(3)

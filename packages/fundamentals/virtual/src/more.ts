@@ -46,11 +46,6 @@ export interface MoreLoader {
   dispose(): void
 }
 
-const isThenable = (value: unknown): value is PromiseLike<unknown> =>
-  value !== null &&
-  (typeof value === 'object' || typeof value === 'function') &&
-  typeof (value as { then?: unknown }).then === 'function'
-
 /**
  * The next-page policy, separate from the virtualizer so each rule is one line:
  *
@@ -97,22 +92,12 @@ export function createMoreLoader(
     armed = false
     countAtFetch = count
     inFlight = true
-    let result: unknown
-    try {
-      result = more.fetchNextPage()
-    } catch (error) {
-      inFlight = false
+    // Called synchronously; a throw, a rejection and a plain return all settle through the promise, a microtask
+    // later at the earliest.
+    new Promise<unknown>((resolve) => resolve(more.fetchNextPage())).then(settle, (error: unknown) => {
       warnFailed(hook, error)
-      return
-    }
-    if (isThenable(result)) {
-      result.then(settle, (error: unknown) => {
-        warnFailed(hook, error)
-        settle()
-      })
-    } else {
-      inFlight = false
-    }
+      settle()
+    })
   }
 
   return {
