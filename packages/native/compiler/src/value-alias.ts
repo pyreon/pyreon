@@ -371,22 +371,23 @@ function recordWrites(
       if (w.collection === true && !isCollection(t)) continue
       const path = record(t, true)
       if (path === undefined) continue
-      const { method, args } = w
-      const added =
-        method === 'splice'
-          ? args.slice(2)
-          : method === 'push' || method === 'unshift' || method === 'fill' || method === 'add'
-            ? args.slice(0, method === 'fill' ? 1 : undefined)
-            : method === 'set' && w.collection === true
-              ? args.slice(1, 2)
-              : []
-      for (const a of added) store(`${path}[]`, a.kind === 'spread' ? UNKNOWN : a)
+      for (const a of storedByMutator(w)) store(`${path}[]`, a.kind === 'spread' ? UNKNOWN : a)
       continue
     }
     if (t.kind !== 'member' && t.kind !== 'index') continue
     const path = record(t, false)
     if (path !== undefined && w.kind === 'assign') store(path, w.op === '=' ? w.value : UNKNOWN)
   }
+}
+
+/** The values a mutating call stores in its receiver (`xs.push(a, b)`, `xs.splice(i, n, a)`, `m.set(k, v)`, `s.add(v)`). */
+function storedByMutator({ method, args, collection }: Extract<WriteSite, { kind: 'mutator' }>): readonly ExprIR[] {
+  if (method === 'splice') return args.slice(2)
+  if (method === 'fill') return args.slice(0, 1)
+  if (method === 'push' || method === 'unshift' || method === 'add') return args
+  if (method === 'set' && collection === true) return args.slice(1, 2)
+
+  return []
 }
 
 const NESTED_STATEMENT_KEYS = new Set(['then', 'elseBody', 'body', 'cases', 'catchBody', 'finallyBody'])
