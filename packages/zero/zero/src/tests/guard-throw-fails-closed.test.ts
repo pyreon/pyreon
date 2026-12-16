@@ -123,7 +123,7 @@ describe('zero createServer — a throwing guard fails closed', () => {
       const ran = { n: 0 }
       const res = await data(createServer({ routes: routes(() => false, ran), config: configs[0]![1] }))
       expect(res.status).toBe(403)
-      expect(res.headers.get('Cache-Control')).toBe('no-store')
+      expect(res.headers.get('Cache-Control')).toBe('private, no-store')
       expect(await res.text()).not.toContain('LOADER-DATA-42')
       expect(ran.n).toBe(0)
     })
@@ -181,7 +181,7 @@ describe('zero createServer — a throwing guard fails closed', () => {
         }),
       )
       expect(res.status).toBe(404)
-      expect(res.headers.get('Cache-Control')).toBe('no-store')
+      expect(res.headers.get('Cache-Control')).toBe('private, no-store')
       expect(await res.json()).toEqual({ error: 'not found' })
       expect(ran.n).toBe(0)
     })
@@ -205,7 +205,7 @@ describe('zero createServer — a throwing guard fails closed', () => {
         }),
       )
       expect(res.status).toBe(500)
-      expect(res.headers.get('Cache-Control')).toBe('no-store')
+      expect(res.headers.get('Cache-Control')).toBe('private, no-store')
       // The failed step is named: the guard, not a loader.
       expect(await res.json()).toEqual({ error: 'guard or middleware failed', failed: 'guard' })
       expect(ran.n).toBe(0)

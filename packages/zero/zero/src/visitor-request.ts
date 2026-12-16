@@ -31,12 +31,42 @@ const links = (): WeakMap<Request, Request> => {
   return (g[Symbol.for('pyreon.zero.visitorRequest')] ??= new WeakMap())
 }
 
+/** The client's socket address, set on the Request by the node and bun adapters and `zero dev` (`remoteAddress()` in `@pyreon/server`). */
+const REMOTE_ADDRESS: unique symbol = Symbol.for('pyreon.remoteAddress') as never
+
+/**
+ * @internal Carry what a runtime attached to `from` onto `derived`, a Request
+ * the framework built from it: `new Request(url, init)` keeps none of it.
+ * The list is every such property a deploy target gives a Request:
+ *
+ *   - `Symbol.for('pyreon.remoteAddress')`: the socket address (node, bun,
+ *     `zero dev`), read with `remoteAddress(request)`;
+ *   - `cf`: Cloudflare Workers' request metadata (country, colo, ASN, …).
+ *
+ * The other targets attach nothing to the Request (Deno's `remoteAddr`,
+ * Netlify's and Vercel's context come as a separate argument). Without
+ * this, a loader reading them got a value on a full page load and
+ * `undefined` on a client navigation.
+ */
+export function _carryPlatformProperties(derived: Request, from: Request): void {
+  const source = from as unknown as Record<PropertyKey, unknown>
+  const target = derived as unknown as Record<PropertyKey, unknown>
+  const remote = source[REMOTE_ADDRESS]
+  if (remote !== undefined) target[REMOTE_ADDRESS] = remote
+  const cf = source.cf
+  if (cf !== undefined && target.cf === undefined) {
+    Object.defineProperty(derived, 'cf', { value: cf, configurable: true, enumerable: false, writable: false })
+  }
+}
+
 /**
  * @internal Link `derived` (a Request the framework just built for the
- * visitor of `from`) to that visitor's own request. Chains collapse: the link
- * always points at the request the middleware saw.
+ * visitor of `from`) to that visitor's own request, and carry what the
+ * runtime attached to it ({@link _carryPlatformProperties}). Chains collapse:
+ * the link always points at the request the middleware saw.
  */
 export function _linkVisitorRequest(derived: Request, from: Request): void {
+  _carryPlatformProperties(derived, from)
   const map = links()
   const root = map.get(from) ?? from
   if (derived === root || map.has(derived)) return
