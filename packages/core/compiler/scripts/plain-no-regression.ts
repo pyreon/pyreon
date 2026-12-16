@@ -127,46 +127,50 @@ function agrees(out: string | null, expected: boolean[], name: string, outFrom: 
   return got.length === expected.length && got.every((r, i) => r === expected[i])
 }
 
-function check(mode: string, label: string, src: string, known: string[] | null, name = 'count', marker: string | null = null): void {
-  const from = marker ? src.indexOf(marker) : 0
-  if (from < 0) return
-  if (resolveReads(src, name, from).invalid !== null) {
-    invalid++
-    return
-  }
-  for (const file of ['c.tsx', 'c.ts', 'c.jsx', 'c.pyreon']) {
-    if (file !== 'c.tsx') {
-      // Only a source valid in that language, and one this tree's pre-pass takes.
-      const h = validAs(src, file) ? backends.JS!.head(src, file, known) : null
-      if (h === null || !parses(h, file)) {
-        files.skipped++
-        continue
-      }
-      files.accepted++
+/** One input: its mode, label, source, known signals, the name to check and an optional region marker. */
+type Input = { mode: string; label: string; src: string; known: string[] | null; name?: string; marker?: string | null }
+
+/** Does this file variant run (a source valid in that language, one this tree's pre-pass takes)? */
+function accepted(src: string, file: string, known: string[] | null): boolean {
+  if (file === 'c.tsx') return true
+  const h = validAs(src, file) ? backends.JS!.head(src, file, known) : null
+  const ok = h !== null && parses(h, file)
+  if (ok) files.accepted++
+  else files.skipped++
+
+  return ok
+}
+
+/** Base vs this tree on one file variant, per backend. */
+function checkFile(input: Input, file: string, from: number): void {
+  const { mode, label, src, known, name = 'count', marker = null } = input
+  // The oracle parses the source as this file's language does.
+  const oracle = resolveReads(src, name, from, file)
+  if (oracle.invalid !== null) return
+  const at = (out: string | null): number => (marker && out ? out.indexOf(marker) : 0)
+  for (const [backend, { base, head }] of Object.entries(backends)) {
+    const t = tally[mode]![backend]!
+    const b = base(src, file, known)
+    const h = head(src, file, known)
+    const bOk = agrees(b, oracle.reads, name, at(b), file)
+    const hOk = agrees(h, oracle.reads, name, at(h), file)
+    t.cases++
+    if (bOk) t.baseAgrees++
+    if (hOk) t.headAgrees++
+    if (bOk && !hOk) t.regressions.push(`${label} [${file}] (${name})`)
+    if (!bOk && hOk) t.improved++
+    if (h !== null && rewrittenReads(h, name, at(h), file).length !== oracle.reads.length) {
+      const reason = countChangeReason(h)
+      t.countChanges.set(reason, [...(t.countChanges.get(reason) ?? []), `${label} [${file}]`])
     }
-    // The oracle parses the source as this file's language does.
-    const oracle = resolveReads(src, name, from, file)
-    if (oracle.invalid !== null) continue
-    for (const [backend, { base, head }] of Object.entries(backends)) {
-      const t = tally[mode]![backend]!
-      const b = base(src, file, known)
-      const h = head(src, file, known)
-      const at = (out: string | null): number => (marker && out ? out.indexOf(marker) : 0)
-      const bOk = agrees(b, oracle.reads, name, at(b), file)
-      const hOk = agrees(h, oracle.reads, name, at(h), file)
-      t.cases++
-      if (bOk) t.baseAgrees++
-      if (hOk) t.headAgrees++
-      if (bOk && !hOk) t.regressions.push(`${label} [${file}] (${name})`)
-      if (!bOk && hOk) t.improved++
-      if (h !== null && rewrittenReads(h, name, at(h), file).length !== oracle.reads.length) {
-        const reason = countChangeReason(h)
-        t.countChanges.set(reason, [...(t.countChanges.get(reason) ?? []), `${label} [${file}]`])
-      }
-    }
   }
-  // The full pipeline (pre-pass + JSX transform), each backend its own: JS ≡
-  // native and parses — required wherever the base pipeline had that already.
+}
+
+/**
+ * The full pipeline (pre-pass + JSX transform), each backend its own: JS ≡
+ * native and parses — required wherever the base pipeline had that already.
+ */
+function checkPipeline({ mode, label, src, known }: Input): void {
   pipeline.cases++
   const ok = (plainJs: typeof transformPlain, jsx: typeof transformJSX_JS, native: NativeModule): boolean => {
     const opts = known ? { knownSignals: known } : {}
@@ -179,6 +183,20 @@ function check(mode: string, label: string, src: string, known: string[] | null,
   else if (!ok(headJs, transformJSX_JS, headNative)) pipeline.divergences.push(`${mode} | ${label}`)
 }
 
+function check(input: Input): void {
+  const { src, name = 'count', marker = null } = input
+  const from = marker ? src.indexOf(marker) : 0
+  if (from < 0) return
+  if (resolveReads(src, name, from).invalid !== null) {
+    invalid++
+    return
+  }
+  for (const file of ['c.tsx', 'c.ts', 'c.jsx', 'c.pyreon']) {
+    if (accepted(src, file, input.known)) checkFile(input, file, from)
+  }
+  checkPipeline(input)
+}
+
 /** An effect callback around the container (its total-tracking prologue). */
 const EFFECT = 'effect(() => {\n@C@\n})'
 
@@ -188,15 +206,17 @@ for (const [mode, { prelude, known }] of Object.entries(MODES)) {
   for (const [binding, wrapper] of Object.entries({ ...BINDINGS, ...NAMESPACE_BINDINGS, 'inside an effect callback': EFFECT })) {
     const pre = wrapper === EFFECT ? effectPrelude : prelude
     for (const [shape, read] of Object.entries(READ_SHAPES)) {
-      for (const c of CONTAINERS) check(mode, `${c.name} | ${binding} | ${shape}`, pre + wrapper.replace('@C@', c.src.replace('@J@', read)), known)
+      for (const c of CONTAINERS) {
+        check({ mode, label: `${c.name} | ${binding} | ${shape}`, src: pre + wrapper.replace('@C@', c.src.replace('@J@', read)), known })
+      }
     }
   }
   const swap = (src: string): string => (src.startsWith(PRELUDE) ? prelude + src.slice(PRELUDE.length) : src)
-  for (const [label, src] of Object.entries(EXTRA)) check(mode, label, swap(src), known)
-  REVIEW_PROBES.forEach((p, i) => check(mode, `review probe ${i}: ${p.split('\n')[0]}`, prelude + p, known))
+  for (const [label, src] of Object.entries(EXTRA)) check({ mode, label, src: swap(src), known })
+  REVIEW_PROBES.forEach((p, i) => check({ mode, label: `review probe ${i}: ${p.split('\n')[0]}`, src: prelude + p, known }))
   REVIEW_PROBES_3.forEach((p, i) => {
     const body = p.startsWith('KS:') ? p.slice(3) : p
-    check(mode, `review-3 probe ${i}: ${body.split('\n')[0]}`, prelude + body, known)
+    check({ mode, label: `review-3 probe ${i}: ${body.split('\n')[0]}`, src: prelude + body, known })
   })
   for (let seed = 1; seed <= seeds; seed++) {
     let code = generate(seed)
@@ -204,7 +224,7 @@ for (const [mode, { prelude, known }] of Object.entries(MODES)) {
     const names = [...code.matchAll(/^let (\w+) = /gm)].map((m) => m[1]!)
     // Imported mode: the seed's plain state is imported instead of declared.
     if (known) code = code.replace(/^let (\w+) = .*$/gm, (_, n: string) => `import { ${n} } from './store'`)
-    for (const n of names) check(mode, `fuzz seed ${seed}`, code, known ? names : null, n, '/*site*/')
+    for (const n of names) check({ mode, label: `fuzz seed ${seed}`, src: code, known: known ? names : null, name: n, marker: '/*site*/' })
   }
 }
 
