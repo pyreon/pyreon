@@ -287,17 +287,13 @@ const RouterView: ComponentFn<RouterViewProps> = (props) => {
       if (!rec) {
         return { rec: null, comp: null, errored: false, route, loaderData: undefined, loaderKey: undefined }
       }
-      // Subscribe to `_loadingSignal` so lazy resolution wakes this
-      // computed up — when the cache fills, we re-emit with comp set.
+      // A revalidation / SWR refresh writes loader data outside a navigation
+      // and ticks `_loadingSignal` (+1 then -1, balanced) to wake readers.
       router._loadingSignal()
-      // PR-S8: subscribe to `_hmrTick` (dev-only — undefined in prod)
-      // so a successful HMR swap forces a re-emit. Pre-PR-S8 the HMR
-      // swap bumped `_loadingSignal` directly with `+ 1` and never
-      // paired a `- 1`, leaving `useTransition()` stuck `true` for the
-      // page lifetime. Now HMR uses its own counter and the navigation
-      // counter stays clean. The `?.()` optional-call gracefully no-ops
-      // in prod where `_hmrTick` is undefined (no HMR there).
-      router._hmrTick?.()
+      // The component cache changed (a lazy chunk resolved or failed for
+      // good, an HMR swap): re-emit with `comp` set. Never the loading
+      // counter, which counts navigations in flight (#5109).
+      router._viewTick()
       // This depth's OWN loader data (undefined for a loader-less layout).
       // `_loaderData` is written by `runBlockingLoaders` BEFORE `commitNavigation`
       // flips `currentRoute`, and bumps `_loadingSignal` on async settle — both
@@ -319,7 +315,7 @@ const RouterView: ComponentFn<RouterViewProps> = (props) => {
       }
       // Lazy and not yet cached — `child()` below renders the lazy
       // fallback and triggers the load; once the load completes,
-      // `_loadingSignal` ticks and this computed re-emits with `comp` set.
+      // `_viewTick` ticks and this computed re-emits with `comp` set.
       return { ...base, comp: null, errored: false }
     },
     {
@@ -346,7 +342,9 @@ const RouterView: ComponentFn<RouterViewProps> = (props) => {
       // The initial navigation failed: a VISIBLE error state, never a blank
       // route and never the route's content (its guards did not approve it).
       const failed = depth === 0 ? router._initialError?.() : null
-      return failed ? renderInitialFailure(route, failed.error) : null
+      // `route` hides the chain while the gate is set (#5108); the failure
+      // view is the route's own error component, so resolve the path itself.
+      return failed ? renderInitialFailure(router._resolve(router._currentPath.peek()), failed.error) : null
     }
 
     if (comp) {
@@ -356,7 +354,7 @@ const RouterView: ComponentFn<RouterViewProps> = (props) => {
     }
 
     // Component not yet cached — kick off the lazy load. `renderLazyRoute`
-    // mutates `_loadingSignal` and `_componentCache` on completion, which
+    // fills `_componentCache` and ticks `_viewTick` on completion, which
     // re-emits `depthEntry` and re-runs this accessor with `comp` set.
     return renderLazyRoute(router, rec, rec.component as LazyComponent)
   }
@@ -749,14 +747,14 @@ function renderLazyRoute(
     .then(([mod]) => {
       const resolved = typeof mod === 'function' ? mod : mod.default
       cacheSet(router, record, resolved)
-      router._loadingSignal.update((n) => n + 1)
+      router._viewTick.update((n) => n + 1)
     })
     .catch((err: unknown) => {
       // A stale chunk after a deploy: reload ONCE per tab and URL (the
       // router's belt), never in a loop; otherwise the route's error state.
       if (isClient && isStaleChunk(err) && router._reloadForStaleChunk(router.currentRoute().path)) return
       router._erroredChunks.add(record)
-      router._loadingSignal.update((n) => n + 1)
+      router._viewTick.update((n) => n + 1)
     })
 
   return raw.loadingComponent ? h(raw.loadingComponent, {}) : null
