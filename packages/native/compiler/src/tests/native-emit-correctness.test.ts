@@ -217,6 +217,7 @@ describe('`||` / `&&` on a non-boolean operand is loud', () => {
     ['a hoisted `v || undefined`', `export function f(v: string | undefined) { const t = v || undefined; return t }`, 'left operand (`string | undefined`)'],
     ['an inline `b && v` in a condition', `export function f(b: boolean, v: string | undefined): number { if (b && v) return 1; return 0 }`, 'right operand (`string | undefined`)'],
     ['a `boolean | undefined` operand', `export function f(b: boolean, c: boolean | undefined): boolean { const x = b && c; return x === true }`, 'right operand (`boolean | undefined`)'],
+    ['a `T | null` operand narrowed by `&&`', `export function f(v: string | null): number { if (v && v.length > 0) return 1; return 0 }`, 'left operand (`string | null`)'],
     [
       'a hoisted `b && v` read by a schema literal',
       `import { zodSchema } from '@pyreon/validation'\nimport { z } from 'zod'\nexport const Opt = zodSchema(z.object({ id: z.string(), tag: z.string().optional() }))\nexport function f(b: boolean, v: string | undefined) { const tag = b && v; return Opt.parse({ id: 'i', tag }) }`,
@@ -243,15 +244,6 @@ describe('`||` / `&&` on a non-boolean operand is loud', () => {
       if (v !== undefined && !v.skipped) expect(v.ok).toBe(false)
     }
   })
-  // The narrowing shape lowers since #5078: the right side reads the unwrapped value (optional-narrowing.ts `narrowingLogical`).
-  it('a `T | null` operand narrowed by `&&` in a condition lowers silently and compiles on both targets', () => {
-    const src = `export function f(v: string | null): number { if (v && v.length > 0) return 1; return 0 }`
-    for (const [target, r] of [['swift', swiftOf(src)], ['kotlin', kotlinOf(src)]] as const) {
-      expect(r.warnings.filter((w) => w.includes('non-boolean'))).toEqual([])
-      const v = target === 'swift' ? (isSwiftcAvailable() ? validateSwiftWithStubs(r.code) : undefined) : isKotlincAvailable() ? validateKotlin(r.code) : undefined
-      if (v !== undefined && !v.skipped) expect(v.error ?? '').toBe('')
-    }
-  }, 300_000)
   it('an optional tested into a boolean first (`!!v && b`, `v !== undefined && b`) stays silent', () => {
     for (const body of ['return !!v && b', 'return v !== undefined && b']) {
       const src = `export function f(b: boolean, v: string | undefined): boolean { ${body} }`

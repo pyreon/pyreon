@@ -1594,19 +1594,9 @@ receiver known to be an array, `Map` or `Set` is judged as if its body were a
 loop at that point: `ids.forEach((i) => byId.set(i, …)); return byId` lowers
 silently, while a copy taken in one run, a value the callback returns, and a
 write to the array being walked are named. A callback passed to any other
-function keeps the closure rule. An in-place array method (`push`, `unshift`,
-`pop`, `shift`, `reverse`, `sort` with a comparator, `fill`) on a local array
-or an array field of one changes that array in place, as a statement and as a
-value, and gives the web's result: `push` / `unshift` the new length, `pop` /
-`shift` the removed element or `undefined`, `reverse` / `sort` / `fill` the
-array itself (a later write through the array that result is bound to is
-named). On a receiver that is not such a place it keeps the copying form, a
-`push` / `unshift` whose result is used there is named, and on Kotlin an array
-inside a list of lists is named. An optional receiver (`t?.pop()`), an array parameter itself (natively a
-copy of the caller's array) and a component-body constant (`const r = xs.reverse()` at component level, which
-native code re-evaluates on every render) keep the copying form and are named;
-`splice` and `copyWithin` stay named. A
-`beforeEach` guard that returns nothing (a bare
+function keeps the closure rule. A `push` /
+`unshift` whose result is used (`const n = xs.push(x)`) is named: JavaScript
+returns the new length, neither target does. A `beforeEach` guard that returns nothing (a bare
 `return`, `return undefined`, or falling off the end) allows the navigation, as
 on the web; one that can return anything other than a boolean, including
 through a call to another helper, is dropped with its warning.

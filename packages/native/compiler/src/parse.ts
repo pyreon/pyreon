@@ -7,8 +7,8 @@
 import { nilLocalsReturned, nilLocalWrites } from './nil-kind'
 import { computedReturnsDisagreeWarning } from './type-unify'
 import { collectViewFunctions, viewFunctionWarning } from './view-functions'
-import { aliasedValueLocalWarnings, isCollectionType } from './value-alias'
-import { allWrites, expressionWrites, statementWrites, writtenRoot } from './write-sites'
+import { aliasedValueLocalWarnings, describeAccess, isCollectionType } from './value-alias'
+import { allWrites, expressionWrites, pushValueUses, statementWrites, writtenRoot } from './write-sites'
 import { collectArrayBindings, collectCollectionBindings, collectReferenceHandles } from './reference-handles'
 import type { WriteSite } from './write-sites'
 import { isDoubleLiteralValue } from './number-literal'
@@ -21,7 +21,6 @@ import { GESTURE_EVENTS, isGestureEventName } from './gesture-events'
 import { THIRD_PARTY_SCHEMA_LIBRARIES } from './verbatim-call-warning'
 import { widenLiteralsInDoubleContexts } from './contextual-double-literals'
 import { forEachExpr } from './expr-walk'
-import { componentConstInPlaceWarnings, markParameterInPlaceCalls } from './in-place-methods'
 import { alwaysReturns, liftBlockAccessors } from './block-accessor-lift'
 import { CORE_LOWERED_SURFACE, PLUGIN_OWNED_MODULES } from './plugin-packages'
 import { WEB_ONLY_PACKAGES } from './web-only-packages'
@@ -3252,9 +3251,6 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
         if (decl !== null && decl.kind === 'value' && containsRenderTimeTimer(decl.expr)) {
           droppedStmtWarnings.push(renderTimeTimerWarning(name, decl.name))
         }
-        if (decl !== null && decl.kind === 'value') {
-          droppedStmtWarnings.push(...componentConstInPlaceWarnings(name, decl.name, decl.expr, forEachExpr))
-        }
         // A plain `let` that a CLOSURE reassigns is component state in everything but name. As a value-const it
         // emits an immutable `let`/`val` (Swift: not in scope of the helper func; Kotlin: "val cannot be reassigned"),
         // so it becomes the signal-backed `@State`/`mutableStateOf` it behaves as — reads stay bare identifiers.
@@ -6249,18 +6245,14 @@ function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx): StatementIR[] {
   markMethodMutatedLocals(out)
   // Judged once per function or handler body (a nested block's writes reach locals of the body around it).
   const bodyLevel = (ctx.statementBlockDepth ?? 0) <= 1
-  if (bodyLevel && ctx.blockParams !== undefined) {
-    // A local of the same name anywhere in the body (a nested block's included) keeps the in-place lowering.
-    const locals = new Set<string>()
-    const collectLets = (node: unknown): void => {
-      if (Array.isArray(node)) for (const n of node) collectLets(n)
-      else if (node !== null && typeof node === 'object') {
-        if ((node as StatementIR).kind === 'let') locals.add((node as LetStatement).name)
-        for (const v of Object.values(node)) collectLets(v)
-      }
-    }
-    collectLets(out)
-    markParameterInPlaceCalls(out, ctx.blockParams, locals)
+  for (const call of bodyLevel ? pushValueUses(out) : []) {
+    const method = call.kind === 'call' && call.callee.kind === 'member' ? String(call.callee.property) : 'push'
+    const receiver = call.kind === 'call' && call.callee.kind === 'member' ? describeAccess(call.callee.object) : '…'
+    const message =
+      `${ctx.filename ?? 'input.tsx'}: The result of \`${receiver}.${method}(…)\` is used as a value. On the web it is the array's new ` +
+      `length; Swift's \`append\` returns nothing and Kotlin's \`add\` returns \`true\`, so it does not lower. Call ` +
+      `\`.${method}(…)\` as its own statement and read \`.length\` after it.`
+    if (!ctx.warnings.includes(message)) ctx.warnings.push(message)
   }
   for (const w of bodyLevel ? aliasedValueLocalWarnings(out, {
           params: ctx.blockParams ?? new Set(),
@@ -6309,7 +6301,7 @@ function lineOfOffset(source: string, offset: number): number {
 
 /**
  * Kotlin's List has no `add` — a local ARRAY literal that later receives a
- * mutating method (`push`/`pop`/`shift`/`unshift`/`splice`/`reverse`/`sort`/`fill`/`copyWithin`) must emit as
+ * mutating method (`push`/`pop`/`shift`/`unshift`/`splice`) must emit as
  * `mutableListOf`. Reassignment marking (`mutable`) cannot carry this: `val`
  * is correct for a list that mutates in place (idiomatic Kotlin), only the
  * LIST type must be mutable. Swift needs nothing (collection locals are
@@ -6318,20 +6310,15 @@ function lineOfOffset(source: string, offset: number): number {
 function markMethodMutatedLocals(stmts: StatementIR[]): void {
   // A list changed in place is a Kotlin `mutableListOf`: a mutator on it (`xs.push(v)`) or an element write
   // (`xs[0] = v`, `xs[0]++`), anywhere in the body, closures included (the same write list as the `var` decision).
-  // Every in-place method (`reverse` / `sort` / `fill` as well: they change the list itself, #5160).
+  const mutators = new Set(['push', 'pop', 'shift', 'unshift', 'splice'])
   const names = new Set<string>()
-  const reassigned = new Set<string>()
   for (const w of allWrites(stmts)) {
     const t = w.target
-    if (w.kind === 'mutator' && w.collection !== true && t.kind === 'identifier') names.add(t.name)
-    if (w.kind === 'assign' && t.kind === 'identifier') reassigned.add(t.name)
+    if (w.kind === 'mutator' && t.kind === 'identifier' && mutators.has(w.method)) names.add(t.name)
     if (w.kind !== 'mutator' && t.kind === 'index' && t.object.kind === 'identifier') names.add(t.object.name)
   }
   for (const st of stmts) {
-    if (st.kind === 'let' && names.has(st.name)) {
-      st.methodMutated = true
-      if (reassigned.has(st.name)) st.reassigned = true
-    }
+    if (st.kind === 'let' && names.has(st.name)) st.methodMutated = true
   }
 }
 
@@ -8120,17 +8107,13 @@ function parseExpr(node: AnyNode, ctx: ParseCtx): ExprIR {
               body: { kind: 'literal', value: '' },
             }
 
-          const collapsed = parseExpr(inner, ctx)
-          // `{ xs.reverse() }` discards the call's result; the collapsed `() => xs.reverse()` would return it.
-          if (only.type === 'ExpressionStatement' && collapsed.kind === 'call') collapsed.resultDiscarded = true
-
           return {
             kind: 'arrow',
             async: node.async === true,
             params,
             paramTypes,
             returnAnnot,
-            body: collapsed,
+            body: parseExpr(inner, ctx),
           }
         }
         // MULTIPLE statements (or a single non-expr/return statement like an

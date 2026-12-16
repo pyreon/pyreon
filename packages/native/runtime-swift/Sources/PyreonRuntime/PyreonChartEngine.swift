@@ -5322,9 +5322,9 @@ public func computeLayout(_ cfg: LayoutConfig, _ measure: @escaping (String, Dou
     let provisionalLabels = cfg.horizontal == true ? cfg.showYAxis ? sideLabels : [] : cfg.showYAxis ? valueTicksY(cfg.height, 0.0).map({ t in t.label }) : []
     let yProvisional = labelSample(provisionalLabels, cfg.fontSize, 0.0, measure)
     let widest = yProvisional.widest
-    let yTitleH = (cfg.yTitle.map { yTitle in yTitle != "" && cfg.showYAxis } ?? false) ? titleH : 0.0
+    let yTitleH = cfg.yTitle != nil && cfg.yTitle != "" && cfg.showYAxis ? titleH : 0.0
     let yBand = (cfg.showYAxis ? widest + labelGap + tickLen : 0.0) + yTitleH
-    let xTitleH = (cfg.xTitle.map { xTitle in xTitle != "" && cfg.showXAxis } ?? false) ? titleH : 0.0
+    let xTitleH = cfg.xTitle != nil && cfg.xTitle != "" && cfg.showXAxis ? titleH : 0.0
     let y2dom = (cfg.y2Domain ?? Domain(min: 0.0, max: 1.0))
     let hasY2 = cfg.y2Domain != nil && cfg.horizontal != true && cfg.showYAxis
     var widest2 = 0.0
@@ -5336,7 +5336,7 @@ public func computeLayout(_ cfg: LayoutConfig, _ measure: @escaping (String, Dou
         }
       }
     }
-    let y2TitleH = hasY2 && (cfg.y2Title.map { y2Title in y2Title != "" } ?? false) ? titleH : 0.0
+    let y2TitleH = hasY2 && cfg.y2Title != nil && cfg.y2Title != "" ? titleH : 0.0
     let left = yBand
     let right = (hasY2 ? widest2 + labelGap + tickLen : padRight) + y2TitleH + ((cfg.rightReserve ?? 0.0))
     let provisionalW = max(0.0, cfg.width - left - right)
@@ -8168,10 +8168,10 @@ public func valuePoint(_ s: VisualStrip, _ at: PyreonChartPt, _ v: Double) -> Py
   }
 
 public func pieceContains(_ p: VisualPiece, _ v: Double) -> Bool {
-    if (p.min.map { min in v < (min) } ?? false) {
+    if p.min != nil && v < ((p.min ?? v)) {
       return false
     }
-    if (p.max.map { max in v > (max) } ?? false) {
+    if p.max != nil && v > ((p.max ?? v)) {
       return false
     }
     return true
@@ -13162,7 +13162,7 @@ public func plotHitSeriesIn(_ spec: ChartSpec, _ l: PlotLayout, _ px: Double, _ 
 
 public func renderTitle(_ text: String, _ subtitle: String?, _ box: PyreonChartRect, _ opts: TitleOptions) -> TitleLayout {
     var cmds: [PyreonDrawCmd] = []
-    if text == "" && ((subtitle.map { subtitle in subtitle == "" } ?? true)) {
+    if text == "" && (subtitle == nil || subtitle == "") {
       return TitleLayout(cmds: cmds, height: 0.0)
     }
     let align = (opts.align ?? "start")
@@ -13175,7 +13175,7 @@ public func renderTitle(_ text: String, _ subtitle: String?, _ box: PyreonChartR
       cmds.append(PyreonDrawCmd(kind: "text", fill: opts.color, text: text, at: PyreonChartPt(x: x, y: y), size: opts.fontSize, align: align, baseline: "top"))
       y = y + opts.fontSize
     }
-    if (subtitle.map { subtitle in subtitle != "" } ?? false) {
+    if subtitle != nil && subtitle != "" {
       if text != "" {
         y = y + gap / 2.0
       }

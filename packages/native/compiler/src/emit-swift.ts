@@ -262,7 +262,6 @@ import {
   binderName,
   narrowExpr,
   narrowingFor,
-  narrowingLogical,
   narrowStmts,
   planGuard,
   readsSubject,
@@ -296,9 +295,6 @@ import {
   unparenExpr,
 } from './render-slots'
 import { expressionWrites } from './write-sites'
-import { inPlaceGate, isInPlaceReceiver, markForEachBodyDiscarded, pushValueWarning, sortComparator } from './in-place-methods'
-import type { InPlaceCall, InPlaceForm } from './in-place-methods'
-import { describeAccess } from './value-alias'
 import {
   stretchAlignWarning,
   bakedPropDynamicWarning,
@@ -1319,76 +1315,6 @@ function swiftParamType(t: TypeIR): string {
   )
 }
 
-/** Calls whose result is discarded (a statement's own expression, a `forEach` callback's expression body). */
-const _discardedSwift = new WeakSet<ExprIR>()
-
-/**
- * `xs.reverse()`, `xs.push(v)`, `o.items.sort(cmp)` … on a place: the place changes in place, and the call gives the
- * web's result (`push` / `unshift` the new length, `pop` / `shift` the removed element or `nil`, `reverse` / `sort` /
- * `fill` the array). A Swift array is a value, so the place is written directly (the local is a `var`, parse.ts).
- * `undefined` leaves the call to the method arms (a receiver that is not a place, a shape those arms name).
- */
-function emitSwiftInPlace(c: InPlaceCall): string | undefined {
-  const gate = inPlaceGate(c, 'Swift', describeAccess)
-  if (gate !== 'go') {
-    if (gate !== 'skip' && gate !== '' && !_emitWarnings.includes(gate)) _emitWarnings.push(gate)
-
-    return undefined
-  }
-  const { e, prop, obj } = c
-  if (e.callee.kind !== 'member') return undefined
-  const receiver = e.callee.object
-  if (!isInPlaceReceiver(receiver, (x) => inferType(x.object, _activeInferCtx).kind === 'array')) return undefined
-  let args = c.argExprs
-  if (prop === 'push' || prop === 'unshift') {
-    // Each added value must fit the element (`fits`); the check may widen an integer literal into a `Double` array.
-    warnPushFit(receiver, e.args, _exprInferCtx)
-    args = e.args.map((a) => emitSwiftExpr(a, c.indent))
-  }
-  const lowered = swiftInPlaceForm(c, args)
-  if (lowered === undefined) return undefined
-  if (_discardedSwift.has(e) || e.resultDiscarded === true) return lowered.stmt
-  // `pop` / `shift` give the removed element, or `nil` on an empty array, as the web's `undefined`.
-  if (prop === 'pop') return `${obj}.popLast()`
-  if (prop === 'shift') return `(${obj}.isEmpty ? nil : ${obj}.removeFirst())`
-
-  return `{ ${lowered.stmt}; return ${lowered.value!} }()`
-}
-
-/** The Swift statement of an in-place call on a place, and the value the web's call gives. */
-function swiftInPlaceForm(c: InPlaceCall, args: readonly string[]): InPlaceForm | undefined {
-  const { obj } = c
-  switch (c.prop) {
-    case 'push':
-    case 'unshift': {
-      if (args.length === 0) return undefined
-      const [one, many] =
-        c.prop === 'push'
-          ? [`${obj}.append(${args[0]!})`, `${obj}.append(contentsOf: [${args.join(', ')}])`]
-          : [`${obj}.insert(${args[0]!}, at: 0)`, `${obj}.insert(contentsOf: [${args.join(', ')}], at: 0)`]
-
-      return { stmt: args.length === 1 ? one : many, value: `${obj}.count` }
-    }
-    case 'pop':
-      return args.length === 0 ? { stmt: `_ = ${obj}.popLast()`, value: undefined } : undefined
-    case 'shift':
-      return args.length === 0 ? { stmt: `if !${obj}.isEmpty { ${obj}.removeFirst() }`, value: undefined } : undefined
-    case 'reverse':
-      return args.length === 0 ? { stmt: `${obj}.reverse()`, value: obj } : undefined
-    case 'fill':
-      return args.length === 1 ? { stmt: `${obj} = Array(repeating: ${args[0]!}, count: ${obj}.count)`, value: obj } : undefined
-    case 'sort': {
-      const cmp = sortComparator(c.e)
-      if (cmp === undefined) return undefined
-      const ps = cmp.params.map((p) => swiftIdent(p)).join(', ')
-
-      return { stmt: `${obj}.sort(by: { ${ps} in (${emitSwiftExpr(cmp.body, c.indent)}) < 0 })`, value: obj }
-    }
-    default:
-      return undefined
-  }
-}
-
 /**
  * A function's parameter type. A function-typed parameter the body does anything with but call directly is
  * `@escaping`: a closure that captures it (`let g = { cb() }`), a field or local that stores it, or another function it
@@ -1469,7 +1395,6 @@ const ELEMENT_FIRST_CALLBACK_METHODS = new Set([
 function emitSwiftMemberCallArgs(e: Extract<ExprIR, { kind: 'call' }>, indent: number): string[] {
   const callee = e.callee
   const cb = e.args[0]
-  markForEachBodyDiscarded(e, _discardedSwift)
   if (
     callee.kind === 'member' &&
     ELEMENT_FIRST_CALLBACK_METHODS.has(callee.property) &&
@@ -4281,9 +4206,6 @@ function emitSwiftFunctionIn(
  * sites — see `classifyOptionalCondition` for the shared form definition.
  */
 function swiftCondition(e: ExprIR, emit: (x: ExprIR) => string): string {
-  // `if (v && v.length > 1)`: as a condition, a truthiness `&&` / `||` that narrows is its ternary (#5078).
-  const narrowing = narrowingLogical(e, _exprInferCtx, _activePropsParamName, true)
-  if (narrowing !== null) return emit(narrowing)
   // JS truthiness on an optional string / number / boolean is more than a nil
   // test: '' / 0 / false are falsy too. Without this, `if (s)` took the branch
   // on an empty string, which the web never does.
@@ -4474,9 +4396,22 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
 
         return `${target} ${s.expr.op === '++' ? '+=' : '-='} 1`
       }
-      // A statement discards its value: an in-place method on it takes the plain mutating form (`xs.reverse()`), not
-      // the value form (`{ xs.reverse(); return xs }()`).
-      _discardedSwift.add(unparenExpr(s.expr))
+      // A bare `arr.sort(cmp)` STATEMENT sorts in place. The value-position
+      // lowering is the non-mutating `sorted(by:)`, whose result a statement
+      // throws away — the array stayed unsorted with only an "unused result"
+      // warning. Statement position takes the mutating `sort(by:)`.
+      if (
+        s.expr.kind === 'call' &&
+        s.expr.callee.kind === 'member' &&
+        s.expr.callee.property === 'sort'
+      ) {
+        const obj = emitSwiftExpr(s.expr.callee.object, indent)
+        const out = emitSwiftExpr(s.expr, indent)
+        if (out.startsWith(`${obj}.sorted(by: `))
+          return `${obj}.sort(by: ${out.slice(obj.length + '.sorted(by: '.length)}`
+
+        return out
+      }
 
       return emitSwiftExpr(s.expr, indent)
     case 'if': {
@@ -6245,12 +6180,6 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
             if (prop === 'valueOf') return `(${obj})`
           }
         }
-        // An in-place method on a place (`xs.reverse()`, `o.items.push(v)`) changes that place, as on the web, and
-        // gives the web's result (in-place-methods.ts).
-        {
-          const inPlace = emitSwiftInPlace({ e, prop, obj, argExprs, recvKind, indent })
-          if (inPlace !== undefined) return inPlace
-        }
         switch (prop) {
           case 'toString':
             // JS `x.toString()` on a NUMBER → Swift `String(x)` (Int has no
@@ -6387,11 +6316,6 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
           // non-trivial pure logic is written, so this blocked it outright.
           case 'push':
             warnPushFit(e.callee.object, e.args, _exprInferCtx)
-            // A receiver that is not a place (`emitSwiftInPlace`): `append` gives nothing where the web gives the length.
-            if (!_discardedSwift.has(e) && e.resultDiscarded !== true) {
-              const w = pushValueWarning('push', describeAccess(e.callee.object))
-              if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
-            }
             if (e.args.length === 1) {
               return `${obj}${objDot}append(${argExprs[0]!})`
             }
@@ -7408,11 +7332,6 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
         } finally {
           _activeEnumType = prev
         }
-      }
-      {
-        // `v !== undefined && v.length > 0`: the narrowing ternary it is (optional-narrowing.ts), #5078.
-        const narrowing = narrowingLogical(e, _exprInferCtx, _activePropsParamName, false)
-        if (narrowing !== null) return emitSwiftExpr(narrowing, indent)
       }
       if (e.op === '||') {
         const lt = inferType(e.left, _activeInferCtx)

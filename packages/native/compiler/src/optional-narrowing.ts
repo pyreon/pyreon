@@ -24,7 +24,7 @@
  */
 
 import { exprReferencesIdent, substituteMatching } from './expr-utils'
-import { inferType, sameOptionalBase, typeIsOptional, unwrapOptionalType } from './infer-type'
+import { inferType, sameOptionalBase, typeIsFunctionOrOptionalFunction, typeIsOptional, unwrapOptionalType } from './infer-type'
 import type { InferenceCtx } from './infer-type'
 import type { ExprIR, StatementIR, TypeIR } from './types'
 
@@ -56,15 +56,22 @@ function unparen(e: ExprIR): ExprIR {
  * binding it once is the same as reading it again: an identifier, a
  * zero-argument signal / computed read, or a member chain over those (optional
  * links allowed). A call with arguments (`items().find(…)`) or an index read
- * is not one: re-reading it is not the same expression.
+ * is not one: re-reading it is not the same expression. Neither is a call of a
+ * FUNCTION value (`next()` on a `next: () => T | undefined` parameter, #5161):
+ * each call may give another value, and the web calls it every time it is read
+ * (pass `ctx` to tell one from a signal read).
  */
-export function isNarrowablePath(e: ExprIR, propsParamName: string | undefined): boolean {
+export function isNarrowablePath(e: ExprIR, propsParamName: string | undefined, ctx?: InferenceCtx): boolean {
   const x = unparen(e)
   if (x.kind === 'identifier') return x.name !== 'undefined' && x.name !== propsParamName
-  if (x.kind === 'call') return x.args.length === 0 && x.callee.kind === 'identifier'
+  if (x.kind === 'call') {
+    if (x.args.length !== 0 || x.callee.kind !== 'identifier') return false
+
+    return ctx === undefined || !typeIsFunctionOrOptionalFunction(ctx.locals.get(x.callee.name))
+  }
   if (x.kind === 'member') {
     if (x.object.kind === 'identifier' && x.object.name === propsParamName) return true
-    return isNarrowablePath(x.object, propsParamName)
+    return isNarrowablePath(x.object, propsParamName, ctx)
   }
   return false
 }
@@ -119,7 +126,7 @@ export function unnarrowableSubject(
   propsParamName: string | undefined,
 ): ExprIR | null {
   const n = analyzeCond(cond, ctx, propsParamName, false)
-  if (n === null || isNarrowablePath(n.subject, propsParamName)) return null
+  if (n === null || isNarrowablePath(n.subject, propsParamName, ctx)) return null
   // Structural equality over the whole IR (a `.find` carries an arrow, which
   // the path comparison does not descend into).
   const key = JSON.stringify(n.subject)
@@ -146,7 +153,7 @@ function analyzeCond(
   const c = unparen(cond)
   const make = (subject: ExprIR, presentWhenTrue: boolean, truthiness: boolean): Narrowing | null => {
     const s = unparen(subject)
-    if (requirePath && !isNarrowablePath(s, propsParamName)) return null
+    if (requirePath && !isNarrowablePath(s, propsParamName, ctx)) return null
     if (s.kind === 'literal') return null
     const t = inferType(s, ctx)
     if (!typeIsOptional(t)) return null
@@ -539,46 +546,4 @@ export function splitAbsenceGuards(stmts: StatementIR[]): void {
     stmts.splice(i, 1, ...split)
     i += split.length - 1
   }
-}
-
-/**
- * `v !== undefined && R(v)` / `v === undefined || R(v)` (#5078): TypeScript narrows `v` in `R`, Swift never does, and
- * Kotlin smart-casts only a stable value. Both operators are a ternary over the same left operand, so they lower
- * through the narrowing ternary (`(v.map { v in R } ?? false)`, `when (val v = …)`): the left is evaluated once, the
- * right only when the left lets it run, in the web's order.
- *
- *   L && R  ≡  L ? R : false      L || R  ≡  L ? true : R      (L a boolean: a nil test, `!v`)
- *
- * A bare truthiness test (`v && R`) gives `v` itself when it is falsy, which is not a boolean, so it is the ternary
- * only where the value is used as a condition (`condition`). A chain `(A && B) && R` is re-associated to
- * `A && (B && R)` (the same value and order), so every operand narrows what follows it. Null when no operand narrows
- * an optional the right side reads.
- */
-export function narrowingLogical(
-  e: ExprIR,
-  ctx: InferenceCtx,
-  propsParamName: string | undefined,
-  condition: boolean,
-): ExprIR | null {
-  const x = unparen(e)
-  if (x.kind !== 'logical' || (x.op !== '&&' && x.op !== '||')) return null
-  const left = unparen(x.left)
-  if (left.kind === 'logical' && left.op === x.op) {
-    const inner: ExprIR = { kind: 'logical', op: x.op, left: left.right, right: x.right }
-    const outer: ExprIR = { kind: 'logical', op: x.op, left: left.left, right: inner }
-    const whole = narrowingLogical(outer, ctx, propsParamName, condition)
-    if (whole !== null) return whole
-    const rest = narrowingLogical(inner, ctx, propsParamName, condition)
-
-    return rest === null ? null : { kind: 'logical', op: x.op, left: left.left, right: rest }
-  }
-  const n = narrowingFor(left, ctx, propsParamName)
-  if (n === null || n.presentWhenTrue !== (x.op === '&&') || !readsSubject(x.right, n.subject)) return null
-  const booleanLeft = left.kind === 'comparison' || (left.kind === 'unary' && left.op === '!')
-  if (!booleanLeft && !condition) return null
-  const right = narrowingLogical(x.right, ctx, propsParamName, condition) ?? x.right
-
-  return x.op === '&&'
-    ? { kind: 'ternary', cond: left, then: right, otherwise: { kind: 'literal', value: false } }
-    : { kind: 'ternary', cond: left, then: { kind: 'literal', value: true }, otherwise: right }
 }

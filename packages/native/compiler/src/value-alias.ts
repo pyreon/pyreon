@@ -25,7 +25,6 @@
 // an argument, a ternary or an expression-bodied closure is judged.
 
 import { childStatementLists } from './throw-lowering'
-import { ELEMENT_RESULT_METHODS, RECEIVER_RESULT_METHODS } from './in-place-methods'
 import { chainRoot, expressionWrites, MUTATING_METHODS, statementWrites } from './write-sites'
 import type { WriteSite } from './write-sites'
 import type { ExprIR, StatementIR, TypeIR } from './types'
@@ -40,6 +39,7 @@ type Write = Site & { root: string | undefined; display: string; containers: str
  */
 type Read = Site & { path: string; returned?: boolean; onlyLoop?: number }
 
+/** Array methods that change the receiver in place. */
 /** Methods whose result shares nothing with the receiver's elements (a primitive). */
 const PRIMITIVE_RESULT_METHODS = new Set(['join', 'includes', 'indexOf', 'lastIndexOf', 'toString', 'toFixed', 'toLocaleString'])
 /** What a spread or an unknown source stores: nothing below it is proven. */
@@ -467,8 +467,6 @@ interface ReadSinks {
 
 function readValues(s: StatementIR, sinks: ReadSinks, ids: WeakMap<ExprIR, string>): void {
   const { use, iterate, closureBody, closureExpr, callsNow, callback } = sinks
-  // A statement's own call discards its result.
-  const discarded = s.kind === 'expr' ? unwrap(s.expr) : undefined
   // `receiver.method(…)`: whether it was handled here (a built-in's callback walked in place, or a method on a local).
   const methodCall = (node: Extract<ExprIR, { kind: 'call' }>, object: ExprIR, method: string, inClosure: boolean): boolean => {
     const receiver = accessPath(object, ids)
@@ -484,10 +482,6 @@ function readValues(s: StatementIR, sinks: ReadSinks, ids: WeakMap<ExprIR, strin
     }
     if (receiver === undefined) return false
     if (!MUTATING_METHODS.has(method) && !PRIMITIVE_RESULT_METHODS.has(method)) use(`${receiver}[]`, inClosure)
-    // An in-place method's USED result: `reverse` / `sort` / `fill` give the receiver itself (`const ys =
-    // xs.reverse()` holds `xs`), `pop` / `shift` / `splice` its elements. A statement discards it.
-    else if (node !== discarded && node.resultDiscarded !== true && RECEIVER_RESULT_METHODS.has(method)) use(receiver, inClosure)
-    else if (node !== discarded && node.resultDiscarded !== true && ELEMENT_RESULT_METHODS.has(method)) use(`${receiver}[]`, inClosure)
     visitIndexes(object, (i) => visit(i, inClosure))
     visit(node.args, inClosure)
 

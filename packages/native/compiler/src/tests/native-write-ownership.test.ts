@@ -2,7 +2,7 @@
 // writes (`value-alias.ts`); every other one is named. The cells are GENERATED, so the next gap is found here and not
 // by a reviewer:
 //
-//   write shape:  `r.n = 5` · `r.inner.n = 5` · `r[0] = 5` · `r[0].n = 5` · `r.items.push(5)` · `r.items.reverse()` · `r.n++` · `m.set(k, v)` ·
+//   write shape:  `r.n = 5` · `r.inner.n = 5` · `r[0] = 5` · `r[0].n = 5` · `r.items.push(5)` · `r.n++` · `m.set(k, v)` ·
 //                 `s.add(v)` (a Map / Set: statement and closure positions)
 //   position:     a statement · an initialiser · an argument · a ternary branch · an expression-bodied closure · a
 //                 block-bodied closure · a built-in's callback run during the call (`forEach` block, `map` expression)
@@ -34,8 +34,6 @@ interface Shape {
   readonly slotOfContainer: (c: string) => string
   /** A `Map` / `Set`: its write returns the collection itself, so it is crossed with the discarding positions only. */
   readonly collection?: true
-  /** Its write returns the array itself (no string of it is a cell's result): crossed with the discarding positions only. */
-  readonly discardingOnly?: true
 }
 
 const SHAPES: readonly Shape[] = [
@@ -83,17 +81,6 @@ const SHAPES: readonly Shape[] = [
     slot: (x) => `${x}.items.length`,
     container: (r) => `${r}.items`,
     slotOfContainer: (c) => `${c}.length`,
-  },
-  {
-    // An in-place method whose result is the array itself (#5160): changed in place, given back as the array.
-    id: 'reverse',
-    type: '{ items: number[] }',
-    literal: '{ items: [1, 2] }',
-    write: (r) => `${r}.items.reverse()`,
-    slot: (x) => `${x}.items[0]`,
-    container: (r) => `${r}.items`,
-    slotOfContainer: (c) => `${c}[0]`,
-    discardingOnly: true,
   },
   {
     id: 'update',
@@ -185,7 +172,7 @@ const POSITIONS: readonly Position[] = [
 ]
 
 /** The shapes whose write is an expression (`r.n++`, `r.items.push(5)`). */
-const EXPRESSION_SHAPES = new Set(['push', 'reverse', 'update', 'map_set', 'set_add'])
+const EXPRESSION_SHAPES = new Set(['push', 'update', 'map_set', 'set_add'])
 /** The positions a collection write is crossed with (its result, the collection, is discarded there). */
 /** A closure that may run later: a binding taken after it is not proven to see its write. */
 const DEFERRED_POSITIONS = new Set(['expr_closure', 'block_closure'])
@@ -232,7 +219,7 @@ const CELLS: Cell[] = []
 for (const s of SHAPES) {
   for (const pos of POSITIONS) {
   if (pos.expressionOnly && !EXPRESSION_SHAPES.has(s.id)) continue
-  if ((s.collection === true || s.discardingOnly === true) && !DISCARDING_POSITIONS.has(pos.id)) continue
+  if (s.collection === true && !DISCARDING_POSITIONS.has(pos.id)) continue
   for (const o of OBTAINED) {
     // A spread copies an object or an array, not a `Map` / `Set`.
     if (s.collection === true && o.id === 'spread') continue
@@ -252,11 +239,11 @@ for (const s of SHAPES) {
         own: [`g${k}`, `r${k}`, `c${k}`, `src${k}`, `arr${k}`, `box${k}`, `mk${k}`, `keep${k}`, `get${k}`, `v${k}`, `w${k}`, `e${k}`],
         // A spread copy is a fresh container itself: a write to its own slots is proven, one through a part it
         // copied is not.
+        // A `push` whose result is used is named on its own (JS returns the new length, neither target does).
         proven:
           (o.id === 'fresh' || (o.id === 'spread' && ['prop', 'elem', 'update'].includes(s.id))) &&
           (rd.id === 'root' || rd.id === 'closure' || (rd.id === 'after' && !DEFERRED_POSITIONS.has(pos.id))) &&
-          // An expression-bodied closure returns what `reverse()` gives, the array itself: handed on, it is named.
-          !(s.id === 'reverse' && ['expr_closure', 'sync_expr'].includes(pos.id)),
+          !(s.id === 'push' && ['initialiser', 'argument', 'ternary'].includes(pos.id)),
         fresh: o.id === 'fresh',
       })
       k++
