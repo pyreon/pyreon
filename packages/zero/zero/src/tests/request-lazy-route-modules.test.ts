@@ -53,7 +53,7 @@ describe('generated server routes load route modules outside the request', () =>
       data.push(`${res.status} ${res.headers.get('cache-control')}`)
       await res.text()
     }
-    expect(data).toEqual(Array(3).fill('200 no-store'))
+    expect(data).toEqual(Array(3).fill('200 private, no-store'))
     expect(bodies).toEqual(['<p>theme=dark</p>', '<p>theme=dark</p>', '<p>theme=dark</p>'])
 
     hits.length = 0

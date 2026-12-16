@@ -26,6 +26,7 @@ import { assertPublicEnv, loadPublicEnvVars } from './public-env'
 // `redirect()` errors into real HTTP redirects (302/307/308).
 import { getRedirectInfo } from '@pyreon/router'
 import { matchPattern } from './entry-server'
+import { _linkVisitorRequest } from './visitor-request'
 
 /**
  * Scan node_modules/@pyreon/ to discover all installed Pyreon packages.
@@ -721,6 +722,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 						// per-visitor here too (#5012).
 						const pageLocals = devPipelineCtx(req)?.locals;
 						if (pageLocals !== undefined) markDevPagePerVisitor(res, pageLocals);
+						const sendCookies = devPageVisitor(req, res, webReq);
 						renderSsr(
 							server,
 							root,
@@ -739,11 +741,13 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 									// shared renderPage catches the throw internally.
 									res.statusCode = result.status;
 									res.setHeader("Location", result.to);
+									sendCookies();
 									res.end();
 
 									return;
 								}
 								res.statusCode = result.status;
+								sendCookies();
 								res.setHeader("Content-Type", "text/html; charset=utf-8");
 								res.setHeader("Content-Length", Buffer.byteLength(result.html));
 								res.end(result.html);
@@ -756,6 +760,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 								if (info) {
 									res.statusCode = info.status;
 									res.setHeader("Location", info.url);
+									sendCookies();
 									res.end();
 
 									return;
@@ -1427,6 +1432,25 @@ type DevPipelineCtx = import("@pyreon/server").MiddlewareContext;
 /** The pipeline context the dev pipeline ran for this request, if any. */
 export function devPipelineCtx(req: IncomingMessage): DevPipelineCtx | undefined {
 	return (req as unknown as Record<symbol, DevPipelineCtx | undefined>)[DEV_PIPELINE_CTX];
+}
+
+/**
+ * The dev page render's Request is the same visitor as the one the
+ * pipeline's middleware saw: linked, so a loader's `getSession({ request })`
+ * and `isPreview({ request })` find what the middleware keyed (#5173).
+ * Returns what re-sends the pipeline's cookies: those written while the page
+ * rendered (a loader's `session.set()`) land on its headers after they were
+ * applied to `res`.
+ */
+function devPageVisitor(req: IncomingMessage, res: ServerResponse, webReq: Request): () => void {
+	const ctx = devPipelineCtx(req);
+	if (ctx === undefined) return () => {};
+	_linkVisitorRequest(webReq, ctx.req);
+
+	return () => {
+		const cookies = ctx.headers.getSetCookie();
+		if (cookies.length > 0) res.setHeader("set-cookie", cookies);
+	};
 }
 
 const ENTRY_SERVER_CANDIDATES = ["entry-server.ts", "entry-server.tsx", "entry-server.js"];

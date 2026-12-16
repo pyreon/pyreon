@@ -34,6 +34,7 @@ import {
 import type { ActionSnapshot } from './form'
 import { _setActionSnapshotReader, ACTION_QUERY_PARAM } from './form'
 import { warmRouteModules } from './server-islands-middleware'
+import { _linkVisitorRequest } from './visitor-request'
 
 /** `ctx.locals` key the generated route-middleware sets to the matched route's `action`. */
 export const ROUTE_ACTION_LOCAL = 'zero:routeAction'
@@ -138,6 +139,7 @@ export function createFormActionMiddleware(opts: FormActionMiddlewareOptions): M
             'Wrap it: `export const action = defineAction(async (ctx) => { … })` — that is also what keeps ' +
             'its handler out of the client bundle.',
         )
+
         return text(500, 'Internal Server Error')
       }
       id = routeAction.actionId
@@ -198,12 +200,24 @@ export function createFormActionMiddleware(opts: FormActionMiddlewareOptions): M
     headers.delete('content-type')
     headers.delete('content-length')
     const getReq = new Request(getUrl, { method: 'GET', headers })
-    carried.set(getReq, { snapshot, locals: { ...ctx.locals }, headers: new Headers(ctx.headers) })
+    // The same visitor: the page's loaders find the session and the preview
+    // mark the POST's middleware keyed by `ctx.req` (#5173).
+    _linkVisitorRequest(getReq, ctx.req)
+    const carriedHeaders = new Headers(ctx.headers)
+    carried.set(getReq, { snapshot, locals: { ...ctx.locals }, headers: carriedHeaders })
 
     const page = await opts.render(getReq)
     const outHeaders = new Headers(page.headers)
+    // Cookies written WHILE the page rendered (a loader's `session.set()`)
+    // land on the POST's headers, after the copy the re-render started from:
+    // send the POST's final cookies, plus any the re-render added itself.
+    const before = new Set(carriedHeaders.getSetCookie())
+    const added = page.headers.getSetCookie().filter((cookie) => !before.has(cookie))
+    outHeaders.delete('set-cookie')
+    for (const cookie of [...ctx.headers.getSetCookie(), ...added]) outHeaders.append('set-cookie', cookie)
     // A result page is per-submission: never cache it anywhere.
     outHeaders.set('Cache-Control', 'no-store')
+
     return new Response(page.body, {
       status: page.status === 200 ? snapshot.status : page.status,
       headers: outHeaders,

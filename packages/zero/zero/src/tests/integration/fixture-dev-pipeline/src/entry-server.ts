@@ -3,6 +3,7 @@ import { routeMiddleware } from 'virtual:zero/route-middleware'
 import { apiRoutes } from 'virtual:zero/api-routes'
 import { createServer } from '@pyreon/zero/server'
 import { loggerMiddleware } from '@pyreon/zero/logger'
+import { sessionMiddleware } from '@pyreon/zero/session'
 
 // What the logger saw, for dev-pipeline.test.ts (#4997): dev must log real
 // statuses too, for pipeline answers and for the pages the dev render answers.
@@ -15,6 +16,9 @@ export default createServer({
   routeMiddleware,
   apiRoutes,
   middleware: [
+    // A loader reads the session through its `request` (routes/visitor): on a
+    // dev page load and a dev data request alike (#5173).
+    sessionMiddleware({ secret: 'dev-pipeline-fixture-session-secret-0123456789' }),
     loggerMiddleware({ format: (e) => (devLog.push({ path: e.path, status: e.status }), null) }),
     (ctx) => {
       ctx.headers.set('x-entry-mw', '1')
