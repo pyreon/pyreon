@@ -249,3 +249,15 @@ export const TYPE_ONLY_KEYS = new Set([
   'implements',
   'predicate',
 ])
+
+/**
+ * Containers the Plain Mode pre-pass does not walk, as on main (documented:
+ * write \`count()\` there): a read inside stays as written on both backends.
+ */
+export const PLAIN_NOT_WALKED: Record<string, string> = {
+  'enum member initializer': 'enum initializers are not walked',
+  'TS namespace body': 'namespace bodies are not walked',
+  'TS nested namespace': 'namespace bodies are not walked',
+  'TS module body': 'module bodies are not walked',
+  'TS namespace function': 'namespace bodies are not walked',
+}

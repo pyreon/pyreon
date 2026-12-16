@@ -30,7 +30,7 @@ import { fileURLToPath } from 'node:url'
 import { parseSync, visitorKeys } from 'oxc-parser'
 import { transformJSX_JS } from '../jsx'
 import { transformPlain } from '../plain'
-import { CONTAINERS, NOT_A_CONTAINER, TYPE_ONLY_KEYS, type Container } from './_containers'
+import { CONTAINERS, NOT_A_CONTAINER, PLAIN_NOT_WALKED, TYPE_ONLY_KEYS, type Container } from './_containers'
 
 type NativeTransform = (code: string, filename: string, ssr: boolean, known: string[] | null) => { code: string }
 type NativePlain = (code: string, filename: string, known: string[] | null) => { code: string } | null
@@ -163,6 +163,11 @@ function baseline(mode: Mode, shape: string, position: Position): Baseline {
   return entry
 }
 
+/** A Plain Mode shape's lowering when the pre-pass left its read bare. */
+function bareLowering(shape: string, position: Position): string {
+  return lowerBaseline(PRELUDE.client + place(BASELINE, position).replace('@J@', SHAPES[shape]!.plain), 'client').lowering
+}
+
 /** Every failure of one container, across shapes × modes. */
 function check(container: Container, position: Position): string[] {
   const failures: string[] = []
@@ -183,9 +188,15 @@ function check(container: Container, position: Position): string[] {
         continue
       }
       const base = baseline(mode, shape, position)
+      // The pre-pass leaves a read in a not-walked container bare; the JSX
+      // pass auto-calls it, so that container lowers like a bare read.
+      const lowerings =
+        mode === 'plain' && container.name in PLAIN_NOT_WALKED
+          ? [...base.lowerings, bareLowering(shape, position)]
+          : base.lowerings
       for (const [backend, out] of [['JS', js], ['Rust', rs]] as const) {
         if (out === null) continue
-        if (!base.lowerings.some((l) => out.includes(l))) {
+        if (!lowerings.some((l) => out.includes(l))) {
           failures.push(`${tag}: ${backend} output lacks the lowering ${base.lowerings.join(' | ')}\n${out}`)
           break
         }

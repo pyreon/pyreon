@@ -2447,20 +2447,6 @@ const geometry = () => props.shape
     }),
   },
   {
-    // A Plain Mode read inside a `const enum` (or `declare enum`) initializer.
-    // Everywhere else the pre-pass rewrites a read to a call (`count` →
-    // `count()`); a const-enum initializer must be a constant expression, so a
-    // call there is a type error and the read is left as written, with this
-    // warning. The member keeps the signal FUNCTION, never its value.
-    pattern: /in a `const enum` initializer is left as written/,
-    diagnose: () => ({
-      cause:
-        'A Plain Mode binding is read in a `const enum` (or `declare enum`) initializer. TypeScript requires those initializers to be constant expressions, so the compiler cannot turn the read into the call that yields its value (`count()`): it leaves the name as written, and the enum member would hold the signal function, not a number. Enum values are fixed when the enum is defined, so reactive state cannot drive one in any case.',
-      fix: 'Use a literal in the `const enum`, or make it a regular `enum` (a computed member there reads the current value once, when the enum is defined). For a value that changes, read the plain binding where you need it instead of storing it in an enum.',
-      fixCode: "const enum Size { Small = 1, Large = 2 } // constants only\nenum Start { Value = g(count) } // regular enum: read once at definition",
-    }),
-  },
-  {
     // Deep plain state reassigned with a NON-OBJECT value. `let user =
     // state({ … })` (a literal object/array initializer) is DEEP state — a
     // whole reassignment compiles to `user.set(createStore(v))`, and

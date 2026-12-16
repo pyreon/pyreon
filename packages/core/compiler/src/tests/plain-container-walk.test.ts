@@ -5,23 +5,23 @@
  * Law 1 of the dialect: a read yields its value everywhere an expression is
  * evaluated. The pre-pass used to list the containers it entered (as the JSX
  * walk did before #5113), so a read in a destructuring default, a decorator, a
- * class field or static block, an enum initializer or a namespace stayed the
- * signal function — and the two backends disagreed on four containers.
+ * class field or static block stayed the signal function — and the two
+ * backends disagreed on four containers.
  *
  * Every container of `_containers.ts` (the list the completeness check there
  * classifies against oxc-parser's `visitorKeys`) × two read shapes (a value
  * read and a JSX child) × module level / component body / inside a JSX child.
  * The output is parsed: every `count` must be the callee of `count()` (or its
- * own declaration). One exception, with a warning on both backends: a
- * `const enum` initializer must be a constant expression, so a call there would
- * be a type error and the read is left as written.
+ * own declaration) — except in `PLAIN_NOT_WALKED`: Plain Mode does not walk
+ * `namespace` / `module` bodies or `enum` initializers (documented: write
+ * `count()` there), and both backends leave them exactly as main does.
  */
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseSync } from 'oxc-parser'
 import { transformPlain } from '../plain'
-import { CONTAINERS } from './_containers'
+import { CONTAINERS, PLAIN_NOT_WALKED } from './_containers'
 
 type NativePlain = (
   code: string,
@@ -98,7 +98,8 @@ describe('Plain Mode pre-pass — a read is rewritten in every container, on bot
             const src = PRELUDE + place(c.src.replace('@J@', read), position)
             const { js, rs } = compile(src)
             if (rs !== null) expect(rs, `${shape}: Rust ≡ JS`).toBe(js)
-            expect(bareReads(js), `${shape}: a bare read remains\n${js}`).toEqual([])
+            if (c.name in PLAIN_NOT_WALKED) expect(bareReads(js).length, PLAIN_NOT_WALKED[c.name]).toBeGreaterThan(0)
+            else expect(bareReads(js), `${shape}: a bare read remains\n${js}`).toEqual([])
           }
         })
       }
@@ -106,24 +107,14 @@ describe('Plain Mode pre-pass — a read is rewritten in every container, on bot
   }
 })
 
-describe('Plain Mode pre-pass — a `const enum` initializer keeps the read, with a warning', () => {
-  for (const src of ['const enum E { A = g(count) }', 'declare enum E { A = g(count) }', 'export const enum E { A = count }']) {
-    it(src, () => {
+describe('Plain Mode pre-pass — enum and namespace bodies are left as written', () => {
+  it('as on main, on both backends, with no warning', () => {
+    for (const src of ['enum E { A = g(count) }', 'const enum E { A = count }', 'namespace N { g(count) }']) {
       const { js, rs, jsWarnings } = compile(PRELUDE + src)
       if (rs !== null) expect(rs).toBe(js)
-      expect(js).toContain(src.includes('g(count)') ? 'g(count)' : 'A = count')
-      expect(jsWarnings.some((w) => w.includes('const enum'))).toBe(true)
-      if (nativePlain) {
-        const native = nativePlain(PRELUDE + src, 'c.tsx', null)!
-        expect(native.warnings.map((w) => w.message)).toEqual(jsWarnings)
-      }
-    })
-  }
-
-  it('a regular enum rewrites the read; an enum member name shadows', () => {
-    const { js } = compile(`${PRELUDE}enum E { A = g(count) }\nenum F { count = 1, B = count + 1 }`)
-    expect(js).toContain('A = g(count())')
-    expect(js).toContain('B = count + 1')
+      expect(js).toContain(src)
+      expect(jsWarnings).toEqual([])
+    }
   })
 })
 

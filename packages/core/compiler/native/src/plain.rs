@@ -44,6 +44,9 @@ pub struct PlainResult {
     /// V3 `mappings` for the rewrite, identical to the JS pre-pass's
     /// magic-string `generateMap({ hires: 'boundary' })`.
     pub map_mappings: String,
+    /// Bytes rendered for props defaults (each renders only its own span) — a
+    /// work count, so a test can lock that the pass stays linear.
+    pub rendered_bytes: u32,
 }
 
 /// Mirror of the JS `detectPlain` — pure substring checks (deliberately NOT
@@ -113,6 +116,56 @@ impl Magic {
             end,
             text: None,
         });
+    }
+    /// The rewritten text of `[start, end)` alone, with MagicString `slice`
+    /// semantics: a Right insert at `start` and a Left insert at `end` belong
+    /// to the range. Only the range is rendered.
+    fn render_range(&self, src: &str, start: u32, end: u32) -> String {
+        let mut ins: Vec<&Ins> = self
+            .inserts
+            .iter()
+            .filter(|i| {
+                (i.pos > start && i.pos < end)
+                    || (i.pos == start && i.side == Side::Right)
+                    || (i.pos == end && i.side == Side::Left)
+            })
+            .collect();
+        ins.sort_by(|a, b| (a.pos, a.side, a.seq).cmp(&(b.pos, b.side, b.seq)));
+        let mut dels: Vec<&Del> = self.dels.iter().filter(|d| d.start >= start && d.end <= end).collect();
+        dels.sort_by_key(|d| d.start);
+        let mut out = String::new();
+        let mut cursor = start as usize;
+        let mut i = 0usize;
+        for d in dels {
+            while i < ins.len() && ins[i].pos <= d.start {
+                let p = ins[i].pos as usize;
+                if p >= cursor {
+                    out.push_str(&src[cursor..p]);
+                    cursor = p;
+                }
+                out.push_str(&ins[i].text);
+                i += 1;
+            }
+            if (d.start as usize) >= cursor {
+                out.push_str(&src[cursor..d.start as usize]);
+            }
+            out.push_str(d.text.as_deref().unwrap_or(""));
+            cursor = d.end as usize;
+            while i < ins.len() && (ins[i].pos as usize) < cursor {
+                i += 1;
+            }
+        }
+        while i < ins.len() {
+            let p = ins[i].pos as usize;
+            if p >= cursor {
+                out.push_str(&src[cursor..p]);
+                cursor = p;
+            }
+            out.push_str(&ins[i].text);
+            i += 1;
+        }
+        out.push_str(&src[cursor..end as usize]);
+        out
     }
     /// The rewritten source plus its source-map `mappings`. Every piece of
     /// output is either an untouched source range, an insertion (no
@@ -274,14 +327,10 @@ struct P<'a> {
     /// Mirror of JS `readOverride` / `readOverrideDepth` (destructuring defaults).
     read_override: Option<Vec<(String, String)>>,
     read_override_depth: i32,
-    /// > 0 inside a `const enum` initializer: a call there is a type error.
-    constant_context: i32,
-    /// > 0 inside a `declare` namespace / module / global (enums there are constant).
-    ambient: i32,
-    /// Reads rewritten so far (a decorator that gained one may need parentheses).
+    /// Reads rewritten so far (a decorator that gained one needs parentheses).
     rewrites: u32,
-    /// Per entered body: merged namespace exports (`n:Name`) and enum members (`e:Name`).
-    merged_stack: Vec<FxHashMap<String, FxHashSet<String>>>,
+    /// Bytes of text rendered for props defaults (each renders only its own span).
+    rendered_bytes: u32,
     destructure_seq: u32,
     split_props_used: bool,
     split_props_name: String,
@@ -388,14 +437,6 @@ impl<'a> P<'a> {
 
     /// Rewrite a READ of a tracked binding at an identifier (span given).
     fn rewrite_read(&mut self, name: &str, span_start: u32, span_end: u32) {
-        let Some(b) = self.lookup(name) else { return };
-        if self.constant_context > 0 && !matches!(b, Bind::Shadow) {
-            let msg = format!(
-                "`{name}` in a `const enum` initializer is left as written: it must be a constant."
-            );
-            self.warn(span_start, &msg);
-            return;
-        }
         let Some(b) = self.lookup(name) else { return };
         if self.func_depth == self.read_override_depth && matches!(b, Bind::State | Bind::Store) {
             let tmp = self
@@ -588,7 +629,7 @@ fn hoist_scan<'s, 'a: 's>(stmts: impl IntoIterator<Item = &'s Statement<'a>>, in
     fn visit(s: &Statement, into: &mut FxHashSet<String>) {
         match s {
             Statement::FunctionDeclaration(f) => {
-                if let (Some(id), FunctionType::FunctionDeclaration) = (&f.id, f.r#type) {
+                if let Some(id) = &f.id {
                     into.insert(id.name.to_string());
                 }
                 // do not descend into nested functions
@@ -645,77 +686,6 @@ fn hoist_scan<'s, 'a: 's>(stmts: impl IntoIterator<Item = &'s Statement<'a>>, in
     for s in stmts {
         visit(s, into);
     }
-}
-
-/// The declaration a body-level statement introduces (`export` unwrapped).
-fn body_declaration<'s, 'a>(s: &'s Statement<'a>) -> Option<&'s Declaration<'a>> {
-    match s {
-        Statement::ExportDeclaration(e) => Some(&e.declaration),
-        _ => s.as_declaration(),
-    }
-}
-
-/// A namespace's own statements (the innermost block of `A.B.C`).
-fn namespace_block<'s, 'a>(ns: &'s TSNamespaceDeclaration<'a>) -> &'s TSModuleBlock<'a> {
-    match &ns.body {
-        TSNamespaceDeclarationBody::TSNamespaceDeclaration(inner) => namespace_block(inner),
-        TSNamespaceDeclarationBody::TSModuleBlock(b) => b,
-    }
-}
-
-/// TypeScript's rule (mirror of JS `instantiated`): a namespace holding only
-/// types, const enums and type-only namespaces creates no value.
-fn instantiated(ns: &TSNamespaceDeclaration) -> bool {
-    namespace_block(ns).body.iter().any(|st| {
-        !matches!(
-            body_declaration(st),
-            Some(Declaration::TSTypeAliasDeclaration(_) | Declaration::TSInterfaceDeclaration(_))
-        ) && !matches!(body_declaration(st), Some(Declaration::TSEnumDeclaration(e)) if e.r#const)
-            && !matches!(body_declaration(st), Some(Declaration::TSNamespaceDeclaration(n)) if !instantiated(n))
-    })
-}
-
-/// The value names a namespace body exports (mirror of JS `exportedNames`).
-fn exported_names(ns: &TSNamespaceDeclaration, out: &mut FxHashSet<String>) {
-    for st in &namespace_block(ns).body {
-        let Statement::ExportDeclaration(e) = st else { continue };
-        match &e.declaration {
-            Declaration::VariableDeclaration(v) => {
-                for d in &v.declarations {
-                    collect_pattern_names(&d.id, out);
-                }
-            }
-            Declaration::FunctionDeclaration(f) if f.r#type == FunctionType::FunctionDeclaration => {
-                if let Some(id) = &f.id {
-                    out.insert(id.name.to_string());
-                }
-            }
-            Declaration::ClassDeclaration(c) => {
-                if let Some(id) = &c.id {
-                    out.insert(id.name.to_string());
-                }
-            }
-            Declaration::TSEnumDeclaration(en) => {
-                out.insert(en.id.name.to_string());
-            }
-            Declaration::TSNamespaceDeclaration(n) if instantiated(n) => {
-                out.insert(n.id.name.to_string());
-            }
-            _ => {}
-        }
-    }
-}
-
-fn enum_members(decl: &TSEnumDeclaration) -> FxHashSet<String> {
-    decl.body
-        .members
-        .iter()
-        .filter_map(|m| match &m.id {
-            TSEnumMemberName::Identifier(id) => Some(id.name.to_string()),
-            TSEnumMemberName::String(l) | TSEnumMemberName::ComputedString(l) => l.value.as_str().map(|v| v.to_string()),
-            TSEnumMemberName::ComputedTemplateString(_) => None,
-        })
-        .collect()
 }
 
 // ─── Query visitors (Visit-trait walks mirroring the JS generic walks) ─────
@@ -916,45 +886,6 @@ fn is_pascal_case(name: &str) -> bool {
     name.chars().next().is_some_and(|c| c.is_ascii_uppercase())
 }
 
-// ─── Generic descent ───────────────────────────────────────────────────────
-
-/// oxc's exhaustive visitor for a node kind the pre-pass has no arm for,
-/// routing every child that carries meaning back into the walk: a read
-/// (`IdentifierReference`), an expression, a statement, a function, a class,
-/// a binding pattern's reads. Names are never reads (oxc types them apart) and
-/// type positions are skipped. Mirror of JS `walkChildren` / `walkAny`.
-struct Fallback<'w, 'a> {
-    p: &'w mut P<'a>,
-}
-
-impl<'w, 'a> Visit<'a> for Fallback<'w, 'a> {
-    fn visit_expression(&mut self, it: &Expression<'a>) {
-        self.p.walk_expr(it, true);
-    }
-    fn visit_statement(&mut self, it: &Statement<'a>) {
-        self.p.walk_stmt(it);
-    }
-    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
-        self.p.rewrite_read(it.name.as_str(), it.span.start, it.span.end);
-    }
-    fn visit_function(&mut self, it: &Function<'a>, _flags: oxc_syntax::scope::ScopeFlags) {
-        self.p.walk_function_decl(it, None);
-    }
-    fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
-        self.p.walk_arrow(it);
-    }
-    fn visit_class(&mut self, it: &Class<'a>) {
-        self.p.walk_class(it);
-    }
-    fn visit_binding_pattern(&mut self, it: &BindingPattern<'a>) {
-        self.p.walk_pattern_defaults(it);
-    }
-    fn visit_ts_type(&mut self, _: &TSType<'a>) {}
-    fn visit_ts_type_annotation(&mut self, _: &TSTypeAnnotation<'a>) {}
-    fn visit_ts_type_parameter_declaration(&mut self, _: &TSTypeParameterDeclaration<'a>) {}
-    fn visit_ts_type_parameter_instantiation(&mut self, _: &TSTypeParameterInstantiation<'a>) {}
-}
-
 // ─── Component detection + props pattern ───────────────────────────────────
 
 /// Mirror of JS `PropsPattern` / `analyzePropsPattern`.
@@ -1077,9 +1008,12 @@ impl<'a> P<'a> {
         let saved = std::mem::replace(&mut self.ms, scratch);
         self.walk_expr(expr, true);
         let scratch = std::mem::replace(&mut self.ms, saved);
-        let (out, _) = scratch.build(self.src);
+        // Only the default's own span is rendered (a whole-file render per
+        // default made the pass quadratic). Mirror of JS `ms.slice`.
         let sp = expr.span();
-        out[sp.start as usize..out.len() - (self.src.len() - sp.end as usize)].to_string()
+        let out = scratch.render_range(self.src, sp.start, sp.end);
+        self.rendered_bytes += out.len() as u32;
+        out
     }
 }
 
@@ -1194,18 +1128,15 @@ impl<'a> P<'a> {
         }
     }
 
-    /// Mirror of JS `walkDecorators`: a rewritten member chain is parenthesized.
+    /// Mirror of JS `walkDecorators`: one that gained a call is parenthesized.
     fn walk_decorators(&mut self, decorators: &oxc_allocator::Vec<'a, Decorator<'a>>) {
         for d in decorators {
             let e = &d.expression;
             let before = self.rewrites;
             self.walk_expr(e, true);
-            let bare = match e {
-                Expression::Identifier(_) | Expression::ParenthesizedExpression(_) => true,
-                Expression::CallExpression(c) => matches!(c.callee, Expression::Identifier(_)),
-                _ => false,
-            };
-            if self.rewrites > before && !bare {
+            if self.rewrites > before
+                && !matches!(e, Expression::Identifier(_) | Expression::ParenthesizedExpression(_))
+            {
                 let sp = e.span();
                 self.ms.append_right(sp.start, "(".to_string());
                 self.ms.append_left(sp.end, ")".to_string());
@@ -1214,8 +1145,7 @@ impl<'a> P<'a> {
     }
 
     /// Mirror of JS `enterBody`: declare everything a body binds before any of
-    /// it runs, and record the merged namespace exports and enum members
-    /// visible inside a same-named declaration. The caller pops `merged_stack`.
+    /// it runs. EVERY statement list is walked after this one step.
     fn enter_body<'s>(
         &mut self,
         stmts: impl IntoIterator<Item = &'s Statement<'a>> + Clone,
@@ -1228,43 +1158,32 @@ impl<'a> P<'a> {
         if var_scope {
             hoist_scan(stmts.clone(), &mut names);
         }
-        let mut merged: FxHashMap<String, FxHashSet<String>> = FxHashMap::default();
         for st in stmts {
-            match body_declaration(st) {
-                Some(Declaration::FunctionDeclaration(f)) if f.r#type == FunctionType::FunctionDeclaration => {
-                    if let Some(id) = &f.id {
-                        names.insert(id.name.to_string());
-                    }
-                }
-                Some(Declaration::TSEnumDeclaration(e)) => {
-                    names.insert(e.id.name.to_string());
-                    merged.entry(format!("e:{}", e.id.name)).or_default().extend(enum_members(e));
-                }
-                Some(Declaration::TSNamespaceDeclaration(n)) if instantiated(n) => {
-                    names.insert(n.id.name.to_string());
-                    exported_names(n, merged.entry(format!("n:{}", n.id.name)).or_default());
-                }
-                _ => {}
+            let f = match st {
+                Statement::FunctionDeclaration(f) => Some(f),
+                Statement::ExportDeclaration(e) => match &e.declaration {
+                    Declaration::FunctionDeclaration(f) => Some(f),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(id) = f.and_then(|f| f.id.as_ref()) {
+                names.insert(id.name.to_string());
             }
         }
         for n in &names {
             self.declare_binding(n, Bind::Shadow);
         }
-        self.merged_stack.push(merged);
         names
     }
 
     /// Mirror of JS `walkBody`: a block-like body in a scope of its own.
-    fn walk_body(&mut self, stmts: &[Statement<'a>], var_scope: bool, pre: Vec<String>) {
+    fn walk_body(&mut self, stmts: &[Statement<'a>], var_scope: bool) {
         self.scopes.push(FxHashMap::default());
-        for n in &pre {
-            self.declare_binding(n, Bind::Shadow);
-        }
         self.enter_body(stmts.iter(), var_scope);
         for st in stmts {
             self.walk_stmt(st);
         }
-        self.merged_stack.pop();
         self.scopes.pop();
     }
 
@@ -1276,6 +1195,11 @@ impl<'a> P<'a> {
     }
 
     fn walk_function_decl(&mut self, f: &Function<'a>, component_name: Option<&str>) {
+        // A body-less declaration (`declare function`, an overload signature)
+        // binds its name (the caller did) and has nothing to rewrite.
+        if f.r#type == FunctionType::TSDeclareFunction {
+            return;
+        }
         let body = match &f.body {
             Some(b) => FnBody::Block(b),
             None => FnBody::None,
@@ -1456,7 +1380,6 @@ impl<'a> P<'a> {
         }
 
         self.fn_stack.pop();
-        self.merged_stack.pop();
         self.scopes.pop();
         self.func_depth -= 1;
         self.cond_depth = saved_cond;
@@ -1644,7 +1567,7 @@ impl<'a> P<'a> {
                     self.exit_seen += 1;
                 }
             }
-            Statement::BlockStatement(b) => self.walk_body(&b.body, false, Vec::new()),
+            Statement::BlockStatement(b) => self.walk_body(&b.body, false),
             Statement::ForStatement(f) => {
                 self.scopes.push(FxHashMap::default());
                 if let Some(init) = &f.init {
@@ -1701,37 +1624,24 @@ impl<'a> P<'a> {
                         self.walk_stmt(s);
                     }
                 }
-                self.merged_stack.pop();
                 self.scopes.pop();
                 self.cond_depth -= 1;
             }
             Statement::TryStatement(t) => {
                 self.cond_depth += 1;
-                self.scopes.push(FxHashMap::default());
-                for s in &t.block.body {
-                    self.walk_stmt(s);
-                }
-                self.scopes.pop();
+                self.walk_body(&t.block.body, false);
                 if let Some(h) = &t.handler {
                     self.scopes.push(FxHashMap::default());
                     if let Some(param) = &h.param {
                         self.declare_pattern_as_shadow(&param.pattern);
                         self.walk_pattern_defaults(&param.pattern);
                     }
-                    // (JS walkStmt(handler.body) pushes the block's own scope)
-                    self.scopes.push(FxHashMap::default());
-                    for s in &h.body.body {
-                        self.walk_stmt(s);
-                    }
-                    self.scopes.pop();
+                    // (JS walkStmt(handler.body) gives the block its own scope)
+                    self.walk_body(&h.body.body, false);
                     self.scopes.pop();
                 }
                 if let Some(f) = &t.finalizer {
-                    self.scopes.push(FxHashMap::default());
-                    for s in &f.body {
-                        self.walk_stmt(s);
-                    }
-                    self.scopes.pop();
+                    self.walk_body(&f.body, false);
                 }
                 self.cond_depth -= 1;
             }
@@ -1761,74 +1671,8 @@ impl<'a> P<'a> {
                 }
             },
             Statement::TSExportAssignment(e) => self.walk_expr(&e.expression, true),
-            Statement::TSNamespaceDeclaration(_)
-            | Statement::TSGlobalDeclaration(_)
-            | Statement::TSExternalModuleDeclaration(_)
-            | Statement::TSEnumDeclaration(_) => {
-                if let Some(decl) = stmt.as_declaration() {
-                    self.walk_declaration(decl);
-                }
-            }
-            // No value reads: `export { x }` exports the SIGNAL (the live-binding
-            // law), imports, types, ambient plumbing, jumps.
-            Statement::EmptyStatement(_)
-            | Statement::DebuggerStatement(_)
-            | Statement::BreakStatement(_)
-            | Statement::ContinueStatement(_)
-            | Statement::ImportDeclaration(_)
-            | Statement::ExportAllDeclaration(_)
-            | Statement::ExportNamedDeclaration(_)
-            | Statement::ExportFromDeclaration(_)
-            | Statement::TSTypeAliasDeclaration(_)
-            | Statement::TSInterfaceDeclaration(_)
-            | Statement::TSImportEqualsDeclaration(_)
-            | Statement::TSNamespaceExportDeclaration(_) => {}
-            // A statement kind without an arm: generic descent, so the reads in
-            // it are still rewritten (mirror of JS `walkChildren`).
-            _ => oxc_ast_visit::walk::walk_statement(&mut Fallback { p: self }, stmt),
+            _ => {}
         }
-    }
-
-    /// `namespace N { … }` / `module M { … }` / `declare global { … }` /
-    /// `declare module 'x' { … }`: executable code in a block scope of its
-    /// own. Only the outermost name of `namespace A.B` is bound (ESTree gives
-    /// it as one qualified id).
-    fn walk_module_block(&mut self, stmts: &[Statement<'a>], declare: bool, pre: Vec<String>) {
-        if declare {
-            self.ambient += 1;
-        }
-        self.walk_body(stmts, true, pre);
-        if declare {
-            self.ambient -= 1;
-        }
-    }
-
-    /// Mirror of JS `walkEnum`.
-    fn walk_enum(&mut self, decl: &TSEnumDeclaration<'a>) {
-        self.scopes.push(FxHashMap::default());
-        // Every member of every same-named enum here (they merge) is in scope.
-        let members = self
-            .merged_stack
-            .last()
-            .and_then(|m| m.get(&format!("e:{}", decl.id.name)))
-            .cloned()
-            .unwrap_or_else(|| enum_members(decl));
-        for n in &members {
-            self.declare_binding(n, Bind::Shadow);
-        }
-        let constant = decl.r#const || decl.declare || self.ambient > 0;
-        if constant {
-            self.constant_context += 1;
-        }
-        for m in &decl.body.members {
-            if let Some(init) = &m.initializer {
-                self.walk_expr(init, true);
-            }
-        }
-        if constant {
-            self.constant_context -= 1;
-        }
-        self.scopes.pop();
     }
 
     fn walk_declaration(&mut self, decl: &Declaration<'a>) {
@@ -1847,34 +1691,7 @@ impl<'a> P<'a> {
                 }
                 self.walk_class(c);
             }
-            // Mirror of the JS `TSModuleDeclaration` arm: the enclosing body bound
-            // the outermost name (`enter_body`); inside, every segment of `A.B`
-            // and every export of a same-named declaration is in scope.
-            Declaration::TSNamespaceDeclaration(ns) => {
-                let mut pre = Vec::new();
-                let mut inner = &ns.body;
-                while let TSNamespaceDeclarationBody::TSNamespaceDeclaration(n) = inner {
-                    pre.push(n.id.name.to_string());
-                    inner = &n.body;
-                }
-                pre.push(ns.id.name.to_string());
-                if let Some(m) = self.merged_stack.last().and_then(|m| m.get(&format!("n:{}", ns.id.name))) {
-                    pre.extend(m.iter().cloned());
-                }
-                self.walk_module_block(&namespace_block(ns).body, ns.declare, pre);
-            }
-            Declaration::TSGlobalDeclaration(g) => {
-                self.walk_module_block(&g.body.body, g.declare, vec!["global".to_string()])
-            }
-            Declaration::TSExternalModuleDeclaration(m) => {
-                if let Some(b) = &m.body {
-                    self.walk_module_block(&b.body, m.declare, Vec::new());
-                }
-            }
-            Declaration::TSEnumDeclaration(e) => self.walk_enum(e),
-            Declaration::TSTypeAliasDeclaration(_)
-            | Declaration::TSInterfaceDeclaration(_)
-            | Declaration::TSImportEqualsDeclaration(_) => {}
+            _ => {}
         }
     }
 
@@ -1929,7 +1746,7 @@ impl<'a> P<'a> {
         }
         for el in &cls.body.body {
             match el {
-                ClassElement::StaticBlock(b) => self.walk_body(&b.body, true, Vec::new()),
+                ClassElement::StaticBlock(b) => self.walk_body(&b.body, true),
                 ClassElement::MethodDefinition(m) => {
                     self.walk_decorators(&m.decorators);
                     if m.computed {
@@ -2382,9 +2199,7 @@ impl<'a> P<'a> {
                     self.walk_jsx_child(c);
                 }
             }
-            // An expression kind without an arm: generic descent (mirror of JS
-            // `walkChildren`), so a read inside it is still rewritten.
-            _ => oxc_ast_visit::walk::walk_expression(&mut Fallback { p: self }, node),
+            _ => {}
         }
     }
 
@@ -3358,10 +3173,8 @@ pub fn transform_plain(
         saved_track: Vec::new(),
         read_override: None,
         read_override_depth: -1,
-        constant_context: 0,
-        ambient: 0,
         rewrites: 0,
-        merged_stack: Vec::new(),
+        rendered_bytes: 0,
         destructure_seq: 0,
         split_props_used: false,
         split_props_name: if module_scope_names.contains("__plainSplitProps") {
@@ -3440,11 +3253,13 @@ pub fn transform_plain(
     }
 
     let warnings = std::mem::take(&mut p.warnings);
+    let rendered_bytes = p.rendered_bytes;
     let (out, map_mappings) = p.ms.build(&code);
     Some(PlainResult {
         code: out,
         warnings,
         map_mappings,
+        rendered_bytes,
     })
 }
 
