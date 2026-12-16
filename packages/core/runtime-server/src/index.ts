@@ -21,6 +21,9 @@ import {
   _childText,
   _isVNodeLike,
   _requestIdFrame,
+  _serverFallback,
+  ERROR_BOUNDARY_RENDER,
+  type ErrorBoundaryRender,
   isSafeImageDataUri,
   getContextStackLength,
   runWithHooks,
@@ -301,8 +304,6 @@ interface StreamCtx {
   pending: Promise<void>[]
   nextId: () => number
   mainEnqueue: (s: string) => void
-  /** Depth counter — non-zero when rendering inside a Suspense child resolution. */
-  suspenseDepth: number
   /**
    * Abort signal fired when EITHER the upstream caller's signal aborts
    * OR the stream consumer (`ReadableStream.cancel()`) closes. Boundary
@@ -325,6 +326,13 @@ interface StreamCtx {
   flush: () => void
   /** Write `RenderToStreamOptions.interleave()` here, at the top level of the output. */
   interleave: () => void
+  /**
+   * Whether the swap helper (`__NS`) was written, and the subtree it was
+   * written in: it goes out with the first boundary, and again with the next
+   * one when that subtree left the document (an `<ErrorBoundary>` dropped what
+   * its children rendered, the helper with it).
+   */
+  swapHelper: { written: boolean; scope: PositionScope | undefined }
 }
 
 /** Flush the active stream's batched output before a real wait. No-op outside a stream. */
@@ -333,6 +341,15 @@ function flushStream(): void {
 }
 
 const _streamCtxAls = new AsyncLocalStorage<StreamCtx>()
+
+// True while the stream renders a subtree whose errors something above it
+// catches: a late Suspense boundary's children (the fallback stays) or an
+// `<ErrorBoundary>`'s children (its fallback renders). A component that throws
+// there rethrows; anywhere else the stream swallows it (`<!--pyreon-error-->`)
+// and goes on. Async-context state, not a counter on the stream: a late
+// boundary's resolution runs concurrently with the shell, and a shared counter
+// made a shell component's error escape while any boundary was resolving.
+const _catchAls = new AsyncLocalStorage<boolean>()
 
 // ─── Buffer frames ────────────────────────────────────────────────────────────
 // Streamed HTML can be held back from the document for a while: a `<For>` row is
@@ -1352,12 +1369,12 @@ export function renderToStream(
         pending: [],
         nextId: () => bid++,
         mainEnqueue: enqueue,
-        suspenseDepth: 0,
         signal,
         suspenseTimeoutMs,
         nonceAttr,
         flush,
         interleave,
+        swapHelper: { written: false, scope: undefined },
       }
       // One shared abort-promise — registered ONCE, resolved on signal
       // abort. Racing each pending batch against this lets the drain
@@ -1568,6 +1585,9 @@ async function streamComponentNode(vnode: VNode, enqueue: (s: string) => void): 
     return false
   }
   let single = false
+  // An async component's range is open (`<!--$pas-->` written) until its
+  // output has streamed: a failure inside it closes the range after the marker.
+  let asyncOpen = false
   _count('runtime-server.component')
   // Snapshot the context stack BEFORE the component renders so we can pop frames
   // pushed via `provide()` after children stream. We do NOT run user unmount hooks
@@ -1594,10 +1614,12 @@ async function streamComponentNode(vnode: VNode, enqueue: (s: string) => void): 
     // hydrate walker matches the nearest unclosed start.
     if (output instanceof Promise) {
       enqueue('<!--$pas-->')
+      asyncOpen = true
       flushStream()
       const resolved = await output
       if (resolved !== null) await streamNode(resolved, enqueue)
       enqueue('<!--$pae-->')
+      asyncOpen = false
     } else if (output !== null) {
       const t = typeof output === 'object' ? (output as VNode).type : undefined
       if (typeof t === 'function' && t !== Suspense) {
@@ -1609,16 +1631,15 @@ async function streamComponentNode(vnode: VNode, enqueue: (s: string) => void): 
       }
     }
   } catch (err) {
+    // Inside a late Suspense boundary's children or an `<ErrorBoundary>`'s,
+    // re-throw so that boundary handles (and reports) it. Anywhere else,
+    // swallow the error and emit a marker so the stream can continue.
+    if (_catchAls.getStore() === true) throw err
     if (process.env.NODE_ENV !== 'production') {
       const name = (vnode.type as ComponentFn).name || 'Anonymous'
       console.error(`[Pyreon SSR] Error rendering <${name}>:`, err)
     }
-    // Inside a Suspense child resolution, re-throw so the boundary can catch and
-    // suppress the swap (fallback stays visible). Outside Suspense, swallow the
-    // error and emit a marker so the stream can continue.
-    const ctx = _streamCtxAls.getStore()
-    if (ctx && ctx.suspenseDepth > 0) throw err
-    enqueue('<!--pyreon-error-->')
+    enqueue(asyncOpen ? '<!--pyreon-error--><!--$pae-->' : '<!--pyreon-error-->')
     single = false
   } finally {
     trimContextStack(stackLenBefore)
@@ -1709,6 +1730,8 @@ async function streamNode(
   enqueue: (s: string) => void,
 ): Promise<void> {
   if (typeof node === 'function') {
+    const boundary = (node as BoundaryAccessor)[ERROR_BOUNDARY_RENDER]
+    if (boundary !== undefined) return streamErrorBoundary(boundary, enqueue)
     // Range markers around accessor output — see renderNode's fn arm.
     enqueue('<!--$-->')
     await streamNode((node as () => VNodeChild)(), enqueue)
@@ -1805,6 +1828,141 @@ async function streamPart(p: unknown, enqueue: (s: string) => void): Promise<voi
   enqueue(holeToString(p))
 }
 
+// ─── <ErrorBoundary> ──────────────────────────────────────────────────────────
+// In a browser a boundary recovers through its reactive accessor: a child's
+// throw sets its error signal and the accessor re-renders as the fallback. A
+// server render runs no effects, so the renderer drives the boundary itself
+// (`ErrorBoundaryRender` on the accessor): it renders the children, and when
+// they throw an error the boundary takes, it throws away what they rendered
+// and renders the fallback in their place. The range keeps the accessor's
+// `<!--$-->…<!--/$-->` markers; a fallback's range opens with a marker comment
+// (`_serverFallback`) so hydration adopts it instead of re-running the
+// children. An error the boundary does not take (`redirect()`, `notFound()`
+// outside a `NotFoundBoundary`, a throw from the fallback itself) goes on up,
+// to an outer boundary or out of the render.
+
+type BoundaryAccessor = { [ERROR_BOUNDARY_RENDER]?: ErrorBoundaryRender }
+
+/**
+ * One render of a boundary's children, and what to undo when they fail: the
+ * `provide()` frames a throwing component left on the request's context stack,
+ * and everything they registered by render position (`useHead()`), which
+ * leaves the document with them (their scope turns dead). The children render
+ * under the boundary's slot `[...slot, 0]`, a fallback under `[...slot, 1]`.
+ */
+class BoundaryAttempt {
+  private readonly stackLen = getContextStackLength()
+  private readonly req = _contextAls.getStore()
+  private readonly outer = this.req?.position
+  private readonly slot = this.req === undefined ? undefined : takePosition(this.req)
+  private readonly content: PositionScope = { dead: false, fallback: false, parent: this.outer?.scope }
+
+  constructor() {
+    this.enter(0, this.content)
+  }
+
+  private enter(index: number, scope: PositionScope | undefined): void {
+    if (this.req !== undefined && this.slot !== undefined) {
+      this.req.position = { path: [...this.slot, index], next: 0, scope }
+    }
+  }
+
+  /** Back to the position the boundary itself renders at. */
+  leave(): void {
+    if (this.req !== undefined && this.outer !== undefined) this.req.position = this.outer
+  }
+
+  /**
+   * The children threw `err`. Undo what they left, then hand `err` to the
+   * boundary: rethrows it when the boundary does not take it, else returns the
+   * opening of the fallback's range and positions the fallback's render.
+   */
+  fail(boundary: ErrorBoundaryRender, err: unknown): string {
+    trimContextStack(this.stackLen)
+    this.content.dead = true
+    this.leave()
+    const { shown, marker } = _serverFallback(err)
+    if (!boundary.take(err, shown)) throw err
+    if (process.env.NODE_ENV !== 'production') {
+      console.error('[Pyreon SSR] <ErrorBoundary> caught an error; its fallback was rendered in its place:', err)
+    }
+    this.enter(1, this.outer?.scope)
+
+    return `<!--$--><!--${marker}-->`
+  }
+}
+
+/** String mode: the children, or the fallback when they throw an error the boundary takes. */
+function renderErrorBoundary(boundary: ErrorBoundaryRender): MaybeAsync {
+  const attempt = new BoundaryAttempt()
+  const done = (open: string, html: string): string => {
+    attempt.leave()
+    return `${open}${html}<!--/$-->`
+  }
+  const failed = (err: unknown): never => {
+    attempt.leave()
+    throw err
+  }
+  const recover = (err: unknown): MaybeAsync => {
+    const open = attempt.fail(boundary, err)
+    let r: MaybeAsync
+    try {
+      r = renderNode(boundary.fallback())
+    } catch (fallbackErr) {
+      return failed(fallbackErr)
+    }
+
+    return typeof r === 'string' ? done(open, r) : r.then((html) => done(open, html), failed)
+  }
+  let r: MaybeAsync
+  try {
+    r = renderNode(boundary.children())
+  } catch (err) {
+    return recover(err)
+  }
+
+  return typeof r === 'string' ? done('<!--$-->', r) : r.then((html) => done('<!--$-->', html), recover)
+}
+
+/**
+ * Stream mode. The children stream into a buffer that reaches the output only
+ * once they have finished, so nothing of a failed attempt was ever sent, even
+ * when the shell flushed while they rendered (an awaited async child). A
+ * `<Suspense>` inside them is placed in that buffer (a buffer frame) and never
+ * swaps when the attempt fails. A late Suspense boundary's own error keeps its
+ * fallback, as everywhere: the boundary around it has already been written.
+ */
+async function streamErrorBoundary(boundary: ErrorBoundaryRender, enqueue: (s: string) => void): Promise<void> {
+  const attempt = new BoundaryAttempt()
+  const frame = openBufferFrame(_bufferFrameAls.getStore())
+  let buf = ''
+  let open: string
+  try {
+    await _catchAls.run(true, () =>
+      _bufferFrameAls.run(frame, () =>
+        streamNode(boundary.children(), (chunk) => {
+          buf += chunk
+        }),
+      ),
+    )
+    attempt.leave()
+    enqueue(`<!--$-->${buf}<!--/$-->`)
+
+    return
+  } catch (err) {
+    open = attempt.fail(boundary, err)
+  } finally {
+    frame.release()
+  }
+  try {
+    enqueue(open)
+    await streamNode(boundary.fallback(), enqueue)
+    enqueue('<!--/$-->')
+  } finally {
+    attempt.leave()
+  }
+}
+
 // Inline swap helper emitted once per stream, before the first <template>
 const SUSPENSE_SWAP_BODY =
   'function __NS(s,t){var e=document.getElementById(s),l=document.getElementById(t);' +
@@ -1882,12 +2040,22 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
   // put an empty `<div>` OUTSIDE a buffered `<For>` row and an outer boundary's
   // template, with the fallback inside, so the swap landed beside the row.
   const placedIn = _bufferFrameAls.getStore()
-  if (id === 0) enqueue(`<script${nonceAttr}>${SUSPENSE_SWAP_BODY}</script>`)
 
   // `?? newRequestCtx()` is defensive — the streaming pipeline always runs
   // inside an active `_contextAls` run, so `getStore()` is defined here.
   /* v8 ignore next */
   const req = _contextAls.getStore() ?? newRequestCtx('render', undefined, newMark())
+
+  // The subtree this boundary sits in: when it leaves the document before the
+  // children resolve (an enclosing `<ErrorBoundary>` rendered its fallback
+  // instead), the swap has no target and is not written.
+  const placedScope = req.position.scope
+  const helper = ctx.swapHelper
+  if (!helper.written || !scopeLive(helper.scope)) {
+    enqueue(`<script${nonceAttr}>${SUSPENSE_SWAP_BODY}</script>`)
+    helper.written = true
+    helper.scope = placedScope
+  }
 
   // Stream the fallback synchronously (no await on children)
   enqueue(`<div id="pyreon-s-${id}">`)
@@ -1910,13 +2078,12 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
   const suspenseTimeoutMs = ctx.suspenseTimeoutMs
 
   ctx.pending.push(
-    _contextAls.run(ctxStore, async () => {
+    _catchAls.run(true, () => _contextAls.run(ctxStore, async () => {
       // This boundary's resolved children are themselves a buffer: a boundary
       // nested inside them must wait until this template has been emitted.
       const ownFrame = openBufferFrame(undefined)
       let swapped = false
       try {
-        ctx.suspenseDepth++
         const buf: string[] = []
 
         // Race the async children against a timeout (skipped when the user opted
@@ -1976,7 +2143,7 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
         // boundary's template); a swap that runs before it lands finds nothing.
         // shell-wait-scan: boundary-only (a resolved boundary waiting for its target)
         await untilInDocument(placedIn)
-        if (ctx.signal?.aborted) return
+        if (ctx.signal?.aborted || !scopeLive(placedScope)) return
 
         // Flush styler CSS collected while resolving this boundary — emit the
         // `<style>` BEFORE the `<template>` so the rules apply before `__NS`
@@ -2019,13 +2186,12 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
           ctx.interleave()
           ctx.flush()
         }
-        ctx.suspenseDepth--
         // On every exit — resolved, timed out, aborted or failed — so a boundary
         // nested in this one never waits forever (its swap then simply finds no
         // target, which is the right outcome when this one never swapped).
         ownFrame.release()
       }
-    }),
+    })),
   )
 }
 
@@ -2114,6 +2280,8 @@ function renderNode(node: VNodeChild | (() => VNodeChild)): MaybeAsync {
   // a marked range adjacent to an unmarked one reintroduces the same gaps.
   // The analogue is Solid's `<!--$-->`.
   if (typeof node === 'function') {
+    const boundary = (node as BoundaryAccessor)[ERROR_BOUNDARY_RENDER]
+    if (boundary !== undefined) return renderErrorBoundary(boundary)
     const inner = renderNode((node as () => VNodeChild)())
     if (typeof inner === 'string') return `<!--$-->${inner}<!--/$-->`
     return inner.then((s) => `<!--$-->${s}<!--/$-->`)

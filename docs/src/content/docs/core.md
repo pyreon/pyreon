@@ -1521,6 +1521,19 @@ function App() {
 
 Inner boundaries catch errors first. If an inner boundary is already in an error state (it has already caught one error), the error propagates to the next outer boundary.
 
+#### What a boundary does not catch: `redirect()` and `notFound()`
+
+`redirect()` and `notFound()` from `@pyreon/router` are flow control, not errors, so an `ErrorBoundary` passes them on to the boundary outside it. A `notFound()` thrown by a component reaches the nearest `NotFoundBoundary` even through plain error boundaries between the two. A `redirect()` thrown while a component renders on the server is answered as a redirect (string mode; in stream mode the response has already started, so throw it from a loader).
+
+#### Server rendering
+
+A boundary also works while the server renders (`renderToString`, `renderToStream`, and so every SSR, ISR and SSG page). When a descendant throws, the server renders the boundary's fallback in its place: the response keeps its status (200), the rest of the page is unchanged, and the error is reported through `registerErrorHandler` (and logged in development).
+
+- Nothing of the failed children reaches the HTML. In stream mode the boundary's children are held back until they have finished rendering, so an async child that fails after the shell was sent still leaves no partial markup; what streams progressively inside a boundary is its `<Suspense>` boundaries, which are placed in that held-back part and only swap in when the boundary's content reaches the document. What the failed children registered with `useHead()` or `provide()` is dropped with them.
+- In production the fallback receives a generic `Error` (*"[Pyreon] This part of the page failed to render on the server…"*), never the thrown one, so no error detail reaches the HTML. In development it receives the thrown error.
+- Hydration keeps the server's fallback. The server marks the boundary, and in the browser it starts in its error state with the same error value (the generic one in production, an `Error` with the same name and message in development), so it adopts the fallback's nodes without a mismatch and does not run the failed children again. Its `reset()` renders the children in the browser.
+- A late `<Suspense>` boundary (stream mode) whose children throw after the shell was sent keeps its own fallback: the error boundary around it was already written. In the browser the children render again during hydration, and the error boundary takes the error there if they throw again.
+
 #### Microtask-deferred error.set
 
 When the boundary catches an error, the internal `error.set(err)` call is deferred to a microtask via the batch system's two-tier flush. This is what makes the boundary safely usable even when the error fires inside the same effect run that mounted the throwing child — the next pass of the flush sees the error signal change and mounts the fallback. No synchronous `handling` flag, no `queueMicrotask` workaround — both were removed when the structural fix in `packages/core/reactivity/src/batch.ts` landed (PR #381 + #433). See `.agents/rules/anti-patterns.md` → "Re-entrant signal write inside the same effect's batch flush".

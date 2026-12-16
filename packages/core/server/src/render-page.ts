@@ -280,7 +280,19 @@ export async function renderPage(
       = typeof rawNonce === 'string' && rawNonce ? rawNonce.replace(/["'<>\s]/g, '') : undefined
     const nonceAttr = cspNonce ? ` nonce="${cspNonce}"` : ''
 
-    const { html: appHtml, head: renderedHead, htmlAttrs, bodyAttrs } = await renderWithHead(app, { nonce: cspNonce })
+    let rendered: Awaited<ReturnType<typeof renderWithHead>>
+    try {
+      rendered = await renderWithHead(app, { nonce: cspNonce })
+    } catch (err) {
+      // A `redirect()` thrown by a component while it renders (no
+      // `<ErrorBoundary>` takes one) is answered like a loader's.
+      const info = getRedirectInfo(err)
+      if (info) {
+        return { kind: 'redirect' as const, from: path, to: safeRedirectLocation(info.url), status: info.status }
+      }
+      throw err
+    }
+    const { html: appHtml, head: renderedHead, htmlAttrs, bodyAttrs } = rendered
     // An islands-only page is static HTML plus its islands: the browser never
     // starts the app on it. Mark it (the client entry reads the marker before
     // loading anything) and leave out what only a hydrating app reads.

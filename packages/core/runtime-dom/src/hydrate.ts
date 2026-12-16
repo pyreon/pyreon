@@ -26,7 +26,10 @@ import {
   useContext,
 } from '@pyreon/core'
 import {
+  _readServerFallback,
   dispatchToErrorBoundary,
+  ERROR_BOUNDARY_RENDER,
+  type ErrorBoundaryRender,
   propagateError,
   _isVNodeLike,
   _setSuspenseHydrating,
@@ -760,6 +763,24 @@ function bindOwnedText(child: () => VNodeChild, text: Text, parentNode: Node): C
 }
 
 /** Hydrate a reactive accessor (function child). */
+/**
+ * An `<ErrorBoundary>` whose server render failed: the server rendered its
+ * fallback, and opened the range with a marker saying so (`_serverFallback`).
+ * The boundary starts in its error state, so its first value is the fallback
+ * and the walk adopts the server's nodes; the children that failed on the
+ * server are not run again until the fallback calls `reset()`. The marker
+ * comment is removed.
+ */
+function adoptServerFallback(boundary: ErrorBoundaryRender, open: ChildNode | null): void {
+  if (open?.nodeType !== Node.COMMENT_NODE || (open as Comment).data !== '$') return
+  const marker = open.nextSibling
+  if (marker?.nodeType !== Node.COMMENT_NODE) return
+  const shown = _readServerFallback((marker as Comment).data)
+  if (shown === null) return
+  boundary.restore(shown)
+  marker.remove()
+}
+
 function hydrateReactiveChild(
   child: () => VNodeChild,
   domNode: ChildNode | null,
@@ -767,10 +788,12 @@ function hydrateReactiveChild(
   anchor: Node | null,
   path: string,
 ): [Cleanup, ChildNode | null] {
+  domNode = skipRefused(domNode, anchor, '$')
+  const boundary = (child as { [ERROR_BOUNDARY_RENDER]?: ErrorBoundaryRender })[ERROR_BOUNDARY_RENDER]
+  if (boundary !== undefined) adoptServerFallback(boundary, domNode)
   const primed = primeAccessor(child)
   const { initial } = primed
   child = primed.acc
-  domNode = skipRefused(domNode, anchor, '$')
 
   // Range-marked accessor output: the SSR renderer wraps every function child's
   // output in `<!--$-->…<!--/$-->`, giving this accessor's EXACT DOM extent —

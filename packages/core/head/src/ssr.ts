@@ -1,7 +1,8 @@
 import type { ComponentFn, VNode } from '@pyreon/core'
 import { h, pushContext } from '@pyreon/core'
 import { renderToString } from '@pyreon/runtime-server'
-import { createHeadContext, HeadContext } from './context'
+import { _renderPosition } from '@pyreon/runtime-server/internal'
+import { HeadContext } from './context'
 import { serializeHead } from './serialize'
 
 export type { DocumentTagSite, PreparedDocumentAttrs } from './serialize'
@@ -15,6 +16,7 @@ export {
   type StreamPosition,
   type WriteDocumentAttrs,
 } from './stream'
+import { orderedHeadContext } from './stream'
 
 /**
  * Render a Pyreon app to an HTML fragment + a serialized <head> string.
@@ -56,7 +58,10 @@ export async function renderWithHead(
   app: VNode,
   options?: RenderWithHeadOptions,
 ): Promise<RenderWithHeadResult> {
-  const ctx = createHeadContext()
+  // Ranked by render position like a streamed head, so what a subtree that
+  // left the document registered does not count: the children an
+  // `<ErrorBoundary>` replaced with its fallback during the render.
+  const { ctx } = orderedHeadContext(_renderPosition)
 
   // HeadInjector runs inside renderToString's ALS scope, so pushContext reaches
   // the per-request context stack rather than the module-level fallback stack.

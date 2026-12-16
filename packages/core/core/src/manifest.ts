@@ -410,7 +410,7 @@ declare const todos: AsyncLike<{ id: number; title: string }[]>
       kind: 'component',
       signature: '<ErrorBoundary fallback={(err, reset) => VNodeChild}>{children}</ErrorBoundary>',
       summary:
-        'Catches render errors thrown by descendant components — the boundary that ENCLOSES the component in the tree (resolved through the context owner chain), never a sibling. Also receives a `<Defer>` chunk that fails to load and an async component that rejects, whenever that happens. An error thrown while the boundary already shows its fallback (the fallback threw) goes to the next boundary out. The `fallback` receives the caught error (typed `unknown`) and a `reset()` function — calling `reset()` clears the error and re-renders children. Without an ErrorBoundary, uncaught errors propagate to the nearest `registerErrorHandler` or crash the app. There is no `onCatch` prop — for logging/telemetry, log inside `fallback` or use `registerErrorHandler`.',
+        'Catches render errors thrown by descendant components — the boundary that ENCLOSES the component in the tree (resolved through the context owner chain), never a sibling. Also receives a `<Defer>` chunk that fails to load and an async component that rejects, whenever that happens. An error thrown while the boundary already shows its fallback (the fallback threw) goes to the next boundary out. `redirect()` and `notFound()` from `@pyreon/router` are flow control and pass through to the boundary outside (`NotFoundBoundary` takes `notFound()`). It also works during a SERVER render (string and stream): the fallback renders in the failed part\'s place, the response keeps 200, the rest of the page is unchanged, the error goes to `registerErrorHandler`, and nothing the failed children rendered or registered (`useHead`, `provide`) is kept; a stream holds a boundary\'s children back until they finish. In production the server fallback receives a generic `Error`, never the thrown one, so no detail reaches the HTML. Hydration adopts the server fallback (the boundary starts in its error state, no mismatch, the failed children are not re-run) and `reset()` renders the children in the browser. The `fallback` receives the caught error (typed `unknown`) and a `reset()` function — calling `reset()` clears the error and re-renders children. Without an ErrorBoundary, uncaught errors propagate to the nearest `registerErrorHandler` or crash the app. There is no `onCatch` prop — for logging/telemetry, log inside `fallback` or use `registerErrorHandler`.',
       example: `<ErrorBoundary
   fallback={(err, reset) => (
     <div>
@@ -424,6 +424,8 @@ declare const todos: AsyncLike<{ id: number; title: string }[]>
       mistakes: [
         'Passing an `onCatch` prop — it does not exist. `fallback` is the only prop (besides children); log the error inside it or via `registerErrorHandler`',
         'Reading `err.message` directly — `err` is typed `unknown`; narrow it (`err instanceof Error ? err.message : String(err)`) or `String(err)`',
+        'Branching on the error type in `fallback` for a SERVER-rendered page in production (`err instanceof AuthError`): the server fallback receives a generic `Error` there, so the thrown value never reaches the HTML. Decide such cases in a loader instead',
+        'Wrapping a `redirect()` / `notFound()` in an ErrorBoundary to catch it — they pass through; use `NotFoundBoundary` for `notFound()`, and throw `redirect()` from a loader',
       ],
       seeAlso: ['Suspense', 'registerErrorHandler'],
     },
