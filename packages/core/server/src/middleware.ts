@@ -67,7 +67,12 @@ export interface MiddlewareContext {
    * `url.pathname` instead.
    */
   path: string
-  /** Response headers — middleware can set custom headers */
+  /**
+   * Response headers. A page the server renders carries all of them; any
+   * other answer (a Response a middleware or API route returns, a redirect,
+   * an error) carries only their `Set-Cookie` values, each once, its own
+   * cookie winning for the same name, domain and path (#5176).
+   */
   headers: Headers
   /**
    * Per-request data shared between middleware and the page. The page reads a

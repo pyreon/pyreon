@@ -6,6 +6,7 @@
  * semver promise. See "What counts as public API" on the stability page.
  */
 export { _logSafe } from './log-safe'
+export { _withRequestCookies } from './request-cookies'
 export { _resetServerIslands } from './server-island'
 export {
   applyResponseHooks,

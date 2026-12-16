@@ -1,0 +1,15 @@
+---
+'@pyreon/server': patch
+'@pyreon/zero': patch
+---
+
+Cookies set while answering a request now reach the browser on every answer, not only on a rendered page (#5176). Middleware rotating a session, a loader, or a server action can set a cookie on `ctx.headers`. Before, that cookie was dropped whenever something other than the page render answered:
+
+- a gate's redirect or 401, or any Response a middleware or API route returned;
+- a loader's `throw redirect()` (a login loader lost its session) and a failed render;
+- a guard's `notFound()` and the 405;
+- the server action answer to the direct call and the enhanced `<Form>` (a sign-in action signed nobody in), and the form action's 303.
+
+Now each cookie goes out once, and a cookie the answer sets itself wins over an earlier one with the same name, domain and path. An answer that gains a cookie this way is private and keeps no shared-cache permission, and ISR does not store it.
+
+Only `Set-Cookie` is carried onto a Response that app code or a middleware returned; its other headers stay its own. The JSON answers zero builds for its own client carry the rest of the middleware's headers too: CORS, `Server-Timing`, the app's own. That covers the action answer, the data endpoint's answer, and the gate envelopes of both. Those answers are always `private, no-store` and never carry shared-cache headers or validators.

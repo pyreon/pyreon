@@ -300,7 +300,7 @@ const authMiddleware: Middleware = async (ctx) => {
 
 ### Setting headers
 
-Middleware can set response headers via `ctx.headers`. These are included in the final response:
+Middleware can set response headers via `ctx.headers`. A page the server renders carries all of them. Any other answer carries only their `Set-Cookie` values. That covers a Response a middleware or an API route returns, a gate's redirect or 401, a loader's redirect, a failed render, and the 405. The other headers of a returned Response are its own. Each cookie goes out once, and a cookie the Response sets itself wins over one with the same name, domain and path. A Response that gains a cookie this way becomes private (no shared-cache permission) and is never stored by ISR. With `@pyreon/zero`, the JSON answers the framework builds for its own client also carry the other middleware headers, such as CORS and `Server-Timing`: the data endpoint's answer and the action answer, with their gate envelopes.
 
 ```ts
 const cacheMiddleware: Middleware = (ctx) => {
