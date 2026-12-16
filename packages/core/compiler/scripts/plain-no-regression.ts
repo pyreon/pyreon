@@ -34,7 +34,13 @@
  * container × every read and write shape, judged by the prop oracle
  * (`propProblems`: replaced by `props` reads where safe, kept as written
  * where written, re-declared or named in an enum initializer, never a
- * reference to a removed binding).
+ * reference to a removed binding). Plus the liveness inputs (`livenessInputs`:
+ * a prop read inside a callback / closure / method parameter, a block, catch
+ * or for-of binding, a nested function's `var`, named like another prop, the
+ * state, the prop or `props`; defaults that read other props). For every
+ * props input, where the base reads the prop live and correctly this tree
+ * must too (not kept, no fewer `props.<key>` reads, the same `return () =>`
+ * tail wrappers); a violation is a regression, counted on its own line.
  *
  * Also: every input through the full `transformJSX` pipeline on both backends
  * (pre-pass + JSX transform), each outcome reported as ok / backends differ /
@@ -63,6 +69,7 @@ import {
   NAMESPACE_BINDINGS,
   PRELUDE,
   PROP_BINDINGS,
+  livenessInputs,
   PROPS_PRELUDE,
   propProblems,
   resolvePropUses,
@@ -154,6 +161,7 @@ for (const mode of Object.keys(MODES)) writeTally[mode] = { JS: newTally(), Rust
 const files = { accepted: 0, skipped: 0 }
 /** Full-pipeline outcome of one build: the same output on both backends that parses, or why not. */
 type PipelineOutcome = 'ok' | 'backends differ' | 'throws' | 'output does not parse'
+
 const pipeline = {
   cases: 0,
   sourceInvalid: 0,
@@ -161,6 +169,7 @@ const pipeline = {
   head: new Map<PipelineOutcome, number>(),
   divergences: [] as string[],
 }
+
 /** The props class (no mode: the props rewrite does not depend on imported state), per backend. */
 const propTally: Record<string, Tally> = { JS: newTally(), Rust: newTally() }
 let invalid = 0
@@ -238,32 +247,57 @@ function checkPipeline({ mode, label, src, known }: Input): void {
   if (b === 'ok' && h !== 'ok') pipeline.divergences.push(`${mode} | ${label}: ${h}`)
 }
 
-/** A destructured-prop input: base vs this tree by the prop oracle, per backend. */
-function checkProp(label: string, binding: string, src: string, file: string): void {
+/** Liveness regressions per backend: the base read the prop live and correctly, this tree does not. */
+const livenessLost: Record<string, string[]> = { JS: [], Rust: [] }
+
+/** An output's verdict: correct by the prop oracle, and how it reads the prop. */
+type PropVerdict = { ok: boolean; live: boolean; propsReads: number; wrappers: number }
+
+/**
+ * A destructured-prop input: base vs this tree by the prop oracle, per backend.
+ * Liveness too: where the base is correct and reads the prop live (pattern
+ * replaced), this tree must as well — not kept, no fewer \`props.<key>\`
+ * reads, the same reactive tail wrappers (\`return () =>\`). The value
+ * oracle alone passes a pattern kept for no reason.
+ */
+function checkProp(label: string, binding: string, src: string, file: string, allowKeep = false): void {
   const key = binding === 'prop: renamed' ? 'total' : binding === 'prop: nested' ? 'data.count' : 'count'
   const input = resolvePropUses(src, 'count', key, file)
   if (input.invalid !== null) {
     invalid++
     return
   }
-  const verdicts = new Map<string | null, boolean>()
-  const passes = (out: string | null): boolean => {
+  const verdicts = new Map<string | null, PropVerdict>()
+  const verdict = (out: string | null): PropVerdict => {
     if (!verdicts.has(out)) {
       const output = out !== null && parses(out, file) ? resolvePropUses(out, 'count', key, file) : null
-      verdicts.set(out, output !== null && output.invalid === null && propProblems(input, output, src).length === 0)
+      const ok = output !== null && output.invalid === null && propProblems(input, output, src, allowKeep).length === 0
+      verdicts.set(out, {
+        ok,
+        live: output !== null && !output.kept,
+        propsReads: output?.propsReads ?? 0,
+        wrappers: out === null ? 0 : (out.match(/return \(\) =>/g) ?? []).length,
+      })
     }
 
     return verdicts.get(out)!
   }
   for (const [backend, { base, head }] of Object.entries(backends)) {
     const t = propTally[backend]!
-    const bOk = passes(base(src, file, null))
-    const hOk = passes(head(src, file, null))
+    const b = verdict(base(src, file, null))
+    const h = verdict(head(src, file, null))
     t.cases++
-    if (bOk) t.baseAgrees++
-    if (hOk) t.headAgrees++
-    if (bOk && !hOk) t.regressions.push(`${label} [${file}]`)
-    if (!bOk && hOk) t.improved++
+    if (b.ok) t.baseAgrees++
+    if (h.ok) t.headAgrees++
+    if (b.ok && !h.ok) t.regressions.push(`${label} [${file}]`)
+    if (!b.ok && h.ok) t.improved++
+    // A liveness input built to re-bind a free name of the pasted text
+    // (\`allowKeep\`): the base's live output reads the inner binding there,
+    // which the prop oracle (it tracks the prop's own name) cannot see — not
+    // a correct baseline.
+    if (b.ok && b.live && !allowKeep && (!h.live || h.propsReads < b.propsReads || h.wrappers !== b.wrappers)) {
+      livenessLost[backend]!.push(`${label} [${file}]`)
+    }
   }
   if (file === 'c.tsx') checkPipeline({ mode: 'props', label, src, known: null })
 }
@@ -334,6 +368,8 @@ for (const [binding, wrapper] of Object.entries(PROP_BINDINGS)) {
   }
   for (const [shape, head] of Object.entries(FOR_WRITES)) checkProp(`for head | ${binding} | ${shape}`, binding, PROPS_PRELUDE + wrapper.replace('@C@', head), 'c.tsx')
 }
+
+for (const { label, src, keep } of livenessInputs()) checkProp(label, 'prop: plain', src, 'c.tsx', keep)
 
 for (const [mode, { prelude, known }] of Object.entries(MODES)) {
   const withEffect = prelude.replace("import { state } from '@pyreon/core/plain'", "import { state, effect } from '@pyreon/core/plain'")
@@ -440,13 +476,19 @@ for (const [backend, t] of Object.entries(propTally)) {
   for (const [k, n] of [...classes].sort((a, b) => b[1] - a[1])) console.log(`  regressed class: ${k} — ${n}`)
   for (const r of t.regressions.slice(0, 40)) console.log(`  REGRESSION ${r}`)
   if (t.regressions.length > 0) failed = true
+  const lost = livenessLost[backend]!
+  console.log(`props liveness · ${backend}: ${lost.length} input(s) the base reads live and correctly that this tree does not`)
+  for (const r of lost.slice(0, 40)) console.log(`  LIVENESS LOST ${r}`)
+  if (lost.length > 0) failed = true
 }
 
 const outcomes = (m: Map<PipelineOutcome, number>): string =>
   (['ok', 'backends differ', 'throws', 'output does not parse'] as const).map((k) => `${k} ${m.get(k) ?? 0}`).join(', ')
+
 console.log(
   `full pipeline (pre-pass + JSX, both backends): ${pipeline.cases} inputs (${pipeline.sourceInvalid} more skipped: the source itself does not parse)`,
 )
+
 console.log(`  base:      ${outcomes(pipeline.base)}`)
 console.log(`  this tree: ${outcomes(pipeline.head)}`)
 console.log(`  ok on base, not on this tree: ${pipeline.divergences.length}`)

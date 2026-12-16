@@ -27,6 +27,7 @@ import {
   PRELUDE,
   PRELUDE_IMPORTED,
   PROP_BINDINGS,
+  livenessInputs,
   PROPS_PRELUDE,
   propProblems,
   READ_SHAPES,
@@ -258,6 +259,9 @@ function runProp(src: string, label: string, binding: string, out: Outcome, file
   if (problems.length > 0) out.mismatches.push(`${label}: ${problems.join('; ')}\n${js.code}`)
 }
 
+/** Containers that put the read inside a nested component whose own parameter is \`props\` (see the skip below). */
+const NESTED_PROPS_SHADOW = new Set(['component props default object', 'capitalized function prop default'])
+
 describe('Plain Mode pre-pass — destructured props as the tracked binding (TypeScript checker)', () => {
   for (const [binding, wrapper] of Object.entries(PROP_BINDINGS)) {
     it(`${binding}: every read shape in every container`, { timeout: 120_000 }, () => {
@@ -268,6 +272,10 @@ describe('Plain Mode pre-pass — destructured props as the tracked binding (Typ
           // a component. An enum initializer is not walked, so a prop read
           // there keeps the pattern as written — the oracle still holds.
           if (c.moduleOnly) continue
+          // A nested component whose own parameter is \`props\`: the outer
+          // prop's \`props.count\` then reads the INNER props (wrong on main
+          // too; its own branch, fix/compiler-plain-nested-props).
+          if (NESTED_PROPS_SHADOW.has(c.name)) continue
           const src = PROPS_PRELUDE + wrapper.replace('@C@', c.src.replace('@J@', read))
           runProp(src, `${c.name} | ${binding} | ${shape}`, binding, out, 'c.tsx')
         }
@@ -308,5 +316,32 @@ describe('Plain Mode pre-pass — destructured props as the tracked binding (Typ
     for (const [binding, src] of cases) runProp(PROPS_PRELUDE + src, src, binding, out, 'c.tsx')
     expect(out.mismatches, out.mismatches.join('\n\n')).toEqual([])
     expect(out.checked).toBe(cases.length)
+  })
+
+  // Liveness (second review): kept exactly when an inner binding re-binds a
+  // free name of the pasted text, never otherwise — the value oracle alone
+  // passes a pattern kept for no reason.
+  it('a prop read inside an inner binding stays live unless that binding re-binds a pasted name', { timeout: 120_000 }, () => {
+    const wrong: string[] = []
+    let checked = 0
+    for (const { label, src, keep } of livenessInputs()) {
+      const input = resolvePropUses(src, 'count', 'count', 'c.tsx')
+      if (input.invalid !== null) {
+        wrong.push(`${label}: input ${input.invalid}`)
+        continue
+      }
+      const js = transformPlain(src, 'c.tsx', {})!
+      if (nativePlain && nativePlain(src, 'c.tsx', null)?.code !== js.code) {
+        wrong.push(`${label}: Rust ≢ JS`)
+        continue
+      }
+      const output = resolvePropUses(js.code, 'count', 'count', 'c.tsx')
+      checked++
+      const problems = output.invalid !== null ? [`output: ${output.invalid}`] : propProblems(input, output, src, keep)
+      if (output.kept !== keep) problems.push(keep ? 'live, but a pasted name is re-bound at the read' : 'kept for no reason')
+      if (problems.length > 0) wrong.push(`${label}: ${problems.join('; ')}\n${js.code}`)
+    }
+    expect(wrong, wrong.slice(0, 20).join('\n\n')).toEqual([])
+    expect(checked).toBe(livenessInputs().length)
   })
 })

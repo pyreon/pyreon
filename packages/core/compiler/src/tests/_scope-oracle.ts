@@ -598,6 +598,66 @@ export const PROP_BINDINGS: Record<string, string> = {
   'prop: body form': 'export function Comp(props) {\nconst { count } = props;\n@C@\nreturn null\n}',
 }
 
+/**
+ * Liveness inputs (second review): a component whose \`count\` prop is read
+ * inside a binding of another name — a callback or closure parameter, a block
+ * binding, a catch or for-of binding, a nested function's \`var\`, a method
+ * parameter. A read is pasted as \`(props.count ?? (default))\`, so the
+ * pattern must be kept exactly when the inner binding re-binds a FREE NAME
+ * OF THAT PASTED TEXT (\`moves\`: \`props\`, and the outer names the default
+ * reads, through other props); a name the default reaches only through
+ * another prop (\`a\` in \`{ a, count = a }\`) is not one, and the prop stays live.
+ */
+export const LIVENESS_PATTERNS: Record<string, { pattern: string; moves: string[] }> = {
+  plain: { pattern: '{ count }', moves: ['props'] },
+  'default reads another prop': { pattern: '{ a, count = a }', moves: ['props'] },
+  'default reads state': { pattern: '{ count = other }', moves: ['props', 'other'] },
+  'default chain through another prop': { pattern: '{ a = other, count = a }', moves: ['props', 'other'] },
+  'default reads a prop and state': { pattern: '{ a, count = a + other }', moves: ['props', 'other'] },
+}
+
+export const LIVENESS_NAMES = ['a', 'other', 'count', 'props']
+
+/** \`@X@\` is the inner binding's name, \`@R@\` a read of \`count\` inside its scope. */
+export const LIVENESS_BINDERS: Record<string, string> = {
+  'callback parameter': 'const r1 = [1].map((@X@) => [@R@, @X@])',
+  'JSX callback parameter': 'const j = <ul>{[1].map((@X@) => <li>{@R@}{@X@}</li>)}</ul>',
+  'closure parameter': 'const f = (@X@) => [@R@, @X@]',
+  'block const': '{ const @X@ = 1; console.log(@R@, @X@) }',
+  'nested block let': 'if (other) { { let @X@ = 1; console.log(@R@, @X@) } }',
+  'catch parameter': "try { JSON.parse('x') } catch (@X@) { console.log(@R@, @X@) }",
+  'for-of const': 'for (const @X@ of [1]) console.log(@R@, @X@)',
+  'nested function var': 'function g2() { var @X@ = 1; return [@R@, @X@] }',
+  'method parameter': 'class K { m(@X@) { return [@R@, @X@] } }',
+}
+
+/**
+ * Binders that are DECLARATIONS: the props variable is chosen free of every
+ * declaration in the function (\`__props\` then), so only a parameter named
+ * \`props\` re-binds it.
+ */
+const LIVENESS_DECLARES = new Set(['block const', 'nested block let', 'for-of const', 'nested function var'])
+
+/** Every liveness input: label, source, and whether keeping the pattern is right. */
+export function livenessInputs(): Array<{ label: string; src: string; keep: boolean }> {
+  const out: Array<{ label: string; src: string; keep: boolean }> = []
+  for (const [pname, { pattern, moves }] of Object.entries(LIVENESS_PATTERNS)) {
+    for (const [bname, binder] of Object.entries(LIVENESS_BINDERS)) {
+      for (const x of LIVENESS_NAMES) {
+        const body = binder.replaceAll('@X@', x).replace('@R@', 'count')
+        out.push({
+          label: `liveness | ${pname} | ${bname} | ${x}`,
+          src: `${PROPS_PRELUDE}export function Comp(${pattern}) {\n${body}\nreturn <p>{count}</p>\n}`,
+          // The read names the inner binding when it IS \`count\`: nothing pasted there.
+          keep: x !== 'count' && moves.includes(x) && !(x === 'props' && LIVENESS_DECLARES.has(bname)),
+        })
+      }
+    }
+  }
+
+  return out
+}
+
 export interface PropUses {
   invalid: string | null
   /** The output still declares the prop (its pattern was kept as written). */
@@ -606,11 +666,11 @@ export interface PropUses {
   other: UseTally
   /** References to `name` that resolve to nothing — a removed binding. */
   unresolved: number
-  /** `props.<key>` / `__props.<key>` reads. */
+  /** `props.<key>` / `__props.<key>` reads whose `props` is the component's own parameter. */
   propsReads: number
   /**
-   * Occurrences of `name` (any identifier) inside an enum initializer, which
-   * the pre-pass does not walk; it keeps the pattern for any such name.
+   * References to the prop inside an enum initializer, which the pre-pass
+   * does not walk; it keeps the pattern for each.
    */
   inEnum: number
 }
@@ -660,14 +720,24 @@ export function resolvePropUses(code: string, name: string, key: string, file = 
   out.kept = el !== undefined
   const propSymbol = el ? checker.getSymbolAtLocation(el.name) : undefined
   for (const id of occurrences(sf, name)) {
-    if (ts.findAncestor(id, ts.isEnumMember)) out.inEnum++
     if (!isReference(id)) continue
     const symbol = symbolFor(checker, id)
+    if (symbol !== undefined && symbol === propSymbol && ts.findAncestor(id, ts.isEnumMember)) out.inEnum++
     if (symbol === undefined) out.unresolved++
     else (symbol === propSymbol ? out.prop : out.other)[useOf(id)]++
   }
+  // A \`props.<key>\` read counts only where \`props\` IS the component's own
+  // parameter (a closure parameter named \`props\` makes the same text read
+  // something else).
+  const comp = sf.statements.find((st): st is ts.FunctionDeclaration => ts.isFunctionDeclaration(st) && st.name?.text === 'Comp')
+  const p0 = comp?.parameters[0]?.name
+  const paramSymbol = p0 && ts.isIdentifier(p0) ? checker.getSymbolAtLocation(p0) : undefined
   const visit = (n: ts.Node): void => {
-    if (ts.isPropertyAccessExpression(n) && n.getText(sf).replace(/^_*props\./, '') === key && /^_*props\./.test(n.getText(sf))) out.propsReads++
+    if (ts.isPropertyAccessExpression(n) && n.getText(sf).replace(/^_*props\./, '') === key && /^_*props\./.test(n.getText(sf))) {
+      let root: ts.Expression = n
+      while (ts.isPropertyAccessExpression(root)) root = root.expression
+      if (paramSymbol !== undefined && checker.getSymbolAtLocation(root) === paramSymbol) out.propsReads++
+    }
     ts.forEachChild(n, visit)
   }
   visit(sf)
@@ -683,15 +753,15 @@ export function resolvePropUses(code: string, name: string, key: string, file = 
  * uses are exactly as written;
  * every other binding of the name is untouched either way.
  */
-export function propProblems(input: PropUses, output: PropUses, src: string): string[] {
+export function propProblems(input: PropUses, output: PropUses, src: string, allowKeep = false): string[] {
   const problems: string[] = []
   const show = (t: UseTally): string => JSON.stringify(t)
   if (output.unresolved !== input.unresolved) problems.push(`${output.unresolved - input.unresolved} reference(s) to a removed binding`)
   if (show(output.other) !== show(input.other)) problems.push(`another binding's uses changed: ${show(input.other)} → ${show(output.other)}`)
   const writes = input.prop.write + input.prop['for-write']
-  const mayKeep = writes > 0 || /\bvar\s+count\b/.test(src) || input.inEnum > 0
+  const mayKeep = writes > 0 || /\bvar\s+count\b/.test(src) || input.inEnum > 0 || allowKeep
   if (output.kept) {
-    if (!mayKeep) problems.push('kept as written with no write, no var of the name and no use in an enum initializer')
+    if (!mayKeep) problems.push('kept as written with no write, no var of the name, no use in an enum initializer and no re-bound pasted name')
     if (show(output.prop) !== show(input.prop)) problems.push(`kept, but its uses changed: ${show(input.prop)} → ${show(output.prop)}`)
   } else {
     if (writes > 0) problems.push('a written prop was replaced by props reads')

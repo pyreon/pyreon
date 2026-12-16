@@ -87,6 +87,11 @@ const SHAPES: Array<[string, number, string]> = [
   ['a prop read in a local enum initializer', 0, `function Comp({ a }) { enum E { A = a } return E.A }\n__o.v = Comp({ a: 3 })`],
   ['the rest is written', 0, `function Comp({ a, ...rest }) { rest = { b: 9 }; return [a, rest.b] }\n__o.v = Comp({ a: 1, b: 2 })`],
   ['the rest is written by destructuring', 0, `function Comp({ a, ...rest }) { [rest] = [{ b: 8 }]; return [a, rest.b] }\n__o.v = Comp({ a: 1, b: 2 })`],
+  // a default pasted where its free names mean something else (second review, T1 / T2)
+  ['default chain reads state, callback param of that name', 3, `function Comp({ a = count, b = a }) { return [1].map((count) => b) }\n__o.v = Comp({})`],
+  ['default chain reads state, body var of that name', 3, `function Comp({ a = count, b = a }) { var count = 5; return b }\n__o.v = Comp({})`],
+  ['a prop read where a closure binds props', 0, `function Comp({ a }) { const f = (props) => a; return f({ a: 'inner' }) }\n__o.v = Comp({ a: 'outer' })`],
+  ['a defaulted prop read where a closure binds props', 0, `function Comp({ a = 'd' }) { const f = (props) => a; return f({ a: 'inner' }) }\n__o.v = Comp({})`],
   // controls: no collision, rewritten to props reads as before
   ['plain props', 0, `function Comp({ a, b = 'd' }) { return a + b }\n__o.v = Comp({ a: 'x' })`],
   ['default reads state', 5, `function Comp({ a = count }) { return a }\n__o.v = Comp({})`],
@@ -111,6 +116,77 @@ describe('Plain Mode props — the output computes what the source does', () => 
       }
     })
   }
+
+  // The names that matter are the free names of the default AS PASTED: a prop
+  // a default reads contributes \`props\` and its own default's names, not its
+  // local name. These stay live (second review, A1 / A16 — live on main).
+  const LIVE: Array<[string, string, string]> = [
+    [
+      'A1: a default reads another prop, a callback param reuses that prop name',
+      `export function C({ a, b = a }) { return <ul>{[1, 2].map((a) => <li>{b}{a}</li>)}</ul> }`,
+      '<li>{(props.b ?? (props.a))}{a}</li>',
+    ],
+    [
+      'A16: a default reads another prop, read in a block that declares that name',
+      `export function C({ a, b = a }) { if (b) { const a = 1; return <p>{b}{a}</p> } return <p>{b}</p> }`,
+      '<p>{(props.b ?? (props.a))}{a}</p>',
+    ],
+    [
+      'an enum initializer names a function like the prop, but does not read the prop',
+      `export function C({ a }) { enum E { A = String(function a() { return 1 }).length } return <p>{a}{E.A}</p> }`,
+      '<p>{props.a}{E.A}</p>',
+    ],
+    [
+      'a chain of defaults reads state through another prop',
+      `export function C({ a = count, b = a }) { return <p>{b}</p> }`,
+      '<p>{(props.b ?? ((props.a ?? (count()))))}</p>',
+    ],
+  ]
+  for (const [label, body, live] of LIVE) {
+    it(`stays live — ${label}`, () => {
+      const js = transformPlain(plain(0, body), 'c.tsx')!
+      expect(js.code).toContain(live)
+      expect(js.warnings).toEqual([])
+      if (nativePlain) expect(nativePlain(plain(0, body), 'c.tsx', null)?.code).toBe(js.code)
+    })
+  }
+
+  it('T1 / T2 in JSX: a chain whose state name is re-bound at the read site is kept, naming that binding', () => {
+    for (const body of [
+      `export function C({ a = count, b = a }) { return <ul>{[1].map((count) => <li>{b}</li>)}</ul> }`,
+      `export function C({ a = count, b = a }) { var count = 5; return <p>{b}</p> }`,
+    ]) {
+      const js = transformPlain(plain(0, body), 'c.tsx')!
+      expect(js.code).toContain('export function C({ a = count(), b = a })')
+      expect(js.warnings.map((w) => w.message)).toEqual([
+        '[plain] the default of `b` reads `count`, but where `b` is read another `count` is in scope — the props destructuring is kept as written, so these props are read ONCE, not live. Rename that inner `count`.',
+      ])
+      if (nativePlain) expect(nativePlain(plain(0, body), 'c.tsx', null)?.code).toBe(js.code)
+    }
+  })
+
+  it('a long chain and a cycle of defaults compile in linear time', () => {
+    const n = 400
+    const chain = Array.from({ length: n }, (_, i) => (i === 0 ? 'a0 = count' : `a${i} = a${i - 1}`)).join(', ')
+    const body = `export function C({ ${chain} }) { return <p>{a${n - 1}}</p> }`
+    const t0 = performance.now()
+    const js = transformPlain(plain(0, body), 'c.tsx')!
+    expect(performance.now() - t0).toBeLessThan(2000)
+    expect(js.warnings).toEqual([])
+    if (nativePlain) expect(nativePlain(plain(0, body), 'c.tsx', null)?.code).toBe(js.code)
+    const cycle = transformPlain(plain(0, `export function C({ a = b, b = a }) { return <p>{a}{b}</p> }`), 'c.tsx')
+    expect(cycle).not.toBeNull()
+  })
+
+  it('a written prop advises copying it; a written rest too', () => {
+    const prop = transformPlain(plain(0, `export function Comp({ a }) { a = 2; return a }`), 'c.tsx')!
+    expect(prop.warnings[0]!.message).toBe(
+      '[plain] `a` is written in the function — the props destructuring is kept as written, so these props are read ONCE, not live. Copy it into your own local or state and write that, or read `props.a` directly.',
+    )
+    const rest = transformPlain(plain(0, `export function Comp({ a, ...rest }) { rest = {}; return a }`), 'c.tsx')!
+    expect(rest.warnings[0]!.message).toContain('`rest` is written in the function — ')
+    expect(rest.warnings[0]!.message).toContain('Copy it into your own local and write that.')
+  })
 
   it('a kept pattern warns why, once', () => {
     const r = transformPlain(plain(0, `export function Comp({ a }) { var a = 1; a = 2; return a }`), 'c.tsx')!
