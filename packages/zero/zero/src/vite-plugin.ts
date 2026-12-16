@@ -1693,7 +1693,10 @@ function markDevPagePerVisitor(res: ServerResponse, locals: Record<string, unkno
 	const before = [...headers.keys()];
 	_privateHeaders(headers);
 	for (const name of before) if (!headers.has(name)) res.removeHeader(name);
-	headers.forEach((value, name) => res.setHeader(name, value));
+	// Built without `set-cookie` above: the response's own cookies stay as they are.
+	headers.forEach((value, name) => {
+		if (name !== "set-cookie") res.setHeader(name, value);
+	});
 }
 
 /**

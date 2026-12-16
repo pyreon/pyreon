@@ -226,6 +226,18 @@ type CacheEntry = ISRCacheEntry
  * (the custom store owns its own eviction policy).
  */
 /**
+ * `headers` (a rendered response's) plus `x-isr-cache: status`, as a
+ * `Headers`: every `Set-Cookie` value kept. A plain-object copy kept only
+ * the last one (a session and a locale cookie on one page lost one).
+ */
+function withCacheStatus(headers: Headers, status: 'BYPASS' | 'MISS'): Headers {
+  const out = new Headers(headers)
+  out.set('x-isr-cache', status)
+
+  return out
+}
+
+/**
  * The fetch handler `createISRHandler` returns is also a callable
  * carrying imperative invalidation methods. Webhooks, CMS notifications,
  * admin endpoints etc. call these methods to drop one or all cached
@@ -989,23 +1001,15 @@ export function _createISRHandler(
     const res = perVisitor ? null : filtered(rawRes)
     if (res === null) {
       const html = await rawRes.text()
-      const headers: Record<string, string> = {}
-      rawRes.headers.forEach((v, k) => {
-        headers[k] = v
-      })
 
       return new Response(html, {
         status: rawRes.status,
         statusText: rawRes.statusText,
-        headers: { ...headers, 'x-isr-cache': 'BYPASS' },
+        headers: withCacheStatus(rawRes.headers, 'BYPASS'),
       })
     }
 
     const html = await res.text()
-    const headers: Record<string, string> = {}
-    res.headers.forEach((v, k) => {
-      headers[k] = v
-    })
 
     // `markedNow()`: a streamed page marks its request per-visitor while its
     // body renders, after `perVisitor` above was read.
@@ -1013,7 +1017,7 @@ export function _createISRHandler(
       return new Response(html, {
         status: res.status,
         statusText: res.statusText,
-        headers: { ...headers, 'x-isr-cache': 'BYPASS' },
+        headers: withCacheStatus(res.headers, 'BYPASS'),
       })
     }
 
@@ -1032,7 +1036,7 @@ export function _createISRHandler(
 
     return new Response(html, {
       status: 200,
-      headers: { ...headers, 'x-isr-cache': 'MISS' },
+      headers: withCacheStatus(res.headers, 'MISS'),
     })
   }
 

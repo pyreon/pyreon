@@ -15,6 +15,16 @@ import { productionTruthSpecs } from "./production-truth.shared";
  * If the server didn't boot, every spec here fails at the webServer step.
  */
 test.describe("SSR node deploy artifact", () => {
+  // #5176 review: the generated node server copied response headers into an
+  // object one entry at a time, so only the LAST Set-Cookie went out.
+  for (const [label, path] of [["a rendered page", "/"], ["a middleware's own answer", "/?answer"]] as const) {
+    test(`${label} sends every Set-Cookie (two cookies on one answer)`, async ({ request }) => {
+      const res = await request.get(path, { headers: { "x-two-cookies": "1" }, maxRedirects: 0 });
+      const cookies = res.headersArray().filter((h) => h.name.toLowerCase() === "set-cookie").map((h) => h.value.split(";")[0]);
+      expect(cookies).toEqual(["probe_session=s1", "probe_locale=en"]);
+    });
+  }
+
   test("GET / is SERVER-RENDERED, not the empty template shell", async ({
     page,
   }) => {

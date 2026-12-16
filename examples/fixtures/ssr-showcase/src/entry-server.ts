@@ -15,4 +15,17 @@ const requireAuthForActions = (ctx: { url: URL; req: Request }): Response | unde
   return undefined
 }
 
-export default createServer({ routes, routeMiddleware, apiRoutes, middleware: [requireAuthForActions] })
+/**
+ * Two cookies on one answer (#5176 review): a session and a locale cookie,
+ * as a session store and a locale negotiator set them. The node server must
+ * send both, on a rendered page and on a middleware's own answer.
+ */
+const twoCookies = (ctx: { req: Request; headers: Headers; url: URL }): Response | undefined => {
+  if (ctx.req.headers.get('x-two-cookies') === null) return undefined
+  ctx.headers.append('Set-Cookie', 'probe_session=s1; Path=/; HttpOnly')
+  ctx.headers.append('Set-Cookie', 'probe_locale=en; Path=/')
+  if (ctx.url.searchParams.has('answer')) return new Response('answered by middleware', { status: 403 })
+  return undefined
+}
+
+export default createServer({ routes, routeMiddleware, apiRoutes, middleware: [requireAuthForActions, twoCookies] })
