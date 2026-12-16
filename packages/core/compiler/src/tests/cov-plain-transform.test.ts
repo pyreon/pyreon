@@ -16,6 +16,7 @@ import { transformPlain } from '../plain'
 
 const require2 = createRequire(import.meta.url)
 type NativeWarning = { message: string; line: number; column: number; code: string }
+
 let nativePlain:
   | ((
       code: string,
@@ -23,12 +24,14 @@ let nativePlain:
       knownSignals: string[] | null,
     ) => { code: string; warnings: NativeWarning[] } | null)
   | null = null
+
 try {
   const native = require2(join(__dirname, '..', '..', 'native', 'pyreon-compiler.node'))
   if (typeof native.transformPlain === 'function') nativePlain = native.transformPlain
 } catch {
   // Native binary not built — the equivalence half skips, the JS half still runs.
 }
+
 const describeNative = nativePlain ? describe : describe.skip
 
 const HEADER = `'use plain'\nimport { state, derived, effect } from '@pyreon/core/plain'\n`
@@ -270,9 +273,12 @@ const CASES: Case[] = [
 
   // ── class + object literal breadth ───────────────────────────────────────
   {
-    name: 'a class property WITHOUT a value and a static block are skipped',
+    name: 'a class property WITHOUT a value is skipped; a static block is walked',
     code: `${HEADER}let a = state(1)\nexport class K3 { p; q = a; static { log(a) } }\n`,
-    assert: ({ code }) => expect(code).toContain('q = a()'),
+    assert: ({ code }) => {
+      expect(code).toContain('q = a()')
+      expect(code).toContain('static { log(a()) }')
+    },
   },
   {
     name: 'a COMPUTED object key is walked',

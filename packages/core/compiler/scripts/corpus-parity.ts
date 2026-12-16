@@ -19,22 +19,21 @@
  * Corpus: the TRACKED `.tsx`, `.jsx` and `.pyreon` files under `docs/src`,
  * `examples` and `packages` (the extensions `@pyreon/vite-plugin` transforms;
  * a `.ts` file never reaches it and parses differently as TSX). Each file is
- * compiled client and SSR. A Plain Mode file goes through the JS pre-pass (the
- * oracle) first, so every backend compares on the same input; the native
- * pre-pass is compared separately and reported, not failed (its parity has
- * its own suite, `plain-native-equivalence.test.ts`).
+ * compiled client and SSR, through each backend's OWN pipeline: a Plain Mode
+ * file goes through that backend's pre-pass first, so a pre-pass change shows
+ * up in the base comparisons (the native-vs-JS pre-pass list is printed too).
  *
- * Exit code 1 on any JSX-emit difference or a backend throw on one side only.
+ * Exit code 1 on any output difference or a backend throw on one side only. A
+ * base comparison that differs is the change's own effect on existing code:
+ * judge each listed file.
  * The JS ≡ native half also runs as a test (`src/tests/corpus-parity.test.ts`,
  * a few seconds) wherever the binary is built.
  */
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { corpusParity, type NativeModule } from '../src/tests/_corpus-parity'
-import type { transformJSX_JS } from '../src/jsx'
+import { corpusParity, type JsBackend, type NativeModule } from '../src/tests/_corpus-parity'
 
-type JsBackend = typeof transformJSX_JS
 const pkgDir = dirname(dirname(fileURLToPath(import.meta.url)))
 
 const requireAddon = createRequire(import.meta.url)
@@ -47,7 +46,14 @@ const baseArg = arg('base')
 const base = baseArg ? (requireAddon(resolve(baseArg)) as NativeModule) : null
 if (base === head) throw new Error('[Pyreon] [corpus-parity] --base resolved to the same binary as the package')
 const baseJsArg = arg('base-js')
-const baseJs = baseJsArg ? ((await import(resolve(baseJsArg))) as { transformJSX_JS: JsBackend }).transformJSX_JS : null
+
+// The base JS backend: its `jsx.ts` and the `plain.ts` beside it.
+const baseJs: JsBackend | null = baseJsArg
+  ? {
+      transformJSX_JS: ((await import(resolve(baseJsArg))) as JsBackend).transformJSX_JS,
+      transformPlain: ((await import(join(dirname(resolve(baseJsArg)), 'plain.ts'))) as JsBackend).transformPlain,
+    }
+  : null
 
 const started = performance.now()
 const r = corpusParity(head, base, baseJs)
@@ -65,5 +71,5 @@ console.log(
 report('native (this tree) vs JS', r.headVsJs)
 if (base) report('native base vs native (this tree)', r.baseVsHead)
 if (baseJs) report('JS base vs JS (this tree)', r.baseJsVsJs)
-report('Plain Mode pre-pass, native vs JS (informational)', r.plainPrepass)
+report('Plain Mode pre-pass, native vs JS', r.plainPrepass)
 if (r.headVsJs.length > 0 || r.baseVsHead.length > 0 || r.baseJsVsJs.length > 0) process.exit(1)
