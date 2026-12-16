@@ -15,6 +15,7 @@ import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import type { LoaderContext, RouteRecord } from '@pyreon/router'
 import { useRoute } from '@pyreon/router'
+import { currentRequest } from '@pyreon/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createServer } from '../entry-server'
 
@@ -27,9 +28,10 @@ interface Reads {
   loaderQuery: Record<string, string>[]
   loaderUrl: string[]
   loaderRole: (string | null)[]
+  currentUrl: string[]
 }
 
-const reads: Reads = { guard: [], from: [], route: [], loaderQuery: [], loaderUrl: [], loaderRole: [] }
+const reads: Reads = { guard: [], from: [], route: [], loaderQuery: [], loaderUrl: [], loaderRole: [], currentUrl: [] }
 
 const Page: ComponentFn = () => {
   reads.route.push({ ...useRoute()().query })
@@ -55,6 +57,7 @@ const routes: RouteRecord[] = [
       const url = new URL(request!.url)
       reads.loaderQuery.push({ ...query })
       reads.loaderUrl.push(request!.url)
+      reads.currentUrl.push(currentRequest()?.url ?? 'none')
       reads.loaderRole.push(url.searchParams.get('role'))
 
       return { secret: url.searchParams.get('role') === 'admin' ? 'ADMIN-SECRET' : 'public' }
@@ -122,6 +125,9 @@ describe('a data request: guard, useRoute and loader read one URL, the one a ful
       expect(viaData.loaderQuery).toEqual(viaData.guard.length > 0 && data.status === 200 ? viaData.guard : [])
       expect(viaData.loaderQuery).toEqual(full.loaderQuery)
       expect(viaData.loaderUrl).toEqual(full.loaderUrl)
+      // `currentRequest()` in the loader is the page request too (#5129's request scope).
+      expect(viaData.currentUrl).toEqual(viaData.loaderUrl)
+      expect(full.currentUrl).toEqual(full.loaderUrl)
       expect(viaData.loaderRole).toEqual(full.loaderRole)
       // `useRoute` on the full page load shows that query too.
       if (full.route.length > 0) expect(full.route[0]).toEqual(full.guard[0])

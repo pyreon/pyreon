@@ -308,11 +308,14 @@ async function answerDataRequest(routes: RouteRecord[], ctx: MiddlewareContext):
   const path = dataEndpointTarget(ctx.url)
   if (path === null) return json('{"error":"missing or invalid path"}', 400)
 
+  // The PAGE request, as on a full page load of it: the server loader's
+  // `request` and `currentRequest()` in anything it calls (#5143).
+  const request = pageRequest(ctx.req, path)
+
   return runWithRequestContext(async () => {
     // Created inside the render frame, never the handler's (#5012).
     const router = createRouter({ routes, mode: 'history', url: path })
     provideRequestLocals(ctx.locals)
-    /** A failure: logged (constant format string; the path is request text) and reported. */
     /**
      * A failure: logged (constant format string; the path is request text),
      * reported, and answered with WHICH step failed (`failed`), so a client
@@ -332,7 +335,7 @@ async function answerDataRequest(routes: RouteRecord[], ctx: MiddlewareContext):
       // keyed by matched-chain index (path-keying collided layout+index —
       // review findings C + F). Called synchronously after `createRouter`,
       // so the guards see `from`.
-      result = await runServerLoaders(router, path, pageRequest(ctx.req, path), { from: dataEndpointFrom(ctx.url) })
+      result = await runServerLoaders(router, path, request, { from: dataEndpointFrom(ctx.url) })
     } catch (err) {
       // runServerLoaders reports a guard's or the preparation's failure as a
       // result, so what reaches here failed after the guards: a server loader.
@@ -357,5 +360,5 @@ async function answerDataRequest(routes: RouteRecord[], ctx: MiddlewareContext):
     // named path, function/symbol drops, `</script>` escaping). The keys
     // are matched-chain indices (numbers stringify cleanly).
     return json(`{"data":${stringifyLoaderData(result.data)}}`)
-  })
+  }, { request })
 }

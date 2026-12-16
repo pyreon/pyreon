@@ -397,7 +397,9 @@ export interface LoaderContext {
    * SSR (via `prefetchLoaderData`); `undefined` on every CSR navigation.
    * A `serverLoader` on zero's data endpoint gets a `Request` for the PAGE's
    * URL (query as written) with the visitor's headers: what a full page load
-   * of the same URL gives it.
+   * of the same URL gives it (also as `currentRequest()`). The headers the
+   * browser sets for a `fetch` differ: `Accept`, `Sec-Fetch-Mode` /
+   * `Sec-Fetch-Dest`, and `Referer` (the page on screen).
    * Lets server-side loaders read cookies / auth headers and decide whether
    * to `throw redirect('/login')` BEFORE the layout renders.
    *
