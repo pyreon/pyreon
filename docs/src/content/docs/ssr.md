@@ -226,7 +226,7 @@ During a server render (`createServer`, `createHandler`, `renderPage`, `renderTo
 
 | What | On the server |
 | --- | --- |
-| Route loaders and the render | run inside the request; a loader's `request` is that visitor's `Request` |
+| Route loaders and the render | run inside the request; a loader's `request` is that visitor's `Request`, and reading it (like `currentRequest()`) makes the page per-visitor |
 | `provide()` / `useContext()` | a per-request context stack |
 | `@pyreon/store` stores (`defineStore`, `defineSchemaStore`) | each request gets its own instance of every store (`@pyreon/runtime-server` installs the per-request registry when `@pyreon/store` is loaded); the state is serialised into that request's page unless the store is defined with `{ ssr: false }` |
 | `QueryClient` from `@pyreon/query` (0.56) | every method runs on that request's own client, which starts empty and is dropped when the request ends, so a module-level client is safe in renders and loaders (see [one client per request on the server](/docs/query#one-client-per-request-on-the-server)) |
@@ -301,7 +301,7 @@ export function GET(ctx: ApiContext) {
 }
 ```
 
-**5. Do not cache personalised pages.** With the default ISR key, a request that carries a `Cookie` or `Authorization` header is not cached (`x-isr-cache: BYPASS`). Keep that: do not set `Cache-Control: public` on a page that renders per-visitor data, and if you write a custom `cacheKey`, include the session in it or serve those routes with `mode: 'ssr'`. Do not derive `useHead({ htmlAttrs })` (for example `lang` from `Accept-Language`, or a theme class from a cookie) on an ISR route either: the attributes are part of the cached HTML, so every visitor gets those of the render that filled the cache. Put the locale in the URL instead (zero's `i18n` routes).
+**5. Do not cache personalised pages.** With the default ISR key, a request that carries a `Cookie` or `Authorization` header is not cached (`x-isr-cache: BYPASS`). Keep that: do not set `Cache-Control: public` on a page that renders per-visitor data. A page that reads the visitor while it renders (a loader reading `request`, `currentRequest()`, `useCookie`, `ctx.locals` with visitor data) is per-visitor: ISR never stores or serves it, whatever the `cacheKey`, so serve such routes with `mode: 'ssr'`. Do not derive `useHead({ htmlAttrs })` (for example `lang` from `Accept-Language`, or a theme class from a cookie) on an ISR route either: the attributes are part of the cached HTML, so every visitor gets those of the render that filled the cache. Put the locale in the URL instead (zero's `i18n` routes).
 
 **6. Capture what late work needs.** If something must run after the response (an analytics call, a cache warm-up), copy the values it needs into its closure before the request ends; do not read a store, a query client or `useContext()` from it.
 

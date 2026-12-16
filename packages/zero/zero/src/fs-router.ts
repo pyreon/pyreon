@@ -1701,9 +1701,11 @@ export function warnIsrAuthRisk(offenders: IsrAuthRiskEntry[]): void {
         + `(headers.get('cookie'|'authorization')) but zero({ isr }) has no custom cacheKey `
         + `FUNCTION — the default cache key (and 'path-only') is shared across users, so one `
         + `user's HTML would be cached and replayed to everyone. The runtime refuses to cache `
-        + `such responses, making the route effectively uncached SSR. Fix: supply `
-        + `isr: { cacheKey: (req) => ... } keyed on the auth state, or drop the auth read, `
-        + `or declare export const renderMode = 'ssr' for this route.`,
+        + `such responses, making the route effectively uncached SSR. A read in a LOADER makes `
+        + `the page per-visitor, never cached under any cacheKey: gate in route middleware `
+        + `(it runs in front of the cache) and keep the loader to params/query, or declare `
+        + `export const renderMode = 'ssr'. A read in middleware or a guard: supply `
+        + `isr: { cacheKey: (req) => ... } keyed on the auth state, or drop the auth read.`,
     )
   }
 }

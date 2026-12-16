@@ -1,3 +1,4 @@
+import { loaderContext, withRequest } from './loader-context'
 import { setLoaderData } from './loader-data-store'
 import { markLoaderError } from './loader-error'
 import { isNotFoundError } from './not-found'
@@ -56,12 +57,7 @@ async function runChainLoaders(r: RouterInstance, resolved: ResolvedRoute, reque
         let data: unknown
         try {
           data = await Promise.resolve().then(() =>
-            run!({
-              params: resolved.params,
-              query: resolved.query,
-              signal: ac.signal,
-              ...(request ? { request } : {}),
-            }),
+            run!(withRequest(loaderContext(resolved, ac.signal), request)),
           )
         } catch (err) {
           // `notFound()` is not a render failure: the page renders the
@@ -196,12 +192,7 @@ export async function runServerLoaders(
   // Resolved after the preparation: the validated search.
   const resolved = r._resolve(path)
   const ac = new AbortController()
-  const loaderCtx = {
-    params: resolved.params,
-    query: resolved.query,
-    signal: ac.signal,
-    ...(request ? { request } : {}),
-  }
+  const loaderCtx = withRequest(loaderContext(resolved, ac.signal), request)
   const data: Record<number, unknown> = {}
   let notFoundThrown = false
   if (!approved) {

@@ -694,7 +694,9 @@ function requestRegistry(name: string): Map<string, unknown> | undefined {
  * The active request's `Request` (`currentRequest()` in `@pyreon/server`).
  * Read from a RENDER frame, it marks the request per-visitor: the page now
  * depends on what the visitor sent (#5068). A handler frame (middleware, an
- * API route) answers its own request and is not marked.
+ * API route) answers its own request and is not marked. Every read of the
+ * request goes through here, the router's loader `ctx.request` accessor
+ * included (it calls this through `__PYREON_CURRENT_REQUEST__`, #5132).
  */
 function currentRequestOfFrame(): Request | undefined {
   const active = _contextAls.getStore()

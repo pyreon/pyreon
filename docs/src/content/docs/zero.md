@@ -456,10 +456,12 @@ The `loader` receives a `LoaderContext` (re-exported from `@pyreon/router`):
 | --------- | ------------------------ | ----------------------------------------------------------------- |
 | `params`  | `Record<string, string>` | Dynamic route parameters                                          |
 | `query`   | `Record<string, string>` | URL search parameters                                             |
-| `request` | `Request \| undefined`   | The incoming HTTP request — populated only during SSR/SSG preload |
+| `request` | `Request \| undefined`   | The incoming HTTP request — populated only on the server with a request (SSR, ISR, the data endpoint); `undefined` in the browser and in an SSG build. Reading it makes the page per-visitor (see below) |
 | `signal`  | `AbortSignal`            | Abort signal for cancellation                                     |
 
 Throw `redirect(url, status?)` from `@pyreon/router` inside a loader to redirect before the layout renders — handled at SSR, CSR, **and SSG** (see [SSG → Loader redirects](/docs/ssg#loader-redirects)).
+
+**A loader that reads `request` makes its page per-visitor.** Reading `ctx.request` (destructuring `{ request }` or spreading the context included) counts as reading `currentRequest()`: the loader's data can depend on what this visitor sent, so the response gets `Cache-Control: private` and `x-pyreon-per-visitor: locals`, and ISR neither stores the page nor serves it from the cache, whatever the `cacheKey`. Even a read of `request.url` counts; read `params` and `query` instead. A loader that never reads `request` leaves the page cacheable. To keep an ISR page cached while gating it on the visitor, decide in route middleware (`requireUser`, a redirect): it runs in front of the cache for every request, HITs included, and makes the page per-visitor only when it puts visitor data in `ctx.locals`.
 
 ## Rendering Modes
 
@@ -516,7 +518,7 @@ The default cache key is `url.pathname + url.search` — query strings affect th
 
 **Auth-gated content is fail-safe by default.** When no `cacheKey` is configured, a request that arrives with a `Cookie` or `Authorization` header is **not cached** (a `Cache-Control: public` from middleware does not change that). So a loader that reads `cookie` / `Authorization` and renders per-user HTML re-renders each request instead of leaking one user's page to the next visitor. This closes the case where a plain `200 text/html` personalized render (no `Set-Cookie`, no `Vary`) was previously stored under the URL alone. The build additionally warns at compile time for an ISR-mode route whose loader/middleware/guard source reads those headers without a custom `cacheKey` **function**, and the runtime fires a one-per-handler warning — in dev **and production** — the first time it refuses a credentialed request, so the misconfiguration is visible where a CMS/webhook runs.
 
-To **cache** a personalized page, supply a `cacheKey` that varies on the session identifier (you take ownership of per-user keying, and the request-credential refusal is skipped):
+A `cacheKey` function takes ownership of keying, and the request-credential refusal is skipped for it:
 
 ```ts
 cacheKey: (req) => {
@@ -524,6 +526,8 @@ cacheKey: (req) => {
   return `${new URL(req.url).pathname}::${session}`
 }
 ```
+
+A custom key does **not** make a page that read the visitor cacheable: a render that read the request (a loader's `ctx.request`, `currentRequest()`, `useCookie`) or received visitor data through `ctx.locals` is per-visitor and is never stored or served from the cache, whatever the key, because the framework cannot know that the key covers everything the render read. A personalised page is rendered for each request; serve it with `mode: 'ssr'`, or keep the page the same for everyone and personalise a [server island](#server-islands).
 
 Credentialed visitors of a page that is the same for everyone still get the cached copy on a HIT; only their own renders are not stored. A `public` header lifts the refusal only for a handler you wrap yourself with no cache front (its headers are the page's): under `createServer` the page has no header API of its own, and a header from middleware never counts.
 
@@ -776,7 +780,7 @@ import { db } from '../lib/db'
 
 export async function serverLoader(ctx: { request?: Request }) {
   const session = ctx.request?.headers.get('cookie') // cookies flow on SSR AND navigations
-  return db.dashboardFor(session)
+  return db.dashboardFor(session) // reading the request makes this page per-visitor (never ISR-cached)
 }
 ```
 
@@ -2143,7 +2147,7 @@ export default createServer({
 
 // A loader (gets only `request`):
 export const loader = async ({ request }) => {
-  const session = getSession<{ userId?: string }>({ request })
+  const session = getSession<{ userId?: string }>({ request }) // reads the request: this page is per-visitor
   return { userId: session.get('userId') ?? null }
 }
 
@@ -2185,6 +2189,7 @@ export const loader = ({ request }) => getCollection('blog', { request }) // dra
 - `createISRHandler` skips its cache entirely for a request carrying the preview cookie — no HIT, and the draft render is never stored. `previewMiddleware` additionally marks verified preview responses `private`.
 - `isPreview(request | ctx | { request })` is true only for a verified cookie. `@pyreon/zero-content`'s `getCollection(name, { request })` includes `draft: true` entries for such requests (an explicit `includeDrafts` still wins).
 - Preview affects server-rendered responses only (SSR/ISR routes, and everything under `zero dev`). An SSG page is a static file — no server code runs for it.
+- Passing `request` reads it, so a loader that does so makes its page per-visitor: on an ISR route that page is rendered for every request and never cached, previews or not. Keep `{ request }` out of the loaders of ISR pages that must stay cached.
 
 ### Web Vitals (`@pyreon/zero/web-vitals`)
 

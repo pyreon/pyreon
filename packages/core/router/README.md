@@ -193,6 +193,8 @@ const data = useLoaderData<{ name: string }>()
 
 `LoaderContext.request?: Request` is populated on SSR (via `prefetchLoaderData(router, path, request)`) and for serverLoaders run by the data endpoint; `undefined` for isomorphic loaders running in the browser.
 
+**Reading `request` makes the page per-visitor.** `ctx.request` is an accessor: reading it (destructuring `{ request }` and spreading the context included) counts as reading `currentRequest()`. During a page render that marks the request per-visitor, so the response grants no shared-cache permission and ISR neither stores nor serves the page, whatever its cache key: the loader's data can depend on what this visitor sent (even `request.url` counts). A loader that never reads it keeps the page cacheable. To keep a page cached, read `params` / `query` for the URL and decide visitor-dependent redirects in route middleware (in `@pyreon/zero` it runs in front of the ISR cache, for every request).
+
 ### Server loaders + single-fetch
 
 - **`serverLoader`** on a `RouteRecord` is a server-only data loader — present as a real function ONLY in the SSR module graph (zero's `.server.ts` sibling convention); it never ships to the client. A record must not have both `loader` and `serverLoader`.

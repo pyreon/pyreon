@@ -125,7 +125,7 @@ describe('previewMiddleware — no cookie, and isPreview source shapes', () => {
 })
 
 describe('preview × ISR — a preview visitor bypasses the cache and never populates it', () => {
-  it('published page cached for the public; preview visitor gets a fresh draft render', async () => {
+  it('a preview visitor gets a fresh draft render that never reaches the public', async () => {
     let version = 'published-v1'
     const Page = () => {
       const data = useLoaderData<{ v: string }>()
@@ -149,10 +149,13 @@ describe('preview × ISR — a preview visitor bypasses the cache and never popu
       cacheKey: (r) => new URL(r.url).pathname,
     })
 
+    // The loader reads the request (to ask whether this is a preview), so the
+    // page is per-visitor and never stored (#5132): every public visitor gets
+    // a fresh render too. What must hold: no draft ever reaches the public.
     const pub1 = await isr(new Request('https://x.test/'))
     expect(await pub1.text()).toContain('published-v1')
-    expect(pub1.headers.get('x-isr-cache')).toBe('MISS')
-    version = 'published-v2' // origin changed; cache still holds v1
+    expect(pub1.headers.get('x-isr-cache')).toBe('BYPASS')
+    version = 'published-v2' // the origin changed
 
     const prev = await isr(
       new Request('https://x.test/', { headers: { cookie: await enableCookie() } }),
@@ -161,11 +164,11 @@ describe('preview × ISR — a preview visitor bypasses the cache and never popu
     expect(prev.headers.get('x-isr-cache')).toBe('BYPASS')
     expect(prev.headers.get('cache-control')).toBe('private, no-store')
 
-    // The public still gets the cached published page — the draft never entered the cache.
+    // The public gets a fresh published render: the draft never entered the cache.
     const pub2 = await isr(new Request('https://x.test/'))
     const body = await pub2.text()
-    expect(pub2.headers.get('x-isr-cache')).toBe('HIT')
-    expect(body).toContain('published-v1')
+    expect(pub2.headers.get('x-isr-cache')).toBe('BYPASS')
+    expect(body).toContain('published-v2')
     expect(body).not.toContain('DRAFT')
   })
 })
