@@ -129,3 +129,71 @@ describe('lazy() — the chunk is requested on first use (#5194)', () => {
     expect(container.querySelector('#ok')).not.toBeNull()
   })
 })
+
+describe('lazy() — a retry that fails with the SAME error object still reports it', () => {
+  // A chunk whose top-level code throws re-imports to the same error object.
+  const sameError = () => {
+    const err = new Error('chunk init failed')
+    const calls = { n: 0 }
+    const load = (): Promise<{ default: ComponentFn }> => {
+      calls.n++
+      return Promise.reject(err)
+    }
+
+    return { calls, err, load }
+  }
+
+  it('ErrorBoundary reset() shows the error again instead of a blank page', async () => {
+    const { calls, err, load } = sameError()
+    const Page = lazy(load)
+    let seen: unknown = null
+    let reset: () => void = () => {}
+    unmount = mount(
+      h(ErrorBoundary, {
+        fallback: (e: unknown, r: () => void) => {
+          seen = e
+          reset = r
+          return h('p', { id: 'caught' }, String(e))
+        },
+        children: () => h(Page, null),
+      }),
+      container,
+    )
+    await tick()
+    expect(container.querySelector('#caught')).not.toBeNull()
+    seen = null
+    reset()
+    await tick()
+    expect(calls.n).toBe(2)
+    expect(container.querySelector('#caught')?.textContent).toBe('Error: chunk init failed')
+    expect(seen).toBe(err)
+  })
+
+  it('inside a <Suspense>: the fallback ends and the error reaches the boundary again', async () => {
+    const { calls, err, load } = sameError()
+    const Page = lazy(load)
+    let seen: unknown = null
+    let reset: () => void = () => {}
+    unmount = mount(
+      h(ErrorBoundary, {
+        fallback: (e: unknown, r: () => void) => {
+          seen = e
+          reset = r
+          return h('p', { id: 'caught' }, String(e))
+        },
+        children: () => h(Suspense, { fallback: h('i', { id: 'fb' }, 'wait') }, h(Page, null)),
+      }),
+      container,
+    )
+    await tick()
+    expect(container.querySelector('#caught')).not.toBeNull()
+    seen = null
+    reset()
+    expect(container.querySelector('#fb')).not.toBeNull()
+    await tick()
+    expect(calls.n).toBe(2)
+    expect(container.querySelector('#fb')).toBeNull()
+    expect(container.querySelector('#caught')?.textContent).toBe('Error: chunk init failed')
+    expect(seen).toBe(err)
+  })
+})

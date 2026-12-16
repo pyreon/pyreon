@@ -1615,7 +1615,10 @@ function Dashboard() {
 3. `Suspense` detects `__loading()` and renders the fallback instead.
 4. Once the module resolves, the signal flips and `Suspense` renders the actual component.
 5. If the import fails, the error is thrown during rendering and can be caught by `ErrorBoundary` (a failure that arrives after the wrapper mounted reaches the boundary too).
-6. A failed import is retried. The render that meets the failure throws it once; the next use — the boundary's `reset()` rendering it again, a later mount, the next server request, `preload()` — calls the loader again. A dropped request or a chunk replaced by a deploy does not leave the component broken until a full reload.
+6. A failed import is retried. The render that meets the failure throws it once; the next use — the boundary's `reset()` rendering it again, a later mount, the next server request, `preload()` — calls the loader again, so a dropped request or a flaky network does not leave the component broken until a full reload. A retry cannot bring back a chunk that a deploy removed: its hashed URL keeps failing, and only a page reload fetches the new one.
+7. Because nothing loads before first use, a lazy that is first rendered inside another lazy's chunk starts loading only after that chunk has loaded and rendered. To fetch both at once, call the inner component's `preload()` early.
+
+The `lazy` exported by `@pyreon/react-compat` and `@pyreon/preact-compat` is this one, so it also loads on first use and retries a failed load.
 
 To start the download before the component renders (on hover, on idle), call `preload()`. It returns a promise that settles when the load has (it never rejects):
 

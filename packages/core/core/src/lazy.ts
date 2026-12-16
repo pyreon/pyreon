@@ -38,14 +38,23 @@ function LazyLoadError(props: { error: Error }): VNodeChild {
  * sees it throws, so the nearest `<ErrorBoundary>` shows its fallback. The
  * next use after that (the boundary's `reset()` rendering it again, a later
  * mount, another server request, `preload()`) calls `load()` again, so a
- * dropped request or a redeployed chunk does not leave the component broken
- * until a full reload.
+ * dropped request does not leave the component broken until a full reload. A
+ * chunk a deploy removed keeps failing: its hashed URL needs a page reload.
+ *
+ * Loading on first use means a lazy first rendered inside another lazy's chunk
+ * starts loading only after that chunk renders; `preload()` it to load both
+ * at once.
  */
 export function lazy<P extends object>(
   load: () => Promise<{ default: ComponentFn<P> }>,
 ): PreloadableLazyComponent<P> {
   const loaded = signal<ComponentFn<P> | null>(null)
-  const error = signal<Error | null>(null)
+  // One record per failed attempt. A new object each time, so a retry that
+  // rejects with the SAME error object (a chunk whose top-level code throws
+  // re-imports to the same error) still notifies the readers — a boundary
+  // that reset() and is waiting on this lazy shows the error again instead of
+  // staying blank. The error itself keeps its identity.
+  const failure = signal<{ readonly error: Error } | null>(null)
   // The current (or last) attempt. Settles, never rejects, once the chunk has
   // loaded OR failed — the failure is surfaced by a render throwing, not by
   // this promise. The SSR renderers WAIT on it instead of rendering a
@@ -55,19 +64,21 @@ export function lazy<P extends object>(
   // A load is in flight. Not reactive: it only changes together with a signal
   // write (a settle) or before anything has read the new attempt's state.
   let inFlight = false
-  // The failure a render has already thrown. Holding it, rather than the
-  // signal, as "reported" is what makes the NEXT use retry while the render
+  // The failure record a render has already thrown. Holding it, rather than
+  // the signal, as "reported" is what makes the NEXT use retry while the render
   // that first meets a failure still throws it — on the server too, where the
-  // render right after `await __load()` must throw rather than start over.
-  let reported: Error | null = null
+  // render right after `await __load()` must throw rather than start over. It
+  // is the record, not the error, so a retry failing with the same error
+  // object counts as a new, unreported failure.
+  let reported: { readonly error: Error } | null = null
 
   const start = (): Promise<void> => {
     if (attempt !== null && (inFlight || loaded.peek() !== null)) return attempt
-    const failed = error.peek()
+    const failed = failure.peek()
     // A failure nobody has thrown yet is kept for the render that will throw it.
     if (attempt !== null && failed !== null && failed !== reported) return attempt
     inFlight = true
-    // The previous failure stays in `error` until this attempt settles, so a
+    // The previous failure stays in `failure` until this attempt settles, so a
     // render already showing it is not re-run mid-mount by a write here; every
     // reader treats a failure as current only while nothing is in flight.
     // Untracked: `start` runs inside the `<Suspense>` accessor (via
@@ -86,13 +97,13 @@ export function lazy<P extends object>(
         inFlight = false
         reported = null
         batch(() => {
-          error.set(null)
+          failure.set(null)
           loaded.set(m.default)
         })
       },
       (e: unknown) => {
         inFlight = false
-        error.set(e instanceof Error ? e : new Error(String(e)))
+        failure.set({ error: e instanceof Error ? e : new Error(String(e)) })
       },
     )
 
@@ -100,9 +111,9 @@ export function lazy<P extends object>(
   }
 
   /** The failure to report now, or `null` (none, or a retry is in flight). */
-  const currentFailure = (): Error | null => {
-    const e = error()
-    return e !== null && !inFlight ? e : null
+  const currentFailure = (): { readonly error: Error } | null => {
+    const f = failure()
+    return f !== null && !inFlight ? f : null
   }
 
   const wrapper = ((props: P) => {
@@ -110,10 +121,10 @@ export function lazy<P extends object>(
     // Already failed at setup: throw synchronously, so a `<Suspense>` /
     // `<ErrorBoundary>` / `renderToString` sees it the way it sees any
     // component that throws while rendering.
-    const err = currentFailure()
-    if (err) {
-      reported = err
-      throw err
+    const failed = currentFailure()
+    if (failed) {
+      reported = failed
+      throw failed.error
     }
     // Still loading below a `<Suspense>`: register with the NEAREST boundary,
     // wherever it is above — not only as its direct child — so it shows its
@@ -126,10 +137,10 @@ export function lazy<P extends object>(
     // server range (`<!--$-->…<!--/$-->`) whatever the chunk renders, which is
     // what lets hydration keep that range while the client chunk is loading.
     return () => {
-      const e = currentFailure()
-      if (e) {
-        reported = e
-        return h(LazyLoadError, { error: e })
+      const failed = currentFailure()
+      if (failed) {
+        reported = failed
+        return h(LazyLoadError, { error: failed.error })
       }
       const comp = loaded()
 

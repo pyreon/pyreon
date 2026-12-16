@@ -134,6 +134,41 @@ describe('lazy() — a failed load is retried by the next request (#5194)', () =
     expect(second).toContain('quote:s')
   })
 
+  it('two concurrent streamed requests sharing one failed load: the second waits for the retry', async () => {
+    let calls = 0
+    const Flaky = lazy<{ who?: string }>(() => {
+      calls++
+      return calls === 1
+        ? new Promise((_, reject) => setTimeout(() => reject(new Error('chunk 404')), 10))
+        : Promise.resolve({ default: Quote })
+    })
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const [a, b] = await Promise.all([
+      read(renderToStream(h(Suspense, { fallback: h('i', null, 'fb') }, h(Flaky, { who: 'a' })))),
+      read(renderToStream(h(Suspense, { fallback: h('i', null, 'fb') }, h(Flaky, { who: 'b' })))),
+    ])
+    err.mockRestore()
+    expect(a).not.toContain('quote:')
+    expect(b).toContain('quote:b')
+    expect(calls).toBe(2)
+  })
+
+  it('two concurrent string requests sharing one failed load: the second waits for the retry', async () => {
+    let calls = 0
+    const Flaky = lazy<{ who?: string }>(() => {
+      calls++
+      return calls === 1
+        ? new Promise((_, reject) => setTimeout(() => reject(new Error('chunk 404')), 10))
+        : Promise.resolve({ default: Quote })
+    })
+    const [a, b] = await Promise.allSettled([
+      renderToString(h('main', null, h(Flaky, { who: 'a' }))),
+      renderToString(h('main', null, h(Flaky, { who: 'b' }))),
+    ])
+    expect(a.status).toBe('rejected')
+    expect(b).toEqual({ status: 'fulfilled', value: '<main><!--$--><p class="q">quote:b</p><!--/$--></main>' })
+  })
+
   it('a lazy no render has used yet requests nothing', async () => {
     let calls = 0
     lazy(() => {
