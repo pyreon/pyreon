@@ -1,7 +1,7 @@
 {
   "name": "@pyreon/feature",
   "version": "0.57.0",
-  "description": "Schema-driven feature primitives — define once, get CRUD hooks, forms, tables, and stores",
+  "description": "Schema-driven feature primitives — define once, get CRUD hooks, forms, and tables",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/fundamentals/feature#readme",
   "bugs": {
@@ -57,7 +57,6 @@
     "@pyreon/form": "workspace:^",
     "@pyreon/http": "workspace:^",
     "@pyreon/query": "workspace:^",
-    "@pyreon/store": "workspace:^",
     "@pyreon/table": "workspace:^",
     "@pyreon/validation": "workspace:^",
     "@tanstack/table-core": "^9.3.1"

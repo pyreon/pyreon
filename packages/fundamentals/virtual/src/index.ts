@@ -24,6 +24,8 @@ export {
 // ─── Pyreon adapter ─────────────────────────────────────────────────────────────
 
 export type { ItemRegistry, VirtualItemMeasurement } from './item-registry'
+export { loadMore } from './more'
+export type { LoadMore, LoadMoreOptions, VirtualMoreOptions, VirtualMoreSource } from './more-types'
 export type { UseVirtualizerOptions, UseVirtualizerResult } from './use-virtualizer'
 export { useVirtualizer } from './use-virtualizer'
 export type {

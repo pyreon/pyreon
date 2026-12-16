@@ -1,7 +1,6 @@
 import type { FormState, SchemaValidateFn } from '@pyreon/form'
 import type { QueryKey, UseMutationResult, UseQueryResult } from '@pyreon/query'
 import type { Signal } from '@pyreon/reactivity'
-import type { StoreApi } from '@pyreon/store'
 import type { SortingState, Table } from '@pyreon/table'
 import type { VNodeChild } from '@pyreon/core'
 import type { FieldProps } from './field'
@@ -142,24 +141,6 @@ export interface FeatureTableResult<TValues extends Record<string, unknown>> {
 }
 
 /**
- * Reactive store for a feature's cached data.
- */
-export interface FeatureStore<TValues extends Record<string, unknown>> {
-  /** Cached list of items. */
-  items: Signal<TValues[]>
-  /** Currently selected item. */
-  selected: Signal<TValues | null>
-  /** Loading state. */
-  loading: Signal<boolean>
-  /** Set the selected item by ID (finds from items list). */
-  select: (id: string | number) => void
-  /** Clear the current selection. */
-  clear: () => void
-  /** Index signature for Record<string, unknown> compatibility. */
-  [key: string]: unknown
-}
-
-/**
  * The feature object returned by defineFeature().
  */
 export interface Feature<TValues extends Record<string, unknown>> {
@@ -225,9 +206,6 @@ export interface Feature<TValues extends Record<string, unknown>> {
     data: TValues[] | (() => TValues[]),
     options?: FeatureTableOptions<TValues>,
   ) => FeatureTableResult<TValues>
-
-  /** Reactive store for cached items, selection, and loading state. */
-  useStore: () => StoreApi<FeatureStore<TValues>>
 
   /** Generate namespaced query keys. */
   queryKey: (suffix?: string | number) => QueryKey

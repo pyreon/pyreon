@@ -1,6 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@pyreon/query'
 import { mount } from '@pyreon/runtime-dom'
-import { resetAllStores } from '@pyreon/store'
 import { z } from 'zod'
 import { defineFeature } from '../define-feature'
 import { defaultInitialValues, extractFields, isReference, reference } from '../schema'
@@ -68,9 +67,6 @@ function createMockFetch(responses: Record<string, { status?: number; body?: unk
   }
 }
 
-afterEach(() => {
-  resetAllStores()
-})
 
 // ─── Schema introspection ───────────────────────────────────────────────────
 
@@ -329,7 +325,6 @@ describe('defineFeature', () => {
     expect(typeof posts.useDelete).toBe('function')
     expect(typeof posts.useForm).toBe('function')
     expect(typeof posts.useTable).toBe('function')
-    expect(typeof posts.useStore).toBe('function')
   })
 
   it('accepts custom initial values', () => {
@@ -572,57 +567,6 @@ describe('useTable', () => {
     expect(result.columns.length).toBe(2)
     expect(result.columns[0]!.name).toBe('title')
     expect(result.columns[1]!.name).toBe('published')
-    unmount()
-  })
-})
-
-// ─── useStore ───────────────────────────────────────────────────────────────
-
-describe('useStore', () => {
-  it('creates a reactive store with items, selected, loading', () => {
-    const posts = defineFeature<PostValues>({
-      name: 'posts-store',
-      schema: postSchema,
-      api: '/api/posts',
-    })
-
-    const client = new QueryClient()
-    const { result: storeApi, unmount } = mountWith(client, () => posts.useStore())
-
-    const store = storeApi.store
-    expect(store.items()).toEqual([])
-    expect(store.selected()).toBeNull()
-    expect(store.loading()).toBe(false)
-    unmount()
-  })
-
-  it('select() finds item by id', () => {
-    const posts = defineFeature<PostValues & { id: number }>({
-      name: 'posts-store-select',
-      schema: z.object({
-        id: z.number(),
-        title: z.string(),
-        body: z.string(),
-        published: z.boolean(),
-        category: z.enum(['tech', 'lifestyle', 'news']),
-      }),
-      api: '/api/posts',
-    })
-
-    const client = new QueryClient()
-    const { result: storeApi, unmount } = mountWith(client, () => posts.useStore())
-
-    const store = storeApi.store
-    store.items.set([
-      { id: 1, title: 'A', body: '', published: true, category: 'tech' },
-      { id: 2, title: 'B', body: '', published: false, category: 'news' },
-    ])
-
-    store.select(2)
-    expect(store.selected()?.title).toBe('B')
-
-    store.clear()
-    expect(store.selected()).toBeNull()
     unmount()
   })
 })

@@ -1,4 +1,8 @@
 {
   "package": "@pyreon/virtual",
-  "bundle": 1294
+  "bundle": 2236,
+  "imports": {
+    "useVirtualizer": 1302,
+    "useVirtualizer+loadMore": 2096
+  }
 }

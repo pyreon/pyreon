@@ -202,6 +202,7 @@ The options function should return a `VirtualizerOptions` object. The adapter au
 | `observeElementRect`   | `(instance, cb) => () => void`        | `observeElementRect`    | Custom rect observer (auto-provided)                     |
 | `observeElementOffset` | `(instance, cb) => () => void`        | `observeElementOffset`  | Custom offset observer (auto-provided)                   |
 | `scrollToFn`           | `(offset, options, instance) => void` | `elementScroll`         | Custom scroll function (auto-provided)                   |
+| `more`                 | `LoadMore`                            | --                      | `loadMore(source, { threshold? })`: load the next page near the end — see [Infinite Scrolling](#infinite-scrolling-pattern) |
 
 ### Reactive Options
 
@@ -718,79 +719,88 @@ const handleKeyDown = (e: KeyboardEvent) => {
 
 ## Infinite Scrolling Pattern
 
-Detect when the user scrolls near the bottom and load more data:
+Pass `more: loadMore(source)` and the virtualizer loads the next page when the last visible item comes within `threshold` items of the end (`loadMore(source, { threshold })`, default `10`). The threshold counts items, not rows: with `lanes: 4` a threshold of `10` is two and a half rows. `loadMore` is imported from `@pyreon/virtual`; a list that does not import it does not carry the loader. The source is any object with three methods, and two optional ones:
+
+```ts
+interface VirtualMoreSource {
+  hasNextPage(): boolean
+  isFetchingNextPage(): boolean
+  fetchNextPage(): unknown
+  isFetching?(): boolean // any fetch running: a refetch, an invalidation, a new query key
+  isError?(): boolean // the last fetch failed
+}
+```
+
+`@pyreon/query`'s `useInfiniteQuery()` result has all five, so `more: loadMore(query)` works as is ([below](#infinite-query-virtualization)); `@pyreon/virtual` does not depend on it. Signals are callable, so a hand-written source can hand them over directly:
 
 ```tsx
-import { defineComponent } from '@pyreon/core'
-import { signal, computed } from '@pyreon/reactivity'
-import { useVirtualizer } from '@pyreon/virtual'
+import { For, Show } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+import { loadMore, useVirtualizer } from '@pyreon/virtual'
 
-const InfiniteList = defineComponent(() => {
+function InfiniteList() {
   const parentRef = signal<HTMLElement | null>(null)
   const items = signal<string[]>([])
   const isLoading = signal(false)
   const hasMore = signal(true)
 
-  const loadMore = async () => {
-    if (isLoading() || !hasMore()) return
+  const fetchMore = async () => {
     isLoading.set(true)
-
-    const newItems = await fetchItems(items().length, 50)
-
-    if (newItems.length === 0) {
-      hasMore.set(false)
-    } else {
-      items.set([...items(), ...newItems])
+    try {
+      const newItems = await fetchItems(items().length, 50)
+      if (newItems.length === 0) hasMore.set(false)
+      else items.set([...items(), ...newItems])
+    } finally {
+      isLoading.set(false)
     }
-
-    isLoading.set(false)
   }
-
-  // Load initial data
-  loadMore()
+  const source = { hasNextPage: hasMore, isFetchingNextPage: isLoading, fetchNextPage: fetchMore }
 
   const virtual = useVirtualizer(() => ({
     count: items().length,
     getScrollElement: () => parentRef(),
     estimateSize: () => 50,
-    onChange: (instance) => {
-      const lastItem = instance.getVirtualItems().at(-1)
-      if (lastItem && lastItem.index >= items().length - 10) {
-        loadMore()
-      }
-    },
+    more: loadMore(source),
   }))
 
-  return () => (
-    <div ref={(el) => parentRef.set(el)} style={{ height: '500px', overflow: 'auto' }}>
-      <div
-        style={{
-          height: `${virtual.totalSize()}px`,
-          width: '100%',
-          position: 'relative',
-        }}
-      >
-        {virtual.virtualItems().map((item) => (
-          <div
-            key={item.index}
-            style={{
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              width: '100%',
-              height: `${item.size}px`,
-              transform: `translateY(${item.start}px)`,
-            }}
-          >
-            {items()[item.index]}
-          </div>
-        ))}
+  return (
+    <div ref={(el) => parentRef.set(el)} style="height: 500px; overflow: auto">
+      <div style={() => `height: ${virtual.totalSize()}px; width: 100%; position: relative`}>
+        <For each={() => virtual.virtualItems()} by={(row) => row.index}>
+          {(row) => (
+            <div style={`position: absolute; top: 0; left: 0; width: 100%; height: ${row.size}px; transform: translateY(${row.start}px)`}>
+              {items()[row.index]}
+            </div>
+          )}
+        </For>
       </div>
-      {isLoading() && <div style={{ padding: '10px', textAlign: 'center' }}>Loading...</div>}
+      <Show when={isLoading}>
+        <p style="padding: 10px; text-align: center">Loading…</p>
+      </Show>
     </div>
   )
-})
+}
 ```
+
+The empty list loads its first page too: with no rows, the end is in view.
+
+What `more` guarantees:
+
+- **One fetch at a time.** Nothing starts while `isFetchingNextPage()` or `isFetching?.()` is true, or while the promise `fetchNextPage()` returned is pending.
+- **Decided when quiet.** The loader looks at the item count only when nothing is fetching, so a loading row in `count`, a placeholder or a list cleared during a refetch is never mistaken for a page.
+- **Short pages fill the viewport.** When a page arrives and the end is still within the threshold, the next page loads, until the viewport is full or `hasNextPage()` is false.
+- **No retry loop.** A fetch that fails — its promise rejects, it throws, or `isError?.()` is true afterwards — and leaves the count as it was stops the loader. A source without `isError` gives no signal, so there a fetch that leaves the count unchanged counts as failed. A fetch that succeeds without changing the count (a page of zero rows, a fetch cancelled by a refetch) is tried again, at most 3 times in a row.
+- **Recovering.** A stopped loader starts again when the count changes, when the user scrolls away from the end and back, or when someone else's fetch on the source settles: a retry button calling `fetchNextPage()`, a `refetch()`, an invalidation. A list shorter than its viewport cannot scroll away, so give the user a retry button (below).
+- **Something else fetching.** A new query key, `invalidateQueries` or `refetch()` while a page loads: the loader waits for it and judges the result as above, so the list loads on afterwards.
+- **A container without a height.** If the scroll container grows with every page, every row is always on screen and every page would load. At each automatic load the loader reads the container's size from layout; once it has grown since the previous load and is larger than the window, the loader stops and, in development, warns: give the container a height (or a `max-height` it reaches). A container filling up to a fixed height or a `max-height` within the window, and a window scroller, keep loading. A `max-height` larger than the window counts as no height.
+- **Hidden lists.** A list with no viewport area (`display: none`) loads nothing, not even its first page, until it is shown.
+- **Client only.** Nothing is fetched during a server render, and everything stops on unmount.
+
+`count` must follow the items the source has loaded, as above. `useWindowVirtualizer` takes the same option.
+
+The loader's state belongs to the virtualizer, not to the source object, so calling `loadMore(...)` inside the options accessor — even with a source object built there — neither resets it nor starts a second fetch. Switching the list to another dataset (a tab) loads on when the item count changes; if the new dataset has exactly as many items and the loader had stopped, it waits for the user to scroll or for a fetch, as above. Passing the source itself (`more: query`) is a type error and, in development, a console error (once) naming `loadMore`.
+
+`maxPages` does not combine with `more`: once the query holds `maxPages` pages the count stops changing, so the loader loads 3 more pages and stops, and it never loads the earlier pages back when the user scrolls up.
 
 ---
 
@@ -856,69 +866,61 @@ const DataList = defineComponent(() => {
 
 ### Infinite Query + Virtualization
 
-```tsx
-import { useInfiniteQuery } from '@pyreon/query'
-import { useVirtualizer } from '@pyreon/virtual'
+The `useInfiniteQuery()` result is a `loadMore` source as is:
 
-const InfiniteQueryList = defineComponent(() => {
+```tsx
+import { For, Show } from '@pyreon/core'
+import { useInfiniteQuery } from '@pyreon/query'
+import { computed, signal } from '@pyreon/reactivity'
+import { loadMore, useVirtualizer } from '@pyreon/virtual'
+
+interface Item {
+  id: number
+  name: string
+}
+
+function InfiniteQueryList() {
   const parentRef = signal<HTMLElement | null>(null)
 
   const query = useInfiniteQuery(() => ({
     queryKey: ['infinite-items'],
-    queryFn: ({ pageParam = 0 }) =>
+    queryFn: ({ pageParam }): Promise<Item[]> =>
       fetch(`/api/items?offset=${pageParam}&limit=50`).then((r) => r.json()),
-    getNextPageParam: (lastPage, allPages) =>
-      lastPage.length === 50 ? allPages.length * 50 : undefined,
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, allPages) => (lastPage.length === 50 ? allPages.length * 50 : undefined),
   }))
 
-  const allItems = computed(() => query.data()?.pages.flatMap((page) => page) ?? [])
+  const allItems = computed(() => query.data()?.pages.flat() ?? [])
 
   const virtual = useVirtualizer(() => ({
     count: allItems().length,
     getScrollElement: () => parentRef(),
     estimateSize: () => 50,
-    onChange: (instance) => {
-      const lastItem = instance.getVirtualItems().at(-1)
-      if (
-        lastItem &&
-        lastItem.index >= allItems().length - 10 &&
-        query.hasNextPage() &&
-        !query.isFetchingNextPage()
-      ) {
-        query.fetchNextPage()
-      }
-    },
+    more: loadMore(query),
   }))
 
-  return () => (
-    <div ref={(el) => parentRef.set(el)} style={{ height: '500px', overflow: 'auto' }}>
-      <div
-        style={{
-          height: `${virtual.totalSize()}px`,
-          width: '100%',
-          position: 'relative',
-        }}
-      >
-        {virtual.virtualItems().map((item) => (
-          <div
-            key={item.index}
-            style={{
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              width: '100%',
-              height: `${item.size}px`,
-              transform: `translateY(${item.start}px)`,
-            }}
-          >
-            {allItems()[item.index].name}
-          </div>
-        ))}
+  return (
+    <div ref={(el) => parentRef.set(el)} style="height: 500px; overflow: auto">
+      <div style={() => `height: ${virtual.totalSize()}px; width: 100%; position: relative`}>
+        <For each={() => virtual.virtualItems()} by={(row) => row.index}>
+          {(row) => (
+            <div style={`position: absolute; top: 0; left: 0; width: 100%; height: ${row.size}px; transform: translateY(${row.start}px)`}>
+              {allItems()[row.index]?.name}
+            </div>
+          )}
+        </For>
       </div>
-      {query.isFetchingNextPage() && <p style={{ textAlign: 'center' }}>Loading more...</p>}
+      <Show when={() => query.isFetchingNextPage()}>
+        <p style="text-align: center">Loading more…</p>
+      </Show>
+      <Show when={() => query.error()}>
+        <p role="alert">
+          Could not load more. <button onClick={() => query.fetchNextPage()}>Retry</button>
+        </p>
+      </Show>
     </div>
   )
-})
+}
 ```
 
 ---
@@ -1303,6 +1305,7 @@ The following are re-exported from `@tanstack/virtual-core` for convenience:
 | `UseWindowVirtualizerOptions` / `UseWindowVirtualizerResult` | Options and result of `useWindowVirtualizer` |
 | `VirtualItemMeasurement` | Return type of `item(index)`: reactive `start()`, `size()`, `lane()` |
 | `ItemRegistry`       | The per-index measurement registry behind `item(index)` |
+| `LoadMore` / `LoadMoreOptions` / `VirtualMoreSource` | What `loadMore(source, options?)` returns and takes: the value `more` accepts, `{ threshold? }`, and the source (`hasNextPage` / `isFetchingNextPage` / `fetchNextPage`, optional `isFetching` / `isError`) |
 
 ### On iOS and Android
 
@@ -1316,14 +1319,14 @@ The following are re-exported from `@tanstack/virtual-core` for convenience:
 
 Create a reactive virtualizer for element-based scrolling.
 
-- **`options`** -- `() => VirtualizerOptions<TScrollElement, TItemElement>` (minus `observeElementRect`, `observeElementOffset`, `scrollToFn` which are defaulted; these can be overridden)
+- **`options`** -- `() => VirtualizerOptions<TScrollElement, TItemElement>` (minus `observeElementRect`, `observeElementOffset`, `scrollToFn` which are defaulted; these can be overridden), plus `more?: LoadMore` (from `loadMore(source, { threshold? })`) for [infinite lists](#infinite-scrolling-pattern)
 - **Returns** -- `UseVirtualizerResult<TScrollElement, TItemElement>` with `instance`, `virtualItems`, `totalSize`, `isScrolling`, and `item(index)` (fine-grained per-index measurement accessors)
 
 ### useWindowVirtualizer(options)
 
 Create a reactive virtualizer for window-based scrolling.
 
-- **`options`** -- `() => VirtualizerOptions<Window, TItemElement>` (minus `getScrollElement`, `observeElementRect`, `observeElementOffset`, `scrollToFn` which are defaulted for window; these can be overridden)
+- **`options`** -- `() => VirtualizerOptions<Window, TItemElement>` (minus `getScrollElement`, `observeElementRect`, `observeElementOffset`, `scrollToFn` which are defaulted for window; these can be overridden), plus `more` as for `useVirtualizer`
 - **Returns** -- `UseWindowVirtualizerResult<TItemElement>` with `instance`, `virtualItems`, `totalSize`, `isScrolling`, and `item(index)` (fine-grained per-index measurement accessors)
 
 ### VirtualItem Properties

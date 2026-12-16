@@ -4,6 +4,7 @@ import { batch, effect, signal } from '@pyreon/reactivity'
 import { type VirtualItem, Virtualizer, type VirtualizerOptions } from '@tanstack/virtual-core'
 import { deferDetachedMeasurement, guardDetachedSize } from './detached-measure'
 import { createItemRegistry, type VirtualItemMeasurement } from './item-registry'
+import type { LoadMore, MoreController, MoreHost, VirtualMoreOptions } from './more-types'
 
 /** What both hooks return. */
 export interface ReactiveVirtualizer<TScrollElement extends Element | Window, TItemElement extends Element> {
@@ -12,6 +13,54 @@ export interface ReactiveVirtualizer<TScrollElement extends Element | Window, TI
   totalSize: Signal<number>
   isScrolling: Signal<boolean>
   item: (index: number) => VirtualItemMeasurement
+}
+
+/**
+ * A scroll element can be handed over while it is still DETACHED from the live document — Pyreon builds a template
+ * into an inert fragment (the `<template>` element's own document) and inserts it after `onMount` has run, which is
+ * the normal case for a routed page. TanStack reads `scrollElement.ownerDocument.defaultView` when it attaches its
+ * observers, and that is `null` in an inert document, so it attached NO ResizeObserver and no scroll listener: the
+ * scroll rect stayed 0×0 and the list rendered zero rows while `totalSize` was still right. `_willUpdate` skips an
+ * unchanged element, so nothing ever retried. Re-attach once the element is in the document.
+ */
+const needsAttach = (inst: { options: { getScrollElement: () => Element | Window | null } }): boolean => {
+  const el = inst.options.getScrollElement()
+  return el !== null && 'isConnected' in el && !(el as Element).isConnected
+}
+
+/**
+ * Where a `loadMore()` value plugs in. The loader is attached on the first value seen (its code comes with the value,
+ * so a list that never pages does not carry it), keeps its state across later values, and starts checking only once
+ * mounted, so a server render never fetches. A raw source passed as `more` attaches nothing; a dev error (once per
+ * list) names the fix.
+ */
+function moreSlot(host: MoreHost) {
+  // `null`: a raw source was reported (development only), so the error is logged once.
+  let ctl: MoreController | null | undefined
+  let mounted = false
+
+  return {
+    sync(value: LoadMore | undefined, count: number): void {
+      if (value !== undefined && ctl == null) {
+        if (typeof value._attach === 'function') {
+          ctl = value._attach(host)
+          if (mounted) ctl.mount()
+        } else if (process.env.NODE_ENV !== 'production' && ctl === undefined) {
+          ctl = null
+          console.error(
+            `[Pyreon] ${host.hook}: \`more\` takes loadMore(source) from @pyreon/virtual, not the source itself — ` +
+              'write `more: loadMore(query)`.',
+          )
+        }
+      }
+      ctl?.update(value, count)
+    },
+    mount(): void {
+      mounted = true
+      ctl?.mount()
+    },
+    dispose: (): void => ctl?.dispose(),
+  }
 }
 
 /**
@@ -33,7 +82,7 @@ export function createReactiveVirtualizer<
   TItemElement extends Element,
 >(
   defaults: Partial<VirtualizerOptions<TScrollElement, TItemElement>>,
-  options: () => Partial<VirtualizerOptions<TScrollElement, TItemElement>>,
+  options: () => Partial<VirtualizerOptions<TScrollElement, TItemElement>> & VirtualMoreOptions,
   hook: string,
 ): ReactiveVirtualizer<TScrollElement, TItemElement> {
   const virtualItems = signal<VirtualItem[]>([])
@@ -43,7 +92,7 @@ export function createReactiveVirtualizer<
 
   let instance: Virtualizer<TScrollElement, TItemElement> | undefined
   // Latest user options, so the onChange forwarder never reads a stale closure.
-  let latestUserOpts: Partial<VirtualizerOptions<TScrollElement, TItemElement>> = {}
+  let latestUserOpts: Partial<VirtualizerOptions<TScrollElement, TItemElement>> & VirtualMoreOptions = {}
 
   // Single emission point: pull the instance's current state into all reactive
   // surfaces (coarse signals + fine-grained per-index registry) in one batch.
@@ -74,6 +123,9 @@ export function createReactiveVirtualizer<
       },
     }) as VirtualizerOptions<TScrollElement, TItemElement>
 
+  // `more: loadMore(source)`: the loader's code comes with the value (`more.ts`), not from here.
+  const more = moreSlot({ visible: virtualItems, list: () => instance!, hook })
+
   // Track reactive options: when signals inside options() change, update the
   // virtualizer. The first run constructs it.
   const watch = effect(() => {
@@ -87,24 +139,13 @@ export function createReactiveVirtualizer<
     }
     instance._willUpdate()
     emit()
+    more.sync(user.more, instance.options.count)
   })
 
   // Lifecycle: mount observers, clean up on unmount.
   let mountCleanup: (() => void) | undefined
   let unmounted = false
 
-  /**
-   * A scroll element can be handed over while it is still DETACHED from the live document — Pyreon builds a template
-   * into an inert fragment (the `<template>` element's own document) and inserts it after `onMount` has run, which is
-   * the normal case for a routed page. TanStack reads `scrollElement.ownerDocument.defaultView` when it attaches its
-   * observers, and that is `null` in an inert document, so it attached NO ResizeObserver and no scroll listener: the
-   * scroll rect stayed 0×0 and the list rendered zero rows while `totalSize` was still right. `_willUpdate` skips an
-   * unchanged element, so nothing ever retried. Re-attach once the element is in the document.
-   */
-  const needsAttach = (inst: Virtualizer<TScrollElement, TItemElement>): boolean => {
-    const el = inst.options.getScrollElement() as Element | Window | null
-    return el !== null && 'isConnected' in el && !(el as Element).isConnected
-  }
   const reattachWhenConnected = (inst: Virtualizer<TScrollElement, TItemElement>, frames: number): void => {
     if (unmounted) return
     if (needsAttach(inst)) {
@@ -115,6 +156,7 @@ export function createReactiveVirtualizer<
               'Insert the scroll container into the document (or return it from getScrollElement only once it is).',
           )
         }
+
         return
       }
       requestAnimationFrame(() => reattachWhenConnected(inst, frames - 1))
@@ -144,12 +186,15 @@ export function createReactiveVirtualizer<
     if (needsAttach(inst)) {
       queueMicrotask(() => reattachWhenConnected(inst, 60))
     }
+    more.mount()
+
     return undefined
   })
 
   onUnmount(() => {
     unmounted = true
     watch.dispose()
+    more.dispose()
     mountCleanup?.()
   })
 

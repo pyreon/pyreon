@@ -1,13 +1,13 @@
 ---
 title: Feature
-description: Schema-driven CRUD primitives with auto-generated hooks for lists, forms, tables, and stores.
+description: Schema-driven CRUD primitives with auto-generated hooks for lists, mutations, forms, and tables.
 ---
 
 <ProductPitch id="feature" />
 
 <LiveDemo id="feature" />
 
-`@pyreon/feature` eliminates CRUD boilerplate by deriving an entire feature's data layer from a single schema definition. Define your entity once with `defineFeature`, and get reactive hooks for listing, fetching, searching, creating, updating, and deleting records — all composed from `@pyreon/query` (server state), `@pyreon/form` (forms + validation), `@pyreon/table` (tables), and `@pyreon/store` (client-side cache).
+`@pyreon/feature` eliminates CRUD boilerplate by deriving an entire feature's data layer from a single schema definition. Define your entity once with `defineFeature`, and get reactive hooks for listing, fetching, searching, creating, updating, and deleting records — all composed from `@pyreon/query` (server state), `@pyreon/form` (forms + validation), and `@pyreon/table` (tables).
 
 <PackageBadge name="@pyreon/feature" href="/docs/feature" />
 
@@ -33,7 +33,7 @@ yarn add @pyreon/feature
 
 :::
 
-`@pyreon/feature` composes five Pyreon packages under the hood — `@pyreon/query`, `@pyreon/form`, `@pyreon/validation`, `@pyreon/store`, and `@pyreon/table`. They are declared as dependencies, so a single install pulls them in. You also need a validation library for your schema (`zod`, `valibot`, or `arktype`).
+`@pyreon/feature` composes four Pyreon packages under the hood — `@pyreon/query`, `@pyreon/form`, `@pyreon/validation`, and `@pyreon/table`. They are declared as dependencies, so a single install pulls them in. You also need a validation library for your schema (`zod`, `valibot`, or `arktype`).
 
 :::warning
 The query hooks (`useList`, `useById`, `useSearch`, `useCreate`, `useUpdate`, `useDelete`, and `useForm` in edit mode) all run on `@pyreon/query`, which requires a `QueryClient` mounted in the component tree. Wrap your app in `<QueryClientProvider client={...}>` or every query hook throws.
@@ -105,7 +105,7 @@ function CreateTask() {
 
 ```ts
 const tasks = defineFeature({
-  // Required: unique name — used as the @pyreon/store ID and query-key namespace
+  // Required: unique name — used as the query-key namespace
   name: 'tasks',
 
   // Required: a validation schema. Validation works for Zod AND any Standard
@@ -137,7 +137,7 @@ const tasks = defineFeature({
 
 | Property        | Type                              | Required | Description                                                                                                |
 | --------------- | --------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------- |
-| `name`          | `string`                          | Yes      | Unique feature name. Used as the `@pyreon/store` ID and the query-key namespace.                           |
+| `name`          | `string`                          | Yes      | Unique feature name. Used as the query-key namespace.                                                      |
 | `schema`        | validation schema or field-type map | Yes    | Zod, or any Standard Schema (Valibot / ArkType / `s`) — see [Validators & introspection](#validators-introspection). Zod's `_output` infers the entity type. Alternatively a literal field-type map (`{ id: 'string', done: 'boolean' }`) — no validator, but the only form the native compiler can introspect (see [Multiplatform](#multiplatform)). |
 | `api`           | `string`                          | Yes      | REST base path, e.g. `'/api/tasks'`. Endpoint URLs derive from RESTful conventions.                        |
 | `initialValues` | `Partial<TValues>`                | No       | Override the schema-derived defaults used to seed `useForm` create-mode.                                   |
@@ -163,7 +163,6 @@ const tasks = defineFeature({
 | `useDelete`   | `() => UseMutationResult<void, unknown, string \| number>`          | Delete mutation (`DELETE`).                                |
 | `useForm`     | `(opts?: FeatureFormOptions) => FeatureFormState<TValues>`          | Form with create / edit modes + schema validation. Adds `isLoading` / `loadError` to `FormState`. |
 | `useTable`    | `(data, opts?: FeatureTableOptions) => FeatureTableResult<TValues>` | Table with schema-inferred columns.                        |
-| `useStore`    | `() => StoreApi<FeatureStore<TValues>>`                             | Reactive client-side cache.                                |
 | `Table`       | `(props: TableProps<TValues>) => VNodeChild`                        | Renders a `useTable()` result: `<feature.Table of={table} sortable? cell? empty? class? />`. `cell` overrides cells per column id with `({ value, row }) => VNodeChild`. |
 | `Field`       | `(props: FieldProps<TValues>) => VNodeChild`                        | Renders one schema field (label, typed control, error) from the form: `<feature.Field form={form} name="title" />`; `label` / `type` / `options` / `placeholder` / `class` / `inputClass` override the derived values. |
 
@@ -176,7 +175,7 @@ const tasks = defineFeature({
 | **Validation** | `useForm` submit/blur validation | **Zod AND any Standard Schema** — Valibot, ArkType (its callable schema included), modern Zod, `@pyreon/validate`'s `s`. A raw schema is routed through `standardSchemaToValidator`; errors land on the right field. |
 | **Field introspection** | `feature.fields`, auto create-form `initialValues`, auto `useTable` columns | **Zod only.** `extractFields` reads Zod's `_def.shape` / `_zod.def.shape`. There is no cross-library shape-introspection standard, so a Valibot / ArkType schema yields **no** fields. |
 
-The query hooks (`useList`, `useById`, `useSearch`, `useCreate`, `useUpdate`, `useDelete`) and `useStore` are **schema-agnostic** — they only touch `api` and the row type, so every validator works with them.
+The query hooks (`useList`, `useById`, `useSearch`, `useCreate`, `useUpdate`, `useDelete`) are **schema-agnostic** — they only touch `api` and the row type, so every validator works with them.
 
 :::note
 **Using Valibot / ArkType?** Validation works out of the box, but because field introspection is Zod-only you must supply what would otherwise be derived:
@@ -324,7 +323,7 @@ function TaskDetail(props: { id: string }) {
 ```
 
 :::warning
-`useById(id)` takes a plain `string | number` — it is **not** reactive to a signal you pass in. To refetch when the id changes, mount the component under a keyed boundary (so a new id re-mounts the hook), or drive it from `useList` + the store. (`useSearch` is the reactive-input hook.)
+Pass an accessor (`tasks.useById(() => props.id)`, or a signal) when the id can change: the query re-keys and refetches when it does, and stays idle while it is `null` / `undefined`. A plain `string | number` is read once.
 :::
 
 ### `useSearch`
@@ -623,41 +622,34 @@ re-reads it, and the new `state` is pushed back into the table. So writing
 `sorting.set([{ id: 'title', desc: false }])` re-sorts the table, and a header click updates
 the signal.
 
-## Store
+## Selection
 
-`useStore()` returns the `@pyreon/store` [`StoreApi`](/docs/store) wrapping the feature's reactive client-side cache. The state lives on **`storeApi.store`**:
+The rows are already in `useList().data()`, so a selection is just the selected **id** in a signal, and the selected row is a `computed` over the list — no request:
 
 ```tsx
-function TaskDashboard() {
-  const { store } = tasks.useStore()
+function TaskBrowser() {
+  const list = tasks.useList()
+  const selectedId = signal<number | null>(null)
+  const selected = computed(() => list.data()?.find((t) => t.id === selectedId()))
 
   return () => (
     <div>
-      <p>{store.items().length} tasks cached</p>
-      <p>Loading: {store.loading() ? 'Yes' : 'No'}</p>
-      {store.selected() && (
-        <div>
-          <h3>Selected: {store.selected()?.title}</h3>
-          <button onClick={store.clear}>Deselect</button>
-        </div>
-      )}
+      <For each={() => list.data() ?? []} by={(t) => t.id}>
+        {(t) => <button onClick={() => selectedId.set(t.id)}>{t.title}</button>}
+      </For>
+      <Show when={selected}>
+        <h3>Selected: {selected()?.title}</h3>
+        <button onClick={() => selectedId.set(null)}>Deselect</button>
+      </Show>
     </div>
   )
 }
 ```
 
-### `FeatureStore` (the `store` field)
+For the full record — a detail endpoint that returns more than the list row — use `tasks.useById(selectedId)`. It takes the id signal as an accessor and stays idle while it is `null`, but it is its own query: it sends `GET /api/tasks/:id` for each id; it does not read the row `useList` loaded.
 
-| Member          | Type                       | Description                                              |
-| --------------- | -------------------------- | -------------------------------------------------------- |
-| `items`         | `Signal<TValues[]>`        | Cached list of entities.                                 |
-| `selected`      | `Signal<TValues \| null>`  | Currently selected entity.                               |
-| `loading`       | `Signal<boolean>`          | Loading state.                                           |
-| `select(id)`    | `(id: string \| number) => void` | Select an item **by id** (looks up `items` by `.id`). |
-| `clear()`       | `() => void`               | Clear the selection.                                     |
-
-:::warning
-`select` takes an **id**, not an item object — it finds the matching entry in `items` by its `id` field. The store is a singleton keyed by the feature `name`; calling `useStore()` from anywhere returns the same `StoreApi`. The `StoreApi` wrapper also gives you `patch`, `subscribe`, `reset`, and `dispose` (see [`@pyreon/store`](/docs/store)).
+:::note
+`useStore()` was removed in 0.58. Its `items` and `loading` signals were never filled by the feature, so `select(id)` found nothing unless you copied the rows in by hand. Before → after: `store.items()` → `tasks.useList().data()`, `store.loading()` → `tasks.useList().isPending()`, `store.select(id)` / `store.selected()` → `selectedId.set(id)` + `computed(() => list.data()?.find((t) => t.id === selectedId()))` (or `tasks.useById(selectedId).data()` for the full record, which sends its own GET), `store.clear()` → `selectedId.set(null)`. Share the id across components with a store of your own (`defineStore` from `@pyreon/store`) or a context.
 :::
 
 ## Schema Introspection
@@ -804,20 +796,6 @@ each with its row model, plus the `sortFns` / `filterFns` registries). It return
 Table **instance** directly. Use `flexRender` for headers and `flexRenderCell` for cells;
 `row.getAllCells()` is the cell list (`columnVisibilityFeature` is not registered).
 
-### `@pyreon/store`
-
-`useStore` is built on `@pyreon/store`'s `defineStore`, keyed by the feature `name` — so the cache is a singleton. Compose it with other stores:
-
-```ts
-import { defineStore, computed } from '@pyreon/store'
-
-const useDashboard = defineStore('dashboard', () => {
-  const taskStore = tasks.useStore().store
-  const assignedCount = computed(() => taskStore.items().filter((t) => t.assigneeId != null).length)
-  return { assignedCount }
-})
-```
-
 ## API Reference
 
 ### `defineFeature(config)`
@@ -836,7 +814,6 @@ const useDashboard = defineStore('dashboard', () => {
 | `useDelete()`                            | `UseMutationResult<void, _, string \| number>`           | `DELETE /api/:id`. Invalidates list on success.        |
 | `useForm(opts?)`                         | `FeatureFormState<TValues>`                              | Create / edit form. `opts`: `FeatureFormOptions`.      |
 | `useTable(data, opts?)`                  | `FeatureTableResult<TValues>`                            | `data` is an array or accessor. `opts`: `FeatureTableOptions`. |
-| `useStore()`                             | `StoreApi<FeatureStore<TValues>>`                        | Singleton cache. State on `.store`.                    |
 
 ### Standalone exports
 
@@ -852,7 +829,7 @@ const useDashboard = defineStore('dashboard', () => {
 
 ### Exported types
 
-`Feature`, `FeatureConfig`, `FeatureFormOptions`, `FeatureFormState`, `FeatureStore`, `FeatureTableOptions`, `FeatureTableResult`, `FeatureTableFeatures`, `InferSchemaValues`, `ListOptions`, `FieldInfo`, `FieldType`, `ReferenceSchema`, `FieldProps`, `TableProps`, `CellContext`.
+`Feature`, `FeatureConfig`, `FeatureFormOptions`, `FeatureFormState`, `FeatureTableOptions`, `FeatureTableResult`, `FeatureTableFeatures`, `InferSchemaValues`, `ListOptions`, `FieldInfo`, `FieldType`, `ReferenceSchema`, `FieldProps`, `TableProps`, `CellContext`.
 
 ## Multiplatform
 
@@ -869,7 +846,7 @@ How the lowered hooks match the web helper (`createFetcher`), identically on bot
 - **No content.** A `204` on `useCreate` / `useUpdate` resolves with no data: the status is `success` and `data` is absent, as the web's `undefined`. Natively the `onSuccess` data and an awaited `mutateAsync` result are therefore optional, so read them with `?.` (`t?.id ?? ''`), which is valid on the web too. A `204` on `useList` / `useById` fails the query on all three targets: the web's fetcher resolves `undefined`, which TanStack rejects as `["todo","list",{}] data is undefined` (`["todo",5] data is undefined` for `useById(5)`), and the native query throws that same error.
 - **Missing fields.** A record that lacks a schema field decodes that field to its `initialValues` default (`''` / `0` / `false`) on both targets, where the web leaves it `undefined`. An unknown extra key is ignored. A field that is present but `null` or of the wrong type is a decode error on both.
 
-A relative or computed `api`, a custom `fetcher`, `useSearch`, `useForm`, `useTable`, `useStore` and every `useList` option except a literal `staleTime` stay web and are warned by name.
+A relative or computed `api`, a custom `fetcher`, `useSearch`, `useForm`, `useTable` and every `useList` option except a literal `staleTime` stay web and are warned by name.
 
 ## Why
 

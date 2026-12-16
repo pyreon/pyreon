@@ -7,8 +7,7 @@ import { z } from 'zod'
 /**
  * Todos page — exercises `@pyreon/feature` with a localStorage-backed
  * mock fetcher (no real backend). Auto-generates CRUD primitives from
- * a Zod schema: `useList`, `useCreate`, `useDelete`, `useForm`,
- * `useStore`.
+ * a Zod schema: `useList`, `useCreate`, `useDelete`, `useForm`.
  *
  * Real HN is a read-only API, so we use a self-managed todos resource
  * here purely to demonstrate the feature() pattern. The mock fetcher

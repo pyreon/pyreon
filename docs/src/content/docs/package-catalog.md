@@ -39,7 +39,7 @@ Explore the [live examples](/docs/examples) and the [UI component workbench](/at
 | [@pyreon/command](/docs/command) | A command palette for Pyreon: a fuzzy matcher, a registry of commands with shortcuts, recents and async sources |
 | [@pyreon/dnd](/docs/dnd) | Signal-driven drag and drop for Pyreon — wraps @atlaskit/pragmatic-drag-and-drop |
 | [@pyreon/document](/docs/document) | Universal document rendering for Pyreon — one template, every output format (HTML, PDF, DOCX, email, XLSX, Markdown, and more) |
-| [@pyreon/feature](/docs/feature) | Schema-driven feature primitives — define once, get CRUD hooks, forms, tables, and stores |
+| [@pyreon/feature](/docs/feature) | Schema-driven feature primitives — define once, get CRUD hooks, forms, and tables |
 | [@pyreon/flow](/docs/flow) | Reactive flow diagrams for Pyreon — signal-native nodes, edges, pan/zoom, auto-layout |
 | [@pyreon/form](/docs/form) | Signal-based form management for Pyreon |
 | [@pyreon/format](/docs/format) | Locale-aware formatting and parsing for Pyreon: numbers, currency, bytes, durations, lists, dates, relative time. Plain functions over Intl, reactive to the active locale and time zone, SSR-safe, bounded caches |

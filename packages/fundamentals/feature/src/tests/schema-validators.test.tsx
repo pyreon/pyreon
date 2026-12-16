@@ -24,7 +24,6 @@
 import { QueryClient, QueryClientProvider } from '@pyreon/query'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
-import { resetAllStores } from '@pyreon/store'
 import { type } from 'arktype'
 import * as v from 'valibot'
 import { z } from 'zod'
@@ -60,9 +59,6 @@ function mountWith<T>(client: QueryClient, fn: () => T): { result: T; unmount: (
   }
 }
 
-afterEach(() => {
-  resetAllStores()
-})
 
 // ─── 1 + 2. Schema validation flows into the form for every validator ──────────
 

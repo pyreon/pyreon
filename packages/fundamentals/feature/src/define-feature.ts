@@ -12,7 +12,6 @@ import {
   type RequestOptions,
 } from '@pyreon/http'
 import { batch, signal } from '@pyreon/reactivity'
-import { defineStore } from '@pyreon/store'
 import type { ColumnDef, SortingState } from '@pyreon/table'
 import { useTable as _useTable } from '@pyreon/table'
 import { createTableComponent } from './table-render'
@@ -24,7 +23,6 @@ import type {
   FeatureConfig,
   FeatureFormOptions,
   FeatureFormState,
-  FeatureStore,
   FeatureTableOptions,
   ListOptions,
 } from './types'
@@ -256,28 +254,6 @@ export function defineFeature<TValues extends Record<string, unknown>>(
   const queryKey = (suffix?: string | number): QueryKey =>
     suffix !== undefined ? [name, suffix] : [name]
 
-  // ─── Store definition ──────────────────────────────────────────────
-
-  const useStoreHook = defineStore<FeatureStore<TValues>>(name, () => {
-    const items = signal<TValues[]>([])
-    const selected = signal<TValues | null>(null)
-    const loading = signal(false)
-
-    const select = (id: string | number) => {
-      const found = items.peek().find((item) => {
-        const record = item as Record<string, unknown>
-        return record.id === id
-      })
-      selected.set(found ?? null)
-    }
-
-    const clear = () => {
-      selected.set(null)
-    }
-
-    return { items, selected, loading, select, clear }
-  })
-
   return {
     name,
     api,
@@ -288,10 +264,6 @@ export function defineFeature<TValues extends Record<string, unknown>>(
     // ─── Table renderer ──────────────────────────────────────────────
 
     Table: createTableComponent<TValues>(),
-
-    // ─── Store ───────────────────────────────────────────────────────
-
-    useStore: useStoreHook,
 
     // ─── Queries ────────────────────────────────────────────────────
 

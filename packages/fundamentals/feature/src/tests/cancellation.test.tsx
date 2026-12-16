@@ -15,7 +15,6 @@
 import { QueryClient, QueryClientProvider } from '@pyreon/query'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
-import { resetAllStores } from '@pyreon/store'
 import { z } from 'zod'
 import { defineFeature } from '../define-feature'
 
@@ -70,9 +69,6 @@ function makeFeature(name: string, fetcher: typeof fetch) {
   return defineFeature({ name, schema, api: '/api/users', fetcher })
 }
 
-beforeEach(() => {
-  resetAllStores()
-})
 
 /**
  * NOTE on what these assert.

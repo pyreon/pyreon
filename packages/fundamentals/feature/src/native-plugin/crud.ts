@@ -32,7 +32,7 @@
 //
 // What does not lower is NAMED, never emitted verbatim: an `api` that is not an absolute literal URL (native has no
 // origin to resolve `/api/todos` against), a custom `fetcher`, every other generated hook (`useSearch`, `useForm`,
-// `useTable`, `useStore`, …) and every `useList` option but a literal `staleTime`.
+// `useTable`, …) and every `useList` option but a literal `staleTime`.
 
 import { pathPartEnd, pathPartStart } from '@pyreon/http'
 import {
@@ -94,8 +94,9 @@ const UNLOWERED_HOOKS: ReadonlyMap<string, string> = new Map([
     'the TanStack table instance has no native counterpart. Render the rows of `useList()` with `<For>`',
   ],
   [
+    // Removed from the feature in 0.58; named so a stale call is not emitted verbatim as a call neither target has.
     'useStore',
-    'the feature store (`@pyreon/store`) does not lower. Hold the selection in a `signal`',
+    'it was removed from `@pyreon/feature` in 0.58 (its cache was never filled). Hold the selected id in a signal and read the row from `useList().data()`',
   ],
   [
     'queryKey',
@@ -549,7 +550,7 @@ function optimisticPatch(
 
 /**
  * Any OTHER call of a feature binding's generated hook outside a `const x = …` declaration (`Todo.useList().data()`,
- * a bare `Todo.useStore()` statement): named, because the declaration recognizer never saw it.
+ * a bare `Todo.useForm()` statement): named, because the declaration recognizer never saw it.
  */
 export function crudCallElsewhere(
   site: { node: AnyNode; receiver: AnyNode; method: string },
