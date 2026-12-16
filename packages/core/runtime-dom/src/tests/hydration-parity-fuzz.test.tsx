@@ -203,7 +203,9 @@ describe('SSR ↔ hydration parity fuzz — a still-loading lazy', () => {
 
       const SB = makeSignals(sigSpecs)
       const loadedB = lazy(() => Promise.resolve({ default: bodyOf(SB) }))
-      await new Promise((res) => setTimeout(res, 0))
+      // The reference mount needs the chunk already loaded; a lazy loads on
+      // first use, so start it explicitly.
+      await loadedB.preload()
       const cB = document.createElement('div')
       document.body.appendChild(cB)
       const cleanupB = mount(tree(loadedB, SB) as never, cB)
