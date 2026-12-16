@@ -487,11 +487,10 @@ const RouterLinkImpl: ComponentFn<RouterLinkProps> = (props) => {
     if (!router) return
     e.preventDefault()
     const path = toRouterPath(props.to)
-    if (props.replace) {
-      router.replace(path, linkNavigateOptions(props))
-    } else {
-      router.push(path, linkNavigateOptions(props))
-    }
+    const nav = props.replace ? router.replace(path, linkNavigateOptions(props)) : router.push(path, linkNavigateOptions(props))
+    // A navigation that fails (its data request answered 5xx, the network is
+    // down) rejects: report it, never leave an unhandled rejection (#5130).
+    nav.catch((err: unknown) => inst!._reportFailure(err, path))
   }
 
   const triggerPrefetch = () => {

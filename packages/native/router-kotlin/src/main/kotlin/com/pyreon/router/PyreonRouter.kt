@@ -1021,8 +1021,8 @@ public class PyreonRouter(
         }
 
         /** Parse `a=1&b=two&flag` into a map. A bare key maps to "", matching
-         *  URLSearchParams; a repeated key keeps the LAST value, which is what
-         *  the web `get()` returns. */
+         *  URLSearchParams; a repeated key keeps the FIRST value, which is what
+         *  the web `get()` returns (and what the web router's `query` holds). */
         public fun parseQuery(raw: String): Map<String, String> {
             val out = mutableMapOf<String, String>()
             for (pair in raw.split("&")) {
@@ -1030,7 +1030,8 @@ public class PyreonRouter(
                 val key = pair.substringBefore('=')
                 if (key.isEmpty()) continue
                 val value = if (pair.contains('=')) pair.substringAfter('=') else ""
-                out[percentDecode(key)] = percentDecode(value)
+                val name = percentDecode(key)
+                if (!out.containsKey(name)) out[name] = percentDecode(value)
             }
             return out
         }

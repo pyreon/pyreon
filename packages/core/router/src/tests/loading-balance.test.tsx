@@ -78,9 +78,17 @@ describe('#5104: a throwing step releases its loading count', () => {
   ]
   for (const [label, record] of cases) {
     test(label, async () => {
-      const router = createRouter({ mode: 'history', routes: [{ path: '/', component: Page }, record] })
+      const onError = vi.fn()
+      const router = createRouter({ mode: 'history', routes: [{ path: '/', component: Page }, record], onError })
       await router.push('/')
-      await expect(router.push('/x')).rejects.toThrow('step threw')
+      if (record.middleware) {
+        // A client middleware throw is handled like a guard throw (#5103):
+        // cancelled and reported, never a rejection.
+        expect(await router.push('/x')).toBe('cancelled')
+        expect(onError).toHaveBeenCalledTimes(1)
+      } else {
+        await expect(router.push('/x')).rejects.toThrow('step threw')
+      }
       expect(router.loading()).toBe(false)
       expect(router.currentRoute().path).toBe('/')
       // The next navigation still works.

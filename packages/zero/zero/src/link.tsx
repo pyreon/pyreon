@@ -1,6 +1,7 @@
 import { createRef, isServer } from '@pyreon/core'
 import type { CheckHref, LinkConfig } from '@pyreon/router'
 import { classifyHref, getActiveRouter, toRouterPath, useRouter } from '@pyreon/router'
+import { reportNavigationFailure } from './navigation-failure'
 import type { RoutePath } from './route-types'
 import { useIntersectionObserver } from './utils/use-intersection-observer'
 
@@ -219,6 +220,7 @@ export function useLink<const T extends string = string>(props: LinkProps<T>): U
       kindConfig = config
       kind = classifyHref(href, config)
     }
+
     return kind
   }
   const isInternal = (): boolean => {
@@ -264,7 +266,10 @@ export function useLink<const T extends string = string>(props: LinkProps<T>): U
       return
     }
     e.preventDefault()
-    router.push(routerPath())
+    const path = routerPath()
+    // A navigation that fails rejects: the router reports it (`onError`),
+    // never an unhandled rejection.
+    router.push(path).catch((err: unknown) => reportNavigationFailure(router, err, path))
   }
 
   function handleMouseEnter() {
@@ -293,6 +298,7 @@ export function useLink<const T extends string = string>(props: LinkProps<T>): U
     if (!currentPath || !props.href || !isInternal()) return false
     const path = routerPath()
     if (path === '/') return currentPath === '/'
+
     return currentPath.startsWith(path)
   }
 
@@ -307,6 +313,7 @@ export function useLink<const T extends string = string>(props: LinkProps<T>): U
     if (props.class) cls.push(props.class)
     if (props.activeClass && isActive()) cls.push(props.activeClass)
     if (props.exactActiveClass && isExactActive()) cls.push(props.exactActiveClass)
+
     return cls.join(' ')
   }
 
@@ -399,6 +406,7 @@ export function createLink(
       />
     )
   }
+
   return WrappedLink as unknown as { <const T extends string>(props: LinkProps<T>): any }
 }
 
@@ -424,6 +432,7 @@ export const Link = function Link(props: LinkProps) {
   // (same as `createLink`).
   const target = link.target() || undefined
   const rel = link.rel() || undefined
+
   return (
     <a
       ref={link.ref}

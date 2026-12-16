@@ -235,6 +235,8 @@ const router = createRouter([
 
 **Common mistakes**
 
+- Leaving a client guard to throw on a transient failure — the navigation is cancelled and the error reaches `onError`; return `false` or a path ("/login") from the guard for an expected outcome
+- Expecting `router.revalidate()` to keep the old data when the server refuses it (403/404 after a logout, a guard or middleware failure, a 401/403 envelope, a sign-in page) — the page reloads so the server answers it as on a full page load; a hash or memory router shows the route's error state instead. Only a server failure (the loader failed, a proxy 5xx page, the network) keeps the data, and `revalidate()` rejects. Make the server guard return "/login" to land on the sign-in page
 - `createRouter({ routes: [...], mode: "hash" })` and using `window.location.hash` elsewhere — hash mode uses `history.pushState`, not `location.hash`. Reading `location.hash` directly will not reflect router state
 - Using `mode: "memory"` for an app that owns the page — the URL never changes, so reload, deep links, sharing and "open in new tab" do not work. It is for routers EMBEDDED in a page that has its own (a demo, a widget), tests and native previews. It also does not write `document.title`, does not use View Transitions, scrolls only with an explicit `scrollBehavior`, and resolves an external `redirect("https://…")` as `"cancelled"`
 - Defining route paths without leading `/` in root routes — all root-level paths must start with `/`
@@ -1116,7 +1118,7 @@ mount(h(App, null), document.getElementById('app')!)
 resolveRoute(rawPath, routes) => ResolvedRoute · buildPath(pattern, params) => string · findRouteByName(name, routes) => RouteRecord | null · parseQuery(qs) => Record<string, string> · parseQueryMulti(qs) => Record<string, string | string[]> · stringifyQuery(query) => string
 ```
 
-Match utilities re-exported for SSR route pre-fetching and custom tooling that needs to match a path against a route TREE outside a live router instance (a build-time route inspector, a link-checker script, a test harness). `resolveRoute(rawPath, routes)` runs the SAME matcher `createRouter` uses internally (WHATWG-ordered: fragment split first, then query) and returns the full `ResolvedRoute` (matched chain, params, query, hash). `buildPath(pattern, params)` is the inverse — fills a route pattern's `:param`/`:param?`/`:splat*` placeholders from a params object (optional params omit their whole segment when absent; splat params are joined unencoded, since they legitimately contain `/`). `findRouteByName` does an O(n) recursive name search (prefer building a `Map` yourself for repeated lookups in a hot path — the router does this internally via `buildNameIndex`). `parseQuery`/`parseQueryMulti`/`stringifyQuery` are the query-string codec: `parseQuery` keeps the LAST value for a repeated key, `parseQueryMulti` collects repeats into an array, both drop a small denylist of dangerous keys (`__proto__` etc.) to keep the result prototype-pollution-safe.
+Match utilities re-exported for SSR route pre-fetching and custom tooling that needs to match a path against a route TREE outside a live router instance (a build-time route inspector, a link-checker script, a test harness). `resolveRoute(rawPath, routes)` runs the SAME matcher `createRouter` uses internally (WHATWG-ordered: fragment split first, then query) and returns the full `ResolvedRoute` (matched chain, params, query, hash). `buildPath(pattern, params)` is the inverse — fills a route pattern's `:param`/`:param?`/`:splat*` placeholders from a params object (optional params omit their whole segment when absent; splat params are joined unencoded, since they legitimately contain `/`). `findRouteByName` does an O(n) recursive name search (prefer building a `Map` yourself for repeated lookups in a hot path — the router does this internally via `buildNameIndex`). `parseQuery`/`parseQueryMulti`/`stringifyQuery` are the query-string codec: `parseQuery` keeps the FIRST value for a repeated key (as `URLSearchParams.get()` does, so a guard reading `to.query` and a loader reading `request.url` agree), `parseQueryMulti` collects repeats into an array, both drop a small denylist of dangerous keys (`__proto__` etc.) to keep the result prototype-pollution-safe.
 
 **Example**
 
@@ -1133,7 +1135,7 @@ parseQueryMulti('color=red&color=blue')          // { color: ['red', 'blue'] }
 **Common mistakes**
 
 - Calling `resolveRoute` per-navigation in app code instead of using the router's own `push`/`useRoute()` — this is the low-level matcher for OFFLINE/tooling use; a live app already has a resolved route via the router instance
-- Using `parseQuery` when duplicate keys matter (`?tag=a&tag=b`) — it keeps only the LAST value per key; use `parseQueryMulti` to get an array
+- Using `parseQuery` when duplicate keys matter (`?tag=a&tag=b`) — it keeps only the FIRST value per key; use `parseQueryMulti` to get an array
 - Calling `findRouteByName` in a hot path (per-render, per-navigation) — it is an O(n) recursive walk; the router itself uses a pre-built `Map` (`buildNameIndex`) for repeated lookups
 
 **See also:** `createRouter` · `useRoute`

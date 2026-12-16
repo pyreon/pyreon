@@ -1209,15 +1209,17 @@ public final class PyreonRouter {
     }
 
     /// Parse `a=1&b=two&flag` into a dictionary. A bare key maps to "",
-    /// matching `URLSearchParams`; a repeated key keeps the LAST value, which
-    /// is what the web `get()` returns.
+    /// matching `URLSearchParams`; a repeated key keeps the FIRST value, which
+    /// is what the web `get()` returns (and what the web router's `query`
+    /// holds). A pair with an empty key (`=x`) is skipped.
     public static func parseQuery(_ raw: String) -> [String: String] {
         var out: [String: String] = [:]
         for pair in raw.split(separator: "&") where !pair.isEmpty {
-            let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
+            let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
             guard let key = parts.first, !key.isEmpty else { continue }
             let value = parts.count > 1 ? parts[1] : ""
-            out[Self.percentDecode(key)] = Self.percentDecode(value)
+            let name = Self.percentDecode(key)
+            if out[name] == nil { out[name] = Self.percentDecode(value) }
         }
         return out
     }

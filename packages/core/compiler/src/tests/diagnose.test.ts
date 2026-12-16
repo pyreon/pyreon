@@ -783,6 +783,43 @@ describe('diagnoseError — compiled sink version skew (_setProp / _setText)', (
   })
 })
 
+// #5103 / #5130: the router's runtime text for a thrown client guard, a
+// refused revalidate and a failed RouterLink navigation, plus the
+// source-shaped forms the catalog gate samples.
+describe('diagnoseError — router guard throws and refused data (#5103, #5130)', () => {
+  it('explains a client guard that threw', () => {
+    for (const msg of [
+      '[Pyreon Router] A navigation guard or route middleware threw on the navigation to "/admin", so the navigation was cancelled.',
+      '[Pyreon Router] A navigation guard or route middleware threw on the navigation to "%s", so the navigation was cancelled.',
+    ]) {
+      const d = diagnoseError(msg)
+      expect(d?.cause).toContain('threw on the client navigation')
+      expect(d?.fixCode).toContain('beforeEach')
+    }
+  })
+
+  it('explains a refused revalidate, with or without the status', () => {
+    const a = diagnoseError(
+      '[Pyreon Router] revalidate() of "/dash": the server answered HTTP 403 without the route\'s data (its guards or middleware refused it, or a page answered instead), so the data on screen is no longer shown.',
+    )
+    expect(a?.cause).toContain('/dash')
+    expect(a?.cause).toContain('HTTP 403')
+    const b = diagnoseError('[Pyreon Router] The server refused the data of "/dash" on revalidate(), and the page could not be reloaded.')
+    expect(b?.cause).toContain('/dash')
+    expect(b?.cause).toContain('with a refusal')
+  })
+
+  it('explains a failed RouterLink navigation without onError', () => {
+    const d = diagnoseError('[Pyreon Router] The navigation to "/dash" failed. Pass `onError` to createRouter to report it.')
+    expect(d?.cause).toContain('/dash')
+    expect(d?.fixCode).toContain('onError')
+  })
+
+  it('leaves an unrelated router message alone', () => {
+    expect(diagnoseError('[Pyreon Router] something else entirely')).toBeNull()
+  })
+})
+
 // #5112: the redirect cap, as the router writes it (dev and production) and
 // in the source-shaped form the catalog gate samples.
 describe('diagnoseError — router redirect cap (#5112)', () => {

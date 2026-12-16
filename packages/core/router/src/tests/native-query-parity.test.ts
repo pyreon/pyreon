@@ -38,10 +38,18 @@ describe('router query parsing — web arm of the native parity contract', () =>
     expect(q('flag')).toEqual({ flag: '' })
   })
 
-  // Last wins, which is what URLSearchParams.get() returns. First-wins would
-  // be a defensible choice and is the WRONG one — it just has to match.
-  it('keeps the LAST value for a repeated key', () => {
-    expect(q('a=1&a=2')).toEqual({ a: '2' })
+  // First wins, which is what URLSearchParams.get() returns (measured here,
+  // not assumed: an earlier version of this arm asserted last-wins and called
+  // it URLSearchParams semantics). A server loader reading its request URL
+  // must see what a guard reading `to.query` saw.
+  it('keeps the FIRST value for a repeated key, as URLSearchParams.get() does', () => {
+    expect(q('a=1&a=2')).toEqual({ a: '1' })
+    expect(q('a=1&a=2').a).toBe(new URLSearchParams('a=1&a=2').get('a'))
+  })
+
+  // An empty key is skipped, value and all.
+  it('skips a pair with an empty key', () => {
+    expect(q('=x&b=1')).toEqual({ b: '1' })
   })
 
   it('yields an empty object for no query', () => {

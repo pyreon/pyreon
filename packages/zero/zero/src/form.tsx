@@ -28,6 +28,7 @@ import { batch, isServer, signal } from '@pyreon/reactivity'
 import type { Signal } from '@pyreon/reactivity'
 import { useRouter } from '@pyreon/router'
 import type { Action, ActionData } from './actions-core'
+import { reportNavigationFailure } from './navigation-failure'
 
 /**
  * Query parameter that names the action a page form post targets.
@@ -179,6 +180,7 @@ function cellFor(id: string): SubmissionCell {
     cell = makeCell(readHydratedSnapshot(id))
     clientCells.set(id, cell)
   }
+
   return cell
 }
 
@@ -204,6 +206,7 @@ export function formActionSearch(id: string, pathOrSearch: string): string {
           .split('&')
           .filter((pair) => pair !== '' && pair.split('=')[0] !== ACTION_QUERY_PARAM)
   own.push(`${ACTION_QUERY_PARAM}=${encodeURIComponent(id)}`)
+
   return `?${own.join('&')}`
 }
 
@@ -212,6 +215,7 @@ function actionUrl(id: string, explicit: string | undefined): string {
   const url = new URL(globalThis.location.href)
   url.search = formActionSearch(id, url.search)
   url.hash = ''
+
   return url.href
 }
 
@@ -219,6 +223,7 @@ function toFormData(data: FormData | Record<string, string | Blob>): FormData {
   if (data instanceof FormData) return data
   const fd = new FormData()
   for (const [k, v] of Object.entries(data)) fd.append(k, v)
+
   return fd
 }
 
@@ -292,8 +297,10 @@ export function useSubmission<T, TInput = unknown>(action: Action<T, TInput>): S
         cell.pending.set(false)
         cell.input.set(undefined)
       })
-      if (router) await router.push(body.to)
+      // A navigation the action started: a failure is reported, never rejected.
+      if (router) await router.push(body.to).catch((err: unknown) => reportNavigationFailure(router, err, body.to))
       else globalThis.location.assign(body.to)
+
       return
     }
 
@@ -311,7 +318,8 @@ export function useSubmission<T, TInput = unknown>(action: Action<T, TInput>): S
 
     if (body.kind === 'data' && body.status < 400 && router) {
       const revalidate = options?.revalidate ?? true
-      if (revalidate === true) await router.revalidate()
+      // A failed revalidate() reported itself (`onError`) and keeps the data on screen.
+      if (revalidate === true) await router.revalidate().catch(() => {})
       else if (revalidate !== false) {
         const keys = new Set(revalidate)
         router.invalidateLoader((key) => keys.has(key))

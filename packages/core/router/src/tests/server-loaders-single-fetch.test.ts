@@ -563,10 +563,11 @@ describe('fetchServerLoaderData — the document-load funnel refuses loops and o
     expect(res.outcome).toMatch(/already on screen/)
   })
 
-  test('a revalidate of the page on screen answered { document: true } fails into the boundary, no reload', async () => {
+  test('a revalidate of the page on screen answered { document: true } loads no other URL (the refusal reloads it, #5143)', async () => {
     const res = await at('/dash', undefined, (r) => r.revalidate(), refused)
     expect(res.assigned).toEqual([])
-    expect(res.outcome).toMatch(/already on screen/)
+    // A refusal, not a failure: revalidate() resolves (revalidate-answers.test.tsx).
+    expect(res.outcome).toBeUndefined()
   })
 
   for (const [label, url, base] of [
@@ -600,7 +601,7 @@ describe('fetchServerLoaderData — the document-load funnel refuses loops and o
     ['+ vs %20', '/dash?q=a+b', '/dash?q=a%20b'],
     ['an unencoded slash in the query', '/dash?next=/a/b', '/dash?next=%2Fa%2Fb'],
     ['a bare flag', '/dash?flag', '/dash?flag='],
-    ['a repeated key', '/dash?a=1&a=2', '/dash?a=2'],
+    ['a repeated key', '/dash?a=1&a=2', '/dash?a=1'],
   ] as const) {
     test(`the page on screen spelled differently (${label}) is never reloaded`, async () => {
       const res = await at(url, undefined, (r) => r.replace(replay), html)

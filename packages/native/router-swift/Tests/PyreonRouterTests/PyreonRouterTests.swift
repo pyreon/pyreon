@@ -1174,8 +1174,10 @@ final class PyreonRouterQueryTests: XCTestCase {
         XCTAssertEqual(PyreonRouter.parseQuery("q=cat&page=2"), ["q": "cat", "page": "2"])
         // A bare key is present-with-empty-value, matching URLSearchParams.
         XCTAssertEqual(PyreonRouter.parseQuery("flag"), ["flag": ""])
-        // Last value wins for a repeated key — what the web `get()` returns.
-        XCTAssertEqual(PyreonRouter.parseQuery("a=1&a=2"), ["a": "2"])
+        // The first value wins for a repeated key — what the web `get()` returns.
+        XCTAssertEqual(PyreonRouter.parseQuery("a=1&a=2"), ["a": "1"])
+        // A pair with an empty key is skipped, value and all.
+        XCTAssertEqual(PyreonRouter.parseQuery("=x&b=1"), ["b": "1"])
         XCTAssertEqual(PyreonRouter.parseQuery(""), [:])
         // Encoding round-trips, including `+` as a space.
         XCTAssertEqual(PyreonRouter.parseQuery("q=two+words"), ["q": "two words"])
