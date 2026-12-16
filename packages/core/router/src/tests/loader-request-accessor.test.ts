@@ -52,7 +52,9 @@ const reads = async (ctx: LoaderContext) => {
   seen.push({ keys: Object.keys(ctx), has: 'request' in ctx, same: ctx.request === undefined ? null : ctx.request === request })
   return ctx.request?.headers.get('authorization') ?? 'none'
 }
+
 const destructures = async ({ request: r }: LoaderContext) => r?.url ?? 'none'
+
 const ignores = async (ctx: LoaderContext) => {
   seen.push({ keys: Object.keys(ctx), has: 'request' in ctx, same: null })
   return `${ctx.params.id ?? ''}:${ctx.query.q ?? ''}:${ctx.signal.aborted}`

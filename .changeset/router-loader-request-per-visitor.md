@@ -2,6 +2,7 @@
 '@pyreon/router': minor
 '@pyreon/runtime-server': patch
 '@pyreon/zero': patch
+'@pyreon/mcp': patch
 ---
 
 A route loader that reads `ctx.request` now makes its page per-visitor, like `currentRequest()` and `useCookie` already did (#5132). Before, the loader got the `Request` object directly, so nothing marked the render: under ISR's default key an anonymous render of the page was stored, and a signed-in visitor was then served that stored page as a HIT (no data leaked, but the visitor never saw their own state).
