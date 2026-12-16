@@ -215,3 +215,49 @@ describe('the initial navigation (#5103)', () => {
 
 // Silence unused-spy lint: the warn spy keeps dev warnings out of the output.
 void consoleWarn
+
+describe('a stale lazy LOADER chunk takes the same document load (#5143 review)', () => {
+  // zero emits a lazy page's `loader` as `(ctx) => import(page).then((m) => m.loader(ctx))`.
+  it('push: document load of the target, nothing commits, no error report', async () => {
+    const onError = vi.fn()
+    const router = await atHome(routesWith({ loader: stale }), onError)
+    try {
+      await router.push('/g?tag=a&tag=b')
+      expect(assign).toHaveBeenCalledWith(`${window.location.origin}/g?tag=a&tag=b`)
+      expect(router.currentRoute().path).toBe('/')
+      expect(onError).not.toHaveBeenCalled()
+    } finally {
+      router.destroy()
+    }
+  })
+
+  it('revalidate(): reported, the data on screen stays, no document load', async () => {
+    const onError = vi.fn()
+    let fresh = true
+    const loader = () => (fresh ? Promise.resolve('data') : stale())
+    const router = await atHome(routesWith({ loader }), onError)
+    try {
+      expect(await router.push('/g')).toBe('committed')
+      fresh = false
+      await router.revalidate()
+      expect(onError).toHaveBeenCalledTimes(1)
+      expect(assign).not.toHaveBeenCalled()
+      expect(reload).not.toHaveBeenCalled()
+      expect(router.currentRoute().path).toBe('/g')
+    } finally {
+      router.destroy()
+    }
+  })
+
+  it('a loader that throws anything else still commits with no data and reports it, as before', async () => {
+    const onError = vi.fn()
+    const router = await atHome(routesWith({ loader: () => Promise.reject(new Error('api down')) }), onError)
+    try {
+      expect(await router.push('/g')).toBe('committed')
+      expect(assign).not.toHaveBeenCalled()
+      expect(onError).toHaveBeenCalledTimes(1)
+    } finally {
+      router.destroy()
+    }
+  })
+})

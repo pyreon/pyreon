@@ -1415,6 +1415,10 @@ export function createRouter<TNames extends string = string>(
       return { action: 'continue' }
     }
     if (ac.signal.aborted) return { action: 'continue' }
+    // A lazy loader whose chunk is stale after a deploy (zero's loader thunk
+    // over the page's dynamic import): the navigation leaves through the same
+    // document load as a stale guard or `validateSearch` chunk.
+    if (isClient && isStaleChunk(result.reason)) return { action: 'threw', error: result.reason }
     // `redirect()` from a loader: propagate as a router-level redirect so the
     // navigate flow re-runs against the target path BEFORE the matched route's
     // layout / page mounts. Bypasses the user-supplied `_onError` hook — a
@@ -2236,6 +2240,7 @@ export function createRouter<TNames extends string = string>(
       if (loaderOutcome.action === 'redirect') {
         return applyRedirect(loaderOutcome.target, replace, redirectDepth + 1, coldStart)
       }
+      if (loaderOutcome.action === 'threw' && gen === _navGen) return preparationFailed(loaderOutcome.error, path, coldStart, replace, redirectDepth)
 
       return gen === _navGen ? 'cancelled' : 'superseded'
     }
@@ -2653,6 +2658,8 @@ export function createRouter<TNames extends string = string>(
         await applyRedirect(outcome.target, true, 0)
         return
       }
+      // A stale loader chunk: reported, the data stays (a reload is the next navigation's job).
+      if (outcome.action === 'threw') return reportNavigationFailure(outcome.error, currentPath.peek())
       if (outcome.action !== 'continue') return
       // The resource disappeared since the page loaded → not-found state.
       if (to._loaderNotFound === true) loaderNotFound.set(to.path)
