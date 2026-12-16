@@ -27,52 +27,56 @@ interface EmitterState {
 }
 
 /** The top-level bindings of an emitter file, and what its reset function assigns or clears. */
+/** A top-level `const` holding a mutable, strongly-keyed collection or a stateful instance: state too. */
+function isMutableCollection(d: ts.VariableDeclaration, sf: ts.SourceFile): boolean {
+  // Weak collections keyed on one transform's IR objects cannot be reached from another transform's IR, and a
+  // `ReadonlySet` / `ReadonlyMap` annotation states that nothing writes it.
+  const init = d.initializer
+  const annotated = d.type?.getText(sf) ?? ''
+  if (init === undefined || !ts.isNewExpression(init) || annotated.startsWith('Readonly')) return false
+  const ctor = init.expression.getText(sf)
+  if (ctor === 'WeakMap' || ctor === 'WeakSet') return false
+  // A collection built from a literal table (`new Set(['map', 'filter'])`) is a constant lookup.
+  const arg = init.arguments?.[0]
+
+  return arg === undefined || !ts.isArrayLiteralExpression(arg)
+}
+
+/** What the reset function assigns (`_x = …`) and clears (`_x.clear()` / `_x.reset()`). */
+function resetTargets(fn: ts.FunctionDeclaration, sf: ts.SourceFile): { assigns: Set<string>; cleared: Set<string> } {
+  const assigns = new Set<string>()
+  const cleared = new Set<string>()
+  for (const s of fn.body?.statements ?? []) {
+    if (!ts.isExpressionStatement(s)) continue
+    const e = s.expression
+    if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      assigns.add(e.left.getText(sf))
+    } else if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && ['clear', 'reset'].includes(e.expression.name.text)) {
+      cleared.add(e.expression.expression.getText(sf))
+    }
+  }
+
+  return { assigns, cleared }
+}
+
 function emitterState(file: string, resetFn: string): EmitterState {
   const text = readFileSync(join(SRC, file), 'utf8')
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
   const lets: string[] = []
   const mutableCollections: string[] = []
-  const resetAssigns = new Set<string>()
-  const resetCleared = new Set<string>()
+  let reset = { assigns: new Set<string>(), cleared: new Set<string>() }
   for (const st of sf.statements) {
     if (ts.isVariableStatement(st)) {
       const isLet = (st.declarationList.flags & ts.NodeFlags.Let) !== 0
       for (const d of st.declarationList.declarations) {
-        const name = d.name.getText(sf)
-        if (isLet) {
-          lets.push(name)
-          continue
-        }
-        // A `const` holding a mutable, strongly-keyed collection or a stateful instance is state too. Weak
-        // collections keyed on one transform's IR objects cannot be reached from another transform's IR, and a
-        // `ReadonlySet` / `ReadonlyMap` annotation states that nothing writes it.
-        const init = d.initializer
-        const annotated = d.type?.getText(sf) ?? ''
-        if (init === undefined || !ts.isNewExpression(init) || annotated.startsWith('Readonly')) continue
-        const ctor = init.expression.getText(sf)
-        if (ctor === 'WeakMap' || ctor === 'WeakSet') continue
-        // A collection built from a literal table (`new Set(['map', 'filter'])`) is a constant lookup.
-        const arg = init.arguments?.[0]
-        if (arg !== undefined && ts.isArrayLiteralExpression(arg)) continue
-        mutableCollections.push(name)
+        if (isLet) lets.push(d.name.getText(sf))
+        else if (isMutableCollection(d, sf)) mutableCollections.push(d.name.getText(sf))
       }
     }
-    if (ts.isFunctionDeclaration(st) && st.name?.text === resetFn && st.body !== undefined) {
-      for (const s of st.body.statements) {
-        if (!ts.isExpressionStatement(s)) continue
-        const e = s.expression
-        if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
-          resetAssigns.add(e.left.getText(sf))
-        } else if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression)) {
-          if (e.expression.name.text === 'clear' || e.expression.name.text === 'reset') {
-            resetCleared.add(e.expression.expression.getText(sf))
-          }
-        }
-      }
-    }
+    if (ts.isFunctionDeclaration(st) && st.name?.text === resetFn) reset = resetTargets(st, sf)
   }
 
-  return { lets, mutableCollections, resetAssigns, resetCleared }
+  return { lets, mutableCollections, resetAssigns: reset.assigns, resetCleared: reset.cleared }
 }
 
 describe('every piece of module-level emitter state is reset at entry', () => {

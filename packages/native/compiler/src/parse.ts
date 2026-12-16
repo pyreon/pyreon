@@ -3939,6 +3939,34 @@ function returnContainsJsx(expr: ExprIR): boolean {
   }
 }
 
+/** Each helper's return type inferred to a fixed point over the file's helpers (see `refineHelperReturns`). */
+function inferHelperReturnsToFixedPoint(
+  helperFns: readonly Extract<DeclIR, { kind: 'function' }>[],
+  structs: StructIR[],
+  moduleConsts: Map<string, TypeIR>,
+): Map<Extract<DeclIR, { kind: 'function' }>, TypeIR> {
+  const known = new Map<string, TypeIR>()
+  for (const h of helperFns) if (h.returnType.kind !== 'unknown') known.set(h.name, h.returnType)
+  const ctx = buildInferenceCtx([], structs, [], undefined, known, moduleConsts)
+  const inferredInRound = new Map<Extract<DeclIR, { kind: 'function' }>, TypeIR>()
+  // An unknown return with a value, or a `number` one (refined Int / Double from the body); nothing else is inferred.
+  const open = (h: Extract<DeclIR, { kind: 'function' }>): boolean =>
+    !inferredInRound.has(h) &&
+    (h.returnType.kind === 'number' || (h.returnType.kind === 'unknown' && !known.has(h.name) && bodyReturnsValue(h.body)))
+  for (let progress = true; progress; ) {
+    progress = false
+    for (const h of helperFns.filter(open)) {
+      const inferred = inferReturnType(h.params, h.body, ctx)
+      if (inferred.kind === 'unknown') continue
+      inferredInRound.set(h, inferred)
+      known.set(h.name, inferred)
+      progress = true
+    }
+  }
+
+  return inferredInRound
+}
+
 /**
  * Shape-A follow-up (B): infer the return type of any collected helper function
  * that was declared WITHOUT an explicit `: T` annotation (`returnType: unknown`),
@@ -3974,24 +4002,7 @@ function refineHelperReturns(
   // another un-annotated helper was dropped (#5044 made that the common case: a zero-parameter helper is a helper
   // now, and is usually called by another). Rounds run until nothing new is inferred; what stays unknown then is
   // genuinely un-inferable (or a cycle) and is warned below.
-  const known = new Map<string, TypeIR>()
-  for (const h of helperFns) if (h.returnType.kind !== 'unknown') known.set(h.name, h.returnType)
-  const ctx = buildInferenceCtx([], structs, [], undefined, known, moduleConsts)
-  const inferredInRound = new Map<Extract<DeclIR, { kind: 'function' }>, TypeIR>()
-  for (let progress = true; progress; ) {
-    progress = false
-    for (const h of helperFns) {
-      if (known.has(h.name) && h.returnType.kind !== 'number') continue
-      if (inferredInRound.has(h)) continue
-      if (h.returnType.kind !== 'unknown' && h.returnType.kind !== 'number') continue
-      if (h.returnType.kind === 'unknown' && !bodyReturnsValue(h.body)) continue
-      const inferred = inferReturnType(h.params, h.body, ctx)
-      if (inferred.kind === 'unknown') continue
-      inferredInRound.set(h, inferred)
-      known.set(h.name, inferred)
-      progress = true
-    }
-  }
+  const inferredInRound = inferHelperReturnsToFixedPoint(helperFns, structs, moduleConsts)
   for (let i = helperFns.length - 1; i >= 0; i--) {
     const h = helperFns[i]!
     // Infer from the body when the return is UNKNOWN (no annotation), OR when
@@ -6229,12 +6240,9 @@ function markReassignedLocalsMutable(stmts: StatementIR[]): void {
     }
     for (const v of Object.values(node)) expressions(v)
   }
-  const statement = (s: StatementIR): void => {
-    for (const [k, v] of Object.entries(s)) if (!NESTED_STATEMENT_KEYS.has(k)) expressions(v)
-    const written = writtenLocal(s)
-    if (written !== undefined) mutate(written)
-    // What a plain `x = v` writes, and whether `return x` reads the binding: the evidence an un-annotated
-    // `let x = undefined` is typed from (#5077).
+  // What a plain `x = v` writes, and whether `return x` reads the binding: the evidence an un-annotated
+  // `let x = undefined` is typed from (#5077).
+  const recordNilEvidence = (s: StatementIR): void => {
     // A block re-walks its nested blocks (each was already walked when it was parsed), so record a value once.
     if (s.kind === 'assign' && s.op === '=' && s.target.kind === 'identifier') {
       for (const d of resolve(s.target.name)) {
@@ -6247,6 +6255,12 @@ function markReassignedLocalsMutable(stmts: StatementIR[]): void {
     if (s.kind === 'return' && s.expr?.kind === 'identifier' && arrowDepth === 0) {
       for (const d of resolve(s.expr.name)) nilLocalsReturned.add(d)
     }
+  }
+  const statement = (s: StatementIR): void => {
+    for (const [k, v] of Object.entries(s)) if (!NESTED_STATEMENT_KEYS.has(k)) expressions(v)
+    const written = writtenLocal(s)
+    if (written !== undefined) mutate(written)
+    recordNilEvidence(s)
     switch (s.kind) {
       case 'for-range':
       case 'for-of':

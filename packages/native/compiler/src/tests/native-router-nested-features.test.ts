@@ -98,15 +98,28 @@ describe('nested router dispatch lowers what the flat one does', () => {
     expect(v.ok, v.error).toBe(true)
   })
 
-  it('names a parameterless guard that returns a value (read as a component) instead of emitting it', () => {
+  // A parameterless guard that returns a value (`function allowNone() { return false }`) was read as a component and
+  // named here, dropped. Since #5044 the body decides, so it is a helper, and it gates the navigation like a
+  // parameterless hook does: called from a closure that ignores the target.
+  it('lowers a parameterless guard that returns a value, called without the target', () => {
     const src = SRC.replace("function trace() { console.log('nav') }", 'function allowNone() { return false }').replace(
       'beforeEach: [allowAll]',
       'beforeEach: [allowAll, allowNone]',
     ).replace('afterEach: [countVisit, trace]', 'afterEach: [countVisit]')
-    for (const target of ['swift', 'kotlin'] as const) {
-      const r = transform(src, { target })
-      expect(r.warnings.join('\n'), target).toMatch(/guard `allowNone` takes no parameter and returns a value/)
-      expect(r.code, target).not.toMatch(/beforeEachGuards\.(append|add)\([^)]*allowNone/)
+    const sw = transform(src, { target: 'swift' })
+    const kt = transform(src, { target: 'kotlin' })
+    for (const r of [sw, kt]) expect(r.warnings.filter((w) => w.includes('allowNone'))).toEqual([])
+    expect(sw.code).toContain('func allowNone() -> Bool { false }')
+    expect(sw.code).toContain('r.beforeEachGuards.append({ _ in allowNone() })')
+    expect(kt.code).toContain('fun allowNone(): Boolean = false')
+    expect(kt.code).toContain('beforeEachGuards.add({ _ -> allowNone() })')
+    if (isSwiftcAvailable()) {
+      const v = validateSwiftWithStubs(sw.code)
+      expect(v.ok, v.error).toBe(true)
     }
-  })
+    if (isKotlincAvailable()) {
+      const v = validateKotlin(kt.code)
+      expect(v.ok, v.error).toBe(true)
+    }
+  }, 600_000)
 })

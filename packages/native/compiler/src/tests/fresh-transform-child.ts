@@ -5,6 +5,7 @@ import { transform } from './first-party-plugins'
 
 const chunks: Buffer[] = []
 process.stdin.on('data', (c: Buffer) => chunks.push(c))
+
 process.stdin.on('end', () => {
   const { source, filename } = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { source: string; filename: string }
   const out: Record<string, { code: string; warnings: string[] }> = {}

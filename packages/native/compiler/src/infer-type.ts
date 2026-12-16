@@ -1296,25 +1296,32 @@ function typeNilLocals(stmts: readonly StatementIR[], ctx: InferenceCtx): void {
   if (pending.length === 0) return
   const nilOf = (s: Let): TypeIR =>
     s.expr.kind === 'literal' && s.expr.undefined === true ? { kind: 'undefined' } : { kind: 'null' }
+  // A plain `x = v` types every pending `let` it writes (the first typeable value decides).
+  const typeWrites = (value: ExprIR): void => {
+    for (const p of pending) {
+      if (p.declaredType !== undefined || nilLocalWrites.get(p)?.includes(value) !== true) continue
+      const t = inferType(value, ctx)
+      if (t.kind === 'unknown' || t.kind === 'null' || t.kind === 'undefined') continue
+      p.declaredType = typeIsOptional(t) ? t : { kind: 'union', branches: [t, nilOf(p)] }
+      ctx.locals.set(p.name, p.declaredType)
+    }
+  }
+  const bind = (s: StatementIR): void => {
+    if (s.kind === 'let') {
+      const t = inferType(s.expr, ctx)
+      ctx.locals.set(s.name, t.kind === 'unknown' && s.declaredType !== undefined ? s.declaredType : t)
+    } else if (s.kind === 'declare') {
+      ctx.locals.set(s.name, s.declaredType)
+    } else if (s.kind === 'assign' && s.op === '=' && !isNilLiteral(s.value)) {
+      typeWrites(s.value)
+    }
+  }
   const walk = (list: readonly StatementIR[]): void => {
     const outer = ctx.locals
     ctx.locals = new Map(outer)
     try {
       for (const s of list) {
-        if (s.kind === 'let') {
-          const t = inferType(s.expr, ctx)
-          ctx.locals.set(s.name, t.kind === 'unknown' && s.declaredType !== undefined ? s.declaredType : t)
-        } else if (s.kind === 'declare') {
-          ctx.locals.set(s.name, s.declaredType)
-        } else if (s.kind === 'assign' && s.op === '=' && !(s.value.kind === 'literal' && s.value.value === null)) {
-          for (const p of pending) {
-            if (p.declaredType !== undefined || nilLocalWrites.get(p)?.includes(s.value) !== true) continue
-            const t = inferType(s.value, ctx)
-            if (t.kind === 'unknown' || t.kind === 'null' || t.kind === 'undefined') continue
-            p.declaredType = typeIsOptional(t) ? t : { kind: 'union', branches: [t, nilOf(p)] }
-            ctx.locals.set(p.name, p.declaredType)
-          }
-        }
+        bind(s)
         if (s.kind === 'for-of') {
           const iterable = inferType(s.iterable, ctx)
           const saved = ctx.locals
