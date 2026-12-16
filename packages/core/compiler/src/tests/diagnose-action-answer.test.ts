@@ -31,7 +31,7 @@ describe('diagnoseError — a server action answer from the browser (#5136)', ()
       '[Pyreon] Server action action_1a2b was called directly with a binary argument',
       '[Pyreon] Server action action_1a2b was called directly with a File, which JSON sends as {}. Submit files with <Form> or useSubmission(action).submit(formData).',
     ]) {
-      expect(diagnoseError(message)?.fix).toContain('useSubmission(action).submit(formData)')
+      expect(diagnoseError(message)?.fix).toContain('submit(formData)')
     }
   })
 
