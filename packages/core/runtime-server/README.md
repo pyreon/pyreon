@@ -4,7 +4,7 @@
 
 VNode → HTML renderer with progressive streaming and per-request `AsyncLocalStorage` isolation.
 
-Walks a VNode tree and produces an HTML string or a Web-standard `ReadableStream` of chunks. Signal accessors are called synchronously to snapshot their current value — there is no reactivity on the server. `renderToStream` flushes progressively and resolves Suspense boundaries out-of-order (fallback first, then a `<template>` + inline swap script). Every `renderToString` / `renderToStream` / `runWithRequestContext` call runs in its own ALS store so concurrent requests never share `provide()` frames; the `@pyreon/store` registry is isolated automatically when the store is loaded (`configureStoreIsolation()` is the override, not the switch). Most apps consume this transitively through `@pyreon/server.createHandler` or `@pyreon/zero` rather than calling directly.
+Walks a VNode tree and produces an HTML string or a Web-standard `ReadableStream` of chunks. Signal accessors are called synchronously to snapshot their current value — there is no reactivity on the server. `renderToStream` flushes progressively and resolves Suspense boundaries out-of-order (fallback first, then a `<template>` + inline swap script). Every `renderToString` / `renderToStream` / `runWithRequestContext` call runs in its own ALS store so concurrent requests never share `provide()` frames; the `@pyreon/store`, `@pyreon/storage` and `@pyreon/state-tree` registries are isolated per request automatically (`configureStoreIsolation()` is kept for existing callers and changes nothing). Most apps consume this transitively through `@pyreon/server.createHandler` or `@pyreon/zero` rather than calling directly.
 
 ## Install
 
@@ -15,13 +15,7 @@ bun add @pyreon/runtime-server @pyreon/core @pyreon/reactivity
 ## Quick start
 
 ```ts
-import {
-  renderToString, renderToStream, runWithRequestContext, configureStoreIsolation,
-} from '@pyreon/runtime-server'
-import { setStoreRegistryProvider } from '@pyreon/store'
-
-// Once at server startup — wire per-request store isolation:
-configureStoreIsolation(setStoreRegistryProvider)
+import { renderToString, renderToStream, runWithRequestContext } from '@pyreon/runtime-server'
 
 // One-shot HTML
 const html = await renderToString(<App />)
@@ -78,14 +72,7 @@ await runWithRequestContext(async () => {
 
 ## Store isolation
 
-```ts
-import { configureStoreIsolation } from '@pyreon/runtime-server'
-import { setStoreRegistryProvider } from '@pyreon/store'
-
-configureStoreIsolation(setStoreRegistryProvider) // once at startup
-```
-
-You do NOT need this call. `@pyreon/store` publishes its registry setter on a `globalThis` seam when it loads on a server, and this renderer wires it at its own choke point, so each request already gets its own store map. It was opt-in before, which meant unisolated by DEFAULT: `@pyreon/server` and `@pyreon/zero` own the server and neither depends on `@pyreon/store` — that is why the API takes a setter as an argument — so the only party who could opt in was the application author. Call it to supply a provider of your own (a shared build-time cache across SSG pages, a test double); **once at startup**, not per request. An app that already calls it keeps working unchanged.
+Nothing to wire. Each request gets its own `@pyreon/store`, `@pyreon/storage` and `@pyreon/state-tree` registry: this renderer publishes one per-request resolver (`__PYREON_REQUEST_REGISTRY__`) on `globalThis`, and each package asks it on every access, so load order does not matter. `configureStoreIsolation()` is kept for code that still calls it and changes nothing. To scope stores to a context of your own (a test harness, another renderer), call `setStoreRegistryProvider` from `@pyreon/store`: the map it returns wins, and where it returns `undefined` the store uses the request registry, then the process default.
 
 ## SSR-safe contracts the renderer enforces
 
