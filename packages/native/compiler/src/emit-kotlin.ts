@@ -9,6 +9,7 @@ import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
 import { unloweredSignalMethodWarning } from './signal-object-methods'
 import { bitwiseHelper, integerOpHelper, isNumericConstant, numericKind } from './integer-arithmetic'
 import { numberConversion } from './int-to-double'
+import { kotlinElvisOperand } from './coalesce-operand'
 import { lowerNumberGlobal, lowerNumberStatic } from './number-constants'
 import { indexReadsOptionally } from './destructure-absence'
 import { dateFieldWarning, kotlinDateSerializer } from './date-json'
@@ -822,7 +823,7 @@ function kotlinIntoEnumFallback(expected: TypeIR, name: string, value: ExprIR, i
   if (namedEnum(inferType(value.left, _kotlinExprInferCtx), _enumTypingKotlin) !== name) return undefined
   const left = withExpectedTypeKotlin(expected, () => emitKotlinExpr(value.left, indent))
 
-  return `(${left} ?: ${emitKotlinAgainst(unwrapOptionalType(expected), value.right, indent)})`
+  return `(${kotlinElvisOperand(left, 'left')} ?: ${kotlinElvisOperand(emitKotlinAgainst(unwrapOptionalType(expected), value.right, indent), 'right')})`
 }
 
 /** Mirror of emit-swift's `swiftIntoEnum`: a String reaching an enum position, looked up by its raw value. */
@@ -1088,7 +1089,7 @@ function emitKotlinFunctionValue(e: ExprIR, indent: number): string {
     return `if (${cond}) ${emitKotlinFunctionValue(u.then, indent)} else ${emitKotlinFunctionValue(u.otherwise, indent)}`
   }
   if (u.kind === 'logical' && u.op === '??' && (refersToFunDecl(u.left) || refersToFunDecl(u.right))) {
-    return `(${emitKotlinFunctionValue(u.left, indent)} ?: ${emitKotlinFunctionValue(u.right, indent)})`
+    return `(${kotlinElvisOperand(emitKotlinFunctionValue(u.left, indent), 'left')} ?: ${kotlinElvisOperand(emitKotlinFunctionValue(u.right, indent), 'right')})`
   }
 
   return emitKotlinExpr(e, indent)
@@ -6109,9 +6110,10 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
     }
     case 'logical':
       // Parser-C: short-circuit logical. Kotlin `&&` / `||` semantics
-      // match JS. `??` lowers to the Elvis operator — parenthesized
-      // because Elvis binds LOOSER than comparisons (`a ?: b > 0`
-      // parses as `a ?: (b > 0)`).
+      // match JS. `??` lowers to the Elvis operator, which binds TIGHTER than
+      // comparison, equality, `&&` and `||` (`a ?: b > 0` is `(a ?: b) > 0`),
+      // where JS's `??` binds looser: the whole is parenthesized, and so is an
+      // operand whose own top-level operator is one of those (coalesce-operand.ts).
       if (e.op === '??') {
         // `x ?? null` (the web's undefined → null) is just `x` natively: one nullable stands for both, and kotlinc
         // flags `x ?: null` ("right operand of elvis operator is useless if it is null").
@@ -6129,7 +6131,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         const prev = _activeEnumType
         if (enumType !== undefined) _activeEnumType = enumType
         try {
-          return `(${fnRef(e.left)} ?: ${fnRef(e.right)})`
+          return `(${kotlinElvisOperand(fnRef(e.left), 'left')} ?: ${kotlinElvisOperand(fnRef(e.right), 'right')})`
         } finally {
           _activeEnumType = prev
         }
@@ -6194,7 +6196,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       // not disagree about which ternaries the pattern claims.
       const nc = nilCoalesceTernary(e, _kotlinExprInferCtx)
       if (nc) {
-        return `(${emitKotlinExpr(nc.opt, indent)} ?: ${emitKotlinExpr(nc.fallback, indent)})`
+        return `(${kotlinElvisOperand(emitKotlinExpr(nc.opt, indent), 'left')} ?: ${kotlinElvisOperand(emitKotlinExpr(nc.fallback, indent), 'right')})`
       }
       // `s ? s.length : -1` on an optional STRING is a truthiness test, not a
       // nil test — `s?.length ?: -1` would answer 0 for '' where the web
@@ -6204,7 +6206,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
           ? null
           : optionalMemberTernary(e, _kotlinExprInferCtx)
       if (omt) {
-        return `(${emitKotlinExpr(omt.opt, indent)}?.${kotlinIdent(omt.property)} ?: ${emitKotlinExpr(e.otherwise, indent)})`
+        return `(${emitKotlinExpr(omt.opt, indent)}?.${kotlinIdent(omt.property)} ?: ${kotlinElvisOperand(emitKotlinExpr(e.otherwise, indent), 'right')})`
       }
       // A ternary whose surviving branch reads an optional kotlinc cannot
       // smart-cast (a signal, a computed, a data-class `var` field) binds it

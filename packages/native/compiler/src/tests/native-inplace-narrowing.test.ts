@@ -8,7 +8,8 @@
 //          declares; any other receiver (a parameter, a callback or loop variable, a prop, a component or module
 //          constant) keeps the copying form, named where it differs from the web.
 //   #5078  an optional narrowed by the left side of `&&` / `||` (or of a ternary's `&&` condition) is unwrapped in the
-//          right side, unless a call between the test and the read may change it.
+//          right side, unless a call between the test and the read may change it; the fallback after the `??` / `?:`
+//          the compiler builds keeps the web's grouping.
 import { describe, expect, it } from 'vitest'
 import { canRunKotlinLite, canRunSwift, caseNames, emitCorpus, mismatches, runKotlinLite, runSwift, runWeb } from './differential-harness'
 import { transform, validateSwiftWithStubs } from './first-party-plugins'
@@ -74,7 +75,7 @@ const IN_PLACE: readonly Cell[] = [
   }),
   cell('c_ip_parameter', "function q5160d(xp: number[]): string { xp.reverse(); return xp.join(',') }\nexport function CASE(): string { return q5160d([1, 2]) }", {
     warnedOn: ['swift', 'kotlin'],
-    warned: 'The write to `xp`',
+    warned: '`xp.reverse()` changes the array in place on the web, but `xp` is not rooted at a local array',
   }),
   cell('c_cp_parameter_arrow', "interface R5160 { name: string }\nconst q5160f = (rows: R5160[]) => rows.sort((a, b) => a.name.localeCompare(b.name))\nexport function CASE(): string { return q5160f([{ name: 'b' }, { name: 'a' }]).map((r) => r.name).join(',') }", {
     warnedOn: ['swift', 'kotlin'],
@@ -121,6 +122,10 @@ const NARROWING: readonly Cell[] = [
   cell('c_nw_bound', "function r5078m(v: string | undefined): boolean { const ok = v != undefined && v.length < 3; return ok }\nexport function CASE(): string { return String(r5078m('ab')) + String(r5078m(undefined)) }"),
   cell('c_nw_mixed', "function r5078n(v: string | undefined, w: number | undefined): boolean { return (v != null && v.startsWith('a')) || (w !== undefined && w > 2) }\nexport function CASE(): string { return String(r5078n('ab', 1)) + String(r5078n(undefined, 3)) + String(r5078n('b', undefined)) }"),
   // A callback parameter (#5078's most common form), a ternary with two subjects, an optional-chain subject.
+  // The branch an `&&` condition guards reads the value its first operand tested (m5, m7).
+  cell('c_nw_if_and_body', 'function r5078y(v: number | undefined): number { let s = 0; if (v !== undefined && v > 1) s += v; return s }\nexport function CASE(): string { return String(r5078y(3)) + String(r5078y(1)) + String(r5078y(undefined)) }'),
+  cell('c_nw_if_and_body_callback', 'function r5078z(xs: (number | undefined)[]): number { let s = 0; xs.forEach((v) => { if (v !== undefined && v > 1) s += v }); return s }\nexport function CASE(): string { return String(r5078z([1, undefined, 3, 0])) }'),
+  cell('c_nw_if_and_body_else', "function r5078aa(a: string | undefined, b: number | undefined): string { if (a !== undefined && b !== undefined && a.length > b) return a + String(b); else return '-' }\nexport function CASE(): string { return r5078aa('abc', 1) + r5078aa('a', 3) + r5078aa(undefined, 1) + r5078aa('ab', undefined) }"),
   cell('c_nw_callback', "function r5078o(xs: (string | undefined)[]): number { return xs.filter((v) => v !== undefined && v.length > 1).length }\nexport function CASE(): string { return String(r5078o(['ab', undefined, 'a', 'cde'])) }"),
   cell('c_nw_ternary_two', 'function r5078p(a: number | undefined, b: number | undefined): boolean { return a !== undefined && b !== undefined ? a > b : false }\nexport function CASE(): string { return String(r5078p(2, 1)) + String(r5078p(undefined, 1)) + String(r5078p(1, undefined)) + String(r5078p(1, 2)) }'),
   // (Distinct field sets: an argument literal is built by its fields, not the parameter's type, #5198.)
@@ -138,7 +143,22 @@ const NARROWING: readonly Cell[] = [
   }),
 ]
 
-const ALL = [...IN_PLACE, ...NARROWING]
+// A fallback the compiler puts after its own `??` (Swift) or `?:` (Kotlin), both of which bind tighter than comparison,
+// equality, `&&`, `||` and the ternary: a bare fallback with one of those took the coalesced value as its left operand.
+const GROUPING: readonly Cell[] = [
+  cell('c_gr_ternary_fallback', 'function g5078a(v: string | undefined, n: number): number { return v !== undefined ? v.length : n > 0 ? n : 0 }\nexport function CASE(): string { return String(g5078a(\'abc\', 7)) + String(g5078a(undefined, 7)) + String(g5078a(undefined, -1)) }'),
+  cell('c_gr_two_subjects', 'function g5078b(a: number | undefined, b: number | undefined, c: number): number { return a !== undefined && b !== undefined ? a + b : a !== undefined ? a : c }\nexport function CASE(): string { return String(g5078b(1, 2, 9)) + String(g5078b(1, undefined, 9)) + String(g5078b(undefined, 2, 9)) }'),
+  cell('c_gr_equality_fallback', 'function g5078c(v: string | undefined, a: boolean, b: boolean): boolean { return v !== undefined ? v.length === 2 : a === b }\nexport function CASE(): string { return String(g5078c(\'ab\', true, false)) + String(g5078c(undefined, true, false)) + String(g5078c(undefined, true, true)) }'),
+  cell('c_gr_comparison_fallback', 'function g5078d(v: number | undefined, n: number): boolean { return v !== undefined ? v > 10 : n >= 3 }\nexport function CASE(): string { return String(g5078d(11, 1)) + String(g5078d(undefined, 3)) + String(g5078d(undefined, 1)) }'),
+  cell('c_gr_and_fallback', 'function g5078e(v: string | undefined, a: boolean, b: boolean): boolean { return v !== undefined ? v.length > 1 : a && b }\nexport function CASE(): string { return String(g5078e(\'ab\', true, false)) + String(g5078e(undefined, true, false)) + String(g5078e(undefined, true, true)) }'),
+  cell('c_gr_or_fallback', 'function g5078f(v: string | undefined, a: boolean, b: boolean): boolean { return v !== undefined ? v.length > 1 : a || b }\nexport function CASE(): string { return String(g5078f(\'a\', false, true)) + String(g5078f(undefined, false, true)) + String(g5078f(undefined, false, false)) }'),
+  cell('c_gr_optional_branch', 'function g5078g(v: number | undefined, n: number, xs: number[]): number | undefined { return v !== undefined ? xs.find((x) => x > v) : n > 0 ? xs.find((x) => x > n) : undefined }\nexport function CASE(): string { return String(g5078g(1, 0, [1, 5]) ?? -1) + String(g5078g(9, 0, [1, 5]) ?? -1) + String(g5078g(undefined, 2, [1, 5]) ?? -1) + String(g5078g(undefined, 0, [1, 5]) ?? -1) }'),
+  cell('c_gr_nullish_or', 'function g5078h(a: boolean | undefined, b: boolean, c: boolean): boolean { return a ?? (b || c) }\nexport function CASE(): string { return String(g5078h(false, false, true)) + String(g5078h(undefined, false, true)) + String(g5078h(true, false, false)) }'),
+  cell('c_gr_nullish_equality', 'function g5078i(a: boolean | undefined, b: number, c: number): boolean { return a ?? b === c }\nexport function CASE(): string { return String(g5078i(false, 1, 1)) + String(g5078i(undefined, 1, 1)) + String(g5078i(undefined, 1, 2)) }'),
+  cell('c_gr_absent_fallback', 'function g5078j(v: boolean | undefined, a: boolean, b: boolean): boolean { return v === undefined ? a || b : v }\nexport function CASE(): string { return String(g5078j(false, false, true)) + String(g5078j(undefined, false, true)) + String(g5078j(true, false, false)) }'),
+]
+
+const ALL = [...IN_PLACE, ...NARROWING, ...GROUPING]
 const sourceOf = (cells: readonly Cell[]): string => cells.map((c) => c.source).join('\n')
 
 /** Each cell compiled on its own (with the helpers it calls), so a warning is the cell's own. */
@@ -217,4 +237,35 @@ export function App() {
     const v = validateSwiftWithStubs(swift.code)
     if (!v.skipped) expect(v.error ?? '').toBe('')
   }, 300_000)
+})
+
+describe('one warning per copied call, and its own warning for a write while the array is walked', () => {
+  const COPIED = [
+    "export function c_one_a(): string { const rows = [[3, 1, 2], [9, 8]]; return rows.map((r) => r.reverse().join('-')).join(',') }",
+    "interface G5160w { name: string; items: number[] }\nfunction q5160w(groups: G5160w[]): string { return groups.map((g) => g.items.sort((a, b) => a - b).join('')).join(',') }\nexport function c_one_b(): string { return q5160w([{ name: 'a', items: [3, 1] }]) }",
+    "const ITEMS_5160w = [3, 1, 2]\nexport function c_one_c(): string { return ITEMS_5160w.reverse().join(',') }",
+    "function q5160x({ items }: { items: number[] }): string { return items.reverse().join(',') }\nexport function c_one_d(): string { return q5160x({ items: [1, 2, 3] }) }",
+  ]
+  const WALKED = [
+    "export function c_walk_a(): string { const xs = [1, 2, 3, 4]; xs.forEach(() => { xs.pop() }); return xs.join(',') }",
+    "export function c_walk_b(): string { const xs = [1, 2, 3, 4]; let n = 0; for (const x of xs) { xs.pop(); n += x } return xs.join(',') + '|' + String(n) }",
+    "export function c_walk_c(): string { const xs = [1, 2, 3, 4]; const out = xs.map(() => xs.shift() ?? 0); return out.join(',') + '|' + xs.join(',') }",
+  ]
+  for (const target of ['swift', 'kotlin'] as const) {
+    it(`${target}: a copied reverse / sort is named once, by the copy warning`, () => {
+      for (const src of COPIED) {
+        const ws = emitCorpus(src, target).warnings
+        expect(ws, src).toHaveLength(1)
+        expect(ws[0], src).toContain('changes the array in place on the web')
+      }
+    })
+    it(`${target}: a write to the array a loop or callback walks says so`, () => {
+      for (const src of WALKED) {
+        const ws = emitCorpus(src, target).warnings
+        expect(ws.filter((w) => w.includes('while a loop or a callback')), src).toHaveLength(1)
+        expect(ws.some((w) => w.includes('ConcurrentModificationException')), src).toBe(true)
+        expect(ws.some((w) => w.includes('is not proven to reach the only copy')), src).toBe(false)
+      }
+    })
+  }
 })

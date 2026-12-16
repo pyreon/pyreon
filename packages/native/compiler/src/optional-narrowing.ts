@@ -640,6 +640,30 @@ export function narrowingLogical(
 }
 
 /**
+ * `if (v !== undefined && R) T`: the condition's first operand narrows `v` for the rest of the condition and for the
+ * branch it guards (#5078). Swift binds it in the condition list (`if let v, R { T }`). Null when the first operand
+ * narrows nothing, or a call in `R` may change the value before it is read again.
+ */
+export function narrowingConjunction(
+  cond: ExprIR,
+  ctx: InferenceCtx,
+  propsParamName: string | undefined,
+): { readonly narrowing: Narrowing; readonly rest: ExprIR } | null {
+  const x = unparen(cond)
+  if (x.kind !== 'logical' || x.op !== '&&') return null
+  const left = unparen(x.left)
+  // `(A && B) && R` is `A && (B && R)`: the same value, in the same order.
+  if (left.kind === 'logical' && left.op === '&&') {
+    return narrowingConjunction({ kind: 'logical', op: '&&', left: left.left, right: { kind: 'logical', op: '&&', left: left.right, right: x.right } }, ctx, propsParamName)
+  }
+  const narrowing = narrowingFor(left, ctx, propsParamName)
+  if (narrowing === null || !narrowing.presentWhenTrue) return null
+  if (possibleWriter(x.right, narrowing.subject, ctx) !== undefined) return null
+
+  return { narrowing, rest: x.right }
+}
+
+/**
  * `(A && B) ? T : E` where `A` narrows an optional that `B` or `T` reads (`a !== undefined && b !== undefined ? a > b :
  * false`): the nested ternary `A ? (B ? T : E) : E`, the same value in the same order (`E` runs once at most), so each
  * test narrows what follows it. Null when `A` narrows nothing that is read after it.

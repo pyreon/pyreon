@@ -169,6 +169,19 @@ export function copiedReceiverWarning(
 }
 
 /**
+ * Whether the emitter names `call` with `copiedReceiverWarning` on both targets: a `reverse()`, `fill(v)` or
+ * `sort(cmp)` that keeps its copying form because no local of the function roots its receiver. A discarded `sort` is
+ * not named: its statement form sorts in place.
+ */
+export function namedCopyingCall(call: Extract<ExprIR, { kind: 'call' }>, method: string, discarded: boolean): boolean {
+  if (method !== 'reverse' && method !== 'sort' && method !== 'fill') return false
+  if (!copyingShape(call, method) || (discarded && method === 'sort')) return false
+  if (call.callee.kind !== 'member' || receiverRootName(call.callee.object) === undefined) return false
+
+  return (inPlaceLocals.get(call)?.length ?? 0) === 0
+}
+
+/**
  * Whether `reverse()` / `sort(cmp)` / `fill(v)` has the argument shape the copying form lowers (another shape is
  * emitted as written and named by the arity check, not by `copiedReceiverWarning`).
  */

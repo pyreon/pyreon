@@ -25,7 +25,7 @@
 // an argument, a ternary or an expression-bodied closure is judged.
 
 import { childStatementLists } from './throw-lowering'
-import { discardedCalls, ELEMENT_RESULT_METHODS, RECEIVER_RESULT_METHODS } from './in-place-methods'
+import { discardedCalls, ELEMENT_RESULT_METHODS, namedCopyingCall, RECEIVER_RESULT_METHODS } from './in-place-methods'
 import { chainRoot, expressionWrites, MUTATING_METHODS, statementWrites } from './write-sites'
 import type { WriteSite } from './write-sites'
 import type { ExprIR, StatementIR, TypeIR } from './types'
@@ -108,7 +108,7 @@ export function aliasedValueLocalWarnings(stmts: readonly StatementIR[], outer: 
         declLoops.set(declared, [...loops])
         declDepth.set(declared, depth)
       }
-      recordWrites(statementWrites(s), site(depth), { scope, outer, isCollection }, writes, store)
+      recordWrites(statementWrites(s), site(depth), { scope, outer, isCollection, own: s.kind === 'expr' ? unwrap(s.expr) : undefined }, writes, store)
       const returned = s.kind === 'return'
       readValues(
         s,
@@ -171,10 +171,22 @@ export function aliasedValueLocalWarnings(stmts: readonly StatementIR[], outer: 
       w.containers.every(fresh) &&
       !reads.some((r) => before(r, w) && w.containers.some((c) => holds(r.path, c)))
     const key = w.root ?? w.display
-    if (!proven && !out.has(key)) out.set(key, aliasedValueLocalWarning(w.display))
+    // Written while a loop or a callback run during the call walks it: its own failure, named on its own.
+    const walked = reads.find((r) => r.onlyLoop !== undefined && w.loops.includes(r.onlyLoop) && w.containers.some((c) => holds(r.path, c)))
+    if (!proven && walked !== undefined) out.set(key, iteratedWriteWarning(w.display, walked.path.replace(/#\d+/g, '').replace(/\[\]/g, '[…]')))
+    else if (!proven && !out.has(key)) out.set(key, aliasedValueLocalWarning(w.display))
   }
 
   return [...out.values()]
+}
+
+export function iteratedWriteWarning(write: string, walked: string): string {
+  return (
+    `The write to \`${write}\` changes \`${walked}\` while a loop or a callback (\`forEach\`, \`map\`, …) walks it. The web's walk ` +
+    `sees each change as it goes; Swift walks a copy taken before the walk, and Kotlin stops with a ` +
+    `ConcurrentModificationException when the list changes size during the walk. Walk a copy on purpose ` +
+    `(\`[...${walked}]\`), or collect the changes and apply them after the walk.`
+  )
 }
 
 export function aliasedValueLocalWarning(write: string): string {
@@ -385,7 +397,13 @@ function containersOf(path: string, inclusive: boolean): string[] {
 function recordWrites(
   ws: readonly WriteSite[],
   at: Site,
-  { scope, outer, isCollection }: { readonly scope: Scopes; readonly outer: OuterRoots; readonly isCollection: (target: ExprIR) => boolean },
+  { scope, outer, isCollection, own }: {
+    readonly scope: Scopes
+    readonly outer: OuterRoots
+    readonly isCollection: (target: ExprIR) => boolean
+    /** The statement's own expression: a call there discards its result. */
+    readonly own?: ExprIR | undefined
+  },
   writes: Write[],
   store: (path: string, value: ExprIR | typeof UNKNOWN) => void,
 ): void {
@@ -418,7 +436,9 @@ function recordWrites(
     }
     if (w.kind === 'mutator') {
       if (w.collection === true && !isCollection(t)) continue
-      const path = record(t, true)
+      // A copying `reverse` / `sort` / `fill` on a receiver no local roots is named by the emitter, with its reason.
+      const named = namedCopyingCall(w.call, w.method, w.call === own || discardedCalls.has(w.call))
+      const path = named ? accessPath(t, ids) : record(t, true)
       if (path === undefined) continue
       for (const a of storedByMutator(w)) store(`${path}[]`, a.kind === 'spread' ? UNKNOWN : a)
       continue

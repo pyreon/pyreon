@@ -12,6 +12,7 @@ import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
 import { unloweredSignalMethodWarning } from './signal-object-methods'
 import { bitwiseHelper, integerOpHelper, isNumericConstant } from './integer-arithmetic'
 import { numberConversion } from './int-to-double'
+import { swiftCoalesceOperand } from './coalesce-operand'
 import { lowerNumberGlobal, lowerNumberStatic } from './number-constants'
 import { indexReadsOptionally } from './destructure-absence'
 import { dateFieldWarning, swiftDateWrapper } from './date-json'
@@ -263,6 +264,7 @@ import {
   narrowExpr,
   narrowingFor,
   narrowingLogical,
+  narrowingConjunction,
   narrowingTernary,
   narrowStmts,
   planGuard,
@@ -739,7 +741,7 @@ function swiftIntoEnumFallback(expected: TypeIR, name: string, value: ExprIR, in
   if (namedEnum(inferType(value.left, _activeInferCtx), _enumTyping) !== name) return undefined
   const left = withExpectedType(expected, () => emitSwiftExpr(value.left, indent))
 
-  return `(${left} ?? ${emitSwiftAgainst(unwrapOptionalType(expected), value.right, indent)})`
+  return `(${swiftCoalesceOperand(left)} ?? ${swiftCoalesceOperand(emitSwiftAgainst(unwrapOptionalType(expected), value.right, indent))})`
 }
 
 /** The raw-value lookup of `emitSwiftAgainst`, or undefined when `value` is not a String reaching an enum position. */
@@ -3671,6 +3673,31 @@ function swiftBindClause(n: Narrowing, binder: string, indent: number): string {
   return head + extra
 }
 
+/**
+ * `if (v !== undefined && R) T else E` where `R` or `T` reads `v`: `if let v, R { T } else { E }`, with `v` unwrapped
+ * in `R` and `T` as TypeScript narrows it (#5078). Undefined when the condition does not start with such a test.
+ */
+function emitSwiftIfConjunction(s: Extract<StatementIR, { kind: 'if' }>, indent: number): string | undefined {
+  const split = narrowingConjunction(s.cond, _exprInferCtx, _activePropsParamName)
+  if (split === null) return undefined
+  const { narrowing: n, rest } = split
+  const readers = [rest, ...stmtExprs(s.then)]
+  if (!readers.some((r) => readsSubject(r, n.subject))) return undefined
+  const binder = binderName(n.subject, readers)
+  const cond = narrowExpr(rest, n.subject, binder)
+  const then = narrowStmts(s.then, n.subject, binder)
+  if (cond === null || then === null) return undefined
+  const pad = ' '.repeat(indent)
+  const [restCode, thenLines] = withSwiftLocals([[binder, n.unwrapped]], () => [
+    swiftCondition(cond, (x) => emitSwiftExpr(x, indent)),
+    emitSwiftStmtLines(then, indent + 2).join('\n'),
+  ])
+  const head = `if ${swiftBindClause(n, binder, indent)}, ${restCode} {\n${thenLines}\n${pad}}`
+  if (!s.elseBody) return head
+
+  return `${head} else {\n${emitSwiftStmtLines(s.elseBody, indent + 2).join('\n')}\n${pad}}`
+}
+
 /** Name an optional that is re-read but is not a path (see `unnarrowableSubject`). */
 function warnNonPathSubject(cond: ExprIR, readers: readonly ExprIR[], indent: number): void {
   const subj = unnarrowableSubject(cond, readers, _exprInferCtx, _activePropsParamName)
@@ -3731,10 +3758,10 @@ function emitSwiftNarrowedTernary(
   if (innerOptional) {
     const otherOptional = typeIsOptional(inferType(other, _exprInferCtx)) || (other.kind === 'literal' && other.value === null)
     const fallback = otherOptional ? emitSwiftExpr(other, indent) : `.some(${emitSwiftExpr(other, indent)})`
-    return `(${subject}${filter}.map { ${b} in ${inner} } ?? ${fallback})`
+    return `(${subject}${filter}.map { ${b} in ${inner} } ?? ${swiftCoalesceOperand(fallback)})`
   }
 
-  return `(${subject}${filter}.map { ${b} in ${inner} } ?? ${emitSwiftExpr(other, indent)})`
+  return `(${subject}${filter}.map { ${b} in ${inner} } ?? ${swiftCoalesceOperand(emitSwiftExpr(other, indent))})`
 }
 
 /**
@@ -4535,6 +4562,8 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       // read or a member chain (`if (b.tags) { b.tags.length }`), not just an
       // identifier, and the `=== undefined` form binds with the bodies swapped.
       const optN = narrowingFor(s.cond, _exprInferCtx, _activePropsParamName)
+      const conjunction = optN === null ? emitSwiftIfConjunction(s, indent) : undefined
+      if (conjunction !== undefined) return conjunction
       if (optN === null)
         warnNonPathSubject(s.cond, [...stmtExprs(s.then), ...stmtExprs(s.elseBody ?? [])], indent)
       if (optN !== null) {
@@ -7417,9 +7446,10 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
     case 'logical':
       // Parser-C: short-circuit logical. Swift `&&` / `||` semantics
       // match JS for the value types Pyreon signals carry. `??` is
-      // Swift's own nil-coalescing — parenthesized because its
-      // precedence is LOWER than JS's (a bare `x ?? y > 0` parses as
-      // `x ?? (y > 0)` in Swift).
+      // Swift's own nil-coalescing, which binds TIGHTER than comparison,
+      // `&&`, `||` and the ternary, where JS's `??` binds looser: the whole is
+      // parenthesized, and so is an operand whose own top-level operator is
+      // one of those (coalesce-operand.ts).
       if (e.op === '??') {
         // `x ?? null` (the web's undefined → null) over a NON-optional `x` is `Optional(x)`: the same optional type
         // the inference gives the expression, without swiftc's "left side of nil coalescing operator has
@@ -7438,7 +7468,7 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
         const prev = _activeEnumType
         if (enumType !== undefined) _activeEnumType = enumType
         try {
-          return `(${emitSwiftExpr(e.left, indent)} ?? ${emitSwiftExpr(e.right, indent)})`
+          return `(${swiftCoalesceOperand(emitSwiftExpr(e.left, indent))} ?? ${swiftCoalesceOperand(emitSwiftExpr(e.right, indent))})`
         } finally {
           _activeEnumType = prev
         }
@@ -7498,7 +7528,7 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
       // is its own swiftc complaint, so an unprovable case emits as before).
       const nc = nilCoalesceTernary(e, _exprInferCtx)
       if (nc) {
-        return `(${emitSwiftExpr(nc.opt, indent)} ?? ${emitSwiftExpr(nc.fallback, indent)})`
+        return `(${swiftCoalesceOperand(emitSwiftExpr(nc.opt, indent))} ?? ${swiftCoalesceOperand(emitSwiftExpr(nc.fallback, indent))})`
       }
       // A ternary whose surviving branch READS the optional it tested
       // (`books === undefined ? 0 : books.length`, `sel() ? sel().title : …`,
@@ -7523,7 +7553,7 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
       }
       const omt = optionalMemberTernary(e, _exprInferCtx)
       if (omt) {
-        return `(${emitSwiftExpr(omt.opt, indent)}?.${swiftIdent(omt.property)} ?? ${emitSwiftExpr(e.otherwise, indent)})`
+        return `(${emitSwiftExpr(omt.opt, indent)}?.${swiftIdent(omt.property)} ?? ${swiftCoalesceOperand(emitSwiftExpr(e.otherwise, indent))})`
       }
       const condStr = swiftCondition(e.cond, (x) => emitSwiftExpr(x, indent))
       let thenStr = emitSwiftExpr(e.then, indent)
