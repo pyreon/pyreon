@@ -1,5 +1,41 @@
 # @pyreon/store
 
+## 0.58.0
+
+### Minor Changes
+
+- [#5163](https://github.com/pyreon/pyreon/pull/5163) [`9c521f4`](https://github.com/pyreon/pyreon/commit/9c521f401e478da69e20f4eefa5488cf0ec95c9f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Store state filled on the server now reaches the browser on streamed pages too.
+
+  Before, only string rendering (`renderPage`) wrote store state into the page, and only as one `window.__PYREON_STORE_STATE__` script. A streamed page (`mode: 'stream'`) sent none, so every store started from its initial value in the browser and hydration rendered different text than the server did.
+
+  Now the server sends store state through a small transfer channel (`self.__PYREON_TRANSFER__`), in both modes:
+
+  - string rendering writes one transfer script next to the loader data;
+  - streaming writes one after the shell, one after each late Suspense boundary, and one at the end, each holding only the top-level store fields that changed since the previous one. The browser patches exactly those fields, so a late write never resets a field the visitor changed after hydration;
+  - a store whose state cannot be serialized (a `BigInt`, a cycle) is reported with its id and left out; the other stores are still sent;
+  - it works on a server that has a `document` (happy-dom, a DOM polyfill) too;
+  - every script carries the request's CSP nonce, escapes `<`, U+2028/U+2029 and `__proto__`, and is never written for a redirected or guard-refused page;
+  - `ssr: false` stores are never sent, and an app that does not use `@pyreon/store` writes nothing.
+
+  The server does all of the work (it reads the stores from the registry a store access uses, a `setStoreRegistryProvider` map included, then diffs, serializes and reports), so `@pyreon/store`'s browser code only applies state. In the browser the store applies each script itself when its module loads (the ones already in the page, a lazy chunk's predecessors included), then each one a stream writes later, and patches a store already in use. Each script applies once; the client entries carry none of this, so an app without stores pays nothing.
+
+  `hydrateStores()` called twice now merges per field: a later snapshot that carries only some fields of a store keeps the others from the earlier one.
+
+  An older `@pyreon/store` with this `@pyreon/server` still gets its state, written the old way (`window.__PYREON_STORE_STATE__`).
+
+  Upgrade: manual — a custom client that read `window.__PYREON_STORE_STATE__` written by `renderPage` no longer finds it. Import `@pyreon/store` in the client entry instead (it reads the transfer scripts itself), or, for a fully custom server, keep writing `dehydrateStores()` yourself and call `hydrateStores()` in the client.
+
+### Patch Changes
+
+- [#5131](https://github.com/pyreon/pyreon/pull/5131) [`fed23e9`](https://github.com/pyreon/pyreon/commit/fed23e95dc5bd61cfd691d14dd3bc975952b090a) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `@pyreon/store`: where a provider installed with `setStoreRegistryProvider` returns `undefined` (no scope of its own) during a `@pyreon/runtime-server` render, the store now uses that render's per-request registry instead of the process-wide one. Before, a custom provider switched per-request isolation off for every render outside its own scope, so two such renders shared store state. The map a provider returns still wins. The docs, README and manifest no longer teach the retired setter seam or `() => als.getStore() ?? new Map()`, and the manifest's `defineStore` signature includes its `options` argument (`{ ssr }`).
+
+  `@pyreon/runtime-server`: the manifest and docs say what `configureStoreIsolation` does today (it installs the renderer's own per-request registry, so it changes nothing and is kept for existing callers); the server examples no longer call it.
+
+- Updated dependencies [[`4292712`](https://github.com/pyreon/pyreon/commit/42927127fe10845741932718d2985ba11ad267bf), [`63148ad`](https://github.com/pyreon/pyreon/commit/63148ad3308c847ff7796d8d093c32b481277b0f), [`63148ad`](https://github.com/pyreon/pyreon/commit/63148ad3308c847ff7796d8d093c32b481277b0f), [`63148ad`](https://github.com/pyreon/pyreon/commit/63148ad3308c847ff7796d8d093c32b481277b0f), [`4198104`](https://github.com/pyreon/pyreon/commit/4198104d9c4bed93c03394441c6cfde0a5da2d90), [`9c521f4`](https://github.com/pyreon/pyreon/commit/9c521f401e478da69e20f4eefa5488cf0ec95c9f)]:
+  - @pyreon/native-compiler@0.58.0
+  - @pyreon/reactivity@0.58.0
+  - @pyreon/validation@0.58.0
+
 ## 0.57.0
 
 ### Patch Changes
