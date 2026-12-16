@@ -575,7 +575,7 @@ export default function ProductPage(props: { product: { name: string; summary: s
 }
 ```
 
-Inline head scripts (no `src`) are keyed by their position in the component that registers them (`script-0`, `script-1`, …), so a shell script and a late boundary's first inline script share `script-0`, and both run. Register inline head scripts in the shell only, not inside a Suspense boundary, or give the script a `src` (a script with a `src` is keyed by it). Do not set the title in a Suspense fallback. The full rules (which key wins, what a timed-out boundary retracts, CSP nonces) are in [Head → Streaming SSR](/docs/head#streaming-ssr).
+Inline head scripts without a `key` (and no `src`) are keyed by their position in the component that registers them (`script-0`, `script-1`, …), so a shell script and a late boundary's first inline script share `script-0`, and both run. Give each inline head script its own `key` (`script: [{ key: 'consent', children: '…' }]`): different keys are both kept, and a late one is added without touching the shell's (a script with a `src` and no `key` is keyed by its `src`). Do not set the title in a Suspense fallback. The full rules (which key wins, what a timed-out boundary retracts, CSP nonces) are in [Head → Streaming SSR](/docs/head#streaming-ssr).
 
 The cost is a later first byte for a page whose shell renders synchronously: the template's head (stylesheets, preloads) used to leave before rendering started, and now leaves with the synchronous part of the shell. A shell that awaits early sends its first chunk at the same moment as before.
 

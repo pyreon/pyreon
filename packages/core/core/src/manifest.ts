@@ -805,6 +805,84 @@ type Props = ExtractProps<typeof Iterator>
 }`,
       seeAlso: ['ExtractProps'],
     },
+    {
+      name: 'state / state.raw / state.from',
+      kind: 'function',
+      signature: "state<T>(initial: T): T · state.raw<T>(initial: T): T · state.from<T>(source: Signal<T>): T  (from '@pyreon/core/plain')",
+      summary:
+        "Plain Mode (experimental subpath `@pyreon/core/plain`): declare reactive state you read and assign like a variable. A compile-time marker: the compiler lowers `let count = state(0)` to `const count = signal(0)`, every read to a tracked call and every assignment (`=`, `+=`, `++`) to `.set(...)`. A literal object/array initializer is DEEP (`signal(createStore(...))`: `todos.push(t)`, `user.name = x` notify per key); `state.raw` keeps a literal shallow (replace semantics); `state.from(sig)` adopts an existing signal. `export let x = state(0)` exports the live signal. Needs the `pyreon()` Vite plugin (in tests too).",
+      example: `import { state } from '@pyreon/core/plain'
+
+let count = state(0)
+let todos = state([{ text: 'ship', done: false }]) // deep: push / member writes notify
+let snapshot = state.raw({ rows: [] as string[] }) // shallow: replace to notify
+
+export function Counter() {
+  const inc = () => {
+    count = count + 1
+    todos.push({ text: \`#\${count}\`, done: false })
+    snapshot = { rows: [...snapshot.rows, 'x'] }
+  }
+  return <button onClick={inc}>{count} / {todos.length}</button>
+}`,
+      mistakes: [
+        'Calling the binding (`count()`) in a plain file — a plain read is a read: write `count`; the compiler adds the call',
+        'Calling `.set()` on it — assign instead (`count = 5`); `count.set(5)` is a call on a number',
+        'Mutating `state.raw` state or a non-literal initializer (`cfg.key = v`) — shallow state does not notify on member writes (the compiler warns); replace the object (`cfg = { ...cfg, key: v }`)',
+        'Compound assignment or `++` on a DEEP binding (`todos += …`) — unsupported shape, the compiler warns; assign a new value or mutate a member',
+        'Assigning to an imported plain export (`count = 1` in another module) — warns; export a function that writes it',
+        'Running plain code without the `pyreon()` plugin (a test runner with only a generic JSX setting) — the marker throws `[Pyreon] state() … reached the runtime`',
+      ],
+      seeAlso: ['derived / derived.from', 'signalOf', 'signal'],
+      stability: 'experimental',
+      since: '0.52.0',
+    },
+    {
+      name: 'derived / derived.from',
+      kind: 'function',
+      signature: "derived<T>(expr: T | (() => T)): T · derived.from<T>(source: () => T): T  (from '@pyreon/core/plain')",
+      summary:
+        'Plain Mode (experimental subpath `@pyreon/core/plain`): a value derived from state, read like a variable. Compiles to `computed(() => expr)`; `derived(() => expr)` is the same with a thunk. `derived.from(source)` adopts an existing read-only reactive value (a `computed`, a query field, any `() => T`). Assigning to a derived binding is a compile-time error.',
+      example: `import { derived, state } from '@pyreon/core/plain'
+
+let price = state(10)
+let qty = state(2)
+const total = derived(price * qty)
+
+export function Cart() {
+  return <p>Total: {total}</p>
+}`,
+      mistakes: [
+        'Assigning to it (`total = 5`) — derived values are read-only; write the state it reads',
+        'Calling it (`total()`) in a plain file — read it as `total`',
+        'Expecting `derived(expr)` to run once — the expression re-evaluates whenever a state it mentions changes',
+      ],
+      seeAlso: ['state / state.raw / state.from', 'signalOf', 'computed'],
+      stability: 'experimental',
+      since: '0.52.0',
+    },
+    {
+      name: 'signalOf',
+      kind: 'function',
+      signature: "signalOf<T>(binding: T): Signal<NoInfer<T>>  (from '@pyreon/core/plain')",
+      summary:
+        "Plain Mode (experimental subpath `@pyreon/core/plain`): the underlying signal of a plain `state` / `derived` binding, for an API that needs signal IDENTITY rather than the value (`useStorage`, a store field, a two-way-bound child, a value stored for later). Compiles to the bare signal (no read, no subscription). Only a binding declared with `state` / `derived` (or an imported plain export) is accepted; anything else warns at compile time and throws at runtime.",
+      example: `import { signalOf, state } from '@pyreon/core/plain'
+
+let email = state('')
+const fields = { email: signalOf(email) } // the signal itself
+
+export function EmailInput() {
+  return <input value={email} onInput={(e) => (email = e.currentTarget.value)} />
+}`,
+      mistakes: [
+        'Passing the plain binding where a signal is expected (`useThing(email)`) — that passes the current VALUE; pass `signalOf(email)`',
+        'Calling `signalOf` on a non-plain value (a prop, a classic signal) — warns and throws at runtime; a classic signal is already a signal',
+      ],
+      seeAlso: ['state / state.raw / state.from', 'derived / derived.from'],
+      stability: 'experimental',
+      since: '0.52.0',
+    },
   ],
   gotchas: [
     {

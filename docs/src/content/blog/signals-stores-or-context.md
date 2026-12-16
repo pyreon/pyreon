@@ -40,7 +40,7 @@ In a browser this is fine. On a server it is one value for the whole process: a 
 
 **Symptom:** under load, a page now and then renders with another visitor's name or cart. It never happens on your laptop, because locally you are the only visitor.
 
-**Fix:** anything per user must not live in module scope on a server. In Pyreon, a store defined with `defineStore` is the safe home: during a server render each request gets its own store registry, so two concurrent renders never see each other's stores. Code that runs outside a render, such as an API route or a middleware, does not get that scope, so do not read per-user stores there. We wrote up the same class of bug for query caches in [One visitor's data must never reach another](https://pyreon.dev/blog/one-visitors-data-must-never-reach-another).
+**Fix:** anything per user must not live in module scope on a server. In Pyreon, a store defined with `defineStore` is the safe home: during a server render each request gets its own store registry, so two concurrent renders never see each other's stores. An API route or a middleware served by `createHandler` or Zero gets a request scope of its own too, but not the page's: to hand data from middleware to the page, use `ctx.locals`, not a store. Code that runs outside every request, such as startup code, shares one registry, so do not keep per-user state there. We wrote up the same class of bug for query caches in [One visitor's data must never reach another](https://pyreon.dev/blog/one-visitors-data-must-never-reach-another).
 
 ## Stores: app-wide state with one value per user
 

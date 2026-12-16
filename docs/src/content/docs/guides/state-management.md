@@ -36,7 +36,7 @@ function Counter() {
 }
 ```
 
-`StoreApi` also exposes `.state` (snapshot), `patch()`, `subscribe()`, `onAction()`, `reset()`, and `dispose()`. Reset all stores with `resetAllStores()`; for SSR, set a registry provider with `setStoreRegistryProvider()`.
+`StoreApi` also exposes `.state` (snapshot), `patch()`, `subscribe()`, `onAction()`, `reset()`, and `dispose()`. Reset all stores with `resetAllStores()`. On the server each request gets its own store registry automatically; `setStoreRegistryProvider()` installs a registry of your own (a test harness, another renderer).
 
 A counter store with a derived value, live:
 
