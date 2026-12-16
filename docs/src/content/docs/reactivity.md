@@ -634,6 +634,8 @@ nextTick().then(() => {
 
 Watch a reactive source and run a callback whenever it changes. More explicit than `effect` -- you specify exactly what to watch and get both old and new values. The callback also supports returning a cleanup function.
 
+Only `source` is tracked. The callback runs untracked, so a signal it reads does not make it fire again; put every trigger in `source`. Effects the callback creates and `onCleanup` calls it makes belong to that run and are disposed before the next change and when the watcher stops.
+
 ```ts
 import { signal, watch } from '@pyreon/reactivity'
 
@@ -712,7 +714,7 @@ Use `watch` when you need:
 
 - Old and new values
 - A cleanup function between runs
-- Explicit control over what is watched (the source expression)
+- Explicit control over what is watched (the source expression); signals read in the callback are not tracked
 
 Use `effect` when you need:
 

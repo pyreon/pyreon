@@ -511,7 +511,7 @@ function Clock() {
 <T>(source: () => T, callback: (next: T, prev: T) => void, options?: WatchOptions) => () => void
 ```
 
-Explicit reactive watcher — tracks `source` and fires `callback` when it changes. Unlike `effect()`, the callback receives both `next` and `prev` values and does NOT auto-track signals read inside the callback body. `source` is evaluated at setup time to establish tracking; reading browser globals there still fires SSR lint rules. Returns a dispose function.
+Explicit reactive watcher — tracks `source` and fires `callback` when it changes. Unlike `effect()`, the callback receives both `next` and `prev` values and runs untracked: signals read inside the callback body do not re-fire it (effects it creates and `onCleanup` calls it makes still belong to the run). `source` is evaluated at setup time to establish tracking; reading browser globals there still fires SSR lint rules. Returns a dispose function.
 
 **Parameters**
 
