@@ -38,6 +38,7 @@ function queueOf(scripts: string): Array<{ k: string; v: unknown }> {
     if (!m[1]!.includes('__PYREON_TRANSFER__')) continue
     new Function('self', 'document', m[1]!)(self, { currentScript: null })
   }
+
   return (self.__PYREON_TRANSFER__ as Array<{ k: string; v: unknown }>) ?? []
 }
 

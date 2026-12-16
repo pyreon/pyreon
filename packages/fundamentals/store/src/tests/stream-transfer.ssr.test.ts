@@ -54,6 +54,7 @@ function transferScripts(html: string): Array<{ open: string; body: string; at: 
   for (let m = re.exec(html); m !== null; m = re.exec(html)) {
     if (m[2]!.includes('__PYREON_TRANSFER__')) out.push({ open: m[1]!, body: m[2]!, at: m.index })
   }
+
   return out
 }
 
@@ -68,6 +69,7 @@ function storeStateOf(html: string): Record<string, Record<string, unknown>> {
   for (const entry of (self.__PYREON_TRANSFER__ as Array<{ k: string; v: Record<string, Record<string, unknown>> }>) ?? []) {
     if (entry.k === 'store') for (const id of Object.keys(entry.v)) state[id] = { ...state[id], ...entry.v[id] }
   }
+
   return state
 }
 
@@ -79,6 +81,7 @@ describe('store state reaches the browser in string AND stream mode (#5137)', ()
       const cart = useCart().store
       cart.count.set(3)
       cart.owner.set('alice')
+
       return h('p', null, () => `${cart.owner()} has ${cart.count()}`)
     }
     const html = await (await handlerFor([{ path: '/', component: Page }], mode)(new Request('http://x/'))).text()
@@ -128,6 +131,7 @@ describe('store state reaches the browser in string AND stream mode (#5137)', ()
       // Interleave the two requests across an await.
       await tick(props.who === 'alice' ? 15 : 1)
       useCart().store.count.set(props.who === 'alice' ? 1 : 2)
+
       return h('p', null, props.who)
     }
     const routes: RouteRecord[] = [

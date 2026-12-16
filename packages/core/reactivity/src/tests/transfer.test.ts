@@ -21,6 +21,7 @@ function inRequest(registries: Map<string, Map<string, unknown>>): void {
       map = new Map()
       registries.set(name, map)
     }
+
     return map
   }
 }

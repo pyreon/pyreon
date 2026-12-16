@@ -20,6 +20,7 @@ import { createHandler } from '../handler'
 const TEMPLATE =
   '<!DOCTYPE html><html><head><!--pyreon-head--></head>' +
   '<body><div id="app"><!--pyreon-app--></div><!--pyreon-scripts--></body></html>'
+
 const App: ComponentFn = () => h(RouterView, null)
 const tick = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
