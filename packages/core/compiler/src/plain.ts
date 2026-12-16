@@ -1141,12 +1141,7 @@ function plainPass(
   function noteEnumPropReads(stmt: N): void {
     const top = scopes[scopes.length - 1]!
     const enumName: string | undefined = stmt.id?.name
-    const members: string[] = []
-    for (const m of stmt.body?.members ?? []) {
-      const id = m.id
-      const n = id?.type === 'Identifier' ? id.name : id?.type === 'Literal' ? String(id.value) : id?.quasis?.[0]?.value?.cooked
-      if (typeof n === 'string') members.push(n)
-    }
+    const members = enumMemberNames(stmt)
     // Declarations of one enum in one scope merge: a bare member name of an
     // earlier one is \`E.member\` in a later one's initializers (TypeScript
     // and oxc emit it so). Remembered in the scope under keys no identifier
@@ -1157,6 +1152,11 @@ function plainPass(
     if (enumName !== undefined) for (const m of members) top.set(memberKey(m), { kind: 'shadow' })
     // Nothing to protect: no props pattern is in scope.
     if (!scopes.some((sc) => [...sc.values()].some((v) => v.kind === 'prop'))) return
+    probeEnumInitializers(stmt, enumName, visible)
+  }
+
+  /** The enum probe itself: walk the initializers, then undo every effect. */
+  function probeEnumInitializers(stmt: N, enumName: string | undefined, visible: Set<string>): void {
     const saved = { warnings: warnings.length, seq: destructureSeq, rewrites, split: splitPropsUsed, used: { ...used }, probe: enumProbe }
     enumProbe = true
     // The initializers see the enum's own name and its members.
@@ -1174,6 +1174,18 @@ function plainPass(
     rewrites = saved.rewrites
     splitPropsUsed = saved.split
     Object.assign(used, saved.used)
+  }
+
+  /** The member names of an enum declaration, in order. */
+  function enumMemberNames(stmt: N): string[] {
+    const members: string[] = []
+    for (const m of stmt.body?.members ?? []) {
+      const id = m.id
+      const n = id?.type === 'Identifier' ? id.name : id?.type === 'Literal' ? String(id.value) : id?.quasis?.[0]?.value?.cooked
+      if (typeof n === 'string') members.push(n)
+    }
+
+    return members
   }
 
   /** Does an expression mention a binding this pass treats as reactive? */

@@ -255,6 +255,20 @@ const keepLost: Record<string, string[]> = { JS: [], Rust: [] }
 /** An output's verdict: correct by the prop oracle, and how it reads the prop. */
 type PropVerdict = { ok: boolean; live: boolean; propsReads: number; wrappers: number }
 
+/** The liveness and keep checks of one props input on one backend. */
+function tallyLiveness(backend: string, b: PropVerdict, h: PropVerdict, allowKeep: boolean, entry: string): void {
+  // A liveness input built to re-bind a free name of the pasted text
+  // (\`allowKeep\`): the base's live output reads the inner binding there,
+  // which the prop oracle (it tracks the prop's own name) cannot see — not
+  // a correct baseline.
+  if (b.ok && b.live && !allowKeep && (!h.live || h.propsReads < b.propsReads || h.wrappers !== b.wrappers)) {
+    livenessLost[backend]!.push(entry)
+  }
+  // Built so a pasted name is re-bound at the read: live output reads the
+  // inner binding, whatever the value oracle says — the pattern must be kept.
+  if (allowKeep && h.live) keepLost[backend]!.push(entry)
+}
+
 /**
  * A destructured-prop input: base vs this tree by the prop oracle, per backend.
  * Liveness too: where the base is correct and reads the prop live (pattern
@@ -293,16 +307,7 @@ function checkProp(label: string, binding: string, src: string, file: string, al
     if (h.ok) t.headAgrees++
     if (b.ok && !h.ok) t.regressions.push(`${label} [${file}]`)
     if (!b.ok && h.ok) t.improved++
-    // A liveness input built to re-bind a free name of the pasted text
-    // (\`allowKeep\`): the base's live output reads the inner binding there,
-    // which the prop oracle (it tracks the prop's own name) cannot see — not
-    // a correct baseline.
-    if (b.ok && b.live && !allowKeep && (!h.live || h.propsReads < b.propsReads || h.wrappers !== b.wrappers)) {
-      livenessLost[backend]!.push(`${label} [${file}]`)
-    }
-    // Built so a pasted name is re-bound at the read: live output reads the
-    // inner binding, whatever the value oracle says — the pattern must be kept.
-    if (allowKeep && h.live) keepLost[backend]!.push(`${label} [${file}]`)
+    tallyLiveness(backend, b, h, allowKeep, `${label} [${file}]`)
   }
   if (file === 'c.tsx') checkPipeline({ mode: 'props', label, src, known: null })
 }
