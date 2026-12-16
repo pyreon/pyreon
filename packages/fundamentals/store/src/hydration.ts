@@ -20,6 +20,7 @@
 // exactly once (boot-time one-shot); a later `resetStore` + re-create starts
 // from the store's own `setup()` initial values, not stale boot state.
 
+import { _consumeTransfer } from '@pyreon/reactivity/internal'
 import { isObjectLiteral } from './plain-object'
 import { getRegistry } from './registry'
 
@@ -37,14 +38,20 @@ interface HydratableStore {
 // pays ~nothing when SSR hydration isn't used.
 let _hydrationData: Record<string, Record<string, unknown>> | null = null
 
-// Stores declared `ssr: false` — never serialized into the page, never seeded
-// from a server snapshot. Keyed by the store's api OBJECT (not its id) so the
-// mark dies with the instance: a WeakSet has no eviction contract to get wrong.
-const _ssrExcluded = new WeakSet<object>()
+/**
+ * Every store carries its `ssr` option under this key. It is the store's half
+ * of the contract with `@pyreon/server`'s page writer, which walks the
+ * request's store registry itself: an entry with `[SSR]: true` sends its
+ * `state`, one with `false` is never sent (and never seeded from server
+ * state), and an entry without the key comes from an `@pyreon/store` older
+ * than that contract, whose state the writer gets through the old
+ * `__PYREON_DEHYDRATE_STORES__` bridge instead.
+ */
+export const SSR = Symbol.for('pyreon.ssr')
 
-/** @internal — called by `defineStore` for a store declared `{ ssr: false }`. */
-export function markStoreSsrExcluded(api: object): void {
-  _ssrExcluded.add(api)
+/** Whether `api` is a store declared `{ ssr: false }`. */
+function ssrExcluded(api: unknown): boolean {
+  return (api as { [SSR]?: boolean })[SSR] === false
 }
 
 /**
@@ -85,17 +92,24 @@ export function markStoreSsrExcluded(api: object): void {
 export function dehydrateStores(
   filter?: (id: string) => boolean,
 ): Record<string, Record<string, unknown>> {
-  const registry = getRegistry()
+  return dehydrateRegistry(getRegistry(), filter)
+}
+
+function dehydrateRegistry(
+  registry: Map<string, unknown>,
+  filter?: (id: string) => boolean,
+): Record<string, Record<string, unknown>> {
   const out: Record<string, Record<string, unknown>> = {}
   for (const [id, api] of registry) {
     // `ssr: false` stores (sessions, tokens, anything user-private) are never
     // inlined into the HTML — the per-store opt-out the app-wide `filter`
     // could only express from the server entry, far from the store itself.
-    if (_ssrExcluded.has(api as object)) continue
+    if (ssrExcluded(api)) continue
     if (filter && !filter(id)) continue
     // `.state` already returns a fresh snapshot object of the signal values.
     out[id] = (api as HydratableStore).state
   }
+
   return out
 }
 
@@ -118,16 +132,23 @@ export function hydrateStores(data: unknown): void {
   if (!isObjectLiteral(data)) return
   // Each entry is one store's `.state` snapshot, as `dehydrateStores` wrote it.
   const snapshot = data as Record<string, Record<string, unknown>>
-  // Merge into any existing stash so repeated calls are idempotent.
-  _hydrationData = _hydrationData ? { ..._hydrationData, ...snapshot } : { ...snapshot }
+  // Merge into any existing stash PER FIELD: a later snapshot that carries
+  // only the fields that changed (a streamed page's late script) must not
+  // drop the fields an earlier one seeded. Repeated calls are idempotent.
+  _hydrationData ??= {}
+  for (const id of Object.keys(snapshot)) {
+    const seed = snapshot[id]
+    if (!isObjectLiteral(seed)) continue
+    _hydrationData[id] = { ...(Object.hasOwn(_hydrationData, id) && _hydrationData[id]), ...seed }
+  }
 
   // Seed any already-created stores NOW, and drop them from the stash so a
   // later resetStore + re-create doesn't re-hydrate stale boot state.
   const registry = getRegistry()
   for (const id of Object.keys(snapshot)) {
     const existing = registry.get(id) as HydratableStore | undefined
-    if (existing) {
-      if (_ssrExcluded.has(existing)) {
+    if (existing && Object.hasOwn(_hydrationData, id)) {
+      if (ssrExcluded(existing)) {
         delete _hydrationData[id]
         continue
       }
@@ -149,7 +170,7 @@ export function consumeHydration(id: string, api: HydratableStore): void {
   // treated as a functional updater and threw on.
   const seed = Object.hasOwn(_hydrationData, id) ? _hydrationData[id] : undefined
   if (seed === undefined) return
-  if (_ssrExcluded.has(api)) {
+  if (ssrExcluded(api)) {
     delete _hydrationData[id]
     return
   }
@@ -157,6 +178,20 @@ export function consumeHydration(id: string, api: HydratableStore): void {
   // One-shot: a re-created store seeds from its own setup(), not stale state.
   delete _hydrationData[id]
 }
+
+// ─── The transfer channel (server → browser) ─────────────────────────────────
+//
+// `@pyreon/server` writes the request's store state into the page itself (it
+// walks the store registry, see `SSR` above): per top-level FIELD, only what
+// changed since its previous write. `hydrateStores` merges and patches per
+// field, so a late script never resets a field the visitor changed.
+//
+// Browser: this module applies the page's store state itself — what is
+// queued when it loads (the scripts of the document, or those written before
+// a lazily loaded store module existed), then each script a stream writes
+// later. The client entries call nothing, so an app without stores carries
+// none of it.
+_consumeTransfer('store', hydrateStores)
 
 /** @internal test-only — clear the hydration stash for cross-test isolation. */
 export function __clearStoreHydrationForTesting(): void {
@@ -178,5 +213,6 @@ interface StoreHydrationBridge {
   __PYREON_DEHYDRATE_STORES__?: typeof dehydrateStores
   __PYREON_HYDRATE_STORES__?: typeof hydrateStores
 }
+
 ;(globalThis as StoreHydrationBridge).__PYREON_DEHYDRATE_STORES__ = dehydrateStores
 ;(globalThis as StoreHydrationBridge).__PYREON_HYDRATE_STORES__ = hydrateStores
