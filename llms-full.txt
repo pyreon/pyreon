@@ -777,7 +777,7 @@ import { runWithRequestContext } from "@pyreon/runtime-server"
 const data = await runWithRequestContext(async () => {
   await preloadRoute(router, url.pathname, request)
   return renderToString(<App />)
-})
+}, { request })
 
 import { configureStoreIsolation } from "@pyreon/runtime-server"
 import { setStoreRegistryProvider } from "@pyreon/store"
@@ -2441,7 +2441,7 @@ const useEncrypted = createStorage(encryptedBackend)
 const secret = useEncrypted('api-key', '')
 ```
 
-> **SSR safety**: Browser-backed hooks (`useStorage`, `useSessionStorage`, `useIndexedDB`) return the default value on the server. `useCookie` is SSR-readable via `setCookieSource()` which reads from the request headers. Under `@pyreon/runtime-server` the signal registry is isolated per request automatically, so concurrent renders never share a cached signal — pass an ACCESSOR cookie source bound to your request context to make use of it.
+> **SSR safety**: Browser-backed hooks (`useStorage`, `useSessionStorage`, `useIndexedDB`) return the default value on the server. `useCookie` reads the Cookie header of the request being rendered (createHandler, zero, or `runWithRequestContext(fn, { request })`; a custom host can pass an accessor to `setCookieSource()`). The signal registry is isolated per request, so concurrent renders never share a cached signal, and a page that read a cookie is per-visitor (never ISR-stored or shared-cached).
 >
 > **Cross-tab sync**: Only `useStorage` (localStorage) syncs across tabs via `storage` events. `useSessionStorage` is per-tab. Cookies and IndexedDB have no built-in cross-tab notification.
 >

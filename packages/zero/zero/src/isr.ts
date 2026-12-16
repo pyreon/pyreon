@@ -719,7 +719,7 @@ export function _createISRHandler(
       // Its own handler scope (the inner handler joins it), so the render's
       // per-visitor mark is read here: a marked render is never stored,
       // whatever its headers or `responseFilter` say (#5012).
-      const { response: res, perVisitor } = await Promise.race([
+      const { response: res, perVisitor, markedNow } = await Promise.race([
         renderInScope(req),
         new Promise<never>((_, reject) => {
           timeoutId = setTimeout(() => {
@@ -741,6 +741,8 @@ export function _createISRHandler(
       const finalRes = perVisitor ? null : filtered(res)
       if (finalRes !== null && isCacheable(finalRes, originalReq) && _ticketCurrent(ticket)) {
         const html = await finalRes.text()
+        // Marked while its body streamed: never stored either.
+        if (markedNow()) return
         const headers = storedHeaders(finalRes, req, front)
         await store.set(key, { html, headers, timestamp: Date.now() })
         await recordTags(key, originalReq)
@@ -954,7 +956,9 @@ export function _createISRHandler(
    * `createServer` opened it; else opened here), so the render's per-visitor
    * mark is read from the mark itself, never from a header (#5012).
    */
-  async function renderInScope(req: Request): Promise<{ response: Response; perVisitor: boolean }> {
+  async function renderInScope(
+    req: Request,
+  ): Promise<{ response: Response; perVisitor: boolean; markedNow: () => boolean }> {
     // Dev: a handler that turns out to run middleware here had its front
     // hidden by a wrapper; its front warns (`keepCacheFront`).
     if (process.env.NODE_ENV !== 'production' && front === undefined) _noteFrontlessRender(req)
@@ -962,7 +966,10 @@ export function _createISRHandler(
     try {
       const response = await scope.run(() => handler(req))
 
-      return { response, perVisitor: scope.perVisitor }
+      // `markedNow` reads the mark again later: a STREAMED page renders while
+      // its body is read, so a component that reads the visitor's request
+      // (`useCookie`, `currentRequest()`) marks it only then (#5068).
+      return { response, perVisitor: scope.perVisitor, markedNow: () => scope.perVisitor }
     } finally {
       scope.release()
     }
@@ -979,7 +986,7 @@ export function _createISRHandler(
     ticket: RenderTicket,
     onCached?: (snap: MissSnapshot) => void,
   ): Promise<Response> {
-    const { response: rawRes, perVisitor } = await renderInScope(req)
+    const { response: rawRes, perVisitor, markedNow } = await renderInScope(req)
 
     // PR-S4: apply responseFilter BEFORE consuming the body so the user
     // can re-construct a Response with `res.body` (otherwise the body
@@ -1009,7 +1016,9 @@ export function _createISRHandler(
       headers[k] = v
     })
 
-    if (!isCacheable(res, req)) {
+    // `markedNow()`: a streamed page marks its request per-visitor while its
+    // body renders, after `perVisitor` above was read.
+    if (markedNow() || !isCacheable(res, req)) {
       return new Response(html, {
         status: res.status,
         statusText: res.statusText,

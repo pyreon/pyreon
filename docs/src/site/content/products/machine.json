@@ -211,7 +211,7 @@
   "rival": "vs XState 5.33 · bun / JavaScriptCore, one process per op",
   "run": "overnight run, one run",
   "h": "34.7× faster `send` than XState, and faster on all four ops.",
-  "p": "A machine here is a constrained signal, not an interpreter with an actor model, so it does less work per event. It also does less: no statecharts, no actors. Compare features before you compare numbers.",
+  "p": "A machine here is a constrained signal, not an interpreter with an actor model, so it does less work per event. It also does less: no statecharts, no actors. Compare features before you compare numbers. Against robot3, a flat state machine like this one, creating ties and `matches()` is slower here (one run).",
   "rows": [
    {
     "op": "send",

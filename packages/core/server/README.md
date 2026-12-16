@@ -218,6 +218,18 @@ createHandler({
 
 Each middleware receives `ctx: MiddlewareContext` (`{ request, path, method, headers, locals, ... }`) and may return a `Response` (short-circuit), `void` (continue), or `Promise` of either. The first `Response` wins; otherwise the SSR render runs.
 
+## The current request
+
+`currentRequest()` returns the incoming `Request` of the server request the calling code runs in (middleware, API routes, actions, loaders, the page render), or `undefined` outside one. It reads the request's async context, never a module slot, so concurrent requests each see their own. Reading it during a page render makes the response per-visitor (no shared-cache permission, never ISR-stored), and `@pyreon/storage`'s `useCookie` reads cookies through it on the server.
+
+```ts
+import { currentRequest } from '@pyreon/server'
+
+const lang = currentRequest()?.headers.get('accept-language') ?? 'en'
+```
+
+A custom server that renders without `createHandler` passes the request to `runWithRequestContext(fn, { request })` (`@pyreon/runtime-server`) or `renderPage(..., { request })`.
+
 ## Error reporting
 
 ```ts

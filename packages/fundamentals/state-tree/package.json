@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/state-tree",
-  "version": "0.56.0",
+  "version": "0.57.0",
   "description": "Structured reactive state tree \u2014 composable models with snapshots, patches, and middleware",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/fundamentals/state-tree#readme",
@@ -54,7 +54,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint .",
-    "bench:mst": "NODE_ENV=production bun bench/state-tree-bench.ts"
+    "bench:mst": "bun ../../../scripts/bench/folded.ts bench/state-tree-bench.ts"
   },
   "peerDependencies": {
     "@pyreon/reactivity": "workspace:^",
@@ -70,11 +70,11 @@
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/validate": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
-    "arktype": "^2.2.9",
+    "arktype": "^3.0.4",
     "bun-types": "^1.4.5",
-    "mobx": "^7.1.7",
-    "mobx-state-tree": "^9.0.1",
-    "valibot": "^1.5.0",
+    "mobx": "^7.1.8",
+    "mobx-state-tree": "^9.0.4",
+    "valibot": "^1.6.0",
     "zod": "^4.6.7",
     "@pyreon/native-compiler": "workspace:*"
   },

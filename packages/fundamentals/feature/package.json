@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/feature",
-  "version": "0.56.0",
+  "version": "0.57.0",
   "description": "Schema-driven feature primitives — define once, get CRUD hooks, forms, and tables",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/fundamentals/feature#readme",
@@ -68,8 +68,8 @@
     "@pyreon/runtime-dom": "workspace:^",
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
-    "arktype": "^2.2.9",
-    "valibot": "^1.5.0",
+    "arktype": "^3.0.4",
+    "valibot": "^1.6.0",
     "zod": "^4.6.7"
   },
   "engines": {

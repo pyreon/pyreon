@@ -682,7 +682,8 @@ describe('generateRouteModuleFromRoutes — with detected exports', () => {
   it('route `og` export: lazy getter in the SERVER graph only, never the client graph', () => {
     const routes = [makeRoute('about.tsx', { hasOg: true })]
     const server = generateRouteModuleFromRoutes(routes, './routes', { serverLoaders: true })
-    expect(server).toContain('og: () => import("./routes/about.tsx").then((m) => m.og)')
+    // Loaded outside the request (the module's top-level code is startup code).
+    expect(server).toContain('og: () => __pyreonLoadOutside(() => import("./routes/about.tsx")).then((m) => m.og)')
     const client = generateRouteModuleFromRoutes(routes, './routes')
     expect(client).not.toContain('m.og')
     // `og` alone must not force an eager namespace import (keeps lazy splitting).

@@ -52,7 +52,7 @@ All five hooks share the same signature: `useX(key, defaultValue, options?)` →
 | ------------------------------------------- | --------------- | --------- | -------- | ------------------------------------ |
 | `useStorage(key, default, options?)`        | localStorage    | ✅ yes    | safe     | Auto-syncs via `storage` event       |
 | `useSessionStorage(key, default, options?)` | sessionStorage  | ❌ no     | safe     | Tab-scoped                           |
-| `useCookie(key, default, options?)`         | document.cookie | ❌ no     | ✅ yes   | Reads server cookie via `setCookieSource` |
+| `useCookie(key, default, options?)`         | document.cookie | ❌ no     | ✅ yes   | Reads the current request's cookies on the server |
 | `useIndexedDB(key, default, options?)`      | IndexedDB       | ❌ no     | safe     | Async; debounced writes              |
 | `useMemoryStorage(key, default)`            | in-memory Map   | ❌ no     | safe     | SSR / testing                        |
 
@@ -118,27 +118,35 @@ IndexedDB writes are debounced — rapid `.set()` calls coalesce to a single tra
 
 A `.set()` or `.remove()` made before the initial read settles wins — the late read never overwrites it. A pending debounced write is flushed on `pagehide` / `beforeunload`. Several `storeName`s in one `dbName` are supported: a missing store is created by upgrading the database version.
 
-## `setCookieSource(source)` — SSR
+## Cookies on the server
 
-Cookies on the server come from the request header, not `document.cookie`. Pass the raw header string, an accessor `() => string`, or `null` to clear:
-
-```ts
-import { setCookieSource, useCookie } from '@pyreon/storage'
-
-// Simplest — one request in flight (dev / serialized render):
-setCookieSource(request.headers.get('cookie') ?? '')
-
-// Then anywhere downstream:
-const locale = useCookie('locale', 'en') // reads from the request cookie on the server
-```
-
-The source is a **single module-level slot**, so a bare STRING is shared across concurrent requests (safe only when rendering is serialized per process). For a server handling **concurrent** requests, pass an **accessor** bound to your per-request context — it's evaluated lazily at each cookie read, so each request resolves its own cookies:
+On the server, `useCookie` reads the `Cookie` header of the request being rendered, with no setup, under `@pyreon/server`'s `createHandler` and `@pyreon/zero`:
 
 ```ts
-// Concurrency-safe — accessor reads the current request out of your context
-// (e.g. the AsyncLocalStorage that `runWithRequestContext` maintains):
-setCookieSource(() => currentRequest().headers.get('cookie') ?? '')
+const locale = useCookie('locale', 'en') // this visitor's cookie, also during SSR
 ```
+
+Each request reads its own header from the request's async context, so concurrent requests never see each other's cookies. A page whose server render reads a cookie depends on the visitor (even one who sent none), so it is **per-visitor**: ISR does not store it and no shared cache is granted.
+
+A custom server that renders without `createHandler` passes the request to the render's context:
+
+```ts
+import { runWithRequestContext, renderToString } from '@pyreon/runtime-server'
+
+const html = await runWithRequestContext(() => renderToString(<App />), { request })
+```
+
+### `setCookieSource(accessor)` — custom hosts
+
+If your server keeps the request in its own context, give `useCookie` an accessor once at startup. It runs at each cookie read and must return the CURRENT request's header; it takes precedence over the request context:
+
+```ts
+import { setCookieSource } from '@pyreon/storage'
+
+setCookieSource(() => requestStore.getStore()?.headers.get('cookie') ?? '')
+```
+
+`setCookieSource(string)` is refused (it throws). Before 0.57 the documented recipe called it per request with the header string, which wrote one module-wide slot: with concurrent requests, a render that resumed after an await could read another visitor's cookies.
 
 ## Versioned migration — `version` + `migrate`
 
@@ -224,7 +232,7 @@ Every storage signal wraps a base `signal()` with a facade that **forwards `_v` 
 - **`.remove()` keeps the binding alive** — it deletes the stored value and resets the signal to its default; a later `.set()` persists again and (for `useStorage`) other tabs still update it. Do not call the hook again after `.remove()`.
 - **Bindings are released with their component** — each `useX(key)` call holds a refcount on the shared signal, released when the calling component (owner scope) is disposed. The registry entry, and for `useStorage` the window `storage` listener, go away with the last holder. A call made outside any component (module level) holds the key for the page.
 - **The internal `_v` getter is load-bearing** — if you hand-roll a wrapper-signal on top of `@pyreon/reactivity` and forget to forward `_v` (or `.direct`), the compiler-emitted fast path binds to `undefined` and renders empty (the bug class PR #546 fixed). **Use `wrapSignal()` from `@pyreon/reactivity` for any new backend** — it forwards both by construction so the bug is impossible. The `pyreon/storage-signal-v-forwarding` lint rule guards the hand-rolled case.
-- **Cookies need `setCookieSource(header)` on the server** — `document.cookie` doesn't exist in SSR. Without it, `useCookie` returns the default value during render.
+- **Server cookies come from the current request** — under `createHandler` / zero (or `runWithRequestContext(fn, { request })`) `useCookie` reads the request being rendered; with no current request it returns the default. A page that reads a cookie on the server is never ISR-cached. `HttpOnly` cookies are readable on the server but not in the browser, so reading one in a component makes the server HTML and the hydrating client disagree.
 - **IndexedDB writes are debounced** (default 100ms) — the signal updates immediately; persistence trails. On unload, in-flight writes complete (most browsers honor pending IndexedDB transactions).
 - **`useMemoryStorage` doesn't persist** — values clear on reload. Useful for SSR, tests, and request-scoped state that should NOT survive navigation.
 - **Don't write via call-shorthand** (`storageSignal(newValue)`) — that's a read with discarded arg. Use `.set(value)`. Caught by the opt-in lint rule `pyreon/no-storage-write-as-call` (auto-fixable).

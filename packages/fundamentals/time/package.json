@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/time",
-  "version": "0.56.0",
+  "version": "0.57.0",
   "description": "Dates and times as plain strings and numbers for Pyreon — ISO values, DST-correct zone math, calendar grids, no classes",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/fundamentals/time#readme",
@@ -49,7 +49,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "oxlint .",
     "test:browser": "vitest run --config ./vitest.browser.config.ts",
-    "bench:rivals": "NODE_ENV=production bun bench/time-rivals.ts",
+    "bench:rivals": "bun ../../../scripts/bench/folded.ts bench/time-rivals.ts",
     "bench:bundle": "bun bench/time-bundle.ts",
     "bench:fp": "NODE_ENV=production bun bench/time-fp.ts",
     "bench:clocks": "NODE_ENV=production bun bench/clocks-bench.ts"

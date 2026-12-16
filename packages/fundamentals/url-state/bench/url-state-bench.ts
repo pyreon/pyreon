@@ -92,6 +92,8 @@ const nqArr = parseAsArrayOf(parseAsString)
 
 // ─── varied input pools (rotated per iteration) ───────────────────────────────
 const NUM_STRINGS = ['1', '42', '999', '7', '12345', '0', '88', '3', '1000000', '256']
+/** What a numeric URL parameter can hold when users edit it: fractions, signs, exponents, empty and junk. */
+const MIXED_NUM_STRINGS = ['3.5', '-2.25', '1e3', '42', '0.1', '-7', '', 'abc', '1000000', '2.50']
 const NUM_VALUES = [1, 42, 999, 7, 12345, 0, 88, 3, 1000000, 256]
 const BOOL_STRINGS = ['true', 'false', 'true', 'false', 'true']
 const STR_VALUES = ['hello', 'world', 'search-term', 'pyreon', 'a longer query']
@@ -158,13 +160,13 @@ const OPS: Record<string, { note?: string; make: () => Impl }> = {
     }),
   },
   'parse number (float peer)': {
-    note: 'nuqs peer = parseAsFloat (the SEMANTICS-matched peer — both parse floats)',
+    note: 'nuqs peer = parseAsFloat; fractions, signs, exponents, empty and junk, so neither side runs on integers alone',
     make: () => ({
       pyreon: (i) => {
-        sink += (pyrNum.deserialize(NUM_STRINGS[i % NUM_STRINGS.length]!) as number | null) ?? 0
+        sink += (pyrNum.deserialize(MIXED_NUM_STRINGS[i % MIXED_NUM_STRINGS.length]!) as number | null) ?? 0
       },
       nuqs: (i) => {
-        sink += (nqFloat.parse(NUM_STRINGS[i % NUM_STRINGS.length]!) ?? 0) as number
+        sink += (nqFloat.parse(MIXED_NUM_STRINGS[i % MIXED_NUM_STRINGS.length]!) ?? 0) as number
       },
     }),
   },
@@ -254,7 +256,12 @@ function assert(cond: boolean, msg: string): void {
 {
   assert(pyrNum.deserialize('42') === 42 && nqInt.parse('42') === 42, 'parse number')
   assert(pyrNum.deserialize('42') === 42 && nqFloat.parse('42') === 42, 'parse number (float peer)')
-  assert(pyrNum.deserialize('3.5') === 3.5 && nqFloat.parse('3.5') === 3.5, 'float parse agrees on fractions')
+  for (const raw of MIXED_NUM_STRINGS) {
+    // Input that is not a number: Pyreon returns the default itself (0 here), nuqs returns null and the caller applies it.
+    const p = (pyrNum.deserialize(raw) as number | null) ?? 0
+    const n = nqFloat.parse(raw) ?? 0
+    assert(p === n, `parse number (float peer) on "${raw}": pyreon ${String(p)}, nuqs ${String(n)}`)
+  }
   assert(pyrNum.serialize(42 as unknown as number) === '42' && nqInt.serialize(42) === '42', 'serialize number')
   assert(pyrBool.deserialize('true') === true && nqBool.parse('true') === true, 'parse boolean true')
   assert(pyrBool.deserialize('false') === false && nqBool.parse('false') === false, 'parse boolean false')

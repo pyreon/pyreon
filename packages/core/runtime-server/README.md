@@ -67,11 +67,13 @@ return new Response(renderToStream(<App />), {
 Pyreon's `provide()` / `useContext` use a module-level context stack at runtime — fine for a browser process with one document. On the server, concurrent requests would share that stack. `runtime-server` wraps each render in an `AsyncLocalStorage` store, so every `renderToString` / `renderToStream` / `runWithRequestContext` call gets its own isolated context frames.
 
 ```ts
-// Outside any render? Use runWithRequestContext to isolate manual API calls
+// Outside any render? Use runWithRequestContext to isolate manual API calls.
+// `{ request }` makes the context serve that request: currentRequest() and
+// useCookie() inside read it (createHandler / zero pass it for you).
 await runWithRequestContext(async () => {
   await preloadRoute(router, pathname, request)
   return renderToString(<App />)
-})
+}, { request })
 ```
 
 ## Store isolation

@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/hooks",
-  "version": "0.56.0",
+  "version": "0.57.0",
   "description": "Signal-based reactive utilities for Pyreon",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/fundamentals/hooks#readme",
@@ -43,7 +43,7 @@
     "prepublish": "bun run build",
     "build": "bun run vl_rolldown_build",
     "build:watch": "bun run vl_rolldown_build-watch",
-    "bench:hooks": "NODE_ENV=production bun bench/hooks-bench.ts",
+    "bench:hooks": "bun ../../../scripts/bench/folded.ts bench/hooks-bench.ts",
     "lint": "oxlint .",
     "test": "vitest run",
     "test:browser": "vitest run --config ./vitest.browser.config.ts",
