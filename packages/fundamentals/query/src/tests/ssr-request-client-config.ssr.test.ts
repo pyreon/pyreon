@@ -508,7 +508,7 @@ describe('requests through createHandler', () => {
 describe('dev: a client used on the server outside a request', () => {
   it('warns on first use outside a request, before any request touched it (API-first order), once per method', async () => {
     const shared = new QueryClient()
-    // An API route / server action: runs outside any request scope.
+    // Startup code, a background job or a custom server's route that opens no request scope.
     await shared.fetchQuery({ queryKey: ['me'], queryFn: async () => 'alice' })
     await shared.fetchQuery({ queryKey: ['me'], queryFn: async () => 'bob' })
     shared.getQueryData(['me'])

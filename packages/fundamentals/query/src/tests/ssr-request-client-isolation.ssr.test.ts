@@ -1,8 +1,10 @@
 // @vitest-environment node
 //
 // Deny by default (#4998): what is written to a module-level `QueryClient`
-// OUTSIDE a server request (an API route, a server action, middleware, startup
-// code) is never rendered or dehydrated by a request. Public data every visitor
+// OUTSIDE a server request (startup code, a background job, a custom server
+// that opens no request scope) is never rendered or dehydrated by a request.
+// Middleware, API routes and server actions under `createHandler` / Zero run
+// in the request's own handler scope instead (`server-handler-scope.ssr.test.ts`). Public data every visitor
 // may see is read through a memoised `queryFn` or a second client created with
 // `shareAcrossRequests: true`. And the dev warnings that point to those fixes.
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
@@ -76,7 +78,9 @@ function app(shared: QueryClient, middleware: Middleware[]) {
 
 const html = async (res: Promise<Response>) => (await (await res).text()).replaceAll('&quot;', '"')
 
-describe('data written to the client outside a request is never rendered or dehydrated by a request', () => {
+// Under `createHandler` these run in the request's handler scope: what they write
+// stays in that request and never reaches a page (the page render is a scope of its own).
+describe('data an API route, action or middleware writes never reaches a page', () => {
   it('an API route’s fetchQuery for alice: bob’s and an anonymous page render their own data', async () => {
     const shared = new QueryClient()
     const handler = app(shared, [
@@ -147,7 +151,7 @@ describe('public data every request may read', () => {
 
       return h('p', null, () => q.data() ?? 'loading')
     }
-    // An API route on the same server, outside any request, for alice.
+    // Code on the same server outside any request (a custom server's route that opens no scope), for alice.
     await client.fetchQuery({ queryKey: ['me'], queryFn: async () => 'secret-of-alice' })
     warn.mockClear()
     for (let i = 0; i < 3; i++) {
@@ -194,9 +198,9 @@ describe('dev warnings', () => {
     expect(queryWarnings()[0]).toMatch(/runWithRequestContext.*@pyreon\/runtime-server/)
   })
 
-  it('an API-route call outside a request warns once per method, naming the fixes', async () => {
+  it('a call outside a request warns once per method, naming the fixes', async () => {
     const client = new QueryClient()
-    // An API route, later: one call, one warning (not one per method TanStack calls inside it).
+    // Startup code or a custom server's route, later: one call, one warning (not one per method TanStack calls inside it).
     await client.prefetchQuery({ queryKey: ['me'], queryFn: async () => 'alice' })
     expect(queryWarnings()).toHaveLength(1)
     expect(queryWarnings()[0]).toMatch(/prefetchQuery/)
