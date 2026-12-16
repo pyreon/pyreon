@@ -17,6 +17,7 @@ import { emailRule } from './email-rule'
 import { parseRecordField } from './record'
 import { auxTypeName, emptySchema, uniqueTypeName, variantCaseName } from './synth-names'
 import type { ZodFieldConstraints, ZodFieldType, ZodSchemaDefnIR } from './ir'
+import { applyPresence, numericLiteral, PRESENCE_MODIFIERS, type PresenceModifier } from './presence'
 
 // biome-ignore lint/suspicious/noExplicitAny: ESTree nodes are read structurally, as in the compiler.
 type AnyNode = any
@@ -38,20 +39,9 @@ const LOWERED_MODIFIERS: ReadonlySet<string> = new Set([
   'regex',
   'optional',
   'nullable',
+  'nullish',
   'int',
 ])
-
-/** A numeric literal argument, folding a unary minus (`.min(-1)` is a `UnaryExpression`, not a `Literal`). */
-function numericLiteral(node: AnyNode | undefined): number | undefined {
-  const n = node ? (unwrapTypeLayers(node) as AnyNode) : undefined
-  if (n?.type === 'Literal' && typeof n.value === 'number') return n.value
-  if (n?.type === 'UnaryExpression' && n.operator === '-') {
-    const inner = numericLiteral(n.argument as AnyNode | undefined)
-    return inner === undefined ? undefined : -inner
-  }
-
-  return undefined
-}
 
 /**
  * A modifier the walker met but does not lower: warn BY NAME. `.refine()` / `.transform()` / `.default()` /
@@ -62,7 +52,7 @@ function noteDroppedModifier(modName: string, label: string, ctx: ModuleParseCon
   if (LOWERED_MODIFIERS.has(modName) || NO_RUNTIME_EFFECT_MODIFIERS.has(modName)) return
   ctx.report(
     `${label}: \`.${modName}()\` is NOT lowered to native — the field is validated for its type and the constraints ` +
-      `that lower (.min / .max / .email / .url / .uuid / .regex / .int / .optional / .nullable) only, so a value the web ` +
+      `that lower (.min / .max / .email / .url / .uuid / .regex / .int / .optional / .nullable / .nullish) only, so a value the web ` +
       `rejects (or reshapes) through \`.${modName}()\` is accepted unchanged on iOS/Android. Enforce that rule in a ` +
       `web-only helper or in the handler that submits the value.`,
   )
@@ -281,7 +271,7 @@ function extractTypeAndConstraints(
         if (r) constraints.regex = r
       } else if (modName === 'int') {
         integer = true
-      } else if (modName === 'optional' || modName === 'nullable') {
+      } else if (modName === 'optional' || modName === 'nullable' || modName === 'nullish') {
         // Applies at the field level only — an optional/nullable array ELEMENT or map VALUE is not part of the lowered contract.
         ctx.report(
           `${label}: \`.${modName}()\` on an array element or map value is NOT lowered to native — every element and value is required and non-null on iOS/Android. Make the field itself optional, or enforce element nullability in a web-only helper.`,
@@ -649,10 +639,10 @@ function walkSchemaDeclaration(node: AnyNode, ctx: ModuleParseContext, walk: Sch
 
     // Walk the chain twice: once to find the BASE <prefix>.X() call,
     // and once (top-down) to collect constraint modifiers.
-    // v2.2 — also collect `.optional()` / `.nullable()` flags.
+    // v2.2 — also collect `.optional()` / `.nullable()` / `.nullish()` flags.
     const fieldLabel = `${schemaFn ?? prefix} declaration \`${bindingName}\`: field \`${fieldName}\``
     const constraints: ZodFieldConstraints = {}
-    let optional = false
+    const presence: PresenceModifier[] = []
     let integer = false
     let value = unwrapTypeLayers(prop.value as AnyNode | undefined) as AnyNode | undefined
     // First pass — collect modifiers from outermost call inward.
@@ -686,11 +676,9 @@ function walkSchemaDeclaration(node: AnyNode, ctx: ModuleParseContext, walk: Sch
         } else if (modName === 'regex') {
           const r = tryPortableRegexLiteral(firstArg, `schema field .regex()`, ctx)
           if (r) constraints.regex = r
-        } else if (modName === 'optional' || modName === 'nullable') {
-          // Gap 4 v2.2 — `.optional()` / `.nullable()` mark the field
-          // nullable on native. parse() returns nil instead of throwing
-          // when missing.
-          optional = true
+        } else if (PRESENCE_MODIFIERS.has(modName)) {
+          // What the web accepts in place of a value, decided once the field's type is known (`applyPresence`).
+          presence.push({ name: modName as PresenceModifier['name'], arg: firstArg })
         } else if (modName === 'int') {
           // `number().int()` — the ONLY spelling that promises a whole
           // number. A bare `number()` accepts `1.5`.
@@ -733,17 +721,17 @@ function walkSchemaDeclaration(node: AnyNode, ctx: ModuleParseContext, walk: Sch
     if (method === 'string') {
       const entry: ZodSchemaDefnIR['fields'][number] = { name: fieldName, type: 'string' }
       if (hasConstraints) entry.constraints = constraints
-      if (optional) entry.optional = true
+      applyPresence(entry, presence, fieldLabel, ctx)
       fields.push(entry)
     } else if (method === 'number') {
       const entry: ZodSchemaDefnIR['fields'][number] = { name: fieldName, type: 'number' }
       if (hasConstraints) entry.constraints = constraints
-      if (optional) entry.optional = true
+      applyPresence(entry, presence, fieldLabel, ctx, integer)
       if (integer) entry.integer = true
       fields.push(entry)
     } else if (method === 'boolean') {
       const entry: ZodSchemaDefnIR['fields'][number] = { name: fieldName, type: 'boolean' }
-      if (optional) entry.optional = true
+      applyPresence(entry, presence, fieldLabel, ctx)
       fields.push(entry)
     } else if (method === 'literal') {
       // Gap 4 v3.3 — `z.literal('xxx')` used inside discriminated-union
@@ -762,7 +750,7 @@ function walkSchemaDeclaration(node: AnyNode, ctx: ModuleParseContext, walk: Sch
         name: fieldName,
         type: litType,
       }
-      if (optional) entry.optional = true
+      applyPresence(entry, presence, fieldLabel, ctx)
       fields.push(entry)
     } else if (method === 'object') {
       // Gap 4 v3.2 — nested object field. Synthesize an auxiliary
@@ -781,7 +769,7 @@ function walkSchemaDeclaration(node: AnyNode, ctx: ModuleParseContext, walk: Sch
         name: fieldName,
         type: { kind: 'object', schemaName: nested.bindingName },
       }
-      if (optional) entry.optional = true
+      applyPresence(entry, presence, fieldLabel, ctx)
       fields.push(entry)
     } else if (method === 'array') {
       // Gap 4 v2.2 — `z.array(z.string())` etc.
@@ -808,7 +796,7 @@ function walkSchemaDeclaration(node: AnyNode, ctx: ModuleParseContext, walk: Sch
           name: fieldName,
           type: arrayType,
         }
-        if (optional) entry.optional = true
+        applyPresence(entry, presence, fieldLabel, ctx)
         fields.push(entry)
         continue
       }
@@ -840,7 +828,7 @@ function walkSchemaDeclaration(node: AnyNode, ctx: ModuleParseContext, walk: Sch
         name: fieldName,
         type: arrayType,
       }
-      if (optional) entry.optional = true
+      applyPresence(entry, presence, fieldLabel, ctx)
       fields.push(entry)
     } else if (method === 'record') {
       const recordType = parseRecordField(value, fieldLabel, prefix, ctx, {
@@ -851,7 +839,7 @@ function walkSchemaDeclaration(node: AnyNode, ctx: ModuleParseContext, walk: Sch
       })
       if (!recordType) continue
       const entry: ZodSchemaDefnIR['fields'][number] = { name: fieldName, type: recordType }
-      if (optional) entry.optional = true
+      applyPresence(entry, presence, fieldLabel, ctx)
       fields.push(entry)
     } else {
       ctx.report(

@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/kinetic",
-  "version": "0.56.0",
+  "version": "0.57.0",
   "description": "CSS-transition-based animation components for Pyreon",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/ui-system/kinetic#readme",
   "bugs": {
@@ -67,7 +67,7 @@
     "@vitest/browser-playwright": "^5.1.0",
     "@vitus-labs/tools-rolldown": "^2.8.0",
     "esbuild": "^0.28.2",
-    "motion": "^14.14.0"
+    "motion": "^15.0.1"
   },
   "peerDependencies": {
     "@pyreon/core": "workspace:^",

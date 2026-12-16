@@ -53,28 +53,33 @@ describe('Kotlin zod constraints: REQUIRED number fields', () => {
   })
 })
 
-describe('Kotlin zod constraints: OPTIONAL fields use a nullable receiver', () => {
-  it('string min/max guard on `!= null` and force-unwrap the Int? length', () => {
+// One `if (x != null) { … }` around an optional field's checks, which read the smart-cast `val` with no `?.` / `!!`
+// (each would be a kotlinc "unnecessary" warning in every app build, #4951).
+describe('Kotlin zod constraints: OPTIONAL fields check inside one null guard', () => {
+  it('string min/max read the smart-cast length', () => {
     const out = kt(`  a: z.string().max(5).optional(),
   b: z.string().min(2).optional(),`).code
-    expect(out).toContain('if (aVal != null && aVal?.length!! > 5)')
-    expect(out).toContain('if (bVal != null && bVal?.length!! < 2)')
+    expect(out).toContain('if (aVal != null) {\n                if (aVal.length > 5)')
+    expect(out).toContain('if (bVal != null) {\n                if (bVal.length < 2)')
+    expect(out).not.toContain('!!')
   })
 
-  it('url/regex/uuid wrap the whole check in `if (x != null)` (they are statements, not comparisons)', () => {
+  it('url/regex/uuid read the smart-cast value', () => {
     const out = kt(`  c: z.string().url().optional(),
   d: z.string().regex(/^x/i).optional(),
   e: z.string().uuid().optional(),`).code
-    expect(out).toContain('if (cVal != null) if ((try { java.net.URI(cVal!!).scheme }')
-    expect(out).toContain('if (dVal != null) if (!Regex("^x", RegexOption.IGNORE_CASE).containsMatchIn(dVal!!))')
-    expect(out).toContain('if (eVal != null) try { java.util.UUID.fromString(eVal!!) }')
+    expect(out).toContain('if (cVal != null) {\n                if ((try { java.net.URI(cVal).scheme }')
+    expect(out).toContain('if (dVal != null) {\n                if (!Regex("^x", RegexOption.IGNORE_CASE).containsMatchIn(dVal))')
+    expect(out).toContain('if (eVal != null) {\n                try { java.util.UUID.fromString(eVal) }')
+    expect(out).not.toContain('!!')
   })
 
-  it('number min/max force-unwrap the nullable value', () => {
+  it('number min/max compare the smart-cast value', () => {
     const out = kt(`  f: z.number().min(1).optional(),
   g: z.number().max(9).optional(),`).code
-    expect(out).toContain('if (fVal != null && fVal!! < 1)')
-    expect(out).toContain('if (gVal != null && gVal!! > 9)')
+    expect(out).toContain('if (fVal != null) {\n                if (fVal < 1)')
+    expect(out).toContain('if (gVal != null) {\n                if (gVal > 9)')
+    expect(out).not.toContain('!!')
   })
 })
 
@@ -110,9 +115,13 @@ describe('Kotlin zod constraints: validateField reuses the same generator', () =
     expect(out).not.toContain('"k" -> {')
   })
 
-  it('a string field with NO constraints still gets an arm (Unit), so the when stays total', () => {
+  it('a string field with NO constraints gets no arm, and with none checked there is no try / when at all (#4951)', () => {
     const out = kt(`  a: z.string(),`).code
-    expect(out).toContain('"a" -> {')
-    expect(out).toContain('Unit')
+    expect(out).toContain('fun validateField(field: String, value: String): String {\n            return ""\n        }')
+    expect(out).not.toContain('"a" -> {')
+    const mixed = kt(`  a: z.string(),
+  b: z.string().min(1),`).code
+    expect(mixed).toContain('"b" -> {')
+    expect(mixed).not.toContain('"a" -> {')
   })
 })

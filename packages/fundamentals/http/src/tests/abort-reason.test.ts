@@ -9,7 +9,7 @@
  * - No layer (fetch transport, retry, dedupe, mock delay, error-body read,
  *   stream) collapses the reason or re-labels it as a network failure.
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createHttp } from '../client'
 import { AbortError, HttpError, NetworkError, TimeoutError, isAbortError } from '../errors'
 import { createMock } from '../mock'
@@ -296,6 +296,79 @@ const mapErrors: HttpMiddleware = async (req, next) => {
     throw new AppError('other')
   }
 }
+
+// The oracle the native runtimes follow (#4978): PyreonHttpDeadlineTests.swift and PyreonHttpTest.kt's `testDeadline*`
+// assert the same timeline and the same message on iOS and Android.
+describe('the timeout covers the whole call — the contract the native runtimes reproduce', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('attempts and backoff waits count against ONE deadline, and the attempt in flight is aborted at it', async () => {
+    vi.useFakeTimers()
+    const attempts: AbortSignal[] = []
+    // Each attempt fails after 300 ms unless its signal aborts first (then it rejects with the reason, as fetch does).
+    const slow: Transport = (req) =>
+      new Promise((_, reject) => {
+        attempts.push(req.signal as AbortSignal)
+        const t = setTimeout(() => reject(new NetworkError(new Error('offline'), req)), 300)
+        req.signal?.addEventListener('abort', () => { clearTimeout(t); reject(req.signal?.reason) }, { once: true })
+      })
+    const http = createHttp({
+      baseUrl: 'https://a.dev',
+      timeout: 1000,
+      use: [retry({ limit: 5, backoff: () => 200 })],
+      transport: slow,
+    })
+    const settled = http.get('/x').catch((e: unknown) => e)
+    // 300 fail, 200 wait, 300 fail (800), 200 wait (1000): the deadline passes as attempt 3 would start.
+    await vi.advanceTimersByTimeAsync(999)
+    expect(attempts).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(1)
+    const error = await settled
+    expect(error).toBeInstanceOf(TimeoutError)
+    expect(attempts).toHaveLength(2)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('an attempt in flight at the deadline is aborted with the TimeoutError', async () => {
+    vi.useFakeTimers()
+    const attempts: AbortSignal[] = []
+    let n = 0
+    const transport: Transport = (req) =>
+      new Promise((_, reject) => {
+        attempts.push(req.signal as AbortSignal)
+        // Attempt 1 fails at 300; attempt 2 would take 5000.
+        const t = setTimeout(() => reject(new NetworkError(new Error('offline'), req)), ++n === 1 ? 300 : 5000)
+        req.signal?.addEventListener('abort', () => { clearTimeout(t); reject(req.signal?.reason) }, { once: true })
+      })
+    const http = createHttp({
+      baseUrl: 'https://a.dev',
+      timeout: 2000,
+      use: [retry({ limit: 5, backoff: () => 750 })],
+      transport,
+    })
+    const settled = http.get('/x').catch((e: unknown) => e)
+    await vi.advanceTimersByTimeAsync(2000)
+    const error = await settled
+    expect(error).toBeInstanceOf(TimeoutError)
+    expect(attempts).toHaveLength(2)
+    expect(attempts[1]!.aborted).toBe(true)
+    expect(attempts[1]!.reason).toBe(error)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('names the request the way PyreonHttpTimeoutError does', async () => {
+    const http = createHttp({ baseUrl: 'https://u:p@a.dev', timeout: 25, transport: hang })
+    const error = (await http.get('/x', { query: { token: 's' } }).catch((e: unknown) => e)) as TimeoutError
+    expect(error).toBeInstanceOf(TimeoutError)
+    expect(error.name).toBe('TimeoutError')
+    expect(error.message).toBe(
+      '[Pyreon] GET https://a.dev/x timed out after 25ms. Pass `timeout` to raise it, or `timeout: false` to disable.',
+    )
+    expect(String(error)).toBe(`TimeoutError: ${error.message}`)
+  })
+})
 
 describe('abort reason — a mapper and retry(), in either order', () => {
   for (const [label, use] of [

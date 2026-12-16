@@ -435,7 +435,8 @@ function stripBase(pathname: string): string {
 
 /**
  * Switch the active locale. Navigates to the same page under the new locale,
- * preserving the deploy `base`, the query string and the hash.
+ * preserving the deploy `base`, the query string and the hash. During a
+ * server request it sets that request's locale only (no navigation).
  */
 export function setLocale(
   locale: string,

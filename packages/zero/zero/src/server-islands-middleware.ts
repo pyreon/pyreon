@@ -33,6 +33,7 @@ import {
   SERVER_ISLAND_MINT,
 } from '@pyreon/server'
 import type { RouteRecord } from '@pyreon/router'
+import { loadOutsideRequest } from './load-outside-request'
 import { gateOrCredentialsDecided } from './shared-cache-gate'
 import type { IslandSigner } from './server-island-token'
 import { createIslandMint, createIslandSigner } from './server-island-token'
@@ -73,7 +74,7 @@ export async function warmRouteModules(routes: RouteRecord[]): Promise<void> {
         && typeof (component as LazyLike).loader === 'function'
       ) {
         try {
-          await (component as Required<LazyLike>).loader()
+          await loadOutsideRequest(() => (component as Required<LazyLike>).loader())
         } catch {
           // A broken route module must not take down the fragment endpoint —
           // the page render path will surface its own error for that route.

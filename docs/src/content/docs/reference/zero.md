@@ -5,7 +5,7 @@ description: "Full-stack meta-framework: fs-routing, SSR/SSG/ISR/SPA, API routes
 
 > **Generated** from `zero`'s `src/manifest.ts` — the same source that powers `llms.txt` and MCP `get_api`. Do not edit this page by hand; edit the manifest. For the conceptual guide, see [zero](/docs/zero).
 
-Pyreon's full-stack meta-framework. Single `zero({ mode, base, ssg, i18n })` plugin chooses rendering mode (`ssg` / `ssr` / `isr` / `spa`), wires file-system routing under `src/routes/`, and composes with seo / favicon / og-image / ai / i18n-routing / csp plugins. Per-route exports for `meta`, `getStaticPaths`, `revalidate`, `validateSearch`, `loader`, `renderMode` (per-route 'ssr' | 'ssg' | 'spa' | 'isr' hybrid rendering), plus `.server.{ts,tsx,js,jsx}` SIBLINGS exporting `serverLoader(ctx)` — server-only data loaders structurally excluded from the client bundle (client navigations fetch the whole chain's data in ONE request from `GET /_pyreon/data`; layouts cannot carry server loaders). A `zero()` build renders `mode: 'ssr'` buffered by default (`resolveConfig` sets `ssr.mode: 'string'`); `ssr: { mode: 'stream' }` opts into streaming. (A hand-written `createServer({ config: { mode: 'ssr' } })` with no `ssr.mode` streams.) Re-exports `island` + `serverIsland` (per-request server-rendered holes in cacheable pages). SSG delivery polish: `ssg.speculationRules`, `ssg.viewTransitions`, `ssg.cssMode: 'asset'`, `ssg.earlyHints`. ISR: tag-based invalidation (`isr.tagsForRequest` + `revalidateTag(tag)`) and a restart-surviving `createFsStore(dir)`. Deployment via per-platform adapters (Vercel / Cloudflare Pages / Netlify / Node / Bun / static). Built-in image / font / resource-hint primitives: bi-modal `<Image>` (a `?optimize` descriptor OR a runtime URL with required `width`+`height`) plus `<OptimizedImage>`, the `<NoOptimize>` subtree opt-out boundary, and `createImageRegistry()`; font preload via `usePreloadFont()` + the `?font` import (auto `@font-face` + hashed-URL descriptor); and `usePreconnect` / `useDnsPrefetch` / `usePreload` typed resource hints — all auto-wired through `zero({ image, font })`.
+Pyreon's full-stack meta-framework. Single `zero({ mode, base, ssg, i18n })` plugin chooses rendering mode (`ssg` / `ssr` / `isr` / `spa`), wires file-system routing under `src/routes/`, and composes with seo / favicon / og-image / ai / i18n-routing / csp plugins. Per-route exports for `meta`, `getStaticPaths`, `revalidate`, `validateSearch` (a lazy page's is emitted as `lazyValidateSearch(() => import(page))`, resolved by the router during the navigation and before SSR/hydration render, so it stays in the page chunk and the entry gains only the resolver), `loader`, `renderMode` (per-route 'ssr' | 'ssg' | 'spa' | 'isr' hybrid rendering), plus `.server.{ts,tsx,js,jsx}` SIBLINGS exporting `serverLoader(ctx)` — server-only data loaders structurally excluded from the client bundle (client navigations fetch the whole chain's data in ONE request from `GET /_pyreon/data`, on which app and route middleware see the PAGE url (`dataRequestOf(ctx)` / `requestUrl(ctx)` from `@pyreon/zero/server` tell it apart), and whose middleware answers become a client redirect or a document load, never raw HTML to the router; layouts cannot carry server loaders). A `zero()` build renders `mode: 'ssr'` buffered by default (`resolveConfig` sets `ssr.mode: 'string'`); `ssr: { mode: 'stream' }` opts into streaming. (A hand-written `createServer({ config: { mode: 'ssr' } })` with no `ssr.mode` streams.) Re-exports `island` + `serverIsland` (per-request server-rendered holes in cacheable pages). SSG delivery polish: `ssg.speculationRules`, `ssg.viewTransitions`, `ssg.cssMode: 'asset'`, `ssg.earlyHints`. ISR: tag-based invalidation (`isr.tagsForRequest` + `revalidateTag(tag)`) and a restart-surviving `createFsStore(dir)`. Deployment via per-platform adapters (Vercel / Cloudflare Pages / Netlify / Node / Bun / static). Built-in image / font / resource-hint primitives: bi-modal `<Image>` (a `?optimize` descriptor OR a runtime URL with required `width`+`height`) plus `<OptimizedImage>`, the `<NoOptimize>` subtree opt-out boundary, and `createImageRegistry()`; font preload via `usePreloadFont()` + the `?font` import (auto `@font-face` + hashed-URL descriptor); and `usePreconnect` / `useDnsPrefetch` / `usePreload` typed resource hints — all auto-wired through `zero({ image, font })`.
 
 ## Multiplatform
 
@@ -92,6 +92,7 @@ export default function PostPage() { /* component body */ }
 | [`expandRoutesForLocales`](#expandroutesforlocales-function) | function | Fans a flat route list into per-locale variants based on `I18nRoutingConfig`. |
 | [`hydrate`](#hydrate-constant) | constant | Per-route (cascading from `_layout`, leaf wins, like `renderMode`) choice of how the browser takes over the page. |
 | [`startClientLazy`](#startclientlazy-function) | function | The client entry for an app with islands-only routes (`export const hydrate = 'islands'`). |
+| [`startClient`](#startclient-function) | function | The client entry of a zero app: builds the router and app (`createApp`), hydrates the server's loader data and markup… |
 | [`GetStaticPaths`](#getstaticpaths-type) | type | Per-route export type for dynamic-route enumeration at SSG build time (PR A of the SSG roadmap). |
 | [`Adapter`](#adapter-type) | type | Deployment adapter contract. |
 | [`createISRHandler`](#createisrhandler-function) | function | Runtime ISR — on-demand SSR caching with stale-while-revalidate. |
@@ -312,7 +313,7 @@ startClientLazy({ routes: () => import('virtual:zero/routes'), islands, islandRo
 ### `startClientLazy` `function`
 
 ```ts
-startClientLazy(options: { routes: () => Promise<{ routes: RouteRecord[] }>; layout?: ComponentFn; islands?: IslandsRegistry; islandRoot?: IslandRootLoader }): () => void // from @pyreon/zero/client-lazy
+startClientLazy(options: { routes: () => Promise<{ routes: RouteRecord[] }>; layout?: ComponentFn; islands?: IslandsRegistry; islandRoot?: IslandRootLoader; trailingSlash?: 'strip' | 'add' | 'ignore'; onError?: (err: unknown, route: ResolvedRoute) => undefined | false }): () => void // from @pyreon/zero/client-lazy
 ```
 
 The client entry for an app with islands-only routes (`export const hydrate = 'islands'`). On a page the server marked islands-only it hydrates the islands with the `islands` registry (wrapped in `islandRoot` when given; loaded with the first island) and starts nothing else; a marked page with no islands loads nothing at all. On any other page it loads the routes and the app with dynamic imports, then hydrates or mounts exactly as `startClient` does. Its own subpath so the router never enters the entry chunk. `startClient` takes the same `islands` / `islandRoot` options and honours islands-only pages too, but its static `routes` import keeps the app in the entry. SSG, SSR (string and streaming) and ISR pages all preload the app chunks on app pages and the islands runtime on islands-only pages with an island, so neither waits for the entry to discover them (the SSR post-step reads them from the client manifest and bakes them into the server bundle as `__ZERO_CLIENT_PRELOAD__`; an ISR cache entry keeps the set its page kind was rendered with). When EVERY page is islands-only, the production client build carries no app: the client routes module is empty and the app path compiles out (`__ZERO_APP_PAGES__`). With any islands-only page, `@pyreon/server/client` and the islands runtime are grouped into one `islands-runtime` chunk (what the entry itself needs stays in the entry); `island()` and the island prop encoder are an `island` chunk of their own, loaded only with an island that renders another `island()` in the browser, so hydration ships the decoder alone.
@@ -337,7 +338,37 @@ startClientLazy({
 - Passing `routes` as the array instead of a loader — the point is that the routes module loads only on pages that start the app
 - An `islandRoot` that renders an element around its children — the island no longer matches its server HTML. Render only providers
 
-**See also:** `hydrate` · `zero`
+**See also:** `hydrate` · `zero` · `startClient`
+
+---
+
+### `startClient` `function`
+
+```ts
+startClient(options: { routes: RouteRecord[]; layout?: ComponentFn; islands?: IslandsRegistry; islandRoot?: IslandRootLoader; trailingSlash?: 'strip' | 'add' | 'ignore'; onError?: (err: unknown, route: ResolvedRoute) => undefined | false }): () => void // from @pyreon/zero/client
+```
+
+The client entry of a zero app: builds the router and app (`createApp`), hydrates the server's loader data and markup (or mounts on an SPA cold start, replaying the URL on screen to run its loaders), and honours islands-only pages. `trailingSlash` is forwarded to the client router. `onError` is forwarded to `createRouter({ onError })` and hears of a loader that throws, route code that did not load, and a Back/Forward step that threw; without it zero logs each one as `[Pyreon] Navigation to "<path>" failed:` through `console.error`, in development and production alike. A deep link whose route code fails to load shows the route's `errorComponent` (else a default alert) and is reported once; a stale chunk after a deploy reloads the page once. `createApp` takes the same `onError`.
+
+**Example**
+
+```tsx
+// src/entry-client.ts
+import { startClient } from '@pyreon/zero/client'
+import { routes } from 'virtual:zero/routes'
+
+startClient({
+  routes,
+  onError: (err, route) => errorTracker.capture(err, { path: route.path }),
+})
+```
+
+**Common mistakes**
+
+- Passing `layout` when fs-router already emits `_layout.tsx` as a parent route — the layout mounts twice (`createApp` ignores it with a dev warning)
+- Expecting `onError` to be silent by default — zero's default logs every navigation failure; pass your own to route them to a tracker instead
+
+**See also:** `startClientLazy` · `zero`
 
 ---
 
@@ -492,7 +523,7 @@ app.post('/api/webhooks/posts-changed', async () => {
 function sessionMiddleware(options: SessionOptions): Middleware  // + getSession(ctx | request | { request }), useSession(), requireUser(options)
 ```
 
-Signed cookie sessions from `@pyreon/zero/session` (also re-exported by `@pyreon/zero/server`). The whole session lives in one HMAC-SHA256-signed cookie via Web Crypto, so it runs on Node, Bun, Deno and Cloudflare workerd. `secret` takes a string or an array (index 0 signs, all verify — key rotation). Defaults: HttpOnly, SameSite=Lax, Path=/, Secure except on http://localhost, 7-day maxAge enforced as a SIGNED expiry too, 4096-byte limit (throws). Tampered/expired cookies read as an empty session. Any read or write marks the response `Cache-Control: private, no-store` + `Vary: Cookie`, which createISRHandler refuses unconditionally — a per-user render can never be ISR-cached. `requireUser({ redirectTo? })` is route middleware answering 302 (with `?next=`) or 401.
+Signed cookie sessions from `@pyreon/zero/session` (also re-exported by `@pyreon/zero/server`). The whole session lives in one HMAC-SHA256-signed cookie via Web Crypto, so it runs on Node, Bun, Deno and Cloudflare workerd. `secret` takes a string or an array (index 0 signs, all verify — key rotation). Defaults: HttpOnly, SameSite=Lax, Path=/, Secure except on http://localhost, 7-day maxAge enforced as a SIGNED expiry too, 4096-byte limit (throws). Tampered/expired cookies read as an empty session. Any read or write marks the response `Cache-Control: private, no-store` + `Vary: Cookie`, which createISRHandler refuses unconditionally — a per-user render can never be ISR-cached. `requireUser({ redirectTo? })` is route middleware answering 302 (with `?next=` the page path) or 401. On a client navigation the same gate answers the page's data request, which `createServer` turns into a client redirect to the same target (`next=` is the PAGE path: middleware sees the page URL on a data request, never `/_pyreon/data`) or, for the 401, a document load of the page.
 
 **Example**
 
@@ -928,7 +959,7 @@ plugins: [pyreon(), zero({ i18n: { locales, defaultLocale, cookieName: 'lang' } 
 useLocale(): string · setLocale(locale: string, config: I18nRoutingConfig): void
 ```
 
-The app-facing locale read/write pair. `useLocale()` returns the current locale STRING — with `zero({ i18n })` configured it reads the locale prefix of the CURRENT URL (the router's current route), so dev and production SSR, SSG and the hydrating client agree and concurrent server requests never cross locales; without it, a plain module-level SIGNAL. Reactive on the client — read it inside JSX/effects and it re-renders on a locale navigation. `setLocale(locale, config)` sets the signal, persists the choice to a cookie client-side (`config.cookieName`, default `'locale'`, which the root negotiation reads before `Accept-Language`), and navigates to the corresponding localized URL via `pushState` (no full reload).
+The app-facing locale read/write pair. `useLocale()` returns the current locale STRING — with `zero({ i18n })` configured it reads the locale prefix of the CURRENT URL (the router's current route), so dev and production SSR, SSG and the hydrating client agree and concurrent server requests never cross locales; without it, the `localeSignal` fallback (per request on the server: a server-side `setLocale` changes only that request's locale, starting from the registered default). Reactive on the client — read it inside JSX/effects and it re-renders on a locale navigation. `setLocale(locale, config)` sets the signal, persists the choice to a cookie client-side (`config.cookieName`, default `'locale'`, which the root negotiation reads before `Accept-Language`), and navigates to the corresponding localized URL via `pushState` (no full reload).
 
 **Example**
 
@@ -944,7 +975,7 @@ const locale = useLocale() // "en", "de", …
 **Common mistakes**
 
 - Expecting `useLocale()` to be reactive to a raw `document.cookie` edit — it reads the URL (or a signal without i18n config), not the cookie; go through `setLocale()` to change it, which keeps the cookie, the signal and the URL in sync
-- Calling `setLocale` on the SERVER during SSR to change the rendered locale — render is one-shot server-side and the locale comes from the request URL; redirect to the prefixed URL instead
+- Calling `setLocale` on the SERVER to change the locale of a URL-prefixed page — with `zero({ i18n })` the rendered locale comes from the request URL, and a server-side `setLocale` only sets that request's fallback signal (no cookie, no navigation); redirect to the prefixed URL instead
 - Calling `useLocale()` expecting the richer `LocaleContext` shape (`{ locale, locales, defaultLocale, localePath }`) — it returns a bare STRING; build the richer shape yourself from `useLocale()` + your own `I18nRoutingConfig`, or via `createLocaleContext` server-side
 
 **See also:** `i18nRouting` · `I18nRoutingConfig` · `buildLocalePath` · `extractLocaleFromPath`
@@ -2273,7 +2304,7 @@ if (isBypass) {
 theme: Signal<'light'|'dark'|'system'> · resolvedTheme(): 'light'|'dark' · setTheme(t): void · toggleTheme(): void · initTheme(): void · ThemeToggle(props: { class?; style? }): VNodeChild · themeScript: string · themeScriptCspHash: string · setSSRThemeDefault(v: 'light'|'dark'): void
 ```
 
-Built-in light/dark/system theme system with no flash-of-wrong-theme (FOWT). `theme` is the EXPLICIT user choice (`'light'|'dark'|'system'`, persisted to `localStorage`); `resolvedTheme()` is what you actually render from — it resolves `'system'` against the live OS `prefers-color-scheme` (reactive: it subscribes to BOTH the explicit choice AND OS-preference changes, so a user flipping their OS theme updates the page live). `setTheme`/`toggleTheme` write the explicit choice. `initTheme()` (called automatically by `<ThemeToggle>`, or call it yourself once in a layout) wires the `localStorage` read + `matchMedia` listener + the reactive `data-theme` sync effect — it is REFCOUNTED, so multiple `<ThemeToggle>` instances (header + footer) share ONE underlying listener rather than piling up N. `themeScript` is a pre-paint inline `<script>` string for `<head>` (before any stylesheet) that sets `data-theme` synchronously before first paint, eliminating FOWT; `themeScriptCspHash` is its precomputed `sha256-…` CSP hash for a strict `script-src` policy with no `'unsafe-inline'`. `setSSRThemeDefault('dark')` sets the server-side fallback used when `theme === 'system'` and there is no way to detect OS preference server-side.
+Built-in light/dark/system theme system with no flash-of-wrong-theme (FOWT). `theme` is the EXPLICIT user choice (`'light'|'dark'|'system'`, persisted to `localStorage`); `resolvedTheme()` is what you actually render from — it resolves `'system'` against the live OS `prefers-color-scheme` (reactive: it subscribes to BOTH the explicit choice AND OS-preference changes, so a user flipping their OS theme updates the page live). `setTheme`/`toggleTheme` write the explicit choice. `initTheme()` (called automatically by `<ThemeToggle>`, or call it yourself once in a layout) wires the `localStorage` read + `matchMedia` listener + the reactive `data-theme` sync effect — it is REFCOUNTED, so multiple `<ThemeToggle>` instances (header + footer) share ONE underlying listener rather than piling up N. `themeScript` is a pre-paint inline `<script>` string for `<head>` (before any stylesheet) that sets `data-theme` synchronously before first paint, eliminating FOWT; `themeScriptCspHash` is its precomputed `sha256-…` CSP hash for a strict `script-src` policy with no `'unsafe-inline'`. `setSSRThemeDefault('dark')` sets the server-side fallback used when `theme === 'system'` and there is no way to detect OS preference server-side. On the server, `theme`, `setTheme` and `setSSRThemeDefault` are per request: called outside a request (at startup) they set every request's default; called during a request (a layout reading a theme cookie) they affect that request only, and no request ever changes the default another sees.
 
 **Example**
 
@@ -2295,6 +2326,7 @@ cspMiddleware({ directives: { scriptSrc: ["'self'", themeScriptCspHash] } })
 - Reading `theme()` directly to decide what CSS/classes to apply — `theme` can be `'system'`, which is not a renderable value; use `resolvedTheme()` for the actual `'light'|'dark'` to render
 - Placing `themeScript` AFTER a stylesheet `<link>` in `<head>` — the whole point is running it BEFORE the browser paints anything styled, so it must be the FIRST thing in `<head>`
 - Calling `initTheme()` per component instance expecting isolated state — it is a single shared refcounted subscription (one `matchMedia` listener, one `data-theme` sync effect) across the whole page, by design
+- Setting the theme in middleware for the page — middleware runs in its own scope and the page never sees it; call `setTheme` / `setSSRThemeDefault` during the render (a layout), or pass the value in `ctx.locals`
 - Forgetting `setSSRThemeDefault` — without it, `resolvedTheme()` on the server defaults to `'light'` for `theme === 'system'` users, which can visibly flash on a dark-preferring client before `themeScript` corrects it post-load
 
 **See also:** `ThemeToggle` · `cspMiddleware`

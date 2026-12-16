@@ -1,0 +1,53 @@
+# Publishes a scheduled blog post on its day.
+#
+# A post dated in the future is left out of every docs build that runs before its date, so it needs a deploy on or after
+# that date. The daily schedule in docs.yml was meant to be that deploy, but GitHub starts scheduled runs hours late and
+# drops some (measured: 13 to 15 hours late on five days in a row, and not at all by 19:00 UTC on the sixth).
+#
+# One late run costs the whole day, so this checks every hour instead. The check is a HEAD request per recent post and
+# takes seconds. It starts a docs deploy only when a post that should be live returns 404. While that deploy is still
+# running the next check starts another; docs.yml's concurrency group keeps at most one waiting.
+name: Publish due blog posts
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blog-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Deploy when a due post is not live
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # `gh workflow run` on docs.yml.
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - name: Find due posts that are not live
+        id: due
+        run: |
+          missing="$(bun scripts/blog-due.ts)"
+          if [ -n "$missing" ]; then
+            echo "Not live yet:"
+            echo "$missing"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Every due post is live."
+          fi
+      - name: Deploy the site
+        if: steps.due.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run docs.yml --ref main --repo "$GITHUB_REPOSITORY"

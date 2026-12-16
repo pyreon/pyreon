@@ -4,7 +4,7 @@
   "src": "/media/og/products/hotkeys.png",
   "width": 1200,
   "height": 630,
-  "alt": "Hotkeys: You have written this keydown listener before. It was the last time. 6–118× faster than tinykeys, hotkeys-js and mousetrap on a key that is not a shortcut (12 and 48 bindings, one run)"
+  "alt": "Hotkeys: You have written this keydown listener before. It was the last time. 1 Map lookup for a key that is not a shortcut, with 12 bindings or 48"
  },
  "hero": {
   "kind": "svg",

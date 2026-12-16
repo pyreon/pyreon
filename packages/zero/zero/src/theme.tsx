@@ -1,6 +1,7 @@
 import type { VNodeChild } from '@pyreon/core'
 import { onMount } from '@pyreon/core'
 import { effect, effectScope, isClient, isServer, signal } from '@pyreon/reactivity'
+import { requestScopedSignal } from './request-signal'
 import { setInitThemeReset } from './theme-state'
 
 // Dev-mode counter sink — see packages/internals/perf-harness for contract.
@@ -18,8 +19,14 @@ export type Theme = 'light' | 'dark' | 'system'
 
 const STORAGE_KEY = 'zero-theme'
 
-/** Reactive theme signal. */
-export const theme = signal<Theme>('system')
+/**
+ * Reactive theme signal.
+ *
+ * Per request on the server: a `setTheme()` / `theme.set()` during a server
+ * request changes the theme of THAT request only, starting from the value set
+ * outside any request (at startup). In the browser it is one signal.
+ */
+export const theme = requestScopedSignal('theme', signal<Theme>('system'))
 
 /**
  * Reactive signal tracking the OS color-scheme preference. Updated by the
@@ -34,15 +41,20 @@ export const theme = signal<Theme>('system')
  */
 const _osPrefersDark = signal<boolean>(false)
 
-/** SSR fallback when system preference can't be detected. Default: 'light'. */
-let _ssrDefault: 'light' | 'dark' = 'light'
+/**
+ * SSR fallback when system preference can't be detected. Default: 'light'.
+ * Per request, like `theme`: set at startup it is every request's default;
+ * set inside a request (from a cookie, a header) it is that request's only.
+ */
+const _ssrDefault = requestScopedSignal('ssrThemeDefault', signal<'light' | 'dark'>('light'))
 
 /**
- * Set the default theme for SSR (when `matchMedia` is unavailable).
- * Call once at server startup before rendering.
+ * Set the theme the server renders for `'system'` (where `matchMedia` is
+ * unavailable). Called at server startup, it is the default of every request;
+ * called during a server request, it applies to that request only.
  */
 export function setSSRThemeDefault(value: 'light' | 'dark'): void {
-  _ssrDefault = value
+  _ssrDefault.set(value)
 }
 
 /**
@@ -54,7 +66,7 @@ export function setSSRThemeDefault(value: 'light' | 'dark'): void {
 export function resolvedTheme(): 'light' | 'dark' {
   const t = theme()
   if (t === 'system') {
-    if (isServer) return _ssrDefault
+    if (isServer) return _ssrDefault()
     return _osPrefersDark() ? 'dark' : 'light'
   }
   return t
@@ -79,7 +91,10 @@ function applyThemeToDocument(mode: 'light' | 'dark'): void {
   document.documentElement.style.colorScheme = mode
 }
 
-/** Set theme explicitly. */
+/**
+ * Set theme explicitly. In the browser it is applied to the document and
+ * persisted; during a server request it sets that request's theme only.
+ */
 export function setTheme(t: Theme) {
   theme.set(t)
   if (isClient) {

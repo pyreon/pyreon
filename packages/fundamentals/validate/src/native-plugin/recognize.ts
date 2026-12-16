@@ -6,6 +6,9 @@ import {
   type TopLevelRecognizer,
 } from '@pyreon/native-compiler/plugin-api'
 import {
+  quietly,
+  schemaPaths,
+  type SchemaPaths,
   SCHEMA_ITEM_TYPE,
   schemaItemSpec,
   schemaOf,
@@ -131,11 +134,12 @@ function recognizeInline(
     built.inline = true
     ctx.addItem(schemaItemSpec(built))
     facts.inlineByShape.set(shapeKey, schemaName)
+    facts.paths.set(schemaName, schema === null ? null : schemaPaths(built))
   }
 
   const argNode = (node.arguments as AnyNode[] | undefined)?.[0]
   const arg = argNode ? ctx.expr(argNode) : { kind: 'object' as const, fields: [] }
-  return { type: 'result', payload: { schemaName }, args: [arg] }
+  return { type: 'result', payload: resultPayload(schemaName, facts.paths.get(schemaName)), args: [arg] }
 }
 
 /**
@@ -174,13 +178,40 @@ function recognizeBound(
     const argNode = (node.arguments as AnyNode[] | undefined)?.[0]
     const arg = argNode ? ctx.expr(argNode) : { kind: 'object' as const, fields: [] }
     facts.parseBindings.add(binding)
-    return { type: 'result', payload: { schemaName: binding }, args: [arg] }
+    return { type: 'result', payload: resultPayload(binding, bindingPaths(binding, ctx)), args: [arg] }
   }
   const reason =
     method === 'parse' || method === 'safeParse'
       ? 'a `discriminatedUnion` schema lowers to a native enum with no `{ ok, value }` result form yet. Validate each variant with its own `s.object(…)` binding, or keep this call in a web-only helper.'
       : 'only `.parse(x)` / `.safeParse(x)` on an `s.object({ … })` binding lower to native. Keep this call in a web-only helper.'
   return ctx.unsupported(node, `\`${binding}.${method}(…)\` on a @pyreon/validate schema`, reason)
+}
+
+/**
+ * A parse call's payload: the schema, and the field paths its parse-site nil warnings are limited to (see
+ * `schemaPaths`; left out when the schema could not be read, and then every path is warned).
+ */
+function resultPayload(
+  schemaName: string,
+  paths: SchemaPaths | null | undefined,
+): { schemaName: string; schemaFields?: string[]; nilSensitive?: string[] } {
+  return paths ? { schemaName, schemaFields: paths.fields, nilSensitive: paths.nilSensitive } : { schemaName }
+}
+
+/** The field paths of a file-scope binding's schema, read once (quietly: its own declaration reports). */
+function bindingPaths(binding: string, ctx: ModuleParseContext): SchemaPaths | null {
+  const facts = validateFacts(ctx)
+  const known = facts.paths.get(binding)
+  if (known !== undefined) return known
+  const decl = facts.declarations.get(binding)
+  const schema =
+    decl === undefined
+      ? null
+      : quietly(ctx, (c) => tryNamespacedSchemaDefnFromTopLevel(decl.node as AnyNode, c, null, decl.namespace, 'pyreon-validate'))
+  const paths = schema === null ? null : schemaPaths(schema)
+  facts.paths.set(binding, paths)
+
+  return paths
 }
 
 /** Registered under `'*'`: the bound form claims ANY method on a recorded binding (to warn by name), the inline form only `safeParse`. */

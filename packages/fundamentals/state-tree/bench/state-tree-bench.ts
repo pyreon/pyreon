@@ -17,9 +17,11 @@
  *    isolation is load-bearing here: running ops in one process let mobx's
  *    global scheduler state accumulate and inflated later ops ~10× (an MST
  *    toggle is ~2.1µs isolated but showed ~30µs after prior ops).
- *  - Per-op DISCLOSURE: MST type-checks on `create` + `applySnapshot` (it
- *    validates the snapshot against the model type); plain `@pyreon/state-tree`
- *    does NOT. Those ops are not pure apples-to-apples — flagged in the table.
+ *  - Per-op DISCLOSURE: MST type-checks `create` and `applySnapshot` only in
+ *    development. In production it skips the checks unless the environment sets
+ *    `ENABLE_TYPE_CHECK=true`. The "no validation" rows therefore run both
+ *    libraries unchecked, and the "(validated)" rows turn MST's checks on and
+ *    use Pyreon's schema mode. The gate proves both reject a bad snapshot there.
  *  - Impl order rotated per round; samples pooled over ${BENCH_ROUNDS:-4}
  *    rounds → median ns/op + seeded bootstrap CI95; CI overlap = 🤝 tie.
  *    A `sink` (written out by every child) defeats DCE. `--quick` = a
@@ -227,15 +229,17 @@ const MstTodo = types
 const PyrTodo = model({ state: { id: 0, label: '', done: false } }).actions((self) => ({
   toggle: () => self.done.set(!self.done()),
 }))
-// Schema-mode Pyreon model — VALIDATES on create + applySnapshot, exactly like
-// MST. This is the apples-to-apples comparison for `create` / `applySnapshot`:
-// the plain-mode model above skips validation (its `create`/`applySnapshot`
-// numbers flatter Pyreon vs MST, which always type-checks the snapshot).
+// Schema-mode Pyreon model: validates on create and applySnapshot. Its peer is MST with ENABLE_TYPE_CHECK=true.
 const PyrTodoSchema = model({
   schema: v.object({ id: v.number(), label: v.string(), done: v.boolean() }),
 }).actions((self) => ({
   toggle: () => self.done.set(!self.done()),
 }))
+/** MST reads this on every check, so it can be switched on per cell (and off again in the gate). */
+function withMstTypeChecks(on: boolean): void {
+  if (on) process.env.ENABLE_TYPE_CHECK = 'true'
+  else delete process.env.ENABLE_TYPE_CHECK
+}
 const INITIAL = { id: 1, label: 'pretty plate', done: false }
 
 // ─── one op = a {pyreon, mst} pair, measured in its OWN process ──────────────
@@ -243,8 +247,8 @@ const IMPLS = ['pyreon', 'mst'] as const
 type ImplName = (typeof IMPLS)[number]
 type Impl = Record<ImplName, () => void>
 const OPS: Record<string, { note?: string; make: () => Impl }> = {
-  'create (plain, no validation)': {
-    note: 'NOT apples-to-apples — Pyreon plain mode skips validation; MST validates. See "create (schema)".',
+  'create (no validation)': {
+    note: 'neither library checks the snapshot (MST skips its checks in production)',
     make: () => ({
       pyreon: () => {
         sink += PyrTodo.create(INITIAL).id()
@@ -254,16 +258,19 @@ const OPS: Record<string, { note?: string; make: () => Impl }> = {
       },
     }),
   },
-  'create (schema)': {
-    note: 'FAIR — both validate against a schema/model type on create',
-    make: () => ({
-      pyreon: () => {
-        sink += PyrTodoSchema.create(INITIAL).id()
-      },
-      mst: () => {
-        sink += MstTodo.create(INITIAL).id
-      },
-    }),
+  'create (validated)': {
+    note: 'Pyreon schema mode vs MST with ENABLE_TYPE_CHECK=true',
+    make: () => {
+      withMstTypeChecks(true)
+      return {
+        pyreon: () => {
+          sink += PyrTodoSchema.create(INITIAL).id()
+        },
+        mst: () => {
+          sink += MstTodo.create(INITIAL).id
+        },
+      }
+    },
   },
   read: {
     make: () => {
@@ -309,8 +316,8 @@ const OPS: Record<string, { note?: string; make: () => Impl }> = {
       }
     },
   },
-  'applySnapshot (plain, no validation)': {
-    note: 'NOT apples-to-apples — Pyreon plain mode skips validation; MST validates. See "applySnapshot (schema)".',
+  'applySnapshot (no validation)': {
+    note: 'neither library checks the snapshot (MST skips its checks in production)',
     make: () => {
       const pt = PyrTodo.create(INITIAL)
       const mt = MstTodo.create(INITIAL)
@@ -327,9 +334,10 @@ const OPS: Record<string, { note?: string; make: () => Impl }> = {
       }
     },
   },
-  'applySnapshot (schema)': {
-    note: 'FAIR — both re-validate the snapshot against a schema/model type',
+  'applySnapshot (validated)': {
+    note: 'Pyreon schema mode vs MST with ENABLE_TYPE_CHECK=true',
     make: () => {
+      withMstTypeChecks(true)
       const pt = PyrTodoSchema.create(INITIAL)
       const mt = MstTodo.create(INITIAL)
       let i = 0
@@ -440,6 +448,25 @@ function assert(cond: boolean, msg: string): void {
   assert(mLast === pLast, `observers saw different values (mobx ${mLast} vs pyreon ${pLast})`)
   dM()
   dP.dispose()
+  // The validated rows compare two validators, and the unvalidated rows two libraries that do not validate.
+  const bad = { id: 'oops', label: 'x', done: false } as unknown as typeof INITIAL
+  const rejects = (fn: () => unknown): boolean => {
+    try {
+      fn()
+      return false
+    } catch {
+      return true
+    }
+  }
+  withMstTypeChecks(false)
+  assert(!rejects(() => MstTodo.create(bad)), 'mst create is unchecked in production')
+  assert(!rejects(() => PyrTodo.create(bad)), 'pyreon plain create is unchecked')
+  withMstTypeChecks(true)
+  assert(rejects(() => MstTodo.create(bad)), 'mst create rejects a bad snapshot with ENABLE_TYPE_CHECK')
+  assert(rejects(() => PyrTodoSchema.create(bad)), 'pyreon schema create rejects a bad snapshot')
+  assert(rejects(() => mstApplySnapshot(MstTodo.create(INITIAL), bad)), 'mst applySnapshot rejects a bad snapshot with ENABLE_TYPE_CHECK')
+  assert(rejects(() => applySnapshot(PyrTodoSchema.create(INITIAL), bad)), 'pyreon schema applySnapshot rejects a bad snapshot')
+  withMstTypeChecks(false)
   console.log('✓ correctness gate passed — both libraries agree on every op\n')
 }
 if (process.env.BENCH_GATE_ONLY) process.exit(0)

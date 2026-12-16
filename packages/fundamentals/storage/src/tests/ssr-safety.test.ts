@@ -21,6 +21,7 @@ beforeEach(() => {
   _resetStorageListener()
   setCookieSource(null)
 })
+
 afterEach(() => {
   _resetRegistry()
   _resetStorageListener()
@@ -75,8 +76,8 @@ describe('useCookie on the server', () => {
   // header must match: `key=<encodeURIComponent(JSON.stringify(value))>`.
   const cookiePair = (k: string, v: unknown) => `${k}=${encodeURIComponent(JSON.stringify(v))}`
 
-  it('reads from a STRING cookie source', () => {
-    setCookieSource(`${cookiePair('locale', 'de')}; ${cookiePair('theme', 'dark')}`)
+  it('reads from an accessor returning a fixed header', () => {
+    setCookieSource(() => `${cookiePair('locale', 'de')}; ${cookiePair('theme', 'dark')}`)
     const locale = useCookie('locale', 'en')
     expect(locale()).toBe('de')
     _resetRegistry()
@@ -97,12 +98,12 @@ describe('useCookie on the server', () => {
   })
 
   it('skips malformed / empty-name cookie pairs in the header', () => {
-    setCookieSource(`=orphan; ${cookiePair('locale', 'de')}; no-equals-sign`)
+    setCookieSource(() => `=orphan; ${cookiePair('locale', 'de')}; no-equals-sign`)
     expect(useCookie('locale', 'en')()).toBe('de')
   })
 
   it('no-ops writes/removes on the server without throwing', () => {
-    setCookieSource(cookiePair('x', 1))
+    setCookieSource(() => cookiePair('x', 1))
     const c = useCookie('x', 0)
     expect(c()).toBe(1)
     expect(() => c.set(9)).not.toThrow()
@@ -138,5 +139,41 @@ describe('cleanup utilities on the server', () => {
     expect(() => removeStorage('b', { type: 'session' })).not.toThrow()
     expect(() => removeStorage('never-registered')).not.toThrow()
     expect(() => clearStorage('all')).not.toThrow()
+  })
+})
+
+describe('the current request on the server (#5068)', () => {
+  const host = globalThis as { __PYREON_CURRENT_REQUEST__?: unknown }
+  const pair = (k: string, v: unknown) => `${k}=${encodeURIComponent(JSON.stringify(v))}`
+
+  it('reads the Cookie header of the request the renderer publishes', () => {
+    const saved = host.__PYREON_CURRENT_REQUEST__
+    host.__PYREON_CURRENT_REQUEST__ = () => new Request('http://x/', { headers: { cookie: pair('locale', 'cs') } })
+    try {
+      expect(useCookie('locale', 'en')()).toBe('cs')
+    } finally {
+      host.__PYREON_CURRENT_REQUEST__ = saved
+    }
+  })
+
+  it('no request, a request without cookies, or page markup in the slot: the default', () => {
+    const saved = host.__PYREON_CURRENT_REQUEST__
+    try {
+      host.__PYREON_CURRENT_REQUEST__ = () => undefined
+      expect(useCookie('a', 'dflt')()).toBe('dflt')
+      host.__PYREON_CURRENT_REQUEST__ = () => new Request('http://x/')
+      expect(useCookie('b', 'dflt')()).toBe('dflt')
+      host.__PYREON_CURRENT_REQUEST__ = { id: '__PYREON_CURRENT_REQUEST__' }
+      expect(useCookie('c', 'dflt')()).toBe('dflt')
+    } finally {
+      host.__PYREON_CURRENT_REQUEST__ = saved
+    }
+  })
+
+  it('an accessor answering null or undefined reads as no cookies', () => {
+    setCookieSource(() => null)
+    expect(useCookie('d', 'dflt')()).toBe('dflt')
+    setCookieSource(() => undefined)
+    expect(useCookie('e', 'dflt')()).toBe('dflt')
   })
 })
