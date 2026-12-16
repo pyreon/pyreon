@@ -4,6 +4,7 @@
 // `var x by remember { mutableStateOf(initial) }`, computeds to
 // `derivedStateOf { ... }`, JSX elements to Composable function calls.
 
+import { freshArrayCall } from './value-alias'
 import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
 import { unloweredSignalMethodWarning } from './signal-object-methods'
 import { bitwiseHelper, integerOpHelper, isNumericConstant, numericKind } from './integer-arithmetic'
@@ -3427,6 +3428,11 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
         if (s.expr.elements.some((el2) => el2.kind === 'spread')) return `val ${kotlinIdent(s.name)} = (${emitKotlinExpr(s.expr, indent)}).toMutableList()`
         const els = s.expr.elements.map((el2) => emitKotlinExpr(el2, indent)).join(', ')
         return `val ${kotlinIdent(s.name)} = mutableListOf(${els})`
+      }
+      // A NEW array from a call (`s.split(',')`, `xs.filter(f)`, `xs.map(f)`) that is then mutated: Kotlin's are
+      // read-only `List`s with no `add`. Nothing else holds it, so a mutable copy is the same value.
+      if (s.methodMutated === true && freshArrayCall(s.expr)) {
+        return `val ${kotlinIdent(s.name)} = (${emitKotlinExpr(s.expr, indent)}).toMutableList()`
       }
       // A declared OPTIONAL type over a non-optional value (`const m: string | null = n ?? null`, which emits `n`)
       // keeps its annotation: without it the local is a non-null `String`, and a later `m === null ? … : m` is

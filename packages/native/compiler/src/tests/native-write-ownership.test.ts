@@ -5,12 +5,13 @@
 //   write shape:  `r.n = 5` · `r.inner.n = 5` · `r[0] = 5` · `r[0].n = 5` · `r.items.push(5)` · `r.n++` · `m.set(k, v)` ·
 //                 `s.add(v)` (a Map / Set: statement and closure positions)
 //   position:     a statement · an initialiser · an argument · a ternary branch · an expression-bodied closure · a
-//                 block-bodied closure (an assignment is a statement, so it takes the first and the last only)
+//                 block-bodied closure · a built-in's callback run during the call (`forEach` block, `map` expression)
+//                 (an assignment is a statement, so it takes the statement and block positions only)
 //   obtained:     a fresh literal · a parameter · a call's result · another local · an array's element · a spread copy
 //                 · a module `const` · a module `let` · a loop variable
 //   read after:   through the root · a copy of the root taken before · the written container taken before · the root
-//                 stored in an array before · passed through a function before · read in a closure made before · a
-//                 copy taken in the same loop
+//                 stored in an array before · passed through a function before · read in a closure made before · the
+//                 root bound after the write · a copy taken in the same loop
 //
 // Each cell is compiled on its own; a cell the build WARNS about by one of its own names is excused. Every other cell
 // runs as JavaScript and through PMTC with the real swiftc / kotlinc, together in one program, and must give the web's
@@ -165,12 +166,17 @@ const POSITIONS: readonly Position[] = [
   { id: 'ternary', expressionOnly: true, place: (k, w) => `[${k}].length > 0 ? ${w} : 0` },
   { id: 'expr_closure', expressionOnly: true, place: (k, w) => `const w${k} = () => ${w}; w${k}()` },
   { id: 'block_closure', expressionOnly: false, place: (k, w) => `const w${k} = () => { ${w} }; w${k}()` },
+  // A callback a built-in runs during the call (`forEach`, `map`, …): its writes happen there, once per element.
+  { id: 'sync_block', expressionOnly: false, place: (k, w) => `[${k}, ${k + 1}].forEach((e${k}) => { ${w} })` },
+  { id: 'sync_expr', expressionOnly: true, place: (k, w) => `[${k}].map((e${k}) => ${w})` },
 ]
 
 /** The shapes whose write is an expression (`r.n++`, `r.items.push(5)`). */
 const EXPRESSION_SHAPES = new Set(['push', 'update', 'map_set', 'set_add'])
 /** The positions a collection write is crossed with (its result, the collection, is discarded there). */
-const DISCARDING_POSITIONS = new Set(['statement', 'expr_closure', 'block_closure'])
+/** A closure that may run later: a binding taken after it is not proven to see its write. */
+const DEFERRED_POSITIONS = new Set(['expr_closure', 'block_closure'])
+const DISCARDING_POSITIONS = new Set(['statement', 'expr_closure', 'block_closure', 'sync_block', 'sync_expr'])
 
 interface ReadAfter {
   readonly id: string
@@ -178,6 +184,8 @@ interface ReadAfter {
   readonly before: (k: number, r: string, s: Shape) => string
   readonly result: (k: number, r: string, s: Shape) => string
   readonly decls?: (k: number, s: Shape) => string
+  /** Statements after the write, before the result. */
+  readonly after?: (k: number, r: string) => string
 }
 
 const READS: readonly ReadAfter[] = [
@@ -192,6 +200,8 @@ const READS: readonly ReadAfter[] = [
     result: (k, _r, s) => s.slot(`c${k}`),
   },
   { id: 'closure', before: (k, r, s) => `const get${k} = () => ${s.slot(r)}`, result: (k) => `get${k}()` },
+  // Bound after the write (`…; return byId`): the write is done by then, unless it sits in a closure that may run later.
+  { id: 'after', before: () => '', after: (k, r) => `const c${k} = ${r}`, result: (k, _r, s) => s.slot(`c${k}`) },
 ]
 
 interface Cell {
@@ -220,17 +230,19 @@ for (const s of SHAPES) {
       // The helper's own `r` (a parameter) is renamed per cell so a warning naming it is the cell's own.
       const params = o.params(s).replace(/^r:/, `r${k}:`)
       const root = o.id === 'param' ? `r${k}` : r
-      const body = [o.bind(k, s), rd.before(k, root, s), pos.place(k, s.write(root)), `return String(${rd.result(k, root, s)})`].filter((x) => x !== '').join('; ')
+      const body = [o.bind(k, s), rd.before(k, root, s), pos.place(k, s.write(root)), rd.after?.(k, root) ?? '', `return String(${rd.result(k, root, s)})`]
+        .filter((x) => x !== '')
+        .join('; ')
       CELLS.push({
         name,
         source: `${decls}\nfunction g${k}(${params}) { ${body} }\nexport function ${name}(): string { return g${k}(${o.args(s)}) }`,
-        own: [`g${k}`, `r${k}`, `c${k}`, `src${k}`, `arr${k}`, `box${k}`, `mk${k}`, `keep${k}`, `get${k}`, `v${k}`, `w${k}`],
+        own: [`g${k}`, `r${k}`, `c${k}`, `src${k}`, `arr${k}`, `box${k}`, `mk${k}`, `keep${k}`, `get${k}`, `v${k}`, `w${k}`, `e${k}`],
         // A spread copy is a fresh container itself: a write to its own slots is proven, one through a part it
         // copied is not.
         // A `push` whose result is used is named on its own (JS returns the new length, neither target does).
         proven:
           (o.id === 'fresh' || (o.id === 'spread' && ['prop', 'elem', 'update'].includes(s.id))) &&
-          (rd.id === 'root' || rd.id === 'closure') &&
+          (rd.id === 'root' || rd.id === 'closure' || (rd.id === 'after' && !DEFERRED_POSITIONS.has(pos.id))) &&
           !(s.id === 'push' && ['initialiser', 'argument', 'ternary'].includes(pos.id)),
         fresh: o.id === 'fresh',
       })
@@ -279,8 +291,45 @@ const EXTRA: readonly (readonly [string, string, readonly string[], boolean])[] 
     true,
   ],
   ['c_own_switch_case_aliased', "const ox10 = { n: 0 }; const px10 = ox10; switch (1) { case ox10.n++: break } return String(px10.n)", ['ox10', 'px10'], false],
+  // A built-in's callback runs during the call (`ids.forEach((i) => byId.set(i, …)); return byId`), once per element.
+  ['c_own_sync_map_set', 'const ix11 = [1, 2]; const bx11 = new Map<number, number>(); ix11.forEach((i) => bx11.set(i, i * 2)); const cx11 = bx11; return String(cx11.size)', ['ix11', 'bx11', 'cx11'], true],
+  ['c_own_sync_push', 'const ix12 = [1, 2]; const ox12: number[] = []; ix12.forEach((i) => ox12.push(i * 2)); const cx12 = ox12; return String(cx12.length)', ['ix12', 'ox12', 'cx12'], true],
+  ['c_own_sync_split', "const ox13: string[] = []; 'a,b'.split(',').forEach((p) => { ox13.push(p) }); return ox13.join('')", ['ox13'], true],
+  // …but each element's run is a new iteration: a copy taken in one run is stale in the next, a value the callback
+  // hands back is a copy, and a write to the array being walked is not seen by a native walk of a copy.
+  [
+    'c_own_sync_copy_per_run',
+    "const ox14 = { n: 0 }; let sx14 = ''; [1, 2].forEach((ex14) => { const cx14 = ox14; ox14.n = ox14.n + 1; sx14 = sx14 + String(cx14.n) }); return sx14",
+    ['ox14', 'sx14', 'cx14'],
+    false,
+  ],
+  ['c_own_sync_returned', 'const ox15 = { n: 0 }; const ax15 = [1, 2].map((ex15) => { ox15.n = ox15.n + 1; return ox15 }); return String(ax15[0].n)', ['ox15', 'ax15'], false],
+  [
+    'c_own_sync_write_receiver',
+    "const xx16 = [1, 2]; let sx16 = ''; xx16.forEach((v, i) => { if (i === 0) xx16[1] = 9; sx16 = sx16 + String(v) }); return sx16",
+    ['xx16', 'sx16'],
+    false,
+  ],
+  // A new array from a call, then mutated: a read-only `List` on Kotlin unless it is made mutable.
+  ['c_own_split_push', "const px17 = (String(1) + ',b').split(','); px17.push('z'); return px17.join('|')", ['px17'], true],
   ['c_own_non_null', 'const xx6: { n: number }[] = [{ n: 0 }]; xx6[0]!.n = 5; return String(xx6[0]!.n)', ['xx6'], true],
 ]
+
+// The receiver of a built-in callback known through a typed parameter; and a function the body cannot see into, which
+// may keep its callback (so it keeps the closure rule).
+CELLS.push({
+  name: 'c_own_sync_param_receiver',
+  source: `function gp1(ids: number[]): number { const bp1 = new Map<number, number>(); ids.forEach((i) => bp1.set(i, i * 2)); const cp1 = bp1; return cp1.size }\nexport function c_own_sync_param_receiver(): string { return String(gp1([1, 2])) }`,
+  own: ['gp1', 'bp1', 'ids', 'cp1'],
+  proven: true,
+  fresh: true,
+})
+CELLS.push({
+  name: 'c_own_unknown_callee',
+  source: `function eachp2(f: () => void): void { f() }\nfunction gp2(): string { const op2 = { n: 0 }; eachp2(() => { op2.n = 5 }); const cp2 = op2; return String(cp2.n) }\nexport function c_own_unknown_callee(): string { return gp2() }`,
+  own: ['gp2', 'op2', 'eachp2', 'cp2'],
+  proven: false,
+})
 
 for (const [name, body, ids, proven] of EXTRA) {
   const g = `g_${name}`
