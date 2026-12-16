@@ -10,11 +10,11 @@
 //      added there fails here, before it can leak.
 //   2. BEHAVIOUR: unrelated sources (the whole fixture corpus plus shapes that collided before the fix) are
 //      transformed in one process in both orders and each result is compared with a transform of the same source
-//      in a FRESH process, which has compiled nothing before it.
-import { spawnSync } from 'node:child_process'
+//      by a FRESH copy of the compiler (every module re-evaluated), which has compiled nothing before it.
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import ts from 'typescript'
+import { vi } from 'vitest'
 import { transform } from './first-party-plugins'
 
 const SRC = join(__dirname, '..')
@@ -141,16 +141,21 @@ function corpus(): { filename: string; source: string }[] {
 
 type Emitted = Record<'swift' | 'kotlin', { code: string; warnings: string[] }>
 
-function freshProcess(filename: string, source: string): Emitted {
-  const r = spawnSync('bun', [join(__dirname, 'fresh-transform-child.ts')], {
-    input: JSON.stringify({ filename, source }),
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
-    timeout: 120_000,
-  })
-  if (r.status !== 0) throw new Error(`fresh transform of ${filename} failed (exit ${r.status}):\n${r.stderr}`)
+/**
+ * The source transformed by a FRESH copy of the compiler: every module re-evaluated, so no module-level binding holds
+ * anything from an earlier transform — what a new process sees, in this runtime (a child process would run another
+ * runtime under the coverage job, which runs vitest under Node).
+ */
+async function freshCompiler(filename: string, source: string): Promise<Emitted> {
+  vi.resetModules()
+  const fresh = await import('./first-party-plugins')
+  const out = {} as Emitted
+  for (const target of ['swift', 'kotlin'] as const) {
+    const r = fresh.transform(source, { target, filename })
+    out[target] = { code: r.code ?? '', warnings: r.warnings }
+  }
 
-  return JSON.parse(r.stdout) as Emitted
+  return out
 }
 
 function inProcess(filename: string, source: string): Emitted {
@@ -167,15 +172,15 @@ describe('a transform does not depend on what the process compiled before it', (
   const files = corpus()
   const fresh = new Map<string, Emitted>()
 
-  beforeAll(() => {
-    for (const { filename, source } of files) fresh.set(filename, freshProcess(filename, source))
-  })
+  beforeAll(async () => {
+    for (const { filename, source } of files) fresh.set(filename, await freshCompiler(filename, source))
+  }, 600_000)
 
   for (const [order, label] of [
     [(xs: typeof files) => xs, 'in corpus order'],
     [(xs: typeof files) => [...xs].reverse(), 'in reverse order'],
   ] as const) {
-    it(`every source ${label} matches its fresh-process transform`, () => {
+    it(`every source ${label} matches its transform by a fresh compiler`, () => {
       const differing: string[] = []
       for (const { filename, source } of order(files)) {
         const got = inProcess(filename, source)
