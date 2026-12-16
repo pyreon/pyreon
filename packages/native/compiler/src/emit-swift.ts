@@ -296,7 +296,8 @@ import {
   unparenExpr,
 } from './render-slots'
 import { expressionWrites } from './write-sites'
-import { IN_PLACE_METHODS, inPlaceReceiverWarning, isInPlaceReceiver, pushValueWarning } from './in-place-methods'
+import { inPlaceGate, isInPlaceReceiver, markForEachBodyDiscarded, pushValueWarning, sortComparator } from './in-place-methods'
+import type { InPlaceCall, InPlaceForm } from './in-place-methods'
 import { describeAccess } from './value-alias'
 import {
   stretchAlignWarning,
@@ -1327,72 +1328,65 @@ const _discardedSwift = new WeakSet<ExprIR>()
  * `fill` the array). A Swift array is a value, so the place is written directly (the local is a `var`, parse.ts).
  * `undefined` leaves the call to the method arms (a receiver that is not a place, a shape those arms name).
  */
-function emitSwiftInPlace(
-  e: Extract<ExprIR, { kind: 'call' }>,
-  prop: string,
-  obj: string,
-  argExprs: readonly string[],
-  recvKind: string | undefined,
-  indent: number,
-): string | undefined {
-  if (e.callee.kind !== 'member' || !IN_PLACE_METHODS.has(prop) || e.notInPlace === true) return undefined
-  // `t?.pop()`: an optional receiver is not a place the native code can write; it keeps the copying path, named here for
-  // the methods whose copying form would silently do nothing (`pop` / `shift` / `unshift` are named by unlowered-props).
-  if (e.callee.optional === true || e.optional === true) {
-    if (prop === 'reverse' || prop === 'sort' || prop === 'fill') {
-      const w = inPlaceReceiverWarning(prop, describeAccess(e.callee.object), 'Swift', 'it is optional (`?.`)')
-      if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
-    }
+function emitSwiftInPlace(c: InPlaceCall): string | undefined {
+  const gate = inPlaceGate(c, 'Swift', describeAccess)
+  if (gate !== 'go') {
+    if (gate !== 'skip' && gate !== '' && !_emitWarnings.includes(gate)) _emitWarnings.push(gate)
+
     return undefined
   }
-  let args = argExprs
-  if (recvKind !== 'array' && !(recvKind === undefined && (prop === 'push' || prop === 'unshift'))) return undefined
+  const { e, prop, obj } = c
+  if (e.callee.kind !== 'member') return undefined
   const receiver = e.callee.object
   if (!isInPlaceReceiver(receiver, (x) => inferType(x.object, _activeInferCtx).kind === 'array')) return undefined
-  const discarded = _discardedSwift.has(e) || e.resultDiscarded === true
+  let args = c.argExprs
   if (prop === 'push' || prop === 'unshift') {
     // Each added value must fit the element (`fits`); the check may widen an integer literal into a `Double` array.
     warnPushFit(receiver, e.args, _exprInferCtx)
-    args = e.args.map((a) => emitSwiftExpr(a, indent))
+    args = e.args.map((a) => emitSwiftExpr(a, c.indent))
   }
-  // The statement, and the value the web's call gives (`undefined`: the statement's own value, none).
-  const lowered = ((): { stmt: string; value: string | undefined } | undefined => {
-    switch (prop) {
-      case 'push':
-        if (args.length === 0) return undefined
-        return { stmt: args.length === 1 ? `${obj}.append(${args[0]!})` : `${obj}.append(contentsOf: [${args.join(', ')}])`, value: `${obj}.count` }
-      case 'unshift':
-        if (args.length === 0) return undefined
-        return {
-          stmt: args.length === 1 ? `${obj}.insert(${args[0]!}, at: 0)` : `${obj}.insert(contentsOf: [${args.join(', ')}], at: 0)`,
-          value: `${obj}.count`,
-        }
-      case 'pop':
-        return args.length === 0 ? { stmt: `_ = ${obj}.popLast()`, value: undefined } : undefined
-      case 'shift':
-        return args.length === 0 ? { stmt: `if !${obj}.isEmpty { ${obj}.removeFirst() }`, value: undefined } : undefined
-      case 'reverse':
-        return args.length === 0 ? { stmt: `${obj}.reverse()`, value: obj } : undefined
-      case 'fill':
-        return args.length === 1 ? { stmt: `${obj} = Array(repeating: ${args[0]!}, count: ${obj}.count)`, value: obj } : undefined
-      case 'sort': {
-        const cmp = e.args[0]
-        if (e.args.length !== 1 || cmp?.kind !== 'arrow' || cmp.params.length !== 2 || (cmp.stmts?.length ?? 0) > 0) return undefined
-        const ps = cmp.params.map((p) => swiftIdent(p)).join(', ')
-
-        return { stmt: `${obj}.sort(by: { ${ps} in (${emitSwiftExpr(cmp.body, indent)}) < 0 })`, value: obj }
-      }
-      default:
-        return undefined
-    }
-  })()
+  const lowered = swiftInPlaceForm(c, args)
   if (lowered === undefined) return undefined
-  if (discarded) return lowered.stmt
+  if (_discardedSwift.has(e) || e.resultDiscarded === true) return lowered.stmt
   // `pop` / `shift` give the removed element, or `nil` on an empty array, as the web's `undefined`.
   if (prop === 'pop') return `${obj}.popLast()`
   if (prop === 'shift') return `(${obj}.isEmpty ? nil : ${obj}.removeFirst())`
 
   return `{ ${lowered.stmt}; return ${lowered.value!} }()`
+}
+
+/** The Swift statement of an in-place call on a place, and the value the web's call gives. */
+function swiftInPlaceForm(c: InPlaceCall, args: readonly string[]): InPlaceForm | undefined {
+  const { obj } = c
+  switch (c.prop) {
+    case 'push':
+    case 'unshift': {
+      if (args.length === 0) return undefined
+      const [one, many] =
+        c.prop === 'push'
+          ? [`${obj}.append(${args[0]!})`, `${obj}.append(contentsOf: [${args.join(', ')}])`]
+          : [`${obj}.insert(${args[0]!}, at: 0)`, `${obj}.insert(contentsOf: [${args.join(', ')}], at: 0)`]
+
+      return { stmt: args.length === 1 ? one : many, value: `${obj}.count` }
+    }
+    case 'pop':
+      return args.length === 0 ? { stmt: `_ = ${obj}.popLast()`, value: undefined } : undefined
+    case 'shift':
+      return args.length === 0 ? { stmt: `if !${obj}.isEmpty { ${obj}.removeFirst() }`, value: undefined } : undefined
+    case 'reverse':
+      return args.length === 0 ? { stmt: `${obj}.reverse()`, value: obj } : undefined
+    case 'fill':
+      return args.length === 1 ? { stmt: `${obj} = Array(repeating: ${args[0]!}, count: ${obj}.count)`, value: obj } : undefined
+    case 'sort': {
+      const cmp = sortComparator(c.e)
+      if (cmp === undefined) return undefined
+      const ps = cmp.params.map((p) => swiftIdent(p)).join(', ')
+
+      return { stmt: `${obj}.sort(by: { ${ps} in (${emitSwiftExpr(cmp.body, c.indent)}) < 0 })`, value: obj }
+    }
+    default:
+      return undefined
+  }
 }
 
 /**
@@ -1475,10 +1469,7 @@ const ELEMENT_FIRST_CALLBACK_METHODS = new Set([
 function emitSwiftMemberCallArgs(e: Extract<ExprIR, { kind: 'call' }>, indent: number): string[] {
   const callee = e.callee
   const cb = e.args[0]
-  // A `forEach` callback's expression body is discarded (`xs.forEach((v) => out.push(v))`).
-  if (callee.kind === 'member' && callee.property === 'forEach' && cb?.kind === 'arrow' && cb.stmts === undefined) {
-    _discardedSwift.add(unparenExpr(cb.body))
-  }
+  markForEachBodyDiscarded(e, _discardedSwift)
   if (
     callee.kind === 'member' &&
     ELEMENT_FIRST_CALLBACK_METHODS.has(callee.property) &&
@@ -6257,7 +6248,7 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
         // An in-place method on a place (`xs.reverse()`, `o.items.push(v)`) changes that place, as on the web, and
         // gives the web's result (in-place-methods.ts).
         {
-          const inPlace = emitSwiftInPlace(e, prop, obj, argExprs, recvKind, indent)
+          const inPlace = emitSwiftInPlace({ e, prop, obj, argExprs, recvKind, indent })
           if (inPlace !== undefined) return inPlace
         }
         switch (prop) {

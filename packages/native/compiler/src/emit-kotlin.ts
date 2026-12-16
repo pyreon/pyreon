@@ -283,7 +283,8 @@ import {
   type ViewHelper,
   unparenExpr,
 } from './render-slots'
-import { IN_PLACE_METHODS, inPlaceReceiverWarning, isInPlaceReceiver, pushValueWarning } from './in-place-methods'
+import { inPlaceGate, inPlaceReceiverWarning, isInPlaceReceiver, markForEachBodyDiscarded, pushValueWarning, sortComparator } from './in-place-methods'
+import type { InPlaceCall, InPlaceForm } from './in-place-methods'
 import {
   stretchAlignWarning,
   bakedPropDynamicWarning,
@@ -3463,6 +3464,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
         // A spread is not an element: the list it builds, made mutable.
         if (s.expr.elements.some((el2) => el2.kind === 'spread')) return `${kw} ${kotlinIdent(s.name)} = (${emitKotlinExpr(s.expr, indent)}).toMutableList()`
         const els = s.expr.elements.map((el2) => emitKotlinExpr(el2, indent)).join(', ')
+
         return `${kw} ${kotlinIdent(s.name)} = mutableListOf(${els})`
       }
       // A NEW array from a call (`s.split(',')`, `xs.filter(f)`, `xs.map(f)`) that is then mutated: Kotlin's are
@@ -5183,8 +5185,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
             return `${obj}${objDot}${label}(${emitKotlinPlainCallback(cb, indent, label)})`
           }
         }
-        // A `forEach` callback's expression body is discarded (`xs.forEach((v) => out.push(v))`).
-        if (prop === 'forEach' && e.args[0]?.kind === 'arrow' && e.args[0].stmts === undefined) _discardedKotlin.add(unparenExpr(e.args[0].body))
+        markForEachBodyDiscarded(e, _discardedKotlin)
         const argExprs = e.args.map((a) => emitKotlinExpr(a, indent))
         warningsBeforeArms = _emitWarnings.length
         // Map/Set method vocabulary — mirror of the Swift rewrites, typed
@@ -5241,7 +5242,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         // An in-place method on a place (`xs.reverse()`, `o.items.push(v)`) changes that place, as on the web, and
         // gives the web's result (in-place-methods.ts).
         {
-          const inPlace = emitKotlinInPlace(e, prop, obj, argExprs, recvKind, indent)
+          const inPlace = emitKotlinInPlace({ e, prop, obj, argExprs, recvKind, indent })
           if (inPlace !== undefined) return inPlace
         }
         switch (prop) {
@@ -5674,6 +5675,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
                 )
                 break
               }
+
               return `${obj}${objDot}sortedWith(${kotlinSortComparator(e.callee.object, cmp!, indent)})`
             }
             // Swift twin's rationale — `sort()` with no comparator broke out
@@ -12072,70 +12074,31 @@ const _discardedKotlin = new WeakSet<ExprIR>()
  * its own methods; a struct's array field is a read-only `List` property, so it is assigned the changed list. Any
  * other place (an element of a list of lists) is named. `undefined` leaves the call to the method arms.
  */
-function emitKotlinInPlace(
-  e: Extract<ExprIR, { kind: 'call' }>,
-  prop: string,
-  obj: string,
-  argExprs: readonly string[],
-  recvKind: string | undefined,
-  indent: number,
-): string | undefined {
-  if (e.callee.kind !== 'member' || !IN_PLACE_METHODS.has(prop) || e.notInPlace === true) return undefined
-  // `t?.pop()`: an optional receiver is not a place the native code can write; it keeps the copying path, named here for
-  // the methods whose copying form would silently do nothing (`pop` / `shift` / `unshift` are named by unlowered-props).
-  if (e.callee.optional === true || e.optional === true) {
-    if (prop === 'reverse' || prop === 'sort' || prop === 'fill') {
-      const w = inPlaceReceiverWarning(prop, describeAccess(e.callee.object), 'Kotlin', 'it is optional (`?.`)')
-      if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
-    }
+function emitKotlinInPlace(c: InPlaceCall): string | undefined {
+  const gate = inPlaceGate(c, 'Kotlin', describeAccess)
+  if (gate !== 'go') {
+    if (gate !== 'skip' && gate !== '' && !_emitWarnings.includes(gate)) _emitWarnings.push(gate)
+
     return undefined
   }
-  if (recvKind !== 'array' && !(recvKind === undefined && (prop === 'push' || prop === 'unshift'))) return undefined
+  const { e, prop } = c
+  if (e.callee.kind !== 'member') return undefined
   const receiver = e.callee.object
   if (!isInPlaceReceiver(receiver, (x) => inferType(x.object, _kotlinExprInferCtx).kind === 'array')) return undefined
-  let args = argExprs
+  let args = c.argExprs
   if (prop === 'push' || prop === 'unshift') {
     // Each added value must fit the element (`fits`); the check may widen an integer literal into a `Double` list.
     warnPushFit(receiver, e.args, _kotlinExprInferCtx)
-    args = e.args.map((a) => emitKotlinExpr(a, indent))
-  }
-  const comparator = (): string | undefined => {
-    const cmp = e.args[0]
-    if (e.args.length !== 1 || cmp?.kind !== 'arrow' || cmp.params.length !== 2 || (cmp.stmts?.length ?? 0) > 0) return undefined
-    return kotlinSortComparator(receiver, cmp, indent)
+    args = e.args.map((a) => emitKotlinExpr(a, c.indent))
   }
   const discarded = _discardedKotlin.has(e) || e.resultDiscarded === true
-  const local = unparenExpr(receiver).kind === 'identifier'
-  if (local) {
-    // A `MutableList`: its own in-place methods, and `apply` / `run` for the web's result.
-    const lowered = ((): { stmt: string; value: string } | undefined => {
-      switch (prop) {
-        case 'push':
-          if (args.length === 0) return undefined
-          return { stmt: args.length === 1 ? `${obj}.add(${args[0]!})` : `${obj}.addAll(listOf(${args.join(', ')}))`, value: `${obj}.size.toLong()` }
-        case 'unshift':
-          if (args.length === 0) return undefined
-          return { stmt: args.length === 1 ? `${obj}.add(0, ${args[0]!})` : `${obj}.addAll(0, listOf(${args.join(', ')}))`, value: `${obj}.size.toLong()` }
-        case 'pop':
-          return args.length === 0 ? { stmt: `${obj}.removeLastOrNull()`, value: '' } : undefined
-        case 'shift':
-          return args.length === 0 ? { stmt: `${obj}.removeFirstOrNull()`, value: '' } : undefined
-        case 'reverse':
-          return args.length === 0 ? { stmt: `${obj}.reverse()`, value: obj } : undefined
-        case 'fill':
-          return args.length === 1 ? { stmt: `${obj}.fill(${args[0]!})`, value: obj } : undefined
-        case 'sort': {
-          const c = comparator()
-          return c === undefined ? undefined : { stmt: `${obj}.sortWith(${c})`, value: obj }
-        }
-        default:
-          return undefined
-      }
-    })()
+  if (unparenExpr(receiver).kind === 'identifier') {
+    // A `MutableList`: its own in-place methods, and `run` for the web's result.
+    const lowered = kotlinListInPlaceForm(c, args, receiver)
     if (lowered === undefined) return undefined
     if (discarded || prop === 'pop' || prop === 'shift') return lowered.stmt
 
-    return `run { ${lowered.stmt}; ${lowered.value} }`
+    return `run { ${lowered.stmt}; ${lowered.value!} }`
   }
   if (!isStructFieldOfLocal(unparenExpr(receiver))) {
     const w = inPlaceReceiverWarning(prop, describeAccess(receiver), 'Kotlin', 'it is an element of a read-only `List`')
@@ -12143,37 +12106,76 @@ function emitKotlinInPlace(
 
     return undefined
   }
-  // A struct's `List` field: assign it the changed list.
-  const assigned = ((): { next: string; value: string } | undefined => {
-    switch (prop) {
-      case 'push':
-        return args.length === 0 ? undefined : { next: `${obj} + listOf(${args.join(', ')})`, value: `${obj}.size.toLong()` }
-      case 'unshift':
-        return args.length === 0 ? undefined : { next: `listOf(${args.join(', ')}) + ${obj}`, value: `${obj}.size.toLong()` }
-      case 'pop':
-        return args.length === 0 ? { next: `${obj}.dropLast(1)`, value: '' } : undefined
-      case 'shift':
-        return args.length === 0 ? { next: `${obj}.drop(1)`, value: '' } : undefined
-      case 'reverse':
-        return args.length === 0 ? { next: `${obj}.reversed()`, value: obj } : undefined
-      case 'fill':
-        return args.length === 1 ? { next: `run { val v = ${args[0]!}; List(${obj}.size) { v } }`, value: obj } : undefined
-      case 'sort': {
-        const c = comparator()
-        return c === undefined ? undefined : { next: `${obj}.sortedWith(${c})`, value: obj }
-      }
-      default:
-        return undefined
+
+  return kotlinFieldInPlace(c, args, receiver, discarded)
+}
+
+/** A `MutableList` local's in-place statement, and the value the web's call gives. */
+function kotlinListInPlaceForm(c: InPlaceCall, args: readonly string[], receiver: ExprIR): InPlaceForm | undefined {
+  const { obj } = c
+  const size = `${obj}.size.toLong()`
+  switch (c.prop) {
+    case 'push':
+      if (args.length === 0) return undefined
+      return { stmt: args.length === 1 ? `${obj}.add(${args[0]!})` : `${obj}.addAll(listOf(${args.join(', ')}))`, value: size }
+    case 'unshift':
+      if (args.length === 0) return undefined
+      return { stmt: args.length === 1 ? `${obj}.add(0, ${args[0]!})` : `${obj}.addAll(0, listOf(${args.join(', ')}))`, value: size }
+    case 'pop':
+      return args.length === 0 ? { stmt: `${obj}.removeLastOrNull()`, value: undefined } : undefined
+    case 'shift':
+      return args.length === 0 ? { stmt: `${obj}.removeFirstOrNull()`, value: undefined } : undefined
+    case 'reverse':
+      return args.length === 0 ? { stmt: `${obj}.reverse()`, value: obj } : undefined
+    case 'fill':
+      return args.length === 1 ? { stmt: `${obj}.fill(${args[0]!})`, value: obj } : undefined
+    case 'sort': {
+      const cmp = sortComparator(c.e)
+      return cmp === undefined ? undefined : { stmt: `${obj}.sortWith(${kotlinSortComparator(receiver, cmp, c.indent)})`, value: obj }
     }
-  })()
-  if (assigned === undefined) return undefined
+    default:
+      return undefined
+  }
+}
+
+/** A struct's `List` field: it is assigned the changed list; the call gives the web's result. */
+function kotlinFieldInPlace(c: InPlaceCall, args: readonly string[], receiver: ExprIR, discarded: boolean): string | undefined {
+  const { obj, prop } = c
+  const next = kotlinFieldNextList(c, args, receiver)
+  if (next === undefined) return undefined
+  if (discarded) return `${obj} = ${next.stmt}`
   if (prop === 'pop' || prop === 'shift') {
     const taken = prop === 'pop' ? `${obj}.lastOrNull()` : `${obj}.firstOrNull()`
 
-    return discarded ? `${obj} = ${assigned.next}` : `run { val taken = ${taken}; ${obj} = ${assigned.next}; taken }`
+    return `run { val taken = ${taken}; ${obj} = ${next.stmt}; taken }`
   }
 
-  return discarded ? `${obj} = ${assigned.next}` : `run { ${obj} = ${assigned.next}; ${assigned.value} }`
+  return `run { ${obj} = ${next.stmt}; ${next.value!} }`
+}
+
+/** The list a struct's `List` field is assigned by an in-place call (`stmt`), and the value the web's call gives. */
+function kotlinFieldNextList(c: InPlaceCall, args: readonly string[], receiver: ExprIR): InPlaceForm | undefined {
+  const { obj } = c
+  switch (c.prop) {
+    case 'push':
+      return args.length === 0 ? undefined : { stmt: `${obj} + listOf(${args.join(', ')})`, value: `${obj}.size.toLong()` }
+    case 'unshift':
+      return args.length === 0 ? undefined : { stmt: `listOf(${args.join(', ')}) + ${obj}`, value: `${obj}.size.toLong()` }
+    case 'pop':
+      return args.length === 0 ? { stmt: `${obj}.dropLast(1)`, value: undefined } : undefined
+    case 'shift':
+      return args.length === 0 ? { stmt: `${obj}.drop(1)`, value: undefined } : undefined
+    case 'reverse':
+      return args.length === 0 ? { stmt: `${obj}.reversed()`, value: obj } : undefined
+    case 'fill':
+      return args.length === 1 ? { stmt: `run { val v = ${args[0]!}; List(${obj}.size) { v } }`, value: obj } : undefined
+    case 'sort': {
+      const cmp = sortComparator(c.e)
+      return cmp === undefined ? undefined : { stmt: `${obj}.sortedWith(${kotlinSortComparator(receiver, cmp, c.indent)})`, value: obj }
+    }
+    default:
+      return undefined
+  }
 }
 
 /** `xs.push(v)`: each pushed value must fit the array's element (`fits`), as an element write must. */

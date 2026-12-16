@@ -88,6 +88,7 @@ export function componentConstInPlaceWarnings(
         `(\`[...${root.name}].${n.callee.property}(…)\`).`,
     )
   })
+
   return out
 }
 
@@ -116,4 +117,56 @@ export function markParameterInPlaceCalls(body: unknown, params: ReadonlySet<str
     for (const value of Object.values(node)) visit(value)
   }
   visit(body)
+}
+
+/** One in-place method call as an emitter sees it: the call, its method, the emitted receiver and arguments. */
+export interface InPlaceCall {
+  readonly e: Extract<ExprIR, { kind: 'call' }>
+  readonly prop: string
+  readonly obj: string
+  readonly argExprs: readonly string[]
+  readonly recvKind: string | undefined
+  readonly indent: number
+}
+
+/** The statement an in-place call lowers to, and the value the web's call gives (`undefined`: none of its own). */
+export interface InPlaceForm {
+  readonly stmt: string
+  readonly value: string | undefined
+}
+
+/**
+ * Whether the call may lower in place, before its receiver is looked at: `'skip'` leaves it to the method arms (not an
+ * in-place method, marked `notInPlace`, or a receiver of another kind), and a string is the warning for an optional
+ * receiver (`t?.reverse()`), which keeps the copying path. `pop` / `shift` / `unshift` there are named by
+ * unlowered-props, so they get no second warning (`''`).
+ */
+export function inPlaceGate(c: InPlaceCall, target: 'Swift' | 'Kotlin', describe: (e: ExprIR) => string): 'go' | 'skip' | string {
+  const { e, prop, recvKind } = c
+  if (e.callee.kind !== 'member' || !IN_PLACE_METHODS.has(prop) || e.notInPlace === true) return 'skip'
+  if (e.callee.optional === true || e.optional === true) {
+    const named = prop === 'reverse' || prop === 'sort' || prop === 'fill'
+
+    return named ? inPlaceReceiverWarning(prop, describe(e.callee.object), target, 'it is optional (`?.`)') : ''
+  }
+  const addsUnknown = recvKind === undefined && (prop === 'push' || prop === 'unshift')
+
+  return recvKind === 'array' || addsUnknown ? 'go' : 'skip'
+}
+
+/** The comparator of `xs.sort(cmp)` when it is a two-parameter expression-bodied arrow, the shape that lowers. */
+export function sortComparator(e: Extract<ExprIR, { kind: 'call' }>): Extract<ExprIR, { kind: 'arrow' }> | undefined {
+  const cmp = e.args[0]
+  if (e.args.length !== 1 || cmp?.kind !== 'arrow' || cmp.params.length !== 2 || (cmp.stmts?.length ?? 0) > 0) return undefined
+
+  return cmp
+}
+
+/** A `forEach` callback's expression body is discarded (`xs.forEach((v) => out.push(v))`): record it in `discarded`. */
+export function markForEachBodyDiscarded(e: Extract<ExprIR, { kind: 'call' }>, discarded: WeakSet<ExprIR>): void {
+  const cb = e.args[0]
+  if (e.callee.kind !== 'member' || e.callee.property !== 'forEach' || cb?.kind !== 'arrow' || cb.stmts !== undefined) return
+  let body = cb.body
+  while (body.kind === 'paren') body = body.inner
+  discarded.add(body)
 }
