@@ -200,6 +200,19 @@ describe.each([
     expect(client.getQueryData(['me'])).toBeUndefined()
     expect(useSession().store.user()).toBeNull()
   })
+
+  it('no "outside a request" warning for middleware, API routes or actions: they run in a request', async () => {
+    const handler = kind === 'server' ? serverHandler(mode) : zeroHandler(mode)
+    for (const write of writers) {
+      for (const phase of readers) {
+        const res = await handler(visit(kind, { phase, user: 'alice', id: `w-${write}-${phase}`, write, delay: 0 }))
+        expect(res.status).toBe(200)
+        await res.text()
+      }
+    }
+    const outside = (warn.mock.calls as unknown[][]).map((c) => String(c[0])).filter((m) => /OUTSIDE/.test(m))
+    expect(outside).toEqual([])
+  })
 })
 
 describe('the handler scope ends with the response', () => {

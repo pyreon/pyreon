@@ -136,6 +136,29 @@ describe('stream mode writes useHead() into <head> (#5011)', () => {
     expect(tail).toContain('late')
   })
 
+  it('#5046: keyed inline scripts in the shell and in a late boundary are both kept, without a key attribute', async () => {
+    function Article() {
+      useHead({ script: [{ key: 'analytics', children: 'window.analytics = 1' }] })
+      return h('p', null, 'late content')
+    }
+    const Late = (async () => {
+      await new Promise((r) => setTimeout(r, 5))
+      return h(Article, null)
+    }) as unknown as ComponentFn
+    function Page() {
+      useHead({ script: [{ key: 'consent', children: 'window.consent = 1' }] })
+      return h('div', null, h(Suspense, { fallback: 'fb' }, h(Late, null)))
+    }
+    const handler = createHandler({ App, routes: [{ path: '/', component: Page }], mode: 'stream', template: TEMPLATE, clientEntry: false })
+    const html = await (await handler(new Request('http://x/'))).text()
+    expect(headOf(html)).toContain('window.consent = 1')
+    const update = html.slice(html.indexOf('data-pyreon-head-stream'))
+    expect(update).toContain('window.analytics = 1')
+    // The late boundary's script is an addition: the shell's is not replaced.
+    expect(update).not.toContain('consent')
+    expect(html).not.toMatch(/<script[^>]*\skey=/)
+  })
+
   it('an async component in a late boundary that calls useHead() after its await is delivered too', async () => {
     const Late = (async () => {
       await new Promise((r) => setTimeout(r, 5))

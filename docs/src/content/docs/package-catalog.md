@@ -39,7 +39,7 @@ Explore the [live examples](/docs/examples) and the [UI component workbench](/at
 | [@pyreon/command](/docs/command) | A command palette for Pyreon: a fuzzy matcher, a registry of commands with shortcuts, recents and async sources |
 | [@pyreon/dnd](/docs/dnd) | Signal-driven drag and drop for Pyreon — wraps @atlaskit/pragmatic-drag-and-drop |
 | [@pyreon/document](/docs/document) | Universal document rendering for Pyreon — one template, every output format (HTML, PDF, DOCX, email, XLSX, Markdown, and more) |
-| [@pyreon/feature](/docs/feature) | Schema-driven feature primitives — define once, get CRUD hooks, forms, tables, and stores |
+| [@pyreon/feature](/docs/feature) | Schema-driven feature primitives — define once, get CRUD hooks, forms, and tables |
 | [@pyreon/flow](/docs/flow) | Reactive flow diagrams for Pyreon — signal-native nodes, edges, pan/zoom, auto-layout |
 | [@pyreon/form](/docs/form) | Signal-based form management for Pyreon |
 | [@pyreon/format](/docs/format) | Locale-aware formatting and parsing for Pyreon: numbers, currency, bytes, durations, lists, dates, relative time. Plain functions over Intl, reactive to the active locale and time zone, SSR-safe, bounded caches |
@@ -86,7 +86,7 @@ Explore the [live examples](/docs/examples) and the [UI component workbench](/at
 | [@pyreon/cli](/docs/cli) | CLI tools for Pyreon — doctor, generate, context |
 | [@pyreon/config](https://github.com/pyreon/pyreon/tree/main/packages/tools/config) | One pyreon.config.ts for the whole ecosystem — a typed section per package. |
 | [@pyreon/lathe](/docs/lathe) | Spec-to-Pyreon code generator — OpenAPI in, typed schemas / endpoints / queries out, with a multiplatform mode that proves its own output lowers to Swift and Kotlin. |
-| [@pyreon/lint](/docs/lint) | Pyreon-specific linter — 144 rules across 26 categories for signals, JSX, lifecycle, SSR, performance, architecture, routing, SSG, opt-in best practices, and a readable style preset |
+| [@pyreon/lint](/docs/lint) | Pyreon-specific linter — 145 rules across 26 categories for signals, JSX, lifecycle, SSR, performance, architecture, routing, SSG, opt-in best practices, and a readable style preset |
 | [@pyreon/loom](/docs/loom) | Monorepo dependency observatory — workspace graph, version-sync drift, cycles, phantom deps, and blast radius, as data. |
 | [@pyreon/mcp](/docs/mcp) | MCP server for Pyreon — AI-powered framework assistance |
 | [@pyreon/preact-compat](/docs/preact-compat) | Preact-compatible API shim for Pyreon — write Preact-style code that runs on Pyreon's reactive engine |

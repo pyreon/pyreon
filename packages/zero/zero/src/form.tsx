@@ -330,7 +330,8 @@ function submissionFor<T, TInput>(
 
     if (settled.kind === 'data' && settled.status < 400 && router) {
       const revalidate = options?.revalidate ?? true
-      if (revalidate === true) await router.revalidate()
+      // A failed revalidate() reported itself (`onError`) and keeps the data on screen.
+      if (revalidate === true) await router.revalidate().catch(() => {})
       else if (revalidate !== false) {
         const keys = new Set(revalidate)
         router.invalidateLoader((key) => keys.has(key))

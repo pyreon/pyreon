@@ -1,4 +1,5 @@
 import { state } from '@pyreon/core/plain'
+import { HmrStoreProbe } from '../components/HmrStoreProbe'
 
 /**
  * Dedicated HMR regression probe — exercised ONLY by `e2e/zero-hmr.spec.ts`.
@@ -33,6 +34,7 @@ export default function HmrProbePage() {
       >
         increment
       </button>
+      <HmrStoreProbe />
     </div>
   )
 }

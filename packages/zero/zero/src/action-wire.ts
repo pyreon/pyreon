@@ -15,6 +15,7 @@
  * @internal
  */
 import { classifyRedirectTarget } from '@pyreon/router'
+import { reportNavigationFailure } from './navigation-failure'
 
 /** Request header marking a framework caller: the server answers {@link EnhancedActionResponse} JSON. */
 export const ENHANCED_ACTION_HEADER = 'X-Zero-Action'
@@ -167,9 +168,11 @@ export function actionBase(router: ActionRouter | null | undefined): string {
  * is no router), then it loads under {@link actionBase}; anything else
  * (`javascript:`, `//host`) is never navigated.
  *
- * Returns the router navigation (settles when it does), `undefined` for a
- * document load (this page is going away), or an `Error` when nothing
- * happened because the target is not navigable.
+ * Returns the router navigation (settles when it does, and never rejects: a
+ * navigation that fails is reported once through the router's `onError`, as
+ * for every navigation zero starts), `undefined` for a document load (this
+ * page is going away), or an `Error` when nothing happened because the
+ * target is not navigable.
  */
 export function followActionRedirect(
   answer: { to: string; document?: boolean },
@@ -180,7 +183,11 @@ export function followActionRedirect(
     process.env.NODE_ENV !== 'production' ? 'The action redirect is not followed: nothing navigates, and the caller gets an error.' : undefined,
   )
   if (target.kind === 'block') return new Error(`[Pyreon] Action redirect to ${JSON.stringify(answer.to)} is not navigable`)
-  if (target.kind === 'internal' && router && answer.document !== true) return router.push(target.url)
+  if (target.kind === 'internal' && router && answer.document !== true) {
+    const to = target.url
+
+    return router.push(to).catch((err: unknown) => reportNavigationFailure(router, err, to))
+  }
   globalThis.location.assign(target.kind === 'external' ? target.url : actionBase(router) + target.url)
 
   return undefined

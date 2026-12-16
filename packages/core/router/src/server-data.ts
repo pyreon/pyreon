@@ -15,16 +15,24 @@
  *   { document: true }                    → load the page as a document (#5084)
  *   403 / 404 without `document`          → cancelled (the server's guards refused)
  *
+ * A revalidate of the route on screen reads the answer differently (#5130):
+ * an answer without data that REFUSES it (403/404, a guard or middleware
+ * failure, a `document` envelope, an HTML page or a redirected fetch) drops
+ * the data on screen — the page reloads, else the route shows its error
+ * state; a server FAILURE (the loader failed, `failed: 'loader'`; a 5xx page
+ * from a proxy; the network) keeps it and rejects (`refuseShownData`).
+ *
  * An answer `fetch` reached through a redirect, or one that is not JSON (a
  * proxy's login page, an SPA fallback), is never parsed as data: it too loads
  * the page as a document. `documentNavigation` is the one funnel for that, and
  * refuses what would loop or leave the origin.
  */
-import { isClient } from '@pyreon/reactivity'
+import { batch, isClient } from '@pyreon/reactivity'
 import { setLoaderData } from './loader-data-store'
 import { resolveRoute } from './match'
 import { encodeQueryKeys } from './query-keys'
 import { classifyRedirectTarget } from './redirect'
+import { reloadOnce } from './router'
 import type { ResolvedRoute, RouteRecord, RouterInstance } from './types'
 
 /** What a navigation step tells the router to do next. */
@@ -66,8 +74,16 @@ export interface ServerDataRequest {
   /** The navigation generation (a newer navigation cancels this one). */
   gen: number
   ac: AbortController
-  /** The route the server's guards see as `from` (path + query), or `null` for START. */
+  /**
+   * The page as the address bar has it: path + query AS WRITTEN (repeated
+   * keys, a bare flag, the spelling), without the fragment. The server
+   * loader must see what a full page load of the URL gives it (#5095).
+   */
+  href: string
+  /** The route the server's guards see as `from` (path + query as written), or `null` for START. */
   from: string | null
+  /** A `revalidate()` of the route on screen (see `refuseShownData`). */
+  revalidate: boolean
 }
 
 /** What the data endpoint answers. */
@@ -79,6 +95,9 @@ interface DataPayload {
   notFound?: boolean
   // Server middleware refused or answered the data request with a page.
   document?: boolean
+  // Which step of the endpoint failed (a 500): `loader` after the guards
+  // approved, `guard` or `preparation` before.
+  failed?: string
 }
 
 const isDataAnswer = (res: Response): boolean =>
@@ -94,9 +113,61 @@ async function readDataPayload(res: Response): Promise<DataPayload> {
   } catch (err) {
     // A guard denial needs no body: it cancels.
     if (isGuardDenial(res)) return {}
-    if (!res.ok) throw new Error(`[Pyreon Router] data endpoint returned HTTP ${res.status}`, { cause: err })
+    if (!res.ok) throw httpError(res, err)
     throw err
   }
+}
+
+const httpError = (res: Response, cause?: unknown): Error =>
+  new Error(`[Pyreon Router] data endpoint returned HTTP ${res.status}`, { cause })
+
+/**
+ * A revalidate of the route on screen that the server answered without its
+ * data AND without a server failure: its guards or middleware refused it
+ * (after a logout, say), or something in front answered with a page. The
+ * data on screen is no longer vouched for (#5130), so it is not kept: the
+ * page reloads and the server answers it as on a full page load (the sign-in
+ * page, its 403). Never over a navigation in flight (that one decides what
+ * shows next), and once per URL per minute (the reloaded app may revalidate
+ * straight away and be refused again): otherwise the route shows its error
+ * state, reported, until data comes back or a navigation commits.
+ */
+function refuseShownData(host: ServerDataHost, href: string, status: number): ServerDataOutcome {
+  const { router } = host
+  if (host.mode === 'history' && router._loadingSignal.peek() === 0 && reloadOnce(host.shownPath())) return { action: 'cancel' }
+  const error = new Error(
+    `[Pyreon Router] revalidate() of "${href}": the server answered HTTP ${status} without the route's data (its guards or middleware refused it, or a page answered instead), so the data on screen is no longer shown.`,
+  )
+  if (process.env.NODE_ENV !== 'production') {
+    // Constant format string: the path is an argument, never part of the format.
+    // oxlint-disable-next-line no-console
+    console.error(
+      '[Pyreon Router] The server refused the data of "%s" on revalidate(), and the page could not be reloaded, so the route shows its error state instead of the data it no longer vouches for.',
+      href,
+      error,
+    )
+  }
+  router._onError?.(error, router._resolve(host.shownPath()))
+  refusals.add(error)
+  batch(() => {
+    router._initialError.set({ error })
+    router._initialGate.set(true)
+  })
+
+  return { action: 'cancel' }
+}
+
+/** The errors of refused revalidates (weak: forgotten with the error state that shows them). */
+const refusals = new WeakSet<object>()
+
+/** A revalidate brought data again: the error state a refusal left (and only that one) goes. */
+function clearRefusal(router: RouterInstance): void {
+  const shown = router._initialError.peek()
+  if (shown === null || !refusals.has(shown.error as object)) return
+  batch(() => {
+    router._initialError.set(null)
+    router._initialGate.set(false)
+  })
 }
 
 /** How long a canonical URL counts as "just loaded as a document". */
@@ -207,47 +278,31 @@ function documentNavigation(host: ServerDataHost, to: ResolvedRoute, rawTarget: 
 const beltKey = (host: ServerDataHost): string => `pyreon:router:document-load:${host.base || '/'}`
 
 async function fetchServerLoaderData(host: ServerDataHost, request: ServerDataRequest): Promise<ServerDataOutcome> {
-  const { records, to, gen, ac, from } = request
+  const { to, gen, ac, href, from } = request
   try {
-    // path + query reassembled — `to.path` is just the pathname.
-    const qs = Object.entries(to.query)
-      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
-      .join('&')
-    const target = `${to.path}${qs ? `?${qs}` : ''}`
     // `from`: the route the server's guards see as `from` (the router decides it, `dataRequestFrom`).
     const fromParam = from !== null ? `&from=${encodeURIComponent(from)}` : ''
-    const res = await fetch(`${host.endpoint}?path=${encodeURIComponent(target)}${fromParam}`, {
+    const res = await fetch(`${host.endpoint}?path=${encodeURIComponent(href)}${fromParam}`, {
       signal: ac.signal,
       headers: { Accept: 'application/json' },
     })
     if (!host.isCurrent(gen)) return { action: 'cancel' }
     // A page, not the endpoint's JSON: never `res.json()` it.
-    if (!isDataAnswer(res)) return documentNavigation(host, to, to._href ?? target)
+    if (!isDataAnswer(res)) return pageAnswer(host, request, res)
     const payload = await readDataPayload(res)
     if (!host.isCurrent(gen)) return { action: 'cancel' }
+    if (request.revalidate && (payload.document === true || !res.ok)) return revalidateWithoutData(host, request, res, payload)
     // Read before the status: a refusing MIDDLEWARE gate's envelope keeps its
     // 401/403 and shows its own page (a document load).
-    if (payload.document === true) return documentNavigation(host, to, to._href ?? target)
+    if (payload.document === true) return documentNavigation(host, to, href)
     // The server's GUARDS did not approve the navigation (403 `navigation
     // denied`, or 404 for a guard's `notFound()`): an expected outcome, not a
     // failure. The navigation is CANCELLED, as when a client guard returns
     // false.
     if (isGuardDenial(res)) return { action: 'cancel' }
-    if (!res.ok) throw new Error(`[Pyreon Router] data endpoint returned HTTP ${res.status}`)
+    if (!res.ok) throw httpError(res)
     if (payload.redirect) return { action: 'redirect', target: payload.redirect.to }
-    // Data (or a not-found answer): this tab's document-load belt is released.
-    releaseDocumentLoad(beltKey(host))
-    if (payload.notFound === true) {
-      to._loaderNotFound = true
-      return { action: 'continue' }
-    }
-    const data = payload.data ?? {}
-    for (let i = 0; i < to.matched.length; i++) {
-      const r = to.matched[i]
-      // Only the records this navigation flagged as remote get applied;
-      // isomorphic loaders in the chain ran locally.
-      if (r && records.includes(r) && String(i) in data) setLoaderData(host.router, r, to, data[String(i)])
-    }
+    applyData(host, request, payload)
 
     return { action: 'continue' }
   } catch (err) {
@@ -257,6 +312,50 @@ async function fetchServerLoaderData(host: ServerDataHost, request: ServerDataRe
     // middleware failed", so committing its UI would be the client mirror
     // of a fail-open guard). `navigate` releases its loading count first.
     throw err
+  }
+}
+
+/** A page answered instead of the endpoint's JSON (a sign-in page, an SPA fallback, a proxy's error page). */
+function pageAnswer(host: ServerDataHost, request: ServerDataRequest, res: Response): ServerDataOutcome {
+  if (!request.revalidate) return documentNavigation(host, request.to, request.href)
+  // A proxy's 5xx page: the server failed, it refused nobody.
+  if (!res.redirected && res.status >= 500) throw httpError(res)
+
+  return refuseShownData(host, request.href, res.status)
+}
+
+/** A revalidate answered without data: a loader failure keeps the data on screen, anything else refuses it. */
+function revalidateWithoutData(
+  host: ServerDataHost,
+  request: ServerDataRequest,
+  res: Response,
+  payload: DataPayload,
+): ServerDataOutcome {
+  // The guards approved and the loader failed, or a 5xx that names no step
+  // (a gateway's JSON error, `502 { message }`): the server failed, it
+  // refused nobody, so the data stays (as for a 5xx page, `pageAnswer`).
+  if (payload.failed === 'loader' || (payload.failed === undefined && payload.document !== true && res.status >= 500)) {
+    throw httpError(res)
+  }
+
+  return refuseShownData(host, request.href, res.status)
+}
+
+/** Data (or a not-found answer) for the chain: applied, and this tab's document-load belt released. */
+function applyData(host: ServerDataHost, request: ServerDataRequest, payload: DataPayload): void {
+  const { records, to } = request
+  releaseDocumentLoad(beltKey(host))
+  if (request.revalidate) clearRefusal(host.router)
+  if (payload.notFound === true) {
+    to._loaderNotFound = true
+    return
+  }
+  const data = payload.data ?? {}
+  for (let i = 0; i < to.matched.length; i++) {
+    const r = to.matched[i]
+    // Only the records this navigation flagged as remote get applied;
+    // isomorphic loaders in the chain ran locally.
+    if (r && records.includes(r) && String(i) in data) setLoaderData(host.router, r, to, data[String(i)])
   }
 }
 

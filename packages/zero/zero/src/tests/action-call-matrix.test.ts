@@ -586,26 +586,26 @@ describe('a page post answered by a zero server from before the answer header', 
 
 // ─── A fire-and-forget call (onClick={() => save()}) ───────────────────────
 
-describe('a direct call nobody awaits', () => {
-  /** Run `act` with only this listener on unhandledRejection, and report what it saw. */
-  async function unhandledDuring(act: () => void): Promise<unknown[]> {
-    const seen: unknown[] = []
-    const previous = process.listeners('unhandledRejection')
-    process.removeAllListeners('unhandledRejection')
-    const listener = (reason: unknown) => void seen.push(reason)
-    process.on('unhandledRejection', listener)
-    try {
-      act()
-      for (let n = 0; n < 10; n++) await tick()
-      await new Promise((r) => setTimeout(r, 20))
-    } finally {
-      process.off('unhandledRejection', listener)
-      for (const l of previous) process.on('unhandledRejection', l)
-    }
-
-    return seen
+/** Run `act` with only this listener on unhandledRejection, and report what it saw. */
+async function unhandledDuring(act: () => void): Promise<unknown[]> {
+  const seen: unknown[] = []
+  const previous = process.listeners('unhandledRejection')
+  process.removeAllListeners('unhandledRejection')
+  const listener = (reason: unknown) => void seen.push(reason)
+  process.on('unhandledRejection', listener)
+  try {
+    act()
+    for (let n = 0; n < 10; n++) await tick()
+    await new Promise((r) => setTimeout(r, 20))
+  } finally {
+    process.off('unhandledRejection', listener)
+    for (const l of previous) process.on('unhandledRejection', l)
   }
 
+  return seen
+}
+
+describe('a direct call nobody awaits', () => {
   it('an in-app redirect is not reported as an unhandled rejection; awaited, it still rejects with the redirect error', async () => {
     _defineActionWithId('action_go', () => {
       throw redirect('/next')
@@ -624,6 +624,38 @@ describe('a direct call nobody awaits', () => {
     const seen = await unhandledDuring(() => void _actionStub('action_boom')({}))
     expect(seen.length).toBe(1)
     expect(String((seen[0] as Error).message)).toContain('boom')
+  })
+})
+
+describe('a redirect whose navigation fails', () => {
+  // #5143: the router reports a failed push() the framework started only
+  // through `_reportFailure`, and the push rejects. Every caller must hand it
+  // over exactly once and never surface it as an unhandled rejection.
+  it.each(CALLERS)('is reported once through the router and never unhandled — %s', async (caller) => {
+    const failure = new Error('route code did not load')
+    const reportFailure = vi.fn()
+    router.push.mockImplementation(async () => {
+      throw failure
+    })
+    setActiveRouter({ ...router, _reportFailure: reportFailure } as unknown as Router)
+    vi.stubGlobal('fetch', vi.fn(async () => actionAnswerResponse({ kind: 'redirect', to: '/next' }, 200)))
+    const id = `action_nav_fails_${caller}`
+    let outcome: CallOutcome | undefined
+    const seen = await unhandledDuring(() => {
+      void callAs(caller, id).then((o) => {
+        outcome = o
+      })
+    })
+    for (let n = 0; n < 10 && outcome === undefined; n++) await tick()
+    expect(seen).toEqual([])
+    expect(reportFailure).toHaveBeenCalledTimes(1)
+    expect(reportFailure).toHaveBeenCalledWith(failure, '/next')
+    expect(outcome?.onSuccess).not.toHaveBeenCalled()
+    expect(outcome?.sub.error()).toBeUndefined()
+    if (caller === 'direct') {
+      expect(outcome?.settled?.state).toBe('rejected')
+      if (outcome?.settled?.state === 'rejected') expect(isRedirectError(outcome.settled.error)).toBe(true)
+    }
   })
 })
 

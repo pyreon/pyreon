@@ -204,7 +204,7 @@ export function A(props: { id: string }) { const one = Todo.useById(() => props.
       ['useSearch', 'const term = signal(\'\'); const s = Todo.useSearch(term)', 'Write the search as `useQuery`'],
       ['useForm', 'const f = Todo.useForm()', 'save with `useCreate()` / `useUpdate()`'],
       ['useTable', 'const t = Todo.useTable([])', 'render the rows of `useList()`'.replace('render', 'Render')],
-      ['useStore', 'const s = Todo.useStore()', 'Hold the selection in a `signal`'],
+      ['useStore', 'const s = Todo.useStore()', 'removed from `@pyreon/feature` in 0.58'],
     ])('%s is named and not emitted', (hook, decl, advice) => {
       const src = `${feature()}\nexport function A() { ${decl}; return <Text>x</Text> }`
       for (const r of [swiftOf(src), kotlinOf(src)]) {

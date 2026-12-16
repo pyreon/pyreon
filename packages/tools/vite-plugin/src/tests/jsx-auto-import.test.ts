@@ -39,6 +39,7 @@ async function runTransform(
   const result = await xform.call(ctx, code, id)
   if (typeof result === 'string') return result
   if (result && typeof result === 'object' && 'code' in result) return result.code
+
   return code
 }
 
@@ -228,6 +229,12 @@ describe('Phase D2 — JSX auto-import for canonical primitives', () => {
     `
     const out = await runTransform(plugin, input)
     expect(out).toContain(`import { Box, Row } from '@my/primitives'`)
+  })
+
+  it('a mapping with no names imports nothing', async () => {
+    const plugin = pyreonPlugin({ jsxAutoImport: { mappings: [{ source: '@my/primitives', names: [] }] } })
+    const out = await runTransform(plugin, `export function App() { return <Box>x</Box> }`)
+    expect(out).not.toContain('@my/primitives')
   })
 
   it('supports multi-source via mappings option', async () => {

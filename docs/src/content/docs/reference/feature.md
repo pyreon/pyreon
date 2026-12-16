@@ -1,32 +1,31 @@
 ---
 title: "@pyreon/feature — API Reference"
-description: "Schema-driven CRUD primitives — define once, get queries, forms, tables, and stores"
+description: "Schema-driven CRUD primitives — define once, get queries, mutations, forms, and tables"
 ---
 
 > **Generated** from `feature`'s `src/manifest.ts` — the same source that powers `llms.txt` and MCP `get_api`. Do not edit this page by hand; edit the manifest. For the conceptual guide, see [feature](/docs/feature).
 
-Schema-driven feature factory for Pyreon. Define a validation schema (Zod / Valibot / ArkType) and an API base path once, and `defineFeature` auto-generates reactive hooks for listing, fetching, searching, creating, updating, deleting, form management, table configuration, and store access. Composes `@pyreon/query`, `@pyreon/form`, `@pyreon/validation`, `@pyreon/store`, and `@pyreon/table` under the hood.
+Schema-driven feature factory for Pyreon. Define a validation schema (Zod / Valibot / ArkType) and an API base path once, and `defineFeature` auto-generates reactive hooks for listing, fetching, searching, creating, updating, deleting, form management, and table configuration. Composes `@pyreon/query`, `@pyreon/form`, `@pyreon/validation`, and `@pyreon/table` under the hood.
 
 ## Multiplatform
 
 **Tier:** Web-only — the browser package; the native story is stated below
 
-CRUD composite over query/form/store/validation/table. Only part of it crosses: the declaration, its schema validator and the five request-shaped hooks (useList / useById / useCreate / useUpdate / useDelete) lower (see nativeFrontend); useSearch, useForm, useTable, useStore, queryKey and a custom fetcher stay web, because their form / table / store / query-client dependencies have no native counterpart. The mutations refresh the queries natively as on the web
+CRUD composite over query/form/validation/table. Only part of it crosses: the declaration, its schema validator and the five request-shaped hooks (useList / useById / useCreate / useUpdate / useDelete) lower (see nativeFrontend); useSearch, useForm, useTable, queryKey and a custom fetcher stay web, because their form / table / query-client dependencies have no native counterpart. The mutations refresh the queries natively as on the web
 
-**What crosses natively:** `defineFeature({ name, schema })` with the LITERAL field-type map (`schema: { id: 'string', done: 'boolean' }`) — emits a Codable struct plus a module-scope const carrying `name` + `initialValues` on both targets, reachable under the SOURCE binding name (`Todo.name`). With an ABSOLUTE literal `api` (`'https://…'`), the CRUD hooks lower onto `@pyreon/query`'s native containers with the web's wire format: `useList()` (optionally `{ staleTime: <literal> }`) → a `PyreonQuery` of the schema struct, GET `api`; `useById(id)` / `useById(() => id)` → a runtime-keyed `PyreonQuery`, GET `api/<id>` with the id path-encoded; `useCreate()` → a `PyreonMutation`, `.mutate(vars)` / `await .mutateAsync(vars)` POST `vars` as JSON; `useUpdate()` → `.mutate({ id, data })` PUTs `data` to `api/<id>`; `useDelete()` → `.mutate(id)` DELETEs `api/<id>`. Call-level `onSuccess` / `onError` / `onSettled` lower. Three web behaviours hold on both targets: a non-2xx rejects with the web helper's error (`PyreonHttpMessageError` — `error.message` is the body's non-empty string `message`, else `<METHOD> <url> failed: <status>`, plus `status` and the JSON text of a truthy `errors`; `q.error()?.message` / an `onError` param's `.message` lower to it); a 204 on create / update resolves with no data (`success`, `data` absent — natively the `onSuccess` data and an awaited `mutateAsync` result are optional, read them with `?.`; a 204 on `useList` / `useById` fails the query as TanStack fails the web's `undefined`, with `<queryHash> data is undefined` — `["todo","list",{}]`, `["todo",<id as JSON>]`); a record missing a schema field decodes it to its `initialValues` default ('' / 0 / false, where the web leaves it undefined), an unknown key is ignored, a present `null` / wrong-typed field is a decode error on both. Warned by name: a relative / non-literal / missing `api` or a custom `fetcher` (the hook is dropped — native has no origin), every other `useList` option (`params`, `page`, `pageSize`, `enabled`), `useUpdate` variables that are not a literal `{ id, data }`, a destructured mutation, `useSearch` / `useForm` / `useTable` / `useStore`, and a `useUpdate` `data` that is not an object literal of the schema's own fields (its optimistic write is skipped; the request and the invalidation still lower). As on the web, a successful create / update / delete invalidates every `<name>` query through `PyreonQueryCache` (the native query client): every cached `<name>` / `<name>:…` key is marked stale and every mounted `useList()` / `useById()` refetches, and a failure invalidates nothing; `useUpdate` also writes `data` into the cached `useById(id)` record before the request (an in-flight fetch of it is dropped) and rolls it back if the request fails. An object LITERAL of scalar validators (`schema: z.object({ id: z.string(), done: z.boolean() })`) lowers the same way AND to the validation schema struct, so `Todo.schema.safeParse(x)` enforces `.min()` / `.max()` / `.email()` / `.url()` / `.uuid()` / `.regex()` / `.int()` / `.optional()` on device and returns what THAT library returns on the web — zod's `{ success, data }`, or `@pyreon/validate`'s `{ ok, value | issues }` (where `.parse` is the same method); zod's throwing `.parse()`, a valibot schema (no `.safeParse` method on the web), `.refine()` / `.transform()` / `.default()` and the rest are reported by name. A schema held in a variable, `v.pipe(…)` and ArkType are not introspected and warn by name. One limit, warned by name: Swift and Kotlin share a single namespace for types and values, so a file declaring both `const Todo = defineFeature(...)` and a TYPE named `Todo` cannot emit both — rename one
+**What crosses natively:** `defineFeature({ name, schema })` with the LITERAL field-type map (`schema: { id: 'string', done: 'boolean' }`) — emits a Codable struct plus a module-scope const carrying `name` + `initialValues` on both targets, reachable under the SOURCE binding name (`Todo.name`). With an ABSOLUTE literal `api` (`'https://…'`), the CRUD hooks lower onto `@pyreon/query`'s native containers with the web's wire format: `useList()` (optionally `{ staleTime: <literal> }`) → a `PyreonQuery` of the schema struct, GET `api`; `useById(id)` / `useById(() => id)` → a runtime-keyed `PyreonQuery`, GET `api/<id>` with the id path-encoded; `useCreate()` → a `PyreonMutation`, `.mutate(vars)` / `await .mutateAsync(vars)` POST `vars` as JSON; `useUpdate()` → `.mutate({ id, data })` PUTs `data` to `api/<id>`; `useDelete()` → `.mutate(id)` DELETEs `api/<id>`. Call-level `onSuccess` / `onError` / `onSettled` lower. Three web behaviours hold on both targets: a non-2xx rejects with the web helper's error (`PyreonHttpMessageError` — `error.message` is the body's non-empty string `message`, else `<METHOD> <url> failed: <status>`, plus `status` and the JSON text of a truthy `errors`; `q.error()?.message` / an `onError` param's `.message` lower to it); a 204 on create / update resolves with no data (`success`, `data` absent — natively the `onSuccess` data and an awaited `mutateAsync` result are optional, read them with `?.`; a 204 on `useList` / `useById` fails the query as TanStack fails the web's `undefined`, with `<queryHash> data is undefined` — `["todo","list",{}]`, `["todo",<id as JSON>]`); a record missing a schema field decodes it to its `initialValues` default ('' / 0 / false, where the web leaves it undefined), an unknown key is ignored, a present `null` / wrong-typed field is a decode error on both. Warned by name: a relative / non-literal / missing `api` or a custom `fetcher` (the hook is dropped — native has no origin), every other `useList` option (`params`, `page`, `pageSize`, `enabled`), `useUpdate` variables that are not a literal `{ id, data }`, a destructured mutation, `useSearch` / `useForm` / `useTable`, and a `useUpdate` `data` that is not an object literal of the schema's own fields (its optimistic write is skipped; the request and the invalidation still lower). As on the web, a successful create / update / delete invalidates every `<name>` query through `PyreonQueryCache` (the native query client): every cached `<name>` / `<name>:…` key is marked stale and every mounted `useList()` / `useById()` refetches, and a failure invalidates nothing; `useUpdate` also writes `data` into the cached `useById(id)` record before the request (an in-flight fetch of it is dropped) and rolls it back if the request fails. An object LITERAL of scalar validators (`schema: z.object({ id: z.string(), done: z.boolean() })`) lowers the same way AND to the validation schema struct, so `Todo.schema.safeParse(x)` enforces `.min()` / `.max()` / `.email()` / `.url()` / `.uuid()` / `.regex()` / `.int()` / `.optional()` on device and returns what THAT library returns on the web — zod's `{ success, data }`, or `@pyreon/validate`'s `{ ok, value | issues }` (where `.parse` is the same method); zod's throwing `.parse()`, a valibot schema (no `.safeParse` method on the web), `.refine()` / `.transform()` / `.default()` and the rest are reported by name. A schema held in a variable, `v.pipe(…)` and ArkType are not introspected and warn by name. One limit, warned by name: Swift and Kotlin share a single namespace for types and values, so a file declaring both `const Todo = defineFeature(...)` and a TYPE named `Todo` cannot emit both — rename one
 
 See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multiplatform libraries](/docs/multiplatform-libraries) for every package's tier.
 
 ## Features
 
-- defineFeature(&#123; name, schema, api &#125;) — single declaration generates 11 reactive members
+- defineFeature(&#123; name, schema, api &#125;) — single declaration generates 10 reactive members
 - Validation works for Zod AND any Standard Schema — Valibot, ArkType (callable schema included), modern Zod, or @pyreon/validate’s `s`; errors surface on the right field
 - Field introspection (auto form fields, table columns, create-form defaults) is Zod-only — a non-Zod schema needs explicit initialValues + columns; a one-time dev warning flags it
 - Auto-generated useList, useById, useSearch with @pyreon/query
 - Auto-generated useCreate, useUpdate, useDelete mutations — each invalidates the list query on success
 - Auto-generated useForm (returns a @pyreon/form FormState) with schema validation
 - Auto-generated useTable with column inference via @pyreon/table
-- Auto-generated useStore (StoreApi&lt;FeatureStore&gt;) for cached items / selection / loading
 - reference(&#123; name &#125;) helper for foreign-key relationships in schemas
 
 ## Complete example
@@ -35,7 +34,7 @@ A full, end-to-end usage of the package:
 
 ```tsx
 import { defineFeature } from '@pyreon/feature'
-import { signal } from '@pyreon/reactivity'
+import { computed, signal } from '@pyreon/reactivity'
 import { z } from 'zod'
 
 // 1. Define a feature from a validation schema + an API base path.
@@ -44,6 +43,7 @@ import { z } from 'zod'
 const Posts = defineFeature({
   name: 'posts',
   schema: z.object({
+    id: z.string(),
     title: z.string().min(1),
     body: z.string(),
     published: z.boolean(),
@@ -103,11 +103,13 @@ const TableView = () => {
   // table is a Table — read it directly (no table() call), render with flexRender
 }
 
-// Global store access — the state lives on the StoreApi's `.store`
+// Selection — the rows are in list.data(); hold only the selected id
 const View = () => {
-  const { store } = Posts.useStore()
-  store.items()   // Signal<Post[]> — cached items
-  store.loading() // Signal<boolean>
+  const list = Posts.useList()
+  const selectedId = signal<string | null>(null)
+  const selected = computed(() => list.data()?.find((p) => p.id === selectedId()))
+  // The full record: Posts.useById(selectedId) — its own GET, idle while null
+  // onClick={() => selectedId.set(post.id)}
 }
 ```
 
@@ -132,7 +134,7 @@ const View = () => {
 <T>(config: FeatureConfig<T>) => Feature<T>
 ```
 
-Define a schema-driven CRUD feature. `config` is `{ name, schema, api, validate?, initialValues?, fetcher? }`. `schema` does TWO independent jobs: VALIDATION works for Zod OR any Standard Schema (Valibot / ArkType — its callable schema included — / modern Zod / @pyreon/validate’s `s`), routed through @pyreon/validation so errors surface on the right field; FIELD INTROSPECTION (auto form fields, table columns, create-form defaults via `fields`) is Zod-ONLY, so a Valibot/ArkType feature must pass `initialValues` explicitly (a one-time dev warning flags it). `api` is the string base path (e.g. `/api/posts`); Zod carries `_output` so TValues is inferred. Returns a Feature object with auto-generated reactive members: `useList`, `useById`, `useSearch`, `useCreate`, `useUpdate`, `useDelete`, `useForm`, `useTable`, `useStore`, `queryKey`, plus `name` / `api` / `schema` / `fields`. The query hooks + `useStore` are schema-agnostic (they only touch `api`). Composes @pyreon/query (data fetching), @pyreon/form (FormState), @pyreon/validation (schema validation), @pyreon/store (global state), and @pyreon/table (table configuration). REST endpoints are derived from `api`: `GET /` (list), `GET /:id` (item), `POST /` (create), `PUT /:id` (update), `DELETE /:id` (delete); each mutation invalidates the list query on success.
+Define a schema-driven CRUD feature. `config` is `{ name, schema, api, validate?, initialValues?, fetcher? }`. `schema` does TWO independent jobs: VALIDATION works for Zod OR any Standard Schema (Valibot / ArkType — its callable schema included — / modern Zod / @pyreon/validate’s `s`), routed through @pyreon/validation so errors surface on the right field; FIELD INTROSPECTION (auto form fields, table columns, create-form defaults via `fields`) is Zod-ONLY, so a Valibot/ArkType feature must pass `initialValues` explicitly (a one-time dev warning flags it). `api` is the string base path (e.g. `/api/posts`); Zod carries `_output` so TValues is inferred. Returns a Feature object with auto-generated reactive members: `useList`, `useById`, `useSearch`, `useCreate`, `useUpdate`, `useDelete`, `useForm`, `useTable`, `queryKey`, plus `name` / `api` / `schema` / `fields`. The query hooks are schema-agnostic (they only touch `api`). Composes @pyreon/query (data fetching), @pyreon/form (FormState), @pyreon/validation (schema validation), and @pyreon/table (table configuration). REST endpoints are derived from `api`: `GET /` (list), `GET /:id` (item), `POST /` (create), `PUT /:id` (update), `DELETE /:id` (delete); each mutation invalidates the list query on success.
 
 **Example**
 
@@ -155,7 +157,7 @@ Posts.useTable(() => items() ?? [], { columns: ['title'] })
 
 **Common mistakes**
 
-- Forgetting to install peer dependencies — defineFeature composes @pyreon/query, @pyreon/form, @pyreon/validation, @pyreon/store, @pyreon/table internally
+- Forgetting to install peer dependencies — defineFeature composes @pyreon/query, @pyreon/form, @pyreon/validation, @pyreon/table internally
 - Using defineFeature without a QueryClient provider — useList/useById/useSearch/useCreate/useUpdate/useDelete all depend on @pyreon/query which requires a QueryClient in context
 - Passing a plain string-map (`{ title: "string" }`) as the schema — `schema` must be a real validator (a Zod object such as `z.object({ title: z.string() })`, or any Standard Schema); a non-validator yields no fields and no validation
 - Expecting auto form fields / table columns from a Valibot or ArkType schema — field INTROSPECTION is Zod-only (validation works for all of them). With a non-Zod schema, `useForm()` has no fields (setFieldValue throws) and `useTable()` has no columns until you supply `initialValues` + build the table via @pyreon/table directly. defineFeature dev-warns when this happens.
@@ -385,10 +387,10 @@ const form = useForm({ initialValues: initial, ... })
 
 ## Package-level notes
 
-> **Note:** defineFeature composes 5 packages internally (@pyreon/query, @pyreon/form, @pyreon/validation, @pyreon/store, @pyreon/table). All must be installed, and a QueryClient provider must be mounted in the component tree for the query hooks to work.
+> **Note:** defineFeature composes 4 packages internally (@pyreon/query, @pyreon/form, @pyreon/validation, @pyreon/table). All must be installed, and a QueryClient provider must be mounted in the component tree for the query hooks to work.
 
 > **Schema is a validator — two jobs, different coverage:** The schema is a real validator, not a string map. It drives (1) VALIDATION — works for Zod OR any Standard Schema (Valibot / ArkType / modern Zod / `s`), errors routed to the right field; and (2) FIELD INTROSPECTION (auto form fields, table columns, create-form defaults) — Zod-ONLY. With a non-Zod schema, supply `initialValues` explicitly (useForm) and build tables via @pyreon/table directly; a one-time dev warning flags the empty-fields case. TValues is inferred from Zod’s `_output` / ArkType’s `infer`. Add a `reference({ name })` field for a foreign key.
 
 > **API base path:** The `api` field is a plain string base path (e.g. `/api/posts`). REST endpoints are derived from it — `GET /` (list), `GET /:id` (item), `POST /` (create), `PUT /:id` (update), `DELETE /:id` (delete). There are no per-endpoint override fields; supply a custom `fetcher` for non-conventional transport.
 
-> **Hook return shapes:** `useList` / `useById` / `useSearch` return @pyreon/query results (`data` is a Signal — `useList`’s is `T[]`). `useCreate` / `useUpdate` / `useDelete` return mutations (`mutate(vars)` + `isPending()`). `useForm(options?)` returns a @pyreon/form `FormState` (`register` / `handleSubmit` / `isSubmitting`). `useTable(data, options?)` returns `{ table, sorting, globalFilter, columns }`. `useStore()` returns a `StoreApi` whose state lives on `.store` (`store.items()` / `store.loading()`).
+> **Hook return shapes:** `useList` / `useById` / `useSearch` return @pyreon/query results (`data` is a Signal — `useList`’s is `T[]`). `useCreate` / `useUpdate` / `useDelete` return mutations (`mutate(vars)` + `isPending()`). `useForm(options?)` returns a @pyreon/form `FormState` (`register` / `handleSubmit` / `isSubmitting`). `useTable(data, options?)` returns `{ table, sorting, globalFilter, columns }`.

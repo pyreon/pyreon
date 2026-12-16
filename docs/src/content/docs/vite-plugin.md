@@ -679,7 +679,7 @@ The plugin hands the callback the namespace **Vite passes in**, not a re-run of 
 
 **Automatic full-reload fallback:** when the edit is outside the active route tree (a nested non-route component, an unrelated route, a signal-only module) or no coordinator is registered (a plain `@pyreon/runtime-dom` app, or a module loaded before any router mounted), `__pyreon_hmr_swap__` returns falsy and the callback calls `import.meta.hot.invalidate()` — Vite then propagates and triggers an automatic full reload. Either way, you never refresh by hand.
 
-HMR is only injected for modules that export a component-like function (uppercase-first-letter convention) or have module-scope `signal()` calls — pure utility modules are left untouched.
+HMR is only injected for modules that export a component-like function (uppercase-first-letter convention) or have module-scope `signal()` calls — pure utility modules are left untouched. Your app's `.ts` / `.mts` / `.js` / `.mjs` modules (stores) get it only for a top-level `signal(…)` whose `signal` is imported (not renamed) from a Pyreon package; dependencies, tests (`*.test.*`, `*.spec.*`, `tests/`, `__tests__/`), config files (`*.config.*`), files outside the Vite root and compat projects are left untouched. Such a module self-accepts so its values are saved, then invalidates, so every module that imports it re-executes against the new module and sees one signal.
 
 ### HMR Client Injection
 
@@ -693,7 +693,9 @@ This happens transparently -- you do not need to add any HMR scripts to your HTM
 
 ### Signal-Preserving HMR
 
-In development mode, the plugin rewrites top-level `signal()` calls to preserve their values across hot module reloads. Without this, every HMR update would reset all signal state to initial values.
+In development mode, the plugin rewrites top-level `signal()` calls to preserve their values across hot module reloads, in components (`.tsx`, `.jsx`, `.pyreon`) and in your app's `.ts` / `.js` stores alike (`export const cart = signal([])` in `src/stores/cart.ts`). Without this, every HMR update would reset all signal state to initial values.
+
+What is kept: every top-level `const` / `let` declarator initialised with `signal(…)`, exported or not, with or without a type annotation or type arguments, several per statement (`export const user: Signal<User | null> = signal(null), theme = signal('light')`). What resets when its module is edited: a signal inside an object (`const cart = { items: signal([]) }`; declare `const cartItems = signal([])` at the top level to keep it), a signal created inside a component, function or block, and a `signal` imported under another name.
 
 **How it works:**
 

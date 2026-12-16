@@ -12,7 +12,6 @@ export type {
   FeatureConfig,
   FeatureFormOptions,
   FeatureFormState,
-  FeatureStore,
   FeatureTableOptions,
   FeatureTableResult,
   InferSchemaValues,

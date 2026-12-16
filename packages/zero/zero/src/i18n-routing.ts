@@ -2,6 +2,7 @@ import { matchLocale as matchPreferredLocale } from '@pyreon/i18n/core'
 import { isClient } from '@pyreon/reactivity'
 import { getActiveRouter } from '@pyreon/router'
 import { localeSignal, registeredI18nConfig } from './i18n-routing-state'
+import { reportNavigationFailure } from './navigation-failure'
 import type { FileRoute } from './types'
 import { matchLocale, validateLocale } from './i18n-locale-guards'
 
@@ -147,6 +148,7 @@ export function buildLocalePath(
   if (strategy === 'prefix-except-default' && locale === defaultLocale) {
     return path
   }
+
   return `/${locale}${clean}`
 }
 
@@ -323,6 +325,7 @@ export function expandRoutesForLocales(
       })
     }
   }
+
   return expanded
 }
 
@@ -371,6 +374,7 @@ export function createLocaleContext(
         config.locales,
         config.defaultLocale,
       )
+
       return config.locales.map((loc) => ({
         locale: loc,
         url: buildLocalePath(pathWithoutLocale, loc, config.defaultLocale, strategy),
@@ -414,6 +418,7 @@ export function useLocale(): string {
         .locale
     }
   }
+
   return localeSignal()
 }
 
@@ -423,6 +428,7 @@ function currentBase(): string {
   const base = typeof __ZERO_BASE__ !== 'undefined' ? __ZERO_BASE__ : '/'
   let end = base.length
   while (end > 0 && base.charCodeAt(end - 1) === 47) end--
+
   return base.slice(0, end)
 }
 
@@ -430,6 +436,7 @@ function stripBase(pathname: string): string {
   const base = currentBase()
   if (!base) return pathname
   if (pathname === base) return '/'
+
   return pathname.startsWith(`${base}/`) ? pathname.slice(base.length) : pathname
 }
 
@@ -457,7 +464,8 @@ export function setLocale(
   const newPath = buildLocalePath(pathWithoutLocale, resolved, config.defaultLocale, strategy)
   const suffix = window.location.search + window.location.hash
   if (router) {
-    void router.push(newPath + suffix)
+    const path = newPath + suffix
+    router.push(path).catch((err: unknown) => reportNavigationFailure(router, err, path))
     return
   }
   const base = currentBase()

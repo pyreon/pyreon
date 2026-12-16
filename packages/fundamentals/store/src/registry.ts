@@ -6,43 +6,47 @@ import { isServer } from '@pyreon/reactivity'
 // serves one user. On a SERVER, @pyreon/runtime-server publishes one resolver,
 // `__PYREON_REQUEST_REGISTRY__`, that returns the active request's map; it is
 // asked on EVERY access, so a request opened before this module first loaded
-// is isolated too. `setRegistryProvider` remains the explicit override.
+// is isolated too. A provider set with `setRegistryProvider` is asked first.
 const _defaultRegistry = new Map<string, unknown>()
 
-// Default: the active server request's map, from the resolver
-// `@pyreon/runtime-server` publishes on `globalThis`, else (undefined) the
-// process default. Called only when the slot holds a FUNCTION: in a browser,
-// markup with `id="__PYREON_REQUEST_REGISTRY__"` makes that global resolve to
-// the element (named access on Window), and calling it threw on every access
-// (#5067 review M2; the #4765 class).
-let _registryProvider: () => Map<string, unknown> | undefined = () => {
+// The active server request's map, from the resolver `@pyreon/runtime-server`
+// publishes on `globalThis`, else undefined. Called only when the slot holds a
+// FUNCTION: in a browser, markup with `id="__PYREON_REQUEST_REGISTRY__"` makes
+// that global resolve to the element (named access on Window), and calling it
+// threw on every access (#5067 review M2; the #4765 class).
+function requestRegistry(): Map<string, unknown> | undefined {
   const resolve: unknown = (globalThis as { __PYREON_REQUEST_REGISTRY__?: unknown }).__PYREON_REQUEST_REGISTRY__
 
   return typeof resolve === 'function' ? (resolve as (n: string) => Map<string, unknown> | undefined)('store') : undefined
 }
 
+let _registryProvider: (() => Map<string, unknown> | undefined) | undefined
+
 /**
- * Override the store registry provider (an explicit, custom per-request
- * registry). Not needed with @pyreon/runtime-server, which isolates the
- * registry per request by itself.
+ * Install your own per-request store registry. Optional: with
+ * `@pyreon/runtime-server` (and so `@pyreon/server` / `@pyreon/zero`) every
+ * request already gets its own registry. Use it to scope stores to a context
+ * the renderer does not know about (a test harness, another renderer, a
+ * worker), or to share one map with code outside the render.
  *
- * A provider returns `undefined` to mean "no request scope here — use the
- * process default". The obvious spelling `() => als.getStore() ?? new Map()`
- * fabricates a THROWAWAY map outside a request, so a store written there is
- * silently dropped on the next read.
+ * The map your provider returns wins. Return `undefined` where you have no
+ * scope: the store then uses the renderer's request registry if a render is in
+ * progress, else the process default. Never return a fresh map for "no
+ * scope" (`() => als.getStore() ?? new Map()`): that map is thrown away, so a
+ * store written there is silently lost on the next read.
  *
  * @example
  * import { AsyncLocalStorage } from "node:async_hooks"
  * const als = new AsyncLocalStorage<Map<string, unknown>>()
- * setRegistryProvider(() => als.getStore()) // undefined outside a request
- * // Then wrap each request: als.run(new Map(), () => renderToString(app))
+ * setRegistryProvider(() => als.getStore()) // undefined outside als.run
+ * // Wrap each request: als.run(new Map(), () => renderToString(app))
  */
 export function setRegistryProvider(fn: () => Map<string, unknown> | undefined): void {
   _registryProvider = fn
 }
 
 export function getRegistry(): Map<string, unknown> {
-  return _registryProvider() ?? _defaultRegistry
+  return _registryProvider?.() ?? requestRegistry() ?? _defaultRegistry
 }
 
 interface RequestRegistryHost {

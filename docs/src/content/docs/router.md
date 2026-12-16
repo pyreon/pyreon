@@ -598,7 +598,7 @@ const routes = [
 { path: "/legacy/:id", redirect: (to) => `/v2/${to.params.id}` }
 ```
 
-Redirects are evaluated before guards. The router detects circular redirects (max depth 10) and aborts with a console error.
+Redirects are evaluated before guards. A chain of more than 10 redirects (a redirect loop) is stopped: see [Redirect loops](#redirect-loops).
 
 ```ts
 const routes = [
@@ -715,6 +715,10 @@ await router.revalidate()
 ```
 
 `revalidate()` drops the current chain's cached loader entries and re-runs its loaders through the normal pipeline: server-loader records re-fetch from the data endpoint, `staleWhileRevalidate` records refresh in the background per their contract, and a loader that throws `redirect()` navigates (replace semantics). A real navigation starting mid-revalidate supersedes it.
+
+When the server REFUSES a revalidate, the router does not keep the old data on screen. A refusal is any answer without the route's data that is not a server failure: a guard denial (403 or 404, after a logout say), a guard or route middleware that threw (the endpoint fails closed), a server middleware's `{ document: true }` envelope (its 401 or 403), or an HTML page instead of data (a sign-in page, a `fetch` redirected to one, an SPA fallback). The router reloads the page, so the server answers the URL exactly as on a full page load (the login redirect, its 403 or error page). A reload is the one outcome that cannot show the old data; re-running the navigation would not be (a client guard that passes would leave the route on screen when the server refuses again). The reload happens at most once per URL per minute and never over a navigation in flight; when it cannot happen (a hash or memory router, a navigation is in flight, or the reloaded app was refused again straight away), the route is replaced by its error state, reported through `onError`, until data comes back (a later successful `revalidate()`) or the next navigation commits.
+
+A server FAILURE keeps the data on screen: the loader failed after the guards approved (zero's endpoint answers `500` with `failed: "loader"`; a guard or middleware failure says `failed: "guard"`, a refusal), a `5xx` that names no failed step (a proxy's HTML error page, a gateway's JSON error such as `502 { "message": … }`), or the network failed. `revalidate()` rejects and `onError` hears of it (once). A guard redirect on the server is followed as before.
 
 After invalidation the next navigation to the affected route re-runs the loader instead of serving the stale entry.
 
@@ -903,7 +907,7 @@ The active class is segment-aware. `/admin` is a prefix of `/admin/users` but NO
 
 **Navigation behavior:**
 
-`RouterLink` renders a standard `<a>` tag with an `onClick` handler that calls `e.preventDefault()` and uses `router.push()` (or `router.replace()` if `replace` is set). The `href` attribute is set correctly for both hash and history mode:
+`RouterLink` renders a standard `<a>` tag with an `onClick` handler that calls `e.preventDefault()` and uses `router.push()` (or `router.replace()` if `replace` is set). A click whose navigation fails (its server-data request answers an error status, the network is down) is reported through `onError`, or `console.error` without one; it never becomes an unhandled rejection, and the route on screen stays. Every navigation the framework starts and nobody awaits reports the same way, through one reporter on the router: `RouterLink`, zero's `<Link>`, a locale switch, `<Form>`'s redirect and revalidate. The `href` attribute is set correctly for both hash and history mode:
 
 - Hash mode: `href="#/about"`
 - History mode: `href="/about"`
@@ -1429,9 +1433,9 @@ The first URL a router resolves — a deep link, a reload, the URL an SSR reques
 
 - `from` is a START route with no `matched` records, so no `beforeLeave` runs. Route `redirect`, `middleware`, `beforeEnter` and global guards all run.
 - A redirect REPLACES the deep link (it never adds a history entry). On the server it becomes an HTTP redirect: `preloadRoute(router, url)`, which every SSR/SSG host calls before rendering, throws the same `redirect()` a loader does.
-- While the guards are pending, and after they cancel, `<RouterView>` renders nothing, so guarded content never reaches the DOM. A cancelled deep link has no previous route to stay on, so return a path (`'/login'`) rather than `false` when you want the user to land somewhere.
+- While the guards are pending, and after they cancel, `<RouterView>` renders nothing, so guarded content never reaches the DOM. `currentRoute()` (and `useRoute()`) then exposes the URL (path, params, query) but no `matched` records and no `meta`, so an app shell outside `<RouterView>` (a document title, a breadcrumb) never shows a refused route's title. A route with guards, middleware, a `redirect` or a lazy `validateSearch` is hidden this way from the moment the router is created; guards added with `router.beforeEach()` afterwards hide it once the initial navigation starts. When a navigation commits, the gate opens in the same update that moves the path, so no reader sees the gate open on a refused route. A cancelled deep link has no previous route to stay on, so return a path (`'/login'`) rather than `false` when you want the user to land somewhere.
 - The guards run on the server **and** on the client. A guard that returns `false` or a path on the server gates the SSR HTML.
-- A guard or route `middleware` that **throws** on the server **fails closed**. The request answers with the host's error response (HTTP 500 with a generic body and `Cache-Control: no-store`, reported to `onError`). No loader runs, and neither the route's markup, its head tags nor its loader data is sent. A throw says nothing about the visitor: the auth service may be down, or the guard has a bug. On the client a throw cancels the navigation.
+- A guard or route `middleware` that **throws** on the server **fails closed**. The request answers with the host's error response (HTTP 500 with a generic body and `Cache-Control: no-store`, reported to `onError`). No loader runs, and neither the route's markup, its head tags nor its loader data is sent. A throw says nothing about the visitor: the auth service may be down, or the guard has a bug. On the client a throw cancels the navigation and is reported through `onError` (and the dev console), once; on the first navigation the route shows its error state (never a blank page). A stale chunk is the exception: zero emits a lazy page's `guard` export as a thunk over the page's dynamic import, and after a deploy that chunk is gone, so the target loads as a document instead (the server serves the new build and gates the URL itself); on the first navigation the page reloads once per path per minute. A lazy `loader` whose chunk is stale takes the same document load (a `revalidate()` reports it and keeps the data on screen); any other loader error is reported and the route commits without that data, as before. A route `middleware` throw is handled the same way on the client (a stale chunk loads the document, any other throw is reported and cancels).
 - **The guard's SERVER answer gates both the page and its data.** The server runs a route's guards for a deep link (the SSR render) and for every client navigation to a route with a `serverLoader` (the data request to `/_pyreon/data`). What a guard returns on the server decides both:
   - `false` on the server: the page renders nothing, and the data request answers 403. The client navigation is then cancelled **every time**, even for a visitor the client-side check would admit.
   - a path on the server: an HTTP redirect, and a redirect envelope for the data request.
@@ -1463,9 +1467,9 @@ The first URL a router resolves — a deep link, a reload, the URL an SSR reques
   With pattern B the page MARKUP is server-rendered for any visitor who asks (and can be stored by ISR or a CDN), so it must not contain protected content: put what is protected in the loader's data, which the loader withholds.
 
   `!isServer && isAdmin()` (deny on the server) keeps the page out of the server HTML, but it also makes the route's server loader unreachable by client navigation (403 every time). Use it only for a route without a `serverLoader`.
-- **`from` on a data request is advisory.** The client sends a `from` with the data request, and the server's guards receive it as `from` (an absent or unresolvable `from` is the START route). The client's OWN guards still see `from` = the current route on a replace of the current URL, so a wizard guard like the one above also bounces a replace-in-place on the client (`router.replace('/step2')` while on `/step2`); revalidate with `router.revalidate()` instead. A navigation to another location sends the route it leaves; anything that reloads the route already on screen (`router.revalidate()`, zero's `<Form revalidate>`, a replace of the current URL, the SPA cold start) sends the `from` of the navigation that committed the current route, or none; after a guard redirect A → B, B's `from` is the route on screen when the navigation to A started. A custom host passes it as `runServerLoaders(router, path, request, { from })`, called synchronously right after `createRouter` (the initial navigation starts on the next microtask; a later `from` is ignored, with a dev warning). Anyone can send any `from`, so a guard may use it for navigation UX only (a wizard step: `from.path === '/step1' || '/step1'`), never for an access decision. It never changes which loaders run.
-- **A guard that navigates instead of returning a path** (`router.push('/login'); return false`) is answered on the server as a redirect to where it navigated; the abandoned route renders nothing and none of its loaders run. Return the path instead.
-- **A guard or route middleware that throws `notFound()` on the server answers a bare 404 (nothing of the app renders); to show a not-found PAGE, throw `notFound()` from the route's loader.** The response is `404 Not Found` with `Cache-Control: private, no-store` (not reported to `onError`; it is not an error); a data request answers 404 `{ "error": "not found" }`. On the client a guard's `notFound()` cancels the navigation, like any throw. On a CLIENT navigation, route middleware that throws (including `notFound()`) rejects `push()` and leaves `isLoading` stuck (#5104, #5109).
+- **`from` on a data request is advisory.** The client sends a `from` with the data request, and the server's guards receive it as `from` (an absent or unresolvable `from` is the START route). The client's OWN guards still see `from` = the current route on a replace of the current URL, so a wizard guard like the one above also bounces a replace-in-place on the client (`router.replace('/step2')` while on `/step2`); revalidate with `router.revalidate()` instead. A navigation to another location sends the route it leaves; anything that reloads the route already on screen (`router.revalidate()`, zero's `<Form revalidate>`, a replace of the current URL, the SPA cold start) sends the `from` of the navigation that committed the current route, or none; after a guard redirect A → B, B's `from` is the route on screen when the navigation to A started. The data request carries the page's path and query exactly as the address bar has them (repeated keys such as `?tag=a&tag=b`, a bare `?flag`, the spelling), and the same for `from`; zero's endpoint hands the server loader a `request` whose URL is the page's, with the visitor's headers, so a server loader sees on a client navigation what it sees on a full page load of the same URL. A custom host passes it as `runServerLoaders(router, path, request, { from })`, called synchronously right after `createRouter` (the initial navigation starts on the next microtask; a later `from` is ignored, with a dev warning). Anyone can send any `from`, so a guard may use it for navigation UX only (a wizard step: `from.path === '/step1' || '/step1'`), never for an access decision. It never changes which loaders run.
+- **A guard that navigates instead of returning a path** (`router.push('/login'); return false`) is answered on the server as a redirect to where it navigated, after the navigation it started has run (inside the request: nothing keeps running after the answer). The abandoned route renders nothing and none of its loaders run. A chain of such navigations past the redirect cap fails the request (500, `no-store`). Return the path instead.
+- **A guard or route middleware that throws `notFound()` on the server answers a bare 404 (nothing of the app renders); to show a not-found PAGE, throw `notFound()` from the route's loader.** The response is `404 Not Found` with `Cache-Control: private, no-store` (not reported to `onError`; it is not an error); a data request answers 404 `{ "error": "not found" }`. On the client a guard's `notFound()` cancels the navigation, like any throw. On a CLIENT navigation, route middleware that throws is handled like a throwing guard: the navigation is cancelled (`push()` resolves `'cancelled'`) and the error is reported (`onError`, the dev console; on the first navigation the route's error state); a middleware's `notFound()` or `redirect()` throw cancels quietly.
 - The single-fetch data endpoint (`runServerLoaders`, zero's `/_pyreon/data`) runs the target route's guards and middleware before any `serverLoader`, after loading the route's lazy `validateSearch` (so the guards see the validated search; the loaders read the raw `query`, as `LoaderContext` has no `search`): a cancel answers 403, a redirect answers the redirect, a throw answers a JSON 500, and a validator chunk that fails answers a JSON 500 (`{ kind: 'prepareError' }`) with no guard and no loader run. On the client, a 403 or 404 data answer without `document` cancels the navigation, a `{ document: true }` answer (a middleware's own page) loads the page as a document, and any other failure rejects `push()` without committing. The endpoint is reachable directly, so a route's server data is gated by the same guards as its page. `runServerLoaders` throws when its router was created at a different URL than the path it serves. In development, a guard that returns `false` on a data request logs a warning once per route.
 - Register guards before you mount. Options (`beforeEach: [...]`) and `router.beforeEach()` calls made right after `createRouter` are included; a guard added after the first `<RouterView>` mounts misses the initial navigation.
 - An app with no guards renders on the first pass exactly as before — nothing is deferred. With guards, hydrate after `await router.isReady()` (or `router.preloadComponents`) so the first client render matches the server's. `@pyreon/zero` already does this.
@@ -1552,6 +1556,15 @@ const routes = [
 | `true`      | Allow navigation      |
 | `false`     | Cancel navigation     |
 | `string`    | Redirect to that path |
+
+#### Redirect loops
+
+A navigation chain is capped at 10 redirects. What counts:
+
+- **Everywhere:** every redirect a route `redirect`, middleware, guard or loader RETURNS or throws. On the client the navigation past the cap is cancelled and reported: `onError` receives an `Error` ("more than 10 redirects in one chain"), and the dev console logs it.
+- **On the server only:** also every navigation a step STARTS while its navigation runs. A `router.push()` / `router.replace()` from a guard, middleware, `redirect` function, loader or `afterEach` during a request belongs to that navigation's chain, so guards that push each other stop at the cap. The request then fails: `preloadRoute` / `renderPage` reject with that error, so the host answers 500 with `Cache-Control: no-store`, and `runServerLoaders` answers `{ kind: 'guardError' }` (the data endpoint's JSON 500).
+- **Not on the client:** a navigation started with `push()` / `replace()` in the browser always starts its own count. App code legitimately starts navigations from navigations (an `afterEach` that normalises the URL, a run of `replace()` calls from a filter), so the router does not guess which of them is a loop. Guards that `push()` each other in the browser loop until something stops them ([#5146](https://github.com/pyreon/pyreon/issues/5146)).
+- Return the path from the guard instead of navigating: a returned path is capped everywhere.
 
 #### Async Guards
 
@@ -2161,7 +2174,7 @@ interface Router {
 
 **The `loading` signal:**
 
-`router.loading()` returns `true` while a navigation is in progress (guards running, loaders fetching). Use it to show global loading indicators:
+`router.loading()` returns `true` while a navigation is in progress (guards running, loaders fetching), and `false` again once every navigation has settled, however it ended: committed, cancelled, superseded, redirected or thrown (a throwing guard, middleware, `redirect` function, blocker or loader). A lazy route component loading in `<RouterView>` does not count. Use it to show global loading indicators:
 
 ```tsx
 function App() {
@@ -2201,7 +2214,7 @@ import { parseQuery, parseQueryMulti, stringifyQuery } from '@pyreon/router'
 
 #### `parseQuery`
 
-Parses a query string into a `Record<string, string>`. Duplicate keys are overwritten (last wins).
+Parses a query string into a `Record<string, string>`. A repeated key keeps its first value, as `URLSearchParams.get()` does (`?role=a&role=b` gives `role: 'a'`), so a guard reading `to.query` and a server loader reading `new URL(request.url).searchParams` see the same value. Use `parseQueryMulti` for every value.
 
 ```ts
 parseQuery('name=Alice&age=30')
@@ -2698,7 +2711,7 @@ function App() {
 }
 ```
 
-`useTransition()` returns `() => boolean` directly (not an object). The accessor is `true` from the start of navigation (guard evaluation, loader fetching) until the route component is mounted.
+`useTransition()` returns `() => boolean` directly (not an object). The accessor is `true` from the start of navigation (guard evaluation, loader fetching) until the navigation settles, whatever its outcome (the same count as `router.loading()`).
 
 ## Accessibility — route announcements
 
@@ -2853,7 +2866,7 @@ router.push({ name: 'user', params: { id: '42' } })
 
 <APICard name="findRouteByName" type="function" signature="findRouteByName(name: string, routes: RouteRecord[]): RouteRecord | null" description="Find a route record by name with recursive search." />
 
-<APICard name="parseQuery" type="function" signature={"parseQuery(query: string): Record<string, string>"} description="Parse a query string into a record of single string values. Duplicate keys are overwritten (last wins)." />
+<APICard name="parseQuery" type="function" signature={"parseQuery(query: string): Record<string, string>"} description="Parse a query string into a record of single string values. A repeated key keeps its first value, as URLSearchParams.get() does." />
 
 <APICard name="parseQueryMulti" type="function" signature={"parseQueryMulti(query: string): Record<string, string | string[]>"} description="Parse a query string preserving duplicate keys as arrays." />
 

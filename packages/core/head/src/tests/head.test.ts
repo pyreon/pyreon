@@ -1461,7 +1461,7 @@ describe('serializeHead', () => {
     }
     const { head } = await renderWithHead(h(Page, null))
     expect(head).toContain('<title>T</title>')
-    expect(head).toContain('<meta name="description" content="d" data-pyreon-head="description" />')
+    expect(head).toContain('<meta name="description" content="d" data-pyreon-head="meta:description" />')
     expect(head).toContain(
       '<link rel="canonical" href="/c" data-pyreon-head="link-canonical-/c" />',
     )
@@ -1498,7 +1498,7 @@ describe('serializeHead', () => {
     // exact same fragment renderWithHead emits internally.
     expect(head).toContain('<title>Round Trip</title>')
     expect(head).toContain(
-      '<meta name="description" content="&lt;x&gt; &amp; &quot;y&quot;" data-pyreon-head="description" />',
+      '<meta name="description" content="&lt;x&gt; &amp; &quot;y&quot;" data-pyreon-head="meta:description" />',
     )
   })
 })

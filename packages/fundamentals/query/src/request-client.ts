@@ -24,15 +24,19 @@ export { _hookClient, _requestClient, defineQueryClient, dehydrate, MutationCach
 //
 // - while a server request is active (`_requestOwner()`, the request's owner
 //   scope — set by `@pyreon/runtime-server` for each render, its loaders and
-//   anything they await), the call runs on that request's own client (its
+//   anything they await, and for the handler scope `@pyreon/server` /
+//   `@pyreon/zero` open around a request's middleware, API route and server
+//   action), the call runs on that request's own client (its
 //   "stand-in"), created on first use and cleared when the request ends;
 // - otherwise (a browser, a script, a server outside any request) it runs on
 //   the instance itself.
 //
 // Deny by default: a stand-in starts EMPTY. Nothing written to the instance
-// outside a request (an API route, a server action, middleware, startup code)
-// is rendered by a request, and Pyreon's `dehydrate` outside a request on a
-// server returns an empty state.
+// outside a request (startup code, a background job, a custom server that
+// opens no request scope) is rendered by a request, and Pyreon's `dehydrate`
+// outside a request on a server returns an empty state. The page render is a
+// scope of its own too: what the request's middleware, API route or action
+// wrote to the client is not in it (`ctx.locals` carries data to the page).
 //
 // The client's default caches are Pyreon's `QueryCache` / `MutationCache`,
 // request-scoped the same way, and `getQueryCache()` returns that same object
@@ -219,7 +223,8 @@ function devGet(this: CoreQueryCache, queryHash: string): unknown {
       // oxlint-disable-next-line no-console
       console.warn(
         `[Pyreon] A server request did not get the data this QueryClient holds for ${queryHash}: it was written ` +
-          'OUTSIDE any request (startup code, an API route, a server action, middleware), and nothing written there ' +
+          'OUTSIDE any request (startup code, a background job, a custom server that opens no request scope), and ' +
+          'nothing written there ' +
           `reaches a page, because one visitor's data could reach another. ${FIXES}`,
       )
     }
@@ -436,8 +441,9 @@ function devOutside(obj: object, name: string, impl: Fn, args: unknown[]): unkno
   if (process.env.NODE_ENV !== 'production' && !QUIET.has(name) && devOnce(obj, name)) {
     // oxlint-disable-next-line no-console
     console.warn(
-      `[Pyreon] QueryClient.${name}() ran on the server OUTSIDE a request (startup code, an API route, a server ` +
-        "action, middleware, or a callback that lost its request's async context). There the client is ONE cache " +
+      `[Pyreon] QueryClient.${name}() ran on the server OUTSIDE a request (startup code, a background job, a ` +
+        "custom server that opens no request scope, or a callback that lost its request's async context). " +
+        'There the client is ONE cache ' +
         "shared by every such caller, so if this code handles one visitor's data, one visitor's data can be " +
         'returned to another. A request never renders it, and `dehydrate` from `@pyreon/query` outside a request ' +
         `returns an empty state, but code here that sends what it reads sends it. ${FIXES}`,

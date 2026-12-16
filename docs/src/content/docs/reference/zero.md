@@ -152,7 +152,7 @@ export default function PostPage() { /* component body */ }
 | [`usePreload`](#usepreload-hook) | hook | Emit a `<link rel="preload" as="..." href="..." crossorigin>` for a specific resource that the page will hit in the… |
 | [`PreloadOptions`](#preloadoptions-type) | type | Configuration shape for `usePreload(href, opts)`. |
 | [`useNoOptimize`](#usenooptimize-hook) | hook | Reads the current `<NoOptimize>` boundary state. |
-| [`theme / resolvedTheme / setTheme / toggleTheme / initTheme / ThemeToggle`](#theme-resolvedtheme-settheme-toggletheme-inittheme-themetoggle-component) | component | Built-in light/dark/system theme system with no flash-of-wrong-theme (FOWT). |
+| [`theme / resolvedTheme / setTheme / toggleTheme / initTheme / ThemeToggle / themeScript / themeScriptCspHash / setSSRThemeDefault`](#theme-resolvedtheme-settheme-toggletheme-inittheme-themetoggle-themescript-themescriptcsphash-setssrthemedefault-component) | component | Built-in light/dark/system theme system with no flash-of-wrong-theme (FOWT). |
 | [`Meta / buildMetaTags`](#meta-buildmetatags-component) | component | `<Meta>` is the single-component SEO/social-meta surface — title, description, canonical, Open Graph image + dimensions,… |
 | [`generateRouteTypes / extractRouteParams`](#generateroutetypes-extractrouteparams-function) | function | Build-time typed-routes codegen — the mechanism behind `RegisteredRoutes` augmentation (what makes… |
 | [`generateRssFeed`](#generaterssfeed-function) | function | Generate an RSS 2.0 feed string for blog / changelog / podcast content — CLIENT-SAFE, re-exported from the main… |
@@ -2300,7 +2300,7 @@ if (isBypass) {
 
 ---
 
-### `theme / resolvedTheme / setTheme / toggleTheme / initTheme / ThemeToggle` `component`
+### `theme / resolvedTheme / setTheme / toggleTheme / initTheme / ThemeToggle / themeScript / themeScriptCspHash / setSSRThemeDefault` `component`
 
 ```ts
 theme: Signal<'light'|'dark'|'system'> · resolvedTheme(): 'light'|'dark' · setTheme(t): void · toggleTheme(): void · initTheme(): void · ThemeToggle(props: { class?; style? }): VNodeChild · themeScript: string · themeScriptCspHash: string · setSSRThemeDefault(v: 'light'|'dark'): void

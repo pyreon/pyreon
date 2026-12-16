@@ -17,7 +17,7 @@
    },
    {
     "key": "you get",
-    "value": "9 hooks, 2 components<small>`useList` … `useStore`, plus `<Posts.Field>` and `<Posts.Table>`.</small>"
+    "value": "8 hooks, 2 components<small>`useList` … `useTable`, plus `<Posts.Field>` and `<Posts.Table>`.</small>"
    },
    {
     "key": "REST shape",
@@ -46,7 +46,7 @@
   "items": [
    {
     "title": "One declaration, the whole resource",
-    "text": "`Posts.useList()`, `useById(id)`, `useSearch(term)`, `useCreate()`, `useUpdate()`, `useDelete()`, `useForm()`, `useTable()`, `useStore()`, typed from `z.infer` of your schema."
+    "text": "`Posts.useList()`, `useById(id)`, `useSearch(term)`, `useCreate()`, `useUpdate()`, `useDelete()`, `useForm()`, `useTable()`, typed from `z.infer` of your schema."
    },
    {
     "title": "The list never goes stale",
@@ -83,7 +83,7 @@
   "reference": "pkg-feature.html#demo",
   "referenceHtml": "<div class=\"p-demo\">\n  <div class=\"card\"><div class=\"in\"><span class=\"label\">posts = defineFeature(…)</span><div class=\"pick\" id=\"ft-h\" style=\"grid-template-columns:repeat(auto-fill,minmax(130px,1fr))\"></div><p class=\"note\" id=\"ft-d\" style=\"font-size:14px;color:var(--mist);margin-top:8px\"></p></div></div>\n  <div class=\"ui\"><div style=\"display:flex;gap:8px;margin-bottom:12px\"><input id=\"ft-in\" placeholder=\"New post title\" aria-label=\"New post title\"><button class=\"go\" type=\"button\" id=\"ft-add\" style=\"white-space:nowrap\">useCreate()</button></div><div class=\"err\" id=\"ft-err\"></div><table style=\"width:100%;border-collapse:collapse;font-size:14px\"><thead><tr><th style=\"text-align:left;padding:6px 4px;border-bottom:1px solid #E6DFD2;font-size:12px;color:#5E5A69\">title</th><th style=\"text-align:left;padding:6px 4px;border-bottom:1px solid #E6DFD2;font-size:12px;color:#5E5A69\">published</th><th></th></tr></thead><tbody id=\"ft-rows\"></tbody></table></div>\n</div>",
   "referenceCss": ".ds-ctl{display:grid;grid-template-columns:80px 1fr;align-items:center;gap:10px}.seg{display:flex;gap:2px;padding:3px;border:1px solid var(--line);border-radius:999px;width:fit-content;flex-wrap:wrap}.seg button{height:30px;padding:0 14px;border:0;border-radius:999px;background:transparent;color:var(--fog);font-family:var(--mono);font-size:12px;cursor:pointer}.seg button[aria-pressed=\"true\"]{background:var(--line);color:var(--ivory)}\n.pick{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:6px}.pick button{height:38px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--mist);font-family:var(--mono);font-size:12px;cursor:pointer}.pick button[aria-pressed=\"true\"]{border-color:rgba(255,94,26,.55);background:rgba(255,94,26,.08);color:var(--ivory)}\n.tri{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}@media(max-width:760px){.tri{grid-template-columns:minmax(0,1fr)}}.tri div{border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--well)}.tri .label{display:block;margin-bottom:8px}.tri code{font-size:12.5px;color:var(--s-fg);white-space:pre-wrap;display:block}\n.urlbar{display:flex;align-items:center;gap:8px;padding:9px 12px;border-radius:10px;background:#EDE6D6;font-family:var(--mono);font-size:12px;color:var(--hover-line);margin-bottom:16px;overflow:hidden;white-space:nowrap}.urlbar b{color:#C2410C;font-weight:500}",
-  "referenceJs": "(function(){var H={useList:'Paginated list query, cached and refetched automatically.',useById:'One record by ID, reactive to a signal.',useSearch:'Search query with debounced input.',useCreate:'Create mutation; invalidates the list on success.',useUpdate:'Update mutation; invalidates the list on success.',useDelete:'Delete mutation; invalidates the list on success.',useForm:'A @pyreon/form form validated by the feature schema.',useTable:'A @pyreon/table instance with columns inferred from the schema.',useStore:'A store for cached items, selection and loading state.',fields:'Introspected field metadata for building forms.',schema:'The schema itself, for reuse anywhere.'},cur='useCreate',rows=[{t:'Launch checklist',p:true},{t:'Q4 roadmap',p:false}],$=function(i){return document.getElementById(i)};\nfunction r(){$('ft-h').innerHTML=Object.keys(H).map(function(k){return '<button type=\"button\" aria-pressed=\"'+(k===cur)+'\" data-k=\"'+k+'\">'+k+'</button>'}).join('');document.querySelectorAll('#ft-h [data-k]').forEach(function(b){b.onclick=function(){cur=b.dataset.k;r()}});$('ft-d').textContent='posts.'+cur+' · '+H[cur];$('ft-rows').innerHTML=rows.map(function(x,i){return '<tr><td style=\"padding:8px 4px;border-bottom:1px solid #EDE6D6\">'+x.t.replace(/</g,'&lt;')+'</td><td style=\"padding:8px 4px;border-bottom:1px solid #EDE6D6\">'+(x.p?'yes':'no')+'</td><td style=\"text-align:right;border-bottom:1px solid #EDE6D6\"><button class=\"sec\" type=\"button\" data-del=\"'+i+'\">useDelete()</button></td></tr>'}).join('');document.querySelectorAll('[data-del]').forEach(function(b){b.onclick=function(){rows.splice(+b.dataset.del,1);r()}})}\n$('ft-add').onclick=function(){var v=$('ft-in').value.trim();if(!v){$('ft-err').textContent='title: String must contain at least 1 character';$('ft-in').setAttribute('aria-invalid','true');return}$('ft-err').textContent='';$('ft-in').setAttribute('aria-invalid','false');rows.push({t:v,p:false});$('ft-in').value='';r()};r();})();",
+  "referenceJs": "(function(){var H={useList:'Paginated list query, cached and refetched automatically.',useById:'One record by ID, reactive to a signal.',useSearch:'Search query with debounced input.',useCreate:'Create mutation; invalidates the list on success.',useUpdate:'Update mutation; invalidates the list on success.',useDelete:'Delete mutation; invalidates the list on success.',useForm:'A @pyreon/form form validated by the feature schema.',useTable:'A @pyreon/table instance with columns inferred from the schema.',fields:'Introspected field metadata for building forms.',schema:'The schema itself, for reuse anywhere.'},cur='useCreate',rows=[{t:'Launch checklist',p:true},{t:'Q4 roadmap',p:false}],$=function(i){return document.getElementById(i)};\nfunction r(){$('ft-h').innerHTML=Object.keys(H).map(function(k){return '<button type=\"button\" aria-pressed=\"'+(k===cur)+'\" data-k=\"'+k+'\">'+k+'</button>'}).join('');document.querySelectorAll('#ft-h [data-k]').forEach(function(b){b.onclick=function(){cur=b.dataset.k;r()}});$('ft-d').textContent='posts.'+cur+' · '+H[cur];$('ft-rows').innerHTML=rows.map(function(x,i){return '<tr><td style=\"padding:8px 4px;border-bottom:1px solid #EDE6D6\">'+x.t.replace(/</g,'&lt;')+'</td><td style=\"padding:8px 4px;border-bottom:1px solid #EDE6D6\">'+(x.p?'yes':'no')+'</td><td style=\"text-align:right;border-bottom:1px solid #EDE6D6\"><button class=\"sec\" type=\"button\" data-del=\"'+i+'\">useDelete()</button></td></tr>'}).join('');document.querySelectorAll('[data-del]').forEach(function(b){b.onclick=function(){rows.splice(+b.dataset.del,1);r()}})}\n$('ft-add').onclick=function(){var v=$('ft-in').value.trim();if(!v){$('ft-err').textContent='title: String must contain at least 1 character';$('ft-in').setAttribute('aria-invalid','true');return}$('ft-err').textContent='';$('ft-in').setAttribute('aria-invalid','false');rows.push({t:v,p:false});$('ft-in').value='';r()};r();})();",
   "spec": "Same as the reference, with one correction to the copy: `useSearch` is \"a search query that refetches when the term signal changes (sent as `?q=`), disabled while the term is empty\". It is not debounced; pair it with a debounced signal (e.g. `debounce` from `@pyreon/rx`) if you need that."
  },
  "features": {
@@ -112,10 +112,6 @@
    {
     "name": "`useTable(data, { columns })`",
     "text": "A TanStack Table v9 instance from `@pyreon/table`, columns from the schema."
-   },
-   {
-    "name": "`useStore()`",
-    "text": "A `@pyreon/store` with cached items, selection and loading."
    },
    {
     "name": "`<Posts.Field>` / `<Posts.Table>`",
@@ -165,7 +161,6 @@
      "useDelete",
      "useForm",
      "useTable",
-     "useStore",
      "queryKey"
     ]
    },
@@ -193,7 +188,6 @@
      "FeatureConfig",
      "FeatureFormOptions",
      "FeatureFormState",
-     "FeatureStore",
      "FeatureTableOptions",
      "FeatureTableResult",
      "InferSchemaValues",
@@ -287,7 +281,7 @@
    "path": "packages/fundamentals/feature/src/define-feature.ts l.346-354"
   },
   {
-   "claim": "Feature members: name, api, schema, fields, Table, Field, 9 hooks, queryKey",
+   "claim": "Feature members: name, api, schema, fields, Table, Field, 8 hooks, queryKey",
    "path": "packages/fundamentals/feature/src/types.ts Feature interface l.163-233"
   },
   {

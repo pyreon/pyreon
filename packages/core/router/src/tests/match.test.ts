@@ -34,8 +34,13 @@ describe('parseQuery — edge cases', () => {
     expect(parseQuery('expr=a=b')).toEqual({ expr: 'a=b' })
   })
 
-  test('last value wins for duplicate keys', () => {
-    expect(parseQuery('a=1&a=2')).toEqual({ a: '2' })
+  test('the first value wins for duplicate keys, as URLSearchParams.get() returns', () => {
+    expect(parseQuery('a=1&a=2')).toEqual({ a: '1' })
+    expect(parseQuery('a&a=2')).toEqual({ a: '' })
+    expect(parseQuery('a=1&a')).toEqual({ a: '1' })
+    for (const qs of ['a=1&a=2', 'a&a=2', 'a=1&a', 'b=x&a=%20&a=y']) {
+      expect(parseQuery(qs).a).toBe(new URLSearchParams(qs).get('a'))
+    }
   })
 
   test('handles empty key (skipped)', () => {

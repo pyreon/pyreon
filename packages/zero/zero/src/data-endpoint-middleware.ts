@@ -64,9 +64,13 @@ const DATA_PREFIX = '/_pyreon/data'
  *
  * Canonical form: the pathname with runs of `/` collapsed (the router ignores
  * empty segments, so this never changes which route matches), then the query;
- * the fragment is dropped. Refused: a target that does not start with `/`, and
- * any `\`, control character, or `.`/`..` segment — a browser location never
- * contains them, so they are only ever a parser-differential probe.
+ * the fragment is dropped, and the result parsed once as a URL (what the
+ * router, the guards and the server loader all read). Refused: a target that
+ * does not start with `/`; a control character or a trailing space anywhere
+ * (URL parsing drops them, so the guard and the loader would read different
+ * queries); a `\` or a `.`/`..` segment (also as `%2e`) in the pathname — a
+ * browser location never contains them, so they are only ever a
+ * parser-differential probe.
  */
 export function dataEndpointTarget(url: URL): string | null {
   return canonicalPagePath(url.searchParams.get('path'))
@@ -87,25 +91,33 @@ export function dataEndpointFrom(url: URL): string | undefined {
   return canonicalPagePath(raw) ?? undefined
 }
 
+// oxlint-disable-next-line no-control-regex -- refusing control characters is the point
+const UNPARSEABLE = /[\u0000-\u001f\u007f]/
+const DOT_SEGMENT = /^(?:\.|%2e){1,2}$/i
+
 function canonicalPagePath(raw: string | null): string | null {
   if (!raw || raw.charCodeAt(0) !== 47) return null
   const hashAt = raw.indexOf('#')
   const beforeHash = hashAt === -1 ? raw : raw.slice(0, hashAt)
+  // URL parsing drops C0 controls (TAB, LF, CR) and DEL, and a trailing
+  // space: the router would read one query and the loader another (#5143).
+  // A browser percent-encodes them, so a raw one is only ever a probe.
+  if (UNPARSEABLE.test(beforeHash) || beforeHash.endsWith(' ')) return null
   const queryAt = beforeHash.indexOf('?')
   const pathname = queryAt === -1 ? beforeHash : beforeHash.slice(0, queryAt)
-  const query = queryAt === -1 ? '' : beforeHash.slice(queryAt)
-  for (let i = 0; i < pathname.length; i++) {
-    const c = pathname.charCodeAt(i)
-    // `\` (92), C0 controls and DEL — WHATWG parsing rewrites or strips them.
-    if (c === 92 || c < 32 || c === 127) return null
-  }
+  // `\` (WHATWG parsing turns it into `/`).
+  if (pathname.includes('\\')) return null
   const segments = pathname.split('/').filter((s) => s.length > 0)
-  if (segments.some((s) => s === '.' || s === '..')) return null
+  // `.`/`..` segments, also percent-encoded (`%2e` resolves like `.`).
+  if (segments.some((s) => DOT_SEGMENT.test(s))) return null
   // A trailing slash is kept (it is part of what the client asked for).
-  const canonical =
-    segments.length === 0 ? '/' : `/${segments.join('/')}${pathname.endsWith('/') ? '/' : ''}`
+  const collapsed = segments.length === 0 ? '/' : `/${segments.join('/')}${pathname.endsWith('/') ? '/' : ''}`
+  // Parsed ONCE, as the page URL every reader gets: the gate's `ctx.url`,
+  // the router (guards, `useRoute`, the loader context) and the server
+  // loader's `request` all read this pathname and query.
+  const url = new URL(collapsed + (queryAt === -1 ? '' : beforeHash.slice(queryAt)), 'http://page.invalid')
 
-  return canonical + query
+  return url.pathname + url.search
 }
 
 /** The pathname part of {@link dataEndpointTarget} (what route middleware matches). */
@@ -273,6 +285,21 @@ function dataUrlPage(url: URL, base: string): URL | null | undefined {
   return target === null ? undefined : new URL(base + target, url.origin)
 }
 
+/**
+ * The request a server loader sees on a data request: the PAGE's URL (the
+ * app's base, then the target as the client wrote it, repeated keys and all)
+ * with the visitor's method, headers (cookies, auth) and abort signal. A
+ * full page load of the same URL gives the loader that request, so the data
+ * a client navigation shows is the data SSR renders (#5095). Middleware
+ * still tells the two apart (`dataRequestOf(ctx)`).
+ */
+function pageRequest(req: Request, path: string): Request {
+  const endpoint = new URL(req.url)
+  const base = endpoint.pathname.endsWith(DATA_PREFIX) ? endpoint.pathname.slice(0, -DATA_PREFIX.length) : ''
+
+  return new Request(new URL(base + path, endpoint.origin), { method: req.method, headers: req.headers, signal: req.signal })
+}
+
 /** An answer of this endpoint: JSON, never cacheable (per-request data). */
 const json = (body: string, status = 200): Response =>
   new Response(body, { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } })
@@ -301,16 +328,25 @@ async function answerDataRequest(routes: RouteRecord[], ctx: MiddlewareContext):
   const path = dataEndpointTarget(ctx.url)
   if (path === null) return json('{"error":"missing or invalid path"}', 400)
 
+  // The PAGE request, as on a full page load of it: the server loader's
+  // `request` and `currentRequest()` in anything it calls (#5143).
+  const request = pageRequest(ctx.req, path)
+
   return runWithRequestContext(async () => {
     // Created inside the render frame, never the handler's (#5012).
     const router = createRouter({ routes, mode: 'history', url: path })
     provideRequestLocals(ctx.locals)
-    /** A failure: logged (constant format string; the path is request text) and reported. */
-    const failed = (err: unknown, step: string): Response => {
+    /**
+     * A failure: logged (constant format string; the path is request text),
+     * reported, and answered with WHICH step failed (`failed`), so a client
+     * revalidate tells a loader failure (the guards approved: it keeps the
+     * data on screen) from a refusal (#5143).
+     */
+    const failed = (err: unknown, step: string, kind: 'loader' | 'preparation' | 'guard'): Response => {
       // oxlint-disable-next-line no-console
       console.error('[Pyreon] Data endpoint failed for %s (%s):', _logSafe(path), step, err)
       ctx.reportError?.(err, 'render')
-      return json(JSON.stringify({ error: `${step} failed` }), 500)
+      return json(JSON.stringify({ error: `${step} failed`, failed: kind }), 500)
     }
     let result: ServerLoadersResult
     try {
@@ -319,16 +355,16 @@ async function answerDataRequest(routes: RouteRecord[], ctx: MiddlewareContext):
       // keyed by matched-chain index (path-keying collided layout+index —
       // review findings C + F). Called synchronously after `createRouter`,
       // so the guards see `from`.
-      result = await runServerLoaders(router, path, ctx.req, { from: dataEndpointFrom(ctx.url) })
+      result = await runServerLoaders(router, path, request, { from: dataEndpointFrom(ctx.url) })
     } catch (err) {
       // runServerLoaders reports a guard's or the preparation's failure as a
       // result, so what reaches here failed after the guards: a server loader.
-      return failed(err, 'loader')
+      return failed(err, 'loader', 'loader')
     }
     // The route's lazy `validateSearch` did not load: nothing ran.
-    if (result.kind === 'prepareError') return failed(result.error, 'route preparation')
+    if (result.kind === 'prepareError') return failed(result.error, 'route preparation', 'preparation')
     // The target's guards or route middleware threw.
-    if (result.kind === 'guardError') return failed(result.error, 'guard or middleware')
+    if (result.kind === 'guardError') return failed(result.error, 'guard or middleware', 'guard')
     // The guards did not approve it: no loader ran. A guard's `notFound()`
     // is a bare 404, never a not-found page; the client router cancels the
     // navigation on 403 and 404.
@@ -344,5 +380,5 @@ async function answerDataRequest(routes: RouteRecord[], ctx: MiddlewareContext):
     // named path, function/symbol drops, `</script>` escaping). The keys
     // are matched-chain indices (numbers stringify cleanly).
     return json(`{"data":${stringifyLoaderData(result.data)}}`)
-  })
+  }, { request })
 }

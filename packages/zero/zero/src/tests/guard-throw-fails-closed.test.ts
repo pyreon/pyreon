@@ -207,7 +207,7 @@ describe('zero createServer — a throwing guard fails closed', () => {
       expect(res.status).toBe(500)
       expect(res.headers.get('Cache-Control')).toBe('no-store')
       // The failed step is named: the guard, not a loader.
-      expect(await res.json()).toEqual({ error: 'guard or middleware failed' })
+      expect(await res.json()).toEqual({ error: 'guard or middleware failed', failed: 'guard' })
       expect(ran.n).toBe(0)
       expect(seen.map((s) => (s.error as Error).message)).toEqual(['auth service down'])
     })

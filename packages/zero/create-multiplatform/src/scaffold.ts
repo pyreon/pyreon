@@ -14,7 +14,7 @@
 // PMTC-compilable canonical-primitive code. Full device builds are the
 // `native-device` CI gate's job (a separate, infra-gated arc).
 
-import { mcpJson, renderCoreRules, renderToolsSection, runScript } from '@pyreon/ai-guidance'
+import { mcpJson, renderCoreRules, renderStance, renderToolsSection, runScript } from '@pyreon/ai-guidance'
 import { PYREON_DEP_RANGE } from './own-version'
 
 /** The width of the oxfmt preset the scaffold ships (`@pyreon/lint/oxfmt`). */
@@ -1889,7 +1889,7 @@ function agentInstructions(name: string, pm: 'bun' | 'npm' | 'pnpm' | 'yarn'): s
 
   return `# ${name}
 
-A Pyreon multi-platform project: **one source (\`src/App.tsx\`) renders on web, iOS (SwiftUI) and Android (Jetpack Compose).** The native targets are compiled from your TypeScript by PMTC — there is no JavaScript engine on the device. It is not React — follow the rules below rather than React habits. Codex, Cursor, Copilot, Gemini, Aider and other agents read this file.
+A Pyreon multi-platform project: **one source (\`src/App.tsx\`) renders on web, iOS (SwiftUI) and Android (Jetpack Compose).** The native targets are compiled from your TypeScript by PMTC — there is no JavaScript engine on the device. ${renderStance()} Codex, Cursor, Copilot, Gemini, Aider and other agents read this file.
 
 ## Commands
 

@@ -186,6 +186,26 @@ const { virtualItems } = useVirtualizer(() => ({
 // filteredItems.set(allItems.filter(…)) → automatic recalculation
 ```
 
+### Infinite lists (`more: loadMore(...)`)
+
+Both hooks take `more: loadMore(source, { threshold? })`. The next page loads when the last visible item comes within `threshold` items of the end (default `10`; it counts items, not rows, with `lanes`). The source is any `{ hasNextPage(); isFetchingNextPage(); fetchNextPage(); isFetching?(); isError?() }`; a `@pyreon/query` `useInfiniteQuery()` result fits as is, and `@pyreon/virtual` does not depend on it. The loader ships only with `loadMore`, so a list that never pages does not carry it.
+
+```ts
+import { loadMore, useVirtualizer } from '@pyreon/virtual'
+
+const query = useInfiniteQuery(() => ({ queryKey: ['items'], queryFn, initialPageParam: 0, getNextPageParam }))
+const rows = computed(() => query.data()?.pages.flat() ?? [])
+
+const virtual = useVirtualizer(() => ({
+  count: rows().length, // the rows loaded so far
+  getScrollElement: () => parentRef(),
+  estimateSize: () => 50,
+  more: loadMore(query),
+}))
+```
+
+One fetch at a time, and the count is judged only when nothing is fetching (a loading row in `count` is fine). Short pages keep loading until the viewport is full. A failed fetch stops the loader — no retry loop — until the count changes, the user scrolls away from the end and back, or someone else fetches (a retry button calling `query.fetchNextPage()`, a `refetch()`); a fetch that succeeds without new items is tried at most 3 times in a row. A refetch, an invalidation or a new query key during a page load is waited for, and the list loads on after it. A container without a height (it grows with its rows) stops once it is larger than the window, with a dev warning; a hidden list loads nothing. Nothing runs on the server, and everything stops on unmount. The state belongs to the virtualizer, so `loadMore(...)` inside the accessor is safe, even with a source object built there. `maxPages` does not combine with `more` (the count stops changing).
+
 ## Re-exports from `@tanstack/virtual-core`
 
 **Runtime**: `defaultKeyExtractor`, `defaultRangeExtractor`, `observeElementOffset`, `observeElementRect`, `observeWindowOffset`, `observeWindowRect`, `elementScroll`, `windowScroll`, `measureElement`, `Virtualizer`.
