@@ -45,9 +45,13 @@ export function watch<T>(
   // suspension `computed.ts` uses: `runUntracked` would also close the
   // inner-effect window, and an effect the callback creates would then outlive
   // the run instead of being disposed before the next change. The `onCleanup`
-  // window is a separate frame and stays open. `oldVal` advances even when the
-  // callback throws, so the next call still receives the value it last saw.
+  // window is a separate frame and stays open. `oldVal` advances BEFORE the
+  // callback runs: a callback that writes its own source re-enters `call`
+  // synchronously, and that nested call must see this run's value as its
+  // previous one. Advancing first also means a throwing callback still moves
+  // `oldVal` on, so the next call receives the value it last saw.
   const call = (newVal: T, prev: T | undefined): void => {
+    oldVal = newVal
     const active = _t.e
     _t.e = null
     let result: void | (() => void)
@@ -55,7 +59,6 @@ export function watch<T>(
       result = callback(newVal, prev)
     } finally {
       _t.e = active
-      oldVal = newVal
     }
     // Register the per-run cleanup on the EFFECT (via onCleanup) rather than a
     // closure var. The effect's runCleanup fires it before each re-run AND on

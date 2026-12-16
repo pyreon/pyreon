@@ -187,4 +187,23 @@ describe('watch — the callback runs untracked (#5196)', () => {
     ])
     expect(errors).toHaveLength(2)
   })
+
+  test('a callback that writes its own source reports the right previous value on re-entry', () => {
+    const v = signal(20)
+    const calls: [number, number | undefined][] = []
+    watch(
+      v,
+      (next, prev) => {
+        calls.push([next, prev])
+        if (next > 10) v.set(10)
+      },
+      { immediate: true },
+    )
+    v.set(5)
+    expect(calls).toEqual([
+      [20, undefined],
+      [10, 20],
+      [5, 10],
+    ])
+  })
 })
