@@ -175,6 +175,7 @@ describe('#5158 — server and client agree, and client updates leave no stale t
           ...(ALTERNATES.link ?? []),
         ],
       })
+
       return h('main', null, 'en')
     }
     function De(): VNode {
@@ -185,6 +186,7 @@ describe('#5158 — server and client agree, and client updates leave no stale t
           { rel: 'alternate', hreflang: 'x-default', href: 'https://example.com/de' },
         ],
       })
+
       return h('main', null, 'de')
     }
     const unmount = mountClient(h('div', null, () => (lang() === 'en' ? h(En, null) : h(De, null))))

@@ -64,6 +64,7 @@ async function render(md: string): Promise<Page> {
     excerpt: string
   }
   const { html } = await renderWithHead(h(mod.default, null))
+
   return { html, headings: mod.headings, excerpt: mod.excerpt }
 }
 
