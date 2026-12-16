@@ -3,11 +3,11 @@
 // (plugin-generated-code helpers, the action registry, test resets) are
 // reachable only through `@pyreon/zero/internal`.
 import { isServer } from '@pyreon/reactivity'
-import { getActiveRouter, getRedirectInfo, safeRedirectLocation } from '@pyreon/router'
+import { getActiveRouter, getRedirectInfo, redirect, safeRedirectLocation } from '@pyreon/router'
 import type { MiddlewareContext } from '@pyreon/server'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
-import type { ActionAnswer, EnhancedActionResponse } from './action-wire'
-import { ENHANCED_ACTION_HEADER, readActionAnswer } from './action-wire'
+import type { ActionAnswer, ActionRouter, EnhancedActionResponse } from './action-wire'
+import { actionAnswerResponse, ENHANCED_ACTION_HEADER, followActionRedirect, readActionAnswer } from './action-wire'
 import { _resetSubmissions } from './form'
 import { loadOutsideRequest } from './load-outside-request'
 import { isStandardSchema } from './standard-schema'
@@ -218,31 +218,57 @@ async function callOnServer<T>(handler: ActionHandler<T>, ctx: ActionContext): P
  * A direct call in the browser. Ends the way the same call ends on the server:
  * the handler's value; a `fail()` it returned as an {@link ActionFailure}
  * (status and data intact); a rejection when it threw, or when the action
- * never ran (refused, not found, network failure). A redirect navigates —
- * through the active router for the action's `redirect()`, as a page load when
- * middleware in front of it redirected — and the call does not settle.
+ * never ran (refused, not found, network failure).
+ *
+ * A redirect is followed by {@link followActionRedirect}: an in-app one
+ * starts the router navigation and then REJECTS with the redirect error, as
+ * the server call throws `redirect()` (tell it apart with
+ * `isRedirectError(err)`), so the caller's `finally` runs. A document load
+ * (a sign-in page, an external URL) leaves the call pending: the page is
+ * going away. A target that is not navigable rejects.
  */
 async function postAction<T>(id: string, data: unknown): Promise<T> {
-  const response = await fetch(`/_zero/actions/${id}`, {
+  const binary = binaryArgument(data)
+  if (binary !== null) {
+    throw new Error(
+      `[Pyreon] Server action ${id} was called directly with ${binary}, which JSON sends as {}. ` +
+        'Submit files with <Form> or useSubmission(action).submit(formData).',
+    )
+  }
+  const router = getActiveRouter()
+  const base = (router as ActionRouter | null)?._base ?? ''
+  const response = await fetch(`${base}/_zero/actions/${id}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json', [ENHANCED_ACTION_HEADER]: '1' },
     body: JSON.stringify(data ?? null),
   })
 
-  return settleDirectCall<T>(await readActionAnswer(response))
+  return settleDirectCall<T>(await readActionAnswer(response), router as ActionRouter | null)
 }
 
-function settleDirectCall<T>(answer: ActionAnswer): Promise<T> {
-  if (answer.kind === 'data') {
-    return Promise.resolve((answer.status >= 400 ? fail(answer.status, answer.data) : answer.data) as T)
+/** How `data` would lose binary content in JSON (`'a File'`, …), or `null` when it would not. */
+function binaryArgument(data: unknown, depth = 0): string | null {
+  if (typeof data !== 'object' || data === null || depth > 8) return null
+  if (data instanceof FormData) return 'FormData'
+  if (data instanceof Blob) return data instanceof File ? 'a File' : 'a Blob'
+  for (const value of Array.isArray(data) ? data : Object.values(data)) {
+    const found = binaryArgument(value, depth + 1)
+    if (found !== null) return found
   }
-  if (answer.kind === 'error') return Promise.reject(new Error(answer.message))
-  const router = answer.document ? null : getActiveRouter()
-  if (router) void router.push(answer.to)
-  else globalThis.location.assign(answer.to)
 
-  // The page is navigating away: there is no value of type `T` to resolve with.
-  return new Promise<T>(() => {})
+  return null
+}
+
+async function settleDirectCall<T>(answer: ActionAnswer, router: ActionRouter | null): Promise<T> {
+  if (answer.kind === 'data') return (answer.status >= 400 ? fail(answer.status, answer.data) : answer.data) as T
+  if (answer.kind === 'error') throw new Error(answer.message)
+  const followed = followActionRedirect(answer, router)
+  if (followed.kind === 'blocked') throw followed.error
+  // The page is going away: there is no value of type `T` to settle with.
+  if (followed.kind === 'document') return new Promise<T>(() => {})
+  await followed.done
+
+  return redirect(answer.to, 303)
 }
 
 /** Get all registered actions. Useful for testing. */
@@ -645,7 +671,21 @@ export function enhancedActionResponse(outcome: ActionOutcome): Response {
         : { kind: 'data', status: outcome.status, data: outcome.data }
   const status = outcome.kind === 'data' ? outcome.status : outcome.kind === 'error' ? 500 : 200
 
-  return Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } })
+  return actionAnswerResponse(body, status)
+}
+
+/**
+ * The answer to a framework caller for an action id this server does not
+ * know — after a deploy, a page built before it still names the old ids.
+ *
+ * @internal
+ */
+export function actionNotFoundResponse(id: string): Response {
+  const message =
+    `[Pyreon] Server action ${id} does not exist on this server. If the app was just deployed, this page was ` +
+    'built before that deploy: reload it to load the current version.'
+
+  return actionAnswerResponse({ kind: 'error', message }, 404)
 }
 
 /**
@@ -683,9 +723,7 @@ export function createActionMiddleware(
     const enhanced = ctx.req.headers.get(ENHANCED_ACTION_HEADER) === '1'
 
     if (!action) {
-      return enhanced
-        ? Response.json({ kind: 'error', message: 'Action not found' } satisfies EnhancedActionResponse, { status: 404 })
-        : Response.json({ error: 'Action not found' }, { status: 404 })
+      return enhanced ? actionNotFoundResponse(actionId) : Response.json({ error: 'Action not found' }, { status: 404 })
     }
 
     if (ctx.req.method !== 'POST') {

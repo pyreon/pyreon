@@ -14,10 +14,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { _actionStub, _resetActions } from '../internal'
 import { Form, useSubmission } from '../actions'
 
+/** The server's answer to a framework caller: zero marks every one it sends. */
+const actionAnswer = (body: unknown): Response => Response.json(body, { headers: { 'X-Zero-Action-Answer': '1' } })
+
 const tick = () => new Promise((r) => setTimeout(r, 0))
 
 function respondWith(body: unknown) {
-  const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => Response.json(body))
+  const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => actionAnswer(body))
   vi.stubGlobal('fetch', fetchMock)
   return fetchMock
 }
@@ -250,7 +253,7 @@ describe('useSubmission — revalidate sends the committed `from`', () => {
           return Response.json({ data: {} })
         }
 
-        return Response.json({ kind: 'data', status: 200, data: { ok: true } })
+        return actionAnswer({ kind: 'data', status: 200, data: { ok: true } })
       }),
     )
     const C = () => null

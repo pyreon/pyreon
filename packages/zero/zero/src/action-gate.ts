@@ -1,0 +1,129 @@
+/**
+ * A gate's answer to a framework caller's action request, translated in the
+ * request pipeline's gate phase — the action twin of `dataRequestAnswer`
+ * (#5084). Server only.
+ *
+ * The direct call, `useSubmission` and `<Form>` send the action with `fetch`.
+ * A gate in front of it (`requireUser`, an app-wide auth check) answers as it
+ * would a page load, and `fetch` cannot use that answer:
+ *
+ * - it FOLLOWS a raw 3xx, so a same-origin sign-in page came back as HTML,
+ *   with `next=` naming `/_zero/actions/<id>`, not the page the visitor was
+ *   on; and a cross-origin sign-in (Auth0, Okta) is a CORS failure the caller
+ *   sees as "Failed to fetch";
+ * - a 401/403 page is not an action's answer.
+ *
+ * So a redirect becomes `{ kind: 'redirect', to, document: true }` (the
+ * caller loads the target as a page, as a browser without JavaScript does),
+ * with any `next=` that names the action request rewritten to the PAGE; any
+ * other answer becomes `{ kind: 'error' }` keeping its error status. A
+ * 307/308 back to the same action request is left alone: `fetch` repeats the
+ * POST with its body, the action runs, and its own answer comes back.
+ */
+import type { MiddlewareContext } from '@pyreon/server'
+import { actionAnswerResponse, ENHANCED_ACTION_HEADER } from './action-wire'
+import { _actionDeclaringRoute } from './actions-core'
+import type { InternalUrlPage } from './data-endpoint-middleware'
+import { ENVELOPE_REPLACED_HEADERS, gateRedirectTarget, REDIRECT_STATUSES } from './data-endpoint-middleware'
+import { ACTION_QUERY_PARAM } from './form'
+
+const ACTION_ENDPOINT_PREFIX = '/_zero/actions/'
+
+/** What the gate phase needs to translate an action request's gate answer. */
+export interface ActionGateRequest {
+  /** The action id requested. */
+  id: string
+  /** The page the visitor is on (what a gate's `next=` should name). */
+  page: URL
+}
+
+/** `pathname` without `base` (`''` for none). */
+function withoutBase(pathname: string, base: string): string {
+  if (base === '') return pathname
+  if (pathname === base) return '/'
+  return pathname.startsWith(`${base}/`) ? pathname.slice(base.length) : pathname
+}
+
+/** The action id `url` requests, or `null` when it is not an action request URL. */
+function actionIdOf(url: URL, base: string): string | null {
+  const pathname = withoutBase(url.pathname, base)
+  if (pathname.startsWith(ACTION_ENDPOINT_PREFIX)) return pathname.slice(ACTION_ENDPOINT_PREFIX.length)
+
+  return url.searchParams.get(ACTION_QUERY_PARAM)
+}
+
+/** `url` without the `_action` parameter and the fragment. */
+function pageOf(url: URL): URL {
+  const page = new URL(url.href)
+  page.searchParams.delete(ACTION_QUERY_PARAM)
+  page.hash = ''
+
+  return page
+}
+
+/**
+ * The action request a framework caller sent, or `null`. `page` is the page
+ * it was sent from: the page itself for a page post (`?_action=`); for the
+ * endpoint, the same-origin `Referer` under `base`, else the page that
+ * declares the action (when its pattern has no parameter), else the app root.
+ */
+export function actionGateRequest(ctx: MiddlewareContext, base: string, id: string | null): ActionGateRequest | null {
+  if (id === null || id === '') return null
+  if (ctx.req.headers.get(ENHANCED_ACTION_HEADER) !== '1') return null
+  const url = ctx.url
+  if (!withoutBase(url.pathname, base).startsWith(ACTION_ENDPOINT_PREFIX)) return { id, page: pageOf(url) }
+  const referer = ctx.req.headers.get('referer')
+  if (referer !== null) {
+    try {
+      const from = new URL(referer)
+      const inBase = base === '' || from.pathname === base || from.pathname.startsWith(`${base}/`)
+      if (from.origin === url.origin && inBase && actionIdOf(from, base) === null) return { id, page: pageOf(from) }
+    } catch {
+      // An unparseable Referer names no page.
+    }
+  }
+  const declaring = _actionDeclaringRoute(id)
+  const path = declaring !== null && !/[:*]/.test(declaring) ? declaring : '/'
+
+  return { id, page: new URL(base + path, url.origin) }
+}
+
+/**
+ * A gate's `answer` to `request` as the envelope every framework caller
+ * reads, or `answer` unchanged for a 307/308 that repeats the same action
+ * request (method and body kept, so the action runs on the next hop).
+ */
+export function actionGateAnswer(answer: Response, request: ActionGateRequest, requestUrl: URL, base: string): Response {
+  const location = answer.headers.get('location')
+  if (REDIRECT_STATUSES.has(answer.status) && location !== null) {
+    let target: URL | null = null
+    try {
+      target = new URL(location, requestUrl)
+    } catch {
+      target = null
+    }
+    const repeats =
+      (answer.status === 307 || answer.status === 308) &&
+      target !== null &&
+      target.origin === requestUrl.origin &&
+      actionIdOf(target, base) === request.id
+    if (repeats) return answer
+  }
+  // An action request URL stands for the page it was sent from.
+  const internalPage: InternalUrlPage = (url) =>
+    actionIdOf(url, base) === null ? null : new URL(request.page.pathname + request.page.search, url.origin)
+  const to =
+    REDIRECT_STATUSES.has(answer.status) && location !== null
+      ? gateRedirectTarget(location, request.page, base, internalPage)
+      : null
+  const headers = new Headers(answer.headers)
+  for (const name of ENVELOPE_REPLACED_HEADERS) headers.delete(name)
+  void answer.body?.cancel().catch(() => {})
+  if (to !== null) return actionAnswerResponse({ kind: 'redirect', to, document: true }, 200, headers)
+  const status = answer.status >= 400 && answer.status <= 599 ? answer.status : 502
+  const message = REDIRECT_STATUSES.has(answer.status)
+    ? `[Pyreon] Server action ${request.id} did not run: middleware in front of it redirected to a URL that cannot be followed.`
+    : `[Pyreon] Server action ${request.id} did not run: middleware in front of it answered HTTP ${answer.status}.`
+
+  return actionAnswerResponse({ kind: 'error', message }, status, headers)
+}

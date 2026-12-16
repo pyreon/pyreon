@@ -28,7 +28,7 @@ import { batch, isServer, signal } from '@pyreon/reactivity'
 import type { Signal } from '@pyreon/reactivity'
 import { useRouter } from '@pyreon/router'
 import type { ActionAnswer } from './action-wire'
-import { ENHANCED_ACTION_HEADER, readActionAnswer } from './action-wire'
+import { ENHANCED_ACTION_HEADER, followActionRedirect, readActionAnswer } from './action-wire'
 import type { Action, ActionData } from './actions-core'
 
 export { ENHANCED_ACTION_HEADER } from './action-wire'
@@ -167,6 +167,7 @@ function cellFor(id: string): SubmissionCell {
     cell = makeCell(readHydratedSnapshot(id))
     clientCells.set(id, cell)
   }
+
   return cell
 }
 
@@ -192,6 +193,7 @@ export function formActionSearch(id: string, pathOrSearch: string): string {
           .split('&')
           .filter((pair) => pair !== '' && pair.split('=')[0] !== ACTION_QUERY_PARAM)
   own.push(`${ACTION_QUERY_PARAM}=${encodeURIComponent(id)}`)
+
   return `?${own.join('&')}`
 }
 
@@ -200,6 +202,7 @@ function actionUrl(id: string, explicit: string | undefined): string {
   const url = new URL(globalThis.location.href)
   url.search = formActionSearch(id, url.search)
   url.hash = ''
+
   return url.href
 }
 
@@ -207,6 +210,7 @@ function toFormData(data: FormData | Record<string, string | Blob>): FormData {
   if (data instanceof FormData) return data
   const fd = new FormData()
   for (const [k, v] of Object.entries(data)) fd.append(k, v)
+
   return fd
 }
 
@@ -244,15 +248,17 @@ export function useSubmission<T, TInput = unknown>(action: Action<T, TInput>): S
 
 /**
  * `useSubmission` plus `run`: `submit` that resolves with how THIS submission
- * ended (`undefined` when a newer one superseded it), so `<Form>` decides
- * `onSuccess` from its own answer, never from state a previous or a newer
- * submission left in the shared cell.
+ * ended, so `<Form>` decides `onSuccess` and its reset from its own answer,
+ * never from state a previous or a newer submission left in the shared cell.
+ * Only the cell is guarded against a stale write: a superseded submission
+ * (two forms of one action, one per product) still gets its answer, but
+ * leaves the cell, the navigation and the revalidation to the newer one.
  */
 function submissionFor<T, TInput>(
   action: Action<T, TInput>,
 ): {
   submission: Submission<T>
-  run: (data: FormData | Record<string, string | Blob>, options?: SubmitOptions & { url?: string }) => Promise<ActionAnswer | undefined>
+  run: (data: FormData | Record<string, string | Blob>, options?: SubmitOptions & { url?: string }) => Promise<ActionAnswer>
 } {
   const id = action.actionId
   const cell = cellFor(id)
@@ -267,7 +273,7 @@ function submissionFor<T, TInput>(
   const run = async (
     data: FormData | Record<string, string | Blob>,
     options?: SubmitOptions & { url?: string },
-  ): Promise<ActionAnswer | undefined> => {
+  ): Promise<ActionAnswer> => {
     if (isServer) {
       throw new Error(
         '[Pyreon] useSubmission().submit() was called during server rendering. Submit from an event handler.',
@@ -292,16 +298,21 @@ function submissionFor<T, TInput>(
       // The request never reached the action (offline, DNS, CORS).
       answer = { kind: 'error', status: 500, message: err instanceof Error ? err.message : 'Network error' }
     }
-    if (version !== cell.version) return undefined // superseded by a newer submission
+    // A newer submission of the same action owns the shared cell (and any
+    // navigation or revalidation); this one still answers its own caller.
+    if (version !== cell.version) return answer
 
     if (answer.kind === 'redirect') {
-      batch(() => {
-        cell.pending.set(false)
-        cell.input.set(undefined)
-      })
-      if (answer.document || !router) globalThis.location.assign(answer.to)
-      else await router.push(answer.to)
-      return answer
+      const followed = followActionRedirect(answer, router)
+      if (followed.kind === 'blocked') answer = { kind: 'error', status: 500, message: followed.error.message }
+      else {
+        batch(() => {
+          cell.pending.set(false)
+          cell.input.set(undefined)
+        })
+        if (followed.kind === 'router') await followed.done
+        return answer
+      }
     }
 
     const settled = answer
@@ -311,7 +322,7 @@ function submissionFor<T, TInput>(
       if (settled.kind === 'error') {
         cell.error.set(settled.message)
         cell.status.set(settled.status)
-      } else {
+      } else if (settled.kind === 'data') {
         cell.result.set(settled.data)
         cell.status.set(settled.status)
       }
@@ -417,9 +428,10 @@ export function Form<T, TInput = unknown>(props: FormProps<T, TInput>): VNodeChi
       url: form.action,
       ...(own.revalidate !== undefined ? { revalidate: own.revalidate } : {}),
     })
-    // Success is THIS submission's own answer: a redirect, a failure, an
-    // error or a newer submission (`undefined`) is not one.
-    if (answer?.kind === 'data' && answer.status < 400) {
+    // Success is THIS submission's own answer (even when a newer one of the
+    // same action owns the shared state): a redirect, a failure or an error
+    // is not one.
+    if (answer.kind === 'data' && answer.status < 400) {
       if (own.resetOnSuccess !== false) form.reset()
       own.onSuccess?.(answer.data as ActionData<T>)
     }

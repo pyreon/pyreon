@@ -1303,7 +1303,7 @@ An invalid input never reaches the handler: the action returns `fail(422, { erro
 
 ### Calling an action directly
 
-A `defineAction` result is also a plain async function: `await createPost({ title })` POSTs JSON to `/_zero/actions/<id>`. On the server it calls the handler directly. Either way the call ends the way the action's type says:
+A `defineAction` result is also a plain async function: `await createPost({ title })` POSTs JSON to `<base>/_zero/actions/<id>`. On the server it calls the handler directly. Either way the call ends the way the action's type says:
 
 ```ts
 import { isActionFailure } from '@pyreon/zero/actions'
@@ -1319,12 +1319,14 @@ if (isActionFailure(result)) {
 
 - The handler's return value resolves the call. A handler that returns nothing resolves it with `undefined`, in the browser too.
 - A `fail(status, data)` the handler returned, including a schema's `422`, resolves the call with that failure: `isActionFailure(result)` is true and `status` and `data` are intact, whatever the status.
-- A thrown `redirect()` navigates in the browser (through the router, so `base` applies) and the call never settles. On the server it propagates, so the loader or render that made the call redirects.
+- A thrown `redirect()` to a path in the app starts the router navigation, then rejects the call with the redirect error, as the same call throws on the server (where it propagates, so the loader or render that made the call redirects). Tell it apart with `isRedirectError(err)` from `@pyreon/zero/actions`; a `finally` runs. A `redirect()` to an `http(s)` URL loads that page, and the call stays pending while the page goes away. A target that is not navigable (`javascript:`, `//host`) is never followed: the call rejects.
 - A thrown error rejects the call. In the browser its message is the server's (`Internal server error` in production).
-- An answer the action did not produce rejects the call with the HTTP status in the message: a refusal from middleware in front of it (a `401`, an origin `403`, a `413`), an unknown action, an error page from a proxy, a network failure. When middleware redirects the request (a login gate), the browser loads the page it redirected to.
+- An answer the action did not produce rejects the call with the HTTP status in the message: a refusal from middleware in front of it (a `401`, an origin `403`, a `413`), an unknown action (the message says to reload the page: it was built before the latest deploy), a proxy's error page, a network failure, and a `2xx` that did not come from the action endpoint (a static host or SPA fallback answering `/_zero/actions/*` with a page).
+- When middleware in front of the action redirects (a sign-in gate), the browser loads the page it redirected to, on this origin or another (Auth0, Okta): the server turns the redirect into an answer `fetch` can read, and a `next=` that named the action request names the page the visitor was on. A `307`/`308` back to the same action request is followed with its body, and the action's own answer comes back.
+- An argument holding a `File`, `Blob` or `FormData` is refused before sending (JSON would send `{}`): submit files with `<Form>` or `useSubmission(action).submit(formData)`.
 - A handler that returns or throws a `Response` is an error: answer with data, `fail()` or `redirect()`, and use an [API route](#api-routes) for a hand-built response.
 
-`<Form>` and `useSubmission` read the answer the same way: `result()` and `status()` hold a `fail()`'s data and status, and `error()` and `status()` hold a refusal's message and status (`500` for a network failure). `onSuccess` runs only when that submission succeeded, never after a redirect.
+`<Form>` and `useSubmission` read the answer and follow redirects the same way: `result()` and `status()` hold a `fail()`'s data and status, and `error()` and `status()` hold a refusal's message and status (`500` for a network failure). `onSuccess` and the form reset run only when that submission succeeded, never after a redirect. Two forms of one action (one per product) each get their own answer; the shared `useSubmission` state is the newest submission's.
 
 The `ActionContext` exposes `request`, `json` (for JSON bodies), `formData` (for form and multipart bodies) and `headers`.
 

@@ -21,11 +21,11 @@ import type { RouteRecord } from '@pyreon/router'
 import { safeRedirectLocation } from '@pyreon/router'
 import type { Middleware } from '@pyreon/server'
 import { useRequestLocals } from '@pyreon/server'
-import type { EnhancedActionResponse } from './action-wire'
-import { ENHANCED_ACTION_HEADER } from './action-wire'
+import { actionAnswerResponse, ENHANCED_ACTION_HEADER } from './action-wire'
 import type { Action, ActionOutcome, ResolvedActionOptions } from './actions-core'
 import {
   _resolveAction,
+  actionNotFoundResponse,
   checkActionOrigin,
   enhancedActionResponse,
   readActionPayload,
@@ -152,16 +152,14 @@ export function createFormActionMiddleware(opts: FormActionMiddlewareOptions): M
       registered = await _resolveAction(id)
     }
     if (!registered) {
-      return enhanced
-        ? Response.json({ kind: 'error', message: 'Action not found' } satisfies EnhancedActionResponse, { status: 404 })
-        : text(404, 'Action not found')
+      return enhanced ? actionNotFoundResponse(id) : text(404, 'Action not found')
     }
 
     const rejectedOrigin = checkActionOrigin(ctx.req, opts.options.corsOrigins)
     if (rejectedOrigin !== null) {
       const message = 'Server action rejected: Origin not allowed. Add it to `actions.corsOrigins` to opt in.'
       return enhanced
-        ? Response.json({ kind: 'error', message } satisfies EnhancedActionResponse, { status: 403 })
+        ? actionAnswerResponse({ kind: 'error', message }, 403)
         : text(403, message)
     }
 

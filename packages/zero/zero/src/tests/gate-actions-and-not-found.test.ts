@@ -32,6 +32,7 @@ const ADMIN = { headers: { 'x-admin': 'yes' } }
 
 const adminGate: Middleware = (ctx) =>
   ctx.req.headers.get('x-admin') === 'yes' ? undefined : new Response('denied', { status: 401 })
+
 const accountGate: Middleware = (ctx) =>
   ctx.req.headers.get('x-user') ? undefined : Response.redirect('http://localhost/login?next=account', 302)
 
@@ -174,10 +175,16 @@ describe('a server action is gated as the route that declares it', () => {
   })
 
   it('a redirect from the declaring route middleware is honoured', async () => {
-    for (const res of [await callAction('gate_account_action'), await postForm('/public', 'gate_account_action')]) {
-      expect(res.status).toBe(302)
-      expect(res.headers.get('location')).toBe('http://localhost/login?next=account')
-    }
+    // A plain client gets the gate's own redirect.
+    const plain = await callAction('gate_account_action')
+    expect(plain.status).toBe(302)
+    expect(plain.headers.get('location')).toBe('http://localhost/login?next=account')
+    // A framework caller (`fetch` cannot use a raw 3xx) gets it as a
+    // document-load redirect envelope.
+    const enhanced = await postForm('/public', 'gate_account_action')
+    expect(enhanced.status).toBe(200)
+    expect(enhanced.headers.get('X-Zero-Action-Answer')).toBe('1')
+    expect(await enhanced.json()).toEqual({ kind: 'redirect', to: '/login?next=account', document: true })
     expect(runs).toEqual([])
     expect((await callAction('gate_account_action', { headers: { 'x-user': 'u1' } })).status).toBe(200)
   })

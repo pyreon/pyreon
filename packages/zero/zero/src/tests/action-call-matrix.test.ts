@@ -18,8 +18,9 @@ import { mount } from '@pyreon/runtime-dom'
 import type { Middleware } from '@pyreon/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ActionContext } from '../actions'
-import { Form, isActionFailure, useSubmission } from '../actions'
+import { Form, isActionFailure, isRedirectError, useSubmission } from '../actions'
 import { createServer } from '../entry-server'
+import { actionAnswerResponse } from '../action-wire'
 import { _actionStub, _defineActionWithId, _resetActions } from '../internal'
 import { handlerCases } from './action-call-cases'
 import type { Expected, HandlerCase } from './action-call-cases'
@@ -39,30 +40,47 @@ const server = createServer({
   middleware: [(ctx) => gate(ctx)],
 })
 
-/** A browser `fetch` into the server above: same-origin, redirects followed (302/303 → GET). */
-async function serverFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
-  if (offline) throw new TypeError('Failed to fetch')
-  let url = new URL(String(input), `${ORIGIN}/`)
-  let req = new Request(url, init)
-  let redirected = false
-  for (let hop = 0; hop < 5; hop++) {
-    const res = await server(req)
-    const location = res.headers.get('location')
-    if (res.status >= 300 && res.status < 400 && location !== null) {
-      url = new URL(location, url)
-      req = new Request(url, { headers: init?.headers ?? {} })
-      redirected = true
-      continue
-    }
-    if (redirected) {
-      Object.defineProperty(res, 'redirected', { value: true })
-      Object.defineProperty(res, 'url', { value: url.href })
-    }
+/**
+ * A browser `fetch` into `target`: same-origin `Referer` (the page), redirects
+ * followed the way a browser does (301/302/303 → GET without a body; 307/308
+ * keep the method and body).
+ */
+function browserFetch(target: (req: Request) => Promise<Response>) {
+  return async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    if (offline) throw new TypeError('Failed to fetch')
+    let url = new URL(String(input), `${ORIGIN}/`)
+    let method = init?.method ?? 'GET'
+    let body = init?.body ?? null
+    const headers = new Headers(init?.headers)
+    let redirected = false
+    for (let hop = 0; hop < 5; hop++) {
+      const req = new Request(url, { method, headers, body })
+      // What a browser sends (happy-dom drops it from the init as a forbidden header).
+      const from = new URL(globalThis.location.href)
+      req.headers.set('Referer', new URL(from.pathname + from.search, url.origin).href)
+      const res = await target(req)
+      const location = res.headers.get('location')
+      if (res.status >= 300 && res.status < 400 && location !== null) {
+        url = new URL(location, url)
+        if (res.status !== 307 && res.status !== 308) {
+          method = 'GET'
+          body = null
+        }
+        redirected = true
+        continue
+      }
+      if (redirected) {
+        Object.defineProperty(res, 'redirected', { value: true })
+        Object.defineProperty(res, 'url', { value: url.href })
+      }
 
-    return res
+      return res
+    }
+    throw new TypeError('Too many redirects')
   }
-  throw new TypeError('Too many redirects')
 }
+
+const serverFetch = browserFetch((req) => server(req))
 
 let router: { push: ReturnType<typeof vi.fn>; revalidate: ReturnType<typeof vi.fn>; invalidateLoader: ReturnType<typeof vi.fn> }
 let assign: ReturnType<typeof vi.fn>
@@ -122,9 +140,12 @@ function expectDirect(settled: Settled, expected: Expected): void {
 
       return
     case 'redirect':
-      // The browser navigates; the call never settles with a value its type does not have.
-      expect(settled.state).toBe('pending')
+      // The router navigates, then the call rejects with the redirect error,
+      // as the same call throws redirect() on the server.
       expect(router.push).toHaveBeenCalledWith(expected.to)
+      expect(settled.state).toBe('rejected')
+      if (settled.state === 'rejected') expect(isRedirectError(settled.error)).toBe(true)
+
       return
     case 'reject':
       expect(settled.state).toBe('rejected')
@@ -262,16 +283,21 @@ describe('answers the action did not produce', () => {
       },
     },
     {
-      name: 'middleware redirects to a login page (fetch follows it)',
+      name: 'middleware redirects to a login page (translated on the server)',
       setup: () => {
-        gate = (ctx) => (ctx.url.pathname === '/login' ? new Response('<p>login</p>', { headers: { 'Content-Type': 'text/html' } }) : Response.redirect(`${ORIGIN}/login`, 302))
+        gate = (ctx) =>
+          ctx.url.pathname === '/login'
+            ? new Response('<p>login</p>', { headers: { 'Content-Type': 'text/html' } })
+            : Response.redirect(`${ORIGIN}/login?next=${encodeURIComponent(ctx.url.pathname + ctx.url.search)}`, 302)
       },
+      // The visitor is on `/` (the Referer, and the page the form posts to).
       direct: (s) => {
         expect(s.state).toBe('pending')
-        expect(assign).toHaveBeenCalledWith(`${ORIGIN}/login`)
+        expect(assign).toHaveBeenCalledWith('/login?next=%2F')
+        expect(router.push).not.toHaveBeenCalled()
       },
       submission: (sub) => {
-        expect(assign).toHaveBeenCalledWith(`${ORIGIN}/login`)
+        expect(assign).toHaveBeenCalledWith('/login?next=%2F')
         expect([sub.pending(), sub.error()]).toEqual([false, undefined])
       },
     },
@@ -300,6 +326,269 @@ describe('answers the action did not produce', () => {
   })
 
   it('an unknown action rejects the direct call with the server message', async () => {
-    rejectsWith(/Action not found/)(await settle(_actionStub('action_missing')({})))
+    rejectsWith(/\[Pyreon\] Server action action_missing does not exist on this server\. .*reload it/)(
+      await settle(_actionStub('action_missing')({})),
+    )
+  })
+})
+
+// ─── Redirects: one rule for every caller (#5136 review) ─────────────────────
+
+type Caller = 'direct' | 'useSubmission' | 'Form'
+const CALLERS: Caller[] = ['direct', 'useSubmission', 'Form']
+
+interface CallOutcome {
+  settled: Settled | null
+  sub: ReturnType<typeof useSubmission>
+  onSuccess: ReturnType<typeof vi.fn>
+}
+
+/** Call action `id` the way `caller` does; `page` is the page the visitor is on. */
+async function callAs(caller: Caller, id: string, page = '/'): Promise<CallOutcome> {
+  const onSuccess = vi.fn()
+  let settled: Settled | null = null
+  if (caller === 'direct') settled = await settle(_actionStub(id)({}))
+  else if (caller === 'useSubmission') {
+    await settle(useSubmission(_actionStub(id)).submit({}, { url: `${ORIGIN}${page}?_action=${id}` }))
+  } else {
+    const el = document.createElement('div')
+    document.body.appendChild(el)
+    mount(h(Form, { action: _actionStub(id), onSuccess }), el)
+    const form = el.querySelector('form')!
+    form.action = `${ORIGIN}${page}?_action=${id}`
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    for (let n = 0; n < 8; n++) await tick()
+  }
+
+  return { settled, sub: useSubmission(_actionStub(id)), onSuccess }
+}
+
+describe('a redirect is followed by one rule for every caller', () => {
+  const targets = [
+    { name: 'an in-app path', to: '/next', kind: 'internal' },
+    { name: 'an external URL', to: 'https://checkout.example.com/pay', kind: 'external' },
+    { name: 'a javascript: URL', to: 'javascript:alert(1)', kind: 'block' },
+    { name: 'a protocol-relative URL', to: '//evil.example/x', kind: 'block' },
+  ] as const
+  const cases = targets.flatMap((t) =>
+    CALLERS.flatMap((caller) => [true, false].map((withRouter) => [t.name, caller, withRouter, t] as const)),
+  )
+
+  it.each(cases)('%s — %s, router: %s', async (_name, caller, withRouter, target) => {
+    if (!withRouter) setActiveRouter(null as unknown as Router)
+    vi.stubGlobal('fetch', vi.fn(async () => actionAnswerResponse({ kind: 'redirect', to: target.to }, 200)))
+    const id = `action_redirect_${caller}`
+    const { settled, sub, onSuccess } = await callAs(caller, id)
+    expect(onSuccess).not.toHaveBeenCalled()
+    if (target.kind === 'block') {
+      expect(router.push).not.toHaveBeenCalled()
+      expect(assign).not.toHaveBeenCalled()
+      if (settled) {
+        expect(settled.state).toBe('rejected')
+        if (settled.state === 'rejected') expect((settled.error as Error).message).toMatch(/is not navigable/)
+      } else expect(sub.error()).toMatch(/is not navigable/)
+
+      return
+    }
+    expect(sub.error()).toBeUndefined()
+    if (target.kind === 'external' || !withRouter) {
+      expect(assign).toHaveBeenCalledWith(target.to)
+      expect(router.push).not.toHaveBeenCalled()
+      if (settled) expect(settled.state).toBe('pending')
+
+      return
+    }
+    expect(router.push).toHaveBeenCalledWith(target.to)
+    expect(assign).not.toHaveBeenCalled()
+    if (settled) {
+      expect(settled.state).toBe('rejected')
+      if (settled.state === 'rejected') expect(isRedirectError(settled.error)).toBe(true)
+    }
+  })
+
+  it.each(CALLERS)("the action's own redirect() to an external URL loads it — %s", async (caller) => {
+    _defineActionWithId(`action_external_${caller}`, () => redirect('https://checkout.example.com/pay', 303))
+    await callAs(caller, `action_external_${caller}`)
+    expect(assign).toHaveBeenCalledWith('https://checkout.example.com/pay')
+    expect(router.push).not.toHaveBeenCalled()
+  })
+
+  it('an in-app redirect rejects the direct call after the navigation starts, so finally runs', async () => {
+    _defineActionWithId('action_inapp', () => redirect('/done', 303))
+    const order: string[] = []
+    router.push.mockImplementation(async () => {
+      order.push('push')
+    })
+    await _actionStub('action_inapp')({})
+      .catch((err: unknown) => order.push(isRedirectError(err) ? 'redirect error' : 'other error'))
+      .finally(() => order.push('finally'))
+    expect(order).toEqual(['push', 'redirect error', 'finally'])
+  })
+})
+
+// ─── Gates in front of the action (#5136 review) ─────────────────────────────
+
+describe('a gate answer reaches every caller as the page-level outcome', () => {
+  const ID = 'action_gated'
+  let ran = 0
+
+  beforeEach(() => {
+    ran = 0
+    _defineActionWithId(ID, () => {
+      ran++
+      return { ran: true }
+    })
+    vi.stubGlobal('location', { href: `${ORIGIN}/dashboard`, assign })
+  })
+
+  it.each(CALLERS)('a cross-origin sign-in redirect loads it, next= naming the page — %s', async (caller) => {
+    gate = (ctx) =>
+      Response.redirect(`https://idp.example/authorize?next=${encodeURIComponent(ctx.url.pathname + ctx.url.search)}`, 302)
+    const { settled, onSuccess } = await callAs(caller, ID, '/dashboard')
+    expect(assign).toHaveBeenCalledWith('https://idp.example/authorize?next=%2Fdashboard')
+    expect(router.push).not.toHaveBeenCalled()
+    expect(onSuccess).not.toHaveBeenCalled()
+    if (settled) expect(settled.state).toBe('pending')
+    expect(ran).toBe(0)
+  })
+
+  it.each(CALLERS)('a 403 keeps its status and the action never runs — %s', async (caller) => {
+    gate = () => new Response('Forbidden', { status: 403 })
+    const { settled, sub, onSuccess } = await callAs(caller, ID, '/dashboard')
+    expect(onSuccess).not.toHaveBeenCalled()
+    if (settled) {
+      expect(settled.state).toBe('rejected')
+      if (settled.state === 'rejected') expect((settled.error as Error).message).toMatch(/did not run: .*HTTP 403/)
+    } else expect([sub.status(), sub.error()]).toEqual([403, expect.stringMatching(/did not run: .*HTTP 403/)])
+    expect(ran).toBe(0)
+  })
+
+  it.each(CALLERS)('a 308 back to the same action request runs it once and keeps its result — %s', async (caller) => {
+    gate = (ctx) => {
+      if (ctx.url.searchParams.has('c')) return undefined
+      const next = new URL(ctx.url.href)
+      next.searchParams.set('c', '1')
+
+      return new Response(null, { status: 308, headers: { Location: next.pathname + next.search } })
+    }
+    const { settled, sub, onSuccess } = await callAs(caller, ID, '/dashboard')
+    expect(ran).toBe(1)
+    expect(assign).not.toHaveBeenCalled()
+    if (settled) expect(settled).toEqual({ state: 'resolved', value: { ran: true } })
+    else expect([sub.status(), sub.result()]).toEqual([200, { ran: true }])
+    if (caller === 'Form') expect(onSuccess).toHaveBeenCalledWith({ ran: true })
+  })
+})
+
+// ─── Answers that did not come from the action endpoint ──────────────────────
+
+describe('an answer without the action answer header is never read as one', () => {
+  const foreign = [
+    ['a plain 200 JSON', () => Response.json({ saved: true }), 200, /did not come from the action endpoint/],
+    ['a 200 HTML page (SPA fallback)', () => new Response('<div id=app></div>', { headers: { 'Content-Type': 'text/html' } }), 200, /did not come from the action endpoint/],
+    ['a 204', () => new Response(null, { status: 204 }), 204, /did not come from the action endpoint/],
+    ['a 401 JSON that looks like a redirect envelope', () => Response.json({ kind: 'redirect', to: 'javascript:alert(1)' }, { status: 401 }), 401, /HTTP 401/],
+  ] as const
+
+  it.each(foreign.flatMap(([name, make, status, message]) => CALLERS.map((c) => [name, c, make, status, message] as const)))(
+    '%s — %s',
+    async (_name, caller, make, status, message) => {
+      vi.stubGlobal('fetch', vi.fn(async () => make()))
+      const { settled, sub, onSuccess } = await callAs(caller, 'action_foreign')
+      expect(assign).not.toHaveBeenCalled()
+      expect(router.push).not.toHaveBeenCalled()
+      expect(onSuccess).not.toHaveBeenCalled()
+      if (settled) {
+        expect(settled.state).toBe('rejected')
+        if (settled.state === 'rejected') expect((settled.error as Error).message).toMatch(message)
+      } else {
+        expect(sub.status()).toBe(status)
+        expect(sub.error()).toMatch(message)
+      }
+    },
+  )
+})
+
+// ─── Base path, two forms of one action, binary arguments ───────────────────
+
+describe('a direct call under base', () => {
+  const based = createServer({
+    routes: [
+      { path: '/', component: () => h('p', null, 'home') },
+      { path: '*', component: () => h('p', null, 'not found') },
+    ],
+    config: { mode: 'ssr', ssr: { mode: 'string' }, base: '/app/' },
+    middleware: [(ctx) => gate(ctx)],
+  })
+
+  beforeEach(() => {
+    setActiveRouter({ ...router, _base: '/app' } as unknown as Router)
+    vi.stubGlobal('location', { href: `${ORIGIN}/app/dashboard`, assign })
+    vi.stubGlobal('fetch', vi.fn(browserFetch((req) => based(req))))
+  })
+
+  it('posts to <base>/_zero/actions/<id>', async () => {
+    _defineActionWithId('action_based', () => ({ ok: true }))
+    expect(await settle(_actionStub('action_based')({}))).toEqual({ state: 'resolved', value: { ok: true } })
+    expect(vi.mocked(fetch).mock.calls[0]![0]).toBe('/app/_zero/actions/action_based')
+  })
+
+  it('a sign-in redirect loads <base>/login with next= naming the page', async () => {
+    _defineActionWithId('action_based_gated', () => ({ ok: true }))
+    gate = (ctx) =>
+      ctx.url.pathname.includes('/_zero/')
+        ? Response.redirect(`${ORIGIN}/app/login?next=${encodeURIComponent(ctx.url.pathname)}`, 302)
+        : undefined
+    expect((await settle(_actionStub('action_based_gated')({}))).state).toBe('pending')
+    expect(assign).toHaveBeenCalledWith('/app/login?next=%2Fapp%2Fdashboard')
+  })
+})
+
+describe('two <Form>s of one action', () => {
+  it('each submission gets its own answer, even when a newer one owns the shared state', async () => {
+    _defineActionWithId('action_cart', async (ctx: ActionContext) => {
+      const product = String(ctx.formData?.get('p'))
+      if (product === 'A') await new Promise((r) => setTimeout(r, 30))
+      return { added: product }
+    })
+    const onA = vi.fn()
+    const onB = vi.fn()
+    const el = document.createElement('div')
+    document.body.appendChild(el)
+    mount(
+      h(
+        'div',
+        null,
+        h(Form, { action: _actionStub('action_cart'), onSuccess: onA }, h('input', { name: 'p', value: 'A' })),
+        h(Form, { action: _actionStub('action_cart'), onSuccess: onB }, h('input', { name: 'p', value: 'B' })),
+      ),
+      el,
+    )
+    const [formA, formB] = Array.from(el.querySelectorAll('form'))
+    formA!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await tick()
+    formB!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await new Promise((r) => setTimeout(r, 80))
+    expect(onA).toHaveBeenCalledWith({ added: 'A' })
+    expect(onB).toHaveBeenCalledWith({ added: 'B' })
+    // The shared state is the newer submission's.
+    expect(useSubmission(_actionStub('action_cart')).result()).toEqual({ added: 'B' })
+  })
+})
+
+describe('a direct call with a binary argument', () => {
+  it.each([
+    ['a File', { file: new File(['x'], 'a.txt') }],
+    ['a Blob', { nested: [{ blob: new Blob(['x']) }] }],
+    ['FormData', new FormData()],
+  ] as const)('%s is refused before sending, naming <Form>', async (what, input) => {
+    _defineActionWithId('action_binary', () => ({ ok: true }))
+    const settled = await settle(_actionStub('action_binary')(input))
+    expect(settled.state).toBe('rejected')
+    if (settled.state === 'rejected') {
+      expect((settled.error as Error).message).toContain(`called directly with ${what}`)
+      expect((settled.error as Error).message).toContain('<Form')
+    }
+    expect(fetch).not.toHaveBeenCalled()
   })
 })

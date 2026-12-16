@@ -30,3 +30,7 @@ export type {
   SubmitOptions,
 } from './form'
 export { Form, useSubmission } from './form'
+// A direct call whose action redirects in-app starts the navigation and then
+// rejects with the redirect error, as the same call throws on the server;
+// `isRedirectError(err)` tells it apart from a failure.
+export { isRedirectError } from '@pyreon/router'
