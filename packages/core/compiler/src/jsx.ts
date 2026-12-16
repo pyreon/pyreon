@@ -7215,6 +7215,60 @@ export function transformJSX_JS(
       return `_setAttr(${varName}, "${htmlAttrName}", ${expr})`
     }
 
+    /** A dynamic attribute in STATIC position: nothing wraps the setter in a
+     *  binding, so it runs once. Split out of `emitDynamicAttr`. */
+    function emitStaticAttr(
+      exprNode: N,
+      expr: string,
+      htmlAttrName: string,
+      varName: string,
+      tag: string,
+    ): void {
+      // A style written outside any reactive binding runs exactly once, so it
+      // goes through `_setStyleOnce`, which skips the skip-if-equal cache
+      // (and the `cssText` readback that cache needs) — pure mount cost for
+      // a write that can never re-run.
+      if (htmlAttrName === 'style') {
+        needsSetStyleOnce = true
+        bindLines.push(`_setStyleOnce(${varName}, ${expr})`)
+        return
+      }
+      // A DOM property in static position: `_setPropStatic` binds a
+      // FUNCTION value live (a renderEffect, as the h() path does) since no
+      // enclosing binding will re-run it — `checked={isOn}` with a named
+      // accessor follows its signal (#4086). Non-functions assign once.
+      // A primitive LITERAL can never be a function, so it keeps the plain
+      // setter (no helper import, byte-identical to before).
+      if (
+        (DOM_PROPS.has(htmlAttrName) || (htmlAttrName === 'value' && (tag === 'input' || tag === 'textarea'))) &&
+        !isPrimitiveLiteralNode(exprNode)
+      ) {
+        needsSetPropStatic = true
+        bindLines.push(`_setPropStatic(${varName}, "${htmlAttrName}", ${expr})`)
+        return
+      }
+      // Class, `dangerouslySetInnerHTML` and a generic attribute in static
+      // position: a value that may be a FUNCTION goes through the sink's
+      // static twin, which binds it live (a renderEffect, as the h() path
+      // does) since no enclosing binding will re-run it — `title={label}`
+      // with `const label = () => size()` follows `size` (#5182). A value
+      // that can never be a function keeps the one-shot setter.
+      if (!DOM_PROPS.has(htmlAttrName) && !isNeverFunctionNode(exprNode)) {
+        if (htmlAttrName === 'class') {
+          needsSetClassStatic = true
+          bindLines.push(`_setClassStatic(${varName}, ${expr})`)
+        } else if (htmlAttrName === 'dangerouslySetInnerHTML') {
+          needsSetHtmlStatic = true
+          bindLines.push(`_setHtmlStatic(${varName}, ${expr})`)
+        } else {
+          needsSetAttrStatic = true
+          bindLines.push(`_setAttrStatic(${varName}, "${htmlAttrName}", ${expr})`)
+        }
+        return
+      }
+      bindLines.push(attrSetter(htmlAttrName, varName, expr, tag, false))
+    }
+
     function emitDynamicAttr(
       _expr: string,
       exprNode: N,
@@ -7224,50 +7278,7 @@ export function transformJSX_JS(
     ): void {
       const { expr, isReactive } = unwrapAccessor(exprNode)
       if (!isReactive) {
-        // A style written outside any reactive binding runs exactly once, so it
-        // goes through `_setStyleOnce`, which skips the skip-if-equal cache
-        // (and the `cssText` readback that cache needs) — pure mount cost for
-        // a write that can never re-run.
-        if (htmlAttrName === 'style') {
-          needsSetStyleOnce = true
-          bindLines.push(`_setStyleOnce(${varName}, ${expr})`)
-          return
-        }
-        // A DOM property in static position: `_setPropStatic` binds a
-        // FUNCTION value live (a renderEffect, as the h() path does) since no
-        // enclosing binding will re-run it — `checked={isOn}` with a named
-        // accessor follows its signal (#4086). Non-functions assign once.
-        // A primitive LITERAL can never be a function, so it keeps the plain
-        // setter (no helper import, byte-identical to before).
-        if (
-          (DOM_PROPS.has(htmlAttrName) || (htmlAttrName === 'value' && (tag === 'input' || tag === 'textarea'))) &&
-          !isPrimitiveLiteralNode(exprNode)
-        ) {
-          needsSetPropStatic = true
-          bindLines.push(`_setPropStatic(${varName}, "${htmlAttrName}", ${expr})`)
-          return
-        }
-        // Class, `dangerouslySetInnerHTML` and a generic attribute in static
-        // position: a value that may be a FUNCTION goes through the sink's
-        // static twin, which binds it live (a renderEffect, as the h() path
-        // does) since no enclosing binding will re-run it — `title={label}`
-        // with `const label = () => size()` follows `size` (#5182). A value
-        // that can never be a function keeps the one-shot setter.
-        if (!DOM_PROPS.has(htmlAttrName) && !isNeverFunctionNode(exprNode)) {
-          if (htmlAttrName === 'class') {
-            needsSetClassStatic = true
-            bindLines.push(`_setClassStatic(${varName}, ${expr})`)
-          } else if (htmlAttrName === 'dangerouslySetInnerHTML') {
-            needsSetHtmlStatic = true
-            bindLines.push(`_setHtmlStatic(${varName}, ${expr})`)
-          } else {
-            needsSetAttrStatic = true
-            bindLines.push(`_setAttrStatic(${varName}, "${htmlAttrName}", ${expr})`)
-          }
-          return
-        }
-        bindLines.push(attrSetter(htmlAttrName, varName, expr, tag, false))
-
+        emitStaticAttr(exprNode, expr, htmlAttrName, varName, tag)
         return
       }
       lens(

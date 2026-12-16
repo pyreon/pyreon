@@ -471,7 +471,10 @@ export function applyDangerousHtml(el: Element, value: unknown): void {
   // branch). Resolved BEFORE the adoption skip below: inside a reactive binding
   // the read must happen on the first run too, or the binding tracks nothing
   // and never re-runs.
-  if (typeof value === 'function') value = (value as () => unknown)()
+  if (typeof value === 'function') {
+    value = (value as () => unknown)()
+    if (process.env.NODE_ENV !== 'production') _rdNoteTarget(el, 'prop', 'innerHTML')
+  }
   if (_adoptedHtmlEls.has(el)) {
     // Hydration adoption: the server children ARE the parse of __html.
     _adoptedHtmlEls.delete(el)
@@ -630,10 +633,18 @@ export function applyStyleOnce(el: HTMLElement, value: unknown): void {
  * number→px + stale-key removal; null → clear).
  */
 export function applyStyleProp(el: HTMLElement, value: unknown): void {
-  if (process.env.NODE_ENV !== 'production') _rdNoteTarget(el, 'style')
   // A function is an accessor, as on the h() path. Inside a reactive binding
   // the call runs in its tracked frame, so the style stays live (#5182).
-  if (typeof value === 'function') value = (value as () => unknown)()
+  if (typeof value === 'function') {
+    // Dev: note the target before the accessor's reads too (#4446).
+    if (process.env.NODE_ENV !== 'production') _rdNoteTarget(el, 'style')
+    value = (value as () => unknown)()
+  }
+  writeStyle(el, value)
+}
+
+function writeStyle(el: HTMLElement, value: unknown): void {
+  if (process.env.NODE_ENV !== 'production') _rdNoteTarget(el, 'style')
   if (typeof value === 'string') {
     // Skip-if-equal: reactive style effects re-run with unchanged output, and
     // an unconditional cssText assign is a full parse + style invalidation
@@ -723,7 +734,10 @@ export function applyClassProp(el: Element, value: unknown): void {
   // A function is an accessor, as on the h() path; `cx` would read it as an
   // empty object and write `class=""`. Inside a reactive binding the call runs
   // in its tracked frame, so the class stays live (#5182).
-  if (typeof value === 'function') value = (value as () => unknown)()
+  if (typeof value === 'function') {
+    value = (value as () => unknown)()
+    if (process.env.NODE_ENV !== 'production') _rdNoteTarget(el, 'class')
+  }
   const resolved = (typeof value === 'string' ? value : cx(value as ClassValue)) || ''
   // Dev: `cx` calls accessor values (`{ on: isOn }`); report the write again
   // after those reads so they are attributed to this element (#4446). Every

@@ -88,6 +88,7 @@ const RUNTIME_DEPS = {
   For,
   signal,
 }
+
 const DEP_NAMES = Object.keys(RUNTIME_DEPS)
 const DEP_VALUES = Object.values(RUNTIME_DEPS)
 
@@ -100,7 +101,7 @@ function assertDepsCover(code: string): void {
         .pop()
         ?.trim()
       if (name && !DEP_NAMES.includes(name))
-        throw new Error(`[harness] the emit imports "${name}" but RUNTIME_DEPS does not provide it`)
+        {throw new Error(`[harness] the emit imports "${name}" but RUNTIME_DEPS does not provide it`)}
     }
   }
 }
@@ -120,16 +121,20 @@ function build(
   assertDepsCover(code)
   const body = lowerResidualJsx(code.replace(/^import[^\n]*\n/gm, '').replace(/^export\s+/gm, ''))
   const fn = new Function(...DEP_NAMES, ...Object.keys(globals), `${body}\nreturn App`)
+
   return fn(...DEP_VALUES, ...Object.values(globals)) as () => unknown
 }
 
 const hosts: HTMLElement[] = []
+
 function host(): HTMLElement {
   const el = document.createElement('div')
   document.body.appendChild(el)
   hosts.push(el)
+
   return el
 }
+
 afterEach(() => {
   for (const h of hosts.splice(0)) h.remove()
 })
@@ -158,6 +163,7 @@ function mountBoth(source: string, globals: Record<string, unknown>, props: Reco
   const ref = host()
   const disposeRef = mount(h(buildH(source, globals) as never, props), ref)
   const html = (el: HTMLElement) => el.innerHTML.replace(/<!--[^>]*-->/g, '')
+
   return {
     el: compiled.el,
     dispose: () => {
