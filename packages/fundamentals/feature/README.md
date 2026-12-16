@@ -238,13 +238,16 @@ Helpers: `extractFields(schema)` returns the `FieldInfo[]` for any Zod schema; `
 
 ## Selection
 
-The rows live in the query cache; hold only the selected id in a signal and read the record with `useById`, which takes an accessor and stays idle while it is `null`:
+The rows are already in `useList().data()`: hold only the selected id in a signal and derive the row:
 
 ```tsx
+const list = users.useList()
 const selectedId = signal<number | null>(null)
-const selected = users.useById(selectedId)
-// select: selectedId.set(user.id) · clear: selectedId.set(null) · read: selected.data()
+const selected = computed(() => list.data()?.find((u) => u.id === selectedId()))
+// select: selectedId.set(user.id) · clear: selectedId.set(null) · read: selected()
 ```
+
+For the full record, `users.useById(selectedId)` takes the signal as an accessor and stays idle while it is `null`; it is its own query and sends `GET /api/users/:id`, it does not read the list's rows.
 
 `useStore()` was removed in 0.58: its `items` / `loading` signals were never filled, so `select(id)` found nothing. Use `useList()` / `useById()` for data and a signal for the selected id.
 

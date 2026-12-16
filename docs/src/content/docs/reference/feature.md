@@ -34,7 +34,7 @@ A full, end-to-end usage of the package:
 
 ```tsx
 import { defineFeature } from '@pyreon/feature'
-import { signal } from '@pyreon/reactivity'
+import { computed, signal } from '@pyreon/reactivity'
 import { z } from 'zod'
 
 // 1. Define a feature from a validation schema + an API base path.
@@ -102,11 +102,12 @@ const TableView = () => {
   // table is a Table — read it directly (no table() call), render with flexRender
 }
 
-// Selection — the rows live in the query cache; hold only the selected id
+// Selection — the rows are in list.data(); hold only the selected id
 const View = () => {
   const list = Posts.useList()
   const selectedId = signal<string | null>(null)
-  const selected = Posts.useById(selectedId) // idle while null; refetches when it changes
+  const selected = computed(() => list.data()?.find((p) => p.id === selectedId()))
+  // The full record: Posts.useById(selectedId) — its own GET, idle while null
   // onClick={() => selectedId.set(post.id)}
 }
 ```

@@ -15,7 +15,7 @@ export default defineManifest({
       "`defineFeature({ name, schema })` with the LITERAL field-type map (`schema: { id: 'string', done: 'boolean' }`) — emits a Codable struct plus a module-scope const carrying `name` + `initialValues` on both targets, reachable under the SOURCE binding name (`Todo.name`). With an ABSOLUTE literal `api` (`'https://…'`), the CRUD hooks lower onto `@pyreon/query`'s native containers with the web's wire format: `useList()` (optionally `{ staleTime: <literal> }`) → a `PyreonQuery` of the schema struct, GET `api`; `useById(id)` / `useById(() => id)` → a runtime-keyed `PyreonQuery`, GET `api/<id>` with the id path-encoded; `useCreate()` → a `PyreonMutation`, `.mutate(vars)` / `await .mutateAsync(vars)` POST `vars` as JSON; `useUpdate()` → `.mutate({ id, data })` PUTs `data` to `api/<id>`; `useDelete()` → `.mutate(id)` DELETEs `api/<id>`. Call-level `onSuccess` / `onError` / `onSettled` lower. Three web behaviours hold on both targets: a non-2xx rejects with the web helper's error (`PyreonHttpMessageError` — `error.message` is the body's non-empty string `message`, else `<METHOD> <url> failed: <status>`, plus `status` and the JSON text of a truthy `errors`; `q.error()?.message` / an `onError` param's `.message` lower to it); a 204 on create / update resolves with no data (`success`, `data` absent — natively the `onSuccess` data and an awaited `mutateAsync` result are optional, read them with `?.`; a 204 on `useList` / `useById` fails the query as TanStack fails the web's `undefined`, with `<queryHash> data is undefined` — `[\"todo\",\"list\",{}]`, `[\"todo\",<id as JSON>]`); a record missing a schema field decodes it to its `initialValues` default ('' / 0 / false, where the web leaves it undefined), an unknown key is ignored, a present `null` / wrong-typed field is a decode error on both. Warned by name: a relative / non-literal / missing `api` or a custom `fetcher` (the hook is dropped — native has no origin), every other `useList` option (`params`, `page`, `pageSize`, `enabled`), `useUpdate` variables that are not a literal `{ id, data }`, a destructured mutation, `useSearch` / `useForm` / `useTable`, and a `useUpdate` `data` that is not an object literal of the schema's own fields (its optimistic write is skipped; the request and the invalidation still lower). As on the web, a successful create / update / delete invalidates every `<name>` query through `PyreonQueryCache` (the native query client): every cached `<name>` / `<name>:…` key is marked stale and every mounted `useList()` / `useById()` refetches, and a failure invalidates nothing; `useUpdate` also writes `data` into the cached `useById(id)` record before the request (an in-flight fetch of it is dropped) and rolls it back if the request fails. An object LITERAL of scalar validators (`schema: z.object({ id: z.string(), done: z.boolean() })`) lowers the same way AND to the validation schema struct, so `Todo.schema.safeParse(x)` enforces `.min()` / `.max()` / `.email()` / `.url()` / `.uuid()` / `.regex()` / `.int()` / `.optional()` on device and returns what THAT library returns on the web — zod's `{ success, data }`, or `@pyreon/validate`'s `{ ok, value | issues }` (where `.parse` is the same method); zod's throwing `.parse()`, a valibot schema (no `.safeParse` method on the web), `.refine()` / `.transform()` / `.default()` and the rest are reported by name. A schema held in a variable, `v.pipe(…)` and ArkType are not introspected and warn by name. One limit, warned by name: Swift and Kotlin share a single namespace for types and values, so a file declaring both `const Todo = defineFeature(...)` and a TYPE named `Todo` cannot emit both — rename one",
   },
   longExample: `import { defineFeature } from '@pyreon/feature'
-import { signal } from '@pyreon/reactivity'
+import { computed, signal } from '@pyreon/reactivity'
 import { z } from 'zod'
 
 // 1. Define a feature from a validation schema + an API base path.
@@ -83,11 +83,12 @@ const TableView = () => {
   // table is a Table — read it directly (no table() call), render with flexRender
 }
 
-// Selection — the rows live in the query cache; hold only the selected id
+// Selection — the rows are in list.data(); hold only the selected id
 const View = () => {
   const list = Posts.useList()
   const selectedId = signal<string | null>(null)
-  const selected = Posts.useById(selectedId) // idle while null; refetches when it changes
+  const selected = computed(() => list.data()?.find((p) => p.id === selectedId()))
+  // The full record: Posts.useById(selectedId) — its own GET, idle while null
   // onClick={() => selectedId.set(post.id)}
 }`,
   features: [

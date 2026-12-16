@@ -624,21 +624,21 @@ the signal.
 
 ## Selection
 
-The rows already live in the query cache, so a selection is just the selected **id** in a signal. `useById` takes it as an accessor, stays idle while it is `null`, and reads the record from the same cache `useList` filled:
+The rows are already in `useList().data()`, so a selection is just the selected **id** in a signal, and the selected row is a `computed` over the list — no request:
 
 ```tsx
 function TaskBrowser() {
   const list = tasks.useList()
   const selectedId = signal<number | null>(null)
-  const selected = tasks.useById(selectedId)
+  const selected = computed(() => list.data()?.find((t) => t.id === selectedId()))
 
   return () => (
     <div>
       <For each={() => list.data() ?? []} by={(t) => t.id}>
         {(t) => <button onClick={() => selectedId.set(t.id)}>{t.title}</button>}
       </For>
-      <Show when={() => selected.data()}>
-        <h3>Selected: {selected.data()?.title}</h3>
+      <Show when={selected}>
+        <h3>Selected: {selected()?.title}</h3>
         <button onClick={() => selectedId.set(null)}>Deselect</button>
       </Show>
     </div>
@@ -646,8 +646,10 @@ function TaskBrowser() {
 }
 ```
 
+For the full record — a detail endpoint that returns more than the list row — use `tasks.useById(selectedId)`. It takes the id signal as an accessor and stays idle while it is `null`, but it is its own query: it sends `GET /api/tasks/:id` for each id; it does not read the row `useList` loaded.
+
 :::note
-`useStore()` was removed in 0.58. Its `items` and `loading` signals were never filled by the feature, so `select(id)` found nothing unless you copied the rows in by hand. Before → after: `store.items()` → `tasks.useList().data()`, `store.loading()` → `tasks.useList().isPending()`, `store.select(id)` / `store.selected()` → `selectedId.set(id)` + `tasks.useById(selectedId).data()`, `store.clear()` → `selectedId.set(null)`. Share the id across components with a store of your own (`defineStore` from `@pyreon/store`) or a context.
+`useStore()` was removed in 0.58. Its `items` and `loading` signals were never filled by the feature, so `select(id)` found nothing unless you copied the rows in by hand. Before → after: `store.items()` → `tasks.useList().data()`, `store.loading()` → `tasks.useList().isPending()`, `store.select(id)` / `store.selected()` → `selectedId.set(id)` + `computed(() => list.data()?.find((t) => t.id === selectedId()))` (or `tasks.useById(selectedId).data()` for the full record, which sends its own GET), `store.clear()` → `selectedId.set(null)`. Share the id across components with a store of your own (`defineStore` from `@pyreon/store`) or a context.
 :::
 
 ## Schema Introspection

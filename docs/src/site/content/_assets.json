@@ -6060,7 +6060,7 @@
     "/products/feature"
    ],
    "slot": "hero-visual",
-   "alt": "Schematic: defineFeature with the name posts, a three-field schema and the path /api/posts fans out to generated members: useList, useForm, useTable and useStore. Submitting the form sends POST /api/posts and the list refetches with the new row; deleting it sends DELETE /api/posts/:id and the list refetches again.",
+   "alt": "Schematic: defineFeature with the name posts, a three-field schema and the path /api/posts fans out to generated members: useList, useForm, useTable and useById. Submitting the form sends POST /api/posts and the list refetches with the new row; deleting it sends DELETE /api/posts/:id and the list refetches again.",
    "theme": "both",
    "poster": {
     "dark": "products/feature/hero.poster-dark.png",

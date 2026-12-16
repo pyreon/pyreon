@@ -94,6 +94,11 @@ const UNLOWERED_HOOKS: ReadonlyMap<string, string> = new Map([
     'the TanStack table instance has no native counterpart. Render the rows of `useList()` with `<For>`',
   ],
   [
+    // Removed from the feature in 0.58; named so a stale call is not emitted verbatim as a call neither target has.
+    'useStore',
+    'it was removed from `@pyreon/feature` in 0.58 (its cache was never filled). Hold the selected id in a signal and read the row from `useList().data()`',
+  ],
+  [
     'queryKey',
     'the key addresses the web `QueryClient` (`useQueryClient()`), which does not lower. The feature\'s own mutations already refresh its queries natively',
   ],

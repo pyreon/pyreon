@@ -281,7 +281,7 @@
    "path": "packages/fundamentals/feature/src/define-feature.ts l.346-354"
   },
   {
-   "claim": "Feature members: name, api, schema, fields, Table, Field, 9 hooks, queryKey",
+   "claim": "Feature members: name, api, schema, fields, Table, Field, 8 hooks, queryKey",
    "path": "packages/fundamentals/feature/src/types.ts Feature interface l.163-233"
   },
   {
