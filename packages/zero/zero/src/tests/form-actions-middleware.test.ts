@@ -43,7 +43,11 @@ describe('createFormActionMiddleware', () => {
     expect(await plain.text()).toBe('Action not found')
     const json = (await mw(ctx('http://h/p?_action=action_missing', { headers: ENHANCED }))) as Response
     expect(json.status).toBe(404)
-    expect(await json.json()).toEqual({ kind: 'error', message: 'Action not found' })
+    expect(json.headers.get('X-Zero-Action-Answer')).toBe('1')
+    const body = (await json.json()) as { kind: string; message: string }
+    expect(body.kind).toBe('error')
+    expect(body.message).toContain('[Pyreon] Server action action_missing does not exist on this server')
+    expect(body.message).toContain('reload it')
   })
 
   it('a cross-origin enhanced post is refused as JSON 403', async () => {
@@ -64,7 +68,7 @@ describe('createFormActionMiddleware', () => {
     const res = (await mw(ctx('http://h/p?_action=action_boom', { headers: ENHANCED, body: new FormData() }))) as Response
     expect(res.status).toBe(500)
     expect(((await res.json()) as { kind: string }).kind).toBe('error')
-    expect(res.headers.get('Cache-Control')).toBe('no-store')
+    expect(res.headers.get('Cache-Control')).toBe('private, no-store')
   })
 
   it('prefixes base onto a 303, but not onto a path already under it or an external URL', async () => {

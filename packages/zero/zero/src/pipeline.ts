@@ -21,6 +21,7 @@ import { _actionDeclaringRoute, _isKnownAction, createActionMiddleware, resolveA
 import { ACTION_QUERY_PARAM } from './form'
 import { _markDataRequest } from './data-request'
 import { ROUTE_GATE_TAG } from './route-gate'
+import { actionGateAnswer, actionGateRequest } from './action-gate'
 import { createFormActionMiddleware } from './form-actions-server'
 import type { ApiRouteEntry } from './api-routes'
 import { createApiMiddleware, matchApiRoute } from './api-routes'
@@ -196,6 +197,13 @@ export function createRequestPipeline(options: RequestPipelineOptions): RequestP
  *   page) → `{ document: true }`, which loads the page as a document so the
  *   visitor sees what a full page load shows.
  *
+ * A framework caller's ACTION request (the direct call, `useSubmission`,
+ * `<Form>`: `X-Zero-Action: 1`) is `fetch`ed too, so its gate answer is
+ * translated the same way (`actionGateAnswer`): a redirect → a document-load
+ * redirect envelope whose `next=` names the PAGE the visitor was on, any
+ * other answer → an error envelope keeping its status. That is what lets a
+ * cross-origin sign-in (Auth0, Okta) work at all: `fetch` cannot follow it.
+ *
  * Every other request runs the gates unchanged: a full page load still gets
  * the gate's own 302 / 401.
  */
@@ -212,7 +220,14 @@ function createGatePhase(gates: readonly Middleware[], config: ZeroConfig): Midd
 
   return async (ctx) => {
     const page = dataRequestPage(ctx, config, base)
-    if (page === null) return runGates(ctx)
+    if (page === null) {
+      const action = actionGateRequest(ctx, base, requestedActionId(ctx, config))
+      if (action === null) return runGates(ctx)
+      const requestUrl = ctx.url
+      const answer = await runGates(ctx)
+
+      return answer === undefined ? undefined : actionGateAnswer(answer, action, requestUrl, base)
+    }
     const { url, path } = ctx
     _markDataRequest(ctx, { endpointUrl: url, page })
     ctx.url = page

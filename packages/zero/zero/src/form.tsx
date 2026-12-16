@@ -27,8 +27,12 @@ import { h, mergeProps, splitProps } from '@pyreon/core'
 import { batch, isServer, signal } from '@pyreon/reactivity'
 import type { Signal } from '@pyreon/reactivity'
 import { useRouter } from '@pyreon/router'
+import type { ActionAnswer } from './action-wire'
+import { ENHANCED_ACTION_HEADER, followActionRedirect, readPagePostAnswer } from './action-wire'
 import type { Action, ActionData } from './actions-core'
-import { reportNavigationFailure } from './navigation-failure'
+
+export { ENHANCED_ACTION_HEADER } from './action-wire'
+export type { EnhancedActionResponse } from './action-wire'
 
 /**
  * Query parameter that names the action a page form post targets.
@@ -36,13 +40,6 @@ import { reportNavigationFailure } from './navigation-failure'
  * @internal
  */
 export const ACTION_QUERY_PARAM = '_action'
-
-/**
- * Request header marking an enhanced (fetch) submission.
- *
- * @internal
- */
-export const ENHANCED_ACTION_HEADER = 'X-Zero-Action'
 
 /**
  * What the server hands a page about the action that produced it.
@@ -55,16 +52,6 @@ export interface ActionSnapshot {
   data?: unknown
   error?: string
 }
-
-/**
- * JSON body of an enhanced submission's response.
- *
- * @internal
- */
-export type EnhancedActionResponse =
-  | { kind: 'data'; status: number; data: unknown }
-  | { kind: 'redirect'; to: string }
-  | { kind: 'error'; message: string }
 
 // ─── Server seam ────────────────────────────────────────────────────────────
 //
@@ -256,6 +243,23 @@ function toFormData(data: FormData | Record<string, string | Blob>): FormData {
  * }
  */
 export function useSubmission<T, TInput = unknown>(action: Action<T, TInput>): Submission<T> {
+  return submissionFor(action).submission
+}
+
+/**
+ * `useSubmission` plus `run`: `submit` that resolves with how THIS submission
+ * ended, so `<Form>` decides `onSuccess` and its reset from its own answer,
+ * never from state a previous or a newer submission left in the shared cell.
+ * Only the cell is guarded against a stale write: a superseded submission
+ * (two forms of one action, one per product) still gets its answer, but
+ * leaves the cell, the navigation and the revalidation to the newer one.
+ */
+function submissionFor<T, TInput>(
+  action: Action<T, TInput>,
+): {
+  submission: Submission<T>
+  run: (data: FormData | Record<string, string | Blob>, options?: SubmitOptions & { url?: string }) => Promise<ActionAnswer>
+} {
   const id = action.actionId
   const cell = cellFor(id)
   // Resolved at setup (a hook), used later inside event handlers.
@@ -266,7 +270,10 @@ export function useSubmission<T, TInput = unknown>(action: Action<T, TInput>): S
     router = undefined
   }
 
-  const submit: Submission<T>['submit'] = async (data, options) => {
+  const run = async (
+    data: FormData | Record<string, string | Blob>,
+    options?: SubmitOptions & { url?: string },
+  ): Promise<ActionAnswer> => {
     if (isServer) {
       throw new Error(
         '[Pyreon] useSubmission().submit() was called during server rendering. Submit from an event handler.',
@@ -279,44 +286,49 @@ export function useSubmission<T, TInput = unknown>(action: Action<T, TInput>): S
       cell.input.set(formData)
       cell.error.set(undefined)
     })
-    let body: EnhancedActionResponse
+    let answer: ActionAnswer
     try {
       const response = await fetch(actionUrl(id, options?.url), {
         method: 'POST',
         body: formData,
         headers: { [ENHANCED_ACTION_HEADER]: '1', Accept: 'application/json' },
       })
-      body = (await response.json()) as EnhancedActionResponse
+      answer = await readPagePostAnswer(response)
     } catch (err) {
-      body = { kind: 'error', message: err instanceof Error ? err.message : 'Network error' }
+      // The request never reached the action (offline, DNS, CORS).
+      answer = { kind: 'error', status: 500, message: err instanceof Error ? err.message : 'Network error' }
     }
-    if (version !== cell.version) return // superseded by a newer submission
+    // A newer submission of the same action owns the shared cell (and any
+    // navigation or revalidation); this one still answers its own caller.
+    if (version !== cell.version) return answer
 
-    if (body.kind === 'redirect') {
-      batch(() => {
-        cell.pending.set(false)
-        cell.input.set(undefined)
-      })
-      // A navigation the action started: a failure is reported, never rejected.
-      if (router) await router.push(body.to).catch((err: unknown) => reportNavigationFailure(router, err, body.to))
-      else globalThis.location.assign(body.to)
-
-      return
+    if (answer.kind === 'redirect') {
+      const followed = followActionRedirect(answer, router)
+      if (followed instanceof Error) answer = { kind: 'error', status: 500, message: followed.message }
+      else {
+        batch(() => {
+          cell.pending.set(false)
+          cell.input.set(undefined)
+        })
+        await followed
+        return answer
+      }
     }
 
+    const settled = answer
     batch(() => {
       cell.pending.set(false)
       cell.input.set(undefined)
-      if (body.kind === 'error') {
-        cell.error.set(body.message)
-        cell.status.set(500)
-      } else {
-        cell.result.set(body.data)
-        cell.status.set(body.status)
+      if (settled.kind === 'error') {
+        cell.error.set(settled.message)
+        cell.status.set(settled.status)
+      } else if (settled.kind === 'data') {
+        cell.result.set(settled.data)
+        cell.status.set(settled.status)
       }
     })
 
-    if (body.kind === 'data' && body.status < 400 && router) {
+    if (settled.kind === 'data' && settled.status < 400 && router) {
       const revalidate = options?.revalidate ?? true
       // A failed revalidate() reported itself (`onError`) and keeps the data on screen.
       if (revalidate === true) await router.revalidate().catch(() => {})
@@ -325,15 +337,19 @@ export function useSubmission<T, TInput = unknown>(action: Action<T, TInput>): S
         router.invalidateLoader((key) => keys.has(key))
       }
     }
+
+    return settled
   }
 
-  return {
+  const submission: Submission<T> = {
     pending: () => cell.pending(),
     input: () => cell.input(),
     result: () => cell.result() as ActionData<T> | undefined,
     status: () => cell.status(),
     error: () => cell.error(),
-    submit,
+    submit: async (data, options) => {
+      await run(data, options)
+    },
     reset: () =>
       batch(() => {
         cell.result.set(undefined)
@@ -341,6 +357,8 @@ export function useSubmission<T, TInput = unknown>(action: Action<T, TInput>): S
         cell.error.set(undefined)
       }),
   }
+
+  return { submission, run }
 }
 
 /** The router's current `pathname + search` (internal signal), or `''` without a router. */
@@ -391,7 +409,7 @@ export function Form<T, TInput = unknown>(props: FormProps<T, TInput>): VNodeChi
     'children',
   ])
   const id = own.action.actionId
-  const sub = useSubmission(own.action)
+  const { run } = submissionFor(own.action)
   let router: ReturnType<typeof useRouter> | undefined
   try {
     router = useRouter()
@@ -407,14 +425,16 @@ export function Form<T, TInput = unknown>(props: FormProps<T, TInput>): VNodeChi
     e.preventDefault()
     const submitter = e.submitter
     const formData = submitter ? new FormData(form, submitter) : new FormData(form)
-    await sub.submit(formData, {
+    const answer = await run(formData, {
       url: form.action,
       ...(own.revalidate !== undefined ? { revalidate: own.revalidate } : {}),
     })
-    const status = sub.status()
-    if (status !== undefined && status < 400 && !sub.error()) {
+    // Success is THIS submission's own answer (even when a newer one of the
+    // same action owns the shared state): a redirect, a failure or an error
+    // is not one.
+    if (answer.kind === 'data' && answer.status < 400) {
       if (own.resetOnSuccess !== false) form.reset()
-      own.onSuccess?.(sub.result() as ActionData<T>)
+      own.onSuccess?.(answer.data as ActionData<T>)
     }
   }
 

@@ -21,10 +21,18 @@ import type { RouteRecord } from '@pyreon/router'
 import { safeRedirectLocation } from '@pyreon/router'
 import type { Middleware } from '@pyreon/server'
 import { useRequestLocals } from '@pyreon/server'
+import { actionAnswerResponse, ENHANCED_ACTION_HEADER } from './action-wire'
 import type { Action, ActionOutcome, ResolvedActionOptions } from './actions-core'
-import { _resolveAction, checkActionOrigin, readActionPayload, runActionHandler } from './actions-core'
-import type { ActionSnapshot, EnhancedActionResponse } from './form'
-import { _setActionSnapshotReader, ACTION_QUERY_PARAM, ENHANCED_ACTION_HEADER } from './form'
+import {
+  _resolveAction,
+  actionNotFoundResponse,
+  checkActionOrigin,
+  enhancedActionResponse,
+  readActionPayload,
+  runActionHandler,
+} from './actions-core'
+import type { ActionSnapshot } from './form'
+import { _setActionSnapshotReader, ACTION_QUERY_PARAM } from './form'
 import { warmRouteModules } from './server-islands-middleware'
 
 /** `ctx.locals` key the generated route-middleware sets to the matched route's `action`. */
@@ -144,13 +152,15 @@ export function createFormActionMiddleware(opts: FormActionMiddlewareOptions): M
       registered = await _resolveAction(id)
     }
     if (!registered) {
-      return enhanced ? Response.json({ kind: 'error', message: 'Action not found' }, { status: 404 }) : text(404, 'Action not found')
+      return enhanced ? actionNotFoundResponse(id) : text(404, 'Action not found')
     }
 
     const rejectedOrigin = checkActionOrigin(ctx.req, opts.options.corsOrigins)
     if (rejectedOrigin !== null) {
       const message = 'Server action rejected: Origin not allowed. Add it to `actions.corsOrigins` to opt in.'
-      return enhanced ? Response.json({ kind: 'error', message }, { status: 403 }) : text(403, message)
+      return enhanced
+        ? actionAnswerResponse({ kind: 'error', message }, 403)
+        : text(403, message)
     }
 
     const payload = await readActionPayload(ctx.req, opts.options.bodyLimit, enhanced)
@@ -158,14 +168,7 @@ export function createFormActionMiddleware(opts: FormActionMiddlewareOptions): M
 
     const outcome: ActionOutcome = await runActionHandler(registered.handler, ctx.req, payload, ctx)
 
-    if (enhanced) {
-      const body: EnhancedActionResponse =
-        outcome.kind === 'redirect'
-          ? { kind: 'redirect', to: safeRedirectLocation(outcome.to) }
-          : outcome
-      const status = outcome.kind === 'data' ? outcome.status : outcome.kind === 'error' ? 500 : 200
-      return Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } })
-    }
+    if (enhanced) return enhancedActionResponse(outcome)
 
     if (outcome.kind === 'redirect') {
       // 303 regardless of the redirect()'s own status: after a POST the
