@@ -108,7 +108,7 @@ interface PlatformResponseInit extends ResponseInit {
 /** Whether `response` may carry the request's cookies (see the module doc). */
 function carriesCookies(response: Response): boolean {
   const platform = response as PlatformResponse
-  if (response.status === 101 || (platform.webSocket !== undefined && platform.webSocket !== null)) return false
+  if (response.status === 101 || platform.webSocket != null) return false
 
   return !grantsSharedCache(response.headers)
 }
@@ -124,7 +124,8 @@ function grantsSharedCache(headers: Headers): boolean {
   let grants = directives.includes('public') || directives.includes('s-maxage')
   let forbids = false
   headers.forEach((value, name) => {
-    if (!_isSharedCacheHeader(name.toLowerCase())) return
+    // Headers iterate with lowercase names.
+    if (!_isSharedCacheHeader(name)) return
     if (/no-store/i.test(value)) forbids = true
     else if (!/private|^\s*0\s*$/i.test(value)) grants = true
   })
