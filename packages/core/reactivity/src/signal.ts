@@ -1,4 +1,4 @@
-import { closeInlineBatch, enqueuePendingNotification, isBatching, openInlineBatch } from './batch'
+import { _disposed, _runHeld, closeInlineBatch, enqueuePendingNotification, isBatching, openInlineBatch } from './batch'
 import { _notifyTraceListeners, isTracing } from './debug'
 import { _captureCallerLocation, _rdDirect, _rdRecordFire, _rdRegister } from './reactive-devtools'
 import { _recordSignalWrite } from './reactive-trace'
@@ -168,10 +168,33 @@ function _set(this: SignalFn<unknown>, newValue: unknown) {
   // No-subscriber fast path: with nothing to notify there is no cascade to
   // drain, and while the batch depth is 0 the pending queues are provably empty, so
   // the whole batch window is skipped. Dominant shape for write-only signals.
-  const _d1 = this._d1
-  const _d = this._d
-  const _s1 = this._s1
-  const _s = this._s
+  deliver(this)
+}
+
+function _update(this: SignalFn<unknown>, fn: (current: unknown) => unknown) {
+  if (process.env.NODE_ENV !== 'production' && this == null) _detached('update')
+  _set.call(this, fn(this._v))
+}
+
+function _trigger(this: SignalFn<unknown>) {
+  if (process.env.NODE_ENV !== 'production' && this == null) _detached('trigger')
+  if (process.env.NODE_ENV !== 'production') _rdRecordFire(this)
+  // The SAME batch-aware notify as `_set`, minus the value write and the
+  // `Object.is` gate. Deliberately DUPLICATED rather than extracted: `_set`'s
+  // inline dispatch is perf-tuned and must stay byte-identical — wrapping it in
+  // a call would tax the hottest write path for a rare escape hatch's benefit.
+  deliver(this)
+}
+
+/**
+ * Deliver a change of `self` (a write or `trigger()`) to its direct updaters and
+ * tracked subscribers. One body for both: they were two identical copies.
+ */
+function deliver(self: SignalFn<unknown>): void {
+  const _d1 = self._d1
+  const _d = self._d
+  const _s1 = self._s1
+  const _s = self._s
   if (_d1 === null && _d === null && _s1 === null && _s === null) return
   // Short-circuit when already inside a batch so we don't wrap redundantly.
   if (isBatching()) {
@@ -194,10 +217,11 @@ function _set(this: SignalFn<unknown>, newValue: unknown) {
     // Cascade writes from a dispatched callback see `isBatching() === true` and
     // are drained by `closeInlineBatch` with the same two-tier flush.
     openInlineBatch()
+    // What runs in place here runs through `_runHeld` (no tracking frame, a
+    // throw held).
     try {
-      if (_d1) {
-        _d1()
-      } else if (_d) notifyDirect(_d)
+      if (_d1) _runHeld(_d1)
+      else if (_d) notifyDirect(_d)
       // `_s1` replaces the former `_s.size === 1` special case, which had to
       // materialise a Set iterator (`_s.values().next().value`) on every write
       // to reach the sole subscriber — two throwaway objects on the hottest
@@ -210,57 +234,7 @@ function _set(this: SignalFn<unknown>, newValue: unknown) {
         // and it applies the Set path's cap-iteration rule (a listener added
         // or removed by the first callback is not fired or is skipped now).
         if (_s === null) {
-          _s1()
-        } else {
-          enqueuePendingNotification(_s1)
-          enqueuePendingNotification(_s as () => void)
-        }
-      } else if (_s) notifySubscribers(_s as Set<() => void>)
-    } finally {
-      closeInlineBatch()
-    }
-  }
-}
-
-function _update(this: SignalFn<unknown>, fn: (current: unknown) => unknown) {
-  if (process.env.NODE_ENV !== 'production' && this == null) _detached('update')
-  _set.call(this, fn(this._v))
-}
-
-function _trigger(this: SignalFn<unknown>) {
-  if (process.env.NODE_ENV !== 'production' && this == null) _detached('trigger')
-  if (process.env.NODE_ENV !== 'production') _rdRecordFire(this)
-  // The SAME batch-aware notify as `_set`, minus the value write and the
-  // `Object.is` gate. Deliberately DUPLICATED rather than extracted: `_set`'s
-  // inline dispatch is perf-tuned and must stay byte-identical — wrapping it in
-  // a call would tax the hottest write path for a rare escape hatch's benefit.
-  const _d1 = this._d1
-  const _d = this._d
-  const _s1 = this._s1
-  const _s = this._s
-  if (_d1 === null && _d === null && _s1 === null && _s === null) return
-  if (isBatching()) {
-    if (_d1) enqueuePendingNotification(_d1)
-    else if (_d) notifyDirect(_d)
-    if (_s1) {
-      enqueuePendingNotification(_s1)
-      if (_s) enqueuePendingNotification(_s as () => void)
-    } else if (_s) notifySubscribers(_s as Set<() => void>)
-  } else {
-    openInlineBatch()
-    try {
-      if (_d1) {
-        _d1()
-      } else if (_d) notifyDirect(_d)
-      if (_s1) {
-        // ONE inline subscriber dispatches directly (the historical fast path).
-        // TWO route through the pending queues exactly as a promoted Set does:
-        // the two-tier drain orders a `{ equals }` computed's refresh BEFORE an
-        // effect that reads it, which a direct pair of calls cannot promise,
-        // and it applies the Set path's cap-iteration rule (a listener added
-        // or removed by the first callback is not fired or is skipped now).
-        if (_s === null) {
-          _s1()
+          _runHeld(_s1)
         } else {
           enqueuePendingNotification(_s1)
           enqueuePendingNotification(_s as () => void)
@@ -278,6 +252,9 @@ function _subscribe(this: SignalFn<unknown>, listener: () => void): () => void {
   const self = this
   // Promotion-aware disposer (mirrors `_directFn`): a 2nd subscriber may have
   // migrated `listener` out of the inline slot into `_s` before this runs.
+  // A listener's error is user code's, never a doomed render's: it is not
+  // dropped when a teardown unsubscribes it (nor would per-function identity
+  // tell which of its subscriptions was removed).
   return () => removeSubscriber(self, listener)
 }
 
@@ -419,37 +396,30 @@ export function _resumeSoleSubscriber<T>(
  * auth) bound by churning components accumulated one permanent dead slot per
  * ever-mounted binding — an app-lifetime leak.
  */
-function _directFn(this: SignalFn<unknown>, updater: () => void): () => void {
+export function _directFn(this: SignalFn<unknown>, updater: () => void): () => void {
   // Dev: store an instrumented wrapper so the updater is a reactive-graph node
   // whose notifications count as fires (see `_rdDirect`). Folds away in prod.
   if (process.env.NODE_ENV !== 'production') updater = _rdDirect(updater)
-  // Tier 1: empty signal → inline-slot the single subscriber.
-  if (this._d1 === null && this._d === null) {
-    this._d1 = updater
-    const self = this
-    return () => {
-      // Disposer must defend against PROMOTION: if a 2nd subscriber
-      // arrived BEFORE this dispose runs, `_d1` was migrated into
-      // `_d` Set and `_d1` is null. Check both tiers so the original
-      // first-subscriber is removed regardless of which tier it now
-      // lives in.
-      if (self._d1 === updater) self._d1 = null
-      else if (self._d) self._d.delete(updater)
+  // Tier 1: empty → inline-slot the single subscriber (no Set allocation).
+  // Tier 2: ≥1 subscriber already present — promote the inline slot into the
+  // Set once (no demotion), then add.
+  if (this._d1 === null && this._d === null) this._d1 = updater
+  else {
+    if (this._d === null) {
+      this._d = new Set()
+      this._d.add(this._d1 as () => void)
+      this._d1 = null
     }
+    this._d.add(updater)
   }
-  // Tier 2: ≥1 subscriber already present. If only `_d1` is set,
-  // promote it into a fresh Set before adding the new entry.
-  if (this._d === null) {
-    const first = this._d1!
-    this._d = new Set()
-    this._d.add(first)
-    this._d1 = null
-  }
-  const set = this._d
-  set.add(updater)
-
+  const self = this
+  // One promotion-aware disposer for both tiers: a 2nd subscriber may have
+  // migrated `_d1` into the Set before this runs, and once the Set exists
+  // `_d1` stays null, so the Set branch is taken exactly when it holds it.
   return () => {
-    set.delete(updater)
+    _disposed(updater)
+    if (self._d1 === updater) self._d1 = null
+    else if (self._d) self._d.delete(updater)
   }
 }
 

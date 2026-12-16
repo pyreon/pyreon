@@ -7,6 +7,7 @@ import {
   _rdRegisterBinding,
   _rdTagHandle,
 } from './reactive-devtools'
+import { _disposed } from './batch'
 import { _currentScope, _ownerScope } from './scope'
 import {
   exactDeps,
@@ -14,8 +15,10 @@ import {
   removeSubscriber,
   runCollect,
   runVerify,
+  runUntracked,
   setInnerEffectCollector,
   type SubscriberHost,
+  _t,
 } from './tracking'
 
 // Dev-time counter sink — see packages/internals/perf-harness for contract.
@@ -187,12 +190,20 @@ function _defaultErrorHandler(err: unknown): void {
 let _userErrorHandler: ((err: unknown) => void) | undefined
 
 export const _errorHandler: (err: unknown) => void = (err) => {
+  // With no tracking frame: a handler that reads a signal (an error-state
+  // signal, a logger's config) must not link that read to the run that failed
+  // or to whoever was reading the failing computed.
+  // (No `finally`: a handler that throws leaves through a run whose own
+  // `finally` restores the frame it found.)
+  const frame = _t.e
+  _t.e = null
   // 1. User-set or default direct handler.
   ;(_userErrorHandler ?? _defaultErrorHandler)(err)
   // 2. Global telemetry bridge (installed by @pyreon/core's
   //    registerErrorHandler). Forwards effect errors into reportError so
   //    Sentry/Datadog wiring captures them alongside component errors.
   _errorBridge.__pyreon_report_error__?.(err, 'effect')
+  _t.e = frame
 }
 
 export function setErrorHandler(fn: (err: unknown) => void): void {
@@ -409,7 +420,9 @@ export function effect(
 
   const e: Effect = {
     dispose() {
-      runCleanup()
+      // The teardown is not the disposer's code: its reads link to nobody.
+      // (`runCleanup` reports what throws; it does not throw.)
+      runUntracked(runCleanup)
       disposed = true
       cleanupLocalDeps(deps, run)
     },
@@ -627,6 +640,12 @@ export function _bind(fn: () => void): () => void {
   const collected = deps
   try {
     runCollect(run, collected, fn)
+  } catch (err) {
+    // Nobody gets a disposer for a binding whose first run threw: unsubscribe
+    // it now, or it stays linked and re-runs on every write as an orphan.
+    disposed = true
+    cleanupLocalDeps(collected, run)
+    throw err
   } finally {
     deps = exactDeps(collected)
     if (process.env.NODE_ENV !== 'production') _rdCloseBindingFrame()
@@ -646,6 +665,7 @@ export function _bind(fn: () => void): () => void {
   const dispose = () => {
     if (disposed) return
     disposed = true
+    _disposed(run)
     if (deps.length === 1) {
       removeSubscriber(deps[0] as SubscriberHost, run)
       deps.pop()
@@ -752,14 +772,21 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
   // it open to collect later, unrelated writes. The try/finally sits in the
   // dev branch only: Bun's minifier keeps an emptied `finally {}`, so a shared
   // body would change the production output, which stays the bare `run()`.
-  if (process.env.NODE_ENV !== 'production') {
-    _rdOpenBindingFrame(run)
-    try {
-      run()
-    } finally {
-      _rdCloseBindingFrame()
-    }
-  } else run()
+  try {
+    if (process.env.NODE_ENV !== 'production') {
+      _rdOpenBindingFrame(run)
+      try {
+        run()
+      } finally {
+        _rdCloseBindingFrame()
+      }
+    } else run()
+  } catch (err) {
+    // As `_bind`: a first run that threw leaves no subscribed orphan behind.
+    disposed = true
+    cleanupLocalDeps(deps, run)
+    throw err
+  }
 
   // Dead binding (see `_noopDispose`): no dependency was
   // tracked on the first run, so no signal can ever schedule `run` again.
@@ -773,6 +800,7 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
   const dispose = () => {
     if (disposed) return
     disposed = true
+    _disposed(run)
     if (deps.length === 1) {
       removeSubscriber(deps[0] as SubscriberHost, run)
       deps.pop()

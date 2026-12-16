@@ -54,6 +54,7 @@ import {
   _captureRun,
   _frameReads,
   _releaseRun,
+  _ot,
 } from '@pyreon/reactivity/internal'
 import { setupDelegation } from './delegate'
 import { guardTeardown, releaseRef } from './teardown'
@@ -1192,7 +1193,7 @@ export function createPolyTextCore(
       const myGen = ++applyGen
       if (isPolyTextish(v)) {
         if (mode === 'sub') {
-          runUntracked(subCleanup)
+          _ot(subCleanup)
           subCleanup = noop
           // Restore the text node at the marker's LIVE position.
           const p = marker!.parentNode ?? parentAtSetup
@@ -1218,7 +1219,7 @@ export function createPolyTextCore(
         // cannot run the same cleanup a second time.
         const previous = subCleanup
         subCleanup = noop
-        runUntracked(previous)
+        _ot(previous)
       }
       const liveParent = marker!.parentNode ?? parentAtSetup
       // `mountOwned`: this mount can run at SETUP time (a signal that ALREADY

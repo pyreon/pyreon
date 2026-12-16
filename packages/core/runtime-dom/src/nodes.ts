@@ -10,6 +10,7 @@ import {
   _replayReads,
   _currentScope,
   _effectOwned,
+  _ot,
 } from '@pyreon/reactivity/internal'
 
 type MountFn = (child: VNodeChild, parent: Node, anchor: Node | null) => Cleanup
@@ -287,7 +288,7 @@ export function mountReactive(
     // Passed directly, not through a thunk: no closure per run.
     if (currentCleanup !== null) {
       _emitCleanup()
-      runUntracked(currentCleanup)
+      _ot(currentCleanup)
       currentCleanup = null
     }
     // Recorded only once the teardown has actually happened, so a throw from
@@ -1401,7 +1402,7 @@ export function mountFor<T>(
     // signal re-runs For, runCleanup() disposes ALL inner effects, and the
     // incremental update skips re-mount on key match — leaving the subtree's
     // inner effects gone forever. Locked by fanout-repro.test.tsx.
-    runUntracked(() => {
+    _ot(() => {
       // Hydration adoption — first run only (one-shot). On a 1:1 key match the
       // SSR rows are adopted in place; any mismatch clears the SSR block and
       // falls through to the normal dispatch (fresh render / fast clear) — the

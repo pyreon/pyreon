@@ -1,4 +1,5 @@
 import { reportError } from '@pyreon/core'
+import { _ud } from '@pyreon/reactivity/internal'
 
 /**
  * Run one teardown step that can reach USER code, passing it `arg`: a
@@ -13,7 +14,9 @@ import { reportError } from '@pyreon/core'
  */
 export function guardTeardown<A>(fn: (arg: A) => unknown, component: string | null, arg: A): void {
   try {
-    fn(arg)
+    // User code, at owner-teardown depth 0: what it disposes is not removed by
+    // the owner being torn down, so an error that watcher holds is reported.
+    _ud(fn, arg)
   } catch (err) {
     // Two literal messages, so `diagnose` (ERROR_PATTERNS) can match each.
     if (component === null) console.error('[Pyreon] Error in ref callback:', err)

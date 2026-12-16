@@ -21,6 +21,9 @@
 //
 // Cascade-graph invariants are fuzzed in `tests/batch.test.ts`.
 
+import { _errorHandler } from './effect'
+import { _t, runUntracked } from './tracking'
+
 /**
  * Batch / drain state as fields of one `const` object, not module-level `let`s:
  * V8 pays a context load plus a TDZ hole check per access to a module `let` and
@@ -40,12 +43,15 @@ interface BatchState {
   r: boolean
   /** Current inline recursion depth of `propagateLazyDirty`. */
   c: number
+  /** Depth of owner teardowns running now (see `_ot`). */
+  o: number
 }
 const _b: BatchState = {
   d: 0,
   g: 1,
   r: false,
   c: 0,
+  o: 0,
 }
 
 // Tier-1 entries clear their flag BEFORE running (the array analogue of
@@ -222,14 +228,134 @@ export function batch(fn: () => void): void {
   try {
     fn()
   } finally {
-    _b.d--
-    if (_b.d === 0 && (recomputeQueue.length > 0 || curEffects.length > 0)) {
-      // Keep batching active during the flush so cascade notifications enqueue
-      // (and dedup) into the same queues instead of firing inline.
-      _b.d = 1
+    closeInlineBatch()
+  }
+}
+
+/**
+ * Errors the current window holds, each with the watcher that threw:
+ * `[error, watcher, error, watcher, …]`. A throw from a queued binding, a raw
+ * listener or a callback run in place does not end the flush: it is held here,
+ * the rest of the work runs, and the outermost close reports them (the first
+ * is rethrown to the writer, later ones go to the error handler).
+ */
+const _held: unknown[] = []
+
+/**
+ * @internal Run `fn` in place (a write's sole subscriber or direct updater):
+ * with no tracking frame (a write made while a run or a computed evaluates must
+ * not link `fn`'s reads to it), and a throw is held like a queued one's.
+ */
+export function _runHeld(fn: () => void): void {
+  try {
+    runUntracked(fn)
+  } catch (err) {
+    hold(err, fn)
+  }
+}
+
+/** The outermost window closes: drain, then report what was held. */
+/**
+ * Hold `err` thrown by watcher `w`: one error per watcher per flush, its first
+ * (a binding that writes what it reads and throws re-runs until MAX_PASSES,
+ * but reports once).
+ */
+function hold(err: unknown, w: unknown): void {
+  if (!_held.includes(w)) _held.push(err, w)
+}
+
+function settle(): void {
+  if (recomputeQueue.length > 0 || curEffects.length > 0) {
+    // Keep batching active during the flush so cascade notifications enqueue
+    // (and dedup) into the same queues instead of firing inline.
+    _b.d = 1
+    // A drain that throws (a throwing `equals`) still reports what this flush
+    // held, here and now: never at a later, unrelated write (or request).
+    try {
       drainQueuesLocked()
+    } catch (err) {
+      hold(err, settle)
     }
   }
+  if (_held.length) {
+    const held = _held.splice(0)
+    let first = -1
+    try {
+      for (let i = 0; i < held.length; i += 2) {
+        if (held[i + 1] !== _held) {
+          if (first < 0) first = i
+          else _errorHandler(held[i])
+        } else if (process.env.NODE_ENV !== 'production') {
+          // Dropped: its boundary removed the watcher in this flush.
+          // oxlint-disable-next-line no-console
+          console.warn(
+            '[Pyreon] An error from a binding was not reported: its boundary removed it in the same update (it ran once more on the value that removes it, e.g. `user()!.email` inside `<Show when={user() !== null}>`). Guard the read (`user()?.email`) if the error is not that. The error:',
+            held[i],
+          )
+        }
+      }
+    } finally {
+      // A throwing error handler does not lose the first error.
+      // oxlint-disable-next-line no-unsafe-finally
+      if (first >= 0) throw held[first]
+    }
+  }
+}
+
+/**
+ * @internal Run an owner's teardown of what it mounted (a `<Show>` arm, a
+ * compiled conditional's branch, a list's rows), untracked. A watcher disposed
+ * in here was removed by its OWNER, which is running now: if that watcher threw
+ * earlier in the same flush, its error is dropped. It ran on a value its owner
+ * was about to remove it for (`user()!.email` just before the `<Show>` on
+ * `user() !== null` that unmounts it); with the owner done, nothing is wrong.
+ */
+/**
+ * @internal Set the owner-teardown depth, returning the previous one. User
+ * cleanup code (`onUnmount`, a ref release, `onCleanup`, an effect's cleanup)
+ * runs with it at 0 and restores it in a `finally`: only what the FRAMEWORK
+ * disposes in a teardown counts as removed by its owner, never what user code
+ * disposes there (a root it stops, a subscription it drops).
+ */
+export function _od(d: number): number {
+  const prev = _b.o
+  _b.o = d
+  return prev
+}
+
+/** @internal Run user teardown code `fn(arg)` at owner-teardown depth 0 (see `_od`). */
+export function _ud<A>(fn: (arg: A) => unknown, arg: A): void {
+  const depth = _b.o
+  _b.o = 0
+  try {
+    fn(arg)
+  } finally {
+    _b.o = depth
+  }
+}
+
+export function _ot<T>(fn: () => T): T {
+  // The absolute value, restored in a `finally` (never `++`/`--`): a throw
+  // anywhere inside cannot leave the depth changed.
+  const depth = _b.o
+  _b.o = depth + 1
+  try {
+    return runUntracked(fn)
+  } finally {
+    _b.o = depth
+  }
+}
+
+/**
+ * @internal A watcher (render binding, `_bind`, direct updater, listener) is
+ * being disposed. Inside an owner teardown, drop an error it is holding.
+ * Outside one (it disposed itself, user code stopped its scope, a sibling
+ * removed it) its error is reported as usual.
+ */
+export function _disposed(w: unknown): void {
+  // (`hold` keeps one entry per watcher, so its first index is its only one.)
+  const i = _b.o ? _held.indexOf(w) : -1
+  if (i > 0) _held[i] = _held
 }
 
 /**
@@ -247,11 +373,7 @@ export function openInlineBatch(): void {
 
 /** @internal Pair of {@link openInlineBatch}. Drains cascades, resets depth. */
 export function closeInlineBatch(): void {
-  _b.d--
-  if (_b.d === 0 && (recomputeQueue.length > 0 || curEffects.length > 0)) {
-    _b.d = 1
-    drainQueuesLocked()
-  }
+  if (--_b.d === 0) settle()
 }
 
 /**
@@ -297,11 +419,21 @@ function clearQueue(q: unknown[]): void {
 function runEffectPass(): void {
   _b.g++
   const cur = curEffects
-  for (let i = 0; i < cur.length; i++) {
-    const fn = cur[i]!
-    fn._eq = EQ.Idle // consumed from curEffects — a re-enqueue now routes via _vg
-    fn._vg = _b.g // mark visited this pass
-    fn()
+  let at = 0
+  // One try per pass, re-entered after a throw: the entry that threw is held
+  // with its error and the pass goes on with the next one.
+  for (;;) {
+    try {
+      for (; at < cur.length; at++) {
+        const fn = cur[at]!
+        fn._eq = EQ.Idle // consumed from curEffects — a re-enqueue now routes via _vg
+        fn._vg = _b.g // mark visited this pass
+        fn()
+      }
+      break
+    } catch (err) {
+      hold(err, cur[at++])
+    }
   }
   // A single-effect pass (the dominant shape: one write, one effect) empties
   // with `pop()`, which keeps the backing store; see `clearQueue`.
@@ -333,6 +465,10 @@ function runEffectPass(): void {
  * `_b.d` to 0 in its `finally` regardless of outcome.
  */
 function drainQueuesLocked(): void {
+  // Every run, listener and tier-1 refresh dispatched from here is top-level:
+  // none of them links its reads to whatever was tracking when the write came.
+  const frame = _t.e
+  _t.e = null
   try {
     // Outer loop alternates tier-1 and tier-2 until both queues are empty: an
     // effect can write a signal whose subscribers include `{ equals }` notifies,
@@ -432,6 +568,7 @@ function drainQueuesLocked(): void {
     // visited" and silently skip its run.
     _b.g++
     _b.d = 0
+    _t.e = frame
   }
 }
 
@@ -667,6 +804,8 @@ export function enqueuePendingNotification(notify: () => void): void {
     }
   } else if (q._eq !== EQ.Cur) {
     // Fresh effect: `_vg` 0/undefined never equals the monotonic `_b.g`.
+    // (A frozen listener cannot take the flag: the write throws here, before
+    // the push, so nothing is left queued.)
     q._eq = EQ.Cur
     curEffects.push(q)
   }
