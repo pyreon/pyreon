@@ -36,6 +36,7 @@ import {
   replaceSetCookie,
   serializeCookie,
 } from './utils/signed-cookie'
+import { visitorRequest } from './visitor-request'
 
 /** The preview cookie name. `createISRHandler` bypasses its cache when present. */
 export const PREVIEW_COOKIE = '__pyreon_preview'
@@ -214,10 +215,13 @@ export function isPreview(
   source: Request | MiddlewareContext | { request?: Request | undefined } | undefined,
 ): boolean {
   if (!source) return false
-  if (source instanceof Request) return previewRequests.has(source)
+  if (source instanceof Request) return previewRequests.has(visitorRequest(source))
   if ('locals' in source) return source.locals[PREVIEW_LOCAL] === true
   const requestIn: unknown = (source as Record<symbol, unknown>)[Symbol.for('pyreon.loaderRequestIn')]
   if (typeof requestIn === 'function') return (requestIn as RequestIn)(previewRequests)
 
-  return source.request ? previewRequests.has(source.request) : false
+  // A Request the framework built for this visitor (a data request's page
+  // request, a form action's re-render) resolves to the one the middleware
+  // verified (#5173).
+  return source.request ? previewRequests.has(visitorRequest(source.request)) : false
 }

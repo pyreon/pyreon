@@ -45,6 +45,7 @@ import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { provideRequestLocals } from '@pyreon/server'
 import { _logSafe } from '@pyreon/server/internal'
 import { runWithRequestContext } from '@pyreon/runtime-server'
+import { _linkVisitorRequest } from './visitor-request'
 
 const DATA_PREFIX = '/_pyreon/data'
 
@@ -276,8 +277,12 @@ function dataUrlPage(url: URL, base: string): URL | null | undefined {
 function pageRequest(req: Request, path: string): Request {
   const endpoint = new URL(req.url)
   const base = endpoint.pathname.endsWith(DATA_PREFIX) ? endpoint.pathname.slice(0, -DATA_PREFIX.length) : ''
+  const page = new Request(new URL(base + path, endpoint.origin), { method: req.method, headers: req.headers, signal: req.signal })
+  // The same visitor: state the middleware keyed by `req` (the session, the
+  // verified preview mark) is found from `page` too (#5173).
+  _linkVisitorRequest(page, req)
 
-  return new Request(new URL(base + path, endpoint.origin), { method: req.method, headers: req.headers, signal: req.signal })
+  return page
 }
 
 /** An answer of this endpoint: JSON, never cacheable (per-request data). */
@@ -290,15 +295,34 @@ export function createDataEndpointMiddleware(routes: RouteRecord[]): Middleware 
     if (ctx.req.method !== 'GET' && ctx.req.method !== 'HEAD') {
       return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD', 'Cache-Control': 'no-store' } })
     }
+    const res = withMiddlewareHeaders(await answerDataRequest(routes, ctx), ctx.headers)
     // HEAD: the GET answer's status and headers, no body.
     if (ctx.req.method === 'HEAD') {
-      const res = await answerDataRequest(routes, ctx)
       void res.body?.cancel().catch(() => {})
       return new Response(null, { status: res.status, headers: res.headers })
     }
 
-    return answerDataRequest(routes, ctx)
+    return res
   }
+}
+
+/**
+ * The headers middleware set for this request, on the endpoint's answer, as
+ * a full page load of the page sends them: a session the middleware rotated
+ * or a server loader wrote (`Set-Cookie`) reaches the visitor on a client
+ * navigation too (#5173). The answer's own `Content-Type` (JSON) and
+ * `Cache-Control` (`no-store`: per-request data) win.
+ */
+function withMiddlewareHeaders(res: Response, headers: Headers): Response {
+  for (const [name, value] of headers) {
+    // Lower-cased here: not every `Headers` implementation iterates names lower-cased.
+    const key = name.toLowerCase()
+    if (key === 'content-type' || key === 'cache-control' || key === 'set-cookie') continue
+    res.headers.set(key, value)
+  }
+  for (const cookie of headers.getSetCookie()) res.headers.append('set-cookie', cookie)
+
+  return res
 }
 
 async function answerDataRequest(routes: RouteRecord[], ctx: MiddlewareContext): Promise<Response> {
