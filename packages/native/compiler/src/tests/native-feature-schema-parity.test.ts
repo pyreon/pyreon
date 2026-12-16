@@ -21,13 +21,13 @@ import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
 import { transform } from './first-party-plugins'
+import { kotlinSchemaRuntime } from './schema-native-harness'
 import { resolveJava } from '../../../runtime-kotlin/scripts/java-runtime'
 
 /** The `java` that runs jars here (never a bare `java` — see `resolveJava`). */
 const JAVA = resolveJava() ?? 'java'
 
 const SWIFT_SCHEMA = join(__dirname, '../../../runtime-swift/Sources/PyreonRuntime/PyreonSchema.swift')
-const KOTLIN_SCHEMA = join(__dirname, '../../../runtime-kotlin/src/main/kotlin/com/pyreon/runtime/PyreonSchema.kt')
 
 const DECL = `import { defineFeature } from '@pyreon/feature'
 import { z } from 'zod'
@@ -121,25 +121,6 @@ function emitted(target: 'swift' | 'kotlin'): string {
     .join('\n')
 }
 
-/**
- * The shipped `PyreonSchema.kt` minus its kotlinx-serialization half. The file also holds `pyreonSchemaInput` /
- * `pyreonSchemaValue` (typed value → plain map, through `Json.encodeToString`), which need kotlinx on the classpath; a
- * schema's own `safeParse` does not. Only those two functions and the two imports go — the error and result types, which
- * are what the emitted struct is checked against, stay VERBATIM.
- */
-function kotlinSchemaRuntime(): string {
-  const src = readFileSync(KOTLIN_SCHEMA, 'utf8')
-  const stripped = src
-    .replace(/^import kotlinx\.serialization\.[^\n]*\n/gm, '')
-    .replace(/inline fun <reified T> pyreonSchemaInput[\s\S]*?\n}\n/, '')
-    .replace(/inline fun <reified T> pyreonSchemaValue[^\n]*\n[^\n]*\n/, '')
-  if (/^import kotlinx|Json\.encodeToString/m.test(stripped)) throw new Error('kotlinSchemaRuntime: a kotlinx reference survived the strip')
-  if (!stripped.includes('sealed class PyreonSchemaError') || !stripped.includes('data class PyreonParseResult')) {
-    throw new Error('kotlinSchemaRuntime: the strip removed the types the parity check needs')
-  }
-  return stripped
-}
-
 function withTempDir<T>(prefix: string, fn: (dir: string) => T): T {
   const dir = mkdtempSync(join(tmpdir(), prefix))
   try {
@@ -192,7 +173,7 @@ func verdict(_ r: Result<PyreonZodSchema_Todo_schema, PyreonSchemaError>) -> Str
     case .success: return "ok"
     case .failure(let e):
         switch e {
-        case .missingOrWrongType(let field, _): return "fail:" + field
+        case .missing(let field, _, _), .wrongType(let field, _): return "fail:" + field
         case .constraintViolation(let field, _): return "fail:" + field
         default: return "fail:?"
         }
@@ -232,7 +213,8 @@ ${emitted('kotlin')}
 fun verdict(r: Result<PyreonZodSchema_Todo_schema>): String {
     val e = r.exceptionOrNull() ?: return "ok"
     return when (e) {
-        is PyreonSchemaError.MissingOrWrongType -> "fail:" + e.field
+        is PyreonSchemaError.Missing -> "fail:" + e.field
+        is PyreonSchemaError.WrongType -> "fail:" + e.field
         is PyreonSchemaError.ConstraintViolation -> "fail:" + e.field
         else -> "fail:?"
     }

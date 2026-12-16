@@ -1,5 +1,15 @@
 # @pyreon/charts
 
+## 0.57.0
+
+### Patch Changes
+
+- Updated dependencies [[`8bf9d50`](https://github.com/pyreon/pyreon/commit/8bf9d5031cfc09e0469ddb519db10a683b38b552), [`07a4e3e`](https://github.com/pyreon/pyreon/commit/07a4e3e84df442f201a55f11484b943b9cdd15e7), [`26cdee8`](https://github.com/pyreon/pyreon/commit/26cdee8544127fd5d0e0db8a13c8030807a5d335), [`4392a2f`](https://github.com/pyreon/pyreon/commit/4392a2f0b58838c20db83b9cce5f1e6610252b07), [`737de98`](https://github.com/pyreon/pyreon/commit/737de98f8041a6c8b68bf919a5fff31b29e6ccca)]:
+  - @pyreon/core@0.57.0
+  - @pyreon/reactivity@0.57.0
+  - @pyreon/native-compiler@0.57.0
+  - @pyreon/primitives@0.57.0
+
 ## 0.56.0
 
 ### Patch Changes

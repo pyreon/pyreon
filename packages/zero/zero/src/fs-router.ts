@@ -96,6 +96,7 @@ const ROUTE_EXPORT_NAMES = [
   'getStaticPaths',
   'revalidate',
   'og',
+  'validateSearch',
 ] as const
 
 type RouteExportName = (typeof ROUTE_EXPORT_NAMES)[number]
@@ -212,6 +213,8 @@ export function detectRouteExports(source: string, filename = 'route.tsx'): Rout
     hasGetStaticPaths: found.has('getStaticPaths'),
     hasRevalidate: found.has('revalidate'),
     hasOg: found.has('og'),
+    hasValidateSearch: found.has('validateSearch'),
+    ...defaultOnlyValidateSearch(found.has('validateSearch'), hasDefault, source, filename, lang),
     readsRequestAuth: READS_REQUEST_AUTH_RE.test(source),
     ...(metaLiteral !== undefined ? { metaLiteral } : {}),
     ...(renderModeLiteral !== undefined ? { renderModeLiteral } : {}),
@@ -234,6 +237,51 @@ function readRouteRevalidate(source: string, filename: string, lang: 'ts' | 'tsx
   } catch {
     return { status: 'not-literal' }
   }
+}
+
+/** `{ validateSearchInDefault: true }` when `validateSearch` is given only inside the default export. */
+function defaultOnlyValidateSearch(
+  named: boolean,
+  hasDefault: boolean,
+  source: string,
+  filename: string,
+  lang: 'ts' | 'tsx' | 'jsx',
+): { validateSearchInDefault?: true } {
+  return !named && hasDefault && validateSearchInDefault(source, filename, lang) ? { validateSearchInDefault: true } : {}
+}
+
+/**
+ * `validateSearch` as a property of the default export (`export default
+ * definePage({ validateSearch })`) — a shape the router never reads, and the
+ * split cannot take out of the page expression. Only parsed when the word
+ * appears and no named export was found.
+ */
+function validateSearchInDefault(source: string, filename: string, lang: 'ts' | 'tsx' | 'jsx'): boolean {
+  if (!source.includes('validateSearch')) return false
+  let body: AstNode[]
+  try {
+    body = parseSync(filename, source, { sourceType: 'module', lang }).program.body as unknown as AstNode[]
+  } catch {
+    return false
+  }
+  const def = body.find((s) => s.type === 'ExportDefaultDeclaration')
+  if (!def) return false
+  const stack: unknown[] = [def.declaration]
+  while (stack.length > 0) {
+    const n = stack.pop()
+    if (n === null || typeof n !== 'object') continue
+    if (Array.isArray(n)) {
+      for (const x of n) stack.push(x)
+      continue
+    }
+    const o = n as AstNode
+    if (o.type === 'Property' && !o.computed && (o.key as AstNode).type === 'Identifier' && (o.key as AstNode).name === 'validateSearch') {
+      return true
+    }
+    for (const k in o) if (k !== 'type' && k !== 'start' && k !== 'end') stack.push(o[k])
+  }
+
+  return false
 }
 
 /**
@@ -697,9 +745,30 @@ export function generateRouteModuleFromRoutes(
   const emitServerLoaders = options?.serverLoaders ?? false
   const emitHmrIds = options?.hmrIds ?? true
 
+  // A route module's top-level code is startup code even when the first
+  // request that reaches the route is what loads it (a guard or loader runs
+  // BEFORE the lazy component, and on Node a module first imported during a
+  // request evaluates in that request's async context). So in the SERVER
+  // graph every dynamic import of a route module loads outside the request
+  // (`__PYREON_LOAD_OUTSIDE_REQUEST__`, published by @pyreon/runtime-server),
+  // while the guard / loader CALL stays in it. The import stays a literal
+  // `import("…")`, so chunking is unchanged; the client graph emits the plain
+  // import (no bytes).
+  let needsLoadOutside = false
+  const dynImport = (fullPath: string): string => {
+    if (!emitServerLoaders) return `import(${jsStringLiteral(fullPath)})`
+    needsLoadOutside = true
+
+    return `__pyreonLoadOutside(() => import(${jsStringLiteral(fullPath)}))`
+  }
+
   // Track whether we need lazy() at all (omitted in static-only mode and
   // when there are no routes that use it).
   let needsLazyImport = false
+  // Set when a lazy page exports `validateSearch` (`lazyValidateSearch`).
+  let needsLazyValidateSearch = false
+  // Set when a client record fetches server-loader data (`serverData()`).
+  let needsServerData = false
 
   function nextImport(filePath: string, exportName = 'default'): string {
     const name = `_${importCounter++}`
@@ -743,7 +812,7 @@ export function generateRouteModuleFromRoutes(
     const optsStr = opts.length > 0 ? `, { ${opts.join(', ')} }` : ''
     // jsStringLiteral for safe-embed — matches the `hmrId` line above.
     imports.push(
-      `const ${name} = lazy(${loaderExpr ?? `() => import(${jsStringLiteral(fullPath)})`}${optsStr})`,
+      `const ${name} = lazy(${loaderExpr ?? `() => ${dynImport(fullPath)}`}${optsStr})`,
     )
 
     return name
@@ -834,12 +903,16 @@ export function generateRouteModuleFromRoutes(
     const props: string[] = [`${indent}  path: ${JSON.stringify(page.urlPath)}`]
     const hasMeta = hasAnyMetaExport(exp)
     warnNonLiteralRenderMode(page.filePath, exp)
+    // The route module's namespace when this record imports it STATICALLY
+    // anyway (static mode, or the non-literal-meta fallback).
+    let eagerMod: string | undefined
 
     if (useStaticOnly) {
       // SSG / static mode: bundle everything synchronously, no lazy().
       if (hasMeta) {
         // Single namespace import covers component AND metadata.
         const mod = nextModuleImport(page.filePath)
+        eagerMod = mod
         props.push(`${indent}  component: ${mod}.default`)
         if (exp.hasLoader) props.push(`${indent}  loader: ${mod}.loader`)
         if (exp.hasGuard) props.push(`${indent}  beforeEnter: ${mod}.guard`)
@@ -930,10 +1003,10 @@ export function generateRouteModuleFromRoutes(
           modLoader = `_ml${n}`
           imports.push(`let ${modCell}, ${modCell}_pending = 0`)
           imports.push(
-            `const ${modLoader} = () => import(${jsStringLiteral(fullPath)}).then((m) => (${modCell} = m))`,
+            `const ${modLoader} = () => ${dynImport(fullPath)}.then((m) => (${modCell} = m))`,
           )
         }
-        const dyn = modLoader ? `${modLoader}()` : `import(${jsStringLiteral(fullPath)})`
+        const dyn = modLoader ? `${modLoader}()` : dynImport(fullPath)
         const comp = nextLazy(page.filePath, loadingName, errorName, modLoader)
         props.push(`${indent}  component: ${comp}`)
         if (exp.hasLoader) {
@@ -966,7 +1039,7 @@ export function generateRouteModuleFromRoutes(
           // whole route module into the main chunk — the route lost code
           // splitting and every fresh build printed INEFFECTIVE_DYNAMIC_IMPORT.
           props.push(
-            `${indent}  getStaticPaths: (...args) => import(${jsStringLiteral(fullPath)}).then((m) => m.getStaticPaths(...args))`,
+            `${indent}  getStaticPaths: (...args) => ${dynImport(fullPath)}.then((m) => m.getStaticPaths(...args))`,
           )
         }
         emitInlineMeta(exp, props, indent)
@@ -975,7 +1048,7 @@ export function generateRouteModuleFromRoutes(
           // thunk through `lazy()` so the router resolves it like any
           // other lazy component when an error fires.
           const errorRef = exp.hasError
-            ? `lazy(() => import(${jsStringLiteral(fullPath)}).then((m) => ({ default: m.error })))`
+            ? `lazy(() => ${dynImport(fullPath)}.then((m) => ({ default: m.error })))`
             : errorName
           if (exp.hasError) needsLazyImport = true
           props.push(`${indent}  errorComponent: ${errorRef}`)
@@ -985,6 +1058,7 @@ export function generateRouteModuleFromRoutes(
         // computed values, references to other declarations). Fall
         // back to the pessimistic single-namespace-import shape.
         const mod = nextModuleImport(page.filePath)
+        eagerMod = mod
         props.push(`${indent}  component: ${mod}.default`)
         if (exp.hasLoader) props.push(`${indent}  loader: ${mod}.loader`)
         if (exp.hasGuard) props.push(`${indent}  beforeEnter: ${mod}.guard`)
@@ -1017,6 +1091,23 @@ export function generateRouteModuleFromRoutes(
     addHydrateMeta(exp, props, `${indent}  `)
     addRevalidateMeta(exp, props, `${indent}  `, page.filePath)
 
+    // `validateSearch` (#5085): from the namespace this record already imports
+    // eagerly; else a LAZY resolver over the page's own dynamic import, which
+    // the router loads in the async part of a navigation (and in
+    // `preloadComponents` / `RouterView` / prefetch) before anything reads the
+    // validated search. The page keeps its own chunk and the entry gains only
+    // the resolver.
+    if (exp.hasValidateSearch) {
+      let ref: string
+      if (eagerMod) ref = `${eagerMod}.validateSearch`
+      else if (useStaticOnly) ref = nextImport(page.filePath, 'validateSearch')
+      else {
+        needsLazyValidateSearch = true
+        ref = `lazyValidateSearch(() => ${dynImport(`${routesDir}/${page.filePath}`)}.then((m) => m.validateSearch))`
+      }
+      props.push(`${indent}  validateSearch: ${ref}`)
+    }
+
     if (notFoundName) {
       props.push(`${indent}  notFoundComponent: ${notFoundName}`)
     }
@@ -1025,7 +1116,7 @@ export function generateRouteModuleFromRoutes(
     // server module graph (SSG sub-build + SSR bundle), as a lazy getter so
     // it never pulls the route module eagerly and never reaches the client.
     if (exp.hasOg && emitServerLoaders) {
-      props.push(`${indent}  og: () => import(${jsStringLiteral(`${routesDir}/${page.filePath}`)}).then((m) => m.og)`)
+      props.push(`${indent}  og: () => ${dynImport(`${routesDir}/${page.filePath}`)}.then((m) => m.og)`)
     }
 
     // Phase 5 — server loaders (uniform across every emission branch).
@@ -1034,6 +1125,12 @@ export function generateRouteModuleFromRoutes(
       if (emitServerLoaders) {
         const sMod = nextModuleImport(exp.serverLoaderFile)
         props.push(`${indent}  serverLoader: ${sMod}.serverLoader`)
+      } else {
+        // The client fetches it from the data endpoint through
+        // `serverData()`, a separate value: an app without server loaders
+        // never imports it (#5084).
+        needsServerData = true
+        props.push(`${indent}  serverData: __serverData`)
       }
     }
 
@@ -1092,6 +1189,13 @@ export function generateRouteModuleFromRoutes(
     addHydrateMeta(exp, props, indent)
     addRevalidateMeta(exp, props, indent, layout.filePath)
 
+    // A layout module is imported statically, so its `validateSearch` (which
+    // the router applies to every child, leaf-to-root) is a plain reference.
+    if (exp.hasValidateSearch) {
+      const ref = layoutMod ? `${layoutMod}.validateSearch` : nextImport(layout.filePath, 'validateSearch')
+      props.push(`${indent}validateSearch: ${ref}`)
+    }
+
     if (errorName) {
       props.push(`${indent}errorComponent: ${errorName}`)
     }
@@ -1136,8 +1240,23 @@ export function generateRouteModuleFromRoutes(
   const routeDefs = generateNode(tree, 0)
 
   const lines: string[] = []
-  if (needsLazyImport) lines.push(`import { lazy } from "@pyreon/router"`, '')
+  const routerImports = [
+    ...(needsLazyImport ? ['lazy'] : []),
+    ...(needsLazyValidateSearch ? ['lazyValidateSearch'] : []),
+    ...(needsServerData ? ['serverData'] : []),
+  ]
+  if (routerImports.length > 0) lines.push(`import { ${routerImports.join(', ')} } from "@pyreon/router"`, '')
+  if (needsServerData) lines.push('const __serverData = serverData()', '')
   lines.push(...imports, '')
+  if (needsLoadOutside) {
+    lines.push(
+      `function __pyreonLoadOutside(load) {`,
+      `  const out = globalThis.__PYREON_LOAD_OUTSIDE_REQUEST__`,
+      `  return typeof out === "function" ? out(load) : load()`,
+      `}`,
+      '',
+    )
+  }
 
   lines.push(
     // Filter out undefined properties at runtime
@@ -1873,6 +1992,13 @@ export function assertRouteFileShapes(routes: readonly FileRoute[]): void {
             '(an API handler belongs in src/routes/api/*.ts).',
         )
       }
+    }
+    if (exp.validateSearchInDefault) {
+      problems.push(
+        `"${r.filePath}": \`validateSearch\` inside the default export is never read — the router needs it before ` +
+          'the page loads. Export it by name: `export const validateSearch = (raw) => …` (or ' +
+          "`export { validateSearch } from './search-params'`).",
+      )
     }
     if (exp.loaderIsLiteral) {
       problems.push(

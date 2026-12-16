@@ -3,7 +3,7 @@ import { h, isServer } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
 import { hydrateLoaderData, RouterProvider } from '@pyreon/router'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
-import { createApp } from './app'
+import { type CreateAppOptions, createApp } from './app'
 import { type IslandsOnlyOptions, isIslandsOnlyPage, startIslandsOnlyPage } from './client-marker'
 import { islandsOnlyNavigation } from './islands-navigation'
 import { isObjectLiteral } from './object-literal'
@@ -48,6 +48,8 @@ export interface StartClientOptions extends IslandsOnlyOptions {
   layout?: ComponentFn
   /** Trailing-slash policy for the client router (see `CreateAppOptions.trailingSlash`). */
   trailingSlash?: 'strip' | 'add' | 'ignore'
+  /** Navigation error hook (see `CreateAppOptions.onError`). Default: every failure logged with `console.error`, in every environment. */
+  onError?: CreateAppOptions['onError']
 }
 
 /**
@@ -146,6 +148,7 @@ export function startClient(options: StartClientOptions) {
     ...(options.layout ? { layout: options.layout } : {}),
     ...(base ? { base } : {}),
     trailingSlash: options.trailingSlash,
+    ...(options.onError ? { onError: options.onError } : {}),
   })
 
   // A client-side navigation to an islands-only route becomes a full page
@@ -232,6 +235,14 @@ export function startClient(options: StartClientOptions) {
   //
   // Runs immediately AFTER the mount/hydrate, exactly as before — it is invoked
   // from `hydrateOrMount` so that ordering survives the pre-resolution await.
+  //
+  // The router treats this replay as the FIRST navigation of the document: on
+  // an SPA cold start it supersedes the router's own initial pipeline, and a
+  // failure before anything is on screen gets the initial navigation's
+  // handling (error state, one report, a stale chunk reloads once). After the
+  // initial navigation already failed (the hydration path ran it through
+  // `preloadComponents`), the router cancels the replay without a second
+  // attempt.
   const runInitialLoadersIfNeeded = (): void => {
     if (hasSSRLoaderData) return
     router.replace(currentPath).catch((err: unknown) => {

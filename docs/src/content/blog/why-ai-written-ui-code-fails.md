@@ -134,7 +134,7 @@ A lint message written for a human expert ("invalid usage") is nearly useless to
 5. **An auto-fixable flag**, true only when the fix cannot change intent.
 6. **A per-line escape** whose reason is visible in review.
 
-Pyreon has 24 such detector codes for misuse of Pyreon and 19 for React habits, plus 144 lint rules in 26 categories. The detector codes run through the MCP `validate` tool when the assistant asks and through `pyreon check` in a hook or CI step (it exits non-zero on any finding); the lint rules run through `pyreon lint` and in the editor through the lint language server. For a full walkthrough of one assistant-written component through each tool, including the bug none of them caught, read [Your AI assistant wrote six bugs](https://pyreon.dev/blog/a-framework-your-ai-assistant-cant-misuse).
+Pyreon has 25 such detector codes for misuse of Pyreon and 19 for React habits, plus 145 lint rules in 26 categories. The detector codes run through the MCP `validate` tool when the assistant asks and through `pyreon check` in a hook or CI step (it exits non-zero on any finding); the lint rules run through `pyreon lint` and in the editor through the lint language server. For a full walkthrough of one assistant-written component through each tool, including the bug none of them caught, read [Your AI assistant wrote six bugs](https://pyreon.dev/blog/a-framework-your-ai-assistant-cant-misuse).
 
 The limits are real: the detectors read syntax, not types, and do not follow data across files. A signal read inside an ordinary function call, whose result reaches the template later, passes all of them. Tests still matter.
 

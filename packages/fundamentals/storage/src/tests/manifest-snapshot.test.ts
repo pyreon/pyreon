@@ -7,7 +7,7 @@ import manifest from '../manifest'
 
 describe('gen-docs — storage snapshot', () => {
   it('renders to llms.txt bullet', () => {
-    expect(renderLlmsTxtLine(manifest)).toMatchInlineSnapshot(`"- [@pyreon/storage](https://pyreon.dev/docs/reference/storage): Reactive client-side storage — localStorage, sessionStorage, cookies, IndexedDB. Browser-backed hooks (\`useStorage\`, \`useSessionStorage\`, \`useIndexedDB\`) return the default value on the server. \`useCookie\` is SSR-readable via \`setCookieSource()\` which reads from the request headers. Under \`@pyreon/runtime-server\` the signal registry is isolated per request automatically, so concurrent renders never share a cached signal — pass an ACCESSOR cookie source bound to your request context to make use of it."`)
+    expect(renderLlmsTxtLine(manifest)).toMatchInlineSnapshot(`"- [@pyreon/storage](https://pyreon.dev/docs/reference/storage): Reactive client-side storage — localStorage, sessionStorage, cookies, IndexedDB. Browser-backed hooks (\`useStorage\`, \`useSessionStorage\`, \`useIndexedDB\`) return the default value on the server. \`useCookie\` reads the Cookie header of the request being rendered (createHandler, zero, or \`runWithRequestContext(fn, { request })\`; a custom host can pass an accessor to \`setCookieSource()\`). The signal registry is isolated per request, so concurrent renders never share a cached signal, and a page that read a cookie is per-visitor (never ISR-stored or shared-cached)."`)
   })
 
   it('renders to llms-full.txt section', () => {
@@ -56,7 +56,7 @@ describe('gen-docs — storage snapshot', () => {
       const secret = useEncrypted('api-key', '')
       \`\`\`
 
-      > **SSR safety**: Browser-backed hooks (\`useStorage\`, \`useSessionStorage\`, \`useIndexedDB\`) return the default value on the server. \`useCookie\` is SSR-readable via \`setCookieSource()\` which reads from the request headers. Under \`@pyreon/runtime-server\` the signal registry is isolated per request automatically, so concurrent renders never share a cached signal — pass an ACCESSOR cookie source bound to your request context to make use of it.
+      > **SSR safety**: Browser-backed hooks (\`useStorage\`, \`useSessionStorage\`, \`useIndexedDB\`) return the default value on the server. \`useCookie\` reads the Cookie header of the request being rendered (createHandler, zero, or \`runWithRequestContext(fn, { request })\`; a custom host can pass an accessor to \`setCookieSource()\`). The signal registry is isolated per request, so concurrent renders never share a cached signal, and a page that read a cookie is per-visitor (never ISR-stored or shared-cached).
       >
       > **Cross-tab sync**: Only \`useStorage\` (localStorage) syncs across tabs via \`storage\` events. \`useSessionStorage\` is per-tab. Cookies and IndexedDB have no built-in cross-tab notification.
       >

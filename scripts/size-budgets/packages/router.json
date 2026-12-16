@@ -1,7 +1,7 @@
 {
   "package": "@pyreon/router",
-  "bundle": 19051,
+  "bundle": 22881,
   "imports": {
-    "basic": 4601
+    "basic": 4988
   }
 }

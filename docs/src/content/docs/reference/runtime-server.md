@@ -100,10 +100,10 @@ return new Response(renderToStream(<App />, {
 ### `runWithRequestContext` `function`
 
 ```ts
-runWithRequestContext<T>(fn: () => Promise<T>): Promise<T>
+runWithRequestContext<T>(fn: () => Promise<T>, options?: { request?: Request }): Promise<T>
 ```
 
-Run an async function inside a fresh, isolated ALS context stack (and its own store registry). Use this when you need to call Pyreon context-aware APIs — `useHead`, `preloadRoute`, router resolution — OUTSIDE a `renderToString` / `renderToStream` call but still want per-request isolation. Without it those calls land on a process-global fallback stack shared by every concurrent request.
+Run an async function inside a fresh, isolated ALS context stack (and its own store registry). Use this when you need to call Pyreon context-aware APIs — `useHead`, `preloadRoute`, router resolution — OUTSIDE a `renderToString` / `renderToStream` call but still want per-request isolation. Without it those calls land on a process-global fallback stack shared by every concurrent request. `options.request` is the incoming `Request` the context serves, for a custom server that renders without `createHandler` / zero: `currentRequest()` (`@pyreon/server`) and `useCookie` inside then read THIS request. Omitted, the context serves the request of the frame it opens in (a `createHandler` / zero request), or none.
 
 **Example**
 
@@ -113,12 +113,13 @@ import { runWithRequestContext } from "@pyreon/runtime-server"
 const data = await runWithRequestContext(async () => {
   await preloadRoute(router, url.pathname, request)
   return renderToString(<App />)
-})
+}, { request })
 ```
 
 **Common mistakes**
 
 - Calling `preloadRoute` / `useHead` before `renderToString` WITHOUT wrapping the whole sequence in one `runWithRequestContext` — the prefetch lands in a different (or the shared fallback) context than the render, so the render sees no loader data
+- A custom server rendering without `{ request }` and expecting `useCookie` to read the visitor's cookies — there is no current request, so it renders the default
 - Wrapping a synchronous function — the signature is `() => Promise<T>`; return the promise (or make the fn `async`) so the ALS scope spans the awaited work
 
 **See also:** `renderToString` · `configureStoreIsolation`

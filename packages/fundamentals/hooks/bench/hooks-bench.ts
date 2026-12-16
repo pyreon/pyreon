@@ -9,29 +9,21 @@
  * lifecycle) with no fair non-DOM cross-framework analog, so the completeness
  * matrix in the PR — not a forced bench — is the headline deliverable for
  * those. The three PURE state hooks (`useCounter`, `useToggle`,
- * `useControllableState`) DO have a fair, installed-lib comparison because
- * they are thin wrappers over a reactive signal — the exact primitive each
- * framework's counter/toggle hook is built on. This bench measures two honest
- * things:
+ * `useControllableState`) are thin wrappers over a reactive signal, so
+ * this bench measures what the wrapper adds:
  *
- *   1. WRAPPER OVERHEAD — Pyreon `useCounter` / `useToggle` vs the raw
+ *   WRAPPER OVERHEAD — Pyreon `useCounter` / `useToggle` vs the raw
  *      `@pyreon/reactivity` signal doing the same op. Shows the hook's
  *      clamp / method-dispatch layer costs ~nothing over the primitive.
  *
- *   2. CROSS-LIB COUNTER — the idiomatic "increment a reactive number"
- *      operation in Pyreon (`useCounter`), Solid (`createSignal` + setter),
- *      and Preact (`@preact/signals-core` `signal.value++`). This is the
- *      state core of VueUse `useCounter` / solid-primitives / react-use
- *      `useCounter`; the raw signal deltas match the deeper standings already
- *      recorded in `scripts/bench/core/reactivity.ts`.
+ * There is no cross-library row. An earlier one compared `useCounter` with a Solid and a Preact signal, but that
+ * compares the signals, not the hook, and it read Preact with a tracked read against Pyreon's `.peek()`. The signal
+ * comparison lives in `scripts/bench/core/reactivity.ts`, with process isolation and CIs.
  *
  * OBJECTIVITY CONTRACT (mirrors reactivity.ts / store-bench.ts):
  *  - NODE_ENV=production forced below AND by the npm script's shell (imports
  *    hoist, so the shell env is the load-bearing part) — Pyreon's dev-mode
  *    reactive-devtools registry otherwise dominates every number.
- *  - Solid is imported from its BROWSER build (`solid-js/dist/solid.js`); the
- *    bare `solid-js` specifier resolves to the inert SSR stub under the node
- *    condition (a no-op loop).
  *  - CORRECTNESS GATE asserts every impl computes the same final value before
  *    timing.
  *  - VARIED INPUTS (rotating deltas) defeat JSC loop-invariant hoisting, which
@@ -46,10 +38,6 @@
  */
 process.env.NODE_ENV = 'production'
 
-import { signal as preactSignal } from '@preact/signals-core'
-// @ts-expect-error — deliberate deep import of Solid's BROWSER production build
-// (the bare 'solid-js' specifier resolves to the inert SSR build under node).
-import { createRoot as solidRoot, createSignal as solidSignal } from 'solid-js/dist/solid.js'
 import { signal as pyreonSignal } from '../../../core/reactivity/src/index'
 import { useControllableState } from '../src/useControllableState'
 import { useCounter } from '../src/useCounter'
@@ -90,8 +78,7 @@ function percentile(sorted: number[], p: number): number {
 /**
  * 95% bootstrap CI on the median.
  *
- * The window-median alone was not enough to publish from: this bench compares
- * against `@preact/signals`, and without an interval a reader cannot tell a
+ * The window-median alone was not enough to publish from: without an interval a reader cannot tell a
  * real 10% delta from window noise — which is how a one-sample ratio gets
  * quoted as fact. Cells whose half-width exceeds 10% of the median are marked
  * `~noisy` and must not be quoted.
@@ -188,29 +175,6 @@ function benchCounterWrapperOverhead(): Result[] {
   ]
 }
 
-// ─── 2. Cross-lib counter increment ──────────────────────────────────────────
-function benchCrossLibCounter(): Result[] {
-  const pyreon = useCounter(0)
-  const preact = preactSignal(0)
-  return solidRoot((): Result[] => {
-    const [sCount, sSet] = solidSignal(0)
-    return [
-      bench('Pyreon useCounter.inc', (i) => {
-        pyreon.inc(i & 7)
-        sink += pyreon.count.peek()
-      }),
-      bench('Solid createSignal counter', (i) => {
-        sSet((c: number) => c + (i & 7))
-        sink += sCount()
-      }),
-      bench('Preact signal counter', (i) => {
-        preact.value += i & 7
-        sink += preact.value
-      }),
-    ]
-  })
-}
-
 // ─── 3. useToggle wrapper overhead ───────────────────────────────────────────
 function benchToggle(): Result[] {
   const t = useToggle(false)
@@ -249,7 +213,6 @@ console.log(benchRuntimeBanner())
 console.log('@pyreon/hooks — state-primitive micro-bench (NODE_ENV=production)')
 correctnessGate()
 printSection('useCounter wrapper overhead vs raw signal', benchCounterWrapperOverhead())
-printSection('cross-lib counter increment (varied deltas)', benchCrossLibCounter())
 printSection('useToggle wrapper overhead vs raw signal', benchToggle())
 printSection('useControllableState resolution vs raw signal', benchControllable())
 if (sink === -1) console.log('unreachable', sink)
