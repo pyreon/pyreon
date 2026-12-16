@@ -19,7 +19,7 @@
 // emitter actually emits, which is a fixed-and-growing surface.
 
 import { literalValuesFit, nilLocalWrites, structHoldingWrittenNils } from './nil-kind'
-import { typesClash, unifyTypes } from './type-unify'
+import { fits, fullyKnown, sameType, typesClash, unifyTypes } from './type-unify'
 import { indexReadsOptionally } from './destructure-absence'
 import { isDoubleLiteralValue } from './number-literal'
 import { DATE_RUNTIME_RESULTS } from './date-lowering'
@@ -736,17 +736,21 @@ function bindReturnWalkLocal(s: Extract<StatementIR, { kind: 'let' }>, ctx: Infe
  */
 function unifiedReturnType(stmts: readonly StatementIR[], ctx: InferenceCtx): TypeIR {
   const types: TypeIR[] = []
+  const evidence: [ExprIR | undefined, TypeIR][] = []
   // Object literals no struct names (`return { ok: false }`): the emitters build a returned literal as the function's
   // declared type, so they fit a struct the other returns name when its fields take them.
   const literals: Extract<ExprIR, { kind: 'object' }>[] = []
   let values = 0
   forEachReturn(stmts, ctx, (e) => {
     if (e !== undefined) values++
-    const t: TypeIR = e === undefined ? { kind: 'undefined' } : inferType(e, ctx)
+    const t: TypeIR = e === undefined ? { kind: 'undefined' } : evidenceType(e, ctx)
     let inner = e
     while (inner?.kind === 'paren') inner = inner.inner
     if (t.kind === 'unknown' && inner?.kind === 'object' && (inner.spreads?.length ?? 0) === 0) literals.push(inner)
-    else types.push(t)
+    else {
+      types.push(t)
+      evidence.push([e, t])
+    }
 
     return false
   })
@@ -755,9 +759,21 @@ function unifiedReturnType(stmts: readonly StatementIR[], ctx: InferenceCtx): Ty
   if (types.length === 0) return { kind: 'unknown' }
   if (types.every((t) => t.kind === 'null' || t.kind === 'undefined')) return literals.length === 0 ? types[0]! : { kind: 'unknown' }
   const unified = unifyTypes(types)
-  if (unified === undefined) return { kind: 'unknown' }
+  // Every return must FIT the one type (`fits`): `return n` beside `return 0.5` unifies to `Double`, but the `Int`
+  // expression is not widened by either target.
+  // A return of exactly the unified type is the first-evidence typing main always made (unknown parts included).
+  if (unified === undefined || !evidence.every(([e, t]) => sameType(t, unified) || fits(t, unified, e))) return { kind: 'unknown' }
 
   return literals.every((o) => literalFitsReturn(o, unwrapOptionalType(unified), ctx)) ? unified : { kind: 'unknown' }
+}
+
+/** A value's type as evidence for a type: `[]` is an array whose element the other evidence names. */
+function evidenceType(e: ExprIR, ctx: InferenceCtx): TypeIR {
+  let x = e
+  while (x.kind === 'paren') x = x.inner
+  if (x.kind === 'array' && x.elements.length === 0) return { kind: 'array', element: { kind: 'unknown' } }
+
+  return inferType(e, ctx)
 }
 
 /**
@@ -765,12 +781,6 @@ function unifiedReturnType(stmts: readonly StatementIR[], ctx: InferenceCtx): Ty
  * them typed, and no single type takes them all. The computed then has no native type (`Any`), so this is what a
  * warning reports.
  */
-function isIntegerNumber(t: TypeIR | undefined): boolean {
-  const inner = t === undefined ? undefined : unwrapOptionalType(t)
-
-  return inner?.kind === 'number' && inner.float !== true
-}
-
 export function computedReturnsDisagree(body: readonly StatementIR[], ctx: InferenceCtx): boolean {
   const savedLocals = ctx.locals
   const savedObjects = ctx.objectLocals
@@ -1358,6 +1368,40 @@ const localLiterals = new WeakMap<TypeIR, Extract<ExprIR, { kind: 'object' }>>()
  */
 const literalFieldTypes = new WeakMap<TypeIR, Extract<ExprIR, { kind: 'object' }>>()
 
+/** A body local's array-literal initializer, keyed like {@link literalFieldTypes}: `const xs = [{ n: 0 }]`. */
+const literalArrayInits = new WeakMap<TypeIR, Extract<ExprIR, { kind: 'array' }>>()
+
+/**
+ * The literal an access chain reads from, through body locals initialised with literals: `o.inner` of `const o = {
+ * inner: { n: 0 } }` is `{ n: 0 }`, `xs[0]` of `const xs = [{ n: 0 }]` its first element. A field read of it types
+ * from the literal (`o.inner.n`, `xs[0].n`) where the chain itself has no declared type.
+ */
+function literalSource(e: ExprIR, ctx: InferenceCtx): ExprIR | undefined {
+  let x = e
+  while (x.kind === 'paren') x = x.inner
+  if (x.kind === 'object' || x.kind === 'array') return x
+  if (x.kind === 'identifier') {
+    const own = ctx.locals.get(x.name)
+
+    return ctx.objectLocals.get(x.name) ?? (own === undefined ? undefined : (literalFieldTypes.get(own) ?? literalArrayInits.get(own)))
+  }
+  if (x.kind === 'member') {
+    const src = literalSource(x.object, ctx)
+    if (src?.kind !== 'object' || (src.spreads?.length ?? 0) > 0) return undefined
+    const f = src.fields.find((fld) => fld.name === x.property)
+
+    return f === undefined ? undefined : literalSource(f.value, ctx)
+  }
+  if (x.kind === 'index') {
+    const src = literalSource(x.object, ctx)
+    const first = src?.kind === 'array' ? src.elements[0] : undefined
+
+    return first === undefined || first.kind === 'spread' ? undefined : literalSource(first, ctx)
+  }
+
+  return undefined
+}
+
 /** The object literal the body-local `name` was initialized with (and never changed from), in `ctx`'s scope. */
 export function localObjectLiteral(name: string, ctx: InferenceCtx): Extract<ExprIR, { kind: 'object' }> | undefined {
   const t = ctx.locals.get(name)
@@ -1438,6 +1482,10 @@ export function seedHandlerLocals(
         if (!changesLocal(stmts, s.name)) localLiterals.set(own, init)
         literalFieldTypes.set(own, init)
         ctx.locals.set(s.name, own)
+      } else if (init.kind === 'array' && init.elements.every((el) => el.kind !== 'spread') && s.mutable !== true) {
+        const own: TypeIR = { ...local }
+        literalArrayInits.set(own, init)
+        ctx.locals.set(s.name, own)
       } else {
         ctx.locals.set(s.name, local)
       }
@@ -1484,7 +1532,7 @@ function typeNilLocals(stmts: readonly StatementIR[], ctx: InferenceCtx): void {
       const values = nilLocalWrites.get(p) ?? []
       if (p.declaredType !== undefined || !values.includes(value)) continue
       const seen = written.get(p) ?? new Map<ExprIR, TypeIR>()
-      seen.set(value, inferType(value, ctx))
+      seen.set(value, evidenceType(value, ctx))
       written.set(p, seen)
       const types = [...seen.values()]
       if (types.length < values.filter((v) => !isNilLiteral(v)).length) continue
@@ -1492,9 +1540,10 @@ function typeNilLocals(stmts: readonly StatementIR[], ctx: InferenceCtx): void {
       if (t === undefined || t.kind === 'null' || t.kind === 'undefined') continue
       // A `Double` binding takes its integer literals as `Double` (Kotlin does not widen `u = 1` into a `Double?`).
       const inner = unwrapOptionalType(t)
+      // Every write must FIT the one type (`fits`): an `Int` expression is not widened into a `Double`, and `u = []`
+      // alone has no element type.
+      if (!fullyKnown(t) || [...seen].some(([v, vt]) => !fits(vt, t, v))) continue
       if (inner.kind === 'number' && inner.float === true) {
-        // An integer-typed expression (`u = n`) is not widened at the write on either target: no single type then.
-        if ([...seen].some(([v, vt]) => v.kind !== 'literal' && isIntegerNumber(vt))) continue
         for (const v of values) if (v.kind === 'literal' && typeof v.value === 'number') v.float = true
       }
       p.declaredType = typeIsOptional(t) ? t : { kind: 'union', branches: [t, nilOf(p)] }
@@ -2595,6 +2644,15 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
             const t = inferType(f.value, ctx)
             if (t.kind !== 'unknown') return t
           }
+        }
+      }
+      // Field access through a chain of body-local literals (`o.inner.n`, `xs[0].n`).
+      if (objLit.kind === 'member' || objLit.kind === 'index') {
+        const src = literalSource(objLit, ctx)
+        const f = src?.kind === 'object' && (src.spreads?.length ?? 0) === 0 ? src.fields.find((fld) => fld.name === expr.property) : undefined
+        if (f) {
+          const t = inferType(f.value, ctx)
+          if (t.kind !== 'unknown') return t
         }
       }
       // Field access on a TERNARY of two object literals — `(cond ? { v: 1 } :

@@ -224,7 +224,7 @@ import {
   typeWantsInteger,
 } from './integer-field-coercion'
 import { buildObjectConstFields, planObjectSpread, resolveSpreadFields, spreadNilWarning } from './spread-lowering'
-import { propertyWriteClashWarning } from './type-unify'
+import { argumentFitWarning, propertyWriteClashWarning, widenLiteralForSlot } from './type-unify'
 import { literalValuesFit, structHoldingWrittenNils, structLiteralNilWarning, untypedNilLocalWarning } from './nil-kind'
 import { sourceLocationOf } from './source-location'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
@@ -4294,8 +4294,8 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       }
     }
     case 'assign': {
-      const value = emitSwiftExpr(s.value, indent)
       warnPropertyWriteClash(s.target, s.op, s.value, _activeInferCtx)
+      const value = emitSwiftExpr(s.value, indent)
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed
       // config property takes a Double; an Int expression would not compile).
       const spelled = lowerPluginAssignValue(
@@ -6256,6 +6256,7 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
           // shape (`const out: T[] = []` then push in a loop) is how most
           // non-trivial pure logic is written, so this blocked it outright.
           case 'push':
+            warnPushFit(e.callee.object, e.args, _exprInferCtx)
             if (e.args.length === 1) {
               return `${obj}${objDot}append(${argExprs[0]!})`
             }
@@ -6805,6 +6806,13 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
       const callee = emitSwiftExpr(e.callee, indent)
       const params =
         e.callee.kind === 'identifier' ? _helperParamTypes.get(e.callee.name) : undefined
+      if (params !== undefined && e.callee.kind === 'identifier') {
+        for (const [i, a] of e.args.entries()) {
+          const p = params[i]
+          const w = p === undefined ? undefined : argumentFitWarning(e.callee.name, i, p, inferType(a, _exprInferCtx), a)
+          if (w !== undefined && !_emitWarnings.includes(w)) _emitWarnings.push(w)
+        }
+      }
       const args = e.args.map((a, i) => swiftTypedArgument(a, params?.[i], indent)).join(', ')
       // Optional call `f?.()` → Swift's optional-call syntax `f?(args)`
       // (short-circuits to nil if the callee is nil). The optional-function
@@ -13363,9 +13371,22 @@ function resetSwiftEmitState(): void {
 
 /** `propertyWriteClashWarning` for a plain `o.v = value` statement, once per build. */
 function warnPropertyWriteClash(target: ExprIR, op: string, value: ExprIR, ctx: InferenceCtx): void {
-  if (op !== '=' || target.kind !== 'member') return
-  // A fraction LITERAL is written as is; a whole-valued Double expression is converted, as at a struct's init.
-  const fraction = value.kind === 'literal' && typeof value.value === 'number' && !Number.isInteger(value.value)
-  const w = propertyWriteClashWarning(target, inferType(target, ctx), inferType(value, ctx), fraction)
+  if (op !== '=' || (target.kind !== 'member' && target.kind !== 'index')) return
+  const slot = inferType(target, ctx)
+  widenLiteralForSlot(value, slot)
+  const w = propertyWriteClashWarning(target, slot, inferType(value, ctx), value)
   if (w !== undefined && !_emitWarnings.includes(w)) _emitWarnings.push(w)
+}
+
+/** `xs.push(v)`: each pushed value must fit the array's element (`fits`), as an element write must. */
+function warnPushFit(receiver: ExprIR, args: readonly ExprIR[], ctx: InferenceCtx): void {
+  const t = inferType(receiver, ctx)
+  const element = t.kind === 'array' ? t.element : undefined
+  if (element === undefined) return
+  for (const a of args) {
+    if (a.kind === 'spread') continue
+    widenLiteralForSlot(a, element)
+    const w = propertyWriteClashWarning({ kind: 'index', object: receiver, index: { kind: 'literal', value: 0 } }, element, inferType(a, ctx), a)
+    if (w !== undefined && !_emitWarnings.includes(w)) _emitWarnings.push(w)
+  }
 }

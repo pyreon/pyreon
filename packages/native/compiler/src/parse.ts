@@ -200,6 +200,10 @@ interface ParseCtx {
   importedElsewhere?: ReadonlySet<string> | undefined
   /** The file's top-level functions that return a view in any form (`collectViewFunctions`): never value helpers. */
   viewFns?: ReadonlySet<string> | undefined
+  /** How many statement blocks enclose the one being parsed (1: a function or handler body). */
+  statementBlockDepth?: number
+  /** The parameters of the function whose body is being parsed (a handler or a component's callback has none). */
+  blockParams?: ReadonlySet<string> | undefined
   /**
    * Per-component HOOK-FIELD aliases: a destructured local name →
    * `{ object, field }` where `object` is a synthetic single-binding
@@ -611,7 +615,12 @@ function parsePyreonClassic(
     // same silent-mis-emit class the `function dbl(){}` helper form closed, for
     // the arrow-const declaration form. Routes it to `helperFns` so the shared
     // helper emission + return-inference + Int×Double coercion all apply.
-    if (tryHelperFnFromArrowConst(node, ctx)) continue
+    const arrowHelper = tryHelperFnFromArrowConst(node, ctx)
+    // A view function renders nothing, as its `function` form does: a component with an empty body.
+    if (typeof arrowHelper === 'object') {
+      components.push({ name: arrowHelper.viewFunction, props: [], propsParamName: undefined, decls: [], returnExpr: { kind: 'jsx-fragment', children: [] } })
+    }
+    if (arrowHelper !== false) continue
     // A declaration a plugin's scan marked as metadata (`const api = createHttp({ … })`): it has no
     // native runtime, so it must not fall through to the module-decl catch-all and emit an
     // unresolved binding that fails the native build (the same treatment defineTheme gets).
@@ -2973,7 +2982,7 @@ function unsupportedHelperParams(fn: AnyNode, name: string, ctx: ParseCtx): bool
   return true
 }
 
-function tryHelperFnFromArrowConst(node: AnyNode, ctx: ParseCtx): boolean {
+function tryHelperFnFromArrowConst(node: AnyNode, ctx: ParseCtx): boolean | { viewFunction: string } {
   let varDecl: AnyNode | null = null
   if (node.type === 'VariableDeclaration' && node.kind === 'const') {
     varDecl = node
@@ -3004,8 +3013,13 @@ function tryHelperFnFromArrowConst(node: AnyNode, ctx: ParseCtx): boolean {
     (s): s is Extract<StatementIR, { kind: 'return' }> => s.kind === 'return',
   )
   if (topLevelReturns.length === 0) return false // void body — not a clear helper
-  if (topLevelReturns.some((r) => r.expr !== undefined && returnContainsJsx(r.expr)) || ctx.viewFns?.has(d.id.name as string) === true) {
-    return false
+  if (topLevelReturns.some((r) => r.expr !== undefined && returnContainsJsx(r.expr))) return false
+  // Returns views some other way (`xs.map((s) => <Text>{s}</Text>)`): no value helper and no closure can hold that
+  // natively, so it is not emitted, and named; its calls render nothing with their own warning.
+  if (ctx.viewFns?.has(d.id.name as string) === true) {
+    ctx.warnings.push(viewFunctionWarning(d.id.name as string))
+
+    return { viewFunction: d.id.name as string }
   }
   if (!unsupportedHelperParams(arrow, d.id.name as string, ctx)) ctx.helperFns.push(decl)
 
@@ -5968,7 +5982,13 @@ function tryFunctionDeclBody(
   const body = arrow.body as AnyNode
   let stmts: StatementIR[]
   if (body.type === 'BlockStatement') {
-    stmts = parseStatementBlock(body, ctx)
+    const outerParams = ctx.blockParams
+    ctx.blockParams = new Set(params.map((p) => p.name))
+    try {
+      stmts = parseStatementBlock(body, ctx)
+    } finally {
+      ctx.blockParams = outerParams
+    }
   } else {
     // Concise arrow body (`const fn = () => expr`): wrap as
     // `{ return expr }` for uniformity. The emitter pattern-matches
@@ -6034,7 +6054,12 @@ function parseStatementBlock(block: AnyNode, ctx: ParseCtx): StatementIR[] {
         : [],
   )
 
-  return withoutPluginAliases(bindings, ctx, () => parseStatementBlockBody(block, ctx))
+  ctx.statementBlockDepth = (ctx.statementBlockDepth ?? 0) + 1
+  try {
+    return withoutPluginAliases(bindings, ctx, () => parseStatementBlockBody(block, ctx))
+  } finally {
+    ctx.statementBlockDepth = (ctx.statementBlockDepth ?? 1) - 1
+  }
 }
 
 function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx): StatementIR[] {
@@ -6198,7 +6223,8 @@ function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx): StatementIR[] {
   foldAbsenceDefaults(out)
   markReassignedLocalsMutable(out)
   markMethodMutatedLocals(out)
-  for (const w of aliasedValueLocalWarnings(out)) {
+  // Judged once per function or handler body (a nested block's writes reach locals of the body around it).
+  for (const w of (ctx.statementBlockDepth ?? 0) <= 1 ? aliasedValueLocalWarnings(out, ctx.blockParams ?? new Set()) : []) {
     const message = `${ctx.filename ?? 'input.tsx'}: ${w}`
     if (!ctx.warnings.includes(message)) ctx.warnings.push(message)
   }
@@ -6267,6 +6293,8 @@ function markMethodMutatedLocals(stmts: StatementIR[]): void {
       if (st.kind === 'let' || st.kind === 'expr') scanExpr(st.expr)
       if (st.kind === 'return' && st.expr) scanExpr(st.expr)
       if (st.kind === 'assign') {
+        // An element write (`xs[0] = v`) changes the list in place too (Kotlin `mutableListOf`).
+        if (st.target.kind === 'index' && st.target.object.kind === 'identifier') names.add(st.target.object.name)
         scanExpr(st.target)
         scanExpr(st.value)
       }
@@ -6297,9 +6325,19 @@ function markMethodMutatedLocals(stmts: StatementIR[]): void {
 
 /** The local an index write `x[k]…[j] = v` is rooted at, through any further index or member steps. */
 function indexRoot(target: ExprIR): string | undefined {
-  let t = target
-  while (t.kind === 'index' || t.kind === 'member') t = t.object
+  const t = chainRoot(target)
   return t.kind === 'identifier' ? t.name : undefined
+}
+
+/** The root of an access chain, through members, indexes, parentheses and non-null `!` (`xs[0]!.n` → `xs`). */
+function chainRoot(target: ExprIR): ExprIR {
+  let t = target
+  for (;;) {
+    if (t.kind === 'index' || t.kind === 'member') t = t.object
+    else if (t.kind === 'paren') t = t.inner
+    else if (t.kind === 'unary' && t.op === 'non-null') t = t.argument
+    else return t
+  }
 }
 
 type LetStatement = Extract<StatementIR, { kind: 'let' }>
@@ -6356,8 +6394,7 @@ function propertyWriteRoots(s: StatementIR): string[] {
   const names: string[] = []
   for (const target of targets) {
     if (target.kind !== 'member') continue
-    let root: ExprIR = target
-    while (root.kind === 'member' || root.kind === 'index' || root.kind === 'paren') root = root.kind === 'paren' ? root.inner : root.object
+    const root = chainRoot(target)
     if (root.kind === 'identifier') names.push(root.name)
   }
 

@@ -214,7 +214,7 @@ import {
   typeWantsInteger,
 } from './integer-field-coercion'
 import { buildObjectConstFields, planObjectSpread, resolveSpreadFields, spreadNilWarning } from './spread-lowering'
-import { propertyWriteClashWarning } from './type-unify'
+import { argumentFitWarning, propertyWriteClashWarning, widenLiteralForSlot } from './type-unify'
 import { literalValuesFit, structHoldingWrittenNils, structLiteralNilWarning, untypedNilLocalWarning } from './nil-kind'
 import { sourceLocationOf } from './source-location'
 import { collectJsxFnNames, jsxHelperCallName, jsxHelperCallWarning } from './jsx-helper-call'
@@ -3423,6 +3423,8 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       // A NON-empty array literal that is method-mutated: mutableListOf
       // infers its element type from the elements — no annotation needed.
       if (s.methodMutated === true && s.expr.kind === 'array' && s.expr.elements.length > 0) {
+        // A spread is not an element: the list it builds, made mutable.
+        if (s.expr.elements.some((el2) => el2.kind === 'spread')) return `val ${kotlinIdent(s.name)} = (${emitKotlinExpr(s.expr, indent)}).toMutableList()`
         const els = s.expr.elements.map((el2) => emitKotlinExpr(el2, indent)).join(', ')
         return `val ${kotlinIdent(s.name)} = mutableListOf(${els})`
       }
@@ -3467,8 +3469,8 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       if (s.op === '=' && s.target.kind === 'identifier' && _functionNames.has(s.target.name) && refersToFunDecl(s.value)) {
         return `${emitKotlinExpr(s.target, indent)} = ${emitKotlinFunctionValue(s.value, indent)}`
       }
-      const value = emitKotlinExpr(s.value, indent)
       warnPropertyWriteClash(s.target, s.op, s.value, _kotlinExprInferCtx)
+      const value = emitKotlinExpr(s.value, indent)
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed
       // config property takes a Double: a whole-number literal or an Int expression would not compile).
       const coerced =
@@ -5349,19 +5351,23 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
           // `arr.push(x)` is Kotlin's `add` on a MutableList. Mirrors the
           // Swift `append` mapping; see that comment for why this shape
           // matters.
-          case 'push':
+          case 'push': {
+            warnPushFit(e.callee.object, e.args, _kotlinExprInferCtx)
+            // Re-emitted: the fit check may have widened an integer literal into the list's `Double`.
+            const pushed = e.args.map((a) => emitKotlinExpr(a, indent))
             // A struct's array FIELD (`o.items.push(x)`) is a read-only `List` property of a data class: append by
             // assigning the property (`var`), and answer the new length as the web does.
-            if (objDot === '.' && recvKind === 'array' && e.args.length > 0 && isStructFieldOfLocal(e.callee.object)) {
-              return `run { ${obj} = ${obj} + listOf(${argExprs.join(', ')}); ${obj}.size.toLong() }`
+            if (objDot === '.' && (recvKind === 'array' || recvKind === undefined) && e.args.length > 0 && isStructFieldOfLocal(e.callee.object)) {
+              return `run { ${obj} = ${obj} + listOf(${pushed.join(', ')}); ${obj}.size.toLong() }`
             }
             if (e.args.length === 1) {
-              return `${obj}${objDot}add(${argExprs[0]!})`
+              return `${obj}${objDot}add(${pushed[0]!})`
             }
             if (e.args.length > 1) {
-              return `${obj}${objDot}addAll(listOf(${argExprs.join(', ')}))`
+              return `${obj}${objDot}addAll(listOf(${pushed.join(', ')}))`
             }
             break
+          }
           case 'charAt':
             // JS `str.charAt(i)` returns the UTF-16 unit at `i` as a STRING, or "" out of range. Kotlin indexes
             // UTF-16 units natively; `getOrNull` gives the web's "" where `str[i]` threw (Swift: `pyreonCharAt`).
@@ -5717,6 +5723,13 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       const callee = emitKotlinExpr(e.callee, indent)
       const params =
         e.callee.kind === 'identifier' ? _helperParamTypesKotlin.get(e.callee.name) : undefined
+      if (params !== undefined && e.callee.kind === 'identifier') {
+        for (const [i, a] of e.args.entries()) {
+          const p = params[i]
+          const w = p === undefined ? undefined : argumentFitWarning(e.callee.name, i, p, inferType(a, _kotlinExprInferCtx), a)
+          if (w !== undefined && !_emitWarnings.includes(w)) _emitWarnings.push(w)
+        }
+      }
       const args = e.args.map((a, i) => kotlinTypedArgument(a, params?.[i], indent)).join(', ')
       // Optional call `f?.()` → Kotlin's nullable-function invocation
       // `f?.invoke(args)` (a bare `f?()` is not Kotlin syntax — a nullable
@@ -6139,8 +6152,16 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         if (narrowed !== null) return narrowed
       }
       const condStr = kotlinCondition(e.cond, (x) => emitKotlinExpr(x, indent))
-      let thenStr = emitKotlinExpr(e.then, indent)
-      let elseStr = emitKotlinExpr(e.otherwise, indent)
+      // kotlinc smart-casts the subject in the branch where it is present, so that branch is inferred with the
+      // unwrapped type too (an argument or a slot it reaches sees `Double`, not `Double?`).
+      const smart = narrowingFor(e.cond, _kotlinExprInferCtx, _activePropsParamName)
+      const smartName = smart !== null && kotlinSmartCasts(smart) && smart.subject.kind === 'identifier' ? smart.subject.name : undefined
+      const inBranch = (branch: ExprIR, present: boolean): string =>
+        smartName !== undefined && smart !== null && present
+          ? withKotlinLocals([[smartName, smart.unwrapped]], () => emitKotlinExpr(branch, indent))
+          : emitKotlinExpr(branch, indent)
+      let thenStr = inBranch(e.then, smart?.presentWhenTrue === true)
+      let elseStr = inBranch(e.otherwise, smart?.presentWhenTrue === false)
       // Mixed Int/Double branches — Kotlin's `if`-expression does NOT
       // auto-widen (unlike its arithmetic), so `if (b) 1 else 2.5` infers the
       // `{Comparable<*> & Number}` LUB rather than Double. Coerce the Int
@@ -6253,7 +6274,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       //   [...a, 9]       → (a + listOf(9))
       //   [9, ...a]       → (listOf(9) + a)
       //   [...a, 9, ...b] → (a + listOf(9) + b)
-      //   [...a]          → a
+      //   [...a]          → a.toList() (a copy, as on the web)
       // Parenthesised for ≥2 parts so a method on the literal binds to the
       // whole concat (`[...a, ...b].map { … }` → `(a + b).map { … }`, not the
       // pre-fix `a + listOf(b).map { … }` which both wrapped b — a kotlinc
@@ -6270,7 +6291,9 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         (el) => (stringSpreads.has(el) ? `pyreonCodePoints(${emitKotlinExpr(el, indent)})` : emitKotlinExpr(el, indent)),
         (r) => `listOf(${r})`,
       )
-      if (spreadConcat !== null) return spreadConcat
+      // `[...a]` alone is a COPY on the web; bare `a` would share a `MutableList` (written by index or a mutator).
+      const lone = e.elements.length === 1 && e.elements[0]!.kind === 'spread' && !stringSpreads.has(e.elements[0]!.argument)
+      if (spreadConcat !== null) return lone ? `${spreadConcat}.toList()` : spreadConcat
       const elT = _expectedTypeKotlin?.kind === 'array' ? _expectedTypeKotlin.element : undefined
 
       // An integer literal element of a `List<Double>` is spelled as a Double (`listOf(2L)` is a `List<Long>`); an
@@ -11955,18 +11978,37 @@ const KOTLIN_TS_COMPAT_PRELUDE = '// Pyreon TS-compat extensions\nprivate val <T
 
 /** `propertyWriteClashWarning` for a plain `o.v = value` statement, once per build. */
 function warnPropertyWriteClash(target: ExprIR, op: string, value: ExprIR, ctx: InferenceCtx): void {
-  if (op !== '=' || target.kind !== 'member') return
-  // A fraction LITERAL is written as is; a whole-valued Double expression is converted, as at a struct's init.
-  const fraction = value.kind === 'literal' && typeof value.value === 'number' && !Number.isInteger(value.value)
-  const w = propertyWriteClashWarning(target, inferType(target, ctx), inferType(value, ctx), fraction)
+  if (op !== '=' || (target.kind !== 'member' && target.kind !== 'index')) return
+  const slot = inferType(target, ctx)
+  widenLiteralForSlot(value, slot)
+  const w = propertyWriteClashWarning(target, slot, inferType(value, ctx), value)
   if (w !== undefined && !_emitWarnings.includes(w)) _emitWarnings.push(w)
 }
 
-/** `o.items` where `o` is a local holding a struct value (a declared or synthesized data class, whose properties are `var`). */
+/**
+ * `o.items` / `o.inner.items` where `o` is a local holding a struct value: every step a property of a declared or
+ * synthesized data class, whose properties are `var`.
+ */
 function isStructFieldOfLocal(e: ExprIR): boolean {
-  if (e.kind !== 'member' || e.optional === true || e.object.kind !== 'identifier') return false
-  const own = _kotlinExprInferCtx.locals.get(e.object.name)
+  if (e.kind !== 'member' || e.optional === true) return false
+  let root = e.object
+  while (root.kind === 'member' && root.optional !== true) root = root.object
+  if (root.kind !== 'identifier') return false
+  const own = _kotlinExprInferCtx.locals.get(root.name)
   if (own === undefined) return false
 
   return own.kind === 'typeRef' || own.kind === 'object' || own.kind === 'unknown'
+}
+
+/** `xs.push(v)`: each pushed value must fit the array's element (`fits`), as an element write must. */
+function warnPushFit(receiver: ExprIR, args: readonly ExprIR[], ctx: InferenceCtx): void {
+  const t = inferType(receiver, ctx)
+  const element = t.kind === 'array' ? t.element : undefined
+  if (element === undefined) return
+  for (const a of args) {
+    if (a.kind === 'spread') continue
+    widenLiteralForSlot(a, element)
+    const w = propertyWriteClashWarning({ kind: 'index', object: receiver, index: { kind: 'literal', value: 0 } }, element, inferType(a, ctx), a)
+    if (w !== undefined && !_emitWarnings.includes(w)) _emitWarnings.push(w)
+  }
 }

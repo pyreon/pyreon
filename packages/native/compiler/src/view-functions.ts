@@ -1,13 +1,13 @@
-// Which top-level functions of a file produce a VIEW, in any form.
+// Which top-level functions of a file RETURN a view, in any form.
 //
 // A camelCase function with no JSX in its final `return` is a value helper (#5044): it is emitted as a plain
 // `func` / `fun` and its return type is inferred. That reading looked only at the returned expression's own shape, so
-// a function that produces views some other way became a value helper too: `['a', 'b'].map((s) => <Text>{s}</Text>)`
-// was declared `-> [Any]` and rendered as the array's debug text, with no warning. A view can come back through a
-// `.map` callback, an array of elements, a local holding one, or a call to another function that returns one, so the
-// test is the function's whole body: any JSX in it (no value helper can lower an element), or a returned call to a
-// function this pass already found, to a fixed point. Such a function keeps the component path and its named
-// "calls a JSX-returning helper as a FUNCTION" warning where it is called.
+// a function that returns views some other way became a value helper too: `['a', 'b'].map((s) => <Text>{s}</Text>)`
+// was declared `-> [Any]` and rendered as the array's debug text, with no warning. What decides is what the function
+// RETURNS (JSX anywhere else in its body, `const views = xs.map(…); return views.length`, is a value helper's own
+// business): a returned element, an array holding one, a `.map` / `.flatMap` whose callback returns one, a local whose
+// initializer is one of these, or a call to a function this pass already found, to a fixed point. Such a function
+// keeps the component path and its named "calls a JSX-returning helper as a FUNCTION" warning where it is called.
 
 type Node = { type: string; [key: string]: unknown }
 
@@ -15,17 +15,91 @@ type Node = { type: string; [key: string]: unknown }
 export function collectViewFunctions(program: Node): Set<string> {
   const fns = topLevelFunctions(program)
   const views = new Set<string>()
-  for (const [name, fn] of fns) if (containsJsx(fn.body)) views.add(name)
   for (let grew = true; grew; ) {
     grew = false
     for (const [name, fn] of fns) {
-      if (views.has(name) || !returnedExprs(fn).some((e) => callsOneOf(e, views))) continue
+      if (views.has(name)) continue
+      const locals = localInitializers(fn)
+      if (!returnedExprs(fn).some((e) => producesView(e, locals, views, new Set()))) continue
       views.add(name)
       grew = true
     }
   }
 
   return views
+}
+
+/** Whether `e` evaluates to a view: an element, an array of them, a `.map` to them, a local holding one, a view call. */
+function producesView(e: Node, locals: ReadonlyMap<string, Node>, views: ReadonlySet<string>, seen: Set<string>): boolean {
+  const again = (x: unknown): boolean => x !== null && typeof x === 'object' && producesView(x as Node, locals, views, seen)
+  switch (e.type) {
+    case 'JSXElement':
+    case 'JSXFragment':
+      return true
+    case 'ParenthesizedExpression':
+    case 'TSAsExpression':
+    case 'TSSatisfiesExpression':
+    case 'TSNonNullExpression':
+    case 'SpreadElement':
+      return again(e.expression ?? e.argument)
+    case 'ConditionalExpression':
+      return again(e.consequent) || again(e.alternate)
+    case 'LogicalExpression':
+      return again(e.left) || again(e.right)
+    case 'ArrayExpression':
+      return ((e.elements as unknown[] | undefined) ?? []).some(again)
+    case 'Identifier': {
+      const name = e.name as string
+      const init = locals.get(name)
+      if (init === undefined || seen.has(name)) return false
+      seen.add(name)
+
+      return again(init)
+    }
+    case 'CallExpression': {
+      const callee = e.callee as Node
+      if (callee.type === 'Identifier') return views.has(callee.name as string)
+      if (callee.type !== 'MemberExpression' && callee.type !== 'StaticMemberExpression') return false
+      const method = (callee.property as { name?: string } | undefined)?.name
+      const fn = ((e.arguments as Node[] | undefined) ?? [])[0]
+      const callbackViews =
+        (method === 'map' || method === 'flatMap') &&
+        fn !== undefined &&
+        (fn.type === 'ArrowFunctionExpression' || fn.type === 'FunctionExpression') &&
+        returnedExprs(fn).some((r) => producesView(r, new Map([...locals, ...localInitializers(fn)]), views, seen))
+
+      // `rows().slice(1)`, `views.filter(…)`: the receiver's views come back.
+      return callbackViews || (method !== undefined && ARRAY_PASSING.has(method) && again(callee.object))
+    }
+    default:
+      return false
+  }
+}
+
+/** Array methods whose result holds the receiver's own elements. */
+const ARRAY_PASSING = new Set(['slice', 'filter', 'concat', 'reverse', 'toReversed', 'sort', 'toSorted', 'flat', 'at', 'find', 'findLast'])
+
+/** Each `const` / `let` of `fn`'s own body (not nested functions) by name, mapped to its initializer. */
+function localInitializers(fn: Node): Map<string, Node> {
+  const out = new Map<string, Node>()
+  const visit = (n: unknown): void => {
+    if (n === null || typeof n !== 'object') return
+    if (Array.isArray(n)) {
+      for (const x of n) visit(x)
+      return
+    }
+    const node = n as Node
+    if (node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression' || node.type === 'ArrowFunctionExpression') return
+    if (node.type === 'VariableDeclarator') {
+      const id = node.id as { type?: string; name?: string } | undefined
+      const init = node.init as Node | null | undefined
+      if (id?.type === 'Identifier' && typeof id.name === 'string' && init != null) out.set(id.name, init)
+    }
+    for (const [k, v] of Object.entries(node)) if (!SKIPPED_KEYS.has(k)) visit(v)
+  }
+  visit((fn.body as Node | undefined)?.type === 'BlockStatement' ? (fn.body as Node).body : undefined)
+
+  return out
 }
 
 function topLevelFunctions(program: Node): Map<string, Node> {
@@ -50,15 +124,6 @@ function topLevelFunctions(program: Node): Map<string, Node> {
 
 const SKIPPED_KEYS = new Set(['type', 'loc', 'range', 'span', 'start', 'end'])
 
-function containsJsx(node: unknown): boolean {
-  if (node === null || typeof node !== 'object') return false
-  if (Array.isArray(node)) return node.some(containsJsx)
-  const n = node as Node
-  if (n.type === 'JSXElement' || n.type === 'JSXFragment') return true
-
-  return Object.entries(n).some(([k, v]) => !SKIPPED_KEYS.has(k) && containsJsx(v))
-}
-
 /** The expressions `fn` itself returns: an arrow's expression body, and every `return` outside nested functions. */
 function returnedExprs(fn: Node): Node[] {
   const body = fn.body as Node | undefined
@@ -79,18 +144,6 @@ function returnedExprs(fn: Node): Node[] {
   visit(body.body)
 
   return out
-}
-
-/** Whether `e` evaluates to a call of one of `names` (through parentheses, `? :` and `&&` / `||` / `??`). */
-function callsOneOf(e: Node, names: ReadonlySet<string>): boolean {
-  if (e.type === 'ParenthesizedExpression' || e.type === 'TSAsExpression' || e.type === 'TSNonNullExpression') {
-    return callsOneOf(e.expression as Node, names)
-  }
-  if (e.type === 'ConditionalExpression') return callsOneOf(e.consequent as Node, names) || callsOneOf(e.alternate as Node, names)
-  if (e.type === 'LogicalExpression') return callsOneOf(e.left as Node, names) || callsOneOf(e.right as Node, names)
-  const callee = e.type === 'CallExpression' ? (e.callee as { type?: string; name?: string }) : undefined
-
-  return callee?.type === 'Identifier' && typeof callee.name === 'string' && names.has(callee.name)
 }
 
 /** The warning for a view function whose return is not one element (`parse.ts` renders nothing for it). */

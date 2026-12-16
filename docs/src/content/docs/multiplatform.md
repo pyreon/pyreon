@@ -1529,26 +1529,57 @@ are made inside a callback, is warned by name — annotate it
 (`let u: string | undefined = undefined`).
 
 An INFERRED type is used only when all of its evidence fits it: every
-`return` of an un-annotated function (an `Int` beside a `Double` widens to
-`Double`, a nil makes it optional), every value written to a local, every
-returned object literal (same field names, each field's values one type), and
-every value a declared struct's property receives when a literal is matched to
-it (`{ id: v }` with a string `v` is not a `Row { id: number }`). Otherwise the
-helper is dropped with its named warning (a `computed` whose returns share no
-type is warned by name). A helper is inferred only after
-every other helper it calls, so declaration order does not change its type.
-A function whose body produces a view in any form (`.map` to elements, an
-array of elements, a local holding one, a call to another view function) is
-not a value helper: it keeps the component path and the named "calls a
-JSX-returning helper as a FUNCTION" warning where it is called. A local
-written through a property (`o.n = x`, `o.items.push(x)`) is a Swift `var`;
-when a copy of it was taken before the write (another binding, an array or
-object element, an argument, a closure) the copy is a separate struct value on
-iOS and keeps the old value, so that is warned by name. A `beforeEach` guard
-that returns nothing (a bare `return`, `return undefined`, or falling off the
-end) allows the navigation, as on the web; one that can return anything other
-than a boolean, including through a call to another helper, is dropped with
-its warning.
+`return` of an un-annotated function, every value written to a local
+initialised to `undefined`, every returned object literal (same field names,
+each field's values one type), and every value a declared struct's property
+receives when a literal is matched to it (`{ id: v }` with a string `v` is not
+a `Row { id: number }`). "Fits" is one rule at every edge (a return, a write
+to a nil local, a property or element write, a `push`, a helper argument): a
+value of unknown type does not fit; an integer LITERAL fits a `Double` slot
+(it is spelled as a double), but an integer EXPRESSION does not (`n / 2` into
+a `Double`, `return n` beside `return 0.5`), since neither target converts it;
+a `Double` never fits an `Int` slot; an empty `[]` fits any typed array. A
+helper whose returns do not all fit is dropped with its named warning; a nil
+local whose writes do not fit (including one only ever written `[]`) is
+warned by name; a property, element, `push` or argument edge whose two types
+are both known and do not fit is warned by name (an edge with a type the
+compiler cannot decide, such as a struct it did not synthesise, is left to the
+toolchain). A helper is inferred only after every other helper it calls, so
+declaration order does not change its type.
+
+A function is a VIEW function, never a value helper, when what it RETURNS is a
+view in any form: an element, an array of elements, a `.map` / `.flatMap` to
+elements (or an array method passing one on: `slice`, `filter`, `concat`, …), a
+local holding one, a conditional with one in a branch, or a call to another
+view function. A function that only builds JSX inside a callback it does not
+return is a value helper. A view function keeps the component path and the
+named "calls a JSX-returning helper as a FUNCTION" warning where it is called.
+
+A write through a property or an element (`o.n = x`, `xs[i] = x`,
+`o.items.push(x)`, `o.n++`) lowers silently only when the written local is
+PROVEN to own what it changes, because natively an object is a struct VALUE on
+iOS (every earlier binding, element, argument or closure holds its own copy)
+while on the web it is one shared object. Proven means: the local is declared
+in this body and initialised from a fresh object or array literal (every object
+or array the write walks through is itself a fresh literal, also when stored
+later), and neither it nor any part the write walks through was read as a value
+(bound, stored, passed, captured, used as a method's receiver) before the
+write, where "before" also covers anything in the same loop, anything inside a
+closure that does not own the local, and everything when the write itself is
+in such a closure. A value returned from the body that owns it is not a read
+(nothing of that run writes after it), a spread copy `[...xs]` holds the
+elements and not the array, and a `for … of` only walks the array (a write
+inside that loop is named: natively the loop walks a copy). Every other write,
+including one through a parameter, a call's result, another binding, an array
+element or a loop variable, is warned by name. Some safe code is warned (a
+write after the array was passed to a helper that only reads it): take a copy
+for the call (`f([...xs])`) or build the value before handing it on. A write
+through a binding the body captures (a handler writing a hook's handle such as
+`ref.current = v`, or the component's state) is not judged, and a written
+local is a Swift `var`. A `beforeEach` guard that returns nothing (a bare
+`return`, `return undefined`, or falling off the end) allows the navigation, as
+on the web; one that can return anything other than a boolean, including
+through a call to another helper, is dropped with its warning.
 
 **Error handling** — `throw` and `try`/`catch`/`finally` lower in helper,
 handler and computed bodies. `throw new Error(message)` (any `…Error`

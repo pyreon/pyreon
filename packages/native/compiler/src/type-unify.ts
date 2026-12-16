@@ -80,6 +80,118 @@ const PRIMITIVES = new Set(['string', 'number', 'boolean'])
  * struct pick that used to resolve keeps resolving; this only stops a pick the value plainly contradicts
  * (`{ id: 'a' }` as `Row { id: number }`).
  */
+/**
+ * THE fit decision, used at every edge a value crosses into a typed slot: a return into the function's type, a write
+ * into a local, a property or an element, an argument into a parameter. A value fits when the slot holds it with no
+ * conversion the emitters do not make: the same type; an integer LITERAL into a `Double` (the emitters widen
+ * literals, not expressions: `return n` beside `return 0.5` is an `Int` expression in a `Double` function); a nil
+ * into an optional; an array whose elements fit (an empty literal fits any typed array); a string literal into a
+ * string enum (out-of-union values have their own warning). An unknown type fits nothing.
+ */
+export function fits(valueIn: TypeIR, slotIn: TypeIR, expr?: ExprIR): boolean {
+  const value = nativePrimitive(valueIn)
+  const slot = nativePrimitive(slotIn)
+  let e = expr
+  while (e?.kind === 'paren') e = e.inner
+  // `[]` infers no element; it is a new empty list of whatever typed array takes it.
+  if (e?.kind === 'array' && e.elements.length === 0) {
+    const target = slot.kind === 'union' ? slot.branches.find((b) => b.kind !== 'null' && b.kind !== 'undefined') : slot
+
+    return target?.kind === 'array' && fullyKnown(target)
+  }
+  if (slot.kind === 'union') {
+    const nil = slot.branches.some((b) => b.kind === 'null' || b.kind === 'undefined')
+    if (value.kind === 'null' || value.kind === 'undefined') return nil
+    if (value.kind === 'union') return value.branches.every((b) => fits(b, slot))
+
+    return slot.branches.some((b) => b.kind !== 'null' && b.kind !== 'undefined' && fits(value, b, e))
+  }
+  if (value.kind === 'union') return value.branches.every((b) => fits(b, slot))
+  if (value.kind === 'unknown' || slot.kind === 'unknown' || !fullyKnown(slot)) return false
+  if (value.kind === 'number' && slot.kind === 'number') {
+    if (slot.float === true && value.float !== true) return numericLiteralsOnly(e)
+    if (value.float === true && slot.float !== true) return false
+
+    return true
+  }
+  if (value.kind === 'array' && slot.kind === 'array') {
+    if (e?.kind === 'array' && e.elements.length === 0) return true
+    if (value.element.kind === 'number' && slot.element.kind === 'number' && slot.element.float === true && value.element.float !== true) {
+      return false
+    }
+
+    return fits(value.element, slot.element)
+  }
+  if (value.kind === 'string' && slot.kind === 'typeRef') return e?.kind === 'literal' && typeof e.value === 'string'
+
+  return fullyKnown(value) && sameType(value, slot)
+}
+
+/** The native primitive a type alias names (`type Double = number` in runtime sources): `Double`, `Int`, `Bool`, `String`. */
+function nativePrimitive(t: TypeIR): TypeIR {
+  if (t.kind === 'array') return { kind: 'array', element: nativePrimitive(t.element) }
+  if (t.kind !== 'typeRef' || t.args.length > 0) return t
+  if (t.name === 'Double' || t.name === 'Float') return { kind: 'number', float: true }
+  if (t.name === 'Int') return { kind: 'number' }
+  if (t.name === 'Bool') return { kind: 'boolean' }
+  if (t.name === 'String') return { kind: 'string' }
+
+  return t
+}
+
+/** Whether `e` is a number literal (what the emitters widen to `Double`). */
+function numericLiteralsOnly(e: ExprIR | undefined): boolean {
+  let x = e
+  while (x?.kind === 'paren') x = x.inner
+  if (x?.kind === 'literal') return typeof x.value === 'number'
+  if (x?.kind === 'unary' && x.op === '-') return numericLiteralsOnly(x.argument)
+
+  return false
+}
+
+/**
+ * Whether a write or an argument of type `t` is DECIDED by `fits` against a declared slot: a primitive, a nil, or an
+ * array or optional of them (`Double` / `Int` aliases included). A struct, a function or an unknown type is left to
+ * the toolchain: the inference names those from evidence that is not the emitted type (a slot's struct is the one the
+ * emitter synthesizes).
+ */
+function decidable(tIn: TypeIR): boolean {
+  const t = nativePrimitive(tIn)
+  switch (t.kind) {
+    case 'number':
+    case 'string':
+    case 'boolean':
+    case 'null':
+    case 'undefined':
+      return true
+    case 'array':
+      return decidable(t.element)
+    case 'union':
+      return t.branches.every(decidable)
+    default:
+      return false
+  }
+}
+
+/** Whether no part of `t` is unknown (`[]` alone is an array of unknown elements). */
+export function fullyKnown(t: TypeIR): boolean {
+  switch (t.kind) {
+    case 'unknown':
+      return false
+    case 'array':
+    case 'set':
+      return fullyKnown(t.element)
+    case 'map':
+      return fullyKnown(t.key) && fullyKnown(t.value)
+    case 'union':
+      return t.branches.every(fullyKnown)
+    case 'object':
+      return t.fields.every((f) => fullyKnown(f.type))
+    default:
+      return true
+  }
+}
+
 export function typesClash(t: TypeIR, declared: TypeIR, fractions = false): boolean {
   const branches = declared.kind === 'union' ? declared.branches.filter((b) => b.kind !== 'null' && b.kind !== 'undefined') : [declared]
   const target = branches.length === 1 ? branches[0]! : undefined
@@ -90,32 +202,40 @@ export function typesClash(t: TypeIR, declared: TypeIR, fractions = false): bool
 }
 
 /**
- * `o.v = value` where the property's type (the struct's, or the literal's that built `o`) plainly does not hold the
- * value (`typesClash`): `const o = { v: 1 }; o.v = 2.5` builds an integer property on both targets, which rejects the
- * fraction, while the web stores it. Named at the write instead of left to the toolchain.
+ * `o.v = value` / `xs[i] = value` where the slot's type (the struct's, the array's, or the literal's that built it)
+ * does not hold the value by `fits`: `const o = { v: 1 }; o.v = n / 2` builds an integer property on both targets,
+ * which rejects the fraction, while the web stores it. Named at the write instead of left to the toolchain.
  */
-export function propertyWriteClashWarning(target: ExprIR, declared: TypeIR, value: TypeIR, fractionLiteral: boolean): string | undefined {
-  if (target.kind !== 'member' || !typesClash(value, declared, fractionLiteral)) return undefined
+export function propertyWriteClashWarning(target: ExprIR, declared: TypeIR, value: TypeIR, valueExpr: ExprIR): string | undefined {
+  if (target.kind !== 'member' && target.kind !== 'index') return undefined
+  // A slot or value the inference cannot type is left to the toolchain, as an untyped expression is everywhere: only a
+  // decided mismatch is named here (an INFERRED type never stands on unknown evidence: returns, locals, struct picks).
+  if (!decidable(declared) || !decidable(value) || fits(value, declared, valueExpr)) return undefined
   const path = memberPath(target) ?? 'a property'
 
   return (
-    `\`${path}\` is typed ${describe(declared)} natively (from its struct or the literal that built it), and this ` +
-    `write stores ${describe(value)}, which it cannot hold: it does not compile on iOS/Android while the web stores ` +
-    `the value. Initialise the property with a value of the type it later holds (a fraction for a number that becomes ` +
-    `fractional), or keep the two values in separate properties.`
+    `\`${path}\` is typed ${describe(declared)} natively (from its struct, its array, or the literal that built it), ` +
+    `and this write stores ${describe(value)}, which it is not proven to hold: it can fail to compile on iOS/Android ` +
+    `while the web stores the value. Initialise the slot with a value of the type it later holds (a fraction for a ` +
+    `number that becomes fractional), annotate it, or keep the two values in separate slots.`
   )
 }
 
 function memberPath(e: ExprIR): string | undefined {
   if (e.kind === 'identifier') return e.name
-  if (e.kind !== 'member') return undefined
+  if (e.kind !== 'member' && e.kind !== 'index') return undefined
   const object = memberPath(e.object)
+  if (object === undefined) return undefined
 
-  return object === undefined ? undefined : `${object}.${e.property}`
+  return e.kind === 'member' ? `${object}.${e.property}` : `${object}[…]`
 }
 
 function describe(t: TypeIR): string {
   if (t.kind === 'number') return t.float === true ? 'a fractional number (Double)' : 'an integer (Int)'
+  if (t.kind === 'unknown') return 'a value whose type could not be inferred'
+  if (t.kind === 'union') return t.branches.map(describe).join(' or ')
+  if (t.kind === 'typeRef') return `\`${t.name}\``
+  if (t.kind === 'array') return `an array of ${describe(t.element).replace(/^an? /, '')}s`
 
   return `a ${t.kind}`
 }
@@ -123,4 +243,33 @@ function describe(t: TypeIR): string {
 /** The warning for a computed whose returns do not share one type (see `computedReturnsDisagree`). */
 export function computedReturnsDisagreeWarning(name: string): string {
   return `The computed \`${name}\` returns values of different types; natively it has no single type (Swift \`Any\`, Kotlin an untyped value), so reading a field or calling a method on it does not compile. Give every return the same type (one object shape, or one primitive).`
+}
+
+/**
+ * `f(value)` where the helper's parameter does not hold the argument by `fits`: `h(n / 4)` into a parameter typed an
+ * integer, `h(n)` into one widened to `Double` by another call's fraction. Neither target converts an argument, so it
+ * does not compile there while the web passes the number. An argument whose type is not inferred is left to the
+ * toolchain (the parameter's own type is declared).
+ */
+export function argumentFitWarning(callee: string, index: number, param: TypeIR, arg: TypeIR, argExpr: ExprIR): string | undefined {
+  if (!decidable(arg) || !decidable(param) || fits(arg, param, argExpr)) return undefined
+
+  return (
+    `\`${callee}(…)\`: argument ${index + 1} is ${describe(arg)} and the parameter is typed ${describe(param)} natively, ` +
+    `which does not hold it without a conversion neither target makes: it does not compile on iOS/Android while the web ` +
+    `passes the value. Annotate the parameter with the type every call passes, or convert the argument explicitly.`
+  )
+}
+
+/**
+ * An integer literal that `fits` a `Double` slot is WRITTEN as a `Double` (`o.v = 2` into a fractional property):
+ * Kotlin does not widen `2L` into a `Double` property, element or list. Marks the literal for the emitters.
+ */
+export function widenLiteralForSlot(value: ExprIR, slot: TypeIR): void {
+  const target = slot.kind === 'union' ? slot.branches.find((b) => b.kind !== 'null' && b.kind !== 'undefined') : slot
+  if (target?.kind !== 'number' || target.float !== true) return
+  let x = value
+  while (x.kind === 'paren') x = x.inner
+  if (x.kind === 'unary' && x.op === '-') x = x.argument
+  if (x.kind === 'literal' && typeof x.value === 'number') x.float = true
 }
