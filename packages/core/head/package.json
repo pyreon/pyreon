@@ -71,7 +71,7 @@
     "@pyreon/native-compiler": "workspace:^"
   },
   "dependencies": {
-    "@pyreon/runtime-server": "workspace:^"
+    "@pyreon/runtime-server": "workspace:*"
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "21.0.4",

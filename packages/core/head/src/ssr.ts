@@ -4,6 +4,7 @@ import { renderToString } from '@pyreon/runtime-server'
 import { _renderPosition } from '@pyreon/runtime-server/internal'
 import { HeadContext } from './context'
 import { serializeHead } from './serialize'
+import { orderedHeadContext } from './stream'
 
 export type { DocumentTagSite, PreparedDocumentAttrs } from './serialize'
 export { applyDocumentAttrs, prepareDocumentAttrs, serializeHead } from './serialize'
@@ -16,7 +17,6 @@ export {
   type StreamPosition,
   type WriteDocumentAttrs,
 } from './stream'
-import { orderedHeadContext } from './stream'
 
 /**
  * Render a Pyreon app to an HTML fragment + a serialized <head> string.

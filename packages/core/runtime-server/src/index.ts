@@ -1994,6 +1994,19 @@ async function streamScopedFallback(
 }
 
 /**
+ * Write the Suspense swap helper once per stream, ahead of the first boundary
+ * that needs it, and again when the subtree it was written in left the
+ * document (an enclosing `<ErrorBoundary>` dropped it for its fallback).
+ */
+function writeSwapHelper(ctx: StreamCtx, scope: PositionScope | undefined, enqueue: (s: string) => void): void {
+  const helper = ctx.swapHelper
+  if (helper.written && scopeLive(helper.scope)) return
+  enqueue(`<script${ctx.nonceAttr}>${SUSPENSE_SWAP_BODY}</script>`)
+  helper.written = true
+  helper.scope = scope
+}
+
+/**
  * Stream a Suspense boundary: emit fallback immediately, then resolve children
  * asynchronously and emit them as a `<template>` + client-side swap.
  *
@@ -2050,12 +2063,7 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
   // children resolve (an enclosing `<ErrorBoundary>` rendered its fallback
   // instead), the swap has no target and is not written.
   const placedScope = req.position.scope
-  const helper = ctx.swapHelper
-  if (!helper.written || !scopeLive(helper.scope)) {
-    enqueue(`<script${nonceAttr}>${SUSPENSE_SWAP_BODY}</script>`)
-    helper.written = true
-    helper.scope = placedScope
-  }
+  writeSwapHelper(ctx, placedScope, enqueue)
 
   // Stream the fallback synchronously (no await on children)
   enqueue(`<div id="pyreon-s-${id}">`)
@@ -2270,6 +2278,16 @@ function soleAccessorChild(
     : null
 }
 
+/** A reactive accessor's snapshot, in its range markers (an `<ErrorBoundary>` renders through its own path). */
+function renderAccessor(node: () => VNodeChild): MaybeAsync {
+  const boundary = (node as BoundaryAccessor)[ERROR_BOUNDARY_RENDER]
+  if (boundary !== undefined) return renderErrorBoundary(boundary)
+  const inner = renderNode(node())
+  if (typeof inner === 'string') return `<!--$-->${inner}<!--/$-->`
+
+  return inner.then((s) => `<!--$-->${s}<!--/$-->`)
+}
+
 function renderNode(node: VNodeChild | (() => VNodeChild)): MaybeAsync {
   // Reactive accessor — snapshot it and WRAP the output in `<!--$-->…<!--/$-->`
   // hydration range markers, which give hydration the accessor's exact DOM
@@ -2279,13 +2297,7 @@ function renderNode(node: VNodeChild | (() => VNodeChild)): MaybeAsync {
   // adjacent text siblings merged, misaligning the cursor. Emitted UNIFORMLY —
   // a marked range adjacent to an unmarked one reintroduces the same gaps.
   // The analogue is Solid's `<!--$-->`.
-  if (typeof node === 'function') {
-    const boundary = (node as BoundaryAccessor)[ERROR_BOUNDARY_RENDER]
-    if (boundary !== undefined) return renderErrorBoundary(boundary)
-    const inner = renderNode((node as () => VNodeChild)())
-    if (typeof inner === 'string') return `<!--$-->${inner}<!--/$-->`
-    return inner.then((s) => `<!--$-->${s}<!--/$-->`)
-  }
+  if (typeof node === 'function') return renderAccessor(node)
 
   // Already-rendered HTML from the `_ssr` fast path (or a component that
   // returned `_ssr(...)`). Append VERBATIM — it was escaped when built.

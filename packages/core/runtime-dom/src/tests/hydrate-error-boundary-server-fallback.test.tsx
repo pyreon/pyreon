@@ -12,6 +12,7 @@ import { ErrorBoundary, Fragment, h } from '@pyreon/core'
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { renderToString } from '@pyreon/runtime-server'
+import { query } from '@pyreon/test-utils'
 import { transformSync } from 'esbuild'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as dom from '../index'
@@ -87,7 +88,7 @@ describe('hydrating a server-rendered <ErrorBoundary> fallback', () => {
 
     // reset() renders the children again.
     healthy.set(true)
-    ;(host.querySelector('button') as HTMLButtonElement).click()
+    query(host, 'button').click()
     expect(host.querySelector('b')?.textContent).toBe('recovered')
     expect(host.querySelector('p.fb')).toBeNull()
     expect(runs()).toBe(2)
