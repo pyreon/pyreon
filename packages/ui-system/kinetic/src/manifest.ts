@@ -321,7 +321,7 @@ const Box = kinetic('div').preset(myPreset)`,
     },
     {
       label: 'Reactive HTML attrs forward',
-      note: 'Non-kinetic props (`class`, `style`, `id`, event handlers) are forwarded to the rendered tag with reactivity preserved — the prop split uses descriptor-copying `splitProps`/`mergeProps`, so signal-driven attrs like `class={sig()}` keep updating (a plain `{...props}` value-copy would freeze them).',
+      note: 'Non-kinetic props (`class`, `style`, `id`, event handlers) are forwarded to the rendered tag with reactivity preserved — the prop split uses descriptor-copying `splitProps`/`mergeProps`, so signal-driven attrs like `class={sig()}` keep updating (a plain `{...props}` value-copy would freeze them). The same holds where kinetic merges its own class or style into the user\'s (the initially-hidden render, the stagger variables, the collapse wrapper): an accessor or getter `class` / `style` is rendered with its current value, and later changes are applied per class token and per style declaration, so the phase classes and styles kinetic sets on the element are never wiped.',
     },
     {
       label: 'Compositor-thread animations',

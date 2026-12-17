@@ -1,5 +1,5 @@
 import type { VNode } from '@pyreon/core'
-import { createRef, cx, Show } from '@pyreon/core'
+import { createRef, Show } from '@pyreon/core'
 import { runUntracked, watch } from '@pyreon/reactivity'
 import type {
   ClassTransitionProps,
@@ -9,6 +9,7 @@ import type {
   TransitionProps,
 } from './types'
 import { isDynamicProp, readCallbacks, readLive, readLiveValue } from './live-prop'
+import { decorationStyle, hiddenRenderProps } from './live-decoration'
 import { showAccessorFrom } from './show-accessor'
 import useAnimationEnd from './useAnimationEnd'
 import { useReducedMotion } from './useReducedMotion'
@@ -239,6 +240,7 @@ const Transition = (props: TransitionProps): VNode | null => {
           if (currentStage === 'entering') removeClasses(el, bakedHiddenClass)
           applyReducedMotionEnd(el, currentStage, readTransitionConfig())
         })
+
         return
       }
 
@@ -272,6 +274,7 @@ const Transition = (props: TransitionProps): VNode | null => {
   // the initially-HIDDEN case below, because `<Show when={false}>`
   // renders `null` on the server.
   const wasInitiallyShown = showAccessorFrom(props)()
+
   if (wasInitiallyShown) {
     const unmountCanChange = isDynamicProp(props, 'unmount')
     const hiddenFallback = () =>
@@ -280,10 +283,11 @@ const Transition = (props: TransitionProps): VNode | null => {
         : cloneVNode(child, {
             ref: mergedRef,
             style: mergeStyles(
-              childProps.style as Record<string, string | number | undefined> | undefined,
+              decorationStyle(childProps),
               { display: 'none' },
             ),
           })
+
     return (
       <Show
         when={shouldMount}
@@ -348,21 +352,7 @@ const Transition = (props: TransitionProps): VNode | null => {
   // kind from before this PR: keys present in the baked style and absent from
   // the live `enterStyle`/`enterToStyle` persist.
   bakedHiddenClass = hiddenClass
-  const childClass = childProps.class
-  const mergedClass = hiddenClass
-    ? cx([childClass as Parameters<typeof cx>[0], hiddenClass])
-    : undefined
-  const mergedStyle = mergeStyles(
-    childProps.style as Record<string, string | number | undefined> | undefined,
-    hiddenStyle,
-  )
-
-  // Build extra-props carefully — undefined values must NOT be passed to
-  // cloneVNode because `{...vnode.props, ...extraProps}` spreads them and
-  // overrides any user-set `class`/`style` on the child vnode with undefined.
-  const extra: Record<string, unknown> = { ref: mergedRef }
-  if (mergedClass !== undefined) extra.class = mergedClass
-  if (mergedStyle !== undefined) extra.style = mergedStyle
+  const extra = hiddenRenderProps(childProps, { class: hiddenClass, style: hiddenStyle }, mergedRef)
 
   return cloneVNode(child, extra)
 }

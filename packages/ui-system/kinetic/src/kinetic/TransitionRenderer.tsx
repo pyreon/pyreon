@@ -1,16 +1,18 @@
 import type { VNode } from '@pyreon/core'
-import { createRef, cx, h, mergeProps, Show } from '@pyreon/core'
+import { createRef, h, mergeProps, Show } from '@pyreon/core'
 import { watch } from '@pyreon/reactivity'
-import type { CSSProperties, TransitionCallbacks } from '../types'
+import type { TransitionCallbacks } from '../types'
 import useAnimationEnd from '../useAnimationEnd'
 import { useReducedMotion } from '../useReducedMotion'
 import { applyReducedMotionEnd } from '../reduced-motion'
 import useTransitionState from '../useTransitionState'
+import { decorationStyle, hiddenRenderProps } from '../live-decoration'
 import { isDynamicProp, readCallbacks, readLive, resolveLive } from '../live-prop'
 import {
   addClasses,
   consumerRef,
   mergeRefs,
+  mergeStyles,
   nextFrame,
   removeClasses,
   setTransition,
@@ -147,6 +149,7 @@ const TransitionRenderer = (props: TransitionRendererProps): VNode | null => {
         applyReducedMotion(currentStage, readCallbacks(props.callbacks), complete, () =>
           applyReducedMotionEnd(el, currentStage, props.config),
         )
+
         return
       }
 
@@ -182,6 +185,7 @@ const TransitionRenderer = (props: TransitionRendererProps): VNode | null => {
   // Ecosystem norm (Framer Motion / react-transition-group / react-
   // spring): content is structural, animation is visual.
   const wasInitiallyShown = props.show()
+
   if (wasInitiallyShown) {
     const unmountCanChange = isDynamicProp(props, 'unmount')
     const hiddenFallback = () =>
@@ -198,13 +202,14 @@ const TransitionRenderer = (props: TransitionRendererProps): VNode | null => {
             // the user's style moved.
             mergeProps(props.htmlProps, {
               ref: mergedRef,
-              style: {
-                ...readLive<CSSProperties>(props.htmlProps, 'style'),
-                display: 'none',
-              },
+              style: mergeStyles(
+                decorationStyle(props.htmlProps),
+                { display: 'none' },
+              ),
             }),
             props.children,
           )
+
     return (
       <Show
         when={shouldMount}
@@ -247,17 +252,7 @@ const TransitionRenderer = (props: TransitionRendererProps): VNode | null => {
   // VISIBLE → flash-on-hydration.
   const hiddenClass = props.config.leaveTo ?? props.config.enterFrom
   const hiddenStyle = props.config.leaveToStyle ?? props.config.enterStyle
-  const childClass = props.htmlProps.class
-  const mergedClass = hiddenClass
-    ? cx([childClass as Parameters<typeof cx>[0], hiddenClass])
-    : undefined
-  const mergedStyle = hiddenStyle
-    ? { ...(props.htmlProps.style as CSSProperties), ...hiddenStyle }
-    : undefined
-
-  const extra: Record<string, unknown> = { ref: mergedRef }
-  if (mergedClass !== undefined) extra.class = mergedClass
-  if (mergedStyle !== undefined) extra.style = mergedStyle
+  const extra = hiddenRenderProps(props.htmlProps, { class: hiddenClass, style: hiddenStyle }, mergedRef)
 
   return h(props.config.tag, mergeProps(props.htmlProps, extra), props.children)
 }
