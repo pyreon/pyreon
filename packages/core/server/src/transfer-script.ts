@@ -40,7 +40,16 @@ const SSR = Symbol.for('pyreon.ssr')
 interface TransferableEntry {
   readonly state: Record<string, unknown>
   readonly [SSR]?: boolean
+  /**
+   * Its `setup()` state per top-level field (`@pyreon/store`'s
+   * `SETUP_STATE`), recorded on the server when it was created: what a client
+   * navigation's answer diffs against ({@link navigationTransfer}).
+   */
+  readonly [SETUP_STATE]?: Readonly<Record<string, { readonly value: unknown; readonly json: string | undefined }>>
 }
+
+/** The key an entry records its `setup()` state under (`@pyreon/store`'s `SETUP_STATE`). */
+const SETUP_STATE = Symbol.for('pyreon.setupState')
 
 /**
  * The registries whose entries follow {@link TransferableEntry}, as
@@ -94,12 +103,19 @@ interface Row {
  * cannot be serialized (a BigInt, a cycle, a throwing `toJSON`) is reported
  * with its id and left out; every other entry is still sent.
  */
-function changes(registry: Map<string, unknown>, written: Written, rows: Row[]): Record<string, Record<string, unknown>> | undefined {
+function changes(
+  registry: Map<string, unknown>,
+  written: Written,
+  rows: Row[],
+  knownOnly = false,
+): Record<string, Record<string, unknown>> | undefined {
   let out: Record<string, Record<string, unknown>> | undefined
   for (const [id, raw] of registry) {
     const entry = raw as TransferableEntry
     if (entry[SSR] !== true) continue
     const known = written.get(id)
+    // Without a starting point every field would be sent (see `navigationTransfer`).
+    if (knownOnly && known === undefined) continue
     const own: Row[] = []
     let delta: Record<string, unknown> | undefined
     try {
@@ -211,6 +227,52 @@ export function createTransferWriter(nonceAttr: string, streamed: boolean): () =
 
     return `<script${nonceAttr}>${statements.join(';')}${streamed ? SELF_REMOVE : ''}</script>`
   }
+}
+
+/**
+ * The transfer entries for a CLIENT NAVIGATION's data answer (zero's
+ * `/_pyreon/data`): the state the active request's server loaders changed,
+ * as `[{ k, v }]` for the router to hand to the browser's queue, or
+ * `undefined` for nothing. Call it inside the request's context, after the
+ * loaders ran.
+ *
+ * The page writer's rule ({@link createTransferWriter}) with another starting
+ * point: the page in the browser already holds state, which the visitor may
+ * have changed, so a field is sent only when the server changed it from its
+ * `setup()` value during this request (the `[SETUP_STATE]` the entry recorded
+ * when it was created). An entry without that record (an `@pyreon/store`
+ * from before it) is never sent: what changed cannot be told. `ssr: false`
+ * entries are never sent, and an entry that cannot be serialized is reported
+ * with its id and left out.
+ */
+export function navigationTransfer(): Array<{ k: string; v: Record<string, Record<string, unknown>> }> | undefined {
+  let out: Array<{ k: string; v: Record<string, Record<string, unknown>> }> | undefined
+  for (const [name, resolver] of TRANSFER_REGISTRIES) {
+    const registry = activeRegistry(name, resolver)
+    if (registry === undefined || registry.size === 0) continue
+    const v = changes(registry, setupBaseline(registry), [], true)
+    if (v !== undefined) (out ??= []).push({ k: name, v })
+  }
+
+  return out
+}
+
+/** Each entry's recorded `setup()` state, as the `Written` a diff starts from. */
+function setupBaseline(registry: Map<string, unknown>): Written {
+  const written: Written = new Map()
+  for (const [id, raw] of registry) {
+    const setup = (raw as TransferableEntry)[SETUP_STATE]
+    if (setup === undefined) continue
+    const fields = new Map<string, { value: unknown; json: string }>()
+    for (const field of Object.keys(setup)) {
+      const { value, json } = setup[field] as { value: unknown; json: string | undefined }
+      // A field with no JSON at setup: any value it holds now differs.
+      if (json !== undefined) fields.set(field, { value, json })
+    }
+    written.set(id, fields)
+  }
+
+  return written
 }
 
 /** The whole store snapshot from a pre-contract `@pyreon/store`'s bridge, as script JSON, or `''`. */
