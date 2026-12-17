@@ -1,5 +1,9 @@
 # @pyreon/i18n
 
+## 0.58.1
+
+No changes in this release.
+
 ## 0.58.0
 
 ### Patch Changes

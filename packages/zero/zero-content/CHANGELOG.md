@@ -1,5 +1,13 @@
 # @pyreon/zero-content
 
+## 0.58.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/head@0.58.1
+  - @pyreon/router@0.58.1
+
 ## 0.58.0
 
 ### Patch Changes

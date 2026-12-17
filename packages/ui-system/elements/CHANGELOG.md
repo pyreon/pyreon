@@ -1,5 +1,15 @@
 # @pyreon/elements
 
+## 0.58.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/core@0.58.1
+  - @pyreon/sized-map@0.58.1
+  - @pyreon/ui-core@0.58.1
+  - @pyreon/unistyle@0.58.1
+
 ## 0.58.0
 
 ### Patch Changes

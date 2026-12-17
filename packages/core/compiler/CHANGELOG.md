@@ -1,5 +1,15 @@
 # @pyreon/compiler
 
+## 0.58.1
+
+### Patch Changes
+
+- [#5201](https://github.com/pyreon/pyreon/pull/5201) [`7a5bf42`](https://github.com/pyreon/pyreon/commit/7a5bf42558575a2a884c155d7ba668c271185641) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Plain Mode now treats a write through a TypeScript assertion or parentheses as a write to the state, on both compiler backends: `(count as any) = 1`, `count! = 1`, `(count satisfies number) += 1`, `(<any>count) = 1`, `(count) = 1`, `(count as any)++` and wrapped destructuring targets such as `[(count as any)] = xs` all become `.set(…)`. They used to compile to code that does not parse (`(count() as any) = 1`), overwrite the variable holding the signal (`(<any>count) = 1`), or drop a parenthesis (`(count) = 1`). A wrapped for-in / for-of head, or a wrapped write to imported state, is left as written with the same warning as the bare form. A read through `<T>` (`<number>count`) is now rewritten too.
+
+  A parameter default no longer sees a `var` or function declared in the function's body: `function f(a = count) { var count = 1 }` reads the plain state, as JavaScript does.
+
+  A destructured props pattern is kept as written, with a warning, when live `props.*` reads would compute something else: a prop that is written in the function (`a = 2`, `(a as any) = 2`, `(a!)++` — the output used to reference the removed local; `rest = {}` on a `...rest` local, which used to write the emitted `const`), a body `var` that re-declares a prop (`var a; return a` or `if (c) { var a = 1 } return a` used to lose the prop's value; such a `var` starts with it), or a default whose pasted text reads a name re-bound where the prop is read (`{ a = count } … var count = 1`, or `{ a = count, b = a }` read under `(count) => b`, used to read the inner `count`, not the outer state; a closure parameter named `props` used to be read as the props object). Its props are then read once, not live, and the warning names the binding, the reason and one action (write a local copy, rename the `var`, or rename the inner binding); components without such a collision compile exactly as before (`{ a, b = a }` read under `(a) => …` stays live).
+
 ## 0.58.0
 
 ### Minor Changes

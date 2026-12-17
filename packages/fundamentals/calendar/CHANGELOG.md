@@ -1,5 +1,15 @@
 # @pyreon/calendar
 
+## 0.58.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/ambient@0.58.1
+  - @pyreon/format@0.58.1
+  - @pyreon/schedule@0.58.1
+  - @pyreon/time@0.58.1
+
 ## 0.58.0
 
 ### Patch Changes

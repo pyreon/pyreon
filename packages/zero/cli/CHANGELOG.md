@@ -1,5 +1,14 @@
 # zero-cli
 
+## 0.58.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/create-zero@0.58.1
+  - @pyreon/cli@0.58.1
+  - @pyreon/zero@0.58.1
+
 ## 0.58.0
 
 ### Patch Changes

@@ -1,5 +1,19 @@
 # @pyreon/zero
 
+## 0.58.1
+
+### Patch Changes
+
+- Updated dependencies [[`7a5bf42`](https://github.com/pyreon/pyreon/commit/7a5bf42558575a2a884c155d7ba668c271185641)]:
+  - @pyreon/compiler@0.58.1
+  - @pyreon/head@0.58.1
+  - @pyreon/router@0.58.1
+  - @pyreon/sized-map@0.58.1
+  - @pyreon/i18n@0.58.1
+  - @pyreon/runtime-server@0.58.1
+  - @pyreon/server@0.58.1
+  - @pyreon/vite-plugin@0.58.1
+
 ## 0.58.0
 
 ### Minor Changes

@@ -1,5 +1,9 @@
 # @pyreon/compiler-linux-x64-gnu
 
+## 0.58.1
+
+No changes in this release.
+
 ## 0.58.0
 
 No changes in this release.

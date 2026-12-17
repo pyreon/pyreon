@@ -1,5 +1,12 @@
 # @pyreon/form
 
+## 0.58.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/validation@0.58.1
+
 ## 0.58.0
 
 ### Patch Changes

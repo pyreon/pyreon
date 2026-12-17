@@ -1,5 +1,42 @@
 # @pyreon/meta
 
+## 0.58.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/charts@0.58.1
+  - @pyreon/code@0.58.1
+  - @pyreon/dnd@0.58.1
+  - @pyreon/feature@0.58.1
+  - @pyreon/flow@0.58.1
+  - @pyreon/form@0.58.1
+  - @pyreon/hooks@0.58.1
+  - @pyreon/hotkeys@0.58.1
+  - @pyreon/i18n@0.58.1
+  - @pyreon/machine@0.58.1
+  - @pyreon/permissions@0.58.1
+  - @pyreon/query@0.58.1
+  - @pyreon/rx@0.58.1
+  - @pyreon/state-tree@0.58.1
+  - @pyreon/storage@0.58.1
+  - @pyreon/store@0.58.1
+  - @pyreon/table@0.58.1
+  - @pyreon/toast@0.58.1
+  - @pyreon/url-state@0.58.1
+  - @pyreon/validation@0.58.1
+  - @pyreon/attrs@0.58.1
+  - @pyreon/coolgrid@0.58.1
+  - @pyreon/elements@0.58.1
+  - @pyreon/kinetic@0.58.1
+  - @pyreon/kinetic-presets@0.58.1
+  - @pyreon/rocketstyle@0.58.1
+  - @pyreon/styler@0.58.1
+  - @pyreon/ui-core@0.58.1
+  - @pyreon/document@0.58.1
+  - @pyreon/virtual@0.58.1
+  - @pyreon/unistyle@0.58.1
+
 ## 0.58.0
 
 ### Patch Changes
