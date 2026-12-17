@@ -106,6 +106,16 @@ describe("zero dev runs the production request pipeline", { timeout: DEV_SERVER_
 		expect(await ok.text()).toContain("secret page");
 	});
 
+	it("a page that reads the request while it renders is per-visitor in dev as in production (#5135)", async () => {
+		const res = await devFetch(`${baseUrl}/reads-request`, "page reading the request", {
+			observe: state,
+			headers: { accept: "text/html", "accept-language": "cs" },
+		});
+		expect(res.status).toBe(200);
+		expect(await res.text()).toContain("lang:cs");
+		expect([res.headers.get("cache-control"), res.headers.get("x-pyreon-per-visitor")]).toEqual(["private", "locals"]);
+	});
+
 	it("a page whose locals carry visitor data is per-visitor in dev as in production (#5067)", async () => {
 		const anon = await devFetch(`${baseUrl}/`, "anonymous page", { observe: state, headers: { accept: "text/html" } });
 		expect(anon.status).toBe(200);
@@ -118,6 +128,25 @@ describe("zero dev runs the production request pipeline", { timeout: DEV_SERVER_
 		expect(mine.status).toBe(200);
 		await mine.text();
 		expect([mine.headers.get("cache-control"), mine.headers.get("x-pyreon-per-visitor")]).toEqual(["private", "locals"]);
+	});
+
+	it("middleware and the page render are one request: a handler middleware registered hears the page's errors (#5135)", async () => {
+		const heard = ((globalThis as Record<string, unknown>).__PYREON_TEST_DEV_ERRORS__ ??= []) as string[];
+		const res = await devFetch(`${baseUrl}/report`, "page reporting an error", {
+			observe: state,
+			headers: { accept: "text/html", "x-error-probe": "first" },
+		});
+		expect(res.status).toBe(200);
+		expect(await res.text()).toContain("reported");
+		expect(heard).toContain("first:reported while the page rendered");
+		// The handler ended with its request: the next request's page error is not its.
+		const count = heard.length;
+		const next = await devFetch(`${baseUrl}/report`, "page reporting an error, no probe", {
+			observe: state,
+			headers: { accept: "text/html" },
+		});
+		await next.text();
+		expect(heard).toHaveLength(count);
 	});
 
 	it("a server action answers at /_zero/actions/* — after the entry middleware", async () => {

@@ -1,3 +1,4 @@
+import { registerErrorHandler } from '@pyreon/core'
 import { routes } from 'virtual:zero/routes'
 import { routeMiddleware } from 'virtual:zero/route-middleware'
 import { apiRoutes } from 'virtual:zero/api-routes'
@@ -8,6 +9,8 @@ import { getSession, sessionMiddleware } from '@pyreon/zero/session'
 // What the logger saw, for dev-pipeline.test.ts (#4997): dev must log real
 // statuses too, for pipeline answers and for the pages the dev render answers.
 const devLog = ((globalThis as Record<string, unknown>).__PYREON_TEST_DEV_LOG__ ??= []) as Array<{ path: string; status: number }>
+// What the error handlers middleware registered heard, for dev-pipeline.test.ts (#5135).
+const heard = ((globalThis as Record<string, unknown>).__PYREON_TEST_DEV_ERRORS__ ??= []) as string[]
 
 // The app's OWN middleware — security headers + an action gate. Dev must run
 // these too (they used to exist only in production).
@@ -20,6 +23,11 @@ export default createServer({
     // dev page load and a dev data request alike (#5173).
     sessionMiddleware({ secret: 'dev-pipeline-fixture-session-secret-0123456789' }),
     loggerMiddleware({ format: (e) => (devLog.push({ path: e.path, status: e.status }), null) }),
+    // #5135: a handler registered here belongs to this request, the page render included.
+    (ctx) => {
+      const probe = ctx.req.headers.get('x-error-probe')
+      if (probe) registerErrorHandler((e) => void heard.push(`${probe}:${e.error instanceof Error ? e.error.message : String(e.error)}`))
+    },
     (ctx) => {
       ctx.headers.set('x-entry-mw', '1')
       ctx.headers.set('cache-control', 'public, s-maxage=60')
