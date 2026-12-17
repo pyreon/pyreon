@@ -1,5 +1,12 @@
 # @pyreon/hooks
 
+## 0.58.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/storage@0.58.1
+
 ## 0.58.0
 
 ### Patch Changes

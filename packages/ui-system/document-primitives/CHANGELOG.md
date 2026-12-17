@@ -1,5 +1,17 @@
 # @pyreon/document-primitives
 
+## 0.58.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @pyreon/elements@0.58.1
+  - @pyreon/rocketstyle@0.58.1
+  - @pyreon/ui-core@0.58.1
+  - @pyreon/document@0.58.1
+  - @pyreon/connector-document@0.58.1
+  - @pyreon/unistyle@0.58.1
+
 ## 0.58.0
 
 ### Patch Changes
