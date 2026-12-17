@@ -58,11 +58,13 @@ const renderCategory = (t: Term, c: CategoryScore, labelWidth: number): string =
     if (total === 0) {
       return `  ${label} ${t.gray('clean')} ${t.dim('(advisory — not graded)')}`
     }
+
     return `  ${label} ${breakdown(t, c)} ${t.dim('(advisory — opt-in best practices, excluded from grade and --ci)')}`
   }
   const role = roleForGrade(c.grade)
   const score = t.paint(role, String(c.score).padStart(3))
   const counts = c.errors + c.warnings + c.infos === 0 ? t.gray('clean') : breakdown(t, c)
+
   return `  ${label} ${bar(t, c.score, 100, role, BAR_WIDTH)} ${score} ${t.dim(t.sym('bullet'))} ${counts}`
 }
 
@@ -70,6 +72,7 @@ const scopeSource = (source: NonNullable<DoctorReport['workspace']>['source']): 
   if (source === 'flag') return '--roots'
   if (source === 'pnpm-workspace') return 'pnpm-workspace.yaml'
   if (source === 'workspaces') return 'workspaces'
+
   return 'single package'
 }
 
@@ -113,7 +116,14 @@ const renderBanner = (t: Term, report: DoctorReport): string[] => {
     )
     lines.push(`  ${t.dim(`Scanned: ${first}`)}`, ...rest.map((l) => `  ${t.dim(l)}`))
   }
+  const suppressed = report.gates
+    .filter((g) => !g.meta.skipped && (g.meta.suppressed ?? 0) > 0)
+    .map((g) => `${g.gate} ${g.meta.suppressed}`)
+  if (suppressed.length > 0) {
+    lines.push(`  ${t.dim(`Suppressed with a reason, not scored: ${suppressed.join(', ')}`)}`)
+  }
   lines.push('')
+
   return lines
 }
 
@@ -134,6 +144,7 @@ const renderEmptyScans = (t: Term, report: DoctorReport): string[] => {
     lines.push(`     ${t.warn(g.gate)} ${t.dim(first)}`, ...rest.map((l) => t.dim(l)))
   }
   lines.push('')
+
   return lines
 }
 
@@ -165,6 +176,7 @@ const renderFindings = (t: Term, report: DoctorReport, topN: number): string[] =
     if (!report.measured) {
       return [`  ${t.warn(t.sym('warn'))} No gate measured anything — zero findings is NOT evidence of health.`, '']
     }
+
     return [`  ${t.ok(t.sym('ok'))} No findings. Your project is healthy.`, '']
   }
 
@@ -178,6 +190,7 @@ const renderFindings = (t: Term, report: DoctorReport, topN: number): string[] =
   if (remaining > 0) {
     lines.push(`  ${t.dim(`…and ${remaining} more. Run with`)} --json ${t.dim('for the full list.')}`, '')
   }
+
   return lines
 }
 
@@ -194,6 +207,7 @@ const renderSkipped = (t: Term, report: DoctorReport): string[] => {
     lines.push(`    ${g.gate.padEnd(width)}  ${t.dim(first)}`.trimEnd(), ...rest.map((l) => t.dim(l)))
   }
   lines.push('')
+
   return lines
 }
 
@@ -216,6 +230,7 @@ export const renderText = (report: DoctorReport, opts: TextRenderOptions = {}): 
   const t = opts.term ?? defaultTerm
   const topN = opts.topN ?? 10
   const labelWidth = Math.max(...report.categories.map((c) => c.category.length))
+
   return [
     ...renderBanner(t, report),
     ...report.categories.map((c) => renderCategory(t, c, labelWidth)),
