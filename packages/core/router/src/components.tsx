@@ -3,8 +3,8 @@ import { isStaleChunk, loadWithRetry } from './stale-chunk'
 import {
   createRef,
   cx,
-  ErrorBoundary,
   h,
+  lazy as lazyComponent,
   mergeProps,
   nativeCompat,
   onMount,
@@ -13,12 +13,21 @@ import {
   splitProps,
   useContext,
 } from '@pyreon/core'
+import { createErrorBoundary } from '@pyreon/core/internal'
 import { computed, isClient, signal } from '@pyreon/reactivity'
 import { announceRouteChange } from './announcer'
 import { createLoaderDataCell, LoaderDataContext, type LoaderDataCell, prefetchChain } from './loader'
 import { _setDefaultChromeLayout, sameParams } from './match'
 import { getActiveRouter, isLazy, RouterContext, RouterTabContext, setActiveRouter } from './router'
-import type { LazyComponent, NavigateOptions, ResolvedRoute, RouteRecord, Router, RouterInstance } from './types'
+import type {
+  LazyComponent,
+  NavigateOptions,
+  ResolvedRoute,
+  RouteComponent,
+  RouteRecord,
+  Router,
+  RouterInstance,
+} from './types'
 import { type CheckHref, classifyHref, toRouterPath } from './typed-routes'
 
 // Track prefetched paths per router to avoid duplicate fetches
@@ -772,7 +781,7 @@ function renderInitialFailure(route: ResolvedRoute, error: unknown): VNodeChild 
       // `error` and `reset` (here a reload: the route's code did not load).
       const routeProps: RouteProps = { params: route.params, query: route.query, meta: route.meta }
       return h(
-        ErrorComponent as ComponentFn,
+        errorPage(ErrorComponent),
         withError(routeProps, error as Error, () => {
           if (isClient) window.location.reload()
         }),
@@ -855,7 +864,7 @@ function renderWithLoader(
 
   // If route has an error component, wrap rendering in error boundary
   if (record.errorComponent) {
-    return h(ErrorBoundary, {
+    return h(RouteErrorBoundary, {
       fallback: (error: unknown, reset: () => void) => {
         // The page stays mounted across a query-only navigation, so the
         // boundary must be told to recover: RouterView remounts it on the
@@ -867,7 +876,7 @@ function renderWithLoader(
           reset()
         }
 
-        return h(record.errorComponent!, withError(routeProps, error as Error, recover))
+        return h(errorPage(record.errorComponent!), withError(routeProps, error as Error, recover))
       },
       children: carriesLoaderData
         ? renderLoaderContent(router, record, Comp, routeProps, state)
@@ -880,6 +889,38 @@ function renderWithLoader(
   }
 
   return renderLoaderContent(router, record, Comp, routeProps, state)
+}
+
+/**
+ * A route's `errorComponent` boundary: an `<ErrorBoundary>` whose fallback is
+ * the route's error page, so a server answer showing it is a 500 (string mode,
+ * and stream mode while the headers are unsent), as when nothing caught it.
+ */
+const RouteErrorBoundary = /* @__PURE__ */ createErrorBoundary({ status: 500 })
+
+// One component per lazy error page (keyed weakly by the route's descriptor).
+const errorPages = new WeakMap<LazyComponent, ComponentFn>()
+
+/**
+ * A route's error page as a component. A `lazy()` one (fs-router emits one for
+ * a page's own `error` export) becomes a lazy COMPONENT, created when the error
+ * page is first needed so its chunk loads then: it renders once loaded in the
+ * browser, and a server render waits for it. Rendering the descriptor itself
+ * produced an element whose tag was an object, so the error page failed to
+ * render on the server and in the browser.
+ */
+function errorPage(page: RouteComponent): ComponentFn {
+  if (!isLazy(page)) return page
+  let comp = errorPages.get(page)
+  if (comp === undefined) {
+    comp = lazyComponent(async () => {
+      const mod = await page.loader()
+      return { default: typeof mod === 'function' ? mod : mod.default }
+    }) as ComponentFn
+    errorPages.set(page, comp)
+  }
+
+  return comp
 }
 
 /** The error page's props: the LIVE route props (descriptors, not a spread snapshot), `error` and `reset`. */
@@ -922,7 +963,7 @@ function renderLoaderContent(
   // turn into the page in place when the data arrives.
   if (record.errorComponent) {
     state.needsRemountForData = true
-    return h(record.errorComponent, routeProps)
+    return h(errorPage(record.errorComponent), routeProps)
   }
 
   return h(LoaderDataProvider, { cell: state.cell, children: h(Comp, routeProps) })

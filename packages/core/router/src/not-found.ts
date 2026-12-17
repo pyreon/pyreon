@@ -1,5 +1,6 @@
 import type { ComponentFn, Props, VNodeChild } from '@pyreon/core'
-import { ErrorBoundary, h } from '@pyreon/core'
+import { h } from '@pyreon/core'
+import { createErrorBoundary } from '@pyreon/core/internal'
 
 // ─── NotFound symbol + throw ────────────────────────────────────────────────
 
@@ -48,9 +49,16 @@ export interface NotFoundBoundaryProps extends Props {
 }
 
 /**
+ * An error boundary that takes `notFound()` only: every other error goes to the
+ * boundary outside it. A server answer whose page shows its fallback is a 404.
+ */
+const NotFoundCatch = /* @__PURE__ */ createErrorBoundary({ accepts: isNotFoundError, status: 404 })
+
+/**
  * Catches `notFound()` errors from child route components or loaders
- * and renders the fallback. Wraps Pyreon's ErrorBoundary with notFound
- * detection — non-notFound errors propagate to parent error boundaries.
+ * and renders the fallback, in a browser and during a server render. Built on
+ * Pyreon's ErrorBoundary: any other error goes to the error boundary outside
+ * it. A plain `<ErrorBoundary>` between the two passes the `notFound()` on.
  *
  * @example
  * ```tsx
@@ -61,13 +69,9 @@ export interface NotFoundBoundaryProps extends Props {
  */
 export const NotFoundBoundary: ComponentFn<NotFoundBoundaryProps> = (props) => {
   return h(
-    ErrorBoundary,
+    NotFoundCatch,
     {
       fallback: (err: unknown, reset: () => void) => {
-        if (!isNotFoundError(err)) {
-          // Re-throw non-notFound errors so they propagate
-          throw err
-        }
         const fb = props.fallback
         if (typeof fb === 'function' && fb.length <= 1) {
           return h(fb as ComponentFn, { error: err, reset })

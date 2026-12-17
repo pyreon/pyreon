@@ -41,7 +41,9 @@ import { createStreamHead } from '@pyreon/head/ssr'
 import { renderToStream, runWithRequestContext } from '@pyreon/runtime-server'
 import {
   _holdResponseBody,
+  _onRequestCaughtError,
   _renderPosition,
+  _requestReportedError,
   _withHandlerScope,
 } from '@pyreon/runtime-server/internal'
 import {
@@ -49,6 +51,7 @@ import {
   hasIslandToHydrate,
   ISLANDS_ONLY_MARKER,
   isIslandsOnlyMeta,
+  pageStatus,
   renderModulePreloads,
   renderPage,
 } from './render-page'
@@ -353,6 +356,15 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
 
   async function respond(req: Request, ctx: MiddlewareContext): Promise<Response> {
     const path = ctx.path
+    // An error the render contained (an `<ErrorBoundary>` caught it, or the
+    // stream left the failing component out) reaches `onError` too, once,
+    // with the error thrown (#5185). `notFound()` / `redirect()` are flow
+    // control, as from a loader.
+    if (onError) {
+      _onRequestCaughtError((err) => {
+        if (!isNotFoundError(err) && getRedirectInfo(err) === null) callOnError(onError, err, req, 'render')
+      })
+    }
 
     // ── PR-S6: HTTP method gating ───────────────────────────────────────────
     // Middleware (API routes, server actions, user middleware) gets first
@@ -443,7 +455,11 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
             streamStatus,
             method === 'HEAD',
             typeof ctx.locals.cspNonce === 'string' ? ctx.locals.cspNonce : undefined,
-            onError ? (err: unknown) => callOnError(onError, err, req, 'stream') : undefined,
+            onError
+              ? (err: unknown) => {
+                  if (!_requestReportedError(err)) callOnError(onError, err, req, 'stream')
+                }
+              : undefined,
             isIslandsOnlyMeta(streamResolved?.meta),
             preload,
           )
@@ -457,7 +473,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
           }
           logServerError('SSR render failed', path, err)
           recordResponseError(req, err)
-          callOnError(onError, err, req, 'render')
+          reportRenderFailure(onError, err, req)
 
           return renderFailedResponse()
         }
@@ -520,7 +536,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
     } catch (err) {
       logServerError('SSR render failed', path, err)
       recordResponseError(req, err)
-      callOnError(onError, err, req, 'render')
+      reportRenderFailure(onError, err, req)
       return renderFailedResponse()
     }
   }
@@ -533,6 +549,37 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
   // permission in any header. A nested `createHandler` for the same Request
   // (zero's, behind its ISR gate) joins the outer scope.
   return _setCacheFront(_withHandlerScope(handle), front)
+}
+
+/**
+ * Read the stream's first chunk BEFORE the response is built, as it goes out
+ * first anyway: what it decided reaches the status line and the headers. An
+ * `<ErrorBoundary>` that rendered its fallback by then makes the response
+ * `no-store` (#5185, applied where the handler scope finishes it), and a
+ * route's error page or a `NotFoundBoundary` fallback decides the status (500 /
+ * 404, as in string mode). A boundary holds its children only until that
+ * first chunk (the shell's first real wait), so a later failure cannot change
+ * either. A failure reading it is the body's own: the body awaits `first`.
+ */
+async function readFirstChunk(
+  reader: ReadableStreamDefaultReader<string>,
+  routerStatus: number,
+): Promise<{ first: ReturnType<ReadableStreamDefaultReader<string>['read']>; answerStatus: number }> {
+  const first = reader.read()
+  await first.then(
+    () => undefined,
+    () => undefined,
+  )
+
+  return { first, answerStatus: pageStatus(routerStatus) }
+}
+
+/**
+ * Report a render that failed to `onError`, unless a boundary already reported
+ * the error (its fallback rethrew it and nothing outside caught it).
+ */
+function reportRenderFailure(onError: ServerErrorHandler | undefined, err: unknown, req: Request): void {
+  if (!_requestReportedError(err)) callOnError(onError, err, req, 'render')
 }
 
 /**
@@ -676,6 +723,7 @@ async function renderStreamResponse(
   if (nonce) streamOptions.nonce = nonce
   const appStream = renderToStream(app, streamOptions)
   const reader = appStream.getReader()
+  const { first, answerStatus } = await readFirstChunk(reader, status)
   // Set when the CONSUMER cancels the response body (the client disconnected).
   // From then on nothing is written to it, so a disconnect is never logged or
   // reported as a render failure (an enqueue into the cancelled body threw).
@@ -698,8 +746,10 @@ async function renderStreamResponse(
       try {
         // Stream app content
         let done = false
+        let next: typeof first | undefined = first
         while (!done) {
-          const result = await reader.read()
+          const result = await (next ?? reader.read())
+          next = undefined
           if (cancelled) return
           done = result.done
           if (result.value) {
@@ -742,13 +792,13 @@ async function renderStreamResponse(
   // attached, the response carries headers + status only.
   if (isHead) {
     return new Response(null, {
-      status,
+      status: answerStatus,
       headers: extraHeaders,
     })
   }
 
   return new Response(stream, {
-    status,
+    status: answerStatus,
     headers: extraHeaders,
   })
 }

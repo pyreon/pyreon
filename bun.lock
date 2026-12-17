@@ -1254,7 +1254,7 @@
       "name": "@pyreon/head",
       "version": "0.56.0",
       "dependencies": {
-        "@pyreon/runtime-server": "workspace:^",
+        "@pyreon/runtime-server": "workspace:*",
       },
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
@@ -1335,7 +1335,7 @@
         "happy-dom": "^21.0.4",
       },
       "peerDependencies": {
-        "@pyreon/core": "workspace:^",
+        "@pyreon/core": "workspace:*",
         "@pyreon/native-compiler": "workspace:^",
         "@pyreon/reactivity": "workspace:^",
         "@pyreon/runtime-dom": "workspace:^",
