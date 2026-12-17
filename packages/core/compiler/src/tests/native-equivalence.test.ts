@@ -3016,7 +3016,7 @@ describe('namespaced attribute names — both backends emit identically', () => 
 
   test('the element KEEPS its template and carries the QUALIFIED name', () => {
     for (const [src, expected] of [
-      ['<div><use xlink:href={u} /></div>', '_setAttr(__e0, "xlink:href", u)'],
+      ['<div><use xlink:href={u} /></div>', '_setAttrStatic(__e0, "xlink:href", u)'],
       ['<div><use xlink:href="/static" /></div>', 'xlink:href=\\"/static\\"'],
     ] as const) {
       for (const [name, code] of [
@@ -3028,7 +3028,7 @@ describe('namespaced attribute names — both backends emit identically', () => 
         expect(code, `${name}: must templatize`).toContain('_tpl(')
         expect(code, `${name}: must carry the qualified name`).toContain(expected)
         // The two pre-fix wrong answers, one per backend.
-        expect(code, `${name}: no empty-named setter`).not.toContain('_setAttr(__e0, ""')
+        expect(code, `${name}: no empty-named setter`).not.toMatch(/_setAttr(?:Static)?\(__e0, ""/)
         expect(code, `${name}: no empty-named bake`).not.toContain('<use =')
       }
     }
@@ -3042,7 +3042,7 @@ describe('namespaced attribute names — both backends emit identically', () => 
         : []),
     ]) {
       expect(code).toContain('_tpl(')
-      expect(code).toContain('_setAttr(__e0, "href", u)')
+      expect(code).toContain('_setAttrStatic(__e0, "href", u)')
     }
   })
 })
@@ -3249,6 +3249,41 @@ describe('JS syntax and optional native parity — named accessor DOM props (#40
   test('named accessor child', () => {
     compare('function A() { const label = () => n(); return <p>{label}</p> }')
     compare('function A() { function label() { return n() } return <p><b/>{label}<i/></p> }')
+  })
+})
+
+describe('JS syntax and optional native parity — named accessor attributes (#5182)', () => {
+  // A static-position class / generic attribute / dangerouslySetInnerHTML whose
+  // value may be a function goes through the sink's static twin; a value that
+  // can never be one (literal, template, object, array, unary, binary, a
+  // conditional of those) keeps the one-shot setter. Both backends must draw
+  // the line in the same place, and a class served only by the twin must not
+  // import `_setClass`.
+  test('named binding / member / call / logical on each sink', () => {
+    compare('function A() { const f = () => n(); return <div><span title={f} class={f} style={f} /><b/></div> }')
+    compare('<div><span title={x.y} class={pick()} dangerouslySetInnerHTML={html} data-a={a || b} /><b/></div>')
+    compare('<div><span title={c ? f : "b"} aria-label={(f as never)} onclick={f} /><b/></div>')
+    compare('import f from "./f"; export const C = () => <div><span title={f} /><b/></div>')
+  })
+  test('never-function values keep the one-shot setter', () => {
+    compare('<div><span title={`a${b}`} class={["a", b]} dangerouslySetInnerHTML={{ __html: h }} /><b/></div>')
+    compare('<div><span data-n={a + 1} data-u={-a} data-t={typeof a} data-c={c ? "a" : `b${d}`} /><b/></div>')
+    compare('<div><span title={null} class={undefined} /><b/></div>')
+    compare("<div><span id={String(x)} data-m={Math.max(1, 2)} data-o={Math.max(1, x)} /><b/></div>")
+  })
+  test('reactive position is unchanged', () => {
+    compare('function A(p) { return <div><span title={p.t} class={p.c} style={p.s} /><b/></div> }')
+  })
+  // #5182 review: a static setter that may start a live binding returns its
+  // disposer into the template's cleanup; one that never can stays a plain
+  // statement. Both backends must collect the same calls in the same order.
+  test('static setters that may bind are collected into the template cleanup', () => {
+    compare('function A() { const f = () => n(); return <div>{() => s() ? <p><i title={f} class={f} style={f} /><b/></p> : <b/>}</div> }')
+    compare('<div><input checked={f} value={g} /><input checked={a > b} /><b/></div>')
+    compare('<div><span style={f} /><span style={{ color: c }} /><span style={`w:${w}`} /><b/></div>')
+    compare('<div><i>{f}</i><i>a{f}b</i><i>{x.y}</i><i>{a + b}</i><i>{c ? "a" : "b"}</i><i>{[a, b]}</i><b/></div>')
+    compare('<ul><b/>{items}<i>{n}</i><b/></ul>')
+    compare('function A(r) { return <For each={rows} by={(x) => x.id}>{(x) => <li title={x.t}>{x.label}</li>}</For> }')
   })
 })
 

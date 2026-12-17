@@ -31,8 +31,9 @@ import { transformSync } from 'esbuild'
 import { afterEach, describe, expect, it } from 'vitest'
 import { _setChild, _tpl, hydrateRoot, mount } from '../index'
 import { disableHydrationWarnings } from '../hydration-debug'
+import { _dispose2, _dispose3, _dispose4, _disposeN } from '../dispose-helpers'
 
-const RUNTIME_DEPS = { _tpl, _bind, renderEffect, _setChild, h, Fragment, For, signal }
+const RUNTIME_DEPS = { _dispose2, _dispose3, _dispose4, _disposeN, _tpl, _bind, renderEffect, _setChild, h, Fragment, For, signal }
 const DEP_NAMES = Object.keys(RUNTIME_DEPS)
 const DEP_VALUES = Object.values(RUNTIME_DEPS)
 

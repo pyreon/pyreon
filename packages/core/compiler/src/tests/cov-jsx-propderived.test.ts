@@ -26,7 +26,7 @@ describe('jsx.ts — the baseline inlining', () => {
     const js = transformJSX_JS(src, 'in.tsx').code
     expect(transformJSX(src, 'in.tsx').code).toBe(js)
     expect(js).toContain('_setClass(__root, (props.cls))')
-    expect(js).not.toContain('_setClass(__root, cls)')
+    expect(js).not.toContain('_setClassStatic(__root, cls)')
   })
 
   it('inlines TRANSITIVELY through a second derived const', () => {
@@ -36,7 +36,7 @@ describe('jsx.ts — the baseline inlining', () => {
 
   it('a const NOT derived from props is left alone', () => {
     const out = t('function A(props) { const cls = "k"; return <div class={cls}>x</div> }')
-    expect(out).toContain('_setClass(__root, cls)')
+    expect(out).toContain('_setClassStatic(__root, cls)')
     expect(out).not.toContain('props.cls')
   })
 })
@@ -129,7 +129,7 @@ describe('jsx.ts — scoped re-bindings shadow only their OWN subtree', () => {
 describe('jsx.ts — non-reference identifier positions are never substituted', () => {
   it('a MEMBER PROPERTY of the same name is left alone', () => {
     const out = t(P('  return <div class={o.cls}>x</div>'))
-    expect(out).toContain('_setClass(__root, o.cls)')
+    expect(out).toContain('_setClassStatic(__root, o.cls)')
     expect(out).not.toContain('o.(props.cls)')
   })
 
