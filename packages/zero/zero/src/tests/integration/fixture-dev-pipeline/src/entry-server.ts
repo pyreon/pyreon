@@ -2,6 +2,7 @@ import { routes } from 'virtual:zero/routes'
 import { routeMiddleware } from 'virtual:zero/route-middleware'
 import { apiRoutes } from 'virtual:zero/api-routes'
 import { createServer } from '@pyreon/zero/server'
+import { corsMiddleware } from '@pyreon/zero/cors'
 import { loggerMiddleware } from '@pyreon/zero/logger'
 import { getSession, sessionMiddleware } from '@pyreon/zero/session'
 
@@ -16,6 +17,8 @@ export default createServer({
   routeMiddleware,
   apiRoutes,
   middleware: [
+    // #5179: CORS headers reach an API route's own answer in dev too.
+    corsMiddleware({ origin: 'https://app.example' }),
     // A loader reads the session through its `request` (routes/visitor): on a
     // dev page load and a dev data request alike (#5173).
     sessionMiddleware({ secret: 'dev-pipeline-fixture-session-secret-0123456789' }),
