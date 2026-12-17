@@ -4,6 +4,7 @@ import {
   createRef,
   cx,
   h,
+  lazy as lazyComponent,
   mergeProps,
   nativeCompat,
   onMount,
@@ -12,7 +13,6 @@ import {
   splitProps,
   useContext,
 } from '@pyreon/core'
-import { lazy as lazyComponent } from '@pyreon/core'
 import { createErrorBoundary } from '@pyreon/core/internal'
 import { computed, isClient, signal } from '@pyreon/reactivity'
 import { announceRouteChange } from './announcer'

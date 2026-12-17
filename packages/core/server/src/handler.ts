@@ -552,6 +552,29 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
 }
 
 /**
+ * Read the stream's first chunk BEFORE the response is built, as it goes out
+ * first anyway: what it decided reaches the status line and the headers. An
+ * `<ErrorBoundary>` that rendered its fallback by then makes the response
+ * `no-store` (#5185, applied where the handler scope finishes it), and a
+ * route's error page or a `NotFoundBoundary` fallback decides the status (500 /
+ * 404, as in string mode). A boundary holds its children only until that
+ * first chunk (the shell's first real wait), so a later failure cannot change
+ * either. A failure reading it is the body's own: the body awaits `first`.
+ */
+async function readFirstChunk(
+  reader: ReadableStreamDefaultReader<string>,
+  routerStatus: number,
+): Promise<{ first: Promise<ReadableStreamReadResult<string>>; answerStatus: number }> {
+  const first = reader.read()
+  await first.then(
+    () => undefined,
+    () => undefined,
+  )
+
+  return { first, answerStatus: pageStatus(routerStatus) }
+}
+
+/**
  * Report a render that failed to `onError`, unless a boundary already reported
  * the error (its fallback rethrew it and nothing outside caught it).
  */
@@ -700,20 +723,7 @@ async function renderStreamResponse(
   if (nonce) streamOptions.nonce = nonce
   const appStream = renderToStream(app, streamOptions)
   const reader = appStream.getReader()
-  // The shell (the first chunk) renders BEFORE the response is built, as it
-  // went out first anyway: what it decided reaches the status line and the
-  // headers. An `<ErrorBoundary>` that rendered its fallback in the shell
-  // makes the response `no-store` (#5185, applied where the handler scope
-  // finishes it); one that fails after the shell cannot, its headers are out.
-  // A failure reading it is the body's own: the body awaits `first` below.
-  const first = reader.read()
-  await first.then(
-    () => undefined,
-    () => undefined,
-  )
-  // A route's error page or a `NotFoundBoundary` fallback in the shell
-  // decides the status too (500 / 404, as in string mode).
-  const answerStatus = pageStatus(status)
+  const { first, answerStatus } = await readFirstChunk(reader, status)
   // Set when the CONSUMER cancels the response body (the client disconnected).
   // From then on nothing is written to it, so a disconnect is never logged or
   // reported as a render failure (an enqueue into the cancelled body threw).

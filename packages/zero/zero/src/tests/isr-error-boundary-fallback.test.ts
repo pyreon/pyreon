@@ -13,22 +13,28 @@ import { createServer } from '../entry-server'
 import type { ZeroConfig } from '../types'
 
 let broken = false
+
 const Widget: ComponentFn = () => {
   if (broken) throw new Error('widget failed')
   return h('p', { id: 'widget' }, 'widget ok')
 }
+
 const Page: ComponentFn = () =>
   h('main', null, h('h1', null, 'page'), h(ErrorBoundary, { fallback: () => h('p', { id: 'fb' }, 'fallback') }, h(Widget, null)))
+
 // pyreon-lint-disable-next-line pyreon/no-missing-fallback -- a test fixture: only the page under test exists
 const routes: RouteRecord[] = [{ path: '/', component: Page }]
 
 // #5210: a component's notFound() a NotFoundBoundary caught; #5185: a page
 // whose route error page stands in for it.
 const Gone: ComponentFn = () => h(NotFoundBoundary, { fallback: h('p', { id: 'nf' }, 'gone') }, h(() => notFound(), null))
+
 const Throws: ComponentFn = () => {
   throw new Error('page failed')
 }
+
 const RouteErrorPage: ComponentFn = () => h('p', { id: 'route-error' }, 'route error page')
+
 const statusRoutes: RouteRecord[] = [
   { path: '/gone', component: Gone },
   { path: '/throws', component: Throws, errorComponent: RouteErrorPage },
