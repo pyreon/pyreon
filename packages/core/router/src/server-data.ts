@@ -12,6 +12,7 @@
  *   { data: { [matchedIndex]: value } }   → loader data
  *   { redirect: { to, status } }          → a client navigation
  *   { notFound: true }                    → the not-found state
+ *   transfer: [{ k, v }] (beside data or notFound) → server state, e.g. stores
  *   { document: true }                    → load the page as a document (#5084)
  *   403 / 404 without `document`          → cancelled (the server's guards refused)
  *
@@ -28,6 +29,7 @@
  * refuses what would loop or leave the origin.
  */
 import { batch, isClient } from '@pyreon/reactivity'
+import { _deliverTransfer } from '@pyreon/reactivity/internal'
 import { setLoaderData } from './loader-data-store'
 import { resolveRoute } from './match'
 import { encodeQueryKeys } from './query-keys'
@@ -93,6 +95,9 @@ interface DataPayload {
   data?: Record<string, unknown>
   redirect?: { to: string; status?: number }
   notFound?: boolean
+  // The state the server loaders changed (a store they wrote), as the page's
+  // transfer scripts carry it: only the fields changed from `setup()` (#5164).
+  transfer?: unknown[]
   // Server middleware refused or answered the data request with a page.
   document?: boolean
   // Which step of the endpoint failed (a 500): `loader` after the guards
@@ -346,6 +351,10 @@ function applyData(host: ServerDataHost, request: ServerDataRequest, payload: Da
   const { records, to } = request
   releaseDocumentLoad(beltKey(host))
   if (request.revalidate) clearRefusal(host.router)
+  // Before the loader data, so the page renders with both. The stores apply
+  // it as they apply a page's transfer scripts: a field the server did not
+  // change is not in it, so what the visitor did to it is kept.
+  if (Array.isArray(payload.transfer)) _deliverTransfer(payload.transfer)
   if (payload.notFound === true) {
     to._loaderNotFound = true
     return

@@ -27,3 +27,5 @@ export {
   _noteFrontlessRender,
   _setCacheFront,
 } from './cache-front'
+// The transfer entries a client navigation's data answer carries (zero's data endpoint).
+export { navigationTransfer as _navigationTransfer } from './transfer-script'

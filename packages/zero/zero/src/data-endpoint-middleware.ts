@@ -43,7 +43,7 @@ import type { RouteRecord, ServerLoadersResult } from '@pyreon/router'
 import { createRouter, runServerLoaders, stringifyLoaderData } from '@pyreon/router'
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { provideRequestLocals } from '@pyreon/server'
-import { _logSafe, _withRequestCookies } from '@pyreon/server/internal'
+import { _logSafe, _navigationTransfer, _withRequestCookies } from '@pyreon/server/internal'
 import { _isSharedCacheHeader } from '@pyreon/runtime-server/internal'
 import { runWithRequestContext } from '@pyreon/runtime-server'
 import { _linkVisitorRequest } from './visitor-request'
@@ -391,6 +391,22 @@ function envelopeHeaders(headers: Headers): Headers {
   return headers
 }
 
+/**
+ * `,"transfer":[…]` with the state the page's server loaders changed in this
+ * request (a store a loader wrote), or `''` (#5164). A full page load writes
+ * that state into the page; a client navigation gets it here, and the router
+ * hands it to the browser's stores. Only the fields the server changed from
+ * their `setup()` values are in it, so a field the visitor changed and the
+ * server did not is kept. The answer is `private, no-store` like every data
+ * answer: this visitor's state never enters a shared cache.
+ */
+function transferMember(): string {
+  const entries = _navigationTransfer()
+
+  // `{"transfer":[…]}` without its braces: the member, in the safe serializer.
+  return entries === undefined ? '' : `,${stringifyLoaderData({ transfer: entries }).slice(1, -1)}`
+}
+
 async function answerDataRequest(routes: RouteRecord[], ctx: MiddlewareContext): Promise<Response> {
   // The SAME normalised target the route-middleware gate matched
   // (`routingPathname` → `dataEndpointTargetPathname`), so the page whose
@@ -444,11 +460,11 @@ async function answerDataRequest(routes: RouteRecord[], ctx: MiddlewareContext):
     if (result.kind === 'redirect') return json(JSON.stringify({ redirect: { to: result.to, status: result.status } }))
     // A server loader threw `notFound()` — the client router renders the
     // not-found page for this navigation (a payload, like a redirect).
-    if (result.kind === 'notFound') return json('{"notFound":true}')
+    if (result.kind === 'notFound') return json(`{"notFound":true${transferMember()}}`)
 
     // `stringifyLoaderData` is the SAFE serializer (cycle detection with a
     // named path, function/symbol drops, `</script>` escaping). The keys
     // are matched-chain indices (numbers stringify cleanly).
-    return json(`{"data":${stringifyLoaderData(result.data)}}`)
+    return json(`{"data":${stringifyLoaderData(result.data)}${transferMember()}}`)
   }, { request })
 }

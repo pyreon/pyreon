@@ -12,7 +12,7 @@ vi.mock('../environment', async (importOriginal) => ({
   isClient: true,
 }))
 
-const { _consumeTransfer, TRANSFER_GLOBAL } = await import('../internal')
+const { _consumeTransfer, _deliverTransfer, TRANSFER_GLOBAL } = await import('../internal')
 
 const g = globalThis as Record<string, unknown>
 const queue = () => g[TRANSFER_GLOBAL] as unknown[]
@@ -90,5 +90,33 @@ describe('_consumeTransfer in the browser', () => {
     expect(seen).toEqual([1, 2, 3])
     expect(error).toHaveBeenCalledTimes(1)
     expect(String(error.mock.calls[0]?.[0])).toContain(`[Pyreon] Applying the server's "a" state in the browser failed:`)
+  })
+})
+
+describe('_deliverTransfer (a client navigation\'s entries, #5164)', () => {
+  it('applies them through the live queue and drops what was applied, so the queue does not grow', () => {
+    const apply = vi.fn()
+    _consumeTransfer('nav', apply)
+    for (let i = 0; i < 5; i++) _deliverTransfer([{ k: 'nav', v: i }])
+    expect(apply.mock.calls.map((c) => c[0])).toEqual([0, 1, 2, 3, 4])
+    // The live queue (its own `push` applies), emptied of what was applied.
+    expect(queue()).toHaveLength(0)
+  })
+
+  it('keeps entries no consumer took yet; the consumer applies them, in order, when it loads', () => {
+    _deliverTransfer([{ k: 'later', v: 1 }])
+    _deliverTransfer([{ k: 'later', v: 2 }])
+    expect(queue()).toHaveLength(2)
+    const apply = vi.fn()
+    _consumeTransfer('later', apply)
+    expect(apply.mock.calls.map((c) => c[0])).toEqual([1, 2])
+  })
+
+  it('replaces a global that is not an array, and does nothing for no entries', () => {
+    g[TRANSFER_GLOBAL] = { id: TRANSFER_GLOBAL }
+    _deliverTransfer([])
+    expect(Array.isArray(g[TRANSFER_GLOBAL])).toBe(false)
+    _deliverTransfer([{ k: 'x', v: 1 }])
+    expect(queue()).toEqual([{ k: 'x', v: 1 }])
   })
 })

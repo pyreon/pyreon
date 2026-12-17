@@ -7,6 +7,9 @@
  *   itself (the package that owns the state ships no producer) and writes, at
  *   every point it can write a script, `self.__PYREON_TRANSFER__.push({ k, v })`
  *   with what changed since its previous write.
+ * - **A client navigation.** zero's data endpoint answers the entries the
+ *   page's server loaders produced (only the fields they changed), and the
+ *   router hands them over with {@link _deliverTransfer}.
  * - **Browser.** The package that owns the state consumes its key when its
  *   module loads ({@link _consumeTransfer}): it applies what is queued (state
  *   written before a lazily loaded store module existed included), then each
@@ -85,4 +88,24 @@ export function _consumeTransfer(key: string, apply: Apply): void {
     }
   }
   live.set(key, apply)
+}
+
+/**
+ * Browser: hand over entries that arrived after the page loaded (the data
+ * endpoint's answer to a client navigation). They go through the same queue
+ * as the page's scripts: applied now when their key's package is consuming,
+ * else when it loads. Applied entries are then dropped from the queue, so a
+ * long session of navigations does not grow it.
+ */
+export function _deliverTransfer(entries: readonly unknown[]): void {
+  if (isServer || entries.length === 0) return
+  const g = globalThis as Record<string, unknown>
+  if (!Array.isArray(g[TRANSFER_GLOBAL])) g[TRANSFER_GLOBAL] = []
+  const queue = g[TRANSFER_GLOBAL] as TransferQueue
+  queue.push(...entries)
+  let kept = 0
+  for (const entry of queue) {
+    if (!isEntry(entry) || entry.d !== 1) queue[kept++] = entry
+  }
+  queue.length = kept
 }
