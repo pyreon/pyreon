@@ -718,17 +718,12 @@ export function narrowedBranchStale(
   const walk = (list: readonly StatementIR[]): void => {
     for (const s of list) {
       if (stale) return
-      // A write to a field subject keeps its refusal (`narrowStmts`), which names it.
-      if (s.kind === 'assign' && unparen(subject).kind === 'identifier' && samePath(s.target, subject)) {
+      if (assignsIdentifierSubject(s, subject)) {
         stale = true
         return
       }
-      for (const [k, v] of Object.entries(s)) {
-        if (k === 'kind' || BRANCH_LISTS.has(k) || TYPE_KEYS.has(k)) continue
-        for (const e of Array.isArray(v) ? v : [v]) if (isExpr(e)) exprEvents(e)
-      }
-      if (s.kind === 'switch') for (const c of s.cases) for (const t of c.tests) exprEvents(t)
-      const loop = s.kind === 'for-of' || s.kind === 'for-range' || s.kind === 'while' || s.kind === 'do-while'
+      for (const e of ownExprs(s)) exprEvents(e)
+      const loop = LOOP_KINDS.has(s.kind)
       for (const child of branchLists(s)) {
         walk(child)
         if (loop) walk(child)
@@ -798,6 +793,25 @@ function liveRead(tree: unknown, subject: ExprIR): unknown {
   }
 
   return map(tree)
+}
+
+const LOOP_KINDS: ReadonlySet<string> = new Set(['for-of', 'for-range', 'while', 'do-while'])
+
+/** `v = …` on an identifier subject. A write to a field subject keeps its refusal (`narrowStmts`), which names it. */
+function assignsIdentifierSubject(s: StatementIR, subject: ExprIR): boolean {
+  return s.kind === 'assign' && unparen(subject).kind === 'identifier' && samePath(s.target, subject)
+}
+
+/** A statement's own expressions, in order (not its nested statement lists, not its types). */
+function ownExprs(s: StatementIR): ExprIR[] {
+  const out: ExprIR[] = []
+  for (const [k, v] of Object.entries(s)) {
+    if (k === 'kind' || BRANCH_LISTS.has(k) || TYPE_KEYS.has(k)) continue
+    for (const e of Array.isArray(v) ? v : [v]) if (isExpr(e)) out.push(e)
+  }
+  if (s.kind === 'switch') for (const c of s.cases) out.push(...c.tests)
+
+  return out
 }
 
 const BRANCH_LISTS = new Set(['then', 'elseBody', 'body', 'cases', 'catchBody', 'finallyBody'])
