@@ -33,10 +33,18 @@ const NOT_FOUND_BRAND = Symbol.for('pyreon.notFound')
 export interface ErrorBoundaryRender {
   /**
    * Take `err` when this boundary handles it and is not already showing its
-   * fallback: report it, and show `shown` (what `fallback` receives). Returns
-   * false, changing nothing, when the boundary does not take it.
+   * fallback: show `shown` (what `fallback` receives). Returns false, changing
+   * nothing, when the boundary does not take it. It does not report `err`: the
+   * server renderer does, once per request (a fallback that rethrows the same
+   * error reaches the boundary outside and is not reported again).
    */
   take(err: unknown, shown: unknown): boolean
+  /**
+   * The status a server answer gets when this boundary shows its fallback
+   * before the headers go out: 500 for a route's error page, 404 for a
+   * `NotFoundBoundary`, `undefined` (the status stays) for any other boundary.
+   */
+  readonly status: number | undefined
   /** Show `shown` without reporting it (hydration adopting a server fallback). */
   restore(shown: unknown): void
   /** The children, unguarded: a throw reaches the renderer. */
@@ -151,20 +159,32 @@ function takesError(err: unknown): boolean {
   return !isFlowControl(err)
 }
 
+/** @internal What {@link createErrorBoundary} builds. */
+export interface ErrorBoundaryOptions {
+  /** The throws it takes (default: every throw except `redirect()` / `notFound()`); anything else goes to the boundary outside it. */
+  accepts?: (err: unknown) => boolean
+  /** The status of a server answer whose page shows its fallback (see {@link ErrorBoundaryRender.status}). */
+  status?: number
+}
+
 /**
- * @internal An error boundary that takes only the throws `accepts` returns true
- * for; anything else goes to the boundary outside it. `@pyreon/router`'s
- * `NotFoundBoundary` is `createErrorBoundary(isNotFoundError)`.
+ * @internal An error boundary with its own rules. `@pyreon/router`'s
+ * `NotFoundBoundary` takes `notFound()` only and answers 404; a route's
+ * `errorComponent` boundary takes what `<ErrorBoundary>` takes and answers 500.
  */
-export function createErrorBoundary(
-  accepts: (err: unknown) => boolean,
-): (props: ErrorBoundaryProps) => VNodeChild {
-  const Boundary = (props: ErrorBoundaryProps): VNodeChild => boundary(props, accepts)
+export function createErrorBoundary(options: ErrorBoundaryOptions): (props: ErrorBoundaryProps) => VNodeChild {
+  const accepts = options.accepts ?? takesError
+  const status = options.status
+  const Boundary = (props: ErrorBoundaryProps): VNodeChild => boundary(props, accepts, status)
 
   return nativeCompat(Boundary)
 }
 
-function boundary(props: ErrorBoundaryProps, accepts: (err: unknown) => boolean): VNodeChild {
+function boundary(
+  props: ErrorBoundaryProps,
+  accepts: (err: unknown) => boolean,
+  status: number | undefined = undefined,
+): VNodeChild {
   if (process.env.NODE_ENV !== 'production' && typeof props.fallback !== 'function') {
     // oxlint-disable-next-line no-console
     console.warn(
@@ -181,7 +201,7 @@ function boundary(props: ErrorBoundaryProps, accepts: (err: unknown) => boolean)
   // take, goes there.
   const outer = useContext(ErrorBoundaryContext)
 
-  const take = (err: unknown, shown: unknown): boolean => {
+  const show = (err: unknown, shown: unknown): boolean => {
     if (error.peek() !== null || !accepts(err)) return false
     // Synchronous signal write. In a browser the handler fires from inside
     // mountComponent's catch, itself inside the boundary's own mountReactive
@@ -189,6 +209,11 @@ function boundary(props: ErrorBoundaryProps, accepts: (err: unknown) => boolean)
     // rejected promise. The two-tier flush handles both: the write enqueues
     // the boundary's run, and that run swaps to the fallback subtree.
     error.set(shown)
+
+    return true
+  }
+  const take = (err: unknown, shown: unknown): boolean => {
+    if (!show(err, shown)) return false
     reportError({ component: 'ErrorBoundary', phase: 'render', error: err, timestamp: Date.now() })
 
     return true
@@ -226,7 +251,8 @@ function boundary(props: ErrorBoundaryProps, accepts: (err: unknown) => boolean)
     }
   }
   const ssr: ErrorBoundaryRender = {
-    take,
+    take: show,
+    status,
     restore: (shown) => error.set(shown),
     children: () => {
       const ch = props.children

@@ -21,6 +21,7 @@ export {
   _serverFallback,
   createErrorBoundary,
   ERROR_BOUNDARY_RENDER,
+  type ErrorBoundaryOptions,
   type ErrorBoundaryRender,
   SERVER_FALLBACK_MARKER,
 } from './error-boundary'

@@ -592,14 +592,10 @@ describe('createHandler — stream mode', () => {
     release()
 
     const html = await res.text()
-    // #5013: the shell (and so its fallback) goes out at the render's first
-    // flush point, the end of this synchronous shell. A Suspense child's own
-    // wait is not a flush point of the shell, so an abort that lands right
-    // after the boundary started, before that point, leaves the response
-    // with the template document and an empty app container. (On main the
-    // boundary's wait flushed the shell early and the fallback went out; the
-    // client is gone either way.) The next test aborts after the first chunk.
-    expect(html).toContain('<div id="app"></div>')
+    // #5185: the handler returns once the stream's shell has rendered (its
+    // headers depend on it), so this abort lands after the shell and its
+    // fallback were produced: they are in the body.
+    expect(html).toContain('loading-shown')
     // Post-resolve enqueue MUST be skipped — the resolved content +
     // its swap-script call never landed because the signal aborted
     // before the Suspense boundary resolved.

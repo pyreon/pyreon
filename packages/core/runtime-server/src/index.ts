@@ -56,6 +56,7 @@ import {
   makeReactiveProps,
   normalizeStyleValue,
   popContext,
+  reportError,
   Suspense,
   isUrlAttr,
   isEventHandlerAttr,
@@ -322,8 +323,14 @@ interface StreamCtx {
   suspenseTimeoutMs: number
   /** ` nonce="…"` or `''` — appended to every inline tag the stream emits. */
   nonceAttr: string
-  /** Hand the batched output to the consumer now (see `STREAM_FLUSH_BYTES`). */
+  /**
+   * Hand the batched output to the consumer now (see `STREAM_FLUSH_BYTES`). At
+   * a real wait of the shell it first releases every held `<ErrorBoundary>`
+   * (`HeldBoundary`).
+   */
   flush: () => void
+  /** The `<ErrorBoundary>`s of the shell holding their children back, outermost first. */
+  held: HeldBoundary[]
   /** Write `RenderToStreamOptions.interleave()` here, at the top level of the output. */
   interleave: () => void
   /**
@@ -342,14 +349,39 @@ function flushStream(): void {
 
 const _streamCtxAls = new AsyncLocalStorage<StreamCtx>()
 
-// True while the stream renders a subtree whose errors something above it
-// catches: a late Suspense boundary's children (the fallback stays) or an
-// `<ErrorBoundary>`'s children (its fallback renders). A component that throws
-// there rethrows; anywhere else the stream swallows it (`<!--pyreon-error-->`)
-// and goes on. Async-context state, not a counter on the stream: a late
-// boundary's resolution runs concurrently with the shell, and a shared counter
-// made a shell component's error escape while any boundary was resolving.
-const _catchAls = new AsyncLocalStorage<boolean>()
+// Whether something above the subtree the stream renders catches its errors
+// (`catches`): a late Suspense boundary's children (the fallback stays) or an
+// `<ErrorBoundary>`'s children while it holds them back (its fallback
+// renders). A component that throws there rethrows; anywhere else (a released
+// boundary's children too) the stream swallows it (`<!--pyreon-error-->`) and
+// goes on. Async-context state, not a counter on the stream: a late boundary's
+// resolution runs concurrently with the shell, and a shared counter made a
+// shell component's error escape while any boundary was resolving.
+interface CatchScope {
+  catches: boolean
+}
+const CATCHING: CatchScope = { catches: true }
+const _catchAls = new AsyncLocalStorage<CatchScope>()
+
+/**
+ * An `<ErrorBoundary>` of a stream holding its children back: they go to a
+ * buffer, so a failure leaves nothing of them in the document and the
+ * fallback renders in their place. The shell's next real wait (an awaited
+ * async component, a loading `lazy()`, a Promise child) releases it: what it
+ * holds goes out and its children stream straight through from then on, so
+ * the page's content before the wait is not held back behind it. A released
+ * boundary no longer catches (`catches` false): a component that fails after
+ * that is swallowed in place as anywhere in the shell (`<!--pyreon-error-->`).
+ */
+interface HeldBoundary extends CatchScope {
+  release(): void
+}
+
+/** Release every held boundary, outermost first (each writes into the one outside it). */
+function releaseHeld(held: HeldBoundary[]): void {
+  const all = held.splice(0)
+  for (const boundary of all) boundary.release()
+}
 
 // ─── Buffer frames ────────────────────────────────────────────────────────────
 // Streamed HTML can be held back from the document for a while: a `<For>` row is
@@ -408,6 +440,19 @@ async function untilInDocument(frame: BufferFrame | undefined): Promise<void> {
  */
 interface VisitorMark {
   perVisitor: boolean
+  /** An `<ErrorBoundary>` rendered its fallback in a render of this request (see `_requestShowedFallback`). */
+  showedFallback: boolean
+  /**
+   * The status each boundary that showed its fallback asks for (a route's
+   * error page 500, a `NotFoundBoundary` 404), with the scope its fallback
+   * renders in: one an enclosing boundary dropped later no longer counts
+   * (see `_requestFallbackStatus`).
+   */
+  statuses: { status: number; scope: PositionScope | undefined }[] | undefined
+  /** The errors boundaries caught that were reported, so each is reported once (`reportCaught`). */
+  reported: Set<unknown> | undefined
+  /** The request handler's listener for those errors (`_onRequestCaughtError`). */
+  onCaught: ((err: unknown) => void) | undefined
   /**
    * Frames of this request still open (handler, render, nested renders). The
    * mark is the one object every frame of a request shares, so it is also the
@@ -420,7 +465,15 @@ interface VisitorMark {
 }
 
 function newMark(): VisitorMark {
-  return { perVisitor: false, live: 0, ended: [] }
+  return {
+    perVisitor: false,
+    showedFallback: false,
+    statuses: undefined,
+    reported: undefined,
+    onCaught: undefined,
+    live: 0,
+    ended: [],
+  }
 }
 
 /**
@@ -888,8 +941,16 @@ function handlerScope(req: RequestCtx): HandlerScope {
     get perVisitor() {
       return req.mark.perVisitor
     },
+    get showedFallback() {
+      return req.mark.showedFallback
+    },
     finish(response) {
-      const out = req.mark.perVisitor ? _privateResponse(response) : response
+      // A page that showed an `<ErrorBoundary>` fallback is not the page: no
+      // cache keeps it (#5185). Known here for a string render, and for a
+      // stream whose boundary failed before its headers (the shell).
+      const { perVisitor, showedFallback } = req.mark
+      const out =
+        perVisitor || showedFallback ? _privateResponse(response, perVisitor ? 'locals' : null, showedFallback) : response
       release()
       return out
     },
@@ -920,6 +981,26 @@ _setRequestScopeImpl({
   },
   perVisitor() {
     return _contextAls.getStore()?.mark.perVisitor === true
+  },
+  showedFallback() {
+    return _contextAls.getStore()?.mark.showedFallback === true
+  },
+  fallbackStatus() {
+    let status: number | undefined
+    for (const entry of _contextAls.getStore()?.mark.statuses ?? []) {
+      if (scopeLive(entry.scope) && (status === undefined || entry.status > status)) status = entry.status
+    }
+
+    return status
+  },
+  onCaughtError(listener) {
+    const mark = _contextAls.getStore()?.mark
+    // The outermost handler of the request listens (zero's inner handler
+    // shares its `onError`).
+    if (mark !== undefined && mark.onCaught === undefined) mark.onCaught = listener
+  },
+  reportedError(err) {
+    return _contextAls.getStore()?.mark.reported?.has(err) === true
   },
   currentRequest: currentRequestOfFrame,
   outside: (fn) => _contextAls.exit(() => _stylerSSRAls.exit(fn)),
@@ -1365,6 +1446,7 @@ export function renderToStream(
     start(controller) {
       const { releaseShell, flush, interleave, enqueue } = createStreamOutput(controller, signal, options)
       let bid = 0
+      const held: HeldBoundary[] = []
       const ctx: StreamCtx = {
         pending: [],
         nextId: () => bid++,
@@ -1372,7 +1454,12 @@ export function renderToStream(
         signal,
         suspenseTimeoutMs,
         nonceAttr,
-        flush,
+        flush: () => {
+          // A real wait of the shell (not a late Suspense boundary's own).
+          if (_contextAls.getStore()?.inBoundary !== true) releaseHeld(held)
+          flush()
+        },
+        held,
         interleave,
         swapHelper: { written: false, scope: undefined },
       }
@@ -1634,11 +1721,12 @@ async function streamComponentNode(vnode: VNode, enqueue: (s: string) => void): 
     // Inside a late Suspense boundary's children or an `<ErrorBoundary>`'s,
     // re-throw so that boundary handles (and reports) it. Anywhere else,
     // swallow the error and emit a marker so the stream can continue.
-    if (_catchAls.getStore() === true) throw err
+    if (_catchAls.getStore()?.catches === true) throw err
     if (process.env.NODE_ENV !== 'production') {
       const name = (vnode.type as ComponentFn).name || 'Anonymous'
       console.error(`[Pyreon SSR] Error rendering <${name}>:`, err)
     }
+    reportStreamContained(err, (vnode.type as ComponentFn).name || 'Anonymous')
     enqueue(asyncOpen ? '<!--pyreon-error--><!--$pae-->' : '<!--pyreon-error-->')
     single = false
   } finally {
@@ -1883,13 +1971,55 @@ class BoundaryAttempt {
     this.leave()
     const { shown, marker } = _serverFallback(err)
     if (!boundary.take(err, shown)) throw err
-    if (process.env.NODE_ENV !== 'production') {
-      console.error('[Pyreon SSR] <ErrorBoundary> caught an error; its fallback was rendered in its place:', err)
+    const mark = this.req?.mark
+    if (mark !== undefined) {
+      mark.showedFallback = true
+      if (boundary.status !== undefined) (mark.statuses ??= []).push({ status: boundary.status, scope: this.outer?.scope })
     }
+    reportCaught(mark, err)
     this.enter(1, this.outer?.scope)
 
     return `<!--$--><!--${marker}-->`
   }
+}
+
+/**
+ * Report an error a boundary caught, once per request: to `registerErrorHandler`,
+ * the request handler's `onError` (`_onRequestCaughtError`) and the server log.
+ * The page shows a fallback that carries nothing of the error in production, so
+ * these are where an operator finds it. A fallback that rethrows the same error
+ * reaches the boundary outside (or fails the render), and is not reported again.
+ */
+function reportCaught(mark: VisitorMark | undefined, err: unknown): void {
+  if (!firstReport(mark, err)) return
+  console.error('[Pyreon SSR] <ErrorBoundary> caught an error; its fallback was rendered in its place:', err)
+  reportContained(mark, err, 'ErrorBoundary')
+}
+
+/** Whether `err` was not yet reported in this request; records it. */
+function firstReport(mark: VisitorMark | undefined, err: unknown): boolean {
+  if (mark === undefined) return true
+  const reported = (mark.reported ??= new Set())
+  if (reported.has(err)) return false
+  reported.add(err)
+
+  return true
+}
+
+/**
+ * Report an error the stream contained without a boundary's fallback (a
+ * component left out in place, a late `<Suspense>` boundary keeping its
+ * fallback), once per request: the page went on, so this is where monitoring
+ * hears of it.
+ */
+function reportStreamContained(err: unknown, component: string): void {
+  const mark = _contextAls.getStore()?.mark
+  if (firstReport(mark, err)) reportContained(mark, err, component)
+}
+
+function reportContained(mark: VisitorMark | undefined, err: unknown, component: string): void {
+  reportError({ component, phase: 'render', error: err, timestamp: Date.now() })
+  mark?.onCaught?.(err)
 }
 
 /** String mode: the children, or the fallback when they throw an error the boundary takes. */
@@ -1925,31 +2055,59 @@ function renderErrorBoundary(boundary: ErrorBoundaryRender): MaybeAsync {
 }
 
 /**
- * Stream mode. The children stream into a buffer that reaches the output only
- * once they have finished, so nothing of a failed attempt was ever sent, even
- * when the shell flushed while they rendered (an awaited async child). A
- * `<Suspense>` inside them is placed in that buffer (a buffer frame) and never
- * swaps when the attempt fails. A late Suspense boundary's own error keeps its
- * fallback, as everywhere: the boundary around it has already been written.
+ * Stream mode. The children stream into a buffer (`HeldBoundary`) until they
+ * finish or the shell's next real wait releases it, whichever comes first. A
+ * failure while held leaves nothing of them in the output: the fallback
+ * renders in their place. Released, they stream straight through, and a
+ * failure is what it is anywhere in the shell (the failing component is left
+ * out). A `<Suspense>` inside them is placed in that buffer (a buffer frame)
+ * and never swaps when a held attempt fails. A boundary inside a late Suspense
+ * boundary's resolution is never released (that resolution is itself a
+ * buffer). A late Suspense boundary's own error keeps its fallback, as
+ * everywhere: the boundary around it has already been written.
  */
 async function streamErrorBoundary(boundary: ErrorBoundaryRender, enqueue: (s: string) => void): Promise<void> {
   const attempt = new BoundaryAttempt()
   const frame = openBufferFrame(_bufferFrameAls.getStore())
+  const ctx = _streamCtxAls.getStore()
   let buf = ''
+  let write = (chunk: string): void => {
+    buf += chunk
+  }
+  const scope: HeldBoundary = {
+    catches: true,
+    release() {
+      scope.catches = false
+      enqueue(`<!--$-->${buf}`)
+      buf = ''
+      write = enqueue
+      frame.release()
+    },
+  }
+  const releasable = ctx !== undefined && _contextAls.getStore()?.inBoundary !== true
+  if (releasable) ctx.held.push(scope)
+  const unhold = (): void => {
+    if (releasable) {
+      const i = ctx.held.lastIndexOf(scope)
+      if (i !== -1) ctx.held.splice(i, 1)
+    }
+  }
   let open: string
   try {
-    await _catchAls.run(true, () =>
-      _bufferFrameAls.run(frame, () =>
-        streamNode(boundary.children(), (chunk) => {
-          buf += chunk
-        }),
-      ),
+    await _catchAls.run(scope, () =>
+      _bufferFrameAls.run(frame, () => streamNode(boundary.children(), (chunk) => write(chunk))),
     )
+    unhold()
     attempt.leave()
-    enqueue(`<!--$-->${buf}<!--/$-->`)
+    enqueue(scope.catches ? `<!--$-->${buf}<!--/$-->` : '<!--/$-->')
 
     return
   } catch (err) {
+    unhold()
+    if (!scope.catches) {
+      attempt.leave()
+      throw err
+    }
     open = attempt.fail(boundary, err)
   } finally {
     frame.release()
@@ -2086,7 +2244,7 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
   const suspenseTimeoutMs = ctx.suspenseTimeoutMs
 
   ctx.pending.push(
-    _catchAls.run(true, () => _contextAls.run(ctxStore, async () => {
+    _catchAls.run(CATCHING, () => _contextAls.run(ctxStore, async () => {
       // This boundary's resolved children are themselves a buffer: a boundary
       // nested inside them must wait until this template has been emitted.
       const ownFrame = openBufferFrame(undefined)
@@ -2185,6 +2343,7 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
           )
         }
         // Fallback stays visible — no swap script emitted
+        reportStreamContained(err, 'Suspense')
       } finally {
         if (!swapped) {
           // Timed out, threw or aborted: the fallback stays and the content

@@ -48,8 +48,11 @@ export interface NotFoundBoundaryProps extends Props {
   children?: VNodeChild
 }
 
-/** An error boundary that takes `notFound()` only: every other error goes to the boundary outside it. */
-const NotFoundCatch = /* @__PURE__ */ createErrorBoundary(isNotFoundError)
+/**
+ * An error boundary that takes `notFound()` only: every other error goes to the
+ * boundary outside it. A server answer whose page shows its fallback is a 404.
+ */
+const NotFoundCatch = /* @__PURE__ */ createErrorBoundary({ accepts: isNotFoundError, status: 404 })
 
 /**
  * Catches `notFound()` errors from child route components or loaders

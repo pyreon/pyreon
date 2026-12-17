@@ -15,7 +15,8 @@ import {
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
 import { createErrorBoundary } from '@pyreon/core/internal'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { renderToStream, renderToString } from '../index'
+import { renderToStream, renderToString, runWithRequestContext } from '../index'
+import { _openHandlerScope, _requestShowedFallback } from '../internal'
 
 async function collect(stream: ReadableStream<string>): Promise<string> {
   const reader = stream.getReader()
@@ -145,7 +146,7 @@ describe('<ErrorBoundary> in renderToString', () => {
 
     // A boundary built to take notFound() (NotFoundBoundary's shape) catches it
     // through a plain boundary between the two.
-    const NotFoundCatch = createErrorBoundary((e) => e === notFoundErr)
+    const NotFoundCatch = createErrorBoundary({ accepts: (e) => e === notFoundErr })
     const html = await renderToString(
       h(NotFoundCatch, { fallback: () => h('p', null, '404') }, h(ErrorBoundary, { fallback }, h(NotFound, null))) as never,
     )
@@ -214,9 +215,36 @@ describe('<ErrorBoundary> in renderToStream', () => {
     )
   })
 
-  it('a child that fails after the shell flushed sends nothing of the failed attempt', async () => {
+  it("the shell's next real wait releases a held boundary: what it holds goes out before the wait ends", async () => {
+    let settle!: () => void
+    const gate = new Promise<void>((r) => {
+      settle = r
+    })
+    async function Slow(): Promise<VNodeChild> {
+      await gate
+      return h('i', null, 'late')
+    }
+    const Content: ComponentFn = () => h('section', null, h('b', null, 'early'), h(Slow as unknown as ComponentFn, null))
+    const reader = renderToStream(page(h(Content, null)) as never).getReader()
+    // Nothing settles the child until the content before it has arrived.
+    const first = await reader.read()
+    expect(first.value).toBe('<main><h1>before</h1><!--$--><section><b>early</b><!--$pas-->')
+    settle()
+    let rest = ''
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) break
+      rest += value
+    }
+    expect(rest).toBe('<i>late</i><!--$pae--></section><!--/$--><footer>after</footer></main>')
+  })
+
+  it('a released boundary does not catch: a later failure is left out in place, as with no boundary', async () => {
     quiet()
-    // The awaited child is a flush point: what rendered before it goes out.
+    // The awaited child is the shell's real wait: the boundary is released
+    // there, its content so far already sent. The failure after it cannot
+    // take that back (a swap for it is a follow-up), so the failing component
+    // is left out as anywhere in the shell.
     async function LateBoom(): Promise<VNodeChild> {
       await tick(2)
       throw new Error('boom')
@@ -224,9 +252,42 @@ describe('<ErrorBoundary> in renderToStream', () => {
     const Partial: ComponentFn = () => h('section', null, h('b', null, 'partial'), h(LateBoom as unknown as ComponentFn, null))
     const out = await chunks(renderToStream(page(h(Partial, null)) as never))
     expect(out.length).toBeGreaterThan(1)
-    expect(out[0]).toBe('<main><h1>before</h1>')
-    expect(out.join('')).toBe(EXPECTED)
-    expect(out.join('')).not.toContain('partial')
+    expect(out[0]).toBe('<main><h1>before</h1><!--$--><section><b>partial</b><!--$pas-->')
+    expect(out.join('')).toBe(
+      '<main><h1>before</h1><!--$--><section><b>partial</b><!--$pas--><!--pyreon-error--><!--$pae--></section><!--/$--><footer>after</footer></main>',
+    )
+  })
+
+  it('nested held boundaries are released together, outermost first', async () => {
+    async function Waits(): Promise<VNodeChild> {
+      await tick(2)
+      return h('i', null, 'waited')
+    }
+    const inner = h(ErrorBoundary, { fallback }, h('p', null, h('b', null, 'inner'), h(Waits as unknown as ComponentFn, null)))
+    const out = await chunks(renderToStream(h(ErrorBoundary, { fallback }, h('div', null, h('b', null, 'outer'), inner)) as never))
+    expect(out[0]).toBe('<!--$--><div><b>outer</b><!--$--><p><b>inner</b><!--$pas-->')
+    expect(out.join('')).toBe(
+      '<!--$--><div><b>outer</b><!--$--><p><b>inner</b><!--$pas--><i>waited</i><!--$pae--></p><!--/$--></div><!--/$-->',
+    )
+  })
+
+  it("a boundary inside a late Suspense boundary's content is never released: its failure still renders the fallback", async () => {
+    quiet()
+    async function LateBoom(): Promise<VNodeChild> {
+      await tick(2)
+      throw new Error('boom')
+    }
+    const html = await collect(
+      renderToStream(
+        h(
+          Suspense,
+          { fallback: h('i', null, 'loading') },
+          h(ErrorBoundary, { fallback }, h('section', null, h('b', null, 'partial'), h(LateBoom as unknown as ComponentFn, null))),
+        ) as never,
+      ),
+    )
+    expect(html).toContain(`<template id="pyreon-t-0"><!--$-->${FALLBACK_RANGE}<!--/$--></template>`)
+    expect(html).not.toContain('partial')
   })
 
   it('a boundary after an earlier flush point still renders its fallback', async () => {
@@ -348,5 +409,40 @@ describe('<ErrorBoundary> in renderToStream', () => {
     )
     expect(html).not.toContain('boom')
     expect(html).toContain('<!--$--><!--pyreon-eb--><p>Error: [Pyreon] This part of the page failed to render on the server.')
+  })
+})
+
+describe('the request records that a boundary showed its fallback (#5185)', () => {
+  it('renderToString: set when a boundary caught, not when nothing threw; read in the request', async () => {
+    quiet()
+    const failed = await runWithRequestContext(async () => {
+      await renderToString(page(h(Boom, null)) as never)
+      return _requestShowedFallback()
+    })
+    const clean = await runWithRequestContext(async () => {
+      await renderToString(page(h('span', null, 'ok')) as never)
+      return _requestShowedFallback()
+    })
+    expect([failed, clean]).toEqual([true, false])
+    expect(_requestShowedFallback()).toBe(false)
+  })
+
+  it('a handler scope sees it, from a stream too', async () => {
+    quiet()
+    async function Waits(): Promise<VNodeChild> {
+      await tick(2)
+      return h('i', null, 'waited')
+    }
+    const scope = _openHandlerScope(new Request('http://localhost/'))
+    const html = await scope.run(() =>
+      collect(renderToStream(h('div', null, h(Waits as unknown as ComponentFn, null), page(h(Boom, null))) as never)),
+    )
+    expect(html).toContain('fallback: boom')
+    expect(scope.showedFallback).toBe(true)
+    scope.release()
+    const other = _openHandlerScope(new Request('http://localhost/'))
+    await other.run(() => collect(renderToStream(page(h('span', null, 'ok')) as never)))
+    expect(other.showedFallback).toBe(false)
+    other.release()
   })
 })

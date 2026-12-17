@@ -312,7 +312,7 @@ interface RouteRecord<TPath extends string = string> {
 | `staleWhileRevalidate` | `boolean` | When true, show cached loader data immediately and revalidate in the background |
 | `loaderKey` | `(ctx) => string` | Cache-identity function for loader data. Default: path + params + the whole query; with `createRouter({ loaderKeys: queryReadKeys() })`, path + params + the raw values of the query parameters the loader READ on its last run |
 | `gcTime` | `number` | Time in ms to keep cached loader data before GC. Default `300000` (5 min); `0` disables caching |
-| `errorComponent` | `ComponentFn` | Component shown when the loader fails (also catches render errors) |
+| `errorComponent` | `ComponentFn` | Component shown when the loader fails (also catches render errors; a server render that shows it answers HTTP 500) |
 | `notFoundComponent` | `ComponentFn` | Component rendered for unmatched URLs under this layout (the `_404.tsx` "404 within layout" pattern) |
 | `pendingComponent` | `ComponentFn` | Component shown while this route's loader is running |
 | `pendingMs` | `number` | Delay in ms before showing `pendingComponent` (default `0`) — prevents flash on fast loaders |
@@ -1895,7 +1895,7 @@ import { isRedirectError, getRedirectInfo } from '@pyreon/router'
 `notFound()` is the "the route matched but the resource doesn't exist" case (e.g. `/user/999` where user 999 was deleted) — distinct from "no route matched at all". Where you throw it decides what renders:
 
 - **From a loader** (`loader` or `serverLoader`): the navigation commits into the router's **not-found state** — `currentRoute()` resolves to the same chain an unmatched URL gets (the nearest `notFoundComponent` / `_404.tsx`, rendered inside its layouts) with `isNotFound: true`, keeping the URL, `params` and `query`. SSR answers HTTP **404** (string and stream mode; still 404 with an empty chain when no `notFoundComponent` exists), the loader-data blob carries a marker so the hydrating client resolves the same chain, the single-fetch data endpoint answers `{ "notFound": true }`, and a client navigation lands on the same page. `onError` is not called — like `redirect()`, it is flow control. The next navigation leaves the state.
-- **From a component** while it renders: the nearest `NotFoundBoundary` renders its fallback.
+- **From a component** while it renders: the nearest `NotFoundBoundary` renders its fallback. During a server render the page then answers HTTP 404 (string mode, and stream mode while the headers are unsent), and the handler's `onError` is not called.
 
 ```tsx
 import { notFound, NotFoundBoundary, isNotFoundError } from '@pyreon/router'

@@ -48,6 +48,7 @@ import {
   stringifyLoaderDataForScript,
 } from '@pyreon/router'
 import { runWithRequestContext } from '@pyreon/runtime-server'
+import { _requestFallbackStatus, _requestShowedFallback } from '@pyreon/runtime-server/internal'
 import { provideRequestLocals } from './locals'
 import { createTransferWriter, routeChainApproved } from './transfer-script'
 
@@ -189,9 +190,19 @@ export type RenderPageResult =
       loaderScript: string
       /**
        * 404 when the router resolved via the `notFoundComponent` fallback —
-       * an unmatched URL, or a matched route whose loader threw `notFound()`.
+       * an unmatched URL, or a matched route whose loader threw `notFound()` —
+       * or when a `NotFoundBoundary` caught a component's `notFound()`; 500
+       * when a route's `errorComponent` stands in for the page because it
+       * threw (`_requestFallbackStatus`); else 200.
        */
-      status: 200 | 404
+      status: number
+      /**
+       * An `<ErrorBoundary>` rendered its fallback in place of a child that
+       * threw (#5185). The page is complete and answers its status, but it
+       * is not the page: the SSG entry does not prerender it, and ISR (which
+       * reads the request's mark) does not store it.
+       */
+      showedFallback: boolean
       /**
        * Source-module ids (`component._hmrId`) of the matched chain's lazy
        * components — the SSG plugin maps these onto the client manifest for
@@ -353,9 +364,22 @@ export async function renderPage(
       htmlAttrs,
       bodyAttrs,
       loaderScript,
-      status,
+      status: pageStatus(status),
+      showedFallback: _requestShowedFallback(),
       routeModules,
       hydrate: islandsOnly ? ('islands' as const) : ('app' as const),
     }
   }, { request: options.request })
+}
+
+/**
+ * The page's status once it rendered: the router's (`404` for its not-found
+ * state), raised by a boundary that showed its fallback and asks for one (a
+ * route's error page 500, a `NotFoundBoundary` 404). Exported for the stream
+ * handler, which decides it once the shell rendered.
+ */
+export function pageStatus(routerStatus: number): number {
+  const fallback = _requestFallbackStatus()
+
+  return fallback !== undefined && fallback > routerStatus ? fallback : routerStatus
 }
