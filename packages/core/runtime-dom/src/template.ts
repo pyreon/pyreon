@@ -178,36 +178,35 @@ export function _setChild(node: Element, value: unknown): () => void {
     // The element leaves as a unit with its template, so the mount needs only
     // its effect cleanups (`mountChildAsUnit`): no per-node removers.
     return mountChildAsUnit(value as VNodeChild, node, null)
-  } else {
-    // Sole-text fast path: when the element already holds exactly one text
-    // node (the hydration-ADOPTION case — the SSR text is still in place —
-    // and any repeat-set case), write `.data` in place instead of
-    // `textContent =` (which removes + recreates the node). Chromium
-    // short-circuits same-value data writes, so an adopted row whose SSR text
-    // already matches pays nearly nothing. Fresh mounts have no children and
-    // take the textContent branch unchanged.
-    // On a fresh clone the compiled cell is empty, so the adoption probe is
-    // skipped (`textContent =` would replace any children regardless).
-    const fc = _freshBind ? null : node.firstChild
-    // The shared child-text rule (`_childText`), never the DOM's own coercion:
-    // `textContent = ['a', 'b']` renders `a,b` where SSR renders `ab`. A
-    // string, the dominant value, skips the call. A NUMBER is handed to the DOM
-    // unconverted (see `_replaceText`).
-    const text = textValue(value)
-    // Dev, adopting: the same write, reported if it changed the server's text
-    // (#4419). A separate block so production keeps exactly the write below:
-    // neither consumes a #4599 region's mark, so `_settleRegions` treats the
-    // region the same in both builds.
-    if (process.env.NODE_ENV !== 'production' && _adoptingCompiledBind) {
-      devAdoptedTextWrite(node, fc, text, _replaceText)
+  }
+  // Sole-text fast path: when the element already holds exactly one text
+  // node (the hydration-ADOPTION case — the SSR text is still in place —
+  // and any repeat-set case), write `.data` in place instead of
+  // `textContent =` (which removes + recreates the node). Chromium
+  // short-circuits same-value data writes, so an adopted row whose SSR text
+  // already matches pays nearly nothing. Fresh mounts have no children and
+  // take the textContent branch unchanged.
+  // On a fresh clone the compiled cell is empty, so the adoption probe is
+  // skipped (`textContent =` would replace any children regardless).
+  const fc = _freshBind ? null : node.firstChild
+  // The shared child-text rule (`_childText`), never the DOM's own coercion:
+  // `textContent = ['a', 'b']` renders `a,b` where SSR renders `ab`. A
+  // string, the dominant value, skips the call. A NUMBER is handed to the DOM
+  // unconverted (see `_replaceText`).
+  const text = textValue(value)
+  // Dev, adopting: the same write, reported if it changed the server's text
+  // (#4419). A separate block so production keeps exactly the write below:
+  // neither consumes a #4599 region's mark, so `_settleRegions` treats the
+  // region the same in both builds.
+  if (process.env.NODE_ENV !== 'production' && _adoptingCompiledBind) {
+    devAdoptedTextWrite(node, fc, text, _replaceText)
 
-      return _noopDispose
-    }
-    if (fc !== null && fc.nodeType === 3 && fc.nextSibling === null) {
-      ;(fc as Text).data = text as string
-    } else {
-      _replaceText(node, text)
-    }
+    return _noopDispose
+  }
+  if (fc !== null && fc.nodeType === 3 && fc.nextSibling === null) {
+    ;(fc as Text).data = text as string
+  } else {
+    _replaceText(node, text)
   }
 
   return _noopDispose
@@ -261,29 +260,29 @@ export function _setChildAt(parent: Node, placeholder: ChildNode, value: unknown
   if (typeof value === 'function' || _isMountableTextValue(value)) {
     const cleanup = mountChildAsUnit(value as VNodeChild, parent, placeholder)
     placeholder.remove()
+
     return cleanup
+  }
+  // The shared child-text rule (`_childText`): nullish and `false` render
+  // EMPTY, an array of primitives concatenates. `String()` put the word
+  // "null" (and "false", and `a,b` for an array) on the page where SSR
+  // renders nothing / `ab`. A number reaches the DOM unconverted (see
+  // `_replaceText`); `createTextNode` and `Text.data` convert it per the spec.
+  const text = textValue(value) as string
+  if (!isMidSlotText(placeholder)) {
+    parent.replaceChild(document.createTextNode(text), placeholder)
+  } else if (process.env.NODE_ENV !== 'production' && _adoptingCompiledBind) {
+    // A verifier-collapsed MID slot (see `MID_SLOT_TEXT`) holding the server's
+    // own text: write in place and keep the node, the same sole-text fast path
+    // `_setChild` takes. A `<For>` row's `Item {r.n}!` reaches here; without
+    // this the element adopts but its one dynamic text is swapped for a fresh
+    // node. When server and client agree the value already matches; when they
+    // do not, the write is a correction, which dev reports (#4419).
+    const before = (placeholder as Text).data
+    ;(placeholder as Text).data = text
+    reportTextWrite(placeholder, before, 'text')
   } else {
-    // The shared child-text rule (`_childText`): nullish and `false` render
-    // EMPTY, an array of primitives concatenates. `String()` put the word
-    // "null" (and "false", and `a,b` for an array) on the page where SSR
-    // renders nothing / `ab`. A number reaches the DOM unconverted (see
-    // `_replaceText`); `createTextNode` and `Text.data` convert it per the spec.
-    const text = textValue(value) as string
-    if (!isMidSlotText(placeholder)) {
-      parent.replaceChild(document.createTextNode(text), placeholder)
-    } else if (process.env.NODE_ENV !== 'production' && _adoptingCompiledBind) {
-      // A verifier-collapsed MID slot (see `MID_SLOT_TEXT`) holding the server's
-      // own text: write in place and keep the node, the same sole-text fast path
-      // `_setChild` takes. A `<For>` row's `Item {r.n}!` reaches here; without
-      // this the element adopts but its one dynamic text is swapped for a fresh
-      // node. When server and client agree the value already matches; when they
-      // do not, the write is a correction, which dev reports (#4419).
-      const before = (placeholder as Text).data
-      ;(placeholder as Text).data = text
-      reportTextWrite(placeholder, before, 'text')
-    } else {
-      ;(placeholder as Text).data = text
-    }
+    ;(placeholder as Text).data = text
   }
 
   return _noopDispose

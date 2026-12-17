@@ -7716,8 +7716,7 @@ export function transformJSX_JS(
     }
 
     function emitStaticTextChild(
-      expr: string,
-      exprNode: N,
+      child: { text: string; node: N },
       varName: string,
       parentRef: string,
       childNodeIdx: number,
@@ -7730,7 +7729,7 @@ export function transformJSX_JS(
         // node (the historical shape). Covers `<div>a{items}b</div>` where
         // `items` is a VNode array.
         needsSetChildAtImportGlobal = true
-        pushStaticSetter(`_setChildAt(${parentRef}, ${pVar}, ${expr})`, !isPlainChildNode(exprNode))
+        pushStaticSetter(`_setChildAt(${parentRef}, ${pVar}, ${child.text})`, !isPlainChildNode(child.node))
 
         return '<!>'
       }
@@ -7738,7 +7737,7 @@ export function transformJSX_JS(
       // element (so `<div>{items}</div>` with a VNode[] prop/param/return
       // renders the elements), else sets `textContent` exactly as before.
       needsSetChildImportGlobal = true
-      pushStaticSetter(`_setChild(${varName}, ${expr})`, !isPlainChildNode(exprNode))
+      pushStaticSetter(`_setChild(${varName}, ${child.text})`, !isPlainChildNode(child.node))
 
       return ''
     }
@@ -8249,7 +8248,7 @@ export function transformJSX_JS(
         'baked once into the DOM — never re-renders (no signal read here)',
       )
 
-      return emitStaticTextChild(expr, childExpr, varName, parentRef, childNodeIdx, needsPlaceholder)
+      return emitStaticTextChild({ text: expr, node: childExpr }, varName, parentRef, childNodeIdx, needsPlaceholder)
     }
 
     function processChildren(
