@@ -27,7 +27,20 @@ import { exprReferencesIdent, substituteMatching } from './expr-utils'
 import { forEachExpr } from './expr-walk'
 import { inferType, sameOptionalBase, typeIsOptional, unwrapOptionalType } from './infer-type'
 import type { InferenceCtx } from './infer-type'
+import { irSideTable } from './source-location'
 import type { ExprIR, StatementIR, TypeIR } from './types'
+
+type LetStatement = Extract<StatementIR, { kind: 'let' }>
+
+/**
+ * Each identifier an `if` condition reads → the `let`s of the function body it resolves to (empty: a binding that is
+ * not a `let`, such as a callback parameter or loop variable). No entry: a name the body does not declare (a parameter
+ * of the function, a module binding). Filled by the parse's scope walk (`markReassignedLocalsMutable`).
+ */
+export const conditionLets = irSideTable(new WeakMap<ExprIR, readonly LetStatement[]>())
+
+/** Body `let`s assigned inside a closure of the body: a call of that closure may change them. */
+export const closureAssignedLets = irSideTable(new WeakSet<LetStatement>())
 
 /** The extra JS-falsy test a TRUTHINESS check needs beyond `!= nil`. */
 export type TruthExtra = 'string' | 'number' | 'boolean' | null
@@ -205,6 +218,16 @@ function pathRoot(e: ExprIR): string {
   if (x.kind === 'member') return pathRoot(x.object)
 
   return ''
+}
+
+/** The identifier node at the root of a path (`b` in `b.tags`), if it has one. */
+export function pathRootNode(e: ExprIR): Extract<ExprIR, { kind: 'identifier' }> | undefined {
+  const x = unparen(e)
+  if (x.kind === 'identifier') return x
+  if (x.kind === 'call') return pathRootNode(x.callee)
+  if (x.kind === 'member') return pathRootNode(x.object)
+
+  return undefined
 }
 
 /** Does `e` read the subject anywhere (as the path itself or through it)? */
@@ -648,7 +671,7 @@ export function narrowingConjunction(
   cond: ExprIR,
   ctx: InferenceCtx,
   propsParamName: string | undefined,
-): { readonly narrowing: Narrowing; readonly rest: ExprIR } | null {
+): { readonly narrowing: Narrowing; readonly test: ExprIR; readonly rest: ExprIR } | null {
   const x = unparen(cond)
   if (x.kind !== 'logical' || x.op !== '&&') return null
   const left = unparen(x.left)
@@ -660,7 +683,149 @@ export function narrowingConjunction(
   if (narrowing === null || !narrowing.presentWhenTrue) return null
   if (possibleWriter(x.right, narrowing.subject, ctx) !== undefined) return null
 
-  return { narrowing, rest: x.right }
+  return { narrowing, test: left, rest: x.right }
+}
+
+/**
+ * Whether the branch a test narrowed may see `subject` change after the test (#5078 review): a snapshot binding
+ * (`if let v`) would then hold the value of the test where the web reads the current one. Two shapes:
+ *
+ *   - a call that may write the subject (`clear()`, where `clear` assigns it), then a read of it (a loop's body counts
+ *     twice, so a read before the call in the same loop is after it on the next pass);
+ *   - a closure in the branch that reads the subject, which a later write reaches (`fns.push(() => v); …; v = 9`);
+ *
+ * and a write to the subject in the branch itself. `writableByCall` / `writableLater` say what may write the root
+ * (a closure assigning a local, any function for a module `let`); a binding nothing may write is never stale.
+ */
+export function narrowedBranchStale(
+  stmts: readonly StatementIR[],
+  subject: ExprIR,
+  ctx: InferenceCtx,
+  root: { readonly writableByCall: boolean; readonly writableLater: boolean },
+): boolean {
+  let pendingWriter = false
+  let stale = false
+  const exprEvents = (e: ExprIR): void => {
+    forEachExpr(e, (n) => {
+      if (stale) return
+      if (root.writableLater && n.kind === 'arrow' && readsSubject(n.body, subject)) stale = true
+      else if (root.writableLater && n.kind === 'arrow' && (n.stmts ?? []).some((x) => stmtReads(x, subject))) stale = true
+      else if (n.kind === 'update' && unparen(subject).kind === 'identifier' && samePath(n.argument, subject)) stale = true
+      else if (root.writableByCall && writerName(n, ctx) !== undefined) pendingWriter = true
+      else if (pendingWriter && samePath(n, subject)) stale = true
+    })
+  }
+  const walk = (list: readonly StatementIR[]): void => {
+    for (const s of list) {
+      if (stale) return
+      // A write to a field subject keeps its refusal (`narrowStmts`), which names it.
+      if (s.kind === 'assign' && unparen(subject).kind === 'identifier' && samePath(s.target, subject)) {
+        stale = true
+        return
+      }
+      for (const [k, v] of Object.entries(s)) {
+        if (k === 'kind' || BRANCH_LISTS.has(k) || TYPE_KEYS.has(k)) continue
+        for (const e of Array.isArray(v) ? v : [v]) if (isExpr(e)) exprEvents(e)
+      }
+      if (s.kind === 'switch') for (const c of s.cases) for (const t of c.tests) exprEvents(t)
+      const loop = s.kind === 'for-of' || s.kind === 'for-range' || s.kind === 'while' || s.kind === 'do-while'
+      for (const child of branchLists(s)) {
+        walk(child)
+        if (loop) walk(child)
+      }
+    }
+  }
+  walk(stmts)
+
+  return stale
+}
+
+/**
+ * The `v!` reads `liveReadStmts` made: asserted even where the inference sees the subject narrowed (a Kotlin smart
+ * cast it applies to the branch), because kotlinc does not smart-cast such a subject.
+ */
+export const liveReads = irSideTable(new WeakSet<ExprIR>())
+
+/**
+ * What may write a narrowed subject's root after the test (`narrowedBranchStale`): a body `let` a closure assigns
+ * (by a call) or that is assigned anywhere (seen by a closure later), and a module `let` (by any function).
+ */
+export function narrowedRootWrites(
+  subject: ExprIR,
+  moduleVars: ReadonlySet<string>,
+): { readonly writableByCall: boolean; readonly writableLater: boolean } {
+  const node = pathRootNode(subject)
+  if (node === undefined) return { writableByCall: false, writableLater: false }
+  const lets = conditionLets.get(node)
+  if (lets !== undefined) {
+    return { writableByCall: lets.some((l) => closureAssignedLets.has(l)), writableLater: lets.some((l) => l.mutable === true) }
+  }
+  const moduleVar = moduleVars.has(node.name)
+
+  return { writableByCall: moduleVar, writableLater: moduleVar }
+}
+
+/** The branch read live after the test (`narrowedBranchStale`): every read of `subject` asserted present (`v!`). */
+export function liveReadStmts(stmts: readonly StatementIR[], subject: ExprIR): StatementIR[] {
+  return liveRead(stmts, subject) as StatementIR[]
+}
+
+/** `liveReadStmts` over one expression. */
+export function liveReadExpr(e: ExprIR, subject: ExprIR): ExprIR {
+  return liveRead(e, subject) as ExprIR
+}
+
+function liveRead(tree: unknown, subject: ExprIR): unknown {
+  const root = pathRoot(subject)
+  const map = (n: unknown): unknown => {
+    if (Array.isArray(n)) return n.map(map)
+    if (n === null || typeof n !== 'object') return n
+    const node = n as Record<string, unknown> & { kind?: string }
+    // `v ?? fb` reads the live value as the web does, absent included.
+    if (node.kind === 'logical' && node.op === '??' && samePath(node.left as ExprIR, subject)) return { ...node, right: map(node.right) }
+    if (node.kind === 'arrow' && (node.params as readonly string[]).includes(root)) return node
+    if (isExpr(node) && samePath(node, subject)) {
+      const read: ExprIR = { kind: 'unary', op: 'non-null', argument: node }
+      liveReads.add(read)
+
+      return read
+    }
+    if (node.kind === 'assign' && samePath(node.target as ExprIR, subject)) return { ...node, value: map(node.value) }
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(node)) out[k] = TYPE_KEYS.has(k) ? v : map(v)
+
+    return out
+  }
+
+  return map(tree)
+}
+
+const BRANCH_LISTS = new Set(['then', 'elseBody', 'body', 'cases', 'catchBody', 'finallyBody'])
+
+/** Fields that hold a type, not an expression (a type's `kind` can be an expression's: `array`, `literal`). */
+const TYPE_KEYS: ReadonlySet<string> = new Set(['type', 'returnType', 'declaredType', 'keyType', 'valueType', 'elementType', 'paramTypes', 'returnAnnot'])
+
+function branchLists(s: StatementIR): (readonly StatementIR[])[] {
+  const out: (readonly StatementIR[])[] = []
+  const r = s as unknown as Record<string, unknown>
+  for (const k of ['then', 'elseBody', 'body', 'catchBody', 'finallyBody']) if (Array.isArray(r[k])) out.push(r[k] as StatementIR[])
+  if (s.kind === 'switch') for (const c of s.cases) out.push(c.body)
+
+  return out
+}
+
+function stmtReads(s: StatementIR, subject: ExprIR): boolean {
+  return stmtExprs([s]).some((e) => readsSubject(e, subject))
+}
+
+const EXPR_KINDS: ReadonlySet<string> = new Set([
+  'array', 'arrow', 'await', 'binary', 'call', 'comparison', 'ext-expr', 'identifier', 'index', 'json-parse',
+  'json-stringify', 'jsx-element', 'jsx-fragment', 'literal', 'logical', 'member', 'new-collection', 'object', 'paren',
+  'spread', 'template', 'ternary', 'unary', 'update',
+])
+
+function isExpr(v: unknown): v is ExprIR {
+  return typeof v === 'object' && v !== null && EXPR_KINDS.has((v as { kind?: string }).kind ?? '')
 }
 
 /**

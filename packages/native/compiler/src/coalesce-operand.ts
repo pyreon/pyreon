@@ -32,6 +32,12 @@ function hasTopLevelOperator(code: string, operators: readonly string[], interpo
       i = skipString(code, i, interpolation)
       continue
     }
+    // A Kotlin character literal (`'('`, `'\''`); Swift has none.
+    if (ch === "'" && interpolation === '${') {
+      const end = code[i + 1] === '\\' ? code.indexOf("'", i + 3) : i + 2
+      i = end < 0 ? code.length : end + 1
+      continue
+    }
     if (OPEN.has(ch)) depth++
     else if (CLOSE.has(ch)) depth--
     else if (depth === 0 && ch === ' ' && operators.some((op) => code.startsWith(op, i))) return true

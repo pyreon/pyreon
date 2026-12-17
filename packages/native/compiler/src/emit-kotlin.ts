@@ -252,8 +252,17 @@ import { readTransitionBounce, transitionBounce, unknownTransitionPresetWarning 
 import {
   binderName,
   narrowExpr,
+  closureAssignedLets,
+  conditionLets,
+  liveReadExpr,
+  liveReadStmts,
+  liveReads,
+  narrowedBranchStale,
+  narrowedRootWrites,
+  narrowingConjunction,
   narrowingFor,
   narrowingLogical,
+  pathRootNode,
   narrowingTernary,
   narrowStmts,
   planGuard,
@@ -288,13 +297,13 @@ import {
 import {
   assignedLets,
   copiedReceiverWarning,
-  copyingShape,
   discardedCalls,
   inPlaceGate,
   inPlaceLocals,
   inPlaceReceiverWarning,
   isInPlaceReceiver,
   markForEachBodyDiscarded,
+  namedCopyingCall,
   pushValueWarning,
   reassignedLists,
   receiverRootName,
@@ -1241,6 +1250,8 @@ function withKotlinThrowCtx<T>(ctx: 'none' | 'throws' | 'do', fn: () => T): T {
 let _constStringMapKotlin: Map<string, string | number | boolean> = new Map()
 /** Module-level const name → its initializer IR (the chart-host literal adapters resolve a typed const through it). */
 let _moduleConstExprsKotlin: Map<string, ExprIR> = new Map()
+/** The file's module `let`s (TS `let`): any function may write them. */
+let _moduleVarNamesKotlin: Set<string> = new Set()
 /** Per-COMPONENT const-string map — mirror of emit-swift's
  * `_componentConstMap`. Set per `emitKotlinComponent`; consulted by
  * `readStaticAttrKotlin` after the module-level map. */
@@ -1385,11 +1396,13 @@ export function emitKotlin(
     }
   }
   _moduleConstExprsKotlin = new Map()
+  _moduleVarNamesKotlin = new Set()
   // Per module: a declaration from a previous file must not make this file's `x.dispatch(...)` lower.
   _pluginScope = createPluginScope(undefined, moduleItems)
   _moduleScope = _pluginScope
   for (const md of moduleDecls) {
     if (!md.mutable) _moduleConstExprsKotlin.set(md.name, md.initial)
+    else _moduleVarNamesKotlin.add(md.name)
   }
   _enumNames = new Set(enums.map((e) => e.name))
   _enumCasesKotlin = new Map(enums.map((e) => [e.name, new Set(e.cases)]))
@@ -2727,6 +2740,41 @@ function kotlinSmartCastBindings(x: ExprIR): (readonly [string, TypeIR])[] {
   return [[n.subject.name, n.unwrapped], ...kotlinSmartCastBindings(n.presentWhenTrue ? x.then : x.otherwise)]
 }
 
+/** `if` statements `kotlinLiveReadIf` already rewrote. */
+const _kotlinLiveIfs = new WeakSet<StatementIR>()
+
+/**
+ * `if (v !== undefined && R) T` on a `v` a closure of the body assigns, or a module `let`: kotlinc smart-casts neither
+ * ("captured in a closure that modifies it", "mutable property that could have been changed"), and the value may change
+ * after the test, as on the web. `R` and `T` read it live, asserted present (`v!!`); `v ?? fb` stays as written.
+ */
+function kotlinLiveReadIf(s: Extract<StatementIR, { kind: 'if' }>): StatementIR | undefined {
+  if (_kotlinLiveIfs.has(s)) return undefined
+  const single = narrowingFor(s.cond, _kotlinExprInferCtx, _activePropsParamName)
+  const conj = single === null ? narrowingConjunction(s.cond, _kotlinExprInferCtx, _activePropsParamName) : null
+  const n = single ?? conj?.narrowing
+  if (n === undefined || n === null || !kotlinUnstableRoot(n.subject)) return undefined
+  const narrowsThen = conj !== null || n.presentWhenTrue
+  const out: Extract<StatementIR, { kind: 'if' }> = {
+    ...s,
+    cond: conj === null ? s.cond : { kind: 'logical', op: '&&', left: conj.test, right: liveReadExpr(conj.rest, n.subject) },
+    then: narrowsThen ? liveReadStmts(s.then, n.subject) : s.then,
+    ...(s.elseBody === undefined ? {} : { elseBody: narrowsThen ? s.elseBody : liveReadStmts(s.elseBody, n.subject) }),
+  }
+  _kotlinLiveIfs.add(out)
+
+  return out
+}
+
+/** A narrowed identifier root a closure of the body assigns, or a module `let`, which kotlinc does not smart-cast. */
+function kotlinUnstableRoot(subject: ExprIR): boolean {
+  const node = pathRootNode(subject)
+  if (node === undefined || node !== subject) return false
+  const lets = conditionLets.get(node)
+
+  return lets !== undefined ? lets.some((l) => closureAssignedLets.has(l)) : _moduleVarNamesKotlin.has(node.name)
+}
+
 function kotlinSmartCasts(n: Narrowing): boolean {
   const x = n.subject
   // A stable identifier smart-casts even under a truthiness test, because
@@ -2892,6 +2940,17 @@ function emitKotlinStmtLinesScoped(
   for (let i = 0; i < stmts.length; i++) {
     const s = stmts[i]!
     const g = planGuard(s, stmts.slice(i + 1), _kotlinExprInferCtx, _activePropsParamName)
+    // The rest may see the subject change after the guard, or kotlinc cannot smart-cast it: it reads it live (`v!!`).
+    if (
+      g !== null &&
+      (kotlinUnstableRoot(g.narrowing.subject) ||
+        narrowedBranchStale(stmts.slice(i + 1), g.narrowing.subject, _kotlinExprInferCtx, narrowedRootWrites(g.narrowing.subject, _moduleVarNamesKotlin)))
+    ) {
+      out.push(`${pad}${emitKotlinStatement(s, indent, ctx)}`)
+      out.push(...emitKotlinStmtLinesScoped(liveReadStmts(stmts.slice(i + 1), g.narrowing.subject), indent, ctx))
+
+      return out
+    }
     if (g !== null && !kotlinSmartCasts(g.narrowing)) {
       const exitLines = emitKotlinStmtLines(g.exitBody, indent + 2, ctx).join('\n')
       const binder = kotlinIdent(g.binder)
@@ -3611,6 +3670,10 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       return emitKotlinExpr(s.expr, indent)
     case 'if': {
       const pad = ' '.repeat(indent)
+      {
+        const live = kotlinLiveReadIf(s)
+        if (live !== undefined) return emitKotlinStatement(live, indent, ctx)
+      }
       // An optional kotlinc cannot smart-cast, read by the narrowed body:
       // bind it once with `when (val x = …)` — see optional-narrowing.ts.
       {
@@ -6085,7 +6148,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       // `x!` — Kotlin's `!!` on an optional only; on a non-null type it is a warning-level no-op we do not emit.
       if (e.op === 'non-null') {
         const arg = emitKotlinExpr(e.argument, indent)
-        return typeIsOptional(inferType(e.argument, _kotlinExprInferCtx)) ? `(${arg})!!` : arg
+        return liveReads.has(e) || typeIsOptional(inferType(e.argument, _kotlinExprInferCtx)) ? `(${arg})!!` : arg
       }
       if (e.op === '!') {
         const inner = e.argument
@@ -12009,6 +12072,7 @@ function resetKotlinEmitState(): void {
   _kotlinThrowCtx = 'none'
   _needsKotlinThrown = false
   _constStringMapKotlin = new Map()
+  _moduleVarNamesKotlin = new Set()
   _moduleConstExprsKotlin = new Map()
   _componentConstMapKotlin = new Map()
   _componentObjectConstsKotlin = new Map()
@@ -12191,7 +12255,8 @@ function warnKotlinCopiedReceiver(e: Extract<ExprIR, { kind: 'call' }>, discarde
   let w: string | undefined
   if (prop === 'push' || prop === 'unshift') {
     if (!discarded && (inPlaceLocals.get(e)?.length ?? 0) > 0) w = pushValueWarning(prop, describeAccess(e.callee.object))
-  } else if ((prop === 'reverse' || prop === 'fill' || prop === 'sort') && copyingShape(e, prop) && !(discarded && prop === 'sort')) {
+  } else if (namedCopyingCall(e, prop, discarded)) {
+    // A local that is not a `MutableList` (`const b = a`) is named by the ownership pass (value-alias.ts) instead.
     w = copiedReceiverWarning(prop, describeAccess(e.callee.object), 'Kotlin', discarded, root === _activePropsParamName)
   }
   if (w !== undefined && !_emitWarnings.includes(w)) _emitWarnings.push(w)

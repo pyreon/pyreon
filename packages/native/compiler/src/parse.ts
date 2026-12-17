@@ -16,7 +16,7 @@ import { desugarGlobalTimers } from './global-timers-desugar'
 import { lowerDateNode } from './date-lowering'
 import { refineParamFloatsFromCallSites } from './call-site-param-floats'
 import { applyDestructureAbsence, applyDestructureAbsenceToLets, foldAbsenceDefaults } from './destructure-absence'
-import { splitAbsenceGuards } from './optional-narrowing'
+import { closureAssignedLets, conditionLets, splitAbsenceGuards } from './optional-narrowing'
 import { GESTURE_EVENTS, isGestureEventName } from './gesture-events'
 import { THIRD_PARTY_SCHEMA_LIBRARIES } from './verbatim-call-warning'
 import { widenLiteralsInDoubleContexts } from './contextual-double-literals'
@@ -6381,6 +6381,21 @@ function recordInPlaceRoot(x: ExprIR, resolve: (name: string) => LetStatement[])
   inPlaceLocals.set(x, root === undefined ? [] : resolve(root))
 }
 
+// An `if` condition's names, resolved for the narrowing of its branch (`narrowedBranchStale`); a name no scope declares
+// gets no entry.
+function recordConditionNames(cond: ExprIR, scopes: readonly ReadonlyMap<string, LetStatement[]>[]): void {
+  forEachExpr(cond, (n) => {
+    if (n.kind !== 'identifier') return
+    for (let i = scopes.length - 1; i >= 0; i--) {
+      const decls = scopes[i]!.get(n.name)
+      if (decls === undefined) continue
+      conditionLets.set(n, decls)
+
+      return
+    }
+  })
+}
+
 function markReassignedLocalsMutable(stmts: StatementIR[]): void {
   // name → the `let`s that declare it in this scope (empty: a non-`let` binding that shadows outer ones).
   type Scope = Map<string, LetStatement[]>
@@ -6395,7 +6410,10 @@ function markReassignedLocalsMutable(stmts: StatementIR[]): void {
     return []
   }
   const mutate = (name: string): void => {
-    for (const d of resolve(name)) d.mutable = true
+    for (const d of resolve(name)) {
+      d.mutable = true
+      if (arrowDepth > 0) closureAssignedLets.add(d)
+    }
   }
   const withScope = (bindings: readonly string[], run: () => void): void => {
     scopes.push(new Map(bindings.map((b) => [b, []])))
@@ -6463,6 +6481,7 @@ function markReassignedLocalsMutable(stmts: StatementIR[]): void {
     }
   }
   const statement = (s: StatementIR): void => {
+    if (s.kind === 'if') recordConditionNames(s.cond, scopes)
     markWrites(statementWrites(s), scopes, mutate)
     for (const [k, v] of Object.entries(s)) if (!NESTED_STATEMENT_KEYS.has(k)) expressions(v)
     recordNilEvidence(s)

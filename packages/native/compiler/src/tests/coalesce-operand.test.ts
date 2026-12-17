@@ -30,6 +30,11 @@ describe('kotlinElvisOperand', () => {
     expect(kotlinElvisOperand('if (c) a else b', 'left')).toBe('(if (c) a else b)')
     expect(kotlinElvisOperand('if (c) a else b', 'right')).toBe('if (c) a else b')
   })
+  it('reads past a character literal holding a bracket or a quote', () => {
+    expect(kotlinElvisOperand("s.padStart(3, '(') == \"((a\"", 'right')).toBe("(s.padStart(3, '(') == \"((a\")")
+    expect(kotlinElvisOperand("s.padStart(3, ')') == \"))a\"", 'right')).toBe("(s.padStart(3, ')') == \"))a\")")
+    expect(kotlinElvisOperand("s.indexOf('\\'') > 0", 'right')).toBe("(s.indexOf('\\'') > 0)")
+  })
   it('leaves tighter operators, lambdas and templates alone', () => {
     for (const code of ['a + b', 'xs.size', 'xs.count { it > 1 }', '"${a > b}"', '"\\${a} == b"', 'a ?: b', 'x as Long']) {
       expect(kotlinElvisOperand(code, 'right')).toBe(code)
