@@ -33,7 +33,7 @@ import {
   devAdoptedTextWrite,
   reportTextWrite,
 } from './hydration-debug'
-import { bindPolymorphicText, createPolyTextCore, mountChild, mountChildAsUnit, ownByScope, type PolyTextCore } from './mount'
+import { bindPolymorphicText, createPolyTextCore, mountChild, mountChildAsUnit, type PolyTextCore } from './mount'
 import { _bindEvent } from './props'
 
 // Dev-mode gates in this file use the bare bundler-agnostic
@@ -149,14 +149,17 @@ function _replaceText(node: Element, text: string | number): void {
  * did (no behavior change for non-VNode values). The reactive counterpart is
  * `bindPolymorphicText` (a reactive child can also swap text↔VNode).
  */
-export function _setChild(node: Element, value: unknown): void {
+export function _setChild(node: Element, value: unknown): () => void {
   // A FUNCTION is an accessor, as it is on the h() path (`mountChild`'s function
   // branch). The compiler routes every child it cannot type statically here —
   // a named binding (`const label = () => …`, `function label() {}`), a helper
   // param, a function-valued prop — and `textContent = fn` rendered the
-  // closure's SOURCE (#4086). Mount it reactively instead; the mount's cleanup
-  // goes to the active EffectScope (`ownByScope`), so it is disposed with its
-  // owner.
+  // closure's SOURCE (#4086). Mount it reactively instead. The mount's cleanup
+  // is RETURNED for the compiled template's cleanup (template-owned, as a
+  // reactive binding's disposer is): a `_cond` arm or a `_mountSlot` re-run
+  // builds its template outside any component scope, so handing it to the
+  // ambient EffectScope left it running on a detached node after every re-run.
+  // Every other value returns `_noopDispose`.
   //
   // ADOPTED element (hydration, `!_freshBind`): the server already rendered the
   // value as this element's whole child list (SSR elides the range markers for
@@ -171,13 +174,10 @@ export function _setChild(node: Element, value: unknown): void {
   // A #4599 region is claimed there by identity (see `_park`, `regions.ts`),
   // or mounted fresh where user code filled it.
   if (typeof value === 'function' || _isMountableTextValue(value)) {
-    if (!_freshBind && _slotHydrator !== null) {
-      ownByScope(_slotHydrator(value as never, node, null, 1))
-      return
-    }
+    if (!_freshBind && _slotHydrator !== null) return _slotHydrator(value as never, node, null, 1)
     // The element leaves as a unit with its template, so the mount needs only
     // its effect cleanups (`mountChildAsUnit`): no per-node removers.
-    ownByScope(mountChildAsUnit(value as VNodeChild, node, null))
+    return mountChildAsUnit(value as VNodeChild, node, null)
   } else {
     // Sole-text fast path: when the element already holds exactly one text
     // node (the hydration-ADOPTION case — the SSR text is still in place —
@@ -201,7 +201,7 @@ export function _setChild(node: Element, value: unknown): void {
     if (process.env.NODE_ENV !== 'production' && _adoptingCompiledBind) {
       devAdoptedTextWrite(node, fc, text, _replaceText)
 
-      return
+      return _noopDispose
     }
     if (fc !== null && fc.nodeType === 3 && fc.nextSibling === null) {
       ;(fc as Text).data = text as string
@@ -209,6 +209,8 @@ export function _setChild(node: Element, value: unknown): void {
       _replaceText(node, text)
     }
   }
+
+  return _noopDispose
 }
 
 /**
@@ -218,7 +220,7 @@ export function _setChild(node: Element, value: unknown): void {
  * placeholder is removed); everything else replaces the placeholder with a
  * text node — the historical `document.createTextNode(x) + replaceChild` shape.
  */
-export function _setChildAt(parent: Node, placeholder: ChildNode, value: unknown): void {
+export function _setChildAt(parent: Node, placeholder: ChildNode, value: unknown): () => void {
   // HYDRATION counterpart. The adoption verifier relaxes an element whose
   // template has a `<!>` as its only child — it reads that as a sole slot whose
   // SSR markers were elided — and then skips verifying the element's children.
@@ -244,8 +246,8 @@ export function _setChildAt(parent: Node, placeholder: ChildNode, value: unknown
   // A clone's placeholder is an EMPTY COMMENT; a server node never is, which is
   // what tells the two apart. The parent's tag boundary supplies the extent, so
   // the hydrator adopts over the whole child list exactly as it does for a real
-  // sole slot. No cleanup is threaded because this is the STATIC path — the
-  // content leaves with the clone, as it did before.
+  // sole slot. The cleanup is returned for the template's cleanup, as
+  // `_setChild` returns its own.
   //
   // A MARKED range (#4385 D): the SSR compile brackets every fixed child the
   // client lowers to a placeholder, so an adopted placeholder is usually the
@@ -253,14 +255,13 @@ export function _setChildAt(parent: Node, placeholder: ChildNode, value: unknown
   // mid range it parked. Its extent is the range, never the parent's whole
   // child list, so it is handed over as `_mountSlot` hands over its own.
   const open = isRangeOpen(placeholder)
-  if (_slotHydrator !== null && (open || (!isCloneSlotPlaceholder(placeholder) && !isMidSlotText(placeholder)))) {
-    ownByScope(_slotHydrator(value as never, parent as Element, open ? (placeholder as Comment) : null, 1))
-    return
-  }
+  if (_slotHydrator !== null && (open || (!isCloneSlotPlaceholder(placeholder) && !isMidSlotText(placeholder))))
+    return _slotHydrator(value as never, parent as Element, open ? (placeholder as Comment) : null, 1)
   // A function is an accessor (see `_setChild`) — mount it reactively.
   if (typeof value === 'function' || _isMountableTextValue(value)) {
-    ownByScope(mountChildAsUnit(value as VNodeChild, parent, placeholder))
+    const cleanup = mountChildAsUnit(value as VNodeChild, parent, placeholder)
     placeholder.remove()
+    return cleanup
   } else {
     // The shared child-text rule (`_childText`): nullish and `false` render
     // EMPTY, an array of primitives concatenates. `String()` put the word
@@ -284,6 +285,8 @@ export function _setChildAt(parent: Node, placeholder: ChildNode, value: unknown
       ;(placeholder as Text).data = text
     }
   }
+
+  return _noopDispose
 }
 
 function _warnTextCoercion(v: unknown, node: Text): void {

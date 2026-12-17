@@ -6754,6 +6754,19 @@ fn is_never_function_expr(expr: &Expression) -> bool {
     }
 }
 
+/// A static CHILD value that can never be a function OR mount anything:
+/// `is_never_function_expr` minus object and array literals, through
+/// conditionals. Mirrors the JS backend's `isPlainChildNode`.
+fn is_plain_child_expr(expr: &Expression) -> bool {
+    match unwrap_type_layers(expr) {
+        Expression::ObjectExpression(_) | Expression::ArrayExpression(_) => false,
+        Expression::ConditionalExpression(c) => {
+            is_plain_child_expr(&c.consequent) && is_plain_child_expr(&c.alternate)
+        }
+        other => is_never_function_expr(other),
+    }
+}
+
 fn unwrap_type_layers<'a>(expr: &'a Expression<'a>) -> &'a Expression<'a> {
     let mut cur = expr;
     loop {
@@ -9700,6 +9713,18 @@ impl TemplateBuilder {
         name
     }
 
+    /// A static-position setter that may start a live binding returns its
+    /// disposer, owned by the template's cleanup (#5182 review). Mirrors the
+    /// JS backend's `pushStaticSetter`.
+    fn push_static_setter(&mut self, call: String, may_bind: bool) {
+        if may_bind {
+            let d = self.next_disp();
+            self.bind_lines.push(format!("const {} = {}", d, call));
+        } else {
+            self.bind_lines.push(call);
+        }
+    }
+
     fn next_text_var(&mut self) -> String {
         let name = format!("__t{}", self.var_idx);
         self.var_idx += 1;
@@ -10764,18 +10789,19 @@ fn emit_dynamic_attr(
     {
         if html_attr_name == "class" {
             tb.needs_set_class_static = true;
-            tb.bind_lines
-                .push(format!("_setClassStatic({}, {})", var_name, expr_text));
+            tb.push_static_setter(format!("_setClassStatic({}, {})", var_name, expr_text), true);
         } else if html_attr_name == "dangerouslySetInnerHTML" {
             tb.needs_set_html_static = true;
-            tb.bind_lines
-                .push(format!("_setHtmlStatic({}, {})", var_name, expr_text));
+            tb.push_static_setter(format!("_setHtmlStatic({}, {})", var_name, expr_text), true);
         } else {
             tb.needs_set_attr_static = true;
-            tb.bind_lines.push(format!(
-                "_setAttrStatic({}, \"{}\", {})",
-                var_name, html_attr_name, expr_text
-            ));
+            tb.push_static_setter(
+                format!(
+                    "_setAttrStatic({}, \"{}\", {})",
+                    var_name, html_attr_name, expr_text
+                ),
+                true,
+            );
         }
         return;
     }
@@ -10789,8 +10815,10 @@ fn emit_dynamic_attr(
         if !is_reactive {
             // Runs exactly once — see the JS backend's emitDynamicAttr.
             tb.needs_set_style_once = true;
-            tb.bind_lines
-                .push(format!("_setStyleOnce({}, {})", var_name, expr_text));
+            tb.push_static_setter(
+                format!("_setStyleOnce({}, {})", var_name, expr_text),
+                !is_never_function_expr(expr_node),
+            );
             return;
         }
         tb.needs_set_style = true;
@@ -10803,10 +10831,13 @@ fn emit_dynamic_attr(
             && !is_primitive_literal_expr(expr_node)
         {
             tb.needs_set_prop_static = true;
-            tb.bind_lines.push(format!(
-                "_setPropStatic({}, \"{}\", {})",
-                var_name, html_attr_name, expr_text
-            ));
+            tb.push_static_setter(
+                format!(
+                    "_setPropStatic({}, \"{}\", {})",
+                    var_name, html_attr_name, expr_text
+                ),
+                !is_never_function_expr(expr_node),
+            );
             return;
         }
         let line = attr_setter(html_attr_name, var_name, &expr_text, tag, tb, false);
@@ -11265,6 +11296,7 @@ fn emit_fused_text_child(
 
 fn emit_static_text_child(
     expr_text: &str,
+    expr_node: &Expression,
     var_name: &str,
     parent_ref: &str,
     child_node_idx: usize,
@@ -11277,15 +11309,19 @@ fn emit_static_text_child(
         // value at the placeholder position, else replaces it with a text
         // node (the historical shape). Mirrors JS.
         tb.needs_set_child_at = true;
-        tb.bind_lines
-            .push(format!("_setChildAt({}, {}, {})", parent_ref, p_var, expr_text));
+        tb.push_static_setter(
+            format!("_setChildAt({}, {}, {})", parent_ref, p_var, expr_text),
+            !is_plain_child_expr(expr_node),
+        );
         "<!>".to_string()
     } else {
         // Sole static child — `_setChild` mounts a VNode/VNode[] value into the
         // element, else sets textContent exactly as before. Mirrors JS.
         tb.needs_set_child = true;
-        tb.bind_lines
-            .push(format!("_setChild({}, {})", var_name, expr_text));
+        tb.push_static_setter(
+            format!("_setChild({}, {})", var_name, expr_text),
+            !is_plain_child_expr(expr_node),
+        );
         String::new()
     }
 }
@@ -11904,6 +11940,7 @@ fn process_one_child(
                 );
                 Some(emit_static_text_child(
                     &expr_text,
+                    expr,
                     var_name,
                     parent_ref,
                     child_node_idx,
@@ -11933,7 +11970,13 @@ fn process_children(
     // `_setChild`. Mirrors JS.
     if let Some(fused) = fuse_text_children(el, ctx, true) {
         tb.needs_set_child = true;
-        tb.bind_lines.push(format!("_setChild({}, {})", var_name, fused));
+        // `_fuse` returns an accessor when a part may be a function. Mirrors JS.
+        let may_bind = el.children.iter().any(|c| match c {
+            JSXChild::ExpressionContainer(container) => jsx_expr_as_expression(&container.expression)
+                .map_or(false, |e| !is_plain_child_expr(e)),
+            _ => false,
+        });
+        tb.push_static_setter(format!("_setChild({}, {})", var_name, fused), may_bind);
         return Some((String::new(), false));
     }
     let flat = flatten_children(&el.children, ctx.templatize_component_children);

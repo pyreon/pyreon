@@ -47,13 +47,16 @@ import {
   mount,
   onHydrationMismatch,
 } from '../index'
-import { _dispose2 } from '../dispose-helpers'
+import { _dispose2, _dispose3, _dispose4, _disposeN } from '../dispose-helpers'
 
 const SERVER_HELPERS = Object.fromEntries(
   Object.entries(server).filter(([k]) => k.startsWith('_')),
 ) as Record<string, unknown>
 
 const CLIENT = {
+  _dispose3,
+  _dispose4,
+  _disposeN,
   _tpl,
   _bind,
   _bindText,

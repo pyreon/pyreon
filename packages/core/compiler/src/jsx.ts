@@ -4298,6 +4298,18 @@ export function transformJSX_JS(
     }
   }
 
+  /** A static CHILD value that can never be a function OR mount anything (a
+   *  VNode, an array of them): `isNeverFunctionNode` minus object and array
+   *  literals, through conditionals. `_setChild` / `_setChildAt` on such a
+   *  value only write text, so the compiler drops their (no-op) disposer.
+   *  Mirrored by `is_plain_child_expr` in `native/src/lib.rs`. */
+  function isPlainChildNode(node: N): boolean {
+    const n = unwrapTypeLayers(node)
+    if (n.type === 'ObjectExpression' || n.type === 'ArrayExpression') return false
+    if (n.type === 'ConditionalExpression') return isPlainChildNode(n.consequent) && isPlainChildNode(n.alternate)
+    return isNeverFunctionNode(n)
+  }
+
   function unwrapTypeLayers(expr: N): N {
     let cur: N = expr
     while (
@@ -6575,6 +6587,13 @@ export function transformJSX_JS(
     function nextTextVar(): string {
       return `__t${varIdx++}`
     }
+    /** A static-position setter that may start a live binding (a function
+     *  value) returns its disposer, and the template's cleanup owns it like a
+     *  reactive binding's (#5182 review). Where the value can never start
+     *  one, the call stays a plain statement and adds nothing to the cleanup. */
+    function pushStaticSetter(call: string, mayBind: boolean): void {
+      bindLines.push(mayBind ? `const ${nextDisp()} = ${call}` : call)
+    }
     function nextPlaceholderVar(): string {
       return `__p${placeholderIdx++}`
     }
@@ -7230,7 +7249,7 @@ export function transformJSX_JS(
       // a write that can never re-run.
       if (htmlAttrName === 'style') {
         needsSetStyleOnce = true
-        bindLines.push(`_setStyleOnce(${varName}, ${expr})`)
+        pushStaticSetter(`_setStyleOnce(${varName}, ${expr})`, !isNeverFunctionNode(exprNode))
         return
       }
       // A DOM property in static position: `_setPropStatic` binds a
@@ -7244,7 +7263,7 @@ export function transformJSX_JS(
         !isPrimitiveLiteralNode(exprNode)
       ) {
         needsSetPropStatic = true
-        bindLines.push(`_setPropStatic(${varName}, "${htmlAttrName}", ${expr})`)
+        pushStaticSetter(`_setPropStatic(${varName}, "${htmlAttrName}", ${expr})`, !isNeverFunctionNode(exprNode))
         return
       }
       // Class, `dangerouslySetInnerHTML` and a generic attribute in static
@@ -7256,13 +7275,13 @@ export function transformJSX_JS(
       if (!DOM_PROPS.has(htmlAttrName) && !isNeverFunctionNode(exprNode)) {
         if (htmlAttrName === 'class') {
           needsSetClassStatic = true
-          bindLines.push(`_setClassStatic(${varName}, ${expr})`)
+          pushStaticSetter(`_setClassStatic(${varName}, ${expr})`, true)
         } else if (htmlAttrName === 'dangerouslySetInnerHTML') {
           needsSetHtmlStatic = true
-          bindLines.push(`_setHtmlStatic(${varName}, ${expr})`)
+          pushStaticSetter(`_setHtmlStatic(${varName}, ${expr})`, true)
         } else {
           needsSetAttrStatic = true
-          bindLines.push(`_setAttrStatic(${varName}, "${htmlAttrName}", ${expr})`)
+          pushStaticSetter(`_setAttrStatic(${varName}, "${htmlAttrName}", ${expr})`, true)
         }
         return
       }
@@ -7698,6 +7717,7 @@ export function transformJSX_JS(
 
     function emitStaticTextChild(
       expr: string,
+      exprNode: N,
       varName: string,
       parentRef: string,
       childNodeIdx: number,
@@ -7710,7 +7730,7 @@ export function transformJSX_JS(
         // node (the historical shape). Covers `<div>a{items}b</div>` where
         // `items` is a VNode array.
         needsSetChildAtImportGlobal = true
-        bindLines.push(`_setChildAt(${parentRef}, ${pVar}, ${expr})`)
+        pushStaticSetter(`_setChildAt(${parentRef}, ${pVar}, ${expr})`, !isPlainChildNode(exprNode))
 
         return '<!>'
       }
@@ -7718,7 +7738,7 @@ export function transformJSX_JS(
       // element (so `<div>{items}</div>` with a VNode[] prop/param/return
       // renders the elements), else sets `textContent` exactly as before.
       needsSetChildImportGlobal = true
-      bindLines.push(`_setChild(${varName}, ${expr})`)
+      pushStaticSetter(`_setChild(${varName}, ${expr})`, !isPlainChildNode(exprNode))
 
       return ''
     }
@@ -8229,7 +8249,7 @@ export function transformJSX_JS(
         'baked once into the DOM — never re-renders (no signal read here)',
       )
 
-      return emitStaticTextChild(expr, varName, parentRef, childNodeIdx, needsPlaceholder)
+      return emitStaticTextChild(expr, childExpr, varName, parentRef, childNodeIdx, needsPlaceholder)
     }
 
     function processChildren(
@@ -8250,7 +8270,16 @@ export function transformJSX_JS(
       const fusedStatic = fuseTextChildren(el, true)
       if (fusedStatic !== null) {
         needsSetChildImportGlobal = true
-        bindLines.push(`_setChild(${varName}, ${fusedStatic})`)
+        // `_fuse` returns an accessor when a part may be a function, so the
+        // `_setChild` may bind live and its disposer is template-owned.
+        const mayBind = jsxChildren(el).some(
+          (c: N) =>
+            c.type === 'JSXExpressionContainer' &&
+            c.expression &&
+            c.expression.type !== 'JSXEmptyExpression' &&
+            !isPlainChildNode(c.expression),
+        )
+        pushStaticSetter(`_setChild(${varName}, ${fusedStatic})`, mayBind)
         return { html: '', isHole: false }
       }
       const flatChildren = flattenChildren(jsxChildren(el))

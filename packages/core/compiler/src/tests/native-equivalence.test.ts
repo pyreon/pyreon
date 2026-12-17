@@ -3274,6 +3274,17 @@ describe('JS syntax and optional native parity — named accessor attributes (#5
   test('reactive position is unchanged', () => {
     compare('function A(p) { return <div><span title={p.t} class={p.c} style={p.s} /><b/></div> }')
   })
+  // #5182 review: a static setter that may start a live binding returns its
+  // disposer into the template's cleanup; one that never can stays a plain
+  // statement. Both backends must collect the same calls in the same order.
+  test('static setters that may bind are collected into the template cleanup', () => {
+    compare('function A() { const f = () => n(); return <div>{() => s() ? <p><i title={f} class={f} style={f} /><b/></p> : <b/>}</div> }')
+    compare('<div><input checked={f} value={g} /><input checked={a > b} /><b/></div>')
+    compare('<div><span style={f} /><span style={{ color: c }} /><span style={`w:${w}`} /><b/></div>')
+    compare('<div><i>{f}</i><i>a{f}b</i><i>{x.y}</i><i>{a + b}</i><i>{c ? "a" : "b"}</i><i>{[a, b]}</i><b/></div>')
+    compare('<ul><b/>{items}<i>{n}</i><b/></ul>')
+    compare('function A(r) { return <For each={rows} by={(x) => x.id}>{(x) => <li title={x.t}>{x.label}</li>}</For> }')
+  })
 })
 
 // Static-prop fold (`_pk` / `_pp`, core `props.ts`): eligibility (capitalized

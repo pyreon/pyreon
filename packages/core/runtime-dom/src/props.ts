@@ -11,8 +11,8 @@ import {
   isSafeImageDataUri,
 } from '@pyreon/core/internal'
 
-import { batch, renderEffect } from '@pyreon/reactivity'
-import { _rdLabelBinding, _rdNoteTarget, _renderBind } from '@pyreon/reactivity/internal'
+import { batch } from '@pyreon/reactivity'
+import { _noopDispose, _rdLabelBinding, _rdNoteTarget, _renderBind } from '@pyreon/reactivity/internal'
 import { _ref } from './compiled-ref'
 import { DELEGATED_EVENTS, delegatedPropName } from './delegate'
 import { _userCodeHook } from './parked-text'
@@ -608,21 +608,19 @@ const _prevStyleText: WeakMap<HTMLElement, { raw: string; css: string | null }> 
  * with a computed static style, for a write that can never be repeated. Any
  * other value takes the normal path.
  */
-export function applyStyleOnce(el: HTMLElement, value: unknown): void {
+export function applyStyleOnce(el: HTMLElement, value: unknown): () => void {
   if (typeof value === 'string') {
     el.style.cssText = value
-    return
+    return _noopDispose
   }
   // A function is an accessor (`style={styleOf}` with `const styleOf = () => …`,
   // a helper param, a function-valued prop). No enclosing binding re-runs this
   // call, so bind it live — the h() path wraps a function prop in a
-  // `renderEffect` too (#5182). The effect registers with the active
-  // EffectScope, so it is disposed with its component.
-  if (typeof value === 'function') {
-    renderEffect(() => applyStyleProp(el, value))
-    return
-  }
+  // `renderEffect` too (#5182). The binding is TEMPLATE-owned: its disposer is
+  // returned for the compiled template's cleanup (see `applyAttrStatic`).
+  if (typeof value === 'function') return _renderBind(() => applyStyleProp(el, value))
   applyStyleProp(el, value)
+  return _noopDispose
 }
 
 /**
@@ -1054,16 +1052,15 @@ export function applyDomProp(el: Element, key: string, value: unknown): void {
  * component's), so it is disposed with the component like every other
  * template binding. Non-function values pay one `typeof`.
  */
-export function applyDomPropStatic(el: Element, key: string, value: unknown): void {
+export function applyDomPropStatic(el: Element, key: string, value: unknown): () => void {
   if (typeof value === 'function') {
     const read = value as () => unknown
-    // Not relabelled: `applyDomProp` names the binding (`prop`), and taking the
-    // disposer just to move its creation site off this file would add a
-    // variable to the production build. Its `loc` therefore points here.
-    renderEffect(() => applyDomProp(el, key, read()))
-    return
+    // Not relabelled: `applyDomProp` names the binding (`prop`). Its `loc`
+    // therefore points here. Template-owned, see `applyAttrStatic`.
+    return _renderBind(() => applyDomProp(el, key, read()))
   }
   applyDomProp(el, key, value)
+  return _noopDispose
 }
 
 /**
@@ -1075,36 +1072,35 @@ export function applyDomPropStatic(el: Element, key: string, value: unknown): vo
  * holds an accessor (`title={label}` with `const label = () => …`, a helper
  * param, an import, a function-valued prop); the h() path treats any function
  * prop as one and wraps it in a `renderEffect`, and so do these, so the
- * attribute follows its signals instead of resolving once (#5182). The effect
- * registers with the active EffectScope (the component's) and is disposed with
- * it. The setter itself resolves the function, so `applyAttrProp`'s
- * event-handler refusal still runs before any user code. Non-function values
- * pay one `typeof`.
+ * attribute follows its signals instead of resolving once (#5182). The setter
+ * itself resolves the function, so `applyAttrProp`'s event-handler refusal
+ * still runs before any user code. Non-function values pay one `typeof`.
+ *
+ * The binding is TEMPLATE-owned (`_renderBind`): its disposer is RETURNED and
+ * the compiler collects it into the template's cleanup, like a reactive
+ * binding's. It must not register with the ambient EffectScope: a `_cond` arm
+ * or a `_mountSlot` re-run builds its template outside any component scope, so
+ * a scope-owned binding outlived every re-run on a detached node and kept
+ * running after unmount. A non-function value returns `_noopDispose`.
  */
-export function applyAttrStatic(el: Element, key: string, value: unknown): void {
-  if (typeof value === 'function') {
-    renderEffect(() => applyAttrProp(el, key, value))
-    return
-  }
+export function applyAttrStatic(el: Element, key: string, value: unknown): () => void {
+  if (typeof value === 'function') return _renderBind(() => applyAttrProp(el, key, value))
   applyAttrProp(el, key, value)
+  return _noopDispose
 }
 
 /** See `applyAttrStatic`. */
-export function applyClassStatic(el: Element, value: unknown): void {
-  if (typeof value === 'function') {
-    renderEffect(() => applyClassProp(el, value))
-    return
-  }
+export function applyClassStatic(el: Element, value: unknown): () => void {
+  if (typeof value === 'function') return _renderBind(() => applyClassProp(el, value))
   applyClassProp(el, value)
+  return _noopDispose
 }
 
 /** See `applyAttrStatic`. */
-export function applyDangerousHtmlStatic(el: Element, value: unknown): void {
-  if (typeof value === 'function') {
-    renderEffect(() => applyDangerousHtml(el, value))
-    return
-  }
+export function applyDangerousHtmlStatic(el: Element, value: unknown): () => void {
+  if (typeof value === 'function') return _renderBind(() => applyDangerousHtml(el, value))
   applyDangerousHtml(el, value)
+  return _noopDispose
 }
 
 /**

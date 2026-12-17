@@ -25,6 +25,7 @@ import { _dispose2, _dispose3, _dispose4, _disposeN } from '../dispose-helpers'
 import {
   _applyProps,
   _bindDirect,
+  _cond,
   _bindProp,
   _bindSpread,
   _bindText,
@@ -53,6 +54,7 @@ import { bindPolymorphicText } from '../mount'
 
 const RUNTIME_DEPS = {
   _tpl,
+  _cond,
   _bind,
   renderEffect,
   _bindText,
@@ -323,5 +325,60 @@ describe('#5182 — the specs above exercise the COMPILED template path', () => 
     expect(code).toContain('_setClassStatic(__e0, f)')
     expect(code).toContain('_setStyleOnce(__e0, f)')
     expect(code).toContain('_setHtmlStatic(__e0, f)')
+  })
+})
+
+// Review of #5203: a static twin's live binding is owned by the TEMPLATE, not
+// by the ambient scope. A `_cond` arm or a `_mountSlot` re-run builds its
+// template outside any component scope, so a binding registered with the scope
+// was never disposed: each re-run left one behind on a detached node, and they
+// all kept running after unmount. `_setPropStatic` (`checked={f}`) and
+// `_setChild` / `_setChildAt` (`{f}` as a text child) had the same shape on
+// main. Each case counts the accessor's calls after the region re-ran.
+const SINKS: { name: string; jsx: string; body: string }[] = [
+  { name: 'attribute (_setAttrStatic)', jsx: '<i title={f} />', body: 'String(size())' },
+  { name: 'class (_setClassStatic)', jsx: '<i class={f} />', body: "'c' + size()" },
+  { name: 'style (_setStyleOnce)', jsx: '<i style={f} />', body: "'width:' + size() + 'px'" },
+  { name: 'innerHTML (_setHtmlStatic)', jsx: '<i dangerouslySetInnerHTML={f} />', body: "({ __html: String(size()) })" },
+  { name: 'DOM property (_setPropStatic)', jsx: '<input checked={f} />', body: 'size() > 0' },
+  { name: 'sole text child (_setChild)', jsx: '<i>{f}</i>', body: 'String(size())' },
+  { name: 'mixed text child (_setChildAt)', jsx: '<i>a{f}b</i>', body: 'String(size())' },
+]
+
+describe.each(SINKS)('#5182 review — a static twin is disposed with its template: $name', ({ jsx, body }) => {
+  it('a _cond arm toggled 10 times leaves one live binding, and none after unmount', () => {
+    const size = signal(1)
+    const show = signal(true)
+    const calls = { n: 0 }
+    const { dispose } = mountApp(
+      `function App() { const f = () => { calls.n++; return ${body} }; return <div>{() => show() ? <p>${jsx}<b /></p> : <b />}</div> }`,
+      { size, show, calls },
+    )
+    for (let i = 0; i < 10; i++) show.set(!show())
+    calls.n = 0
+    size.set(2)
+    expect(calls.n).toBe(1)
+    dispose()
+    calls.n = 0
+    size.set(3)
+    expect(calls.n).toBe(0)
+  })
+
+  it('a _mountSlot list re-rendered 10 times leaves one binding per row, and none after unmount', () => {
+    const size = signal(1)
+    const items = signal([1, 2])
+    const calls = { n: 0 }
+    const { dispose } = mountApp(
+      `function App() { const f = () => { calls.n++; return ${body} }; return <ul>{() => items().map((x) => <li>${jsx}{x}</li>)}</ul> }`,
+      { size, items, calls },
+    )
+    for (let i = 0; i < 10; i++) items.set([1, 2])
+    calls.n = 0
+    size.set(2)
+    expect(calls.n).toBe(2)
+    dispose()
+    calls.n = 0
+    size.set(3)
+    expect(calls.n).toBe(0)
   })
 })
