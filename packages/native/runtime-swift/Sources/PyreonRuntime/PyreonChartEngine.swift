@@ -4389,7 +4389,7 @@ public func monthStartMs(_ mi: Double) -> Double {
   }
 
 public func formatTime(_ ms: Double, _ step: Double) -> String {
-    let p2 = { (n: Double) in (n < 10 ? "0\(pyreonNumberString(trunc(Double(n))))" : "\(pyreonNumberString(trunc(Double(n))))") }
+    let p2 = { (n: Double) -> String in (n < 10 ? "0\(pyreonNumberString(trunc(Double(n))))" : "\(pyreonNumberString(trunc(Double(n))))") }
     let dayMs = 86400000.0
     let days = floor(Double(ms / dayMs))
     let msOfDay = ms - days * dayMs
@@ -4993,8 +4993,8 @@ public func shiftOnY(_ list: [Int], _ ty: [Double], _ rh: Double, _ minBound: Do
       p0.append(y)
       lastPos = y - half + rh
     }
-    let gapTop = { (pos: [Double]) in pos[0] - half - minBound }
-    let gapBottom = { (pos: [Double]) in maxBound - (pos[pyreonSub(len, 1)] - half) - rh }
+    let gapTop = { (pos: [Double]) -> Double in pos[0] - half - minBound }
+    let gapBottom = { (pos: [Double]) -> Double in maxBound - (pos[pyreonSub(len, 1)] - half) - rh }
     let p1 = gapTop(p0) < 0.0 ? squeezeGaps(p0, rh, -gapTop(p0), 0.8) : p0
     let p2 = gapBottom(p1) < 0.0 ? squeezeGaps(p1, rh, gapBottom(p1), 0.8) : p1
     let p3 = takeBoundsGap(p2, rh, gapTop(p2), gapBottom(p2), 1.0)
@@ -5242,7 +5242,7 @@ public func withAlpha(_ color: String, _ alpha: Double) -> String {
       return color
     }
     let hex = pyreonSlice(color, 1)
-    let code = { (c: Double) in
+    let code = { (c: Double) -> Double in
       if c >= 48.0 && c <= 57.0 {
         return c - 48.0
       }
@@ -5254,8 +5254,8 @@ public func withAlpha(_ color: String, _ alpha: Double) -> String {
       }
       return 0.0
     }
-    let pair = { (at: Double) in code(Double(Array(hex.utf16)[Int(at)])) * 16.0 + code(Double(Array(hex.utf16)[Int(at + Double(1))])) }
-    let single = { (at: Double) in code(Double(Array(hex.utf16)[Int(at)])) * 17.0 }
+    let pair = { (at: Double) -> Double in code(Double(Array(hex.utf16)[Int(at)])) * 16.0 + code(Double(Array(hex.utf16)[Int(at + Double(1))])) }
+    let single = { (at: Double) -> Double in code(Double(Array(hex.utf16)[Int(at)])) * 17.0 }
     if hex.utf16.count == 3 {
       return "rgba(\(pyreonNumberString(single(0.0))), \(pyreonNumberString(single(1.0))), \(pyreonNumberString(single(2.0))), \(pyreonNumberString(a)))"
     }
@@ -5315,16 +5315,16 @@ public func computeLayout(_ cfg: LayoutConfig, _ measure: @escaping (String, Dou
     let hasViewX = cfg.xViewTicks != nil
     let logMin = (cfg.yLogMin ?? 1.0)
     let logMax = (cfg.yLogMax ?? 10.0)
-    let numericXTicks = { (r0: Double, r1: Double, count: Double) in hasViewX ? ((cfg.xViewTicks?((cfg.xViewReal ?? cfg.xDomain), cfg.xDomain.inverse == true ? r1 : r0, cfg.xDomain.inverse == true ? r0 : r1, count, cfg.xFormat) ?? [])) : cfg.xTime == true ? timeTicks(cfg.xDomain, r0, r1, count, cfg.xFormat) : makeTicks(cfg.xDomain, r0, r1, count, cfg.xFormat) }
-    let valueTicksY = { (r0: Double, r1: Double) in hasViewY ? ((cfg.yViewTicks?((cfg.yViewReal ?? cfg.yDomain), cfg.yDomain.inverse == true ? r1 : r0, cfg.yDomain.inverse == true ? r0 : r1, yCount, cfg.yFormat) ?? [])) : isLog ? logViewTicks(logMin, logMax, cfg.yDomain.inverse == true ? r1 : r0, cfg.yDomain.inverse == true ? r0 : r1, cfg.yFormat) : cfg.yTime == true ? timeTicks(cfg.yDomain, r0, r1, yCount, cfg.yFormat) : makeTicks(cfg.yDomain, r0, r1, yCount, cfg.yFormat) }
+    let numericXTicks = { (r0: Double, r1: Double, count: Double) -> [Tick] in hasViewX ? ((cfg.xViewTicks?((cfg.xViewReal ?? cfg.xDomain), cfg.xDomain.inverse == true ? r1 : r0, cfg.xDomain.inverse == true ? r0 : r1, count, cfg.xFormat) ?? [])) : cfg.xTime == true ? timeTicks(cfg.xDomain, r0, r1, count, cfg.xFormat) : makeTicks(cfg.xDomain, r0, r1, count, cfg.xFormat) }
+    let valueTicksY = { (r0: Double, r1: Double) -> [Tick] in hasViewY ? ((cfg.yViewTicks?((cfg.yViewReal ?? cfg.yDomain), cfg.yDomain.inverse == true ? r1 : r0, cfg.yDomain.inverse == true ? r0 : r1, yCount, cfg.yFormat) ?? [])) : isLog ? logViewTicks(logMin, logMax, cfg.yDomain.inverse == true ? r1 : r0, cfg.yDomain.inverse == true ? r0 : r1, cfg.yFormat) : cfg.yTime == true ? timeTicks(cfg.yDomain, r0, r1, yCount, cfg.yFormat) : makeTicks(cfg.yDomain, r0, r1, yCount, cfg.yFormat) }
     let numericY = cfg.categories.count == 0 && cfg.xNumeric == true
     let sideLabels = numericY ? numericXTicks(0.0, cfg.height, autoTickCount(cfg.height, Y_TICK_SPACING)).map({ t in t.label }) : cfg.categories
     let provisionalLabels = cfg.horizontal == true ? cfg.showYAxis ? sideLabels : [] : cfg.showYAxis ? valueTicksY(cfg.height, 0.0).map({ t in t.label }) : []
     let yProvisional = labelSample(provisionalLabels, cfg.fontSize, 0.0, measure)
     let widest = yProvisional.widest
-    let yTitleH = cfg.yTitle != nil && cfg.yTitle != "" && cfg.showYAxis ? titleH : 0.0
+    let yTitleH = (cfg.yTitle.map { yTitle in yTitle != "" && cfg.showYAxis } ?? false) ? titleH : 0.0
     let yBand = (cfg.showYAxis ? widest + labelGap + tickLen : 0.0) + yTitleH
-    let xTitleH = cfg.xTitle != nil && cfg.xTitle != "" && cfg.showXAxis ? titleH : 0.0
+    let xTitleH = (cfg.xTitle.map { xTitle in xTitle != "" && cfg.showXAxis } ?? false) ? titleH : 0.0
     let y2dom = (cfg.y2Domain ?? Domain(min: 0.0, max: 1.0))
     let hasY2 = cfg.y2Domain != nil && cfg.horizontal != true && cfg.showYAxis
     var widest2 = 0.0
@@ -5336,7 +5336,7 @@ public func computeLayout(_ cfg: LayoutConfig, _ measure: @escaping (String, Dou
         }
       }
     }
-    let y2TitleH = hasY2 && cfg.y2Title != nil && cfg.y2Title != "" ? titleH : 0.0
+    let y2TitleH = hasY2 && (cfg.y2Title.map { y2Title in y2Title != "" } ?? false) ? titleH : 0.0
     let left = yBand
     let right = (hasY2 ? widest2 + labelGap + tickLen : padRight) + y2TitleH + ((cfg.rightReserve ?? 0.0))
     let provisionalW = max(0.0, cfg.width - left - right)
@@ -5966,7 +5966,7 @@ public func pictorialCommands(_ b: PictorialBar) -> [PyreonDrawCmd] {
     let bar = b.bar
     let barLength = b.horizontal ? bar.w : bar.h
     let unit = b.horizontal ? bar.h : bar.w
-    let cellAt = { (from: Double, length: Double) in b.horizontal ? PyreonChartRect(x: bar.x + from, y: bar.y, w: length, h: unit) : PyreonChartRect(x: bar.x, y: bar.y + bar.h - from - length, w: unit, h: length) }
+    let cellAt = { (from: Double, length: Double) -> PyreonChartRect in b.horizontal ? PyreonChartRect(x: bar.x + from, y: bar.y, w: length, h: unit) : PyreonChartRect(x: bar.x, y: bar.y + bar.h - from - length, w: unit, h: length) }
     if !b.`repeat` {
       out.append(symbolCommand(cellAt(0.0, barLength), b))
       return out
@@ -6051,7 +6051,7 @@ public func sausagePolygon(_ center: PyreonChartPt, _ outer: Double, _ inner: Do
 
 public func renderDial(_ spec: DialSpec, _ center: PyreonChartPt, _ r: Double, _ palette: [String]? = nil) -> [PyreonDrawCmd] {
     let pal = (palette ?? [])
-    let colorOf = { (d: DialDatum, i: Int) in (d.color != "" || pal.count == 0 ? d.color : paletteAt(pal, i)) }
+    let colorOf = { (d: DialDatum, i: Int) -> String in (d.color != "" || pal.count == 0 ? d.color : paletteAt(pal, i)) }
     var layers: [Layered] = []
     var seq = 0.0
     let dir = spec.clockwise ? 1.0 : -1.0
@@ -6733,7 +6733,7 @@ public func setLaidIn(_ spec: ChartSpec, _ kind: String, _ plot: PyreonChartRect
     let gap = (spec.barCategoryGap ?? 0.25)
     let levels = kind == "stacked" ? levelsOf(idx.map({ k in spec.series[k] })) : stackLevels([])
     let stacked = kind == "stacked"
-    let shifted = { (segs: [StackSegment]) in segs.map({ seg in ({ var c = seg; c.rect = shiftRect(seg.rect, bf.shifts, seg.datumIndex, horizontal); return c }()) }) }
+    let shifted = { (segs: [StackSegment]) -> [StackSegment] in segs.map({ seg in ({ var c = seg; c.rect = shiftRect(seg.rect, bf.shifts, seg.datumIndex, horizontal); return c }()) }) }
     if horizontal {
       return shifted(stacked ? layoutStackLevelsH(levels, values, bf.frame, dom, gap, spec.barWidth) : layoutGroupedBarsH(values, bf.frame, dom, gap, spec.barWidth, spec.barGap))
     }
@@ -6777,7 +6777,7 @@ public func renderChart(_ spec: ChartSpec, _ measure: @escaping (String, Double)
 
 public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Double, _ l: PlotLayout) -> [PyreonDrawCmd] {
     let spec = geometrySpec(raw)
-    let printed = { (k: Int, i: Int) in raw.series[k].values[i] }
+    let printed = { (k: Int, i: Int) -> Double in raw.series[k].values[i] }
     let yDomain = resolveYDomain(spec)
     let useY2 = hasRightAxis(spec)
     let y2Domain = useY2 ? resolveY2Domain(spec) : yDomain
@@ -6787,7 +6787,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
     let rowKeys = (spec.rowKeys ?? [])
     let rawProgress = (spec.progress ?? 1.0)
     let progress = rawProgress < 0.0 ? 0.0 : rawProgress > 1.0 ? 1.0 : rawProgress
-    let growRect = { (r: PyreonChartRect, dom: Domain) in
+    let growRect = { (r: PyreonChartRect, dom: Domain) -> PyreonChartRect in
       if progress >= 1.0 {
         return r
       }
@@ -6796,7 +6796,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
       let top = r.y + r.h <= zeroY + 0.5 ? zeroY - h : zeroY
       return PyreonChartRect(x: r.x, y: top, w: r.w, h: h)
     }
-    let growRectH = { (r: PyreonChartRect) in
+    let growRectH = { (r: PyreonChartRect) -> PyreonChartRect in
       if progress >= 1.0 {
         return r
       }
@@ -6805,7 +6805,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
       let left = r.x >= zeroX - 0.5 ? zeroX : zeroX - w
       return PyreonChartRect(x: left, y: r.y, w: w, h: r.h)
     }
-    let reveal = { (pts: [PyreonChartPt]) in
+    let reveal = { (pts: [PyreonChartPt]) -> [PyreonChartPt] in
       if progress >= 1.0 || pts.count < 2 {
         return pts
       }
@@ -7008,7 +7008,7 @@ public func renderChartIn(_ raw: ChartSpec, _ measure: (String, Double) -> Doubl
       }
       let xs = (spec.xValues ?? [])
       let sDomain = seriesDomain(s, spec, yDomain, y2Domain)
-      let place = { (values: [Double]) in xs.count > 0 ? layoutSeriesPointsAt(values, xs, plot, sDomain, l.xDomainUsed) : categoryPoints(values, plot, sDomain) }
+      let place = { (values: [Double]) -> [PyreonChartPt] in xs.count > 0 ? layoutSeriesPointsAt(values, xs, plot, sDomain, l.xDomainUsed) : categoryPoints(values, plot, sDomain) }
       let curveFn = (s.curve ?? ({ q in q }))
       let sGradAll = seriesGradient(s.gradient, plot)
       let sGrad = sGradAll.stops.count == 0 ? nil : sGradAll
@@ -8032,7 +8032,7 @@ public func xRealBounds(_ kind: String, _ xs: [Double]) -> Domain {
   }
 
 public func viewAnnotation(_ a: Annotation, _ kind: String, _ param: Double, _ onX: Bool) -> Annotation {
-    let map = { (v: Double?) in ((v.map { v in keepFinite(viewForward(kind, v, param)) } ?? v)) }
+    let map = { (v: Double?) -> Double? in ((v.map { v in keepFinite(viewForward(kind, v, param)) } ?? v)) }
     if onX {
       return { var c = a; c.x = map(a.x); c.xFrom = map(a.xFrom); c.xTo = map(a.xTo); c.x1 = map(a.x1); c.x2 = map(a.x2); return c }()
     }
@@ -8168,10 +8168,10 @@ public func valuePoint(_ s: VisualStrip, _ at: PyreonChartPt, _ v: Double) -> Py
   }
 
 public func pieceContains(_ p: VisualPiece, _ v: Double) -> Bool {
-    if p.min != nil && v < ((p.min ?? v)) {
+    if let min = p.min, v < (min) {
       return false
     }
-    if p.max != nil && v > ((p.max ?? v)) {
+    if let max = p.max, v > (max) {
       return false
     }
     return true
@@ -11052,7 +11052,7 @@ public func layoutGeoShapes(_ shapes: [GeoShape], _ box: PyreonChartRect, _ opti
     let scale = fitScale * zoom
     let ox = cx + (fitOx - cx) * zoom + ((options?.panX ?? 0.0))
     let oy = cy + (fitOy - cy) * zoom + ((options?.panY ?? 0.0))
-    let toPx = { (p: PyreonChartPt) in (PyreonChartPt(x: ox + (p.x - minX) * scale, y: oy + (maxY - p.y) * scale)) }
+    let toPx = { (p: PyreonChartPt) -> PyreonChartPt in (PyreonChartPt(x: ox + (p.x - minX) * scale, y: oy + (maxY - p.y) * scale)) }
     let regions = raw.map({ r in
       let rings = r.rings.map({ ring in ring.map(toPx) })
       var bx0 = 0.0
@@ -11799,7 +11799,7 @@ public func renderGeoSizeLegend(_ points: [GeoOverlayPoint], _ box: PyreonChartR
     let color = (options?.color ?? "#b42318")
     let top = niceBelow(hi)
     let values = [top, top / 2.0, top / 10.0]
-    let radiusOf = { (v: Double) in
+    let radiusOf = { (v: Double) -> Double in
       let sample = [GeoOverlayPoint(lon: 0.0, lat: 0.0, value: hi), GeoOverlayPoint(lon: 0.0, lat: 0.0, value: v)]
       return geoOverlayPointRadii(sample, base)[1]
     }
@@ -12698,7 +12698,7 @@ public func layoutSingleAxis(_ axis: SingleAxisSpec, _ points: [SingleAxisPoint]
       }
     }
     let span = hi - lo
-    let px = { (v: Double) in (span <= 0.0 ? (x0 + x1) / 2.0 : x0 + ((v - lo) / span) * (x1 - x0)) }
+    let px = { (v: Double) -> Double in (span <= 0.0 ? (x0 + x1) / 2.0 : x0 + ((v - lo) / span) * (x1 - x0)) }
     var ticks: [SingleAxisTick] = []
     if isCat {
       let cats = (axis.categories ?? [])
@@ -12821,7 +12821,7 @@ public func fiveNumber(_ values: [Double]) -> FiveNumber {
     if n == 0 {
       return FiveNumber(min: 0.0, q1: 0.0, median: 0.0, q3: 0.0, max: 0.0, outliers: [])
     }
-    let at = { (p: Double) in
+    let at = { (p: Double) -> Double in
       let pos = p * (Double(n) - 1.0)
       var lo = 0
       var jf = 1.0
@@ -12911,12 +12911,12 @@ public func renderBoxplot(_ rows: [FiveNumber], _ plot: PyreonChartRect, _ domai
     let progress = rawP < 0.0 ? 0.0 : rawP > 1.0 ? 1.0 : rawP
     let band = plot.w / Double(n)
     let bw = band * ratio
-    let yOf = { (v: Double) in scaleLinear(domain, plot.y + plot.h, plot.y, v) }
+    let yOf = { (v: Double) -> Double in scaleLinear(domain, plot.y + plot.h, plot.y, v) }
     for i in 0..<n {
       let r = rows[i]
       let cx = plot.x + band * Double(i) + band / 2.0
       let yMed = yOf(r.median)
-      let grow = { (y: Double) in yMed + (y - yMed) * progress }
+      let grow = { (y: Double) -> Double in yMed + (y - yMed) * progress }
       let yQ1 = grow(yOf(r.q1))
       let yQ3 = grow(yOf(r.q3))
       let yMin = grow(yOf(r.min))
@@ -13162,7 +13162,7 @@ public func plotHitSeriesIn(_ spec: ChartSpec, _ l: PlotLayout, _ px: Double, _ 
 
 public func renderTitle(_ text: String, _ subtitle: String?, _ box: PyreonChartRect, _ opts: TitleOptions) -> TitleLayout {
     var cmds: [PyreonDrawCmd] = []
-    if text == "" && (subtitle == nil || subtitle == "") {
+    if text == "" && ((subtitle.map { subtitle in subtitle == "" } ?? true)) {
       return TitleLayout(cmds: cmds, height: 0.0)
     }
     let align = (opts.align ?? "start")
@@ -13175,7 +13175,7 @@ public func renderTitle(_ text: String, _ subtitle: String?, _ box: PyreonChartR
       cmds.append(PyreonDrawCmd(kind: "text", fill: opts.color, text: text, at: PyreonChartPt(x: x, y: y), size: opts.fontSize, align: align, baseline: "top"))
       y = y + opts.fontSize
     }
-    if subtitle != nil && subtitle != "" {
+    if let subtitle, subtitle != "" {
       if text != "" {
         y = y + gap / 2.0
       }
@@ -14815,7 +14815,7 @@ public func describeChart(_ input: A11yInput) -> String {
       let dir = last > first ? (m?.rising ?? "rising") : last < first ? (m?.falling ?? "falling") : (m?.flat ?? "flat")
       let pct = first > 0.0 && last != first ? " \(percentChange(first, last, input.number, m))" : ""
       let atText = (m?.at ?? " at {category}")
-      let at = { (i: Int) in i < input.categories.count ? fillMessage(atText, "category", input.categories[i]) : "" }
+      let at = { (i: Int) -> String in i < input.categories.count ? fillMessage(atText, "category", input.categories[i]) : "" }
       var sentence = ""
       let other = (s.values2 ?? [])
       if other.count > 0 {

@@ -322,7 +322,8 @@ const SCOPE: Record<string, ScopeRow> = {
   },
   'a closure local of a handler (a nested function) is the one called [main: correct]': {
     files: app(`export function App() {\n  const out = signal('')\n  const onPress = () => {\n    const stamp = (): string => 'n'\n    out.set(stamp())\n  }\n  return <Stack><Button onPress={onPress}>go</Button><Text>{out() + stamp()}</Text></Stack>\n}\n`),
-    swift: ['let stamp = { "n" }', 'out = stamp()', 'Text(verbatim: "\\(out + stamp())")'],
+    // The nested function's declared return type is the closure's (`{ () -> String in … }`).
+    swift: ['let stamp = { () -> String in "n" }', 'out = stamp()', 'Text(verbatim: "\\(out + stamp())")'],
     kotlin: ['val stamp = { "n" }', 'out = stamp()', 'Text(text = "${out + stamp()}")'],
   },
   'a local function of the component is the one called [main: correct]': {
