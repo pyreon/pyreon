@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/test-utils",
-  "version": "0.50.7",
+  "version": "0.50.8",
   "private": true,
   "description": "Internal testing utilities for Pyreon UI system components",
   "license": "MIT",

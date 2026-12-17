@@ -1,5 +1,45 @@
 # @pyreon/feature
 
+## 0.58.0
+
+### Minor Changes
+
+- [#5142](https://github.com/pyreon/pyreon/pull/5142) [`df19b4b`](https://github.com/pyreon/pyreon/commit/df19b4bb2ec7ed2af59628739968ab9934f9f3d3) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Remove `useStore()` and the `FeatureStore` type. The store's `items` and `loading` signals were never filled by the feature, so the documented client-side cache was always empty and `select(id)` never found a record unless the rows were copied in by hand. The rows already live in the query cache, and `@pyreon/store` is no longer a dependency.
+
+  Use `useList()` for data and a plain signal holding the selected id for selection:
+
+  ```tsx
+  // before
+  const { store } = Posts.useStore()
+  store.select(id)
+  store.selected()?.title
+  store.clear()
+
+  // after
+  const list = Posts.useList()
+  const selectedId = signal<string | null>(null)
+  const selected = computed(() => list.data()?.find((p) => p.id === selectedId()))
+  selectedId.set(id)
+  selected()?.title
+  selectedId.set(null)
+  ```
+
+  For the full record use `Posts.useById(selectedId)`: it takes the signal as an accessor and stays idle while it is `null`, but it is its own query and sends `GET <api>/:id`; it does not read the rows `useList()` loaded.
+
+  `store.items()` becomes `Posts.useList().data()` and `store.loading()` becomes `Posts.useList().isPending()`. To share the selection across components, keep the id signal in your own `defineStore` or a context.
+
+### Patch Changes
+
+- Updated dependencies [[`4292712`](https://github.com/pyreon/pyreon/commit/42927127fe10845741932718d2985ba11ad267bf), [`63148ad`](https://github.com/pyreon/pyreon/commit/63148ad3308c847ff7796d8d093c32b481277b0f), [`63148ad`](https://github.com/pyreon/pyreon/commit/63148ad3308c847ff7796d8d093c32b481277b0f), [`63148ad`](https://github.com/pyreon/pyreon/commit/63148ad3308c847ff7796d8d093c32b481277b0f), [`4198104`](https://github.com/pyreon/pyreon/commit/4198104d9c4bed93c03394441c6cfde0a5da2d90), [`fed23e9`](https://github.com/pyreon/pyreon/commit/fed23e95dc5bd61cfd691d14dd3bc975952b090a), [`1efad13`](https://github.com/pyreon/pyreon/commit/1efad134d7c97107c868bcf542252620025294a3), [`9c521f4`](https://github.com/pyreon/pyreon/commit/9c521f401e478da69e20f4eefa5488cf0ec95c9f)]:
+  - @pyreon/native-compiler@0.58.0
+  - @pyreon/core@0.58.0
+  - @pyreon/query@0.58.0
+  - @pyreon/reactivity@0.58.0
+  - @pyreon/form@0.58.0
+  - @pyreon/http@0.58.0
+  - @pyreon/table@0.58.0
+  - @pyreon/validation@0.58.0
+
 ## 0.57.0
 
 ### Patch Changes
