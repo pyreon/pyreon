@@ -564,7 +564,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
 async function readFirstChunk(
   reader: ReadableStreamDefaultReader<string>,
   routerStatus: number,
-): Promise<{ first: Promise<ReadableStreamDefaultReadResult<string>>; answerStatus: number }> {
+): Promise<{ first: ReturnType<ReadableStreamDefaultReader<string>['read']>; answerStatus: number }> {
   const first = reader.read()
   await first.then(
     () => undefined,
