@@ -101,6 +101,7 @@ describe('a client navigation receives the store state its server loaders wrote 
       store.count.set(2)
       store.items().push('apple')
       store.items.trigger()
+
       return {}
     })
     const { res, body } = await dataAnswer(handler, '/shop')
@@ -114,6 +115,7 @@ describe('a client navigation receives the store state its server loaders wrote 
       store.count.set(9)
       store.count.set(0)
       store.note.set('server')
+
       return {}
     })
     const { body } = await dataAnswer(handler, '/shop')
