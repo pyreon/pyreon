@@ -66,10 +66,15 @@ describe('corsMiddleware', () => {
   })
 
   it('sets credentials header when enabled', () => {
-    const mw = corsMiddleware({ credentials: true })
-    const ctx = mockCtx('/api')
+    const mw = corsMiddleware({ origin: 'https://example.com', credentials: true })
+    const ctx = mockCtx('/api', 'GET', 'https://example.com')
     mw(ctx)
     expect(ctx.headers.get('Access-Control-Allow-Credentials')).toBe('true')
+  })
+
+  it('refuses credentials with the "*" origin (the default): it would answer any site with credentials', () => {
+    expect(() => corsMiddleware({ credentials: true })).toThrow(/\[Pyreon\] corsMiddleware\(\{ credentials: true \}\) needs the origins/)
+    expect(() => corsMiddleware({ origin: '*', credentials: true })).toThrow(/allow-list .* or a predicate/)
   })
 
   it('sets exposed headers', () => {

@@ -21,15 +21,16 @@
  *   public API feed. A locale or A/B cookie must not turn the CDN off, and a
  *   cookie must never be stored with a shared answer. Such an answer never
  *   carries the request's cookies; its own `Set-Cookie` keeps today's rules.
- * - onto a protocol switch (`101`, or a Cloudflare `webSocket` answer):
- *   its object cannot be rebuilt.
+ * - onto an answer that cannot be rebuilt: a protocol switch (`101`, or a
+ *   Cloudflare `webSocket` answer) or a network error (`Response.error()`,
+ *   status 0).
  *
  * The answer is COPIED, never edited in place: an app may return one
  * module-level Response to every visitor (a `const DENIED = new Response(…)`),
  * and editing it would hand one visitor's cookie to the next. The copy keeps
  * Cloudflare's `encodeBody`.
  */
-import { _isSharedCacheHeader, _markPerVisitor } from '@pyreon/runtime-server/internal'
+import { _carryHeldBody, _isSharedCacheHeader, _markPerVisitor } from '@pyreon/runtime-server/internal'
 
 /**
  * A cookie's identity in the browser's jar: name, domain and path (RFC 6265
@@ -92,7 +93,7 @@ export function _withRequestCookies(response: Response, headers: Headers): Respo
   for (const cookie of own) out.append('set-cookie', cookie)
   _markPerVisitor()
 
-  return copyResponse(response, out)
+  return _copyResponse(response, out)
 }
 
 /** Cloudflare's extensions of a Response and its init (absent elsewhere). */
@@ -107,18 +108,28 @@ interface PlatformResponseInit extends ResponseInit {
 
 /** Whether `response` may carry the request's cookies (see the module doc). */
 function carriesCookies(response: Response): boolean {
-  const platform = response as PlatformResponse
-  if (response.status === 101 || platform.webSocket != null) return false
+  return _canCopyResponse(response) && !_grantsSharedCache(response.headers)
+}
 
-  return !grantsSharedCache(response.headers)
+/**
+ * Whether `response` can be rebuilt with other headers: not a protocol switch
+ * (`101`, a Cloudflare `webSocket` answer) and not a network error
+ * (`Response.error()`, status 0). `new Response()` refuses those statuses.
+ *
+ * @internal
+ */
+export function _canCopyResponse(response: Response): boolean {
+  return response.status >= 200 && (response as PlatformResponse).webSocket == null
 }
 
 /**
  * `public` or `s-maxage` in `Cache-Control`, or a CDN header that does not
  * forbid storing. `no-store` anywhere (in `Cache-Control` or a CDN header)
  * wins: such an answer grants nothing, carries the cookie and goes out private.
+ *
+ * @internal
  */
-function grantsSharedCache(headers: Headers): boolean {
+export function _grantsSharedCache(headers: Headers): boolean {
   const directives = (headers.get('cache-control') ?? '').toLowerCase().split(',').map((d) => d.trim().split('=')[0])
   if (directives.includes('no-store')) return false
   let grants = directives.includes('public') || directives.includes('s-maxage')
@@ -133,11 +144,58 @@ function grantsSharedCache(headers: Headers): boolean {
   return grants && !forbids
 }
 
-/** `response` with `headers`, its body, status and Cloudflare's `encodeBody` kept. */
-function copyResponse(response: Response, headers: Headers): Response {
+/**
+ * `response` with `headers`, its body, status and Cloudflare's `encodeBody`
+ * kept. Only for a response `_canCopyResponse` accepts.
+ *
+ * A response without a `Content-Type` header may still have a type: Bun keeps
+ * the implicit type of a string or untyped `Blob` body OUTSIDE `headers` and
+ * adds it when it sends the answer (`text/plain;charset=utf-8`). A copy built
+ * on `response.body` (a stream) loses it, and Bun then sends
+ * `application/octet-stream` (#5229). Such a response is copied with
+ * `clone()`, which keeps the body as it is (and its type), and gets the new
+ * headers; the original's half of the body is cancelled, so a streamed body is
+ * never buffered for a response nobody sends. A response that names its type
+ * (and one whose clone refuses the headers: a `fetch()` result) is rebuilt on
+ * its body.
+ *
+ * @internal
+ */
+export function _copyResponse(response: Response, headers: Headers): Response {
+  const copy = (response.headers.has('content-type') ? undefined : cloneWithHeaders(response, headers)) ?? rebuild(response, headers)
+  // A held body (a server-sent-events answer) is now the copy's: replacing
+  // the original with it must not cancel it.
+  _carryHeldBody(response, copy)
+
+  return copy
+}
+
+/** `response` rebuilt on its body with `headers`. */
+function rebuild(response: Response, headers: Headers): Response {
   const init: PlatformResponseInit = { status: response.status, statusText: response.statusText, headers }
   const encodeBody = (response as PlatformResponse).encodeBody
   if (encodeBody !== undefined) init.encodeBody = encodeBody
 
   return new Response(response.body, init)
+}
+
+/** `response.clone()` carrying exactly `headers`, or `undefined` when its headers are immutable. */
+function cloneWithHeaders(response: Response, headers: Headers): Response | undefined {
+  const copy = response.clone()
+  try {
+    for (const name of Array.from(copy.headers.keys())) copy.headers.delete(name)
+    headers.forEach((value, name) => {
+      if (name !== 'set-cookie') copy.headers.set(name, value)
+    })
+    for (const cookie of headers.getSetCookie()) copy.headers.append('set-cookie', cookie)
+  } catch {
+    // Immutable headers (the first `delete` threw): drop the clone's half.
+    copy.body?.cancel().catch(() => {})
+
+    return undefined
+  }
+  // The copy answers; the original's half of a teed body must not buffer.
+  response.body?.cancel().catch(() => {})
+
+  return copy
 }
