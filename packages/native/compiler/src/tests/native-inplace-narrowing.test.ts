@@ -122,22 +122,8 @@ const NARROWING: readonly Cell[] = [
   cell('c_nw_bound', "function r5078m(v: string | undefined): boolean { const ok = v != undefined && v.length < 3; return ok }\nexport function CASE(): string { return String(r5078m('ab')) + String(r5078m(undefined)) }"),
   cell('c_nw_mixed', "function r5078n(v: string | undefined, w: number | undefined): boolean { return (v != null && v.startsWith('a')) || (w !== undefined && w > 2) }\nexport function CASE(): string { return String(r5078n('ab', 1)) + String(r5078n(undefined, 3)) + String(r5078n('b', undefined)) }"),
   // A callback parameter (#5078's most common form), a ternary with two subjects, an optional-chain subject.
-  // The branch an `&&` condition guards reads the value its first operand tested (m5, m7).
-  cell('c_nw_if_and_body', 'function r5078y(v: number | undefined): number { let s = 0; if (v !== undefined && v > 1) s += v; return s }\nexport function CASE(): string { return String(r5078y(3)) + String(r5078y(1)) + String(r5078y(undefined)) }'),
-  cell('c_nw_if_and_body_callback', 'function r5078z(xs: (number | undefined)[]): number { let s = 0; xs.forEach((v) => { if (v !== undefined && v > 1) s += v }); return s }\nexport function CASE(): string { return String(r5078z([1, undefined, 3, 0])) }'),
-  cell('c_nw_if_and_body_else', "function r5078aa(a: string | undefined, b: number | undefined): string { if (a !== undefined && b !== undefined && a.length > b) return a + String(b); else return '-' }\nexport function CASE(): string { return r5078aa('abc', 1) + r5078aa('a', 3) + r5078aa(undefined, 1) + r5078aa('ab', undefined) }"),
-  // The subject may change after the test (a closure assigns it, a module `let`, a write in the branch): the branch
-  // reads it live, as the web does, not a snapshot bound at the test.
-  cell('c_nw_live_closure_writer', "function r5078ab(v0: number | undefined): string { let v = v0; const clear = () => { v = undefined }; let s = 0; if (v !== undefined && v > 1) { clear(); s = v ?? -1 } return String(s) }\nexport function CASE(): string { return r5078ab(5) + r5078ab(1) }"),
-  cell('c_nw_live_single_test', "function r5078ac(v0: number | undefined): string { let v = v0; const clear = () => { v = undefined }; let s = 0; if (v !== undefined) { clear(); s = v ?? -1 } return String(s) }\nexport function CASE(): string { return r5078ac(5) + r5078ac(undefined) }"),
-  cell('c_nw_live_module_let', "let cached5078: number | undefined = undefined\nfunction reset5078(): void { cached5078 = undefined }\nfunction r5078ad(): string { let s = 'none'; if (cached5078 !== undefined && cached5078 > 1) { reset5078(); s = String(cached5078 ?? -1) } return s }\nexport function CASE(): string { cached5078 = 4; const a = r5078ad(); cached5078 = 1; return a + r5078ad() }"),
-  cell('c_nw_live_captured', "function r5078ae(v0: number | undefined): string { let v = v0; const fns: (() => number | undefined)[] = []; if (v !== undefined && v > 0) { fns.push(() => v) } v = 9; return String(fns.length > 0 ? (fns[0]!() ?? -1) : -2) }\nexport function CASE(): string { return r5078ae(2) + r5078ae(undefined) }"),
-  cell('c_nw_live_captured_single', "function r5078af(v0: number | undefined): string { let v = v0; const fns: (() => number | undefined)[] = []; if (v !== undefined) { fns.push(() => v) } v = 9; return String(fns.length > 0 ? (fns[0]!() ?? -1) : -2) }\nexport function CASE(): string { return r5078af(2) + r5078af(undefined) }"),
-  cell('c_nw_live_assigned', "function r5078ag(v0: number | undefined): string { let v = v0; let s = 0; if (v !== undefined && v > 1) { v = v - 10; s = v } return String(s) + String(v) }\nexport function CASE(): string { return r5078ag(5) + r5078ag(1) }"),
-  cell('c_nw_live_incremented', "function r5078ah(v0: number | undefined): string { let v = v0; let s = 0; if (v !== undefined && v > 1) { v++; s = v } return String(s) + String(v) }\nexport function CASE(): string { return r5078ah(5) + r5078ah(undefined) }"),
-  cell('c_nw_live_loop', "function r5078ai(v0: number | undefined): string { let v = v0; const clear = () => { v = undefined }; let s = 0; if (v !== undefined) { for (let i = 0; i < 2; i++) { s += v ?? 100; clear() } } return String(s) }\nexport function CASE(): string { return r5078ai(5) }"),
-  cell('c_nw_live_guard', "function r5078aj(v0: number | undefined): string { let v = v0; const clear = () => { v = undefined }; if (v === undefined) return 'none'; clear(); return String(v ?? -1) }\nexport function CASE(): string { return r5078aj(5) + r5078aj(undefined) }"),
-  cell('c_nw_live_guard_module', "let last5078: number | undefined = undefined\nfunction drop5078(): void { last5078 = undefined }\nfunction r5078ak(): string { if (last5078 === undefined) return 'none'; const before = last5078 + 1; drop5078(); return String(before) + String(last5078 ?? -1) }\nexport function CASE(): string { last5078 = 4; return r5078ak() + r5078ak() }"),
+  // A function value handed to a call may assign the subject: not narrowed, so the read is the web's (main's form).
+  cell('c_nw_function_reference', "function r5078al(v0: number | undefined): string { let v = v0; const clear = (_x: number) => { v = undefined; return true }; const r = v !== undefined && [0].some(clear) && v === undefined; return String(r) }\nexport function CASE(): string { return r5078al(5) + r5078al(undefined) }"),
   cell('c_nw_callback', "function r5078o(xs: (string | undefined)[]): number { return xs.filter((v) => v !== undefined && v.length > 1).length }\nexport function CASE(): string { return String(r5078o(['ab', undefined, 'a', 'cde'])) }"),
   cell('c_nw_ternary_two', 'function r5078p(a: number | undefined, b: number | undefined): boolean { return a !== undefined && b !== undefined ? a > b : false }\nexport function CASE(): string { return String(r5078p(2, 1)) + String(r5078p(undefined, 1)) + String(r5078p(1, undefined)) + String(r5078p(1, 2)) }'),
   // (Distinct field sets: an argument literal is built by its fields, not the parameter's type, #5198.)
@@ -288,6 +274,28 @@ describe('one warning per copied call, and its own warning for a write while the
         expect(ws.some((w) => w.includes('ConcurrentModificationException')), src).toBe(true)
         expect(ws.some((w) => w.includes('is not proven to reach the only copy')), src).toBe(false)
       }
+    })
+  }
+})
+
+describe('a narrowing whose binding a later write would not reach is declined (what main emits)', () => {
+  const CLOSURE = "function q5078c(v0: number | undefined): string { let v = v0; const fs = v !== undefined && v > 0 ? [() => v * 2] : []; v = 7; return String(fs.length > 0 ? fs[0]!() : -1) }\nexport function c_decl_a(): string { return q5078c(1) }"
+  const CLOSURE_LOGICAL = "function q5078d(v0: number | undefined, xs: number[]): boolean { let v = v0; const ok = v !== undefined && xs.some((x) => x > v); v = 0; return ok }\nexport function c_decl_b(): string { return String(q5078d(1, [2])) }"
+  const SIGNAL = `
+import { signal } from '@pyreon/reactivity'
+import { Text } from '@pyreon/primitives'
+type It5078 = { name: string }
+export function App() {
+  const sel = signal<It5078 | undefined>({ name: 'a' })
+  const log = signal('')
+  const long = () => sel() !== undefined && log.set('x') === undefined && sel()!.name.length > 0
+  return <Text>{String(long())}</Text>
+}`
+  for (const target of ['swift', 'kotlin'] as const) {
+    it(`${target}: a closure in the narrowed branch, or a method call on a signal subject, keeps main's form`, () => {
+      expect(emitCorpus(CLOSURE, target).code).not.toMatch(/\.map \{ v in|when \(val v = v\)/)
+      expect(emitCorpus(CLOSURE_LOGICAL, target).code).not.toMatch(/\.map \{ v in|when \(val v = v\)/)
+      expect(transform(SIGNAL, { target }).code).not.toMatch(/\.map \{ sel in|when \(val sel = sel\)/)
     })
   }
 })

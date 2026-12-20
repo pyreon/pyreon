@@ -264,10 +264,6 @@ import {
   narrowExpr,
   narrowingFor,
   narrowingLogical,
-  liveReadStmts,
-  narrowedBranchStale,
-  narrowedRootWrites,
-  narrowingConjunction,
   narrowingTernary,
   narrowStmts,
   planGuard,
@@ -311,6 +307,7 @@ import {
   markForEachBodyDiscarded,
   receiverRootName,
   sortComparator,
+  walkedWriteCalls,
 } from './in-place-methods'
 import type { InPlaceCall, InPlaceForm } from './in-place-methods'
 import { describeAccess } from './value-alias'
@@ -1150,8 +1147,6 @@ let _fontMap: Record<string, string> = {}
 let _constStringMap: Map<string, string | number | boolean> = new Map()
 /** Module-level const name → its initializer IR (the chart-host literal adapters resolve a typed const through it). */
 let _moduleConstExprs: Map<string, ExprIR> = new Map()
-/** The file's module `let`s (TS `let`): any function may write them. */
-let _moduleVarNames: Set<string> = new Set()
 /**
  * Per-COMPONENT const-string map — component-body `const` literal bindings
  * (+ transitive aliases) so `readStaticAttr` resolves `<Image src={logo}>`
@@ -1350,6 +1345,9 @@ function emitSwiftInPlace(c: InPlaceCall): string | undefined {
   if (e.callee.kind !== 'member') return undefined
   const receiver = e.callee.object
   const discarded = _discardedSwift.has(e) || discardedCalls.has(e)
+  // An array a loop or callback walks keeps the copying form (named by the ownership pass): Swift walks a copy, so an
+  // in-place change would not be seen by the walk as it is on the web.
+  if (walkedWriteCalls.has(e)) return undefined
   const gate = inPlaceGate(c, 'Swift', describeAccess, swiftLetIsVar)
   if (gate === 'copy') warnSwiftCopiedReceiver(e, discarded)
   else if (gate !== 'go' && gate !== 'skip' && gate !== '' && !_emitWarnings.includes(gate)) _emitWarnings.push(gate)
@@ -1677,13 +1675,11 @@ export function emitSwift(
     }
   }
   _moduleConstExprs = new Map()
-  _moduleVarNames = new Set()
   // Per module: a declaration from a previous file must not make this file's `x.dispatch(...)` lower.
   _pluginScope = createPluginScope(undefined, moduleItems)
   _moduleScope = _pluginScope
   for (const md of moduleDecls) {
     if (!md.mutable) _moduleConstExprs.set(md.name, md.initial)
-    else _moduleVarNames.add(md.name)
   }
   _enumNames = new Set(enums.map((e) => e.name))
   _enumCases = new Map(enums.map((e) => [e.name, new Set(e.cases)]))
@@ -3680,49 +3676,6 @@ function swiftBindClause(n: Narrowing, binder: string, indent: number): string {
   return head + extra
 }
 
-/**
- * `if (v !== undefined && R) T else E` where `R` or `T` reads `v`: `if let v, R { T } else { E }`, with `v` unwrapped
- * in `R` and `T` as TypeScript narrows it (#5078). Undefined when the condition does not start with such a test.
- */
-function emitSwiftIfConjunction(s: Extract<StatementIR, { kind: 'if' }>, indent: number): string | undefined {
-  const split = narrowingConjunction(s.cond, _exprInferCtx, _activePropsParamName)
-  if (split === null) return undefined
-  const { narrowing: n, rest } = split
-  // A branch that may see the subject change after the test reads it live (`v!`), as the web does.
-  if (narrowedBranchStale(s.then, n.subject, _exprInferCtx, narrowedRootWrites(n.subject, _moduleVarNames))) {
-    return emitSwiftPlainIf(s.cond, liveReadStmts(s.then, n.subject), s.elseBody, indent)
-  }
-  const readers = [rest, ...stmtExprs(s.then)]
-  if (!readers.some((r) => readsSubject(r, n.subject))) return undefined
-  const binder = binderName(n.subject, readers)
-  const cond = narrowExpr(rest, n.subject, binder)
-  const then = narrowStmts(s.then, n.subject, binder)
-  if (cond === null || then === null) return undefined
-  const pad = ' '.repeat(indent)
-  const [restCode, thenLines] = withSwiftLocals([[binder, n.unwrapped]], () => [
-    swiftCondition(cond, (x) => emitSwiftExpr(x, indent)),
-    emitSwiftStmtLines(then, indent + 2).join('\n'),
-  ])
-  const head = `if ${swiftBindClause(n, binder, indent)}, ${restCode} {\n${thenLines}\n${pad}}`
-  if (!s.elseBody) return head
-
-  return `${head} else {\n${emitSwiftStmtLines(s.elseBody, indent + 2).join('\n')}\n${pad}}`
-}
-
-/** `if cond { then } else { otherwise }`, the condition and branches as they are. */
-function emitSwiftPlainIf(
-  cond: ExprIR,
-  then: readonly StatementIR[],
-  otherwise: readonly StatementIR[] | undefined,
-  indent: number,
-): string {
-  const pad = ' '.repeat(indent)
-  const head = `if ${swiftCondition(cond, (x) => emitSwiftExpr(x, indent))} {\n${emitSwiftStmtLines(then, indent + 2).join('\n')}\n${pad}}`
-  if (otherwise === undefined) return head
-
-  return `${head} else {\n${emitSwiftStmtLines(otherwise, indent + 2).join('\n')}\n${pad}}`
-}
-
 /** Name an optional that is re-read but is not a path (see `unnarrowableSubject`). */
 function warnNonPathSubject(cond: ExprIR, readers: readonly ExprIR[], indent: number): void {
   const subj = unnarrowableSubject(cond, readers, _exprInferCtx, _activePropsParamName)
@@ -3894,13 +3847,6 @@ function emitSwiftStmtLinesScoped(stmts: readonly StatementIR[], indent: number)
   for (let i = 0; i < stmts.length; i++) {
     const s = stmts[i]!
     const g = planGuard(s, stmts.slice(i + 1), _exprInferCtx, _activePropsParamName)
-    // The rest may see the subject change after the guard: it reads it live (`v!`), as the web does.
-    if (g !== null && narrowedBranchStale(stmts.slice(i + 1), g.narrowing.subject, _exprInferCtx, narrowedRootWrites(g.narrowing.subject, _moduleVarNames))) {
-      out.push(`${pad}${emitSwiftStatement(s, indent)}`)
-      out.push(...emitSwiftStmtLinesScoped(liveReadStmts(stmts.slice(i + 1), g.narrowing.subject), indent))
-
-      return out
-    }
     if (g !== null) {
       const exitLines = emitSwiftStmtLines(g.exitBody, indent + 2).join('\n')
       out.push(
@@ -4594,8 +4540,6 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       // read or a member chain (`if (b.tags) { b.tags.length }`), not just an
       // identifier, and the `=== undefined` form binds with the bodies swapped.
       const optN = narrowingFor(s.cond, _exprInferCtx, _activePropsParamName)
-      const conjunction = optN === null ? emitSwiftIfConjunction(s, indent) : undefined
-      if (conjunction !== undefined) return conjunction
       if (optN === null)
         warnNonPathSubject(s.cond, [...stmtExprs(s.then), ...stmtExprs(s.elseBody ?? [])], indent)
       if (optN !== null) {
@@ -4605,13 +4549,6 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
         // reads is swiftc's "value 't' was defined but never used" warning,
         // and the plain test (`t != nil`, or the truthiness form) says the
         // same thing. A body that does read it gets `if let`.
-        // A branch that may see the subject change after the test reads it live (`v!`), as the web does.
-        if (narrowedBody !== undefined && narrowedBranchStale(narrowedBody, optN.subject, _exprInferCtx, narrowedRootWrites(optN.subject, _moduleVarNames))) {
-          const live = (body: readonly StatementIR[] | undefined): readonly StatementIR[] | undefined =>
-            body === narrowedBody ? liveReadStmts(body, optN.subject) : body
-
-          return emitSwiftPlainIf(s.cond, live(s.then)!, live(s.elseBody), indent)
-        }
         if (
           narrowedBody !== undefined &&
           stmtExprs(narrowedBody).some((x) => readsSubject(x, optN.subject))
@@ -13592,7 +13529,6 @@ function resetSwiftEmitState(): void {
   _fontMap = {}
   _constStringMap = new Map()
   _moduleConstExprs = new Map()
-  _moduleVarNames = new Set()
   _componentConstMap = new Map()
   _componentObjectConsts = new Map()
   _componentValueConstExprs = new Map()

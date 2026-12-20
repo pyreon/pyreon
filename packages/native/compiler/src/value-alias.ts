@@ -25,7 +25,7 @@
 // an argument, a ternary or an expression-bodied closure is judged.
 
 import { childStatementLists } from './throw-lowering'
-import { discardedCalls, ELEMENT_RESULT_METHODS, namedCopyingCall, RECEIVER_RESULT_METHODS } from './in-place-methods'
+import { discardedCalls, ELEMENT_RESULT_METHODS, inPlaceLocals, namedCopyingCall, RECEIVER_RESULT_METHODS, walkedWriteCalls, walkedWriteLets } from './in-place-methods'
 import { chainRoot, expressionWrites, MUTATING_METHODS, statementWrites } from './write-sites'
 import type { WriteSite } from './write-sites'
 import type { ExprIR, StatementIR, TypeIR } from './types'
@@ -33,7 +33,7 @@ import type { ExprIR, StatementIR, TypeIR } from './types'
 type LetStatement = Extract<StatementIR, { kind: 'let' }>
 /** Where a read or write sits: its order in the body, the loops around it, and how many closures deep it is. */
 type Site = { seq: number; loops: readonly number[]; depth: number }
-type Write = Site & { root: string | undefined; display: string; containers: string[] }
+type Write = Site & { root: string | undefined; display: string; containers: string[]; call?: ExprIR | undefined }
 /**
  * `returned`: the value leaves the body (or closure) it is read in, so no later write of that run can reach it.
  * `onlyLoop`: a `for … of` iteration of the path, which only a write inside that loop's body can disturb.
@@ -173,6 +173,10 @@ export function aliasedValueLocalWarnings(stmts: readonly StatementIR[], outer: 
     const key = w.root ?? w.display
     // Written while a loop or a callback run during the call walks it: its own failure, named on its own.
     const walked = reads.find((r) => r.onlyLoop !== undefined && w.loops.includes(r.onlyLoop) && w.containers.some((c) => holds(r.path, c)))
+    if (!proven && walked !== undefined && w.call !== undefined) {
+      walkedWriteCalls.add(w.call)
+      for (const l of inPlaceLocals.get(w.call) ?? []) walkedWriteLets.add(l)
+    }
     if (!proven && walked !== undefined) out.set(key, iteratedWriteWarning(w.display, walked.path.replace(/#\d+/g, '').replace(/\[\]/g, '[…]')))
     else if (!proven && !out.has(key)) out.set(key, aliasedValueLocalWarning(w.display))
   }
@@ -183,8 +187,8 @@ export function aliasedValueLocalWarnings(stmts: readonly StatementIR[], outer: 
 export function iteratedWriteWarning(write: string, walked: string): string {
   return (
     `The write to \`${write}\` changes \`${walked}\` while a loop or a callback (\`forEach\`, \`map\`, …) walks it. The web's walk ` +
-    `sees each change as it goes; Swift walks a copy taken before the walk, and Kotlin stops with a ` +
-    `ConcurrentModificationException when the list changes size during the walk. Walk a copy on purpose ` +
+    `sees each change as it goes. Natively the change is not made in place there (Swift walks a copy taken before ` +
+    `the walk, and Kotlin's list would throw ConcurrentModificationException), so it keeps its copying form. Walk a copy on purpose ` +
     `(\`[...${walked}]\`), or collect the changes and apply them after the walk.`
   )
 }
@@ -408,7 +412,7 @@ function recordWrites(
   store: (path: string, value: ExprIR | typeof UNKNOWN) => void,
 ): void {
   const { ids } = scope
-  const record = (target: ExprIR, inclusive: boolean): string | undefined => {
+  const record = (target: ExprIR, inclusive: boolean, call?: ExprIR): string | undefined => {
     // A new array no one else holds (`xs.filter(f).sort(cmp)`, `[a, b].reverse()`) is its own only copy.
     const direct = unwrap(target)
     if (direct.kind === 'array' || freshArrayCall(direct)) return undefined
@@ -423,6 +427,7 @@ function recordWrites(
       root: path === undefined ? undefined : path.split(/[.[]/)[0],
       display: display(target),
       containers: path === undefined ? [] : containersOf(path, inclusive),
+      call,
     })
 
     return path
@@ -438,7 +443,7 @@ function recordWrites(
       if (w.collection === true && !isCollection(t)) continue
       // A copying `reverse` / `sort` / `fill` on a receiver no local roots is named by the emitter, with its reason.
       const named = namedCopyingCall(w.call, w.method, w.call === own || discardedCalls.has(w.call))
-      const path = named ? accessPath(t, ids) : record(t, true)
+      const path = named ? accessPath(t, ids) : record(t, true, w.call)
       if (path === undefined) continue
       for (const a of storedByMutator(w)) store(`${path}[]`, a.kind === 'spread' ? UNKNOWN : a)
       continue

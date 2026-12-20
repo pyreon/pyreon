@@ -7,7 +7,7 @@
 import { nilLocalsReturned, nilLocalWrites } from './nil-kind'
 import { computedReturnsDisagreeWarning } from './type-unify'
 import { collectViewFunctions, viewFunctionWarning } from './view-functions'
-import { aliasedValueLocalWarnings, describeAccess, isCollectionType } from './value-alias'
+import { aliasedValueLocalWarnings, describeAccess, freshArrayCall, isCollectionType } from './value-alias'
 import { allWrites, expressionWrites, pushValueUses, statementWrites, writtenRoot } from './write-sites'
 import { collectArrayBindings, collectCollectionBindings, collectReferenceHandles } from './reference-handles'
 import type { WriteSite } from './write-sites'
@@ -16,7 +16,7 @@ import { desugarGlobalTimers } from './global-timers-desugar'
 import { lowerDateNode } from './date-lowering'
 import { refineParamFloatsFromCallSites } from './call-site-param-floats'
 import { applyDestructureAbsence, applyDestructureAbsenceToLets, foldAbsenceDefaults } from './destructure-absence'
-import { closureAssignedLets, conditionLets, splitAbsenceGuards } from './optional-narrowing'
+import { splitAbsenceGuards } from './optional-narrowing'
 import { GESTURE_EVENTS, isGestureEventName } from './gesture-events'
 import { THIRD_PARTY_SCHEMA_LIBRARIES } from './verbatim-call-warning'
 import { widenLiteralsInDoubleContexts } from './contextual-double-literals'
@@ -6381,21 +6381,6 @@ function recordInPlaceRoot(x: ExprIR, resolve: (name: string) => LetStatement[])
   inPlaceLocals.set(x, root === undefined ? [] : resolve(root))
 }
 
-// An `if` condition's names, resolved for the narrowing of its branch (`narrowedBranchStale`); a name no scope declares
-// gets no entry.
-function recordConditionNames(cond: ExprIR, scopes: readonly ReadonlyMap<string, LetStatement[]>[]): void {
-  forEachExpr(cond, (n) => {
-    if (n.kind !== 'identifier') return
-    for (let i = scopes.length - 1; i >= 0; i--) {
-      const decls = scopes[i]!.get(n.name)
-      if (decls === undefined) continue
-      conditionLets.set(n, decls)
-
-      return
-    }
-  })
-}
-
 function markReassignedLocalsMutable(stmts: StatementIR[]): void {
   // name → the `let`s that declare it in this scope (empty: a non-`let` binding that shadows outer ones).
   type Scope = Map<string, LetStatement[]>
@@ -6410,10 +6395,7 @@ function markReassignedLocalsMutable(stmts: StatementIR[]): void {
     return []
   }
   const mutate = (name: string): void => {
-    for (const d of resolve(name)) {
-      d.mutable = true
-      if (arrowDepth > 0) closureAssignedLets.add(d)
-    }
+    for (const d of resolve(name)) d.mutable = true
   }
   const withScope = (bindings: readonly string[], run: () => void): void => {
     scopes.push(new Map(bindings.map((b) => [b, []])))
@@ -6469,7 +6451,8 @@ function markReassignedLocalsMutable(stmts: StatementIR[]): void {
       assignedLets.set(s, lets)
       // A block re-walks its nested blocks (each was already walked when it was parsed), so record a value once.
       for (const d of lets) {
-        reassignedLists.add(d)
+        // Only a new array keeps it a list of its own; `xs = other` aliases `other`, which a `MutableList` copy would not.
+        if (s.value.kind === 'array' || freshArrayCall(s.value)) reassignedLists.add(d)
         const values = nilLocalWrites.get(d) ?? []
         if (!values.includes(s.value)) values.push(s.value)
         nilLocalWrites.set(d, values)
@@ -6481,7 +6464,6 @@ function markReassignedLocalsMutable(stmts: StatementIR[]): void {
     }
   }
   const statement = (s: StatementIR): void => {
-    if (s.kind === 'if') recordConditionNames(s.cond, scopes)
     markWrites(statementWrites(s), scopes, mutate)
     for (const [k, v] of Object.entries(s)) if (!NESTED_STATEMENT_KEYS.has(k)) expressions(v)
     recordNilEvidence(s)

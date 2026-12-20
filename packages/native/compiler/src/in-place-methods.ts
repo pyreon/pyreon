@@ -29,6 +29,16 @@ export const inPlaceLocals = irSideTable(new WeakMap<ExprIR, readonly LetStateme
  */
 export const discardedCalls = irSideTable(new WeakSet<ExprIR>())
 
+/**
+ * In-place calls on an array that a loop or a callback run during the call walks (`value-alias.ts`, which names them):
+ * Kotlin keeps the copying form for them, since its list throws ConcurrentModificationException when changed during
+ * the walk.
+ */
+export const walkedWriteCalls = irSideTable(new WeakSet<ExprIR>())
+
+/** The body `let`s such a call changes: Kotlin keeps them a read-only `List`, as before in-place lowering. */
+export const walkedWriteLets = irSideTable(new WeakSet<LetStatement>())
+
 /** List locals changed in place that are ALSO assigned a new value (`xs = xs.concat(ys)`): a Kotlin `var` `MutableList`. */
 export const reassignedLists = irSideTable(new WeakSet<LetStatement>())
 

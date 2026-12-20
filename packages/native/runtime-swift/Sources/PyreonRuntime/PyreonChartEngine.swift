@@ -8168,10 +8168,10 @@ public func valuePoint(_ s: VisualStrip, _ at: PyreonChartPt, _ v: Double) -> Py
   }
 
 public func pieceContains(_ p: VisualPiece, _ v: Double) -> Bool {
-    if let min = p.min, v < (min) {
+    if (p.min.map { min in v < (min) } ?? false) {
       return false
     }
-    if let max = p.max, v > (max) {
+    if (p.max.map { max in v > (max) } ?? false) {
       return false
     }
     return true
@@ -13175,7 +13175,7 @@ public func renderTitle(_ text: String, _ subtitle: String?, _ box: PyreonChartR
       cmds.append(PyreonDrawCmd(kind: "text", fill: opts.color, text: text, at: PyreonChartPt(x: x, y: y), size: opts.fontSize, align: align, baseline: "top"))
       y = y + opts.fontSize
     }
-    if let subtitle, subtitle != "" {
+    if (subtitle.map { subtitle in subtitle != "" } ?? false) {
       if text != "" {
         y = y + gap / 2.0
       }
