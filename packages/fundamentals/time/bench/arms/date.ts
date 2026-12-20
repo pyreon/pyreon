@@ -1,10 +1,19 @@
-import { type Api, ZONE } from './common'
+import { type Api, type ObjApi, ZONE } from './common'
 
 const iso = (d: Date): string => d.toISOString().slice(0, 10)
 const DAY = 86_400_000
 
 export function dateApi(): Api {
-  const fmt = new Intl.DateTimeFormat('sv-SE', { timeZone: ZONE, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+  const fmt = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: ZONE,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  })
   const wall = (t: number): string => fmt.format(t).replace(' ', 'T')
   const offsetOf = (t: number): number => Date.parse(wall(t) + 'Z') - Math.floor(t / 1000) * 1000
 
@@ -20,7 +29,9 @@ export function dateApi(): Api {
       const d = new Date(s)
       const day = d.getUTCDate()
       const first = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1))
-      const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate()
+      const last = new Date(
+        Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0),
+      ).getUTCDate()
 
       first.setUTCDate(Math.min(day, last))
 
@@ -64,3 +75,24 @@ export function dateApi(): Api {
   }
 }
 
+/** Hand-written floor holding UTC-midnight `Date` objects between calls. */
+export function dateObjApi(): ObjApi<Date> {
+  return {
+    from: (s) => new Date(s),
+    iso,
+    read: (d) => d.getUTCDate(),
+    addDays: (d) => new Date(d.getTime() + DAY),
+    addMonths: (d) => {
+      const day = d.getUTCDate()
+      const y = d.getUTCFullYear()
+      const m = d.getUTCMonth() + 1
+      const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate()
+
+      return new Date(Date.UTC(y, m, Math.min(day, last)))
+    },
+    diffDays: (a, b) => Math.round((b.getTime() - a.getTime()) / DAY),
+    isBefore: (a, b) => a.getTime() < b.getTime(),
+    startOfWeek: (d) => new Date(d.getTime() - ((d.getUTCDay() + 6) % 7) * DAY),
+    startOfMonth: (d) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)),
+  }
+}

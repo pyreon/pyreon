@@ -125,28 +125,15 @@ function extractReactivity(output: string, results: Record<string, BenchMetric>)
 }
 
 function extractCompiler(output: string, results: Record<string, BenchMetric>): void {
-  const lines = output.split('\n')
-  for (const line of lines) {
-    const parsed = parseOpsLine(line)
-    if (!parsed) continue
-
-    // Only extract Pyreon pipeline results (not alternatives)
-    if (
-      parsed.label.includes('Pyreon + OXC') ||
-      parsed.label.includes('Pyreon reactive pass only')
-    ) {
-      // Find which size section we're in by looking at previous lines
-      const key = parsed.label
-        .replace(/\s*└─\s*/, '')
-        .toLowerCase()
-        .replace(/[()]/g, '')
-        .replace(/\s+/g, '-')
-
-      results[`compiler/${key}`] = {
-        mean: parsed.avgNs / 1_000_000,
-        unit: 'ms',
-      }
-    }
+  // The compiler bench runs on rivals-harness; its summary table rows are
+  // `| <input> | <Pyreon + OXC median> [lo–hi] | ...` in ns per file.
+  for (const line of output.split('\n')) {
+    const row = line.match(/^\|\s*((?:Small|Medium|Large)[^|]*?)\s*\|\s*([\d.]+)(k?)\s*\[/)
+    if (!row) continue
+    const ns = Number(row[2]) * (row[3] === 'k' ? 1000 : 1)
+    if (!(ns > 0)) continue
+    const key = row[1]!.toLowerCase().replace(/[()]/g, '').trim().replace(/\s+/g, '-')
+    results[`compiler/pyreon-oxc-${key}`] = { mean: ns / 1_000_000, unit: 'ms' }
   }
 }
 
@@ -257,22 +244,23 @@ function parseOpsValue(raw: string): number {
 }
 
 function extractStyler(output: string, results: Record<string, BenchMetric>): void {
-  // The styler CSS-in-JS engine bench prints one `report()` block per operation
-  // with a title line, then per-library rows. Extract the Pyreon row's ops/sec.
-  const lines = output.split('\n')
-  let section = ''
-  for (const line of lines) {
-    const t = line.trim()
-    if (t.startsWith('Cold insert')) section = 'cold-insert'
-    else if (t.startsWith('Warm dedup')) section = 'warm-dedup'
-    else if (t.startsWith('Dynamic resolve')) section = 'dynamic-resolve'
-    else if (t.startsWith('SSR collect')) section = 'ssr-collect'
-    if (!section) continue
-    const row = line.match(/^\s*@pyreon\/styler\s+([\d.]+[KM]?)\s+ops\/s/)
+  // The styler engine bench runs on rivals-harness and prints a summary table:
+  // `| <op> | <Pyreon median> [lo–hi] | ...` in ns per rule (per page for SSR collect).
+  // Extract the Pyreon median per op and store it as ops/s.
+  const sections: [string, string][] = [
+    ['Cold insert', 'cold-insert'],
+    ['Warm dedup', 'warm-dedup'],
+    ['Dynamic resolve', 'dynamic-resolve'],
+    ['SSR collect', 'ssr-collect'],
+  ]
+  for (const line of output.split('\n')) {
+    const row = line.match(/^\|\s*([^|]+?)\s*\|\s*([\d.]+)(k?)\s*\[/)
     if (!row) continue
-    const ops = parseOpsValue(row[1]!)
-    if (Number.isNaN(ops)) continue
-    results[`styler/${section}`] = { mean: ops, unit: 'ops/s' }
+    const section = sections.find(([prefix]) => row[1]!.startsWith(prefix))?.[1]
+    if (!section) continue
+    const ns = Number(row[2]) * (row[3] === 'k' ? 1000 : 1)
+    if (!(ns > 0)) continue
+    results[`styler/${section}`] = { mean: 1e9 / ns, unit: 'ops/s' }
   }
 }
 
@@ -312,7 +300,15 @@ const benchmarks = [
     args: ['--quick'],
     timeoutMs: 300_000,
   },
-  { script: 'scripts/bench/core/compiler.ts', extractor: extractCompiler, name: 'compiler' },
+  {
+    script: 'scripts/bench/core/compiler.ts',
+    extractor: extractCompiler,
+    name: 'compiler',
+    // rivals-harness, one round in the aggregate run (11 arms × 5 inputs = 55 processes); the full protocol is
+    // `bun run bench:compiler` (5 rounds).
+    args: ['--rounds=1'],
+    timeoutMs: 420_000,
+  },
   {
     script: 'scripts/bench/core/router.ts',
     extractor: extractRouter,
@@ -334,7 +330,13 @@ const benchmarks = [
   },
   { script: 'scripts/bench/core/head.ts', extractor: extractHead, name: 'head' },
   { script: 'scripts/bench/core/server.ts', extractor: extractServer, name: 'server' },
-  { script: 'scripts/bench/core/styler.ts', extractor: extractStyler, name: 'styler' },
+  {
+    script: 'scripts/bench/core/styler.ts',
+    extractor: extractStyler,
+    name: 'styler',
+    // rivals-harness: one process per (op × arm × round), 4 ops × 3 arms × 5 rounds.
+    timeoutMs: 300_000,
+  },
   { script: 'scripts/bench/core/unistyle.ts', extractor: extractUnistyle, name: 'unistyle' },
 ]
 

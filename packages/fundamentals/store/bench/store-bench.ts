@@ -2,13 +2,13 @@
  * @pyreon/store vs Zustand, Jotai, Valtio, nanostores, MobX, Redux Toolkit
  * and Pinia — objective head-to-head.
  *
- * Run: `bun run bench:stores` (sets NODE_ENV=production).
+ * Run: `bun run bench:stores` (from packages/fundamentals/store). The Pyreon arm is imported from SOURCE, so the file
+ * always runs from a production bundle (`scripts/bench/folded.ts` folds `process.env.NODE_ENV` to a constant, as an
+ * app's bundler does and as the published rival builds already are); a direct `bun bench/store-bench.ts` re-launches
+ * itself through it.
  *
  * Objectivity contract:
- *  - NODE_ENV=production set by the npm script's SHELL before the process
- *    starts (imports are hoisted, so the in-file assignment below runs AFTER
- *    module load — it only covers per-call gates for direct invocation; the
- *    shell env + explicit child env are the load-bearing parts).
+ *  - NODE_ENV=production folded into the bundle and set in every child's environment.
  *  - Idiomatic per library — Pyreon `defineStore(id, () => ({signals, actions}))`,
  *    Zustand `createStore((set) => ({...}))`, Jotai `atom()` + `createStore()`,
  *    Valtio `proxy()` (sync `subscribe`), nanostores `map()` (`setKey`/`set`/
@@ -20,16 +20,15 @@
  *    idioms) — their own design, disclosed rather than wrapped.
  *  - CORRECTNESS GATE asserts all three produce identical results before timing.
  *  - PER-(OP × IMPL) PROCESS ISOLATION — each (op, library) cell runs in its
- *    own fresh `bun` child. This isolates ops from each other AND libraries
+ *    own fresh `bun` child. ROUNDS × ops × libraries, the library order ROTATED
+ *    per round and per op (until 2026-12 every Pyreon process ran first). This isolates ops from each other AND libraries
  *    from each other: previously all three impls shared one child heap, so
  *    whoever measured after Pyreon's registry-retained setup stores paid its
  *    GC debt (a bias AGAINST the competitors on `setup`, and cross-impl JIT
  *    pollution everywhere else).
  *  - NO forced GC (measured: JSC jettisons compiled code on forced GC →
  *    re-tier noise; see measureSamples doc). Instead: big warmup + MANY SMALL
- *    samples per cell, POOLED across ${BENCH_REPEATS:-3} process spawns per
- *    cell — per-process JIT/allocation modes and natural-GC-pause samples are
- *    absorbed by the pooled median.
+ *    samples per cell, over ${BENCH_REPEATS:-5} process spawns per cell.
  *  - Bounded registry on `setup`: Pyreon's `defineStore` retains every store
  *    in its global registry (the feature powering SSR isolation / devtools /
  *    resetAllStores — DISCLOSED cost, Zustand/Jotai have no registry). The op
@@ -37,12 +36,16 @@
  *    measurement reflects per-store creation cost, not an ever-growing
  *    500k-entry Map no real app has. Within a run the registry still grows —
  *    that retention IS part of Pyreon's honest per-op cost.
- *  - Symmetric arms on `setup`: Pyreon's store ids are pre-built outside the
- *    timed window (a real app passes a literal), so no arm builds a string
- *    inside the timed region.
- *  - STATS: per-impl samples are the per-run means (runs × iters); table
- *    reports the median with a bootstrap CI95. `🤝` marks a verdict whose
- *    CI95 overlaps Pyreon's — treat those as ties, not wins/losses.
+ *  - Symmetric arms on `setup`: the store ids Pyreon and Pinia register are
+ *    built AND hashed outside the timed window (a real app passes a source
+ *    literal, which is atomised and hashed at load). A template-literal id is
+ *    hashed on its first Map lookup, which charged that hashing to the timed
+ *    store creation; every id is now looked up once in an untimed Set first.
+ *  - STATS: per-impl samples are the per-run means (runs × iters); the CI95 is
+ *    the CLUSTER bootstrap over processes (`examples/benchmark/cluster-bootstrap.ts`;
+ *    windows from one process share its JIT and heap state, so the processes are
+ *    the independent draws). `🤝` marks a CI95 that overlaps Pyreon's — a tie.
+ *    A win or loss needs disjoint CIs; one run is first-pass.
  *  - A `sink` defeats DCE.
  *
  * NOTE Jotai is atom-granular (no "store of fields + actions") — its closest
@@ -51,20 +54,20 @@
  * for React render-dedup, not raw vanilla `get`/`set` throughput — these are its
  * honest vanilla-store numbers, not its React render path.
  *
- * HONEST READ of the numbers (don't cherry-pick): Pyreon wins the hot path
- * (per-field dispatch + write→notify + both patch shapes) and ties Zustand on
- * read, but LOSES to Zustand on `setup` (Pyreon's per-field signals + global
- * registry vs Zustand's bare closure) — the one disclosed loss. The
- * with-subscriber `patch` row flipped from a 1.7× loss to a win when the
- * per-key detector suspension moved to the O(1) `_suspendSoleSubscriber` Set
- * swap (the function-key Set delete/add hashing was ~25% of the old path) +
- * an inline batch window — the per-key `{key,oldValue,newValue}` event model
- * itself is NOT the bottleneck it was believed to be. Pyreon dominates
- * Jotai's vanilla store everywhere because the atom-state-map indirection is
- * heavy per get/set.
+ * ROW ORDER. The rows with a subscriber attached come first and are the ones
+ * the summary leads with: a UI store always has at least one listener (the
+ * component that renders it). The no-subscriber rows are diagnostics of the
+ * write path alone; no app store is in that state.
+ *
+ * VERDICTS are whatever the table of a run prints. This header records none:
+ * an earlier "wins the hot path and both patch shapes" outlived the run that
+ * produced it (the 2026-12 fairness audit found nanostores tied on write with a
+ * subscriber, and the with-subscriber patch row losing). Setup is an
+ * architectural cost (per-field signals plus the id registry, paid once per
+ * store id).
  */
-process.env.NODE_ENV = 'production'
-
+import { spawnSync } from 'node:child_process'
+import { ensureFolded } from '../../../../scripts/bench/ensure-folded'
 import { signal } from '@pyreon/reactivity'
 import { atom, createStore as createJotai } from 'jotai/vanilla'
 import { createStore as createZustand } from 'zustand/vanilla'
@@ -75,6 +78,9 @@ import { configureStore, createSlice } from '@reduxjs/toolkit'
 import { createPinia, defineStore as definePinia, setActivePinia } from 'pinia'
 import { defineStore, resetAllStores } from '../src/index'
 import { cpus as benchCpus, loadavg as benchLoadavg } from 'node:os'
+import { clusterBootstrapCI95, medianOf } from '../../../../examples/benchmark/cluster-bootstrap'
+
+ensureFolded(process.argv[1] as string)
 
 // Runtime banner — which ENGINE produced these numbers (bun = JavaScriptCore,
 // node = V8) plus CPU and load, so a result is never quoted engine-less.
@@ -85,13 +91,6 @@ function benchRuntimeBanner(): string {
     .map((l) => l.toFixed(2))
     .join(' ')
   return `${engine} · ${process.platform}/${process.arch} · ${benchCpus()[0]?.model ?? 'unknown cpu'} · loadavg ${load}`
-}
-
-declare const Bun: {
-  spawnSync: (
-    cmd: string[],
-    opts: { env: Record<string, string | undefined> },
-  ) => { stdout: Uint8Array; exitCode: number }
 }
 
 const now = () => Number(process.hrtime.bigint())
@@ -116,7 +115,12 @@ const MEASURE_RUNS = 41
 
 function measureSamples(
   fn: () => void,
-  { warmup = MEASURE_WARMUP, iters = 5_000, runs = MEASURE_RUNS, between }: {
+  {
+    warmup = MEASURE_WARMUP,
+    iters = 5_000,
+    runs = MEASURE_RUNS,
+    between,
+  }: {
     warmup?: number
     iters?: number
     runs?: number
@@ -141,28 +145,19 @@ function measureSamples(
   return samples
 }
 
-function median(xs: number[]): number {
-  const s = [...xs].sort((a, b) => a - b)
-  return s[s.length >> 1] as number
-}
-
-/** Bootstrap CI95 of the median (2000 resamples). */
-function bootstrapCI(samples: number[], resamples = 2_000): [number, number] {
-  const meds: number[] = []
-  const n = samples.length
-  for (let r = 0; r < resamples; r++) {
-    const re: number[] = []
-    for (let i = 0; i < n; i++) re.push(samples[(Math.random() * n) | 0] as number)
-    meds.push(median(re))
-  }
-  meds.sort((a, b) => a - b)
-  return [meds[(resamples * 0.025) | 0] as number, meds[(resamples * 0.975) | 0] as number]
-}
-
 const overlaps = (a: [number, number], b: [number, number]) => a[0] <= b[1] && b[0] <= a[1]
 
 let sink = 0
-const IMPLS = ['pyreon', 'zustand', 'jotai', 'valtio', 'nanostores', 'mobx', 'rtk', 'pinia'] as const
+const IMPLS = [
+  'pyreon',
+  'zustand',
+  'jotai',
+  'valtio',
+  'nanostores',
+  'mobx',
+  'rtk',
+  'pinia',
+] as const
 type ImplName = (typeof IMPLS)[number]
 type Impl = Record<ImplName, () => void>
 
@@ -285,55 +280,99 @@ interface OpSpec {
 }
 
 const OPS: Record<string, OpSpec> = {
-  setup: {
-    note: 'Pyreon and Pinia register each store by id (registry reset between runs, ids pre-built — both untimed); the others are bare objects/closures.',
-    // 2k stores per run keeps within-run registry retention in a real-app
-    // regime instead of a 220k-entry Map (a pure harness artifact).
-    iters: SETUP_ITERS,
-    // Pyreon's and Pinia's id registries are both reset between runs (untimed).
-    between: () => {
-      resetAllStores()
-      setActivePinia(createPinia())
-    },
+  'write → 1 subscriber': {
     make: () => {
-      // Every id the child will need (warmup + runs × iters, per
-      // measureSamples' defaults), built here — outside every timed window —
-      // so the timed Pyreon arm does the same work as the other arms: create
-      // a store, read one field. Ids stay unique, as before.
-      const ids: string[] = []
-      for (let i = 0; i < SETUP_WARMUP + SETUP_RUNS * SETUP_ITERS; i++) ids.push(`bench-${i}`)
-      let next = 0
+      const p = makePyreon()
+      const z = makeZustand()
+      const j = makeJotai()
+      const v = makeValtio()
+      const n = makeNano()
+      const m = makeMobx()
+      const r = makeRtk()
+      const pi = makePinia()
+      p.subscribe(() => {
+        sink++
+      })
+      z.subscribe(() => {
+        sink++
+      })
+      j.store.sub(j.countAtom, () => {
+        sink++
+      })
+      subscribeRivals(v, n, m, r, pi)
+      return {
+        pyreon: () => p.store.inc(),
+        zustand: () => z.getState().inc(),
+        jotai: () => j.store.set(j.countAtom, (c) => c + 1),
+        valtio: () => v.inc(),
+        nanostores: () => n.inc(),
+        mobx: () => m.inc(),
+        rtk: () => void r.dispatch(rtkSlice.actions.inc()),
+        pinia: () => pi.inc(),
+      }
+    },
+  },
+  'patch 2 fields (with subscriber)': {
+    note: 'REALISTIC — a listener is attached, so every lib does its full notify path. Pyreon emits per-key {key,oldValue,newValue} events + a state snapshot; Zustand one shallow merge + (state, prevState); nanostores replaces the whole value with no per-key events. Jotai sets 2 atoms.',
+    make: () => {
+      const p = makePyreon()
+      const z = makeZustand()
+      const j = makeJotai()
+      const v = makeValtio()
+      const n = makeNano()
+      const m = makeMobx()
+      const r = makeRtk()
+      const pi = makePinia()
+      p.subscribe(() => {
+        sink++
+      })
+      z.subscribe(() => {
+        sink++
+      })
+      j.store.sub(j.countAtom, () => {
+        sink++
+      })
+      subscribeRivals(v, n, m, r, pi)
+      let i = 0
       return {
         pyreon: () => {
-          sink += makePyreon(ids[next++] as string).store.count()
+          i++
+          p.patch({ count: i, label: 'y' })
         },
         zustand: () => {
-          sink += makeZustand().getState().count
+          i++
+          z.setState({ count: i, label: 'y' })
         },
         jotai: () => {
-          const j = makeJotai()
-          sink += j.store.get(j.countAtom)
+          i++
+          j.store.set(j.countAtom, i)
+          j.store.set(j.labelAtom, 'y')
         },
         valtio: () => {
-          sink += makeValtio().state.count
+          i++
+          v.state.count = i
+          v.state.label = 'y'
         },
         nanostores: () => {
-          sink += makeNano().$s.get().count
+          i++
+          n.$s.set({ count: i, label: 'y' })
         },
         mobx: () => {
-          sink += makeMobx().count
+          i++
+          m.patch(i, 'y')
         },
         rtk: () => {
-          sink += makeRtk().getState().count
+          i++
+          r.dispatch(rtkSlice.actions.patch({ count: i, label: 'y' }))
         },
         pinia: () => {
-          sink += makePinia(ids[next++] as string).count
+          i++
+          pi.$patch({ count: i, label: 'y' })
         },
       }
     },
   },
   read: {
-    note: '≈tied with Zustand — both ~single-digit ns (sub-ns gap is noise)',
     make: () => {
       const p = makePyreon()
       const z = makeZustand()
@@ -371,7 +410,62 @@ const OPS: Record<string, OpSpec> = {
       }
     },
   },
+  setup: {
+    note: 'Pyreon and Pinia register each store by id (registry reset between runs, ids pre-built — both untimed); the others are bare objects/closures.',
+    // 2k stores per run keeps within-run registry retention in a real-app
+    // regime instead of a 220k-entry Map (a pure harness artifact).
+    iters: SETUP_ITERS,
+    // Pyreon's and Pinia's id registries are both reset between runs (untimed).
+    between: () => {
+      resetAllStores()
+      setActivePinia(createPinia())
+    },
+    make: () => {
+      // Every id the child will need (warmup + runs × iters, per
+      // measureSamples' defaults), built here — outside every timed window —
+      // so the timed Pyreon arm does the same work as the other arms: create
+      // a store, read one field. Ids stay unique, as before.
+      const ids: string[] = []
+      for (let i = 0; i < SETUP_WARMUP + SETUP_RUNS * SETUP_ITERS; i++) ids.push(`bench-${i}`)
+      // Flatten and hash every id now, untimed: a Set insert resolves each
+      // template-literal string and caches its hash in the string itself, as a
+      // source literal already is. Both registering arms (Pyreon, Pinia) get it.
+      const hashed = new Set(ids)
+      if (hashed.size !== ids.length) {
+        throw new Error('[Pyreon] bench setup: store ids must be unique')
+      }
+      let next = 0
+      return {
+        pyreon: () => {
+          sink += makePyreon(ids[next++] as string).store.count()
+        },
+        zustand: () => {
+          sink += makeZustand().getState().count
+        },
+        jotai: () => {
+          const j = makeJotai()
+          sink += j.store.get(j.countAtom)
+        },
+        valtio: () => {
+          sink += makeValtio().state.count
+        },
+        nanostores: () => {
+          sink += makeNano().$s.get().count
+        },
+        mobx: () => {
+          sink += makeMobx().count
+        },
+        rtk: () => {
+          sink += makeRtk().getState().count
+        },
+        pinia: () => {
+          sink += makePinia(ids[next++] as string).count
+        },
+      }
+    },
+  },
   'dispatch (no subscriber)': {
+    note: 'DIAGNOSTIC — no listener attached, so no app store is in this state; the write → 1 subscriber row is the realistic one.',
     make: () => {
       const p = makePyreon()
       const z = makeZustand()
@@ -417,40 +511,8 @@ const OPS: Record<string, OpSpec> = {
       }
     },
   },
-  'write → 1 subscriber': {
-    make: () => {
-      const p = makePyreon()
-      const z = makeZustand()
-      const j = makeJotai()
-      const v = makeValtio()
-      const n = makeNano()
-      const m = makeMobx()
-      const r = makeRtk()
-      const pi = makePinia()
-      p.subscribe(() => {
-        sink++
-      })
-      z.subscribe(() => {
-        sink++
-      })
-      j.store.sub(j.countAtom, () => {
-        sink++
-      })
-      subscribeRivals(v, n, m, r, pi)
-      return {
-        pyreon: () => p.store.inc(),
-        zustand: () => z.getState().inc(),
-        jotai: () => j.store.set(j.countAtom, (c) => c + 1),
-        valtio: () => v.inc(),
-        nanostores: () => n.inc(),
-        mobx: () => m.inc(),
-        rtk: () => void r.dispatch(rtkSlice.actions.inc()),
-        pinia: () => pi.inc(),
-      }
-    },
-  },
   'patch 2 fields (no subscriber)': {
-    note: 'no listener attached — Pyreon takes its no-subscriber fast path; see the with-subscriber row for the realistic case. Jotai sets 2 atoms.',
+    note: 'DIAGNOSTIC — no listener attached (Pyreon takes its no-subscriber fast path); the with-subscriber patch row is the realistic one. Jotai sets 2 atoms.',
     make: () => {
       const p = makePyreon()
       const z = makeZustand()
@@ -460,66 +522,6 @@ const OPS: Record<string, OpSpec> = {
       const m = makeMobx()
       const r = makeRtk()
       const pi = makePinia()
-      let i = 0
-      return {
-        pyreon: () => {
-          i++
-          p.patch({ count: i, label: 'y' })
-        },
-        zustand: () => {
-          i++
-          z.setState({ count: i, label: 'y' })
-        },
-        jotai: () => {
-          i++
-          j.store.set(j.countAtom, i)
-          j.store.set(j.labelAtom, 'y')
-        },
-        valtio: () => {
-          i++
-          v.state.count = i
-          v.state.label = 'y'
-        },
-        nanostores: () => {
-          i++
-          n.$s.set({ count: i, label: 'y' })
-        },
-        mobx: () => {
-          i++
-          m.patch(i, 'y')
-        },
-        rtk: () => {
-          i++
-          r.dispatch(rtkSlice.actions.patch({ count: i, label: 'y' }))
-        },
-        pinia: () => {
-          i++
-          pi.$patch({ count: i, label: 'y' })
-        },
-      }
-    },
-  },
-  'patch 2 fields (with subscriber)': {
-    note: 'REALISTIC — a listener is attached, so every lib does its full notify path. Pyreon still does MORE per notify (per-key {key,oldValue,newValue} events + state snapshot vs Zustand\'s single shallow merge + (state, prevState)) — offset by the O(1) sole-subscriber detector suspension + an inline batch window (the measured ratio, not this note, is the verdict). Jotai sets 2 atoms.',
-    make: () => {
-      const p = makePyreon()
-      const z = makeZustand()
-      const j = makeJotai()
-      const v = makeValtio()
-      const n = makeNano()
-      const m = makeMobx()
-      const r = makeRtk()
-      const pi = makePinia()
-      p.subscribe(() => {
-        sink++
-      })
-      z.subscribe(() => {
-        sink++
-      })
-      j.store.sub(j.countAtom, () => {
-        sink++
-      })
-      subscribeRivals(v, n, m, r, pi)
       let i = 0
       return {
         pyreon: () => {
@@ -574,7 +576,7 @@ if (childOp) {
   if (spec.between) opts.between = spec.between
   if (spec.iters !== undefined) opts.iters = spec.iters
   const samples = measureSamples(impl[childImpl], opts)
-  process.stdout.write(JSON.stringify({ samples }))
+  process.stdout.write(JSON.stringify({ samples, sink }))
   process.exit(0)
 }
 
@@ -586,11 +588,17 @@ function assert(cond: boolean, msg: string): void {
   const p = makePyreon()
   const z = makeZustand()
   const j = makeJotai()
-  assert(p.store.count() === 0 && z.getState().count === 0 && j.store.get(j.countAtom) === 0, 'read 0')
+  assert(
+    p.store.count() === 0 && z.getState().count === 0 && j.store.get(j.countAtom) === 0,
+    'read 0',
+  )
   p.store.inc()
   z.getState().inc()
   j.store.set(j.countAtom, (c) => c + 1)
-  assert(p.store.count() === 1 && z.getState().count === 1 && j.store.get(j.countAtom) === 1, 'dispatch → 1')
+  assert(
+    p.store.count() === 1 && z.getState().count === 1 && j.store.get(j.countAtom) === 1,
+    'dispatch → 1',
+  )
   let pf = 0
   let zf = 0
   let jf = 0
@@ -615,13 +623,19 @@ function assert(cond: boolean, msg: string): void {
   const r = makeRtk()
   const pi = makePinia()
   const reads = () => [v.state.count, n.$s.get().count, m.count, r.getState().count, pi.count]
-  assert(reads().every((x) => x === 0), `rivals read 0 (${reads()})`)
+  assert(
+    reads().every((x) => x === 0),
+    `rivals read 0 (${reads()})`,
+  )
   v.inc()
   n.inc()
   m.inc()
   r.dispatch(rtkSlice.actions.inc())
   pi.inc()
-  assert(reads().every((x) => x === 1), `rivals dispatch → 1 (${reads()})`)
+  assert(
+    reads().every((x) => x === 1),
+    `rivals dispatch → 1 (${reads()})`,
+  )
   const before = sink
   subscribeRivals(v, n, m, r, pi)
   v.inc()
@@ -637,7 +651,10 @@ function assert(cond: boolean, msg: string): void {
   r.dispatch(rtkSlice.actions.patch({ count: 5, label: 'y' }))
   pi.$patch({ count: 5, label: 'y' })
   const labels = [v.state.label, n.$s.get().label, m.label, r.getState().label, pi.label]
-  assert(reads().every((x) => x === 5) && labels.every((x) => x === 'y'), `rivals patch (${reads()} ${labels})`)
+  assert(
+    reads().every((x) => x === 5) && labels.every((x) => x === 'y'),
+    `rivals patch (${reads()} ${labels})`,
+  )
   resetAllStores()
   console.log(`✓ correctness gate passed — all ${IMPLS.length} libraries agree\n`)
 }
@@ -654,28 +671,49 @@ interface Row {
   note?: string
 }
 
-// Pool samples across several fresh child processes per cell: JSC processes
-// land in slightly different steady-state modes (JIT/allocation-site layout),
-// so a single process can misrepresent the distribution.
-const CELL_REPEATS = Number(process.env.BENCH_REPEATS ?? 3)
+// Fresh child processes per cell; the processes are the bootstrap clusters.
+const CELL_REPEATS = Number(process.env.BENCH_REPEATS ?? 5)
 
-function runCell(op: string, impl: ImplName): Cell {
-  const pooled: number[] = []
-  for (let r = 0; r < CELL_REPEATS; r++) {
-    const proc = Bun.spawnSync(['bun', import.meta.path, op, impl], {
-      env: { ...process.env, NODE_ENV: 'production' },
-    })
-    if (proc.exitCode !== 0) throw new Error(`child failed for (op "${op}", impl "${impl}")`)
-    const { samples } = JSON.parse(new TextDecoder().decode(proc.stdout)) as { samples: number[] }
-    pooled.push(...samples)
+function runChild(op: string, impl: ImplName): number[] {
+  const file = process.argv[1] as string
+  const proc = spawnSync(process.execPath, [...process.execArgv, file, op, impl], {
+    env: { ...process.env, NODE_ENV: 'production' },
+    encoding: 'utf8',
+    maxBuffer: 64 * 2 ** 20,
+  })
+  if (proc.status !== 0) {
+    throw new Error(`child failed for (op "${op}", impl "${impl}"):\n${proc.stderr}`)
   }
-  return { med: median(pooled), ci: bootstrapCI(pooled) }
+  const out = JSON.parse(proc.stdout) as { samples: number[]; sink: number }
+  sink += out.sink
+  return out.samples
+}
+
+// Rounds × ops × libraries, the library order rotated per round and per op, so
+// no library always runs first (or right after another's process).
+const clusters: Record<string, Record<ImplName, number[][]>> = {}
+for (const op of OP_ORDER) {
+  clusters[op] = Object.fromEntries(IMPLS.map((i) => [i, []])) as unknown as Record<
+    ImplName,
+    number[][]
+  >
+}
+for (let round = 0; round < CELL_REPEATS; round++) {
+  OP_ORDER.forEach((op, opIndex) => {
+    const k = (round + opIndex) % IMPLS.length
+    for (const impl of [...IMPLS.slice(k), ...IMPLS.slice(0, k)]) {
+      clusters[op]![impl].push(runChild(op, impl))
+    }
+  })
 }
 
 const rows: Row[] = []
 for (const op of OP_ORDER) {
   const cells = {} as Record<ImplName, Cell>
-  for (const impl of IMPLS) cells[impl] = runCell(op, impl)
+  for (const impl of IMPLS) {
+    const cl = clusters[op]![impl]
+    cells[impl] = { med: medianOf(cl.flat()), ci: clusterBootstrapCI95(cl, { resamples: 1500 }) }
+  }
   const row: Row = { op, cells }
   const note = OPS[op]?.note
   if (note !== undefined) row.note = note
@@ -703,6 +741,32 @@ for (const r of rows) {
   console.log(`${pad(r.op, 32)} ${IMPLS.map(cell).join('')}`)
   if (r.note) console.log(`  └ ${r.note}`)
 }
+
+// Summary: the rows with a subscriber first (see ROW ORDER in the header), each
+// against the fastest rival, with the verdict the CIs allow.
 console.log(
-  `\n(ratio = competitor ÷ Pyreon; >1 ⇒ Pyreon faster; 🤝 = CI95 overlap with Pyreon (treat as tied). Pooled median of 41 small runs × ${CELL_REPEATS} fresh processes per (op × impl); no forced GC — see measureSamples doc. ns machine-dependent — the ratio is the portable signal.)`,
+  '\nsummary — realistic rows first (a UI store always has a subscriber); diagnostics after',
+)
+for (const r of rows) {
+  const p = r.cells.pyreon
+  let best: ImplName = IMPLS[1]
+  for (const impl of IMPLS) {
+    if (impl !== 'pyreon' && r.cells[impl].med < r.cells[best].med) best = impl
+  }
+  const b = r.cells[best]
+  const verdict =
+    CELL_REPEATS < 3
+      ? 'no verdict (<3 processes)'
+      : overlaps(p.ci, b.ci)
+        ? 'tie'
+        : b.med > p.med
+          ? 'win'
+          : 'loss'
+  const tag = r.op.includes('no subscriber') ? ' (diagnostic)' : ''
+  console.log(
+    `  ${(r.op + tag).padEnd(46)} Pyreon ${p.med.toFixed(1)} vs ${best} ${b.med.toFixed(1)} ns · ratio ${(b.med / p.med).toFixed(2)}× · ${verdict}`,
+  )
+}
+console.log(
+  `\n(ratio = competitor ÷ Pyreon; >1 ⇒ Pyreon faster; 🤝 = CI95 overlap with Pyreon (a tie). ${MEASURE_RUNS} small windows × ${CELL_REPEATS} fresh processes per (op × impl), library order rotated; cluster-bootstrap CI95 over processes${CELL_REPEATS < 3 ? '; <3 processes: the CI cannot carry process variance' : ''}. One run is first-pass. ns machine-dependent — the ratio is the portable signal. sink ${sink})`,
 )
