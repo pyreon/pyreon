@@ -28,6 +28,7 @@ describe('compose', () => {
       order.push(`>${name}`)
       const response = await next(request)
       order.push(`<${name}`)
+
       return response
     }
 
@@ -165,7 +166,7 @@ describe('retry', () => {
     let calls = 0
     const transport: Transport = (request) => {
       calls += 1
-      if (calls === 1) return Promise.reject(new Error('offline'))
+      if (calls === 1) return Promise.reject(new TypeError('Failed to fetch'))
       return Promise.resolve(toHttpResponse(new Response('{}'), request))
     }
     const api = createHttp({ transport, use: [retry({ limit: 2, backoff: () => 0 })] })

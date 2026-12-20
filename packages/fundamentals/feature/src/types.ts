@@ -53,12 +53,12 @@ export interface FeatureConfig<TValues extends Record<string, unknown>> {
   /** Default initial values for create forms. If not provided, auto-generated from schema field types. */
   initialValues?: Partial<TValues>
   /**
-   * Custom fetch function. Defaults to global fetch. An error it throws with a
-   * numeric `status` (a typed error built from a 409) reaches the caller
-   * unchanged and is never retried; any other error it throws is a network
-   * failure, `@pyreon/http`'s `NetworkError` with the original as `cause`. To
-   * turn error bodies into typed errors, prefer returning the response and
-   * using `mapError`.
+   * Custom fetch function. Defaults to global fetch. An error it throws
+   * reaches the caller unchanged and is never retried, unless it is a
+   * transport failure (`@pyreon/http`'s `isTransportFailure`: a `TypeError`,
+   * a Node network code, `Error('Failed to fetch')`, …), which becomes a
+   * `NetworkError` with the original as `cause`. To turn error bodies into
+   * app errors, prefer returning the response and using `mapError`.
    */
   fetcher?: typeof fetch
   /**

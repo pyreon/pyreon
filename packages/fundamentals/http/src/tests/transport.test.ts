@@ -7,6 +7,7 @@
  * with no coverage.
  */
 
+import { runInNewContext } from 'node:vm'
 import { describe, expect, it, vi } from 'vitest'
 import { createHttp } from '../client'
 import { AbortError, NetworkError } from '../errors'
@@ -96,7 +97,7 @@ describe('createFetchTransport', () => {
     ['a fetcher’s own timeout', new DOMException('The operation timed out.', 'TimeoutError')],
     ['a plain Error', new Error('Network connection lost.')],
     ['a non-Error value', 'nope'],
-    ['a TypeError from another realm', { name: 'TypeError', message: 'Failed to fetch' }],
+    ['a TypeError from another realm', runInNewContext("new TypeError('Failed to fetch')")],
   ])('any other rejection is a NetworkError with the original as cause: %s', async (_label, thrown) => {
     const error = await createFetchTransport((async () => {
       throw thrown

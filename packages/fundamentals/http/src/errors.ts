@@ -271,37 +271,68 @@ export function isAbortError(value: unknown): boolean {
 /** Node's network error codes (`ECONNRESET`, …) and undici's (`UND_ERR_*`). */
 const NODE_NETWORK_CODES = new Set(['ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'ETIMEDOUT', 'EAI_AGAIN', 'EPIPE'])
 
-/** An `Error` built by the plain constructor that carries nothing but its message, stack and cause. */
-function isBareError(error: object): boolean {
-  if (Object.getPrototypeOf(error) !== Error.prototype) return false
-  return Object.getOwnPropertyNames(error).every((k) => k === 'message' || k === 'stack' || k === 'cause')
+/** The constructor's own name, read the same way on every engine and realm. */
+function constructorName(error: object): string | undefined {
+  const ctor = (error as { constructor?: unknown }).constructor
+  return typeof ctor === 'function' ? ctor.name : undefined
+}
+
+/**
+ * Messages that platform fetch implementations put on a PLAIN `Error` for a
+ * lost connection, compared lowercased, trimmed, without a trailing period.
+ * `networkerror` is a prefix (Firefox: "NetworkError when attempting to fetch
+ * resource."); the rest must match whole.
+ */
+const TRANSPORT_MESSAGES = new Set([
+  'network connection lost',
+  'fetch failed',
+  'failed to fetch',
+  'load failed',
+  'socket hang up',
+  'terminated',
+])
+
+function isTransportMessage(message: unknown): boolean {
+  if (typeof message !== 'string') return false
+  const m = message.trim().toLowerCase().replace(/\.$/, '')
+
+  return TRANSPORT_MESSAGES.has(m) || m.startsWith('networkerror')
 }
 
 /**
  * Whether a rejection is a TRANSPORT failure (no answer came back), as opposed
- * to an error the app typed (#5195). The fetch transport wraps only transport
- * failures in a `NetworkError`, and `retry()` replays only those; an error the
- * app clearly typed passes through untouched and is never retried. Transport
- * failures:
- * - a `TypeError` (what `fetch` rejects with), from any realm;
+ * to an error the app threw (#5195). The fetch transport wraps only transport
+ * failures in a `NetworkError`, and `retry()` replays only those; anything
+ * else passes through untouched and is never retried. Transport failures:
+ * - a `TypeError` (what `fetch` rejects with) whose constructor is exactly
+ *   `TypeError`, from any realm (a subclass the app wrote passes through);
  * - an error named `FetchError` (node-fetch) or `NetworkError`;
  * - a Node network `code` (`ECONNRESET`, `ECONNREFUSED`, `ENOTFOUND`,
  *   `ETIMEDOUT`, `EAI_AGAIN`, `EPIPE`, `UND_ERR_*`);
- * - a `DOMException` that is not an abort;
- * - a bare `Error` (constructor exactly `Error`) with no own fields beyond
- *   `message` / `stack` / `cause`, such as `Error('Network connection lost.')`;
+ * - a `DOMException` named `NetworkError` or `TimeoutError` (not an abort,
+ *   not `SecurityError` or the others);
+ * - a plain `Error` (constructor exactly `Error`) whose message is one of the
+ *   platform transport messages, case-insensitive: "network connection lost",
+ *   "fetch failed", "failed to fetch", "load failed", "NetworkError…",
+ *   "socket hang up", "terminated";
  * - anything with `status: 0`, and a thrown non-object (a string).
- * Everything else, a custom error class or an error carrying its own data
- * fields (`code: 'name_taken'`, `statusCode`, `status: '409'`, a ky-style
- * `response`), passes through.
+ * Every other error, a plain `Error('name_taken')` included, passes through.
+ * The rule never inspects own properties, so it decides the same on V8 and
+ * JSC. To classify an error yourself, rethrow it from the `fetch`
+ * implementation: `throw new NetworkError(cause)` marks a transport failure,
+ * any other error passes through.
  */
 export function isTransportFailure(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) return true
-  const e = error as { name?: unknown; code?: unknown; status?: unknown }
+  const e = error as { name?: unknown; code?: unknown; status?: unknown; message?: unknown }
   if (e.status === 0) return true
-  if (e.name === 'TypeError' || e.name === 'FetchError' || e.name === 'NetworkError') return true
+  if (typeof DOMException === 'function' && error instanceof DOMException) {
+    return error.name === 'NetworkError' || error.name === 'TimeoutError'
+  }
+  const ctor = constructorName(error)
+  if (e.name === 'TypeError' && ctor === 'TypeError') return true
+  if (e.name === 'FetchError' || e.name === 'NetworkError') return true
   if (typeof e.code === 'string' && (NODE_NETWORK_CODES.has(e.code) || e.code.startsWith('UND_ERR_'))) return true
-  if (typeof DOMException === 'function' && error instanceof DOMException) return !isAbortError(error)
 
-  return isBareError(error)
+  return ctor === 'Error' && e.name === 'Error' && isTransportMessage(e.message)
 }

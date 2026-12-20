@@ -84,7 +84,7 @@ function EditUser({ id }: { id: number }) {
 | `api`            | `string`                    | REST base path (e.g. `'/api/users'`)                                     |
 | `initialValues?` | `Partial<TValues>`          | Default create-form values (auto-generated from schema field types if omitted; **required** for a non-Zod schema — introspection yields no fields) |
 | `validate?`      | `SchemaValidateFn<TValues>` | Custom schema-level validation (overrides schema auto-detection)         |
-| `fetcher?`       | `typeof fetch`              | Custom fetch (e.g. for auth headers); defaults to global `fetch`. An error it throws that the app typed (a custom class, or one with its own fields) reaches the caller unchanged; a transport failure (`TypeError`, `ECONNRESET`, a bare `Error`) is a `NetworkError` |
+| `fetcher?`       | `typeof fetch`              | Custom fetch (e.g. for auth headers); defaults to global `fetch`. An error it throws reaches the caller unchanged unless it is a transport failure (`TypeError`, `ECONNRESET`, `Error('Failed to fetch')`, see `@pyreon/http`), which is a `NetworkError`; build app errors in `mapError` |
 | `updateMethod?`  | `'PUT' \| 'PATCH'`          | Method for `useUpdate()` and edit-mode `useForm()` (default `'PUT'`)     |
 | `mapError?`      | `(response) => Error`       | Builds the thrown error from `{ status, body, method, url, headers }`    |
 | `unwrapList?`    | `(body) => TValues[]`       | Reads records out of a list envelope (`{ items: [...] }`)                |

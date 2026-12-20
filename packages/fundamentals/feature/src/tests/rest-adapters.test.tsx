@@ -100,7 +100,8 @@ describe('an error the fetcher typed reaches the caller unchanged', () => {
     ['statusCode: 409', Object.assign(new Error('conflict'), { statusCode: 409 })],
     ["status: '409'", Object.assign(new Error('conflict'), { status: '409' })],
     ['a ky-style response', Object.assign(new Error('conflict'), { response: { status: 409 } })],
-  ])('an error carrying its own fields reaches the caller unchanged: %s', async (_label, thrown) => {
+    ["a plain Error('name_taken')", new Error('name_taken')],
+  ])('an app error reaches the caller unchanged: %s', async (_label, thrown) => {
     const fetcher = (async () => {
       throw thrown
     }) as unknown as typeof fetch
@@ -112,7 +113,7 @@ describe('an error the fetcher typed reaches the caller unchanged', () => {
 
   it.each([
     ['a TypeError (how fetch reports a network failure)', new TypeError('Failed to fetch')],
-    ['a bare Error', new Error('Network connection lost.')],
+    ['a plain Error with a transport message', new Error('Network connection lost.')],
     ['a Node network code', Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })],
   ])('%s is still a NetworkError', async (_label, thrown) => {
     const fetcher = (async () => {
