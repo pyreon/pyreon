@@ -603,7 +603,10 @@ export function A() { const chart = createChartHandle(); return <Text>x</Text> }
     installCharts()
     const { lines, exitCode } = await pluginsReport(app, false)
     expect(exitCode).toBe(0)
-    expect(lines).toContain('call recognizers (3):')
+    // Installing charts installs `@pyreon/primitives` and, through it, `@pyreon/hooks` (whose native sources the
+    // primitives' lowering names, #5174), so their recognizers are listed beside the chart's; the count is theirs too.
+    expect(lines.some((l) => /^call recognizers \(\d+\):$/.test(l))).toBe(true)
+    expect(lines.some((l) => l.startsWith('  useFetch  @pyreon/hooks'))).toBe(true)
     expect(lines).toContain('  useColorMode  @pyreon/core  decls: color-mode')
     expect(lines).toContain('  useNativeModule  @pyreon/primitives  decls: native-module')
     expect(lines).toContain('  createChartHandle  @pyreon/charts  decls: chart-handle')

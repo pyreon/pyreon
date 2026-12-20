@@ -257,7 +257,9 @@ export function checkSource(
 function appRuntimeSwift(source: string): string[] | undefined {
   const appDir = nearestPackageDir(resolve(source))
   if (appDir === null) return undefined
-  const res = resolveNativeSources(appDir)
+  // The walk `wire` takes (first-party transitive): a package whose lowering names another package's type brings it as
+  // a dependency (`@pyreon/primitives` → `@pyreon/hooks` for `PyreonWebView`, #5174), and the app need not declare it.
+  const res = resolveNativeSources(appDir, { transitiveScope: 'first-party' })
   if (!res.swift.some((s) => s.package === '@pyreon/native-runtime-swift')) return undefined
 
   return swiftSourcesIn(res.swift.map((s) => s.dir))
