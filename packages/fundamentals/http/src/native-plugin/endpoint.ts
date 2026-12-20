@@ -633,6 +633,8 @@ function resolveEndpointParts(
   runtimeValues = false,
   /** The caller emits `ResolvedRequest.middleware` (see `RequestOptions.middleware`). */
   allowMiddleware = false,
+  /** The caller reads only the method and URL and sends nothing (see `RequestOptions.identityOnly`). */
+  identityOnly = false,
 ): ResolvedRequest | null {
   const def = facts.endpoints.get(endpointName)
   if (!def) return null
@@ -659,7 +661,9 @@ function resolveEndpointParts(
   //
   // Decided BEFORE anything else is lowered: a client whose `use` array cannot be honoured keeps the call on the web
   // rather than sending a request the web would not send (no token, no retry). Every unlowerable entry is named.
-  const mw = facts.middleware.get(def.clientName)
+  //
+  // A caller that only reads the request's identity sends nothing, so the `use` array is not its concern either way.
+  const mw = identityOnly ? undefined : facts.middleware.get(def.clientName)
   if (mw !== undefined && mw.unlowerable.length > 0) {
     for (const why of mw.unlowerable) {
       warn(`client ${def.clientName}'s \`use\` middleware cannot lower to iOS/Android: ${why}. This call stays web.`)
@@ -1023,7 +1027,7 @@ function resolveEndpointParts(
   if (sawRuntimeParam || sawRuntimeQuery) extras.urlExpr = { kind: 'template', quasis, exprs }
   // A caller that applies middleware gets the client's status check too (`throwHttpErrors`, prepended), so a non-2xx
   // rejects with the web's `HttpError` even on a client without `use`.
-  if (allowMiddleware) extras.middleware = middlewareExpr(mw ?? NO_MIDDLEWARE, baseUrl, ctx)
+  if (allowMiddleware && !identityOnly) extras.middleware = middlewareExpr(mw ?? NO_MIDDLEWARE, baseUrl, ctx)
   // `.json()` (the default `responseType`) resolves a bodyless / empty answer as `undefined`.
   const json = def.responseType === undefined || def.responseType === 'json'
   const queryHash = json ? endpointQueryHash(def, facts.keyScopes.get(def.clientName), arg, ctx) : undefined
@@ -1087,7 +1091,13 @@ export const httpRequestSource = {
   resolve: (
     name: string,
     arg: AnyNode | undefined,
-    options: { allowRuntimeParams: boolean; streaming: boolean; runtimeValues?: boolean | undefined; middleware?: boolean | undefined },
+    options: {
+      allowRuntimeParams: boolean
+      streaming: boolean
+      runtimeValues?: boolean | undefined
+      middleware?: boolean | undefined
+      identityOnly?: boolean | undefined
+    },
     ctx: ParseContext,
   ): ResolvedRequest | null =>
     resolveEndpointParts(
@@ -1099,5 +1109,6 @@ export const httpRequestSource = {
       options.streaming,
       options.runtimeValues === true,
       options.middleware === true,
+      options.identityOnly === true,
     ),
 }

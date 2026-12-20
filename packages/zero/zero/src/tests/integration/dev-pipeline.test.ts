@@ -78,6 +78,23 @@ describe("zero dev runs the production request pipeline", { timeout: DEV_SERVER_
 		]);
 	});
 
+	it("an API route's own answer carries the entry middleware's CORS headers, its 500 included (#5179)", async () => {
+		const ok = await devFetch(`${baseUrl}/api/cors`, "API route, cross-origin", {
+			observe: state,
+			headers: { origin: "https://app.example" },
+		});
+		expect(ok.status).toBe(200);
+		expect([ok.headers.get("access-control-allow-origin"), ok.headers.get("vary")]).toEqual(["https://app.example", "Origin"]);
+		expect(await ok.json()).toEqual({ ok: true });
+		const failed = await devFetch(`${baseUrl}/api/cors-boom`, "throwing API route, cross-origin", {
+			observe: state,
+			headers: { origin: "https://app.example" },
+		});
+		expect(failed.status).toBe(500);
+		expect(failed.headers.get("access-control-allow-origin")).toBe("https://app.example");
+		await failed.text();
+	});
+
 	it("route middleware gates the /_pyreon/data endpoint for its page", async () => {
 		const denied = await devFetch(`${baseUrl}/_pyreon/data?path=/secret`, "data endpoint, no auth", {
 			observe: state,
@@ -104,6 +121,16 @@ describe("zero dev runs the production request pipeline", { timeout: DEV_SERVER_
 		expect(ok.status).toBe(200);
 		expect(ok.headers.get("x-entry-mw")).toBe("1");
 		expect(await ok.text()).toContain("secret page");
+	});
+
+	it("a page that reads the request while it renders is per-visitor in dev as in production (#5135)", async () => {
+		const res = await devFetch(`${baseUrl}/reads-request`, "page reading the request", {
+			observe: state,
+			headers: { accept: "text/html", "accept-language": "cs" },
+		});
+		expect(res.status).toBe(200);
+		expect(await res.text()).toContain("lang:cs");
+		expect([res.headers.get("cache-control"), res.headers.get("x-pyreon-per-visitor")]).toEqual(["private", "locals"]);
 	});
 
 	it("a page whose locals carry visitor data is per-visitor in dev as in production (#5067)", async () => {
@@ -150,6 +177,25 @@ describe("zero dev runs the production request pipeline", { timeout: DEV_SERVER_
 		const overlay = await crash.text();
 		expect(overlay).toContain("crash page failed");
 		expect(overlay).not.toContain('id="route-error"');
+	});
+
+	it("middleware and the page render are one request: a handler middleware registered hears the page's errors (#5135)", async () => {
+		const heard = ((globalThis as Record<string, unknown>).__PYREON_TEST_DEV_ERRORS__ ??= []) as string[];
+		const res = await devFetch(`${baseUrl}/report`, "page reporting an error", {
+			observe: state,
+			headers: { accept: "text/html", "x-error-probe": "first" },
+		});
+		expect(res.status).toBe(200);
+		expect(await res.text()).toContain("reported");
+		expect(heard).toContain("first:reported while the page rendered");
+		// The handler ended with its request: the next request's page error is not its.
+		const count = heard.length;
+		const next = await devFetch(`${baseUrl}/report`, "page reporting an error, no probe", {
+			observe: state,
+			headers: { accept: "text/html" },
+		});
+		await next.text();
+		expect(heard).toHaveLength(count);
 	});
 
 	it("a server action answers at /_zero/actions/* — after the entry middleware", async () => {

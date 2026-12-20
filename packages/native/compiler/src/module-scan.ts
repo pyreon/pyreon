@@ -154,6 +154,12 @@ export interface RequestOptions {
    * omitted, as before.
    */
   readonly runtimeValues?: boolean | undefined
+  /**
+   * The caller reads only the request's IDENTITY (its method and URL, e.g. the cache key a mutation invalidates) and
+   * sends nothing. A source must then not refuse for anything that only matters to a send: client middleware is neither
+   * applied nor a reason to stay web, and {@link ResolvedRequest.middleware} is left unset.
+   */
+  readonly identityOnly?: boolean | undefined
 }
 
 export interface RequestSource {

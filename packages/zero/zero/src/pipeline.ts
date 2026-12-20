@@ -12,7 +12,7 @@
  * the server package — and so the action / island registries it reads are
  * the same instances the user's route modules register into.
  */
-import { _holdEventStream, _openHandlerScope } from '@pyreon/runtime-server/internal'
+import { _holdEventStream, _openHandlerScope, type HandlerScope } from '@pyreon/runtime-server/internal'
 import type { RouteRecord } from '@pyreon/router'
 import { resolveRoute } from '@pyreon/router'
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
@@ -312,12 +312,15 @@ export function pageMethodResponse(method: string): Response | undefined {
 export async function runRequestPipeline(
   pipeline: RequestPipeline,
   ctx: MiddlewareContext,
+  keepScope?: (scope: HandlerScope) => void,
 ): Promise<Response | undefined> {
   // In the request's HANDLER scope, as `createServer` runs it (#5012): what
   // middleware, API routes and actions use is per request. Loaded through
   // Vite's SSR graph, so it is the app's own runtime-server. An answer
-  // leaves through the scope's exit; a request that falls through to the
-  // page render releases it (the render opens its own).
+  // leaves through the scope's exit. A request that falls through goes to
+  // `keepScope` when given (`zero dev` renders its page inside it and then
+  // finishes or releases it, as production renders inside the one scope
+  // `createServer` opened, #5135); else it is released here.
   const scope = _openHandlerScope(ctx.req)
   let answered: Response | undefined
   try {
@@ -335,7 +338,8 @@ export async function runRequestPipeline(
     throw err
   }
   if (answered === undefined) {
-    scope.release()
+    if (keepScope === undefined) scope.release()
+    else keepScope(scope)
     return undefined
   }
 

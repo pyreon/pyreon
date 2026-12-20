@@ -10,6 +10,7 @@
 export { _setStreamFlushBytes } from './stream-flush'
 export { _renderPosition, type RenderSlot } from './render-position'
 export {
+  _carryHeldBody,
   _currentRequest,
   _detachedRunner,
   _holdEventStream,

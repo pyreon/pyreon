@@ -448,6 +448,16 @@ const _heldResponses: WeakSet<Response> = ((globalThis as unknown as Record<symb
 ] ??= new WeakSet<Response>())
 
 /**
+ * `to` takes over `from`'s hold: a copy of a held response built on its body
+ * (a header added by `@pyreon/server`'s `_copyResponse`) is the one the request
+ * answers with, so replacing THAT copy is what must end the hold. `from` is no
+ * longer held, so replacing it with its copy never cancels the shared body.
+ */
+export function _carryHeldBody(from: Response, to: Response): void {
+  if (_heldResponses.delete(from)) _heldResponses.add(to)
+}
+
+/**
  * Release the hold {@link _holdResponseBody} put on `response`'s request when
  * the response is REPLACED and nobody reads it (a response hook that answers
  * with a different response): its body is cancelled, which ends the hold. A
