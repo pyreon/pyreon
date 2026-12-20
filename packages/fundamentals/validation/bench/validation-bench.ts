@@ -1,53 +1,47 @@
 /**
- * @pyreon/validation wrapper tax — adapter/bridge overhead over the RAW library.
+ * @pyreon/validation wrapper tax: adapter and bridge overhead over the RAW library call.
  *
- * Run: `bun run bench:validation` (sets NODE_ENV=production).
+ * Run: `bun run bench:validation` (from packages/fundamentals/validation). Harness and measurement contract:
+ * `scripts/bench/rivals-harness.ts` (one fresh process per op × path × round, path order rotated per round and per op,
+ * cluster-bootstrap CI95 over processes, correctness gate before any timing, a printed sink, no forced GC,
+ * NODE_ENV=production in every child). The Pyreon code is imported from SOURCE, so the file always runs from a production
+ * bundle (`scripts/bench/folded.ts`), which folds the dev gates as an app's bundler does; a direct
+ * `bun bench/validation-bench.ts` re-launches itself through it.
  *
- * WHAT IT MEASURES: @pyreon/validation is a CONTRACT package — it doesn't
- * validate anything itself; it adapts zod/valibot/arktype (and any Standard
- * Schema) into the shapes Pyreon consumers eat (`parse` → ParseResult,
- * `validator` → per-key error record). The honest perf question is therefore
- * NOT "is it faster than zod" (it IS zod underneath) but "what does the
- * wrapper COST on top of the raw library call":
+ * WHAT IT MEASURES. @pyreon/validation validates nothing itself: it adapts zod / valibot / arktype (and any Standard
+ * Schema) into the shapes Pyreon consumers use. The question is what the wrapper COSTS on top of the library:
+ *  - `raw` (baseline): the library's own call (`safeParse` / `v.safeParse` / the arktype type called), its result then
+ *    CONSUMED the way the adapter consumes it: on success the parsed value is read; on failure every issue's path and
+ *    message are read. Libraries build issue messages lazily (arktype's `message` is a getter, zod formats on demand), and
+ *    the adapters read them, so a raw arm that never touched its issues charged the library's own error materialisation
+ *    to the wrapper (2026-12 fairness audit).
+ *  - `adapter` (the ranked Pyreon arm): `zodSchema(s).parse` / `valibotSchema(s, v.safeParse).parse` /
+ *    `arktypeSchema(s).parse`, or `zodSchema(s).validator` in the validator rows.
+ *  - `bridge` (Pyreon, diagnostic, non-ranking): the Standard-Schema path, `extractParseFn(rawSchema)` or
+ *    `standardSchemaToValidator(rawSchema)`.
+ * Every path's result goes through the same consumer for its shape (value field read, or each issue's path and message),
+ * so all three do the same observable work.
  *
- *   - `raw`     — the library's own parse (`safeParse` / `v.safeParse` / callable type)
- *   - `adapter` — `zodSchema(schema).parse(value)` (the typed Tier-A.1 adapter)
- *   - `bridge`  — `extractParseFn(rawSchema)(value)` (the Standard-Schema Tier-A.2 path)
- *   - `validator sync` — `standardSchemaToValidator(raw)(values)` per-key record
- *     build, which since the sync fast-path returns WITHOUT a Promise for sync
- *     schemas (the keystroke path in @pyreon/form).
+ * READING THE OUTPUT. The raw library is the baseline, so the adapter can only tie it or be slower: "Pyreon N× SLOWER"
+ * against `raw` IS the wrapper tax, and the absolute difference of the medians is the portable number. A win or a loss
+ * needs disjoint CI95s; overlap is a tie; one run is first-pass.
  *
- * OBJECTIVITY CONTRACT (mirrors hotkeys-bench.ts / store-bench.ts):
- *  - NODE_ENV=production; real published zod / valibot / arktype builds.
- *  - CORRECTNESS GATE before timing: every path accepts the valid input and
- *    rejects the invalid one with the SAME verdict as the raw library.
- *  - PER-OP PROCESS ISOLATION (fresh `bun` child per op), VARIED INPUTS
- *    (rotating 8 distinct objects), a `sink` against DCE.
- *  - HARNESS RUNG (disclosed): duration-loop + median over windows — relative
- *    order of magnitude; sub-2x gaps are ties. ns is machine-dependent — the
- *    DELTA (wrapper − raw) is the portable signal.
+ * Correctness gate (before timing): on 8 valid and 8 invalid inputs per library, every path returns the raw library's
+ * verdict, the same parsed value on success and the same issues (path joined with ".", message) on failure; the
+ * validator rows return the same per-field record from the adapter, the bridge and a record built from the raw issues.
+ * A no-op path fails it.
  */
-process.env.NODE_ENV = 'production'
-
-import { z } from 'zod'
-import * as v from 'valibot'
+import { ensureFolded } from '../../../../scripts/bench/ensure-folded'
 import { type } from 'arktype'
-import { zodSchema } from '../src/zod'
-import { valibotSchema } from '../src/valibot'
+import * as v from 'valibot'
+import { z } from 'zod'
+import { runRivalBench, type Arm } from '../../../../scripts/bench/rivals-harness'
 import { arktypeSchema } from '../src/arktype'
 import { extractParseFn, standardSchemaToValidator } from '../src/schema'
-import { cpus as benchCpus, loadavg as benchLoadavg } from 'node:os'
+import { valibotSchema } from '../src/valibot'
+import { zodSchema } from '../src/zod'
 
-// Runtime banner — which ENGINE produced these numbers (bun = JavaScriptCore,
-// node = V8) plus CPU and load, so a result is never quoted engine-less.
-function benchRuntimeBanner(): string {
-  const bunRt = (globalThis as { Bun?: { version: string } }).Bun
-  const engine = bunRt ? `bun ${bunRt.version} (JavaScriptCore)` : `node ${process.version} (V8)`
-  const load = benchLoadavg()
-    .map((l) => l.toFixed(2))
-    .join(' ')
-  return `${engine} · ${process.platform}/${process.arch} · ${benchCpus()[0]?.model ?? 'unknown cpu'} · loadavg ${load}`
-}
+ensureFolded(process.argv[1] as string)
 
 // ─── schemas (same logical shape per library) ────────────────────────────────
 
@@ -70,191 +64,272 @@ const arktypeS = type({
   tags: 'string[]',
 })
 
+interface User {
+  name: string
+  age: number
+  email: string
+  tags: string[]
+}
+
 // 8 rotating valid inputs + 8 invalid (bad email + negative age)
-const VALID = Array.from({ length: 8 }, (_, i) => ({
+const VALID: User[] = Array.from({ length: 8 }, (_, i) => ({
   name: `user${i}`,
   age: 20 + i,
   email: `user${i}@example.com`,
   tags: ['a', `t${i}`],
 }))
-const INVALID = Array.from({ length: 8 }, (_, i) => ({
+const INVALID: User[] = Array.from({ length: 8 }, (_, i) => ({
   name: `user${i}`,
   age: -1,
   email: 'not-an-email',
   tags: ['a'],
 }))
 
-// ─── paths under test ────────────────────────────────────────────────────────
-
-type Fn = (value: unknown) => unknown
-interface Lib {
-  raw: Fn
-  adapter: Fn
-  bridge: Fn
-  /** verdict probe for the correctness gate: true = accepted */
-  verdict: { raw: (r: unknown) => boolean; adapter: (r: unknown) => boolean; bridge: (r: unknown) => boolean }
-}
-
-const LIBS: Record<string, Lib> = {
-  zod: {
-    raw: (x) => zodS.safeParse(x),
-    adapter: (() => {
-      const a = zodSchema(zodS)
-      return (x: unknown) => a.parse!(x)
-    })(),
-    bridge: (() => {
-      const p = extractParseFn(zodS)
-      return (x: unknown) => p(x)
-    })(),
-    verdict: {
-      raw: (r) => (r as { success: boolean }).success,
-      adapter: (r) => (r as { ok: boolean }).ok,
-      bridge: (r) => (r as { ok: boolean }).ok,
-    },
-  },
-  valibot: {
-    raw: (x) => v.safeParse(valibotS, x),
-    adapter: (() => {
-      const a = valibotSchema(valibotS, v.safeParse)
-      return (x: unknown) => a.parse!(x)
-    })(),
-    bridge: (() => {
-      const p = extractParseFn(valibotS)
-      return (x: unknown) => p(x)
-    })(),
-    verdict: {
-      raw: (r) => (r as { success: boolean }).success,
-      adapter: (r) => (r as { ok: boolean }).ok,
-      bridge: (r) => (r as { ok: boolean }).ok,
-    },
-  },
-  arktype: {
-    raw: (x) => arktypeS(x),
-    adapter: (() => {
-      const a = arktypeSchema(arktypeS as never)
-      return (x: unknown) => a.parse!(x)
-    })(),
-    bridge: (() => {
-      const p = extractParseFn(arktypeS)
-      return (x: unknown) => p(x)
-    })(),
-    verdict: {
-      raw: (r) => !(r instanceof type.errors),
-      adapter: (r) => (r as { ok: boolean }).ok,
-      bridge: (r) => (r as { ok: boolean }).ok,
-    },
-  },
-}
-
-// standardSchemaToValidator sync fast-path (zod): per-key record build
-const zodValidator = standardSchemaToValidator(zodS)
-
-// ─── measurement ─────────────────────────────────────────────────────────────
-
-const now = () => Number(process.hrtime.bigint())
-function measure(fn: (i: number) => void, { warmup = 2_000, iters = 10_000, runs = 11 } = {}): number {
-  for (let i = 0; i < warmup; i++) fn(i)
-  const samples: number[] = []
-  for (let r = 0; r < runs; r++) {
-    const t0 = now()
-    for (let i = 0; i < iters; i++) fn(i)
-    samples.push((now() - t0) / iters)
-  }
-  samples.sort((a, b) => a - b)
-  return samples[samples.length >> 1] as number
-}
-
 let sink = 0
-const use = (r: unknown) => {
-  sink ^= (r as object) === undefined ? 1 : 2
+
+// ─── consumers: the same observable work for every path ──────────────────────
+
+type Path = readonly (PropertyKey | { key: PropertyKey })[] | undefined
+interface RawIssue {
+  path?: Path
+  message: string
 }
 
-const OPS: string[] = []
-for (const lib of Object.keys(LIBS)) {
-  OPS.push(`${lib} valid`, `${lib} invalid`)
+/** Read a parsed value (one field). */
+const useValue = (x: unknown): void => {
+  sink += (x as User).name.length
 }
-OPS.push('validator sync (zod)')
+/** Read every issue's path and message (the library's own issue objects). */
+const useRawIssues = (issues: readonly RawIssue[]): void => {
+  for (let k = 0; k < issues.length; k++) {
+    const issue = issues[k] as RawIssue
 
-function buildOp(op: string): Record<string, (i: number) => void> {
-  if (op === 'validator sync (zod)') {
-    return {
-      raw: (i) => use(zodS['~standard'].validate(VALID[i % 8])),
-      bridge: (i) => use(zodValidator(VALID[i % 8] as never)),
+    sink += issue.message.length + (issue.path?.length ?? 0)
+  }
+}
+/** The adapter / bridge `ParseResult`. */
+type Parsed =
+  | { ok: true; value: unknown }
+  | { ok: false; issues: readonly { path: string; message: string }[] }
+const useParsed = (r: Parsed): void => {
+  if (r.ok) return useValue(r.value)
+  for (let k = 0; k < r.issues.length; k++) {
+    const issue = r.issues[k] as { path: string; message: string }
+
+    sink += issue.message.length + issue.path.length
+  }
+}
+/** A per-field error record (validator rows): read every entry. */
+const useRecord = (rec: Record<string, unknown>): void => {
+  for (const key in rec) sink += key.length + String(rec[key]).length
+}
+
+// ─── raw calls, consumed ─────────────────────────────────────────────────────
+
+const zodIssues = (r: ReturnType<typeof zodS.safeParse>): readonly RawIssue[] =>
+  r.success ? [] : (r.error.issues as readonly RawIssue[])
+const valibotIssues = (r: ReturnType<typeof v.safeParse<typeof valibotS>>): readonly RawIssue[] =>
+  r.success ? [] : (r.issues as readonly RawIssue[])
+const arkIssues = (r: unknown): readonly RawIssue[] => (r instanceof type.errors ? arkList(r) : [])
+
+/** arktype's `ArkErrors`: an array in some versions, `{ issues }` in others (the adapter handles both the same way). */
+const arkList = (r: unknown): readonly RawIssue[] =>
+  Array.isArray(r) ? (r as readonly RawIssue[]) : (r as { issues: readonly RawIssue[] }).issues
+
+type LibName = 'zod' | 'valibot' | 'arktype'
+
+const RAW: Record<LibName, (x: unknown) => void> = {
+  zod: (x) => {
+    const r = zodS.safeParse(x)
+
+    if (r.success) useValue(r.data)
+    else useRawIssues(r.error.issues as readonly RawIssue[])
+  },
+  valibot: (x) => {
+    const r = v.safeParse(valibotS, x)
+
+    if (r.success) useValue(r.output)
+    else useRawIssues(r.issues as readonly RawIssue[])
+  },
+  arktype: (x) => {
+    const r = arktypeS(x)
+
+    if (r instanceof type.errors) useRawIssues(arkList(r))
+    else useValue(r)
+  },
+}
+
+function adapterOf(lib: LibName): (x: unknown) => Parsed {
+  if (lib === 'zod') {
+    const a = zodSchema(zodS)
+
+    return (x) => a.parse!(x) as Parsed
+  }
+  if (lib === 'valibot') {
+    const a = valibotSchema(valibotS, v.safeParse)
+
+    return (x) => a.parse!(x) as Parsed
+  }
+  const a = arktypeSchema(arktypeS as never)
+
+  return (x) => a.parse!(x) as Parsed
+}
+
+function bridgeOf(lib: LibName): (x: unknown) => Parsed {
+  return extractParseFn(lib === 'zod' ? zodS : lib === 'valibot' ? valibotS : arktypeS) as (
+    x: unknown,
+  ) => Parsed
+}
+
+// ─── arms and ops ────────────────────────────────────────────────────────────
+
+type Id = 'raw' | 'adapter' | 'bridge'
+
+const ARMS: readonly Arm<Id>[] = [
+  { id: 'adapter', label: 'Pyreon typed adapter' },
+  { id: 'raw', label: 'raw library call (baseline)' },
+  { id: 'bridge', label: 'Pyreon Standard-Schema bridge', ranking: false },
+]
+
+function rotating(inputs: readonly User[]): () => User {
+  let i = 0
+
+  return () => inputs[i++ & 7] as User
+}
+
+function parseOp(lib: LibName, kind: 'valid' | 'invalid'): (arm: Id) => () => void {
+  return (arm) => {
+    const next = rotating(kind === 'valid' ? VALID : INVALID)
+
+    if (arm === 'raw') {
+      const raw = RAW[lib]
+
+      return () => raw(next())
     }
-  }
-  const [libName, kind] = op.split(' ') as [string, 'valid' | 'invalid']
-  const lib = LIBS[libName]!
-  const inputs = kind === 'valid' ? VALID : INVALID
-  return {
-    raw: (i) => use(lib.raw(inputs[i % 8])),
-    adapter: (i) => use(lib.adapter(inputs[i % 8])),
-    bridge: (i) => use(lib.bridge(inputs[i % 8])),
+    const fn = arm === 'adapter' ? adapterOf(lib) : bridgeOf(lib)
+
+    return () => useParsed(fn(next()))
   }
 }
 
-// ─── child mode ──────────────────────────────────────────────────────────────
-const childOp = process.argv[2]
-if (childOp) {
-  const paths = buildOp(childOp)
-  const out: Record<string, number> = {}
-  for (const [name, fn] of Object.entries(paths)) out[name] = measure(fn)
-  process.stdout.write(JSON.stringify(out))
-  process.exit(0)
+function validatorOp(kind: 'valid' | 'invalid'): (arm: Id) => () => void {
+  return (arm) => {
+    const next = rotating(kind === 'valid' ? VALID : INVALID)
+
+    if (arm === 'raw') {
+      // The Standard-Schema call the bridge makes, with its issues consumed.
+      const std = zodS['~standard']
+
+      return () => {
+        const r = std.validate(next()) as { issues?: readonly RawIssue[] }
+
+        if (r.issues) useRawIssues(r.issues)
+      }
+    }
+    const fn =
+      arm === 'adapter'
+        ? zodSchema(zodS).validator
+        : standardSchemaToValidator<Record<string, unknown>>(zodS)
+
+    return () => useRecord(fn(next() as never) as Record<string, unknown>)
+  }
 }
 
 // ─── correctness gate ────────────────────────────────────────────────────────
-function assert(cond: boolean, msg: string): void {
-  if (!cond) throw new Error(`[correctness] ${msg}`)
-}
-for (const [name, lib] of Object.entries(LIBS)) {
-  assert(lib.verdict.raw(lib.raw(VALID[0])), `${name}: raw rejected a valid input`)
-  assert(!lib.verdict.raw(lib.raw(INVALID[0])), `${name}: raw accepted an invalid input`)
-  assert(lib.verdict.adapter(lib.adapter(VALID[0])), `${name}: adapter rejected a valid input`)
-  assert(!lib.verdict.adapter(lib.adapter(INVALID[0])), `${name}: adapter accepted an invalid input`)
-  assert(lib.verdict.bridge(lib.bridge(VALID[0])), `${name}: bridge rejected a valid input`)
-  assert(!lib.verdict.bridge(lib.bridge(INVALID[0])), `${name}: bridge accepted an invalid input`)
-}
-{
-  const ok = zodValidator(VALID[0] as never)
-  const bad = zodValidator(INVALID[0] as never)
-  assert(!(ok instanceof Promise) && !(bad instanceof Promise), 'validator: sync fast-path returned a Promise')
-  assert(Object.keys(ok as object).length === 0, 'validator: valid input produced errors')
-  assert(Object.keys(bad as object).length > 0, 'validator: invalid input produced no errors')
-}
-console.log('✓ correctness gate passed — every path agrees with the raw library\n')
 
-declare const Bun: {
-  spawnSync: (cmd: string[], opts: { env: Record<string, string | undefined> }) => {
-    stdout: Uint8Array
-    stderr: Uint8Array
-    exitCode: number
+function fail(msg: string): never {
+  throw new Error(`[Pyreon] bench correctness: ${msg}`)
+}
+
+const flatten = (p: Path): string =>
+  (p ?? []).map((s) => String(typeof s === 'object' && s !== null ? s.key : s)).join('.')
+const show = (x: unknown): string => JSON.stringify(x)
+
+function gate(): void {
+  for (const lib of ['zod', 'valibot', 'arktype'] as const) {
+    const adapter = adapterOf(lib)
+    const bridge = bridgeOf(lib)
+
+    for (const x of [...VALID, ...INVALID]) {
+      const raw =
+        lib === 'zod'
+          ? zodS.safeParse(x)
+          : lib === 'valibot'
+            ? v.safeParse(valibotS, x)
+            : arktypeS(x)
+      const issues =
+        lib === 'zod'
+          ? zodIssues(raw as never)
+          : lib === 'valibot'
+            ? valibotIssues(raw as never)
+            : arkIssues(raw)
+      const rawOk = issues.length === 0
+      const want: Parsed = rawOk
+        ? {
+            ok: true,
+            value:
+              lib === 'zod'
+                ? (raw as { data: unknown }).data
+                : lib === 'valibot'
+                  ? (raw as { output: unknown }).output
+                  : raw,
+          }
+        : { ok: false, issues: issues.map((i) => ({ path: flatten(i.path), message: i.message })) }
+
+      if (rawOk !== VALID.includes(x)) fail(`${lib} raw verdict ${rawOk} for ${show(x)}`)
+      for (const [name, fn] of [
+        ['adapter', adapter],
+        ['bridge', bridge],
+      ] as const) {
+        const got = fn(x)
+
+        if (show(got) !== show(want))
+          fail(`${lib} ${name} returned ${show(got)}, the raw library says ${show(want)}`)
+      }
+    }
+  }
+
+  const adapterV = zodSchema(zodS).validator
+  const bridgeV = standardSchemaToValidator<Record<string, unknown>>(zodS)
+
+  for (const x of [...VALID, ...INVALID]) {
+    const a = adapterV(x as never)
+    const b = bridgeV(x as never)
+
+    if (a instanceof Promise || b instanceof Promise)
+      fail('validator: the sync path returned a Promise')
+    const fromRaw: Record<string, string> = {}
+
+    for (const i of zodIssues(zodS.safeParse(x))) fromRaw[flatten(i.path)] ??= i.message
+    if (show({ ...a }) !== show(fromRaw) || show({ ...b }) !== show(fromRaw)) {
+      fail(
+        `validator: adapter ${show({ ...a })} / bridge ${show({ ...b })} differ from the raw issues ${show(fromRaw)}`,
+      )
+    }
+    const accepted = Object.keys(fromRaw).length === 0
+
+    if (accepted !== VALID.includes(x)) fail(`validator: wrong verdict for ${show(x)}`)
   }
 }
 
-console.log(benchRuntimeBanner())
-console.log(
-  `=== @pyreon/validation wrapper tax (${process.platform}/${process.arch}, NODE_ENV=production, per-op isolated, median ns/op) ===\n`,
-)
-const pad = (s: string, n: number) => s.padEnd(n)
-const padL = (s: string, n: number) => s.padStart(n)
-console.log(`${pad('op', 22)} ${padL('raw', 9)} ${padL('adapter', 9)} ${padL('bridge', 9)}   wrapper tax (bridge − raw)`)
-console.log('─'.repeat(92))
-for (const op of OPS) {
-  const proc = Bun.spawnSync(['bun', import.meta.path, op], {
-    env: { ...process.env, NODE_ENV: 'production' },
-  })
-  if (proc.exitCode !== 0) {
-    process.stderr.write(new TextDecoder().decode(proc.stderr))
-    throw new Error(`child failed for op "${op}"`)
-  }
-  const r = JSON.parse(new TextDecoder().decode(proc.stdout)) as Record<string, number>
-  const raw = r.raw ?? 0
-  const bridge = r.bridge ?? 0
-  console.log(
-    `${pad(op, 22)} ${padL(raw.toFixed(0), 9)} ${padL(r.adapter !== undefined ? r.adapter.toFixed(0) : '—', 9)} ${padL(bridge.toFixed(0), 9)}   ${(bridge - raw).toFixed(0)} ns`,
-  )
-}
-console.log(
-  `\n(median 11×10k, per-op fresh process. The DELTA is the signal: the adapter/bridge cost on top of the raw library call. ns machine-dependent.)`,
-)
-if (sink === -1) console.log('')
+await runRivalBench<Id>({
+  title: '@pyreon/validation wrapper tax over the raw library (adapter, bridge)',
+  pyreon: 'adapter',
+  arms: ARMS,
+  sink: () => sink,
+  gate,
+  footnotes: [
+    'raw is the baseline the wrapper calls: the adapter can only tie it or be slower, and "Pyreon N× SLOWER" vs raw is the wrapper tax. bridge is a second Pyreon path (non-ranking).',
+    "Every path consumes its result the same way (value field read, or every issue's path and message), so lazily built library issues are paid by every arm, raw included.",
+  ],
+  ops: {
+    'zod valid': { make: parseOp('zod', 'valid') },
+    'zod invalid (2 issues)': { make: parseOp('zod', 'invalid') },
+    'valibot valid': { make: parseOp('valibot', 'valid') },
+    'valibot invalid (2 issues)': { make: parseOp('valibot', 'invalid') },
+    'arktype valid': { make: parseOp('arktype', 'valid') },
+    'arktype invalid (2 issues)': { make: parseOp('arktype', 'invalid') },
+    'validator record, zod valid': { make: validatorOp('valid') },
+    'validator record, zod invalid': { make: validatorOp('invalid') },
+  },
+})

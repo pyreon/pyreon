@@ -4,7 +4,11 @@
  *
  * Run: `bun scripts/bench/core/styler-floors.ts`. Harness and measurement
  * contract: `scripts/bench/rivals-harness.ts` (one process per op × arm ×
- * round, cluster-bootstrap CI95 over processes, gate before timing). The
+ * round, cluster-bootstrap CI95 over processes, gate before timing). Every
+ * arm runs from the bench's PRODUCTION BUNDLE (`ensureFolded` →
+ * `scripts/bench/folded.ts`), so Pyreon's `process.env.NODE_ENV` dev gates
+ * are constants, as in a shipped app, instead of a per-call env read the
+ * pre-built rivals never pay. The
  * engine-level suite (cold insert, warm dedup, dynamic resolve, SSR collect)
  * stays in `styler.ts`; this file answers "what does a component pay per
  * render to get its class name (and dynamic values) under each styling model".
@@ -83,6 +87,10 @@ import { createSheet } from '../../../packages/ui-system/styler/src/sheet'
 import { runRivalBench, type Arm } from '../rivals-harness'
 // Typed by the sibling stylex.compiled.d.ts.
 import { styles as sx } from './styler-floors/stylex.compiled.js'
+import { ensureFolded } from '../ensure-folded'
+
+// Run from the production bundle (NODE_ENV folded, as an app bundler does), not from source. See ensure-folded.ts.
+ensureFolded(import.meta.path)
 
 type Id = 'pyreon' | 'emotion' | 'goober' | 'vanilla-extract' | 'stylex' | 'tailwind'
 const ARMS: readonly Arm<Id>[] = [

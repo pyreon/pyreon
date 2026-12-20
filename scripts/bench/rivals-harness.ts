@@ -77,7 +77,12 @@ export interface Arm<I extends string> {
   ranking?: boolean
 }
 
-export type ArmFn = () => void | Promise<void>
+/**
+ * One timed call. It may carry `afterWindow`, which the harness calls OUTSIDE the timed region after the warmup and
+ * after every timed window with the number of calls just made, so a bench can assert the work happened (a handler
+ * count, a DOM read-back) in every window and throw when it did not.
+ */
+export type ArmFn = (() => void | Promise<void>) & { afterWindow?: (calls: number, where: string) => void }
 
 export interface OpSpec<I extends string> {
   note?: string
@@ -119,7 +124,9 @@ export interface RivalBench<I extends string> {
 }
 
 const QUICK = process.argv.includes('--quick') || process.env.BENCH_QUICK === '1'
-const ROUNDS = QUICK ? 1 : Number(process.env.BENCH_ROUNDS ?? 5)
+const roundsArg = process.argv.find((a) => a.startsWith('--rounds='))
+/** Rounds: `--quick` → 1; else `--rounds=N`, else `BENCH_ROUNDS`, else 5. */
+const ROUNDS = QUICK ? 1 : Number(roundsArg?.slice('--rounds='.length) ?? process.env.BENCH_ROUNDS ?? 5)
 const now = (): number => Number(process.hrtime.bigint())
 
 export interface Cell {
@@ -224,20 +231,25 @@ async function measure(spec: OpSpec<string>, fn: ArmFn): Promise<number[]> {
   const runs = QUICK ? Math.min(3, spec.runs ?? 11) : (spec.runs ?? 11)
   const per = iters * (spec.divide ?? 1)
   const samples: number[] = []
+  const after = fn.afterWindow
   if (spec.async) {
     for (let i = 0; i < warmup; i++) await fn()
+    after?.(warmup, 'the warmup')
     for (let r = 0; r < runs; r++) {
       const t0 = now()
       for (let i = 0; i < iters; i++) await fn()
       samples.push((now() - t0) / per)
+      after?.(iters, `timed window ${r + 1}`)
     }
   } else {
     const f = fn as () => void
     for (let i = 0; i < warmup; i++) f()
+    after?.(warmup, 'the warmup')
     for (let r = 0; r < runs; r++) {
       const t0 = now()
       for (let i = 0; i < iters; i++) f()
       samples.push((now() - t0) / per)
+      after?.(iters, `timed window ${r + 1}`)
     }
   }
   return samples

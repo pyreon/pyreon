@@ -7,13 +7,19 @@
  *   - @emotion/css     — framework-agnostic emotion (stylis serialize → hash → insert)
  *   - goober           — ~1.3KB agnostic engine (the tiny-bundle leader)
  *
- * Usage: bun scripts/bench/core/styler.ts
+ * Usage: bun scripts/bench/core/styler.ts   (`--quick`: 1 round, short windows — a smoke run, NOT a result;
+ *        `BENCH_GATE_ONLY=1`: the correctness gate only)
  *
  * OBJECTIVITY CONTRACT (every past CSS-in-JS-bench footgun this guards against):
  *
  * 1. `NODE_ENV=production` is forced FIRST — Pyreon (and emotion/goober) gate
  *    dev-only instrumentation (styler's `validateDevCss` + perf-counter sinks,
  *    emotion's dev warnings) on it. Benching dev mode measures the instrumentation.
+ *    The bench also runs from its PRODUCTION BUNDLE (`ensureFolded` →
+ *    `scripts/bench/folded.ts`): from source, every Pyreon dev gate reads
+ *    `process.env.NODE_ENV` per call, a cost no shipped app pays and the
+ *    pre-built rivals do not pay either. Bundled, the gate is a constant on
+ *    both sides.
  *
  * 2. IDIOMATIC per library. Each lib expresses the SAME goal (turn a CSS block
  *    into a class name + injected rule) the way ITS docs show:
@@ -25,18 +31,31 @@
  *    for the expected declaration BEFORE timing — a lib that "wins" by not doing
  *    the work is caught.
  *
- * 3. Every lib runs against a FRESH instance per measurement window (styler
+ * 3. The cold, dynamic and SSR ops build a FRESH instance per call (styler
  *    `createSheet()`, emotion `createInstance()`, goober `extractCss()` drains
- *    its buffer) so cache growth from one window never taxes the next, and the
- *    cold-vs-warm distinction is real (fresh instance = genuinely cold).
+ *    its buffer) and insert 100 rules into it, so cache growth never carries
+ *    over and cold means cold; times are reported per rule (per page for SSR).
  *
  * 4. VARIED inputs rotate through the timed loop (a monotonic counter baked into
  *    each CSS block) — a constant input lets JSC hoist the whole call out of the
  *    loop and manufactures fake single-digit-ns readings.
  *
- * 5. MEDIAN + 95% bootstrap CI + a `🤝` tie marker (CI-overlap with the row
- *    leader) — a single mean hides multi-modal JIT tiering and over-claims
- *    wins that are inside the noise.
+ * 5. HARNESS: `scripts/bench/rivals-harness.ts` — ONE library per fresh
+ *    process per (op × round), arm order rotated, median + cluster-bootstrap
+ *    CI95 over processes, a tie when the CIs overlap, the sink written by
+ *    every child. Until the 2026-12 fairness audit all three libraries ran in
+ *    one process in a fixed order with Pyreon first, with a bootstrap over
+ *    pooled windows.
+ *
+ * 6. EMOTION'S PREFIXER is OFF (`stylisPlugins: []`): neither Pyreon nor
+ *    goober vendor-prefixes, so Emotion's default prefixer would be extra work
+ *    on one side only. Turning it off is the equalising choice; an app that
+ *    keeps Emotion's default pays more than shown here.
+ *
+ * 7. NO styled-components ROW: its CSS cannot be collected without a React
+ *    render, which no other arm pays, so an SSR row for it would time React's
+ *    renderer against string building. It was dropped rather than shown
+ *    unequal.
  *
  * HONEST LIMITS (author-judge disclosed — the framework author wrote + judges
  * this bench): this is a Node/JSC micro-bench of the STRING-GENERATION pipeline
@@ -47,25 +66,16 @@
  * Emotion runs without its vendor prefixer. styled-components is absent: its CSS needs a React render to collect.
  */
 
-// Must run before any framework/competitor module evaluates its dev gates.
-// Force production before the framework dev gates are EVALUATED.
-//
-// CAVEAT: ESM HOISTS static imports above every top-level statement, so this
-// assignment runs AFTER the imports below evaluate — it does NOT beat them.
-// It works here only because every library benched in this file reads
-// NODE_ENV at CALL time (Pyreon's `process.env.NODE_ENV !== 'production'`
-// gates live inside functions), not at module-init. Verified empirically:
-// numbers are identical with NODE_ENV pre-set in the environment.
-//
-// A library that selects its build at MODULE-INIT (react-dom is the known
-// case) would silently load its DEV build here. If you add one, switch this
-// file to the self-re-exec guard + dynamic imports used by
-// `ssr-crossframework.ts` and `runtime-server.ts`.
 process.env.NODE_ENV = 'production'
 import createEmotion from '@emotion/css/create-instance'
 import { css as gooberCss, extractCss as gooberExtract } from 'goober'
 import { normalizeCSS, resolve } from '../../../packages/ui-system/styler/src/resolve'
 import { createSheet } from '../../../packages/ui-system/styler/src/sheet'
+import { ensureFolded } from '../ensure-folded'
+import { runRivalBench, type Arm } from '../rivals-harness'
+
+// Run from the production bundle (NODE_ENV folded, as an app bundler does), not from source. See ensure-folded.ts.
+ensureFolded(import.meta.path)
 
 // ─── Tagged-template helper ────────────────────────────────────────────────────
 // Build a real TemplateStringsArray so each engine's tagged-template entry point
@@ -73,102 +83,10 @@ import { createSheet } from '../../../packages/ui-system/styler/src/sheet'
 const tt = (arr: string[]): TemplateStringsArray =>
   Object.assign(arr.slice(), { raw: arr.slice() }) as unknown as TemplateStringsArray
 
-// ─── Stats harness ─────────────────────────────────────────────────────────────
-
-/** Every op's output length lands here and is printed at the end, so no engine can drop unused work. */
+/** Every op's output length lands here and is written by every child, so no engine can drop unused work. */
 let sink = 0
-
-interface Sample {
-  lib: string
-  median: number // ops/sec
-  lo: number // CI95 low
-  hi: number // CI95 high
-}
-
 const consume = (out: unknown): void => {
-  if (typeof out === 'string') sink += out.length
-}
-
-/** Percentile of a sorted array (linear interpolation). */
-function pct(sorted: number[], p: number): number {
-  const idx = (sorted.length - 1) * p
-  const lo = Math.floor(idx)
-  const hi = Math.ceil(idx)
-  if (lo === hi) return sorted[lo]!
-  return sorted[lo]! + (sorted[hi]! - sorted[lo]!) * (idx - lo)
-}
-
-/** Bootstrap CI95 of the MEDIAN (B resamples with replacement). */
-function bootstrapCI(samples: number[], B = 1000): { median: number; lo: number; hi: number } {
-  const sorted = samples.slice().sort((a, b) => a - b)
-  const median = pct(sorted, 0.5)
-  const n = samples.length
-  const medians: number[] = new Array(B)
-  for (let b = 0; b < B; b++) {
-    const resample: number[] = new Array(n)
-    for (let i = 0; i < n; i++) resample[i] = samples[(Math.random() * n) | 0]!
-    resample.sort((a, b2) => a - b2)
-    medians[b] = pct(resample, 0.5)
-  }
-  medians.sort((a, b) => a - b)
-  return { median, lo: pct(medians, 0.025), hi: pct(medians, 0.975) }
-}
-
-/**
- * Measure `op(ctx, i)` throughput. `makeCtx()` runs before EACH window (fresh
- * per-lib instance). `opsPerWindow` op-calls are timed per window; `windows`
- * measured windows are collected after `warmupWindows` discarded ones.
- */
-function measure(
-  lib: string,
-  makeCtx: () => unknown,
-  op: (ctx: any, i: number) => unknown,
-  opsPerWindow: number,
-  windows = 30,
-  warmupWindows = 6,
-): Sample {
-  let counter = 0
-  // Warmup (discarded) — amortize each lib's compile/JIT tiering.
-  for (let w = 0; w < warmupWindows; w++) {
-    const ctx = makeCtx()
-    for (let j = 0; j < opsPerWindow; j++) consume(op(ctx, counter++))
-  }
-  const opsPerSec: number[] = []
-  for (let w = 0; w < windows; w++) {
-    const ctx = makeCtx()
-    const start = performance.now()
-    for (let j = 0; j < opsPerWindow; j++) consume(op(ctx, counter++))
-    const dt = performance.now() - start
-    opsPerSec.push((opsPerWindow / dt) * 1000)
-  }
-  const { median, lo, hi } = bootstrapCI(opsPerSec)
-  return { lib, median, lo, hi }
-}
-
-const fmt = (n: number): string => {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`
-  return n.toFixed(0)
-}
-
-function report(title: string, rows: Sample[]): void {
-  const sorted = rows.slice().sort((a, b) => b.median - a.median)
-  const leader = sorted[0]!
-  console.log(`\n  ${title}`)
-  for (const r of sorted) {
-    const isLeader = r === leader
-    // Tie = CI95 overlaps the leader's CI95.
-    const tie = !isLeader && r.hi >= leader.lo
-    const rel = isLeader
-      ? '1.00× 🥇'
-      : tie
-        ? `${(leader.median / r.median).toFixed(2)}× 🤝`
-        : `${(leader.median / r.median).toFixed(2)}× slower`
-    console.log(
-      `    ${r.lib.padEnd(20)} ${fmt(r.median).padStart(9)} ops/s  ` +
-        `[${fmt(r.lo)}–${fmt(r.hi)}]  ${rel}`,
-    )
-  }
+  if (typeof out === 'string') sink = (sink + out.length) | 0
 }
 
 // ─── CSS input pools (idiomatic, realistic component CSS) ───────────────────────
@@ -190,17 +108,24 @@ const DYN_STRINGS = tt(['color: ', '; background: ', '; padding: 10px; border-ra
 // ─── Per-library adapters ───────────────────────────────────────────────────────
 
 type Emotion = ReturnType<typeof createEmotion>
-
-/** `stylisPlugins: []` turns off Emotion's vendor prefixer. Neither Pyreon nor goober prefixes by default, so it would be extra work on one side. */
+/** `stylisPlugins: []` turns off Emotion's vendor prefixer (see header, point 6). */
 const newEmotion = (key: string): Emotion => createEmotion({ key, stylisPlugins: [] })
+type Sheet = ReturnType<typeof createSheet>
 
-const styler = {
-  makeCtx: () => createSheet(),
-  cold: (s: ReturnType<typeof createSheet>, i: number) =>
-    s.insert(normalizeCSS(resolve(COLD_STRINGS, [i], {}))),
-  warm: (s: ReturnType<typeof createSheet>) =>
-    s.insert(normalizeCSS(resolve(WARM_STRINGS, [], {}))),
-  dyn: (s: ReturnType<typeof createSheet>, i: number) =>
+interface Engine<C> {
+  fresh: () => C
+  cold: (c: C, i: number) => string
+  warm: (c: C) => string
+  dyn: (c: C, i: number) => string
+  /** The collected CSS text, as SSR would ship it. */
+  collect: (c: C) => string
+}
+
+const styler: Engine<Sheet> = {
+  fresh: () => createSheet(),
+  cold: (s, i) => s.insert(normalizeCSS(resolve(COLD_STRINGS, [i], {}))),
+  warm: (s) => s.insert(normalizeCSS(resolve(WARM_STRINGS, [], {}))),
+  dyn: (s, i) =>
     s.insert(
       normalizeCSS(
         resolve(DYN_STRINGS, [(p: any) => p.color, (p: any) => p.bg], {
@@ -209,166 +134,128 @@ const styler = {
         }),
       ),
     ),
+  collect: (s) => s.getStyleTag(),
 }
 
-const emotion = {
-  makeCtx: () => newEmotion(`e${(Math.random() * 1e6) | 0}`),
-  cold: (e: Emotion, i: number) => e.css(COLD_STRINGS, i),
-  warm: (e: Emotion) => e.css(WARM_STRINGS),
-  dyn: (e: Emotion, i: number) => e.css(DYN_STRINGS, `rgb(${i & 255},0,0)`, `rgb(0,${i & 255},0)`),
+let emotionKey = 0
+const emotion: Engine<Emotion> = {
+  fresh: () => newEmotion(`e${(emotionKey++).toString(36)}`),
+  cold: (e, i) => e.css(COLD_STRINGS, i),
+  warm: (e) => e.css(WARM_STRINGS),
+  dyn: (e, i) => e.css(DYN_STRINGS, `rgb(${i & 255},0,0)`, `rgb(0,${i & 255},0)`),
+  collect: (e) => Object.values(e.cache.inserted).join(''),
 }
 
-const goober = {
-  // goober css() writes to a global buffer; extractCss() drains it. Fresh ctx =
-  // drain the buffer so window N never pays for window N-1's accumulated rules.
-  makeCtx: () => {
+// goober css() writes to a global buffer; extractCss() drains it, so "fresh" = drain.
+const goober: Engine<null> = {
+  fresh: () => {
     gooberExtract()
     return null
   },
-  cold: (_: null, i: number) => gooberCss(COLD_STRINGS, i),
+  cold: (_, i) => gooberCss(COLD_STRINGS, i),
   warm: () => gooberCss(WARM_STRINGS),
-  dyn: (_: null, i: number) => gooberCss(DYN_STRINGS, `rgb(${i & 255},0,0)`, `rgb(0,${i & 255},0)`),
+  dyn: (_, i) => gooberCss(DYN_STRINGS, `rgb(${i & 255},0,0)`, `rgb(0,${i & 255},0)`),
+  collect: () => gooberExtract(),
 }
+
+type Id = 'pyreon' | 'emotion' | 'goober'
+const ARMS: readonly Arm<Id>[] = [
+  { id: 'pyreon', label: '@pyreon/styler' },
+  { id: 'emotion', label: '@emotion/css (prefixer off)', pkg: '@emotion/css' },
+  { id: 'goober', label: 'goober', pkg: 'goober' },
+]
+const ENGINES: Record<Id, Engine<any>> = { pyreon: styler, emotion, goober }
 
 // ─── Correctness gate ───────────────────────────────────────────────────────────
 
 function assertCorrect(): void {
-  // styler
-  const s = createSheet()
-  const sCls = s.insert(normalizeCSS(resolve(COLD_STRINGS, [42], {})))
-  const sTag = s.getStyleTag()
-  if (!sCls.startsWith('pyr-') || !sTag.includes('padding: 42px') || !sTag.includes(`.${sCls}`))
-    throw new Error(`[styler-bench] correctness FAIL: styler cold (${sCls})`)
-  const sDyn = s.insert(
-    normalizeCSS(resolve(DYN_STRINGS, [(p: any) => p.color, (p: any) => p.bg], { color: 'red', bg: 'blue' })),
-  )
-  if (!s.getStyleTag().includes('color: red') || !s.getStyleTag().includes('background: blue'))
-    throw new Error(`[styler-bench] correctness FAIL: styler dyn (${sDyn})`)
-
-  // emotion
-  const e = newEmotion('egate')
-  const eCls = e.css(COLD_STRINGS, 42)
-  const eCss = Object.values(e.cache.inserted).join('')
-  if (typeof eCls !== 'string' || !eCls || !eCss.includes('padding:42px') || !eCss.includes(eCls))
-    throw new Error(`[styler-bench] correctness FAIL: emotion (${eCls})`)
-
-  // goober
-  gooberExtract()
-  const gCls = gooberCss(COLD_STRINGS, 42)
-  const gCss = gooberExtract()
-  if (typeof gCls !== 'string' || !gCls || !gCss.includes('padding:42px') || !gCss.includes(gCls))
-    throw new Error(`[styler-bench] correctness FAIL: goober (${gCls})`)
-
-  console.log('  ✓ correctness gate passed (styler / emotion / goober each emit a class + its rule)')
+  for (const arm of ARMS) {
+    const eng = ENGINES[arm.id]
+    const fail = (what: string) => {
+      throw new Error(`[styler-bench] correctness FAIL: ${arm.label} ${what}`)
+    }
+    const c = eng.fresh()
+    const cls = eng.cold(c, 42)
+    const dynCls = eng.dyn(c, 7)
+    const css = eng.collect(c).replace(/\s+/g, '')
+    if (typeof cls !== 'string' || !cls) fail('cold: no class name')
+    if (!css.includes('padding:42px') || !css.includes(cls)) fail(`cold: rule for ${cls} missing from the collected CSS`)
+    if (!css.includes('color:rgb(7,0,0)') || !css.includes('background:rgb(0,7,0)') || !css.includes(dynCls))
+      fail(`dynamic: rule for ${dynCls} missing from the collected CSS`)
+    const c2 = eng.fresh()
+    if (eng.warm(c2) !== eng.warm(c2)) fail('warm: the same CSS produced two class names')
+    const k = eng.fresh()
+    for (let i = 0; i < SSR_N; i++) eng.cold(k, 1000 + i)
+    const page = eng.collect(k).replace(/\s+/g, '')
+    if (!page.includes('padding:1000px') || !page.includes(`padding:${1000 + SSR_N - 1}px`))
+      fail(`ssr: the collected page lacks its first or last rule`)
+  }
 }
 
-// ─── SSR string-collection row ──────────────────────────────────────────────────
-// Build N distinct component rules and serialize them into the head <style>
-// string an SSR framework would ship. Fresh instance per window.
-
+const RULES = 100
 const SSR_N = 100
-// Each OP is a full, independent page-collect: a fresh instance, N distinct
-// rules inserted, serialized to the head `<style>` string. `opsPerWindow` such
-// collects are timed per window (so a single ~100µs collect isn't fighting
-// `performance.now()` granularity). This is the realistic SSR/SSG scenario —
-// render one page, collect its critical CSS once.
-//
-// styled-components is not here: its CSS cannot be collected without a React render, so a row for it would time
-// React's renderer against string building.
-function ssrRow(): Sample[] {
-  const rows: Sample[] = []
-  const COLLECTS_PER_WINDOW = 20
 
-  // styler: fresh sheet per collect, N inserts, one getStyleTag.
-  rows.push(
-    measure(
-      '@pyreon/styler',
-      () => null,
-      (_: null, i) => {
-        const s = createSheet()
-        const base = i * SSR_N
-        for (let k = 0; k < SSR_N; k++)
-          s.insert(normalizeCSS(resolve(COLD_STRINGS, [base + k], {})))
-        sink += s.getStyleTag().length
+await runRivalBench<Id>({
+  title: 'CSS-in-JS engines: @pyreon/styler vs @emotion/css (prefixer off) vs goober',
+  pyreon: 'pyreon',
+  arms: ARMS,
+  sink: () => sink,
+  unit: 'ns per rule (SSR: ns per page)',
+  ops: {
+    [`Cold insert — ${RULES} unique rules / fresh instance`]: {
+      note: 'serialize → hash → insert, a fresh instance per call (time per rule)',
+      iters: 300,
+      warmup: 100,
+      divide: RULES,
+      make: (id) => {
+        const eng = ENGINES[id]
+        let i = 0
+        return () => {
+          const c = eng.fresh()
+          for (let k = 0; k < RULES; k++) consume(eng.cold(c, i++))
+        }
       },
-      COLLECTS_PER_WINDOW,
-    ),
-  )
-
-  // emotion: fresh instance per collect, N css() calls, extract from cache.inserted.
-  rows.push(
-    measure(
-      '@emotion/css',
-      () => null,
-      (_: null, i) => {
-        const e = newEmotion(`es${i & 0xffff}`)
-        const base = i * SSR_N
-        for (let k = 0; k < SSR_N; k++) e.css(COLD_STRINGS, base + k)
-        sink += Object.values(e.cache.inserted).join('').length
+    },
+    'Warm dedup — repeat identical CSS': {
+      note: 'the cache-hit fast path, one long-lived instance',
+      make: (id) => {
+        const eng = ENGINES[id]
+        const c = eng.fresh()
+        return () => consume(eng.warm(c))
       },
-      COLLECTS_PER_WINDOW,
-    ),
-  )
-
-  // goober: drain per collect, N css() calls, extractCss().
-  rows.push(
-    measure(
-      'goober',
-      () => null,
-      (_: null, i) => {
-        gooberExtract()
-        const base = i * SSR_N
-        for (let k = 0; k < SSR_N; k++) gooberCss(COLD_STRINGS, base + k)
-        sink += gooberExtract().length
+    },
+    [`Dynamic resolve — ${RULES} function/prop interpolations / fresh instance`]: {
+      note: 'a new prop value per rule, a fresh instance per call (time per rule)',
+      iters: 300,
+      warmup: 100,
+      divide: RULES,
+      make: (id) => {
+        const eng = ENGINES[id]
+        let i = 0
+        return () => {
+          const c = eng.fresh()
+          for (let k = 0; k < RULES; k++) consume(eng.dyn(c, i++))
+        }
       },
-      COLLECTS_PER_WINDOW,
-    ),
-  )
-
-  return rows
-}
-
-// ─── Run ─────────────────────────────────────────────────────────────────────
-
-async function main(): Promise<void> {
-  console.log('CSS-in-JS Engine Benchmark (Bun / JSC)')
-  console.log('@pyreon/styler vs @emotion/css (prefixer off) vs goober')
-  console.log('='.repeat(72))
-  assertCorrect()
-
-  // Cold/dynamic use a realistic page-size window (COLD_N distinct rules into a
-  // FRESH instance) so every engine is measured at a comparable small-buffer
-  // state. A large accumulate window would unfairly tax goober's O(n) string
-  // buffer with thousands of un-deduped rules no real page holds in one sheet.
-  const COLD_N = 100
-  report(`Cold insert — ${COLD_N} unique rules / fresh instance (serialize → hash → insert)`, [
-    measure('@pyreon/styler', styler.makeCtx, styler.cold, COLD_N),
-    measure('@emotion/css', emotion.makeCtx, emotion.cold, COLD_N),
-    measure('goober', goober.makeCtx, goober.cold, COLD_N),
-  ])
-
-  report('Warm dedup — repeat identical CSS (cache-hit fast path)', [
-    measure('@pyreon/styler', styler.makeCtx, styler.warm, 4000),
-    measure('@emotion/css', emotion.makeCtx, emotion.warm, 4000),
-    measure('goober', goober.makeCtx, goober.warm, 4000),
-  ])
-
-  report(`Dynamic resolve — ${COLD_N} function/prop interpolations / fresh instance`, [
-    measure('@pyreon/styler', styler.makeCtx, styler.dyn, COLD_N),
-    measure('@emotion/css', emotion.makeCtx, emotion.dyn, COLD_N),
-    measure('goober', goober.makeCtx, goober.dyn, COLD_N),
-  ])
-
-  report(`SSR collect — ${SSR_N} distinct rules → <style> string`, ssrRow())
-
-  console.log()
-  console.log('  🥇 fastest · 🤝 CI95 overlaps the leader (statistical tie)')
-  console.log(`  sink ${sink}`)
-  console.log(
-    '  Note: styler is O(1) per insert (Map + buffer); goober is O(n) (string append),\n' +
-      '  so goober edges closer only at tiny pages (≲50 rules) and falls furthest behind at scale.',
-  )
-  console.log()
-}
-
-void main()
+    },
+    [`SSR collect — ${SSR_N} distinct rules → <style> string`]: {
+      note: 'a fresh instance, 100 inserts, then the page CSS serialized once (time per page)',
+      iters: 200,
+      warmup: 50,
+      make: (id) => {
+        const eng = ENGINES[id]
+        let i = 0
+        return () => {
+          const c = eng.fresh()
+          for (let k = 0; k < SSR_N; k++) eng.cold(c, i++)
+          consume(eng.collect(c))
+        }
+      },
+    },
+  },
+  gate: assertCorrect,
+  footnotes: [
+    'Emotion runs with its vendor prefixer off (stylisPlugins: []), as neither Pyreon nor goober prefixes. styled-components is absent: its CSS needs a React render to collect, which no other arm pays (header, point 7).',
+    'goober appends rules to one string buffer (O(n) per page); styler and Emotion keep a map. Page size changes the ordering; 100 rules per page is the size measured.',
+  ],
+})

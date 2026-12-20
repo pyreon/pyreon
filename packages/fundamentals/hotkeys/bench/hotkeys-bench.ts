@@ -1,7 +1,7 @@
 /**
  * @pyreon/hotkeys vs tinykeys / hotkeys-js / mousetrap — objective head-to-head.
  *
- * Run: `bun run bench:keys` (sets NODE_ENV=production).
+ * Run: `bun run bench:keys` (runs the production bundle through scripts/bench/folded.ts).
  *
  * WHAT IT MEASURES — and, honestly, what it DOESN'T:
  *  - `dispatch (hit)` — given 12 registered `Ctrl+<letter>` shortcuts, how long
@@ -37,6 +37,10 @@
  *  - NODE_ENV=production forced below AND by the npm script's shell (imports
  *    hoist, so the shell env is the load-bearing part) — Pyreon's dev-mode
  *    reactive-devtools registry otherwise dominates.
+ *  - Every arm runs from the bench's PRODUCTION BUNDLE (`ensureFolded` →
+ *    scripts/bench/folded.ts). From source, Pyreon's dev gates read
+ *    `process.env.NODE_ENV` on every call, which a shipped app never does and
+ *    the pre-built rivals do not either; bundled, the gate is a constant.
  *  - Competitors resolve to their real published builds (tinykeys / hotkeys-js /
  *    mousetrap), loaded under happy-dom for `window` / `document` / KeyboardEvent.
  *  - CORRECTNESS GATE asserts every library fires EXACTLY ONCE on each of 24
@@ -52,8 +56,13 @@
  *    48)` is a MISS op, so a library that silently registered 0 of the 48
  *    bindings would post a fast "no match" number with nothing to scan. The gate
  *    fires one HIT per modifier prefix, so all four prefixes must really be bound.
+ *  - HARNESS: `scripts/bench/rivals-harness.ts` — one fresh process per
+ *    (op × library × round), library order rotated per round and op, median +
+ *    cluster-bootstrap CI95 over processes, a tie when the CIs overlap, the
+ *    sink written by every child. The hit-count assertion runs through the
+ *    harness's `afterWindow` hook, outside the timed region.
  *  - PER-(OP × IMPL) PROCESS ISOLATION (each cell measured in a fresh `bun`
- *    child, `bun <self> <op> <impl>`). Per-OP isolation is NOT enough: with all
+ *    child). Per-OP isolation is NOT enough: with all
  *    four libraries measured inside one child, the library that runs LAST starts
  *    after ~3 × (warmup + 11 × 20k) iterations of foreign allocation and JIT
  *    tiering, and the loader order here put `pyreon` first and `mousetrap` last.
@@ -76,20 +85,24 @@
  * has NO incremental bind/unbind (you re-init the whole map), so its register
  * number reflects a one-shot handler build + one window listener attach/detach.
  *
- * `BENCH_QUICK=1` shortens every window (300 warmup, 3 × 2,000) for a smoke run
+ * `--quick` (or `BENCH_QUICK=1`) runs one round with short windows, a smoke run
  * of the assertions; its timings are not results.
  *
  * NOT MEASURED: a real `KeyboardEvent` through `dispatchEvent` in a browser.
  *
- * HARNESS RUNG (disclosed): in-process duration-loop with a big warmup + median
- * over repeated windows + per-op process isolation (permissions-bench style) —
- * NOT the bootstrap-CI95 rig. Good enough for relative order of magnitude; treat
- * sub-2x gaps as ties. ns is machine-dependent — the RATIO is portable.
+ * HARNESS RUNG: rivals-harness (above). Until the 2026-12 fairness audit this
+ * file ran its own duration loop with no confidence interval and a fixed
+ * library order.
  */
 process.env.NODE_ENV = 'production'
 
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { cpus as benchCpus, loadavg as benchLoadavg } from 'node:os'
+import { ensureFolded } from '../../../../scripts/bench/ensure-folded'
+import { runRivalBench, type ArmFn } from '../../../../scripts/bench/rivals-harness'
+
+// Run from the production bundle (NODE_ENV folded, as an app bundler does), not from source. See ensure-folded.ts.
+ensureFolded(import.meta.path)
 
 // Runtime banner — which ENGINE produced these numbers (bun = JavaScriptCore,
 // node = V8) plus CPU and load, so a result is never quoted engine-less.
@@ -413,48 +426,13 @@ const LOADERS = {
 type ImplName = keyof typeof LOADERS
 const IMPLS = Object.keys(LOADERS) as ImplName[]
 
-// ─── measurement ─────────────────────────────────────────────────────────────
-const QUICK = !!process.env.BENCH_QUICK
-const WINDOWS = QUICK ? { warmup: 300, iters: 2_000, runs: 3 } : { warmup: 3_000, iters: 20_000, runs: 11 }
-const now = () => Number(process.hrtime.bigint())
+// ─── measurement (scripts/bench/rivals-harness.ts) ───────────────────────────
 
+/** One op: the per-call function and, for dispatch ops, the handler count it must move per call. */
 interface Op {
-  fn: (i: number) => void
-  /** Handler invocations the op must cause per iteration; null when the op has no hit counter (register + teardown). */
+  fn: () => void
+  /** Handler invocations the op must cause per call; null when the op has no hit counter (register + teardown). */
   expect: { hits: { n: number }; perIter: 0 | 1 } | null
-}
-
-/**
- * Median ns per iteration. After the warmup and after every timed window the
- * handler count must have moved by exactly `perIter` per iteration: a library
- * that stopped firing (or fired on a miss) fails the run here, so no number is
- * printed for work that did not happen.
- */
-function measure(op: Op, label: string): number {
-  const { warmup, iters, runs } = WINDOWS
-  const check = (before: number, n: number, where: string) => {
-    if (!op.expect) return
-    const got = op.expect.hits.n - before
-    const want = n * op.expect.perIter
-    if (got !== want) {
-      throw new Error(
-        `[hit-count] ${label}: the handler ran ${got}× in ${n} iterations of ${where}, expected ${want}×. The timed loop is not doing the work this row names.`,
-      )
-    }
-  }
-  let before = op.expect?.hits.n ?? 0
-  for (let i = 0; i < warmup; i++) op.fn(i)
-  check(before, warmup, 'the warmup')
-  const samples: number[] = []
-  for (let r = 0; r < runs; r++) {
-    before = op.expect?.hits.n ?? 0
-    const t0 = now()
-    for (let i = 0; i < iters; i++) op.fn(i)
-    samples.push((now() - t0) / iters)
-    check(before, iters, `timed window ${r + 1}`)
-  }
-  samples.sort((x, y) => x - y)
-  return samples[samples.length >> 1] as number
 }
 
 let sink = 0
@@ -469,16 +447,24 @@ const OP_STROKES: Record<string, { strokes: Stroke[]; perIter: 0 | 1; set: 12 | 
 
 function buildOp(op: string, driver: LibDriver): Op {
   if (op === 'register + teardown') {
-    return { fn: () => driver.cycle(), expect: null }
+    return {
+      fn: () => {
+        driver.cycle()
+        sink++
+      },
+      expect: null,
+    }
   }
   const spec = OP_STROKES[op]
   if (!spec) throw new Error(`unknown op: ${op}`)
   const d = spec.set === 48 ? driver.mountDispatch48() : driver.mountDispatch()
   const strokes = spec.strokes
   const n = strokes.length
+  let i = 0
   return {
-    fn: (i) => {
-      press(d, strokes[i % n] as Stroke)
+    fn: () => {
+      press(d, strokes[i] as Stroke)
+      i = i + 1 === n ? 0 : i + 1
       sink += d.hits.n & 1
     },
     expect: { hits: d.hits, perIter: spec.perIter },
@@ -493,28 +479,38 @@ const OPS: Record<string, string> = {
   'dispatch (miss, unbound key, 48)': 'unbound key with 48 bindings: registry-size scaling',
   'register + teardown': 'mount all 12 shortcuts + unmount (idiomatic per lib)',
 }
-const OP_ORDER = Object.keys(OPS)
 
-// ─── child mode: `bun <file> <op> <impl>` → one cell, one library, one process ─
-// Only the requested library is LOADED here, so a cell never measures after
-// another library's module evaluation, allocation or JIT tiering.
-const childOp = process.argv[2]
-const childImpl = process.argv[3] as ImplName | undefined
-if (childOp) {
-  if (!OPS[childOp]) throw new Error(`unknown op: ${childOp}`)
-  if (!childImpl || !IMPLS.includes(childImpl)) throw new Error(`unknown impl: ${childImpl}`)
-  const driver = await LOADERS[childImpl]()
-  process.stdout.write(
-    JSON.stringify({ ns: measure(buildOp(childOp, driver), `${childImpl} × "${childOp}"`) }),
-  )
-  process.exit(0)
+/**
+ * The timed function for one (op, library) cell, with the HIT-COUNT ASSERTION attached as `afterWindow`: after the
+ * warmup and after every timed window (outside the timed region) the handler count must have moved by exactly
+ * `perIter` per call. A library that stopped firing, or fired on a miss, fails the run, so no number is printed for
+ * work that did not happen.
+ */
+async function makeCell(op: string, impl: ImplName): Promise<ArmFn> {
+  const built = buildOp(op, await LOADERS[impl]())
+  const fn: ArmFn = built.fn
+  const expect = built.expect
+  if (expect) {
+    let before = expect.hits.n
+    fn.afterWindow = (calls, where) => {
+      const got = expect.hits.n - before
+      const want = calls * expect.perIter
+      if (got !== want) {
+        throw new Error(
+          `[hit-count] ${impl} × "${op}": the handler ran ${got}× in ${calls} calls of ${where}, expected ${want}×. The timed loop is not doing the work this row names.`,
+        )
+      }
+      before = expect.hits.n
+    }
+  }
+  return fn
 }
 
-// ─── orchestrator: correctness gate, then spawn one child per op ─────────────
 function assert(cond: boolean, msg: string): void {
   if (!cond) throw new Error(`[correctness] ${msg}`)
 }
-{
+
+async function gate(): Promise<void> {
   for (const name of IMPLS) {
     const driver = await LOADERS[name]()
 
@@ -572,56 +568,34 @@ function assert(cond: boolean, msg: string): void {
     d48.teardown()
   }
   console.log(
-    '✓ correctness gate passed — every library fires exactly once on each of 24 consecutive keystrokes (keydown + keyup), on all 4 prefixes of the 48-set, and stays silent on an unbound key, a wrong modifier and a combo typed in an <input>\n',
+    'gate: every library fires exactly once on each of 24 consecutive keystrokes (keydown + keyup), on all 4 prefixes of the 48-set, and stays silent on an unbound key, a wrong modifier and a combo typed in an <input>',
   )
 }
-if (process.env.BENCH_GATE_ONLY) process.exit(0)
 
-declare const Bun: {
-  spawnSync: (
-    cmd: string[],
-    opts: { env: Record<string, string | undefined> },
-  ) => { stdout: Uint8Array; stderr: Uint8Array; exitCode: number }
-}
-interface Row {
-  op: string
-  vals: Record<ImplName, number>
-  note: string
-}
-function runCell(op: string, impl: ImplName): number {
-  const proc = Bun.spawnSync(['bun', import.meta.path, op, impl], {
-    env: { ...process.env, NODE_ENV: 'production' },
-  })
-  if (proc.exitCode !== 0) {
-    process.stderr.write(new TextDecoder().decode(proc.stderr))
-    throw new Error(`child failed for cell "${op}" × ${impl}`)
-  }
-  return (JSON.parse(new TextDecoder().decode(proc.stdout)) as { ns: number }).ns
-}
-
-const rows: Row[] = []
-for (const op of OP_ORDER) {
-  const vals = {} as Record<ImplName, number>
-  for (const impl of IMPLS) vals[impl] = runCell(op, impl)
-  rows.push({ op, vals, note: OPS[op] as string })
-}
-
-console.log(benchRuntimeBanner())
-console.log(
-  `=== @pyreon/hotkeys vs tinykeys / hotkeys-js / mousetrap (${process.platform}/${process.arch}, NODE_ENV=production, per-(op×impl) isolated, median ns/op) ===\n`,
-)
-const pad = (s: string, n: number) => s.padEnd(n)
-const padL = (s: string, n: number) => s.padStart(n)
-console.log(
-  `${pad('op', 34)} ${padL('pyreon', 9)} ${padL('tinykeys', 9)} ${padL('hotkeys-js', 11)} ${padL('mousetrap', 10)}   note`,
-)
-console.log('─'.repeat(134))
-for (const r of rows) {
-  console.log(
-    `${pad(r.op, 34)} ${padL(r.vals.pyreon.toFixed(0), 9)} ${padL(r.vals.tinykeys.toFixed(0), 9)} ${padL(r.vals['hotkeys-js'].toFixed(0), 11)} ${padL(r.vals.mousetrap.toFixed(0), 10)}   ${r.note}`,
-  )
-}
-console.log(
-  `\n(${QUICK ? 'BENCH_QUICK smoke run: these timings are NOT results. ' : ''}median ${WINDOWS.runs}×${WINDOWS.iters}, a keystroke = keydown + keyup, handler count asserted after every window; each (op × library) in its OWN fresh process — no library measures after another's heap/JIT debt. ns machine-dependent — the RATIO is the portable signal. Pyreon + hotkeys-js carry a scope model that tinykeys/mousetrap do not; see header for full fair-framing.)`,
-)
-if (sink === -1) console.log('') // defeat DCE
+// A timing child answers with JSON on stdout only; the banner belongs to the parent.
+if (process.argv[2] !== 'cell') console.log(benchRuntimeBanner())
+await runRivalBench<ImplName>({
+  title: '@pyreon/hotkeys vs tinykeys / hotkeys-js / mousetrap (happy-dom, handlers called directly)',
+  pyreon: 'pyreon',
+  arms: [
+    { id: 'pyreon', label: 'Pyreon (@pyreon/hotkeys)' },
+    { id: 'tinykeys', label: 'tinykeys', pkg: 'tinykeys' },
+    { id: 'hotkeys-js', label: 'hotkeys-js', pkg: 'hotkeys-js' },
+    { id: 'mousetrap', label: 'mousetrap', pkg: 'mousetrap' },
+  ],
+  sink: () => sink,
+  ops: Object.fromEntries(
+    Object.entries(OPS).map(([op, note]) => [
+      op,
+      {
+        note,
+        ...(op === 'register + teardown' ? { iters: 5_000 } : {}),
+        make: (impl: ImplName) => makeCell(op, impl),
+      },
+    ]),
+  ),
+  gate,
+  footnotes: [
+    'A keystroke is a keydown plus its keyup; the handler count is asserted after the warmup and after every timed window. Pyreon and hotkeys-js carry a scope model that tinykeys and mousetrap do not (see the header). Handlers are called directly with synthetic events; a real KeyboardEvent through dispatchEvent in a browser is not measured.',
+  ],
+})

@@ -1,69 +1,75 @@
 /**
- * Compiler benchmark — measures the real Vite 8 transform pipeline.
+ * Compiler benchmark — what Pyreon's JSX compile costs, beside plain JSX
+ * transforms and beside the other REACTIVE compilers, each on the same
+ * component written in its own dialect.
  *
- * In Vite 8, the actual flow for a .tsx file is:
- *   1. Pyreon plugin (enforce: "pre") — reactive wrapping + static hoisting
- *   2. OXC (Vite built-in)           — JSX → jsx() function calls
+ * Arms (installed versions printed at run time):
+ *   - Pyreon + OXC          — the Vite 8 pipeline: Pyreon's reactive pass
+ *                             (native Rust backend), then OXC's JSX transform.
+ *                             The ranked Pyreon arm.
+ *   - Pyreon pass only      — diagnostic, non-ranking.
+ *   REACTIVE PEERS (ranking): each compiles a component that renders the same
+ *   DOM with the same reactive bindings, WRITTEN IN ITS OWN DIALECT:
+ *   - Solid                 — babel-preset-solid (dom-expressions), `<For>`,
+ *                             `createSignal`. Babel, so JavaScript, against
+ *                             Pyreon's Rust backend.
+ *   - Svelte 5              — `svelte/compiler` `compile`, client output,
+ *                             runes (`$state`), `{#each}`. Whole-file compile.
+ *   - Vue                   — `@vue/compiler-sfc` `compileTemplate`: the
+ *                             TEMPLATE only (`v-for`, `:class`, `@click`); the
+ *                             script part is plain JS and is not compiled.
+ *   - React Compiler        — babel-plugin-react-compiler, then
+ *                             @babel/plugin-transform-react-jsx, on a React
+ *                             component (`useState`, `.map`).
+ *   PLAIN JSX TRANSFORMS (non-ranking: none does a reactive analysis):
+ *   - OXC only, SWC (target esnext), Babel react-jsx, esbuild `transformSync`
+ *     and esbuild's empty-input floor (the per-call cost of its Go service
+ *     channel; subtract it from the esbuild row to compare with the
+ *     in-process transforms; that difference slightly UNDERSTATES esbuild's
+ *     work).
  *
- * This benchmark measures:
- *   - OXC only            — baseline (what React/Preact pay on Vite 8)
- *   - Pyreon + OXC        — full pipeline (what Pyreon pays on Vite 8)
- *   - Pyreon overhead     — the extra cost of reactive analysis
+ * THE INPUTS DIFFER BY DIALECT. The reactive peers do not read Pyreon's JSX;
+ * each reads its own source for the same component (counter, todo list,
+ * N-row grid), so byte counts and syntax differ and a ratio says "this
+ * compiler on this component in its dialect", not "same input, faster". The
+ * sources are below; the gate checks that every output parses as JavaScript
+ * and carries the component's markers (class names, bound expressions).
  *
- * Also prints other bundler transforms for reference:
- *   - esbuild  — Go-based (Vite 5, tsup)
- *   - SWC      — Rust-based (Next.js, Turbopack)
- *   - Babel    — JS-based, @babel/plugin-transform-react-jsx only (NOT
- *                babel-preset-solid, whose dom-expressions pass costs more)
+ * Measurement: `scripts/bench/rivals-harness.ts` — one fresh process per
+ * (input × arm × round), arm order rotated, 11 timed windows per process,
+ * median + cluster-bootstrap CI95 over processes, the sink (output length)
+ * written by every child. `--quick`: one round, short windows, a smoke run,
+ * NOT a result. `--rounds=N` overrides the round count.
  *
- * WHAT THIS IS, AND IS NOT. The rows answer one question: what does Pyreon's
- * reactive pass cost on top of a plain JSX transform? They are NOT a ranking of
- * compilers. None of the reference transforms does a reactive analysis, and no
- * reactive-compiler peer is measured here (babel-preset-solid, the Svelte and
- * Vue compilers, React Compiler). "Pyreon is faster than X" is not a claim this
- * file can support for any X.
+ * NOT RUN FROM A FOLDED BUNDLE, on purpose. The hand-rolled benches run their
+ * Pyreon arm from a production bundle (`scripts/bench/folded.ts`) so dev gates
+ * do not read `process.env.NODE_ENV` per call. That does not apply here: the
+ * Pyreon arm is the compiler's native (Rust, napi-rs) backend, and its JS
+ * wrapper (`transformJSX` in `packages/core/compiler/src/jsx.ts`) has no
+ * `NODE_ENV` read on the call path (the only one, in `load-native.ts`, runs
+ * once at load). Bundling would also move `import.meta.url`, so the loader
+ * would miss the in-tree binary and time the JS fallback instead, a different
+ * backend from the one users get. The banner prints which backend ran.
  *
- * Two things the reference rows got wrong until the 2026-12 fairness audit, and
- * what holds them now:
- *   - SWC had no `jsc.target`, so it also lowered the code to its default
- *     ES5-era target (arrow functions, optional chaining, async and spread all
- *     rewritten through helpers) while OXC and Pyreon emit ESNext. The target
- *     is `esnext` now, and `assertLikeForLike()` fails the run if any
- *     reference transform's output lost an arrow function or an optional chain.
- *   - esbuild's `transformSync` hands every call to its Go service over a
- *     synchronous channel. That fixed cost is per CALL, not per byte, and a
- *     bundler pays it once per build, not once per file. The row is printed
- *     three ways: raw, the empty-input floor measured in the same loop shape
- *     (the channel plus esbuild's fixed per-call setup), and raw minus floor.
- *     Raw minus floor is the figure to read beside the in-process transforms;
- *     it slightly UNDERSTATES esbuild's work, because the floor also contains a
- *     little real setup. The async API is not used: its batches run on several
- *     cores, which is no more comparable to a single-threaded loop.
+ * Earlier fixes kept: SWC runs with `jsc.target: 'esnext'` (without it SWC also
+ * downlevels to ES5, extra work the others are not asked to do), and the
+ * like-for-like gate fails the run if a plain transform lowers ESNext syntax.
  *
- * Still open: one 2 s window per cell, no confidence interval, fixed order.
- * Treat every figure as an order of magnitude.
- *
- * Usage: bun scripts/bench/core/compiler.ts
- *        BENCH_QUICK=1 shortens each window to 150 ms (a smoke run, not a result).
+ * Usage: bun scripts/bench/core/compiler.ts [--quick] [--rounds=N]
  */
 
 import * as babel from '@babel/core'
 import babelJsx from '@babel/plugin-transform-react-jsx'
 import { transformSync as swcTransform } from '@swc/core'
+import { compileTemplate } from '@vue/compiler-sfc'
+import reactCompiler from 'babel-plugin-react-compiler'
+import solidPreset from 'babel-preset-solid'
 import * as esbuild from 'esbuild'
+import { parseSync } from 'oxc-parser'
+import { compile as svelteCompile } from 'svelte/compiler'
 import { transformJSX } from '../../../packages/core/compiler/src/index'
-
-// NODE_ENV self-re-exec guard: `bun run bench:X` does not set production, and
-// Pyreon's dev gates (devtools registry, warnings) would otherwise be measured.
-// Static imports above this line still evaluate in the parent, but the parent
-// does no timed work — the prod-env child does.
-if (process.env.NODE_ENV !== 'production') {
-  const child = Bun.spawnSync(['bun', import.meta.path, ...process.argv.slice(2)], {
-    env: { ...process.env, NODE_ENV: 'production' },
-    stdio: ['inherit', 'inherit', 'inherit'],
-  })
-  process.exit(child.exitCode ?? 0)
-}
+import { loadNativeBinding } from '../../../packages/core/compiler/src/load-native'
+import { runRivalBench, type Arm } from '../rivals-harness'
 
 // oxc-transform uses CJS exports
 const oxc = require('oxc-transform') as {
@@ -74,51 +80,7 @@ const oxc = require('oxc-transform') as {
   ) => { code: string }
 }
 
-// ─── Benchmark harness ───────────────────────────────────────────────────────
-
-interface BenchResult {
-  label: string
-  opsPerSec: number
-  avgNs: number
-  /** Printed instead of the two numbers when the row has no usable figure. */
-  unresolved?: string
-}
-
-const WINDOW_MS = process.env.BENCH_QUICK ? 150 : 2000
-
-function bench(label: string, fn: () => void, durationMs = WINDOW_MS): BenchResult {
-  for (let i = 0; i < 100; i++) fn()
-  let ops = 0
-  const start = performance.now()
-  const end = start + durationMs
-  while (performance.now() < end) {
-    fn()
-    ops++
-  }
-  const elapsed = performance.now() - start
-  return {
-    label,
-    opsPerSec: Math.round((ops / elapsed) * 1000),
-    avgNs: Math.round((elapsed / ops) * 1_000_000),
-  }
-}
-
-function printTable(title: string, results: BenchResult[]) {
-  console.log(`\n── ${title} ${'─'.repeat(Math.max(0, 72 - title.length - 4))}`)
-  console.log(`${'transform'.padEnd(36)}${'ops/sec'.padStart(14)}${'avg ns/op'.padStart(14)}`)
-  console.log('-'.repeat(64))
-  for (const r of results) {
-    if (r.unresolved) {
-      console.log(`${r.label.padEnd(36)}${r.unresolved.padStart(28)}`)
-      continue
-    }
-    console.log(
-      `${r.label.padEnd(36)}${r.opsPerSec.toLocaleString().padStart(14)}${r.avgNs.toLocaleString().padStart(14)}`,
-    )
-  }
-}
-
-// ─── Test inputs ─────────────────────────────────────────────────────────────
+// ─── Inputs: Pyreon dialect (also what the plain JSX transforms compile) ─────
 
 /** Minimal component — single element with text */
 const SMALL = `
@@ -207,11 +169,309 @@ function generateLarge(rows: number): string {
   return lines.join('\n')
 }
 
+
 const LARGE_10 = generateLarge(10)
 const LARGE_50 = generateLarge(50)
 const LARGE_100 = generateLarge(100)
 
-// ─── Transform configs ──────────────────────────────────────────────────────
+// ─── Inputs: the same components in each reactive peer's dialect ─────────────
+
+const SOLID_SMALL = `
+import { createSignal } from "solid-js"
+
+const [count] = createSignal(0)
+
+function Counter() {
+  return <div class="counter">{count()}</div>
+}
+`
+
+const SOLID_MEDIUM = `
+import { createSignal, For } from "solid-js"
+
+const [items] = createSignal([])
+const [filter, setFilter] = createSignal("all")
+
+function TodoList() {
+  return (
+    <div class="todo-app">
+      <header>
+        <h1>Todos</h1>
+        <input
+          type="text"
+          placeholder="What needs to be done?"
+          onKeyDown={(e) => {
+            if (e.key === "Enter") addTodo(e.target.value)
+          }}
+        />
+      </header>
+      <section class="main">
+        <ul class="todo-list">
+          <For each={items()}>
+            {(item) => (
+              <li class={item.done ? "completed" : ""}>
+                <input type="checkbox" checked={item.done} onChange={() => toggleTodo(item.id)} />
+                <span>{item.text}</span>
+                <button onClick={() => removeTodo(item.id)}>x</button>
+              </li>
+            )}
+          </For>
+        </ul>
+      </section>
+      <footer>
+        <span>{items().filter((i) => !i.done).length} items left</span>
+        <div class="filters">
+          <button onClick={() => setFilter("all")}>All</button>
+          <button onClick={() => setFilter("active")}>Active</button>
+          <button onClick={() => setFilter("done")}>Done</button>
+        </div>
+      </footer>
+    </div>
+  )
+}
+`
+
+function solidLarge(rows: number): string {
+  const lines = [
+    `import { createSignal } from "solid-js"`,
+    `const [data] = createSignal([])`,
+    `function DataGrid() {`,
+    `  return (`,
+    `    <div class="grid">`,
+    `      <table>`,
+    `        <thead><tr><th>ID</th><th>Name</th><th>Value</th><th>Actions</th></tr></thead>`,
+    `        <tbody>`,
+  ]
+  for (let i = 0; i < rows; i++) {
+    lines.push(`          <tr class={data()[${i}]?.selected ? "selected" : ""}>`)
+    lines.push(`            <td>{data()[${i}]?.id}</td>`)
+    lines.push(`            <td>{data()[${i}]?.name}</td>`)
+    lines.push(`            <td>{data()[${i}]?.value.toFixed(2)}</td>`)
+    lines.push(`            <td><button onClick={() => select(${i})}>Select</button></td>`)
+    lines.push(`          </tr>`)
+  }
+  lines.push(`        </tbody>`, `      </table>`, `    </div>`, `  )`, `}`)
+  return lines.join('\n')
+}
+
+const SVELTE_SMALL = `<script>
+  let count = $state(0)
+</script>
+
+<div class="counter">{count}</div>
+`
+
+const SVELTE_MEDIUM = `<script>
+  let items = $state([])
+  let filter = $state("all")
+</script>
+
+<div class="todo-app">
+  <header>
+    <h1>Todos</h1>
+    <input
+      type="text"
+      placeholder="What needs to be done?"
+      onkeydown={(e) => {
+        if (e.key === "Enter") addTodo(e.target.value)
+      }}
+    />
+  </header>
+  <section class="main">
+    <ul class="todo-list">
+      {#each items as item}
+        <li class={item.done ? "completed" : ""}>
+          <input type="checkbox" checked={item.done} onchange={() => toggleTodo(item.id)} />
+          <span>{item.text}</span>
+          <button onclick={() => removeTodo(item.id)}>x</button>
+        </li>
+      {/each}
+    </ul>
+  </section>
+  <footer>
+    <span>{items.filter((i) => !i.done).length} items left</span>
+    <div class="filters">
+      <button onclick={() => (filter = "all")}>All</button>
+      <button onclick={() => (filter = "active")}>Active</button>
+      <button onclick={() => (filter = "done")}>Done</button>
+    </div>
+  </footer>
+</div>
+`
+
+function svelteLarge(rows: number): string {
+  const lines = [
+    `<script>`,
+    `  let data = $state([])`,
+    `</script>`,
+    `<div class="grid">`,
+    `  <table>`,
+    `    <thead><tr><th>ID</th><th>Name</th><th>Value</th><th>Actions</th></tr></thead>`,
+    `    <tbody>`,
+  ]
+  for (let i = 0; i < rows; i++) {
+    lines.push(`      <tr class={data[${i}]?.selected ? "selected" : ""}>`)
+    lines.push(`        <td>{data[${i}]?.id}</td>`)
+    lines.push(`        <td>{data[${i}]?.name}</td>`)
+    lines.push(`        <td>{data[${i}]?.value.toFixed(2)}</td>`)
+    lines.push(`        <td><button onclick={() => select(${i})}>Select</button></td>`)
+    lines.push(`      </tr>`)
+  }
+  lines.push(`    </tbody>`, `  </table>`, `</div>`)
+  return lines.join('\n')
+}
+
+const VUE_SMALL = `<div class="counter">{{ count }}</div>`
+
+const VUE_MEDIUM = `<div class="todo-app">
+  <header>
+    <h1>Todos</h1>
+    <input
+      type="text"
+      placeholder="What needs to be done?"
+      @keydown="(e) => { if (e.key === 'Enter') addTodo(e.target.value) }"
+    />
+  </header>
+  <section class="main">
+    <ul class="todo-list">
+      <li v-for="item in items" :class="item.done ? 'completed' : ''">
+        <input type="checkbox" :checked="item.done" @change="toggleTodo(item.id)" />
+        <span>{{ item.text }}</span>
+        <button @click="removeTodo(item.id)">x</button>
+      </li>
+    </ul>
+  </section>
+  <footer>
+    <span>{{ items.filter((i) => !i.done).length }} items left</span>
+    <div class="filters">
+      <button @click="filter = 'all'">All</button>
+      <button @click="filter = 'active'">Active</button>
+      <button @click="filter = 'done'">Done</button>
+    </div>
+  </footer>
+</div>`
+
+function vueLarge(rows: number): string {
+  const lines = [
+    `<div class="grid">`,
+    `  <table>`,
+    `    <thead><tr><th>ID</th><th>Name</th><th>Value</th><th>Actions</th></tr></thead>`,
+    `    <tbody>`,
+  ]
+  for (let i = 0; i < rows; i++) {
+    lines.push(`      <tr :class="data[${i}]?.selected ? 'selected' : ''">`)
+    lines.push(`        <td>{{ data[${i}]?.id }}</td>`)
+    lines.push(`        <td>{{ data[${i}]?.name }}</td>`)
+    lines.push(`        <td>{{ data[${i}]?.value.toFixed(2) }}</td>`)
+    lines.push(`        <td><button @click="select(${i})">Select</button></td>`)
+    lines.push(`      </tr>`)
+  }
+  lines.push(`    </tbody>`, `  </table>`, `</div>`)
+  return lines.join('\n')
+}
+
+const REACT_SMALL = `
+import { useState } from "react"
+
+export function Counter() {
+  const [count] = useState(0)
+  return <div className="counter">{count}</div>
+}
+`
+
+const REACT_MEDIUM = `
+import { useState } from "react"
+
+export function TodoList() {
+  const [items] = useState([])
+  const [filter, setFilter] = useState("all")
+  return (
+    <div className="todo-app">
+      <header>
+        <h1>Todos</h1>
+        <input
+          type="text"
+          placeholder="What needs to be done?"
+          onKeyDown={(e) => {
+            if (e.key === "Enter") addTodo(e.target.value)
+          }}
+        />
+      </header>
+      <section className="main">
+        <ul className="todo-list">
+          {items.map((item) => (
+            <li key={item.id} className={item.done ? "completed" : ""}>
+              <input type="checkbox" checked={item.done} onChange={() => toggleTodo(item.id)} />
+              <span>{item.text}</span>
+              <button onClick={() => removeTodo(item.id)}>x</button>
+            </li>
+          ))}
+        </ul>
+      </section>
+      <footer>
+        <span>{items.filter((i) => !i.done).length} items left</span>
+        <div className="filters">
+          <button onClick={() => setFilter("all")}>All</button>
+          <button onClick={() => setFilter("active")}>Active</button>
+          <button onClick={() => setFilter("done")}>Done</button>
+        </div>
+      </footer>
+    </div>
+  )
+}
+`
+
+function reactLarge(rows: number): string {
+  const lines = [
+    `import { useState } from "react"`,
+    `export function DataGrid() {`,
+    `  const [data] = useState([])`,
+    `  return (`,
+    `    <div className="grid">`,
+    `      <table>`,
+    `        <thead><tr><th>ID</th><th>Name</th><th>Value</th><th>Actions</th></tr></thead>`,
+    `        <tbody>`,
+  ]
+  for (let i = 0; i < rows; i++) {
+    lines.push(`          <tr className={data[${i}]?.selected ? "selected" : ""}>`)
+    lines.push(`            <td>{data[${i}]?.id}</td>`)
+    lines.push(`            <td>{data[${i}]?.name}</td>`)
+    lines.push(`            <td>{data[${i}]?.value.toFixed(2)}</td>`)
+    lines.push(`            <td><button onClick={() => select(${i})}>Select</button></td>`)
+    lines.push(`          </tr>`)
+  }
+  lines.push(`        </tbody>`, `      </table>`, `    </div>`, `  )`, `}`)
+  return lines.join('\n')
+}
+
+// ─── Arms ────────────────────────────────────────────────────────────────────
+
+type Id =
+  | 'pyreon'
+  | 'pyreon-pass'
+  | 'solid'
+  | 'svelte'
+  | 'vue'
+  | 'react-compiler'
+  | 'oxc'
+  | 'swc'
+  | 'babel'
+  | 'esbuild'
+  | 'esbuild-floor'
+
+const ARMS: readonly Arm<Id>[] = [
+  { id: 'pyreon', label: 'Pyreon + OXC' },
+  { id: 'pyreon-pass', label: 'Pyreon pass only', ranking: false },
+  { id: 'solid', label: 'Solid (babel-preset-solid)', pkg: 'babel-preset-solid' },
+  { id: 'svelte', label: 'Svelte 5 compile', pkg: 'svelte' },
+  { id: 'vue', label: 'Vue compileTemplate', pkg: '@vue/compiler-sfc' },
+  { id: 'react-compiler', label: 'React Compiler + react-jsx', pkg: 'babel-plugin-react-compiler' },
+  { id: 'oxc', label: 'OXC JSX only (no reactivity)', pkg: 'oxc-transform', ranking: false },
+  { id: 'swc', label: 'SWC JSX (esnext)', pkg: '@swc/core', ranking: false },
+  { id: 'babel', label: 'Babel react-jsx', pkg: '@babel/core', ranking: false },
+  { id: 'esbuild', label: 'esbuild transformSync', pkg: 'esbuild', ranking: false },
+  { id: 'esbuild-floor', label: 'esbuild empty-input floor', pkg: 'esbuild', ranking: false },
+]
 
 const BABEL_OPTS: babel.InputOptions = {
   plugins: [[babelJsx, { runtime: 'automatic', importSource: '@pyreon/core' }]],
@@ -220,7 +480,20 @@ const BABEL_OPTS: babel.InputOptions = {
   configFile: false,
   babelrc: false,
 }
-
+const SOLID_OPTS: babel.InputOptions = {
+  presets: [[solidPreset, { generate: 'dom' }]],
+  parserOpts: { plugins: ['jsx'] },
+  filename: 'bench.jsx',
+  configFile: false,
+  babelrc: false,
+}
+const REACT_COMPILER_OPTS: babel.InputOptions = {
+  plugins: [reactCompiler, [babelJsx, { runtime: 'automatic' }]],
+  parserOpts: { plugins: ['jsx'] },
+  filename: 'bench.jsx',
+  configFile: false,
+  babelrc: false,
+}
 const SWC_OPTS = {
   jsc: {
     // Without a target SWC lowers to its default (ES5-era) output: a second,
@@ -231,67 +504,79 @@ const SWC_OPTS = {
   },
   filename: 'bench.tsx',
 }
-
 const OXC_OPTS = { jsx: { runtime: 'automatic', importSource: '@pyreon/core' } }
-
-// ─── Transform functions ─────────────────────────────────────────────────────
-
-function pyreonReactivePass(code: string): string {
-  return transformJSX(code, 'bench.tsx').code
-}
-
-function oxcJsxPass(code: string): string {
-  return oxc.transformSync('bench.tsx', code, OXC_OPTS).code
-}
-
-// ─── Benchmarks ──────────────────────────────────────────────────────────────
-
-function benchVitePipeline(code: string): BenchResult[] {
-  const results: BenchResult[] = []
-
-  // What React/Preact pay on Vite 8 — just OXC
-  results.push(bench('OXC only (React on Vite 8)', () => oxcJsxPass(code)))
-
-  // What Pyreon pays — reactive pass then OXC
-  results.push(
-    bench('Pyreon + OXC (Pyreon on Vite 8)', () => {
-      const reactiveCode = pyreonReactivePass(code)
-      oxcJsxPass(reactiveCode)
-    }),
-  )
-
-  // Just the reactive pass (to show the overhead)
-  results.push(bench('  └─ Pyreon reactive pass only', () => pyreonReactivePass(code)))
-
-  return results
-}
-
 const ESBUILD_OPTS = { loader: 'tsx', jsx: 'automatic', jsxImportSource: '@pyreon/core' } as const
 
-function esbuildPass(code: string): string {
-  return esbuild.transformSync(code, ESBUILD_OPTS).code
+const oxcPass = (code: string): string => oxc.transformSync('bench.tsx', code, OXC_OPTS).code
+const pyreonPass = (code: string): string => transformJSX(code, 'bench.tsx').code
+
+/** One input per dialect for each op. */
+interface Inputs {
+  pyreon: string
+  solid: string
+  svelte: string
+  vue: string
+  react: string
 }
 
-function swcPass(code: string): string {
-  return swcTransform(code, SWC_OPTS).code
+const INPUTS: Record<string, Inputs> = {
+  'Small (1 element)': { pyreon: SMALL, solid: SOLID_SMALL, svelte: SVELTE_SMALL, vue: VUE_SMALL, react: REACT_SMALL },
+  'Medium (todo app)': { pyreon: MEDIUM, solid: SOLID_MEDIUM, svelte: SVELTE_MEDIUM, vue: VUE_MEDIUM, react: REACT_MEDIUM },
+  'Large (10 rows)': { pyreon: LARGE_10, solid: solidLarge(10), svelte: svelteLarge(10), vue: vueLarge(10), react: reactLarge(10) },
+  'Large (50 rows)': { pyreon: LARGE_50, solid: solidLarge(50), svelte: svelteLarge(50), vue: vueLarge(50), react: reactLarge(50) },
+  'Large (100 rows)': {
+    pyreon: LARGE_100,
+    solid: solidLarge(100),
+    svelte: svelteLarge(100),
+    vue: vueLarge(100),
+    react: reactLarge(100),
+  },
 }
 
-function babelPass(code: string): string {
-  return babel.transformSync(code, BABEL_OPTS)?.code ?? ''
+/** The transform each arm runs on its own dialect's input; returns the emitted JavaScript. */
+function transformFor(id: Id, inp: Inputs): () => string {
+  switch (id) {
+    case 'pyreon':
+      return () => oxcPass(pyreonPass(inp.pyreon))
+    case 'pyreon-pass':
+      return () => pyreonPass(inp.pyreon)
+    case 'solid':
+      return () => babel.transformSync(inp.solid, SOLID_OPTS)?.code ?? ''
+    case 'svelte':
+      return () => svelteCompile(inp.svelte, { generate: 'client', filename: 'Bench.svelte' }).js.code
+    case 'vue':
+      return () => compileTemplate({ source: inp.vue, filename: 'Bench.vue', id: 'bench' }).code
+    case 'react-compiler':
+      return () => babel.transformSync(inp.react, REACT_COMPILER_OPTS)?.code ?? ''
+    case 'oxc':
+      return () => oxcPass(inp.pyreon)
+    case 'swc':
+      return () => swcTransform(inp.pyreon, SWC_OPTS).code
+    case 'babel':
+      return () => babel.transformSync(inp.pyreon, BABEL_OPTS)?.code ?? ''
+    case 'esbuild':
+      return () => esbuild.transformSync(inp.pyreon, ESBUILD_OPTS).code
+    case 'esbuild-floor':
+      return () => esbuild.transformSync('', ESBUILD_OPTS).code
+  }
 }
+
+let sink = 0
+
+// ─── Gates ───────────────────────────────────────────────────────────────────
 
 /**
- * Every reference transform must do the JSX transform and nothing else. The
+ * Every plain JSX transform must do the JSX transform and nothing else. The
  * probe uses syntax a downlevelling target rewrites; a transform whose output
  * lost it is doing extra work and its row would not be like for like.
  */
 function assertLikeForLike(): void {
   const probe = 'const f = async (x) => <div class={x?.a ?? "b"}>{[...x].map((y) => <i>{y}</i>)}</div>'
   const arms: [string, (code: string) => string][] = [
-    ['OXC', oxcJsxPass],
-    ['esbuild', esbuildPass],
-    ['SWC', swcPass],
-    ['Babel', babelPass],
+    ['OXC', oxcPass],
+    ['esbuild', (c) => esbuild.transformSync(c, ESBUILD_OPTS).code],
+    ['SWC', (c) => swcTransform(c, SWC_OPTS).code],
+    ['Babel', (c) => babel.transformSync(c, BABEL_OPTS)?.code ?? ''],
   ]
   for (const [name, run] of arms) {
     const out = run(probe)
@@ -309,91 +594,100 @@ function assertLikeForLike(): void {
     }
     if (out.includes('<div')) throw new Error(`[like-for-like] ${name} left JSX in its output`)
   }
-  console.log('✓ like-for-like gate passed — OXC, esbuild, SWC and Babel transform JSX and keep ESNext syntax')
 }
 
-/** esbuild's fixed cost per `transformSync` call: the sync channel to its Go service, plus per-call setup. */
-function esbuildFloor(): BenchResult {
-  return bench('  └─ empty-input floor (per call)', () => esbuildPass(''))
+/** Markers each component's output must carry: its class names and a bound expression. */
+const MARKERS: Record<string, string[]> = {
+  'Small (1 element)': ['counter', 'count'],
+  'Medium (todo app)': ['todo-app', 'completed', 'removeTodo', 'toggleTodo'],
+  'Large (10 rows)': ['grid', 'selected', 'toFixed', 'select('],
+  'Large (50 rows)': ['grid', 'selected', 'toFixed', 'select('],
+  'Large (100 rows)': ['grid', 'selected', 'toFixed', 'select('],
 }
 
-function minus(label: string, raw: BenchResult, floor: BenchResult): BenchResult {
-  const avgNs = raw.avgNs - floor.avgNs
-  // The floor is a separate window, so on a busy machine it can come out at or
-  // above the raw figure. A difference under a tenth of the floor is the two
-  // windows' noise, not esbuild's transform time: print no number for it.
-  if (avgNs < floor.avgNs / 10) return { label, avgNs: 0, opsPerSec: 0, unresolved: 'below the floor noise' }
-  return { label, avgNs, opsPerSec: Math.round(1e9 / avgNs) }
+/** The runtime import each reactive compiler's real output carries; absent means it did not compile the component. */
+const COMPILED_MARKER: Partial<Record<Id, string>> = {
+  solid: 'solid-js/web',
+  svelte: 'svelte/internal/client',
+  vue: 'function render',
+  'react-compiler': 'react/compiler-runtime',
 }
 
-function benchAlternatives(code: string): BenchResult[] {
-  const raw = bench('esbuild, raw transformSync', () => esbuildPass(code))
-  const floor = esbuildFloor()
-  return [
-    raw,
-    floor,
-    minus('  └─ esbuild minus the floor', raw, floor),
-    bench('SWC (target esnext)', () => swcPass(code)),
-    bench('Babel react-jsx (not babel-preset-solid)', () => babelPass(code)),
-  ]
-}
-
-// ─── Input stats ─────────────────────────────────────────────────────────────
-
-function printStats() {
-  console.log('\n── Input Sizes ────────────────────────────────────────────────────')
-  const inputs = [
-    ['small', SMALL],
-    ['medium (todo)', MEDIUM],
-    ['large (10 rows)', LARGE_10],
-    ['large (50 rows)', LARGE_50],
-    ['large (100 rows)', LARGE_100],
-  ] as const
-  console.log(`${'input'.padEnd(24)}${'lines'.padStart(8)}${'bytes'.padStart(10)}`)
-  console.log('-'.repeat(42))
-  for (const [name, code] of inputs) {
-    const lines = code.split('\n').length
-    const bytes = new TextEncoder().encode(code).length
-    console.log(
-      `${name.padEnd(24)}${lines.toString().padStart(8)}${bytes.toLocaleString().padStart(10)}`,
-    )
+/**
+ * Every arm's output for every input must parse as a JavaScript module and carry the component's markers. A compiler
+ * that dropped part of the component, or failed and returned an empty string, fails here before any timing.
+ */
+function assertOutputs(): void {
+  for (const [op, inp] of Object.entries(INPUTS)) {
+    const vueErrors = compileTemplate({ source: inp.vue, filename: 'Bench.vue', id: 'bench' }).errors
+    if (vueErrors.length > 0) throw new Error(`[correctness] Vue compileTemplate on "${op}": ${String(vueErrors[0])}`)
+    for (const arm of ARMS) {
+      if (arm.id === 'esbuild-floor') continue
+      const out = transformFor(arm.id, inp)()
+      const parsed = parseSync('out.js', out, { sourceType: 'module' })
+      if (parsed.errors.length > 0) {
+        throw new Error(`[correctness] ${arm.label} on "${op}": output does not parse: ${parsed.errors[0]?.message}`)
+      }
+      for (const m of MARKERS[op] ?? []) {
+        if (!out.includes(m)) throw new Error(`[correctness] ${arm.label} on "${op}": output lacks "${m}"`)
+      }
+      // A reactive compiler that bails out silently (React Compiler skips a component it cannot prove safe and
+      // returns the plain JSX transform) would be timed doing less than its job. Each must show its own runtime.
+      const compiled = COMPILED_MARKER[arm.id]
+      if (compiled !== undefined && !out.includes(compiled)) {
+        throw new Error(
+          `[correctness] ${arm.label} on "${op}": output lacks "${compiled}", so the compiler did not compile this component (bail-out or wrong mode)`,
+        )
+      }
+      if (arm.id === 'oxc' || arm.id === 'swc' || arm.id === 'babel' || arm.id === 'esbuild') {
+        if (out.includes('<div')) throw new Error(`[correctness] ${arm.label} on "${op}": JSX left in the output`)
+      }
+    }
   }
 }
 
 // ─── Run ─────────────────────────────────────────────────────────────────────
 
-assertLikeForLike()
-console.log()
-console.log('Compiler Benchmark — Vite 8 Pipeline')
-console.log(`${'='.repeat(72)}`)
-console.log()
-console.log('Pipeline: Pyreon plugin (enforce: pre) → OXC (Vite built-in)')
-console.log('React/Preact on Vite 8 = OXC only (no reactive pass)')
-console.log('Pyreon on Vite 8 = Pyreon reactive pass + OXC JSX transform')
-
-printStats()
-
-const sizes = [
-  ['Small (1 element)', SMALL],
-  ['Medium (todo app)', MEDIUM],
-  ['Large (10 rows)', LARGE_10],
-  ['Large (50 rows)', LARGE_50],
-  ['Large (100 rows)', LARGE_100],
-] as const
-
-// Vite 8 pipeline comparison
-console.log('\n\n▸ Vite 8 Pipeline (Pyreon vs React/Preact)')
-console.log('─'.repeat(72))
-for (const [label, code] of sizes) {
-  printTable(label, benchVitePipeline(code))
+const ITERS: Record<string, number> = {
+  'Small (1 element)': 2_000,
+  'Medium (todo app)': 400,
+  'Large (10 rows)': 300,
+  'Large (50 rows)': 80,
+  'Large (100 rows)': 40,
 }
 
-// Other bundler transforms for reference
-console.log('\n\n▸ Other Bundler Transforms (reference, not a ranking: none does a reactive pass)')
-console.log('  esbuild is shown raw, as its per-call floor, and as raw minus the floor; read the last beside the in-process rows.')
-console.log('─'.repeat(72))
-for (const [label, code] of sizes) {
-  printTable(label, benchAlternatives(code))
-}
+const backend = loadNativeBinding(new URL('../../../packages/core/compiler/src/jsx.ts', import.meta.url).href)
+  ? 'native (Rust, napi-rs)'
+  : 'JS fallback (no native binary found: NOT the backend users get)'
 
-console.log()
+await runRivalBench<Id>({
+  title: `Compiler: Pyreon (backend: ${backend}) vs reactive compilers (own dialects) and plain JSX transforms`,
+  pyreon: 'pyreon',
+  arms: ARMS,
+  sink: () => sink,
+  unit: 'ns per file',
+  ops: Object.fromEntries(
+    Object.entries(INPUTS).map(([op, inp]) => [
+      op,
+      {
+        note: `input bytes — Pyreon/JSX ${inp.pyreon.length}, Solid ${inp.solid.length}, Svelte ${inp.svelte.length}, Vue template ${inp.vue.length}, React ${inp.react.length}`,
+        iters: ITERS[op] ?? 100,
+        warmup: Math.max(20, Math.round((ITERS[op] ?? 100) / 4)),
+        make: (id: Id) => {
+          const run = transformFor(id, inp)
+          return () => {
+            sink = (sink + run().length) | 0
+          }
+        },
+      },
+    ]),
+  ),
+  gate: () => {
+    assertLikeForLike()
+    assertOutputs()
+  },
+  footnotes: [
+    'INPUTS DIFFER BY DIALECT: the reactive peers each compile the same component written in their own dialect (sources in the file). Plain JSX transforms (non-ranking) compile the Pyreon input and do no reactive analysis.',
+    'Vue compiles the template only; Svelte compiles the whole component; Solid and React Compiler run on Babel (JavaScript), Pyreon on its Rust backend. esbuild pays a per-call channel to its Go service: read the esbuild row minus its empty-input floor beside the in-process rows.',
+  ],
+})
