@@ -302,5 +302,6 @@ export function isTransportFailure(error: unknown): boolean {
   if (e.name === 'TypeError' || e.name === 'FetchError' || e.name === 'NetworkError') return true
   if (typeof e.code === 'string' && (NODE_NETWORK_CODES.has(e.code) || e.code.startsWith('UND_ERR_'))) return true
   if (typeof DOMException === 'function' && error instanceof DOMException) return !isAbortError(error)
+
   return isBareError(error)
 }
