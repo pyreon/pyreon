@@ -223,7 +223,7 @@ const TransitionRenderer = (props: TransitionRendererProps): VNode | null => {
           props.config.tag,
           // Descriptor-preserving merge — reactive HTML attrs keep their
           // getters; ref wins last. `{ ...props.htmlProps }` would freeze them.
-          mergeProps(props.htmlProps, decoratedProps(props.htmlProps, {}, mergedRef, true)),
+          mergeProps(props.htmlProps, decoratedProps(props.htmlProps, {}, mergedRef)),
           props.children,
         )}
       </Show>
@@ -253,7 +253,7 @@ const TransitionRenderer = (props: TransitionRendererProps): VNode | null => {
   // VISIBLE → flash-on-hydration.
   const hiddenClass = props.config.leaveTo ?? props.config.enterFrom
   const hiddenStyle = props.config.leaveToStyle ?? props.config.enterStyle
-  const extra = decoratedProps(props.htmlProps, { class: hiddenClass, style: hiddenStyle }, mergedRef, true)
+  const extra = decoratedProps(props.htmlProps, { class: hiddenClass, style: hiddenStyle }, mergedRef)
 
   return h(props.config.tag, mergeProps(props.htmlProps, extra), props.children)
 }

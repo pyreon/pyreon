@@ -5,8 +5,8 @@ import { readLive, resolveLive } from '../live-prop'
 import type { TransitionCallbacks, TransitionStage } from '../types'
 import useAnimationEnd from '../useAnimationEnd'
 import { useReducedMotion } from '../useReducedMotion'
-import { consumerRef, mergeRefs, mergeStyles } from '../utils'
-import { decorationStyle, liveDecorationRef } from '../live-decoration'
+import { consumerRef, mergeRefs } from '../utils'
+import { decoratedProps } from '../live-decoration'
 import type { KineticConfig } from './types'
 
 type CollapseRendererProps = {
@@ -194,16 +194,17 @@ const CollapseRenderer = ({
   // one-shot at entered (height:auto) / hidden (height:0px). Split across
   // lines so a single `/* v8 ignore next */` targets ONLY the unreachable
   // tail, leaving the two SSR-covered `?` arms measured.
-  // The user's style as it is now (an accessor called, CSS text kept);
-  // `liveDecorationRef` below applies its later changes (#5197).
-  const wrapperStyle = mergeStyles(decorationStyle(htmlProps), {
+  // Merged into the user's style by `decoratedProps` below, which keeps that
+  // style live (#5197).
+  const collapseStyle = {
     ...(stage() !== 'entered' ? { overflow: 'hidden' } : {}),
     ...(stage() === 'hidden'
       ? { height: '0px' }
       : stage() === 'entered'
         ? { height: 'auto' }
         : /* v8 ignore next */ {}),
-  })
+  }
+
 
   // Initially-visible Collapses keep the original Show-gated inner content,
   // preserving the runtime-unmount semantic that frees the inner subtree
@@ -241,25 +242,24 @@ const CollapseRenderer = ({
   // mergeProps (descriptor-preserving) instead of `{ ...htmlProps }` —
   // every non-style HTML attr keeps its reactive getter; ref + the
   // collapse-controlled style come last so they win (mergeProps is
-  // last-source-wins). `wrapperStyle` seeds the first render with the
-  // user's style plus the collapse's height/overflow; later changes to the
-  // user's style are applied per declaration by `liveDecorationRef`, which
-  // never rewrites the height/overflow the animation writes.
+  // last-source-wins). `decoratedProps` seeds the first render with the
+  // user's style plus the collapse's height/overflow and applies later
+  // changes to the user's style per declaration, never touching the
+  // height/overflow/transition the animation writes (their values are not
+  // the user's; see live-track.ts).
   //
   // The internal ref winning would drop the consumer's own `ref`, so it is
   // merged in — `wrapperRef` stays an OBJECT for `useAnimationEnd`.
   return h(
     config.tag,
-    mergeProps(htmlProps, {
-      ref: mergeRefs<HTMLElement>(
-        wrapperRef,
-        consumerRef<HTMLElement>(htmlProps),
-        // The animation owns height, overflow and transition: the user's live
-        // style never overwrites them, as when it was read once.
-        liveDecorationRef(htmlProps, ['style'], { style: { height: '', overflow: '', transition: '' } }),
+    mergeProps(
+      htmlProps,
+      decoratedProps(
+        htmlProps,
+        { style: collapseStyle },
+        mergeRefs<HTMLElement>(wrapperRef, consumerRef<HTMLElement>(htmlProps)),
       ),
-      style: wrapperStyle,
-    }),
+    ),
     innerContent,
   )
 }

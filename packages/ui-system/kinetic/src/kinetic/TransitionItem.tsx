@@ -237,7 +237,7 @@ const TransitionItem = (props: TransitionItemProps): VNode | null => {
               })
         }
       >
-        {cloneVNode(child, decoratedProps((child?.props ?? {}) as object, {}, mergedRef, typeof child?.type === 'string'))}
+        {cloneVNode(child, decoratedProps((child?.props ?? {}) as object, {}, mergedRef, child?.type))}
       </Show>
     )
   }
@@ -255,7 +255,7 @@ const TransitionItem = (props: TransitionItemProps): VNode | null => {
   const hiddenClass = props.leaveTo ?? props.enterFrom
   const hiddenStyle = props.leaveToStyle ?? props.enterStyle
   const childProps = (child?.props ?? {}) as Record<string, unknown>
-  const extra = decoratedProps(childProps, { class: hiddenClass, style: hiddenStyle }, mergedRef, typeof child?.type === 'string')
+  const extra = decoratedProps(childProps, { class: hiddenClass, style: hiddenStyle }, mergedRef, child?.type)
 
   return cloneVNode(child, extra)
 }

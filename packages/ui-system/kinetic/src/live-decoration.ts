@@ -1,9 +1,8 @@
 import type { ClassValue } from '@pyreon/core'
-import { cx, toKebabCase } from '@pyreon/core'
+import { cx } from '@pyreon/core'
 import { isDynamicProp, readLiveValue } from './live-prop'
 import type { CSSProperties } from './types'
-import type { Layers } from './utils'
-import { consumerRef, layers, mergeRefs, mergeStyles } from './utils'
+import { layers, mergeRefs, mergeStyles } from './utils'
 
 /**
  * The user's `class` / `style` where kinetic merges its own into them (#5197).
@@ -16,7 +15,7 @@ import { consumerRef, layers, mergeRefs, mergeStyles } from './utils'
  *
  * The first render takes the user's value as it is now (`decorationClass` / `decorationStyle`), so
  * the server and the first client paint agree. Later changes are applied by
- * `liveDecorationRef`, which diffs only the USER's class tokens and style
+ * the ref `decoratedProps` adds (the diff in `live-track.ts`), which diffs only the USER's class tokens and style
  * declarations on the element. It never rewrites the whole attribute, because
  * kinetic adds and removes its own phase classes and styles on the same
  * element imperatively, and a rewrite would wipe them: an element hidden by its
@@ -33,108 +32,65 @@ export const decorationClass = (holder: object): ClassValue =>
 export const decorationStyle = (holder: object): CSSProperties | string | undefined =>
   readLiveValue<CSSProperties | string>(holder, 'style')
 
-/** Class tokens of a class value. */
-export const classTokens = (value: unknown): string[] => cx(value as ClassValue).split(/\s+/).filter(Boolean)
-
-let tracker: Promise<typeof import('./live-track')> | undefined
 /**
  * The diff that applies the user's later changes. It is loaded on first use,
  * so an app whose kinetic class and style are never functions does not ship
  * it. Exported for tests, which await it before changing a signal.
  */
-export const loadTracker = (): Promise<typeof import('./live-track')> => (tracker ??= import('./live-track'))
-
-/**
- * A ref that keeps the holder's `class` / `style` (the given keys) live on the
- * element it receives, or `undefined` when none of them can change: a static
- * value costs nothing.
- *
- * `added` is what kinetic merged into the first render: its class tokens and
- * the style properties it owns. On attach the element's two owners are
- * recorded (`layers`): the user's class tokens now, and kinetic's. From then on
- * kinetic's own add/remove/assign and the user's diff each keep what the other
- * still holds, and a style property kinetic has written keeps kinetic's value.
- *
- * The baseline for the diff is the value when the element attaches, which is
- * the value the first render wrote, so a change made before the diff module
- * has loaded is applied once it has. A detach stops the tracker; a remounted
- * element gets a fresh one.
- */
-export const liveDecorationRef = (
-  holder: object,
-  keys: readonly DecorationKey[],
-  added: { readonly class?: string | undefined; readonly style?: CSSProperties | undefined } = {},
-): ((el: HTMLElement | null) => void) | undefined => {
-  const live = keys.filter((key) => isDynamicProp(holder, key))
-  if (live.length === 0) return undefined
-  let stop = (): void => {}
-
-  return (el) => {
-    stop()
-    if (!el) return
-    const layer: Layers = {
-      user: new Set(live.includes('class') ? classTokens(decorationClass(holder)) : []),
-      kin: new Set(classTokens(added.class)),
-      owned: new Set(Object.keys(added.style ?? {}).map(toKebabCase)),
-    }
-    const baseline = { class: decorationClass(holder), style: decorationStyle(holder) }
-    let stops: Array<() => void> | undefined
-    layers.set(el, layer)
-    stop = () => {
-      stops ??= []
-      for (const s of stops) s()
-      if (layers.get(el) === layer) layers.delete(el)
-    }
-    void loadTracker().then((m) => {
-      stops ??= live.map((key) => m.trackKey(el, holder, key, layer, baseline[key]))
-    })
-  }
-}
-
-/**
- * The extra props that add kinetic's `style` to a child it clones (the stagger
- * variables), keeping the child's own style live. The child's own `ref` is
- * still called: it is read when the element attaches, as `consumerRef` does.
- */
-export const withAddedStyle = (
-  props: Record<string, unknown>,
-  added: CSSProperties,
-): Record<string, unknown> => {
-  const extra: Record<string, unknown> = { style: mergeStyles(decorationStyle(props), added) }
-  const live = liveDecorationRef(props, ['style'], { style: added })
-  if (live) extra.ref = mergeRefs(consumerRef<HTMLElement>(props), live)
-
-  return extra
-}
+export const loadTracker = (): Promise<typeof import('./live-track')> => import('./live-track')
 
 /**
  * The props kinetic renders its element with: the user's class and style (as
- * they are now) merged with kinetic's hidden state, plus `ref` with the live
- * tracker merged in. A key is taken over when kinetic adds to it, or, on a DOM
- * element (`element`), when the user's value can change: the renderer would
- * otherwise rewrite the whole attribute on each change and wipe the phase
- * classes and styles kinetic sets mid-animation. Any other key flows through
- * untouched and stays live the ordinary way; a component child keeps its own
- * accessor, since kinetic cannot know where it puts it.
+ * they are now) merged with kinetic's own (`added`: the hidden state, the
+ * stagger variables, the collapse height), plus `ref` with the live tracker
+ * merged in.
+ *
+ * A key is taken over when kinetic adds to it, or, on a DOM element (`type` is
+ * a tag name), when the user's value can change: the renderer would otherwise
+ * rewrite the whole attribute on each change and wipe the phase classes and
+ * styles kinetic sets mid-animation. Any other key flows through untouched and
+ * stays live the ordinary way; a component child keeps its own accessor, since
+ * kinetic cannot know where it puts it.
+ *
+ * A taken-over key whose value can change is followed by the tracker in
+ * `live-track.ts`, loaded on attach. Its baseline is the user's value at
+ * attach, which is what the first render wrote, so a change made before the
+ * module has loaded is applied once it has. A detach stops it; a remounted
+ * element gets a fresh one. A static value costs no ref and no module load.
  */
 export const decoratedProps = (
   holder: object,
-  hidden: { readonly class?: string | undefined; readonly style?: CSSProperties | undefined },
+  added: { readonly class?: string | undefined; readonly style?: CSSProperties | undefined },
   ref: (el: HTMLElement | null) => void,
-  element: boolean,
+  type: unknown = '',
 ): Record<string, unknown> => {
-  const extra: Record<string, unknown> = {}
-  const keys: DecorationKey[] = []
+  const extra: Record<string, unknown> = { ref }
+  const live: DecorationKey[] = []
   for (const key of ['class', 'style'] as const) {
-    if (!hidden[key] && !(element && isDynamicProp(holder, key))) continue
+    const dynamic = isDynamicProp(holder, key)
+    if (!added[key] && !(dynamic && typeof type === 'string')) continue
     extra[key] =
       key === 'class'
-        ? cx([decorationClass(holder), hidden.class])
-        : mergeStyles(decorationStyle(holder), hidden.style)
-    keys.push(key)
+        ? cx([decorationClass(holder), added.class])
+        : mergeStyles(decorationStyle(holder), added.style)
+    if (dynamic) live.push(key)
   }
-  const live = liveDecorationRef(holder, keys, hidden)
-  extra.ref = live ? mergeRefs(ref, live) : ref
+  if (live.length === 0) return extra
+  let stop: (() => void) | undefined
+  extra.ref = mergeRefs(ref, (el: HTMLElement | null) => {
+    stop?.()
+    if (!el) return
+    const baseline = live.map((key) => readLiveValue(holder, key))
+    // 0 once stopped; the tracker's own stop once it runs.
+    let off: (() => void) | 0 | undefined
+    stop = () => {
+      if (off) off()
+      off = 0
+    }
+    void loadTracker().then((m) => {
+      if (off !== 0) off = m.attach(el, holder, live, baseline, added.class, layers)
+    })
+  })
 
   return extra
 }

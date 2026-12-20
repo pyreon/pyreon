@@ -5,8 +5,8 @@ import { showAccessorFrom } from './show-accessor'
 import Transition from './Transition'
 import type { CSSProperties, StaggerProps, TransitionCallbacks } from './types'
 import { childProps, flattenChildren } from './child-shape'
-import { cloneVNode } from './utils'
-import { withAddedStyle } from './live-decoration'
+import { cloneVNode, consumerRef } from './utils'
+import { decoratedProps } from './live-decoration'
 
 const Stagger = (props: StaggerProps): VNode | null => {
   const [own, transitionProps] = splitProps(props, [
@@ -83,17 +83,24 @@ const Stagger = (props: StaggerProps): VNode | null => {
           }),
           cloneVNode(
               child as VNode,
-              withAddedStyle(childProps(child), {
-                '--stagger-index': index,
-                '--stagger-interval': `${interval}ms`,
-                // Stable delay sources — survive the `transition` shorthand
-                // reset AND the `transition=''` reset at 'entered'; kinetic's
-                // `setTransition` restores `transition-delay` from `--kinetic-delay`
-                // on enter and `--kinetic-leave-delay` on leave (see utils.ts).
-                '--kinetic-delay': `${enterDelay}ms`,
-                '--kinetic-leave-delay': `${leaveDelay}ms`,
-                transitionDelay: `${enterDelay}ms`,
-            } as CSSProperties),
+              decoratedProps(
+                childProps(child),
+                {
+                  style: {
+                    '--stagger-index': index,
+                    '--stagger-interval': `${interval}ms`,
+                    // Stable delay sources — survive the `transition` shorthand
+                    // reset AND the `transition=''` reset at 'entered'; kinetic's
+                    // `setTransition` restores `transition-delay` from `--kinetic-delay`
+                    // on enter and `--kinetic-leave-delay` on leave (see utils.ts).
+                    '--kinetic-delay': `${enterDelay}ms`,
+                    '--kinetic-leave-delay': `${leaveDelay}ms`,
+                    transitionDelay: `${enterDelay}ms`,
+                  } as CSSProperties,
+                },
+                consumerRef<HTMLElement>(childProps(child)),
+                (child as VNode).type,
+              ),
           ),
         )
       })}

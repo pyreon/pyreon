@@ -300,7 +300,7 @@ const Transition = (props: TransitionProps): VNode | null => {
         // would exist forever to recompute a constant.
         fallback={unmountCanChange ? hiddenFallback : hiddenFallback()}
       >
-        {cloneVNode(child, decoratedProps(childProps, {}, mergedRef, typeof child.type === 'string'))}
+        {cloneVNode(child, decoratedProps(childProps, {}, mergedRef, child.type))}
       </Show>
     )
   }
@@ -353,7 +353,7 @@ const Transition = (props: TransitionProps): VNode | null => {
   // kind from before this PR: keys present in the baked style and absent from
   // the live `enterStyle`/`enterToStyle` persist.
   bakedHiddenClass = hiddenClass
-  const extra = decoratedProps(childProps, { class: hiddenClass, style: hiddenStyle }, mergedRef, typeof child.type === 'string')
+  const extra = decoratedProps(childProps, { class: hiddenClass, style: hiddenStyle }, mergedRef, child.type)
 
   return cloneVNode(child, extra)
 }
