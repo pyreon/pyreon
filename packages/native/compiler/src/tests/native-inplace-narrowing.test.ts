@@ -127,6 +127,11 @@ const NARROWING: readonly Cell[] = [
     warnedOn: ['swift', 'kotlin'],
     warned: 'is tested for presence and then read again after `clear`, which may change it',
   }),
+  // A call through a callee that is not a plain name (`fs[0]()`) may run a writer: refused, named.
+  cell('c_nw_computed_callee', "function r5078cc(v0: number | undefined, mode: number): string { let v = v0; const clearT = (): boolean => { v = undefined; return true }; const fs = [clearT]; return String(v !== undefined && fs[0]!() && (v ?? -1) > 1) + String(mode) }\nexport function CASE(): string { return r5078cc(5, 1) }", {
+    warnedOn: ['swift', 'kotlin'],
+    warned: 'is tested for presence and then read again after `fs[0]()`, which may change it',
+  }),
   // A call inside a template literal is a writer too (the walk visits every expression kind).
   cell('c_nw_template_writer', "let n5078t: string | undefined = 'abc'\nfunction drop5078t(): string { n5078t = undefined; return '' }\nfunction tp5078t(): boolean { return n5078t !== undefined && `${drop5078t()}`.length === 0 && n5078t === undefined }\nexport function CASE(): string { n5078t = 'abc'; return String(tp5078t()) }", {
     warnedOn: ['swift', 'kotlin'],
@@ -306,7 +311,20 @@ export function App() {
   const long = () => sel() !== undefined && log.set('x') === undefined && sel()!.name.length > 0
   return <Text>{String(long())}</Text>
 }`
+  const SIGNAL_CALLEE = `
+import { signal } from '@pyreon/reactivity'
+import { Text } from '@pyreon/primitives'
+type It5078k = { name: string }
+export function App() {
+  const sel = signal<It5078k | undefined>({ name: 'a' })
+  const keep = [(): boolean => { sel.set(undefined); return true }]
+  const label = () => (sel() !== undefined && keep[0]!() ? sel()?.name ?? 'gone' : 'none')
+  return <Text>{label()}</Text>
+}`
   for (const target of ['swift', 'kotlin'] as const) {
+    it(`${target}: a call through a computed callee (\`keep[0]!()\`) on a signal subject keeps main's live read`, () => {
+      expect(transform(SIGNAL_CALLEE, { target }).code).not.toMatch(/\.map \{ sel in|when \(val sel = sel\)/)
+    })
     it(`${target}: a closure in the narrowed branch, or a method call on a signal subject, keeps main's form`, () => {
       // The condition alone may narrow (`v.map { v in v > 0 } ?? false`); the closure must stay outside the binding.
       expect(emitCorpus(CLOSURE, target).code).not.toMatch(/(\.map \{ v in|when \(val v = v\) \{)[^}]*v \* 2/)

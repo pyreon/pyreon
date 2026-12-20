@@ -610,8 +610,19 @@ function bindingWouldGoStale(read: ExprIR, subject: ExprIR, ctx: InferenceCtx, s
 
     return true
   }
+  if (!closureReadsSubject(read, subject)) return false
+  stale?.(closureNarrowingWarning(describeSubject(subject)))
 
-  return closureReadsSubject(read, subject)
+  return true
+}
+
+/** `v !== undefined && xs.some((x) => x > v)`: a closure reads the value later, so it is not narrowed, and named. */
+export function closureNarrowingWarning(subject: string): string {
+  return (
+    `\`${subject}\` is tested for presence and then read inside a closure, which may run after a write a binding taken ` +
+    `at the test would not see, so PMTC does not narrow it here and the read stays optional (Swift does not build it; ` +
+    `Kotlin builds it only for a stable local). Read \`${subject}\` into a local before the closure and test that.`
+  )
 }
 
 export function narrowingLogical(
@@ -708,12 +719,11 @@ function possibleWriter(e: ExprIR, subject: ExprIR, ctx: InferenceCtx): string |
   const order: ExprIR[] = []
   walkExpr(e, (n) => order.push(n))
   const readAfter = (from: number): boolean => order.slice(from).some((n) => samePath(n, subject))
-  const reactive = reactiveSubject(subject, ctx)
   for (let i = 0; i < order.length; i++) {
     const n = order[i]!
     let size = 0
     walkExpr(n, () => size++)
-    const writer = writerName(n, ctx) ?? functionReference(n, ctx) ?? (reactive ? reactiveWriter(n, subject) : undefined)
+    const writer = writerName(n, ctx) ?? functionReference(n, ctx) ?? opaqueCallWriter(n, ctx)
     if (writer !== undefined && readAfter(i + size)) return writer
   }
 
@@ -783,21 +793,43 @@ function functionReference(n: ExprIR, ctx: InferenceCtx): string | undefined {
   return undefined
 }
 
-/** A signal, computed or service subject (`sel()`, `sel()?.name`, `store.items`): any function may write it. */
-function reactiveSubject(subject: ExprIR, ctx: InferenceCtx): boolean {
-  let x = unparen(subject)
-  while (x.kind === 'member') x = unparen(x.object)
-  if (x.kind === 'call' && x.callee.kind === 'identifier') return isReactiveRead(x.callee.name, ctx)
+/** Global namespaces whose functions only compute (`Math.max(…)`, `JSON.stringify(…)`, `Array.isArray(…)`). */
+const PURE_NAMESPACES: ReadonlySet<string> = new Set(['Math', 'Number', 'String', 'JSON', 'Object', 'Array', 'Date'])
 
-  return x.kind === 'identifier' && ctx.services.has(x.name) && !ctx.locals.has(x.name)
+/** Array methods that leave their receiver unchanged (a callback they run is walked on its own). */
+const NON_MUTATING_ARRAY_METHODS: ReadonlySet<string> = new Set([
+  'at', 'concat', 'entries', 'every', 'filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'flat', 'flatMap',
+  'forEach', 'includes', 'indexOf', 'join', 'keys', 'lastIndexOf', 'map', 'reduce', 'reduceRight', 'slice', 'some',
+  'toReversed', 'toSorted', 'toSpliced', 'toString', 'values', 'with',
+])
+
+/**
+ * Any call whose callee is not a plain name, unless it is proven to only compute: a method of a string, number or
+ * boolean value, a non-mutating array method, a `Map` / `Set` read (`get`, `has`), or a pure global namespace. Every
+ * other callee (`fs[0]()`, `(c ? a : b)()`, `obj.f()`, `f()()`, `sel.set(…)`, `store.reset()`) may run code that
+ * assigns the subject, so it declines the narrowing: refused unless proven safe, not a list of shapes to refuse.
+ * A plain-name callee is `writerName`'s.
+ */
+function opaqueCallWriter(n: ExprIR, ctx: InferenceCtx): string | undefined {
+  if (n.kind !== 'call') return undefined
+  const callee = unparen(n.callee)
+  if (callee.kind === 'identifier') return undefined
+  if (callee.kind === 'member' && typeof callee.property === 'string' && pureMethod(callee.object, callee.property, ctx)) {
+    return undefined
+  }
+
+  return `${describeSubject(callee)}()`
 }
 
-/** For a reactive subject, any method call that does not work on the subject's own value (`sel.set(…)`, `store.reset()`). */
-function reactiveWriter(n: ExprIR, subject: ExprIR): string | undefined {
-  if (n.kind !== 'call' || n.callee.kind !== 'member') return undefined
-  if (readsSubject(n.callee.object, subject)) return undefined
+function pureMethod(receiver: ExprIR, method: string, ctx: InferenceCtx): boolean {
+  const r = unparen(receiver)
+  if (r.kind === 'identifier' && PURE_NAMESPACES.has(r.name) && !ctx.locals.has(r.name)) return true
+  const t = unwrapOptionalType(inferType(r, ctx))
+  if (t.kind === 'string' || t.kind === 'number' || t.kind === 'boolean') return true
+  if (t.kind === 'array') return NON_MUTATING_ARRAY_METHODS.has(method)
+  if (t.kind === 'map' || t.kind === 'set') return method === 'get' || method === 'has'
 
-  return `${describeSubject(n.callee.object)}.${String(n.callee.property)}()`
+  return false
 }
 
 /** Whether a closure in `e` reads `subject`: it runs later, when a write may have changed the value. */
@@ -816,6 +848,8 @@ function describeSubject(e: ExprIR): string {
   if (x.kind === 'identifier') return x.name
   if (x.kind === 'call') return `${describeSubject(x.callee)}()`
   if (x.kind === 'member') return `${describeSubject(x.object)}${x.optional === true ? '?.' : '.'}${x.property}`
+  if (x.kind === 'index') return `${describeSubject(x.object)}[${x.index.kind === 'literal' ? String(x.index.value) : '…'}]`
+  if (x.kind === 'unary' && x.op === 'non-null') return describeSubject(x.argument)
 
   return '…'
 }
