@@ -8,6 +8,7 @@
 // Type inference is deliberately naive — numeric assumption for
 // computed properties. Phase 1 grows a real inference pass.
 
+import { computedTypeOf, swiftAnnotationIsUntyped, untypedComputedWarning } from './computed-type'
 import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
 import { unloweredSignalMethodWarning } from './signal-object-methods'
 import { bitwiseHelper, integerOpHelper, isNumericConstant } from './integer-arithmetic'
@@ -1464,6 +1465,16 @@ export function _peekSwiftEmitWarnings(): string[] {
   return [..._emitWarnings]
 }
 
+/** A computed property's Swift type text, warned when it still contains `Any` (#5212). */
+function untypedComputedCheck(d: { name: string; type?: TypeIR | undefined }, annotation: string): string {
+  if (swiftAnnotationIsUntyped(annotation)) {
+    const w = untypedComputedWarning(d.name, d.type, annotation)
+    if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+  }
+
+  return annotation
+}
+
 /** Internal: called by walled-tag emit to record a silent-drop. */
 export function _pushSwiftEmitWarning(msg: string): void {
   _emitWarnings.push(msg)
@@ -1950,13 +1961,13 @@ function emitSwiftModuleState(state: DeclIR[]): string {
       const t = d.type.kind === 'unknown' ? inferType(d.initial, _activeInferCtx) : d.type
       lines.push(`    var ${swiftIdent(d.name)}: ${swiftType(t)} = ${init}`)
     } else if (d.kind === 'computed' && d.expr !== undefined) {
-      const t = inferType(d.expr, _activeInferCtx)
+      const t = computedTypeOf(d.type, inferType(d.expr, _activeInferCtx))
       const value = emitSwiftExpr(d.expr, 0)
       // An object-literal value (`computed(() => ({ v: base(), w: 2 }))`) has no named type to infer: annotate the
       // struct its value emit used, as a component computed does. `Any` (or a tuple) failed the first field read.
       const annotated =
         t.kind === 'unknown' || isInlineObjectAnnotation(t) ? annotateComputedLiteral(d.name, d.expr, _activeInferCtx) : null
-      lines.push(`    var ${swiftIdent(d.name)}: ${annotated ?? swiftType(t)} { ${value} }`)
+      lines.push(`    var ${swiftIdent(d.name)}: ${untypedComputedCheck(d, annotated ?? swiftType(t))} { ${value} }`)
     }
   }
   lines.push('    private init() {}', '}')
@@ -3470,7 +3481,7 @@ function emitSwiftDecl(
         ? annotateComputedLiteral(d.name, last.expr, inferCtx)
         : null
 
-    return [`private var ${swiftIdent(d.name)}: ${annotated ?? swiftReturnType} {`, bodyLines, `  }`].join('\n')
+    return [`private var ${swiftIdent(d.name)}: ${untypedComputedCheck(d, annotated ?? swiftReturnType)} {`, bodyLines, `  }`].join('\n')
   }
   // Legacy single-expression shape — same pre-computed lookup. Inline any
   // referenced value-consts (body-local `let`s the struct-level computed
@@ -3478,13 +3489,13 @@ function emitSwiftDecl(
   // A precomputed `unknown` is re-inferred here: an EARLIER computed returning an object literal may have registered
   // its synthesized struct since (`annotateComputedLiteral`), so `stats().sum + 1` now resolves.
   const pre = inferCtx.computeds.get(d.name)
-  const inferred = pre === undefined || pre.kind === 'unknown' ? inferType(d.expr!, inferCtx) : pre
+  const inferred = pre === undefined || pre.kind === 'unknown' ? computedTypeOf(d.type, inferType(d.expr!, inferCtx)) : pre
   const swiftReturnType = swiftType(inferred)
   const value = emitSwiftExpr(inlineValueConsts(d.expr!), 0)
   const annotated = inferred.kind === 'unknown' ? annotateComputedLiteral(d.name, d.expr!, inferCtx) : null
   if (annotated === null && inferred.kind !== 'unknown') inferCtx.computeds.set(d.name, inferred)
 
-  return `private var ${swiftIdent(d.name)}: ${annotated ?? swiftReturnType} { ${value} }`
+  return `private var ${swiftIdent(d.name)}: ${untypedComputedCheck(d, annotated ?? swiftReturnType)} { ${value} }`
 }
 
 /**

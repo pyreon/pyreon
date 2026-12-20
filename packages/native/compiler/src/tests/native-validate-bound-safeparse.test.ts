@@ -13,6 +13,10 @@ import { transform, validateKotlin, validateSwiftWithStubs } from './first-party
 import { isKotlincAvailable, isSwiftcAvailable, isSwiftUIAvailable } from '../validate'
 import { runtimeSwiftSources, swiftErrorLines, typecheckAgainstRealRuntime } from './real-runtime-swift'
 
+/** The warning a computed whose Swift type is `Any` draws (#5212). */
+const untypedComputed = (name: string): string =>
+  `The computed \`${name}\` has a type the compiler could not infer, so on Swift it is typed \`Any\`: reading it as a collection, a number or an object (\`.count\`, \`ForEach\`, a field) does not compile, and \`check\` cannot see that. Give it the type it returns: \`computed<T>(() => …)\` or \`computed((): T => …)\`.`
+
 const BOUND = `import { computed } from '@pyreon/reactivity'
 import { s } from '@pyreon/validate'
 const Pet = s.object({ name: s.string(), age: s.number() })
@@ -39,7 +43,9 @@ export const Pet = s.object({ name: s.string(), age: s.number() })
 describe('`Binding.safeParse(x)` on a file-scope @pyreon/validate schema', () => {
   it('Swift: the library\'s own non-throwing result over the struct\'s parse, argument as a dictionary', () => {
     const { code, warnings } = transform(BOUND, { target: 'swift' })
-    expect(warnings).toEqual([])
+    // `r.value.name` is not typed through the result (a gap of the result's typing), so `name` is Swift `Any`, and
+    // that is named (#5212) rather than passing silently.
+    expect(warnings).toEqual([untypedComputed('name')])
     expect(code).toContain(
       'pyreonValidateResult { try PyreonZodSchema_Pet.parse(["name": "x", "age": 3] as [String: Any]) }.ok',
     )
@@ -99,7 +105,8 @@ export function App() {
       const { code, warnings } = transform(src, { target })
       expect(code).toContain('pyreonValidateResult {')
       expect(code).not.toMatch(/(?<!PyreonZodSchema_)\bPet\.parse\(/)
-      expect(warnings).toEqual([])
+      // Swift names the untyped `n` (see the BOUND case); Kotlin's `derivedStateOf` infers it.
+      expect(warnings).toEqual(target === 'swift' ? [untypedComputed('n')] : [])
     }
     expect(transform(src, { target: 'swift' }).code).not.toContain('try!')
   })
@@ -135,7 +142,8 @@ export function App() {
     // which no struct can be synthesized for, so it emits `let other = (parse: { x in … })` — a one-element labelled
     // tuple swiftc rejects ("cannot create a single-element tuple with an element label"; Kotlin's
     // `(parse = { … })` fails kotlinc too). It was silent before #4961; the `.parse` call is left alone either way.
-    expect(warnings.map((w) => w.slice(0, w.indexOf(':')))).toEqual(['object literal { parse }'])
+    // …and `n` over it is Swift `Any`, named since #5212.
+    expect(warnings.map((w) => w.slice(0, w.indexOf(':')))).toEqual(['object literal { parse }', untypedComputed('n').slice(0, untypedComputed('n').indexOf(':'))])
     expect(warnings[0]).toContain('does NOT compile')
     expect(code).toContain('other.parse(2)')
   })

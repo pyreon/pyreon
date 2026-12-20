@@ -18,6 +18,7 @@
 // that would require a real type checker. It covers the shapes the
 // emitter actually emits, which is a fixed-and-growing surface.
 
+import { computedTypeOf } from './computed-type'
 import { literalValuesFit, nilLocalWrites, structHoldingWrittenNils } from './nil-kind'
 import { fits, fullyKnown, sameType, typesClash, unifyTypes } from './type-unify'
 import { indexReadsOptionally } from './destructure-absence'
@@ -652,10 +653,9 @@ function inferComputedReturnType(
   d: Extract<DeclIR, { kind: 'computed' }>,
   ctx: InferenceCtx,
 ): TypeIR {
-  if (d.expr !== undefined) return inferType(d.expr, ctx)
-  if (d.body !== undefined) return unifiedReturnType(d.body, ctx)
+  const inferred: TypeIR = d.expr !== undefined ? inferType(d.expr, ctx) : d.body !== undefined ? unifiedReturnType(d.body, ctx) : { kind: 'unknown' }
 
-  return { kind: 'unknown' }
+  return computedTypeOf(d.type, inferred)
 }
 
 /**

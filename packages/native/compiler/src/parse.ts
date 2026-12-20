@@ -1034,7 +1034,7 @@ function tryModuleDeclsFromTopLevel(node: AnyNode, ctx: ParseCtx): ModuleDeclIR[
           continue
         }
         if (decl?.kind === 'computed' && decl.expr !== undefined) {
-          out.push({ name, mutable: false, type: { kind: 'unknown' }, initial: decl.expr, reactive: { kind: 'computed' } })
+          out.push({ name, mutable: false, type: decl.type ?? { kind: 'unknown' }, initial: decl.expr, reactive: { kind: 'computed' } })
           continue
         }
         ctx.warnings.push(
@@ -4938,6 +4938,11 @@ function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
       return null
     }
     const body = arg.body
+    // The declared type (#5212): the generic, else the arrow's return annotation. Inference still decides when complete.
+    const returnAnno = (arg.returnType as { typeAnnotation?: AnyNode } | undefined)?.typeAnnotation
+    const declaredType = parseGenericTypeArg(init, ctx)
+    const declared = declaredType.kind !== 'unknown' ? declaredType : returnAnno !== undefined ? parseTypeAnnotation(returnAnno, ctx) : undefined
+    const typed = declared === undefined || declared.kind === 'unknown' ? {} : { type: declared }
     // computed-with-BlockStatement-body (multi-statement) requires the
     // same shape as a regular function-decl arrow. The emitter handles
     // it: a single-return BlockStatement renders inline as a Swift
@@ -4951,7 +4956,7 @@ function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
       // Both shapes type-check identically; the legacy form keeps the
       // existing snapshots stable for the common-case 1-return body.
       if (stmts.length === 1 && stmts[0]?.kind === 'return' && stmts[0].expr !== undefined) {
-        return { kind: 'computed', name, expr: stmts[0].expr }
+        return { kind: 'computed', name, expr: stmts[0].expr, ...typed }
       }
       // Multi-statement body — populate `body` with the full statement
       // sequence. The emit pass renders this as a Swift multi-statement
@@ -4960,11 +4965,11 @@ function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
       // etc. Phase 2 follow-up closing the TodoMVC `visible: Any { xs }`
       // typecheck blocker — pre-PR the parser silently dropped
       // pre-return statements and emitted a synthetic expression.
-      return { kind: 'computed', name, body: stmts }
+      return { kind: 'computed', name, body: stmts, ...typed }
     }
     const expr: ExprIR = parseExpr(body, ctx)
 
-    return { kind: 'computed', name, expr }
+    return { kind: 'computed', name, expr, ...typed }
   }
   // C4 — `@pyreon/router` hook recognition. Three shapes:
   //

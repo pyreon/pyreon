@@ -4,6 +4,7 @@
 // `var x by remember { mutableStateOf(initial) }`, computeds to
 // `derivedStateOf { ... }`, JSX elements to Composable function calls.
 
+import { computedTypeOf } from './computed-type'
 import { freshArrayCall } from './value-alias'
 import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
 import { unloweredSignalMethodWarning } from './signal-object-methods'
@@ -2369,7 +2370,7 @@ function emitKotlinModuleState(state: DeclIR[]): string {
       const init = emitKotlinAgainst(t, d.initial, 0)
       lines.push(`    var ${kotlinIdent(d.name)} by mutableStateOf<${kotlinType(t)}>(${init})`)
     } else if (d.kind === 'computed' && d.expr !== undefined) {
-      const t = inferType(d.expr, _kotlinExprInferCtx)
+      const t = computedTypeOf(d.type, inferType(d.expr, _kotlinExprInferCtx))
       // An object-literal value (`computed(() => ({ v: base(), w: 2 }))`) constructs its own data class: let the getter
       // infer it, as a component's `derivedStateOf` does. `Any` failed the first field read.
       let ex = d.expr
@@ -2382,6 +2383,14 @@ function emitKotlinModuleState(state: DeclIR[]): string {
   lines.push('}')
 
   return lines.join('\n')
+}
+
+/**
+ * `<T>` for a computed whose DECLARED type is the one it gets (its inference is incomplete, #5212): `derivedStateOf`
+ * infers from its body, and a body kotlinc cannot type alone (`listOf()`, a read of an untyped value) needs it.
+ */
+function declaredKotlinTypeArg(d: { name: string; type?: TypeIR | undefined }): string {
+  return d.type !== undefined && _kotlinExprInferCtx.computeds.get(d.name) === d.type ? `<${kotlinType(d.type)}>` : ''
 }
 
 function emitKotlinDecl(d: DeclIR, ctx: KotlinCtx): string {
@@ -2571,12 +2580,12 @@ function emitKotlinDecl(d: DeclIR, ctx: KotlinCtx): string {
     const bodyLines = emitKotlinStmtLines(d.body, 6, bodyCtx).join('\n')
     _kotlinExprInferCtx.locals = savedLocals
 
-    return [`val ${kotlinIdent(d.name)} by ${computedRemember(d.body)} { derivedStateOf {`, bodyLines, `    } }`].join(
+    return [`val ${kotlinIdent(d.name)} by ${computedRemember(d.body)} { derivedStateOf${declaredKotlinTypeArg(d)} {`, bodyLines, `    } }`].join(
       '\n',
     )
   }
 
-  return `val ${kotlinIdent(d.name)} by ${computedRemember(d.expr!)} { derivedStateOf { ${emitKotlinExpr(d.expr!, 0)} } }`
+  return `val ${kotlinIdent(d.name)} by ${computedRemember(d.expr!)} { derivedStateOf${declaredKotlinTypeArg(d)} { ${emitKotlinExpr(d.expr!, 0)} } }`
 }
 
 /**
