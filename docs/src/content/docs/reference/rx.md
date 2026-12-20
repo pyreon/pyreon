@@ -5,7 +5,7 @@ description: "Signal-aware reactive transforms — filter, map, flatMap, sortBy,
 
 > **Generated** from `rx`'s `src/manifest.ts` — the same source that powers `llms.txt` and MCP `get_api`. Do not edit this page by hand; edit the manifest. For the conceptual guide, see [rx](/docs/rx).
 
-Signal-aware reactive data transforms for Pyreon. Every collection/aggregation function is overloaded: pass a `Signal<T[]>` and get a `Computed<T[]>` that auto-tracks and re-derives when the source changes; pass a plain `T[]` and get a static result. Signal detection is purely `typeof source === "function"` — any function is treated as a reactive source and called inside a computed; a resolved value (already-called signal) takes the static path and never updates. 42 functions across collections (filter, map, flatMap, sortBy — with an asc/desc direction param —, groupBy, countBy, keyBy, uniqBy, take, skip, last, chunk, flatten, find, mapValues, first, compact, reverse, partition, takeWhile, dropWhile, unique, sample, intersection, difference, union — the set ops are signal-aware on BOTH inputs), aggregation (count, sum, min, max, average, reduce, every, some), operators (distinct, scan, combine, zip, merge), timing (debounce, throttle), and search. `pipe(source, ...ops)` collapses a chain into ONE computed (vs N computeds for N separate calls). Also exported as a namespaced `rx` object for dot-notation usage.
+Signal-aware reactive data transforms for Pyreon. Every collection/aggregation function is overloaded: pass a `Signal<T[]>` and get a `Computed<T[]>` that auto-tracks and re-derives when the source changes; pass a plain `T[]` and get a static result. Inputs are typed `readonly T[]` / `Signal<readonly T[]>` (no operator mutates its source), so an immutable list passes as is; results are new arrays. Signal detection is purely `typeof source === "function"` — any function is treated as a reactive source and called inside a computed; a resolved value (already-called signal) takes the static path and never updates. 42 functions across collections (filter, map, flatMap, sortBy — with an asc/desc direction param —, groupBy, countBy, keyBy, uniqBy, take, skip, last, chunk, flatten, find, mapValues, first, compact, reverse, partition, takeWhile, dropWhile, unique, sample, intersection, difference, union — the set ops are signal-aware on BOTH inputs), aggregation (count, sum, min, max, average, reduce, every, some), operators (distinct, scan, combine, zip, merge), timing (debounce, throttle), and search. `pipe(source, ...ops)` collapses a chain into ONE computed (vs N computeds for N separate calls). Also exported as a namespaced `rx` object for dot-notation usage.
 
 ## Multiplatform
 
@@ -251,10 +251,10 @@ flatMap([1, 2, 3], n => n % 2 === 0 ? [n] : [])     // [2] — empty arrays drop
 ### `sortBy` `function`
 
 ```ts
-<T>(source: Signal<T[]> | T[], key: keyof T | ((item: T) => unknown)) => Computed<T[]> | T[]
+<T>(source: Signal<readonly T[]> | readonly T[], key: keyof T | ((item: T) => string | number), direction?: 'asc' | 'desc') => Computed<T[]> | T[]
 ```
 
-Sort by a key or key-selector. **Non-mutating** — copies via `[...arr]` before sorting, so the source array/signal is never mutated (unlike native `Array.prototype.sort`). Signal input → reactive `Computed<T[]>`. Comparison is a plain `a < b ? -1 : a > b ? 1 : 0` — ascending only, no direction option, no locale/`Intl` collation.
+Sort by a key or key-selector. **Non-mutating** — copies via `[...arr]` before sorting, so the source array/signal is never mutated (unlike native `Array.prototype.sort`). Signal input → reactive `Computed<T[]>`. Comparison is a plain `a < b ? -1 : a > b ? 1 : 0` on the raw key value, ascending by default; `direction: 'desc'` inverts it. No locale/`Intl` collation.
 
 **Example**
 
@@ -262,13 +262,12 @@ Sort by a key or key-selector. **Non-mutating** — copies via `[...arr]` before
 const users = signal<{ name: string; age: number }[]>([])
 const byName = sortBy(users, 'name')          // Computed<User[]>, ascending
 const byAge = sortBy(users, u => u.age)        // key-selector form
-const desc = pipe(users, us => sortBy(us, 'age'), us => us.slice().reverse()) // reverse for descending
+const oldest = sortBy(users, 'age', 'desc')   // descending
 ```
 
 **Common mistakes**
 
 - Expecting it to mutate / sort in place like `Array.sort` — it returns a NEW sorted array; the source is untouched
-- Expecting a direction option — there is none. Always ascending; compose `reverse()` for descending
 - Sorting numeric STRINGS expecting numeric order — comparison is `<`/`>`, so `"10" < "2"` lexically. Use a numeric key-selector (`u => Number(u.id)`) when the field is a numeric string
 - Expecting locale-aware ordering — no `Intl.Collator`; accented / non-ASCII ordering is codepoint order, not locale order
 
