@@ -241,7 +241,7 @@ describe('Plain Mode pre-pass — a write through any wrapper is a write (TypeSc
  */
 const PROP_KEY: Record<string, string> = { 'prop: renamed': 'total', 'prop: nested': 'data.count' }
 
-function runProp(src: string, label: string, binding: string, out: Outcome, file: string, allowKeep = false): void {
+function runProp(src: string, label: string, binding: string, out: Outcome, { file, allowKeep = false }: { file: string; allowKeep?: boolean }): void {
   const key = PROP_KEY[binding] ?? 'count'
   const input = resolvePropUses(src, 'count', key, file)
   if (input.invalid !== null) {
@@ -273,7 +273,7 @@ describe('Plain Mode pre-pass — destructured props as the tracked binding (Typ
           // (\`scripts/plain-no-regression.ts\` checks it byte for byte).
           if (c.name in PLAIN_NOT_WALKED) continue
           const src = PROPS_PRELUDE + wrapper.replace('@C@', c.src.replace('@J@', read))
-          runProp(src, `${c.name} | ${binding} | ${shape}`, binding, out, 'c.tsx', rebindsBodyProps(binding, c.src, read))
+          runProp(src, `${c.name} | ${binding} | ${shape}`, binding, out, { file: 'c.tsx', allowKeep: rebindsBodyProps(binding, c.src, read) })
         }
       }
       expect(out.mismatches, out.mismatches.slice(0, 20).join('\n\n')).toEqual([])
@@ -290,11 +290,11 @@ describe('Plain Mode pre-pass — destructured props as the tracked binding (Typ
         for (const name of WRITE_GRID_CONTAINERS) {
           const c = CONTAINERS.find((x) => x.name === name)!
           const src = PROPS_PRELUDE + wrapper.replace('@C@', c.src.replace('@J@', write))
-          runProp(src, `${name} | ${binding} | ${shape} | ${file}`, binding, out, file)
+          runProp(src, `${name} | ${binding} | ${shape} | ${file}`, binding, out, { file })
         }
       }
       for (const [shape, head] of Object.entries(FOR_WRITES)) {
-        runProp(PROPS_PRELUDE + wrapper.replace('@C@', head), `${binding} | ${shape}`, binding, out, 'c.tsx')
+        runProp(PROPS_PRELUDE + wrapper.replace('@C@', head), `${binding} | ${shape}`, binding, out, { file: 'c.tsx' })
       }
       expect(out.mismatches, out.mismatches.slice(0, 20).join('\n\n')).toEqual([])
       expect(out.checked).toBeGreaterThan(40)
@@ -309,7 +309,7 @@ describe('Plain Mode pre-pass — destructured props as the tracked binding (Typ
       ['prop: plain', 'export function Comp({ count }) { var count; g(() => count) }'],
       ['prop: body form', 'export function Comp(props) { let { count } = props; count = 1; return count }'],
     ]
-    for (const [binding, src] of cases) runProp(PROPS_PRELUDE + src, src, binding, out, 'c.tsx')
+    for (const [binding, src] of cases) runProp(PROPS_PRELUDE + src, src, binding, out, { file: 'c.tsx' })
     expect(out.mismatches, out.mismatches.join('\n\n')).toEqual([])
     expect(out.checked).toBe(cases.length)
   })

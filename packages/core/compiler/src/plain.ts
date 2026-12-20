@@ -889,8 +889,9 @@ function plainPass(
           // `props.a`) and in no enclosing scope (an enclosing component's
           // props variable, whose reads inside this one would resolve here).
           let pv = 'props'
-          for (let i = 1; names.has(pv) || hoisted.has(pv) || scopeIndexOf(pv) !== -1 || declaresNameDeep(body, pv); i++)
+          for (let i = 1; names.has(pv) || hoisted.has(pv) || scopeIndexOf(pv) !== -1 || declaresNameDeep(body, pv); i++) {
             pv = i === 1 ? '__props' : `__props${i}`
+          }
           propsVar = pv
           const annStart: number | undefined = p0.typeAnnotation?.start
           ms.overwrite(p0.start, annStart ?? p0.end, pv)
