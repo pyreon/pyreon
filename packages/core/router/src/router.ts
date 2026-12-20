@@ -2258,13 +2258,12 @@ export function createRouter<TNames extends string = string>(
     let chain = hops > 0 ? _chain : (_stepChain ?? (loadingSignal.peek() > 0 && !_chain?.closed ? _chain : null))
     chain ??= { depth: 0, starts: new Map(), untraced: 0 }
     if (hops === 0) chain.depth = _stepChain === null ? 0 : chain.depth + 1
-    const key = (traced ? 't' : 'u') + path
+    const key = traced + path
     const starts = (chain.starts.get(key) ?? 0) + 1
     chain.starts.set(key, starts)
-    if (!traced) chain.untraced++
     // The recent targets only: enough to name a cycle, bounded for a long chain.
     if (process.env.NODE_ENV !== 'production' && (chain.cycle ??= []).push(path) > 30) chain.cycle.shift()
-    if (starts > (traced ? 10 : 100) || chain.depth > 10 || chain.untraced > 500) {
+    if (starts > (traced ? 10 : 100) || chain.depth > 10 || (!traced && ++chain.untraced > 500)) {
       _chain = null
       if (process.env.NODE_ENV !== 'production') {
         const cycle = `${[...new Set(chain.cycle)].join(' → ')} → ${path}`
