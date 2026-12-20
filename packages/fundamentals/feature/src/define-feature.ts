@@ -55,6 +55,12 @@ import type {
  * verbatim. Migrating the transport must not silently re-shape what
  * consumers catch.
  */
+/** A write's query keys, resolved once when it starts (see `writeKeys`). */
+interface WriteKeys {
+  root: QueryKey
+  item: QueryKey
+}
+
 /** The parts of `FeatureConfig` the REST layer reads. */
 type RestOptions<TValues extends Record<string, unknown>> = Pick<
   FeatureConfig<TValues>,
@@ -265,6 +271,18 @@ export function defineFeature<TValues extends Record<string, unknown>>(
     return [...scope, name, ...rest] as QueryKey
   }
   const queryKey = (suffix?: string | number): QueryKey => (suffix !== undefined ? featureKey(suffix) : featureKey())
+  // Every write (useCreate, useUpdate, useDelete, a useForm submit) resolves
+  // its keys HERE, once, when it starts, and uses only these afterwards: an
+  // accessor `keyScope` (the current tenant) may change while the request is
+  // in flight, and the optimistic write, the rollback and the invalidation
+  // must all touch the scope the write started in. `root` is the feature's
+  // root; invalidation matches by prefix, so it refetches the list, the
+  // search and every item.
+  const writeKeys = (id?: string | number): WriteKeys => {
+    const root = featureKey()
+
+    return { root, item: id === undefined ? root : [...root, id] }
+  }
 
   return {
     name,
@@ -340,68 +358,61 @@ export function defineFeature<TValues extends Record<string, unknown>>(
 
     useCreate() {
       const client = useQueryClient()
-      return _useMutation({
+      return _useMutation<TValues, unknown, Partial<TValues>, WriteKeys>({
         mutationFn: (data: Partial<TValues>) => http.create<TValues>(api, data),
-        onSuccess: () => {
-          client.invalidateQueries({
-            queryKey: featureKey(),
-          })
+        onMutate: () => writeKeys(),
+        onSuccess: (_data, _variables, keys) => {
+          client.invalidateQueries({ queryKey: keys.root })
         },
-      })
+      }) as ReturnType<Feature<TValues>['useCreate']>
     },
 
     useUpdate() {
       type TVariables = { id: string | number; data: Partial<TValues> }
       const client = useQueryClient()
-      // The keys are resolved ONCE, when the mutation starts, and carried in
-      // its context: an accessor `keyScope` (the current tenant) may change
-      // while the request is in flight, and the rollback and invalidation must
-      // touch the cache the optimistic write went to, not the new scope's.
-      return _useMutation<TValues, unknown, TVariables, { previous?: unknown; key: QueryKey }>({
+      // The keys travel in the mutation's context (see `writeKeys`).
+      return _useMutation<TValues, unknown, TVariables, { previous?: unknown; keys: WriteKeys }>({
         mutationFn: ({ id, data }: TVariables) => http.update<TValues>(api, id, data),
         onMutate: async (variables) => {
-          const key = featureKey(variables.id)
+          const keys = writeKeys(variables.id)
+          const key = keys.item
           await client.cancelQueries({ queryKey: key })
           const previous = client.getQueryData(key)
           client.setQueryData(key, (old: unknown) =>
             old && typeof old === 'object' ? { ...old, ...variables.data } : variables.data,
           )
 
-          return { previous, key }
+          return { previous, keys }
         },
         onError: (_err, _variables, context) => {
           /* v8 ignore next — context is undefined only when onMutate itself threw,
              i.e. before the optimistic write; there is nothing to undo then. */
           if (!context) return
           if (context.previous !== undefined) {
-            client.setQueryData(context.key, context.previous)
+            client.setQueryData(context.keys.item, context.previous)
           } else {
             // Nothing was cached before the optimistic write, so there is no
             // snapshot to restore — the optimistic PARTIAL object (just the
             // changed fields) must go, or every `useById(id)` reader sees a
             // half-record that the server rejected.
-            client.removeQueries({ queryKey: context.key, exact: true })
+            client.removeQueries({ queryKey: context.keys.item, exact: true })
           }
         },
         onSuccess: (_data, _variables, context) => {
-          // `key` is `[...scope, name, id]`: without the id it is the feature's
-          // root, and invalidation matches by prefix, so the list, the search
-          // and this item's own query are all refetched.
-          client.invalidateQueries({ queryKey: context.key.slice(0, -1) })
+          client.invalidateQueries({ queryKey: context.keys.root })
         },
       }) as ReturnType<Feature<TValues>['useUpdate']>
     },
 
     useDelete() {
       const client = useQueryClient()
-      return _useMutation({
+      return _useMutation<void, unknown, string | number, WriteKeys>({
         mutationFn: (id: string | number) => http.delete(api, id),
-        onSuccess: () => {
-          client.invalidateQueries({
-            queryKey: featureKey(),
-          })
+        onMutate: () => writeKeys(),
+        onSuccess: (_data, _id, keys) => {
+          client.invalidateQueries({ queryKey: keys.root })
         },
-      })
+      }) as ReturnType<Feature<TValues>['useDelete']>
     },
 
     // ─── Field (schema-driven per-field renderer) ───────────────────
@@ -442,6 +453,7 @@ export function defineFeature<TValues extends Record<string, unknown>>(
                 `blank values are not written over it. See form.loadError().`,
             )
           }
+          const keys = writeKeys()
           try {
             let result: unknown
             if (mode === 'edit' && options?.id !== undefined) {
@@ -450,9 +462,7 @@ export function defineFeature<TValues extends Record<string, unknown>>(
               // useUpdate()'s mutation behaviour so any list/detail
               // view auto-refetches after the form's submit succeeds.
               // The feature root matches the item's key by prefix too.
-              client.invalidateQueries({
-                queryKey: featureKey(),
-              })
+              client.invalidateQueries({ queryKey: keys.root })
             } else {
               result = await http.create<TValues>(api, values)
               // Invalidate the list query — without this, the list view
@@ -460,9 +470,7 @@ export function defineFeature<TValues extends Record<string, unknown>>(
               // the UI silently doesn't show the new entry until reload.
               // Mirrors useCreate()'s mutation onSuccess behaviour so
               // feature.useForm has parity with feature.useCreate.
-              client.invalidateQueries({
-                queryKey: featureKey(),
-              })
+              client.invalidateQueries({ queryKey: keys.root })
             }
             options?.onSuccess?.(result)
           } catch (err) {

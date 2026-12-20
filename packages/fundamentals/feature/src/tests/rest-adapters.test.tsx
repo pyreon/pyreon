@@ -1,10 +1,11 @@
 /**
  * Putting an existing REST API on `defineFeature` (#5195).
  *
- * - An error the `fetcher` throws with a numeric `status` reaches the caller
+ * - An error the `fetcher` throws that the app typed reaches the caller
  *   unchanged. It used to be wrapped as `NetworkError: failed before a response
- *   was received`, though a response had been received. Any other error it
- *   throws is still a network failure.
+ *   was received`, though a response had been received. A transport failure
+ *   is still a network failure (the full rule is tested in
+ *   `@pyreon/http`'s `transport-failure-rule.test.ts`).
  * - `updateMethod`, `mapError`, `unwrapList` and `keyScope` adapt the
  *   request method, the error, the list envelope and the cache keys.
  */
@@ -81,7 +82,7 @@ class TypedError extends Error {
   }
 }
 
-describe('an error the fetcher throws with a status reaches the caller unchanged', () => {
+describe('an error the fetcher typed reaches the caller unchanged', () => {
   it('a typed error thrown for a 409 is not relabelled as a NetworkError', async () => {
     const thrown = new TypedError('name_taken')
     const fetcher = (async () => {
@@ -95,8 +96,24 @@ describe('an error the fetcher throws with a status reaches the caller unchanged
   })
 
   it.each([
+    ["code: 'name_taken'", Object.assign(new Error('taken'), { code: 'name_taken' })],
+    ['statusCode: 409', Object.assign(new Error('conflict'), { statusCode: 409 })],
+    ["status: '409'", Object.assign(new Error('conflict'), { status: '409' })],
+    ['a ky-style response', Object.assign(new Error('conflict'), { response: { status: 409 } })],
+  ])('an error carrying its own fields reaches the caller unchanged: %s', async (_label, thrown) => {
+    const fetcher = (async () => {
+      throw thrown
+    }) as unknown as typeof fetch
+    const items = defineFeature({ name: 'items-fields', schema, api: '/v1/items', fetcher })
+    const update = mountWith(makeClient(), () => items.useUpdate())
+    const error = await update.mutateAsync({ id: 1, data: { name: 'x' } }).catch((e: unknown) => e)
+    expect(error).toBe(thrown)
+  })
+
+  it.each([
     ['a TypeError (how fetch reports a network failure)', new TypeError('Failed to fetch')],
-    ['an error without a status', new Error('Network connection lost.')],
+    ['a bare Error', new Error('Network connection lost.')],
+    ['a Node network code', Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })],
   ])('%s is still a NetworkError', async (_label, thrown) => {
     const fetcher = (async () => {
       throw thrown
@@ -291,5 +308,71 @@ describe('keyScope', () => {
     await pending
     expect(client.getQueryData(t1)).toEqual({ name: 'old t1' })
     expect(client.getQueryData(t2)).toEqual({ name: 'old t2' })
+  })
+})
+
+describe('every write keeps the keyScope it started in (#5222 review)', () => {
+  type Write = 'create' | 'update' | 'delete' | 'form'
+  const WRITES: Write[] = ['create', 'update', 'delete', 'form']
+
+  /** A feature whose writes wait until `answer` is called; reads answer at once. */
+  function setup(write: Write) {
+    let answer: (res: Response) => void = () => {}
+    const fetcher = ((_input: RequestInfo | URL, init?: RequestInit) =>
+      init?.method && init.method !== 'GET'
+        ? new Promise<Response>((resolve) => {
+            answer = resolve
+          })
+        : Promise.resolve(json(200, { name: 'server' }))) as typeof fetch
+    const tenant = signal('t1')
+    const items = defineFeature({ name: `scoped-${write}`, schema, api: '/v1/items', fetcher, keyScope: () => [tenant()] })
+    const client = makeClient()
+    const invalidated: unknown[] = []
+    const original = client.invalidateQueries.bind(client)
+    client.invalidateQueries = ((filters?: { queryKey?: unknown }) => {
+      invalidated.push(filters?.queryKey)
+
+      return original(filters as never)
+    }) as typeof client.invalidateQueries
+    const start = mountWith(client, (): (() => Promise<unknown>) => {
+      if (write === 'create') {
+        const m = items.useCreate()
+        return () => m.mutateAsync({ name: 'n' })
+      }
+      if (write === 'update') {
+        const m = items.useUpdate()
+        return () => m.mutateAsync({ id: 1, data: { name: 'n' } })
+      }
+      if (write === 'delete') {
+        const m = items.useDelete()
+        return () => m.mutateAsync(1)
+      }
+      const form = items.useForm({ initialValues: { name: 'n' } })
+      return () => form.handleSubmit()
+    })
+
+    return { start, tenant, invalidated, answer: (res: Response) => answer(res), name: `scoped-${write}` }
+  }
+
+  it.each(WRITES)('%s: a success invalidates the scope it started in', async (write) => {
+    const { start, tenant, invalidated, answer, name } = setup(write)
+    const pending = start().catch((e: unknown) => e)
+    await settle()
+    tenant.set('t2')
+    answer(json(200, { name: 'n' }))
+    await pending
+    await settle()
+    expect(invalidated).toEqual([['t1', name]])
+  })
+
+  it.each(WRITES)('%s: a failure touches nothing in the new scope', async (write) => {
+    const { start, tenant, invalidated, answer } = setup(write)
+    const pending = start().catch((e: unknown) => e)
+    await settle()
+    tenant.set('t2')
+    answer(json(422, { message: 'invalid' }))
+    await pending
+    await settle()
+    expect(invalidated).toEqual([])
   })
 })

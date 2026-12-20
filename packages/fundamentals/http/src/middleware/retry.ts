@@ -13,7 +13,7 @@
  * off the request.
  */
 
-import { abortErrorFor, hadResponse, isAbortError } from '../errors'
+import { abortErrorFor, isAbortError, isTransportFailure } from '../errors'
 import { discardBody, isReplayable } from './body'
 import type { HttpMethod, HttpMiddleware, HttpRequest, HttpResponse } from '../types'
 
@@ -30,7 +30,7 @@ export interface RetryOptions {
   methods?: readonly HttpMethod[] | undefined
   /** Statuses eligible for retry. Default `[408, 413, 429, 500, 502, 503, 504]`. */
   statuses?: readonly number[] | undefined
-  /** Retry transport failures (offline, DNS). An error with a numeric `status` had a response and is never retried. Default `true`. */
+  /** Retry transport failures (offline, DNS; see `isTransportFailure`). An error the app typed is never retried. Default `true`. */
   network?: boolean | undefined
   /** Delay before attempt `n` (1-based). Default: exponential + jitter. */
   backoff?: ((attempt: number) => number) | undefined
@@ -127,10 +127,10 @@ export function retry(options: RetryOptions = {}): HttpMiddleware {
         // error a middleware below mapped it to (`AppError('timeout')`) is
         // rethrown unchanged — the same rule as the client's `settledFailure`.
         if (request.signal?.aborted) throw abortedFailure(error, request.signal, request)
-        // An error built from a response (a fetcher's typed error after a
-        // 409) is an answer, not a transport failure: replaying the request
-        // would send it again for the same result.
-        if (isAbortError(error) || hadResponse(error) || !network || attempt >= limit) throw error
+        // Only a transport failure is replayed. An error the app typed (a
+        // fetcher's own error after a 409) is an answer: replaying the
+        // request would send it again for the same result (#5195).
+        if (isAbortError(error) || !isTransportFailure(error) || !network || attempt >= limit) throw error
         attempt += 1
         await sleep(Math.min(backoff(attempt), maxDelay), request.signal)
         // Aborted during the backoff: report THAT (the timeout, or the

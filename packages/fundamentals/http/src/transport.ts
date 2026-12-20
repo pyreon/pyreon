@@ -5,11 +5,11 @@
  * `fetch` rejects with a bare `TypeError` for a network failure and a
  * `DOMException{name:'AbortError'}` for cancellation, and those two must not
  * be conflated (see `errors.ts`). Every other rejection is a `NetworkError`
- * (the original is its `cause`), except an error that carries a numeric
- * `status`: that one had a response and passes through unchanged.
+ * (the original is its `cause`) when it is a transport failure; an error the
+ * app typed passes through unchanged (see `isTransportFailure`).
  */
 
-import { AbortError, NetworkError, abortErrorFor, hadResponse, isAbortError } from './errors'
+import { AbortError, NetworkError, abortErrorFor, isAbortError, isTransportFailure } from './errors'
 import type { HttpRequest, HttpResponse, Transport } from './types'
 
 /** Wrap a WHATWG `Response` in the chain's response shape. */
@@ -90,13 +90,12 @@ export function createFetchTransport(fetchImpl?: typeof fetch): Transport {
       if (request.signal?.aborted) throw abortErrorFor(request.signal, request)
       if (isAbortError(cause)) throw new AbortError(request)
       // A network failure is a `TypeError` from `fetch`, but a substitute
-      // reports it its own way (node-fetch's `FetchError`, a fetcher's own
-      // timeout, `Error('Network connection lost.')`), so every rejection is a
-      // `NetworkError`, except one with a numeric `status`: an injected
-      // `fetchImpl` that read a 409 and threw its typed error had a response,
-      // and labelling that a transport failure would be wrong (#5195).
-      if (hadResponse(cause)) throw cause
-      throw new NetworkError(cause, request)
+      // reports it its own way (node-fetch's `FetchError`, `ECONNRESET`,
+      // `Error('Network connection lost.')`). Those become a `NetworkError`;
+      // an error the app typed (an injected `fetchImpl` that read a 409 and
+      // threw its own error) passes through untouched (#5195).
+      if (isTransportFailure(cause)) throw new NetworkError(cause, request)
+      throw cause
     }
   }
 }

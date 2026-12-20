@@ -268,11 +268,39 @@ export function isAbortError(value: unknown): boolean {
   )
 }
 
+/** Node's network error codes (`ECONNRESET`, …) and undici's (`UND_ERR_*`). */
+const NODE_NETWORK_CODES = new Set(['ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'ETIMEDOUT', 'EAI_AGAIN', 'EPIPE'])
+
+/** An `Error` built by the plain constructor that carries nothing but its message, stack and cause. */
+function isBareError(error: object): boolean {
+  if (Object.getPrototypeOf(error) !== Error.prototype) return false
+  return Object.getOwnPropertyNames(error).every((k) => k === 'message' || k === 'stack' || k === 'cause')
+}
+
 /**
- * An error that carries a numeric `status` was built from a response: an
- * `HttpError`, or the typed error a custom `fetch` threw after reading a 409.
- * The fetch transport passes it through rather than calling it a
- * `NetworkError`, and `retry()` never replays it (#5195).
+ * Whether a rejection is a TRANSPORT failure (no answer came back), as opposed
+ * to an error the app typed (#5195). The fetch transport wraps only transport
+ * failures in a `NetworkError`, and `retry()` replays only those; an error the
+ * app clearly typed passes through untouched and is never retried. Transport
+ * failures:
+ * - a `TypeError` (what `fetch` rejects with), from any realm;
+ * - an error named `FetchError` (node-fetch) or `NetworkError`;
+ * - a Node network `code` (`ECONNRESET`, `ECONNREFUSED`, `ENOTFOUND`,
+ *   `ETIMEDOUT`, `EAI_AGAIN`, `EPIPE`, `UND_ERR_*`);
+ * - a `DOMException` that is not an abort;
+ * - a bare `Error` (constructor exactly `Error`) with no own fields beyond
+ *   `message` / `stack` / `cause`, such as `Error('Network connection lost.')`;
+ * - anything with `status: 0`, and a thrown non-object (a string).
+ * Everything else, a custom error class or an error carrying its own data
+ * fields (`code: 'name_taken'`, `statusCode`, `status: '409'`, a ky-style
+ * `response`), passes through.
  */
-export const hadResponse = (error: unknown): boolean =>
-  typeof (error as { status?: unknown } | null)?.status === 'number'
+export function isTransportFailure(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return true
+  const e = error as { name?: unknown; code?: unknown; status?: unknown }
+  if (e.status === 0) return true
+  if (e.name === 'TypeError' || e.name === 'FetchError' || e.name === 'NetworkError') return true
+  if (typeof e.code === 'string' && (NODE_NETWORK_CODES.has(e.code) || e.code.startsWith('UND_ERR_'))) return true
+  if (typeof DOMException === 'function' && error instanceof DOMException) return !isAbortError(error)
+  return isBareError(error)
+}

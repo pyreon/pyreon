@@ -87,8 +87,9 @@ export interface FeatureConfig<TValues extends Record<string, unknown>> {
    * key namespace `keyScope` too). An accessor is read each time a key is built, so a
    * reactive part (the current tenant) re-keys the feature's queries. It is not
    * sent to the server: add request headers or parameters through `fetcher`.
-   * `useUpdate()` resolves its keys when the mutation starts, so a rollback or
-   * invalidation after the scope changed still touches the scope it wrote.
+   * Every write (`useCreate()`, `useUpdate()`, `useDelete()`, a `useForm()`
+   * submit) resolves its keys when it starts, so a rollback or invalidation
+   * after the scope changed still touches the scope it wrote.
    */
   keyScope?: QueryKey | (() => QueryKey)
 }
