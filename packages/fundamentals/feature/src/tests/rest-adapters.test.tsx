@@ -75,6 +75,7 @@ const settle = (ms = 30): Promise<void> => new Promise((resolve) => setTimeout(r
 
 class TypedError extends Error {
   readonly status = 409
+
   constructor(readonly code: string) {
     super(code)
   }
