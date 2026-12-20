@@ -603,6 +603,21 @@ function plainPass(
         found = true
         return
       }
+      // A parameter or a catch binding binds it too.
+      const params: N[] | null =
+        n.type === 'CatchClause'
+          ? [n.param]
+          : n.type === 'FunctionDeclaration' || n.type === 'FunctionExpression' || n.type === 'ArrowFunctionExpression'
+            ? n.params
+            : null
+      if (params) {
+        const names = new Set<string>()
+        for (const p of params) collectPatternNames(p, names)
+        if (names.has(name)) {
+          found = true
+          return
+        }
+      }
       for (const key of Object.keys(n)) {
         if (key === 'typeAnnotation' || key === 'typeParameters' || key === 'returnType') continue
         const v = n[key]
@@ -865,17 +880,20 @@ function plainPass(
           const names = new Set<string>()
           collectPatternNames(p0, names)
           for (const other of params.slice(1)) collectPatternNames(other, names)
-          // The chosen props name must be free EVERYWHERE in the function —
-          // a body-level `const props = {}` (even in a nested block or
-          // closure) would shadow the param and the emitted `props.a` reads
-          // would resolve to the wrong binding.
-          propsVar =
-            names.has('props') || hoisted.has('props') || declaresNameDeep(body, 'props')
-              ? '__props'
-              : 'props'
+          // The props variable is the first of props, __props, __props2, …
+          // bound nowhere in the function (a nested `const props`, a
+          // closure's `props` parameter would re-bind the emitted
+          // `props.a`) and in no enclosing scope (an enclosing component's
+          // props variable, whose reads inside this one would resolve here).
+          let pv = 'props'
+          for (let i = 1; names.has(pv) || hoisted.has(pv) || scopeIndexOf(pv) !== -1 || declaresNameDeep(body, pv); i++)
+            pv = i === 1 ? '__props' : `__props${i}`
+          propsVar = pv
           const annStart: number | undefined = p0.typeAnnotation?.start
-          ms.overwrite(p0.start, annStart ?? p0.end, propsVar)
-          declarePropsPattern(simple, propsVar, p0.start)
+          ms.overwrite(p0.start, annStart ?? p0.end, pv)
+          // Declared, so a pasted read that it would re-bind is seen (`propText`).
+          declareBinding(pv, { kind: 'shadow' })
+          declarePropsPattern(simple, pv, p0.start)
           if (simple.rest !== null) {
             const decl = `const ${simple.rest} = ${restInit(propsVar, simple)};`
             if (body?.type === 'BlockStatement') {

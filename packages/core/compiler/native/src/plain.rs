@@ -806,7 +806,38 @@ impl<'a, 'q> Visit<'a> for DeclaresName<'q> {
                 }
             }
         }
+        // A parameter binds it too (a bodyless declaration binds nothing).
+        if matches!(it.r#type, FunctionType::FunctionDeclaration | FunctionType::FunctionExpression)
+            && params_bind(&it.params, self.name)
+        {
+            self.found = true;
+            return;
+        }
         walk::walk_function(self, it, flags);
+    }
+    fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+        if self.found {
+            return;
+        }
+        if params_bind(&it.params, self.name) {
+            self.found = true;
+            return;
+        }
+        walk::walk_arrow_function_expression(self, it);
+    }
+    fn visit_catch_clause(&mut self, it: &CatchClause<'a>) {
+        if self.found {
+            return;
+        }
+        if let Some(p) = &it.param {
+            let mut names = FxHashSet::default();
+            collect_pattern_names(&p.pattern, &mut names);
+            if names.contains(self.name) {
+                self.found = true;
+                return;
+            }
+        }
+        walk::walk_catch_clause(self, it);
     }
     fn visit_class(&mut self, it: &Class<'a>) {
         if self.found {
@@ -822,6 +853,17 @@ impl<'a, 'q> Visit<'a> for DeclaresName<'q> {
         }
         walk::walk_class(self, it);
     }
+}
+
+fn params_bind(params: &FormalParameters, name: &str) -> bool {
+    let mut names = FxHashSet::default();
+    for p in &params.items {
+        collect_pattern_names(&p.pattern, &mut names);
+    }
+    if let Some(rest) = &params.rest {
+        collect_pattern_names(&rest.rest.argument, &mut names);
+    }
+    names.contains(name)
 }
 
 fn declares_name_deep_block(body: &FunctionBody, name: &str) -> bool {
@@ -1449,21 +1491,24 @@ impl<'a> P<'a> {
                             if let Some(rest) = &params.rest {
                                 collect_pattern_names(&rest.rest.argument, &mut names);
                             }
-                            // The chosen props name must be free EVERYWHERE in
-                            // the function (see the JS comment).
-                            let deep_props = match &body {
-                                FnBody::Block(b) => declares_name_deep_block(b, "props"),
-                                FnBody::Expr(e) => declares_name_deep_expr(e, "props"),
-                                FnBody::None => false,
-                            };
-                            let pv = if names.contains("props")
-                                || hoisted.contains("props")
-                                || deep_props
+                            // The first of props, __props, __props2, … bound
+                            // nowhere in the function and in no enclosing
+                            // scope (see the JS comment).
+                            let mut pv = String::from("props");
+                            let mut i = 1;
+                            while names.contains(&pv)
+                                || hoisted.contains(&pv)
+                                || self.scope_index_of(&pv).is_some()
+                                || match &body {
+                                    FnBody::Block(b) => declares_name_deep_block(b, &pv),
+                                    FnBody::Expr(e) => declares_name_deep_expr(e, &pv),
+                                    FnBody::None => false,
+                                }
                             {
-                                "__props"
-                            } else {
-                                "props"
-                            };
+                                pv = if i == 1 { String::from("__props") } else { format!("__props{i}") };
+                                i += 1;
+                            }
+                            let pv = pv.as_str();
                             let ann_start = param0.type_annotation.as_ref().map(|t| t.span().start);
                             let p0span = p0.span();
                             self.ms.overwrite(
@@ -1471,6 +1516,8 @@ impl<'a> P<'a> {
                                 ann_start.unwrap_or(p0span.end),
                                 pv.to_string(),
                             );
+                            // Declared, so a pasted read that it would re-bind is seen.
+                            self.declare_binding(pv, Bind::Shadow);
                             self.declare_props_shape(&entries, pv, op, p0.span().start);
                             if entries.rest.is_some() {
                                 let init = self.rest_init(pv, &entries);

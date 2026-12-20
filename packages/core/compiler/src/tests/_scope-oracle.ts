@@ -603,18 +603,21 @@ export const PROP_BINDINGS: Record<string, string> = {
  * Liveness inputs (second review): a component whose \`count\` prop is read
  * inside a binding of another name — a callback or closure parameter, a block
  * binding, a catch or for-of binding, a nested function's \`var\`, a method
- * parameter. A read is pasted as \`(props.count ?? (default))\`, so the
- * pattern must be kept exactly when the inner binding re-binds a FREE NAME
- * OF THAT PASTED TEXT (\`moves\`: \`props\`, and the outer names the default
- * reads, through other props); a name the default reaches only through
- * another prop (\`a\` in \`{ a, count = a }\`) is not one, and the prop stays live.
+ * parameter, a nested component's prop or local. A read is pasted as
+ * \`(props.count ?? (default))\`, so the pattern must be kept exactly when the
+ * inner binding re-binds a FREE NAME OF THAT PASTED TEXT (\`moves\`: the outer
+ * names the default reads, through other props); a name the default reaches
+ * only through another prop (\`a\` in \`{ a, count = a }\`) is not one, and the
+ * prop stays live. The props variable is chosen free of every binding in the
+ * function and in its enclosing scopes (\`__props\` then), so an inner
+ * \`props\` never re-binds it.
  */
 export const LIVENESS_PATTERNS: Record<string, { pattern: string; moves: string[] }> = {
-  plain: { pattern: '{ count }', moves: ['props'] },
-  'default reads another prop': { pattern: '{ a, count = a }', moves: ['props'] },
-  'default reads state': { pattern: '{ count = other }', moves: ['props', 'other'] },
-  'default chain through another prop': { pattern: '{ a = other, count = a }', moves: ['props', 'other'] },
-  'default reads a prop and state': { pattern: '{ a, count = a + other }', moves: ['props', 'other'] },
+  plain: { pattern: '{ count }', moves: [] },
+  'default reads another prop': { pattern: '{ a, count = a }', moves: [] },
+  'default reads state': { pattern: '{ count = other }', moves: ['other'] },
+  'default chain through another prop': { pattern: '{ a = other, count = a }', moves: ['other'] },
+  'default reads a prop and state': { pattern: '{ a, count = a + other }', moves: ['other'] },
 }
 
 export const LIVENESS_NAMES = ['a', 'other', 'count', 'props']
@@ -630,14 +633,9 @@ export const LIVENESS_BINDERS: Record<string, string> = {
   'for-of const': 'for (const @X@ of [1]) console.log(@R@, @X@)',
   'nested function var': 'function g2() { var @X@ = 1; return [@R@, @X@] }',
   'method parameter': 'class K { m(@X@) { return [@R@, @X@] } }',
+  'nested component prop': 'const Inner = ({ @X@ }) => [@R@, @X@]',
+  'nested component local': 'function Inner({ v = @R@ }) { const @X@ = 1; return [v, @X@] }',
 }
-
-/**
- * Binders that are DECLARATIONS: the props variable is chosen free of every
- * declaration in the function (\`__props\` then), so only a parameter named
- * \`props\` re-binds it.
- */
-const LIVENESS_DECLARES = new Set(['block const', 'nested block let', 'for-of const', 'nested function var'])
 
 /** Every liveness input: label, source, and whether keeping the pattern is right. */
 export function livenessInputs(): Array<{ label: string; src: string; keep: boolean }> {
@@ -650,7 +648,7 @@ export function livenessInputs(): Array<{ label: string; src: string; keep: bool
           label: `liveness | ${pname} | ${bname} | ${x}`,
           src: `${PROPS_PRELUDE}export function Comp(${pattern}) {\n${body}\nreturn <p>{count}</p>\n}`,
           // The read names the inner binding when it IS \`count\`: nothing pasted there.
-          keep: x !== 'count' && moves.includes(x) && !(x === 'props' && LIVENESS_DECLARES.has(bname)),
+          keep: x !== 'count' && moves.includes(x),
         })
         // The same binder enclosing NO read of the prop: a pasted name bound
         // somewhere else in the function never keeps the pattern.
@@ -674,7 +672,7 @@ export interface PropUses {
   other: UseTally
   /** References to `name` that resolve to nothing — a removed binding. */
   unresolved: number
-  /** `props.<key>` / `__props.<key>` reads whose `props` is the component's own parameter. */
+  /** `props.<key>` / `__props.<key>` / `__props2.<key>` … reads whose `props` is the component's own parameter. */
   propsReads: number
 }
 
@@ -735,7 +733,7 @@ export function resolvePropUses(code: string, name: string, key: string, file = 
   const p0 = comp?.parameters[0]?.name
   const paramSymbol = p0 && ts.isIdentifier(p0) ? checker.getSymbolAtLocation(p0) : undefined
   const visit = (n: ts.Node): void => {
-    if (ts.isPropertyAccessExpression(n) && n.getText(sf).replace(/^_*props\./, '') === key && /^_*props\./.test(n.getText(sf))) {
+    if (ts.isPropertyAccessExpression(n) && n.getText(sf).replace(/^_*props\d*\./, '') === key && /^_*props\d*\./.test(n.getText(sf))) {
       let root: ts.Expression = n
       while (ts.isPropertyAccessExpression(root)) root = root.expression
       if (paramSymbol !== undefined && checker.getSymbolAtLocation(root) === paramSymbol) out.propsReads++

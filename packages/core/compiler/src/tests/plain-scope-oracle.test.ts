@@ -259,9 +259,6 @@ function runProp(src: string, label: string, binding: string, out: Outcome, file
   if (problems.length > 0) out.mismatches.push(`${label}: ${problems.join('; ')}\n${js.code}`)
 }
 
-/** Containers that put the read inside a nested component whose own parameter is \`props\` (see the skip below). */
-const NESTED_PROPS_SHADOW = new Set(['component props default object', 'capitalized function prop default'])
-
 describe('Plain Mode pre-pass — destructured props as the tracked binding (TypeScript checker)', () => {
   for (const [binding, wrapper] of Object.entries(PROP_BINDINGS)) {
     it(`${binding}: every read shape in every container`, { timeout: 120_000 }, () => {
@@ -271,10 +268,6 @@ describe('Plain Mode pre-pass — destructured props as the tracked binding (Typ
           // A module-only container (an export, a namespace) is not valid inside
           // a component.
           if (c.moduleOnly) continue
-          // A nested component whose own parameter is \`props\`: the outer
-          // prop's \`props.count\` then reads the INNER props (wrong on main
-          // too; its own branch, fix/compiler-plain-nested-props).
-          if (NESTED_PROPS_SHADOW.has(c.name)) continue
           // Not walked (an enum initializer): the output there is main's
           // (\`scripts/plain-no-regression.ts\` checks it byte for byte).
           if (c.name in PLAIN_NOT_WALKED) continue

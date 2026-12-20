@@ -37,15 +37,19 @@ try {
   // JS-only run: the JS pre-pass is still executed.
 }
 
-/** A minimal runtime for the output: a signal is a getter with `.set` / `.peek`; `splitProps` drops keys. */
+/** A minimal runtime for the output: a signal is a getter with `.set` / `.peek`; `splitProps` drops keys; JSX renders to a string. */
 const RUNTIME = `
+const h = (t, p, ...c) => typeof t === 'function' ? t({ ...(p ?? {}), children: c }) : '<' + t + '>' + c.flat().join('');
 const signal = (v) => { const s = () => v; s.set = (n) => { v = n }; s.peek = () => v; return s };
 const __plainSplitProps = (p, keys) => { const r = { ...p }; for (const k of keys) delete r[k]; return [null, r] };
 `
 
 /** Strip types, imports and `export`, then run; the program writes its result to `__o.v`. */
 function execute(code: string): unknown {
-  const js = ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText
+  const js = ts.transpileModule(code, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.React, jsxFactory: 'h' },
+    fileName: 'c.tsx',
+  }).outputText
   const body = js.replace(/^import .*$/gm, '').replace(/^export /gm, '')
   const o: { v?: unknown } = {}
   try {
@@ -89,6 +93,23 @@ const SHAPES: Array<[string, number, string]> = [
   ['default chain reads state, body var of that name', 3, `function Comp({ a = count, b = a }) { var count = 5; return b }\n__o.v = Comp({})`],
   ['a prop read where a closure binds props', 0, `function Comp({ a }) { const f = (props) => a; return f({ a: 'inner' }) }\n__o.v = Comp({ a: 'outer' })`],
   ['a defaulted prop read where a closure binds props', 0, `function Comp({ a = 'd' }) { const f = (props) => a; return f({ a: 'inner' }) }\n__o.v = Comp({})`],
+  // a component nested in a component: each gets its own props variable
+  // (`props`, `__props`, …), so an outer prop read inside the inner one
+  // does not read the inner props
+  ['nested: a default reads an outer prop', 0, `function A({ x }) { const B = ({ y = x }) => <i>{y}</i>; return <B /> }\n__o.v = A({ x: 'outer' })`],
+  ['nested: the body reads an outer prop', 0, `function A({ x }) { const B = ({ y }) => <i>{y}{x}</i>; return <B y="in" /> }\n__o.v = A({ x: 'outer' })`],
+  ['nested: a function declaration', 0, `function A({ x }) { function B({ y }) { return y + x } return B({ y: 'in' }) }\n__o.v = A({ x: 'outer' })`],
+  ['nested: a function declaration in JSX', 0, `function A({ x }) { function B({ y }) { return <i>{y}{x}</i> } return <B y="in" /> }\n__o.v = A({ x: 'outer' })`],
+  ['nested: three levels', 0, `function A({ x }) { const B = ({ y }) => { const C = ({ z }) => <i>{z}{y}{x}</i>; return <C z="c" /> }; return <B y="b" /> }\n__o.v = A({ x: 'a' })`],
+  ['nested: the inner one reads its own prop of the same name', 0, `function A({ x }) { const B = ({ x }) => <i>{x}</i>; return <p><B x="inner" />{x}</p> }\n__o.v = A({ x: 'outer' })`],
+  ['nested: the inner one names its parameter props', 0, `function A({ x }) { const B = (props) => <i>{props.y}{x}</i>; return <B y="in" /> }\n__o.v = A({ x: 'outer' })`],
+  ['nested: the inner one declares a local props', 0, `function A({ x }) { const B = ({ y }) => { const props = 'l'; return <i>{y}{x}{props}</i> }; return <B y="in" /> }\n__o.v = A({ x: 'outer' })`],
+  ['nested: the inner one declares a local __props', 0, `function A({ x }) { const B = ({ y }) => { const __props = 'l'; return <i>{y}{x}{__props}</i> }; return <B y="in" /> }\n__o.v = A({ x: 'outer' })`],
+  ['nested: an inner closure, not a component', 0, `function A({ x }) { const f = ({ y }) => y + x; return <i>{f({ y: 'in' })}</i> }\n__o.v = A({ x: 'outer' })`],
+  ['nested: the outer one takes props whole', 0, `function A(props) { const B = ({ y }) => <i>{y}{props.x}</i>; return <B y="in" /> }\n__o.v = A({ x: 'outer' })`],
+  ['nested: the outer one destructures props in its body', 0, `function A(props) { const { x } = props; const B = ({ y }) => <i>{y}{x}</i>; return <B y="in" /> }\n__o.v = A({ x: 'outer' })`],
+  ['a module-level props read in a component', 0, `const props = 'm'; function A({ x }) { return x + props }\n__o.v = A({ x: 'a' })`],
+  ['a prop read where a catch binds props', 0, `function A({ x }) { try { throw 'e' } catch (props) { return x + props } }\n__o.v = A({ x: 'a' })`],
   // controls: no collision, rewritten to props reads as before
   ['plain props', 0, `function Comp({ a, b = 'd' }) { return a + b }\n__o.v = Comp({ a: 'x' })`],
   ['default reads state', 5, `function Comp({ a = count }) { return a }\n__o.v = Comp({})`],
@@ -132,6 +153,21 @@ describe('Plain Mode props — the output computes what the source does', () => 
       'a chain of defaults reads state through another prop',
       `export function C({ a = count, b = a }) { return <p>{b}</p> }`,
       '<p>{(props.b ?? ((props.a ?? (count()))))}</p>',
+    ],
+    [
+      'a nested component whose default reads an outer prop',
+      `export function A({ x }) { const B = ({ y = x }) => <i>{y}</i>; return <B /> }`,
+      'export function A(props) { const B = (__props) => <i>{(__props.y ?? (props.x))}</i>; return <B /> }',
+    ],
+    [
+      'three nested components',
+      `export function A({ x }) { const B = ({ y }) => { const C = ({ z }) => <i>{z}{y}{x}</i>; return <C z="c" /> }; return <B y="b" /> }`,
+      'const C = (__props2) => <i>{__props2.z}{__props.y}{props.x}</i>',
+    ],
+    [
+      'a prop read where a closure binds props',
+      `export function C({ a }) { return <ul>{[1].map((props) => <li>{a}{props}</li>)}</ul> }`,
+      'export function C(__props) { return <ul>{[1].map((props) => <li>{__props.a}{props}</li>)}</ul> }',
     ],
   ]
   for (const [label, body, live] of LIVE) {
@@ -189,7 +225,7 @@ describe('Plain Mode props — the output computes what the source does', () => 
     expect(keptWarnings(`export function Comp({ a }) { a = 2; return a }`)).toEqual([`[plain] \`a\` is written${tail}Write a local copy instead.`])
     expect(keptWarnings(`export function Comp({ a, ...rest }) { rest = {}; return a }`)).toEqual([`[plain] \`rest\` is written${tail}Write a local copy instead.`])
     expect(keptWarnings(`export function Comp({ a }) { var a; return a }`)).toEqual([`[plain] \`a\` is re-declared with \`var\`${tail}Rename the \`var\`.`])
-    expect(keptWarnings(`export function Comp({ a }) { return (props) => a }`)).toEqual([`[plain] \`props\` is re-bound where \`a\` is read${tail}Rename that inner \`props\`.`])
+    expect(keptWarnings(`export function Comp(props) { const { a } = props; return (props) => a }`)).toEqual([`[plain] \`props\` is re-bound where \`a\` is read${tail}Rename that inner \`props\`.`])
   })
 
   it('a kept pattern warns why, once', () => {
