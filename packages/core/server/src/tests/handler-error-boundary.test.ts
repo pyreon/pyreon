@@ -333,6 +333,7 @@ describe('createHandler (stream) — a large synchronous page inside a boundary 
     const reader = res.body!.getReader()
     const sizes: number[] = []
     for (let r = await reader.read(); !r.done; r = await reader.read()) sizes.push(r.value.byteLength)
+
     return { status: res.status, sizes }
   }
 

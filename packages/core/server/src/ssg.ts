@@ -82,11 +82,6 @@ export async function prerender(options: PrerenderOptions): Promise<PrerenderRes
   async function renderPage(path: string): Promise<void> {
     const url = new URL(path, origin)
     const req = new Request(url.href)
-    // Class I — capture timer id outside Promise.race; clearTimeout
-    // on the success path in finally. Without this, every successful
-    // prerender leaks a 30s pending timer + reject callback until it
-    // fires. Same shape as #734's isr.ts revalidate() fix.
-    let timeoutId: ReturnType<typeof setTimeout> | undefined
     // The request's handler scope, opened here so its mark outlives the
     // handler (which joins it, the same `Request`): a page an
     // `<ErrorBoundary>` showed its fallback in is not the page (#5185), so it
@@ -94,26 +89,33 @@ export async function prerender(options: PrerenderOptions): Promise<PrerenderRes
     // page's boundary can fail while it streams.
     const scope = _openHandlerScope(req)
     try {
-      await renderInScope(path, req, scope, (id) => (timeoutId = id))
+      const res = await respond(path, req, scope)
+      await writePage(path, res, scope)
     } finally {
-      if (timeoutId !== undefined) clearTimeout(timeoutId)
       scope.release()
     }
   }
 
-  async function renderInScope(
-    path: string,
-    req: Request,
-    scope: ReturnType<typeof _openHandlerScope>,
-    onTimer: (id: ReturnType<typeof setTimeout>) => void,
-  ): Promise<void> {
-    const res = await Promise.race([
-      scope.run(() => handler(req)),
-      new Promise<never>((_, reject) => {
-        onTimer(setTimeout(() => reject(new Error(`Prerender timeout for "${path}" (30s)`)), 30_000))
-      }),
-    ])
+  /** The handler's answer for `path`, or a timeout error after 30 s. */
+  async function respond(path: string, req: Request, scope: ReturnType<typeof _openHandlerScope>): Promise<Response> {
+    // Class I — capture timer id outside Promise.race; clearTimeout
+    // on the success path in finally. Without this, every successful
+    // prerender leaks a 30s pending timer + reject callback until it
+    // fires. Same shape as #734's isr.ts revalidate() fix.
+    let timeoutId: ReturnType<typeof setTimeout> | undefined
+    try {
+      return await Promise.race([
+        scope.run(() => handler(req)),
+        new Promise<never>((_, reject) => {
+          timeoutId = setTimeout(() => reject(new Error(`Prerender timeout for "${path}" (30s)`)), 30_000)
+        }),
+      ])
+    } finally {
+      if (timeoutId !== undefined) clearTimeout(timeoutId)
+    }
+  }
 
+  async function writePage(path: string, res: Response, scope: ReturnType<typeof _openHandlerScope>): Promise<void> {
     if (!res.ok) {
       errors.push({ path, error: new Error(`HTTP ${res.status}`) })
       return
@@ -127,6 +129,7 @@ export async function prerender(options: PrerenderOptions): Promise<PrerenderRes
           `[Pyreon] ${path} was not prerendered: an <ErrorBoundary> rendered its fallback because a child threw while the page rendered (the error was logged above). Fix the error, or handle the failure in the route's loader.`,
         ),
       })
+
       return
     }
 
