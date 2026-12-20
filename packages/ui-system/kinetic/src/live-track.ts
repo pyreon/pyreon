@@ -95,15 +95,14 @@ const trackKey = (el: HTMLElement, holder: object, key: DecorationKey, layer: La
 export const attach = (
   el: HTMLElement,
   holder: object,
-  live: readonly DecorationKey[],
-  baseline: readonly unknown[],
+  baseline: ReadonlyArray<readonly [DecorationKey, unknown]>,
   addedClass: string | undefined,
   layers: WeakMap<HTMLElement, Layers>,
 ): (() => void) => {
   const layer: Layers = { user: new Set(), kin: new Set() }
   for (const token of cx(addedClass).split(/\s+/)) if (token && el.classList.contains(token)) layer.kin.add(token)
   layers.set(el, layer)
-  const stops = live.map((key, i) => trackKey(el, holder, key, layer, baseline[i]))
+  const stops = baseline.map(([key, value]) => trackKey(el, holder, key, layer, value))
 
   return () => {
     for (const stop of stops) stop()

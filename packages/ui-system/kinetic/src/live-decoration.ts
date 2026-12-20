@@ -80,7 +80,8 @@ export const decoratedProps = (
   extra.ref = mergeRefs(ref, (el: HTMLElement | null) => {
     stop?.()
     if (!el) return
-    const baseline = live.map((key) => readLiveValue(holder, key))
+    // Each live key with the user's value now: the diff's baseline.
+    const baseline = live.map((key) => [key, readLiveValue(holder, key)] as const)
     // 0 once stopped; the tracker's own stop once it runs.
     let off: (() => void) | 0 | undefined
     stop = () => {
@@ -88,7 +89,7 @@ export const decoratedProps = (
       off = 0
     }
     void loadTracker().then((m) => {
-      if (off !== 0) off = m.attach(el, holder, live, baseline, added.class, layers)
+      if (off !== 0) off = m.attach(el, holder, baseline, added.class, layers)
     })
   })
 
