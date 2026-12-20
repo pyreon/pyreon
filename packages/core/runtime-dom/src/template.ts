@@ -1290,7 +1290,9 @@ function buildTpl(
         if (process.env.NODE_ENV !== 'production')
           _countSink.__pyreon_count__?.('runtime.tpl.adopt')
 
-        return { __isNative: true, el: target as HTMLElement, cleanup }
+        // Nothing bound (every static setter returned `_noopDispose`): no
+        // cleanup at all, so the mount registers nothing for this item.
+        return { __isNative: true, el: target as HTMLElement, cleanup: cleanup === _noopDispose ? null : cleanup }
       }
     }
     // Not adopted: release what a failed verify parked; nothing is bound.
@@ -1317,7 +1319,8 @@ function buildTpl(
   // verifier is registered, so a CSR-only bundle's hot path is unchanged.
   if (_tplAdoptVerifier !== null) _tplAdoptConsumed = false
 
-  return { __isNative: true, el, cleanup }
+  // Nothing bound: no cleanup, as for a template that returned `null`.
+  return { __isNative: true, el, cleanup: cleanup === _noopDispose ? null : cleanup }
 }
 
 /**

@@ -382,3 +382,57 @@ describe.each(SINKS)('#5182 review — a static twin is disposed with its templa
     expect(calls.n).toBe(0)
   })
 })
+
+// Review of #5203: a static setter that bound nothing returns `_noopDispose`,
+// and the dispose helpers drop those, so a template whose static values are
+// never functions registers NO cleanup, exactly as before its setters
+// returned disposers. A <For> row `<tr class={r.cls}><td title={r.label}>…`
+// otherwise kept a `_disposeN` closure per row with no function anywhere.
+describe('#5182 review — a template that binds nothing registers no cleanup', () => {
+  type Item = { __isNative: true; cleanup: (() => void) | null }
+  const item = (source: string, globals: Record<string, unknown>, props: Record<string, unknown> = {}) =>
+    (build(source, globals) as (p: Record<string, unknown>) => Item)(props)
+
+  it('only non-function static values: cleanup is null', () => {
+    const r = { cls: 'row', label: 'Ada', id: 1 }
+    const native = item(
+      'function App(p) { const r = p.r; return <tr class={r.cls} id={r.id}><td title={r.label}>{r.label}</td><td>{r.id}</td></tr> }',
+      {},
+      { r },
+    )
+    expect(native.__isNative).toBe(true)
+    expect(native.cleanup).toBeNull()
+  })
+
+  it('a CSS-module class and a const id/for: cleanup is null', () => {
+    const styles = { box: 'box_x1' }
+    const native = item(
+      'const ID = "f1"; function App() { return <div class={styles.box}><label for={ID}>a</label><input id={ID} /></div> }',
+      { styles },
+    )
+    expect(native.cleanup).toBeNull()
+  })
+
+  it('one reactive binding plus static values returns that binding itself, as without the statics', () => {
+    const on = signal(1)
+    const r = { cls: 'row', label: 'Ada' }
+    const withStatics = item(
+      'function App(p) { const r = p.r; return <tr class={r.cls}><td title={r.label}>{r.label}</td><td>{on()}</td></tr> }',
+      { on },
+      { r },
+    )
+    const without = item('function App() { return <tr><td>a</td><td>{on()}</td></tr> }', { on })
+    expect(typeof withStatics.cleanup).toBe('function')
+    // No `_dispose2` closure around it: the same kind of disposer main returned.
+    expect(String(withStatics.cleanup)).toBe(String(without.cleanup))
+    withStatics.cleanup?.()
+    without.cleanup?.()
+  })
+
+  it('a function value still registers its binding', () => {
+    const size = signal(1)
+    const native = item('function App() { const f = () => String(size()); return <div><i title={f} /><b /></div> }', { size })
+    expect(typeof native.cleanup).toBe('function')
+    native.cleanup?.()
+  })
+})
