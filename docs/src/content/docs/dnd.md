@@ -323,6 +323,38 @@ There are two ways to move a focused item, and every step is announced through `
 
 Each move calls `onReorder` and restores focus to the moved item after the DOM updates, so a keyboard user can reorder the whole list without touching a pointer. Pass `label: (item) => item.name` so the announcements name the item instead of its key. A disabled sortable (`disabled`) does not start a pick-up or an Alt move.
 
+### Translating the announcements
+
+The announcements, the keyboard instructions and `aria-roledescription` default to English. `messages` replaces any of them; a key you leave out keeps its default (`defaultSortableMessages` holds them all). Positions are 1-based.
+
+```ts
+useSortable({
+  items,
+  by: (i) => i.id,
+  label: (i) => i.name,
+  onReorder: (next) => items.set(next),
+  messages: {
+    roleDescription: () => t('sortable.item'), // an accessor follows a reactive locale
+    instructions: () => t('sortable.instructions'),
+    pickedUp: ({ label, position, total, via }) => t('sortable.pickedUp', { label, position, total, via }),
+    moved: ({ label, position, total }) => t('sortable.moved', { label, position, total }),
+    dropped: ({ label, position, total, crossList }) => t('sortable.dropped', { label, position, total, crossList }),
+    cancelled: ({ label, position, total }) => t('sortable.cancelled', { label, position, total }),
+  },
+})
+```
+
+| Key               | Receives                                    | Default                                                        |
+| ----------------- | ------------------------------------------- | -------------------------------------------------------------- |
+| `roleDescription` | (a string, or an accessor)                  | `sortable item`                                                |
+| `instructions`    | (a string, or an accessor)                  | `To reorder, press Space or Enter to pick up an item, …`       |
+| `pickedUp`        | `{ label, position, total, via }`; `via` is `'keyboard'` or `'pointer'` | `Picked up Alice. Current position 1 of 3. …` (keyboard), `Picked up Alice` (pointer) |
+| `moved`           | `{ label, position, total }`                | `Moved Alice to position 2 of 3`                               |
+| `dropped`         | `{ label, position, total, crossList }`     | `Dropped Alice at position 2 of 3` (`… in the receiving list` when `crossList`) |
+| `cancelled`       | `{ label, position, total }`                | `Reorder cancelled. Alice returned to position 1 of 3`         |
+
+The announcement functions run when they are announced, so one that reads a locale signal always speaks the current language. An accessor `roleDescription` or `instructions` is applied in an effect and updates when the locale changes.
+
 :::tip
 Keyboard moves are **neighbour swaps** (each step exchanges the item with the adjacent one and stops at the list boundaries), distinct from the pointer drag, which inserts relative to the closest edge. All of them call your single `onReorder`.
 :::
@@ -410,6 +442,7 @@ Dropping an item onto another column's **item** inserts it at that item's edge; 
 | `onCrossListDrop`    | `(item: T) => void`                    | no       | Fired on the **source** when one of its items is dropped on a sibling group. Remove the item. |
 | `onCrossListReceive` | `(item: T, targetIndex: number) => void` | no     | Fired on the **destination** when a sibling-group item drops on it. Insert at `targetIndex`. |
 | `label`              | `(item: T) => string`                  | no       | Name used in screen-reader announcements. Defaults to `String(by(item))`.                    |
+| `messages`           | `Partial<SortableMessages>`            | no       | Screen-reader text for translation. See [Translating the announcements](#translating-the-announcements). |
 | `disabled`           | `boolean \| (() => boolean)`           | no       | Disable reordering (pointer and keyboard).                                                   |
 
 ### `useSortable` result

@@ -70,7 +70,7 @@ type Result = {
 }
 ```
 
-### `useSortable({ items, by, onReorder, axis?, label?, disabled?, groupId?, onCrossListDrop?, onCrossListReceive? })`
+### `useSortable({ items, by, onReorder, axis?, label?, messages?, disabled?, groupId?, onCrossListDrop?, onCrossListReceive? })`
 
 Full sortable list with edge detection, auto-scroll, and keyboard reordering. `by` matches Pyreon's `<For by={...}>` pattern so the same key extractor flows through.
 
@@ -110,6 +110,7 @@ Behaviour:
 - Keyboard reordering — Space/Enter picks the focused item up, the axis arrows move it, Space/Enter drops it, Escape cancels and restores its position; Alt+Arrow moves directly
 - ARIA: `role="listitem"` (only when the item has no role of its own), `role="list"` on a non-`<ul>`/`<ol>` container, `aria-roledescription`, `tabindex`
 - `label: (item) => string` — human names in screen-reader announcements
+- `messages` — translate the announcements, the keyboard instructions and `aria-roledescription` (`roleDescription`, `instructions`, `pickedUp`, `moved`, `dropped`, `cancelled`); a key left out keeps its English default (`defaultSortableMessages`), and an accessor follows a reactive locale
 - `disabled` (boolean or accessor) — blocks pointer drags and keyboard reordering
 - `groupId` + `onCrossListDrop` / `onCrossListReceive` — drag between sortables sharing a group (kanban)
 - `itemHandleRef(key)` — scope drag initiation to a grip element inside the row
@@ -187,7 +188,7 @@ useDraggable({
 
 ## Accessibility (built in)
 
-`useSortable` announces drags through `@pyreon/a11y`'s live region — "Picked up Alice", "Moved Alice to position 2 of 3", "Dropped …" — and auto-creates a visually-hidden instructions node linked to every item via `aria-describedby` (it lives in a shared host on `document.body`, never inside your list). Pass `label: (item) => string` so announcements use human names instead of raw keys. Keyboard pickup mode (Space/Enter, arrows, Escape) and Alt+Arrow direct moves ship by default.
+`useSortable` announces drags through `@pyreon/a11y`'s live region — "Picked up Alice", "Moved Alice to position 2 of 3", "Dropped …" — and auto-creates a visually-hidden instructions node linked to every item via `aria-describedby` (it lives in a shared host on `document.body`, never inside your list). Pass `label: (item) => string` so announcements use human names instead of raw keys, and `messages` to put them in your app's language. Keyboard pickup mode (Space/Enter, arrows, Escape) and Alt+Arrow direct moves ship by default.
 
 ## Custom drag previews, edges, handles
 
