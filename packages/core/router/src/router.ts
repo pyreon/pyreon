@@ -58,17 +58,6 @@ const QUERY_EDIT: NavigateOptions = { scroll: false, viewTransition: false }
 /** The `meta` of a route nothing approved yet (see `currentRoute`). */
 const NO_META: Readonly<RouteMeta> = Object.freeze({})
 
-/**
- * The server state a committed navigation has not applied yet
- * (`RouterInstance._transfer`), taken so it is applied once.
- */
-export function takeTransfer(router: RouterInstance): (() => void) | undefined {
-  const transfer = router._transfer
-  router._transfer = undefined
-
-  return transfer
-}
-
 /** A router path without its fragment: what a data request and a document load send. */
 function hrefOf(path: string): string {
   const hashAt = path.indexOf('#')
@@ -1910,8 +1899,8 @@ export function createRouter<TNames extends string = string>(
       // Server state for this navigation (a store its server loaders wrote,
       // `_transfer`): the RouterView that swaps the page applies it after the
       // old page is torn down and before the new one renders, so the old page
-      // never sees it. What no view took (no page swapped) is applied after
-      // the batch.
+      // never sees it. When no page swapped, it applies after the batch (a
+      // transfer applies once, so a second call does nothing).
       router._transfer = to._transfer
       batch(() => {
         initialGate.set(false)
@@ -1920,7 +1909,7 @@ export function createRouter<TNames extends string = string>(
         loaderNotFound.set(nf)
         currentPath.set(path)
       })
-      takeTransfer(router)?.()
+      router._transfer?.()
       // A BROWSER-initiated traversal (popstate/hashchange) has already moved
       // the URL — the browser owns it, and this commit is only catching the app
       // up. Writing it back is redundant in the happy path and actively WRONG

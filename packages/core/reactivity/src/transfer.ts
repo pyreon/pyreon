@@ -61,21 +61,18 @@ function deliver(key: string, apply: Apply, entry: unknown): void {
 }
 
 /**
- * Write `undefined` at `path` inside `value`, through own object members only:
- * a path that leaves the value (or names `__proto__`) writes nothing.
+ * Write `undefined` at `path` inside `value`. A path that leaves the value, or
+ * names `__proto__` anywhere, writes nothing (an inherited member is a
+ * function or nothing, so a walk never reaches a shared prototype).
  */
 function setUndefined(value: unknown, path: unknown): void {
-  if (!Array.isArray(path) || path.length === 0) return
+  if (!Array.isArray(path)) return
   let target = value
-  for (let i = 0; i < path.length - 1; i++) {
-    const key = path[i]
-    if (typeof target !== 'object' || target === null || typeof key !== 'string' || !Object.hasOwn(target, key)) return
-    target = (target as Record<string, unknown>)[key]
-  }
-  const last = path[path.length - 1]
-  if (typeof target === 'object' && target !== null && typeof last === 'string' && last !== '__proto__') {
-    ;(target as Record<string, unknown>)[last] = undefined
-  }
+  path.forEach((key: unknown, i) => {
+    if (typeof target !== 'object' || target === null || key === '__proto__') target = undefined
+    else if (i < path.length - 1) target = (target as Record<string, unknown>)[key as string]
+    else (target as Record<string, unknown>)[key as string] = undefined
+  })
 }
 
 /** Consumers per key, kept on the queue itself so two copies of this module share them. */

@@ -120,8 +120,8 @@ export interface ResolvedRoute<
    * navigation (`transfer`: a store its server loaders wrote, #5164) to the
    * page's `__PYREON_TRANSFER__` queue. Called when the navigation COMMITS, so
    * the state arrives with the route and a superseded navigation never
-   * applies it. Set by the server-data client only, so a router without one
-   * carries none of it.
+   * applies it; a second call does nothing. Set by the server-data client
+   * only, so a router without one carries none of it.
    */
   _transfer?: (() => void) | undefined
   /**
@@ -1065,10 +1065,11 @@ export interface RouterInstance extends Router {
    */
   _committedMiddlewareData: Record<string, unknown>
   /**
-   * The server state of the navigation just committed (its `_transfer`), until
-   * it is applied: by the `RouterView` that swaps the page (after the old page
-   * is torn down, before the new one renders), else right after the commit.
-   * See `takeTransfer`.
+   * The server state of the navigation being committed (its `_transfer`),
+   * during the commit: the `RouterView` that swaps the page applies it after
+   * the old page is torn down and before the new one renders, and the commit
+   * applies it after its batch otherwise. It applies once, so whichever runs
+   * second does nothing.
    */
   _transfer?: (() => void) | undefined
   /**

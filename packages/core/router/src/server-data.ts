@@ -353,7 +353,9 @@ function applyData(host: ServerDataHost, request: ServerDataRequest, payload: Da
   if (request.revalidate) clearRefusal(host.router)
   // Applied when the navigation commits, with the route (see `_transfer`).
   const transfer = payload.transfer
-  to._transfer = Array.isArray(transfer) ? () => pushTransfer(transfer) : undefined
+  // The entries are handed over with `splice(0)`, so a second call pushes
+  // nothing: the state applies once (see `RouterInstance._transfer`).
+  to._transfer = Array.isArray(transfer) ? () => pushTransfer(transfer.splice(0)) : undefined
   if (payload.notFound === true) {
     to._loaderNotFound = true
     return
@@ -372,12 +374,12 @@ function applyData(host: ServerDataHost, request: ServerDataRequest, payload: Da
  * page's transfer script does: the package that consumes a key
  * (`@pyreon/store`) applies its entries through the queue's own `push`, and an
  * entry nothing consumes yet waits there for it. No import, so the router
- * carries no part of the store.
+ * carries no part of the store. Only an array is the queue (markup with that
+ * id makes the global an element).
  */
 function pushTransfer(entries: unknown[]): void {
   const g = globalThis as { __PYREON_TRANSFER__?: unknown }
-  if (!Array.isArray(g.__PYREON_TRANSFER__)) g.__PYREON_TRANSFER__ = []
-  ;(g.__PYREON_TRANSFER__ as unknown[]).push(...entries)
+  ;(g.__PYREON_TRANSFER__ = Array.isArray(g.__PYREON_TRANSFER__) ? g.__PYREON_TRANSFER__ : []).push(...entries)
 }
 
 const client: ServerData = { _fetch: fetchServerLoaderData }

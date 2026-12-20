@@ -17,7 +17,7 @@ import { computed, isClient, signal } from '@pyreon/reactivity'
 import { announceRouteChange } from './announcer'
 import { createLoaderDataCell, LoaderDataContext, type LoaderDataCell, prefetchChain } from './loader'
 import { _setDefaultChromeLayout, sameParams } from './match'
-import { getActiveRouter, isLazy, RouterContext, RouterTabContext, setActiveRouter, takeTransfer } from './router'
+import { getActiveRouter, isLazy, RouterContext, RouterTabContext, setActiveRouter } from './router'
 import type { LazyComponent, NavigateOptions, ResolvedRoute, RouteRecord, Router, RouterInstance } from './types'
 import { type CheckHref, classifyHref, toRouterPath } from './typed-routes'
 
@@ -354,7 +354,7 @@ const RouterView: ComponentFn<RouterViewProps> = (props) => {
       // The navigation's server state, applied when this page mounts: after
       // the page it replaces is torn down (the old page never sees it) and
       // before anything of the new one renders.
-      const transfer = takeTransfer(router)
+      const transfer = router._transfer
 
       return transfer ? h(() => (transfer(), page), null) : page
     }
