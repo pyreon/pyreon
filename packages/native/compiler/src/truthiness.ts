@@ -101,19 +101,30 @@ export function kotlinTruth(t: TruthTest, s: TruthSubject & { stable: boolean; z
       if (t.optional) return yes ? `${p} == true` : `${p} != true`
       return yes ? s.raw : `!${p}`
     case 'int':
-      if (!t.optional) return yes ? `${p} != ${s.zero}` : `${p} == ${s.zero}`
-      if (s.stable) return yes ? `${p} != null && ${p}.toDouble() != 0.0` : `${p} == null || ${p}.toDouble() == 0.0`
-      // Coalesced first: `x?.toDouble() != 0.0` would read an absent value as truthy.
-      return yes ? `(${p}?.toDouble() ?: 0.0) != 0.0` : `(${p}?.toDouble() ?: 0.0) == 0.0`
+      return kotlinIntTruth(t, p, s)
     case 'double':
       // `pyreonTruthy` (PyreonNumber.kt) reads 0, NaN and null as falsy.
       if (t.optional && s.stable) return yes ? `${p} != null && pyreonTruthy(${p})` : `${p} == null || !pyreonTruthy(${p})`
       return yes ? `pyreonTruthy(${s.raw})` : `!pyreonTruthy(${s.raw})`
     case 'string':
-      if (!t.optional) return yes ? `(${s.raw}).isNotEmpty()` : `(${s.raw}).isEmpty()`
-      if (s.stable) return yes ? `${p} != null && ${p}.isNotEmpty()` : `${p} == null || ${p}.isEmpty()`
-      return yes ? `${p}?.isNotEmpty() == true` : `${p}?.isNotEmpty() != true`
+      return kotlinStringTruth(t, p, s)
     case 'presence':
       return yes ? `${p} != null` : `${p} == null`
   }
+}
+
+function kotlinIntTruth(t: TruthTest, p: string, s: { stable: boolean; zero: string }): string {
+  const yes = t.truthy
+  if (!t.optional) return yes ? `${p} != ${s.zero}` : `${p} == ${s.zero}`
+  if (s.stable) return yes ? `${p} != null && ${p}.toDouble() != 0.0` : `${p} == null || ${p}.toDouble() == 0.0`
+  // Coalesced first: `x?.toDouble() != 0.0` would read an absent value as truthy.
+  return yes ? `(${p}?.toDouble() ?: 0.0) != 0.0` : `(${p}?.toDouble() ?: 0.0) == 0.0`
+}
+
+function kotlinStringTruth(t: TruthTest, p: string, s: TruthSubject & { stable: boolean }): string {
+  const yes = t.truthy
+  if (!t.optional) return yes ? `(${s.raw}).isNotEmpty()` : `(${s.raw}).isEmpty()`
+  if (s.stable) return yes ? `${p} != null && ${p}.isNotEmpty()` : `${p} == null || ${p}.isEmpty()`
+
+  return yes ? `${p}?.isNotEmpty() == true` : `${p}?.isNotEmpty() != true`
 }
