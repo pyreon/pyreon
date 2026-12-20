@@ -88,8 +88,8 @@ jobs:
             ~/.gradle/caches/modules-2
             ~/.gradle/caches/jars-9
             ~/.gradle/caches/transforms-4
-          key: gradle-deps-${{ runner.os }}-${{ hashFiles('examples/native-*-android/**/*.gradle.kts', 'examples/native-*-android/gradle.properties', 'examples/native-*/android/**/*.gradle.kts', 'examples/native-*/android/gradle.properties') }}
-          restore-keys: gradle-deps-${{ runner.os }}-
+          key: gradle-deps-${{ runner.os }}-g${{ env.GRADLE_VERSION }}-${{ hashFiles('examples/native-*-android/**/*.gradle.kts', 'examples/native-*-android/gradle.properties', 'examples/native-*/android/**/*.gradle.kts', 'examples/native-*/android/gradle.properties') }}
+          restore-keys: gradle-deps-${{ runner.os }}-g${{ env.GRADLE_VERSION }}-
       # Builds every workspace package's lib/ (the scaffold runs @pyreon/native-cli's bin).
       - name: Install the workspace
         run: bun install --frozen-lockfile

@@ -1,5 +1,16 @@
 # create-zero
 
+## 0.58.0
+
+### Minor Changes
+
+- [#5134](https://github.com/pyreon/pyreon/pull/5134) [`5e0251a`](https://github.com/pyreon/pyreon/commit/5e0251a98f1370fabd553caa6ed5ad5d82a00108) Thanks [@vitbokisch](https://github.com/vitbokisch)! - - `--compat react|preact|vue|solid` projects get AI guidance that matches compat mode: a section saying the framework's hooks (or Vue/Solid API) work through `@pyreon/<x>-compat`, that `className` is renamed (React and Preact), how Pyreon primitives behave in compat JSX, and that Pyreon-style components need `nativeCompat()`. They no longer get "React hooks do not exist", "use `class`, not `className`" or the hot-reload promise. The text comes from the one shared source the other instruction files use.
+  - The `monorepo` template writes `AGENTS.md`, `CLAUDE.md`, the editor rules and `.mcp.json` at the repository root, where assistants look, instead of `apps/web/`, with a section naming `apps/web` and the shared packages. The root `package.json` installs `@pyreon/mcp` (so `bunx @pyreon/mcp` runs the project's own server from the root) and gains a `doctor` script, since the guidance names it.
+
+### Patch Changes
+
+- [#5134](https://github.com/pyreon/pyreon/pull/5134) [`5e0251a`](https://github.com/pyreon/pyreon/commit/5e0251a98f1370fabd553caa6ed5ad5d82a00108) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Hot reload keeps the value of top-level signals in your app's `.ts` / `.mts` / `.js` / `.mjs` modules too, not only in the files the plugin compiles. `export const count = signal(0)` in `src/stores/app.ts` used to reset on every edit of that file. In dev, such a module's top-level `signal(…)` declarations are rewritten like a component's, read from the AST: a type annotation (`const user: Signal<User | null> = signal(null)`), type arguments and several declarators per statement are kept, in `.ts` stores and now in components too (a typed binding in a `.tsx` reset before). A signal inside an object (`{ items: signal([]) }`) still resets: declare it at the top level. The module self-accepts (so its values are saved) and then invalidates, so every module that imports it re-executes against the new module and sees one signal. Only modules inside the Vite root that import `signal` from a Pyreon package and declare one at the top level are touched; dependencies, tests, config and declaration files, compat projects and production builds are not, and a file without `signal` costs one `includes` check. The guidance `create-zero` and `create-multiplatform` scaffold says so.
+
 ## 0.57.0
 
 ### Minor Changes

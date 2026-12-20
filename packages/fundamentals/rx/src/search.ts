@@ -12,27 +12,31 @@ import { isSignal } from './types'
  * ```
  */
 export function search<T>(
-  source: ReadableSignal<T[]>,
+  source: ReadableSignal<readonly T[]>,
   query: ReadableSignal<string> | string,
-  keys: (keyof T)[],
+  keys: readonly (keyof T)[],
 ): ReturnType<typeof computed<T[]>>
 export function search<T>(
-  source: T[],
+  source: readonly T[],
   query: ReadableSignal<string>,
-  keys: (keyof T)[],
+  keys: readonly (keyof T)[],
 ): ReturnType<typeof computed<T[]>>
-export function search<T>(source: T[], query: string, keys: (keyof T)[]): T[]
+export function search<T>(source: readonly T[], query: string, keys: readonly (keyof T)[]): T[]
 export function search<T>(
-  source: ReadableSignal<T[]> | T[],
+  source: ReadableSignal<readonly T[]> | readonly T[],
   query: ReadableSignal<string> | string,
-  keys: (keyof T)[],
+  keys: readonly (keyof T)[],
 ): any {
   const isReactive = isSignal(source) || isSignal(query)
 
   const doSearch = (): T[] => {
-    const arr = isSignal(source) ? (source as ReadableSignal<T[]>)() : source
+    const arr = isSignal(source) ? (source as ReadableSignal<readonly T[]>)() : source
     const q = (isSignal(query) ? (query as ReadableSignal<string>)() : query).toLowerCase().trim()
-    if (!q) return arr
+    // An empty query returns the source array itself, as before: a copy would
+    // give a new reference on every whitespace-only keystroke and re-notify
+    // every computed downstream. The source is only read through the result.
+    if (!q) return arr as T[]
+
     return arr.filter((item) =>
       keys.some((key) => {
         const val = item[key]

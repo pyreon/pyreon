@@ -149,7 +149,14 @@ const ComputedProto = {
   get _v() {
     // Getters can't declare a `this` param (TS2784); narrow inline.
     const self = this as unknown as ComputedFn<unknown>
-    if (self._dirty !== 0) self() // ensure value is fresh
+    if (self._dirty !== 0) {
+      // Ensure the value is fresh, linking nothing: `_v` is an untracked read.
+      // With no frame open there is nothing to suspend (every write feeding a
+      // direct binding over a dirty computed comes through here).
+      if (_t.e === null) self()
+      else runUntracked(self)
+    }
+
     return self._value
   },
 }

@@ -62,6 +62,17 @@ describe('doctor text report: long header blocks wrap instead of running off the
     expect(out).not.toMatch(/a-long-gate-name-\d+\n\s+\d+/)
   })
 
+  it('names how many findings a gate left out as suppressed with a reason (#5183)', () => {
+    const out = stripAnsi(
+      renderText(buildReport([gate('dependency-fabric', { scanned: 4, suppressed: 31 }), gate('lint')]), {
+        cwd: '/r',
+      }),
+    )
+    expect(out).toContain('Suppressed with a reason, not scored: dependency-fabric 31')
+    const none = stripAnsi(renderText(buildReport([gate('dependency-fabric', { scanned: 4, suppressed: 0 })]), { cwd: '/r' }))
+    expect(none).not.toContain('Suppressed')
+  })
+
   it('wraps a long skip reason under the gate name', () => {
     const reason = 'the workspace has no ' + 'matching package roots to scan '.repeat(6)
     const out = stripAnsi(

@@ -1,5 +1,18 @@
 import { _enterCleanupFrame, _errorHandler, _exitCleanupFrame } from './effect'
 import { _rdSetOwnerReader } from './reactive-devtools'
+import { _t } from './tracking'
+/** Run a stopping scope's disposers; one that throws is reported and never stops the rest. */
+function disposeAll(effects: ({ dispose(): void } | (() => void))[]): void {
+  for (const e of effects) {
+    try {
+      if (typeof e === 'function') e()
+      else e.dispose()
+    } catch (err) {
+      _errorHandler(err)
+    }
+  }
+}
+
 export class EffectScope {
   // A registered effect, or a BARE disposer function: render bindings register
   // their dispose function directly instead of wrapping it in `{ dispose }`
@@ -142,18 +155,24 @@ export class EffectScope {
   /** Dispose all tracked effects. */
   stop(): void {
     if (!this._active) return
-    if (this._effects) {
+    const effects = this._effects
+    if (effects) {
       // A registered cleanup is user code (an `onCleanup` in `onMount`, a
       // `runInScope` callback's): one that throws is reported like any effect
       // error and never stops the rest of the scope's teardown — nor the
       // component unmount around it, which left a `<For>` row on screen.
-      for (const e of this._effects) {
-        try {
-          if (typeof e === 'function') e()
-          else e.dispose()
-        } catch (err) {
-          _errorHandler(err)
-        }
+      // The teardown is not the stopper's code: run it with no tracking frame,
+      // once per stop, so its reads link to nobody (a scope stopped inside an
+      // effect's run used to subscribe that run to them). Saved and restored
+      // in place: no closure, no extra call.
+      const frame = _t.e
+      const inner = _t.n
+      _t.e = _t.n = null
+      try {
+        disposeAll(effects)
+      } finally {
+        _t.e = frame
+        _t.n = inner
       }
     }
     this._effects = null

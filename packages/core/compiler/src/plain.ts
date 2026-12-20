@@ -99,6 +99,8 @@ const PLAIN_SOURCE = '@pyreon/core/plain'
  */
 export const SIGNAL_OF_MARK = '/*@pyreon:signal*/'
 const REACTIVITY_SOURCE = '@pyreon/reactivity'
+/** What TypeScript allows around an assignment target: `(x as T)`, `x!`, `(x satisfies T)`, `(<T>x)`, `(x)`. */
+const TARGET_WRAPPERS = new Set(['TSAsExpression', 'TSSatisfiesExpression', 'TSNonNullExpression', 'TSTypeAssertion', 'ParenthesizedExpression'])
 
 /**
  * Cheap pre-parse gate — callers use it to skip the parse entirely.
@@ -124,13 +126,31 @@ function getLang(filename: string): 'ts' | 'tsx' | 'js' | 'jsx' {
   return 'tsx'
 }
 
+/** A free name of a props default as pasted, and the scope index it resolved to. */
+type DefaultRead = { name: string; index: number }
+
 type BindingKind =
   | { kind: 'state' }
   | { kind: 'store' }
   | { kind: 'derived' }
   | { kind: 'imported-state' }
   | { kind: 'shadow' }
-  | { kind: 'prop'; propsVar: string; key: string; defaultText: string | null }
+  | {
+      kind: 'prop'
+      propsVar: string
+      key: string
+      defaultText: string | null
+      /** Start of the props pattern that declared it (its identity across passes). */
+      owner: number
+      /** Where \`propsVar\` resolved when the pattern was declared (-1: the pattern's own, synthetic parameter). */
+      propsIndex: number
+      /**
+       * The free names of the default AS PASTED, with the scope index each
+       * resolved to: a prop the default reads contributes its props variable
+       * and its own default's names (transitively), not its local name.
+       */
+      defaultReads: DefaultRead[]
+    }
 
 interface TrackFrame {
   /** Bindings read at least once unconditionally (sync, top level, pre-await). */
@@ -158,6 +178,25 @@ export function transformPlain(
   code: string,
   filename = 'input.tsx',
   options: PlainOptions = {},
+): PlainTransformResult | null {
+  // A props pattern found unsafe to replace by `props.x` (see `keepPropsLocal`)
+  // is kept as written; the pass then runs again with every such pattern known
+  // before it is reached. Each rerun adds a pattern, so this ends.
+  const kept = new Map<number, string>()
+  for (;;) {
+    const unsafe = new Map<number, string>()
+    const out = plainPass(code, filename, options, kept, unsafe)
+    if (out === null || unsafe.size === 0) return out
+    for (const [owner, reason] of unsafe) kept.set(owner, reason)
+  }
+}
+
+function plainPass(
+  code: string,
+  filename: string,
+  options: PlainOptions,
+  kept: ReadonlyMap<number, string>,
+  unsafe: Map<number, string>,
 ): PlainTransformResult | null {
   if (!detectPlain(code) && !options.force) return null
 
@@ -276,8 +315,11 @@ export function transformPlain(
   // keyword, and Bun 1.3.14's TypeScript parser treats statement-position
   // `declare (…)` as an ambient-declaration modifier and desyncs (the file
   // failed to PARSE under the repo's pinned CI bun while 1.4.0 accepted it).
+  /** The \`...rest\` local of each replaced props pattern, by \`<scope index>:<name>\` → the pattern's owner. */
+  const restOwners = new Map<string, number>()
   const declareBinding = (name: string, b: BindingKind): void => {
     scopes[scopes.length - 1]!.set(name, b)
+    restOwners.delete(`${scopes.length - 1}:${name}`)
   }
   const isMarker = (name: string): 'state' | 'derived' | 'effect' | 'signalOf' | null => {
     if (!markers.has(name)) return null
@@ -395,7 +437,49 @@ export function transformPlain(
   let readOverrideDepth = -1
   /** Reads rewritten so far (a decorator that gained one needs parentheses). */
   let rewrites = 0
+  /** The warning for a props pattern kept as written: why, what it costs, how to avoid it. */
+  const keptMessage = (why: string, fix: string): string => `${why}: props destructuring kept, read once, not live. ${fix}.`
+  /** While a props default is rendered: the names it reads from outside itself. */
+  let defaultSink: { reads: DefaultRead[]; depth: number } | null = null
+  const noteDefaultRead = (name: string): void => {
+    if (defaultSink === null) return
+    const index = scopeIndexOf(name)
+    if (index >= defaultSink.depth) return
+    const reads = defaultSink.reads
+    const add = (n: string, i: number): void => {
+      if (!reads.some((r) => r.name === n && r.index === i)) reads.push({ name: n, index: i })
+    }
+    const b = lookup(name)
+    if (b?.kind === 'prop') {
+      // Pasted as \`(propsVar.key ?? (its default))\`: those are the names.
+      // Its own reads are already flattened, so a chain is linear and a
+      // cycle (a TDZ error in JS) ends at a default not rendered yet.
+      add(b.propsVar, b.propsIndex)
+      for (const r of b.defaultReads) add(r.name, r.index)
+    } else {
+      add(name, index)
+    }
+  }
+  /**
+   * Keep the props pattern `owner` as written: its props are read once, not
+   * live. Noted during a pass; the next pass (`transformPlain`) applies it.
+   */
+  const keepPropsLocal = (owner: number, why: string, fix: string): void => {
+    if (!kept.has(owner) && !unsafe.has(owner)) unsafe.set(owner, keptMessage(why, fix))
+  }
+  /** The text a prop read becomes — pasting its default needs every name the default reads to mean the same here. */
+  const propText = (name: string, b: Extract<BindingKind, { kind: 'prop' }>): string => {
+    const access = `${b.propsVar}.${b.key}`
+    // Every free name of the pasted text must mean here what it meant where
+    // the pattern was declared: the props variable, and each name the default reads.
+    const moved = scopeIndexOf(b.propsVar) !== b.propsIndex ? b.propsVar : b.defaultReads.find((r) => scopeIndexOf(r.name) !== r.index)?.name
+    if (moved !== undefined) keepPropsLocal(b.owner, `\`${moved}\` is re-bound where \`${name}\` is read`, `Rename that inner \`${moved}\``)
+    if (b.defaultText === null) return access
+
+    return `(${access} ?? ${b.defaultText})`
+  }
   const rewriteRead = (node: N): void => {
+    noteDefaultRead(node.name)
     const b = lookup(node.name)
     if (!b) return
     const tmp = readOverride !== null && funcDepth === readOverrideDepth ? readOverride.get(node.name) : undefined
@@ -408,8 +492,7 @@ export function transformPlain(
       recordRead(node.name)
       rewrites++
     } else if (b.kind === 'prop') {
-      const access = `${b.propsVar}.${b.key}`
-      ms.overwrite(node.start, node.end, b.defaultText !== null ? `(${access} ?? ${b.defaultText})` : access)
+      ms.overwrite(node.start, node.end, propText(node.name, b))
       recordRead(node.name)
       rewrites++
     }
@@ -462,6 +545,11 @@ export function transformPlain(
       case 'TSParameterProperty':
         collectPatternNames(pat.parameter, into)
         break
+      default: {
+        // A wrapped assignment target (`[count!] = …`) writes its name.
+        const id = targetIdentifier(pat)
+        if (id) into.add(id.name)
+      }
     }
   }
 
@@ -549,6 +637,21 @@ export function transformPlain(
     return n
   }
 
+  /**
+   * The identifier an assignment target writes, seen through every wrapper
+   * TypeScript allows on a target (`as`, `!`, `satisfies`, `<T>`) and
+   * parentheses, in any nesting — or null when the target is not a name.
+   * Every write site (`=`, compound, `++` / `--`, destructuring, for-in /
+   * for-of) asks this one function, so a wrapped name is the same write as a
+   * bare one.
+   */
+  function targetIdentifier(target: N): N | null {
+    let n = target
+    while (n && TARGET_WRAPPERS.has(n.type)) n = n.expression
+
+    return n?.type === 'Identifier' ? n : null
+  }
+
   // ── Component detection ───────────────────────────────────────────────────
 
   function isPascalCase(name: string | undefined): boolean {
@@ -634,19 +737,65 @@ export function transformPlain(
     splitPropsUsed = true
     return `${splitPropsName}(${propsVar}, [${pattern.topKeys.map((k) => `'${k}'`).join(', ')}])[1]`
   }
-  const declarePropsPattern = (pattern: PropsPattern, propsVar: string): void => {
-    const defaulted: Array<{ binding: { defaultText: string | null }; node: N }> = []
+  const declarePropsPattern = (pattern: PropsPattern, propsVar: string, owner: number): void => {
+    const defaulted: Array<{ binding: Extract<BindingKind, { kind: 'prop' }>; node: N }> = []
     for (const entry of pattern.entries) {
-      const binding = { kind: 'prop' as const, propsVar, key: entry.key, defaultText: entry.defaultText }
+      const binding = {
+        kind: 'prop' as const,
+        propsVar,
+        key: entry.key,
+        defaultText: entry.defaultText,
+        owner,
+        propsIndex: scopeIndexOf(propsVar),
+        defaultReads: [] as DefaultRead[],
+      }
       declareBinding(entry.local, binding)
       if (entry.defaultNode) defaulted.push({ binding, node: entry.defaultNode })
     }
-    if (pattern.rest !== null) declareBinding(pattern.rest, { kind: 'shadow' })
+    if (pattern.rest !== null) {
+      declareBinding(pattern.rest, { kind: 'shadow' })
+      restOwners.set(`${scopes.length - 1}:${pattern.rest}`, owner)
+    }
     // A default is an expression like any other, so its reads are rewritten
     // (law 1) — with every prop of the pattern in scope, as JS has them. It is
     // re-emitted at each read site (`(props.k ?? (default))`), so it is
     // rewritten on a scratch copy rather than in place.
-    for (const { binding, node } of defaulted) binding.defaultText = `(${rewrittenText(node)})`
+    for (const { binding, node } of defaulted) {
+      const saved = defaultSink
+      const reads: DefaultRead[] = []
+      defaultSink = { reads, depth: scopes.length }
+      binding.defaultText = `(${rewrittenText(node)})`
+      binding.defaultReads = reads
+      defaultSink = saved
+    }
+  }
+  /**
+   * Why a props pattern cannot be replaced by `props.x` reads, before its body
+   * is walked: a recorded reason, or a local the body re-declares with `var`
+   * (that `var` starts with the prop's value). A write to a local, or a default
+   * whose names mean something else at a read site, is found during the walk.
+   */
+  const propsLocalReason = (pattern: PropsPattern, owner: number, bodyStmts: N[]): string | null => {
+    const recorded = kept.get(owner)
+    if (recorded !== undefined) return recorded
+    const vars = new Set<string>()
+    hoistScan(bodyStmts, vars)
+    const local = pattern.entries.find((e) => vars.has(e.local))?.local ?? (pattern.rest !== null && vars.has(pattern.rest) ? pattern.rest : null)
+
+    return local === null ? null : keptMessage(`\`${local}\` is re-declared with \`var\``, 'Rename the `var`')
+  }
+  /**
+   * A write to a destructured prop or its rest: the pattern is kept as written
+   * (\`(a as any) = 2\` would write a removed binding, \`rest = {}\` the emitted
+   * \`const\`).
+   */
+  const notePropWrite = (name: string): void => {
+    const b = lookup(name)
+    const owner = b?.kind === 'prop' ? b.owner : b?.kind === 'shadow' ? restOwners.get(`${scopeIndexOf(name)}:${name}`) : undefined
+    if (owner !== undefined) keepPropsLocal(owner, `\`${name}\` is written`, 'Write a local copy instead')
+  }
+  const warnPropsKept = (at: number, message: string): void => {
+    warn(at, message)
   }
   /** The text of `node` with its reads rewritten, leaving the output untouched. */
   const rewrittenText = (node: N): string => {
@@ -687,8 +836,11 @@ export function transformPlain(
 
     // A named function expression binds its own name inside itself.
     if (fn.type === 'FunctionExpression' && fn.id) declareBinding(fn.id.name, { kind: 'shadow' })
-    // Hoisted names shadow before anything in the body runs.
-    const hoisted = enterBody(body?.type === 'BlockStatement' ? body.body : [])
+    // The parameters' scope: a default sees the parameters and the outer
+    // scopes, never the body's own `var` / function names (they bind in the
+    // body's scope, pushed after the parameters below).
+    const bodyStmts: N[] = body?.type === 'BlockStatement' ? body.body : []
+    const hoisted = bodyNames(bodyStmts)
 
     // Params: possibly the props-destructure rewrite; everything else shadows.
     const params: N[] = fn.params ?? []
@@ -697,11 +849,17 @@ export function transformPlain(
       const p0 = params[0]
       if (p0?.type === 'ObjectPattern') {
         const simple = analyzePropsPattern(p0)
+        const keptReason = simple === 'complex' ? null : propsLocalReason(simple, p0.start, bodyStmts)
         if (simple === 'complex') {
           warn(
             p0.start,
             'complex props destructuring (rest / nested / computed) is not rewritten — it captures values ONCE and loses reactivity. Take `props` and read properties directly.',
           )
+          declarePatternAsShadow(p0)
+        } else if (keptReason !== null) {
+          // Kept as written: an ordinary parameter, its defaults evaluated where JS evaluates them.
+          warnPropsKept(p0.start, keptReason)
+          walkParamDefaults(p0)
           declarePatternAsShadow(p0)
         } else {
           const names = new Set<string>()
@@ -717,7 +875,7 @@ export function transformPlain(
               : 'props'
           const annStart: number | undefined = p0.typeAnnotation?.start
           ms.overwrite(p0.start, annStart ?? p0.end, propsVar)
-          declarePropsPattern(simple, propsVar)
+          declarePropsPattern(simple, propsVar, p0.start)
           if (simple.rest !== null) {
             const decl = `const ${simple.rest} = ${restInit(propsVar, simple)};`
             if (body?.type === 'BlockStatement') {
@@ -748,6 +906,8 @@ export function transformPlain(
     }
 
     fnStack.push({ propsVar, isComponent, body })
+    scopes.push(new Map())
+    enterBody(bodyStmts)
 
     if (body?.type === 'BlockStatement') {
       for (const stmt of body.body ?? []) walkStmt(stmt)
@@ -767,6 +927,7 @@ export function transformPlain(
     }
 
     fnStack.pop()
+    scopes.pop()
     scopes.pop()
     funcDepth--
     condDepth = savedCond
@@ -799,14 +960,18 @@ export function transformPlain(
    * after this one step (\`walkBody\`, a function body, a switch body, the
    * module); \`plain-walk-structure.test.ts\` checks there is no other path.
    */
-  function enterBody(stmts: N[]): Set<string> {
+  function enterBody(stmts: N[]): void {
+    for (const n of bodyNames(stmts)) declareBinding(n, { kind: 'shadow' })
+  }
+
+  /** The names `enterBody` binds: the body's level functions and its `var`s. */
+  function bodyNames(stmts: N[]): Set<string> {
     const names = new Set<string>()
     hoistScan(stmts, names)
     for (const st of stmts) {
       const d = st.type === 'ExportNamedDeclaration' && st.declaration ? st.declaration : st
       if ((d.type === 'FunctionDeclaration' || d.type === 'TSDeclareFunction') && d.id) names.add(d.id.name)
     }
-    for (const n of names) declareBinding(n, { kind: 'shadow' })
 
     return names
   }
@@ -1016,16 +1181,21 @@ export function transformPlain(
             declarePatternAsShadow(d.id)
             walkParamDefaults(d.id)
           }
-        } else if (stmt.left && stmt.left.type !== 'Identifier') {
-          walkParamDefaults(stmt.left)
-        } else if (stmt.left?.type === 'Identifier') {
-          const b = lookup(stmt.left.name)
+        } else if (targetIdentifier(stmt.left)) {
+          const id = targetIdentifier(stmt.left)!
+          notePropWrite(id.name)
+          const b = lookup(id.name)
           if (b && (b.kind === 'state' || b.kind === 'store' || b.kind === 'derived')) {
             warn(
-              stmt.left.start,
-              `\`for (${stmt.left.name} of …)\` writes plain state per iteration — not rewritten. Use a local loop variable and assign once.`,
+              id.start,
+              `\`for (${id.name} of …)\` writes plain state per iteration — not rewritten. Use a local loop variable and assign once.`,
             )
           }
+        } else if (stmt.left) {
+          const names = new Set<string>()
+          collectPatternNames(stmt.left, names)
+          for (const n of names) notePropWrite(n)
+          walkParamDefaults(stmt.left)
         }
         walkExpr(stmt.right, true)
         condDepth++
@@ -1219,19 +1389,23 @@ export function transformPlain(
         decls.length === 1
       ) {
         const simple = analyzePropsPattern(d.id)
-        if (simple !== 'complex') {
+        const keptReason = kept.get(d.id.start)
+        if (simple !== 'complex' && keptReason !== undefined) {
+          warnPropsKept(d.id.start, keptReason)
+        } else if (simple !== 'complex') {
           if (simple.rest !== null) {
             ms.overwrite(stmt.start, stmt.end, `const ${simple.rest} = ${restInit(fnInfo.propsVar, simple)}`)
           } else {
             ms.remove(stmt.start, stmt.end)
           }
-          declarePropsPattern(simple, fnInfo.propsVar)
+          declarePropsPattern(simple, fnInfo.propsVar, d.id.start)
           continue
+        } else {
+          warn(
+            d.id.start,
+            'complex props destructuring (rest / nested / computed) is not rewritten — it captures values ONCE and loses reactivity. Read properties off `props` directly.',
+          )
         }
-        warn(
-          d.id.start,
-          'complex props destructuring (rest / nested / computed) is not rewritten — it captures values ONCE and loses reactivity. Read properties off `props` directly.',
-        )
       }
 
       // Ordinary declaration: init is an expression, id shadows, and the
@@ -1357,6 +1531,7 @@ export function transformPlain(
       case 'TSAsExpression':
       case 'TSSatisfiesExpression':
       case 'TSNonNullExpression':
+      case 'TSTypeAssertion':
       case 'TSInstantiationExpression':
       case 'ChainExpression':
         walkExpr(node.expression, valueUsed)
@@ -1399,16 +1574,13 @@ export function transformPlain(
           }
           if (p.shorthand && p.value?.type === 'Identifier') {
             // `{ count }` — appending `()` in place would be invalid: expand.
+            noteDefaultRead(p.value.name)
             const b = lookup(p.value.name)
             if (b && (b.kind === 'state' || b.kind === 'store' || b.kind === 'derived' || b.kind === 'imported-state')) {
               ms.appendLeft(p.value.end, `: ${p.value.name}()`)
               recordRead(p.value.name)
             } else if (b?.kind === 'prop') {
-              const access = `${b.propsVar}.${b.key}`
-              ms.appendLeft(
-                p.value.end,
-                `: ${b.defaultText !== null ? `(${access} ?? ${b.defaultText})` : access}`,
-              )
+              ms.appendLeft(p.value.end, `: ${propText(p.value.name, b)}`)
               recordRead(p.value.name)
             }
           } else if (p.value) {
@@ -1614,10 +1786,16 @@ export function transformPlain(
     for (const n of names) {
       const b = lookup(n)
       if (!b) continue
-      if (b.kind === 'derived' || b.kind === 'imported-state' || b.kind === 'prop') {
+      if (b.kind === 'shadow') notePropWrite(n)
+      if (b.kind === 'prop') {
+        notePropWrite(n)
+        walkExpr(node.right, true)
+        return true
+      }
+      if (b.kind === 'derived' || b.kind === 'imported-state') {
         warn(
           left.start,
-          `destructuring assignment onto \`${n}\` is not possible — ${b.kind === 'derived' ? 'derived values are read-only' : b.kind === 'prop' ? 'props flow down' : 'ESM imports are read-only'}.`,
+          `destructuring assignment onto \`${n}\` is not possible — ${b.kind === 'derived' ? 'derived values are read-only' : 'ESM imports are read-only'}.`,
         )
         walkExpr(node.right, true)
         return true
@@ -1636,12 +1814,13 @@ export function transformPlain(
     readOverrideDepth = funcDepth
     const target = (t: N, shorthandKey: string | null): void => {
       if (!t) return
+      const id = targetIdentifier(t)
+      if (id) {
+        const tmp = temp.get(id.name)
+        if (tmp && lookup(id.name)) ms.overwrite(id.start, id.end, shorthandKey !== null ? `${shorthandKey}: ${tmp}` : tmp)
+        return
+      }
       switch (t.type) {
-        case 'Identifier': {
-          const tmp = temp.get(t.name)
-          if (tmp && lookup(t.name)) ms.overwrite(t.start, t.end, shorthandKey !== null ? `${shorthandKey}: ${tmp}` : tmp)
-          return
-        }
         case 'AssignmentPattern':
           target(t.left, shorthandKey)
           walkExpr(t.right, true)
@@ -1695,30 +1874,35 @@ export function transformPlain(
   }
 
   function rewriteAssignment(node: N, valueUsed: boolean): void {
+    // A write to a name — bare or wrapped (`(count as any) = 1`, `count! = 1`,
+    // `(count) = 1`): the rewrite replaces everything from the assignment's
+    // start (its wrappers and parentheses included) up to the value.
     const left = node.left
-    const target = left?.type === 'Identifier' ? lookup(left.name) : null
+    const id = targetIdentifier(left)
+    const target = id ? lookup(id.name) : null
+    if (id && target?.kind === 'shadow') notePropWrite(id.name)
 
-    if (left?.type === 'Identifier' && target) {
+    if (id && target) {
       if (target.kind === 'derived') {
-        warn(left.start, `cannot assign to derived value \`${left.name}\` — derive it differently or make it state.`)
+        warn(id.start, `cannot assign to derived value \`${id.name}\` — derive it differently or make it state.`)
         walkExpr(node.right, true)
         return
       }
       if (target.kind === 'imported-state') {
         warn(
-          left.start,
-          `cannot assign to imported state \`${left.name}\` — ESM imports are read-only. Export a setter function from the owning module.`,
+          id.start,
+          `cannot assign to imported state \`${id.name}\` — ESM imports are read-only. Export a setter function from the owning module.`,
         )
         walkExpr(node.right, true)
         return
       }
       if (target.kind === 'prop') {
-        warn(left.start, `cannot assign to prop \`${left.name}\` — props flow down; lift the state up.`)
+        notePropWrite(id.name)
         walkExpr(node.right, true)
         return
       }
       if (target.kind === 'store') {
-        const name = left.name
+        const name = id.name
         if (node.operator === '=') {
           // Whole reassignment of DEEP state: wrap the new value in a fresh
           // store (so member reads/writes on it stay tracked) and replace
@@ -1726,7 +1910,7 @@ export function transformPlain(
           // but correct; per-key updates come from mutating properties.
           used.store = true
           ms.overwrite(
-            left.start,
+            node.start,
             node.right.start,
             valueUsed ? `(${name}.set(${emitNames.store}(` : `${name}.set(${emitNames.store}(`,
           )
@@ -1736,7 +1920,7 @@ export function transformPlain(
           return
         }
         warn(
-          left.start,
+          id.start,
           `compound assignment on deep state \`${name}\` is not supported — assign a full value (\`${name} = …\`) or mutate a property (\`${name}.key = …\`).`,
         )
         walkExpr(node.right, true)
@@ -1744,11 +1928,11 @@ export function transformPlain(
         return
       }
       if (target.kind === 'state') {
-        const name = left.name
+        const name = id.name
         const op = node.operator
         if (op === '=') {
           // `x = v` → `x.set(v)`; expression position → `(x.set(v), x())`.
-          ms.overwrite(left.start, node.right.start, valueUsed ? `(${name}.set(` : `${name}.set(`)
+          ms.overwrite(node.start, node.right.start, valueUsed ? `(${name}.set(` : `${name}.set(`)
           walkExpr(node.right, true)
           ms.appendLeft(node.end, valueUsed ? `), ${name}())` : ')')
 
@@ -1758,7 +1942,7 @@ export function transformPlain(
         if (bin) {
           // `x += v` → `x.set(x() + (v))`.
           const open = valueUsed ? `(${name}.set(${name}() ${bin} (` : `${name}.set(${name}() ${bin} (`
-          ms.overwrite(left.start, node.right.start, open)
+          ms.overwrite(node.start, node.right.start, open)
           walkExpr(node.right, true)
           ms.appendLeft(node.end, valueUsed ? `)), ${name}())` : '))')
 
@@ -1771,7 +1955,7 @@ export function transformPlain(
           const open = valueUsed
             ? `(${name}() ${logical} (${name}.set(`
             : `${name}() ${logical} ${name}.set(`
-          ms.overwrite(left.start, node.right.start, open)
+          ms.overwrite(node.start, node.right.start, open)
           walkExpr(node.right, true)
           ms.appendLeft(node.end, valueUsed ? `), ${name}()))` : ')')
 
@@ -1845,9 +2029,11 @@ export function transformPlain(
 
   function rewriteUpdate(node: N, valueUsed: boolean): void {
     const arg = node.argument
-    const target = arg?.type === 'Identifier' ? lookup(arg.name) : null
-    if (arg?.type === 'Identifier' && target?.kind === 'state') {
-      const name = arg.name
+    const id = targetIdentifier(arg)
+    const target = id ? lookup(id.name) : null
+    if (id && target?.kind === 'shadow') notePropWrite(id.name)
+    if (id && target?.kind === 'state') {
+      const name = id.name
       const bin = node.operator === '++' ? '+' : '-'
       if (!valueUsed) {
         ms.overwrite(node.start, node.end, `${name}.set(${name}() ${bin} 1)`)
@@ -1864,12 +2050,16 @@ export function transformPlain(
 
       return
     }
-    if (arg?.type === 'Identifier' && target && (target.kind === 'derived' || target.kind === 'prop' || target.kind === 'imported-state' || target.kind === 'store')) {
+    if (id && target?.kind === 'prop') {
+      notePropWrite(id.name)
+      return
+    }
+    if (id && target && (target.kind === 'derived' || target.kind === 'imported-state' || target.kind === 'store')) {
       warn(
-        arg.start,
+        id.start,
         target.kind === 'store'
-          ? `cannot apply \`${node.operator}\` to deep state \`${arg.name}\` — mutate a property or assign a full value.`
-          : `cannot update \`${arg.name}\` — it is not writable state.`,
+          ? `cannot apply \`${node.operator}\` to deep state \`${id.name}\` — mutate a property or assign a full value.`
+          : `cannot update \`${id.name}\` — it is not writable state.`,
       )
 
       return

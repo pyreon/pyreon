@@ -1168,8 +1168,24 @@ jobs:
             ~/.gradle/caches/modules-2
             ~/.gradle/caches/jars-9
             ~/.gradle/caches/transforms-4
-          key: gradle-deps-${{ runner.os }}-${{ hashFiles('examples/native-*-android/**/*.gradle.kts', 'examples/native-*-android/gradle.properties', 'examples/native-*/android/**/*.gradle.kts', 'examples/native-*/android/gradle.properties') }}
-          restore-keys: gradle-deps-${{ runner.os }}-
+          key: gradle-deps-${{ runner.os }}-g${{ env.GRADLE_VERSION }}-${{ hashFiles('examples/native-*-android/**/*.gradle.kts', 'examples/native-*-android/gradle.properties', 'examples/native-*/android/**/*.gradle.kts', 'examples/native-*/android/gradle.properties') }}
+          restore-keys: gradle-deps-${{ runner.os }}-g${{ env.GRADLE_VERSION }}-
+
+      # #5124: nights that restored the store as an exact hit still fetched a
+      # plugin marker from the network and failed on it. This prints what the
+      # restore delivered, so a log shows whether the store held the marker.
+      # Diagnostic only.
+      - name: Report the restored Gradle store
+        run: |
+          store="$HOME/.gradle/caches/modules-2"
+          echo "exact hit: ${{ steps.gradle-cache.outputs.cache-hit || 'false' }}; restored from: ${{ steps.gradle-cache.outputs.cache-matched-key || 'nothing' }}"
+          if [ -d "$store" ]; then
+            du -sh "$store" | awk '{print "modules-2 size: " $1}'
+            echo "metadata directories: $(ls -d "$store"/metadata-* 2>/dev/null | xargs -n1 basename 2>/dev/null | tr '\n' ' ')"
+            echo "kotlin serialization plugin marker entries: $(find "$store" -maxdepth 3 -name 'org.jetbrains.kotlin.plugin.serialization*' 2>/dev/null | wc -l | tr -d ' ')"
+          else
+            echo "modules-2: absent"
+          fi
 
       # No bun tarball-store restore here, on measurement (2026-09-07, PR #3344):
       # the restore costs ~56 s for the 2 GB store and the download+link phase
@@ -1614,15 +1630,21 @@ jobs:
       # 10 GB budget at once (2026-11-02), evicting the small, hot verdict
       # stores first. Identical Gradle files declare identical dependencies,
       # so an existing entry never needs re-saving.
+      #
+      # Saved only by a job that SUCCEEDED (#5124). Under `always()` a job that
+      # failed early saved whatever it had resolved, and because an exact hit
+      # is never saved again, that partial store stayed for as long as the
+      # Gradle files did not change. The key carries the Gradle version: the
+      # module metadata format in `modules-2` belongs to it.
       - name: Save Gradle dependency cache (main only)
-        if: always() && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
+        if: success() && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.gradle/caches/modules-2
             ~/.gradle/caches/jars-9
             ~/.gradle/caches/transforms-4
-          key: gradle-deps-${{ runner.os }}-${{ hashFiles('examples/native-*-android/**/*.gradle.kts', 'examples/native-*-android/gradle.properties', 'examples/native-*/android/**/*.gradle.kts', 'examples/native-*/android/gradle.properties') }}
+          key: gradle-deps-${{ runner.os }}-g${{ env.GRADLE_VERSION }}-${{ hashFiles('examples/native-*-android/**/*.gradle.kts', 'examples/native-*-android/gradle.properties', 'examples/native-*/android/**/*.gradle.kts', 'examples/native-*/android/gradle.properties') }}
 
       # `gradle connectedCheck` says only "There were failing tests. See the
       # report at: file:///…": no test name, no exception. On 2026-11-12 two
