@@ -12,6 +12,7 @@ import { transformJSX } from '@pyreon/compiler'
 import * as core from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import * as dom from '@pyreon/runtime-dom'
+import { query } from '@pyreon/test-utils'
 import { transformSync } from 'esbuild'
 import { afterEach, describe, expect, it } from 'vitest'
 import Stagger from '../Stagger'
@@ -30,10 +31,12 @@ function compile(src: string, scope: Record<string, unknown>): () => unknown {
     jsxFragment: 'Fragment',
   }).code
   const deps = { h: core.h, Fragment: core.Fragment, ...pick(core), ...pick(dom), ...scope }
+
   return new Function(...Object.keys(deps), `${js}\nreturn App`)(...Object.values(deps)) as () => unknown
 }
 
 const cleanups: Array<() => void> = []
+
 afterEach(() => {
   for (const c of cleanups.splice(0)) c()
 })
@@ -46,6 +49,7 @@ function mountApp(App: () => unknown): HTMLElement {
     dispose()
     el.remove()
   })
+
   return el
 }
 
@@ -59,7 +63,7 @@ describe('a compiled child with a reactive class keeps kinetic’s hidden class 
       { Transition, c },
     )
     const root = mountApp(App)
-    const li = root.querySelector('[data-id="t"]') as HTMLElement
+    const li = query(root, '[data-id="t"]')
     expect(classesOf(li)).toEqual(['a', 'k-gone'])
     c.set('b')
     expect(classesOf(li)).toEqual(['b', 'k-gone'])
@@ -72,7 +76,7 @@ describe('a compiled child with a reactive class keeps kinetic’s hidden class 
       { Stagger, c },
     )
     const root = mountApp(App)
-    const li = root.querySelector('[data-id="s"]') as HTMLElement
+    const li = query(root, '[data-id="s"]')
     expect(classesOf(li)).toEqual(['a', 'k-gone'])
     c.set('b')
     expect(classesOf(li)).toEqual(['b', 'k-gone'])
