@@ -1,5 +1,41 @@
 # @pyreon/vite-plugin
 
+## 0.58.0
+
+### Minor Changes
+
+- [#5134](https://github.com/pyreon/pyreon/pull/5134) [`5e0251a`](https://github.com/pyreon/pyreon/commit/5e0251a98f1370fabd553caa6ed5ad5d82a00108) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Hot reload keeps the value of top-level signals in your app's `.ts` / `.mts` / `.js` / `.mjs` modules too, not only in the files the plugin compiles. `export const count = signal(0)` in `src/stores/app.ts` used to reset on every edit of that file. In dev, such a module's top-level `signal(…)` declarations are rewritten like a component's, read from the AST: a type annotation (`const user: Signal<User | null> = signal(null)`), type arguments and several declarators per statement are kept, in `.ts` stores and now in components too (a typed binding in a `.tsx` reset before). A signal inside an object (`{ items: signal([]) }`) still resets: declare it at the top level. The module self-accepts (so its values are saved) and then invalidates, so every module that imports it re-executes against the new module and sees one signal. Only modules inside the Vite root that import `signal` from a Pyreon package and declare one at the top level are touched; dependencies, tests, config and declaration files, compat projects and production builds are not, and a file without `signal` costs one `includes` check. The guidance `create-zero` and `create-multiplatform` scaffold says so.
+
+### Patch Changes
+
+- [#5180](https://github.com/pyreon/pyreon/pull/5180) [`90c6e5d`](https://github.com/pyreon/pyreon/commit/90c6e5d23345d82c9b8283517b04a4290c9c18f3) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Cookies set while answering a request now reach the browser on every answer, not only on a rendered page and the data endpoint's answer ([#5176](https://github.com/pyreon/pyreon/issues/5176)). Middleware rotating a session, a loader, or a server action can set a cookie on `ctx.headers`. Before, that cookie was dropped whenever something other than the page render answered:
+
+  - a gate's redirect or 401, or any Response a middleware or API route returned;
+  - a loader's `throw redirect()` (a login loader lost its session) and a failed render;
+  - a guard's `notFound()` and the 405;
+  - the server action answer to the direct call and the enhanced `<Form>` (a sign-in action signed nobody in), and the form action's 303.
+
+  Now each cookie goes out once, and a cookie the answer sets itself wins over an earlier one with the same name, domain, path and `Partitioned` flag. An answer that gains a cookie this way is private and keeps no shared-cache permission, and ISR does not store it. A middleware that throws now answers its 500 with the cookies set earlier in the chain.
+
+  Never carried, so the answer stays exactly as it was:
+  - an answer that grants shared caching itself (`public`, `s-maxage`, or a CDN header such as `CDN-Cache-Control`), such as an OG image or a public API feed. `no-store` anywhere wins: `public, no-store`, or a CDN header of `no-store`, grants nothing, so that answer carries the cookie and goes out private;
+  - a protocol switch (`101`, a WebSocket upgrade).
+
+  The answer is copied, never edited, so a module-level Response returned to every visitor is safe. The copy keeps Cloudflare's `encodeBody`.
+
+  Several `Set-Cookie` headers on one answer no longer collapse to the last one:
+  - in the generated Node server, which affected every Node deployment, for example a session cookie and a locale cookie on the same page;
+  - in ISR's BYPASS and unstored MISS answers;
+  - in a no-JS form action's re-render;
+  - in `@pyreon/vite-plugin`'s SSR dev server.
+
+  Only `Set-Cookie` is carried onto a Response that app code or a middleware returned; its other headers stay its own. Every JSON answer zero builds for its own client now carries the rest of the middleware's headers too (CORS, `Server-Timing`, the app's own), as the data endpoint's answer already does ([#5173](https://github.com/pyreon/pyreon/issues/5173)): the action answer to the direct call, `useSubmission` and the enhanced `<Form>`, and the gate envelopes of action and data requests. They follow the data answer's rule: `private, no-store`, without shared-cache headers or validators.
+
+- Updated dependencies [[`4a3c066`](https://github.com/pyreon/pyreon/commit/4a3c0665d9ef3818906e2ada8b67ab2099ab5c3a), [`5e0251a`](https://github.com/pyreon/pyreon/commit/5e0251a98f1370fabd553caa6ed5ad5d82a00108), [`de29f93`](https://github.com/pyreon/pyreon/commit/de29f93a0859a462ebb385483fd927a6398ad99b), [`020c6ec`](https://github.com/pyreon/pyreon/commit/020c6ec968f51b2bfe6dd6212a4fa63757e47b33), [`9c521f4`](https://github.com/pyreon/pyreon/commit/9c521f401e478da69e20f4eefa5488cf0ec95c9f), [`87c93c5`](https://github.com/pyreon/pyreon/commit/87c93c549dcababd523b1366f39f740b65780e1a)]:
+  - @pyreon/compiler@0.58.0
+  - @pyreon/reactivity@0.58.0
+  - @pyreon/runtime-dom@0.58.0
+
 ## 0.57.0
 
 ### Patch Changes

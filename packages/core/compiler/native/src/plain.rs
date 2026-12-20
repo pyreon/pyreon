@@ -233,6 +233,14 @@ enum Bind {
         props_var: String,
         key: String,
         default_text: Option<String>,
+        /// Start of the props pattern that declared it (its identity across passes).
+        owner: u32,
+        /// Where `props_var` resolved when the pattern was declared (None: the
+        /// pattern's own, synthetic parameter).
+        props_index: Option<usize>,
+        /// The free names of the default AS PASTED, with the scope each resolved
+        /// to (mirror of JS `defaultReads`).
+        default_reads: Vec<DefaultRead>,
     },
 }
 
@@ -334,6 +342,14 @@ struct P<'a> {
     destructure_seq: u32,
     split_props_used: bool,
     split_props_name: String,
+    /// Props patterns kept as written, with the reason (mirror of JS `kept`).
+    kept: FxHashMap<u32, String>,
+    /// Props patterns found unsafe during this pass (mirror of JS `found`).
+    found: FxHashMap<u32, String>,
+    /// While a props default is rendered: the names it reads from outside itself.
+    default_sink: Option<(Vec<DefaultRead>, usize)>,
+    /// The `...rest` local of each replaced props pattern: (scope index, name) → owner.
+    rest_owners: FxHashMap<(usize, String), u32>,
 }
 
 fn pos_of(src: &str, offset: u32) -> (u32, u32) {
@@ -376,6 +392,10 @@ impl<'a> P<'a> {
 
     fn declare_binding(&mut self, name: &str, b: Bind) {
         self.scopes.last_mut().unwrap().insert(name.to_string(), b);
+        if !self.rest_owners.is_empty() {
+            let top = self.scopes.len() - 1;
+            self.rest_owners.remove(&(top, name.to_string()));
+        }
     }
 
     fn is_marker(&self, name: &str) -> Option<Marker> {
@@ -436,7 +456,76 @@ impl<'a> P<'a> {
     }
 
     /// Rewrite a READ of a tracked binding at an identifier (span given).
+    /// Mirror of JS `noteDefaultRead`.
+    fn note_default_read(&mut self, name: &str) {
+        let Some(depth) = self.default_sink.as_ref().map(|(_, d)| *d) else { return };
+        let index = self.scope_index_of(name);
+        if !index.map_or(true, |i| i < depth) {
+            return;
+        }
+        // A prop is pasted as `(props_var.key ?? (its default))`: those are the
+        // names (its own reads are already flattened — mirror of JS).
+        let found: Vec<DefaultRead> = match self.lookup(name) {
+            Some(Bind::Prop { props_var, props_index, default_reads, .. }) => {
+                let mut v = vec![DefaultRead { name: props_var.clone(), index: *props_index }];
+                v.extend(default_reads.iter().cloned());
+                v
+            }
+            _ => vec![DefaultRead { name: name.to_string(), index }],
+        };
+        if let Some((reads, _)) = self.default_sink.as_mut() {
+            for r in found {
+                if !reads.iter().any(|x| x.name == r.name && x.index == r.index) {
+                    reads.push(r);
+                }
+            }
+        }
+    }
+
+    /// Mirror of JS `keepPropsLocal`.
+    fn keep_props_local(&mut self, owner: u32, why: &str, fix: &str) {
+        if !self.kept.contains_key(&owner) && !self.found.contains_key(&owner) {
+            self.found.insert(owner, kept_message(why, fix));
+        }
+    }
+
+    /// Mirror of JS `propText`: the text a prop read becomes.
+    fn prop_text(&mut self, name: &str, b: &Bind) -> String {
+        let Bind::Prop { props_var, key, default_text, owner, props_index, default_reads } = b else {
+            return String::new();
+        };
+        let access = format!("{props_var}.{key}");
+        let moved = if self.scope_index_of(props_var) != *props_index {
+            Some(props_var.clone())
+        } else {
+            default_reads.iter().find(|r| self.scope_index_of(&r.name) != r.index).map(|r| r.name.clone())
+        };
+        if let Some(m) = moved {
+            self.keep_props_local(*owner, &format!("`{m}` is re-bound where `{name}` is read"), &format!("Rename that inner `{m}`"));
+        }
+        let Some(d) = default_text else { return access };
+        format!("({access} ?? {d})")
+    }
+
+    /// Mirror of JS `notePropWrite`.
+    fn note_prop_write(&mut self, name: &str) {
+        let owner = match self.lookup(name) {
+            Some(Bind::Prop { owner, .. }) => Some(*owner),
+            Some(Bind::Shadow) => self.scope_index_of(name).and_then(|i| self.rest_owners.get(&(i, name.to_string())).copied()),
+            _ => None,
+        };
+        if let Some(owner) = owner {
+            self.keep_props_local(owner, &format!("`{name}` is written"), "Write a local copy instead");
+        }
+    }
+
+    /// Mirror of JS `warnPropsKept`.
+    fn warn_props_kept(&mut self, at: u32, message: &str) {
+        self.warn(at, message);
+    }
+
     fn rewrite_read(&mut self, name: &str, span_start: u32, span_end: u32) {
+        self.note_default_read(name);
         let Some(b) = self.lookup(name) else { return };
         if self.func_depth == self.read_override_depth && matches!(b, Bind::State | Bind::Store) {
             let tmp = self
@@ -454,16 +543,8 @@ impl<'a> P<'a> {
                 self.record_read(name);
                 self.rewrites += 1;
             }
-            Bind::Prop {
-                props_var,
-                key,
-                default_text,
-            } => {
-                let access = format!("{props_var}.{key}");
-                let text = match default_text {
-                    Some(d) => format!("({access} ?? {d})"),
-                    None => access,
-                };
+            prop @ Bind::Prop { .. } => {
+                let text = self.prop_text(name, &prop);
                 self.ms.overwrite(span_start, span_end, text);
                 self.record_read(name);
                 self.rewrites += 1;
@@ -544,7 +625,12 @@ fn collect_assignment_target_names(target: &AssignmentTarget, into: &mut FxHashS
                     from_target(&rest.target, into);
                 }
             }
-            _ => {}
+            // A wrapped target (`[count!] = …`) writes its name.
+            _ => {
+                if let Some(id) = target_identifier(t) {
+                    into.insert(id.name.to_string());
+                }
+            }
         }
     }
     from_target(target, into)
@@ -863,6 +949,39 @@ impl<'a, 'q, 'p> Visit<'a> for ReactiveMention<'q, 'p> {
     }
 }
 
+/// A free name of a props default as pasted (mirror of JS `DefaultRead`).
+#[derive(Clone)]
+struct DefaultRead {
+    name: String,
+    index: Option<usize>,
+}
+
+/// The warning for a props pattern kept as written (mirror of JS `keptMessage`).
+fn kept_message(why: &str, fix: &str) -> String {
+    format!("{why}: props destructuring kept, read once, not live. {fix}.")
+}
+
+/// The names `enter_body` binds: the body's level functions and its `var`s
+/// (mirror of JS `bodyNames`).
+fn body_names<'s, 'a: 's>(stmts: impl IntoIterator<Item = &'s Statement<'a>> + Clone) -> FxHashSet<String> {
+    let mut names = FxHashSet::default();
+    hoist_scan(stmts.clone(), &mut names);
+    for st in stmts {
+        let f = match st {
+            Statement::FunctionDeclaration(f) => Some(f),
+            Statement::ExportDeclaration(e) => match &e.declaration {
+                Declaration::FunctionDeclaration(f) => Some(f),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(id) = f.and_then(|f| f.id.as_ref()) {
+            names.insert(id.name.to_string());
+        }
+    }
+    names
+}
+
 // ─── TS/paren unwrap ───────────────────────────────────────────────────────
 
 fn unwrap_ts<'b, 'a>(mut e: &'b Expression<'a>) -> &'b Expression<'a> {
@@ -874,6 +993,37 @@ fn unwrap_ts<'b, 'a>(mut e: &'b Expression<'a>) -> &'b Expression<'a> {
             Expression::TSInstantiationExpression(x) => e = &x.expression,
             Expression::ParenthesizedExpression(x) => e = &x.expression,
             _ => return e,
+        }
+    }
+}
+
+/// The identifier an assignment target writes, seen through every wrapper
+/// TypeScript allows on a target (`as`, `!`, `satisfies`, `<T>`) and
+/// parentheses, in any nesting (mirror of JS `targetIdentifier`). Every write
+/// site (`=`, compound, `++` / `--`, destructuring, for-in / for-of) asks this
+/// one function, so a wrapped name is the same write as a bare one.
+fn target_identifier<'b, 'a>(t: &'b AssignmentTarget<'a>) -> Option<&'b IdentifierReference<'a>> {
+    t.as_simple_assignment_target().and_then(simple_target_identifier)
+}
+
+fn simple_target_identifier<'b, 'a>(t: &'b SimpleAssignmentTarget<'a>) -> Option<&'b IdentifierReference<'a>> {
+    let mut e = match t {
+        SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => return Some(id),
+        SimpleAssignmentTarget::TSAsExpression(x) => &x.expression,
+        SimpleAssignmentTarget::TSSatisfiesExpression(x) => &x.expression,
+        SimpleAssignmentTarget::TSNonNullExpression(x) => &x.expression,
+        SimpleAssignmentTarget::TSTypeAssertion(x) => &x.expression,
+        _ => return None,
+    };
+    loop {
+        match e {
+            Expression::TSAsExpression(x) => e = &x.expression,
+            Expression::TSSatisfiesExpression(x) => e = &x.expression,
+            Expression::TSNonNullExpression(x) => e = &x.expression,
+            Expression::TSTypeAssertion(x) => e = &x.expression,
+            Expression::ParenthesizedExpression(x) => e = &x.expression,
+            Expression::Identifier(id) => return Some(id),
+            _ => return None,
         }
     }
 }
@@ -962,11 +1112,12 @@ impl<'a> P<'a> {
         let keys: Vec<String> = shape.top_keys.iter().map(|k| format!("'{k}'")).collect();
         format!("{}({props_var}, [{}])[1]", self.split_props_name, keys.join(", "))
     }
-    fn declare_props_shape(&mut self, shape: &PropsShape, props_var: &str, pat: &ObjectPattern<'a>) {
+    fn declare_props_shape(&mut self, shape: &PropsShape, props_var: &str, pat: &ObjectPattern<'a>, owner: u32) {
         let mut defaults = Vec::new();
         collect_props_defaults(pat, &mut defaults);
         let mut defaults = defaults.into_iter();
         let mut defaulted = Vec::new();
+        let props_index = self.scope_index_of(props_var);
         for (key, local, default_text) in &shape.entries {
             self.declare_binding(
                 local,
@@ -974,6 +1125,9 @@ impl<'a> P<'a> {
                     props_var: props_var.to_string(),
                     key: key.clone(),
                     default_text: default_text.clone(),
+                    owner,
+                    props_index,
+                    default_reads: Vec::new(),
                 },
             );
             if default_text.is_some() {
@@ -984,18 +1138,40 @@ impl<'a> P<'a> {
         }
         if let Some(rest) = &shape.rest {
             self.declare_binding(rest, Bind::Shadow);
+            self.rest_owners.insert((self.scopes.len() - 1, rest.to_string()), owner);
         }
         // A default's reads are rewritten (law 1), with every prop of the
         // pattern in scope; it is re-emitted at each read site, so it is
         // rewritten on a scratch copy (mirror of JS `rewrittenText`).
         for (local, expr) in defaulted {
+            let saved = self.default_sink.replace((Vec::new(), self.scopes.len()));
             let text = format!("({})", self.rewritten_text(expr));
-            if let Some(Bind::Prop { default_text, .. }) =
+            let reads = std::mem::replace(&mut self.default_sink, saved).map(|(r, _)| r).unwrap_or_default();
+            if let Some(Bind::Prop { default_text, default_reads, .. }) =
                 self.scopes.last_mut().and_then(|s| s.get_mut(local.as_str()))
             {
                 *default_text = Some(text);
+                *default_reads = reads;
             }
         }
+    }
+
+    /// Mirror of JS `propsLocalReason`.
+    fn props_local_reason(&self, shape: &PropsShape, owner: u32, body: &FnBody<'_, 'a>) -> Option<String> {
+        if let Some(r) = self.kept.get(&owner) {
+            return Some(r.clone());
+        }
+        let mut vars = FxHashSet::default();
+        if let FnBody::Block(b) = body {
+            hoist_scan(b.statements.iter(), &mut vars);
+        }
+        let local = shape
+            .entries
+            .iter()
+            .find(|(_, l, _)| vars.contains(l))
+            .map(|(_, l, _)| l.clone())
+            .or_else(|| shape.rest.clone().filter(|r| vars.contains(r)));
+        local.map(|l| kept_message(&format!("`{l}` is re-declared with `var`"), "Rename the `var`"))
     }
 
     /// The text of `expr` with its reads rewritten, leaving the output untouched.
@@ -1142,29 +1318,13 @@ impl<'a> P<'a> {
 
     /// Mirror of JS `enterBody`: declare everything a body binds before any of
     /// it runs. EVERY statement list is walked after this one step.
-    fn enter_body<'s>(&mut self, stmts: impl IntoIterator<Item = &'s Statement<'a>> + Clone) -> FxHashSet<String>
+    fn enter_body<'s>(&mut self, stmts: impl IntoIterator<Item = &'s Statement<'a>> + Clone)
     where
         'a: 's,
     {
-        let mut names = FxHashSet::default();
-        hoist_scan(stmts.clone(), &mut names);
-        for st in stmts {
-            let f = match st {
-                Statement::FunctionDeclaration(f) => Some(f),
-                Statement::ExportDeclaration(e) => match &e.declaration {
-                    Declaration::FunctionDeclaration(f) => Some(f),
-                    _ => None,
-                },
-                _ => None,
-            };
-            if let Some(id) = f.and_then(|f| f.id.as_ref()) {
-                names.insert(id.name.to_string());
-            }
-        }
-        for n in &names {
+        for n in &body_names(stmts) {
             self.declare_binding(n, Bind::Shadow);
         }
-        names
     }
 
     /// Mirror of JS `walkBody`: a block-like body in a scope of its own.
@@ -1242,10 +1402,12 @@ impl<'a> P<'a> {
         if let Some(n) = own_name {
             self.declare_binding(n, Bind::Shadow);
         }
-        // Hoisted names shadow before anything in the body runs.
+        // The parameters' scope: a default sees the parameters and the outer
+        // scopes, never the body's own `var` / function names (they bind in the
+        // body's scope, pushed after the parameters below).
         let hoisted = match &body {
-            FnBody::Block(b) => self.enter_body(b.statements.iter()),
-            _ => self.enter_body(std::iter::empty()),
+            FnBody::Block(b) => body_names(b.statements.iter()),
+            _ => FxHashSet::default(),
         };
 
         // Params: possibly the props-destructure rewrite; everything else shadows.
@@ -1259,7 +1421,18 @@ impl<'a> P<'a> {
             let has_default = param0.initializer.is_some();
             match p0 {
                 BindingPattern::ObjectPattern(op) if !has_default => {
-                    match analyze_simple_props_pattern(self.src, op) {
+                    let analyzed = analyze_simple_props_pattern(self.src, op);
+                    let kept_reason = match &analyzed {
+                        PropsPattern::Simple(entries) => self.props_local_reason(entries, p0.span().start, &body),
+                        PropsPattern::Complex => None,
+                    };
+                    match analyzed {
+                        PropsPattern::Simple(_) if kept_reason.is_some() => {
+                            // Kept as written: an ordinary parameter (mirror of JS).
+                            self.warn_props_kept(p0.span().start, kept_reason.as_deref().unwrap_or_default());
+                            self.walk_formal_param_defaults(param0);
+                            self.declare_pattern_as_shadow(p0);
+                        }
                         PropsPattern::Complex => {
                             self.warn(
                                 p0.span().start,
@@ -1298,7 +1471,7 @@ impl<'a> P<'a> {
                                 ann_start.unwrap_or(p0span.end),
                                 pv.to_string(),
                             );
-                            self.declare_props_shape(&entries, pv, op);
+                            self.declare_props_shape(&entries, pv, op, p0.span().start);
                             if entries.rest.is_some() {
                                 let init = self.rest_init(pv, &entries);
                                 let decl = format!("const {} = {init};", entries.rest.as_ref().unwrap());
@@ -1352,6 +1525,10 @@ impl<'a> P<'a> {
             props_var,
             is_component,
         });
+        self.scopes.push(FxHashMap::default());
+        if let FnBody::Block(b) = &body {
+            self.enter_body(b.statements.iter());
+        }
 
         match &body {
             FnBody::Block(b) => {
@@ -1377,6 +1554,7 @@ impl<'a> P<'a> {
         }
 
         self.fn_stack.pop();
+        self.scopes.pop();
         self.scopes.pop();
         self.func_depth -= 1;
         self.cond_depth = saved_cond;
@@ -1707,22 +1885,29 @@ impl<'a> P<'a> {
                     self.walk_pattern_defaults(&d.id);
                 }
             }
-            ForStatementLeft::AssignmentTargetIdentifier(id) => {
-                let warnable = matches!(
-                    self.lookup(id.name.as_str()),
-                    Some(Bind::State) | Some(Bind::Store) | Some(Bind::Derived)
-                );
-                if warnable {
-                    let msg = format!(
-                        "`for ({} of …)` writes plain state per iteration — not rewritten. Use a local loop variable and assign once.",
-                        id.name
-                    );
-                    self.warn(id.span.start, &msg);
-                }
-            }
             other => {
                 if let Some(t) = other.as_assignment_target() {
-                    self.walk_target_reads(t);
+                    if let Some(id) = target_identifier(t) {
+                        self.note_prop_write(id.name.as_str());
+                        let warnable = matches!(
+                            self.lookup(id.name.as_str()),
+                            Some(Bind::State) | Some(Bind::Store) | Some(Bind::Derived)
+                        );
+                        if warnable {
+                            let msg = format!(
+                                "`for ({} of …)` writes plain state per iteration — not rewritten. Use a local loop variable and assign once.",
+                                id.name
+                            );
+                            self.warn(id.span.start, &msg);
+                        }
+                    } else {
+                        let mut names = Vec::new();
+                        collect_assignment_target_names_ordered(t, &mut names);
+                        for n in &names {
+                            self.note_prop_write(n);
+                        }
+                        self.walk_target_reads(t);
+                    }
                 }
             }
         }
@@ -1938,7 +2123,11 @@ impl<'a> P<'a> {
                     ) = (&d.id, d.init.as_ref())
                     {
                         if init_id.name == props_var.as_str() {
+                            let kept_reason = self.kept.get(&op.span.start).cloned();
                             match analyze_simple_props_pattern(self.src, op) {
+                                PropsPattern::Simple(_) if kept_reason.is_some() => {
+                                    self.warn_props_kept(op.span.start, kept_reason.as_deref().unwrap_or_default());
+                                }
                                 PropsPattern::Simple(entries) => {
                                     if let Some(rest) = entries.rest.clone() {
                                         let init = self.rest_init(&props_var, &entries);
@@ -1950,7 +2139,7 @@ impl<'a> P<'a> {
                                     } else {
                                         self.ms.remove(stmt.span.start, stmt.span.end);
                                     }
-                                    self.declare_props_shape(&entries, &props_var, op);
+                                    self.declare_props_shape(&entries, &props_var, op, op.span.start);
                                     continue;
                                 }
                                 PropsPattern::Complex => {
@@ -2022,6 +2211,7 @@ impl<'a> P<'a> {
             Expression::TSAsExpression(x) => self.walk_expr(&x.expression, value_used),
             Expression::TSSatisfiesExpression(x) => self.walk_expr(&x.expression, value_used),
             Expression::TSNonNullExpression(x) => self.walk_expr(&x.expression, value_used),
+            Expression::TSTypeAssertion(x) => self.walk_expr(&x.expression, value_used),
             Expression::TSInstantiationExpression(x) => self.walk_expr(&x.expression, value_used),
             Expression::ChainExpression(c) => match &c.expression {
                 ChainElement::CallExpression(call) => self.handle_call(call, value_used),
@@ -2098,6 +2288,7 @@ impl<'a> P<'a> {
                                 // `{ count }` — appending `()` in place would be
                                 // invalid: expand.
                                 if let Expression::Identifier(id) = &prop.value {
+                                    self.note_default_read(id.name.as_str());
                                     let b = self.lookup(id.name.as_str()).cloned();
                                     match b {
                                         Some(Bind::State)
@@ -2110,16 +2301,8 @@ impl<'a> P<'a> {
                                             );
                                             self.record_read(id.name.as_str());
                                         }
-                                        Some(Bind::Prop {
-                                            props_var,
-                                            key,
-                                            default_text,
-                                        }) => {
-                                            let access = format!("{props_var}.{key}");
-                                            let text = match default_text {
-                                                Some(d) => format!(": ({access} ?? {d})"),
-                                                None => format!(": {access}"),
-                                            };
+                                        Some(prop @ Bind::Prop { .. }) => {
+                                            let text = format!(": {}", self.prop_text(id.name.as_str(), &prop));
                                             self.ms.append_left(id.span.end, text);
                                             self.record_read(id.name.as_str());
                                         }
@@ -2484,11 +2667,18 @@ impl<'a> P<'a> {
         collect_assignment_target_names_ordered(left, &mut ordered);
         let mut writes: Vec<(String, bool)> = Vec::new(); // (name, is_store)
         for n in &ordered {
+            if matches!(self.lookup(n), Some(Bind::Shadow)) {
+                self.note_prop_write(n);
+            }
             match self.lookup(n) {
-                Some(b @ (Bind::Derived | Bind::ImportedState | Bind::Prop { .. })) => {
+                Some(Bind::Prop { .. }) => {
+                    self.note_prop_write(n);
+                    self.walk_expr(&node.right, true);
+                    return true;
+                }
+                Some(b @ (Bind::Derived | Bind::ImportedState)) => {
                     let why = match b {
                         Bind::Derived => "derived values are read-only",
-                        Bind::Prop { .. } => "props flow down",
                         _ => "ESM imports are read-only",
                     };
                     let msg = format!("destructuring assignment onto `{n}` is not possible — {why}.");
@@ -2571,10 +2761,12 @@ impl<'a> P<'a> {
     }
 
     fn destructure_target(&mut self, t: &AssignmentTarget<'a>, temps: &[(String, String)]) {
+        if let Some(id) = target_identifier(t) {
+            self.destructure_ident(id.name.as_str(), id.span.start, id.span.end, false, temps);
+            return;
+        }
         match t {
-            AssignmentTarget::AssignmentTargetIdentifier(id) => {
-                self.destructure_ident(id.name.as_str(), id.span.start, id.span.end, false, temps);
-            }
+            AssignmentTarget::AssignmentTargetIdentifier(_) => {}
             AssignmentTarget::ArrayAssignmentTarget(a) => {
                 for el in a.elements.iter().flatten() {
                     self.destructure_maybe_default(el, temps);
@@ -2620,7 +2812,13 @@ impl<'a> P<'a> {
     fn rewrite_assignment(&mut self, node: &AssignmentExpression<'a>, value_used: bool) {
         let left = &node.left;
 
-        if let AssignmentTarget::AssignmentTargetIdentifier(id) = left {
+        // A write to a name — bare or wrapped (`(count as any) = 1`, `count! = 1`,
+        // `(count) = 1`): the rewrite replaces everything from the assignment's
+        // start (its wrappers and parentheses included) up to the value.
+        if let Some(id) = target_identifier(left) {
+            if matches!(self.lookup(id.name.as_str()), Some(Bind::Shadow)) {
+                self.note_prop_write(id.name.as_str());
+            }
             if let Some(target) = self.lookup(id.name.as_str()).cloned() {
                 let name = id.name.to_string();
                 match target {
@@ -2641,10 +2839,7 @@ impl<'a> P<'a> {
                         return;
                     }
                     Bind::Prop { .. } => {
-                        let msg = format!(
-                            "cannot assign to prop `{name}` — props flow down; lift the state up."
-                        );
-                        self.warn(id.span.start, &msg);
+                        self.note_prop_write(&name);
                         self.walk_expr(&node.right, true);
                         return;
                     }
@@ -2657,7 +2852,7 @@ impl<'a> P<'a> {
                                 format!("{name}.set({}(", self.emit.store)
                             };
                             self.ms
-                                .overwrite(id.span.start, node.right.span().start, open);
+                                .overwrite(node.span.start, node.right.span().start, open);
                             self.walk_expr(&node.right, true);
                             let close = if value_used {
                                 format!(")), {name}())")
@@ -2683,7 +2878,7 @@ impl<'a> P<'a> {
                                 format!("{name}.set(")
                             };
                             self.ms
-                                .overwrite(id.span.start, node.right.span().start, open);
+                                .overwrite(node.span.start, node.right.span().start, open);
                             self.walk_expr(&node.right, true);
                             let close = if value_used {
                                 format!("), {name}())")
@@ -2700,7 +2895,7 @@ impl<'a> P<'a> {
                                 format!("{name}.set({name}() {bin} (")
                             };
                             self.ms
-                                .overwrite(id.span.start, node.right.span().start, open);
+                                .overwrite(node.span.start, node.right.span().start, open);
                             self.walk_expr(&node.right, true);
                             let close = if value_used {
                                 format!(")), {name}())")
@@ -2717,7 +2912,7 @@ impl<'a> P<'a> {
                                 format!("{name}() {logical} {name}.set(")
                             };
                             self.ms
-                                .overwrite(id.span.start, node.right.span().start, open);
+                                .overwrite(node.span.start, node.right.span().start, open);
                             self.walk_expr(&node.right, true);
                             let close = if value_used {
                                 format!("), {name}()))")
@@ -2848,8 +3043,11 @@ impl<'a> P<'a> {
 
     fn rewrite_update(&mut self, node: &UpdateExpression<'a>, value_used: bool) {
         let arg = &node.argument;
-        if let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = arg {
+        if let Some(id) = simple_target_identifier(arg) {
             let target = self.lookup(id.name.as_str()).cloned();
+            if matches!(target, Some(Bind::Shadow)) {
+                self.note_prop_write(id.name.as_str());
+            }
             match target {
                 Some(Bind::State) => {
                     let name = id.name.to_string();
@@ -2869,8 +3067,12 @@ impl<'a> P<'a> {
                     self.ms.overwrite(node.span.start, node.span.end, text);
                     return;
                 }
+                Some(Bind::Prop { .. }) => {
+                    let name = id.name.to_string();
+                    self.note_prop_write(&name);
+                    return;
+                }
                 Some(Bind::Derived)
-                | Some(Bind::Prop { .. })
                 | Some(Bind::ImportedState)
                 | Some(Bind::Store) => {
                     let msg = if matches!(target, Some(Bind::Store)) {
@@ -3036,7 +3238,11 @@ fn collect_assignment_target_names_ordered(target: &AssignmentTarget, into: &mut
                     walk_t(&rest.target, into);
                 }
             }
-            _ => {}
+            _ => {
+                if let Some(id) = target_identifier(t) {
+                    push(into, id.name.as_str());
+                }
+            }
         }
     }
     walk_t(target, into);
@@ -3053,8 +3259,29 @@ pub fn transform_plain(
     filename: String,
     known_signals: Option<Vec<String>>,
 ) -> Option<PlainResult> {
-    if !detect_plain(&code) {
-        return None;
+    // A props pattern found unsafe to replace by `props.x` is kept as written;
+    // the pass runs again with every such pattern known (mirror of JS
+    // `transformPlain`). Each rerun adds a pattern, so this ends.
+    let mut kept: FxHashMap<u32, String> = FxHashMap::default();
+    loop {
+        let (out, found) = plain_pass(&code, &filename, known_signals.as_deref(), &kept);
+        if out.is_none() || found.is_empty() {
+            return out;
+        }
+        for (owner, reason) in found {
+            kept.entry(owner).or_insert(reason);
+        }
+    }
+}
+
+fn plain_pass(
+    code: &str,
+    filename: &str,
+    known_signals: Option<&[String]>,
+    kept: &FxHashMap<u32, String>,
+) -> (Option<PlainResult>, FxHashMap<u32, String>) {
+    if !detect_plain(code) {
+        return (None, FxHashMap::default());
     }
 
     // Mirror the JS pre-pass's `getLang` EXACTLY (never `SourceType::from_path`,
@@ -3064,11 +3291,11 @@ pub fn transform_plain(
     // rather than a parse error. With JSX forced on, the parse failed and `None`
     // was returned — a VERDICT ("not a plain module"), so the file shipped
     // un-rewritten and its `state()` calls reached the runtime.
-    let source_type = plain_source_type(&filename);
+    let source_type = plain_source_type(filename);
     let allocator = Allocator::default();
-    let ret = Parser::new(&allocator, &code, source_type).parse();
+    let ret = Parser::new(&allocator, code, source_type).parse();
     if ret.fatal_error {
-        return None; // downstream transform reports the parse error
+        return (None, FxHashMap::default()); // downstream transform reports the parse error
     }
     let program = &ret.program;
 
@@ -3128,7 +3355,7 @@ pub fn transform_plain(
     }
 
     if !has_directive && markers.is_empty() {
-        return None;
+        return (None, FxHashMap::default());
     }
 
     // ── Emit-name selection ──
@@ -3160,11 +3387,11 @@ pub fn transform_plain(
 
     let mut root_scope: FxHashMap<String, Bind> = FxHashMap::default();
     for name in known_signals.unwrap_or_default() {
-        root_scope.insert(name, Bind::ImportedState);
+        root_scope.insert(name.clone(), Bind::ImportedState);
     }
 
     let mut p = P {
-        src: &code,
+        src: code,
         ms: Magic::default(),
         warnings: Vec::new(),
         scopes: vec![root_scope],
@@ -3189,6 +3416,10 @@ pub fn transform_plain(
         } else {
             "__plainSplitProps".to_string()
         },
+        kept: kept.clone(),
+        found: FxHashMap::default(),
+        default_sink: None,
+        rest_owners: FxHashMap::default(),
     };
 
     // ── Run ──
@@ -3261,13 +3492,17 @@ pub fn transform_plain(
 
     let warnings = std::mem::take(&mut p.warnings);
     let rendered_bytes = p.rendered_bytes;
-    let (out, map_mappings) = p.ms.build(&code);
-    Some(PlainResult {
-        code: out,
-        warnings,
-        map_mappings,
-        rendered_bytes,
-    })
+    let found = std::mem::take(&mut p.found);
+    let (out, map_mappings) = p.ms.build(code);
+    (
+        Some(PlainResult {
+            code: out,
+            warnings,
+            map_mappings,
+            rendered_bytes,
+        }),
+        found,
+    )
 }
 
 /// `.ts` / `.mts` / `.cts` — TypeScript with angle-bracket syntax reserved for

@@ -1,5 +1,13 @@
 # @pyreon/upload
 
+## 0.58.0
+
+### Patch Changes
+
+- Updated dependencies [[`fed23e9`](https://github.com/pyreon/pyreon/commit/fed23e95dc5bd61cfd691d14dd3bc975952b090a), [`9c521f4`](https://github.com/pyreon/pyreon/commit/9c521f401e478da69e20f4eefa5488cf0ec95c9f)]:
+  - @pyreon/core@0.58.0
+  - @pyreon/reactivity@0.58.0
+
 ## 0.57.0
 
 ### Patch Changes

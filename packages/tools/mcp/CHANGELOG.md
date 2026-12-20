@@ -1,5 +1,114 @@
 # @pyreon/mcp
 
+## 0.58.0
+
+### Patch Changes
+
+- [#5142](https://github.com/pyreon/pyreon/pull/5142) [`df19b4b`](https://github.com/pyreon/pyreon/commit/df19b4bb2ec7ed2af59628739968ab9934f9f3d3) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Remove `useStore()` and the `FeatureStore` type. The store's `items` and `loading` signals were never filled by the feature, so the documented client-side cache was always empty and `select(id)` never found a record unless the rows were copied in by hand. The rows already live in the query cache, and `@pyreon/store` is no longer a dependency.
+
+  Use `useList()` for data and a plain signal holding the selected id for selection:
+
+  ```tsx
+  // before
+  const { store } = Posts.useStore()
+  store.select(id)
+  store.selected()?.title
+  store.clear()
+
+  // after
+  const list = Posts.useList()
+  const selectedId = signal<string | null>(null)
+  const selected = computed(() => list.data()?.find((p) => p.id === selectedId()))
+  selectedId.set(id)
+  selected()?.title
+  selectedId.set(null)
+  ```
+
+  For the full record use `Posts.useById(selectedId)`: it takes the signal as an accessor and stays idle while it is `null`, but it is its own query and sends `GET <api>/:id`; it does not read the rows `useList()` loaded.
+
+  `store.items()` becomes `Posts.useList().data()` and `store.loading()` becomes `Posts.useList().isPending()`. To share the selection across components, keep the id signal in your own `defineStore` or a context.
+
+- [#5131](https://github.com/pyreon/pyreon/pull/5131) [`fed23e9`](https://github.com/pyreon/pyreon/commit/fed23e95dc5bd61cfd691d14dd3bc975952b090a) Thanks [@vitbokisch](https://github.com/vitbokisch)! - API reference only: the core manifest documents the `@pyreon/core/plain` markers (`state`, `state.raw`, `state.from`, `derived`, `derived.from`, `signalOf`) with signatures, examples and the usual mistakes, so MCP `get_api({ package: 'core/plain', symbol: 'state' })` answers. The zero manifest's theme entry also names `themeScript`, `themeScriptCspHash` and `setSSRThemeDefault`, so `get_api` finds them. `@pyreon/mcp` ships the regenerated API reference with these entries.
+
+- [#5134](https://github.com/pyreon/pyreon/pull/5134) [`5e0251a`](https://github.com/pyreon/pyreon/commit/5e0251a98f1370fabd553caa6ed5ad5d82a00108) Thanks [@vitbokisch](https://github.com/vitbokisch)! - New check for an element that spreads the `register(…)` of a `@pyreon/form` binding (`useForm`, `useFormContext`, `useField`) and also sets `id` (`<input id="email" {...form.register('email')} />`). `register()` returns its own `id`, which `labelProps()` and focus-on-error use: with the spread last a `<label for>` points at nothing; with `id` last, `labelProps().for` and `focusFirstError` miss the field. Another library's `register` (react-hook-form's, in a compat project) is not reported. `detectPyreonPatterns` (MCP `validate`, `pyreon doctor`, `pyreon check`) reports it as `register-spread-with-id`, and `@pyreon/lint` adds `pyreon/no-id-with-register-spread` to `recommended` (145 rules). Both suggest `<label {...form.labelProps('email')}>` (`field.labelProps()` for a `useField` binding). The `register()` API is unchanged.
+
+- [#5171](https://github.com/pyreon/pyreon/pull/5171) [`ac03b8a`](https://github.com/pyreon/pyreon/commit/ac03b8ad555e22c2553ef1c5fe5ad54684baaea9) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A route loader that reads `ctx.request` now makes its page per-visitor, like `currentRequest()` and `useCookie` already did ([#5132](https://github.com/pyreon/pyreon/issues/5132)). Before, the loader got the `Request` object directly, so nothing marked the render: under ISR's default key an anonymous render of the page was stored, and a signed-in visitor was then served that stored page as a HIT (no data leaked, but the visitor never saw their own state).
+
+  `ctx.request` is now an accessor. Reading it during a page render (`preloadRoute`, `createHandler`, `renderPage`, zero's SSR and ISR, the `/_pyreon/data` endpoint, OG images) marks the request per-visitor: the response gets `Cache-Control: private` and `x-pyreon-per-visitor: locals`, and ISR neither stores the page nor serves it from the cache. A loader that never reads it keeps the page cacheable. Nothing in the framework reads it on the loader's behalf.
+
+  The mark goes to the request the data belongs to, wherever the read happens: a loader that hands its context to shared code (a batcher whose flush timer another request set, a worker started at module load) still marks its own page, and the request doing the reading is marked too. Assigning `ctx.request` replaces the value; reading it back still marks. The server renderer (`@pyreon/runtime-server`) installs the accessor; without it, `request` is a plain property, and a browser bundle carries only the small hand-off.
+
+  **Behaviour change.** A page whose loader (or layout loader, or server loader) reads `ctx.request` is no longer stored by ISR, under the default key or a custom `cacheKey` function: it renders on every request. That includes:
+
+  - any read, even `new URL(ctx.request.url)`;
+  - destructuring the parameter (`loader: ({ request }) => …`) or spreading the context (`{ ...ctx }`), which read the accessor whether or not the value is used;
+  - passing it on (`getSession({ request })`, `getCollection('blog', { request })`, `isPreview({ request })`).
+
+  To keep such a page cached:
+
+  ```ts
+  // before: reads the request only for the URL, so the page was cached
+  export const loader = async (ctx) => getPost(new URL(ctx.request!.url).searchParams.get('id'))
+  // after: read the URL through params / query; the page stays cached
+  export const loader = async ({ query }) => getPost(query.id)
+  ```
+
+  - Read the URL through `params` and `query`, never through `request.url`.
+  - Do not destructure `request` in a loader that does not need it.
+  - Decide visitor-dependent redirects in route middleware: in zero it runs in front of the ISR cache for every request, HITs included, and does not make the page per-visitor unless it puts visitor data in `ctx.locals`.
+  - A page that really renders per-visitor data is rendered for each request: serve it with `mode: 'ssr'`, or keep the page the same for everyone and personalise a server island.
+
+  **Preview: pass the loader's context itself.** The preview recipe is now `export const loader = (ctx) => getCollection('blog', ctx)` (or `isPreview(ctx)`). Given a loader context, `isPreview` and `@pyreon/zero-content`'s `getCollection` check the verified-preview flag without reading `ctx.request`, so a public blog stays ISR-cached. That is safe because ISR skips its cache for every request that carries the preview cookie, verified or not: a preview answer is never stored, and a forged or expired cookie only gets a fresh public render. The old form, `({ request }) => getCollection('blog', { request })`, still gives the right answer but makes the page per-visitor (never cached); change it to `(ctx) => getCollection('blog', ctx)`.
+
+  **Per-user ISR through a loader is gone.** A page whose render read the visitor (a loader's `ctx.request`, `currentRequest()`, `useCookie`, the session, `ctx.locals` with visitor data) is never stored, whatever the `cacheKey`: the framework cannot know a key covers everything the render read, and `cacheKey: (req) => new URL(req.url).pathname`, the documented way to strip analytics parameters, would otherwise store one user's page for everyone. A session-keyed `cacheKey` no longer caches personalised pages; use `mode: 'ssr'` for them, or keep the page the same for everyone (check the visitor in route middleware) and personalise a server island. A `cacheKey` function still chooses the entry and still lifts the credential refusal for pages that read nothing of the visitor. The docs, the ISR runtime warnings and the build warning no longer suggest a session `cacheKey`.
+
+  Code that copies a loader context should copy its property descriptors (`Object.defineProperties({}, Object.getOwnPropertyDescriptors(ctx))`) rather than spread it.
+
+- [#5142](https://github.com/pyreon/pyreon/pull/5142) [`df19b4b`](https://github.com/pyreon/pyreon/commit/df19b4bb2ec7ed2af59628739968ab9934f9f3d3) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `useVirtualizer` and `useWindowVirtualizer` load the next page of an infinite list: pass `more: loadMore(source)` and the virtualizer calls `fetchNextPage()` when the last visible item comes within `threshold` items of the end (`loadMore(source, { threshold })`, default `10`).
+
+  ```tsx
+  import { loadMore, useVirtualizer } from '@pyreon/virtual'
+
+  const query = useInfiniteQuery(() => ({
+    queryKey: ['items'],
+    queryFn,
+    initialPageParam: 0,
+    getNextPageParam,
+  }))
+  const rows = computed(() => query.data()?.pages.flat() ?? [])
+
+  const virtual = useVirtualizer(() => ({
+    count: rows().length,
+    getScrollElement: () => parentRef(),
+    estimateSize: () => 50,
+    more: loadMore(query),
+  }))
+  ```
+
+  The source is structural (`VirtualMoreSource`: `hasNextPage()`, `isFetchingNextPage()`, `fetchNextPage()`, and optional `isFetching()` / `isError()`), so a `@pyreon/query` `useInfiniteQuery()` result fits as is and a hand-written object works too; `@pyreon/virtual` does not depend on `@pyreon/query`. The loader ships only with `loadMore`: a list that does not import it does not carry it.
+
+  - One fetch runs at a time, and the item count is judged only when nothing is fetching, so a loading row in `count` is never mistaken for a page.
+  - Short pages keep loading until the viewport is full.
+  - No retry loop: a fetch that fails (rejects, throws, or `isError()` afterwards; without `isError`, any fetch that leaves the count unchanged) stops the loader until the count changes, the user scrolls away from the end and back, or the app fetches (a retry button calling `query.fetchNextPage()`). A fetch that succeeds without new items is tried at most 3 times in a row.
+  - A refetch, an invalidation or a new query key during a page load is waited for, and the list loads on afterwards.
+  - A scroll container without a height grows with every page; once it has grown past the window, the loader stops and warns in development (the size is read from layout at each automatic load, so page size and speed do not matter). A hidden list loads nothing.
+  - The state belongs to the virtualizer, so `loadMore(...)` inside the options accessor is safe, even with a source object built there.
+  - `maxPages` does not combine with `more`: the count stops changing, so the loader stops after 3 pages.
+  - Nothing is fetched during a server render, and everything is disposed on unmount. Passing the source itself as `more` is a type error and, in development, a console error (once) naming `loadMore`.
+
+  This replaces the hand-written `onChange` that inspected the last virtual item.
+
+- [#5175](https://github.com/pyreon/pyreon/pull/5175) [`1a0e7ce`](https://github.com/pyreon/pyreon/commit/1a0e7ceff545d091d6610e93b6811a4befaf4a2c) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A server loader on a client navigation finds the visitor's session and preview mode again ([#5173](https://github.com/pyreon/pyreon/issues/5173)). Since the data endpoint gave loaders a `request` for the page URL, `getSession({ request })` threw and `isPreview({ request })` (and `getCollection` drafts) was always false on `/_pyreon/data`, while the same page loaded in full worked. The Requests the framework builds for a visitor (the data endpoint's page request, a form action's re-render, the dev server's page render) are now linked to the visitor's own request, and the session and preview lookups follow that link. A forged or expired preview cookie still gives no drafts.
+
+  Cookies set while answering a data request now reach the visitor: the data endpoint's answer carries the headers the middleware set for the request, so a session the middleware rotated or a loader wrote is saved. Every data answer (a loader's data, a gate's envelope, an error) is `Cache-Control: private, no-store` and drops whatever describes another body or grants a shared cache permission: `CDN-Cache-Control`, `Surrogate-Control` and the other targeted CDN headers, `ETag`, `Last-Modified`, `Expires`, `Location`, `Content-Length`, `Content-Encoding`. An action request's gate envelope (the direct call, `useSubmission`, `<Form>`) drops the same headers.
+
+  The Request a loader gets on a data request (and on a form action's re-render) carries what the runtime attached to the visitor's: the socket address (`remoteAddress(request)`, node, bun and dev) and Cloudflare's `request.cf`. They were `undefined` on a client navigation. `Accept`, `Sec-Fetch-*` and `Referer` stay the fetch's own. A form action's re-render sends the session a loader wrote while the page rendered, and in dev a page load sends cookies its loader set.
+
+- Updated dependencies [[`4a3c066`](https://github.com/pyreon/pyreon/commit/4a3c0665d9ef3818906e2ada8b67ab2099ab5c3a), [`4292712`](https://github.com/pyreon/pyreon/commit/42927127fe10845741932718d2985ba11ad267bf), [`63148ad`](https://github.com/pyreon/pyreon/commit/63148ad3308c847ff7796d8d093c32b481277b0f), [`63148ad`](https://github.com/pyreon/pyreon/commit/63148ad3308c847ff7796d8d093c32b481277b0f), [`63148ad`](https://github.com/pyreon/pyreon/commit/63148ad3308c847ff7796d8d093c32b481277b0f), [`4198104`](https://github.com/pyreon/pyreon/commit/4198104d9c4bed93c03394441c6cfde0a5da2d90), [`5e0251a`](https://github.com/pyreon/pyreon/commit/5e0251a98f1370fabd553caa6ed5ad5d82a00108), [`de29f93`](https://github.com/pyreon/pyreon/commit/de29f93a0859a462ebb385483fd927a6398ad99b), [`020c6ec`](https://github.com/pyreon/pyreon/commit/020c6ec968f51b2bfe6dd6212a4fa63757e47b33), [`87c93c5`](https://github.com/pyreon/pyreon/commit/87c93c549dcababd523b1366f39f740b65780e1a)]:
+  - @pyreon/compiler@0.58.0
+  - @pyreon/native-compiler@0.58.0
+  - @pyreon/lathe@0.58.0
+
 ## 0.57.0
 
 ### Patch Changes

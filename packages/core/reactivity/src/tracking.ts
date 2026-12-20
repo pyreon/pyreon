@@ -55,9 +55,10 @@ interface TrackingFrame {
   n: unknown[] | null
 }
 /**
- * @internal Exported ONLY for `computed.ts`'s CHECK-state dep refresh, which
- * suspends `e` inline around a loop of dep pulls instead of paying a
- * `runUntracked` closure per pull (see `refreshDeps` there).
+ * @internal Exported ONLY for inline suspension of `e`: `computed.ts`'s
+ * CHECK-state dep refresh (a loop of dep pulls without a `runUntracked`
+ * closure per pull, see `refreshDeps` there) and `watch.ts`, which runs its
+ * callback untracked while leaving the inner-effect collector `n` open.
  */
 export const _t: TrackingFrame = {
   e: null,

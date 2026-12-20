@@ -54,6 +54,7 @@ export function isServerFile(filePath: string): boolean {
   const p = filePath.replace(/\\/g, '/')
   const base = p.slice(p.lastIndexOf('/') + 1)
   if (/(^|[.-])server\.[cm]?[jt]sx?$/.test(base)) return true
+
   return p.split('/').includes('server')
 }
 
@@ -90,14 +91,45 @@ export function isApiRouteFile(filePath: string): boolean {
   const rel =
     idx >= 0 ? p.slice(idx + marker.length) : p.startsWith('routes/') ? p.slice(7) : null
   if (rel === null || !rel.startsWith('api/')) return false
+
   return TS_JS_EXT.some((e) => rel.endsWith(e))
 }
 
 /** Server-executable route extensions — `.tsx`/`.jsx` are page routes. */
 const TS_JS_EXT = ['.ts', '.js', '.mts', '.mjs', '.cts', '.cjs']
 
-/** True when the file is a client-only entry or declares an island. */
+/**
+ * True when the file's NAME proves it only runs in the browser: a
+ * `*.client.<ext>` file, a file named exactly `entry-client.<ext>`, or a file
+ * under an `entry-client/` directory. These are never imported by the server
+ * render, so a rule about what breaks during SSR has nothing to report there.
+ *
+ * Deliberately narrow. `api-client.ts`, `query-client.ts`, `db-client.ts` or
+ * `entry-clientside.ts` say nothing about where they run, and the server runs
+ * many of them (the create-zero template's `query-client.ts` runs per request),
+ * so `no-window-in-ssr` must keep checking them.
+ */
+export function isClientOnlyPath(filePath: string): boolean {
+  const p = filePath.replace(/\\/g, '/')
+  const base = p.slice(p.lastIndexOf('/') + 1)
+  if (/\.client\.[cm]?[jt]sx?$/.test(base) || /^entry-client\.[cm]?[jt]sx?$/.test(base)) return true
+
+  return p.includes('/entry-client/') || p.startsWith('entry-client/')
+}
+
+/**
+ * True when the file is a client-only entry or declares an island.
+ *
+ * The source markers (`island(`, an `@pyreon/server/client` import) say the
+ * file REACHES the client, not that it runs only there: island declarations
+ * and isomorphic code import from `@pyreon/server/client` too, and the server
+ * renders them. SSR rules therefore use `isClientOnlyPath`, not this.
+ */
 export function isClientFile(filePath: string, source = ''): boolean {
+  if (isClientOnlyPath(filePath)) return true
+  // The broader name conventions the file ROLE has always used (`*-client.ts`,
+  // anything under an `entry-client` path). A role picks which rule set
+  // applies; it is not proof the server never runs the file.
   const p = filePath.replace(/\\/g, '/')
   if (/(^|[.-])client\.[cm]?[jt]sx?$/.test(p.slice(p.lastIndexOf('/') + 1))) return true
   if (p.includes('/entry-client')) return true
@@ -122,6 +154,7 @@ export function resolveFileRole(filePath: string, source = ''): FileRole {
   // Convention.
   if (isServerFile(filePath)) return 'server'
   if (isBuildFile(filePath)) return 'build'
+
   return 'shared'
 }
 
@@ -154,5 +187,6 @@ export function isBuildFile(filePath: string): boolean {
   // `vite.config.ts`, `vitest.browser.config.ts` — split on '.' rather than
   // matching `[a-z.]*config`, which is the same backtracking shape.
   const parts = base.split('.')
+
   return parts.length >= 3 && BUILD_CONFIG_STEMS.includes(parts[0] ?? '') && parts.includes('config')
 }

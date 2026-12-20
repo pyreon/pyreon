@@ -103,7 +103,7 @@ e.dispose()
 
 Dependency tracking is exact per run and reuses subscriptions across re-runs: a steady-state re-run (same signals, same order) verifies the previous dependency list instead of tearing it down and rebuilding it — zero allocations, zero Set operations. A conditional-branch flip re-tracks that run and drops stale-branch subscriptions.
 
-`watch(source, callback)` is the explicit-source variant: `source` is evaluated for tracking, `callback(next, prev)` runs on change, and returning a cleanup function is honored.
+`watch(source, callback)` is the explicit-source variant: `source` is evaluated for tracking, `callback(next, prev)` runs untracked on change (a signal it reads does not re-fire it), and returning a cleanup function is honored.
 
 ## Batching
 
