@@ -26,9 +26,7 @@ import {
   useContext,
 } from '@pyreon/core'
 import {
-  _readServerFallback,
   dispatchToErrorBoundary,
-  ERROR_BOUNDARY_RENDER,
   type ErrorBoundaryRender,
   propagateError,
   _isVNodeLike,
@@ -762,25 +760,23 @@ function bindOwnedText(child: () => VNodeChild, text: Text, parentNode: Node): C
   }
 }
 
-/** Hydrate a reactive accessor (function child). */
+/** `ERROR_BOUNDARY_RENDER` (`@pyreon/core`): the realm-shared key, so mount-only bundles carry no import of it. */
+const EB_RENDER: unique symbol = Symbol.for('pyreon.errorBoundaryRender') as never
+
 /**
  * An `<ErrorBoundary>` whose server render failed: the server rendered its
  * fallback, and opened the range with a marker saying so (`_serverFallback`).
- * The boundary starts in its error state, so its first value is the fallback
- * and the walk adopts the server's nodes; the children that failed on the
- * server are not run again until the fallback calls `reset()`. The marker
- * comment is removed.
+ * The boundary reads the marker (`restore`) and starts in its error state, so
+ * its first value is the fallback and the walk adopts the server's nodes; the
+ * children that failed on the server are not run again until the fallback
+ * calls `reset()`. The marker comment is removed.
  */
 function adoptServerFallback(boundary: ErrorBoundaryRender, open: ChildNode | null): void {
-  if (open?.nodeType !== Node.COMMENT_NODE || (open as Comment).data !== '$') return
-  const marker = open.nextSibling
-  if (marker?.nodeType !== Node.COMMENT_NODE) return
-  const shown = _readServerFallback((marker as Comment).data)
-  if (shown === null) return
-  boundary.restore(shown)
-  marker.remove()
+  const marker = open?.nodeType === 8 && (open as Comment).data === '$' ? open.nextSibling : null
+  if (marker?.nodeType === 8 && boundary.restore((marker as Comment).data)) marker.remove()
 }
 
+/** Hydrate a reactive accessor (function child). */
 function hydrateReactiveChild(
   child: () => VNodeChild,
   domNode: ChildNode | null,
@@ -789,7 +785,7 @@ function hydrateReactiveChild(
   path: string,
 ): [Cleanup, ChildNode | null] {
   domNode = skipRefused(domNode, anchor, '$')
-  const boundary = (child as { [ERROR_BOUNDARY_RENDER]?: ErrorBoundaryRender })[ERROR_BOUNDARY_RENDER]
+  const boundary = (child as { [EB_RENDER]?: ErrorBoundaryRender })[EB_RENDER]
   if (boundary !== undefined) adoptServerFallback(boundary, domNode)
   const primed = primeAccessor(child)
   const { initial } = primed

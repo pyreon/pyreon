@@ -21,6 +21,7 @@ import {
   _childText,
   _isVNodeLike,
   _requestIdFrame,
+  _isFlowControl,
   _serverFallback,
   ERROR_BOUNDARY_RENDER,
   type ErrorBoundaryRender,
@@ -367,7 +368,8 @@ const _catchAls = new AsyncLocalStorage<CatchScope>()
  * An `<ErrorBoundary>` of a stream holding its children back: they go to a
  * buffer, so a failure leaves nothing of them in the document and the
  * fallback renders in their place. The shell's next real wait (an awaited
- * async component, a loading `lazy()`, a Promise child) releases it: what it
+ * async component, a loading `lazy()`, a Promise child), or a held batch of
+ * `STREAM_FLUSH_BYTES` (a large synchronous page), releases it: what it
  * holds goes out and its children stream straight through from then on, so
  * the page's content before the wait is not held back behind it. A released
  * boundary no longer catches (`catches` false): a component that fails after
@@ -1996,7 +1998,9 @@ class BoundaryAttempt {
  * reaches the boundary outside (or fails the render), and is not reported again.
  */
 function reportCaught(mark: VisitorMark | undefined, err: unknown): void {
-  if (!firstReport(mark, err)) return
+  // A `notFound()` a `NotFoundBoundary` took (or a `redirect()`) is flow
+  // control, not a failure: nothing to report, nothing to log.
+  if (_isFlowControl(err) || !firstReport(mark, err)) return
   console.error('[Pyreon SSR] <ErrorBoundary> caught an error; its fallback was rendered in its place:', err)
   reportContained(mark, err, 'ErrorBoundary')
 }
@@ -2019,7 +2023,9 @@ function firstReport(mark: VisitorMark | undefined, err: unknown): boolean {
  */
 function reportStreamContained(err: unknown, component: string): void {
   const mark = _contextAls.getStore()?.mark
-  if (firstReport(mark, err)) reportContained(mark, err, component)
+  // A `redirect()` / `notFound()` the stream could no longer answer is flow
+  // control, not a failure (the dev log above still names it).
+  if (!_isFlowControl(err) && firstReport(mark, err)) reportContained(mark, err, component)
 }
 
 function reportContained(mark: VisitorMark | undefined, err: unknown, component: string): void {
@@ -2061,7 +2067,8 @@ function renderErrorBoundary(boundary: ErrorBoundaryRender): MaybeAsync {
 
 /**
  * Stream mode. The children stream into a buffer (`HeldBoundary`) until they
- * finish or the shell's next real wait releases it, whichever comes first. A
+ * finish, the shell's next real wait releases it, or it holds a flush batch
+ * (`STREAM_FLUSH_BYTES`), whichever comes first. A
  * failure while held leaves nothing of them in the output: the fallback
  * renders in their place. Released, they stream straight through, and a
  * failure is what it is anywhere in the shell (the failing component is left
@@ -2075,9 +2082,16 @@ async function streamErrorBoundary(boundary: ErrorBoundaryRender, enqueue: (s: s
   const attempt = new BoundaryAttempt()
   const frame = openBufferFrame(_bufferFrameAls.getStore())
   const ctx = _streamCtxAls.getStore()
+  const releasable = ctx !== undefined && _contextAls.getStore()?.inBoundary !== true
   let buf = ''
   let write = (chunk: string): void => {
     buf += chunk
+    // A held boundary counts toward the first flush like any output: once it
+    // holds a batch (`STREAM_FLUSH_BYTES`), every held boundary is released
+    // as at a real wait, so a large synchronous page streams as on a page
+    // without one. A failure after that is a late one (the documented
+    // after-headers path).
+    if (releasable && buf.length >= STREAM_FLUSH_BYTES) ctx?.flush()
   }
   const scope: HeldBoundary = {
     catches: true,
@@ -2089,7 +2103,6 @@ async function streamErrorBoundary(boundary: ErrorBoundaryRender, enqueue: (s: s
       frame.release()
     },
   }
-  const releasable = ctx !== undefined && _contextAls.getStore()?.inBoundary !== true
   if (releasable) ctx.held.push(scope)
   const unhold = (): void => {
     if (releasable) {

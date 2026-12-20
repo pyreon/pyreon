@@ -6,13 +6,13 @@ import { reportError } from './telemetry'
 import type { VNodeChild, VNodeChildAtom } from './types'
 
 /**
- * Whether `err` is a flow-control throw rather than an error: `redirect()` or
+ * @internal Whether `err` is a flow-control throw rather than an error: `redirect()` or
  * `notFound()` from `@pyreon/router` (realm-shared brands, so core needs no
  * router import). A plain `<ErrorBoundary>` passes these on: a redirect keeps
  * its meaning (a server render answers it with a redirect), and a `notFound()`
  * reaches the `NotFoundBoundary` it is meant for.
  */
-function isFlowControl(err: unknown): boolean {
+export function _isFlowControl(err: unknown): boolean {
   if (typeof err !== 'object' || err === null) return false
   const branded = err as Record<symbol, unknown>
 
@@ -45,8 +45,13 @@ export interface ErrorBoundaryRender {
    * `NotFoundBoundary`, `undefined` (the status stays) for any other boundary.
    */
   readonly status: number | undefined
-  /** Show `shown` without reporting it (hydration adopting a server fallback). */
-  restore(shown: unknown): void
+  /**
+   * Hydration adopting a server fallback: `data` is the comment after the
+   * range's opening (`_serverFallback`'s marker). When it is one, show the
+   * error it names without reporting it and return true; otherwise change
+   * nothing and return false.
+   */
+  restore(data: string): boolean
   /** The children, unguarded: a throw reaches the renderer. */
   children(): VNodeChild
   /** The fallback for the error taken, unguarded. */
@@ -98,10 +103,12 @@ export function _serverFallback(err: unknown): { shown: unknown; marker: string 
 }
 
 /**
- * @internal The browser side: the error a boundary hydrating a server fallback
- * shows, read from the marker's data (`null` when `data` is not a marker).
+ * The browser side: the error a boundary hydrating a server fallback shows,
+ * read from the marker's data (`null` when `data` is not a marker). Reached
+ * only through a boundary's `restore`, so an app with no boundary does not
+ * carry it.
  */
-export function _readServerFallback(data: string): unknown {
+function readServerFallback(data: string): unknown {
   if (data === SERVER_FALLBACK_MARKER) return new Error(SERVER_RENDER_ERROR_MESSAGE)
   if (!data.startsWith(`${SERVER_FALLBACK_MARKER}:`)) return null
   const [name = '', message = ''] = data.slice(SERVER_FALLBACK_MARKER.length + 1).split(':')
@@ -156,7 +163,7 @@ function ErrorBoundary(props: ErrorBoundaryProps): VNodeChild {
 
 /** What a plain `<ErrorBoundary>` takes: every throw except flow control. */
 function takesError(err: unknown): boolean {
-  return !isFlowControl(err)
+  return !_isFlowControl(err)
 }
 
 /** @internal What {@link createErrorBoundary} builds. */
@@ -253,7 +260,12 @@ function boundary(
   const ssr: ErrorBoundaryRender = {
     take: show,
     status,
-    restore: (shown) => error.set(shown),
+    restore: (data) => {
+      const shown = readServerFallback(data)
+      if (shown === null) return false
+      error.set(shown)
+      return true
+    },
     children: () => {
       const ch = props.children
       return typeof ch === 'function' ? (ch as () => VNodeChild)() : ch

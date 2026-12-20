@@ -17,7 +17,7 @@ export { _resetAsyncWarning } from './async'
 export { _childText, _isStructuralChild, _isVNodeLike } from './child-text'
 export { _runHooked, _takeHooks, dispatchToErrorBoundary, propagateError, runWithHooks } from './component'
 export {
-  _readServerFallback,
+  _isFlowControl,
   _serverFallback,
   createErrorBoundary,
   ERROR_BOUNDARY_RENDER,

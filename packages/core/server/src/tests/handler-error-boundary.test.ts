@@ -272,3 +272,119 @@ describe('createHandler — what a caught error reports, and the status it answe
     })
   }
 })
+
+// #5205 review: flow control a boundary passes or a NotFoundBoundary takes
+// (`notFound()`, `redirect()`) is never reported as a caught error: no
+// `registerErrorHandler`, no `onError`, no `[Pyreon SSR] <ErrorBoundary>` log.
+describe('createHandler — flow control is not a caught error', () => {
+  const plain = (): VNodeChild => h('p', null, 'plain fallback')
+  const Missing: ComponentFn = () => h(NotFoundBoundary, { fallback: h('p', { id: 'nf' }, 'gone') }, h(() => notFound(), null))
+  const Redirecting: ComponentFn = () =>
+    h('main', null, h(ErrorBoundary, { fallback: plain }, h(() => redirect('/login', 303), null)))
+  const routes = [
+    { path: '/missing', component: Missing },
+    { path: '/redirect', component: Redirecting },
+  ]
+  const App: ComponentFn = () => h(RouterView, null)
+  const heard: unknown[] = []
+  const middleware = [
+    () => {
+      registerErrorHandler((ctx) => void heard.push(ctx.error))
+    },
+  ]
+  let errorSpy: ReturnType<typeof vi.spyOn>
+  beforeEach(() => {
+    heard.length = 0
+    errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+  afterEach(() => errorSpy.mockRestore())
+  const caughtLogs = (): unknown[] =>
+    errorSpy.mock.calls.filter((args: unknown[]) => String(args[0]).includes('<ErrorBoundary> caught'))
+
+  for (const mode of ['string', 'stream'] as const) {
+    for (const path of ['/missing', '/redirect']) {
+      test(`${mode}: ${path} reports nothing`, async () => {
+        const seen: unknown[] = []
+        const handler = createHandler({ App, routes, mode, middleware, onError: (e) => void seen.push(e) })
+        const res = await handler(new Request(`http://localhost${path}`))
+        await res.text()
+        if (path === '/missing') expect(res.status).toBe(404)
+        expect(heard).toEqual([])
+        expect(seen).toEqual([])
+        expect(caughtLogs()).toEqual([])
+      })
+    }
+  }
+})
+
+// #5205 review: a boundary's held bytes count toward the first flush. A large
+// synchronous page inside a route's error page boundary (every zero route has
+// one) streams as early, and in as many chunks, as the same page without it;
+// a small page that fails before the headers still answers 500.
+describe('createHandler (stream) — a large synchronous page inside a boundary is not held to its end', () => {
+  const Big: ComponentFn = () =>
+    h('main', null, ...Array.from({ length: 4000 }, (_, i) => h('p', null, `row ${i} ${'x'.repeat(240)}`)))
+  const ErrorPage: ComponentFn = () => h('p', { id: 'route-error' }, 'route error page')
+  const App: ComponentFn = () => h(RouterView, null)
+
+  async function chunksOf(withErrorPage: boolean): Promise<{ status: number; sizes: number[] }> {
+    const routes = [{ path: '/', component: Big, ...(withErrorPage ? { errorComponent: ErrorPage } : {}) }]
+    const res = await createHandler({ App, routes, mode: 'stream' })(new Request('http://localhost/'))
+    const reader = res.body!.getReader()
+    const sizes: number[] = []
+    for (let r = await reader.read(); !r.done; r = await reader.read()) sizes.push(r.value.byteLength)
+    return { status: res.status, sizes }
+  }
+
+  test('first chunk and chunk count match the page without a boundary', async () => {
+    const baseline = await chunksOf(false)
+    const bounded = await chunksOf(true)
+    expect(bounded.status).toBe(200)
+    expect(baseline.sizes.length).toBeGreaterThan(50)
+    // Held to the end of the render, the page went out in about 3 chunks, the
+    // first one ~1 MB (the headers waited for it).
+    expect(bounded.sizes.length).toBeGreaterThanOrEqual(baseline.sizes.length - 2)
+    expect(bounded.sizes[0]!).toBeLessThan(64 * 1024)
+  })
+})
+
+// #5205 review: `prerender()` writes a page only when it is the page. One an
+// `<ErrorBoundary>` showed its fallback in is recorded as an error and not
+// written, in string and stream mode, as zero's SSG does.
+describe('prerender — a page that showed a boundary fallback is not written', () => {
+  const Boom: ComponentFn = () => {
+    throw new Error('render exploded')
+  }
+  const Page: ComponentFn = () =>
+    h('main', null, h('h1', null, 'page'), h(ErrorBoundary, { fallback: () => h('p', null, 'fallback') }, h(Boom, null)))
+  const Fine: ComponentFn = () => h('h1', null, 'fine')
+  const App: ComponentFn = () => h(RouterView, null)
+  const routes = [
+    { path: '/', component: Page },
+    { path: '/fine', component: Fine },
+  ]
+  let errorSpy: ReturnType<typeof vi.spyOn>
+  beforeEach(() => {
+    errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+  afterEach(() => errorSpy.mockRestore())
+
+  for (const mode of ['string', 'stream'] as const) {
+    test(`${mode}`, async () => {
+      const { existsSync } = await import('node:fs')
+      const { rm } = await import('node:fs/promises')
+      const { prerender } = await import('../ssg')
+      const outDir = `/tmp/pyreon-ssg-fallback-${mode}-${Date.now()}`
+      try {
+        const result = await prerender({ handler: createHandler({ App, routes, mode }), paths: ['/', '/fine'], outDir })
+        expect(result.pages).toBe(1)
+        expect(result.errors.map((e) => e.path)).toEqual(['/'])
+        expect(String((result.errors[0]!.error as Error).message)).toContain('<ErrorBoundary> rendered its fallback')
+        expect(existsSync(`${outDir}/index.html`)).toBe(false)
+        expect(existsSync(`${outDir}/fine/index.html`)).toBe(true)
+      } finally {
+        await rm(outDir, { recursive: true, force: true })
+      }
+    })
+  }
+})
