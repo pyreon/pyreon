@@ -2172,10 +2172,11 @@ export function createRouter<TNames extends string = string>(
    * an error instead of hanging. Only the CURRENT navigation counts
    * (`_stepGen === _navGen`); it closes its steps when it settles.
    *
-   * The client does not inherit: there app code legitimately starts
-   * navigations from navigations (an `afterEach` that normalises the URL, a
-   * run of `replace()` calls), and no rule based on timing tells those from
-   * a loop. On the client only RETURNED redirects are capped.
+   * The client does not inherit depth this way: there app code legitimately
+   * starts navigations from navigations (an `afterEach` that normalises the
+   * URL, a run of `replace()` calls), and no rule based on timing tells those
+   * from a loop. The client stops loops by its own rule instead (`_chain`,
+   * #5146).
    */
   let _stepGen = -1
   let _chainDepth = 0
@@ -2230,8 +2231,12 @@ export function createRouter<TNames extends string = string>(
     if (chain.cycle.push(path) > 30) chain.cycle.shift()
     if (starts > 10 || chain.depth > 10) {
       _chain = null
+      const routes = `${[...new Set(chain.cycle)].join(' → ')} → ${path}`
+      const steps = [...chain.ran].join(', ') || 'none'
       throw new Error(
-        `[Pyreon] Navigation to "${path}" stopped: navigations that start one another ${starts > 10 ? `started it ${starts} times` : 'kept starting from guards'} (${[...new Set(chain.cycle)].join(' → ')} → ${path}). Steps that ran: ${[...chain.ran].join(', ') || 'none'}. A guard, middleware, loader or afterEach that calls push() or replace() should return the path instead, and the navigations must reach a route that stays.`,
+        process.env.NODE_ENV !== 'production'
+          ? `[Pyreon] Navigation to "${path}" stopped: navigations that start one another ${starts > 10 ? `started it ${starts} times` : 'kept starting from guards'} (${routes}). Steps that ran: ${steps}. A guard, middleware, loader or afterEach that calls push() or replace() should return the path instead, and the navigations must reach a route that stays.`
+          : `[Pyreon] navigation loop: ${routes} (${steps})`,
       )
     }
     _chain = chain
