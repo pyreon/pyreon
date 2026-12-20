@@ -2253,6 +2253,7 @@ export function createRouter<TNames extends string = string>(
   }
 
   /** CLIENT: the chain a navigation to `path` starting now belongs to; throws when it has to stop (see `_chain`). */
+  // oxlint-disable-next-line complexity -- one rule read top to bottom; splitting the stop's message out costs every router bundle ~20 B gz
   function joinChain(path: string, hops: number): void {
     const traced = hops > 0 || _stepChain !== null
     let chain = hops > 0 ? _chain : (_stepChain ?? (loadingSignal.peek() > 0 && !_chain?.closed ? _chain : null))
