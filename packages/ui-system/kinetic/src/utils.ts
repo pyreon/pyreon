@@ -26,18 +26,45 @@ const splitClasses = (classes: string): string[] => {
   return cached
 }
 
+/**
+ * The two owners of an element's class and style, recorded while kinetic keeps
+ * the user's reactive `class` / `style` live on it (`liveDecorationRef`, #5197).
+ * `user` is the user's class tokens now, `kin` the tokens kinetic has added and
+ * not removed, `owned` every style property kinetic has written (kebab-case).
+ * A token either side still holds stays on the element; a property kinetic
+ * owns keeps kinetic's value. Keyed weakly and deleted when the tracker stops.
+ */
+export interface Layers {
+  readonly user: Set<string>
+  readonly kin: Set<string>
+  readonly owned: Set<string>
+}
+export const layers = new WeakMap<HTMLElement, Layers>()
+
 /** Adds space-separated CSS classes to an element. */
 export const addClasses = (el: HTMLElement, classes: string | undefined) => {
-  if (!classes) return
-  const list = splitClasses(classes)
-  if (list.length > 0) el.classList.add(...list)
+  const layer = layers.get(el)
+  for (const token of classes ? splitClasses(classes) : []) {
+    el.classList.add(token)
+    layer?.kin.add(token)
+  }
 }
 
-/** Removes space-separated CSS classes from an element. */
+/** Removes space-separated CSS classes from an element, keeping a token the user's live class still has. */
 export const removeClasses = (el: HTMLElement, classes: string | undefined) => {
-  if (!classes) return
-  const list = splitClasses(classes)
-  if (list.length > 0) el.classList.remove(...list)
+  const layer = layers.get(el)
+  for (const token of classes ? splitClasses(classes) : []) {
+    layer?.kin.delete(token)
+    if (!layer?.user.has(token)) el.classList.remove(token)
+  }
+}
+
+/** Writes kinetic's style onto an element and records the properties as kinetic's. */
+export const assignStyle = (el: HTMLElement, style: CSSProperties | undefined) => {
+  if (!style) return
+  Object.assign(el.style, style)
+  const layer = layers.get(el)
+  if (layer) for (const key in style) layer.owned.add(toKebabCase(key))
 }
 
 /**
@@ -143,6 +170,7 @@ export const setTransition = (
   const staggerDelay = phaseDelay || el.style.getPropertyValue(KINETIC_DELAY_VAR)
   const inlineDelay = el.style.transitionDelay
   el.style.transition = value
+  layers.get(el)?.owned.add('transition')
   const delay = staggerDelay || inlineDelay
   if (delay) el.style.transitionDelay = delay
 }

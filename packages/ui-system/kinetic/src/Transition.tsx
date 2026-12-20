@@ -9,7 +9,7 @@ import type {
   TransitionProps,
 } from './types'
 import { isDynamicProp, readCallbacks, readLive, readLiveValue } from './live-prop'
-import { decorationStyle, hiddenRenderProps } from './live-decoration'
+import { decorationStyle, decoratedProps } from './live-decoration'
 import { showAccessorFrom } from './show-accessor'
 import useAnimationEnd from './useAnimationEnd'
 import { useReducedMotion } from './useReducedMotion'
@@ -17,6 +17,7 @@ import { applyReducedMotionEnd } from './reduced-motion'
 import useTransitionState from './useTransitionState'
 import {
   addClasses,
+  assignStyle,
   cloneVNode,
   consumerRef,
   mergeRefs,
@@ -54,13 +55,13 @@ const applyEnter = (
 
   addClasses(el, enter)
   addClasses(el, enterFrom)
-  if (enterStyle) Object.assign(el.style, enterStyle)
+  assignStyle(el, enterStyle)
   if (enterTransition) setTransition(el, enterTransition)
 
   return nextFrame(() => {
     removeClasses(el, enterFrom)
     addClasses(el, enterTo)
-    if (enterToStyle) Object.assign(el.style, enterToStyle)
+    assignStyle(el, enterToStyle)
   })
 }
 
@@ -82,13 +83,13 @@ const applyLeave = (
 
   addClasses(el, leave)
   addClasses(el, leaveFrom)
-  if (leaveStyle) Object.assign(el.style, leaveStyle)
+  assignStyle(el, leaveStyle)
   if (leaveTransition) setTransition(el, leaveTransition, 'leave')
 
   return nextFrame(() => {
     removeClasses(el, leaveFrom)
     addClasses(el, leaveTo)
-    if (leaveToStyle) Object.assign(el.style, leaveToStyle)
+    assignStyle(el, leaveToStyle)
   })
 }
 
@@ -299,7 +300,7 @@ const Transition = (props: TransitionProps): VNode | null => {
         // would exist forever to recompute a constant.
         fallback={unmountCanChange ? hiddenFallback : hiddenFallback()}
       >
-        {cloneVNode(child, { ref: mergedRef })}
+        {cloneVNode(child, decoratedProps(childProps, {}, mergedRef, typeof child.type === 'string'))}
       </Show>
     )
   }
@@ -352,7 +353,7 @@ const Transition = (props: TransitionProps): VNode | null => {
   // kind from before this PR: keys present in the baked style and absent from
   // the live `enterStyle`/`enterToStyle` persist.
   bakedHiddenClass = hiddenClass
-  const extra = hiddenRenderProps(childProps, { class: hiddenClass, style: hiddenStyle }, mergedRef)
+  const extra = decoratedProps(childProps, { class: hiddenClass, style: hiddenStyle }, mergedRef, typeof child.type === 'string')
 
   return cloneVNode(child, extra)
 }

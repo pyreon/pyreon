@@ -254,7 +254,9 @@ const CollapseRenderer = ({
       ref: mergeRefs<HTMLElement>(
         wrapperRef,
         consumerRef<HTMLElement>(htmlProps),
-        liveDecorationRef(htmlProps, ['style']),
+        // The animation owns height, overflow and transition: the user's live
+        // style never overwrites them, as when it was read once.
+        liveDecorationRef(htmlProps, ['style'], { style: { height: '', overflow: '', transition: '' } }),
       ),
       style: wrapperStyle,
     }),

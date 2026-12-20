@@ -6,10 +6,11 @@ import useAnimationEnd from '../useAnimationEnd'
 import { useReducedMotion } from '../useReducedMotion'
 import { applyReducedMotionEnd } from '../reduced-motion'
 import useTransitionState from '../useTransitionState'
-import { decorationStyle, hiddenRenderProps } from '../live-decoration'
+import { decorationStyle, decoratedProps } from '../live-decoration'
 import { isDynamicProp, readCallbacks, readLive, resolveLive } from '../live-prop'
 import {
   addClasses,
+  assignStyle,
   consumerRef,
   mergeRefs,
   mergeStyles,
@@ -46,13 +47,13 @@ const applyEnter = (el: HTMLElement, config: KineticConfig) => {
 
   addClasses(el, config.enter)
   addClasses(el, config.enterFrom)
-  if (config.enterStyle) Object.assign(el.style, config.enterStyle)
+  assignStyle(el, config.enterStyle)
   if (config.enterTransition) setTransition(el, config.enterTransition)
 
   return nextFrame(() => {
     removeClasses(el, config.enterFrom)
     addClasses(el, config.enterTo)
-    if (config.enterToStyle) Object.assign(el.style, config.enterToStyle)
+    assignStyle(el, config.enterToStyle)
   })
 }
 
@@ -62,13 +63,13 @@ const applyLeave = (el: HTMLElement, config: KineticConfig) => {
 
   addClasses(el, config.leave)
   addClasses(el, config.leaveFrom)
-  if (config.leaveStyle) Object.assign(el.style, config.leaveStyle)
+  assignStyle(el, config.leaveStyle)
   if (config.leaveTransition) setTransition(el, config.leaveTransition, 'leave')
 
   return nextFrame(() => {
     removeClasses(el, config.leaveFrom)
     addClasses(el, config.leaveTo)
-    if (config.leaveToStyle) Object.assign(el.style, config.leaveToStyle)
+    assignStyle(el, config.leaveToStyle)
   })
 }
 
@@ -222,7 +223,7 @@ const TransitionRenderer = (props: TransitionRendererProps): VNode | null => {
           props.config.tag,
           // Descriptor-preserving merge — reactive HTML attrs keep their
           // getters; ref wins last. `{ ...props.htmlProps }` would freeze them.
-          mergeProps(props.htmlProps, { ref: mergedRef }),
+          mergeProps(props.htmlProps, decoratedProps(props.htmlProps, {}, mergedRef, true)),
           props.children,
         )}
       </Show>
@@ -252,7 +253,7 @@ const TransitionRenderer = (props: TransitionRendererProps): VNode | null => {
   // VISIBLE → flash-on-hydration.
   const hiddenClass = props.config.leaveTo ?? props.config.enterFrom
   const hiddenStyle = props.config.leaveToStyle ?? props.config.enterStyle
-  const extra = hiddenRenderProps(props.htmlProps, { class: hiddenClass, style: hiddenStyle }, mergedRef)
+  const extra = decoratedProps(props.htmlProps, { class: hiddenClass, style: hiddenStyle }, mergedRef, true)
 
   return h(props.config.tag, mergeProps(props.htmlProps, extra), props.children)
 }

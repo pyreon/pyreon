@@ -1,9 +1,9 @@
 import type { ClassValue } from '@pyreon/core'
-import { cx } from '@pyreon/core'
-import { effect } from '@pyreon/reactivity'
+import { cx, toKebabCase } from '@pyreon/core'
 import { isDynamicProp, readLiveValue } from './live-prop'
 import type { CSSProperties } from './types'
-import { consumerRef, mergeRefs, mergeStyles, styleText } from './utils'
+import type { Layers } from './utils'
+import { consumerRef, layers, mergeRefs, mergeStyles } from './utils'
 
 /**
  * The user's `class` / `style` where kinetic merges its own into them (#5197).
@@ -23,7 +23,7 @@ import { consumerRef, mergeRefs, mergeStyles, styleText } from './utils'
  * `leaveTo` class would show again when the user's class changed.
  */
 
-type DecorationKey = 'class' | 'style'
+export type DecorationKey = 'class' | 'style'
 
 /** The user's class now: an accessor is called once, untracked. */
 export const decorationClass = (holder: object): ClassValue =>
@@ -33,80 +33,61 @@ export const decorationClass = (holder: object): ClassValue =>
 export const decorationStyle = (holder: object): CSSProperties | string | undefined =>
   readLiveValue<CSSProperties | string>(holder, 'style')
 
+/** Class tokens of a class value. */
+export const classTokens = (value: unknown): string[] => cx(value as ClassValue).split(/\s+/).filter(Boolean)
+
+let tracker: Promise<typeof import('./live-track')> | undefined
 /**
- * The user's value as entries the diff compares: class tokens (`token → ''`),
- * or style declarations as the browser parses them (`property → value`, the
- * way it reads back what the renderer wrote). A detached scratch declaration
- * from the element's own document does the CSS-text parsing, `url(a;b)` and shorthands included.
+ * The diff that applies the user's later changes. It is loaded on first use,
+ * so an app whose kinetic class and style are never functions does not ship
+ * it. Exported for tests, which await it before changing a signal.
  */
-const entries = (el: HTMLElement, key: DecorationKey, value: unknown): Map<string, string> => {
-  const out = new Map<string, string>()
-  if (key === 'class') {
-    for (const token of cx(value as ClassValue).split(/\s+/)) if (token) out.set(token, '')
-
-    return out
-  }
-  const scratch = el.ownerDocument.createElement('i').style
-  // An object goes through the renderer's own object → CSS text rules.
-  scratch.cssText =
-    typeof value === 'string' ? value : value && typeof value === 'object' ? styleText(value as CSSProperties) : ''
-  for (let i = 0; i < scratch.length; i++) {
-    const name = scratch[i] as string
-    out.set(name, scratch.getPropertyValue(name))
-  }
-
-  return out
-}
-
-/**
- * Follows one key: each run diffs the user's new entries against the last and
- * touches only what changed. The baseline is the value now, which is what the
- * first render wrote.
- */
-const trackKey = (el: HTMLElement, holder: object, key: DecorationKey): (() => void) => {
-  const isClass = key === 'class'
-  let prev = entries(el, key, readLiveValue(holder, key))
-  const e = effect(() => {
-    const raw = (holder as Record<string, unknown>)[key]
-    const next = entries(el, key, typeof raw === 'function' ? (raw as () => unknown)() : raw)
-    for (const name of prev.keys()) {
-      if (next.has(name)) continue
-      if (isClass) el.classList.remove(name)
-      else el.style.removeProperty(name)
-    }
-    for (const [name, value] of next) {
-      if (prev.get(name) === value) continue
-      if (isClass) el.classList.add(name)
-      else el.style.setProperty(name, value)
-    }
-    prev = next
-  })
-
-  return () => e.dispose()
-}
+export const loadTracker = (): Promise<typeof import('./live-track')> => (tracker ??= import('./live-track'))
 
 /**
  * A ref that keeps the holder's `class` / `style` (the given keys) live on the
  * element it receives, or `undefined` when none of them can change: a static
  * value costs nothing.
  *
+ * `added` is what kinetic merged into the first render: its class tokens and
+ * the style properties it owns. On attach the element's two owners are
+ * recorded (`layers`): the user's class tokens now, and kinetic's. From then on
+ * kinetic's own add/remove/assign and the user's diff each keep what the other
+ * still holds, and a style property kinetic has written keeps kinetic's value.
+ *
  * The baseline for the diff is the value when the element attaches, which is
- * the value the first render wrote. Each attach starts a fresh tracker and a
- * detach stops it, so a remounted element is followed, not the old one.
+ * the value the first render wrote, so a change made before the diff module
+ * has loaded is applied once it has. A detach stops the tracker; a remounted
+ * element gets a fresh one.
  */
 export const liveDecorationRef = (
   holder: object,
   keys: readonly DecorationKey[],
+  added: { readonly class?: string | undefined; readonly style?: CSSProperties | undefined } = {},
 ): ((el: HTMLElement | null) => void) | undefined => {
   const live = keys.filter((key) => isDynamicProp(holder, key))
   if (live.length === 0) return undefined
-  let stops: Array<() => void> = []
+  let stop = (): void => {}
 
   return (el) => {
-    for (const stop of stops) stop()
-    stops = []
+    stop()
     if (!el) return
-    stops = live.map((key) => trackKey(el, holder, key))
+    const layer: Layers = {
+      user: new Set(live.includes('class') ? classTokens(decorationClass(holder)) : []),
+      kin: new Set(classTokens(added.class)),
+      owned: new Set(Object.keys(added.style ?? {}).map(toKebabCase)),
+    }
+    const baseline = { class: decorationClass(holder), style: decorationStyle(holder) }
+    let stops: Array<() => void> | undefined
+    layers.set(el, layer)
+    stop = () => {
+      stops ??= []
+      for (const s of stops) s()
+      if (layers.get(el) === layer) layers.delete(el)
+    }
+    void loadTracker().then((m) => {
+      stops ??= live.map((key) => m.trackKey(el, holder, key, layer, baseline[key]))
+    })
   }
 }
 
@@ -120,34 +101,39 @@ export const withAddedStyle = (
   added: CSSProperties,
 ): Record<string, unknown> => {
   const extra: Record<string, unknown> = { style: mergeStyles(decorationStyle(props), added) }
-  const live = liveDecorationRef(props, ['style'])
+  const live = liveDecorationRef(props, ['style'], { style: added })
   if (live) extra.ref = mergeRefs(consumerRef<HTMLElement>(props), live)
 
   return extra
 }
 
 /**
- * The props of the initially-hidden render: the user's class and style (as they
- * are now) merged with kinetic's hidden state, plus `ref` with the live tracker
- * merged in. Only a key kinetic actually adds to is overridden; otherwise the
- * user's own prop flows through untouched and stays live the ordinary way.
+ * The props kinetic renders its element with: the user's class and style (as
+ * they are now) merged with kinetic's hidden state, plus `ref` with the live
+ * tracker merged in. A key is taken over when kinetic adds to it, or, on a DOM
+ * element (`element`), when the user's value can change: the renderer would
+ * otherwise rewrite the whole attribute on each change and wipe the phase
+ * classes and styles kinetic sets mid-animation. Any other key flows through
+ * untouched and stays live the ordinary way; a component child keeps its own
+ * accessor, since kinetic cannot know where it puts it.
  */
-export const hiddenRenderProps = (
+export const decoratedProps = (
   holder: object,
   hidden: { readonly class?: string | undefined; readonly style?: CSSProperties | undefined },
   ref: (el: HTMLElement | null) => void,
+  element: boolean,
 ): Record<string, unknown> => {
   const extra: Record<string, unknown> = {}
   const keys: DecorationKey[] = []
-  if (hidden.class) {
-    extra.class = cx([decorationClass(holder), hidden.class])
-    keys.push('class')
+  for (const key of ['class', 'style'] as const) {
+    if (!hidden[key] && !(element && isDynamicProp(holder, key))) continue
+    extra[key] =
+      key === 'class'
+        ? cx([decorationClass(holder), hidden.class])
+        : mergeStyles(decorationStyle(holder), hidden.style)
+    keys.push(key)
   }
-  if (hidden.style) {
-    extra.style = mergeStyles(decorationStyle(holder), hidden.style)
-    keys.push('style')
-  }
-  const live = liveDecorationRef(holder, keys)
+  const live = liveDecorationRef(holder, keys, hidden)
   extra.ref = live ? mergeRefs(ref, live) : ref
 
   return extra
