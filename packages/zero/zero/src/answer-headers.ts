@@ -1,4 +1,5 @@
 import type { MiddlewareContext } from '@pyreon/server'
+import { _canCopyResponse, _copyResponse } from '@pyreon/server/internal'
 import { onResponse } from './response-hooks'
 
 // ─── answer-headers.ts ──────────────────────────────────────────────────────
@@ -16,35 +17,30 @@ import { onResponse } from './response-hooks'
 
 /**
  * `response` with `add`'s headers that it does not set itself (the answer's
- * own value always wins), and `add`'s `Vary` tokens merged into its own. The
- * same object when nothing changes or its headers are mutable; a copy, body
- * untouched, when they are immutable (`Response.redirect()`, a `fetch()`
- * response passed through).
+ * own value always wins), and `add`'s `Vary` tokens merged into its own.
+ * `response` itself when nothing changes; otherwise a COPY, body untouched,
+ * never an edit in place: an app may answer every visitor with one
+ * module-level Response (`const NO_CONTENT = new Response(null, { status: 204 })`),
+ * and editing it would hand one visitor's CORS origin and rate-limit count to
+ * the next. A protocol switch (`101`, a Cloudflare `webSocket` answer) and a
+ * network error (`Response.error()`) cannot be rebuilt and pass through
+ * untouched.
  *
  * @internal
  */
 export function withAnswerHeaders(response: Response, add: Headers): Response {
-  const changes: Array<[string, string]> = []
+  if (!_canCopyResponse(response)) return response
+  let headers: Headers | undefined
   add.forEach((value, name) => {
-    if (name === 'vary') {
-      const merged = mergeVary(response.headers.get('vary'), value)
-      if (merged !== response.headers.get('vary')) changes.push([name, merged])
-    } else if (!response.headers.has(name)) {
-      changes.push([name, value])
-    }
+    const current = (headers ?? response.headers).get(name)
+    if (name !== 'vary' && current !== null) return
+    const next = name === 'vary' ? mergeVary(current, value) : value
+    if (next === current) return
+    headers ??= new Headers(response.headers)
+    headers.set(name, next)
   })
-  if (changes.length === 0) return response
-  try {
-    for (const [name, value] of changes) response.headers.set(name, value)
 
-    return response
-  } catch {
-    // Immutable headers: the first `set` threw, so nothing was changed.
-    const headers = new Headers(response.headers)
-    for (const [name, value] of changes) headers.set(name, value)
-
-    return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
-  }
+  return headers === undefined ? response : _copyResponse(response, headers)
 }
 
 /** `existing` with the `Vary` tokens of `add` it lacks (case-insensitive); `*` stays `*`. */
@@ -67,16 +63,16 @@ function mergeVary(existing: string | null, add: string): string {
 /**
  * Give EVERY answer to `ctx`'s request the headers `add` holds (see the module
  * comment): through a response hook, so the request's final response gets
- * them whoever built it, unless it sets them itself. `owns` names a response
- * that takes care of the whole set itself (an API route with its own CORS
- * headers): it then gets none of them.
+ * them whoever built it, unless it sets them itself. `skip` names a response
+ * that gets none of them: one that takes care of the whole set itself (an API
+ * route with its own CORS headers), or one the headers must not reach.
  *
  * @internal
  */
 export function _onEveryAnswer(
   ctx: Pick<MiddlewareContext, 'req'>,
   add: Headers,
-  owns?: (headers: Headers) => boolean,
+  skip?: (headers: Headers) => boolean,
 ): void {
-  onResponse(ctx, (response) => (owns?.(response.headers) === true ? response : withAnswerHeaders(response, add)))
+  onResponse(ctx, (response) => (skip?.(response.headers) === true ? response : withAnswerHeaders(response, add)))
 }

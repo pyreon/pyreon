@@ -28,10 +28,12 @@ const DEFAULT_HEADERS = ['Content-Type', 'Authorization']
  * 500 of a throwing handler). An answer that sets its own
  * `Access-Control-Allow-Origin` handles CORS itself and gets none of them.
  *
- * With `credentials: true` the allowed origin is always the caller's own
- * (browsers refuse `*` with credentials), and whenever the answer depends on
- * the caller's `Origin` it carries `Vary: Origin`, so a shared cache never
- * hands one origin's answer to another.
+ * `credentials: true` needs an allow-list or a predicate for `origin`: with
+ * `"*"` (the default) it throws, because answering any caller's origin with
+ * credentials would let every site make requests with the visitor's cookies
+ * (and browsers refuse a literal `*` with credentials). Whenever the answer
+ * depends on the caller's `Origin` it carries `Vary: Origin`, so a shared
+ * cache never hands one origin's answer to another.
  *
  * @example
  * import { corsMiddleware } from "@pyreon/zero/cors"
@@ -53,14 +55,19 @@ export function corsMiddleware(config: CorsConfig = {}): Middleware {
     credentials = false,
     maxAge = 86400,
   } = config
+  if (credentials && origin === '*') {
+    throw new Error(
+      '[Pyreon] corsMiddleware({ credentials: true }) needs the origins it may answer: pass `origin` as an allow-list (["https://app.example.com"]) or a predicate ((origin) => boolean). With "*" (the default) any site could make credentialed requests with the visitor\'s cookies, and browsers refuse "*" with credentials.',
+    )
+  }
 
   return (ctx: MiddlewareContext) => {
     const requestOrigin = ctx.req.headers.get('origin') ?? ''
-    const allowOrigin = allowedOrigin(resolveOrigin(origin, requestOrigin), requestOrigin, credentials)
+    const allowOrigin = resolveOrigin(origin, requestOrigin)
     // Every answer whose CORS headers depend on the caller's Origin (allowed
     // or not) varies by it.
     const answer = new Headers()
-    if (origin !== '*' || credentials) answer.set('Vary', 'Origin')
+    if (origin !== '*') answer.set('Vary', 'Origin')
 
     if (allowOrigin !== null) {
       answer.set('Access-Control-Allow-Origin', allowOrigin)
@@ -97,17 +104,6 @@ export function corsMiddleware(config: CorsConfig = {}): Middleware {
 /** An answer that sets its own `Access-Control-Allow-Origin` handles CORS itself. */
 function ownsCors(headers: Headers): boolean {
   return headers.has('access-control-allow-origin')
-}
-
-/**
- * The `Access-Control-Allow-Origin` value: `resolved`, except that a
- * credentialed answer names the caller's own origin (browsers refuse `*` with
- * `Access-Control-Allow-Credentials`). `null`: no CORS headers.
- */
-function allowedOrigin(resolved: string | null, requestOrigin: string, credentials: boolean): string | null {
-  if (resolved !== '*' || !credentials) return resolved
-
-  return requestOrigin === '' ? null : requestOrigin
 }
 
 function resolveOrigin(config: CorsConfig['origin'], requestOrigin: string): string | null {

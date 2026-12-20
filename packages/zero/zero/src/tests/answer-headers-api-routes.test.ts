@@ -19,6 +19,7 @@ import { rateLimitMiddleware } from '../rate-limit'
 import type { ZeroConfig } from '../types'
 
 const ORIGIN = 'https://app.example'
+const NO_CONTENT = new Response(null, { status: 204 })
 
 const apiRoutes = [
   { pattern: '/api/ok', module: { GET: () => Response.json({ ok: true }), POST: () => Response.json({ posted: true }) } },
@@ -60,6 +61,11 @@ const apiRoutes = [
     },
   },
   { pattern: '/api/vary', module: { GET: () => new Response('v', { headers: { Vary: 'Accept-Language' } }) } },
+  // One module-level Response answered to every visitor.
+  { pattern: '/api/shared', module: { GET: () => NO_CONTENT } },
+  // A public feed: a CDN stores it, so no visitor's rate-limit count goes on it.
+  { pattern: '/api/feed', module: { GET: () => new Response('feed', { headers: { 'Cache-Control': 'public, s-maxage=60' } }) } },
+  { pattern: '/api/network-error', module: { GET: () => Response.error() } },
 ]
 
 const Page: ComponentFn = () => h('p', null, 'page')
@@ -136,14 +142,64 @@ describe('header middleware reaches every answer (#5179)', () => {
     expect(res.headers.get('vary')).toBe('Origin, Accept-Encoding')
   })
 
-  it('credentials: the caller’s own origin, never "*" (browsers refuse it with credentials)', async () => {
-    const res = await app({ origin: '*', credentials: true })(get('/api/ok'))
-    expect(res.headers.get('access-control-allow-origin')).toBe(ORIGIN)
-    expect(res.headers.get('access-control-allow-credentials')).toBe('true')
-    expect(res.headers.get('vary')).toContain('Origin')
-    const any = await app({ origin: '*' })(get('/api/ok'))
+  it('credentials with an allow-list: an API answer, a page and the preflight name the allowed origin only', async () => {
+    const credentialed = app({ origin: [ORIGIN], credentials: true })
+    const api = await credentialed(get('/api/ok'))
+    const page = await credentialed(get('/', { Origin: ORIGIN, accept: 'text/html' }))
+    const preflight = await credentialed(get('/api/ok', { Origin: ORIGIN, 'Access-Control-Request-Method': 'POST' }, 'OPTIONS'))
+    for (const res of [api, page, preflight]) {
+      expect(res.headers.get('access-control-allow-origin')).toBe(ORIGIN)
+      expect(res.headers.get('access-control-allow-credentials')).toBe('true')
+      expect(res.headers.get('vary')).toContain('Origin')
+    }
+    const evil = { Origin: 'https://evil.example' }
+    const answers = [
+      await credentialed(get('/api/ok', evil)),
+      await credentialed(get('/', { ...evil, accept: 'text/html' })),
+      await credentialed(get('/api/ok', { ...evil, 'Access-Control-Request-Method': 'POST' }, 'OPTIONS')),
+    ]
+    for (const res of answers) {
+      expect(res.headers.get('access-control-allow-origin')).toBeNull()
+      expect(res.headers.get('access-control-allow-credentials')).toBeNull()
+    }
+  })
+
+  it('credentials with "*" is refused when the app is built; "*" alone answers the literal "*"', async () => {
+    expect(() => app({ origin: '*', credentials: true })).toThrow(/\[Pyreon\] corsMiddleware\(\{ credentials: true \}\)/)
+    expect(() => app({ credentials: true })).toThrow(/allow-list/)
+    const any = await app({ origin: '*' })(get('/api/ok', { Origin: 'https://evil.example' }))
     expect(any.headers.get('access-control-allow-origin')).toBe('*')
+    expect(any.headers.get('access-control-allow-credentials')).toBeNull()
     expect(any.headers.get('vary')).toBe('Accept-Encoding')
+  })
+
+  it("a module-level Response is never edited: each visitor gets its own origin and count", async () => {
+    const server = app({ origin: [ORIGIN, 'https://b.example'], credentials: true })
+    const first = await server(get('/api/shared'))
+    expect([first.status, first.headers.get('access-control-allow-origin')]).toEqual([204, ORIGIN])
+    expect(first.headers.get('x-ratelimit-remaining')).toBe('999')
+    expect(NO_CONTENT.headers.get('access-control-allow-origin')).toBeNull()
+    const second = await server(get('/api/shared', { Origin: 'https://b.example' }))
+    expect(second.headers.get('access-control-allow-origin')).toBe('https://b.example')
+    expect(second.headers.get('x-ratelimit-remaining')).toBe('998')
+    const evil = await server(get('/api/shared', { Origin: 'https://evil.example' }))
+    expect(evil.headers.get('access-control-allow-origin')).toBeNull()
+    expect(evil.headers.get('access-control-allow-credentials')).toBeNull()
+  })
+
+  it('an answer that grants shared caching gets no rate-limit headers (CORS and security still)', async () => {
+    const res = await app()(get('/api/feed'))
+    expect(res.headers.get('x-ratelimit-limit')).toBeNull()
+    expect(res.headers.get('x-ratelimit-remaining')).toBeNull()
+    expect(res.headers.get('access-control-allow-origin')).toBe(ORIGIN)
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff')
+  })
+
+  it('Response.error() passes through untouched, with no failed response hook', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const res = await app()(get('/api/network-error'))
+    expect([res.type, res.status]).toEqual(['error', 0])
+    expect(errors.mock.calls.flat().join(' ')).not.toContain('response hook failed')
   })
 
   it('a rendered page, the data endpoint and an ISR page (MISS and HIT) carry them as before', async () => {
@@ -167,12 +223,23 @@ describe('header middleware reaches every answer (#5179)', () => {
 })
 
 describe('withAnswerHeaders', () => {
-  it('returns the same response when nothing changes, and adds to mutable headers in place', () => {
+  it('returns the same response when nothing changes, and otherwise a copy: never edits the one it was given', async () => {
     const res = new Response('x', { headers: { 'X-A': '1' } })
     expect(withAnswerHeaders(res, new Headers({ 'X-A': '2' }))).toBe(res)
-    expect(res.headers.get('x-a')).toBe('1')
-    expect(withAnswerHeaders(res, new Headers({ 'X-B': '2' }))).toBe(res)
-    expect(res.headers.get('x-b')).toBe('2')
+    const out = withAnswerHeaders(res, new Headers({ 'X-B': '2' }))
+    expect(out).not.toBe(res)
+    expect([out.headers.get('x-a'), out.headers.get('x-b')]).toEqual(['1', '2'])
+    expect(res.headers.get('x-b')).toBeNull()
+    expect(await out.text()).toBe('x')
+  })
+
+  it('passes a protocol switch, a webSocket answer and a network error through untouched', () => {
+    const add = new Headers({ 'X-B': '2' })
+    // `new Response()` refuses status 101, as a runtime's upgrade answer is built natively.
+    const upgrade = Object.defineProperty(new Response(null, { status: 204 }), 'status', { value: 101 })
+    const socket = Object.defineProperty(new Response(null, { status: 200 }), 'webSocket', { value: {} })
+    const failed = Response.error()
+    for (const res of [upgrade, socket, failed]) expect(withAnswerHeaders(res, add)).toBe(res)
   })
 
   it('copies a response whose headers are immutable, keeping status and body', async () => {

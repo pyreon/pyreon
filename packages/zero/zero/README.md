@@ -230,7 +230,7 @@ const handler = compose(
 )
 ```
 
-`corsMiddleware`, `securityHeaders`, `varyEncoding` and `rateLimitMiddleware` put their headers on every answer of the request, an API route's own `Response` included (its errors, redirects and the 500 of a throwing handler); a header the answer sets itself wins, and an answer with its own `Access-Control-Allow-Origin` handles CORS itself.
+`corsMiddleware`, `securityHeaders`, `varyEncoding` and `rateLimitMiddleware` put their headers on every answer of the request, an API route's own `Response` included (its errors, redirects and the 500 of a throwing handler); a header the answer sets itself wins, and an answer with its own `Access-Control-Allow-Origin` handles CORS itself. They go on a copy, never on the `Response` object the route returned. `corsMiddleware({ credentials: true })` needs `origin` as a list or a predicate (with `'*'` it throws).
 
 On a client navigation's data request (`/_pyreon/data?path=<page>`), middleware sees the page's URL in `ctx.url` (`dataRequestOf(ctx)` / `requestUrl(ctx)` from `@pyreon/zero/server` tell it apart; the built-in rate limiter, logger and endpoint middleware use them), and whatever it answers reaches the router as JSON: a redirect becomes a client navigation (or a document load for another origin or a path outside `base`), anything else (`401`, `403`, `429`) a document load of the page, with its status kept. A full page load still gets the middleware's own response. The loader's `request` there counts as the visitor's own: `getSession({ request })` and `isPreview({ request })` work as on a page load, and cookies set during the data request (a session write) are sent with its answer.
 

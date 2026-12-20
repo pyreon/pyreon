@@ -1,4 +1,5 @@
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
+import { _grantsSharedCache } from '@pyreon/server/internal'
 import { _onEveryAnswer } from './answer-headers'
 import { sharedBucketWarning } from './rate-limit-state'
 import { requestPathnames } from './data-request'
@@ -152,14 +153,15 @@ export function rateLimitMiddleware(config: RateLimitConfig = {}): Middleware {
 
     // Set rate limit headers on every answer: a page and zero's own answers
     // read `ctx.headers`, an API route's own Response gets them through the
-    // response hook (one it sets itself wins).
+    // response hook (one it sets itself wins). Never onto an answer that
+    // grants shared caching itself: a CDN would store one visitor's count.
     const limits = new Headers({
       'X-RateLimit-Limit': String(max),
       'X-RateLimit-Remaining': String(remaining),
       'X-RateLimit-Reset': String(resetSeconds),
     })
     limits.forEach((value, name) => ctx.headers.set(name, value))
-    _onEveryAnswer(ctx, limits)
+    _onEveryAnswer(ctx, limits, _grantsSharedCache)
 
     if (entry.count > max) {
       if (onLimit) return onLimit(ctx)
