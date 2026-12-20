@@ -2323,8 +2323,9 @@ export function transformJSX_JS(
   // keeps the runtime `_ssrAttr*` (null-omit safety preserved).
 
   /**
-   * Is the global `name` (String/Number) provably NOT rebound anywhere in the
-   * module? Any occurrence of the identifier that is not immediately a CALL —
+   * Is the global `name` (String/Number/Boolean) provably NOT rebound anywhere
+   * in the module? Also gates the pure-coercion rule (`String(x)` returns data,
+   * #5217): a file-local `String` that returns an accessor must bind live. Any occurrence of the identifier that is not immediately a CALL —
    * a declaration, a parameter, an import specifier, a member read — is
    * treated as a rebinding; a conservative false only forgoes a bake (the
    * runtime helper renders byte-identically), never correctness. Memoised per
@@ -5416,8 +5417,9 @@ export function transformJSX_JS(
     if (node.type === 'CallExpression') {
       if (isPureStaticCall(node)) {
         // Pure static (all args are literals) — entire call is static, no recurse needed.
-      } else if (isPureCoercionCall(node)) {
-        // Pure coercion (String/Number/Boolean as global) — the FUNCTION is
+      } else if (isPureCoercionCall(node) && ssrGlobalIntact(node.callee.name)) {
+        // Pure coercion (String/Number/Boolean as global — `ssrGlobalIntact`
+        // proves the file never rebinds the name, #5217) — the FUNCTION is
         // referentially transparent. Whether the CALL is dynamic depends on
         // its arguments. Fall through to the recurse-into-children logic:
         //   String(row.id)        → arg is a captured ref → not dynamic
@@ -5553,7 +5555,7 @@ export function transformJSX_JS(
           return !cond
         }
         if (isPureStaticCall(node)) return true
-        if (isPureCoercionCall(node)) return args.every((a) => hasFixedDeps(a, cond))
+        if (isPureCoercionCall(node) && ssrGlobalIntact(callee.name)) return args.every((a) => hasFixedDeps(a, cond))
 
         return false
       }
@@ -8377,7 +8379,20 @@ export function transformJSX_JS(
     return `_tpl("${escaped}", (__root) => {\n${body}\n}${remountArg})`
   }
 
+  /**
+   * The source text of `expr` as an emitted expression. A sequence
+   * expression is re-wrapped in parentheses: the parser gives
+   * `attr={(a, b)}` as a bare SequenceExpression, and every sink puts the
+   * text in an argument list (`_setAttr(el, "x", a, b)` passed `a` and
+   * dropped `b`) or an arrow body (#5215). Mirrors `slice_expr` in lib.rs.
+   */
   function sliceExpr(expr: N): string {
+    const text = sliceExprText(expr)
+
+    return expr.type === 'SequenceExpression' ? `(${text})` : text
+  }
+
+  function sliceExprText(expr: N): string {
     let result: string
     if (propDerivedVars.size > 0 && accessesProps(expr)) {
       const start = expr.start as number
@@ -9869,11 +9884,9 @@ function isPureStaticCall(node: N): boolean {
  * not dynamic (captured row ref), `String(count())` IS dynamic (signal call
  * in arg), `String(props.x)` IS dynamic (props access).
  *
- * Shadowing risk (user has `function String(x) {...}` in scope): same as
- * existing PURE_CALLS entries like `parseInt`, `isNaN` — we trust the global
- * name. A user-shadowed name would still be analyzed correctly by the recurse
- * (their function's arg-evaluation determines dynamism); the only true
- * miss is a non-pure user function with no reactive args — vanishingly rare.
+ * Shadowing: this checks the callee SHAPE only. Both callers also require
+ * `ssrGlobalIntact(name)`, so a file that rebinds `String` (a local function
+ * returning an accessor, #5217) never gets the coercion rule.
  */
 function isPureCoercionCall(node: N): boolean {
   const callee = node.callee

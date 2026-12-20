@@ -1530,9 +1530,9 @@ The description above is for `h()`/component-produced elements. When the compile
 When a DOM element tag contains a hyphen (e.g., `my-component`, `sl-button`), Pyreon treats it as a custom element and sets props as **properties** rather than attributes:
 
 ```tsx
-// Props are set as properties on custom elements:
-<my-slider value={50} min={0} max={100} onChange={handler} />
-// Equivalent to: el.value = 50; el.min = 0; el.max = 100;
+// Expression values are set as properties on custom elements:
+<my-chart renderer={renderer} points={points()} onSelect={handler} />
+// Equivalent to: el.renderer = renderer; el.points = points() (kept live)
 
 // Regular elements still use attributes:
 <div class="box" data-id="123" />
@@ -1540,6 +1540,8 @@ When a DOM element tag contains a hyphen (e.g., `my-component`, `sl-button`), Py
 ```
 
 This matches the Web Components convention where custom element properties reflect richer types than string attributes.
+
+The rule is the same whether the compiler turns the element into a template or it goes through `h()`. A literal written in the JSX (`label="Total"`, `min={0}`) is part of a compiled template's HTML and arrives as an attribute, as it does in server-rendered HTML; a custom element that reflects its attributes reads it from there. Pass an expression when the element needs the value as a property.
 
 One carve-out: `data-*` and `aria-*` props ALWAYS go through `setAttribute` — even on custom elements. They have attribute semantics by definition; routing `data-name` through the property path would set a JS property (`el['data-name']`) that `getAttribute('data-name')` / `dataset` / CSS attribute selectors can't see.
 

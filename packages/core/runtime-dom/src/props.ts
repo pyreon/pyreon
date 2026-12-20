@@ -939,6 +939,21 @@ export function applyAttrProp(el: Element, key: string, value: unknown): void {
   // past it. A blocked write leaves the attribute untouched (the last SAFE
   // value stays), mirroring `setStaticProp`'s early return.
   if (isBlockedUrl(el, key, value)) return
+  // A custom element gets the h() path's rule (`setStaticProp`): a rich value
+  // (an object, a function's result) is set as a PROPERTY, which its
+  // constructor picks up even before upgrade; `data-*` / `aria-*` stay
+  // attributes. Without this the same `<my-el renderer={r} />` passed the
+  // object itself through `h()` but `String(r)` once the compiler templated
+  // it (#5216). Both compiler backends emit `_setAttr`, so the rule lives here.
+  if (
+    el.localName.includes('-') &&
+    el.namespaceURI === XHTML_NS &&
+    !key.startsWith('data-') &&
+    !key.startsWith('aria-')
+  ) {
+    setStaticProp(el, key, value)
+    return
+  }
   if (key === 'muted') applyMediaMutedProp(el, value)
   if (value == null) {
     removeAttr(el, key)

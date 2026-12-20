@@ -642,6 +642,7 @@ struct Ctx<'a> {
     /// `String` / `Number` are provably the globals (see `ssr_global_intact`).
     string_global_intact: std::cell::OnceCell<bool>,
     number_global_intact: std::cell::OnceCell<bool>,
+    boolean_global_intact: std::cell::OnceCell<bool>,
     line_index: LineIndex,
     ssr: bool,
     /// Compile-to-string SSR fast path (`options.ssrTemplate`). Only true when
@@ -938,6 +939,7 @@ impl<'a> Ctx<'a> {
             // pays. Mirrors the JS twin's `ssrGlobalIntactMemo`.
             string_global_intact: std::cell::OnceCell::new(),
             number_global_intact: std::cell::OnceCell::new(),
+            boolean_global_intact: std::cell::OnceCell::new(),
             collapse,
             ssr_template,
             templatize_component_children,
@@ -1457,6 +1459,23 @@ fn is_pure_coercion_call(call: &CallExpression) -> bool {
         }
     }
     true
+}
+
+/// The callee of a pure-coercion call is the GLOBAL `String` / `Number` /
+/// `Boolean`: the file never rebinds the name (`ssr_global_intact`, memoised
+/// per name). A file-local `String` that returns an accessor must bind live
+/// (#5217). Mirrors the JS `ssrGlobalIntact(callee.name)` gate.
+fn coercion_global_intact(call: &CallExpression, ctx: &Ctx) -> bool {
+    let Expression::Identifier(id) = &call.callee else {
+        return false;
+    };
+    let cell = match id.name.as_str() {
+        "String" => &ctx.string_global_intact,
+        "Number" => &ctx.number_global_intact,
+        "Boolean" => &ctx.boolean_global_intact,
+        _ => return false,
+    };
+    *cell.get_or_init(|| ssr_global_intact(ctx.source, id.name.as_str()))
 }
 
 /// `new` callees whose instances are used as VALUES (`Date`, `URL`, `RegExp`,
@@ -2260,8 +2279,9 @@ fn is_dynamic_impl(expr: &Expression, ctx: &mut Ctx) -> bool {
         Expression::CallExpression(call) => {
             if is_pure_static_call(call) {
                 // Pure static call (all literal args) — fall through to recurse.
-            } else if is_pure_coercion_call(call) {
-                // Pure coercion (String/Number/Boolean as global) — the
+            } else if is_pure_coercion_call(call) && coercion_global_intact(call, ctx) {
+                // Pure coercion (String/Number/Boolean as global, never
+                // rebound in the file: `coercion_global_intact`, #5217) — the
                 // FUNCTION is referentially transparent. Whether the CALL is
                 // dynamic depends on its arguments. Fall through to the
                 // recurse logic; mirrors JS path's isPureCoercionCall.
@@ -2548,7 +2568,7 @@ fn call_has_fixed_deps(call: &CallExpression, cond: bool, ctx: &mut Ctx) -> bool
     if is_pure_static_call(call) {
         return true;
     }
-    if is_pure_coercion_call(call) {
+    if is_pure_coercion_call(call) && coercion_global_intact(call, ctx) {
         return call.arguments.iter().all(|a| match a {
             Argument::SpreadElement(_) => false,
             _ => a.as_expression().map_or(false, |e| has_fixed_deps(e, cond, ctx)),
@@ -3822,7 +3842,21 @@ fn collect_prop_derived_idents_in_assignment_target(
 /// Slice source text for an expression, resolving prop-derived vars if needed.
 /// Uses AST-based resolution to correctly skip identifiers inside string
 /// literals, comments, template literal quasis, and property-name positions.
+/// The source text of `expr` as an emitted expression. A sequence expression
+/// is re-wrapped in parentheses: the parser gives `attr={(a, b)}` as a bare
+/// SequenceExpression, and every sink puts the text in an argument list
+/// (`_setAttr(el, "x", a, b)` passed `a` and dropped `b`) or an arrow body
+/// (#5215). Mirrors `sliceExpr` in jsx.ts.
 fn slice_expr(expr: &Expression, ctx: &mut Ctx) -> String {
+    let text = slice_expr_text(expr, ctx);
+    if matches!(expr, Expression::SequenceExpression(_)) {
+        format!("({text})")
+    } else {
+        text
+    }
+}
+
+fn slice_expr_text(expr: &Expression, ctx: &mut Ctx) -> String {
     let span = expr.span();
     // A function passed DIRECTLY as a binding (an event handler / accessor-fn)
     // has its OWN body descended one level (`fn_body_accesses_props`) so a
