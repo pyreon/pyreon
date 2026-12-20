@@ -11,3 +11,5 @@
 Breaking: `corsMiddleware({ credentials: true })` with `origin: '*'` (the default) now throws a `[Pyreon]` configuration error when the middleware is created. Pass the allowed origins as a list or a predicate. Before, it sent a literal `*` with credentials, which browsers refuse, so such an app's credentialed cross-origin requests already failed.
 
 `Response.error()` returned by middleware or an API route no longer fails when the request's cookies are added to it (`@pyreon/server`): it passes through untouched, like a protocol switch.
+
+Upgrade: manual — an app that passes `corsMiddleware({ credentials: true })` without `origin` (or with `origin: "*"`) passes the origins it allows, as a list or a predicate.
