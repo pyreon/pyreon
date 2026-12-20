@@ -44,11 +44,12 @@ function ignoreMatches(ig: LoomIgnore, issue: LoomIssue): boolean {
 /**
  * Suppressions downgrade to info WITH the reason attached — a finding is never
  * silently dropped, and the report shows what was waved through. The FIRST
- * matching entry applies, to findings that are not already info.
+ * matching entry applies, at every severity: a finding that is already info
+ * (`unused-dep`) is marked and shows its reason too (#5183), so the report and
+ * `pyreon doctor` can tell a reviewed finding from an open one.
  */
 function applyIgnores(issues: LoomIssue[], ignores: readonly LoomIgnore[]): void {
   for (const issue of issues) {
-    if (issue.severity === 'info') continue
     const match = ignores.find((ig) => ignoreMatches(ig, issue))
     if (!match) continue
     issue.severity = 'info'

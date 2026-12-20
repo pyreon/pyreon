@@ -78,6 +78,23 @@ describe("zero dev runs the production request pipeline", { timeout: DEV_SERVER_
 		]);
 	});
 
+	it("an API route's own answer carries the entry middleware's CORS headers, its 500 included (#5179)", async () => {
+		const ok = await devFetch(`${baseUrl}/api/cors`, "API route, cross-origin", {
+			observe: state,
+			headers: { origin: "https://app.example" },
+		});
+		expect(ok.status).toBe(200);
+		expect([ok.headers.get("access-control-allow-origin"), ok.headers.get("vary")]).toEqual(["https://app.example", "Origin"]);
+		expect(await ok.json()).toEqual({ ok: true });
+		const failed = await devFetch(`${baseUrl}/api/cors-boom`, "throwing API route, cross-origin", {
+			observe: state,
+			headers: { origin: "https://app.example" },
+		});
+		expect(failed.status).toBe(500);
+		expect(failed.headers.get("access-control-allow-origin")).toBe("https://app.example");
+		await failed.text();
+	});
+
 	it("route middleware gates the /_pyreon/data endpoint for its page", async () => {
 		const denied = await devFetch(`${baseUrl}/_pyreon/data?path=/secret`, "data endpoint, no auth", {
 			observe: state,

@@ -15,6 +15,18 @@
 # Gradle's exit code. Each retry prints a `::warning::` with the attempt number
 # and the line that caused it, so a retried run is visibly a retried run.
 #
+# The retry window is 7.5 minutes (five attempts, waiting 30, 60, 120 and 240 s).
+# Three attempts inside 75 s were not enough: the nightlies of 2026-12-13 and
+# 2026-12-19 (runs 49159341162, 50479415410) failed all three on the same
+# plugin marker, on a commit and a dependency cache that were green the day
+# before.
+#
+# Each failed attempt also asks the three plugin repositories for the artifact
+# Gradle named and prints the HTTP status of each (`repository probe`), because
+# Gradle's message is the same for a 404, a 403, a 429 and a dead connection,
+# and those two red nights left no way to tell which it was. The probe is a
+# diagnostic: it never changes the exit code. PYREON_GRADLE_PROBE=0 turns it off.
+#
 # A build that succeeds must also be WARNING-FREE (#4946): every Kotlin
 # compiler warning about a source file (`w: <path>.kt[s]:<line>:<col> <message>`:
 # the app's build scripts, the Pyreon runtime sources every app compiles, the
@@ -48,14 +60,37 @@
 # one with Gradle). See .agents/guides/ci/README.md.
 set -uo pipefail
 
-max_attempts=3
-backoff="${PYREON_GRADLE_RETRY_SLEEP:-20}"
+max_attempts=5
+backoff="${PYREON_GRADLE_RETRY_SLEEP:-30}"
 # A plugin marker Gradle could not fetch is worded in lower case inside "Plugin [...] was not found": #5096's
 # Android job failed on it in 13 s, twice, with no retry, while a main run on the same cache resolved it.
 download_failure='Could not resolve all (artifacts|files|dependencies|task dependencies)|Could not (GET|HEAD|download) |Could not resolve [A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:|could not resolve plugin artifact '"'"'[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:'
 generated_code='/com/pyreon/generated/'
 # `w: file:///a/b/X.kt:12:3 message` / `w: /a/b/build.gradle.kts:83:17: message`
 compiler_warning='^w: (file://)?/[^ ]+\.kts?:[0-9]+:[0-9]+:? '
+
+coordinates='[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:[A-Za-z0-9_.+-]*[A-Za-z0-9_+-]'
+
+# Print the HTTP status each plugin repository gives for the artifact's POM.
+probe_repositories() {
+  [ "${PYREON_GRADLE_PROBE:-1}" = "0" ] && return 0
+  command -v curl > /dev/null 2>&1 || return 0
+  local gav group artifact version path result name base code
+  gav="$(grep -Eom1 "(Could not resolve |could not resolve plugin artifact ')${coordinates}" "$1" | grep -Eo "${coordinates}\$" || true)"
+  [ -z "$gav" ] && return 0
+  IFS=: read -r group artifact version <<< "$gav"
+  path="$(printf '%s' "$group" | tr . /)/${artifact}/${version}/${artifact}-${version}.pom"
+  result=""
+  while IFS='|' read -r name base; do
+    code="$(curl -sS -o /dev/null -m 15 -w '%{http_code}' "${base}/${path}" 2> /dev/null || true)"
+    result="${result:+$result, }${name} ${code:-no answer}"
+  done << 'REPOSITORIES'
+Google|https://dl.google.com/dl/android/maven2
+Maven Central|https://repo.maven.apache.org/maven2
+Gradle Plugin Portal|https://plugins.gradle.org/m2
+REPOSITORIES
+  echo "::warning::gradle $2: repository probe for ${gav} (HTTP status of its .pom; 000 = no connection): ${result}"
+}
 
 log="$(mktemp)"
 # Every attempt's output: a compile that ran (and its warnings) in attempt 1 is
@@ -95,13 +130,15 @@ while :; do
   fi
   if [ "$attempt" -lt "$max_attempts" ] && grep -Eq "$download_failure" "$log"; then
     cause="$(grep -Em1 "$download_failure" "$log" | sed 's/^[[:space:]>*]*//')"
-    wait_s=$((attempt * backoff))
+    wait_s=$((backoff << (attempt - 1)))
+    probe_repositories "$log" "$*"
     echo "::warning::gradle $*: dependency download failed on attempt ${attempt} of ${max_attempts} (${cause}); retrying in ${wait_s}s"
     sleep "$wait_s"
     attempt=$((attempt + 1))
     continue
   fi
   if [ "$attempt" -gt 1 ]; then
+    grep -Eq "$download_failure" "$log" && probe_repositories "$log" "$*"
     echo "::error::gradle $*: still failing after ${attempt} attempt(s)"
   fi
   exit "$rc"

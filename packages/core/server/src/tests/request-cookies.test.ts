@@ -214,6 +214,12 @@ describe('_withRequestCookies: answers that cannot be rebuilt', () => {
     expect(_withRequestCookies(upgrade, carried)).toBe(upgrade)
   })
 
+  test('a network error (Response.error(), status 0) is returned untouched', () => {
+    // Its copy would throw: `new Response()` refuses status 0.
+    const failed = Response.error()
+    expect(_withRequestCookies(failed, carried)).toBe(failed)
+  })
+
   test('the copy keeps Cloudflare’s encodeBody', () => {
     const inits: ResponseInit[] = []
     const Real = globalThis.Response

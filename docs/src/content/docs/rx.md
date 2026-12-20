@@ -7,7 +7,7 @@ description: Signal-aware reactive transforms for Pyreon — filter, map, sortBy
 
 <LiveDemo id="rx" />
 
-`@pyreon/rx` is a library of **signal-aware reactive data transforms**. Every collection and aggregation function is overloaded: pass a `Signal<T[]>` and you get back a `Computed` that auto-tracks and re-derives whenever the source changes; pass a plain `T[]` and you get a one-shot static result. The same `filter` / `map` / `sortBy` / `groupBy` you reach for on arrays, but they participate in Pyreon's reactivity graph for free.
+`@pyreon/rx` is a library of **signal-aware reactive data transforms**. Every collection and aggregation function is overloaded: pass a `Signal<T[]>` and you get back a `Computed` that auto-tracks and re-derives whenever the source changes; pass a plain `T[]` and you get a one-shot static result. Inputs are typed `readonly T[]` / `Signal<readonly T[]>`, since no operator mutates its source, so an immutable list passes as is; results are new arrays. The same `filter` / `map` / `sortBy` / `groupBy` you reach for on arrays, but they participate in Pyreon's reactivity graph for free.
 
 <PackageBadge name="@pyreon/rx" href="/docs/rx" />
 
@@ -316,7 +316,7 @@ Reverse the order — **non-mutating** (returns a new copy, unlike `Array.protot
 
 ```tsx
 rx.reverse([1, 2, 3]) // [3, 2, 1]
-const descByAge = rx.reverse(rx.sortBy(users, (u) => u.age)) // sortBy is ascending; reverse → descending
+const lastFirst = rx.reverse(users) // the same items, last first
 ```
 
 ### `partition`
@@ -618,7 +618,7 @@ Reactive returns are typed as the `Computed` produced by `@pyreon/reactivity`'s 
 | `filter(source, predicate)`    | `(Signal<T[]>, (item: T, i: number) => boolean)`                                             | `Computed<T[]>`                  |
 | `map(source, fn)`              | `(Signal<T[]>, (item: T, i: number) => U)`                                                   | `Computed<U[]>`                  |
 | `flatMap(source, fn)`          | `(Signal<T[]>, (item: T, i: number) => U[])` — map + flatten one level                       | `Computed<U[]>`                  |
-| `sortBy(source, key)`          | `(Signal<T[]>, KeyOf<T>)` — key name or selector, ascending, non-mutating                    | `Computed<T[]>`                  |
+| `sortBy(source, key, dir?)`    | `(Signal<T[]>, KeyOf<T>, 'asc' \| 'desc')` — key name or selector, `'asc'` default, non-mutating | `Computed<T[]>`                  |
 | `groupBy(source, key)`         | `(Signal<T[]>, KeyOf<T>)` — keys `String()`-coerced                                          | `Computed<Record<string, T[]>>`  |
 | `countBy(source, key)`         | `(Signal<T[]>, KeyOf<T>)` — per-bucket counts, keys `String()`-coerced                       | `Computed<Record<string, number>>` |
 | `keyBy(source, key)`           | `(Signal<T[]>, KeyOf<T>)` — last wins on collision                                           | `Computed<Record<string, T>>`    |
