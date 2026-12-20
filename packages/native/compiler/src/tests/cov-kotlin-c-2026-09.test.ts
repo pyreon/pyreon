@@ -1010,8 +1010,8 @@ export function App(props: { cfg: Record<string, number> }) {
   const b2 = Boolean(age())
   return <Text>{String(k.length + v.length) + String(b1) + String(b2)}</Text>
 }`)
-    expect(r.code).toContain('val b1 = (name ?: "").isNotEmpty()')
-    expect(r.code).toContain('val b2 = ((age ?: 0L) != 0L)')
+    expect(r.code).toContain('val b1 = (name?.isNotEmpty() == true)')
+    expect(r.code).toContain('val b2 = ((age?.toDouble() ?: 0.0) != 0.0)')
     // A `Record<string, number>` is a map, so these are its own keys / values in the web's own-property order
     // (`native-property-order.test.ts`); they used to degrade to empty lists with a warning.
     expect(r.code).toContain('val k = pyreonRecordKeys(cfg)')
