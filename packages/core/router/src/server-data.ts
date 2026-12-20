@@ -353,9 +353,8 @@ function applyData(host: ServerDataHost, request: ServerDataRequest, payload: Da
   if (request.revalidate) clearRefusal(host.router)
   // Applied when the navigation commits, with the route (see `_transfer`).
   const transfer = payload.transfer
-  // The entries are handed over with `splice(0)`, so a second call pushes
-  // nothing: the state applies once (see `RouterInstance._transfer`).
-  to._transfer = Array.isArray(transfer) ? () => pushTransfer(transfer.splice(0)) : undefined
+  // Applied when the navigation commits (see `ResolvedRoute._transfer`).
+  to._transfer = Array.isArray(transfer) ? () => holdLeaving(host.router, to, transfer) : undefined
   if (payload.notFound === true) {
     to._loaderNotFound = true
     return
@@ -366,6 +365,44 @@ function applyData(host: ServerDataHost, request: ServerDataRequest, payload: Da
     // Only the records this navigation flagged as remote get applied;
     // isomorphic loaders in the chain ran locally.
     if (r && records.includes(r) && String(i) in data) setLoaderData(host.router, r, to, data[String(i)])
+  }
+}
+
+/**
+ * The first step of applying a navigation's server state, just before its
+ * commit: tear down the pages it replaces, by holding their route records in
+ * `_leaving` (a `RouterView` showing one renders nothing) and waking the views.
+ * A depth is replaced when its record changes, the leaf's params change, or
+ * its loader's mount key changes (what `RouterView` remounts on); every depth
+ * below it goes with it. Returns the second step, run inside the commit's
+ * batch with the path: release the hold and push the entries, so a binding
+ * that stays mounted sees the new route and the new state in one run, and the
+ * new pages mount with the state already there.
+ */
+function holdLeaving(router: RouterInstance, to: ResolvedRoute, entries: unknown[]): () => void {
+  const from = router.currentRoute()
+  const leaving = new Set<RouteRecord>()
+  let gone = false
+  from.matched.forEach((rec, i) => {
+    gone ||=
+      rec !== to.matched[i] ||
+      (i === from.matched.length - 1 && JSON.stringify(from.params) !== JSON.stringify(to.params)) ||
+      (Boolean(rec.loader || rec.serverLoader || rec.hasServerLoader) &&
+        router._loaderMountKeyOf(rec, from) !== router._loaderMountKeyOf(rec, to))
+    if (gone) leaving.add(rec)
+  })
+  const wake = () => router._viewTick.update((n) => n + 1)
+  if (leaving.size > 0) {
+    router._leaving = leaving
+    wake()
+  }
+
+  return () => {
+    if (router._leaving === leaving) {
+      router._leaving = undefined
+      wake()
+    }
+    pushTransfer(entries)
   }
 }
 

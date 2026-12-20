@@ -18,7 +18,7 @@
  */
 import { h, onUnmount } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
-import { createRouter, RouterProvider, RouterView, serverData } from '@pyreon/router'
+import { createRouter, RouterProvider, RouterView, serverData, useRoute } from '@pyreon/router'
 import { mount } from '@pyreon/runtime-dom'
 import { defineStore, resetAllStores, signal } from '@pyreon/store'
 import { __clearStoreHydrationForTesting } from '@pyreon/store/internal'
@@ -271,6 +271,63 @@ const logout = () => {
   return {}
 }
 
+/**
+ * `/in/account` and `/in/shop` under a layout that stays mounted and renders
+ * from the route AND the user: "Hi <name>" on the account page (which needs a
+ * user), "guest" elsewhere. Each page renders the user too. `loaders` are the
+ * pages' server loaders. Every run of the layout's and the pages' bindings is
+ * recorded.
+ */
+function layoutApp(loaders: { account?: () => unknown; shop?: () => unknown }) {
+  const layoutSaw: string[] = []
+  const pageSaw: string[] = []
+  const Layout = () => {
+    const route = useRoute()
+
+    return h(
+      'section',
+      null,
+      h('b', null, () => {
+        const path = route().path
+        const user = useAccount().store.user()
+        layoutSaw.push(`${path} ${user?.name ?? 'null'}`)
+
+        return path.startsWith('/in/account') ? `Hi ${user!.name}` : 'guest'
+      }),
+      h(RouterView, null),
+    )
+  }
+  const Account = () =>
+    h('p', null, () => {
+      const user = useAccount().store.user()
+      pageSaw.push(`account ${user?.name ?? 'null'}`)
+
+      return ` account of ${user!.name}`
+    })
+  const Shop = () =>
+    h('p', null, () => {
+      const user = useAccount().store.user()
+      pageSaw.push(`shop ${user?.name ?? 'null'}`)
+
+      return ` shop for ${user?.name ?? 'guest'}`
+    })
+  const page = (path: string, component: () => unknown, loader: (() => unknown) | undefined, client: boolean): RouteRecord =>
+    loader === undefined
+      ? { path, component: component as RouteRecord['component'] }
+      : client
+        ? { path, component: component as RouteRecord['component'], hasServerLoader: true, serverData: serverData() }
+        : { path, component: component as RouteRecord['component'], serverLoader: loader as RouteRecord['serverLoader'] }
+  const tree = (client: boolean): RouteRecord[] => [
+    {
+      path: '/in',
+      component: Layout,
+      children: [page('account', Account, loaders.account, client), page('shop', Shop, loaders.shop, client)],
+    },
+  ]
+
+  return { server: tree(false), client: tree(true), layoutSaw, pageSaw }
+}
+
 describe('the navigation state applies after the old page is gone, before the new one renders (#5164)', () => {
   it('a logout: the account page never renders a null user, the shop page renders it first time', async () => {
     const events: string[] = []
@@ -307,52 +364,36 @@ describe('the navigation state applies after the old page is gone, before the ne
     expect(useAccount().store.user()).toBeNull()
   })
 
-  it('a layout that stays mounted sees the new value once, and the old page under it never does', async () => {
-    const layoutSaw: string[] = []
-    const Layout = () =>
-      h(
-        'section',
-        null,
-        h('b', null, () => {
-          const name = useAccount().store.user()?.name ?? 'guest'
-          layoutSaw.push(name)
-
-          return name
-        }),
-        h(RouterView, null),
-      )
-    const Account = () => h('p', null, () => `Hi ${useAccount().store.user()!.name}`)
-    const Shop = () => h('p', null, () => `Shop for ${useAccount().store.user()?.name ?? 'guest'}`)
-    // pyreon-lint-disable-next-line pyreon/no-missing-fallback -- a test fixture: only the pages under test exist
-    const server: RouteRecord[] = [
-      {
-        path: '/',
-        component: Layout,
-        children: [
-          { path: 'account', component: Account },
-          { path: 'shop', component: Shop, serverLoader: logout },
-        ],
-      },
-    ]
-    // pyreon-lint-disable-next-line pyreon/no-missing-fallback -- a test fixture: only the pages under test exist
-    const client: RouteRecord[] = [
-      {
-        path: '/',
-        component: Layout,
-        children: [
-          { path: 'account', component: Account },
-          { path: 'shop', component: Shop, hasServerLoader: true, serverData: serverData() },
-        ],
-      },
-    ]
+  it('logout: a layout reading the route and the user sees both change in one run', async () => {
+    const app = layoutApp({ shop: logout })
     useAccount().store.user.set({ name: 'Ada' })
-    const { router, root } = await mountApp(server, client, '/account')
-    expect(root.textContent).toBe('AdaHi Ada')
+    const { router, root } = await mountApp(app.server, app.client, '/in/account')
+    expect(root.textContent).toBe('Hi Ada account of Ada')
 
-    await router.push('/shop')
+    await expect(router.push('/in/shop')).resolves.toBe('committed')
 
-    expect(root.textContent).toBe('guestShop for guest')
-    expect(layoutSaw).toEqual(['Ada', 'guest'])
+    expect(router.currentRoute().path).toBe('/in/shop')
+    expect(root.textContent).toBe('guest shop for guest')
+    expect(app.layoutSaw).toEqual(['/in/account Ada', '/in/shop null'])
+    expect(app.pageSaw).toEqual(['account Ada', 'shop null'])
+  })
+
+  it('login: a layout reading the route and the user sees both change in one run', async () => {
+    const login = () => {
+      useAccount().store.user.set({ name: 'Ada' })
+
+      return {}
+    }
+    const app = layoutApp({ account: login })
+    const { router, root } = await mountApp(app.server, app.client, '/in/shop')
+    expect(root.textContent).toBe('guest shop for guest')
+
+    await expect(router.push('/in/account')).resolves.toBe('committed')
+
+    expect(router.currentRoute().path).toBe('/in/account')
+    expect(root.textContent).toBe('Hi Ada account of Ada')
+    expect(app.layoutSaw).toEqual(['/in/shop null', '/in/account Ada'])
+    expect(app.pageSaw).toEqual(['shop null', 'account Ada'])
   })
 
   it('each route under its own layout: the old layout is torn down before the state applies', async () => {

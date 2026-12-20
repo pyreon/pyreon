@@ -140,4 +140,19 @@ describe('the queue does not grow (#5164 review)', () => {
     expect(({} as Record<string, unknown>).polluted).toBeUndefined()
     expect(Object.getPrototypeOf(v.a)).toBe(Object.prototype)
   })
+
+  it('ignores a path into an array, through an accessor, or past a missing field, and still applies the rest', () => {
+    const seen: unknown[] = []
+    _consumeTransfer('s', (v) => seen.push(v))
+    const v = JSON.parse('{"a":{"arr":[1,2],"keep":1},"b":{"user":"x"}}') as Record<string, Record<string, unknown>>
+    Object.defineProperty(v.a, 'computed', { get: () => 1, enumerable: true, configurable: true })
+    const entry = { k: 's', v, u: [['a', 'arr', 'length'], ['a', 'arr', '0'], ['a', 'computed'], ['a', 'missing', 'x'], ['b', 'user']] }
+    expect(() => queue().push(entry)).not.toThrow()
+    expect(seen).toEqual([v])
+    expect(v.a!.arr).toEqual([1, 2])
+    expect(v.a!.computed).toBe(1)
+    expect(Object.hasOwn(v.a!, 'missing')).toBe(false)
+    expect(Object.hasOwn(v.b!, 'user')).toBe(true)
+    expect(v.b!.user).toBeUndefined()
+  })
 })

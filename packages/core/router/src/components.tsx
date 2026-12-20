@@ -282,8 +282,11 @@ const RouterView: ComponentFn<RouterViewProps> = (props) => {
   const depthEntry = computed<DepthEntry>(
     () => {
       const route = routeOf()
-      // Initial navigation pending or not approved: render nothing.
-      const rec = router._initialGate?.() ? null : (route.matched[depth] ?? null)
+      // Initial navigation pending or not approved: render nothing. Nor does a
+      // page a navigation is replacing while its server state is applied
+      // (`_leaving`, set by the server-data client only).
+      const matched = route.matched[depth] ?? null
+      const rec = router._initialGate?.() || (matched && router._leaving?.has(matched)) ? null : matched
       if (!rec) {
         return { rec: null, comp: null, errored: false, route, loaderData: undefined, loaderKey: undefined }
       }
@@ -350,13 +353,7 @@ const RouterView: ComponentFn<RouterViewProps> = (props) => {
     if (comp) {
       const state = createViewState(router, routeOf, rec, depth, route)
       shown = state
-      const page = renderWithLoader(router, rec, comp, liveRouteProps(routeOf, rec, depth, route), state)
-      // The navigation's server state, applied when this page mounts: after
-      // the page it replaces is torn down (the old page never sees it) and
-      // before anything of the new one renders.
-      const transfer = router._transfer
-
-      return transfer ? h(() => (transfer(), page), null) : page
+      return renderWithLoader(router, rec, comp, liveRouteProps(routeOf, rec, depth, route), state)
     }
 
     // Component not yet cached — kick off the lazy load. `renderLazyRoute`

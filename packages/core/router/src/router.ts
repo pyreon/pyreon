@@ -1897,19 +1897,19 @@ export function createRouter<TNames extends string = string>(
       // render that route's components (#5108); one that saw a stack whose top
       // disagrees with the path would show the wrong tab page.
       // Server state for this navigation (a store its server loaders wrote,
-      // `_transfer`): the RouterView that swaps the page applies it after the
-      // old page is torn down and before the new one renders, so the old page
-      // never sees it. When no page swapped, it applies after the batch (a
-      // transfer applies once, so a second call does nothing).
-      router._transfer = to._transfer
+      // `_transfer`): its first step tears down the pages the navigation
+      // replaces, so they never see it; the step it returns applies it in the
+      // same batch as the path, so a binding that stays mounted sees the new
+      // route and the new state in one run.
+      const applyTransfer = to._transfer?.()
       batch(() => {
         initialGate.set(false)
         initialError.set(null)
         if (tabPlan !== null) tabCtl!.commit(tabPlan, path)
         loaderNotFound.set(nf)
         currentPath.set(path)
+        applyTransfer?.()
       })
-      router._transfer?.()
       // A BROWSER-initiated traversal (popstate/hashchange) has already moved
       // the URL — the browser owns it, and this commit is only catching the app
       // up. Writing it back is redundant in the happy path and actively WRONG
@@ -2749,7 +2749,7 @@ export function createRouter<TNames extends string = string>(
       if (outcome.action !== 'continue') return
       // The resource disappeared since the page loaded → not-found state.
       if (to._loaderNotFound === true) loaderNotFound.set(to.path)
-      to._transfer?.()
+      to._transfer?.()?.()
       // Wake loader-bearing depthEntries so route components re-render with
       // the fresh data (same tick mechanism the SWR background path uses).
       loadingSignal.update((n) => n + 1)

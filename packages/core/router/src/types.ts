@@ -118,12 +118,14 @@ export interface ResolvedRoute<
   /**
    * @internal Hands the server state the data endpoint answered for this
    * navigation (`transfer`: a store its server loaders wrote, #5164) to the
-   * page's `__PYREON_TRANSFER__` queue. Called when the navigation COMMITS, so
-   * the state arrives with the route and a superseded navigation never
-   * applies it; a second call does nothing. Set by the server-data client
-   * only, so a router without one carries none of it.
+   * page's `__PYREON_TRANSFER__` queue, in two steps, when the navigation
+   * COMMITS (a superseded navigation never applies it). The first step, just
+   * before the commit's batch, tears down the pages the navigation replaces
+   * (`RouterInstance._leaving`); the step it returns applies the state inside
+   * the batch, with the path. Set by the server-data client only, so a router
+   * without one carries none of it.
    */
-  _transfer?: (() => void) | undefined
+  _transfer?: (() => () => void) | undefined
   /**
    * @internal The path a navigation was asked for (query as written), so a
    * document load of it keeps repeated keys and spelling the parsed `query`
@@ -1065,13 +1067,12 @@ export interface RouterInstance extends Router {
    */
   _committedMiddlewareData: Record<string, unknown>
   /**
-   * The server state of the navigation being committed (its `_transfer`),
-   * during the commit: the `RouterView` that swaps the page applies it after
-   * the old page is torn down and before the new one renders, and the commit
-   * applies it after its batch otherwise. It applies once, so whichever runs
-   * second does nothing.
+   * The route records whose pages a committing navigation replaces, while its
+   * server state is applied: a `RouterView` showing one renders nothing, so
+   * that page is torn down before the state changes. Set and cleared by the
+   * server-data client (`_transfer`); a router without one never has it.
    */
-  _transfer?: (() => void) | undefined
+  _leaving?: Set<RouteRecord> | undefined
   /**
    * The path (pathname, no query) whose loaders threw `notFound()` on the
    * last committed navigation, SSR preload or hydration — `null` otherwise.

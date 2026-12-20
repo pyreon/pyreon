@@ -60,18 +60,31 @@ function deliver(key: string, apply: Apply, entry: unknown): void {
   }
 }
 
+/** A plain object, as JSON parses one (or one with no prototype). */
+function isPlain(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && (Object.getPrototypeOf(value) ?? Object.prototype) === Object.prototype
+}
+
 /**
- * Write `undefined` at `path` inside `value`. A path that leaves the value, or
- * names `__proto__` anywhere, writes nothing (an inherited member is a
- * function or nothing, so a walk never reaches a shared prototype).
+ * Write `undefined` at `path` inside `value`: each step an own data field of
+ * a plain object (the last one may be missing), never `__proto__`. Any other
+ * path (into an array, through a missing field, onto an accessor) writes
+ * nothing, so one bad path never drops the entry.
  */
 function setUndefined(value: unknown, path: unknown): void {
   if (!Array.isArray(path)) return
   let target = value
   path.forEach((key: unknown, i) => {
-    if (typeof target !== 'object' || target === null || key === '__proto__') target = undefined
-    else if (i < path.length - 1) target = (target as Record<string, unknown>)[key as string]
-    else (target as Record<string, unknown>)[key as string] = undefined
+    const last = i === path.length - 1
+    if (
+      !isPlain(target) ||
+      typeof key !== 'string' ||
+      key === '__proto__' ||
+      (Object.hasOwn(target, key) ? !('value' in Object.getOwnPropertyDescriptor(target, key)!) : !last)
+    ) {
+      target = undefined
+    } else if (last) target[key] = undefined
+    else target = target[key]
   })
 }
 
