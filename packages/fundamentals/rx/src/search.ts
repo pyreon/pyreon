@@ -32,8 +32,10 @@ export function search<T>(
   const doSearch = (): T[] => {
     const arr = isSignal(source) ? (source as ReadableSignal<readonly T[]>)() : source
     const q = (isSignal(query) ? (query as ReadableSignal<string>)() : query).toLowerCase().trim()
-    // A copy, like every other result: the source may be a readonly array.
-    if (!q) return arr.slice()
+    // An empty query returns the source array itself, as before: a copy would
+    // give a new reference on every whitespace-only keystroke and re-notify
+    // every computed downstream. The source is only read through the result.
+    if (!q) return arr as T[]
 
     return arr.filter((item) =>
       keys.some((key) => {

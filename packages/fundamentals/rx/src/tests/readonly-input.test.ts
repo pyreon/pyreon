@@ -149,4 +149,15 @@ describe('signals of readonly arrays', () => {
     expect(merge(a, b)()).toEqual([1, 2, 2, 3])
     expect(distinct(a)()).toEqual([1, 2])
   })
+
+  it('search with an empty or whitespace query returns the source array itself, so nothing downstream re-notifies', () => {
+    const rows = Object.freeze([{ name: 'Ada' }, { name: 'Bob' }])
+    expect(search(rows, '', ['name'])).toBe(rows)
+    expect(search(rows, '   ', ['name'])).toBe(rows)
+    const q = signal('')
+    const found = search(rows, q, ['name'])
+    const first = found()
+    q.set('  ')
+    expect(found()).toBe(first)
+  })
 })

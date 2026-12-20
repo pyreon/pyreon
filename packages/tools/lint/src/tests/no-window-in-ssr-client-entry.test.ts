@@ -30,10 +30,28 @@ describe('no-window-in-ssr and client-only files (#5181)', () => {
     'entry-client.tsx',
     'src/entry-client/index.ts',
     'src2/main.client.ts',
-    'src/boot-client.ts',
     'C:\\app\\src\\entry-client.ts',
   ])('does not fire in %s', (filePath) => {
     expect(fires(filePath)).toBe(false)
+  })
+
+  // A `-client` suffix says nothing about where a file runs: API, query and
+  // database clients are created on the server too (create-zero's
+  // `src/lib/query-client.ts` runs per request), so these stay checked.
+  it.each([
+    'src/boot-client.ts',
+    'src/lib/api-client.ts',
+    'src/lib/http-client.ts',
+    'src/lib/query-client.ts',
+    'src/lib/trpc-client.ts',
+    'src/server/db-client.ts',
+    'src/entry-clientside.ts',
+  ])('still fires in %s', (filePath) => {
+    expect(fires(filePath)).toBe(true)
+  })
+
+  it('a top-level window read in a server-run client module is reported', () => {
+    expect(fires('src/lib/api-client.ts', "export const BASE = window.location.origin + '/api'\n")).toBe(true)
   })
 
   it('still fires in a file that only imports from @pyreon/server/client or declares an island', () => {

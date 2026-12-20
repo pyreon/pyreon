@@ -99,15 +99,22 @@ export function isApiRouteFile(filePath: string): boolean {
 const TS_JS_EXT = ['.ts', '.js', '.mts', '.mjs', '.cts', '.cjs']
 
 /**
- * True when the file's NAME says it only runs in the browser: `entry-client.*`
- * (or anything under an `entry-client` path), `*.client.ts`, `*-client.ts`.
- * These are never imported by the server render, so a rule about what breaks
- * during SSR has nothing to report there.
+ * True when the file's NAME proves it only runs in the browser: a
+ * `*.client.<ext>` file, a file named exactly `entry-client.<ext>`, or a file
+ * under an `entry-client/` directory. These are never imported by the server
+ * render, so a rule about what breaks during SSR has nothing to report there.
+ *
+ * Deliberately narrow. `api-client.ts`, `query-client.ts`, `db-client.ts` or
+ * `entry-clientside.ts` say nothing about where they run, and the server runs
+ * many of them (the create-zero template's `query-client.ts` runs per request),
+ * so `no-window-in-ssr` must keep checking them.
  */
 export function isClientOnlyPath(filePath: string): boolean {
   const p = filePath.replace(/\\/g, '/')
-  if (/(^|[.-])client\.[cm]?[jt]sx?$/.test(p.slice(p.lastIndexOf('/') + 1))) return true
-  return p.includes('/entry-client') || p.startsWith('entry-client')
+  const base = p.slice(p.lastIndexOf('/') + 1)
+  if (/\.client\.[cm]?[jt]sx?$/.test(base) || /^entry-client\.[cm]?[jt]sx?$/.test(base)) return true
+
+  return p.includes('/entry-client/') || p.startsWith('entry-client/')
 }
 
 /**
@@ -120,6 +127,12 @@ export function isClientOnlyPath(filePath: string): boolean {
  */
 export function isClientFile(filePath: string, source = ''): boolean {
   if (isClientOnlyPath(filePath)) return true
+  // The broader name conventions the file ROLE has always used (`*-client.ts`,
+  // anything under an `entry-client` path). A role picks which rule set
+  // applies; it is not proof the server never runs the file.
+  const p = filePath.replace(/\\/g, '/')
+  if (/(^|[.-])client\.[cm]?[jt]sx?$/.test(p.slice(p.lastIndexOf('/') + 1))) return true
+  if (p.includes('/entry-client')) return true
   return CLIENT_ENTRY.test(source)
 }
 

@@ -24,11 +24,12 @@ export const noWindowInSsr: Rule = {
     // SSR/env rule (prefer-isserver, no-private-env-in-client, …). Pre-fix this
     // rule was the odd one out and produced ~60% of its findings inside specs.
     if (isTestFile(context.getFilePath())) return {}
-    // A file whose name marks it client-only (`entry-client.ts`, `*.client.ts`,
-    // `*-client.ts`) is never part of the server render, and a client entry
-    // has to read `location` / `document` at top level (#5181). Only the NAME
-    // counts: an `island(` call or an `@pyreon/server/client` import also
-    // appears in code the server renders.
+    // A file whose name proves it client-only (`entry-client.ts`, a file under
+    // `entry-client/`, `*.client.ts`) is never part of the server render, and a
+    // client entry has to read `location` / `document` at top level (#5181).
+    // Only the NAME counts: an `island(` call or an `@pyreon/server/client`
+    // import also appears in code the server renders, and a `*-client.ts`
+    // (`api-client`, `query-client`, `db-client`) is often server code.
     if (isClientOnlyPath(context.getFilePath())) return {}
 
     let safeDepth = 0
