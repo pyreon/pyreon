@@ -725,16 +725,8 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 						if (pageLocals !== undefined) markDevPagePerVisitor(res, pageLocals);
 						const sendCookies = devPageVisitor(req, res, webReq);
 						// Inside the pipeline's handler scope, as production renders (#5135).
-						inDevHandlerScope(req, () =>
-							renderSsr(
-								server,
-								root,
-								req.originalUrl ?? pathname,
-								pathname,
-								webReq,
-								pageLocals,
-							),
-						).then(
+						const url = req.originalUrl ?? pathname;
+						inDevHandlerScope(req, () => renderSsr(server, root, url, pathname, webReq, pageLocals)).then(
 							(result) => {
 								if (result === null) return next();
 								finishDevPage(req, res);
@@ -1452,6 +1444,22 @@ function devHandlerScope(req: IncomingMessage): HandlerScope | undefined {
 	return (req as unknown as Record<symbol, HandlerScope | undefined>)[DEV_HANDLER_SCOPE];
 }
 
+/** A pipeline answer leaves through the handler scope, as production's 405/204 does. */
+function finishInScope(scope: HandlerScope | undefined, response: Response): Response {
+	return scope === undefined ? response : scope.run(() => scope.finish(response));
+}
+
+/**
+ * Keep the pipeline's handler scope on a request that fell through, for the
+ * page render; released when the response closes at the latest (the page
+ * render finishes it first).
+ */
+function keepDevHandlerScope(req: IncomingMessage, res: ServerResponse, scope: HandlerScope | undefined): void {
+	if (scope === undefined) return;
+	(req as unknown as Record<symbol, HandlerScope>)[DEV_HANDLER_SCOPE] = scope;
+	res.once("close", () => scope.release());
+}
+
 /** Run `fn` (a page render) inside the request's handler scope, when the pipeline left one open. */
 function inDevHandlerScope<T>(req: IncomingMessage, fn: () => Promise<T>): Promise<T> {
 	const scope = devHandlerScope(req);
@@ -1689,19 +1697,14 @@ async function dispatchDevPipeline(
 		// context owns the URL (the proxy runs downstream of this middleware).
 		(proxyOwned || apiOwnedDownstream ? undefined : pageMethodResponse(webReq.method));
 	if (response) {
-		// Production's 405/204 leaves through the handler scope too.
-		const kept = scope;
-		const finished = kept === undefined ? response : kept.run(() => kept.finish(response));
-		sendWebResponse(res, await applyResponseHooks(webReq, finished));
+		sendWebResponse(res, await applyResponseHooks(webReq, finishInScope(scope, response)));
 		return true;
 	}
 	res.once("close", () => {
-		// Released here at the latest: the page render finishes it first.
-		scope?.release();
 		void applyResponseHooks(webReq, new Response(null, { status: res.statusCode }));
 	});
 	(req as unknown as Record<symbol, DevPipelineCtx>)[DEV_PIPELINE_CTX] = ctx;
-	if (scope !== undefined) (req as unknown as Record<symbol, HandlerScope>)[DEV_HANDLER_SCOPE] = scope;
+	keepDevHandlerScope(req, res, scope);
 	// Headers a middleware set for the PAGE (CSP, security headers, cookies)
 	// apply to whatever answers next — the dev SSR render or Vite's SPA shell.
 	const cookies = ctx.headers.getSetCookie();
