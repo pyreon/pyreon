@@ -122,4 +122,22 @@ describe('the queue does not grow (#5164 review)', () => {
     expect(seen).toEqual([1, 2])
     expect(queue()).toHaveLength(0)
   })
+
+  it('writes undefined at each path in u before applying, through own members only', () => {
+    const seen: unknown[] = []
+    _consumeTransfer('s', (v) => seen.push(v))
+    const v = JSON.parse('{"a":{"keep":1,"user":"x"},"b":{}}') as Record<string, Record<string, unknown>>
+    queue().push({
+      k: 's',
+      v,
+      u: [['a', 'user'], ['b', 'gone'], ['missing', 'x'], ['__proto__', 'polluted'], ['a', '__proto__'], [], 'bad'],
+    })
+    expect(seen).toEqual([v])
+    expect(v.a).toEqual({ keep: 1, user: undefined })
+    expect(Object.hasOwn(v.a!, 'user')).toBe(true)
+    expect(Object.hasOwn(v.b!, 'gone')).toBe(true)
+    expect(Object.hasOwn(v, 'missing')).toBe(false)
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined()
+    expect(Object.getPrototypeOf(v.a)).toBe(Object.prototype)
+  })
 })

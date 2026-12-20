@@ -1065,6 +1065,13 @@ export interface RouterInstance extends Router {
    */
   _committedMiddlewareData: Record<string, unknown>
   /**
+   * The server state of the navigation just committed (its `_transfer`), until
+   * it is applied: by the `RouterView` that swaps the page (after the old page
+   * is torn down, before the new one renders), else right after the commit.
+   * See `takeTransfer`.
+   */
+  _transfer?: (() => void) | undefined
+  /**
    * The path (pathname, no query) whose loaders threw `notFound()` on the
    * last committed navigation, SSR preload or hydration — `null` otherwise.
    * While it equals the current path, `currentRoute()` resolves to the

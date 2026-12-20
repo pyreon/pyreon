@@ -6,7 +6,8 @@
  * - **Server.** `@pyreon/server`'s page writer walks the request's registries
  *   itself (the package that owns the state ships no producer) and writes, at
  *   every point it can write a script, `self.__PYREON_TRANSFER__.push({ k, v })`
- *   with what changed since its previous write.
+ *   with what changed since its previous write (and `u`, the paths of the
+ *   values that became `undefined`).
  * - **A client navigation.** zero's data endpoint answers the entries the
  *   page's server loaders wrote, and the router pushes them onto the same
  *   queue when it commits the navigation.
@@ -25,10 +26,15 @@
  */
 import { isServer } from './environment'
 
-/** One key's state, as it travels in the page. `d` marks an entry already applied. */
+/**
+ * One key's state, as it travels in the page. `u` lists the paths inside `v`
+ * whose value is `undefined`, which JSON cannot carry (a server write of
+ * `undefined` must still reach the browser). `d` marks an entry already applied.
+ */
 export interface TransferEntry {
   readonly k: string
   readonly v: unknown
+  readonly u?: ReadonlyArray<ReadonlyArray<string>>
   d?: 1
 }
 
@@ -47,9 +53,28 @@ function deliver(key: string, apply: Apply, entry: unknown): void {
   if (!isEntry(entry) || entry.k !== key || entry.d) return
   entry.d = 1
   try {
+    if (Array.isArray(entry.u)) for (const path of entry.u) setUndefined(entry.v, path)
     apply(entry.v)
   } catch (err) {
     console.error(`[Pyreon] Applying the server's "${key}" state in the browser failed:`, err)
+  }
+}
+
+/**
+ * Write `undefined` at `path` inside `value`, through own object members only:
+ * a path that leaves the value (or names `__proto__`) writes nothing.
+ */
+function setUndefined(value: unknown, path: unknown): void {
+  if (!Array.isArray(path) || path.length === 0) return
+  let target = value
+  for (let i = 0; i < path.length - 1; i++) {
+    const key = path[i]
+    if (typeof target !== 'object' || target === null || typeof key !== 'string' || !Object.hasOwn(target, key)) return
+    target = (target as Record<string, unknown>)[key]
+  }
+  const last = path[path.length - 1]
+  if (typeof target === 'object' && target !== null && typeof last === 'string' && last !== '__proto__') {
+    ;(target as Record<string, unknown>)[last] = undefined
   }
 }
 

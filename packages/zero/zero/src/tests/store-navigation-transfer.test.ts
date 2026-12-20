@@ -16,10 +16,10 @@
  * mode), with the real `@pyreon/store`: the server's stores live in the
  * request's registry, the browser's in the page's.
  */
-import { h } from '@pyreon/core'
+import { h, onUnmount } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
-import { createRouter, serverData } from '@pyreon/router'
-import { effect } from '@pyreon/reactivity'
+import { createRouter, RouterProvider, RouterView, serverData } from '@pyreon/router'
+import { mount } from '@pyreon/runtime-dom'
 import { defineStore, resetAllStores, signal } from '@pyreon/store'
 import { __clearStoreHydrationForTesting } from '@pyreon/store/internal'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -33,6 +33,12 @@ const useProfile = defineStore('nav-profile', () => ({ name: signal('anonymous')
 const useSession = defineStore('nav-session', () => ({ token: signal('') }), { ssr: false })
 const useBroken = defineStore('nav-broken', () => ({ big: signal<unknown>(0) }))
 const useAuth = defineStore('nav-auth', () => ({ user: signal<string | null>(null) }))
+const useMaybe = defineStore('nav-maybe', () => ({ user: signal<string | undefined>('setup'), seen: signal(0) }))
+const useAccount = defineStore('nav-account', () => ({ user: signal<{ name: string } | null>(null) }))
+// A module-level signal a setup() returns: every request's store holds this one object.
+const shared = signal('module')
+const useShared = defineStore('nav-shared', () => ({ value: shared }))
+const WRITE_METHOD_NAMES = ['set', 'update', 'trigger'] as const
 
 type Loader = (ctx: { query: Record<string, string> }) => unknown
 
@@ -133,24 +139,6 @@ describe('a client navigation receives the store state its server loaders wrote 
     expect(useCart().store.count()).toBe(0)
   })
 
-  it('applies the state with the route commit: never the new state on the old route', async () => {
-    const { router } = serve(() => {
-      useCart().store.count.set(5)
-      return {}
-    })
-    const cart = useCart().store
-    const seen: Array<[string, number]> = []
-    const stop = effect(() => {
-      seen.push([router.currentRoute().path, cart.count()])
-    })
-    cleanups.push(() => stop.dispose())
-    await router.push('/shop')
-    expect(seen).toEqual([
-      ['/', 0],
-      ['/shop', 5],
-    ])
-  })
-
   it('a superseded navigation never applies its state', async () => {
     let release: () => void = () => {}
     const { router } = serve(async ({ query }) => {
@@ -228,5 +216,228 @@ describe('a client navigation receives the store state its server loaders wrote 
     }
     const after = (globalThis as { __PYREON_TRANSFER__?: unknown[] }).__PYREON_TRANSFER__
     expect(after?.length ?? 0).toBe(before)
+  })
+
+  it('a field a loader writes to undefined reaches the browser (JSON has no undefined)', async () => {
+    const { handler, router } = serve(() => {
+      useMaybe().store.user.set(undefined)
+      useMaybe().store.seen.set(1)
+
+      return {}
+    })
+    const { body } = await dataAnswer(handler, '/shop')
+    expect(body.transfer).toEqual([{ k: 'store', v: { 'nav-maybe': { seen: 1 } }, u: [['nav-maybe', 'user']] }])
+    useMaybe().store.user.set('Ada')
+    await router.push('/shop')
+    expect(useMaybe().store.user()).toBeUndefined()
+    expect(useMaybe().store.seen()).toBe(1)
+  })
+
+  it('a store whose only written field became undefined is still sent', async () => {
+    const { handler } = serve(() => {
+      useMaybe().store.user.set(undefined)
+
+      return {}
+    })
+    const { body } = await dataAnswer(handler, '/shop')
+    expect(body.transfer).toEqual([{ k: 'store', v: { 'nav-maybe': {} }, u: [['nav-maybe', 'user']] }])
+  })
+})
+
+// ─── Mounted: the page the navigation leaves never sees the new state ───────
+
+/** Serve `server` and mount `client` in a RouterView, at `start`. */
+async function mountApp(server: RouteRecord[], client: RouteRecord[], start: string) {
+  const handler = createServer({ routes: server, config: { mode: 'ssr', ssr: { mode: 'string' } } })
+  vi.stubGlobal('fetch', (url: string) => handler(new Request(new URL(String(url), ORIGIN))))
+  window.history.replaceState(null, '', start)
+  const router = createRouter({ routes: client, mode: 'history' })
+  const root = document.createElement('div')
+  document.body.appendChild(root)
+  const unmount = mount(h(RouterProvider, { router }, h(RouterView, null)), root)
+  cleanups.push(() => {
+    unmount()
+    root.remove()
+    router.destroy()
+  })
+  await router.isReady()
+
+  return { router, root }
+}
+
+const logout = () => {
+  useAccount().store.user.set(null)
+
+  return {}
+}
+
+describe('the navigation state applies after the old page is gone, before the new one renders (#5164)', () => {
+  it('a logout: the account page never renders a null user, the shop page renders it first time', async () => {
+    const events: string[] = []
+    const Account = () => {
+      onUnmount(() => events.push('account unmounted'))
+
+      return h('p', null, () => `Hi ${useAccount().store.user()!.name}`)
+    }
+    const Shop = () => h('p', null, () => {
+      const name = useAccount().store.user()?.name ?? 'guest'
+      events.push(`shop renders ${name}`)
+
+      return `Shop for ${name}`
+    })
+    // pyreon-lint-disable-next-line pyreon/no-missing-fallback -- a test fixture: only the pages under test exist
+    const server: RouteRecord[] = [
+      { path: '/account', component: Account },
+      { path: '/shop', component: Shop, serverLoader: logout },
+    ]
+    // pyreon-lint-disable-next-line pyreon/no-missing-fallback -- a test fixture: only the pages under test exist
+    const client: RouteRecord[] = [
+      { path: '/account', component: Account },
+      { path: '/shop', component: Shop, hasServerLoader: true, serverData: serverData() },
+    ]
+    useAccount().store.user.set({ name: 'Ada' })
+    const { router, root } = await mountApp(server, client, '/account')
+    expect(root.textContent).toBe('Hi Ada')
+
+    await router.push('/shop')
+
+    expect(router.currentRoute().path).toBe('/shop')
+    expect(root.textContent).toBe('Shop for guest')
+    expect(events).toEqual(['account unmounted', 'shop renders guest'])
+    expect(useAccount().store.user()).toBeNull()
+  })
+
+  it('a layout that stays mounted sees the new value once, and the old page under it never does', async () => {
+    const layoutSaw: string[] = []
+    const Layout = () =>
+      h(
+        'section',
+        null,
+        h('b', null, () => {
+          const name = useAccount().store.user()?.name ?? 'guest'
+          layoutSaw.push(name)
+
+          return name
+        }),
+        h(RouterView, null),
+      )
+    const Account = () => h('p', null, () => `Hi ${useAccount().store.user()!.name}`)
+    const Shop = () => h('p', null, () => `Shop for ${useAccount().store.user()?.name ?? 'guest'}`)
+    // pyreon-lint-disable-next-line pyreon/no-missing-fallback -- a test fixture: only the pages under test exist
+    const server: RouteRecord[] = [
+      {
+        path: '/',
+        component: Layout,
+        children: [
+          { path: 'account', component: Account },
+          { path: 'shop', component: Shop, serverLoader: logout },
+        ],
+      },
+    ]
+    // pyreon-lint-disable-next-line pyreon/no-missing-fallback -- a test fixture: only the pages under test exist
+    const client: RouteRecord[] = [
+      {
+        path: '/',
+        component: Layout,
+        children: [
+          { path: 'account', component: Account },
+          { path: 'shop', component: Shop, hasServerLoader: true, serverData: serverData() },
+        ],
+      },
+    ]
+    useAccount().store.user.set({ name: 'Ada' })
+    const { router, root } = await mountApp(server, client, '/account')
+    expect(root.textContent).toBe('AdaHi Ada')
+
+    await router.push('/shop')
+
+    expect(root.textContent).toBe('guestShop for guest')
+    expect(layoutSaw).toEqual(['Ada', 'guest'])
+  })
+
+  it('each route under its own layout: the old layout is torn down before the state applies', async () => {
+    const AccountLayout = () => h('section', null, () => `Account of ${useAccount().store.user()!.name}`, h(RouterView, null))
+    const ShopLayout = () => h('section', null, h(RouterView, null))
+    const Page = () => h('p', null, () => `: ${useAccount().store.user()?.name ?? 'guest'}`)
+    // pyreon-lint-disable-next-line pyreon/no-missing-fallback -- a test fixture: only the pages under test exist
+    const server: RouteRecord[] = [
+      { path: '/account', component: AccountLayout, children: [{ path: '', component: Page }] },
+      { path: '/shop', component: ShopLayout, children: [{ path: '', component: Page, serverLoader: logout }] },
+    ]
+    // pyreon-lint-disable-next-line pyreon/no-missing-fallback -- a test fixture: only the pages under test exist
+    const client: RouteRecord[] = [
+      { path: '/account', component: AccountLayout, children: [{ path: '', component: Page }] },
+      {
+        path: '/shop',
+        component: ShopLayout,
+        children: [{ path: '', component: Page, hasServerLoader: true, serverData: serverData() }],
+      },
+    ]
+    useAccount().store.user.set({ name: 'Ada' })
+    const { router, root } = await mountApp(server, client, '/account')
+    expect(root.textContent).toBe('Account of Ada: Ada')
+
+    await router.push('/shop')
+
+    expect(root.textContent).toBe(': guest')
+  })
+})
+
+// ─── The write tracking never outlives its request ──────────────────────────
+
+describe('the server tracks writes only while the request runs (#5164)', () => {
+  it('a module-level signal gets its own methods back, and a later request does not send it', async () => {
+    const before = WRITE_METHOD_NAMES.map((m) => Object.getOwnPropertyDescriptor(shared, m))
+    let write = true
+    const { handler } = serve(() => {
+      useShared()
+      if (write) shared.set('written')
+      useCart().store.count.set(1)
+
+      return {}
+    })
+    const first = await dataAnswer(handler, '/shop')
+    expect(first.body.transfer).toEqual([{ k: 'store', v: { 'nav-shared': { value: 'written' }, 'nav-cart': { count: 1 } } }])
+    expect(WRITE_METHOD_NAMES.map((m) => Object.getOwnPropertyDescriptor(shared, m))).toEqual(before)
+
+    // Written outside any request, then a request that does not write it.
+    shared.set('outside')
+    write = false
+    const second = await dataAnswer(handler, '/shop')
+    expect(second.body.transfer).toEqual([{ k: 'store', v: { 'nav-cart': { count: 1 } } }])
+    expect(WRITE_METHOD_NAMES.map((m) => Object.getOwnPropertyDescriptor(shared, m))).toEqual(before)
+    shared.set('module')
+  })
+
+  it('a loader that throws releases the tracking too', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const before = WRITE_METHOD_NAMES.map((m) => Object.getOwnPropertyDescriptor(shared, m))
+    const { handler } = serve(() => {
+      useShared()
+      throw new Error('loader failed')
+    })
+    const { res } = await dataAnswer(handler, '/shop')
+    expect(res.status).toBe(500)
+    expect(WRITE_METHOD_NAMES.map((m) => Object.getOwnPropertyDescriptor(shared, m))).toEqual(before)
+  })
+
+  it('a request that ends first leaves the tracking of one still running', async () => {
+    let release: () => void = () => {}
+    const { handler } = serve(async ({ query }) => {
+      useShared()
+      if (query.who === 'slow') {
+        await new Promise<void>((r) => (release = r))
+        shared.set('slow wrote')
+      }
+
+      return {}
+    })
+    const slow = dataAnswer(handler, '/shop?who=slow')
+    await new Promise((r) => setTimeout(r, 5))
+    const fast = await dataAnswer(handler, '/shop?who=fast')
+    expect(fast.body.transfer).toBeUndefined()
+    release()
+    expect((await slow).body.transfer).toEqual([{ k: 'store', v: { 'nav-shared': { value: 'slow wrote' } } }])
+    shared.set('module')
   })
 })

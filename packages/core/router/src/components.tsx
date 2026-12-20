@@ -17,7 +17,7 @@ import { computed, isClient, signal } from '@pyreon/reactivity'
 import { announceRouteChange } from './announcer'
 import { createLoaderDataCell, LoaderDataContext, type LoaderDataCell, prefetchChain } from './loader'
 import { _setDefaultChromeLayout, sameParams } from './match'
-import { getActiveRouter, isLazy, RouterContext, RouterTabContext, setActiveRouter } from './router'
+import { getActiveRouter, isLazy, RouterContext, RouterTabContext, setActiveRouter, takeTransfer } from './router'
 import type { LazyComponent, NavigateOptions, ResolvedRoute, RouteRecord, Router, RouterInstance } from './types'
 import { type CheckHref, classifyHref, toRouterPath } from './typed-routes'
 
@@ -350,7 +350,13 @@ const RouterView: ComponentFn<RouterViewProps> = (props) => {
     if (comp) {
       const state = createViewState(router, routeOf, rec, depth, route)
       shown = state
-      return renderWithLoader(router, rec, comp, liveRouteProps(routeOf, rec, depth, route), state)
+      const page = renderWithLoader(router, rec, comp, liveRouteProps(routeOf, rec, depth, route), state)
+      // The navigation's server state, applied when this page mounts: after
+      // the page it replaces is torn down (the old page never sees it) and
+      // before anything of the new one renders.
+      const transfer = takeTransfer(router)
+
+      return transfer ? h(() => (transfer(), page), null) : page
     }
 
     // Component not yet cached — kick off the lazy load. `renderLazyRoute`
