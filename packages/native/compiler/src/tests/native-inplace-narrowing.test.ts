@@ -123,7 +123,15 @@ const NARROWING: readonly Cell[] = [
   cell('c_nw_mixed', "function r5078n(v: string | undefined, w: number | undefined): boolean { return (v != null && v.startsWith('a')) || (w !== undefined && w > 2) }\nexport function CASE(): string { return String(r5078n('ab', 1)) + String(r5078n(undefined, 3)) + String(r5078n('b', undefined)) }"),
   // A callback parameter (#5078's most common form), a ternary with two subjects, an optional-chain subject.
   // A function value handed to a call may assign the subject: not narrowed, so the read is the web's (main's form).
-  cell('c_nw_function_reference', "function r5078al(v0: number | undefined): string { let v = v0; const clear = (_x: number) => { v = undefined; return true }; const r = v !== undefined && [0].some(clear) && v === undefined; return String(r) }\nexport function CASE(): string { return r5078al(5) + r5078al(undefined) }"),
+  cell('c_nw_function_reference', "function r5078al(v0: number | undefined): string { let v = v0; const clear = (_x: number) => { v = undefined; return true }; const r = v !== undefined && [0].some(clear) && v === undefined; return String(r) }\nexport function CASE(): string { return r5078al(5) + r5078al(undefined) }", {
+    warnedOn: ['swift', 'kotlin'],
+    warned: 'is tested for presence and then read again after `clear`, which may change it',
+  }),
+  // A call inside a template literal is a writer too (the walk visits every expression kind).
+  cell('c_nw_template_writer', "let n5078t: string | undefined = 'abc'\nfunction drop5078t(): string { n5078t = undefined; return '' }\nfunction tp5078t(): boolean { return n5078t !== undefined && `${drop5078t()}`.length === 0 && n5078t === undefined }\nexport function CASE(): string { n5078t = 'abc'; return String(tp5078t()) }", {
+    warnedOn: ['swift', 'kotlin'],
+    warned: 'is tested for presence and then read again after `drop5078t()`, which may change it',
+  }),
   cell('c_nw_callback', "function r5078o(xs: (string | undefined)[]): number { return xs.filter((v) => v !== undefined && v.length > 1).length }\nexport function CASE(): string { return String(r5078o(['ab', undefined, 'a', 'cde'])) }"),
   cell('c_nw_ternary_two', 'function r5078p(a: number | undefined, b: number | undefined): boolean { return a !== undefined && b !== undefined ? a > b : false }\nexport function CASE(): string { return String(r5078p(2, 1)) + String(r5078p(undefined, 1)) + String(r5078p(1, undefined)) + String(r5078p(1, 2)) }'),
   // (Distinct field sets: an argument literal is built by its fields, not the parameter's type, #5198.)
@@ -293,7 +301,8 @@ export function App() {
 }`
   for (const target of ['swift', 'kotlin'] as const) {
     it(`${target}: a closure in the narrowed branch, or a method call on a signal subject, keeps main's form`, () => {
-      expect(emitCorpus(CLOSURE, target).code).not.toMatch(/\.map \{ v in|when \(val v = v\)/)
+      // The condition alone may narrow (`v.map { v in v > 0 } ?? false`); the closure must stay outside the binding.
+      expect(emitCorpus(CLOSURE, target).code).not.toMatch(/(\.map \{ v in|when \(val v = v\) \{)[^}]*v \* 2/)
       expect(emitCorpus(CLOSURE_LOGICAL, target).code).not.toMatch(/\.map \{ v in|when \(val v = v\)/)
       expect(transform(SIGNAL, { target }).code).not.toMatch(/\.map \{ sel in|when \(val sel = sel\)/)
     })

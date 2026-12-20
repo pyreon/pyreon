@@ -759,7 +759,8 @@ function writerName(n: ExprIR, ctx: InferenceCtx): string | undefined {
 
 /**
  * A function value handed on (`[0].forEach(clear)`, `run(reset)`): a local or module function the call may run, which
- * may assign the subject. Calling it directly is `writerName`'s.
+ * may assign the subject. Calling it directly is `writerName`'s. A local whose type inference could not settle (an
+ * arrow with a statement body is `unknown`) counts too: declining keeps main's form, narrowing past a writer is wrong.
  */
 function functionReference(n: ExprIR, ctx: InferenceCtx): string | undefined {
   if (n.kind !== 'call') return undefined
@@ -768,7 +769,7 @@ function functionReference(n: ExprIR, ctx: InferenceCtx): string | undefined {
     if (x.kind !== 'identifier') continue
     const t = ctx.locals.get(x.name)
     const moduleFunction = t === undefined && !isReactiveRead(x.name, ctx) && !ctx.valueConsts.has(x.name)
-    if (typeIsFunctionOrOptionalFunction(t) || moduleFunction) return x.name
+    if (typeIsFunctionOrOptionalFunction(t) || t?.kind === 'unknown' || moduleFunction) return x.name
   }
 
   return undefined
