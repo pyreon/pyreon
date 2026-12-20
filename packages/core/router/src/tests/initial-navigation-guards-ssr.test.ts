@@ -492,31 +492,37 @@ describe('runServerLoaders', () => {
 })
 
 describe('a guard that throws notFound() during SSR', () => {
-  it('preload rejects with it (hosts answer a bare 404) and runs no loader', async () => {
-    const ran = { n: 0 }
-    const router = createRouter({
-      routes: [
-        { path: '/', component: Page, notFoundComponent: Page, children: [] },
-        {
-          path: '/admin',
-          component: Page,
-          beforeEnter: () => notFound(),
-          loader: async () => {
-            ran.n++
-            return 1
+  // #5114: with an app-level not-found page the denied route renders it
+  // (status 404 from the host) and its loaders never run; with none, preload
+  // rejects and hosts answer the bare 404.
+  for (const withPage of [true, false]) {
+    it(`${withPage ? 'renders the app not-found page' : 'preload rejects (bare 404)'} and runs no loader`, async () => {
+      const ran = { n: 0 }
+      const router = createRouter({
+        routes: [
+          { path: '/', component: Page, ...(withPage ? { notFoundComponent: Page } : {}), children: [] },
+          {
+            path: '/admin',
+            component: Page,
+            beforeEnter: () => notFound(),
+            loader: async () => {
+              ran.n++
+              return 1
+            },
           },
-        },
-      ],
-      url: '/admin',
-      mode: 'history',
+        ],
+        url: '/admin',
+        mode: 'history',
+      })
+      const err = await preloadRoute(router, '/admin').then(
+        () => null,
+        (e: unknown) => e,
+      )
+      expect(isNotFoundError(err)).toBe(!withPage)
+      expect((router as unknown as RouterInstance)._guardNotFound.peek()).toEqual(withPage ? { path: '/admin', depth: 0 } : null)
+      expect(ran.n).toBe(0)
+      // The gate stays shut (nothing renders) only when there is no page.
+      expect(gateOf(router)).toBe(!withPage)
     })
-    const err = await preloadRoute(router, '/admin').then(
-      () => null,
-      (e: unknown) => e,
-    )
-    expect(isNotFoundError(err)).toBe(true)
-    expect(ran.n).toBe(0)
-    expect(gateOf(router)).toBe(true)
-    expect(serializeLoaderData(router as unknown as RouterInstance)).toEqual({})
-  })
+  }
 })

@@ -22,10 +22,13 @@
  * (`runServerLoaders`), after the route's lazy `validateSearch` resolved: the
  * endpoint is reachable directly, so data the page would not render is never
  * answered here. A guard that cancels answers HTTP 403
- * `{ "error": "navigation denied" }`; a guard that throws `notFound()`
- * answers 404 `{ "error": "not found" }` (the client router cancels the
- * navigation on either, as for a client guard returning false); a guard
- * redirect answers the redirect envelope.
+ * `{ "error": "navigation denied" }` (the client router cancels the
+ * navigation, as for a client guard returning false). A guard that throws
+ * `notFound()` answers 404 `{ "error": "not found", "guardNotFound": n,
+ * "data": {…} }` when the app has a not-found page for it (#5114: n is the
+ * denying record's index, the data the not-found page's server loaders; the
+ * client renders that page), else 404 `{ "error": "not found" }` (cancelled).
+ * A guard redirect answers the redirect envelope.
  *
  * Loader, guard or preparation THROWS (a lazy `validateSearch` chunk that
  * failed to load is the preparation) surface as HTTP 500 with a JSON error
@@ -435,8 +438,15 @@ async function answerDataRequest(routes: RouteRecord[], ctx: MiddlewareContext):
     if (result.kind === 'prepareError') return failed(result.error, 'route preparation', 'preparation')
     // The target's guards or route middleware threw.
     if (result.kind === 'guardError') return failed(result.error, 'guard or middleware', 'guard')
+    // A guard's `notFound()` with a not-found page for it (#5114): 404 (a
+    // client from before cancels on it, as on any guard 404) with the record
+    // that denied and the not-found page's server-loader data, keyed by its
+    // chain index; the client renders that page.
+    if (result.kind === 'guardNotFound') {
+      return json(`{"error":"not found","guardNotFound":${result.depth},"data":${stringifyLoaderData(result.data)}}`, 404)
+    }
     // The guards did not approve it: no loader ran. A guard's `notFound()`
-    // is a bare 404, never a not-found page; the client router cancels the
+    // without a not-found page is a bare 404; the client router cancels the
     // navigation on 403 and 404.
     if (result.kind === 'denied') {
       return result.status === 404 ? json('{"error":"not found"}', 404) : json('{"error":"navigation denied"}', 403)

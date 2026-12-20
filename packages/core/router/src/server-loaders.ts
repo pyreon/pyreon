@@ -31,7 +31,8 @@ import { _pendingSearchValidators } from './types'
 export async function preloadRoute(router: Router, path: string, request?: Request): Promise<void> {
   const r = router as unknown as RouterInstance
   // A route the guards did not approve runs no loader. A guard's `notFound()`
-  // rejects here with it (hosts answer a bare 404), like any guard throw.
+  // with a not-found page for it (#5114) resolves `path` to that page, whose
+  // loaders run below; without one it rejects here (hosts answer a bare 404).
   if (!(await r.preloadComponents(path))) return
   await runChainLoaders(r, r._resolve(path), request)
 }
@@ -106,10 +107,18 @@ export type ServerLoadersResult =
   | { kind: 'redirect'; to: string; status: number }
   | { kind: 'notFound' }
   /**
+   * A guard or route middleware threw `notFound()` and the app has a
+   * not-found page for it (#5114): `depth` is the denying record's index in
+   * the matched chain, and `data` the server loaders of the not-found page
+   * (`resolveGuardNotFound`), keyed by ITS chain index. No loader of the
+   * denied route ran. The endpoint answers it with status 404.
+   */
+  | { kind: 'guardNotFound'; depth: number; data: Record<number, unknown> }
+  /**
    * The target's guards or route middleware did not approve it; no loader
    * ran. `status` 403: a guard cancelled (`false`). `status` 404: a guard or
-   * route middleware threw `notFound()` (the endpoint answers a bare 404, not
-   * a not-found page).
+   * route middleware threw `notFound()` and the app has no not-found page
+   * for it (the endpoint answers a bare 404).
    */
   | { kind: 'denied'; status: 403 | 404 }
   /**
@@ -137,9 +146,12 @@ export type ServerLoadersResult =
  * router with `url: path`. A preparation that fails (the validator's chunk
  * did not load) answers `{ kind: 'prepareError', error }`. A cancel answers
  * `{ kind: 'denied', status: 403 }`, a guard redirect answers the redirect, a
- * guard's `notFound()` answers `{ kind: 'denied', status: 404 }`, and a
+ * guard's `notFound()` answers `{ kind: 'guardNotFound' }` with the
+ * not-found page's server-loader data (`{ kind: 'denied', status: 404 }`
+ * when the app has no not-found page for it), and a
  * guard or middleware that throws anything else answers
- * `{ kind: 'guardError', error }`; in all five no server loader runs. The endpoint is
+ * `{ kind: 'guardError', error }`; in all of them no server loader of the target runs
+ * (`guardNotFound` runs the not-found page's). The endpoint is
  * reachable directly, so a route's data must be gated by the same guards as
  * its page.
  *
@@ -147,7 +159,7 @@ export type ServerLoadersResult =
  * throws (its initial navigation is not `path`'s, so `path`'s guards would
  * not run). `options.from` is the route the client navigates from (see
  * {@link RunServerLoadersOptions}). A guard's `notFound()` answers
- * `{ kind: 'denied', status: 404 }` and a guard that throws anything else
+ * `{ kind: 'guardNotFound' }` (or `{ kind: 'denied', status: 404 }`) and a guard that throws anything else
  * `{ kind: 'guardError', error }`; a server loader's `notFound()` answers
  * `{ kind: 'notFound' }` and a server loader that throws rejects.
  *
@@ -189,7 +201,8 @@ export async function runServerLoaders(
 
     return { kind: 'guardError', error: err }
   }
-  // Resolved after the preparation: the validated search.
+  // Resolved after the preparation: the validated search. After a guard's
+  // `notFound()`, the not-found page (#5114).
   const resolved = r._resolve(path)
   const ac = new AbortController()
   const loaderCtx = withRequest(loaderContext(resolved, ac.signal), request)
@@ -218,6 +231,9 @@ export async function runServerLoaders(
     if (info) return { kind: 'redirect', to: info.url, status: info.status }
     throw err
   }
+  // The guards threw `notFound()`: the chain above was the not-found page's.
+  const g = r._guardNotFound.peek()
+  if (g !== null && g.path === resolved.path) return { kind: 'guardNotFound', depth: g.depth, data }
   if (notFoundThrown) return { kind: 'notFound' }
 
   return { kind: 'data', data }

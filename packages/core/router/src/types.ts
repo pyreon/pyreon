@@ -116,6 +116,12 @@ export interface ResolvedRoute<
    */
   _loaderNotFound?: boolean | undefined
   /**
+   * Internal: on a navigation's not-found route for a GUARD's `notFound()`
+   * (#5114), the index of the denying record in the denied route's `matched`.
+   * `commitNavigation` turns it into the router's guard-not-found state.
+   */
+  _guardNotFound?: number | undefined
+  /**
    * @internal The path a navigation was asked for (query as written), so a
    * document load of it keeps repeated keys and spelling the parsed `query`
    * cannot.
@@ -126,6 +132,12 @@ export interface ResolvedRoute<
 }
 
 /** Internal: how the initial navigation's guard pipeline ended. */
+/** See `RouterInstance._guardNotFound`. */
+export interface GuardNotFoundState {
+  readonly path: string
+  readonly depth: number
+}
+
 export type InitialNavigationOutcome =
   | { kind: 'continue' }
   | { kind: 'redirect'; target: string }
@@ -134,6 +146,11 @@ export type InitialNavigationOutcome =
   | { kind: 'superseded' }
   /** Server only: a guard or route middleware threw. The route is never rendered. */
   | { kind: 'error'; error: unknown }
+  /**
+   * A guard or route middleware threw `notFound()` and the app has a
+   * not-found page for it (#5114): `depth` is the denying record's index.
+   */
+  | { kind: 'notFound'; depth: number }
 
 // ─── Lazy component ───────────────────────────────────────────────────────────
 
@@ -1063,6 +1080,14 @@ export interface RouterInstance extends Router {
    * navigation overwrites it.
    */
   _loaderNotFound: Signal<string | null>
+  /**
+   * Guard-not-found state (#5114): the path whose guard or route middleware
+   * threw `notFound()`, and the denying record's index in its `matched`.
+   * While `path` is the current path, the route resolves to the not-found
+   * page above the denier (`resolveGuardNotFound`). The next committed
+   * navigation overwrites it.
+   */
+  _guardNotFound: Signal<GuardNotFoundState | null>
   /** Key-based loader cache: cacheKey → { data, timestamp } */
   _loaderCache: SizedMap<string, { data: unknown; timestamp: number }>
   /**

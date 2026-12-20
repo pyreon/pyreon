@@ -1396,6 +1396,57 @@ export function resolveLoaderNotFound(route: ResolvedRoute, routes: RouteRecord[
   }
 }
 
+/**
+ * The not-found page for a route whose GUARD (`beforeEnter`, route middleware
+ * or a global `beforeEach`) threw `notFound()` (#5114). `depth` is the index
+ * in `route.matched` of the record whose guard or middleware threw (0 for a
+ * global guard). Nothing from the denier down renders, and none of its meta
+ * applies:
+ *
+ * 1. a catch-all (`(.*)`) an unmatched URL would render, whose layouts all
+ *    sit ABOVE the denier;
+ * 2. else the deepest `notFoundComponent` of the layouts above the denier,
+ *    inside those layouts;
+ * 3. else the app's top-level `notFoundComponent`, bare (no layout of the
+ *    denied chain).
+ *
+ * `null` when the app has none of these: the caller answers a bare 404.
+ */
+export function resolveGuardNotFound(route: ResolvedRoute, depth: number, routes: RouteRecord[]): ResolvedRoute | null {
+  const above = route.matched.slice(0, depth)
+  const denied = route.matched.slice(depth)
+  let chain: RouteRecord[] | undefined
+  for (const w of buildRouteIndex(routes).wildcards) {
+    const c = w.matchedChain
+    const leaf = c.length - 1
+    if (leaf <= above.length && !denied.includes(c[leaf]!) && c.every((r, i) => i === leaf || r === above[i])) {
+      chain = c
+      break
+    }
+  }
+  for (let i = above.length - 1; chain === undefined && i >= 0; i--) {
+    const nf = above[i]!.notFoundComponent
+    if (nf) chain = [...above.slice(0, i + 1), { path: SYNTHETIC_NOT_FOUND_PATH, component: nf }]
+  }
+  const top = chain === undefined ? routes.find((r) => r.notFoundComponent)?.notFoundComponent : undefined
+  if (top) {
+    const leaf: RouteRecord = { path: SYNTHETIC_NOT_FOUND_PATH, component: top }
+    chain = _defaultChromeLayout ? [{ path: '/', component: _defaultChromeLayout }, leaf] : [leaf]
+  }
+  if (chain === undefined) return null
+
+  return {
+    path: route.path,
+    params: route.params,
+    query: route.query,
+    hash: route.hash,
+    matched: chain,
+    meta: mergeMeta(chain),
+    search: {},
+    isNotFound: true,
+  }
+}
+
 // ─── notFoundComponent walking ───────────────────────────────────────────────
 
 /** Synthetic leaf RouteRecord used by the 404 fallback. Carries no real
