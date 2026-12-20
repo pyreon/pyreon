@@ -178,8 +178,7 @@ function matchesType(value: unknown, t: PropConstructor): boolean {
   }
 }
 
-function valueTypeName(value: unknown): string {
-  if (value === null) return 'null'
+function valueTypeName(value: NonNullable<unknown>): string {
   if (Array.isArray(value)) return 'Array'
   const t = typeof value
 
