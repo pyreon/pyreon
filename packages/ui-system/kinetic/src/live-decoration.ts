@@ -37,16 +37,16 @@ export const decorationStyle = (holder: object): CSSProperties | string | undefi
  * The user's value as entries the diff compares: class tokens (`token → ''`),
  * or style declarations as the browser parses them (`property → value`, the
  * way it reads back what the renderer wrote). A detached scratch declaration
- * does the CSS-text parsing, `url(a;b)` and shorthands included.
+ * from the element's own document does the CSS-text parsing, `url(a;b)` and shorthands included.
  */
-const entries = (key: DecorationKey, value: unknown): Map<string, string> => {
+const entries = (el: HTMLElement, key: DecorationKey, value: unknown): Map<string, string> => {
   const out = new Map<string, string>()
   if (key === 'class') {
     for (const token of cx(value as ClassValue).split(/\s+/)) if (token) out.set(token, '')
 
     return out
   }
-  const scratch = document.createElement('i').style
+  const scratch = el.ownerDocument.createElement('i').style
   // An object goes through the renderer's own object → CSS text rules.
   scratch.cssText =
     typeof value === 'string' ? value : value && typeof value === 'object' ? styleText(value as CSSProperties) : ''
@@ -65,10 +65,10 @@ const entries = (key: DecorationKey, value: unknown): Map<string, string> => {
  */
 const trackKey = (el: HTMLElement, holder: object, key: DecorationKey): (() => void) => {
   const isClass = key === 'class'
-  let prev = entries(key, readLiveValue(holder, key))
+  let prev = entries(el, key, readLiveValue(holder, key))
   const e = effect(() => {
     const raw = (holder as Record<string, unknown>)[key]
-    const next = entries(key, typeof raw === 'function' ? (raw as () => unknown)() : raw)
+    const next = entries(el, key, typeof raw === 'function' ? (raw as () => unknown)() : raw)
     for (const name of prev.keys()) {
       if (next.has(name)) continue
       if (isClass) el.classList.remove(name)
