@@ -1,7 +1,11 @@
+import type { ClassValue } from '@pyreon/core'
+import { cx, normalizeStyleValue, toKebabCase } from '@pyreon/core'
 import { effect } from '@pyreon/reactivity'
-import { classTokens, type DecorationKey } from './live-decoration'
-import type { CSSProperties } from './types'
-import { type Layers, styleText } from './utils'
+// Type-only imports: this module is a lazy chunk, and a VALUE import from
+// kinetic's own modules would make the bundler hoist them into a shared chunk
+// that the main entry then imports statically.
+import type { DecorationKey } from './live-decoration'
+import type { Layers } from './utils'
 
 /**
  * The diff behind `liveDecorationRef` (#5197), loaded only once a kinetic
@@ -16,14 +20,18 @@ import { type Layers, styleText } from './utils'
 const entries = (el: HTMLElement, key: DecorationKey, value: unknown): Map<string, string> => {
   const out = new Map<string, string>()
   if (key === 'class') {
-    for (const token of classTokens(value)) out.set(token, '')
+    for (const token of cx(value as ClassValue).split(/\s+/)) if (token) out.set(token, '')
 
     return out
   }
   const scratch = el.ownerDocument.createElement('i').style
-  // An object goes through the renderer's own object → CSS text rules.
-  scratch.cssText =
-    typeof value === 'string' ? value : value && typeof value === 'object' ? styleText(value as CSSProperties) : ''
+  if (typeof value === 'string') scratch.cssText = value
+  else if (value && typeof value === 'object') {
+    // An object goes through the renderer's own key and value rules.
+    for (const [k, v] of Object.entries(value)) {
+      if (v != null && v !== '') scratch.setProperty(k.startsWith('--') ? k : toKebabCase(k), normalizeStyleValue(k, v))
+    }
+  }
   for (let i = 0; i < scratch.length; i++) {
     const name = scratch[i] as string
     out.set(name, scratch.getPropertyValue(name))
