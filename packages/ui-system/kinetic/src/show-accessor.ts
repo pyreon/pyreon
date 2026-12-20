@@ -44,9 +44,10 @@
  * - `show` is the state machine's INPUT, so it is read TRACKED. `watch(showAcc)`
  *   must re-run when it changes; that is how a flip starts an animation.
  * - Every other prop is CONFIGURATION consumed during a cycle, so `readLive`
- *   reads it UNTRACKED. A tracked read there would subscribe the stage watcher
- *   to its own styling, and changing an easing string mid-flight would restart
- *   the animation instead of restyling it.
+ *   reads it UNTRACKED. `watch` callbacks are already untracked (#5196), but
+ *   not every read happens in one; a tracked read in any other effect would
+ *   subscribe it to its own styling, and changing an easing string mid-flight
+ *   would restart the animation instead of restyling it.
  *
  * `show` was fixed first because its freeze is the INVISIBLE one — the element
  * renders, the children mount, nothing throws, and it simply never becomes

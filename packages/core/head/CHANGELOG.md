@@ -1,5 +1,24 @@
 # @pyreon/head
 
+## 0.58.0
+
+### Minor Changes
+
+- [#5131](https://github.com/pyreon/pyreon/pull/5131) [`fed23e9`](https://github.com/pyreon/pyreon/commit/fed23e95dc5bd61cfd691d14dd3bc975952b090a) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `useHead` entries that were keyed by their position (`script`, `style`, `noscript`, and a `meta` or `link` without a natural key) accept `key?: string`. The key replaces the derived one, is scoped to its tag kind, and is never written out as an attribute, so two components can each register an inline script (`script: [{ key: 'consent', children: '…' }]`) and both are kept, in string SSR, stream SSR and on the client. In stream mode a late boundary's keyed script is added without replacing or re-running the shell's. Before, a `key` failed to typecheck and, passed anyway, was written out as a `key="…"` attribute. `NoscriptTag` is exported.
+
+  Derived keys now name their tag kind (`meta:description`, `script:<src>`), so `meta: [{ name: 'title' }]` no longer replaces the page `<title>` and a meta named `base` no longer replaces `<base>`, on the server (string and stream) and the client. The `data-pyreon-head` marker of a meta or an external script changes with it; on a page an older version served (an ISR cache, say), the client removes those tags on its first sync and writes them again under the new key, so no duplicate is left. Several JSON-LD blocks from different components: keyed `script` entries with `type: 'application/ld+json'` (`jsonLd` stays one block per page).
+
+  On the client, a `noscript` entry no longer throws during the head sync (it took every tag after it down with it), and re-syncing a `meta`, `link` or external `script` no longer writes the text `undefined` into it.
+
+### Patch Changes
+
+- [#5188](https://github.com/pyreon/pyreon/pull/5188) [`62f64e4`](https://github.com/pyreon/pyreon/commit/62f64e450fa0e9814085491489228a52b118cc2d) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Two `<link>` entries are one tag only when `rel`, `href` and every set `hreflang`, `type`, `media` and `sizes` are equal. The `en-US` alternate is no longer lost when `x-default` points at the same URL, and RSS and Atom feeds on one href, or an icon in two sizes or for two `media` conditions, are all kept. `canonical` is one per page: a page's canonical replaces its layout's whatever the href (before, both were written). A `<meta>` without `name` or `property` is keyed by its `http-equiv` or `itemprop` instead of its position, so a layout's `charset` and a page's first `http-equiv` are no longer one tag. An explicit `key` still wins.
+- Updated dependencies [[`4292712`](https://github.com/pyreon/pyreon/commit/42927127fe10845741932718d2985ba11ad267bf), [`63148ad`](https://github.com/pyreon/pyreon/commit/63148ad3308c847ff7796d8d093c32b481277b0f), [`63148ad`](https://github.com/pyreon/pyreon/commit/63148ad3308c847ff7796d8d093c32b481277b0f), [`63148ad`](https://github.com/pyreon/pyreon/commit/63148ad3308c847ff7796d8d093c32b481277b0f), [`4198104`](https://github.com/pyreon/pyreon/commit/4198104d9c4bed93c03394441c6cfde0a5da2d90), [`fed23e9`](https://github.com/pyreon/pyreon/commit/fed23e95dc5bd61cfd691d14dd3bc975952b090a), [`ac03b8a`](https://github.com/pyreon/pyreon/commit/ac03b8ad555e22c2553ef1c5fe5ad54684baaea9), [`fed23e9`](https://github.com/pyreon/pyreon/commit/fed23e95dc5bd61cfd691d14dd3bc975952b090a), [`9c521f4`](https://github.com/pyreon/pyreon/commit/9c521f401e478da69e20f4eefa5488cf0ec95c9f), [`1a0e7ce`](https://github.com/pyreon/pyreon/commit/1a0e7ceff545d091d6610e93b6811a4befaf4a2c)]:
+  - @pyreon/native-compiler@0.58.0
+  - @pyreon/core@0.58.0
+  - @pyreon/runtime-server@0.58.0
+  - @pyreon/reactivity@0.58.0
+
 ## 0.57.0
 
 ### Patch Changes

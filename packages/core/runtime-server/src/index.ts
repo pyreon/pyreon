@@ -1687,14 +1687,19 @@ async function streamComponentNode(vnode: VNode, enqueue: (s: string) => void): 
     // exactly as an async component is awaited. Inside a Suspense boundary this
     // runs in the boundary's own async resolution, after the fallback flushed.
     // On the shell path it is a real wait, so a flush point (`shellPrefix`).
-    const pending = pendingLazy(vnode.type)
-    if (pending) {
-      flushStream()
-      await pending
-    }
-    const { vnode: output } = runWithHooks(vnode.type as ComponentFn, mergeChildrenIntoProps(vnode))
+    // Probed again after each wait, as the string path does by recursing: when
+    // concurrent requests share a failed load, the one that renders first
+    // reports it and the next probe starts a retry, which must be waited for
+    // too instead of rendering the still-loading wrapper as nothing.
+    let pending = pendingLazy(vnode.type)
     // A still-loading lazy has no classification on the string path either.
     const classify = pending === null || pending === undefined
+    while (pending) {
+      flushStream()
+      await pending
+      pending = pendingLazy(vnode.type)
+    }
+    const { vnode: output } = runWithHooks(vnode.type as ComponentFn, mergeChildrenIntoProps(vnode))
     // Async components: emit sentinel markers around the resolved output so the
     // client hydrate can find the SSR DOM range for the still-pending Promise and
     // attach reactivity to it. `<!--$pas-->` / `<!--$pae-->` nest correctly — the

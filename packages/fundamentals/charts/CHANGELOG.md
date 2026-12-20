@@ -1,5 +1,16 @@
 # @pyreon/charts
 
+## 0.58.0
+
+### Patch Changes
+
+- [#5145](https://github.com/pyreon/pyreon/pull/5145) [`63148ad`](https://github.com/pyreon/pyreon/commit/63148ad3308c847ff7796d8d093c32b481277b0f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - The pie label layout and the treemap row layout pass a copy of the array they write afterwards (`shiftOnY(list, [...ty], …)`, `worstRatio([...row], …)`), so the native chart engine is generated with no aliasing warning under the native compiler's sole-owner rule. The web result is unchanged.
+- Updated dependencies [[`4292712`](https://github.com/pyreon/pyreon/commit/42927127fe10845741932718d2985ba11ad267bf), [`63148ad`](https://github.com/pyreon/pyreon/commit/63148ad3308c847ff7796d8d093c32b481277b0f), [`63148ad`](https://github.com/pyreon/pyreon/commit/63148ad3308c847ff7796d8d093c32b481277b0f), [`63148ad`](https://github.com/pyreon/pyreon/commit/63148ad3308c847ff7796d8d093c32b481277b0f), [`4198104`](https://github.com/pyreon/pyreon/commit/4198104d9c4bed93c03394441c6cfde0a5da2d90), [`fed23e9`](https://github.com/pyreon/pyreon/commit/fed23e95dc5bd61cfd691d14dd3bc975952b090a), [`9c521f4`](https://github.com/pyreon/pyreon/commit/9c521f401e478da69e20f4eefa5488cf0ec95c9f)]:
+  - @pyreon/native-compiler@0.58.0
+  - @pyreon/core@0.58.0
+  - @pyreon/reactivity@0.58.0
+  - @pyreon/primitives@0.58.0
+
 ## 0.57.0
 
 ### Patch Changes

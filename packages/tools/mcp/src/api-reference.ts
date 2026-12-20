@@ -191,7 +191,7 @@ function Clock() {
     example: `watch(() => count(), (next, prev) => {
   console.log(\`changed from \${prev} to \${next}\`)
 })`,
-    notes: 'Explicit reactive watcher — tracks `source` and fires `callback` when it changes. Unlike `effect()`, the callback receives both `next` and `prev` values and does NOT auto-track signals read inside the callback body. `source` is evaluated at setup time to establish tracking; reading browser globals there still fires SSR lint rules. Returns a dispose function. See also: effect, computed.',
+    notes: 'Explicit reactive watcher — tracks `source` and fires `callback` when it changes. Unlike `effect()`, the callback receives both `next` and `prev` values and runs untracked: signals read inside the callback body do not re-fire it (effects it creates and `onCleanup` calls it makes still belong to the run). `source` is evaluated at setup time to establish tracking; reading browser globals there still fires SSR lint rules. Returns a dispose function. See also: effect, computed.',
     mistakes: `- Reading browser globals in the \`source\` function — it runs at setup time (not just in mounted context), so \`no-window-in-ssr\` fires on \`window.X\` there
 - Expecting signals read inside the \`callback\` to be tracked — only the \`source\` function establishes tracking; the callback is untracked
 - Forgetting to return a cleanup function from the callback — \`watch\` honors a returned function as a cleanup that runs before each re-run AND on dispose. Useful for cancelling in-flight requests, clearing timers, or removing listeners attached on the previous run`,
@@ -1010,14 +1010,16 @@ declare const todos: AsyncLike<{ id: number; title: string }[]>
   },
 
   'core/lazy': {
-    signature: 'lazy(loader: () => Promise<{ default: ComponentFn }>, options?: LazyOptions): LazyComponent',
+    signature: 'lazy(loader: () => Promise<{ default: ComponentFn }>): LazyComponent & { preload: () => Promise<void> }',
     example: `const Settings = lazy(() => import("./pages/Settings"))
 
 // Use in JSX (wrap with Suspense):
 <Suspense fallback={<Spinner />}>
   <Settings />
 </Suspense>`,
-    notes: 'Wrap a dynamic import for code splitting. Returns a component that integrates with `Suspense` — the parent Suspense boundary shows its fallback until the import resolves. The loaded component is cached after first resolution. On the SERVER a still-loading lazy is WAITED for like an async component: `renderToStream` resolves it inside the Suspense boundary after flushing the fallback, and `renderToString` renders the loaded content. If the client chunk has not landed when hydration reaches it, the server nodes are KEPT in place and hydrated once it lands (node identity, focus and typed input survive); preloading only makes the page interactive sooner. A lazy mounted while loading renders its component once the chunk lands, with or without a `Suspense`. See also: Suspense, Dynamic.',
+    notes: `Wrap a dynamic import for code splitting. Returns a component that integrates with \`Suspense\` — the parent Suspense boundary shows its fallback until the import resolves. The loader is NOT called by \`lazy()\` itself: the chunk is requested on first use (the first render, a \`Suspense\` / SSR / hydration loading check, or \`preload()\`, which starts it early and returns a promise that settles when the load has). The loaded component is cached after first resolution. A FAILED load is retried: the render that meets the failure throws it (so an \`ErrorBoundary\` shows its fallback), and the next use — the boundary's \`reset()\`, a later mount, the next server request — calls the loader again (a chunk a deploy removed keeps failing until the page reloads). A lazy first rendered inside another lazy's chunk starts loading only after that chunk renders — \`preload()\` it to fetch both at once. Takes no options; \`@pyreon/router\`'s \`lazy(loader, { loading, error })\` is a different function for route components. On the SERVER a still-loading lazy is WAITED for like an async component: \`renderToStream\` resolves it inside the Suspense boundary after flushing the fallback, and \`renderToString\` renders the loaded content. If the client chunk has not landed when hydration reaches it, the server nodes are KEPT in place and hydrated once it lands (node identity, focus and typed input survive); preloading only makes the page interactive sooner. A lazy mounted while loading renders its component once the chunk lands, with or without a \`Suspense\`. See also: Suspense, Dynamic.`,
+    mistakes: `- Expecting a module-level \`lazy()\` to prefetch its chunk — nothing loads until the component renders. Call \`Settings.preload()\` (on hover, on idle) to start it early
+- Passing an options object (\`lazy(load, { loading })\`) — that is \`@pyreon/router\`'s route \`lazy\`; use \`<Suspense fallback>\` and \`<ErrorBoundary>\` around a core \`lazy\``,
   },
 
   'core/Dynamic': {
