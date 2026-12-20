@@ -1452,6 +1452,13 @@ impl<'a> P<'a> {
             _ => FxHashSet::default(),
         };
 
+        // Every parameter is in scope for every default (mirror of JS).
+        for p in &params.items {
+            self.declare_pattern_as_shadow(&p.pattern);
+        }
+        if let Some(rest) = &params.rest {
+            self.declare_pattern_as_shadow(&rest.rest.argument);
+        }
         // Params: possibly the props-destructure rewrite; everything else shadows.
         let mut props_var: Option<String> = None;
         let items = &params.items;

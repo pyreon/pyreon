@@ -28,6 +28,7 @@ import {
   PRELUDE_IMPORTED,
   PROP_BINDINGS,
   livenessInputs,
+  rebindsBodyProps,
   PROPS_PRELUDE,
   propProblems,
   READ_SHAPES,
@@ -240,7 +241,7 @@ describe('Plain Mode pre-pass — a write through any wrapper is a write (TypeSc
  */
 const PROP_KEY: Record<string, string> = { 'prop: renamed': 'total', 'prop: nested': 'data.count' }
 
-function runProp(src: string, label: string, binding: string, out: Outcome, file: string): void {
+function runProp(src: string, label: string, binding: string, out: Outcome, file: string, allowKeep = false): void {
   const key = PROP_KEY[binding] ?? 'count'
   const input = resolvePropUses(src, 'count', key, file)
   if (input.invalid !== null) {
@@ -255,7 +256,7 @@ function runProp(src: string, label: string, binding: string, out: Outcome, file
   }
   const output = resolvePropUses(js.code, 'count', key, file)
   out.checked++
-  const problems = output.invalid !== null ? [`output: ${output.invalid}`] : propProblems(input, output, src)
+  const problems = output.invalid !== null ? [`output: ${output.invalid}`] : propProblems(input, output, src, allowKeep)
   if (problems.length > 0) out.mismatches.push(`${label}: ${problems.join('; ')}\n${js.code}`)
 }
 
@@ -272,7 +273,7 @@ describe('Plain Mode pre-pass — destructured props as the tracked binding (Typ
           // (\`scripts/plain-no-regression.ts\` checks it byte for byte).
           if (c.name in PLAIN_NOT_WALKED) continue
           const src = PROPS_PRELUDE + wrapper.replace('@C@', c.src.replace('@J@', read))
-          runProp(src, `${c.name} | ${binding} | ${shape}`, binding, out, 'c.tsx')
+          runProp(src, `${c.name} | ${binding} | ${shape}`, binding, out, 'c.tsx', rebindsBodyProps(binding, c.src))
         }
       }
       expect(out.mismatches, out.mismatches.slice(0, 20).join('\n\n')).toEqual([])

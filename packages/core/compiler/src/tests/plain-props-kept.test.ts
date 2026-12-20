@@ -108,6 +108,9 @@ const SHAPES: Array<[string, number, string]> = [
   ['nested: an inner closure, not a component', 0, `function A({ x }) { const f = ({ y }) => y + x; return <i>{f({ y: 'in' })}</i> }\n__o.v = A({ x: 'outer' })`],
   ['nested: the outer one takes props whole', 0, `function A(props) { const B = ({ y }) => <i>{y}{props.x}</i>; return <B y="in" /> }\n__o.v = A({ x: 'outer' })`],
   ['nested: the outer one destructures props in its body', 0, `function A(props) { const { x } = props; const B = ({ y }) => <i>{y}{x}</i>; return <B y="in" /> }\n__o.v = A({ x: 'outer' })`],
+  ['nested: a defaulted props parameter re-binds the body form', 0, `function A(props) { const { x } = props; const B = (props = { y: x }) => props.y; return B() }\n__o.v = A({ x: 'outer' })`],
+  // every parameter is in scope for every default
+  ['a default reads a later parameter named like the state', 5, `function f(g = () => count, count = 1) { return g() }\n__o.v = f()`],
   ['a module-level props read in a component', 0, `const props = 'm'; function A({ x }) { return x + props }\n__o.v = A({ x: 'a' })`],
   ['a prop read where a catch binds props', 0, `function A({ x }) { try { throw 'e' } catch (props) { return x + props } }\n__o.v = A({ x: 'a' })`],
   // controls: no collision, rewritten to props reads as before

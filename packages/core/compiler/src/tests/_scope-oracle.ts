@@ -600,6 +600,15 @@ export const PROP_BINDINGS: Record<string, string> = {
 }
 
 /**
+ * Does a container re-bind the body form's \`props\` parameter (a nested
+ * \`props\` parameter)? The prop's pasted read names that parameter, so the
+ * pattern may be kept there: the props variable of the body form is the
+ * source's own and cannot be renamed.
+ */
+export const rebindsBodyProps = (binding: string, containerSrc: string): boolean =>
+  binding === 'prop: body form' && /\bprops\b/.test(containerSrc)
+
+/**
  * Liveness inputs (second review): a component whose \`count\` prop is read
  * inside a binding of another name — a callback or closure parameter, a block
  * binding, a catch or for-of binding, a nested function's \`var\`, a method
@@ -634,7 +643,7 @@ export const LIVENESS_BINDERS: Record<string, string> = {
   'nested function var': 'function g2() { var @X@ = 1; return [@R@, @X@] }',
   'method parameter': 'class K { m(@X@) { return [@R@, @X@] } }',
   'nested component prop': 'const Inner = ({ @X@ }) => [@R@, @X@]',
-  'nested component local': 'function Inner({ v = @R@ }) { const @X@ = 1; return [v, @X@] }',
+  'nested component local': 'function Inner({ v }) { const @X@ = 1; return [v, @R@, @X@] }',
 }
 
 /** Every liveness input: label, source, and whether keeping the pattern is right. */

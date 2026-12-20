@@ -859,6 +859,9 @@ function plainPass(
 
     // Params: possibly the props-destructure rewrite; everything else shadows.
     const params: N[] = fn.params ?? []
+    // Every parameter is in scope for every default (a later one in its TDZ):
+    // `(props = { icon: count })` reads the parameter `props`, not an outer one.
+    for (const p of params) declarePatternAsShadow(p)
     let propsVar: string | null = null
     if (isComponent && params.length >= 1) {
       const p0 = params[0]
