@@ -58,6 +58,22 @@ const QUERY_EDIT: NavigateOptions = { scroll: false, viewTransition: false }
 /** The `meta` of a route nothing approved yet (see `currentRoute`). */
 const NO_META: Readonly<RouteMeta> = Object.freeze({})
 
+/** A run of client navigations that start one another (see `_chain` in `createRouter`, #5146). */
+interface NavChain {
+  /**
+   * How many step calls deep the latest navigation was started: a `push()`
+   * from a step of a navigation at depth N starts one at N + 1; any other
+   * start is at 0.
+   */
+  depth: number
+  /** Starts per target path. */
+  readonly starts: Map<string, number>
+  /** The targets in start order. */
+  readonly cycle: string[]
+  /** The steps that ran, as `name (path)`. */
+  readonly ran: Set<string>
+}
+
 /** A router path without its fragment: what a data request and a document load send. */
 function hrefOf(path: string): string {
   const hashAt = path.indexOf('#')
@@ -1387,7 +1403,7 @@ export function createRouter<TNames extends string = string>(
   ): Promise<GuardOutcome> {
     let result: NavigationGuardResult
     try {
-      result = await guard(to, from)
+      result = await callStep(guard.name || 'guard', to.path, () => guard(to, from))
     } catch (err) {
       if (gen !== _navGen) return { action: 'cancel' }
       // The navigation decides what a throw means (`stepThrew`).
@@ -1672,7 +1688,9 @@ export function createRouter<TNames extends string = string>(
     ac: AbortController,
   ): Promise<GuardOutcome> {
     const loaderCtx = loaderContext(to, ac.signal)
-    const results = await Promise.allSettled(records.map((r) => executeLoader(r, loaderCtx, to)))
+    const results = await Promise.allSettled(
+      records.map((r) => callStep('loader', r.path, () => executeLoader(r, loaderCtx, to))),
+    )
     if (gen !== _navGen) return { action: 'cancel' }
     for (let i = 0; i < records.length; i++) {
       const result = results[i]
@@ -2034,7 +2052,7 @@ export function createRouter<TNames extends string = string>(
 
     for (const hook of afterHooks) {
       try {
-        hook(to, from)
+        callStep(hook.name || 'afterEach', to.path, () => hook(to, from))
       } catch (err) {
         if (process.env.NODE_ENV !== 'production') {
           console.warn(`[Pyreon Router] afterEach hook threw an error:`, err)
@@ -2085,7 +2103,7 @@ export function createRouter<TNames extends string = string>(
       const mws = Array.isArray(record.middleware) ? record.middleware : [record.middleware]
       for (const mw of mws) {
         if (gen !== _navGen) return { action: 'cancel' }
-        const result = await mw(ctx)
+        const result = await callStep(mw.name || 'middleware', to.path, () => mw(ctx))
         if (result === false) return { action: 'cancel' }
         if (typeof result === 'string') return { action: 'redirect', target: result }
       }
@@ -2166,12 +2184,66 @@ export function createRouter<TNames extends string = string>(
   /** Server: the redirect-loop error of a guard's chain; `_approveInitial` fails the request with it. */
   let _loopError: Error | null = null
 
+  /**
+   * CLIENT (#5146): the chain of navigations that start one another. A
+   * navigation joins the current chain when it starts while another one is
+   * still in flight (it supersedes it), or from inside a step call
+   * (`_stepChain`); otherwise it starts a new one. The chain ends as soon as a
+   * navigation settles with nothing pending (a commit, a denial, an error, a
+   * cancel). Within one chain, more than 10 starts of the SAME target, or a
+   * navigation started more than 10 step calls deep, stop it: that
+   * push rejects, naming the routes and the steps that ran, and the router
+   * stays on its last committed route. Distinct targets never count against
+   * each other, so a navigation per keystroke is never stopped.
+   */
+  let _chain: NavChain | null = null
+  /**
+   * The chain of the navigation whose step (route `redirect`, middleware,
+   * guard, loader, `afterEach`) is being CALLED right now: set only for the
+   * synchronous call, so a `push()` made inside it joins that chain and app
+   * code's own navigations never do.
+   */
+  let _stepChain: NavChain | null = null
+
+  /** Call one of a navigation's steps with the step token set (see `_stepChain`); `name (path)` names it in a loop report. */
+  function callStep<T>(name: string, path: string, fn: () => T): T {
+    const chain = _chain
+    if (chain === null) return fn()
+    chain.ran.add(`${name} (${path})`)
+    const prev = _stepChain
+    _stepChain = chain
+    try {
+      return fn()
+    } finally {
+      _stepChain = prev
+    }
+  }
+
+  /** CLIENT: the chain a navigation to `path` starting now belongs to; throws when it has to stop (see `_chain`). */
+  function joinChain(path: string, hops: number): void {
+    let chain = hops > 0 ? _chain : (_stepChain ?? (loadingSignal.peek() > 0 ? _chain : null))
+    chain ??= { depth: 0, starts: new Map(), cycle: [], ran: new Set() }
+    if (hops === 0) chain.depth = _stepChain === null ? 0 : chain.depth + 1
+    const starts = (chain.starts.get(path) ?? 0) + 1
+    chain.starts.set(path, starts)
+    // The recent targets only: enough to name a cycle, bounded for a long chain.
+    if (chain.cycle.push(path) > 30) chain.cycle.shift()
+    if (starts > 10 || chain.depth > 10) {
+      _chain = null
+      throw new Error(
+        `[Pyreon] Navigation to "${path}" stopped: navigations that start one another ${starts > 10 ? `started it ${starts} times` : 'kept starting from guards'} (${[...new Set(chain.cycle)].join(' → ')} → ${path}). Steps that ran: ${[...chain.ran].join(', ') || 'none'}. A guard, middleware, loader or afterEach that calls push() or replace() should return the path instead, and the navigations must reach a route that stays.`,
+      )
+    }
+    _chain = chain
+  }
+
   async function navigate(
     rawPath: string,
     replace: boolean,
     hops = 0,
     call: NavigateCall = {},
   ): Promise<NavigationResult> {
+    if (isClient) joinChain(rawPath, hops)
     const fromBrowser = call.fromBrowser === true
     const tabPlanIn = call.tabPlan
     if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('router.navigate')
@@ -2231,7 +2303,7 @@ export function createRouter<TNames extends string = string>(
       const from = routeAtPath()
 
       _stepGen = gen
-      const redirectTarget = resolveRedirect(to)
+      const redirectTarget = callStep('redirect', to.path, () => resolveRedirect(to))
       _stepGen = -1
       if (redirectTarget !== null) return navigate(redirectTarget, replace, redirectDepth + 1)
 
@@ -2296,6 +2368,8 @@ export function createRouter<TNames extends string = string>(
     } finally {
       loadingSignal.update((n) => n - 1)
       if (_stepGen === gen) _stepGen = -1
+      // Settled with nothing pending: the chain of navigations ends (#5146).
+      if (loadingSignal.peek() === 0) _chain = null
     }
   }
 
