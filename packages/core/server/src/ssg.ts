@@ -126,7 +126,7 @@ export async function prerender(options: PrerenderOptions): Promise<PrerenderRes
       errors.push({
         path,
         error: new Error(
-          `[Pyreon] ${path} was not prerendered: an <ErrorBoundary> rendered its fallback because a child threw while the page rendered (the error was logged above). Fix the error, or handle the failure in the route's loader.`,
+          `[Pyreon] ${path} was not prerendered: a component threw while the page rendered, so an <ErrorBoundary> rendered its fallback or the stream left the component out (the error was logged above). Fix the error, or handle the failure in the route's loader.`,
         ),
       })
 

@@ -1,4 +1,4 @@
-import { signal } from '@pyreon/reactivity'
+import { type Signal, signal } from '@pyreon/reactivity'
 import { nativeCompat } from './compat-marker'
 import { ErrorBoundaryContext } from './component'
 import { provide, useContext } from './context'
@@ -13,10 +13,10 @@ import type { VNodeChild, VNodeChildAtom } from './types'
  * reaches the `NotFoundBoundary` it is meant for.
  */
 export function _isFlowControl(err: unknown): boolean {
-  if (typeof err !== 'object' || err === null) return false
-  const branded = err as Record<symbol, unknown>
+  // A primitive has neither brand, so optional access covers every value.
+  const branded = err as Record<symbol, unknown> | null | undefined
 
-  return branded[REDIRECT_BRAND] !== undefined || branded[NOT_FOUND_BRAND] === true
+  return branded?.[REDIRECT_BRAND] !== undefined || branded?.[NOT_FOUND_BRAND] === true
 }
 
 const REDIRECT_BRAND = Symbol.for('pyreon.redirect')
@@ -31,35 +31,36 @@ const NOT_FOUND_BRAND = Symbol.for('pyreon.notFound')
  * boundary's accessor under {@link ERROR_BOUNDARY_RENDER}.
  */
 export interface ErrorBoundaryRender {
-  /**
-   * Take `err` when this boundary handles it and is not already showing its
-   * fallback: show `shown` (what `fallback` receives). Returns false, changing
-   * nothing, when the boundary does not take it. It does not report `err`: the
-   * server renderer does, once per request (a fallback that rethrows the same
-   * error reaches the boundary outside and is not reported again).
-   */
-  take(err: unknown, shown: unknown): boolean
+  /** The boundary's props: the renderer renders `children` unguarded (a throw reaches it) and calls `fallback` with the error it showed. */
+  readonly props: ErrorBoundaryProps
+  /** The error it shows (`null`: its children). Hydration adopting a server fallback sets it, without reporting. */
+  readonly error: Signal<unknown>
+  /** What it takes, the status it answers with, and how it adopts a server fallback. */
+  readonly rules: BoundaryRules
+}
+
+/** @internal An error boundary's rules ({@link ErrorBoundaryRender.rules}). */
+export interface BoundaryRules {
+  /** The throws it takes; anything else goes to the boundary outside it. The server renderer reports what it takes, once per request. */
+  readonly accepts: (err: unknown) => boolean
   /**
    * The status a server answer gets when this boundary shows its fallback
    * before the headers go out: 500 for a route's error page, 404 for a
    * `NotFoundBoundary`, `undefined` (the status stays) for any other boundary.
    */
-  readonly status: number | undefined
+  readonly status?: number | undefined
   /**
-   * Hydration adopting a server fallback: `data` is the comment after the
-   * range's opening (`_serverFallback`'s marker). When it is one, show the
-   * error it names without reporting it and return true; otherwise change
-   * nothing and return false.
+   * Reads the marker after the range's opening (`_serverFallback`'s) into the
+   * error to show, or `null` when `data` is not one: `_readServerFallback`.
+   * Absent on a boundary that does not adopt (`NotFoundBoundary`): the server
+   * writes no marker for it, and hydration renders its fallback again from
+   * the children's throw.
    */
-  restore(data: string): boolean
-  /** The children, unguarded: a throw reaches the renderer. */
-  children(): VNodeChild
-  /** The fallback for the error taken, unguarded. */
-  fallback(): VNodeChild
+  readonly read?: ((data: string) => unknown) | undefined
 }
 
 /** @internal The key an `<ErrorBoundary>`'s accessor carries its {@link ErrorBoundaryRender} under. */
-export const ERROR_BOUNDARY_RENDER: unique symbol = Symbol.for('pyreon.errorBoundaryRender') as never
+export const ERROR_BOUNDARY_RENDER: unique symbol = Symbol.for('pyreon.eb') as never
 
 /**
  * @internal The comment that opens a boundary's range when the SERVER rendered
@@ -75,8 +76,7 @@ export const SERVER_FALLBACK_MARKER = 'pyreon-eb'
  * caught: the thrown error stays on the server (reported there), so nothing of
  * it reaches the HTML.
  */
-export const SERVER_RENDER_ERROR_MESSAGE =
-  '[Pyreon] This part of the page failed to render on the server. The error was reported there (registerErrorHandler); call reset() to render it again.'
+export const SERVER_RENDER_ERROR_MESSAGE = '[Pyreon] This part of the page failed to render on the server.'
 
 /** URI-encoding that also escapes `-`, so a comment can never hold `--`. */
 function encodeMarkerPart(s: string): string {
@@ -103,20 +103,24 @@ export function _serverFallback(err: unknown): { shown: unknown; marker: string 
 }
 
 /**
- * The browser side: the error a boundary hydrating a server fallback shows,
- * read from the marker's data (`null` when `data` is not a marker). Reached
- * only through a boundary's `restore`, so an app with no boundary does not
- * carry it.
+ * @internal The browser side: the error a boundary hydrating a server
+ * fallback shows, read from the marker's data (`null` when `data` is not a
+ * marker). A production marker carries nothing to read; the error's name and
+ * message are read in development only. Passed to the boundaries that adopt a
+ * server fallback (`<ErrorBoundary>`, a route's error page), so an app that
+ * renders neither does not carry it.
  */
-function readServerFallback(data: string): unknown {
-  if (data === SERVER_FALLBACK_MARKER) return new Error(SERVER_RENDER_ERROR_MESSAGE)
-  if (!data.startsWith(`${SERVER_FALLBACK_MARKER}:`)) return null
-  const [name = '', message = ''] = data.slice(SERVER_FALLBACK_MARKER.length + 1).split(':')
-  if (name === '~') return decodeURIComponent(message)
-  const err = new Error(decodeURIComponent(message))
-  err.name = decodeURIComponent(name)
+export function _readServerFallback(data: string): unknown {
+  if (process.env.NODE_ENV !== 'production' && data.startsWith(`${SERVER_FALLBACK_MARKER}:`)) {
+    const [name = '', message = ''] = data.slice(SERVER_FALLBACK_MARKER.length + 1).split(':')
+    if (name === '~') return decodeURIComponent(message)
+    const err = new Error(decodeURIComponent(message))
+    err.name = decodeURIComponent(name)
 
-  return err
+    return err
+  }
+
+  return data === SERVER_FALLBACK_MARKER ? new Error(SERVER_RENDER_ERROR_MESSAGE) : null
 }
 
 /** @internal The props every error boundary takes. */
@@ -158,7 +162,7 @@ export interface ErrorBoundaryProps {
  *   </ErrorBoundary>
  */
 function ErrorBoundary(props: ErrorBoundaryProps): VNodeChild {
-  return boundary(props, takesError)
+  return boundary(props, PLAIN)
 }
 
 /** What a plain `<ErrorBoundary>` takes: every throw except flow control. */
@@ -166,13 +170,11 @@ function takesError(err: unknown): boolean {
   return !_isFlowControl(err)
 }
 
-/** @internal What {@link createErrorBoundary} builds. */
-export interface ErrorBoundaryOptions {
-  /** The throws it takes (default: every throw except `redirect()` / `notFound()`); anything else goes to the boundary outside it. */
-  accepts?: (err: unknown) => boolean
-  /** The status of a server answer whose page shows its fallback (see {@link ErrorBoundaryRender.status}). */
-  status?: number
-}
+/** A plain `<ErrorBoundary>`'s rules: it adopts a server fallback when it hydrates. */
+const PLAIN: BoundaryRules = { accepts: takesError, read: _readServerFallback }
+
+/** @internal What {@link createErrorBoundary} builds: {@link BoundaryRules}, with `accepts` defaulting to what `<ErrorBoundary>` takes (every throw except `redirect()` / `notFound()`). */
+export type ErrorBoundaryOptions = Partial<BoundaryRules>
 
 /**
  * @internal An error boundary with its own rules. `@pyreon/router`'s
@@ -180,18 +182,13 @@ export interface ErrorBoundaryOptions {
  * `errorComponent` boundary takes what `<ErrorBoundary>` takes and answers 500.
  */
 export function createErrorBoundary(options: ErrorBoundaryOptions): (props: ErrorBoundaryProps) => VNodeChild {
-  const accepts = options.accepts ?? takesError
-  const status = options.status
-  const Boundary = (props: ErrorBoundaryProps): VNodeChild => boundary(props, accepts, status)
+  const rules: BoundaryRules = { accepts: takesError, ...options }
+  const Boundary = (props: ErrorBoundaryProps): VNodeChild => boundary(props, rules)
 
   return nativeCompat(Boundary)
 }
 
-function boundary(
-  props: ErrorBoundaryProps,
-  accepts: (err: unknown) => boolean,
-  status: number | undefined = undefined,
-): VNodeChild {
+function boundary(props: ErrorBoundaryProps, rules: BoundaryRules): VNodeChild {
   if (process.env.NODE_ENV !== 'production' && typeof props.fallback !== 'function') {
     // oxlint-disable-next-line no-console
     console.warn(
@@ -208,25 +205,18 @@ function boundary(
   // take, goes there.
   const outer = useContext(ErrorBoundaryContext)
 
-  const show = (err: unknown, shown: unknown): boolean => {
-    if (error.peek() !== null || !accepts(err)) return false
-    // Synchronous signal write. In a browser the handler fires from inside
+  const handler = (err: unknown): boolean => {
+    if (error.peek() !== null || !rules.accepts(err)) return outer ? outer(err) : false
+    // Synchronous signal write. The handler fires from inside
     // mountComponent's catch, itself inside the boundary's own mountReactive
     // effect run (the run that mounted the throwing child), or later from a
     // rejected promise. The two-tier flush handles both: the write enqueues
     // the boundary's run, and that run swaps to the fallback subtree.
-    error.set(shown)
-
-    return true
-  }
-  const take = (err: unknown, shown: unknown): boolean => {
-    if (!show(err, shown)) return false
+    error.set(err)
     reportError({ component: 'ErrorBoundary', phase: 'render', error: err, timestamp: Date.now() })
 
     return true
   }
-
-  const handler = (err: unknown): boolean => take(err, err) || (outer ? outer(err) : false)
 
   // Provided before the children are built, so every descendant (and nothing
   // else: not a sibling, not a later-mounted unrelated subtree) resolves this
@@ -257,23 +247,9 @@ function boundary(
       throw childErr
     }
   }
-  const ssr: ErrorBoundaryRender = {
-    take: show,
-    status,
-    restore: (data) => {
-      const shown = readServerFallback(data)
-      if (shown === null) return false
-      error.set(shown)
-      return true
-    },
-    children: () => {
-      const ch = props.children
-      return typeof ch === 'function' ? (ch as () => VNodeChild)() : ch
-    },
-    fallback: () => props.fallback(error.peek(), reset),
-  }
+  ;(render as { [ERROR_BOUNDARY_RENDER]?: ErrorBoundaryRender })[ERROR_BOUNDARY_RENDER] = { props, error, rules }
 
-  return Object.assign(render, { [ERROR_BOUNDARY_RENDER]: ssr })
+  return render
 }
 
 // Mark as native so compat-mode jsx() runtimes (react/preact/vue/solid-compat)

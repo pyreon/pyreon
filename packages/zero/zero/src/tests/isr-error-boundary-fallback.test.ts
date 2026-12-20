@@ -138,4 +138,26 @@ describe('ISR (stream) does not store a page whose fallback showed after its hea
     expect(second.headers.get('x-isr-cache')).not.toBe('HIT')
     expect(await second.text()).toContain('late ok')
   })
+
+  it('a component that fails after its boundary released a flush batch leaves a hole: answered, not stored', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    let fail = true
+    const Late: ComponentFn = () => {
+      if (fail) throw new Error('late component failed')
+      return h('p', { id: 'late' }, 'late ok')
+    }
+    const BigPage: ComponentFn = () =>
+      h('main', null, ...Array.from({ length: 400 }, (_, i) => h('p', null, `row ${i} ${'x'.repeat(240)}`)), h(Late, null))
+    const handler = createServer({
+      routes: [{ path: '/', component: BigPage, errorComponent: RouteErrorPage }],
+      config: { mode: 'isr', isr: { revalidate: 60 }, ssr: { mode: 'stream' } },
+    })
+    const first = await handler(get())
+    expect(first.status).toBe(200)
+    expect(await first.text()).toContain('<!--pyreon-error-->')
+    fail = false
+    const second = await handler(get())
+    expect(second.headers.get('x-isr-cache')).not.toBe('HIT')
+    expect(await second.text()).toContain('late ok')
+  })
 })

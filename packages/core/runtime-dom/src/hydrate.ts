@@ -761,7 +761,7 @@ function bindOwnedText(child: () => VNodeChild, text: Text, parentNode: Node): C
 }
 
 /** `ERROR_BOUNDARY_RENDER` (`@pyreon/core`): the realm-shared key, so mount-only bundles carry no import of it. */
-const EB_RENDER: unique symbol = Symbol.for('pyreon.errorBoundaryRender') as never
+const EB_RENDER: unique symbol = Symbol.for('pyreon.eb') as never
 
 /**
  * An `<ErrorBoundary>` whose server render failed: the server rendered its
@@ -773,7 +773,11 @@ const EB_RENDER: unique symbol = Symbol.for('pyreon.errorBoundaryRender') as nev
  */
 function adoptServerFallback(boundary: ErrorBoundaryRender, open: ChildNode | null): void {
   const marker = open?.nodeType === 8 && (open as Comment).data === '$' ? open.nextSibling : null
-  if (marker?.nodeType === 8 && boundary.restore((marker as Comment).data)) marker.remove()
+  if (marker?.nodeType !== 8) return
+  const shown = boundary.rules.read?.((marker as Comment).data)
+  if (shown == null) return
+  boundary.error.set(shown)
+  marker.remove()
 }
 
 /** Hydrate a reactive accessor (function child). */

@@ -13,7 +13,7 @@ import {
   useContext,
 } from '@pyreon/core'
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
-import { createErrorBoundary } from '@pyreon/core/internal'
+import { createErrorBoundary, _readServerFallback } from '@pyreon/core/internal'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderToStream, renderToString, runWithRequestContext } from '../index'
 import { _openHandlerScope, _requestShowedFallback } from '../internal'
@@ -150,7 +150,13 @@ describe('<ErrorBoundary> in renderToString', () => {
     const html = await renderToString(
       h(NotFoundCatch, { fallback: () => h('p', null, '404') }, h(ErrorBoundary, { fallback }, h(NotFound, null))) as never,
     )
-    expect(html).toBe('<!--$--><!--pyreon-eb:Error:Not%20Found--><p>404</p><!--/$-->')
+    // It has no `read` (NotFoundBoundary's shape), so no marker: hydration
+    // renders its fallback again from the children's throw.
+    expect(html).toBe('<!--$--><p>404</p><!--/$-->')
+    // One that adopts (a route's error page) gets the marker.
+    const Adopting = createErrorBoundary({ accepts: (e) => e === notFoundErr, read: _readServerFallback })
+    const adopted = await renderToString(h(Adopting, { fallback: () => h('p', null, '404') }, h(NotFound, null)) as never)
+    expect(adopted).toBe('<!--$--><!--pyreon-eb:Error:Not%20Found--><p>404</p><!--/$-->')
   })
 
   it('pops the context frames a throwing subtree left, so siblings after it read their own context', async () => {

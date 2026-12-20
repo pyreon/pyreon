@@ -18,6 +18,7 @@ export { _childText, _isStructuralChild, _isVNodeLike } from './child-text'
 export { _runHooked, _takeHooks, dispatchToErrorBoundary, propagateError, runWithHooks } from './component'
 export {
   _isFlowControl,
+  _readServerFallback,
   _serverFallback,
   createErrorBoundary,
   ERROR_BOUNDARY_RENDER,

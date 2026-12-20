@@ -12,7 +12,7 @@ import {
   splitProps,
   useContext,
 } from '@pyreon/core'
-import { createErrorBoundary } from '@pyreon/core/internal'
+import { _readServerFallback, createErrorBoundary } from '@pyreon/core/internal'
 import { computed, isClient, signal } from '@pyreon/reactivity'
 import { announceRouteChange } from './announcer'
 import { createLoaderDataCell, LoaderDataContext, type LoaderDataCell, prefetchChain } from './loader'
@@ -887,7 +887,7 @@ function renderWithLoader(
  * the route's error page, so a server answer showing it is a 500 (string mode,
  * and stream mode while the headers are unsent), as when nothing caught it.
  */
-const RouteErrorBoundary = /* @__PURE__ */ createErrorBoundary({ status: 500 })
+const RouteErrorBoundary = /* @__PURE__ */ createErrorBoundary({ status: 500, read: _readServerFallback })
 
 /** The error page's props: the LIVE route props (descriptors, not a spread snapshot), `error` and `reset`. */
 function withError(

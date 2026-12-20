@@ -380,7 +380,7 @@ describe('prerender — a page that showed a boundary fallback is not written', 
         const result = await prerender({ handler: createHandler({ App, routes, mode }), paths: ['/', '/fine'], outDir })
         expect(result.pages).toBe(1)
         expect(result.errors.map((e) => e.path)).toEqual(['/'])
-        expect(String((result.errors[0]!.error as Error).message)).toContain('<ErrorBoundary> rendered its fallback')
+        expect(String((result.errors[0]!.error as Error).message)).toContain('was not prerendered: a component threw')
         expect(existsSync(`${outDir}/index.html`)).toBe(false)
         expect(existsSync(`${outDir}/fine/index.html`)).toBe(true)
       } finally {
@@ -388,4 +388,52 @@ describe('prerender — a page that showed a boundary fallback is not written', 
       }
     })
   }
+})
+
+// #5205 review: a component that fails after its boundary was released (the
+// boundary held a flush batch) leaves a hole in a page whose headers went
+// out. That page is not the page either: `prerender()` does not write it, and
+// the request's mark says so (`_requestShowedFallback`, which ISR reads).
+describe('stream — a failure after the boundary released its children is never kept', () => {
+  const Late: ComponentFn = () => {
+    throw new Error('late failure')
+  }
+  const Page: ComponentFn = () =>
+    h('main', null, ...Array.from({ length: 400 }, (_, i) => h('p', null, `row ${i} ${'x'.repeat(240)}`)), h(Late, null))
+  const ErrorPage: ComponentFn = () => h('p', null, 'route error page')
+  const Fine: ComponentFn = () => h('h1', null, 'fine')
+  const App: ComponentFn = () => h(RouterView, null)
+  const routes = [
+    { path: '/', component: Page, errorComponent: ErrorPage },
+    { path: '/fine', component: Fine },
+  ]
+  let errorSpy: ReturnType<typeof vi.spyOn>
+  beforeEach(() => {
+    errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+  afterEach(() => errorSpy.mockRestore())
+
+  test('the page streams with a hole (200), as on main', async () => {
+    const res = await createHandler({ App, routes, mode: 'stream' })(new Request('http://localhost/'))
+    const html = await res.text()
+    expect(res.status).toBe(200)
+    expect(html).toContain('<!--pyreon-error-->')
+    expect(html).not.toContain('route error page')
+  })
+
+  test('prerender() records it and writes no file', async () => {
+    const { existsSync } = await import('node:fs')
+    const { rm } = await import('node:fs/promises')
+    const { prerender } = await import('../ssg')
+    const outDir = `/tmp/pyreon-ssg-late-hole-${Date.now()}`
+    try {
+      const result = await prerender({ handler: createHandler({ App, routes, mode: 'stream' }), paths: ['/', '/fine'], outDir })
+      expect(result.errors.map((e) => e.path)).toEqual(['/'])
+      expect(result.pages).toBe(1)
+      expect(existsSync(`${outDir}/index.html`)).toBe(false)
+      expect(existsSync(`${outDir}/fine/index.html`)).toBe(true)
+    } finally {
+      await rm(outDir, { recursive: true, force: true })
+    }
+  })
 })

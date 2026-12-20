@@ -442,7 +442,7 @@ async function untilInDocument(frame: BufferFrame | undefined): Promise<void> {
  */
 interface VisitorMark {
   perVisitor: boolean
-  /** An `<ErrorBoundary>` rendered its fallback in a render of this request (see `_requestShowedFallback`). */
+  /** An `<ErrorBoundary>` rendered its fallback, or the stream left a failing component out, in a render of this request (see `_requestShowedFallback`): the page is not the page. */
   showedFallback: boolean
   /**
    * The status each boundary that showed its fallback asks for (a route's
@@ -1951,6 +1951,8 @@ class BoundaryAttempt {
   private readonly outer = this.req?.position
   private readonly slot = this.req === undefined ? undefined : takePosition(this.req)
   private readonly content: PositionScope = { dead: false, fallback: false, parent: this.outer?.scope }
+  /** What the boundary's fallback receives once it took the children's error (`fail`). */
+  shown: unknown = undefined
 
   constructor() {
     this.enter(0, this.content)
@@ -1977,16 +1979,19 @@ class BoundaryAttempt {
     this.content.dead = true
     this.leave()
     const { shown, marker } = _serverFallback(err)
-    if (!boundary.take(err, shown)) throw err
+    if (!boundary.rules.accepts(err)) throw err
+    this.shown = shown
     const mark = this.req?.mark
     if (mark !== undefined) {
       mark.showedFallback = true
-      if (boundary.status !== undefined) (mark.statuses ??= []).push({ status: boundary.status, scope: this.outer?.scope })
+      if (boundary.rules.status !== undefined) (mark.statuses ??= []).push({ status: boundary.rules.status, scope: this.outer?.scope })
     }
     reportCaught(mark, err)
     this.enter(1, this.outer?.scope)
 
-    return `<!--$--><!--${marker}-->`
+    // A boundary that does not adopt a server fallback gets no marker: it
+    // renders its fallback again from the children's throw when it hydrates.
+    return boundary.rules.read ? `<!--$--><!--${marker}-->` : '<!--$-->'
   }
 }
 
@@ -2023,6 +2028,9 @@ function firstReport(mark: VisitorMark | undefined, err: unknown): boolean {
  */
 function reportStreamContained(err: unknown, component: string): void {
   const mark = _contextAls.getStore()?.mark
+  // The page has a hole where the component failed: like a page that showed a
+  // fallback it is not the page, so ISR, SSG and `prerender()` never keep it.
+  if (mark !== undefined) mark.showedFallback = true
   // A `redirect()` / `notFound()` the stream could no longer answer is flow
   // control, not a failure (the dev log above still names it).
   if (!_isFlowControl(err) && firstReport(mark, err)) reportContained(mark, err, component)
@@ -2032,6 +2040,19 @@ function reportContained(mark: VisitorMark | undefined, err: unknown, component:
   reportError({ component, phase: 'render', error: err, timestamp: Date.now() })
   mark?.onCaught?.(err)
 }
+
+/** A boundary's children, unguarded: a throw reaches the renderer. */
+function boundaryChildren(boundary: ErrorBoundaryRender): VNodeChild {
+  const ch = boundary.props.children
+  return typeof ch === 'function' ? (ch as () => VNodeChild)() : ch
+}
+
+/** A boundary's fallback for the error it took (`attempt.shown`). A server render runs no effects, so its `reset` does nothing. */
+function boundaryFallback(boundary: ErrorBoundaryRender, attempt: BoundaryAttempt): VNodeChild {
+  return boundary.props.fallback(attempt.shown, noopReset)
+}
+
+function noopReset(): void {}
 
 /** String mode: the children, or the fallback when they throw an error the boundary takes. */
 function renderErrorBoundary(boundary: ErrorBoundaryRender): MaybeAsync {
@@ -2048,7 +2069,7 @@ function renderErrorBoundary(boundary: ErrorBoundaryRender): MaybeAsync {
     const open = attempt.fail(boundary, err)
     let r: MaybeAsync
     try {
-      r = renderNode(boundary.fallback())
+      r = renderNode(boundaryFallback(boundary, attempt))
     } catch (fallbackErr) {
       return failed(fallbackErr)
     }
@@ -2057,7 +2078,7 @@ function renderErrorBoundary(boundary: ErrorBoundaryRender): MaybeAsync {
   }
   let r: MaybeAsync
   try {
-    r = renderNode(boundary.children())
+    r = renderNode(boundaryChildren(boundary))
   } catch (err) {
     return recover(err)
   }
@@ -2113,7 +2134,7 @@ async function streamErrorBoundary(boundary: ErrorBoundaryRender, enqueue: (s: s
   let open: string
   try {
     await _catchAls.run(scope, () =>
-      _bufferFrameAls.run(frame, () => streamNode(boundary.children(), (chunk) => write(chunk))),
+      _bufferFrameAls.run(frame, () => streamNode(boundaryChildren(boundary), (chunk) => write(chunk))),
     )
     unhold()
     attempt.leave()
@@ -2132,7 +2153,7 @@ async function streamErrorBoundary(boundary: ErrorBoundaryRender, enqueue: (s: s
   }
   try {
     enqueue(open)
-    await streamNode(boundary.fallback(), enqueue)
+    await streamNode(boundaryFallback(boundary, attempt), enqueue)
     enqueue('<!--/$-->')
   } finally {
     attempt.leave()
