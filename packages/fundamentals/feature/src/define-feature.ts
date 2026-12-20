@@ -75,31 +75,24 @@ function createFetcher<TValues extends Record<string, unknown>>(rest: RestOption
     path: string,
     options: RequestOptions & { displayUrl: string },
   ): Promise<T> {
-    const { displayUrl, ...requestOptions } = options
+    const { displayUrl: url, ...requestOptions } = options
     const res = await client.request(method, path, requestOptions)
+    const { status } = res
 
-    if (!res.ok) throw await responseError(res, method, displayUrl)
+    if (!res.ok) {
+      // An unreadable body is `undefined`, never an error of its own.
+      const body: unknown = await res.raw.json().catch(() => {})
+      if (mapError) throw mapError({ status, body, method, url, headers: res.headers })
+      const { message, errors } = (body ?? {}) as { message?: unknown; errors?: unknown }
+      throw Object.assign(
+        new Error(message ? String(message) : `${method} ${url} failed: ${status}`),
+        errors ? { status, errors } : { status },
+      )
+    }
 
-    if (res.status === 204) return undefined as T
+    if (status === 204) return undefined as T
 
     return res.raw.json() as Promise<T>
-  }
-
-  async function responseError(
-    res: { status: number; headers: Headers; raw: Response },
-    method: FeatureErrorResponse['method'],
-    url: string,
-  ): Promise<Error> {
-    const { status } = res
-    // An unreadable body is `undefined`, never an error of its own.
-    const body: unknown = await res.raw.json().catch(() => undefined)
-    if (mapError) return mapError({ status, body, method, url, headers: res.headers })
-    const { message, errors } = (body ?? {}) as { message?: unknown; errors?: unknown }
-
-    return Object.assign(
-      new Error(message ? String(message) : `${method} ${url} failed: ${status}`),
-      errors ? { status, errors } : { status },
-    )
   }
 
   return {
@@ -265,11 +258,11 @@ export function defineFeature<TValues extends Record<string, unknown>>(
   // Every key starts `[...keyScope, name]`. The scope is read each time a key
   // is built: inside a query's options function an accessor scope is tracked,
   // so a change re-keys the query.
-  const { keyScope } = config
+  const { keyScope = [] } = config
   const featureKey = (...rest: unknown[]): QueryKey => {
     const scope = typeof keyScope === 'function' ? keyScope() : keyScope
 
-    return [...(scope ?? []), name, ...rest] as QueryKey
+    return [...scope, name, ...rest] as QueryKey
   }
   const queryKey = (suffix?: string | number): QueryKey => (suffix !== undefined ? featureKey(suffix) : featureKey())
 
@@ -391,9 +384,10 @@ export function defineFeature<TValues extends Record<string, unknown>>(
           }
         },
         onSuccess: (_data, _variables, context) => {
-          // `key` is `[...scope, name, id]`: without the id it is the list root.
+          // `key` is `[...scope, name, id]`: without the id it is the feature's
+          // root, and invalidation matches by prefix, so the list, the search
+          // and this item's own query are all refetched.
           client.invalidateQueries({ queryKey: context.key.slice(0, -1) })
-          client.invalidateQueries({ queryKey: context.key })
         },
       }) as ReturnType<Feature<TValues>['useUpdate']>
     },
@@ -455,10 +449,10 @@ export function defineFeature<TValues extends Record<string, unknown>>(
               // Invalidate the list AND the per-id query — mirrors
               // useUpdate()'s mutation behaviour so any list/detail
               // view auto-refetches after the form's submit succeeds.
+              // The feature root matches the item's key by prefix too.
               client.invalidateQueries({
                 queryKey: featureKey(),
               })
-              client.invalidateQueries({ queryKey: featureKey(options.id) })
             } else {
               result = await http.create<TValues>(api, values)
               // Invalidate the list query — without this, the list view
