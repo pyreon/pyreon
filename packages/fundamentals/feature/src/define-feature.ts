@@ -266,12 +266,12 @@ export function defineFeature<TValues extends Record<string, unknown>>(
   // a key is built: inside a query's options function an accessor prefix is
   // tracked, so a change re-keys the query.
   const { queryKeyPrefix } = config
-  const key = (...rest: unknown[]): QueryKey => {
+  const featureKey = (...rest: unknown[]): QueryKey => {
     const prefix = typeof queryKeyPrefix === 'function' ? queryKeyPrefix() : queryKeyPrefix
 
     return [...(prefix ?? []), name, ...rest] as QueryKey
   }
-  const queryKey = (suffix?: string | number): QueryKey => (suffix !== undefined ? key(suffix) : key())
+  const queryKey = (suffix?: string | number): QueryKey => (suffix !== undefined ? featureKey(suffix) : featureKey())
 
   return {
     name,
@@ -301,7 +301,7 @@ export function defineFeature<TValues extends Record<string, unknown>>(
         }
 
         return {
-          queryKey: key('list', params),
+          queryKey: featureKey('list', params),
           // `{ signal }` is TanStack's per-fetch AbortSignal. Forwarding it
           // is what makes cancellation work at all; dropping it (as this
           // did until now) leaves an unmounted component fetching.
@@ -325,7 +325,7 @@ export function defineFeature<TValues extends Record<string, unknown>>(
       return _useQuery(() => {
         const current = typeof id === 'function' ? id() : id
         return {
-          queryKey: key(current),
+          queryKey: featureKey(current),
           queryFn: ({ signal: abortSignal }) =>
             http.getById<TValues>(api, current as string | number, abortSignal),
           enabled: current !== undefined && current !== null,
@@ -335,7 +335,7 @@ export function defineFeature<TValues extends Record<string, unknown>>(
 
     useSearch(searchTerm, options?: ListOptions) {
       return _useQuery(() => ({
-        queryKey: key('search', searchTerm()),
+        queryKey: featureKey('search', searchTerm()),
         queryFn: ({ signal: abortSignal }) =>
           http.list<TValues>(api, { ...options?.params, q: searchTerm() }, abortSignal),
         enabled: searchTerm().length > 0,
@@ -351,7 +351,7 @@ export function defineFeature<TValues extends Record<string, unknown>>(
         mutationFn: (data: Partial<TValues>) => http.create<TValues>(api, data),
         onSuccess: () => {
           client.invalidateQueries({
-            queryKey: key(),
+            queryKey: featureKey(),
           })
         },
       })
@@ -363,9 +363,9 @@ export function defineFeature<TValues extends Record<string, unknown>>(
       return _useMutation<TValues, unknown, TVariables, { previous?: unknown }>({
         mutationFn: ({ id, data }: TVariables) => http.update<TValues>(api, id, data),
         onMutate: async (variables) => {
-          await client.cancelQueries({ queryKey: key(variables.id) })
-          const previous = client.getQueryData(key(variables.id))
-          client.setQueryData(key(variables.id), (old: unknown) => {
+          await client.cancelQueries({ queryKey: featureKey(variables.id) })
+          const previous = client.getQueryData(featureKey(variables.id))
+          client.setQueryData(featureKey(variables.id), (old: unknown) => {
             if (old && typeof old === 'object') {
               return { ...old, ...variables.data }
             }
@@ -380,20 +380,20 @@ export function defineFeature<TValues extends Record<string, unknown>>(
              i.e. before the optimistic write; there is nothing to undo then. */
           if (!context) return
           if (context.previous !== undefined) {
-            client.setQueryData(key(variables.id), context.previous)
+            client.setQueryData(featureKey(variables.id), context.previous)
           } else {
             // Nothing was cached before the optimistic write, so there is no
             // snapshot to restore — the optimistic PARTIAL object (just the
             // changed fields) must go, or every `useById(id)` reader sees a
             // half-record that the server rejected.
-            client.removeQueries({ queryKey: key(variables.id), exact: true })
+            client.removeQueries({ queryKey: featureKey(variables.id), exact: true })
           }
         },
         onSuccess: (_data, variables) => {
           client.invalidateQueries({
-            queryKey: key(),
+            queryKey: featureKey(),
           })
-          client.invalidateQueries({ queryKey: key(variables.id) })
+          client.invalidateQueries({ queryKey: featureKey(variables.id) })
         },
       }) as ReturnType<Feature<TValues>['useUpdate']>
     },
@@ -404,7 +404,7 @@ export function defineFeature<TValues extends Record<string, unknown>>(
         mutationFn: (id: string | number) => http.delete(api, id),
         onSuccess: () => {
           client.invalidateQueries({
-            queryKey: key(),
+            queryKey: featureKey(),
           })
         },
       })
@@ -456,9 +456,9 @@ export function defineFeature<TValues extends Record<string, unknown>>(
               // useUpdate()'s mutation behaviour so any list/detail
               // view auto-refetches after the form's submit succeeds.
               client.invalidateQueries({
-                queryKey: key(),
+                queryKey: featureKey(),
               })
-              client.invalidateQueries({ queryKey: key(options.id) })
+              client.invalidateQueries({ queryKey: featureKey(options.id) })
             } else {
               result = await http.create<TValues>(api, values)
               // Invalidate the list query — without this, the list view
@@ -467,7 +467,7 @@ export function defineFeature<TValues extends Record<string, unknown>>(
               // Mirrors useCreate()'s mutation onSuccess behaviour so
               // feature.useForm has parity with feature.useCreate.
               client.invalidateQueries({
-                queryKey: key(),
+                queryKey: featureKey(),
               })
             }
             options?.onSuccess?.(result)
@@ -502,7 +502,7 @@ export function defineFeature<TValues extends Record<string, unknown>>(
         // load surfaces promptly instead of after three silent retries.
         client
           .fetchQuery({
-            queryKey: key(id),
+            queryKey: featureKey(id),
             queryFn: ({ signal: abortSignal }) => http.getById<TValues>(api, id, abortSignal),
           })
           .then(
