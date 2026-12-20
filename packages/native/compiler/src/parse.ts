@@ -3577,11 +3577,13 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
       : ''
   const VIEW_RETURN_TYPES = /^(VNodeChild|JSX\.Element|Element|ReactNode|VNode|void|null)$/
   const hasNonViewReturnAnnotation = annoText !== '' && !VIEW_RETURN_TYPES.test(annoText.trim())
-  // A camelCase function with no JSX anywhere cannot render anything either (JSX resolves a lowercase tag to a DOM
-  // element), so its `return null` is a value, not "render nothing": it goes to the helper path, which types it or asks
-  // for an annotation (#5152). Before, `function maybe(n: number) { if (n > 1) return null; return undefined }` became
-  // a view whose `if` was dropped.
-  const camelCaseWithoutJsx = /^[a-z]/.test(name) && !astContainsJsx(fn.body)
+  // A camelCase function with no JSX anywhere and no return annotation, whose body does more than `return null`,
+  // cannot be rendering nothing on purpose: its `return null` is a value, so it goes to the helper path, which types it
+  // or asks for an annotation (#5152). Before, `function maybe(n: number) { if (n > 1) return null; return undefined }`
+  // became a view whose `if` was dropped. A body that is only `return null`, or a view annotation (`VNodeChild`), keeps
+  // the empty view: nothing is dropped, and the annotation says what it is.
+  const bodyStatements = (fn.body as { body?: unknown[] } | undefined)?.body?.length ?? 0
+  const camelCaseWithoutJsx = annoText === '' && bodyStatements > 1 && /^[a-z]/.test(name) && !astContainsJsx(fn.body)
   const returnsNothing =
     !hasNonViewReturnAnnotation &&
     !camelCaseWithoutJsx &&

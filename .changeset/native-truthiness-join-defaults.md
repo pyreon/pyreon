@@ -21,4 +21,4 @@ A destructured prop default that is a ternary, a logical or an arrow keeps its g
 
 A helper that reads or writes a module-scope signal and returns its value (`function tick() { count.set(count() + 1); return count() }`) is typed through the signal and emitted. Before, it was dropped as un-inferable, and every handler naming it failed to build (#5151).
 
-A camelCase function with no JSX anywhere and only `null` / `undefined` returns is a helper, not a component that renders nothing. It is now named by the helper path's "add a return-type annotation" warning, instead of becoming a view whose `if` was dropped (#5152).
+A camelCase function with no JSX anywhere, no return annotation, and a body that does more than `return null`, whose returns are all `null` / `undefined`, is a helper, not a component that renders nothing. It is now named by the helper path's "add a return-type annotation" warning, instead of becoming a view whose `if` was dropped (#5152).
