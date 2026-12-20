@@ -364,10 +364,9 @@ export function defineFeature<TValues extends Record<string, unknown>>(
       // its context: an accessor `keyScope` (the current tenant) may change
       // while the request is in flight, and the rollback and invalidation must
       // touch the cache the optimistic write went to, not the new scope's.
-      return _useMutation<TValues, unknown, TVariables, { previous?: unknown; list: QueryKey; key: QueryKey }>({
+      return _useMutation<TValues, unknown, TVariables, { previous?: unknown; key: QueryKey }>({
         mutationFn: ({ id, data }: TVariables) => http.update<TValues>(api, id, data),
         onMutate: async (variables) => {
-          const list = featureKey()
           const key = featureKey(variables.id)
           await client.cancelQueries({ queryKey: key })
           const previous = client.getQueryData(key)
@@ -375,7 +374,7 @@ export function defineFeature<TValues extends Record<string, unknown>>(
             old && typeof old === 'object' ? { ...old, ...variables.data } : variables.data,
           )
 
-          return { previous, list, key }
+          return { previous, key }
         },
         onError: (_err, _variables, context) => {
           /* v8 ignore next — context is undefined only when onMutate itself threw,
@@ -392,7 +391,8 @@ export function defineFeature<TValues extends Record<string, unknown>>(
           }
         },
         onSuccess: (_data, _variables, context) => {
-          client.invalidateQueries({ queryKey: context.list })
+          // `key` is `[...scope, name, id]`: without the id it is the list root.
+          client.invalidateQueries({ queryKey: context.key.slice(0, -1) })
           client.invalidateQueries({ queryKey: context.key })
         },
       }) as ReturnType<Feature<TValues>['useUpdate']>
