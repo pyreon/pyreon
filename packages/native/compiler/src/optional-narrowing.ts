@@ -598,6 +598,22 @@ export function splitAbsenceGuards(stmts: StatementIR[]): void {
  * `A && (B && R)` (the same value and order), so every operand narrows what follows it. Null when no operand narrows
  * an optional the right side reads.
  */
+/**
+ * The value is bound once at the test. A call or a write before a read may change it, which the web would see (named
+ * through `stale`), and a closure that reads it runs later, after writes the binding would not see. Either declines
+ * the narrowing, which leaves main's form.
+ */
+function bindingWouldGoStale(read: ExprIR, subject: ExprIR, ctx: InferenceCtx, stale?: (warning: string) => void): boolean {
+  const writer = possibleWriter(read, subject, ctx)
+  if (writer !== undefined) {
+    stale?.(staleNarrowingWarning(describeSubject(subject), writer))
+
+    return true
+  }
+
+  return closureReadsSubject(read, subject)
+}
+
 export function narrowingLogical(
   e: ExprIR,
   ctx: InferenceCtx,
@@ -624,15 +640,7 @@ export function narrowingLogical(
   if (read === null) return null
   const booleanLeft = left.kind === 'comparison' || (left.kind === 'unary' && left.op === '!')
   if (!booleanLeft && !condition) return null
-  // The value is bound once at the test; a call or a write before the read may change it, which the web would see.
-  const writer = possibleWriter(read, n.subject, ctx)
-  if (writer !== undefined) {
-    stale?.(staleNarrowingWarning(describeSubject(n.subject), writer))
-
-    return null
-  }
-  // A closure that reads it runs later, after writes the binding would not see: not narrowed (what main emits).
-  if (closureReadsSubject(read, n.subject)) return null
+  if (bindingWouldGoStale(read, n.subject, ctx, stale)) return null
   const right = narrowingLogical(read, ctx, propsParamName, condition, stale) ?? read
 
   return x.op === '&&'

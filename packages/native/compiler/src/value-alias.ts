@@ -173,10 +173,7 @@ export function aliasedValueLocalWarnings(stmts: readonly StatementIR[], outer: 
     const key = w.root ?? w.display
     // Written while a loop or a callback run during the call walks it: its own failure, named on its own.
     const walked = reads.find((r) => r.onlyLoop !== undefined && w.loops.includes(r.onlyLoop) && w.containers.some((c) => holds(r.path, c)))
-    if (!proven && walked !== undefined && w.call !== undefined) {
-      walkedWriteCalls.add(w.call)
-      for (const l of inPlaceLocals.get(w.call) ?? []) walkedWriteLets.add(l)
-    }
+    if (!proven && walked !== undefined) keepCopyingForm(w.call)
     if (!proven && walked !== undefined) out.set(key, iteratedWriteWarning(w.display, walked.path.replace(/#\d+/g, '').replace(/\[\]/g, '[…]')))
     else if (!proven && !out.has(key)) out.set(key, aliasedValueLocalWarning(w.display))
   }
@@ -201,6 +198,13 @@ export function aliasedValueLocalWarning(write: string): string {
     `VALUE on iOS, so a copy taken earlier keeps the old value (Kotlin's data class is shared, as on the web). Build ` +
     `the value in a fresh literal local and write it before handing it on, or build the final value in one literal.`
   )
+}
+
+/** A write to an array while it is walked keeps the copying form on both targets (and its `let` a Kotlin `listOf`). */
+function keepCopyingForm(call: ExprIR | undefined): void {
+  if (call === undefined) return
+  walkedWriteCalls.add(call)
+  for (const l of inPlaceLocals.get(call) ?? []) walkedWriteLets.add(l)
 }
 
 /** Array methods and constructors whose result is a NEW array (its elements are not proven fresh). */

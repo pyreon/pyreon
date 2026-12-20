@@ -138,6 +138,9 @@ export function inPlaceGate(
   const { e, prop, recvKind } = c
   if (e.callee.kind !== 'member' || !IN_PLACE_METHODS.has(prop)) return 'skip'
   if (recvKind !== undefined && recvKind !== 'array') return 'skip'
+  // An array a loop or callback walks keeps the copying form, named by the ownership pass: changed in place, Swift
+  // would walk a copy taken before the walk and Kotlin's list would throw ConcurrentModificationException.
+  if (walkedWriteCalls.has(e)) return 'skip'
   if (e.callee.optional === true || e.optional === true) {
     const named = prop === 'reverse' || prop === 'sort' || prop === 'fill'
 

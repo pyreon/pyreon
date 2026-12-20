@@ -307,7 +307,6 @@ import {
   markForEachBodyDiscarded,
   receiverRootName,
   sortComparator,
-  walkedWriteCalls,
 } from './in-place-methods'
 import type { InPlaceCall, InPlaceForm } from './in-place-methods'
 import { describeAccess } from './value-alias'
@@ -1345,9 +1344,6 @@ function emitSwiftInPlace(c: InPlaceCall): string | undefined {
   if (e.callee.kind !== 'member') return undefined
   const receiver = e.callee.object
   const discarded = _discardedSwift.has(e) || discardedCalls.has(e)
-  // An array a loop or callback walks keeps the copying form (named by the ownership pass): Swift walks a copy, so an
-  // in-place change would not be seen by the walk as it is on the web.
-  if (walkedWriteCalls.has(e)) return undefined
   const gate = inPlaceGate(c, 'Swift', describeAccess, swiftLetIsVar)
   if (gate === 'copy') warnSwiftCopiedReceiver(e, discarded)
   else if (gate !== 'go' && gate !== 'skip' && gate !== '' && !_emitWarnings.includes(gate)) _emitWarnings.push(gate)

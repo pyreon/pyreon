@@ -298,7 +298,6 @@ import {
   pushValueWarning,
   reassignedLists,
   receiverRootName,
-  walkedWriteCalls,
   walkedWriteLets,
   sortComparator,
 } from './in-place-methods'
@@ -12160,9 +12159,6 @@ function emitKotlinInPlace(c: InPlaceCall): string | undefined {
   // A list local changes through its own methods (a `MutableList`); a field chain is assigned the changed list, on
   // a local holding the data class (`kotlinFieldInPlace`).
   const direct = unparenExpr(receiver).kind === 'identifier'
-  // An array a loop or callback walks keeps the copying form (named by the ownership pass): changed in place, Kotlin's
-  // list throws ConcurrentModificationException.
-  if (walkedWriteCalls.has(e)) return undefined
   const gate = inPlaceGate(c, 'Kotlin', describeAccess, direct ? kotlinLetIsMutableList : () => true)
   if (gate === 'copy') warnKotlinCopiedReceiver(e, discarded)
   else if (gate !== 'go' && gate !== 'skip' && gate !== '' && !_emitWarnings.includes(gate)) _emitWarnings.push(gate)
