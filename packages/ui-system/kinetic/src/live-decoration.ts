@@ -1,9 +1,9 @@
 import type { ClassValue } from '@pyreon/core'
-import { cx, normalizeStyleValue, toKebabCase } from '@pyreon/core'
+import { cx } from '@pyreon/core'
 import { effect } from '@pyreon/reactivity'
 import { isDynamicProp, readLiveValue } from './live-prop'
 import type { CSSProperties } from './types'
-import { consumerRef, mergeRefs, mergeStyles } from './utils'
+import { consumerRef, mergeRefs, mergeStyles, styleText } from './utils'
 
 /**
  * The user's `class` / `style` where kinetic merges its own into them (#5197).
@@ -33,66 +33,52 @@ export const decorationClass = (holder: object): ClassValue =>
 export const decorationStyle = (holder: object): CSSProperties | string | undefined =>
   readLiveValue<CSSProperties | string>(holder, 'style')
 
-const resolve = (holder: object, key: DecorationKey): unknown => {
-  const value = (holder as Record<string, unknown>)[key]
-
-  return typeof value === 'function' ? (value as () => unknown)() : value
-}
-
-const classTokens = (value: unknown): Set<string> =>
-  new Set(cx(value as ClassValue).split(/\s+/).filter(Boolean))
-
-/** `;` that is not inside parentheses (`url(a;b)`), for splitting CSS text. */
-const DECLARATION_SPLIT = /;(?![^(]*\))/
-
-/** A style object or CSS text as `property → value`, the way the renderer writes it. */
-const styleDeclarations = (value: unknown): Map<string, string> => {
+/**
+ * The user's value as entries the diff compares: class tokens (`token → ''`),
+ * or style declarations as the browser parses them (`property → value`, the
+ * way it reads back what the renderer wrote). A detached scratch declaration
+ * does the CSS-text parsing, `url(a;b)` and shorthands included.
+ */
+const entries = (key: DecorationKey, value: unknown): Map<string, string> => {
   const out = new Map<string, string>()
-  if (typeof value === 'string') {
-    for (const part of value.split(DECLARATION_SPLIT)) {
-      const colon = part.indexOf(':')
-      if (colon < 0) continue
-      const name = part.slice(0, colon).trim()
-      const text = part.slice(colon + 1).trim()
-      if (name && text) out.set(name, text)
-    }
+  if (key === 'class') {
+    for (const token of cx(value as ClassValue).split(/\s+/)) if (token) out.set(token, '')
 
     return out
   }
-  if (value == null || typeof value !== 'object') return out
-  for (const [key, raw] of Object.entries(value as CSSProperties)) {
-    if (raw == null || raw === '') continue
-    out.set(key.startsWith('--') ? key : toKebabCase(key), normalizeStyleValue(key, raw))
+  const scratch = document.createElement('i').style
+  // An object goes through the renderer's own object → CSS text rules.
+  scratch.cssText =
+    typeof value === 'string' ? value : value && typeof value === 'object' ? styleText(value as CSSProperties) : ''
+  for (let i = 0; i < scratch.length; i++) {
+    const name = scratch[i] as string
+    out.set(name, scratch.getPropertyValue(name))
   }
 
   return out
 }
 
-const syncClass = (el: HTMLElement, prev: Set<string>, next: Set<string>): void => {
-  for (const token of prev) if (!next.has(token)) el.classList.remove(token)
-  for (const token of next) if (!prev.has(token)) el.classList.add(token)
-}
-
-const syncStyle = (el: HTMLElement, prev: Map<string, string>, next: Map<string, string>): void => {
-  for (const name of prev.keys()) if (!next.has(name)) el.style.removeProperty(name)
-  for (const [name, value] of next) if (prev.get(name) !== value) el.style.setProperty(name, value)
-}
-
+/**
+ * Follows one key: each run diffs the user's new entries against the last and
+ * touches only what changed. The baseline is the value now, which is what the
+ * first render wrote.
+ */
 const trackKey = (el: HTMLElement, holder: object, key: DecorationKey): (() => void) => {
-  if (key === 'class') {
-    let prev = classTokens(decorationClass(holder))
-    const e = effect(() => {
-      const next = classTokens(resolve(holder, key))
-      syncClass(el, prev, next)
-      prev = next
-    })
-
-    return () => e.dispose()
-  }
-  let prev = styleDeclarations(decorationStyle(holder))
+  const isClass = key === 'class'
+  let prev = entries(key, readLiveValue(holder, key))
   const e = effect(() => {
-    const next = styleDeclarations(resolve(holder, key))
-    syncStyle(el, prev, next)
+    const raw = (holder as Record<string, unknown>)[key]
+    const next = entries(key, typeof raw === 'function' ? (raw as () => unknown)() : raw)
+    for (const name of prev.keys()) {
+      if (next.has(name)) continue
+      if (isClass) el.classList.remove(name)
+      else el.style.removeProperty(name)
+    }
+    for (const [name, value] of next) {
+      if (prev.get(name) === value) continue
+      if (isClass) el.classList.add(name)
+      else el.style.setProperty(name, value)
+    }
     prev = next
   })
 

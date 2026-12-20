@@ -173,7 +173,7 @@ export const mergeStyles = (
 }
 
 /** `{ opacity: 0, '--i': 2 }` → `opacity: 0; --i: 2`, with the renderer's rules. */
-const styleText = (style: CSSProperties): string =>
+export const styleText = (style: CSSProperties): string =>
   Object.entries(style)
     .filter(([, value]) => value != null && value !== '')
     .map(([key, value]) => `${key.startsWith('--') ? key : toKebabCase(key)}: ${normalizeStyleValue(key, value)}`)
