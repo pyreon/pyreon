@@ -12,7 +12,7 @@ vi.mock('../environment', async (importOriginal) => ({
   isClient: true,
 }))
 
-const { _consumeTransfer, _deliverTransfer, TRANSFER_GLOBAL } = await import('../internal')
+const { _consumeTransfer, TRANSFER_GLOBAL } = await import('../internal')
 
 const g = globalThis as Record<string, unknown>
 const queue = () => g[TRANSFER_GLOBAL] as unknown[]
@@ -55,7 +55,9 @@ describe('_consumeTransfer in the browser', () => {
     _consumeTransfer('a', a)
     _consumeTransfer('b', b)
     const length = queue().push({ k: 'a', v: 1 }, { k: 'b', v: 2 }, { k: 'c', v: 3 }, 42)
-    expect(length).toBe(4)
+    // Applied entries are not kept: only what no consumer took waits.
+    expect(length).toBe(2)
+    expect(queue()).toEqual([{ k: 'c', v: 3 }, 42])
     expect(a.mock.calls).toEqual([[1]])
     expect(b.mock.calls).toEqual([[2]])
     // The wrapper is installed once: a second consumer joins the same map.
@@ -93,30 +95,31 @@ describe('_consumeTransfer in the browser', () => {
   })
 })
 
-describe('_deliverTransfer (a client navigation\'s entries, #5164)', () => {
-  it('applies them through the live queue and drops what was applied, so the queue does not grow', () => {
+describe('the queue does not grow (#5164 review)', () => {
+  it('a consumer takes its queued entries out of the queue; the rest stay, in order', () => {
+    g[TRANSFER_GLOBAL] = [{ k: 'a', v: 1 }, { k: 'b', v: 2 }, { k: 'a', v: 3 }]
+    const seen: unknown[] = []
+    _consumeTransfer('a', (v) => seen.push(v))
+    expect(seen).toEqual([1, 3])
+    expect(queue()).toEqual([{ k: 'b', v: 2 }])
+  })
+
+  it('a thousand navigations each pushing a consumed entry leave the queue empty', () => {
     const apply = vi.fn()
-    _consumeTransfer('nav', apply)
-    for (let i = 0; i < 5; i++) _deliverTransfer([{ k: 'nav', v: i }])
-    expect(apply.mock.calls.map((c) => c[0])).toEqual([0, 1, 2, 3, 4])
-    // The live queue (its own `push` applies), emptied of what was applied.
+    _consumeTransfer('store', apply)
+    for (let i = 0; i < 1000; i++) queue().push({ k: 'store', v: i })
+    expect(apply).toHaveBeenCalledTimes(1000)
     expect(queue()).toHaveLength(0)
   })
 
-  it('keeps entries no consumer took yet; the consumer applies them, in order, when it loads', () => {
-    _deliverTransfer([{ k: 'later', v: 1 }])
-    _deliverTransfer([{ k: 'later', v: 2 }])
+  it('entries waiting for a consumer are applied in order when it arrives, then leave', () => {
+    g[TRANSFER_GLOBAL] = []
+    _consumeTransfer('other', vi.fn())
+    queue().push({ k: 'later', v: 1 }, { k: 'later', v: 2 })
     expect(queue()).toHaveLength(2)
-    const apply = vi.fn()
-    _consumeTransfer('later', apply)
-    expect(apply.mock.calls.map((c) => c[0])).toEqual([1, 2])
-  })
-
-  it('replaces a global that is not an array, and does nothing for no entries', () => {
-    g[TRANSFER_GLOBAL] = { id: TRANSFER_GLOBAL }
-    _deliverTransfer([])
-    expect(Array.isArray(g[TRANSFER_GLOBAL])).toBe(false)
-    _deliverTransfer([{ k: 'x', v: 1 }])
-    expect(queue()).toEqual([{ k: 'x', v: 1 }])
+    const seen: unknown[] = []
+    _consumeTransfer('later', (v) => seen.push(v))
+    expect(seen).toEqual([1, 2])
+    expect(queue()).toHaveLength(0)
   })
 })

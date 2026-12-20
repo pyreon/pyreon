@@ -43,7 +43,7 @@ import type { RouteRecord, ServerLoadersResult } from '@pyreon/router'
 import { createRouter, runServerLoaders, stringifyLoaderData } from '@pyreon/router'
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { provideRequestLocals } from '@pyreon/server'
-import { _logSafe, _navigationTransfer, _withRequestCookies } from '@pyreon/server/internal'
+import { _logSafe, _navigationTransfer, _trackNavigationWrites, _withRequestCookies } from '@pyreon/server/internal'
 import { _isSharedCacheHeader } from '@pyreon/runtime-server/internal'
 import { runWithRequestContext } from '@pyreon/runtime-server'
 import { _linkVisitorRequest } from './visitor-request'
@@ -392,13 +392,13 @@ function envelopeHeaders(headers: Headers): Headers {
 }
 
 /**
- * `,"transfer":[…]` with the state the page's server loaders changed in this
- * request (a store a loader wrote), or `''` (#5164). A full page load writes
- * that state into the page; a client navigation gets it here, and the router
- * hands it to the browser's stores. Only the fields the server changed from
- * their `setup()` values are in it, so a field the visitor changed and the
- * server did not is kept. The answer is `private, no-store` like every data
- * answer: this visitor's state never enters a shared cache.
+ * `,"transfer":[…]` with the store fields the page's server loaders WROTE
+ * in this request, whatever their value, or `''` (#5164). A full page load
+ * writes that state into the page; a client navigation gets it here, and the
+ * router hands it to the browser's stores when the navigation commits. A field
+ * no loader wrote is not in it, so what the visitor changed there is kept.
+ * The answer is `private, no-store` like every data answer: this visitor's
+ * state never enters a shared cache.
  */
 function transferMember(): string {
   const entries = _navigationTransfer()
@@ -422,6 +422,8 @@ async function answerDataRequest(routes: RouteRecord[], ctx: MiddlewareContext):
     // Created inside the render frame, never the handler's (#5012).
     const router = createRouter({ routes, mode: 'history', url: path })
     provideRequestLocals(ctx.locals)
+    // Which store fields the loaders write, for the answer's `transfer`.
+    _trackNavigationWrites()
     /**
      * A failure: logged (constant format string; the path is request text),
      * reported, and answered with WHICH step failed (`failed`), so a client

@@ -97,8 +97,8 @@ export { setRegistryProvider as setStoreRegistryProvider } from './registry'
 export { dehydrateStores, hydrateStores } from './hydration'
 
 import { _notifyChange } from './devtools-bus'
-import { getRegistry, isScopedRegistry } from './registry'
-import { consumeHydration, recordSetupState, SSR } from './hydration'
+import { getRegistry } from './registry'
+import { consumeHydration, SSR } from './hydration'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -810,10 +810,6 @@ function defineSetupStore<T extends Record<string, unknown>>(
     // ignores the server snapshot, and before any page writer can read the
     // registry (see `SSR` in hydration.ts).
     ;(api as { [SSR]?: boolean })[SSR] = ssr
-    // What a client navigation's data answer diffs against (see
-    // `SETUP_STATE`): recorded for a store of a request (scoped) registry,
-    // the stores a server sends; a browser page's stores never pay for it.
-    if (ssr && isScopedRegistry(registry)) recordSetupState(api)
     registry.set(id, api)
     // Seed from server state if an SSR hydration snapshot is in flight (a single
     // null check when it isn't — see hydration.ts). Runs before any subscriber

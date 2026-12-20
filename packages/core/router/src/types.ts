@@ -116,6 +116,15 @@ export interface ResolvedRoute<
    */
   _loaderNotFound?: boolean | undefined
   /**
+   * @internal Hands the server state the data endpoint answered for this
+   * navigation (`transfer`: a store its server loaders wrote, #5164) to the
+   * page's `__PYREON_TRANSFER__` queue. Called when the navigation COMMITS, so
+   * the state arrives with the route and a superseded navigation never
+   * applies it. Set by the server-data client only, so a router without one
+   * carries none of it.
+   */
+  _transfer?: (() => void) | undefined
+  /**
    * @internal The path a navigation was asked for (query as written), so a
    * document load of it keeps repeated keys and spelling the parsed `query`
    * cannot.

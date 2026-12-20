@@ -49,44 +49,6 @@ let _hydrationData: Record<string, Record<string, unknown>> | null = null
  */
 export const SSR = Symbol.for('pyreon.ssr')
 
-/**
- * The SERVER records each sendable store's `setup()` state under this key
- * when the store is created: per top-level field, the value and its JSON
- * (`undefined` when it has none). The data endpoint's writer diffs against
- * it, so a client navigation receives only the fields the server CHANGED
- * during the request and never resets a field the visitor changed in the
- * browser. The JSON is taken now because a later in-place mutation
- * (`items().push(x); items.trigger()`) keeps the value's identity.
- */
-export const SETUP_STATE = Symbol.for('pyreon.setupState')
-
-/** One field's `setup()` value as {@link SETUP_STATE} holds it. */
-interface SetupField {
-  readonly value: unknown
-  readonly json: string | undefined
-}
-
-/**
- * Server only: record `api`'s `setup()` state under {@link SETUP_STATE}. A
- * field whose value cannot be serialized gets no JSON; the writer then
- * reports the store when it tries to send it.
- */
-export function recordSetupState(api: HydratableStore): void {
-  const state = api.state
-  const fields: Record<string, SetupField> = Object.create(null)
-  for (const field of Object.keys(state)) {
-    const value = state[field]
-    let json: string | undefined
-    try {
-      json = JSON.stringify(value)
-    } catch {
-      json = undefined
-    }
-    fields[field] = { value, json }
-  }
-  ;(api as { [SETUP_STATE]?: Record<string, SetupField> })[SETUP_STATE] = fields
-}
-
 /** Whether `api` is a store declared `{ ssr: false }`. */
 function ssrExcluded(api: unknown): boolean {
   return (api as { [SSR]?: boolean })[SSR] === false

@@ -8,14 +8,16 @@
  *   every point it can write a script, `self.__PYREON_TRANSFER__.push({ k, v })`
  *   with what changed since its previous write.
  * - **A client navigation.** zero's data endpoint answers the entries the
- *   page's server loaders produced (only the fields they changed), and the
- *   router hands them over with {@link _deliverTransfer}.
+ *   page's server loaders wrote, and the router pushes them onto the same
+ *   queue when it commits the navigation.
  * - **Browser.** The package that owns the state consumes its key when its
  *   module loads ({@link _consumeTransfer}): it applies what is queued (state
  *   written before a lazily loaded store module existed included), then each
- *   entry a later script pushes. The client entries call nothing, so an app
- *   without that package carries none of this. An applied entry is marked
- *   (`d`), so no entry is applied twice, and entries apply in page order.
+ *   entry a later script or navigation pushes. The client entries call
+ *   nothing, so an app without that package carries none of this. An applied
+ *   entry leaves the queue (and is marked `d`, so no copy of this module
+ *   applies it twice); only entries no package consumes yet stay, in order,
+ *   for the one that will. Entries apply in page order.
  *
  * Internal protocol: exported from `@pyreon/reactivity/internal`, because the
  * packages that consume (store; query next) already depend on
@@ -71,41 +73,28 @@ export function _consumeTransfer(key: string, apply: Apply): void {
   if (!Array.isArray(g[TRANSFER_GLOBAL])) g[TRANSFER_GLOBAL] = []
   const queue = g[TRANSFER_GLOBAL] as TransferQueue
   for (const entry of queue) deliver(key, apply, entry)
+  // What was applied leaves the queue: a long session of navigations must
+  // not grow it.
+  let kept = 0
+  for (const entry of queue) if (!isEntry(entry) || entry.d !== 1) queue[kept++] = entry
+  queue.length = kept
   let live = queue[LIVE]
   if (live === undefined) {
     const byKey = new Map<string, Apply>()
     live = byKey
     queue[LIVE] = byKey
-    // Later scripts call `push` on this same array: apply each entry live.
+    // Later scripts and navigations call `push` on this same array: an entry
+    // whose key is consumed is applied at once and not kept; any other waits
+    // in the queue for its consumer.
     queue.push = (...entries: unknown[]): number => {
-      const length = Array.prototype.push.apply(queue, entries)
       for (const entry of entries) {
         const fn = isEntry(entry) ? byKey.get(entry.k) : undefined
-        if (fn !== undefined) deliver((entry as TransferEntry).k, fn, entry)
+        if (fn === undefined) Array.prototype.push.call(queue, entry)
+        else deliver((entry as TransferEntry).k, fn, entry)
       }
 
-      return length
+      return queue.length
     }
   }
   live.set(key, apply)
-}
-
-/**
- * Browser: hand over entries that arrived after the page loaded (the data
- * endpoint's answer to a client navigation). They go through the same queue
- * as the page's scripts: applied now when their key's package is consuming,
- * else when it loads. Applied entries are then dropped from the queue, so a
- * long session of navigations does not grow it.
- */
-export function _deliverTransfer(entries: readonly unknown[]): void {
-  if (isServer || entries.length === 0) return
-  const g = globalThis as Record<string, unknown>
-  if (!Array.isArray(g[TRANSFER_GLOBAL])) g[TRANSFER_GLOBAL] = []
-  const queue = g[TRANSFER_GLOBAL] as TransferQueue
-  queue.push(...entries)
-  let kept = 0
-  for (const entry of queue) {
-    if (!isEntry(entry) || entry.d !== 1) queue[kept++] = entry
-  }
-  queue.length = kept
 }

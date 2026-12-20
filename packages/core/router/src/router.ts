@@ -1902,6 +1902,10 @@ export function createRouter<TNames extends string = string>(
         if (tabPlan !== null) tabCtl!.commit(tabPlan, path)
         loaderNotFound.set(nf)
         currentPath.set(path)
+        // Server state for this navigation (a store its server loaders wrote),
+        // in the same batch as the path: no reader sees the new route with
+        // the old state, or the new state on the old route.
+        to._transfer?.()
       })
       // A BROWSER-initiated traversal (popstate/hashchange) has already moved
       // the URL — the browser owns it, and this commit is only catching the app
@@ -2742,6 +2746,7 @@ export function createRouter<TNames extends string = string>(
       if (outcome.action !== 'continue') return
       // The resource disappeared since the page loaded → not-found state.
       if (to._loaderNotFound === true) loaderNotFound.set(to.path)
+      to._transfer?.()
       // Wake loader-bearing depthEntries so route components re-render with
       // the fresh data (same tick mechanism the SWR background path uses).
       loadingSignal.update((n) => n + 1)

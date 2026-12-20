@@ -49,15 +49,6 @@ export function getRegistry(): Map<string, unknown> {
   return _registryProvider?.() ?? requestRegistry() ?? _defaultRegistry
 }
 
-/**
- * Whether `registry` is a scoped one (a server request's, or a provider's),
- * not the process default a browser page uses: the stores the server sends
- * to the browser live in such a registry.
- */
-export function isScopedRegistry(registry: Map<string, unknown>): boolean {
-  return registry !== _defaultRegistry
-}
-
 interface RequestRegistryHost {
   __PYREON_STORE_DISPOSE_REGISTRY__?: (registry: Map<string, unknown>) => void
   __PYREON_STORE_REGISTRY__?: () => Map<string, unknown>

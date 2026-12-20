@@ -40,16 +40,7 @@ const SSR = Symbol.for('pyreon.ssr')
 interface TransferableEntry {
   readonly state: Record<string, unknown>
   readonly [SSR]?: boolean
-  /**
-   * Its `setup()` state per top-level field (`@pyreon/store`'s
-   * `SETUP_STATE`), recorded on the server when it was created: what a client
-   * navigation's answer diffs against ({@link navigationTransfer}).
-   */
-  readonly [SETUP_STATE]?: Readonly<Record<string, { readonly value: unknown; readonly json: string | undefined }>>
 }
-
-/** The key an entry records its `setup()` state under (`@pyreon/store`'s `SETUP_STATE`). */
-const SETUP_STATE = Symbol.for('pyreon.setupState')
 
 /**
  * The registries whose entries follow {@link TransferableEntry}, as
@@ -103,19 +94,12 @@ interface Row {
  * cannot be serialized (a BigInt, a cycle, a throwing `toJSON`) is reported
  * with its id and left out; every other entry is still sent.
  */
-function changes(
-  registry: Map<string, unknown>,
-  written: Written,
-  rows: Row[],
-  knownOnly = false,
-): Record<string, Record<string, unknown>> | undefined {
+function changes(registry: Map<string, unknown>, written: Written, rows: Row[]): Record<string, Record<string, unknown>> | undefined {
   let out: Record<string, Record<string, unknown>> | undefined
   for (const [id, raw] of registry) {
     const entry = raw as TransferableEntry
     if (entry[SSR] !== true) continue
     const known = written.get(id)
-    // Without a starting point every field would be sent (see `navigationTransfer`).
-    if (knownOnly && known === undefined) continue
     const own: Row[] = []
     let delta: Record<string, unknown> | undefined
     try {
@@ -229,52 +213,6 @@ export function createTransferWriter(nonceAttr: string, streamed: boolean): () =
   }
 }
 
-/**
- * The transfer entries for a CLIENT NAVIGATION's data answer (zero's
- * `/_pyreon/data`): the state the active request's server loaders changed,
- * as `[{ k, v }]` for the router to hand to the browser's queue, or
- * `undefined` for nothing. Call it inside the request's context, after the
- * loaders ran.
- *
- * The page writer's rule ({@link createTransferWriter}) with another starting
- * point: the page in the browser already holds state, which the visitor may
- * have changed, so a field is sent only when the server changed it from its
- * `setup()` value during this request (the `[SETUP_STATE]` the entry recorded
- * when it was created). An entry without that record (an `@pyreon/store`
- * from before it) is never sent: what changed cannot be told. `ssr: false`
- * entries are never sent, and an entry that cannot be serialized is reported
- * with its id and left out.
- */
-export function navigationTransfer(): Array<{ k: string; v: Record<string, Record<string, unknown>> }> | undefined {
-  let out: Array<{ k: string; v: Record<string, Record<string, unknown>> }> | undefined
-  for (const [name, resolver] of TRANSFER_REGISTRIES) {
-    const registry = activeRegistry(name, resolver)
-    if (registry === undefined || registry.size === 0) continue
-    const v = changes(registry, setupBaseline(registry), [], true)
-    if (v !== undefined) (out ??= []).push({ k: name, v })
-  }
-
-  return out
-}
-
-/** Each entry's recorded `setup()` state, as the `Written` a diff starts from. */
-function setupBaseline(registry: Map<string, unknown>): Written {
-  const written: Written = new Map()
-  for (const [id, raw] of registry) {
-    const setup = (raw as TransferableEntry)[SETUP_STATE]
-    if (setup === undefined) continue
-    const fields = new Map<string, { value: unknown; json: string }>()
-    for (const field of Object.keys(setup)) {
-      const { value, json } = setup[field] as { value: unknown; json: string | undefined }
-      // A field with no JSON at setup: any value it holds now differs.
-      if (json !== undefined) fields.set(field, { value, json })
-    }
-    written.set(id, fields)
-  }
-
-  return written
-}
-
 /** The whole store snapshot from a pre-contract `@pyreon/store`'s bridge, as script JSON, or `''`. */
 function legacyStoreState(): string {
   const bridge = (globalThis as RegistryHost).__PYREON_DEHYDRATE_STORES__
@@ -288,4 +226,146 @@ function legacyStoreState(): string {
 
     return ''
   }
+}
+
+// ─── A client navigation's data answer (#5164) ──────────────────────────────
+//
+// zero's `/_pyreon/data` runs only the page's server loaders; its answer
+// carries the state they WROTE, for the router to push onto the browser's
+// queue when the navigation commits. The page in the browser already holds
+// state the visitor may have changed, so the starting point is not "what the
+// page carries" but "what the loaders wrote": every top-level field a loader
+// wrote during this request is sent, whatever its value (a logout setting
+// `user` back to its `setup()` null must reach a browser that holds a user),
+// and a field nobody wrote is not sent, so what the visitor did to it is kept.
+
+/** A store's top-level field signal, as the store reads and writes it (`set` + `peek`). */
+interface FieldSignal {
+  (): unknown
+  set(value: unknown): void
+  update(fn: (value: unknown) => unknown): void
+  trigger(): void
+  peek(): unknown
+}
+
+/** An entry of a tracked registry, as {@link trackEntry} reads its fields. */
+interface StoreLikeEntry extends TransferableEntry {
+  readonly store?: Record<string, unknown>
+}
+
+/** Per tracked entry, the top-level fields written since tracking began. */
+const writtenFields = new WeakMap<object, Set<string>>()
+
+/**
+ * Per field signal, where its writes count now: the field name and the set
+ * of the request that tracks it. Re-pointed by each request that tracks the
+ * signal, so a signal shared across requests (a module-level signal returned
+ * by `setup()`) gets ONE wrapper, never a chain of them.
+ */
+const writeTarget = new WeakMap<object, { readonly field: string; readonly written: Set<string> }>()
+
+const WRITE_METHODS = ['set', 'update', 'trigger'] as const
+
+function isFieldSignal(value: unknown): value is FieldSignal {
+  return (
+    typeof value === 'function' &&
+    typeof (value as Partial<FieldSignal>).set === 'function' &&
+    typeof (value as Partial<FieldSignal>).peek === 'function'
+  )
+}
+
+/** Count every write to `entry`'s field signals (a `set` to the same value included) into its written set. */
+function trackEntry(entry: unknown): void {
+  const e = entry as StoreLikeEntry
+  if (typeof e !== 'object' || e === null || e[SSR] !== true || e.store === undefined) return
+  const written = new Set<string>()
+  writtenFields.set(e, written)
+  for (const field of Object.keys(e.store)) {
+    const sig = e.store[field]
+    if (!isFieldSignal(sig)) continue
+    if (!writeTarget.has(sig)) {
+      for (const method of WRITE_METHODS) {
+        const original = sig[method] as (...args: unknown[]) => unknown
+        // An own property on this signal only: the shared signal prototype
+        // is never touched.
+        ;(sig as unknown as Record<string, unknown>)[method] = function (this: unknown, ...args: unknown[]): unknown {
+          const target = writeTarget.get(sig)
+          target?.written.add(target.field)
+
+          return original.apply(this, args)
+        }
+      }
+    }
+    writeTarget.set(sig, { field, written })
+  }
+}
+
+/**
+ * Start recording which store fields the active request writes, for
+ * {@link navigationTransfer}. Call it inside the request's context, before its
+ * server loaders run (zero's data endpoint). Only the request's own registry
+ * is tracked (a `setStoreRegistryProvider` map is not); a store created later
+ * in the request is tracked from its creation, so what its `setup()` sets is
+ * not a write (a `setup()` that reads the session sends those values on the
+ * next full page load, not on a navigation).
+ */
+export function trackNavigationWrites(): void {
+  const requestRegistry = (globalThis as RegistryHost).__PYREON_REQUEST_REGISTRY__
+  if (typeof requestRegistry !== 'function') return
+  for (const [name, resolver] of TRANSFER_REGISTRIES) {
+    const registry = activeRegistry(name, resolver)
+    if (registry === undefined || registry !== (requestRegistry as (n: string) => unknown)(name)) continue
+    for (const entry of registry.values()) trackEntry(entry)
+    const set = Map.prototype.set
+    // This request's map only, and it dies with the request.
+    registry.set = function (this: Map<string, unknown>, id: string, entry: unknown) {
+      trackEntry(entry)
+
+      return set.call(this, id, entry) as Map<string, unknown>
+    }
+  }
+}
+
+/**
+ * The transfer entries for a CLIENT NAVIGATION's data answer: per registry,
+ * the fields its entries' writes touched since {@link trackNavigationWrites},
+ * with their current values, as `[{ k, v }]`, or `undefined` for nothing.
+ * `ssr: false` entries are never sent; an entry whose state cannot be
+ * serialized is reported with its id and left out.
+ */
+export function navigationTransfer(): Array<{ k: string; v: Record<string, Record<string, unknown>> }> | undefined {
+  let out: Array<{ k: string; v: Record<string, Record<string, unknown>> }> | undefined
+  for (const [name, resolver] of TRANSFER_REGISTRIES) {
+    const registry = activeRegistry(name, resolver)
+    if (registry === undefined) continue
+    let v: Record<string, Record<string, unknown>> | undefined
+    for (const [id, raw] of registry) {
+      const written = writtenFields.get(raw as object)
+      if (written === undefined || written.size === 0 || (raw as TransferableEntry)[SSR] !== true) continue
+      let delta: Record<string, unknown> | undefined
+      try {
+        const state = (raw as TransferableEntry).state
+        for (const field of written) {
+          const value = state[field]
+          // `undefined` / a function: not JSON, never sent (as on a page).
+          if (JSON.stringify(value) === undefined) continue
+          delta ??= Object.create(null) as Record<string, unknown>
+          delta[field] = value
+        }
+      } catch (err) {
+        console.error(
+          `[Pyreon] Store "${id}" holds state that is not JSON-serializable, so it was left out of the navigation's data answer. ` +
+            'Keep store state JSON-safe (convert on write), or declare the store with { ssr: false }.',
+          err,
+        )
+        continue
+      }
+      if (delta === undefined) continue
+      v ??= Object.create(null) as Record<string, Record<string, unknown>>
+      v[id] = delta
+    }
+    if (v !== undefined) (out ??= []).push({ k: name, v })
+  }
+
+  return out
 }

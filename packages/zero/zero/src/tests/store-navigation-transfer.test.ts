@@ -6,10 +6,11 @@
  * whose answer held the loader data only, so a store a server loader wrote
  * kept its `setup()` value in the browser.
  *
- * The data answer now carries `transfer: [{ k: 'store', v }]` with, per top-
- * level field, only what the server CHANGED from the store's `setup()` value
- * during that request, and the router hands it to the stores. A field the
- * server left alone is not sent, so what the visitor did to it is kept.
+ * The data answer now carries `transfer: [{ k: 'store', v }]` with every
+ * top-level field the server loaders WROTE during that request, whatever its
+ * value (a logout setting `user` back to its `setup()` null included), and the
+ * router applies it when the navigation commits. A field nobody wrote is not
+ * sent, so what the visitor did to it is kept.
  *
  * A history-mode client router against the real `createServer` (string
  * mode), with the real `@pyreon/store`: the server's stores live in the
@@ -18,6 +19,7 @@
 import { h } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
 import { createRouter, serverData } from '@pyreon/router'
+import { effect } from '@pyreon/reactivity'
 import { defineStore, resetAllStores, signal } from '@pyreon/store'
 import { __clearStoreHydrationForTesting } from '@pyreon/store/internal'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -30,6 +32,7 @@ const useCart = defineStore('nav-cart', () => ({ count: signal(0), note: signal(
 const useProfile = defineStore('nav-profile', () => ({ name: signal('anonymous') }))
 const useSession = defineStore('nav-session', () => ({ token: signal('') }), { ssr: false })
 const useBroken = defineStore('nav-broken', () => ({ big: signal<unknown>(0) }))
+const useAuth = defineStore('nav-auth', () => ({ user: signal<string | null>(null) }))
 
 type Loader = (ctx: { query: Record<string, string> }) => unknown
 
@@ -95,7 +98,7 @@ describe('a client navigation receives the store state its server loaders wrote 
     expect(cart.note()).toBe('visitor')
   })
 
-  it('answers only the fields the server changed from setup(), an in-place mutation included', async () => {
+  it('answers the fields the loaders wrote, an in-place mutation (trigger) included', async () => {
     const { handler } = serve(() => {
       const store = useCart().store
       store.count.set(2)
@@ -109,17 +112,59 @@ describe('a client navigation receives the store state its server loaders wrote 
     expect(body.transfer).toEqual([{ k: 'store', v: { 'nav-cart': { count: 2, items: ['apple'] } } }])
   })
 
-  it('a field the server set back to its setup() value is not sent', async () => {
-    const { handler } = serve(() => {
-      const store = useCart().store
-      store.count.set(9)
-      store.count.set(0)
-      store.note.set('server')
+  it('a field written back to its setup() value is sent: a logout and an emptied cart reach the browser', async () => {
+    const { handler, router } = serve(() => {
+      useAuth().store.user.set(null)
+      useCart().store.items.set([])
+      useCart().store.count.set(9)
+      useCart().store.count.set(0)
 
       return {}
     })
     const { body } = await dataAnswer(handler, '/shop')
-    expect(body.transfer).toEqual([{ k: 'store', v: { 'nav-cart': { note: 'server' } } }])
+    expect(body.transfer).toEqual([{ k: 'store', v: { 'nav-auth': { user: null }, 'nav-cart': { items: [], count: 0 } } }])
+    // The browser holds a signed-in user and a full cart from earlier.
+    useAuth().store.user.set('Ada')
+    useCart().store.items.set(['apple'])
+    useCart().store.count.set(4)
+    await router.push('/shop')
+    expect(useAuth().store.user()).toBeNull()
+    expect(useCart().store.items()).toEqual([])
+    expect(useCart().store.count()).toBe(0)
+  })
+
+  it('applies the state with the route commit: never the new state on the old route', async () => {
+    const { router } = serve(() => {
+      useCart().store.count.set(5)
+      return {}
+    })
+    const cart = useCart().store
+    const seen: Array<[string, number]> = []
+    const stop = effect(() => {
+      seen.push([router.currentRoute().path, cart.count()])
+    })
+    cleanups.push(() => stop.dispose())
+    await router.push('/shop')
+    expect(seen).toEqual([
+      ['/', 0],
+      ['/shop', 5],
+    ])
+  })
+
+  it('a superseded navigation never applies its state', async () => {
+    let release: () => void = () => {}
+    const { router } = serve(async ({ query }) => {
+      useCart().store.count.set(Number(query.n))
+      if (query.n === '7') await new Promise<void>((r) => (release = r))
+      return {}
+    })
+    const slow = router.push('/shop?n=7')
+    await new Promise((r) => setTimeout(r, 5))
+    await router.push('/')
+    release()
+    await slow
+    expect(router.currentRoute().path).toBe('/')
+    expect(useCart().store.count()).toBe(0)
   })
 
   it('a store the browser has not created yet starts from the server value when it is', async () => {

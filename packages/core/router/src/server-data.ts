@@ -12,7 +12,8 @@
  *   { data: { [matchedIndex]: value } }   → loader data
  *   { redirect: { to, status } }          → a client navigation
  *   { notFound: true }                    → the not-found state
- *   transfer: [{ k, v }] (beside data or notFound) → server state, e.g. stores
+ *   transfer: [{ k, v }] (beside data or notFound) → server state (a store
+ *                                           the loaders wrote), applied when the navigation commits
  *   { document: true }                    → load the page as a document (#5084)
  *   403 / 404 without `document`          → cancelled (the server's guards refused)
  *
@@ -29,7 +30,6 @@
  * refuses what would loop or leave the origin.
  */
 import { batch, isClient } from '@pyreon/reactivity'
-import { _deliverTransfer } from '@pyreon/reactivity/internal'
 import { setLoaderData } from './loader-data-store'
 import { resolveRoute } from './match'
 import { encodeQueryKeys } from './query-keys'
@@ -95,8 +95,8 @@ interface DataPayload {
   data?: Record<string, unknown>
   redirect?: { to: string; status?: number }
   notFound?: boolean
-  // The state the server loaders changed (a store they wrote), as the page's
-  // transfer scripts carry it: only the fields changed from `setup()` (#5164).
+  // The state the server loaders wrote (a store), as a page's transfer
+  // scripts carry it (#5164).
   transfer?: unknown[]
   // Server middleware refused or answered the data request with a page.
   document?: boolean
@@ -351,10 +351,9 @@ function applyData(host: ServerDataHost, request: ServerDataRequest, payload: Da
   const { records, to } = request
   releaseDocumentLoad(beltKey(host))
   if (request.revalidate) clearRefusal(host.router)
-  // Before the loader data, so the page renders with both. The stores apply
-  // it as they apply a page's transfer scripts: a field the server did not
-  // change is not in it, so what the visitor did to it is kept.
-  if (Array.isArray(payload.transfer)) _deliverTransfer(payload.transfer)
+  // Applied when the navigation commits, with the route (see `_transfer`).
+  const transfer = payload.transfer
+  to._transfer = Array.isArray(transfer) ? () => pushTransfer(transfer) : undefined
   if (payload.notFound === true) {
     to._loaderNotFound = true
     return
@@ -366,6 +365,19 @@ function applyData(host: ServerDataHost, request: ServerDataRequest, payload: Da
     // isomorphic loaders in the chain ran locally.
     if (r && records.includes(r) && String(i) in data) setLoaderData(host.router, r, to, data[String(i)])
   }
+}
+
+/**
+ * Push `entries` onto the page's transfer queue (`__PYREON_TRANSFER__`), as a
+ * page's transfer script does: the package that consumes a key
+ * (`@pyreon/store`) applies its entries through the queue's own `push`, and an
+ * entry nothing consumes yet waits there for it. No import, so the router
+ * carries no part of the store.
+ */
+function pushTransfer(entries: unknown[]): void {
+  const g = globalThis as { __PYREON_TRANSFER__?: unknown }
+  if (!Array.isArray(g.__PYREON_TRANSFER__)) g.__PYREON_TRANSFER__ = []
+  ;(g.__PYREON_TRANSFER__ as unknown[]).push(...entries)
 }
 
 const client: ServerData = { _fetch: fetchServerLoaderData }
