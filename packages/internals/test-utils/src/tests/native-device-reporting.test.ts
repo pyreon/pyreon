@@ -14,7 +14,7 @@
 //   resolve org.jetbrains.kotlin:kotlin-gradle-plugin").
 
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -317,6 +317,32 @@ describe('collectFailures — the one-directory layout', () => {
   })
 })
 
+// #5124: the Android nightly restored the dependency store as an exact hit and still fetched a plugin marker
+// from the network. Two suspects are closed here: a store saved by a failed job (and never saved again, because
+// an exact hit skips the save), and a key that did not name the Gradle version its metadata format belongs to.
+describe('the Gradle dependency store in the workflows', () => {
+  const workflow = (name: string) => readFileSync(resolve(import.meta.dirname, '../../../../../.github/workflows', name), 'utf8')
+  const KEY = /key: gradle-deps-\$\{\{ runner\.os \}\}-g\$\{\{ env\.GRADLE_VERSION \}\}-\$\{\{ hashFiles\(/g
+  const RESTORE_PREFIX = 'restore-keys: gradle-deps-${{ runner.os }}-g${{ env.GRADLE_VERSION }}-\n'
+
+  it('is saved only by a job that succeeded', () => {
+    const device = workflow('native-device.yml')
+    const save = device.slice(device.indexOf('- name: Save Gradle dependency cache (main only)'))
+    expect(save.split('\n')[1]).toBe("        if: success() && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'")
+  })
+
+  it('is keyed on the Gradle version wherever it is restored or saved', () => {
+    expect(workflow('native-device.yml').match(KEY)).toHaveLength(2)
+    expect(workflow('scaffold-gradle.yml').match(KEY)).toHaveLength(1)
+    for (const name of ['native-device.yml', 'scaffold-gradle.yml']) {
+      const text = workflow(name)
+      expect(text).toContain(RESTORE_PREFIX)
+      expect(text).not.toContain('gradle-deps-${{ runner.os }}-${{ hashFiles(')
+      expect(text).toMatch(/GRADLE_VERSION: '\d+\.\d+(\.\d+)?'/)
+    }
+  })
+})
+
 describe('native-gradle.sh', () => {
   const SCRIPT = resolve(import.meta.dirname, '../../../../../scripts/native-gradle.sh')
 
@@ -331,13 +357,26 @@ describe('native-gradle.sh', () => {
       `#!/usr/bin/env bash\nn=$(( $(cat "${counter}") + 1 ))\necho "$n" > "${counter}"\ncat "${dir}/out-$n"\ncodes=(${codes.join(' ')})\nexit "\${codes[$((n-1))]}"\n`,
     )
     chmodSync(join(dir, 'gradle'), 0o755)
+    // A fake `curl` for the repository probe: answers by host, and records each URL it was asked for.
+    writeFileSync(
+      join(dir, 'curl'),
+      `#!/usr/bin/env bash\nfor a in "$@"; do url="$a"; done\necho "$url" >> "${dir}/probed"\ncase "$url" in *dl.google.com*) printf 404;; *repo.maven.apache.org*) printf 429;; *) exit 28;; esac\n`,
+    )
+    chmodSync(join(dir, 'curl'), 0o755)
+    // A fake `sleep`, so the real back-off can be asserted without waiting for it.
+    writeFileSync(join(dir, 'sleep'), `#!/usr/bin/env bash\necho "$1" >> "${dir}/slept"\n`)
+    chmodSync(join(dir, 'sleep'), 0o755)
     const r = spawnSync('bash', [SCRIPT, 'assembleDebug', '--stacktrace'], {
       encoding: 'utf8',
       // spawnSync blocks the event loop, so vitest's own timeout cannot fire.
       timeout: 15_000,
-      env: { ...process.env, PYREON_ALLOW_KOTLIN_WARNINGS: '', PATH: `${dir}:${process.env.PATH}`, PYREON_GRADLE_RETRY_SLEEP: '0', ...env },
+      env: { ...process.env, PYREON_ALLOW_KOTLIN_WARNINGS: '', PATH: `${dir}:${process.env.PATH}`, PYREON_GRADLE_RETRY_SLEEP: '0', PYREON_GRADLE_PROBE: '0', ...env },
     })
-    return { status: r.status, stdout: r.stdout, calls: Number(readFileSync(counter, 'utf8')) }
+    const probed = existsSync(join(dir, 'probed')) ? readFileSync(join(dir, 'probed'), 'utf8').trim().split('\n') : []
+
+    const slept = existsSync(join(dir, 'slept')) ? readFileSync(join(dir, 'slept'), 'utf8').trim().split('\n') : []
+
+    return { status: r.status, stdout: r.stdout, calls: Number(readFileSync(counter, 'utf8')), probed, slept }
   }
 
   const RESOLVE_FAILURE = [
@@ -356,7 +395,7 @@ describe('native-gradle.sh', () => {
     const r = runWithFakeGradle([RESOLVE_FAILURE, 'BUILD SUCCESSFUL in 2s'], [1, 0])
     expect(r).toMatchObject({ status: 0, calls: 2 })
     expect(r.stdout).toContain(
-      "::warning::gradle assembleDebug --stacktrace: dependency download failed on attempt 1 of 3 (Could not resolve all artifacts for configuration 'classpath'.); retrying in 0s",
+      "::warning::gradle assembleDebug --stacktrace: dependency download failed on attempt 1 of 5 (Could not resolve all artifacts for configuration 'classpath'.); retrying in 0s",
     )
   })
 
@@ -373,7 +412,50 @@ describe('native-gradle.sh', () => {
   it('retries a plugin artifact that could not be resolved', () => {
     const r = runWithFakeGradle([PLUGIN_RESOLVE_FAILURE, 'BUILD SUCCESSFUL in 2s'], [1, 0])
     expect(r).toMatchObject({ status: 0, calls: 2 })
-    expect(r.stdout).toContain('dependency download failed on attempt 1 of 3')
+    expect(r.stdout).toContain('dependency download failed on attempt 1 of 5')
+  })
+
+  // The nightlies of 2026-12-13 and 2026-12-19 failed three attempts inside 75 s on this marker and left no
+  // trace of what the repositories had answered.
+  it('doubles the wait between attempts: 30, 60, 120 and 240 s', () => {
+    const r = runWithFakeGradle(Array(4).fill(PLUGIN_RESOLVE_FAILURE).concat('BUILD SUCCESSFUL in 2s'), [1, 1, 1, 1, 0], {
+      PYREON_GRADLE_RETRY_SLEEP: '',
+    })
+    expect(r).toMatchObject({ status: 0, calls: 5 })
+    expect([...r.stdout.matchAll(/retrying in (\d+)s/g)].map((m) => m[1])).toEqual(['30', '60', '120', '240'])
+    expect(r.slept).toEqual(['30', '60', '120', '240'])
+  })
+
+  it('prints what each plugin repository answers for the artifact Gradle could not resolve', () => {
+    const r = runWithFakeGradle([PLUGIN_RESOLVE_FAILURE, 'BUILD SUCCESSFUL in 2s'], [1, 0], { PYREON_GRADLE_PROBE: '1' })
+    expect(r).toMatchObject({ status: 0, calls: 2 })
+    const pom =
+      'org/jetbrains/kotlin/plugin/serialization/org.jetbrains.kotlin.plugin.serialization.gradle.plugin/2.4.21/org.jetbrains.kotlin.plugin.serialization.gradle.plugin-2.4.21.pom'
+    expect(r.probed).toEqual([
+      `https://dl.google.com/dl/android/maven2/${pom}`,
+      `https://repo.maven.apache.org/maven2/${pom}`,
+      `https://plugins.gradle.org/m2/${pom}`,
+    ])
+    expect(r.stdout).toContain(
+      '::warning::gradle assembleDebug --stacktrace: repository probe for org.jetbrains.kotlin.plugin.serialization:org.jetbrains.kotlin.plugin.serialization.gradle.plugin:2.4.21 (HTTP status of its .pom; 000 = no connection): Google 404, Maven Central 429, Gradle Plugin Portal no answer',
+    )
+  })
+
+  it('probes a library coordinate without its trailing full stop, and on the last attempt too', () => {
+    const r = runWithFakeGradle(Array(5).fill(RESOLVE_FAILURE), [1, 1, 1, 1, 1], { PYREON_GRADLE_PROBE: '1' })
+    expect(r).toMatchObject({ status: 1, calls: 5 })
+    expect(r.probed).toHaveLength(15)
+    expect(r.probed[0]).toBe(
+      'https://dl.google.com/dl/android/maven2/org/jetbrains/kotlin/kotlin-gradle-plugin/2.4.21/kotlin-gradle-plugin-2.4.21.pom',
+    )
+  })
+
+  it('never probes when the build fails for another reason', () => {
+    const r = runWithFakeGradle(["e: Foo.kt:3:1 Unresolved reference 'bar'.\n> Task :app:compileDebugKotlin FAILED"], [1], {
+      PYREON_GRADLE_PROBE: '1',
+    })
+    expect(r).toMatchObject({ status: 1, calls: 1 })
+    expect(r.probed).toEqual([])
   })
 
   it('never retries a plugin that no repository has (no resolution failure named)', () => {
@@ -464,9 +546,9 @@ describe('native-gradle.sh', () => {
     expect(r.stdout).not.toContain('::error::')
   })
 
-  it('gives up after three attempts with gradle\'s exit code', () => {
-    const r = runWithFakeGradle([RESOLVE_FAILURE, RESOLVE_FAILURE, RESOLVE_FAILURE], [1, 1, 7])
-    expect(r).toMatchObject({ status: 7, calls: 3 })
-    expect(r.stdout).toContain('::error::gradle assembleDebug --stacktrace: still failing after 3 attempt(s)')
+  it('gives up after five attempts with gradle\'s exit code', () => {
+    const r = runWithFakeGradle(Array(5).fill(RESOLVE_FAILURE), [1, 1, 1, 1, 7])
+    expect(r).toMatchObject({ status: 7, calls: 5 })
+    expect(r.stdout).toContain('::error::gradle assembleDebug --stacktrace: still failing after 5 attempt(s)')
   })
 })
