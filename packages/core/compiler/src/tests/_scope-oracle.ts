@@ -601,12 +601,13 @@ export const PROP_BINDINGS: Record<string, string> = {
 
 /**
  * Does a container re-bind the body form's \`props\` parameter (a nested
- * \`props\` parameter)? The prop's pasted read names that parameter, so the
- * pattern may be kept there: the props variable of the body form is the
- * source's own and cannot be renamed.
+ * \`props\` parameter) where the shape reads the prop? The prop's pasted read
+ * names that parameter, so the pattern must be kept there: the props variable
+ * of the body form is the source's own and cannot be renamed. A shape that
+ * binds \`count\` itself (a named function or class expression) reads no prop.
  */
-export const rebindsBodyProps = (binding: string, containerSrc: string): boolean =>
-  binding === 'prop: body form' && /\bprops\b/.test(containerSrc)
+export const rebindsBodyProps = (binding: string, containerSrc: string, shape: string): boolean =>
+  binding === 'prop: body form' && /\bprops\b/.test(containerSrc) && !/\b(?:function|class) count\b/.test(shape)
 
 /**
  * Liveness inputs (second review): a component whose \`count\` prop is read

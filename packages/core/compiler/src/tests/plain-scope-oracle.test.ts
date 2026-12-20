@@ -273,7 +273,7 @@ describe('Plain Mode pre-pass — destructured props as the tracked binding (Typ
           // (\`scripts/plain-no-regression.ts\` checks it byte for byte).
           if (c.name in PLAIN_NOT_WALKED) continue
           const src = PROPS_PRELUDE + wrapper.replace('@C@', c.src.replace('@J@', read))
-          runProp(src, `${c.name} | ${binding} | ${shape}`, binding, out, 'c.tsx', rebindsBodyProps(binding, c.src))
+          runProp(src, `${c.name} | ${binding} | ${shape}`, binding, out, 'c.tsx', rebindsBodyProps(binding, c.src, read))
         }
       }
       expect(out.mismatches, out.mismatches.slice(0, 20).join('\n\n')).toEqual([])
