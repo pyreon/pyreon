@@ -824,6 +824,9 @@ function opaqueCallWriter(n: ExprIR, ctx: InferenceCtx): string | undefined {
 function pureMethod(receiver: ExprIR, method: string, ctx: InferenceCtx): boolean {
   const r = unparen(receiver)
   if (r.kind === 'identifier' && PURE_NAMESPACES.has(r.name) && !ctx.locals.has(r.name)) return true
+  // A bare signal, computed or service name is the reactive object (`log.set(…)`), which the inference types as its
+  // value: never a pure receiver.
+  if (r.kind === 'identifier' && isReactiveRead(r.name, ctx)) return false
   const t = unwrapOptionalType(inferType(r, ctx))
   if (t.kind === 'string' || t.kind === 'number' || t.kind === 'boolean') return true
   if (t.kind === 'array') return NON_MUTATING_ARRAY_METHODS.has(method)
