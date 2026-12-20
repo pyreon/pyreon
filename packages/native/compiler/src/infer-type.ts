@@ -2997,6 +2997,8 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
         }
         if (t.kind === 'unknown') return { kind: 'unknown' }
         if (elemType === undefined) elemType = t
+        // An integer beside a fractional number (`[0.5, 2]`) is one JS number: the array is fractional (#5199).
+        else if (elemType.kind === 'number' && t.kind === 'number') elemType = elemType.float === true || t.float === true ? { kind: 'number', float: true } : elemType
         else if (JSON.stringify(elemType) !== JSON.stringify(t)) return { kind: 'unknown' }
       }
 

@@ -5616,6 +5616,10 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
               // integer is Long by default now; see KOTLIN_INT).
               return `${obj}${objDot}toString(${kotlinIntArg(e.args[0]!, indent)})`
             }
+            // A fractional number prints as JavaScript prints it, as `String(x)` does: `2.0.toString()` is "2.0" (#5199).
+            const fractional =
+              (tsT.kind === 'number' && tsT.float === true) || (tsT.kind === 'typeRef' && (tsT.name === 'Double' || tsT.name === 'Float'))
+            if (e.args.length === 0 && fractional && objDot === '.') return `pyreonNumberString(${obj})`
             break
           }
           case 'toUpperCase':
@@ -6306,7 +6310,11 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       // spread that already lowers to a new list (`[...m.keys()]` → `m.keys.toList()`) is left as it is.
       const lone = e.elements.length === 1 && e.elements[0]!.kind === 'spread' && !stringSpreads.has(e.elements[0]!.argument)
       if (spreadConcat !== null) return lone && !/\.to(Mutable)?List\(\)$/.test(spreadConcat) ? `${spreadConcat}.toList()` : spreadConcat
-      const elT = _expectedTypeKotlin?.kind === 'array' ? _expectedTypeKotlin.element : undefined
+      // With no expected type, the literal's own element type: an integer beside a fractional number (`[2, 0.5]`) is
+      // one JS number, so the list is a `List<Double>`, not a `List<Number>` that arithmetic and `filter` reject.
+      const own = inferType(e, _kotlinExprInferCtx)
+      const ownFloat = own.kind === 'array' && own.element.kind === 'number' && own.element.float === true ? own.element : undefined
+      const elT = _expectedTypeKotlin?.kind === 'array' ? _expectedTypeKotlin.element : ownFloat
 
       // An integer literal element of a `List<Double>` is spelled as a Double (`listOf(2L)` is a `List<Long>`); an
       // enum-typed element goes through the String → enum funnel.

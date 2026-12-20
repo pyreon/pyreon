@@ -47,7 +47,11 @@ const JOIN: readonly string[] = [
   // A whole number in a fractional array prints as JavaScript prints it (#5199).
   cell('c_tc_join_push', "export function CASE(): string { const xs = [0.5, 1.5]; xs.push(2); return xs.join(',') }"),
   cell('c_tc_join_default', 'export function CASE(): string { const xs = [0.5, 2, -3]; return xs.join() }'),
-  cell('c_tc_join_mapped', "interface P5199 { w: number }\nexport function CASE(): string { const ps: P5199[] = [{ w: 0.5 }, { w: 2 }]; return ps.map((p) => p.w).join('|') }"),
+  cell('c_tc_join_mapped', "export function CASE(): string { return [0.5, 2].map((x) => x * 2).join('|') }"),
+  // `toString()` on a fractional number is the same formatter as `String(x)`.
+  cell('c_tc_tostring', "export function CASE(): string { const x = 0.5 + 1.5; return x.toString() + '|' + [0.5, 1.5].map((y) => (y * 2).toString()).join(',') }"),
+  // An integer beside a fractional literal is one JS number: a fractional array on both targets (Kotlin `List<Double>`).
+  cell('c_tc_mixed_literal', "export function CASE(): string { const xs = [2, 0.5]; return String(xs[0]! + 1) + '|' + String([1, 2.5].filter((x) => x > 1).length) + '|' + xs.join(',') }"),
 ]
 
 describe('JavaScript truthiness: one rule for !v, !!v, Boolean(v) and conditions (#5191, #5207)', () => {
@@ -64,7 +68,7 @@ describe('JavaScript truthiness: one rule for !v, !!v, Boolean(v) and conditions
       const src = TRUTHINESS.join('\n')
       expect(mismatches(caseNames(src), runWeb(src), run(src))).toEqual([])
     }, 900_000)
-    it.runIf(can)(`${target}: join on a fractional array gives the web result (#5199)`, () => {
+    it.runIf(can)(`${target}: number-to-text and fractional arrays give the web result (#5199)`, () => {
       const src = JOIN.join('\n')
       expect(mismatches(caseNames(src), runWeb(src), run(src))).toEqual([])
     }, 900_000)

@@ -6175,6 +6175,8 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
             // receivers keep the generic emit (loud if unsupported).
             if (e.args.length === 0) {
               const tsT = inferType(e.callee.object, _activeInferCtx)
+              // A fractional number prints as JavaScript prints it, as `String(x)` does: `String(2.0)` is "2.0" (#5199).
+              if (isFloatTypeIR(tsT)) return `pyreonNumberString(${obj})`
               if (tsT.kind === 'number') return `String(${obj})`
               // A string's `toString()` is the string itself.
               if (tsT.kind === 'string') return obj
