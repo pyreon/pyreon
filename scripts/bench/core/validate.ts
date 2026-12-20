@@ -63,8 +63,6 @@
  * a result. `BENCH_GATE_ONLY=1` runs the correctness gate only.
  */
 
-process.env.NODE_ENV = 'production'
-
 import { type } from 'arktype'
 import * as Sury from 'sury'
 import Type from 'typebox'
@@ -75,6 +73,9 @@ import { loadavg } from 'node:os'
 import { clusterBootstrapCI95, medianOf } from '../../../examples/benchmark/cluster-bootstrap'
 import { s } from '../../../packages/fundamentals/validate/src/index'
 import { ensureFolded } from '../ensure-folded'
+
+// Static imports are hoisted: every import above is evaluated before this line wherever it is written, so it is set here, after them.
+process.env.NODE_ENV = 'production'
 
 // Run from the production bundle (NODE_ENV folded, as an app bundler does), not from source. See ensure-folded.ts.
 ensureFolded(import.meta.path)

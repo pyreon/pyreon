@@ -114,8 +114,9 @@ function stream<T>(items: readonly T[]): () => T {
   let i = 0
 
   return () => {
-    if (i === items.length)
+    if (i === items.length) {
       throw new Error('[Pyreon] bench: zone stream exhausted; an input would repeat')
+    }
 
     return items[i++] as T
   }
@@ -184,10 +185,12 @@ function gate(): void {
     for (const m of MONTHS) check('grid', m, api.grid(m), truth.grid(m))
     // A wall time is compared as a value: @pyreon/time prints the shortest exact ISO form (`T01:00`), the others always print seconds.
     const wall = (iso: string): string => (iso.length === 16 ? `${iso}:00` : iso)
-    for (const t of [...INSTANTS, ...STREAM_INSTANTS])
+    for (const t of [...INSTANTS, ...STREAM_INSTANTS]) {
       check('toWall', t, wall(api.toWall(t)), wall(truth.toWall(t)))
-    for (const w of [...WALLS, ...STREAM_WALLS])
+    }
+    for (const w of [...WALLS, ...STREAM_WALLS]) {
       check('toInstant', w, api.toInstant(w), truth.toInstant(w))
+    }
 
     // Object rows: the value an op returns, serialised here (outside any timed region), must match the ISO truth, and
     // `read` must return that value's day of month.

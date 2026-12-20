@@ -66,13 +66,15 @@
  * Emotion runs without its vendor prefixer. styled-components is absent: its CSS needs a React render to collect.
  */
 
-process.env.NODE_ENV = 'production'
 import createEmotion from '@emotion/css/create-instance'
 import { css as gooberCss, extractCss as gooberExtract } from 'goober'
 import { normalizeCSS, resolve } from '../../../packages/ui-system/styler/src/resolve'
 import { createSheet } from '../../../packages/ui-system/styler/src/sheet'
 import { ensureFolded } from '../ensure-folded'
 import { runRivalBench, type Arm } from '../rivals-harness'
+
+// Static imports are hoisted: every import above is evaluated before this line wherever it is written, so it is set here, after them.
+process.env.NODE_ENV = 'production'
 
 // Run from the production bundle (NODE_ENV folded, as an app bundler does), not from source. See ensure-folded.ts.
 ensureFolded(import.meta.path)

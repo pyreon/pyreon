@@ -204,17 +204,19 @@ function census(svg: string, kind: Kind): Census {
 
     if (kind === 'bars' && new RegExp(`fill="${COLOR}"`, 'i').test(attrs)) {
       if (tag === 'rect') marks++
-      else if (tag === 'path')
+      else if (tag === 'path') {
         marks += (/\bd="([^"]*)"/.exec(attrs)?.[1] ?? '').split(/[Mm]/).length - 1
+      }
     }
     if (kind === 'line' && new RegExp(`stroke="${COLOR}"`, 'i').test(attrs)) {
-      if (tag === 'polyline')
+      if (tag === 'polyline') {
         marks += (/\bpoints="([^"]*)"/.exec(attrs)?.[1] ?? '')
           .trim()
           .split(/\s+/)
           .filter(Boolean).length
-      else if (tag === 'path')
+      } else if (tag === 'path') {
         marks += ((/\bd="([^"]*)"/.exec(attrs)?.[1] ?? '').match(/[ML]/g) ?? []).length
+      }
     }
   }
   const labels = [
@@ -420,49 +422,56 @@ function gate(): void {
       const ref = census(renderSvg(renderChart(sp, measure), W, H), kind)
       const row = `${kind} n=${n} (data set ${k + 1})`
 
-      if (kind === 'bars' && ref.marks !== n)
+      if (kind === 'bars' && ref.marks !== n) {
         fail(`${row}: the engine drew ${ref.marks} bars, expected ${n}`)
+      }
       if (kind === 'line' && ref.marks < 2) fail(`${row}: the engine drew an empty line`)
       for (const arm of ECHARTS_ARMS) {
         const got = census(echartsSvg(echartsOption(sp, kind, arm)), kind)
 
-        if (kind === 'bars' && got.marks !== n)
+        if (kind === 'bars' && got.marks !== n) {
           fail(`${row}: ${arm} drew ${got.marks} bars, expected ${n}`)
+        }
         if (kind === 'line' && got.marks < 2) fail(`${row}: ${arm} drew an empty line`)
         if (arm === 'echarts-default') {
-          if (k === 0)
+          if (k === 0) {
             console.log(
               `  gate ${row}: ${arm} (non-ranking) ${got.marks} marks, ${got.labels.length} labels vs the engine's ${ref.marks} / ${ref.labels.length}; its labels are not compared`,
             )
+          }
           continue
         }
-        if (got.labels.join('|') !== ref.labels.join('|'))
+        if (got.labels.join('|') !== ref.labels.join('|')) {
           fail(
             `${row}: ${arm} tick labels [${got.labels.join(', ')}] differ from the engine's [${ref.labels.join(', ')}]`,
           )
+        }
         // Bars: every arm must draw every bar (checked above). Lines: the engine M4-decimates and ECharts does not
         // (or LTTB-samples), so vertex counts differ by design; they are printed below, not compared.
-        if (k === 0)
+        if (k === 0) {
           console.log(
             `  gate ${row}: ${arm} ${got.marks} marks, ${got.labels.length} labels — engine ${ref.marks} / ${ref.labels.length}`,
           )
+        }
       }
     }
   }
   for (const [name, row] of Object.entries(ENGINE)) {
     const got = row.build(1)()
 
-    if (got < row.expectMin)
+    if (got < row.expectMin) {
       fail(
         `${name}: ${got} draw commands, expected at least ${row.expectMin} (an empty measurement)`,
       )
+    }
   }
 }
 
 const ops: Record<string, OpSpec<Id>> = {}
 
-for (const [kind, n, iters] of COMPARE)
+for (const [kind, n, iters] of COMPARE) {
   ops[`${kind} n=${n} → SVG string`] = compareOp(kind, n, iters)
+}
 for (const [name, row] of Object.entries(ENGINE)) ops[name] = engineOp(row)
 
 await runRivalBench<Id>({

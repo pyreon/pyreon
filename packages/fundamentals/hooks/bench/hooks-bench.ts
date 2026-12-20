@@ -149,18 +149,20 @@ function gate(): void {
       for (let i = 0; i < n; i++) f.step(i)
       const want = expected(op, n)
 
-      if (f.value() !== want)
+      if (f.value() !== want) {
         throw new Error(
           `[Pyreon] bench correctness: ${op} / ${arm} holds ${f.value()} after ${n} steps, expected ${want}`,
         )
+      }
     }
   }
   // The clamp the counter op leaves unused must still work, or the hook arm is not the shipped hook.
   const bounded = useCounter(0, { min: 0, max: 10 })
 
   for (let i = 0; i < 20; i++) bounded.inc(1)
-  if (bounded.count() !== 10)
+  if (bounded.count() !== 10) {
     throw new Error(`[Pyreon] bench correctness: useCounter clamp broken (${bounded.count()})`)
+  }
 }
 
 /** The harness passes no index; each arm keeps its own call counter so the rotating input is the same for both. */

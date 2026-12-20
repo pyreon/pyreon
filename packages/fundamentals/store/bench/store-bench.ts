@@ -431,8 +431,9 @@ const OPS: Record<string, OpSpec> = {
       // template-literal string and caches its hash in the string itself, as a
       // source literal already is. Both registering arms (Pyreon, Pinia) get it.
       const hashed = new Set(ids)
-      if (hashed.size !== ids.length)
+      if (hashed.size !== ids.length) {
         throw new Error('[Pyreon] bench setup: store ids must be unique')
+      }
       let next = 0
       return {
         pyreon: () => {
@@ -680,8 +681,9 @@ function runChild(op: string, impl: ImplName): number[] {
     encoding: 'utf8',
     maxBuffer: 64 * 2 ** 20,
   })
-  if (proc.status !== 0)
+  if (proc.status !== 0) {
     throw new Error(`child failed for (op "${op}", impl "${impl}"):\n${proc.stderr}`)
+  }
   const out = JSON.parse(proc.stdout) as { samples: number[]; sink: number }
   sink += out.sink
   return out.samples
@@ -690,16 +692,18 @@ function runChild(op: string, impl: ImplName): number[] {
 // Rounds × ops × libraries, the library order rotated per round and per op, so
 // no library always runs first (or right after another's process).
 const clusters: Record<string, Record<ImplName, number[][]>> = {}
-for (const op of OP_ORDER)
+for (const op of OP_ORDER) {
   clusters[op] = Object.fromEntries(IMPLS.map((i) => [i, []])) as unknown as Record<
     ImplName,
     number[][]
   >
+}
 for (let round = 0; round < CELL_REPEATS; round++) {
   OP_ORDER.forEach((op, opIndex) => {
     const k = (round + opIndex) % IMPLS.length
-    for (const impl of [...IMPLS.slice(k), ...IMPLS.slice(0, k)])
+    for (const impl of [...IMPLS.slice(k), ...IMPLS.slice(0, k)]) {
       clusters[op]![impl].push(runChild(op, impl))
+    }
   })
 }
 
@@ -746,8 +750,9 @@ console.log(
 for (const r of rows) {
   const p = r.cells.pyreon
   let best: ImplName = IMPLS[1]
-  for (const impl of IMPLS)
+  for (const impl of IMPLS) {
     if (impl !== 'pyreon' && r.cells[impl].med < r.cells[best].med) best = impl
+  }
   const b = r.cells[best]
   const verdict =
     CELL_REPEATS < 3

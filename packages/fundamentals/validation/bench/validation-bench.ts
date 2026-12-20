@@ -245,36 +245,40 @@ const flatten = (p: Path): string =>
   (p ?? []).map((s) => String(typeof s === 'object' && s !== null ? s.key : s)).join('.')
 const show = (x: unknown): string => JSON.stringify(x)
 
-function gate(): void {
+/** What the raw library itself says about `x`, in the shape the adapter and the bridge return. Untimed: gate only. */
+function rawParsed(lib: 'zod' | 'valibot' | 'arktype', x: unknown): Parsed {
+  const raw =
+    lib === 'zod' ? zodS.safeParse(x) : lib === 'valibot' ? v.safeParse(valibotS, x) : arktypeS(x)
+  const issues =
+    lib === 'zod'
+      ? zodIssues(raw as never)
+      : lib === 'valibot'
+        ? valibotIssues(raw as never)
+        : arkIssues(raw)
+
+  if (issues.length !== 0) {
+    return { ok: false, issues: issues.map((i) => ({ path: flatten(i.path), message: i.message })) }
+  }
+
+  return {
+    ok: true,
+    value:
+      lib === 'zod'
+        ? (raw as { data: unknown }).data
+        : lib === 'valibot'
+          ? (raw as { output: unknown }).output
+          : raw,
+  }
+}
+
+function gateParse(): void {
   for (const lib of ['zod', 'valibot', 'arktype'] as const) {
     const adapter = adapterOf(lib)
     const bridge = bridgeOf(lib)
 
     for (const x of [...VALID, ...INVALID]) {
-      const raw =
-        lib === 'zod'
-          ? zodS.safeParse(x)
-          : lib === 'valibot'
-            ? v.safeParse(valibotS, x)
-            : arktypeS(x)
-      const issues =
-        lib === 'zod'
-          ? zodIssues(raw as never)
-          : lib === 'valibot'
-            ? valibotIssues(raw as never)
-            : arkIssues(raw)
-      const rawOk = issues.length === 0
-      const want: Parsed = rawOk
-        ? {
-            ok: true,
-            value:
-              lib === 'zod'
-                ? (raw as { data: unknown }).data
-                : lib === 'valibot'
-                  ? (raw as { output: unknown }).output
-                  : raw,
-          }
-        : { ok: false, issues: issues.map((i) => ({ path: flatten(i.path), message: i.message })) }
+      const want = rawParsed(lib, x)
+      const rawOk = want.ok
 
       if (rawOk !== VALID.includes(x)) fail(`${lib} raw verdict ${rawOk} for ${show(x)}`)
       for (const [name, fn] of [
@@ -283,12 +287,15 @@ function gate(): void {
       ] as const) {
         const got = fn(x)
 
-        if (show(got) !== show(want))
+        if (show(got) !== show(want)) {
           fail(`${lib} ${name} returned ${show(got)}, the raw library says ${show(want)}`)
+        }
       }
     }
   }
+}
 
+function gateValidator(): void {
   const adapterV = zodSchema(zodS).validator
   const bridgeV = standardSchemaToValidator<Record<string, unknown>>(zodS)
 
@@ -296,8 +303,9 @@ function gate(): void {
     const a = adapterV(x as never)
     const b = bridgeV(x as never)
 
-    if (a instanceof Promise || b instanceof Promise)
+    if (a instanceof Promise || b instanceof Promise) {
       fail('validator: the sync path returned a Promise')
+    }
     const fromRaw: Record<string, string> = {}
 
     for (const i of zodIssues(zodS.safeParse(x))) fromRaw[flatten(i.path)] ??= i.message
@@ -310,6 +318,11 @@ function gate(): void {
 
     if (accepted !== VALID.includes(x)) fail(`validator: wrong verdict for ${show(x)}`)
   }
+}
+
+function gate(): void {
+  gateParse()
+  gateValidator()
 }
 
 await runRivalBench<Id>({

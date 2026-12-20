@@ -79,12 +79,13 @@
  * Run: bun bench/toast-commit-bench.ts   (from packages/fundamentals/toast)
  *      BENCH_QUICK=1 — one process per cell, short windows: a smoke run of the DOM checks, NOT a result.
  */
-process.env.NODE_ENV = 'production'
-
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { cpus as benchCpus, loadavg as benchLoadavg } from 'node:os'
 import { clusterBootstrapCI95, medianOf } from '../../../../examples/benchmark/cluster-bootstrap'
 import { ensureFolded } from '../../../../scripts/bench/ensure-folded'
+
+// Static imports are hoisted: every import above is evaluated before this line wherever it is written, so it is set here, after them.
+process.env.NODE_ENV = 'production'
 
 // Run from the production bundle (NODE_ENV folded, as an app bundler does), not from source: from source every
 // Pyreon dev gate reads `process.env.NODE_ENV` per call, which the pre-built rivals do not pay. See ensure-folded.ts.

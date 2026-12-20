@@ -94,12 +94,13 @@
  * file ran its own duration loop with no confidence interval and a fixed
  * library order.
  */
-process.env.NODE_ENV = 'production'
-
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import { cpus as benchCpus, loadavg as benchLoadavg } from 'node:os'
 import { ensureFolded } from '../../../../scripts/bench/ensure-folded'
 import { runRivalBench, type ArmFn } from '../../../../scripts/bench/rivals-harness'
+
+// Static imports are hoisted: every import above is evaluated before this line wherever it is written, so it is set here, after them.
+process.env.NODE_ENV = 'production'
 
 // Run from the production bundle (NODE_ENV folded, as an app bundler does), not from source. See ensure-folded.ts.
 ensureFolded(import.meta.path)

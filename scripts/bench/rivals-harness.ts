@@ -225,34 +225,53 @@ function versionOf(file: string, pkg: string): string {
   }
 }
 
-async function measure(spec: OpSpec<string>, fn: ArmFn): Promise<number[]> {
+/** Window sizes for one op, shortened under `--quick`. */
+interface Windows {
+  warmup: number
+  iters: number
+  runs: number
+  per: number
+}
+
+function windowsOf(spec: OpSpec<string>): Windows {
   const warmup = QUICK ? Math.min(50, spec.warmup ?? 2_000) : (spec.warmup ?? 2_000)
   const iters = QUICK ? Math.min(200, spec.iters ?? 20_000) : (spec.iters ?? 20_000)
   const runs = QUICK ? Math.min(3, spec.runs ?? 11) : (spec.runs ?? 11)
-  const per = iters * (spec.divide ?? 1)
+  return { warmup, iters, runs, per: iters * (spec.divide ?? 1) }
+}
+
+async function measureAsync({ warmup, iters, runs, per }: Windows, fn: ArmFn): Promise<number[]> {
   const samples: number[] = []
   const after = fn.afterWindow
-  if (spec.async) {
-    for (let i = 0; i < warmup; i++) await fn()
-    after?.(warmup, 'the warmup')
-    for (let r = 0; r < runs; r++) {
-      const t0 = now()
-      for (let i = 0; i < iters; i++) await fn()
-      samples.push((now() - t0) / per)
-      after?.(iters, `timed window ${r + 1}`)
-    }
-  } else {
-    const f = fn as () => void
-    for (let i = 0; i < warmup; i++) f()
-    after?.(warmup, 'the warmup')
-    for (let r = 0; r < runs; r++) {
-      const t0 = now()
-      for (let i = 0; i < iters; i++) f()
-      samples.push((now() - t0) / per)
-      after?.(iters, `timed window ${r + 1}`)
-    }
+  for (let i = 0; i < warmup; i++) await fn()
+  after?.(warmup, 'the warmup')
+  for (let r = 0; r < runs; r++) {
+    const t0 = now()
+    for (let i = 0; i < iters; i++) await fn()
+    samples.push((now() - t0) / per)
+    after?.(iters, `timed window ${r + 1}`)
   }
   return samples
+}
+
+function measureSync({ warmup, iters, runs, per }: Windows, fn: ArmFn): number[] {
+  const samples: number[] = []
+  const after = fn.afterWindow
+  const f = fn as () => void
+  for (let i = 0; i < warmup; i++) f()
+  after?.(warmup, 'the warmup')
+  for (let r = 0; r < runs; r++) {
+    const t0 = now()
+    for (let i = 0; i < iters; i++) f()
+    samples.push((now() - t0) / per)
+    after?.(iters, `timed window ${r + 1}`)
+  }
+  return samples
+}
+
+async function measure(spec: OpSpec<string>, fn: ArmFn): Promise<number[]> {
+  const windows = windowsOf(spec)
+  return spec.async ? measureAsync(windows, fn) : measureSync(windows, fn)
 }
 
 /**

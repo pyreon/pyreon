@@ -121,8 +121,6 @@ import { Result as EffectResult, Schema as E } from 'effect'
 import Ajv from 'ajv'
 import addFormats from 'ajv-formats'
 
-process.env.NODE_ENV = 'production'
-
 import { z } from 'zod'
 import * as v from 'valibot'
 import { type } from 'arktype'
@@ -141,6 +139,9 @@ import { s } from '../src/index'
 import { cpus as benchCpus, loadavg as benchLoadavg } from 'node:os'
 import { clusterBootstrapCI95, medianOf } from '../../../../examples/benchmark/cluster-bootstrap'
 import { ensureFolded } from '../../../../scripts/bench/ensure-folded'
+
+// Static imports are hoisted: every import above is evaluated before this line wherever it is written, so it is set here, after them.
+process.env.NODE_ENV = 'production'
 
 // Run from the production bundle (NODE_ENV folded, as an app bundler does), not from source. See ensure-folded.ts.
 ensureFolded(import.meta.path)
