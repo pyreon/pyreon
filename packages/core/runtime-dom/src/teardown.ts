@@ -1,4 +1,5 @@
 import { reportError } from '@pyreon/core'
+import { _t } from '@pyreon/reactivity/internal'
 
 /**
  * Run one teardown step that can reach USER code, passing it `arg`: a
@@ -12,6 +13,13 @@ import { reportError } from '@pyreon/core'
  * effect error and left every row on screen, or threw out of a root's unmount.
  */
 export function guardTeardown<A>(fn: (arg: A) => unknown, component: string | null, arg: A): void {
+  // With no tracking frame: an unmount started inside an effect's run (a
+  // root's dispose, a `<For>` update) must not subscribe that run to what
+  // the callback reads, nor own an effect it creates. Saved and restored
+  // in place: no closure, no extra call.
+  const frame = _t.e
+  const inner = _t.n
+  _t.e = _t.n = null
   try {
     fn(arg)
   } catch (err) {
@@ -19,6 +27,9 @@ export function guardTeardown<A>(fn: (arg: A) => unknown, component: string | nu
     if (component === null) console.error('[Pyreon] Error in ref callback:', err)
     else console.error(`[Pyreon] Error in onUnmount hook of <${component}>:`, err)
     reportError({ component: component ?? 'ref callback', phase: 'unmount', error: err, timestamp: Date.now() })
+  } finally {
+    _t.e = frame
+    _t.n = inner
   }
 }
 
