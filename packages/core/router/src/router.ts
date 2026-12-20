@@ -2749,7 +2749,6 @@ export function createRouter<TNames extends string = string>(
       if (outcome.action !== 'continue') return
       // The resource disappeared since the page loaded → not-found state.
       if (to._loaderNotFound === true) loaderNotFound.set(to.path)
-      to._transfer?.()?.()
       // Wake loader-bearing depthEntries so route components re-render with
       // the fresh data (same tick mechanism the SWR background path uses).
       loadingSignal.update((n) => n + 1)

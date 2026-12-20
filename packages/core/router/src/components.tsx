@@ -286,7 +286,7 @@ const RouterView: ComponentFn<RouterViewProps> = (props) => {
       // page a navigation is replacing while its server state is applied
       // (`_leaving`, set by the server-data client only).
       const matched = route.matched[depth] ?? null
-      const rec = router._initialGate?.() || (matched && router._leaving?.has(matched)) ? null : matched
+      const rec = router._initialGate?.() || router._leaving?.includes(matched!) ? null : matched
       if (!rec) {
         return { rec: null, comp: null, errored: false, route, loaderData: undefined, loaderKey: undefined }
       }

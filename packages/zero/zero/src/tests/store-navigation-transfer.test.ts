@@ -218,6 +218,19 @@ describe('a client navigation receives the store state its server loaders wrote 
     expect(after?.length ?? 0).toBe(before)
   })
 
+  it('a revalidate of the page on screen applies the state its loaders wrote', async () => {
+    let n = 0
+    const { router } = serve(() => {
+      useCart().store.count.set(++n * 10)
+      return {}
+    })
+    await router.push('/shop')
+    expect(useCart().store.count()).toBe(10)
+    await router.revalidate()
+    expect(router.currentRoute().path).toBe('/shop')
+    expect(useCart().store.count()).toBe(20)
+  })
+
   it('a field a loader writes to undefined reaches the browser (JSON has no undefined)', async () => {
     const { handler, router } = serve(() => {
       useMaybe().store.user.set(undefined)

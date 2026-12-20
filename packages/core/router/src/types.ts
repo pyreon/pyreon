@@ -1072,7 +1072,7 @@ export interface RouterInstance extends Router {
    * that page is torn down before the state changes. Set and cleared by the
    * server-data client (`_transfer`); a router without one never has it.
    */
-  _leaving?: Set<RouteRecord> | undefined
+  _leaving?: RouteRecord[] | undefined
   /**
    * The path (pathname, no query) whose loaders threw `notFound()` on the
    * last committed navigation, SSR preload or hydration — `null` otherwise.
