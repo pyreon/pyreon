@@ -356,7 +356,8 @@ export function on<S extends (() => unknown) | AccessorArray, V>(
         prevInput = input
         return prevValue
       }
-      prevValue = fn(input, undefined, undefined)
+      // Untracked like every later call: Solid's `on` tracks only `deps`.
+      prevValue = runUntracked(() => fn(input, undefined, undefined))
       prevInput = input
       return prevValue
     }

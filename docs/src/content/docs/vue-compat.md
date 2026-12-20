@@ -662,7 +662,7 @@ state.user.name = 'Bob' // logs: "Name changed: Alice -> Bob"
 
 When `immediate: true`, the callback fires synchronously with the current value before any changes occur. The `oldValue` is `undefined` on the first call.
 
-**Flush timing.** As in Vue, the callback runs after the current tick, once, however many times the source changed: `c.value = 1; c.value = 2; c.value = 3` calls it once with `(3, 0)`, and a value that ends where it started calls nothing. Pass `flush: 'sync'` to be called on every change. A write the callback makes to its own source does not call it again.
+**Flush timing.** As in Vue, the callback runs after the current tick, once, however many times the source changed: `c.value = 1; c.value = 2; c.value = 3` calls it once with `(3, 0)`, and a value that ends where it started calls nothing. Pass `flush: 'sync'` to be called on every change. A write the callback makes to its own source does not call it again. With every `flush`, only the source is tracked: a value the callback reads does not call it again.
 
 ```tsx
 const count = ref(5)
@@ -1110,7 +1110,7 @@ type SetupContext = {
 
 Defines a component. Accepts either an options object with a `setup` function, or a plain function component.
 
-**`props` declares names only.** The keys of `props` decide which passed props are declared and which fall through to `ctx.attrs` (as Vue's `attrs` excludes declared props). Nothing else in a Vue props definition is applied: no `default` values, no `required` check, no `type` or `validator` checks. Give defaults in `setup` (`props.size ?? 'md'`) and type props with the generic (`defineComponent<UserCardProps>(…)`). Without `props`, `ctx.attrs` holds every passed prop.
+**The `props` option** works as in Vue. It takes an array of names (`props: ['title']`) or an object whose values are a type (`String`, `Number`, `Boolean`, `Array`, `Object`, `Function`, `Symbol`, `BigInt`, a class, an array of these, or `null` for any) or a declaration `{ type, required, default, validator }`. Declared names are left out of `ctx.attrs`. A `default` applies when the prop is absent or `undefined`. A function default is a factory: it is called once per component instance with the raw props, unless `type` is `Function`. A `Boolean` prop is `false` when absent and `true` when passed `''`, unless `String` comes before `Boolean` in its type list. A prop with a default stays reactive: when the parent later passes a value, `props.x` returns it. In development, a missing `required` prop, a value of the wrong `type` and a `validator` that returns `false` each log a `[Pyreon]` warning. The checks run when the component is set up, not on later updates. Type props for TypeScript with the generic (`defineComponent<UserCardProps>(…)`). Without `props`, `ctx.attrs` holds every passed prop.
 
 **Options object with named component:**
 
