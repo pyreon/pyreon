@@ -43,6 +43,8 @@ interface LoomIssue {
   pkg: string
   dep?: string
   message: string
+  /** The reason of the `loom.ignore` entry that matched, when one did. */
+  ignored?: string
 }
 
 interface LoomReport {
@@ -77,8 +79,10 @@ export function loomFailureReason(err: unknown): string {
       if (!/^ {3}\S/.test(l) || /^ {3}(?:fix:|↳|->) /.test(l)) break
       parts.push(l.trim())
     }
+
     return parts.join(' ')
   }
+
   return `${(err as Error)?.message ?? String(err)}`.split('\n')[0] ?? ''
 }
 
@@ -103,16 +107,24 @@ export function resolveLoomBin(cwd: string): string | undefined {
     const req = createRequire(join(cwd, 'package.json'))
     const pkgJson = req.resolve('@pyreon/loom/package.json')
     const bin = join(pkgJson, '..', 'bin', 'loom.js')
+
     return existsSync(bin) ? bin : undefined
   } catch {
     return undefined
   }
 }
 
-/** Turn loom's report into doctor findings. Pure — unit-testable. */
+/**
+ * Turn loom's report into doctor findings. Pure — unit-testable.
+ *
+ * A finding a `loom.ignore` entry matched is left out: the entry records a
+ * reviewed reason, so scoring it would make recording one pointless (#5183).
+ * `suppressedCount` reports how many were left out.
+ */
 export function findingsFromReport(report: LoomReport): Finding[] {
   const findings: Finding[] = []
   for (const issue of report.issues ?? []) {
+    if (issue.ignored !== undefined) continue
     // `unused-dep` is loom's own info tier because it is lexical evidence
     // rather than proof; carrying its severity through keeps doctor from
     // promoting a "verify before removing" hint into an actionable defect.
@@ -125,7 +137,13 @@ export function findingsFromReport(report: LoomReport): Finding[] {
       message: issue.dep ? `${issue.message}` : issue.message,
     })
   }
+
   return findings
+}
+
+/** How many findings a `loom.ignore` entry suppressed (not scored, shown as a count). */
+export function suppressedCount(report: LoomReport): number {
+  return (report.issues ?? []).filter((issue) => issue.ignored !== undefined).length
 }
 
 export const runDependencyFabricGate = async (opts: {
@@ -202,6 +220,7 @@ export const runDependencyFabricGate = async (opts: {
   }
 
   const findings = findingsFromReport(report)
+
   return {
     gate: 'dependency-fabric',
     category: 'architecture',
@@ -209,6 +228,7 @@ export const runDependencyFabricGate = async (opts: {
     meta: {
       scanned: report.stats?.internal ?? 0,
       elapsedMs: Date.now() - start,
+      suppressed: suppressedCount(report),
     },
   }
 }

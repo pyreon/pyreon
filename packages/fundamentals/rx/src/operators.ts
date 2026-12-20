@@ -152,23 +152,23 @@ export function combine(...args: any[]): any {
  * ```
  */
 export function zip<A, B>(
-  a: ReadableSignal<A[]> | A[],
-  b: ReadableSignal<B[]> | B[],
+  a: ReadableSignal<readonly A[]> | readonly A[],
+  b: ReadableSignal<readonly B[]> | readonly B[],
 ): ReturnType<typeof computed<[A, B][]>>
-export function zip<A, B>(a: A[], b: B[]): [A, B][]
+export function zip<A, B>(a: readonly A[], b: readonly B[]): [A, B][]
 export function zip<A, B, C>(
-  a: ReadableSignal<A[]> | A[],
-  b: ReadableSignal<B[]> | B[],
-  c: ReadableSignal<C[]> | C[],
+  a: ReadableSignal<readonly A[]> | readonly A[],
+  b: ReadableSignal<readonly B[]> | readonly B[],
+  c: ReadableSignal<readonly C[]> | readonly C[],
 ): ReturnType<typeof computed<[A, B, C][]>>
-export function zip<A, B, C>(a: A[], b: B[], c: C[]): [A, B, C][]
+export function zip<A, B, C>(a: readonly A[], b: readonly B[], c: readonly C[]): [A, B, C][]
 export function zip<A, B, C, D>(
-  a: ReadableSignal<A[]> | A[],
-  b: ReadableSignal<B[]> | B[],
-  c: ReadableSignal<C[]> | C[],
-  d: ReadableSignal<D[]> | D[],
+  a: ReadableSignal<readonly A[]> | readonly A[],
+  b: ReadableSignal<readonly B[]> | readonly B[],
+  c: ReadableSignal<readonly C[]> | readonly C[],
+  d: ReadableSignal<readonly D[]> | readonly D[],
 ): ReturnType<typeof computed<[A, B, C, D][]>>
-export function zip<A, B, C, D>(a: A[], b: B[], c: C[], d: D[]): [A, B, C, D][]
+export function zip<A, B, C, D>(a: readonly A[], b: readonly B[], c: readonly C[], d: readonly D[]): [A, B, C, D][]
 export function zip(...sources: any[]): any {
   const hasSignal = sources.some(isSignal)
   const resolve = () => {
@@ -193,8 +193,8 @@ export function zip(...sources: any[]): any {
  * const all = rx.merge(a, b) // Computed<number[]> → [1, 2, 3, 4]
  * ```
  */
-export function merge<T>(a: ReadableSignal<T[]>, ...rest: (ReadableSignal<T[]> | T[])[]): ReturnType<typeof computed<T[]>>
-export function merge<T>(...sources: T[][]): T[]
+export function merge<T>(a: ReadableSignal<readonly T[]>, ...rest: (ReadableSignal<readonly T[]> | readonly T[])[]): ReturnType<typeof computed<T[]>>
+export function merge<T>(...sources: (readonly T[])[]): T[]
 export function merge<T>(...sources: any[]): any {
   const hasSignal = sources.some(isSignal)
   const resolve = () => {

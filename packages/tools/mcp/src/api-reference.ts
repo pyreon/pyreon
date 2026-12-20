@@ -11830,14 +11830,13 @@ flatMap([1, 2, 3], n => n % 2 === 0 ? [n] : [])     // [2] — empty arrays drop
   },
 
   'rx/sortBy': {
-    signature: '<T>(source: Signal<T[]> | T[], key: keyof T | ((item: T) => unknown)) => Computed<T[]> | T[]',
+    signature: `<T>(source: Signal<readonly T[]> | readonly T[], key: keyof T | ((item: T) => string | number), direction?: 'asc' | 'desc') => Computed<T[]> | T[]`,
     example: `const users = signal<{ name: string; age: number }[]>([])
 const byName = sortBy(users, 'name')          // Computed<User[]>, ascending
 const byAge = sortBy(users, u => u.age)        // key-selector form
-const desc = pipe(users, us => sortBy(us, 'age'), us => us.slice().reverse()) // reverse for descending`,
-    notes: 'Sort by a key or key-selector. **Non-mutating** — copies via `[...arr]` before sorting, so the source array/signal is never mutated (unlike native `Array.prototype.sort`). Signal input → reactive `Computed<T[]>`. Comparison is a plain `a < b ? -1 : a > b ? 1 : 0` — ascending only, no direction option, no locale/`Intl` collation. See also: rx, pipe, groupBy.',
+const oldest = sortBy(users, 'age', 'desc')   // descending`,
+    notes: `Sort by a key or key-selector. **Non-mutating** — copies via \`[...arr]\` before sorting, so the source array/signal is never mutated (unlike native \`Array.prototype.sort\`). Signal input → reactive \`Computed<T[]>\`. Comparison is a plain \`a < b ? -1 : a > b ? 1 : 0\` on the raw key value, ascending by default; \`direction: 'desc'\` inverts it. No locale/\`Intl\` collation. See also: rx, pipe, groupBy.`,
     mistakes: `- Expecting it to mutate / sort in place like \`Array.sort\` — it returns a NEW sorted array; the source is untouched
-- Expecting a direction option — there is none. Always ascending; compose \`reverse()\` for descending
 - Sorting numeric STRINGS expecting numeric order — comparison is \`<\`/\`>\`, so \`"10" < "2"\` lexically. Use a numeric key-selector (\`u => Number(u.id)\`) when the field is a numeric string
 - Expecting locale-aware ordering — no \`Intl.Collator\`; accented / non-ASCII ordering is codepoint order, not locale order`,
   },
