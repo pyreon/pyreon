@@ -2231,12 +2231,12 @@ export function createRouter<TNames extends string = string>(
     if (chain.cycle.push(path) > 30) chain.cycle.shift()
     if (starts > 10 || chain.depth > 10) {
       _chain = null
-      const routes = `${[...new Set(chain.cycle)].join(' → ')} → ${path}`
+      const cycle = `${[...new Set(chain.cycle)].join(' → ')} → ${path}`
       const steps = [...chain.ran].join(', ') || 'none'
       throw new Error(
         process.env.NODE_ENV !== 'production'
-          ? `[Pyreon] Navigation to "${path}" stopped: navigations that start one another ${starts > 10 ? `started it ${starts} times` : 'kept starting from guards'} (${routes}). Steps that ran: ${steps}. A guard, middleware, loader or afterEach that calls push() or replace() should return the path instead, and the navigations must reach a route that stays.`
-          : `[Pyreon] navigation loop: ${routes} (${steps})`,
+          ? `[Pyreon] Navigation to "${path}" stopped: navigations that start one another ${starts > 10 ? `started it ${starts} times` : 'kept starting from guards'} (${cycle}). Steps that ran: ${steps}. A guard, middleware, loader or afterEach that calls push() or replace() should return the path instead, and the navigations must reach a route that stays.`
+          : `[Pyreon] navigation loop: ${cycle} (${steps})`,
       )
     }
     _chain = chain
