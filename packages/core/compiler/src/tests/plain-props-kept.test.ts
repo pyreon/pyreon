@@ -138,6 +138,71 @@ describe('Plain Mode props — the output computes what the source does', () => 
     })
   }
 
+  // A default that reads a binding not yet initialized where JS evaluates it
+  // (a later parameter, the pattern's own or a later key, its rest), outside
+  // a function that is not immediately invoked, throws a TDZ ReferenceError
+  // when the prop is missing (TypeScript reports it as error 2373). Pasted at
+  // a read site it would read the initialized binding, so the pattern is kept
+  // and the output throws the same error.
+  const TDZ: Array<[string, string]> = [
+    ['a later parameter', `function C({ a = b }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a later parameter, read in JSX', `function C({ a = b }, b) { return <p>{a}</p> }\n__o.v = C({}, 'B')`],
+    ['a later parameter in an expression', `function C({ a = b + 1 }, b) { return a }\n__o.v = C({}, 1)`],
+    ['a later parameter through an earlier prop', `function C({ a = b, c = a }, b) { return c }\n__o.v = C({}, 'B')`],
+    ['a later destructured parameter', `function C({ a = b }, { b }) { return a }\n__o.v = C({}, { b: 'B' })`],
+    ['a later defaulted parameter', `function C({ a = b }, b = 1) { return a }\n__o.v = C({})`],
+    ['a later rest parameter', `function C({ a = r }, ...r) { return a }\n__o.v = C({}, 1)`],
+    ['a later parameter named like the state', `function C({ a = count }, count) { return a }\n__o.v = C({}, 'P')`],
+    ['a later key of the same pattern', `function C({ a = c, c }) { return a }\n__o.v = C({ c: 'C' })`],
+    ['a later key of a nested part', `function C({ u: { a = c }, c }) { return a }\n__o.v = C({ u: {}, c: 'C' })`],
+    ['its own key', `function C({ a = a }) { return a }\n__o.v = C({})`],
+    ['the rest of the same pattern', `function C({ a = rest, ...rest }) { return a }\n__o.v = C({ z: 1 })`],
+    ['a later key, body form', `function C(props) { const { a = c, c } = props; return a }\n__o.v = C({ c: 'C' })`],
+    ['an immediately invoked arrow', `function C({ a = (() => b)() }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['an immediately invoked function', `function C({ a = (function () { return b })() }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a prop never read', `function C({ a = b }, b) { return 'x' }\n__o.v = C({}, 'B')`],
+    ['a nested component, its own later key', `function A({ x }) { const B = ({ y = z, z }) => <i>{y}{x}</i>; return <B z="Z" /> }\n__o.v = A({ x: 1 })`],
+  ]
+  for (const [label, body] of TDZ) {
+    it(`a default reading ${label} throws as JS does`, () => {
+      const expected = execute(reference(0, body))
+      expect(String(expected)).toMatch(/^threw: Cannot access '.+' before initialization/)
+      const js = transformPlain(plain(0, body), 'c.tsx')!
+      expect(execute(js.code)).toEqual(expected)
+      expect(js.warnings.map((w) => w.message).join('\n')).toMatch(/is read before it is initialized: props destructuring kept/)
+      // given the prop, the kept pattern reads it
+      const given = body.replace(/C\(\{\}/, "C({ a: 'given' }")
+      if (given !== body) expect(execute(transformPlain(plain(0, given), 'c.tsx')!.code)).toEqual(execute(reference(0, given)))
+      if (nativePlain) {
+        const rs = nativePlain(plain(0, body), 'c.tsx', null)
+        expect(rs?.code).toBe(js.code)
+        expect(rs?.warnings.map((w) => w.message)).toEqual(js.warnings.map((w) => w.message))
+      }
+    })
+  }
+  // A read inside a function that is not immediately invoked runs later, when
+  // the binding is initialized: no TDZ error in JS, so it stays live.
+  const DEFERRED: Array<[string, string, string]> = [
+    ['a closure reads a later parameter', `function C({ a = () => b }, b) { return a() }\n__o.v = C({}, 'B')`, '(props.a ?? (() => b))'],
+    ['a closure reads a later key', `function C({ a = () => c, c }) { return a() }\n__o.v = C({ c: 'C' })`, '(props.a ?? (() => props.c))'],
+    ['an IIFE inside a closure', `function C({ a = () => (() => b)() }, b) { return a() }\n__o.v = C({}, 'B')`, '(props.a ?? (() => (() => b)()))'],
+    ['a closure passed to an IIFE', `function C({ a = ((f) => f)(() => b) }, b) { return a() }\n__o.v = C({}, 'B')`, '(props.a ?? (((f) => f)(() => b)))'],
+    ['an object method', `function C({ a = { m() { return b } } }, b) { return a.m() }\n__o.v = C({}, 'B')`, '(props.a ?? ({ m() { return b } }))'],
+    ['an earlier key', `function C({ c, a = c }) { return a }\n__o.v = C({ c: 'C' })`, '(props.a ?? (props.c))'],
+    ['an outer component parameter', `function A({ x }, b) { const B = ({ y = b }) => <i>{y}{x}</i>; return <B /> }\n__o.v = A({ x: 1 }, 'B')`, '(__props.y ?? (b))'],
+  ]
+  for (const [label, body, live] of DEFERRED) {
+    it(`stays live — ${label}`, () => {
+      const expected = execute(reference(0, body))
+      expect(String(expected)).not.toMatch(/^threw/)
+      const js = transformPlain(plain(0, body), 'c.tsx')!
+      expect(js.code).toContain(live)
+      expect(js.warnings).toEqual([])
+      expect(execute(js.code)).toEqual(expected)
+      if (nativePlain) expect(nativePlain(plain(0, body), 'c.tsx', null)?.code).toBe(js.code)
+    })
+  }
+
   // The names that matter are the free names of the default AS PASTED: a prop
   // a default reads contributes \`props\` and its own default's names, not its
   // local name. These stay live (second review, A1 / A16 — live on main).
@@ -229,6 +294,7 @@ describe('Plain Mode props — the output computes what the source does', () => 
     expect(keptWarnings(`export function Comp({ a, ...rest }) { rest = {}; return a }`)).toEqual([`[plain] \`rest\` is written${tail}Write a local copy instead.`])
     expect(keptWarnings(`export function Comp({ a }) { var a; return a }`)).toEqual([`[plain] \`a\` is re-declared with \`var\`${tail}Rename the \`var\`.`])
     expect(keptWarnings(`export function Comp(props) { const { a } = props; return (props) => a }`)).toEqual([`[plain] \`props\` is re-bound where \`a\` is read${tail}Rename that inner \`props\`.`])
+    expect(keptWarnings(`export function Comp({ a = b }, b) { return a }`)).toEqual([`[plain] \`b\` is read before it is initialized${tail}Declare it before that default.`])
   })
 
   it('a kept pattern warns why, once', () => {
