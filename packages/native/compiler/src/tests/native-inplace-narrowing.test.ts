@@ -283,6 +283,13 @@ describe('one warning per copied call, and its own warning for a write while the
         expect(ws.some((w) => w.includes('is not proven to reach the only copy')), src).toBe(false)
       }
     })
+    it(`${target}: a write to the array a loop or callback walks keeps main's copying form (no in-place call, no MutableList)`, () => {
+      for (const src of WALKED) {
+        const code = emitCorpus(src, target).code
+        expect(code, src).not.toMatch(/mutableListOf|removeLast|removeFirst|popLast/)
+        expect(code, src).toMatch(/listOf\(1L, 2L, 3L, 4L\)|var xs = \[1, 2, 3, 4\]/)
+      }
+    })
   }
 })
 
