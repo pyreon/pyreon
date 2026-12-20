@@ -57,7 +57,7 @@ describe('_consumeTransfer in the browser', () => {
     const length = queue().push({ k: 'a', v: 1 }, { k: 'b', v: 2 }, { k: 'c', v: 3 }, 42)
     // Applied entries are not kept: only what no consumer took waits.
     expect(length).toBe(2)
-    expect(queue()).toEqual([{ k: 'c', v: 3 }, 42])
+    expect([...queue()]).toEqual([{ k: 'c', v: 3 }, 42])
     expect(a.mock.calls).toEqual([[1]])
     expect(b.mock.calls).toEqual([[2]])
     // The wrapper is installed once: a second consumer joins the same map.
@@ -101,7 +101,7 @@ describe('the queue does not grow (#5164 review)', () => {
     const seen: unknown[] = []
     _consumeTransfer('a', (v) => seen.push(v))
     expect(seen).toEqual([1, 3])
-    expect(queue()).toEqual([{ k: 'b', v: 2 }])
+    expect([...queue()]).toEqual([{ k: 'b', v: 2 }])
   })
 
   it('a thousand navigations each pushing a consumed entry leave the queue empty', () => {

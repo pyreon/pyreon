@@ -149,7 +149,8 @@ describe('_consumeTransfer', () => {
       })
       const queue = g.__PYREON_TRANSFER__ as unknown[]
       expect(() => queue.push({ k: 'a', v: 2 })).not.toThrow()
-      expect(queue.length).toBe(2)
+      // Applied (even a failed apply) entries leave the queue.
+      expect(queue.length).toBe(0)
       // Once on the replay, once on the push; neither is retried.
       expect(error).toHaveBeenCalledTimes(2)
       expect(String(error.mock.calls[0]![0])).toContain('[Pyreon] Applying the server\'s "a" state in the browser failed')
