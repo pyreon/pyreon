@@ -183,6 +183,42 @@ describe('client: navigations that start one another are stopped (#5146)', () =>
     router.destroy()
   })
 
+  test('a mixed loop (one guard pushes synchronously, the other after an await): the traced cap of 10 stops it', async () => {
+    const holder: { router: Router | null } = { router: null }
+    let runs = 0
+    const routes: RouteRecord[] = [
+      { path: '/', component: Page },
+      { path: '/free', component: Page },
+      {
+        path: '/a',
+        component: Page,
+        beforeEnter: () => {
+          if (++runs < 900) pushFrom(holder, '/b')
+          return false
+        },
+      },
+      {
+        path: '/b',
+        component: Page,
+        beforeEnter: async () => {
+          await Promise.resolve()
+          if (++runs < 900) pushFrom(holder, '/a')
+          return false
+        },
+      },
+    ]
+    const router = createRouter({ routes, mode: 'history' })
+    holder.router = router
+    await router.push('/')
+    void router.push('/a')
+    await vi.waitFor(() => expect(errors).toHaveLength(1), { timeout: 5000, interval: 20 })
+    // Depth never passes 1 (the await resets it); /b's starts are all traced.
+    expect(runs).toBeLessThan(30)
+    expect(loopMessage()).toMatch(/^\[Pyreon\] Navigation to "\/b" stopped: navigations that start one another started it 11 times/)
+    await expectUsable(router, '/')
+    router.destroy()
+  })
+
   test('a three-route cycle', async () => {
     const holder: { router: Router | null } = { router: null }
     let runs = 0

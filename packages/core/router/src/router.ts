@@ -77,18 +77,17 @@ interface NavChain {
    * A navigation of the chain committed: starts no step traces no longer join
    * it (a step's own `push()`, an `afterEach` one included, still does).
    */
-  closed: boolean
+  closed?: true
   /** Development only: the targets in start order (the last 30). */
-  readonly cycle: string[]
+  cycle?: string[]
   /** Development only: the steps that ran, as `name (path)`. */
-  readonly ran: Set<string>
+  ran?: Set<string>
 }
 
 /** One `push()`/`replace()` call's navigation while it is in flight (see `pending` in `createRouter`). */
 interface PendingPush {
-  readonly path: string
-  readonly replace: boolean
-  readonly options: NavigateOptions | undefined
+  /** The call: `replace`, the options and the path. */
+  readonly key: string
   readonly result: Promise<NavigationResult>
 }
 
@@ -2243,7 +2242,7 @@ export function createRouter<TNames extends string = string>(
   function callStep<T>(name: string, path: string, fn: () => T): T {
     const chain = _chain
     if (chain === null) return fn()
-    if (process.env.NODE_ENV !== 'production') chain.ran.add(`${name} (${path})`)
+    if (process.env.NODE_ENV !== 'production') (chain.ran ??= new Set()).add(`${name} (${path})`)
     const prev = _stepChain
     _stepChain = chain
     try {
@@ -2256,20 +2255,20 @@ export function createRouter<TNames extends string = string>(
   /** CLIENT: the chain a navigation to `path` starting now belongs to; throws when it has to stop (see `_chain`). */
   function joinChain(path: string, hops: number): void {
     const traced = hops > 0 || _stepChain !== null
-    let chain = hops > 0 ? _chain : (_stepChain ?? (loadingSignal.peek() > 0 && _chain?.closed === false ? _chain : null))
-    chain ??= { depth: 0, starts: new Map(), untraced: 0, closed: false, cycle: [], ran: new Set() }
+    let chain = hops > 0 ? _chain : (_stepChain ?? (loadingSignal.peek() > 0 && !_chain?.closed ? _chain : null))
+    chain ??= { depth: 0, starts: new Map(), untraced: 0 }
     if (hops === 0) chain.depth = _stepChain === null ? 0 : chain.depth + 1
     const key = (traced ? 't' : 'u') + path
     const starts = (chain.starts.get(key) ?? 0) + 1
     chain.starts.set(key, starts)
     if (!traced) chain.untraced++
     // The recent targets only: enough to name a cycle, bounded for a long chain.
-    if (process.env.NODE_ENV !== 'production' && chain.cycle.push(path) > 30) chain.cycle.shift()
+    if (process.env.NODE_ENV !== 'production' && (chain.cycle ??= []).push(path) > 30) chain.cycle.shift()
     if (starts > (traced ? 10 : 100) || chain.depth > 10 || chain.untraced > 500) {
       _chain = null
       if (process.env.NODE_ENV !== 'production') {
         const cycle = `${[...new Set(chain.cycle)].join(' → ')} → ${path}`
-        const steps = [...chain.ran].join(', ') || 'none'
+        const steps = [...(chain.ran ?? [])].join(', ') || 'none'
         throw new Error(
           `[Pyreon] Navigation to "${path}" stopped: navigations that start one another ${chain.depth > 10 ? 'kept starting from guards' : `started it ${starts} times`} (${cycle}). Steps that ran: ${steps}. A guard, middleware, loader or afterEach that calls push() or replace() should return the path instead, and the navigations must reach a route that stays. See https://pyreon.dev/docs/router#redirect-loops`,
         )
@@ -2281,20 +2280,10 @@ export function createRouter<TNames extends string = string>(
 
   /** `push()` / `replace()`: the same call as the one in flight joins it (see `pending`). */
   function startPush(path: string, replace: boolean, navOptions: NavigateOptions | undefined): Promise<NavigationResult> {
-    const p = pending
-    if (
-      isClient &&
-      _stepChain === null &&
-      p !== null &&
-      p.path === path &&
-      p.replace === replace &&
-      p.options?.scroll === navOptions?.scroll &&
-      p.options?.viewTransition === navOptions?.viewTransition
-    ) {
-      return p.result
-    }
+    const key = `${replace} ${navOptions?.scroll} ${navOptions?.viewTransition} ${path}`
+    if (isClient && _stepChain === null && pending?.key === key) return pending.result
     const result = navigate(path, replace, 0, navOptions ? { options: navOptions } : {})
-    const entry: PendingPush = { path, replace, options: navOptions, result }
+    const entry: PendingPush = { key, result }
     pending = entry
     const done = (): void => {
       if (pending === entry) pending = null

@@ -1162,10 +1162,12 @@ describe('router — _loaderInflight aborted-signal dedup', () => {
     const nav1 = router.push('/data').catch(() => {})
     await new Promise<void>((r) => queueMicrotask(() => r()))
 
-    // Nav 2 → /data. router.push aborts ac1 first, then calls executeLoader.
+    // Nav 2 → /data. The navigation aborts ac1 first, then calls executeLoader.
     // Pre-fix: dedup returns nav-1's promise (whose signal is now aborted).
     // Post-fix: dedup skipped (signal.aborted=true), fresh loader runs.
-    const nav2 = router.push('/data')
+    // A `replace`: the same `push()` again would join nav 1 instead of
+    // starting a second navigation (#5146).
+    const nav2 = router.replace('/data')
 
     // Resolve nav-1's hung promise (won't actually deliver — already aborted)
     const r1 = resolveLoader1 as ((d: unknown) => void) | null
