@@ -14,8 +14,10 @@ import {
   removeSubscriber,
   runCollect,
   runVerify,
+  runUntracked,
   setInnerEffectCollector,
   type SubscriberHost,
+  _t,
 } from './tracking'
 
 // Dev-time counter sink — see packages/internals/perf-harness for contract.
@@ -187,15 +189,40 @@ function _defaultErrorHandler(err: unknown): void {
 let _userErrorHandler: ((err: unknown) => void) | undefined
 
 export const _errorHandler: (err: unknown) => void = (err) => {
-  // 1. User-set or default direct handler.
-  ;(_userErrorHandler ?? _defaultErrorHandler)(err)
-  // 2. Global telemetry bridge (installed by @pyreon/core's
-  //    registerErrorHandler). Forwards effect errors into reportError so
-  //    Sentry/Datadog wiring captures them alongside component errors.
-  // `typeof`: page markup (`id="__pyreon_report_error__"`) is a truthy named
-  // global in a browser, and calling it would throw out of the error path.
-  const bridge = _errorBridge.__pyreon_report_error__
-  if (typeof bridge === 'function') bridge(err, 'effect')
+  // Outside the run that failed: a handler that reads a signal (an
+  // error-state signal, a logger's config) must not link that read to the
+  // failing run or to whoever was reading the failing computed, an effect it
+  // creates must not become that run's inner effect (disposed on its next
+  // run), and an `onCleanup` it calls must not register on it. So the
+  // tracking frame, the inner-effect collector and the cleanup window (both
+  // fields: a handler that opens a cleanup frame, a `runInScope` or a
+  // `mount()`, closes it to `null`) are suspended, and restored in a
+  // `finally`: the failing run keeps the cleanups it registered, and user
+  // code that catches a throwing handler's error inside a run keeps tracking.
+  const frame = _t.e
+  const inner = _t.n
+  const cleanupWindow = _c.o
+  const cleanups = _c.c
+  _t.e = null
+  _t.n = null
+  _c.o = false
+  _c.c = null
+  try {
+    // 1. User-set or default direct handler.
+    ;(_userErrorHandler ?? _defaultErrorHandler)(err)
+    // 2. Global telemetry bridge (installed by @pyreon/core's
+    //    registerErrorHandler). Forwards effect errors into reportError so
+    //    Sentry/Datadog wiring captures them alongside component errors.
+    // `typeof`: page markup (`id="__pyreon_report_error__"`) is a truthy named
+    // global in a browser, and calling it would throw out of the error path.
+    const bridge = _errorBridge.__pyreon_report_error__
+    if (typeof bridge === 'function') bridge(err, 'effect')
+  } finally {
+    _t.e = frame
+    _t.n = inner
+    _c.o = cleanupWindow
+    _c.c = cleanups
+  }
 }
 
 export function setErrorHandler(fn: (err: unknown) => void): void {
@@ -412,7 +439,10 @@ export function effect(
 
   const e: Effect = {
     dispose() {
-      runCleanup()
+      // The teardown is not the disposer's code: its reads link to nobody.
+      // (`runCleanup` reports what throws; it does not throw.) Same guard as
+      // `run`: most effects hold nothing to tear down.
+      if (innerEffects !== null || cleanups !== undefined || cleanup !== undefined) runUntracked(runCleanup)
       disposed = true
       cleanupLocalDeps(deps, run)
     },
@@ -630,6 +660,12 @@ export function _bind(fn: () => void): () => void {
   const collected = deps
   try {
     runCollect(run, collected, fn)
+  } catch (err) {
+    // Nobody gets a disposer for a binding whose first run threw: unsubscribe
+    // it now, or it stays linked and re-runs on every write as an orphan.
+    disposed = true
+    cleanupLocalDeps(collected, run)
+    throw err
   } finally {
     deps = exactDeps(collected)
     if (process.env.NODE_ENV !== 'production') _rdCloseBindingFrame()
@@ -752,17 +788,25 @@ function renderEffectImpl(fn: () => void, owned: boolean): () => void {
   // left every dead binding in the graph as a never-fired node, and coverage
   // reported each as "created but never executed".
   // The frame closes in a `finally`, so a first run that throws does not leave
-  // it open to collect later, unrelated writes. The try/finally sits in the
-  // dev branch only: Bun's minifier keeps an emptied `finally {}`, so a shared
-  // body would change the production output, which stays the bare `run()`.
-  if (process.env.NODE_ENV !== 'production') {
-    _rdOpenBindingFrame(run)
-    try {
-      run()
-    } finally {
-      _rdCloseBindingFrame()
-    }
-  } else run()
+  // it open to collect later, unrelated writes. That try/finally sits in the
+  // dev branch only: Bun's minifier keeps an emptied `finally {}`. The outer
+  // try/catch runs in both builds: a first run that throws disposes the
+  // binding before the error leaves.
+  try {
+    if (process.env.NODE_ENV !== 'production') {
+      _rdOpenBindingFrame(run)
+      try {
+        run()
+      } finally {
+        _rdCloseBindingFrame()
+      }
+    } else run()
+  } catch (err) {
+    // As `_bind`: a first run that threw leaves no subscribed orphan behind.
+    disposed = true
+    cleanupLocalDeps(deps, run)
+    throw err
+  }
 
   // Dead binding (see `_noopDispose`): no dependency was
   // tracked on the first run, so no signal can ever schedule `run` again.
