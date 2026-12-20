@@ -84,11 +84,11 @@ function EditUser({ id }: { id: number }) {
 | `api`            | `string`                    | REST base path (e.g. `'/api/users'`)                                     |
 | `initialValues?` | `Partial<TValues>`          | Default create-form values (auto-generated from schema field types if omitted; **required** for a non-Zod schema — introspection yields no fields) |
 | `validate?`      | `SchemaValidateFn<TValues>` | Custom schema-level validation (overrides schema auto-detection)         |
-| `fetcher?`       | `typeof fetch`              | Custom fetch (e.g. for auth headers); defaults to global `fetch`. An error it throws reaches the caller unchanged |
+| `fetcher?`       | `typeof fetch`              | Custom fetch (e.g. for auth headers); defaults to global `fetch`. An error it throws with a numeric `status` reaches the caller unchanged; any other is a `NetworkError` |
 | `updateMethod?`  | `'PUT' \| 'PATCH'`          | Method for `useUpdate()` and edit-mode `useForm()` (default `'PUT'`)     |
 | `mapError?`      | `(response) => Error`       | Builds the thrown error from `{ status, body, method, url, headers }`    |
 | `unwrapList?`    | `(body) => TValues[]`       | Reads records out of a list envelope (`{ items: [...] }`)                |
-| `queryKeyPrefix?`| `QueryKey \| () => QueryKey`| Put before every query key: `[...prefix, name, …]`; an accessor re-keys  |
+| `keyScope?`      | `QueryKey \| () => QueryKey`| Put before every query key: `[...keyScope, name, …]`; an accessor re-keys |
 
 `TValues` is inferred from `schema._output` (Zod v3/v4 carry it) — all generated hooks are end-to-end typed.
 

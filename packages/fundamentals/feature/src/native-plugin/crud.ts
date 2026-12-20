@@ -32,7 +32,7 @@
 //
 // What does not lower is NAMED, never emitted verbatim: an `api` that is not an absolute literal URL (native has no
 // origin to resolve `/api/todos` against), a custom `fetcher`, the web-only options (`updateMethod`, `mapError`,
-// `unwrapList`, `queryKeyPrefix`), every other generated hook (`useSearch`, `useForm`,
+// `unwrapList`, `keyScope`), every other generated hook (`useSearch`, `useForm`,
 // `useTable`, …) and every `useList` option but a literal `staleTime`.
 
 import { pathPartEnd, pathPartStart } from '@pyreon/http'
@@ -155,7 +155,7 @@ const PATH_TOKEN = /\\:|:[A-Za-z_]/
  * functions, and `updateMethod` is not lowered yet. A feature that sets one is
  * refused by name rather than lowered with the web's request shape changed.
  */
-const WEB_ONLY_OPTIONS = new Set(['updateMethod', 'mapError', 'unwrapList', 'queryKeyPrefix'])
+const WEB_ONLY_OPTIONS = new Set(['updateMethod', 'mapError', 'unwrapList', 'keyScope'])
 
 /** The `api` / `fetcher` facts of one `defineFeature({ … })` config. */
 function readCrudConfig(binding: string, config: AnyNode): CrudFeature {

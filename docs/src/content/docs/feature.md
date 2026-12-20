@@ -146,7 +146,7 @@ const tasks = defineFeature({
 | `updateMethod`  | `'PUT' \| 'PATCH'`                | No       | The method `useUpdate()` and an edit-mode `useForm()` submit send to `<api>/<id>`. Default `'PUT'`.         |
 | `mapError`      | `(response) => Error`             | No       | Builds the error a non-2xx answer throws from `{ status, body, method, url, headers }` (`body` is the parsed JSON, or `undefined`). |
 | `unwrapList`    | `(body: unknown) => TValues[]`    | No       | Reads the records out of a list answer that is not a bare array (`{ items: [...] }`), for `useList` and `useSearch`. |
-| `queryKeyPrefix`| `QueryKey \| (() => QueryKey)`    | No       | Put in front of every query key the feature builds: `[...prefix, name, …]`. An accessor re-keys the queries when it changes (a tenant). |
+| `keyScope`| `QueryKey \| (() => QueryKey)`    | No       | Put in front of every query key the feature builds: `[...keyScope, name, …]`. An accessor re-keys the queries when it changes (a tenant). |
 
 ### Return Value
 
@@ -247,11 +247,11 @@ const items = defineFeature({
   // `{ items: [...], total }` list answers.
   unwrapList: (body) => (body as { items: Item[] }).items,
   // Keys become ['tenant', id, 'items', …]: switching tenant re-keys every query.
-  queryKeyPrefix: () => ['tenant', currentTenant()],
+  keyScope: () => ['tenant', currentTenant()],
 })
 ```
 
-An error your `fetcher` throws (say, a typed error after reading a 409) reaches the caller as it is. Only a `TypeError`, which is how `fetch` reports a network failure, becomes `@pyreon/http`'s `NetworkError`. `unwrapList` keeps only the records: read envelope fields such as a total count through your own query if you need them. `queryKeyPrefix` scopes and invalidates the feature's cache. It is not sent to the server; add tenant headers or parameters in `fetcher`.
+An error your `fetcher` throws with a numeric `status` (say, a typed error after reading a 409) reaches the caller as it is and is never retried. Any other error it throws counts as a network failure: `@pyreon/http`'s `NetworkError`, with your error as `cause`. Returning the response and building the error in `mapError` is the simpler route. `unwrapList` keeps only the records: read envelope fields such as a total count through your own query if you need them. `keyScope` (the same name `@pyreon/http` uses for its key namespace) scopes and invalidates the feature's cache; an optimistic `useUpdate()` rolls back the scope it wrote to even if the scope changed while the request was in flight. It is not sent to the server; add tenant headers or parameters in `fetcher`.
 
 ## Query Hooks
 
@@ -872,7 +872,7 @@ How the lowered hooks match the web helper (`createFetcher`), identically on bot
 - **No content.** A `204` on `useCreate` / `useUpdate` resolves with no data: the status is `success` and `data` is absent, as the web's `undefined`. Natively the `onSuccess` data and an awaited `mutateAsync` result are therefore optional, so read them with `?.` (`t?.id ?? ''`), which is valid on the web too. A `204` on `useList` / `useById` fails the query on all three targets: the web's fetcher resolves `undefined`, which TanStack rejects as `["todo","list",{}] data is undefined` (`["todo",5] data is undefined` for `useById(5)`), and the native query throws that same error.
 - **Missing fields.** A record that lacks a schema field decodes that field to its `initialValues` default (`''` / `0` / `false`) on both targets, where the web leaves it `undefined`. An unknown extra key is ignored. A field that is present but `null` or of the wrong type is a decode error on both.
 
-A relative or computed `api`, a custom `fetcher`, `updateMethod`, `mapError`, `unwrapList`, `queryKeyPrefix`, `useSearch`, `useForm`, `useTable` and every `useList` option except a literal `staleTime` stay web and are warned by name.
+A relative or computed `api`, a custom `fetcher`, `updateMethod`, `mapError`, `unwrapList`, `keyScope`, `useSearch`, `useForm`, `useTable` and every `useList` option except a literal `staleTime` stay web and are warned by name.
 
 ## Why
 

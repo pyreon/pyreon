@@ -262,14 +262,14 @@ export function defineFeature<TValues extends Record<string, unknown>>(
     )
   }
 
-  // Every key starts `[...queryKeyPrefix, name]`. The prefix is read each time
-  // a key is built: inside a query's options function an accessor prefix is
-  // tracked, so a change re-keys the query.
-  const { queryKeyPrefix } = config
+  // Every key starts `[...keyScope, name]`. The scope is read each time a key
+  // is built: inside a query's options function an accessor scope is tracked,
+  // so a change re-keys the query.
+  const { keyScope } = config
   const featureKey = (...rest: unknown[]): QueryKey => {
-    const prefix = typeof queryKeyPrefix === 'function' ? queryKeyPrefix() : queryKeyPrefix
+    const scope = typeof keyScope === 'function' ? keyScope() : keyScope
 
-    return [...(prefix ?? []), name, ...rest] as QueryKey
+    return [...(scope ?? []), name, ...rest] as QueryKey
   }
   const queryKey = (suffix?: string | number): QueryKey => (suffix !== undefined ? featureKey(suffix) : featureKey())
 
@@ -360,40 +360,40 @@ export function defineFeature<TValues extends Record<string, unknown>>(
     useUpdate() {
       type TVariables = { id: string | number; data: Partial<TValues> }
       const client = useQueryClient()
-      return _useMutation<TValues, unknown, TVariables, { previous?: unknown }>({
+      // The keys are resolved ONCE, when the mutation starts, and carried in
+      // its context: an accessor `keyScope` (the current tenant) may change
+      // while the request is in flight, and the rollback and invalidation must
+      // touch the cache the optimistic write went to, not the new scope's.
+      return _useMutation<TValues, unknown, TVariables, { previous?: unknown; list: QueryKey; key: QueryKey }>({
         mutationFn: ({ id, data }: TVariables) => http.update<TValues>(api, id, data),
         onMutate: async (variables) => {
-          await client.cancelQueries({ queryKey: featureKey(variables.id) })
-          const previous = client.getQueryData(featureKey(variables.id))
-          client.setQueryData(featureKey(variables.id), (old: unknown) => {
-            if (old && typeof old === 'object') {
-              return { ...old, ...variables.data }
-            }
+          const list = featureKey()
+          const key = featureKey(variables.id)
+          await client.cancelQueries({ queryKey: key })
+          const previous = client.getQueryData(key)
+          client.setQueryData(key, (old: unknown) =>
+            old && typeof old === 'object' ? { ...old, ...variables.data } : variables.data,
+          )
 
-            return variables.data
-          })
-
-          return { previous }
+          return { previous, list, key }
         },
-        onError: (_err, variables, context) => {
+        onError: (_err, _variables, context) => {
           /* v8 ignore next — context is undefined only when onMutate itself threw,
              i.e. before the optimistic write; there is nothing to undo then. */
           if (!context) return
           if (context.previous !== undefined) {
-            client.setQueryData(featureKey(variables.id), context.previous)
+            client.setQueryData(context.key, context.previous)
           } else {
             // Nothing was cached before the optimistic write, so there is no
             // snapshot to restore — the optimistic PARTIAL object (just the
             // changed fields) must go, or every `useById(id)` reader sees a
             // half-record that the server rejected.
-            client.removeQueries({ queryKey: featureKey(variables.id), exact: true })
+            client.removeQueries({ queryKey: context.key, exact: true })
           }
         },
-        onSuccess: (_data, variables) => {
-          client.invalidateQueries({
-            queryKey: featureKey(),
-          })
-          client.invalidateQueries({ queryKey: featureKey(variables.id) })
+        onSuccess: (_data, _variables, context) => {
+          client.invalidateQueries({ queryKey: context.list })
+          client.invalidateQueries({ queryKey: context.key })
         },
       }) as ReturnType<Feature<TValues>['useUpdate']>
     },

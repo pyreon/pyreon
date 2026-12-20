@@ -267,3 +267,12 @@ export function isAbortError(value: unknown): boolean {
     (value as { name?: unknown }).name === 'AbortError'
   )
 }
+
+/**
+ * An error that carries a numeric `status` was built from a response: an
+ * `HttpError`, or the typed error a custom `fetch` threw after reading a 409.
+ * The fetch transport passes it through rather than calling it a
+ * `NetworkError`, and `retry()` never replays it (#5195).
+ */
+export const hadResponse = (error: unknown): boolean =>
+  typeof (error as { status?: unknown } | null)?.status === 'number'

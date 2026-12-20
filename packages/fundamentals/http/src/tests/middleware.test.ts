@@ -4,7 +4,7 @@ import { createHttp } from '../client'
 import { AbortError, HttpError } from '../errors'
 import { bearer, dedupe, logger, refresh, retry } from '../middleware'
 import { createMock } from '../mock'
-import { toHttpResponse } from '../transport'
+import { createFetchTransport, toHttpResponse } from '../transport'
 import type { HttpMiddleware, HttpRequest, Transport } from '../types'
 
 const req = (overrides: Partial<HttpRequest> = {}): HttpRequest => ({
@@ -172,6 +172,33 @@ describe('retry', () => {
 
     expect((await api.get('/x')).status).toBe(200)
     expect(calls).toBe(2)
+  })
+
+  it('never replays an error built from a response (#5195)', async () => {
+    class Conflict extends Error {
+      readonly status = 409
+    }
+    const impl = vi.fn(async () => {
+      throw new Conflict('name_taken')
+    })
+    const api = createHttp({
+      transport: createFetchTransport(impl as unknown as typeof fetch),
+      use: [retry({ limit: 2, methods: ['PUT'], backoff: () => 0 })],
+    })
+
+    await expect(api.put('/items/1', { json: {} })).rejects.toBeInstanceOf(Conflict)
+    expect(impl).toHaveBeenCalledTimes(1)
+  })
+
+  it('replays a fetch implementation’s own network failure', async () => {
+    const impl = vi
+      .fn<typeof fetch>()
+      .mockRejectedValueOnce(Object.assign(new Error('socket hang up'), { name: 'FetchError' }))
+      .mockResolvedValueOnce(new Response('{}'))
+    const api = createHttp({ transport: createFetchTransport(impl), use: [retry({ limit: 2, backoff: () => 0 })] })
+
+    expect((await api.get('/x')).status).toBe(200)
+    expect(impl).toHaveBeenCalledTimes(2)
   })
 
   it('never replays a cancellation', async () => {

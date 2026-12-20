@@ -196,7 +196,7 @@ export function A(props: { id: string }) { const one = Todo.useById(() => props.
         feature(`api: '${API}', mapError: (r) => new Error(String(r.status)), unwrapList: (b) => b.items`) + list,
         'sets `mapError`, `unwrapList`',
       ],
-      ['queryKeyPrefix', feature(`api: '${API}', queryKeyPrefix: ['t1']`) + list, 'sets `queryKeyPrefix`'],
+      ['keyScope', feature(`api: '${API}', keyScope: ['t1']`) + list, 'sets `keyScope`'],
       ['a path token in api', feature("api: 'https://x.dev/:tenant/todos'") + list, '`:param` token in its PATH'],
     ])('%s drops the hook with the fix named', (_label, src, expected) => {
       for (const r of [swiftOf(src), kotlinOf(src)]) {

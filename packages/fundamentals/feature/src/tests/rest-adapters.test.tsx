@@ -1,10 +1,11 @@
 /**
  * Putting an existing REST API on `defineFeature` (#5195).
  *
- * - An error the `fetcher` throws reaches the caller unchanged. It used to be
- *   wrapped as `NetworkError: failed before a response was received`, though a
- *   response had been received.
- * - `updateMethod`, `mapError`, `unwrapList` and `queryKeyPrefix` adapt the
+ * - An error the `fetcher` throws with a numeric `status` reaches the caller
+ *   unchanged. It used to be wrapped as `NetworkError: failed before a response
+ *   was received`, though a response had been received. Any other error it
+ *   throws is still a network failure.
+ * - `updateMethod`, `mapError`, `unwrapList` and `keyScope` adapt the
  *   request method, the error, the list envelope and the cache keys.
  */
 import { QueryClient, QueryClientProvider } from '@pyreon/query'
@@ -73,12 +74,13 @@ const json = (status: number, body: unknown): Response =>
 const settle = (ms = 30): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
 class TypedError extends Error {
+  readonly status = 409
   constructor(readonly code: string) {
     super(code)
   }
 }
 
-describe('an error the fetcher throws reaches the caller unchanged', () => {
+describe('an error the fetcher throws with a status reaches the caller unchanged', () => {
   it('a typed error thrown for a 409 is not relabelled as a NetworkError', async () => {
     const thrown = new TypedError('name_taken')
     const fetcher = (async () => {
@@ -91,14 +93,18 @@ describe('an error the fetcher throws reaches the caller unchanged', () => {
     expect(error).not.toBeInstanceOf(NetworkError)
   })
 
-  it('a TypeError (how fetch reports a network failure) is still a NetworkError', async () => {
+  it.each([
+    ['a TypeError (how fetch reports a network failure)', new TypeError('Failed to fetch')],
+    ['an error without a status', new Error('Network connection lost.')],
+  ])('%s is still a NetworkError', async (_label, thrown) => {
     const fetcher = (async () => {
-      throw new TypeError('Failed to fetch')
+      throw thrown
     }) as unknown as typeof fetch
     const items = defineFeature({ name: 'items-net', schema, api: '/v1/items', fetcher })
     const update = mountWith(makeClient(), () => items.useUpdate())
     const error = await update.mutateAsync({ id: 1, data: { name: 'x' } }).catch((e: unknown) => e)
     expect(error).toBeInstanceOf(NetworkError)
+    expect((error as NetworkError).cause).toBe(thrown)
   })
 })
 
@@ -203,7 +209,7 @@ describe('unwrapList', () => {
   })
 })
 
-describe('queryKeyPrefix', () => {
+describe('keyScope', () => {
   it('a static prefix starts every key the feature builds', async () => {
     const { fetcher } = fakeFetch(() => json(200, [{ name: 'a' }]))
     const items = defineFeature({
@@ -211,7 +217,7 @@ describe('queryKeyPrefix', () => {
       schema,
       api: '/v1/items',
       fetcher,
-      queryKeyPrefix: ['api', 'tenant-1'],
+      keyScope: ['api', 'tenant-1'],
     })
     const client = makeClient()
     mountWith(client, () => [items.useList(), items.useById(7)])
@@ -238,7 +244,7 @@ describe('queryKeyPrefix', () => {
       schema,
       api: '/v1/items',
       fetcher,
-      queryKeyPrefix: () => ['tenant', tenant()],
+      keyScope: () => ['tenant', tenant()],
     })
     const client = makeClient()
     const [, create] = mountWith(client, () => [items.useList(), items.useCreate()] as const)
@@ -252,5 +258,37 @@ describe('queryKeyPrefix', () => {
     await create.mutateAsync({ name: 'b' })
     await settle()
     expect(listReads()).toBe(3)
+  })
+
+  it('a failed update rolls back the scope it wrote to, though the scope changed in flight', async () => {
+    let answer: (res: Response) => void = () => {}
+    const fetcher = ((_input: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === 'PUT'
+        ? new Promise<Response>((resolve) => {
+            answer = resolve
+          })
+        : Promise.resolve(json(200, { name: 'server' }))) as typeof fetch
+    const tenant = signal('t1')
+    const items = defineFeature({
+      name: 'items-rollback',
+      schema,
+      api: '/v1/items',
+      fetcher,
+      keyScope: () => [tenant()],
+    })
+    const client = makeClient()
+    const t1 = ['t1', 'items-rollback', 1]
+    const t2 = ['t2', 'items-rollback', 1]
+    client.setQueryData(t1, { name: 'old t1' })
+    client.setQueryData(t2, { name: 'old t2' })
+    const update = mountWith(client, () => items.useUpdate())
+    const pending = update.mutateAsync({ id: 1, data: { name: 'optimistic' } }).catch((e: unknown) => e)
+    await settle()
+    expect(client.getQueryData(t1)).toEqual({ name: 'optimistic' })
+    tenant.set('t2')
+    answer(json(422, { message: 'invalid' }))
+    await pending
+    expect(client.getQueryData(t1)).toEqual({ name: 'old t1' })
+    expect(client.getQueryData(t2)).toEqual({ name: 'old t2' })
   })
 })

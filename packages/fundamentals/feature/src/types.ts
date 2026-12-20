@@ -53,9 +53,12 @@ export interface FeatureConfig<TValues extends Record<string, unknown>> {
   /** Default initial values for create forms. If not provided, auto-generated from schema field types. */
   initialValues?: Partial<TValues>
   /**
-   * Custom fetch function. Defaults to global fetch. An error it throws reaches
-   * the caller unchanged; only a `TypeError` (how `fetch` reports a network
-   * failure) becomes `@pyreon/http`'s `NetworkError`.
+   * Custom fetch function. Defaults to global fetch. An error it throws with a
+   * numeric `status` (a typed error built from a 409) reaches the caller
+   * unchanged and is never retried; any other error it throws is a network
+   * failure, `@pyreon/http`'s `NetworkError` with the original as `cause`. To
+   * turn error bodies into typed errors, prefer returning the response and
+   * using `mapError`.
    */
   fetcher?: typeof fetch
   /**
@@ -80,11 +83,14 @@ export interface FeatureConfig<TValues extends Record<string, unknown>> {
   unwrapList?: (body: unknown) => TValues[]
   /**
    * Put in front of every query key the feature reads, writes or invalidates:
-   * `[...prefix, name, …]`. An accessor is read each time a key is built, so a
+   * `[...keyScope, name, …]` (`@pyreon/http`'s client and endpoints call their
+   * key namespace `keyScope` too). An accessor is read each time a key is built, so a
    * reactive part (the current tenant) re-keys the feature's queries. It is not
    * sent to the server: add request headers or parameters through `fetcher`.
+   * `useUpdate()` resolves its keys when the mutation starts, so a rollback or
+   * invalidation after the scope changed still touches the scope it wrote.
    */
-  queryKeyPrefix?: QueryKey | (() => QueryKey)
+  keyScope?: QueryKey | (() => QueryKey)
 }
 
 /** What `FeatureConfig.mapError` receives for a non-2xx answer. */

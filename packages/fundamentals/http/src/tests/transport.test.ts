@@ -72,10 +72,11 @@ describe('createFetchTransport', () => {
     expect((error as NetworkError).message).toContain('https://api.test/x')
   })
 
-  it('passes an injected fetch implementation’s own error through unchanged (#5195)', async () => {
+  it('passes a fetch implementation’s error that carries a `status` through unchanged (#5195)', async () => {
     // A fetcher that read a 409 and threw its own typed error had a response:
     // it is not a transport failure, and must not be relabelled as one.
     class Conflict extends Error {
+      readonly status = 409
       readonly code = 'name_taken'
     }
     const thrown = new Conflict('name_taken')
@@ -90,18 +91,19 @@ describe('createFetchTransport', () => {
     expect(error).not.toBeInstanceOf(NetworkError)
   })
 
-  it('a non-Error rejection passes through too; a TypeError from another realm is a NetworkError', async () => {
-    const raw = await createFetchTransport((async () => {
-      throw 'nope'
+  it.each([
+    ['node-fetch FetchError', Object.assign(new Error('request failed, reason: ECONNRESET'), { name: 'FetchError', type: 'system' })],
+    ['a fetcher’s own timeout', new DOMException('The operation timed out.', 'TimeoutError')],
+    ['a plain Error', new Error('Network connection lost.')],
+    ['a non-Error value', 'nope'],
+    ['a TypeError from another realm', { name: 'TypeError', message: 'Failed to fetch' }],
+  ])('any other rejection is a NetworkError with the original as cause: %s', async (_label, thrown) => {
+    const error = await createFetchTransport((async () => {
+      throw thrown
     }) as unknown as typeof fetch)(request()).catch((e: unknown) => e)
-    expect(raw).toBe('nope')
 
-    const foreign = { name: 'TypeError', message: 'Failed to fetch' }
-    const net = await createFetchTransport((async () => {
-      throw foreign
-    }) as unknown as typeof fetch)(request()).catch((e: unknown) => e)
-    expect(net).toBeInstanceOf(NetworkError)
-    expect((net as NetworkError).cause).toBe(foreign)
+    expect(error).toBeInstanceOf(NetworkError)
+    expect((error as NetworkError).cause).toBe(thrown)
   })
 
   it('maps a DOMException abort to AbortError, keeping it out of NetworkError', async () => {
