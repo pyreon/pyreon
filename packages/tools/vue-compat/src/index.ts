@@ -1364,6 +1364,20 @@ function splitVueAttrs(
 }
 
 /**
+ * The per-instance store for resolved prop defaults: a hook slot, so a
+ * default factory's object survives re-renders (vue-compat re-runs the
+ * component function on each). Outside a render context, a fresh store.
+ */
+function instanceDefaults(): Map<string, unknown> {
+  const ctx = getCurrentCtx()
+  if (!ctx) return new Map()
+  const idx = getHookIndex()
+  if (idx >= ctx.hooks.length) ctx.hooks[idx] = new Map<string, unknown>()
+
+  return ctx.hooks[idx] as Map<string, unknown>
+}
+
+/**
  * Defines a component using Vue 3 Composition API style.
  * Only supports the `setup()` function — Options API is not supported.
  */
@@ -1377,7 +1391,9 @@ export function defineComponent<P extends Props = Props>(
   const declaredProps = normalized?.names
   const comp = (rawProps: P) => {
     const props = (
-      normalized?.resolves ? resolveProps(rawProps as Record<string, unknown>, normalized) : rawProps
+      normalized?.resolves
+        ? resolveProps(rawProps as Record<string, unknown>, normalized, instanceDefaults())
+        : rawProps
     ) as P
     if (process.env.NODE_ENV !== 'production' && normalized) {
       warnInvalidProps(props as Record<string, unknown>, normalized, options.name ?? '')

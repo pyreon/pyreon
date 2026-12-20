@@ -29,9 +29,11 @@ interface NormalizedProp {
   hasDefault: boolean
   default: unknown
   validator: PropOptions['validator']
-  /** Absent becomes `false`; `''` becomes `true` unless `String` is listed before `Boolean`. */
+  /** Absent becomes `false`; `''` and the hyphenated name become `true` unless `String` is listed before `Boolean`. */
   boolean: boolean
   emptyIsTrue: boolean
+  /** `ariaHidden` → `aria-hidden`: `disabled="disabled"` casts to `true`, as in Vue. */
+  hyphenated: string
 }
 
 export interface NormalizedProps {
@@ -69,6 +71,7 @@ export function normalizeProps(option: PropsOption): NormalizedProps {
       validator: decl.validator,
       boolean: boolAt !== -1,
       emptyIsTrue: boolAt !== -1 && (strAt === -1 || boolAt < strAt),
+      hyphenated: name.replace(/\B([A-Z])/g, '-$1').toLowerCase(),
     }
     if (hasDefault || prop.boolean) resolves = true
     props.set(name, prop)
@@ -77,15 +80,22 @@ export function normalizeProps(option: PropsOption): NormalizedProps {
   return { names: [...props.keys()], props, resolves }
 }
 
+/**
+ * Vue's order: an `undefined` value (absent or passed) takes the default;
+ * then a Boolean prop that is ABSENT with no default is `false`, and `''` or
+ * its own hyphenated name is `true`. A passed `undefined` with no default
+ * stays `undefined`.
+ */
 function resolveValue(
   prop: NormalizedProp,
+  present: boolean,
   value: unknown,
   factory: () => unknown,
 ): unknown {
   if (value === undefined && prop.hasDefault) value = factory()
   if (prop.boolean) {
-    if (value === undefined) return false
-    if (value === '' && prop.emptyIsTrue) return true
+    if (!present && !prop.hasDefault) return false
+    if (prop.emptyIsTrue && (value === '' || value === prop.hyphenated)) return true
   }
 
   return value
@@ -94,19 +104,24 @@ function resolveValue(
 /**
  * The props object `setup` receives. Each prop with a default or Boolean
  * casting is a getter over the raw prop, so a value the parent passes later
- * (a reactive prop) still comes through; a default factory runs once per
- * instance, on first use. Every other key reads through to the raw props.
+ * (a reactive prop) still comes through. A default factory runs once per
+ * component INSTANCE, on first use: its result is kept in `defaults`, which
+ * the caller keeps for the instance's lifetime (a hook slot), so a re-render
+ * gets the same object back. Every other key, symbols included, reads
+ * through to the raw props.
  */
 export function resolveProps(
-  raw: Record<string, unknown>,
+  raw: Record<PropertyKey, unknown>,
   normalized: NormalizedProps,
+  defaults: Map<string, unknown>,
 ): Record<string, unknown> {
-  const out = Object.create(Object.getPrototypeOf(raw) as object | null) as Record<string, unknown>
-  for (const key of Object.keys(raw)) {
-    if (normalized.props.has(key)) continue
+  const out = Object.create(Object.getPrototypeOf(raw) as object | null) as Record<PropertyKey, unknown>
+  for (const key of Reflect.ownKeys(raw)) {
+    if (typeof key === 'string' && normalized.props.has(key)) continue
+    const own = Object.getOwnPropertyDescriptor(raw, key)
     Object.defineProperty(out, key, {
       get: () => raw[key],
-      enumerable: true,
+      enumerable: own?.enumerable ?? true,
       configurable: true,
     })
   }
@@ -117,20 +132,17 @@ export function resolveProps(
       }
       continue
     }
-    let made = false
-    let madeValue: unknown
     const factory = () => {
-      if (!made) {
-        made = true
+      if (!defaults.has(key)) {
         const d = prop.default
         const isFactory = typeof d === 'function' && !(prop.types?.length === 1 && prop.types[0] === Function)
-        madeValue = isFactory ? (d as (p: Record<string, unknown>) => unknown)(raw) : d
+        defaults.set(key, isFactory ? (d as (p: Record<string, unknown>) => unknown)(raw) : d)
       }
 
-      return madeValue
+      return defaults.get(key)
     }
     Object.defineProperty(out, key, {
-      get: () => resolveValue(prop, raw[key], factory),
+      get: () => resolveValue(prop, key in raw, raw[key], factory),
       enumerable: true,
       configurable: true,
     })

@@ -7,7 +7,7 @@
 import { _rp } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
-import { defineComponent, type PropType } from '../index'
+import { defineComponent, type PropType, ref } from '../index'
 import { jsx } from '../jsx-runtime'
 
 function container(): HTMLElement {
@@ -227,5 +227,108 @@ describe('defineComponent props option — development warnings', () => {
     expect(w).toHaveLength(1)
     expect(w[0]).toContain('invalid prop "size": its validator returned false for xl')
     expect(warnings(() => mountWith(Comp, { size: 'sm' }))).toEqual([])
+  })
+})
+
+describe('defineComponent props option — per-instance defaults and Vue casting (review)', () => {
+  const tick = () => new Promise<void>((r) => setTimeout(r, 0))
+
+  it("a factory default survives the component's own re-renders: one call, one object", async () => {
+    let calls = 0
+    const seen: unknown[] = []
+    let bump = () => {}
+    const Comp = defineComponent<{ opts?: Record<string, unknown> }>({
+      props: {
+        opts: {
+          type: Object,
+          default: () => {
+            calls++
+            return {}
+          },
+        },
+      },
+      setup(props) {
+        const n = ref(0)
+        bump = () => {
+          n.value++
+        }
+        seen.push(props.opts)
+
+        return () => jsx('i', { children: String(n.value) })
+      },
+    })
+    const el = container()
+    const unmount = mount(jsx(Comp as never, {}), el)
+    for (let i = 0; i < 3; i++) {
+      bump()
+      await tick()
+    }
+    expect(el.textContent).toBe('3')
+    expect(seen.length).toBe(4)
+    expect(calls).toBe(1)
+    expect(new Set(seen).size).toBe(1)
+    unmount()
+  })
+
+  it("a mutated array default keeps its mutation across the component's own re-render", async () => {
+    const Comp = defineComponent<{ tags?: string[] }>({
+      props: { tags: { type: Array, default: () => ['a'] } },
+      setup(props) {
+        const count = ref(0)
+        return () =>
+          jsx('button', {
+            onClick: () => {
+              props.tags!.push('x')
+              count.value++
+            },
+            children: `${props.tags!.join(',')}${count.value}`,
+          })
+      },
+    })
+    const el = container()
+    const unmount = mount(jsx(Comp as never, {}), el)
+    expect(el.textContent).toBe('a0')
+    el.querySelector('button')!.click()
+    await tick()
+    expect(el.textContent).toBe('a,x1')
+    unmount()
+  })
+
+  it('Boolean casting as in Vue: the hyphenated name is true; a passed undefined is not false', () => {
+    const seen: Record<string, unknown>[] = []
+    const Comp = defineComponent<{ disabled?: boolean; ariaHidden?: boolean; on?: boolean }>({
+      props: { disabled: Boolean, ariaHidden: Boolean, on: { type: Boolean, default: true } },
+      setup(props) {
+        seen.push({ disabled: props.disabled, ariaHidden: props.ariaHidden, on: props.on })
+        return null
+      },
+    })
+    const el = container()
+    const us = [
+      mount(jsx(Comp as never, { disabled: 'disabled', ariaHidden: 'aria-hidden' }), el),
+      mount(jsx(Comp as never, { disabled: undefined, on: undefined }), el),
+      mount(jsx(Comp as never, {}), el),
+    ]
+    expect(seen).toEqual([
+      { disabled: true, ariaHidden: true, on: true },
+      { disabled: undefined, ariaHidden: false, on: true },
+      { disabled: false, ariaHidden: false, on: true },
+    ])
+    for (const u of us) u()
+  })
+
+  it('symbol keys read through', () => {
+    const key = Symbol('k')
+    let got: unknown
+    const Comp = defineComponent<{ size?: string }>({
+      props: { size: { type: String, default: 'md' } },
+      setup(props) {
+        got = (props as Record<symbol, unknown>)[key]
+        return null
+      },
+    })
+    const unmount = mount(jsx(Comp as never, { [key]: 1 } as never), container())
+    expect(got).toBe(1)
+    unmount()
   })
 })
