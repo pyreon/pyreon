@@ -1377,6 +1377,7 @@ export function emitKotlin(
     undefined,
     _enumTypingKotlin,
   )
+  _kotlinVarNames = new Set(moduleDecls.filter((md) => md.mutable).map((md) => md.name))
   for (const md of moduleDecls) {
     if (md.mutable) continue // `var` (TS `let`) is mutable — unsafe to inline
     if (md.initial.kind !== 'literal') continue // only direct literals
@@ -3357,7 +3358,7 @@ function emitKotlinFunctionBody(d: Extract<DeclIR, { kind: 'function' }>, ctx: K
  */
 function kotlinCondition(e: ExprIR, emit: (x: ExprIR) => string): string {
   // `if (v && v.length > 1)`: as a condition, a truthiness `&&` / `||` that narrows is its ternary (#5078).
-  const narrowing = narrowingLogical(e, _kotlinExprInferCtx, _activePropsParamName, true, pushEmitWarning)
+  const narrowing = narrowingLogical(e, _kotlinExprInferCtx, _activePropsParamName, true, kotlinStaleSink)
   if (narrowing !== null && kotlinNeedsNarrowingTernary(narrowing)) return emit(narrowing)
   // JS truthiness on an optional string / number / boolean — see the Swift
   // twin. A stable identifier keeps the explicit `x != null && …` form so the
@@ -3411,12 +3412,14 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
     // whose every path assigns before use.
     case 'declare':
       _kotlinExprInferCtx.locals.set(s.name, s.declaredType)
+      _kotlinVarNames.add(s.name)
       // `let cb: () => string` is CALLED later (`cb()`), never read as a value.
       if (typeIsFunctionOrOptionalFunction(s.declaredType)) _functionNames.add(s.name)
       // An OPTIONAL starts as `undefined` on the web, so a path that never assigns it reads absent; Kotlin has no
       // implicit null (Swift's `var x: T?` does), and the bare declaration was "variable 'x' must be initialized".
       return `var ${kotlinIdent(s.name)}: ${kotlinType(s.declaredType, ctx)}${typeIsOptional(s.declaredType) ? ' = null' : ''}`
     case 'let':
+      if (s.mutable === true) _kotlinVarNames.add(s.name)
       // Kotlin types a bare `null` as `Nothing?`, which only a binding that is never written can live with.
       if (s.declaredType === undefined && s.mutable === true && s.expr.kind === 'literal' && s.expr.value === null) {
         _emitWarnings.push(untypedNilLocalWarning(s.name))
@@ -6141,7 +6144,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         // `v !== undefined && v.length > 0`: the narrowing ternary it is (optional-narrowing.ts), #5078.
         // kotlinc smart-casts a stable subject (a local, a parameter) itself, so only a subject it cannot (a data-class
         // `var` field, a signal) is bound; the operator stays as written otherwise.
-        const narrowing = narrowingLogical(e, _kotlinExprInferCtx, _activePropsParamName, false, pushEmitWarning)
+        const narrowing = narrowingLogical(e, _kotlinExprInferCtx, _activePropsParamName, false, kotlinStaleSink)
         if (narrowing !== null && kotlinNeedsNarrowingTernary(narrowing)) return emitKotlinExpr(narrowing, indent)
         // The operator as written: kotlinc smart-casts the right side, so it is emitted with the subjects unwrapped
         // too (an argument it passes them to sees `String`, not `String?`).
@@ -7828,6 +7831,30 @@ function enterColorScope(
 
 function pushEmitWarning(w: string): void {
   if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+}
+
+/**
+ * Locals and module bindings emitted as a Kotlin `var` in this file. kotlinc does not smart-cast such a root inside a
+ * closure that may run after a write; a `val` local or a parameter it does. Conservative across functions: a name
+ * that is a `var` anywhere in the file counts as one.
+ */
+let _kotlinVarNames: Set<string> = new Set()
+
+/**
+ * The sink for a declined narrowing (`StaleSink`). A closure that reads the subject is named only where the read it
+ * leaves does not build on Kotlin: a root kotlinc will not smart-cast (a `var`, a signal, a property). A parameter
+ * or a `val` local smart-casts inside the closure, which builds and gives the web's value with no warning, as on main.
+ */
+function kotlinStaleSink(w: string, closureSubject?: ExprIR): void {
+  if (closureSubject !== undefined && kotlinClosureSmartCasts(closureSubject)) return
+  pushEmitWarning(w)
+}
+
+function kotlinClosureSmartCasts(subject: ExprIR): boolean {
+  const x = unparenExpr(subject)
+  if (x.kind === 'identifier') return !_signalNames.has(x.name) && !_kotlinVarNames.has(x.name)
+  // `props.maybe` is the composable's own parameter after the props rewrite.
+  return x.kind === 'member' && x.optional !== true && x.object.kind === 'identifier' && x.object.name === _activePropsParamName
 }
 
 /** A tag the user (or a styled/rocketstyle/attrs factory) defined — its view-typed props lower as slot parameters. */

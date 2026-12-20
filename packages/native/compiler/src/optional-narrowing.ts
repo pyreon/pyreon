@@ -599,11 +599,18 @@ export function splitAbsenceGuards(stmts: StatementIR[]): void {
  * an optional the right side reads.
  */
 /**
+ * Where a declined narrowing is named. `closureSubject` is set for the closure case only: whether the read it leaves
+ * builds depends on the target (Swift never narrows into a closure; kotlinc smart-casts a stable root there itself),
+ * so the emitter decides whether the warning applies.
+ */
+export type StaleSink = (warning: string, closureSubject?: ExprIR) => void
+
+/**
  * The value is bound once at the test. A call or a write before a read may change it, which the web would see (named
  * through `stale`), and a closure that reads it runs later, after writes the binding would not see. Either declines
  * the narrowing, which leaves main's form.
  */
-function bindingWouldGoStale(read: ExprIR, subject: ExprIR, ctx: InferenceCtx, stale?: (warning: string) => void): boolean {
+function bindingWouldGoStale(read: ExprIR, subject: ExprIR, ctx: InferenceCtx, stale?: StaleSink): boolean {
   const writer = possibleWriter(read, subject, ctx)
   if (writer !== undefined) {
     stale?.(staleNarrowingWarning(describeSubject(subject), writer))
@@ -611,7 +618,7 @@ function bindingWouldGoStale(read: ExprIR, subject: ExprIR, ctx: InferenceCtx, s
     return true
   }
   if (!closureReadsSubject(read, subject)) return false
-  stale?.(closureNarrowingWarning(describeSubject(subject)))
+  stale?.(closureNarrowingWarning(describeSubject(subject)), subject)
 
   return true
 }
@@ -630,7 +637,7 @@ export function narrowingLogical(
   ctx: InferenceCtx,
   propsParamName: string | undefined,
   condition: boolean,
-  stale?: (warning: string) => void,
+  stale?: StaleSink,
 ): ExprIR | null {
   const x = unparen(e)
   if (x.kind !== 'logical' || (x.op !== '&&' && x.op !== '||')) return null

@@ -321,6 +321,23 @@ export function App() {
   const label = () => (sel() !== undefined && keep[0]!() ? sel()?.name ?? 'gone' : 'none')
   return <Text>{label()}</Text>
 }`
+  // A closure that reads a parameter: Swift never narrows into it (named, a build failure there); kotlinc smart-casts
+  // a parameter or a `val` local inside it, which builds and gives the web's value, so Kotlin names nothing, as on main.
+  const CLOSURE_PARAM = "function x18(v: string | undefined): boolean { return v !== undefined && [1, 2].some((k) => v.length === k) }\nexport function c_decl_c(): string { return String(x18('a')) }"
+  const CLOSURE_VAL = "function x18b(v0: string | undefined): boolean { const v = v0; return v !== undefined && [1, 2].some((k) => v.length === k) }\nexport function c_decl_d(): string { return String(x18b('ab')) }"
+  const closureWarned = (src: string, target: Target): boolean =>
+    emitCorpus(src, target).warnings.some((w) => w.includes('is tested for presence and then read inside a closure'))
+  it('kotlin: a closure reading a parameter or a `val` local is not warned; a `var` it would not smart-cast is', () => {
+    expect(closureWarned(CLOSURE_PARAM, 'kotlin')).toBe(false)
+    expect(closureWarned(CLOSURE_VAL, 'kotlin')).toBe(false)
+    expect(closureWarned(CLOSURE_LOGICAL, 'kotlin')).toBe(true)
+  })
+  it('swift: a closure reading a narrowed parameter is still warned', () => {
+    expect(closureWarned(CLOSURE_PARAM, 'swift')).toBe(true)
+  })
+  it.runIf(canRunKotlinLite())('kotlin: the unwarned closure shapes build and give the web value', () => {
+    for (const src of [CLOSURE_PARAM, CLOSURE_VAL]) expect(runKotlinLite(src)).toEqual(runWeb(src))
+  })
   for (const target of ['swift', 'kotlin'] as const) {
     it(`${target}: a call through a computed callee (\`keep[0]!()\`) on a signal subject keeps main's live read`, () => {
       expect(transform(SIGNAL_CALLEE, { target }).code).not.toMatch(/\.map \{ sel in|when \(val sel = sel\)/)
