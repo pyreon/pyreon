@@ -1081,8 +1081,8 @@ describe('lazy()', () => {
     const Inner: ComponentFn<{ name: string }> = (props) => h('span', null, props.name)
     const Comp = lazy(() => Promise.resolve({ default: Inner }))
 
-    // Wait for microtask to resolve
-    await new Promise((r) => setTimeout(r, 0))
+    // The load starts on first use (#5194); preload() starts and awaits it.
+    await Comp.preload()
 
     expect(Comp.__loading()).toBe(false)
     const result = (Comp({ name: 'hello' }) as () => unknown)()
@@ -1094,7 +1094,7 @@ describe('lazy()', () => {
   test('throws on import error so ErrorBoundary can catch', async () => {
     const Comp = lazy<Props>(() => Promise.reject(new Error('load failed')))
 
-    await new Promise((r) => setTimeout(r, 0))
+    await Comp.preload()
 
     expect(Comp.__loading()).toBe(false)
     expect(() => Comp({})).toThrow('load failed')
@@ -1103,7 +1103,7 @@ describe('lazy()', () => {
   test('wraps non-Error rejection in Error', async () => {
     const Comp = lazy<Props>(() => Promise.reject('string error'))
 
-    await new Promise((r) => setTimeout(r, 0))
+    await Comp.preload()
 
     expect(() => Comp({})).toThrow('string error')
   })

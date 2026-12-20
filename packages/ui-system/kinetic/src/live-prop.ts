@@ -21,13 +21,14 @@ import type { TransitionCallbacks } from './types'
  *   flip starts an animation.
  * - Everything else is CONFIGURATION consumed *during* a cycle: the class list
  *   `applyEnter` adds, the shorthand `setTransition` writes, the deadline
- *   `useAnimationEnd` arms, the callback the stage watcher invokes. Those reads
- *   happen INSIDE `watch` callbacks, and `watch` runs its callback in the
- *   effect's tracking scope (`reactivity/src/watch.ts` — `callback(...)` is
- *   called from inside `effect(...)`). A tracked read there would subscribe the
- *   stage watcher to the config signal, so changing an easing string mid-flight
- *   would re-enter the watch callback and RESTART the animation — re-firing
- *   `onEnter`, re-adding `enterFrom`. That is not "live", it is a feedback loop.
+ *   `useAnimationEnd` arms, the callback the stage watcher invokes. Most of
+ *   those reads happen inside `watch` callbacks, which `watch` already runs
+ *   untracked (#5196), but not all of them do: some run in render, in a ref
+ *   callback or in a plain `effect`. A tracked read in an effect would
+ *   subscribe it to the config signal, so changing an easing string mid-flight
+ *   would re-run it and RESTART the animation — re-firing `onEnter`, re-adding
+ *   `enterFrom`. That is not "live", it is a feedback loop. Reading untracked
+ *   here makes the contract hold wherever the read happens.
  *
  * So the contract is: *the current value at the moment we use it, never a
  * dependency on it*. `runUntracked` is what buys the second half.
