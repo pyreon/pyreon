@@ -69,7 +69,9 @@ Native leaves Experimental when all four hold on `main`, each checkable by the n
 
    The record is the `silent-miscompile` label's history plus the tracker's summaries. A run that goes red for infrastructure and turns green on rerun does not reset the clock, but the rerun has to be noted on the run.
 
-**Known leftovers to close before the clock starts.** None open. The last one, a change handler passed by reference and called without its value (#4544), is fixed: a value-change handler passed by reference (`onChangeText={save}`, `onChange={props.onPick}`, `onChangeText={draft.set}`) now receives the value on both targets when the referenced function takes a parameter, and a zero-parameter callback keeps the no-argument call.
+**Known leftovers to close before the clock starts.** Not met yet, so the clock has not started. The open leftovers are the open issues labelled [`silent-miscompile`](https://github.com/pyreon/pyreon/issues?q=is%3Aissue+is%3Aopen+label%3Asilent-miscompile). On 2026-12-20 these were #5150 and #5160 (in-place array methods, fixed by #5200 in review), #5232 (statement narrowing reads a snapshot of an optional, planned for 0.60) and #4964 (an augmented colour token renders grey on native). The truthiness, `join`, `Boolean(c ? a : b)` and prop-default leftovers (#5191, #5199, #5207, #5208) are fixed in the same change as this paragraph.
+
+The earlier list was closed before these were found. Its last item, a change handler passed by reference and called without its value (#4544), is fixed: a value-change handler passed by reference (`onChangeText={save}`, `onChange={props.onPick}`, `onChangeText={draft.set}`) now receives the value on both targets when the referenced function takes a parameter, and a zero-parameter callback keeps the no-argument call.
 
 The other leftovers listed here before landed together in the 2026-11-17 native batch: the fix PRs #4533, #4534, #4538, #4549, #4550 and #4552 (#4547 merged on its own), the ISO-string `Date` field (#4567, fixed by #4597), and the iOS key-order and duplicate-key decodes (#4568, fixed by #4594).
 

@@ -104,6 +104,13 @@ public func pyreonToFixed(_ x: Int, _ digits: Int) -> String { pyreonToFixed(Dou
 /// The integer overload: `String(Int)` already matches JavaScript.
 public func pyreonNumberString(_ v: Int) -> String { String(v) }
 
+/// JavaScript truthiness of a fractional number: `0`, `-0` and `NaN` are falsy, and so is an absent value. The
+/// compiler calls it for `!v`, `Boolean(v)` and a condition on a `Double` (`truthiness.ts`).
+public func pyreonTruthy(_ v: Double) -> Bool { v != 0 && !v.isNaN }
+
+/// The optional overload: an absent value is falsy.
+public func pyreonTruthy(_ v: Double?) -> Bool { v.map { pyreonTruthy($0) } ?? false }
+
 /// JavaScript's `Math.round`: the nearest integer, a tie rounding toward +Infinity (`-2.5` is `-2`), and NaN,
 /// ±Infinity and every value already whole (|x| >= 2^52) returned unchanged. The Android emit calls the same
 /// function, so `Math.round(0 / 0) + 1` is NaN on both targets (and `0` once stored into an integer field)

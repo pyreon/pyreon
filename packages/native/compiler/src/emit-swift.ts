@@ -99,6 +99,7 @@ import {
 import { missingTabRootWarning, planRouterTabs, planSplitSidebar, planTabs, tabRootRoute } from './navigation-lowering'
 import type { RouterTabIR } from './navigation-lowering'
 import { intrinsicElementWarning, isIntrinsicElementTag } from './intrinsic-element-warning'
+import { optionalTruthTest, swiftTruth, truthTest, type TruthTest } from './truthiness'
 import {
   buildComponentConstMap,
   isReReadableExpr,
@@ -4213,35 +4214,24 @@ function swiftCondition(e: ExprIR, emit: (x: ExprIR) => string): string {
   if (t !== null && t.truth !== null) {
     // A non-path subject (`items().find(…)?.note`) is parenthesized so the
     // appended `?.isEmpty` / `??` binds to the whole expression.
-    const raw = emit(t.subject)
-    const x = isNarrowablePath(t.subject, _activePropsParamName) ? raw : `(${raw})`
-    const present =
-      t.truth === 'string'
-        ? `${x}?.isEmpty == false`
-        : t.truth === 'number'
-          ? `(${x} ?? 0) != 0`
-          : `${x} == true`
-    const absent =
-      t.truth === 'string'
-        ? `${x}?.isEmpty != false`
-        : t.truth === 'number'
-          ? `(${x} ?? 0) == 0`
-          : `${x} != true`
+    const test = optionalTruthTest(t.subject, t.presentWhenTrue, t.unwrapped)
 
-    return t.presentWhenTrue ? present : absent
+    return swiftTruth(test, { raw: emit(t.subject), path: isNarrowablePath(t.subject, _activePropsParamName) })
   }
   const c = classifyOptionalCondition(e, _exprInferCtx)
   if (c?.form === 'absent') return `${emit(c.argument)} == nil`
   if (c?.form === 'present') return `${emit(c.argument ?? e)} != nil`
-  // JavaScript also coerces a non-optional string: only the empty string is falsy.
-  const negated = e.kind === 'unary' && e.op === '!'
-  const subject = negated ? e.argument : e
-  if (inferType(subject, _exprInferCtx).kind === 'string') {
-    const raw = `(${emit(subject)})`
-    return negated ? `${raw}.isEmpty` : `!${raw}.isEmpty`
-  }
+  // A non-optional string or number is coerced too: `''`, `0` and `NaN` are falsy (truthiness.ts). A plain boolean
+  // is its own condition.
+  const test = truthTest(e, _exprInferCtx)
+  if (test !== null && !(test.kind === 'boolean' && !test.optional)) return swiftTruthOf(test, emit)
 
   return emit(e)
+}
+
+/** `swiftTruth` over `test`, its subject emitted by `emit`. */
+function swiftTruthOf(test: TruthTest, emit: (x: ExprIR) => string): string {
+  return swiftTruth(test, { raw: emit(test.subject), path: isNarrowablePath(test.subject, _activePropsParamName) })
 }
 
 // A let-bound arrow is a STANDALONE closure — Swift cannot infer its param
@@ -5843,18 +5833,15 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
       // can't be resolved keeps the raw emit + a NAMED warning (swiftc
       // names the site loudly — never a silent drop).
       if (e.callee.kind === 'identifier' && e.callee.name === 'Boolean' && e.args.length === 1) {
-        const t = inferType(e.args[0]!, _activeInferCtx)
-        const arg = emitSwiftExpr(e.args[0]!, indent)
-        if (t.kind === 'boolean') return arg
-        if (t.kind === 'number') return `(${arg} != 0)`
-        if (t.kind === 'string') return `!(${arg}).isEmpty`
-        if (typeIsOptional(t)) {
-          const inner = unwrapOptionalType(t)
-          if (inner.kind === 'number') return `((${arg} ?? 0) != 0)`
-          if (inner.kind === 'string') return `!((${arg} ?? "").isEmpty)`
+        // The same truthiness as `!!v` and a condition (truthiness.ts); a non-path argument is parenthesized, so a
+        // ternary keeps its grouping (`Boolean(c ? a : b)`, #5207).
+        const test = truthTest(e.args[0]!, _activeInferCtx)
+        if (test !== null) {
+          const truth = swiftTruthOf(test, (x) => emitSwiftExpr(x, indent))
 
-          return `(${arg} != nil)`
+          return test.kind === 'boolean' && !test.optional && test.truthy ? truth : `(${truth})`
         }
+        const arg = emitSwiftExpr(e.args[0]!, indent)
         _emitWarnings.push(
           `Boolean(${arg}): the argument's type could not be inferred, so the JS-truthiness lowering (!= 0 / !isEmpty / != nil) cannot be chosen — emitting the raw call, which does not compile on Swift. Give the argument a resolvable type (signal<T>, a typed param, a declared struct field).`,
         )
@@ -6428,7 +6415,11 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
               if (jt.kind === 'array' && jt.element.kind !== 'string') {
                 // NOT `objDot`: a `?.` here would leave the chain optional and
                 // the trailing `.joined` would not type-check.
-                return `${obj}.map { String($0) }.joined(separator: ${sep})`
+                // A number prints as JavaScript prints it: `String(2.0)` is "2.0" where the web gives "2" (#5199).
+                const el = normalizeNumericAlias(jt.element)
+                const text = el.kind === 'number' && el.float === true ? 'pyreonNumberString($0)' : 'String($0)'
+
+                return `${obj}.map { ${text} }.joined(separator: ${sep})`
               }
 
               return `${obj}${objDot}joined(separator: ${sep})`
@@ -7286,15 +7277,16 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
         return typeIsOptional(inferType(e.argument, _activeInferCtx)) ? `(${arg})!` : arg
       }
       if (e.op === '!') {
-        const inner = e.argument
-        const isDoubleNeg = inner.kind === 'unary' && inner.op === '!'
-        const target = isDoubleNeg ? (inner as { argument: ExprIR }).argument : inner
-        const tT = inferType(target, _activeInferCtx)
-        const tStr = emitSwiftExpr(target, indent)
-        if (tT.kind === 'number') return isDoubleNeg ? `(${tStr} != 0)` : `(${tStr} == 0)`
-        if (tT.kind === 'string') return isDoubleNeg ? `!(${tStr}).isEmpty` : `(${tStr}).isEmpty`
-        if (tT.kind === 'boolean') return isDoubleNeg ? tStr : `!${emitSwiftExpr(inner, indent)}`
-        if (typeIsOptional(tT)) return isDoubleNeg ? `(${tStr} != nil)` : `(${tStr} == nil)`
+        // JS truthiness of the operand by its type (truthiness.ts): `!''`, `!0`, `!NaN`, `!false` and `!undefined`
+        // are all true, an optional included.
+        const test = truthTest(e, _activeInferCtx)
+        if (test !== null) {
+          if (test.kind === 'boolean' && !test.optional) {
+            return test.truthy ? emitSwiftExpr(test.subject, indent) : `!${emitSwiftExpr(e.argument, indent)}`
+          }
+
+          return `(${swiftTruthOf(test, (x) => emitSwiftExpr(x, indent))})`
+        }
       }
       // `~x` is 32-bit on the web; `-x` of an integer never traps (`integer-arithmetic.ts`).
       if (e.op === '~') return `pyreonBitNot(${emitSwiftExpr(e.argument, indent)})`

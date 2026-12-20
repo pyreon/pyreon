@@ -346,3 +346,14 @@ fun pyreonMin(xs: Iterable<Number>): Double {
     }
     return r
 }
+
+/**
+ * JavaScript truthiness of a fractional number: `0`, `-0` and `NaN` are falsy, and so is an absent value. The compiler
+ * calls it for `!v`, `Boolean(v)` and a condition on a `Double` (`truthiness.ts`).
+ */
+fun pyreonTruthy(value: Double?): Boolean {
+    if (value == null) return false
+    // A non-null `Double` compares by IEEE 754 (`-0.0 == 0.0`); a boxed `Double?` would compare by `equals`.
+    val d: Double = value
+    return d != 0.0 && !d.isNaN()
+}

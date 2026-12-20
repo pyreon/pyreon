@@ -113,6 +113,7 @@ import {
 import { missingTabRootWarning, planRouterTabs, planSplitSidebar, planTabs, tabRootRoute } from './navigation-lowering'
 import type { RouterTabIR } from './navigation-lowering'
 import { intrinsicElementWarning, isIntrinsicElementTag } from './intrinsic-element-warning'
+import { kotlinTruth, optionalTruthTest, truthTest, type TruthTest } from './truthiness'
 import {
   buildComponentConstMap,
   chainHasOptional,
@@ -3318,38 +3319,30 @@ function kotlinCondition(e: ExprIR, emit: (x: ExprIR) => string): string {
   // branch still smart-casts it.
   const t = truthinessFor(e, _kotlinExprInferCtx, _activePropsParamName)
   if (t !== null && t.truth !== null) {
-    const raw = emit(t.subject)
-    const x = isNarrowablePath(t.subject, _activePropsParamName) ? raw : `(${raw})`
-    const stable = t.subject.kind === 'identifier' && !_signalNames.has(t.subject.name)
-    if (t.truth === 'boolean') return t.presentWhenTrue ? `${x} == true` : `${x} != true`
-    const test = t.truth === 'string' ? 'isNotEmpty()' : 'toDouble() != 0.0'
-    if (stable) {
-      const neg = t.truth === 'string' ? 'isEmpty()' : 'toDouble() == 0.0'
-      return t.presentWhenTrue ? `${x} != null && ${x}.${test}` : `${x} == null || ${x}.${neg}`
-    }
-    // A number test is itself a comparison, so the safe-call form
-    // `x?.toDouble() != 0.0 == true` parses as `(null != 0.0) == true` and
-    // reads an ABSENT value as truthy. Coalesce to 0 first (JS
-    // `Boolean(undefined)` = `Boolean(0)` = false) — Swift's `(x ?? 0) != 0`.
-    if (t.truth === 'number')
-      return t.presentWhenTrue
-        ? `(${x}?.toDouble() ?: 0.0) != 0.0`
-        : `(${x}?.toDouble() ?: 0.0) == 0.0`
-
-    return t.presentWhenTrue ? `${x}?.${test} == true` : `${x}?.${test} != true`
+    return kotlinTruthOf(optionalTruthTest(t.subject, t.presentWhenTrue, t.unwrapped), emit)
   }
   const c = classifyOptionalCondition(e, _kotlinExprInferCtx)
   if (c?.form === 'absent') return `${emit(c.argument)} == null`
   if (c?.form === 'present') return `${emit(c.argument ?? e)} != null`
-  // JavaScript also coerces a non-optional string: only the empty string is falsy.
-  const negated = e.kind === 'unary' && e.op === '!'
-  const subject = negated ? e.argument : e
-  if (inferType(subject, _kotlinExprInferCtx).kind === 'string') {
-    const raw = `(${emit(subject)})`
-    return negated ? `${raw}.isEmpty()` : `${raw}.isNotEmpty()`
-  }
+  // A non-optional string or number is coerced too: `''`, `0` and `NaN` are falsy (truthiness.ts). A plain boolean
+  // is its own condition.
+  const test = truthTest(e, _kotlinExprInferCtx)
+  if (test !== null && !(test.kind === 'boolean' && !test.optional)) return kotlinTruthOf(test, emit)
 
   return emit(e)
+}
+
+/**
+ * `kotlinTruth` over `test`, its subject emitted by `emit`. A local that is not a signal read is stable: the explicit
+ * `x != null && …` form lets the branch smart-cast it.
+ */
+function kotlinTruthOf(test: TruthTest, emit: (x: ExprIR) => string): string {
+  const x = test.subject
+  const stable = x.kind === 'identifier' && !_signalNames.has(x.name)
+  const path = isNarrowablePath(x, _activePropsParamName)
+  const zero = kotlinZero(normalizeNumericAlias(unwrapOptionalType(inferType(x, _kotlinExprInferCtx))))
+
+  return kotlinTruth(test, { raw: emit(x), path, stable, zero })
 }
 
 // Kotlin twin of emit-swift's `_typedClosureLet`: only a let-bound arrow
@@ -4890,19 +4883,15 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       // other optionals → `!= null`. Unresolvable arg type → raw emit + a
       // NAMED warning (kotlinc names the site — never a silent drop).
       if (e.callee.kind === 'identifier' && e.callee.name === 'Boolean' && e.args.length === 1) {
-        const t = inferType(e.args[0]!, _kotlinExprInferCtx)
-        const arg = emitKotlinExpr(e.args[0]!, indent)
-        if (t.kind === 'boolean') return arg
-        if (t.kind === 'number') return `(${arg} != ${kotlinZero(t)})`
-        if (t.kind === 'string') return `(${arg}).isNotEmpty()`
-        if (typeIsOptional(t)) {
-          const inner = unwrapOptionalType(t)
-          if (inner.kind === 'number')
-            return `((${arg} ?: ${kotlinZero(inner)}) != ${kotlinZero(inner)})`
-          if (inner.kind === 'string') return `(${arg} ?: "").isNotEmpty()`
+        // The same truthiness as `!!v` and a condition (truthiness.ts); a non-path argument is parenthesized, so an
+        // `if` expression keeps its grouping (`Boolean(c ? a : b)`, #5207).
+        const test = truthTest(e.args[0]!, _kotlinExprInferCtx)
+        if (test !== null) {
+          const truth = kotlinTruthOf(test, (x) => emitKotlinExpr(x, indent))
 
-          return `(${arg} != null)`
+          return test.kind === 'boolean' && !test.optional && test.truthy ? truth : `(${truth})`
         }
+        const arg = emitKotlinExpr(e.args[0]!, indent)
         _emitWarnings.push(
           `Boolean(${arg}): the argument's type could not be inferred, so the JS-truthiness lowering (!= 0 / isNotEmpty / != null) cannot be chosen — emitting the raw call, which does not compile on Kotlin. Give the argument a resolvable type (signal<T>, a typed param, a declared struct field).`,
         )
@@ -5429,7 +5418,13 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
             // (Kotlin's joinToString default is ", ", which differs).
             // (Kotlin String.split / .replace already match JS as-is.)
             if (e.args.length <= 1) {
-              return `${obj}${objDot}joinToString(${e.args.length === 1 ? argExprs[0]! : '","'})`
+              const sep = e.args.length === 1 ? argExprs[0]! : '","'
+              // A number prints as JavaScript prints it: `2.0.toString()` is "2.0" where the web gives "2" (#5199).
+              const jt = inferType(e.callee.object, _kotlinExprInferCtx)
+              const el = jt.kind === 'array' ? normalizeNumericAlias(jt.element) : jt
+              const fractional = el.kind === 'number' && el.float === true
+
+              return `${obj}${objDot}joinToString(${sep})${fractional ? ' { pyreonNumberString(it) }' : ''}`
             }
             break
           case 'concat':
@@ -6061,17 +6056,16 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         return typeIsOptional(inferType(e.argument, _kotlinExprInferCtx)) ? `(${arg})!!` : arg
       }
       if (e.op === '!') {
-        const inner = e.argument
-        const isDoubleNeg = inner.kind === 'unary' && inner.op === '!'
-        const target = isDoubleNeg ? (inner as { argument: ExprIR }).argument : inner
-        const tT = inferType(target, _kotlinExprInferCtx)
-        const tStr = emitKotlinExpr(target, indent)
-        if (tT.kind === 'number')
-          return isDoubleNeg ? `(${tStr} != ${kotlinZero(tT)})` : `(${tStr} == ${kotlinZero(tT)})`
-        if (tT.kind === 'string')
-          return isDoubleNeg ? `(${tStr}).isNotEmpty()` : `(${tStr}).isEmpty()`
-        if (tT.kind === 'boolean') return isDoubleNeg ? tStr : `!${emitKotlinExpr(inner, indent)}`
-        if (typeIsOptional(tT)) return isDoubleNeg ? `(${tStr} != null)` : `(${tStr} == null)`
+        // JS truthiness of the operand by its type (truthiness.ts): `!''`, `!0`, `!NaN`, `!false` and `!undefined`
+        // are all true, an optional included.
+        const test = truthTest(e, _kotlinExprInferCtx)
+        if (test !== null) {
+          if (test.kind === 'boolean' && !test.optional) {
+            return test.truthy ? emitKotlinExpr(test.subject, indent) : `!${emitKotlinExpr(e.argument, indent)}`
+          }
+
+          return `(${kotlinTruthOf(test, (x) => emitKotlinExpr(x, indent))})`
+        }
       }
       // `~x` is 32-bit on the web; `-x` of a Long never wraps (`integer-arithmetic.ts`).
       if (e.op === '~') return `pyreonBitNot(${emitKotlinExpr(e.argument, indent)})`

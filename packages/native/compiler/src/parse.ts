@@ -829,7 +829,7 @@ function parsePyreonClassic(
       }),
     )
   }
-  refineHelperReturns(ctx.helperFns, structs, ctx.warnings, moduleConsts)
+  refineHelperReturns(ctx.helperFns, structs, ctx.warnings, moduleConsts, moduleDecls)
   for (const helper of ctx.helperFns) helperReturnSeed.set(helper.name, helper.returnType)
   checkGuardReturns(components, ctx.helperFns, guardsToCheck, ctx.warnings, buildInferenceCtx([], structs, [], undefined, helperReturnSeed, moduleConsts))
   for (const c of components) {
@@ -3577,8 +3577,14 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
       : ''
   const VIEW_RETURN_TYPES = /^(VNodeChild|JSX\.Element|Element|ReactNode|VNode|void|null)$/
   const hasNonViewReturnAnnotation = annoText !== '' && !VIEW_RETURN_TYPES.test(annoText.trim())
+  // A camelCase function with no JSX anywhere cannot render anything either (JSX resolves a lowercase tag to a DOM
+  // element), so its `return null` is a value, not "render nothing": it goes to the helper path, which types it or asks
+  // for an annotation (#5152). Before, `function maybe(n: number) { if (n > 1) return null; return undefined }` became
+  // a view whose `if` was dropped.
+  const camelCaseWithoutJsx = /^[a-z]/.test(name) && !astContainsJsx(fn.body)
   const returnsNothing =
     !hasNonViewReturnAnnotation &&
+    !camelCaseWithoutJsx &&
     returnExpr.kind === 'literal' &&
     (returnExpr.value === null || returnExpr.value === undefined)
   // camelCase is the third condition, and it is what keeps a RENDER-PROP
@@ -4030,11 +4036,15 @@ function inferHelperReturnsToFixedPoint(
   helperFns: readonly Extract<DeclIR, { kind: 'function' }>[],
   structs: StructIR[],
   moduleConsts: Map<string, TypeIR>,
+  moduleDecls: readonly ModuleDeclIR[],
 ): Map<Extract<DeclIR, { kind: 'function' }>, TypeIR> {
   type Helper = Extract<DeclIR, { kind: 'function' }>
   const known = new Map<string, TypeIR>()
   for (const h of helperFns) if (h.returnType.kind !== 'unknown') known.set(h.name, h.returnType)
   const ctx = buildInferenceCtx([], structs, [], undefined, known, moduleConsts)
+  // A helper reading the file's shared state (`return count()` on a module `signal`) types through it, as a component
+  // does; without it the helper was dropped as un-inferable and every handler naming it failed to build (#5151).
+  seedModuleReactive(ctx, moduleDecls, moduleConsts)
   const inferred = new Map<Helper, TypeIR>()
   // An unknown return with a value, or a `number` one (refined Int / Double from the body); nothing else is inferred.
   const open = helperFns.filter(
@@ -4062,6 +4072,16 @@ function inferHelperReturnsToFixedPoint(
   }
 
   return inferred
+}
+
+/** Seed a file's module `signal` / `computed` bindings into `ctx`, typed by their value. */
+function seedModuleReactive(ctx: InferenceCtx, moduleDecls: readonly ModuleDeclIR[], moduleConsts: Map<string, TypeIR>): void {
+  for (const md of moduleDecls) {
+    if (md.reactive === undefined) continue
+    const t = md.type.kind !== 'unknown' ? md.type : (moduleConsts.get(md.name) ?? md.type)
+    if (t.kind === 'unknown') continue
+    ;(md.reactive.kind === 'signal' ? ctx.signals : ctx.computeds).set(md.name, t)
+  }
 }
 
 /** The names of `names` that `body` calls, other than `self`. */
@@ -4107,6 +4127,7 @@ function refineHelperReturns(
   structs: StructIR[],
   warnings: string[],
   moduleConsts: Map<string, TypeIR>,
+  moduleDecls: readonly ModuleDeclIR[],
 ): void {
   if (helperFns.length === 0) return
   // Structs available so a typed-struct param / return resolves; no
@@ -4118,7 +4139,7 @@ function refineHelperReturns(
   // another un-annotated helper was dropped (#5044 made that the common case: a zero-parameter helper is a helper
   // now, and is usually called by another). Rounds run until nothing new is inferred; what stays unknown then is
   // genuinely un-inferable (or a cycle) and is warned below.
-  const inferredInRound = inferHelperReturnsToFixedPoint(helperFns, structs, moduleConsts)
+  const inferredInRound = inferHelperReturnsToFixedPoint(helperFns, structs, moduleConsts, moduleDecls)
   for (let i = helperFns.length - 1; i >= 0; i--) {
     const h = helperFns[i]!
     // Infer from the body when the return is UNKNOWN (no annotation), OR when
