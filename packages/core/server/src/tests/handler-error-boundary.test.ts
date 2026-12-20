@@ -1,7 +1,7 @@
 import type { ComponentFn, VNodeChild } from '@pyreon/core'
-import { ErrorBoundary, h, registerErrorHandler } from '@pyreon/core'
+import { ErrorBoundary, h, lazy, registerErrorHandler } from '@pyreon/core'
 import { useHead } from '@pyreon/head'
-import { lazy, NotFoundBoundary, notFound, redirect, RouterView } from '@pyreon/router'
+import { NotFoundBoundary, notFound, redirect, RouterView } from '@pyreon/router'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { createHandler } from '../handler'
 
@@ -32,7 +32,7 @@ describe('createHandler — <ErrorBoundary> during the server render', () => {
     { path: '/redirect', component: Redirecting },
     { path: '/missing', component: Missing },
     { path: '/route-boundary', component: Boom, errorComponent: ErrorPage },
-    // fs-router's shape for a page's own `error` export: a lazy route component.
+    // A code-split error page (zero's shape for a page's own `error` export).
     { path: '/lazy-error-page', component: Boom, errorComponent: lazy(() => Promise.resolve({ default: ErrorPage })) },
   ]
   const App: ComponentFn = () => h(RouterView, null)
@@ -71,7 +71,7 @@ describe('createHandler — <ErrorBoundary> during the server render', () => {
       expect(seen.map((e) => (e as Error).message)).toEqual(['render exploded'])
     })
 
-    test(`${mode}: a lazy route error page loads and renders (500)`, async () => {
+    test(`${mode}: a lazy error page component loads and renders (500)`, async () => {
       const handler = createHandler({ App, routes, mode })
       const res = await handler(new Request('http://localhost/lazy-error-page'))
       expect(res.status).toBe(500)

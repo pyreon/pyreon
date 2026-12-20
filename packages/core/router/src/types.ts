@@ -538,11 +538,9 @@ export interface RouteRecord<TPath extends string = string> {
   gcTime?: number
   /**
    * Component rendered when this route's loader throws an error, or its
-   * component throws while it renders (a server render then answers 500). A
-   * `lazy()` one loads when the error page is first needed; a server render
-   * waits for it.
+   * component throws while it renders (a server render then answers 500).
    */
-  errorComponent?: RouteComponent
+  errorComponent?: ComponentFn
   /**
    * Component rendered when a URL doesn't match any descendant route under
    * this record's path. Acts as a "404 within layout" — the matched chain
