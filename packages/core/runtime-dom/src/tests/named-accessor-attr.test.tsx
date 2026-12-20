@@ -429,6 +429,29 @@ describe('#5182 review — a template that binds nothing registers no cleanup', 
     without.cleanup?.()
   })
 
+  it('five disposers of which two are real retain what a two-disposer template retains', () => {
+    // A <For> row with three static setters and two bindings compiles to
+    // `_disposeN([...5])`. Measured retained heap per row was +68 B over main
+    // while `_disposeN` kept a filtered array and a loop closure; with two to
+    // four real disposers left it now returns the fixed-arity closure.
+    const sel = signal(0)
+    const r = { id: 1, title: 't', label: signal('a') }
+    const row = item(
+      'function App(p) { const r = p.r; return <tr class={() => (sel() === r.id ? "x" : "")}><td>{r.id}</td><td title={r.title}>Row {r.id}</td><td>{() => r.label()}</td></tr> }',
+      { sel },
+      { r },
+    )
+    const a = () => {}
+    const b = () => {}
+    expect(String(row.cleanup)).toBe(String(_dispose2(a, b)))
+    const noop = _disposeN([])
+    expect(_disposeN([noop, a, noop])).toBe(a)
+    expect(String(_disposeN([noop, a, noop, b, noop]))).toBe(String(_dispose2(a, b)))
+    expect(String(_disposeN([a, b, noop, a, noop]))).toBe(String(_dispose3(a, b, a)))
+    expect(String(_disposeN([a, b, a, b, noop]))).toBe(String(_dispose4(a, b, a, b)))
+    row.cleanup?.()
+  })
+
   it('a function value still registers its binding', () => {
     const size = signal(1)
     const native = item('function App() { const f = () => String(size()); return <div><i title={f} /><b /></div> }', { size })
