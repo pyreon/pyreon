@@ -186,7 +186,9 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
     return typeof d === 'function' ? d() : !!d
   }
 
-  const messages: SortableMessages = { ...defaultSortableMessages, ...options.messages }
+  /** A `messages` key at use time; a missing or `undefined` key is the English default. */
+  const message = <K extends keyof SortableMessages>(key: K): SortableMessages[K] =>
+    options.messages?.[key] ?? defaultSortableMessages[key]
 
   /** Resolve the announcement label for an item: `label(item)` else the key. */
   function labelOf(item: T | undefined, key: string | number): string {
@@ -255,7 +257,7 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
     options.onReorder(reordered)
     // Screen-reader announcement — position is 1-based for humans.
     announce(
-      messages.dropped({
+      message('dropped')({
         label: labelOf(moved, dragId),
         position: insertAt + 1,
         total: reordered.length,
@@ -271,7 +273,7 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
     // max() keeps the count honest if the commit is deferred.
     const count = Math.max(options.items().length, insertAt + 1)
     const key = options.by(item)
-    announce(messages.dropped({ label: labelOf(item, key), position: insertAt + 1, total: count, crossList: true }))
+    announce(message('dropped')({ label: labelOf(item, key), position: insertAt + 1, total: count, crossList: true }))
   }
 
   /** Returns true when `source` belongs to this sortable or to a sibling
@@ -300,7 +302,7 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
     // an item and hear how to reorder it). Lives in a shared host OUTSIDE
     // the container (see mountInstructions), removed with the container
     // registration.
-    containerCleanups.push(mountInstructions(instructionsId, messages.instructions))
+    containerCleanups.push(mountInstructions(instructionsId, message('instructions')))
 
     // A non-list container gets `role="list"` so its `listitem` children are
     // valid; a <ul>/<ol> (implicit list) or a consumer-set role is left alone.
@@ -422,7 +424,7 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
           const from = indexOf(picked.key)
           const to = isUp ? from - 1 : from + 1
           if (moveTo(picked.key, to)) {
-            announce(messages.moved({ label: labelFor(picked.key), position: to + 1, total: options.items().length }))
+            announce(message('moved')({ label: labelFor(picked.key), position: to + 1, total: options.items().length }))
           }
           return
         }
@@ -431,7 +433,7 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
           const key = picked.key
           endPickup()
           announce(
-            messages.dropped({
+            message('dropped')({
               label: labelFor(key),
               position: indexOf(key) + 1,
               total: options.items().length,
@@ -445,7 +447,7 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
           const { key, origin } = picked
           moveTo(key, origin)
           endPickup()
-          announce(messages.cancelled({ label: labelFor(key), position: origin + 1, total: options.items().length }))
+          announce(message('cancelled')({ label: labelFor(key), position: origin + 1, total: options.items().length }))
         }
         return
       }
@@ -470,7 +472,7 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
         // Real key type (number keys stay numbers) so isActive(key) matches.
         activeId.set(options.by(options.items()[origin] as T))
         announce(
-          messages.pickedUp({
+          message('pickedUp')({
             label: labelFor(focusedKey),
             position: origin + 1,
             total: options.items().length,
@@ -486,7 +488,7 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
       const to = isUp ? from - 1 : from + 1
       if (moveTo(focusedKey, to)) {
         // Screen-reader announcement for the keyboard path (1-based).
-        announce(messages.moved({ label: labelFor(focusedKey), position: to + 1, total: options.items().length }))
+        announce(message('moved')({ label: labelFor(focusedKey), position: to + 1, total: options.items().length }))
       }
     }
 
@@ -587,7 +589,7 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
     if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '0')
     // A consumer-supplied role (option, row, treeitem, …) wins.
     if (!el.hasAttribute('role')) el.setAttribute('role', 'listitem')
-    const unbindRole = bindText(messages.roleDescription, (t) => el.setAttribute('aria-roledescription', t))
+    const unbindRole = bindText(message('roleDescription'), (t) => el.setAttribute('aria-roledescription', t))
     // Link the container's visually-hidden keyboard instructions so a
     // screen-reader user focusing the item hears how to reorder it.
     // A consumer-supplied aria-describedby wins.
@@ -623,7 +625,7 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
         onDragStart: () => {
           activeId.set(key)
           announce(
-            messages.pickedUp({
+            message('pickedUp')({
               label: labelFor(key),
               position: options.items().findIndex((i) => options.by(i) === key) + 1,
               total: options.items().length,

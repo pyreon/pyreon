@@ -633,6 +633,30 @@ describe('useSortable — messages replace the screen-reader text', () => {
     t.done()
   })
 
+  it('a key set to undefined keeps its English default (no throw, no effect error)', async () => {
+    const { defaultSortableMessages } = await import('../use-sortable')
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const t = await setup({ moved: undefined, roleDescription: undefined, instructions: undefined })
+    expect(t.lis[0]!.getAttribute('aria-roledescription')).toBe('sortable item')
+    expect(t.instructions()).toBe(defaultSortableMessages.instructions)
+    t.lis[0]!.focus()
+    t.key(t.ul, { key: 'ArrowDown', altKey: true })
+    expect(announced).toEqual([defaultSortableMessages.moved({ label: 'Alice', position: 2, total: 3 })])
+    expect(errors).not.toHaveBeenCalled()
+    errors.mockRestore()
+    t.done()
+  })
+
+  it('each key is looked up when it is used', async () => {
+    const messages: NonNullable<UseSortableOptions<Row>['messages']> = {}
+    const t = await setup(messages)
+    messages.moved = ({ label }) => `later ${label}`
+    t.lis[0]!.focus()
+    t.key(t.ul, { key: 'ArrowDown', altKey: true })
+    expect(announced).toEqual(['later Alice'])
+    t.done()
+  })
+
   it('accessor texts follow a reactive locale', async () => {
     const locale = signal<'en' | 'cs'>('en')
     const t = await setup({

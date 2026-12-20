@@ -190,11 +190,12 @@ export interface UseSortableOptions<T> {
    */
   label?: (item: T) => string
   /**
-   * The screen-reader text, for translation. Each key you leave out keeps
-   * its English default. A function is read when the text is used, so one
-   * that reads a reactive locale (`() => t('…')`) follows it.
+   * The screen-reader text, for translation. Each key you leave out, or set
+   * to `undefined` (`moved: dict[locale]?.moved`), keeps its English default.
+   * Each key is looked up when its text is used, and a function is read
+   * then, so one that reads a reactive locale (`() => t('…')`) follows it.
    */
-  messages?: Partial<SortableMessages> | undefined
+  messages?: { [K in keyof SortableMessages]?: SortableMessages[K] | undefined } | undefined
   /**
    * Disable reordering (pointer drag AND keyboard). Reactive when a function.
    */

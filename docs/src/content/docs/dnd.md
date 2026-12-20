@@ -325,7 +325,7 @@ Each move calls `onReorder` and restores focus to the moved item after the DOM u
 
 ### Translating the announcements
 
-The announcements, the keyboard instructions and `aria-roledescription` default to English. `messages` replaces any of them; a key you leave out keeps its default (`defaultSortableMessages` holds them all). Positions are 1-based.
+The announcements, the keyboard instructions and `aria-roledescription` default to English. `messages` replaces any of them; a key you leave out or set to `undefined` keeps its default, and each key is looked up when its text is used (`defaultSortableMessages` holds them all). Positions are 1-based.
 
 ```ts
 useSortable({
