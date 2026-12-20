@@ -488,7 +488,8 @@ function invalidationRoots(node: AnyNode, ctx: ParseContext): string[] | string 
       names.length === 0
         ? undefined
         : { type: 'ObjectExpression', properties: [prop('params', { type: 'ObjectExpression', properties: names.map((n) => prop(n, { type: 'Literal', value: ROOT_SENTINEL })) })] }
-    const resolved = ctx.requests.resolve(name, arg, { allowRuntimeParams: true, streaming: false })
+    // Only the URL is read (an invalidation sends nothing), so the client's `use: [...]` must not decide this.
+    const resolved = ctx.requests.resolve(name, arg, { allowRuntimeParams: true, streaming: false, identityOnly: true })
     if (resolved === null) return `\`${name}\` does not resolve to a native request.`
     const cut = resolved.url.indexOf(`/${ROOT_SENTINEL}`)
     roots.push(`GET:${cut === -1 ? resolved.url : resolved.url.slice(0, cut)}`)
