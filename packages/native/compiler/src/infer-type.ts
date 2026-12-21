@@ -2352,6 +2352,14 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
               // JS `.at(i)` → `T | undefined` (Optional). Mirror find/findLast
               // so the computed is annotated `T?`, not `Any`.
               return { kind: 'union', branches: [objType.element, { kind: 'undefined' }] }
+            // The removed element, or `undefined` on an empty array (in-place-methods.ts).
+            case 'pop':
+            case 'shift':
+              return expr.args.length === 0 ? { kind: 'union', branches: [objType.element, { kind: 'undefined' }] } : { kind: 'unknown' }
+            // The new length.
+            case 'push':
+            case 'unshift':
+              return { kind: 'number' }
             case 'filter':
             case 'concat':
             case 'slice':
