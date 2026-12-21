@@ -231,3 +231,173 @@ export const listItems = http.endpoint<'GET /items', (raw: unknown) => Items>('G
     }
   })
 })
+
+/** The code of the request to `url` in `code`: from its URL to the next request (its middleware follows the URL). */
+function requestTo(code: string, url: string): string {
+  const at = code.indexOf(`"${url}"`)
+  if (at === -1) return ''
+  const next = code.indexOf('PyreonHttpRequest(', at)
+
+  return code.slice(at, next === -1 ? undefined : next)
+}
+
+// Review of #5162's fix: four shapes that lowered, compiled and warned nothing, yet sent the wrong request.
+describe('an imported endpoint never sends a different request than its declaration says', () => {
+  it.each(['swift', 'kotlin'] as const)('%s: three same-named client files keep their own host and middleware', (target) => {
+    const api = (host: string, path: string, name: string, type: string, use: string) => `import { createHttp } from '@pyreon/http'
+import { retry, logger } from '@pyreon/http/middleware'
+export type ${type} = { names: string[] }
+const http = createHttp({ baseUrl: 'https://${host}.example.com'${use} })
+export const ${name} = http.endpoint<'GET ${path}', (raw: unknown) => ${type}>('GET ${path}')
+`
+    const built = build({
+      'users/api.tsx': api('users', '/users', 'listUsers', 'Users', ', use: [retry({ limit: 1 })]'),
+      'posts/api.tsx': api('posts', '/posts', 'listPosts', 'Posts', ', use: [logger()]'),
+      'tags/api.tsx': api('tags', '/tags', 'listTags', 'Tags', ''),
+      'App.tsx': `import { useQuery } from '@pyreon/query'
+import { Stack, Text } from '@pyreon/primitives'
+import { listUsers, type Users } from './users/api'
+import { listPosts, type Posts } from './posts/api'
+import { listTags, type Tags } from './tags/api'
+export function App() {
+  const u = useQuery<Users>(() => listUsers.query())
+  const p = useQuery<Posts>(() => listPosts.query())
+  const t = useQuery<Tags>(() => listTags.query())
+  return <Stack><Text>{String(u.data()?.names.length ?? 0)}</Text><Text>{String(p.data()?.names.length ?? 0)}</Text><Text>{String(t.data()?.names.length ?? 0)}</Text></Stack>
+}
+`,
+    })
+    const app = built['App.tsx']![target]
+    expect(app.warnings).toEqual([])
+    const users = requestTo(app.code, 'https://users.example.com/users')
+    const posts = requestTo(app.code, 'https://posts.example.com/posts')
+    const tags = requestTo(app.code, 'https://tags.example.com/tags')
+    for (const r of [users, posts, tags]) expect(r).not.toBe('')
+    expect(app.code).not.toMatch(/https:\/\/\w+\.example\.com\/(?!(users|posts|tags)\b)/)
+    expect(app.code).not.toContain('tags.example.com/posts')
+    expect(app.code).not.toContain('tags.example.com/users')
+    const retry = target === 'swift' ? '.retry(' : 'Retry('
+    const logger = target === 'swift' ? '.logger(' : 'Logger('
+    expect([users.includes(retry), users.includes(logger)]).toEqual([true, false])
+    expect([posts.includes(retry), posts.includes(logger)]).toEqual([false, true])
+    expect([tags.includes(retry), tags.includes(logger)]).toEqual([false, false])
+    const codes = ['users/api.tsx', 'posts/api.tsx', 'tags/api.tsx', 'App.tsx'].map((n) => built[n]![target].code)
+    if (target === 'swift' && isSwiftcAvailable()) {
+      const v = validateSwiftFilesWithStubs(codes)
+      expect(v.ok, v.error).toBe(true)
+    }
+    if (target === 'kotlin' && isKotlincAvailable()) {
+      const v = validateKotlinFiles(codes)
+      expect(v.ok, v.error).toBe(true)
+    }
+  })
+
+  describe('a mutation invalidating imported endpoints invalidates what the single-file one does', () => {
+    const decls = (exp: string, use: string) => `${exp}type Item = { id: string; likes: number }
+${exp}type Items = { items: Item[] }
+const api = createHttp({ baseUrl: 'https://api.example.com/v2'${use} })
+${exp}const list = api.endpoint<'GET /items', (raw: unknown) => Items>('GET /items')
+${exp}const one = api.endpoint<'GET /items/:id', (raw: unknown) => Item>('GET /items/:id')
+${exp}const like = api.endpoint<'POST /items/:id/like', (raw: unknown) => Item>('POST /items/:id/like')
+`
+    const head = `import { createHttp } from '@pyreon/http'
+import { retry, logger } from '@pyreon/http/middleware'
+`
+    const app = (imports: string) => `import { useMutation } from '@pyreon/query'
+import { Button, Text } from '@pyreon/primitives'
+${imports}
+export function C() {
+  const m = useMutation<Item, Error, { params: { id: string } }>(like.mutation({ invalidates: [list, one] }))
+  return <Button onPress={() => m.mutate({ params: { id: '3' } })}><Text>{m.data()?.id ?? ''}</Text></Button>
+}
+`
+    for (const [label, use] of [['without middleware', ''], ['with client middleware', ', use: [retry({ limit: 2 }), logger()]']] as const) {
+      const single = build({ 'App.tsx': app(head + decls('', use)) })
+      const cross = build({ 'data.tsx': head + decls('export ', use), 'App.tsx': app(`import { list, one, like, type Item } from './data'`) })
+      for (const target of ['swift', 'kotlin'] as const) {
+        it(`${target}, ${label}: no warning, and the same mutate call as the single-file App`, () => {
+          const mutate = (code: string): string => code.split('\n').filter((l) => l.includes('GET:https://api.example.com/v2/items')).join('\n')
+          const crossApp = cross['App.tsx']![target]
+          expect(crossApp.warnings).toEqual([])
+          expect(mutate(crossApp.code)).not.toBe('')
+          expect(mutate(crossApp.code)).toBe(mutate(single['App.tsx']![target].code))
+          const codes = [cross['data.tsx']![target].code, crossApp.code]
+          if (target === 'swift' && isSwiftcAvailable()) {
+            const v = validateSwiftFilesWithStubs(codes)
+            expect(v.ok, v.error).toBe(true)
+          }
+          if (target === 'kotlin' && isKotlincAvailable()) {
+            const v = validateKotlinFiles(codes)
+            expect(v.ok, v.error).toBe(true)
+          }
+        })
+      }
+    }
+  })
+
+  it.each(['swift', 'kotlin'] as const)('%s: an imported endpoint with a `response` schema stays web, by name, instead of decoding `s.number()` as an integer', (target) => {
+    const data = `import { createHttp } from '@pyreon/http'
+import { standardSchema } from '@pyreon/http/schema'
+import { s } from '@pyreon/validate'
+const api = createHttp({ baseUrl: 'http://localhost:5199/v1', schema: standardSchema })
+export const book_schema = s.object({ id: s.string(), price: s.number(), pages: s.number().int() })
+export type Book = { id: string; price: number; pages: number }
+export const getBook = api.endpoint('GET /books/:bookId', { response: book_schema })
+`
+    const built = build({
+      'data.tsx': data,
+      'App.tsx': `import { useQuery } from '@pyreon/query'
+import { Stack, Text } from '@pyreon/primitives'
+import { getBook, type Book } from './data'
+export function App() {
+  const b = useQuery<Book>(() => getBook.query({ params: { bookId: '1' } }))
+  return <Stack><Text>{String(b.data()?.price ?? 0)}</Text></Stack>
+}
+`,
+    })
+    const app = built['App.tsx']![target]
+    expect(app.code).not.toContain('PyreonQuery<Book>')
+    expect(app.code).not.toContain('localhost:5199')
+    expect(app.warnings.some((w) => w.includes('endpoint getBook') && w.includes('declared in data.tsx with `response: book_schema`') && w.includes('stays web'))).toBe(true)
+  })
+
+  describe('a local binding of the endpoint name is read through scope', () => {
+    const decls = (exp: string) => `import { createHttp } from '@pyreon/http'
+${exp}type Items = { names: string[] }
+const http = createHttp({ baseUrl: 'http://localhost:8080' })
+${exp}const listItems = http.endpoint<'GET /items', (raw: unknown) => Items>('GET /items')
+${exp}const other = http.endpoint<'GET /other', (raw: unknown) => Items>('GET /other')
+`
+    const body = `export function App() {
+  const items = useQuery<Items>(() => listItems.query())
+  return <Stack><Text>{String(items.data()?.names.length ?? 0)}</Text><Inner /></Stack>
+}
+function Inner() {
+  const listItems = other
+  const q = useQuery<Items>(() => listItems.query())
+  return <Text>{String(q.data()?.names.length ?? 0)}</Text>
+}
+function Local() {
+  const listItems = { query: () => ({ queryKey: ['local'], queryFn: async (): Promise<Items> => ({ names: ['a'] }) }) }
+  const q = useQuery<Items>(() => listItems.query())
+  return <Text>{String(q.data()?.names.length ?? 0)}</Text>
+}
+`
+    const head = `import { useQuery } from '@pyreon/query'
+import { Stack, Text } from '@pyreon/primitives'
+`
+    const layouts = {
+      'one file': { 'App.tsx': head + decls('') + body },
+      imported: { 'data.tsx': decls('export '), 'App.tsx': head + `import { listItems, other, type Items } from './data'\n` + body },
+    }
+    for (const [label, files] of Object.entries(layouts)) {
+      for (const target of ['swift', 'kotlin'] as const) {
+        it(`${target}, ${label}: \`const listItems = other\` requests /other, and a local object named listItems is not the endpoint`, () => {
+          const app = build(files)['App.tsx']![target].code
+          const urls = [...app.matchAll(/"http:\/\/localhost:8080(\/\w+)"/g)].map((m) => m[1])
+          expect(urls).toEqual(['/items', '/other'])
+        })
+      }
+    }
+  })
+})

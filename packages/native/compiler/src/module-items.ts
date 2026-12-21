@@ -27,7 +27,7 @@
 
 import type { ThemeTable } from './theme-native'
 import { isJson, type AstNode } from './call-lowering'
-import type { RequestOptions, ResolvedRequest } from './module-scan'
+import type { RequestIdentity, RequestOptions, ResolvedRequest } from './module-scan'
 import type {
   EmitContext,
   KotlinEmitContext,
@@ -107,6 +107,8 @@ export interface ModuleParseContext {
   readonly requests: {
     has(name: string): boolean
     resolve(name: string, arg: AstNode | undefined, options: RequestOptions): ResolvedRequest | null
+    /** The declared method and path parameters of `name` (see `RequestSource.identity`), or `null`. */
+    identity(name: string): RequestIdentity | null
   }
   /**
    * Record that `type` is a JSON decode target of a request resolved in an EXPRESSION (a `save.mutate({ json })`) —

@@ -197,9 +197,22 @@ export interface RequestOptions {
   readonly identityOnly?: boolean | undefined
 }
 
+/** A request's identity as its declaration states it: what a caller that sends nothing (an invalidation) reads. */
+export interface RequestIdentity {
+  /** The HTTP method, upper case. */
+  readonly method: string
+  /** The path parameter names, in template order. */
+  readonly pathParams: readonly string[]
+}
+
 export interface RequestSource {
   /** True when `name` is a binding this source resolves. */
   has(name: string, ctx: ParseContext): boolean
+  /**
+   * The declared method and path parameters of `name`, from the source's own facts — so a reader needs no access to the
+   * declaration's AST, which may sit in another file (an imported endpoint). `null` when `name` is not this source's.
+   */
+  identity?(name: string, ctx: ParseContext): RequestIdentity | null
   /** The request for a call of `name` with `arg` as its first argument, or `null` after reporting why it stays web. */
   resolve(
     name: string,

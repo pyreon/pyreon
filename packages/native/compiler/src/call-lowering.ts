@@ -22,7 +22,7 @@
 
 import type { EmitContext, KotlinEmitContext } from './emit-context'
 import type { ExtExprSpec } from './module-items'
-import type { RequestOptions, ResolvedRequest } from './module-scan'
+import type { RequestIdentity, RequestOptions, ResolvedRequest } from './module-scan'
 import type { ExprIR, ExtDecl, ExtPayload, StatementIR, TypeIR } from './types'
 
 /** The call a recognizer is asked about. */
@@ -108,6 +108,8 @@ export interface ParseContext {
   readonly requests: {
     has(name: string): boolean
     resolve(name: string, arg: AstNode | undefined, options: RequestOptions): ResolvedRequest | null
+    /** The declared method and path parameters of `name` (see `RequestSource.identity`), or `null`. */
+    identity(name: string): RequestIdentity | null
   }
   /**
    * Record that `type` is the decode type of a request whose `response` names a same-module schema,

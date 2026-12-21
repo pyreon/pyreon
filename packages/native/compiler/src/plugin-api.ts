@@ -97,6 +97,7 @@ export type {
   JsxRewriteContext,
   ModuleScan,
   ModuleScanner,
+  RequestIdentity,
   RequestOptions,
   RequestSource,
   ResolvedRequest,

@@ -13,8 +13,12 @@ import type { ClientMiddleware } from './middleware'
  * An imported endpoint brings its client along under the client's declared name, or `name (file)` when this file already
  * has a client by that name. What cannot cross the file boundary is named, never dropped: a `bearer` token is an
  * expression of the DECLARING file (lowered where the request is built, it would name that file's bindings), so such a
- * client's calls stay web here with a reason; and a `response` schema is a binding of the declaring file, so it is not
- * evidence for this file's decode (the integer-field warning then speaks as for an endpoint declared without one).
+ * client's calls stay web here with a reason; and a `response` schema is a binding of the declaring file, so it cannot
+ * refine this file's decode type (nor the struct the declaring file emits for it): such an endpoint's calls stay web
+ * here, by name (`crossFileSchema`), because lowering them would decode an `s.number()` field as an integer.
+ *
+ * A client brought along is keyed by its name, then `name (file)`, then `name (path)`: three `api.tsx` files that each
+ * declare `http` are three clients, and none overwrites another's base URL or middleware.
  */
 export function importSiblingFacts(scan: ModuleScan, facts: HttpFacts): void {
   const bindings = scan.importedBindings
@@ -34,10 +38,13 @@ export function importSiblingFacts(scan: ModuleScan, facts: HttpFacts): void {
     if (mw !== undefined) facts.middleware.set(key, crossFileMiddleware(mw, key, path))
   }
   const freeKey = (name: string, path: string): string => {
-    if (!facts.clients.has(name)) return name
     const file = path.split(/[\\/]/).pop() ?? path
+    const free = [name, `${name} (${file})`, `${name} (${path})`].find((key) => !facts.clients.has(key))
+    if (free !== undefined) return free
+    let n = 2
+    while (facts.clients.has(`${name} (${path}) #${n}`)) n++
 
-    return `${name} (${file})`
+    return `${name} (${path}) #${n}`
   }
   // Clients first: an imported client keeps its LOCAL name, which a `.endpoint()` here and an endpoint's client must see.
   for (const b of bindings) {
@@ -50,8 +57,13 @@ export function importSiblingFacts(scan: ModuleScan, facts: HttpFacts): void {
     if (sibling === undefined || def === undefined || facts.endpoints.has(b.local)) continue
     const id = `${b.path}\0${def.clientName}`
     if (!clientKeys.has(id)) importClient(sibling, def.clientName, b.path, freeKey(def.clientName, b.path))
-    const { responseSchema: _schema, ...rest } = def
-    facts.endpoints.set(b.local, { ...rest, clientName: clientKeys.get(id) as string })
+    const { responseSchema, ...rest } = def
+    const file = b.path.split(/[\\/]/).pop() ?? b.path
+    facts.endpoints.set(b.local, {
+      ...rest,
+      clientName: clientKeys.get(id) as string,
+      ...(responseSchema === undefined ? {} : { crossFileSchema: { binding: responseSchema.binding, file } }),
+    })
   }
 }
 

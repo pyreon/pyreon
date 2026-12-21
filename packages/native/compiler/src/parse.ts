@@ -127,6 +127,11 @@ interface ParseCtx {
   resolution?: ImportResolution | undefined
   /** Component-local immutable literal bindings available to structural recognizers. */
   staticExprs?: Map<string, AnyNode>
+  /**
+   * Every other name the current component binds (its parameters, `let` / `var`, destructured names, local functions):
+   * each shadows a module-scope or imported binding of that name, so a request lookup must not reach past it.
+   */
+  scopeShadows?: Set<string>
   /** Module-scope immutable literal bindings, collected before components. */
   moduleStaticExprs?: Map<string, AnyNode>
   /**
@@ -585,6 +590,7 @@ function parsePyreonClassic(
     ctx.hookFieldAliases.clear()
     ctx.hookDestructureCounter = 0
     ctx.staticExprs = new Map()
+    ctx.scopeShadows = new Set()
     // Loud-warning: surface top-level declaration kinds PMTC silently
     // DROPS (no emit → the body references an undefined symbol on the
     // target — a confusing real-compiler error the parse-only gate can't
@@ -3176,6 +3182,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
     ((fn.params as AnyNode[] | undefined)?.length ?? 0) > 0
   const propsWarnMark = ctx.warnings.length
   const { props, propsParamName } = parseProps(fn.params as AnyNode[] | undefined, ctx)
+  for (const param of (fn.params as AnyNode[] | undefined) ?? []) collectPatternNames(param, ctx.scopeShadows ?? new Set())
 
   // Round-3 audit fix: an untyped `props` parameter (no `: { … }`
   // annotation) means `props` array stays empty. Member rewrites for
@@ -3226,6 +3233,8 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
             declarator.id.name as string,
             unwrapTypeLayers(declarator.init as AnyNode),
           )
+        } else if (ctx.scopeShadows !== undefined) {
+          collectPatternNames(declarator.id as AnyNode, ctx.scopeShadows)
         }
         const decl = tryDeclFromVarDeclarator(declarator, ctx)
         // `const id = setInterval(fn, ms)` (or `setTimeout`, `const` or `let`) in the component body. The web runs the
@@ -4417,11 +4426,21 @@ function parseContextFor(declName: string, call: AnyNode, ctx: ParseCtx): ParseC
       if (!ctx.pluginState.has(key)) ctx.pluginState.set(key, init())
       return ctx.pluginState.get(key) as T
     },
+    // A request binding is looked up through the component's scope first (`requestBindingName`).
     requests: {
-      has: (requestName) => requestSourceFor(requestName, facade) !== undefined,
+      has: (requestName) => {
+        const name = requestBindingName(requestName, ctx)
+        return name !== undefined && requestSourceFor(name, facade) !== undefined
+      },
       resolve: (requestName, arg, options) => {
-        const source = requestSourceFor(requestName, facade)
-        return source === undefined ? null : source.resolve(requestName, arg, options, facade)
+        const name = requestBindingName(requestName, ctx)
+        const source = name === undefined ? undefined : requestSourceFor(name, facade)
+        return name === undefined || source === undefined ? null : source.resolve(name, arg, options, facade)
+      },
+      identity: (requestName) => {
+        const name = requestBindingName(requestName, ctx)
+        const source = name === undefined ? undefined : requestSourceFor(name, facade)
+        return name === undefined || source?.identity === undefined ? null : source.identity(name, facade)
       },
     },
     recordDecode: (type, response) => {
@@ -4482,6 +4501,7 @@ function moduleParseContextFor(ctx: ParseCtx, owner: string): ModuleParseContext
       has: (requestName) => parseContextFor('', { arguments: [] }, ctx).requests.has(requestName),
       resolve: (requestName, arg, options) =>
         parseContextFor('', { arguments: [] }, ctx).requests.resolve(requestName, arg, options),
+      identity: (requestName) => parseContextFor('', { arguments: [] }, ctx).requests.identity(requestName),
     },
     recordDecode: (type, response) => {
       ctx.responseDecodes.push({ type, response })
@@ -4593,6 +4613,25 @@ function runModuleFinishers(items: ExtModuleItem[], ctx: ParseCtx): void {
 }
 
 /** The first registered request source that resolves `name`, or `undefined`. */
+/**
+ * The module-scope binding a request call names, read through the component's scope: `const listItems = other` makes
+ * `listItems.query()` a call of `other`, and any other local binding of the name (`const listItems = { … }`, a parameter,
+ * a `let`) hides the module-scope or imported one, so the call is not a request of it (`undefined`). Request sources
+ * record module-scope bindings only.
+ */
+function requestBindingName(name: string, ctx: ParseCtx): string | undefined {
+  let current = name
+  const seen = new Set<string>()
+  for (;;) {
+    if (seen.has(current)) return undefined
+    seen.add(current)
+    const local = ctx.staticExprs?.get(current)
+    if (local === undefined) return ctx.scopeShadows?.has(current) === true ? undefined : current
+    if (local.type !== 'Identifier') return undefined
+    current = local.name as string
+  }
+}
+
 function requestSourceFor(name: string, facade: ParseContext) {
   for (const { source } of activeRegistries().scan.sources) {
     if (source.has(name, facade)) return source

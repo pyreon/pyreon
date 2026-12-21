@@ -20,6 +20,7 @@ import {
   type ExprIR,
   type ModuleScan,
   type ParseContext,
+  type RequestIdentity,
   type ResolvedRequest,
 } from '@pyreon/native-compiler/plugin-api'
 import { middlewareExpr, middlewareNames, NO_MIDDLEWARE, scanClientMiddleware, type ClientMiddleware } from './middleware'
@@ -63,6 +64,11 @@ export interface EndpointDef {
   timeout?: TimeoutSetting
   /** The `response` schema when it names a same-module schema binding — evidence for the decode type's number fields. */
   responseSchema?: { binding: string; array: boolean }
+  /**
+   * An endpoint imported from another file whose declaration names a `response` schema (`cross-file.ts`). The schema
+   * is a binding of that file, so it cannot refine the decode type here; calls stay web, by name.
+   */
+  crossFileSchema?: { binding: string; file: string }
   /** The declaration's `keyScope` (a string literal), or `null` when it is not one. Absent: the client's applies. */
   keyScope?: string | null
 }
@@ -657,6 +663,15 @@ function resolveEndpointParts(
   const warn = (message: string): void => {
     ctx.report(`endpoint ${endpointName}: ${message}`)
   }
+  // An identity read (an invalidation's cache key) decodes nothing, so the schema does not concern it.
+  if (def.crossFileSchema !== undefined && !identityOnly) {
+    const { binding, file } = def.crossFileSchema
+    warn(
+      `it is declared in ${file} with \`response: ${binding}\`, and a schema is evidence for the decode type's number fields only in the file that declares it: here an \`s.number()\` field would decode as an INTEGER natively, and a fractional value would fail the whole decode. Call the endpoint from a component in ${file}, or declare the endpoint (with its schema) in this file. This call stays web.`,
+    )
+
+    return null
+  }
 
   // --- client middleware -------------------------------------------------
   //
@@ -1090,6 +1105,11 @@ export function scanHttp(scan: ModuleScan): void {
 /** The request source over this file's endpoints. */
 export const httpRequestSource = {
   has: (name: string, ctx: ParseContext): boolean => httpFacts(ctx).endpoints.has(name),
+  identity: (name: string, ctx: ParseContext): RequestIdentity | null => {
+    const def = httpFacts(ctx).endpoints.get(name)
+
+    return def === undefined ? null : { method: def.method, pathParams: def.paramNames }
+  },
   resolve: (
     name: string,
     arg: AnyNode | undefined,
