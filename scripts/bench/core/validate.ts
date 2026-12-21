@@ -1,13 +1,21 @@
 /**
  * Validation benchmark — measures parse ops for `@pyreon/validate`'s `s`
- * runtime vs the three dominant Standard-Schema validators, under a
- * MULTI-SCHEMA (megamorphic) workload.
+ * runtime vs the dominant Standard-Schema validators, interpreted and
+ * compiled, under a MULTI-SCHEMA (megamorphic) workload.
  *
- * Compares:
+ * Compares (installed versions are printed at run time):
  *   - @pyreon/validate  — Pyreon's `s` validator (compile-on-first-parse + JIT)
- *   - zod@4             — the de-facto reference (v4 precompiles on build)
- *   - valibot@1         — pipe/action model, tree-shake-first
- *   - arktype@2         — type-DSL with an aggressive JIT (perf leader on valid-parse)
+ *   - zod 4             — the de-facto reference, interpreted (`safeParse`)
+ *   - zod 4 compiled    — the same schemas through `z.compile` (JIT, Zod 4.5+)
+ *   - valibot 1         — pipe/action model, tree-shake-first
+ *   - arktype 3         — type-DSL with an aggressive JIT
+ *   - Sury 11           — JIT per operation (`parseAsResult`, compiled once per schema)
+ *   - TypeBox 1         — JIT via `Compile` (`Check`, then `Errors` on a failure)
+ *
+ * NOT INCLUDED: typia. Its validators are generated from TypeScript TYPES by an
+ * ahead-of-time toolchain (TS7 + ttsc) that lives outside this repo; the
+ * package bench carries generated code for ITS shapes only
+ * (packages/fundamentals/validate/bench/typia/), not for the shapes here.
  *
  * Usage: bun scripts/bench/core/validate.ts          (orchestrator)
  *        bun scripts/bench/core/validate.ts <lib>    (child cell — internal)
@@ -33,21 +41,44 @@
  *      inputs, so no loop-invariant hoisting and the dispatch/branch sites
  *      see real variety. The correctness gate asserts all four libs agree on
  *      EVERY pool entry (a validator that "wins" by not validating is caught).
- *   4. PER-LIB PROCESS ISOLATION — one fresh `bun` child per lib (×3 pooled),
- *      shapes interleaved WITHIN the child (megamorphic by design, see above),
- *      but no cross-LIB pollution and no forced GC.
- *   5. Pooled samples per cell → median + seeded-free bootstrap 95% CI + `🤝`
- *      CI-overlap tie markers. ns/ops are machine-dependent — the RATIO and
- *      the verdict are the portable signal.
- *   6. AUTHOR-JUDGE disclosed: written + judged by the framework authors.
+ *   4. PER-LIB PROCESS ISOLATION — one fresh `bun` child per lib, PROCS
+ *      (default 5, `BENCH_PROCS`) children per lib, INTERLEAVED across libs
+ *      (process 1 of every lib, then process 2, …, the lib order rotated each
+ *      round), so a load burst spreads over every lib. Shapes are interleaved
+ *      WITHIN the child (megamorphic by design, see above); no cross-LIB
+ *      pollution and no forced GC.
+ *   5. Median + CLUSTER-bootstrap 95% CI over processes
+ *      (`examples/benchmark/cluster-bootstrap.ts`) + `🤝` CI-overlap tie
+ *      markers. ns/ops are machine-dependent — the RATIO and the verdict are
+ *      the portable signal.
+ *   6. Every child's sink (the verdict count plus the issue counts read on
+ *      failures) is printed per lib, so no work can be dropped unobserved.
+ *   7. Runs from the PRODUCTION BUNDLE (`ensureFolded` →
+ *      scripts/bench/folded.ts), so Pyreon's `process.env.NODE_ENV` dev gates
+ *      are constants as in a shipped app, not a per-call env read only the
+ *      source-imported Pyreon arm would pay.
+ *   8. AUTHOR-JUDGE disclosed: written + judged by the framework authors.
+ *
+ * Usage: `--quick` runs 1 process per lib with short windows: a smoke run, NOT
+ * a result. `BENCH_GATE_ONLY=1` runs the correctness gate only.
  */
 
-process.env.NODE_ENV = 'production'
-
 import { type } from 'arktype'
+import * as Sury from 'sury'
+import Type from 'typebox'
+import { Compile } from 'typebox/compile'
 import * as v from 'valibot'
 import { z } from 'zod'
+import { loadavg } from 'node:os'
+import { clusterBootstrapCI95, medianOf } from '../../../examples/benchmark/cluster-bootstrap'
 import { s } from '../../../packages/fundamentals/validate/src/index'
+import { ensureFolded } from '../ensure-folded'
+
+// Static imports are hoisted: every import above is evaluated before this line wherever it is written, so it is set here, after them.
+process.env.NODE_ENV = 'production'
+
+// Run from the production bundle (NODE_ENV folded, as an app bundler does), not from source. See ensure-folded.ts.
+ensureFolded(import.meta.path)
 
 declare const Bun: {
   version: string
@@ -84,18 +115,34 @@ const aUser = type({
   email: 'string.email',
   active: 'boolean',
 })
+const sUser = Sury.schema({
+  name: Sury.string.with(Sury.minLength, 2),
+  age: Sury.integer.with(Sury.gte, 0).with(Sury.lte, 150),
+  email: Sury.email,
+  active: Sury.boolean,
+})
+const tUser = Type.Object({
+  name: Type.String({ minLength: 2 }),
+  age: Type.Integer({ minimum: 0, maximum: 150 }),
+  email: Type.String({ format: 'email' }),
+  active: Type.Boolean(),
+})
 
 // B) nested object — record with a nested user + string[] tags
 const pyrNested = s.object({ id: s.number().int(), owner: pyrUser, tags: s.array(s.string()) })
 const zNested = z.object({ id: z.number().int(), owner: zUser, tags: z.array(z.string()) })
 const vNested = v.object({ id: v.pipe(v.number(), v.integer()), owner: vUser, tags: v.array(v.string()) })
 const aNested = type({ id: 'number.integer', owner: aUser, tags: 'string[]' })
+const sNested = Sury.schema({ id: Sury.integer, owner: sUser, tags: Sury.array(Sury.string) })
+const tNested = Type.Object({ id: Type.Integer(), owner: tUser, tags: Type.Array(Type.String()) })
 
 // C) array of 20 users
 const pyrArr = s.array(pyrUser)
 const zArr = z.array(zUser)
 const vArr = v.array(vUser)
 const aArr = aUser.array()
+const sArr = Sury.array(sUser)
+const tArr = Type.Array(tUser)
 
 // D) discriminated union
 const pyrDU = s.discriminatedUnion('kind', [
@@ -111,6 +158,14 @@ const vDU = v.variant('kind', [
   v.object({ kind: v.literal('rect'), w: v.number(), h: v.number() }),
 ])
 const aDU = type({ kind: "'circle'", radius: 'number' }).or({ kind: "'rect'", w: 'number', h: 'number' })
+const sDU = Sury.union([
+  Sury.schema({ kind: 'circle', radius: Sury.number }),
+  Sury.schema({ kind: 'rect', w: Sury.number, h: Sury.number }),
+])
+const tDU = Type.Union([
+  Type.Object({ kind: Type.Literal('circle'), radius: Type.Number() }),
+  Type.Object({ kind: Type.Literal('rect'), w: Type.Number(), h: Type.Number() }),
+])
 
 // E) scalars — trivial validation where per-parse overhead dominates. Under
 // THIS bench's megamorphic workload they measure the multi-schema story; the
@@ -119,11 +174,15 @@ const pyrStr = s.string()
 const zStr = z.string()
 const vStr = v.string()
 const aStr = type('string')
+const sStr = Sury.string
+const tStr = Type.String()
 
 const pyrInt = s.number().int().between(0, 150)
 const zInt = z.number().int().min(0).max(150)
 const vInt = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(150))
 const aInt = type('0 <= number.integer <= 150')
+const sInt = Sury.integer.with(Sury.gte, 0).with(Sury.lte, 150)
+const tInt = Type.Integer({ minimum: 0, maximum: 150 })
 
 // ─── Rotated input pools (8 per cell; gate asserts agreement on EVERY entry) ───
 
@@ -243,6 +302,37 @@ const adapters = {
       return false
     },
   },
+  // The same Zod schemas through `z.compile` (compiled once, here, outside timing).
+  'zod-compiled': {
+    user: z.compile(zUser), nested: z.compile(zNested), arr: z.compile(zArr), du: z.compile(zDU), str: z.compile(zStr), int: z.compile(zInt),
+    run: (sch: any, x: unknown) => {
+      const r = sch.safeParse(x)
+      if (!r.success) issuesSeen += r.error.issues.length
+
+      return r.success
+    },
+  },
+  // Sury compiles an operation per schema; `parseAsResult` is its non-throwing parse, built once here.
+  sury: {
+    user: Sury.parseAsResult(sUser), nested: Sury.parseAsResult(sNested), arr: Sury.parseAsResult(sArr),
+    du: Sury.parseAsResult(sDU), str: Sury.parseAsResult(sStr), int: Sury.parseAsResult(sInt),
+    run: (op: any, x: unknown) => {
+      const r = op(x)
+      if (!r.success) issuesSeen += r.issues.length
+
+      return r.success
+    },
+  },
+  // TypeBox `Compile` (once, here). `Check`, then `Errors` on a failure: what `Validator.Parse` does, minus its throw.
+  typebox: {
+    user: Compile(tUser), nested: Compile(tNested), arr: Compile(tArr), du: Compile(tDU), str: Compile(tStr), int: Compile(tInt),
+    run: (c: any, x: unknown) => {
+      if (c.Check(x)) return true
+      issuesSeen += c.Errors(x).length
+
+      return false
+    },
+  },
 } as const
 
 type LibName = keyof typeof adapters
@@ -287,11 +377,11 @@ function childRun(lib: LibName): Record<string, number[]> {
   })
 
   // Interleaved megamorphic warmup — every cell advances together.
-  for (let i = 0; i < 6_000; i++) {
+  for (let i = 0; i < (QUICK ? 200 : 6_000); i++) {
     for (const fn of cellFns) fn(i)
   }
 
-  const RUNS = 11
+  const RUNS = QUICK ? 3 : 11
   const out: Record<string, number[]> = {}
   for (const cell of CELLS) out[`${cell.key}.${cell.path}`] = []
   for (let r = 0; r < RUNS; r++) {
@@ -299,7 +389,7 @@ function childRun(lib: LibName): Record<string, number[]> {
       const cell = CELLS[c]!
       const fn = cellFns[c]!
       // Array cells are ~50× heavier per op — scale iters to keep wall time sane.
-      const iters = cell.key === 'arr' ? 2_000 : 20_000
+      const iters = QUICK ? 100 : cell.key === 'arr' ? 2_000 : 20_000
       const t0 = now()
       for (let i = 0; i < iters; i++) fn(i)
       out[`${cell.key}.${cell.path}`]!.push((now() - t0) / iters)
@@ -308,10 +398,12 @@ function childRun(lib: LibName): Record<string, number[]> {
   return out
 }
 
-const childLib = process.argv[2] as LibName | undefined
+const QUICK = process.argv.includes('--quick')
+const childLib = process.argv.slice(2).find((a) => !a.startsWith('--')) as LibName | undefined
 if (childLib) {
   if (!(childLib in adapters)) throw new Error(`unknown lib: ${childLib}`)
-  process.stdout.write(JSON.stringify(childRun(childLib)))
+  const cells = childRun(childLib)
+  process.stdout.write(JSON.stringify({ cells, sink: sink + issuesSeen }))
   process.exit(0)
 }
 
@@ -330,52 +422,50 @@ function assertCorrect(): void {
       }
     }
   }
-  console.log('  ✓ correctness gate passed (all 4 libs agree on EVERY pool entry of every cell)')
-}
-
-function median(xs: number[]): number {
-  const sorted = [...xs].sort((a, b) => a - b)
-  return sorted[sorted.length >> 1] as number
-}
-
-function bootstrapCI(samples: number[], resamples = 2_000): [number, number] {
-  const meds: number[] = []
-  const n = samples.length
-  for (let r = 0; r < resamples; r++) {
-    const re: number[] = []
-    for (let i = 0; i < n; i++) re.push(samples[(Math.random() * n) | 0] as number)
-    meds.push(median(re))
-  }
-  meds.sort((a, b) => a - b)
-  return [meds[(resamples * 0.025) | 0] as number, meds[(resamples * 0.975) | 0] as number]
+  console.log(`  ✓ correctness gate passed (all ${Object.keys(adapters).length} libs agree on EVERY pool entry of every cell)`)
 }
 
 const overlaps = (a: [number, number], b: [number, number]) => a[0] <= b[1] && b[0] <= a[1]
 
+const PROCS = QUICK ? 1 : Number(process.env.BENCH_PROCS ?? 5)
+const versionOf = (pkg: string): string => {
+  try {
+    return (require(`${pkg}/package.json`) as { version: string }).version
+  } catch {
+    return '?'
+  }
+}
 console.log('\n=== @pyreon/validate parse benchmark — MULTI-SCHEMA (megamorphic) workload ===')
-console.log(`  Bun ${Bun.version} · ${process.platform}/${process.arch} · NODE_ENV=production`)
-console.log('  Per-LIB process isolation ×3 pooled · shapes interleaved within each lib (megamorphic ICs)')
-console.log('  Rotated 8-input pools per cell · median ns/op + bootstrap CI95 · 🤝 = CI-overlap tie')
+console.log(`  Bun ${Bun.version} · ${process.platform}/${process.arch} · loadavg ${loadavg().map((l) => l.toFixed(2)).join(' ')} · NODE_ENV=${process.env.NODE_ENV}`)
+console.log(`  versions: ${['zod', 'valibot', 'arktype', 'sury', 'typebox'].map((p) => `${p}@${versionOf(p)}`).join(' · ')}`)
+console.log(`  Per-LIB process isolation, ${PROCS} process(es) per lib interleaved across libs · shapes interleaved within each lib (megamorphic ICs)`)
+console.log(`  Rotated 8-input pools per cell · median ns/op + cluster-bootstrap CI95 over processes · 🤝 = CI-overlap tie${QUICK ? ' · --quick: TIMINGS MEANINGLESS' : PROCS < 3 ? ' · <3 processes: the CI cannot carry process variance' : ''}`)
 console.log('  AUTHOR-JUDGE disclosed. The per-cell MONOmorphic micro conditions live in the package')
 console.log('  protocol bench (packages/fundamentals/validate/bench/validation.ts).')
 assertCorrect()
+if (process.env.BENCH_GATE_ONLY === '1') process.exit(0)
 
-const PROCS = 3
 const LIBS = Object.keys(adapters) as LibName[]
 
-// lib → cell → pooled samples
-const pooled: Record<LibName, Record<string, number[]>> = {} as never
-for (const lib of LIBS) {
-  const agg: Record<string, number[]> = {}
-  for (let p = 0; p < PROCS; p++) {
-    const proc = Bun.spawnSync(['bun', import.meta.path, lib], {
+// lib → cell → one sample array per process (the clusters of the bootstrap)
+const clusters = Object.fromEntries(LIBS.map((lib) => [lib, {} as Record<string, number[][]>])) as Record<
+  LibName,
+  Record<string, number[][]>
+>
+const sinks = Object.fromEntries(LIBS.map((lib) => [lib, 0])) as Record<LibName, number>
+// Process p of every lib, then process p + 1: a load burst lands on every lib, not on one lib's whole cell. The lib
+// order rotates each round so no lib always runs first or last.
+for (let p = 0; p < PROCS; p++) {
+  const order = [...LIBS.slice(p % LIBS.length), ...LIBS.slice(0, p % LIBS.length)]
+  for (const lib of order) {
+    const proc = Bun.spawnSync(['bun', import.meta.path, lib, ...(QUICK ? ['--quick'] : [])], {
       env: { ...process.env, NODE_ENV: 'production' },
     })
     if (proc.exitCode !== 0) throw new Error(`child failed for lib "${lib}"`)
-    const r = JSON.parse(new TextDecoder().decode(proc.stdout)) as Record<string, number[]>
-    for (const [cell, samples] of Object.entries(r)) (agg[cell] ??= []).push(...samples)
+    const r = JSON.parse(new TextDecoder().decode(proc.stdout)) as { cells: Record<string, number[]>; sink: number }
+    for (const [cell, samples] of Object.entries(r.cells)) (clusters[lib][cell] ??= []).push(samples)
+    sinks[lib] += r.sink
   }
-  pooled[lib] = agg
 }
 
 const fmtOps = (nsPerOp: number) => Math.round(1e9 / nsPerOp).toLocaleString('en-US')
@@ -383,8 +473,8 @@ const fmtOps = (nsPerOp: number) => Math.round(1e9 / nsPerOp).toLocaleString('en
 for (const cell of CELLS) {
   const id = `${cell.key}.${cell.path}`
   const stats = LIBS.map((lib) => {
-    const samples = pooled[lib][id]!
-    return { lib, med: median(samples), ci: bootstrapCI(samples) }
+    const cl = clusters[lib][id]!
+    return { lib, med: medianOf(cl.flat()), ci: clusterBootstrapCI95(cl, { resamples: 1500 }) }
   }).sort((a, b) => a.med - b.med)
   const best = stats[0]!
   console.log(`\n  ${cell.title} — ${cell.path} input`)
@@ -394,8 +484,9 @@ for (const cell of CELLS) {
         ? '1.00× 🥇'
         : `${(st.med / best.med).toFixed(2)}× slower${overlaps(st.ci, best.ci) ? ' 🤝(CI-tied w/ leader)' : ''}`
     console.log(
-      `    ${st.lib.padEnd(10)} ${fmtOps(st.med).padStart(12)} ops/s   ${`${st.med.toFixed(1)}ns [${st.ci[0].toFixed(1)}–${st.ci[1].toFixed(1)}]`.padStart(28)}   ${rel}`,
+      `    ${st.lib.padEnd(13)} ${fmtOps(st.med).padStart(12)} ops/s   ${`${st.med.toFixed(1)}ns [${st.ci[0].toFixed(1)}–${st.ci[1].toFixed(1)}]`.padStart(28)}   ${rel}`,
     )
   }
 }
+console.log(`\n  sink per lib (verdicts + issue counts read; proves the work was observed): ${LIBS.map((l) => `${l}=${sinks[l]}`).join(' ')}`)
 console.log('')

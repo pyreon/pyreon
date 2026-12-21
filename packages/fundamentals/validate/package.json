@@ -78,7 +78,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint .",
-    "bench:validation": "NODE_ENV=production bun bench/validation.ts",
+    "bench:validation": "bun ../../../scripts/bench/folded.ts bench/validation.ts",
     "bench:behavior": "NODE_ENV=production bun bench/behavior.ts",
     "bench:compiled-verdict": "NODE_ENV=production bun bench/compiled-verdict.ts"
   },

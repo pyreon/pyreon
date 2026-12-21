@@ -3,6 +3,9 @@
  * reach through `createServer`: the non-GET page answer the dev server uses,
  * the first-Response-wins runner, and the endpoint classifier.
  */
+import { registerErrorHandler, reportError } from '@pyreon/core'
+import type { HandlerScope } from '@pyreon/runtime-server/internal'
+import '@pyreon/runtime-server'
 import type { MiddlewareContext } from '@pyreon/server'
 import { describe, expect, it } from 'vitest'
 import {
@@ -58,6 +61,33 @@ describe('runRequestPipeline', () => {
 
   it('is undefined when nothing answers', async () => {
     expect(await runRequestPipeline({ middleware: [() => undefined], isEndpoint: () => false }, ctx('http://h/'))).toBeUndefined()
+  })
+
+  it('hands a request that falls through its open handler scope: the page render is the same request (#5135)', async () => {
+    const heard: unknown[] = []
+    const report = (message: string) =>
+      reportError({ component: 'Page', phase: 'render', error: new Error(message), timestamp: Date.now() })
+    let kept: HandlerScope | undefined
+    const pipeline = { middleware: [() => void registerErrorHandler((e) => void heard.push((e.error as Error).message))], isEndpoint: () => false }
+    const answer = await runRequestPipeline(pipeline, ctx('http://h/'), (scope) => {
+      kept = scope
+    })
+    expect(answer).toBeUndefined()
+    // The page render, inside the kept scope: the middleware's handler hears it.
+    await kept!.run(async () => report('page error'))
+    expect(heard).toEqual(['page error'])
+    // Released with the request: the handler is gone.
+    kept!.release()
+    report('later error')
+    expect(heard).toEqual(['page error'])
+  })
+
+  it('without a taker, releases the scope of a request that falls through, as before', async () => {
+    const heard: unknown[] = []
+    const pipeline = { middleware: [() => void registerErrorHandler((e) => void heard.push((e.error as Error).message))], isEndpoint: () => false }
+    expect(await runRequestPipeline(pipeline, ctx('http://h/'))).toBeUndefined()
+    reportError({ component: 'Page', phase: 'render', error: new Error('after'), timestamp: Date.now() })
+    expect(heard).toEqual([])
   })
 })
 

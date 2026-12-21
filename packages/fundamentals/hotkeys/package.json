@@ -53,7 +53,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint .",
-    "bench:keys": "NODE_ENV=production bun bench/hotkeys-bench.ts"
+    "bench:keys": "bun ../../../scripts/bench/folded.ts bench/hotkeys-bench.ts"
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "21.0.4",
