@@ -96,3 +96,13 @@ export function Locked(props: { v: Signal<unknown> }) {
     </div>
   )
 }
+
+export function NonExtensible(props: { v: Signal<unknown> }) {
+  return (
+    <div>
+      <ce-nx-frozen count={props.v()} />
+      <ce-nx-sealed count={props.v()} />
+      <ce-nx-prevented count={props.v()} />
+    </div>
+  )
+}

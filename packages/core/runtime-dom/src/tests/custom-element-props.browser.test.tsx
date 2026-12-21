@@ -14,6 +14,7 @@ import {
   AttrOnly,
   Late,
   Locked,
+  NonExtensible,
   OwnAccessor,
   PropOnly,
   Sequence,
@@ -448,6 +449,32 @@ describe('custom elements in real Chromium, compiled and through h() (#5216)', (
         expect(el.count).toBe(5)
         expect(el.hasAttribute('count')).toBe(false)
       }
+    }
+  })
+
+  it('an object written to a frozen, sealed or non-extensible element goes to the attribute: no throw (both paths)', () => {
+    const v = signal<unknown>('a')
+    const tags = ['ce-nx-frozen', 'ce-nx-sealed', 'ce-nx-prevented']
+    const roots = [
+      render(h(NonExtensible, { v })),
+      render(h('div', null, ...tags.map((t) => h(t, { count: () => v() })))),
+    ]
+    for (const root of roots) {
+      Object.freeze(root.querySelector('ce-nx-frozen'))
+      Object.seal(root.querySelector('ce-nx-sealed'))
+      Object.preventExtensions(root.querySelector('ce-nx-prevented'))
+    }
+    expect(() => v.set({ o: 1 })).not.toThrow()
+    for (const root of roots) {
+      for (const t of tags) {
+        const el = root.querySelector<Rec>(t)!
+        expect(Object.hasOwn(el, 'count')).toBe(false)
+        expect(el.getAttribute('count')).toBe('[object Object]')
+      }
+    }
+    v.set('b')
+    for (const root of roots) {
+      for (const t of tags) expect(root.querySelector(t)!.getAttribute('count')).toBe('b')
     }
   })
 })

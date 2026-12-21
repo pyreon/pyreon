@@ -1440,7 +1440,9 @@ function setCustomElementProp(el: Element, key: string, value: unknown): boolean
       return false
     }
   }
-  if (Object(value) !== value) return false
+  // A primitive, or an element that cannot take a new property (frozen, sealed,
+  // `preventExtensions`): the attribute, and nothing is recorded.
+  if (Object(value) !== value || !Object.isExtensible(el)) return false
   record[key] = value
   _ceExpandos.set(el, (owned ?? new Map<string, CeExpando>()).set(key, [value, Object.getPrototypeOf(el)]))
 

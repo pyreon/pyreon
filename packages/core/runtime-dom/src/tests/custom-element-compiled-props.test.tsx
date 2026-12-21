@@ -638,6 +638,32 @@ describe('a custom element gets the same property-or-attribute rule compiled and
     },
   )
 
+  // Made non-extensible BEFORE the first object write: the element cannot take
+  // a new property, so the object goes to the attribute (stringified), as on
+  // main, and nothing is recorded.
+  // (Frozen: Chromium only; a frozen happy-dom element cannot take an attribute.)
+  const NON_EXTENSIBLE: Record<string, (el: Rec & HTMLElement) => void> = {
+    'a sealed element': (el) => Object.seal(el),
+    'a non-extensible element': (el) => Object.preventExtensions(el),
+  }
+
+  it.each(Object.entries(NON_EXTENSIBLE))(
+    'an object written to %s goes to the attribute: no throw',
+    (_label, lock) => {
+      const t = tag('non-ext')
+      const v = signal<unknown>('a')
+      const els = both(t, `function App() { return <div><${t} count={v()} /></div> }`, { v }, () =>
+        h('div', null, h(t, { count: () => v() })),
+      )
+      for (const el of els) lock(el)
+      expect(() => v.set({ o: 1 })).not.toThrow()
+      for (const el of els) {
+        expect(Object.hasOwn(el, 'count')).toBe(false)
+        expect(el.getAttribute('count')).toBe('[object Object]')
+      }
+    },
+  )
+
   it('accepted: an attribute-only element defined after an object write keeps that name as a property', () => {
     const t = tag('late-attr')
     const v = signal<unknown>({ o: 1 })
