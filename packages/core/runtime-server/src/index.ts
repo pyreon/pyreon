@@ -347,9 +347,10 @@ interface StreamCtx {
    */
   swapHelper: { written: boolean; scope: PositionScope | undefined }
   /**
-   * Late-failure swaps (`LATE_SWAP`) of released boundaries inside `<svg>` or
-   * `<math>`, where an inline `<script>` does not run as HTML (MathML has no
-   * script element). Written at the next point in HTML content: after the
+   * Late-failure swaps (`LATE_SWAP`, a `<template>` and a `<script>`) of
+   * released boundaries inside `<svg>` or `<math>`, where neither is an HTML
+   * element (a template there has no content; MathML has no script element,
+   * and the spec does not promise an SVG one runs). Written at the next point in HTML content: after the
    * foreign root closes (`streamElementNode`), else when the shell ends.
    */
   lateSwaps: string[]
@@ -2303,23 +2304,41 @@ async function streamErrorBoundary(boundary: ErrorBoundaryRender, enqueue: (s: s
 
 /**
  * Replace a released boundary's range with its fallback (#5185):
- * `(id, html)`. The boundary writes `<!--pyreon-l:id-->` right after the
- * range's closing `<!--/$-->`; the script finds that marker, walks back from
- * the closing comment to the range's opening one (depth-aware, ranges nest),
- * parses `html` in the range's own context (`createContextualFragment`, so a
- * fallback inside `<svg>`, `<math>` or a table part gets the namespace and
- * structure string mode gives it), and only then removes the range and puts
- * the fallback in its place. A range it cannot find is left as it is. The
- * marker and the script itself always go (the script always runs as an HTML
- * one: inside `<svg>`/`<math>` it is held back, `StreamCtx.lateSwaps`).
+ * `(id, wrapped, script)`. The fallback goes out as markup in the
+ * `<template>` written right before the script, so the parser builds it and no
+ * HTML string reaches a DOM sink (a page under Trusted Types,
+ * `require-trusted-types-for 'script'`, needs no policy). Its content is parsed
+ * in template context, which takes table parts as they are; a range inside
+ * `<svg>`/`<math>` has its fallback wrapped in that root (`wrapped`), whose
+ * children are moved out, so they keep its namespace.
+ *
+ * The boundary writes `<!--pyreon-l:id-->` right after the range's closing
+ * `<!--/$-->`; the script finds that marker and walks back from the closing
+ * comment to the range's opening one (depth-aware, ranges nest). A table
+ * section or row the parser inserted (`<table><!--$--><tr>` puts the rows and
+ * the closing comment in an implied `<tbody>`) holds the closing comment one
+ * level down: the walk goes on from that element's previous sibling. The fallback's
+ * leading comments (its range opening) then go where the range's opening
+ * comment was, the rest where its closing comment was, as the parser puts them
+ * in string mode. An element
+ * authored there would hold both comments, so this never leaves a range. The
+ * range goes only once the fallback is in the document. A range it cannot
+ * find is left as it is. The marker, the template and the script always go
+ * (the script always runs as an HTML one: inside `<svg>`/`<math>` the template
+ * and script are held back, `StreamCtx.lateSwaps`).
  */
 const LATE_SWAP =
-  '(function(i,h,s){var w=document.createTreeWalker(document,128),m;' +
-  'while(m=w.nextNode())if(m.data==="pyreon-l:"+i)break;if(!m){s&&s.remove();return}' +
-  'var e=m.previousSibling,n=e&&e.previousSibling,d=0;' +
-  'while(n){if(n.nodeType===8){if(n.data==="/$")d++;else if(n.data==="$"){if(!d)break;d--}}n=n.previousSibling}' +
-  'if(n&&e.nodeType===8&&e.data==="/$"){var r=document.createRange();r.setStartBefore(n);r.setEndAfter(e);' +
-  'var f=r.createContextualFragment(h);r.deleteContents();r.insertNode(f)}m.remove();s&&s.remove()})'
+  '(function(i,k,s,h){var t=s.previousSibling,w=document.createTreeWalker(document,128),m,e,n,p,d=0,f,x,z,c,a=[],j,r;' +
+  'while(m=w.nextNode())if(m.data==="pyreon-l:"+i)break;' +
+  'e=m&&m.previousSibling;n=e&&e.previousSibling;p=e&&e.parentNode;' +
+  'for(;;){if(!n){if(p&&/^(TBODY|TR|COLGROUP)$/.test(p.nodeName)){n=p.previousSibling;p=p.parentNode;continue}break}' +
+  'if(n.nodeType===8){if(n.data==="/$")d++;else if(n.data==="$"){if(!d)break;d--}}n=n.previousSibling}' +
+  'if(n&&e.nodeType===8&&e.data==="/$"){if(h==null)f=t&&t.content;' +
+  'else try{r=document.createRange();r.setStartBefore(n);r.setEndAfter(e);f=r.createContextualFragment(h)}catch(_){}' +
+  'if(f){if(k){x=f.firstChild;while(x.firstChild)f.insertBefore(x.firstChild,x);f.removeChild(x)}' +
+  'z=e.parentNode;for(c=n;c!==e;)if(c.contains(e))c=c.firstChild;else{a.push(c);c=c.nextSibling}' +
+  'if(n.parentNode!==z)while((x=f.firstChild)&&x.nodeType===8)n.parentNode.insertBefore(x,n);z.insertBefore(f,e);' +
+  'for(j=0;j<a.length;j++)a[j].remove();e.remove()}}m&&m.remove();t&&t.remove();s.remove()})'
 
 /**
  * `s` as a JS string literal that is safe inside an inline `<script>`: every
@@ -2357,11 +2376,22 @@ async function swapLateFallback(
     if (ctx === undefined) return
     const id = ctx.nextId()
     enqueue(`<!--pyreon-l:${id}-->`)
-    const script = `<script${ctx.nonceAttr}>${LATE_SWAP}(${id},${scriptString(`${open}${html}<!--/$-->`)},document.currentScript)</script>`
-    // Inside `<svg>`/`<math>` an inline script is not an HTML one: it waits
-    // for HTML content (`StreamCtx.lateSwaps`).
-    if (currentNs() === NS_HTML) enqueue(script)
-    else ctx.lateSwaps.push(script)
+    // The fallback goes out as markup in a `<template>`. In `<svg>`/`<math>`
+    // it is parsed inside that root, so it keeps the namespace; the template
+    // and the script wait for HTML content, where a `<template>` has content
+    // and a `<script>` runs (`StreamCtx.lateSwaps`). Raw HTML holding a
+    // `</template` end tag would close that template early: such a fallback
+    // goes as a JS string, parsed in the range's context instead.
+    const ns = currentNs()
+    const fallback = `${open}${html}<!--/$-->`
+    const asString = /<\/template/i.test(fallback)
+    const root = asString ? '' : ns === NS_SVG ? 'svg' : ns === NS_MATH ? 'math' : ''
+    const content = asString ? '' : root === '' ? fallback : `<${root}>${fallback}</${root}>`
+    const swap =
+      `<template>${content}</template><script${ctx.nonceAttr}>${LATE_SWAP}(${id},${root === '' ? 0 : 1},document.currentScript` +
+      `${asString ? `,${scriptString(fallback)}` : ''})</script>`
+    if (ns === NS_HTML) enqueue(swap)
+    else ctx.lateSwaps.push(swap)
   } finally {
     frame.release()
     attempt.leave()
@@ -2373,6 +2403,9 @@ async function swapLateFallback(
  * compiled template's parts before `end` opened and did not close (the parts
  * after `end` hold them). Holes are balanced on their own, so only the string
  * parts are read; a nested template (`RawHtml`, `StreamParts`) is complete.
+ * Its input is compiler output only (a template's static strings): user
+ * markup with unterminated comments, CDATA, `<?pi>` or raw-text elements never
+ * reaches it, since the compiler falls back to `h()` for those and escapes `<`.
  */
 function closersOf(parts: readonly unknown[], end: number): string {
   let html = ''

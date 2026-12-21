@@ -59,16 +59,21 @@ const EXPECTED = `<main><h1>before</h1>${FALLBACK_RANGE}<footer>after</footer></
 
 /** The late-swap script body (#5185), locked byte for byte (the browser test pins the same). */
 const LATE_SWAP =
-  '(function(i,h,s){var w=document.createTreeWalker(document,128),m;' +
-  'while(m=w.nextNode())if(m.data==="pyreon-l:"+i)break;if(!m){s&&s.remove();return}' +
-  'var e=m.previousSibling,n=e&&e.previousSibling,d=0;' +
-  'while(n){if(n.nodeType===8){if(n.data==="/$")d++;else if(n.data==="$"){if(!d)break;d--}}n=n.previousSibling}' +
-  'if(n&&e.nodeType===8&&e.data==="/$"){var r=document.createRange();r.setStartBefore(n);r.setEndAfter(e);' +
-  'var f=r.createContextualFragment(h);r.deleteContents();r.insertNode(f)}m.remove();s&&s.remove()})'
+  '(function(i,k,s,h){var t=s.previousSibling,w=document.createTreeWalker(document,128),m,e,n,p,d=0,f,x,z,c,a=[],j,r;' +
+  'while(m=w.nextNode())if(m.data==="pyreon-l:"+i)break;' +
+  'e=m&&m.previousSibling;n=e&&e.previousSibling;p=e&&e.parentNode;' +
+  'for(;;){if(!n){if(p&&/^(TBODY|TR|COLGROUP)$/.test(p.nodeName)){n=p.previousSibling;p=p.parentNode;continue}break}' +
+  'if(n.nodeType===8){if(n.data==="/$")d++;else if(n.data==="$"){if(!d)break;d--}}n=n.previousSibling}' +
+  'if(n&&e.nodeType===8&&e.data==="/$"){if(h==null)f=t&&t.content;' +
+  'else try{r=document.createRange();r.setStartBefore(n);r.setEndAfter(e);f=r.createContextualFragment(h)}catch(_){}' +
+  'if(f){if(k){x=f.firstChild;while(x.firstChild)f.insertBefore(x.firstChild,x);f.removeChild(x)}' +
+  'z=e.parentNode;for(c=n;c!==e;)if(c.contains(e))c=c.firstChild;else{a.push(c);c=c.nextSibling}' +
+  'if(n.parentNode!==z)while((x=f.firstChild)&&x.nodeType===8)n.parentNode.insertBefore(x,n);z.insertBefore(f,e);' +
+  'for(j=0;j<a.length;j++)a[j].remove();e.remove()}}m&&m.remove();t&&t.remove();s.remove()})'
 
 /** What a released boundary writes after its range when its children failed late (#5185). */
 const lateSwap = (range: string, id = 0, nonce = ''): string =>
-  `<!--pyreon-l:${id}--><script${nonce}>${LATE_SWAP}(${id},${JSON.stringify(range).replace(/</g, '\\u003c')},document.currentScript)</script>`
+  `<!--pyreon-l:${id}--><template>${range}</template><script${nonce}>${LATE_SWAP}(${id},0,document.currentScript)</script>`
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -302,7 +307,7 @@ describe('<ErrorBoundary> in renderToStream', () => {
       throw new Error('boom')
     }
     const html = await collect(renderToStream(page(h('div', null, h(LateBoom as unknown as ComponentFn, null))) as never, { nonce: 'n0nce' }))
-    expect(html).toContain(`<!--pyreon-l:0--><script nonce="n0nce">(function(i,h,s){`)
+    expect(html).toContain(`<!--pyreon-l:0--><template>${FALLBACK_RANGE}</template><script nonce="n0nce">(function(i,k,s,h){`)
   })
 
   it('a released boundary passes on what it does not take: redirect() is left out as before', async () => {

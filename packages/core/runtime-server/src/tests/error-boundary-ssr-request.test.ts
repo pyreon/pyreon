@@ -180,8 +180,8 @@ describe('a stream boundary that holds a full flush batch', () => {
       // The released bytes went out; the fallback follows the range in a
       // template, with the script that swaps it in.
       expect(html).toContain('x'.repeat(64))
-      expect(html).toContain('<!--pyreon-error--><!--/$--><!--pyreon-l:0--><script>')
-      expect(html).toMatch(/\(0,"\\u003c!--\$-->\\u003c!--pyreon-eb[^"]*-->\\u003cp>fallback: late\\u003c\/p>\\u003c!--\/\$-->",document\.currentScript\)<\/script>/)
+      expect(html).toContain('<!--pyreon-error--><!--/$--><!--pyreon-l:0--><template><!--$--><!--pyreon-eb:Error:late--><p>fallback: late</p><!--/$--></template><script>')
+      expect(html).toMatch(/\}\)\(0,0,document\.currentScript\)<\/script><\/main>$/)
     } finally {
       _setStreamFlushBytes(4096)
     }

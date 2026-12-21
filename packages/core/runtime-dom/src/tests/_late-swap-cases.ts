@@ -16,6 +16,11 @@ import type { ComponentFn, VNodeChild } from '@pyreon/core'
 export interface LateSwapCase {
   name: string
   page: () => VNodeChild
+  /**
+   * The issue tracking a hydration gap this page has in string mode too (the
+   * swapped document must still hydrate exactly as the string-mode one does).
+   */
+  hydrationGap?: number
 }
 
 const boom = (): never => {
@@ -84,6 +89,80 @@ export const LATE_SWAP_CASES: LateSwapCase[] = [
               h(waits(() => h('tr', null, h('td', null, 'w'))), null),
               h('tr', null, h('td', null, 'ok'), h('td', null, () => boom())),
             ),
+          ),
+        ),
+      ),
+  },
+  {
+    // The parser puts the rows, and the range's closing comment, in a
+    // `<tbody>` it inserts; the opening comment stays in the `<table>`.
+    name: 'rows straight in a <table> (the parser inserts the <tbody>)',
+    // Hydrating rows straight in a `<table>` mismatches in string mode too.
+    hydrationGap: 5284,
+    page: () =>
+      page(
+        h(
+          'table',
+          null,
+          boundary(
+            (err) => h('tr', null, h('td', null, `fallback: ${(err as Error).message}`)),
+            h(waits(() => h('tr', null, h('td', null, 'w'))), null),
+            h('tr', null, h('td', null, 'ok'), h('td', null, () => boom())),
+          ),
+        ),
+      ),
+  },
+  {
+    name: 'rows in a <table> after its <caption> and <colgroup> (the parser inserts the <tbody>)',
+    // Hydrating rows straight in a `<table>` mismatches in string mode too.
+    hydrationGap: 5284,
+    page: () =>
+      page(
+        h(
+          'table',
+          null,
+          h('caption', null, 'cap'),
+          h('colgroup', null, h('col', null)),
+          boundary(
+            (err) => h('tr', null, h('td', null, `fallback: ${(err as Error).message}`)),
+            h(waits(() => h('tr', null, h('td', null, 'w'))), null),
+            h('tr', null, h('td', null, () => boom())),
+          ),
+        ),
+      ),
+  },
+  {
+    name: 'rows in a <table> after its <thead> (the parser inserts the <tbody>)',
+    // Hydrating rows straight in a `<table>` mismatches in string mode too.
+    hydrationGap: 5284,
+    page: () =>
+      page(
+        h(
+          'table',
+          null,
+          h('thead', null, h('tr', null, h('th', null, 'head'))),
+          boundary(
+            (err) => h('tr', null, h('td', null, `fallback: ${(err as Error).message}`)),
+            h(waits(() => h('tr', null, h('td', null, 'w'))), null),
+            h('tr', null, h('td', null, () => boom())),
+          ),
+        ),
+      ),
+  },
+  {
+    // Two levels down: the parser inserts a `<tbody>` and a `<tr>`.
+    name: 'cells straight in a <table> (the parser inserts the <tbody> and the <tr>)',
+    // Hydrating rows straight in a `<table>` mismatches in string mode too.
+    hydrationGap: 5284,
+    page: () =>
+      page(
+        h(
+          'table',
+          null,
+          boundary(
+            (err) => h('td', null, `fallback: ${(err as Error).message}`),
+            h(waits(() => h('td', null, 'w')), null),
+            h('td', null, () => boom()),
           ),
         ),
       ),
