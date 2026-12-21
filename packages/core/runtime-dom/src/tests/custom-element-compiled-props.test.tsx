@@ -423,6 +423,54 @@ describe('a custom element gets the same property-or-attribute rule compiled and
     ])
   })
 
+  // Defined AFTER an object write, the class makes the property itself in its
+  // constructor (over the expando the runtime wrote): it is real from then on.
+  const UPGRADE_OWN: Record<string, (writes: unknown[]) => CustomElementConstructor> = {
+    'a class field': () =>
+      class extends HTMLElement {
+        count: unknown = 0
+      },
+    'a configurable accessor': (writes) =>
+      class extends HTMLElement {
+        constructor() {
+          super()
+          let v: unknown
+          Object.defineProperty(this, 'count', { get: () => v, set: (n: unknown) => void writes.push((v = n)), configurable: true })
+        }
+      },
+    'a non-configurable accessor': (writes) =>
+      class extends HTMLElement {
+        constructor() {
+          super()
+          let v: unknown
+          Object.defineProperty(this, 'count', { get: () => v, set: (n: unknown) => void writes.push((v = n)), configurable: false })
+        }
+      },
+  }
+
+  it.each(Object.entries(UPGRADE_OWN))(
+    'defined after an object write, %s from the constructor is real: the next write goes to it',
+    (label, make) => {
+      const t = tag('upgrade-own')
+      const v = signal<unknown>({ o: 1 })
+      const els = both(
+        t,
+        `function App() { return <div><${t} count={v()} /></div> }`,
+        { v },
+        () => h('div', null, h(t, { count: () => v() })),
+      )
+      const writes: unknown[] = []
+      customElements.define(t, make(writes))
+      v.set(5)
+      for (const el of els) {
+        expect(Object.hasOwn(el, 'count')).toBe(true)
+        expect(el.count).toBe(5)
+        expect(el.hasAttribute('count')).toBe(false)
+      }
+      if (label !== 'a class field') expect(writes).toEqual([5, 5])
+    },
+  )
+
   it('an ordinary element keeps the attribute', () => {
     const App = compile(`function App() { return <div><span title={t} /></div> }`, { t: 'hi' })
     expect(query(mountIn(h(App as never, null)), 'span').getAttribute('title')).toBe('hi')

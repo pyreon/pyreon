@@ -55,3 +55,13 @@ export function Upgrade(props: { v: Signal<unknown> }) {
     </div>
   )
 }
+
+export function UpgradeOwn(props: { v: Signal<unknown> }) {
+  return (
+    <div>
+      <ce-up-field count={props.v()} />
+      <ce-up-acc-c count={props.v()} />
+      <ce-up-acc-n count={props.v()} />
+    </div>
+  )
+}

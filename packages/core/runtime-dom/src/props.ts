@@ -1401,7 +1401,8 @@ function setStaticProp(el: Element, key: string, value: unknown): void {
  * own property its class made (a class field, an accessor defined in the
  * constructor). Real properties are only ever assigned. The one property this
  * may delete is an own property the runtime CREATED, by writing an object to a
- * name the element did not have (tracked in `_ceExpandos`): it goes when a
+ * name the element did not have (tracked in `_ceExpandos` with the value
+ * written, and ours only while it still holds exactly that value): it goes when a
  * primitive arrives (so the attribute is written instead), and on any later
  * write once the element has a real property of that name (an upgrade after
  * mount), so the value then goes through the real one.
@@ -1410,7 +1411,13 @@ function setCustomElementProp(el: Element, key: string, value: unknown): boolean
   if (!el.localName.includes('-') || el.namespaceURI !== XHTML_NS || key.includes('-')) return false
   const record = el as unknown as Record<string, unknown>
   const owned = _ceExpandos.get(el)
-  if (owned?.delete(key)) delete record[key]
+  if (owned?.has(key)) {
+    // Ours only while it is still a data property holding exactly the value we
+    // wrote. An element defined after that write may have redefined it in its
+    // constructor (a class field, an accessor): then it is real, so forget it.
+    if (Object.getOwnPropertyDescriptor(el, key)?.value === owned.get(key)) delete record[key]
+    owned.delete(key)
+  }
   if (key in el) {
     try {
       record[key] = value
@@ -1422,15 +1429,15 @@ function setCustomElementProp(el: Element, key: string, value: unknown): boolean
   }
   if (Object(value) !== value) return false
   record[key] = value
-  _ceExpandos.set(el, (owned ?? new Set<string>()).add(key))
+  _ceExpandos.set(el, (owned ?? new Map<string, unknown>()).set(key, value))
 
   return true
 }
 
-// The own properties `setCustomElementProp` created on each custom element: the
-// only properties it may delete. Filled only on that rare path (an object
+// The own properties `setCustomElementProp` created on each custom element, with
+// the value it wrote: the only properties it may delete. Filled only on that rare path (an object
 // written to a name the element does not have). Keyed by the element, so an
 // entry is evicted when its element is garbage-collected (memory-leak class C:
 // no module-level growth past live elements); the write sequence tests in
 // custom-element-compiled-props.test.tsx exercise the add and delete paths.
-const _ceExpandos: WeakMap<Element, Set<string>> = new WeakMap()
+const _ceExpandos: WeakMap<Element, Map<string, unknown>> = new WeakMap()

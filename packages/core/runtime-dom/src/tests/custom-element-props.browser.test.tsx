@@ -10,7 +10,7 @@ import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, describe, expect, it } from 'vitest'
-import { AttrOnly, Late, OwnAccessor, PropOnly, Sequence, Upgrade } from './fixtures/custom-element-props.fixture'
+import { AttrOnly, Late, OwnAccessor, PropOnly, Sequence, Upgrade, UpgradeOwn } from './fixtures/custom-element-props.fixture'
 
 type Rec = HTMLElement & Record<string, unknown>
 
@@ -246,4 +246,50 @@ describe('custom elements in real Chromium, compiled and through h() (#5216)', (
     }
     expect(writes).toEqual([second, second, 3, 3])
   })
+
+  it('defined after an object write, a class field or constructor accessor is real: the next write goes to it', () => {
+    const v = signal<unknown>({ o: 1 })
+    const tags = ['ce-up-field', 'ce-up-acc-c', 'ce-up-acc-n']
+    const roots = [render(h(UpgradeOwn, { v })), render(h('div', null, ...tags.map((t) => h(t, { count: () => v() }))))]
+    const writes: Record<string, unknown[]> = { 'ce-up-acc-c': [], 'ce-up-acc-n': [] }
+    customElements.define(
+      'ce-up-field',
+      class extends HTMLElement {
+        count: unknown = 0
+      },
+    )
+    for (const [name, configurable] of [
+      ['ce-up-acc-c', true],
+      ['ce-up-acc-n', false],
+    ] as const) {
+      customElements.define(
+        name,
+        class extends HTMLElement {
+          constructor() {
+            super()
+            let c: unknown
+            Object.defineProperty(this, 'count', {
+              get: () => c,
+              set: (n: unknown) => {
+                c = n
+                writes[name]!.push(n)
+              },
+              configurable,
+            })
+          }
+        },
+      )
+    }
+    v.set(5)
+    for (const root of roots) {
+      for (const t of tags) {
+        const el = root.querySelector<Rec>(t)!
+        expect(Object.hasOwn(el, 'count')).toBe(true)
+        expect(el.count).toBe(5)
+        expect(el.hasAttribute('count')).toBe(false)
+      }
+    }
+    for (const list of Object.values(writes)) expect(list).toEqual([5, 5])
+  })
 })
+
