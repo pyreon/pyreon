@@ -68,46 +68,47 @@ to Svelte; the genuine differences:
 | Component format                                      | `.svelte` single-file components compiled by the Svelte compiler   | Plain functions returning JSX — **no `.svelte` SFC compiler**                                                                                                                                                                                                                  |
 | Rune / `$:` / `$store` syntax                         | `$state` / `$derived` / `$effect` / `$:` / `$store` auto-subscribe | **Not shimmed** — compiler syntax, not runtime imports. Map to `signal` / `computed` / `effect` and a `.subscribe()` component-local (see [Migration](#migration))                                                                                                              |
 | Update model                                          | Fine-grained, compiler-generated targeted DOM updates              | The compat component **re-renders its subtree** (teardown + rebuild) on store change — output is correct, but not Svelte's per-binding patch                                                                                                                                    |
-| **`onDestroy` / `onMount` cleanup on an _ancestor_ re-render** | Fires only on real unmount                                | **Also fires during the transient teardown** when a parent re-renders a preserved child — a parent re-render tears down + rebuilds the child subtree, running the child's `onDestroy` / `onMount`-cleanup each time (see the caveat below). A resource closed there (`ws.close()`, `clearInterval`) is torn down mid-life. Known limitation — keep true-unmount-only cleanup aware of this, or avoid re-rendering the ancestor. |
+| `onDestroy` / `onMount` cleanup                       | Fires once, on unmount                                              | Fires once, when the component is **removed**, not on a parent re-render that keeps it. The body re-runs on every re-render, so create resources in `onMount`, not in the body (see the note below) |
 | `beforeUpdate` / `afterUpdate`                        | Run before / after **every** reactive update                       | Map to a **post-first-render hook only** — the wrapper re-renders by teardown + rebuild (no per-update diff), so they do **not** re-fire per update                                                                                                                             |
 | `getAllContexts()`                                    | Returns the full `Map` of provided context                         | Returns a **fresh empty `Map`** (best-effort stub) — Pyreon contexts are not enumerable per-component. `setContext` / `getContext` / `hasContext` resolve correctly; only enumerate-everything is unsupported                                                                   |
 | `createEventDispatcher`                               | Compiler-forwarded `on:foo`, bubbles across the component tree     | Forwards to the **direct parent's** matching prop (`on<Type>` / `on:<type>` / `on<type>`) with a `CustomEvent`; **no cross-level bubbling, no `on:foo` compiler transform**. Props are captured at the `createEventDispatcher()` call site                                       |
 | Control flow                                          | `{#if}` / `{#each}` / `{#await}` block syntax                      | `<Show>` / `<For>` / `<Suspense>` etc. re-exported from `@pyreon/core` (recognized as native, not wrapped)                                                                                                                                                                     |
 
-:::warning{title="onDestroy / onMount cleanup fires on every ancestor re-render, not only on real unmount"}
-A compat component re-renders by **teardown + rebuild** of its subtree.
-When a **parent** re-renders, the child's subtree is torn down and rebuilt
-— and the teardown runs the child's `onDestroy` callbacks **and** any
-cleanup returned from `onMount`, even though the child instance is
-otherwise preserved across the re-render. So a cleanup intended to run
-**only on true unmount** runs on *every ancestor re-render*:
+:::note{title="onDestroy and an onMount cleanup run once, on removal"}
+A compat component re-renders by **teardown + rebuild** of its subtree. A
+parent re-render that keeps a child rebuilds the child's DOM, but the child
+lives on, so its `onDestroy` and the cleanup returned from its `onMount` do
+not run; they run once, when the child is removed. The component body runs again on every re-render of the component, so each render registers its `onDestroy` again: the latest render's closure runs once on removal, and one registered in a branch that no longer runs is kept and runs on removal too. Create a resource in `onMount` (and release it in the cleanup it returns), not in the body.
 
 ```tsx
 import { onMount, onDestroy } from '@pyreon/svelte-compat'
 
 function Live() {
-  const ws = new WebSocket('wss://example.com')
-  onDestroy(() => ws.close()) // ⚠ also runs each time a parent re-renders
-
   onMount(() => {
+    const ws = new WebSocket('wss://example.com')
     const id = setInterval(tick, 1000)
-    return () => clearInterval(id) // ⚠ same — torn down on ancestor re-render
+    return () => {
+      clearInterval(id)
+      ws.close()
+    }
   })
+  onDestroy(() => console.log('removed'))
 
   return <span>live</span>
 }
 ```
-
-The lifecycle callback itself is re-registered for the next cycle (it is
-not *lost*), so the resource is recreated on the rebuild — but it is
-**closed mid-life** during the teardown, which can drop a live WebSocket
-or cancel an in-flight timer on every parent render. **Mitigation:** keep
-cleanup that must run only on real unmount aware of this (own the resource
-above the re-rendering ancestor, or guard the teardown), or avoid
-re-rendering the ancestor. This is a known open limitation of the compat
-wrapper's teardown-and-rebuild re-render model — a proper fix (running
-cleanup only on true unmount of a preserved child) is tracked.
 :::
+
+## Known limitation: a parent re-render mounts its children again
+
+When a component re-renders, the compat layer mounts its child components again instead of updating them in place. `@pyreon/svelte-compat` keeps the child's hook state (an `onMount` that already ran, a cached store subscription) by position: a child rendered at the same place, by the same component and with the same key, gets its previous state back (a different component or key starts fresh; a component defined inside the parent's body, or a HOC applied during render, counts as the same component because its source is the same, and so do two same-source components from one factory). Its DOM is still rebuilt, though: `onMount` does not run again (and `onDestroy` does not run, since the child lives on), so an element captured in `onMount` is left detached. A child that was removed and is shown again starts fresh, with its own `onMount`. The component body runs again on every parent re-render, so create timers and subscriptions in `onMount`, not in the body: a timer the body starts on each render is cleared only by the cleanup of the render that is current when the component is removed. Svelte keeps the child and its DOM. Tracked in [#5256](https://github.com/pyreon/pyreon/issues/5256).
+
+What works today:
+
+- Keep state that must survive in a store, or in a signal created outside the component, and read it from the child.
+- Drive the update through signals so the parent does not re-render: read a `@pyreon/reactivity` signal in a function child, `{() => count()}`, and only that part of the DOM updates.
+
+Real reconciliation, which updates children in place, is planned.
 
 ## Installation
 
@@ -461,9 +462,11 @@ Called **outside** a compat component, it falls back to Pyreon's own
 function onDestroy(fn: () => void): void
 ```
 
-Runs `fn` when the component unmounts. Like `onMount`, it is
-hook-index-stable (registered once) and falls back to Pyreon's
-`onUnmount` outside a compat component.
+Runs `fn` once, when the component is removed (not on a parent re-render
+that keeps it). Each render registers it again; the latest render's
+closure is the one that runs, and one registered in a branch that no
+longer runs is kept and runs too. Outside a compat component it falls
+back to Pyreon's `onUnmount`.
 
 ```tsx
 import { onMount, onDestroy } from '@pyreon/svelte-compat'
@@ -475,16 +478,12 @@ function Subscription() {
 }
 ```
 
-:::warning{title="onDestroy fires on every ancestor re-render, not only on true unmount"}
-Because a compat component re-renders by **teardown + rebuild** of its
-subtree, an `onDestroy` (and an `onMount`-returned cleanup) on a
-**preserved child** runs during the transient teardown whenever a
-**parent** re-renders — not only on the child's real unmount. The example
-above closes the socket on every ancestor render, then recreates it on the
-rebuild. See the [ancestor-re-render
-caveat](#key-differences-from-svelte) for the full mechanism and the
-mitigation. This is a known open limitation of the wrapper's
-teardown-and-rebuild model.
+:::warning{title="The body runs on every re-render"}
+A compat component's body runs again on every re-render, so the socket in
+the example above is opened again on each one; only the latest render's
+`onDestroy` closes its socket on removal. Open a resource in `onMount`
+and close it in the cleanup `onMount` returns. See the [lifecycle
+note](#key-differences-from-svelte).
 :::
 
 :::tip
@@ -974,12 +973,10 @@ import { writable, derived, get } from '@pyreon/svelte-compat/store'
 - **Stores are signal-free** — a faithful Svelte subscriber `Set`, not a
   Pyreon signal. The re-render of a component subscribing to a store is a
   teardown + rebuild, not a fine-grained per-binding patch.
-- **`onDestroy` / `onMount` cleanup fires on every _ancestor_ re-render**
-  — a parent re-render tears down + rebuilds a preserved child's subtree,
-  so the child's `onDestroy` and `onMount`-returned cleanup run during the
-  transient teardown, not only on true unmount (see [Key
-  Differences](#key-differences-from-svelte)). Known open limitation; a
-  proper fix is tracked.
+- **The component body runs on every re-render** — `onDestroy` and an
+  `onMount` cleanup run once, on removal, as the latest render's closure;
+  a resource created in the body is created again on each re-render.
+  Create it in `onMount` (see [Key Differences](#key-differences-from-svelte)).
 
 ## See also
 

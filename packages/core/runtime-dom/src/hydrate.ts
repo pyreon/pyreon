@@ -27,6 +27,7 @@ import {
 } from '@pyreon/core'
 import {
   dispatchToErrorBoundary,
+  type ErrorBoundaryRender,
   propagateError,
   _isVNodeLike,
   _setSuspenseHydrating,
@@ -759,6 +760,26 @@ function bindOwnedText(child: () => VNodeChild, text: Text, parentNode: Node): C
   }
 }
 
+/** `ERROR_BOUNDARY_RENDER` (`@pyreon/core`): the realm-shared key, so mount-only bundles carry no import of it. */
+const EB_RENDER: unique symbol = Symbol.for('pyreon.eb') as never
+
+/**
+ * An `<ErrorBoundary>` whose server render failed: the server rendered its
+ * fallback, and opened the range with a marker saying so (`serverFallback` in `@pyreon/runtime-server`).
+ * The boundary reads the marker (`restore`) and starts in its error state, so
+ * its first value is the fallback and the walk adopts the server's nodes; the
+ * children that failed on the server are not run again until the fallback
+ * calls `reset()`. The marker comment is removed.
+ */
+function adoptServerFallback(boundary: ErrorBoundaryRender, open: ChildNode | null): void {
+  const marker = open?.nodeType === 8 && (open as Comment).data === '$' ? open.nextSibling : null
+  if (marker?.nodeType !== 8) return
+  const shown = boundary.rules.read?.((marker as Comment).data)
+  if (shown == null) return
+  boundary.error.set(shown)
+  marker.remove()
+}
+
 /** Hydrate a reactive accessor (function child). */
 function hydrateReactiveChild(
   child: () => VNodeChild,
@@ -767,10 +788,12 @@ function hydrateReactiveChild(
   anchor: Node | null,
   path: string,
 ): [Cleanup, ChildNode | null] {
+  domNode = skipRefused(domNode, anchor, '$')
+  const boundary = (child as { [EB_RENDER]?: ErrorBoundaryRender })[EB_RENDER]
+  if (boundary !== undefined) adoptServerFallback(boundary, domNode)
   const primed = primeAccessor(child)
   const { initial } = primed
   child = primed.acc
-  domNode = skipRefused(domNode, anchor, '$')
 
   // Range-marked accessor output: the SSR renderer wraps every function child's
   // output in `<!--$-->…<!--/$-->`, giving this accessor's EXACT DOM extent —

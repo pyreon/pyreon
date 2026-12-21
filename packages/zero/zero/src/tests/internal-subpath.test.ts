@@ -128,6 +128,7 @@ describe('@pyreon/zero internal subpaths', () => {
     expect([...emitted].sort()).toEqual([
       '_actionStub',
       '_defineActionWithId',
+      '_errorPage',
       '_registerActionModules',
       '_registerActionRoutes',
       '_registerI18nConfig',

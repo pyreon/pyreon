@@ -4,10 +4,12 @@
  * Its one job beyond calling `fetch` is normalising the rejection channel:
  * `fetch` rejects with a bare `TypeError` for a network failure and a
  * `DOMException{name:'AbortError'}` for cancellation, and those two must not
- * be conflated (see `errors.ts`).
+ * be conflated (see `errors.ts`). Every other rejection is a `NetworkError`
+ * (the original is its `cause`) when it is a transport failure; an error the
+ * app typed passes through unchanged (see `isTransportFailure`).
  */
 
-import { AbortError, NetworkError, abortErrorFor, isAbortError } from './errors'
+import { AbortError, NetworkError, abortErrorFor, isAbortError, isTransportFailure } from './errors'
 import type { HttpRequest, HttpResponse, Transport } from './types'
 
 /** Wrap a WHATWG `Response` in the chain's response shape. */
@@ -79,6 +81,7 @@ export function createFetchTransport(fetchImpl?: typeof fetch): Transport {
         res._wiredRaw = raw
         res._wiredSignal = request.signal
       }
+
       return res
     } catch (cause) {
       // `fetch` rejects with the signal's REASON, which need not be abort-shaped
@@ -86,7 +89,13 @@ export function createFetchTransport(fetchImpl?: typeof fetch): Transport {
       // the signal, so neither is ever reported as a network failure.
       if (request.signal?.aborted) throw abortErrorFor(request.signal, request)
       if (isAbortError(cause)) throw new AbortError(request)
-      throw new NetworkError(cause, request)
+      // A network failure is a `TypeError` from `fetch`, but a substitute
+      // reports it its own way (node-fetch's `FetchError`, `ECONNRESET`,
+      // `Error('Network connection lost.')`). Those become a `NetworkError`;
+      // an error the app typed (an injected `fetchImpl` that read a 409 and
+      // threw its own error) passes through untouched (#5195).
+      if (isTransportFailure(cause)) throw new NetworkError(cause, request)
+      throw cause
     }
   }
 }

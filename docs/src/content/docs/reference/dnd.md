@@ -175,7 +175,7 @@ const { isOver } = useDroppable({
 <T>(options: UseSortableOptions<T>) => UseSortableResult
 ```
 
-Full reorderable list — pointer dragging, auto-scroll near container edges, closest-edge detection, Alt+Arrow keyboard reordering, and ARIA wiring (`role="listitem"`, `aria-roledescription`, `tabindex`) — driven from a reactive `items()` getter. `by` extracts the stable key and MUST match your `<For by>` key. On drop the hook computes the reordered array and calls `onReorder(next)` — it never mutates your list; you commit it. `groupId` opts two sortables into one cross-list drop universe (Trello-style boards): the destination's `onCrossListReceive(item, index)` inserts, the source's `onCrossListDrop(item)` removes. Returns `containerRef` (scroll container), `itemRef(key)` (per-row ref factory), `itemHandleRef(key)` (optional grip-handle registrar scoping drag initiation), the `activeId` / `overId` / `overEdge` signal accessors, and `createSelector`-backed `isActive(key)` / `isOverKey(key)` predicates (O(2) notifies per change — prefer them over `activeId() === key`, which subscribes EVERY row). Drags are announced to screen readers via `@pyreon/a11y` (`label: (item) => string` names the item; a visually-hidden Alt+Arrow instructions node is auto-created and linked via `aria-describedby`).
+Full reorderable list — pointer dragging, auto-scroll near container edges, closest-edge detection, Alt+Arrow keyboard reordering, and ARIA wiring (`role="listitem"`, `aria-roledescription`, `tabindex`) — driven from a reactive `items()` getter. `by` extracts the stable key and MUST match your `<For by>` key. On drop the hook computes the reordered array and calls `onReorder(next)` — it never mutates your list; you commit it. `groupId` opts two sortables into one cross-list drop universe (Trello-style boards): the destination's `onCrossListReceive(item, index)` inserts, the source's `onCrossListDrop(item)` removes. Returns `containerRef` (scroll container), `itemRef(key)` (per-row ref factory), `itemHandleRef(key)` (optional grip-handle registrar scoping drag initiation), the `activeId` / `overId` / `overEdge` signal accessors, and `createSelector`-backed `isActive(key)` / `isOverKey(key)` predicates (O(2) notifies per change — prefer them over `activeId() === key`, which subscribes EVERY row). Drags are announced to screen readers via `@pyreon/a11y` (`label: (item) => string` names the item; a visually-hidden Alt+Arrow instructions node is auto-created and linked via `aria-describedby`). `messages` replaces that text for translation (`roleDescription`, `instructions`, `pickedUp`, `moved`, `dropped`, `cancelled`); a key left out or `undefined` keeps its English default (`defaultSortableMessages`), and an accessor that reads a reactive locale follows it.
 
 **Example**
 
@@ -188,6 +188,7 @@ const { containerRef, itemRef, activeId, overId, overEdge } = useSortable({
   onReorder: (next) => items.set(next), // hook hands you a NEW array; you commit
   axis: 'vertical',                   // 'horizontal' flips edges + arrow keys
   label: (item) => item.name,         // names items in screen-reader announcements
+  messages: { moved: ({ label, position, total }) => t('moved', { label, position, total }) }, // translate
 })
 
 ;<ul ref={containerRef}>

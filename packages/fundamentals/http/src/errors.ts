@@ -267,3 +267,58 @@ export function isAbortError(value: unknown): boolean {
     (value as { name?: unknown }).name === 'AbortError'
   )
 }
+
+/** Node's network error codes (`ECONNRESET`, …) and undici's (`UND_ERR_*`). */
+const NODE_NETWORK_CODE = /^(?:E(?:CONNRESET|CONNREFUSED|NOTFOUND|TIMEDOUT|AI_AGAIN|PIPE)$|UND_ERR_)/
+
+/**
+ * The messages platform fetch implementations put on a PLAIN `Error` for a
+ * lost connection, case-insensitive, whole message (surrounding space and a
+ * trailing period allowed), except `NetworkError…` (Firefox: "NetworkError
+ * when attempting to fetch resource."), which is a prefix.
+ */
+const TRANSPORT_MESSAGE =
+  /^\s*(?:(?:network connection lost|fetch failed|failed to fetch|load failed|socket hang up|terminated)\.?\s*$|networkerror)/i
+
+/**
+ * Whether a rejection is a TRANSPORT failure (no answer came back), as opposed
+ * to an error the app threw (#5195). The fetch transport wraps only transport
+ * failures in a `NetworkError`, and `retry()` replays only those; anything
+ * else passes through untouched and is never retried. Transport failures:
+ * - a `TypeError` (what `fetch` rejects with) whose constructor is exactly
+ *   `TypeError`, from any realm (a subclass the app wrote passes through);
+ * - an error named `FetchError` (node-fetch) or `NetworkError`;
+ * - a Node network `code` (`ECONNRESET`, `ECONNREFUSED`, `ENOTFOUND`,
+ *   `ETIMEDOUT`, `EAI_AGAIN`, `EPIPE`, `UND_ERR_*`);
+ * - a `DOMException` named `NetworkError` or `TimeoutError` (not an abort,
+ *   not `SecurityError` or the others);
+ * - a plain `Error` (constructor exactly `Error`) whose message is one of the
+ *   platform transport messages, case-insensitive: "network connection lost",
+ *   "fetch failed", "failed to fetch", "load failed", "NetworkError…",
+ *   "socket hang up", "terminated";
+ * - anything with `status: 0`, and a thrown non-object (a string).
+ * Every other error, a plain `Error('name_taken')` included, passes through.
+ * The rule never inspects own properties, so it decides the same on V8 and
+ * JSC. To classify an error yourself, rethrow it from the `fetch`
+ * implementation: `throw new NetworkError(cause)` marks a transport failure,
+ * any other error passes through.
+ */
+export function isTransportFailure(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return true
+  const e = error as { name?: unknown; code?: unknown; status?: unknown; message?: unknown; constructor?: { name?: unknown } }
+  const name = e.name
+  const ctor = e.constructor?.name
+  if (e.status === 0) return true
+  // A DOMException is decided by its name alone: not an abort, not `SecurityError`.
+  if (typeof DOMException === 'function' && error instanceof DOMException) {
+    return name === 'NetworkError' || name === 'TimeoutError'
+  }
+
+  return (
+    (name === 'TypeError' && ctor === 'TypeError') ||
+    name === 'FetchError' ||
+    name === 'NetworkError' ||
+    (typeof e.code === 'string' && NODE_NETWORK_CODE.test(e.code)) ||
+    (ctor === 'Error' && name === 'Error' && typeof e.message === 'string' && TRANSPORT_MESSAGE.test(e.message))
+  )
+}

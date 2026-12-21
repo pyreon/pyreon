@@ -22,7 +22,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 import { prerender } from '../ssg'
 
 let outDir: string
@@ -151,5 +151,25 @@ describe('the prerender timer is cleared on every exit path', () => {
 
     expect(result.errors).toHaveLength(2)
     expect(liveTimers(), 'a failed render must not leak its timeout').toBeLessThanOrEqual(before)
+  })
+})
+
+describe('a page that never answers', () => {
+  test('is recorded as a 30 s timeout, and the other pages still render', async () => {
+    const dir = await tmp()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const handler = (req: Request): Promise<Response> =>
+        new URL(req.url).pathname === '/hang' ? new Promise<Response>(() => {}) : Promise.resolve(okPage('<h1>ok</h1>'))
+      const done = prerender({ handler, paths: ['/', '/hang'], outDir: dir })
+      await vi.advanceTimersByTimeAsync(30_000)
+      const result = await done
+      expect(result.pages).toBe(1)
+      expect(result.errors.map((e) => [e.path, (e.error as Error).message])).toEqual([
+        ['/hang', 'Prerender timeout for "/hang" (30s)'],
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

@@ -25,6 +25,7 @@
 // an argument, a ternary or an expression-bodied closure is judged.
 
 import { childStatementLists } from './throw-lowering'
+import { discardedCalls, ELEMENT_RESULT_METHODS, inPlaceLocals, namedCopyingCall, RECEIVER_RESULT_METHODS, walkedWriteCalls, walkedWriteLets } from './in-place-methods'
 import { chainRoot, expressionWrites, MUTATING_METHODS, statementWrites } from './write-sites'
 import type { WriteSite } from './write-sites'
 import type { ExprIR, StatementIR, TypeIR } from './types'
@@ -32,14 +33,13 @@ import type { ExprIR, StatementIR, TypeIR } from './types'
 type LetStatement = Extract<StatementIR, { kind: 'let' }>
 /** Where a read or write sits: its order in the body, the loops around it, and how many closures deep it is. */
 type Site = { seq: number; loops: readonly number[]; depth: number }
-type Write = Site & { root: string | undefined; display: string; containers: string[] }
+type Write = Site & { root: string | undefined; display: string; containers: string[]; call?: ExprIR | undefined }
 /**
  * `returned`: the value leaves the body (or closure) it is read in, so no later write of that run can reach it.
  * `onlyLoop`: a `for … of` iteration of the path, which only a write inside that loop's body can disturb.
  */
 type Read = Site & { path: string; returned?: boolean; onlyLoop?: number }
 
-/** Array methods that change the receiver in place. */
 /** Methods whose result shares nothing with the receiver's elements (a primitive). */
 const PRIMITIVE_RESULT_METHODS = new Set(['join', 'includes', 'indexOf', 'lastIndexOf', 'toString', 'toFixed', 'toLocaleString'])
 /** What a spread or an unknown source stores: nothing below it is proven. */
@@ -108,7 +108,7 @@ export function aliasedValueLocalWarnings(stmts: readonly StatementIR[], outer: 
         declLoops.set(declared, [...loops])
         declDepth.set(declared, depth)
       }
-      recordWrites(statementWrites(s), site(depth), { scope, outer, isCollection }, writes, store)
+      recordWrites(statementWrites(s), site(depth), { scope, outer, isCollection, own: s.kind === 'expr' ? unwrap(s.expr) : undefined }, writes, store)
       const returned = s.kind === 'return'
       readValues(
         s,
@@ -171,10 +171,23 @@ export function aliasedValueLocalWarnings(stmts: readonly StatementIR[], outer: 
       w.containers.every(fresh) &&
       !reads.some((r) => before(r, w) && w.containers.some((c) => holds(r.path, c)))
     const key = w.root ?? w.display
-    if (!proven && !out.has(key)) out.set(key, aliasedValueLocalWarning(w.display))
+    // Written while a loop or a callback run during the call walks it: its own failure, named on its own.
+    const walked = reads.find((r) => r.onlyLoop !== undefined && w.loops.includes(r.onlyLoop) && w.containers.some((c) => holds(r.path, c)))
+    if (!proven && walked !== undefined) keepCopyingForm(w.call)
+    if (!proven && walked !== undefined) out.set(key, iteratedWriteWarning(w.display, walked.path.replace(/#\d+/g, '').replace(/\[\]/g, '[…]')))
+    else if (!proven && !out.has(key)) out.set(key, aliasedValueLocalWarning(w.display))
   }
 
   return [...out.values()]
+}
+
+export function iteratedWriteWarning(write: string, walked: string): string {
+  return (
+    `The write to \`${write}\` changes \`${walked}\` while a loop or a callback (\`forEach\`, \`map\`, …) walks it. The web's walk ` +
+    `sees each change as it goes. Natively the change is not made in place there (Swift walks a copy taken before ` +
+    `the walk, and Kotlin's list would throw ConcurrentModificationException), so it keeps its copying form. Walk a copy on purpose ` +
+    `(\`[...${walked}]\`), or collect the changes and apply them after the walk.`
+  )
 }
 
 export function aliasedValueLocalWarning(write: string): string {
@@ -185,6 +198,13 @@ export function aliasedValueLocalWarning(write: string): string {
     `VALUE on iOS, so a copy taken earlier keeps the old value (Kotlin's data class is shared, as on the web). Build ` +
     `the value in a fresh literal local and write it before handing it on, or build the final value in one literal.`
   )
+}
+
+/** A write to an array while it is walked keeps the copying form on both targets (and its `let` a Kotlin `listOf`). */
+function keepCopyingForm(call: ExprIR | undefined): void {
+  if (call === undefined) return
+  walkedWriteCalls.add(call)
+  for (const l of inPlaceLocals.get(call) ?? []) walkedWriteLets.add(l)
 }
 
 /** Array methods and constructors whose result is a NEW array (its elements are not proven fresh). */
@@ -385,12 +405,18 @@ function containersOf(path: string, inclusive: boolean): string[] {
 function recordWrites(
   ws: readonly WriteSite[],
   at: Site,
-  { scope, outer, isCollection }: { readonly scope: Scopes; readonly outer: OuterRoots; readonly isCollection: (target: ExprIR) => boolean },
+  { scope, outer, isCollection, own }: {
+    readonly scope: Scopes
+    readonly outer: OuterRoots
+    readonly isCollection: (target: ExprIR) => boolean
+    /** The statement's own expression: a call there discards its result. */
+    readonly own?: ExprIR | undefined
+  },
   writes: Write[],
   store: (path: string, value: ExprIR | typeof UNKNOWN) => void,
 ): void {
   const { ids } = scope
-  const record = (target: ExprIR, inclusive: boolean): string | undefined => {
+  const record = (target: ExprIR, inclusive: boolean, call?: ExprIR): string | undefined => {
     // A new array no one else holds (`xs.filter(f).sort(cmp)`, `[a, b].reverse()`) is its own only copy.
     const direct = unwrap(target)
     if (direct.kind === 'array' || freshArrayCall(direct)) return undefined
@@ -405,6 +431,7 @@ function recordWrites(
       root: path === undefined ? undefined : path.split(/[.[]/)[0],
       display: display(target),
       containers: path === undefined ? [] : containersOf(path, inclusive),
+      call,
     })
 
     return path
@@ -418,7 +445,9 @@ function recordWrites(
     }
     if (w.kind === 'mutator') {
       if (w.collection === true && !isCollection(t)) continue
-      const path = record(t, true)
+      // A copying `reverse` / `sort` / `fill` on a receiver no local roots is named by the emitter, with its reason.
+      const named = namedCopyingCall(w.call, w.method, w.call === own || discardedCalls.has(w.call))
+      const path = named ? accessPath(t, ids) : record(t, true, w.call)
       if (path === undefined) continue
       for (const a of storedByMutator(w)) store(`${path}[]`, a.kind === 'spread' ? UNKNOWN : a)
       continue
@@ -467,6 +496,8 @@ interface ReadSinks {
 
 function readValues(s: StatementIR, sinks: ReadSinks, ids: WeakMap<ExprIR, string>): void {
   const { use, iterate, closureBody, closureExpr, callsNow, callback } = sinks
+  // A statement's own call discards its result.
+  const discarded = s.kind === 'expr' ? unwrap(s.expr) : undefined
   // `receiver.method(…)`: whether it was handled here (a built-in's callback walked in place, or a method on a local).
   const methodCall = (node: Extract<ExprIR, { kind: 'call' }>, object: ExprIR, method: string, inClosure: boolean): boolean => {
     const receiver = accessPath(object, ids)
@@ -482,6 +513,10 @@ function readValues(s: StatementIR, sinks: ReadSinks, ids: WeakMap<ExprIR, strin
     }
     if (receiver === undefined) return false
     if (!MUTATING_METHODS.has(method) && !PRIMITIVE_RESULT_METHODS.has(method)) use(`${receiver}[]`, inClosure)
+    // An in-place method's USED result: `reverse` / `sort` / `fill` give the receiver itself (`const ys =
+    // xs.reverse()` holds `xs`), `pop` / `shift` / `splice` its elements. A statement discards it.
+    else if (node !== discarded && !discardedCalls.has(node) && RECEIVER_RESULT_METHODS.has(method)) use(receiver, inClosure)
+    else if (node !== discarded && !discardedCalls.has(node) && ELEMENT_RESULT_METHODS.has(method)) use(`${receiver}[]`, inClosure)
     visitIndexes(object, (i) => visit(i, inClosure))
     visit(node.args, inClosure)
 

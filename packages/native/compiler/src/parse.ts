@@ -7,7 +7,7 @@
 import { nilLocalsReturned, nilLocalWrites } from './nil-kind'
 import { computedReturnsDisagreeWarning } from './type-unify'
 import { collectViewFunctions, viewFunctionWarning } from './view-functions'
-import { aliasedValueLocalWarnings, describeAccess, isCollectionType } from './value-alias'
+import { aliasedValueLocalWarnings, describeAccess, freshArrayCall, isCollectionType } from './value-alias'
 import { allWrites, expressionWrites, pushValueUses, statementWrites, writtenRoot } from './write-sites'
 import { collectArrayBindings, collectCollectionBindings, collectReferenceHandles } from './reference-handles'
 import type { WriteSite } from './write-sites'
@@ -21,6 +21,7 @@ import { GESTURE_EVENTS, isGestureEventName } from './gesture-events'
 import { THIRD_PARTY_SCHEMA_LIBRARIES } from './verbatim-call-warning'
 import { widenLiteralsInDoubleContexts } from './contextual-double-literals'
 import { forEachExpr } from './expr-walk'
+import { assignedLets, discardedCalls, IN_PLACE_METHODS, inPlaceLocals, reassignedLists, receiverRootName } from './in-place-methods'
 import { alwaysReturns, liftBlockAccessors } from './block-accessor-lift'
 import { CORE_LOWERED_SURFACE, PLUGIN_OWNED_MODULES } from './plugin-packages'
 import { WEB_ONLY_PACKAGES } from './web-only-packages'
@@ -6349,7 +6350,11 @@ function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx): StatementIR[] {
   markMethodMutatedLocals(out)
   // Judged once per function or handler body (a nested block's writes reach locals of the body around it).
   const bodyLevel = (ctx.statementBlockDepth ?? 0) <= 1
+  // A `push` / `unshift` whose result is used on a receiver no body local roots (a parameter, a prop, a constant): it
+  // keeps the plain `append` / `add`, whose result is not the web's new length. One rooted at a local lowers in place
+  // with the web's result (in-place-methods.ts; Kotlin names a local that is not a `MutableList` itself).
   for (const call of bodyLevel ? pushValueUses(out) : []) {
+    if ((inPlaceLocals.get(call)?.length ?? 0) > 0) continue
     const method = call.kind === 'call' && call.callee.kind === 'member' ? String(call.callee.property) : 'push'
     const receiver = call.kind === 'call' && call.callee.kind === 'member' ? describeAccess(call.callee.object) : '…'
     const message =
@@ -6405,7 +6410,7 @@ function lineOfOffset(source: string, offset: number): number {
 
 /**
  * Kotlin's List has no `add` — a local ARRAY literal that later receives a
- * mutating method (`push`/`pop`/`shift`/`unshift`/`splice`) must emit as
+ * mutating method (`push`/`pop`/`shift`/`unshift`/`splice`/`reverse`/`sort`/`fill`/`copyWithin`) must emit as
  * `mutableListOf`. Reassignment marking (`mutable`) cannot carry this: `val`
  * is correct for a list that mutates in place (idiomatic Kotlin), only the
  * LIST type must be mutable. Swift needs nothing (collection locals are
@@ -6414,11 +6419,11 @@ function lineOfOffset(source: string, offset: number): number {
 function markMethodMutatedLocals(stmts: StatementIR[]): void {
   // A list changed in place is a Kotlin `mutableListOf`: a mutator on it (`xs.push(v)`) or an element write
   // (`xs[0] = v`, `xs[0]++`), anywhere in the body, closures included (the same write list as the `var` decision).
-  const mutators = new Set(['push', 'pop', 'shift', 'unshift', 'splice'])
+  // Every in-place method (`reverse` / `sort` / `fill` as well: they change the list itself, #5160).
   const names = new Set<string>()
   for (const w of allWrites(stmts)) {
     const t = w.target
-    if (w.kind === 'mutator' && t.kind === 'identifier' && mutators.has(w.method)) names.add(t.name)
+    if (w.kind === 'mutator' && w.collection !== true && t.kind === 'identifier') names.add(t.name)
     if (w.kind !== 'mutator' && t.kind === 'index' && t.object.kind === 'identifier') names.add(t.object.name)
   }
   for (const st of stmts) {
@@ -6471,6 +6476,15 @@ function markPropertyWrittenName(name: string, scopes: readonly Map<string, LetS
   }
 }
 
+// `xs.reverse()` / `o.items.push(v)`: the `let`s its root names here, the only receivers that lower in place
+// (in-place-methods.ts). A nested block is walked again from each enclosing body, the outermost last, so the entry
+// that stays is resolved against the whole function body.
+function recordInPlaceRoot(x: ExprIR, resolve: (name: string) => LetStatement[]): void {
+  if (x.kind !== 'call' || x.callee.kind !== 'member' || !IN_PLACE_METHODS.has(x.callee.property)) return
+  const root = receiverRootName(x.callee.object)
+  inPlaceLocals.set(x, root === undefined ? [] : resolve(root))
+}
+
 function markReassignedLocalsMutable(stmts: StatementIR[]): void {
   // name → the `let`s that declare it in this scope (empty: a non-`let` binding that shadows outer ones).
   type Scope = Map<string, LetStatement[]>
@@ -6513,6 +6527,7 @@ function markReassignedLocalsMutable(stmts: StatementIR[]): void {
     }
     if (n === null || typeof n !== 'object') return
     const node = n as Record<string, unknown> & { kind?: string }
+    recordInPlaceRoot(node as unknown as ExprIR, resolve)
     if (node.kind === 'arrow') {
       const arrow = node as unknown as Extract<ExprIR, { kind: 'arrow' }>
       arrowDepth++
@@ -6532,11 +6547,16 @@ function markReassignedLocalsMutable(stmts: StatementIR[]): void {
     for (const v of Object.values(node)) expressions(v)
   }
   // What a plain `x = v` writes, and whether `return x` reads the binding: the evidence an un-annotated
-  // `let x = undefined` is typed from (#5077).
+  // `let x = undefined` is typed from (#5077). `xs = ys` on a list local changed in place also makes it a Kotlin
+  // `var` `MutableList`, assigned a mutable copy.
   const recordNilEvidence = (s: StatementIR): void => {
-    // A block re-walks its nested blocks (each was already walked when it was parsed), so record a value once.
     if (s.kind === 'assign' && s.op === '=' && s.target.kind === 'identifier') {
-      for (const d of resolve(s.target.name)) {
+      const lets = resolve(s.target.name)
+      assignedLets.set(s, lets)
+      // A block re-walks its nested blocks (each was already walked when it was parsed), so record a value once.
+      for (const d of lets) {
+        // Only a new array keeps it a list of its own; `xs = other` aliases `other`, which a `MutableList` copy would not.
+        if (s.value.kind === 'array' || freshArrayCall(s.value)) reassignedLists.add(d)
         const values = nilLocalWrites.get(d) ?? []
         if (!values.includes(s.value)) values.push(s.value)
         nilLocalWrites.set(d, values)
@@ -8224,13 +8244,17 @@ function parseExpr(node: AnyNode, ctx: ParseCtx): ExprIR {
               body: { kind: 'literal', value: '' },
             }
 
+          const collapsed = parseExpr(inner, ctx)
+          // `{ xs.reverse() }` discards the call's result; the collapsed `() => xs.reverse()` would return it.
+          if (only.type === 'ExpressionStatement' && collapsed.kind === 'call') discardedCalls.add(collapsed)
+
           return {
             kind: 'arrow',
             async: node.async === true,
             params,
             paramTypes,
             returnAnnot,
-            body: parseExpr(inner, ctx),
+            body: collapsed,
           }
         }
         // MULTIPLE statements (or a single non-expr/return statement like an

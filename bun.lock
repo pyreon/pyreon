@@ -1258,7 +1258,7 @@
       "name": "@pyreon/head",
       "version": "0.58.0",
       "dependencies": {
-        "@pyreon/runtime-server": "workspace:^",
+        "@pyreon/runtime-server": "workspace:*",
       },
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
@@ -1339,7 +1339,7 @@
         "happy-dom": "^21.0.4",
       },
       "peerDependencies": {
-        "@pyreon/core": "workspace:^",
+        "@pyreon/core": "workspace:*",
         "@pyreon/native-compiler": "workspace:^",
         "@pyreon/reactivity": "workspace:^",
         "@pyreon/runtime-dom": "workspace:^",
@@ -2216,6 +2216,7 @@
       },
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
+        "@legendapp/state": "2.1.15",
         "@pyreon/core": "workspace:*",
         "@pyreon/manifest": "workspace:*",
         "@pyreon/native-compiler": "workspace:*",
@@ -2227,6 +2228,7 @@
         "@pyreon/tsconfig": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
         "@reduxjs/toolkit": "^2.16.0",
+        "@tanstack/store": "^0.11.3",
         "@vitest/browser": "^5.1.0",
         "@vitest/browser-playwright": "^5.1.0",
         "arktype": "^3.0.4",
@@ -4068,6 +4070,8 @@
     "@kurkle/color": ["@kurkle/color@0.3.4", "", {}, "sha512-M5UknZPHRu3DEDWoipU6sE8PdkZ6Z/S+v4dD+Ke8IaNlpdSQah50lz1KtcFBa2vsdOnwbbnxJwVM4wty6udA5w=="],
 
     "@leeoniya/ufuzzy": ["@leeoniya/ufuzzy@1.0.19", "", {}, "sha512-0pikDeYt0IHEUPza5RTCDXc/17S1pTrYnReEMp8Aa6k1ovzw5QdZLwicW8TjljwEZRb6oYag0xmALohrcq/yOQ=="],
+
+    "@legendapp/state": ["@legendapp/state@2.1.15", "", { "dependencies": { "use-sync-external-store": "^1.2.0" }, "peerDependencies": { "react": ">=16.8.0" }, "optionalPeers": ["react"] }, "sha512-7/8Rgg7m38eznupr36QJeSkrtbhVxaRtQvRMjdBigSm+HW3ZIFgMtUX1DqZ2hJxbPqqAJamw5s+TLs8dRstUNw=="],
 
     "@lexical/a11y": ["@lexical/a11y@0.53.0", "", { "dependencies": { "@lexical/extension": "0.53.0", "@lexical/utils": "0.53.0", "lexical": "0.53.0" }, "peerDependencies": { "typescript": ">=5.2" }, "optionalPeers": ["typescript"] }, "sha512-Xmi6TDF7mkhxYMO7GNN1G5mgdNRN5mMKcvMk7zIWnteXIuBJ4li5LgYXDvnCfYU/qrkocIBQhlJNqaiXzvtktA=="],
 

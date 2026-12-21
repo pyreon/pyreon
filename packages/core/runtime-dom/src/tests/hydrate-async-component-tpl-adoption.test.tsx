@@ -26,8 +26,13 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { _bindText, _mountSlot, _setChild, _textSlot, _tpl, hydrateRoot, mount } from '../index'
 import { bindPolymorphicText } from '../mount'
 import { ASYNC_TPL_CASE } from './_async-tpl-adoption-case'
+import { _dispose2, _dispose3, _dispose4, _disposeN } from '../dispose-helpers'
 
 const DEPS: Record<string, unknown> = {
+  _dispose2,
+  _dispose3,
+  _dispose4,
+  _disposeN,
   _tpl,
   _bind,
   renderEffect,

@@ -124,8 +124,8 @@ The one implementation of the A/B protocol; do not hand-roll a queue script. `ru
   {
     "name": "tree-ab",
     "arms": {
-      "A": { "dir": "/tmp/wt-base.noindex", "entry": ["examples/benchmark/dist/assets/index-*.js"], "build": { "cwd": "examples/benchmark", "argv": ["bun", "run", "build"] } },
-      "B": { "dir": "/tmp/wt-pr.noindex", "entry": ["examples/benchmark/dist/assets/index-*.js"], "build": { "cwd": "examples/benchmark", "argv": ["bun", "run", "build"] } }
+      "A": { "dir": "../wt-base.noindex", "entry": ["examples/benchmark/dist/assets/index-*.js"], "build": { "cwd": "examples/benchmark", "argv": ["bun", "run", "build"] } },
+      "B": { "dir": "../wt-pr.noindex", "entry": ["examples/benchmark/dist/assets/index-*.js"], "build": { "cwd": "examples/benchmark", "argv": ["bun", "run", "build"] } }
     },
     "jobs": [{ "label": "tree", "cwd": "examples/benchmark", "argv": ["bun", "bench-scenarios.ts", "--scenario", "tree", "--only", "Pyreon,SolidJS", "--repeat", "1", "--pass-offset", "{pass}", "--raw-out", "{out}"] }],
     "runs": 2,

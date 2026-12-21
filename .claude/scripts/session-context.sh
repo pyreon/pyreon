@@ -39,7 +39,7 @@ if [ "$tree" = "PRIMARY tree" ] && { [ "$branch" = "main" ] || [ "$branch" = "ma
 
 NOTE: you are in the PRIMARY tree on $branch. Per this repo's workflow, code work
 belongs in a worktree branched off origin/main:
-  git worktree add /tmp/wt-<name> origin/main -b <prefix>/<name>
+  git worktree add ../wt-<name>.noindex origin/main -b <prefix>/<name>
 Edits must then use the worktree-prefixed absolute path. Local .claude/ config
 changes are the normal exception."
 fi

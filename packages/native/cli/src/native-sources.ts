@@ -90,6 +90,16 @@ export interface KotlinOptInSource extends KotlinNativeSource {
   degradable?: boolean | undefined
 }
 
+/**
+ * A Swift source dir a package ships for ONE capability, compiled only into an app whose source uses it
+ * (`pyreon.native.swiftOptIn`): the Swift half of {@link KotlinOptInSource}. An app that never names the capability
+ * compiles none of it, so its frameworks (WebKit, AVKit, AVFoundation) and their review questions stay out of the binary.
+ */
+export interface SwiftOptInSource extends SwiftNativeSource {
+  /** Component / hook / export names; the dir is compiled when the app source names any of them. */
+  whenUses: string[]
+}
+
 export interface NativeSourceResolution {
   /** Swift source dirs, in dependency-declaration order, module-tagged. */
   swift: SwiftNativeSource[]
@@ -97,6 +107,8 @@ export interface NativeSourceResolution {
   kotlin: KotlinNativeSource[]
   /** Use-gated Kotlin source dirs (`pyreon.native.kotlinOptIn`); `wire` keeps the ones the app uses. */
   kotlinOptIn?: KotlinOptInSource[]
+  /** Use-gated Swift source dirs (`pyreon.native.swiftOptIn`); `wire` keeps the ones the app uses. */
+  swiftOptIn?: SwiftOptInSource[]
   /**
    * Packages that DECLARED native sources (via the `pyreon.native` field) but
    * whose declared directory does not exist on disk — a real misconfiguration
@@ -125,6 +137,8 @@ export interface PyreonNativeField {
   kotlin?: { dir: string } | { dir: string }[] | string
   /** Use-gated Kotlin dirs; see {@link KotlinOptInSource}. Paths are package-relative. */
   kotlinOptIn?: { dir: string; whenUses: string[]; gradle?: string[]; proguard?: string; degradable?: boolean }[]
+  /** Use-gated Swift dirs; see {@link SwiftOptInSource}. Paths are package-relative. */
+  swiftOptIn?: { dir: string; whenUses: string[]; module?: string }[]
 }
 
 export interface PackageManifest {
@@ -270,6 +284,19 @@ function collectPackage(
   }
 
   collectKotlinOptIn(name, pkgDir, native, out)
+  collectSwiftOptIn(name, pkgDir, native, out)
+}
+
+/** A package's use-gated Swift dirs (pyreon.native.swiftOptIn); a missing dir is a broken declaration. */
+function collectSwiftOptIn(name: string, pkgDir: string, native: PyreonNativeField | undefined, out: NativeSourceResolution): void {
+  for (const d of native?.swiftOptIn ?? []) {
+    const full = abs(pkgDir, d.dir)
+    if (!existsSync(full)) {
+      out.brokenDeclarations.push({ package: name, target: 'swift', dir: full })
+      continue
+    }
+    ;(out.swiftOptIn ??= []).push({ package: name, module: d.module ?? DEFAULT_SWIFT_MODULE, dir: full, whenUses: [...d.whenUses] })
+  }
 }
 
 /** A package's use-gated Kotlin dirs (pyreon.native.kotlinOptIn); a missing dir or rules file is a broken declaration. */
