@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
+import { transform, transformOrRefusal, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
 
 const root = mkdtempSync(join(tmpdir(), 'pyreon-imported-module-state-'))
@@ -142,7 +142,7 @@ describe('every import shape resolves to the declaration it binds', () => {
     for (const target of both) {
       it(`${target}: ${c.name}`, () => {
         const p = project(c.files)
-        const r = transform(p.source, { target, filename: p.path })
+        const r = transformOrRefusal(p.source, { target, filename: p.path })
         const named = stateWarnings(r.warnings)
         expect([...named.keys()].sort(), r.warnings.join('\n')).toEqual(Object.keys(c.expected).sort())
         for (const [local, re] of Object.entries(c.expected)) expect(named.get(local)).toMatch(re)
@@ -190,11 +190,11 @@ export function App() {
         'types.ts': 'export type Row = { id: number }\n',
         'Badge.tsx': "import { Text } from '@pyreon/primitives'\nexport function Badge() {\n  return <Text>b</Text>\n}\n",
       })
-      expect([...stateWarnings(transform(p.source, { target, filename: p.path }).warnings).keys()]).toEqual([])
+      expect([...stateWarnings(transformOrRefusal(p.source, { target, filename: p.path }).warnings).keys()]).toEqual([])
     })
     it(`${target}: an import NAMESPACE whose state is never read`, () => {
       const p = project({ 'App.tsx': app("import * as cart from './cart'\nimport { plan, seats, monthly } from './local'"), 'cart.ts': CART, 'local.ts': 'export const plan = 1\nexport const seats = 2\nexport const monthly = 3\n' })
-      expect([...stateWarnings(transform(p.source, { target, filename: p.path }).warnings).keys()]).toEqual([])
+      expect([...stateWarnings(transformOrRefusal(p.source, { target, filename: p.path }).warnings).keys()]).toEqual([])
     })
   }
 })

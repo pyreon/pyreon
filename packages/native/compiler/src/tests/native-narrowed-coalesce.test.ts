@@ -138,6 +138,14 @@ function truthy(data: Box | undefined): number { return data ? (data?.items ?? [
 function label(data: Box | undefined): string { return data !== undefined ? data?.label ?? 'none' : 'absent' }
 function inMap(bs: (Box | undefined)[]): string { return bs.map((b) => (b !== undefined && (b?.items ?? []).length > 0 ? 'y' : 'n')).join('') }
 function inFilter(bs: (Box | undefined)[]): number { return bs.filter((b) => b !== undefined && (b?.opt ?? []).length > 0).length }
+function guardFn(data: Box | undefined): number {
+  if (data === undefined) return -1
+  return (data?.items ?? []).length
+}
+function guardOpt(data: Box | undefined): number {
+  if (!data) return -1
+  return (data?.opt ?? []).length
+}
 const FULL: Box = { items: [{ id: 'a', n: 2.0 }], opt: [{ id: 'b', n: 0.5 }], inner: { items: [{ id: 'c', n: 1.0 }] }, label: 'L' }
 const BARE: Box = { items: [], inner: { items: [] }, label: 'B' }
 export function c_and_nonopt(): string { return String(andNonOpt(FULL)) + String(andNonOpt(BARE)) + String(andNonOpt(undefined)) }
@@ -150,6 +158,8 @@ export function c_truthy(): string { return String(truthy(FULL)) + String(truthy
 export function c_label(): string { return label(FULL) + label(undefined) }
 export function c_in_map(): string { return inMap([FULL, BARE, undefined]) }
 export function c_in_filter(): string { return String(inFilter([FULL, BARE, undefined])) }
+export function c_guard(): string { return String(guardFn(FULL)) + String(guardFn(undefined)) }
+export function c_guard_opt(): string { return String(guardOpt(FULL)) + String(guardOpt(BARE)) + String(guardOpt(undefined)) }
 `
 
 describe('the class: `x?.field ?? fallback` after `x` is narrowed', () => {
@@ -168,6 +178,9 @@ describe('the class: `x?.field ?? fallback` after `x` is narrowed', () => {
     expect(fn(swift, 'andOpt')).toContain('((data.opt ?? [])).count > 0')
     expect(fn(swift, 'twoOpt')).toContain('((data.maybe?.items ?? [])).count > 0')
     expect(fn(swift, 'inFilter')).toContain('((b.opt ?? [])).count > 0')
+    // A statement guard (`guard let`) narrows the rest of the body the same way.
+    expect(swift).toContain('return ((data.items)).count')
+    expect(swift).toContain('return ((data.opt ?? [])).count')
     // Not narrowed: the optional chain and its fallback are untouched.
     expect(fn(swift, 'plain')).toContain('((data?.items ?? [])).count')
   })
@@ -181,7 +194,7 @@ describe('the class: `x?.field ?? fallback` after `x` is narrowed', () => {
   const web = runWeb(SHAPES)
 
   it('the corpus is what it claims', () => {
-    expect(web).toEqual(['falsetruefalse', 'truefalsefalse', '10', '1-1', 'truefalsefalse', 'falsefalsefalse', '1-2', 'Labsent', 'ynn', '1'])
+    expect(web).toEqual(['falsetruefalse', 'truefalsefalse', '10', '1-1', 'truefalsefalse', 'falsefalsefalse', '1-2', 'Labsent', 'ynn', '1', '1-1', '10-1'])
   })
 
   it.runIf(canRunSwift())('Swift returns the web answers', () => {

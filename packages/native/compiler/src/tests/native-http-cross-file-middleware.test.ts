@@ -240,6 +240,84 @@ describe('a bearer client declared in another file lowers where its endpoints ar
       expectLoweredAndCompiles(built, target)
     }
   })
+
+  // The common real shape: the screen that calls the endpoint also signs in, through the same store.
+  it('a screen that imports the store itself to write it lowers and compiles', () => {
+    for (const target of ['swift', 'kotlin'] as const) {
+      const built = build(
+        {
+          'src/session.tsx': SESSION,
+          'src/mine.ts': MINE('bearer(() => useSession().store.token())'),
+          'src/screens/List.tsx': LIST()
+            .replace("import { answer, itemsRead } from '../mine'", "import { answer, itemsRead } from '../mine'\nimport { useSession } from '../session'")
+            .replace('<Show when={failed()}>', "<Button onPress={() => useSession().store.token.set('t')}>in</Button>\n      <Show when={failed()}>"),
+        },
+        target,
+      )
+      expectLoweredAndCompiles(built, target)
+      expect(code(built['src/screens/List.tsx']), target).toContain(TOKEN[target])
+    }
+  })
+
+  it('a client file that imports the store under an alias lowers: the store has one native name', () => {
+    for (const target of ['swift', 'kotlin'] as const) {
+      const built = build(
+        {
+          'src/session.tsx': SESSION,
+          'src/mine.ts': MINE('bearer(() => useS().store.token())', "import { bearer } from '@pyreon/http/middleware'\nimport { useSession as useS } from './session'"),
+          'src/screens/List.tsx': LIST(),
+        },
+        target,
+      )
+      expectLoweredAndCompiles(built, target)
+      expect(code(built['src/screens/List.tsx']), target).toContain(TOKEN[target])
+    }
+  })
+
+  // Natively a declaration has ONE name, so a screen that imports the store under an alias cannot read it at all: that
+  // read (and the token, which needs the store under its declared name) is refused, never a dangling `useS`.
+  it('a screen that imports the store under an alias is refused, naming the alias', () => {
+    for (const clientImport of ["import { useSession } from './session'", "import { useSession as useS } from './session'"]) {
+      for (const target of ['swift', 'kotlin'] as const) {
+        const built = build(
+          {
+            'src/session.tsx': SESSION,
+            'src/mine.ts': MINE(`bearer(() => ${clientImport.includes(' as ') ? 'useS' : 'useSession'}().store.token())`, `import { bearer } from '@pyreon/http/middleware'\n${clientImport}`),
+            'src/screens/List.tsx': LIST()
+              .replace("import { answer, itemsRead } from '../mine'", "import { answer, itemsRead } from '../mine'\nimport { useSession as useT } from '../session'")
+              .replace('<Show when={failed()}>', "<Button onPress={() => useT().store.token.set('t')}>in</Button>\n      <Show when={failed()}>"),
+          },
+          target,
+        )
+        expectRefused(built, 'src/screens/List.tsx', /is read|cannot build its request/, /imports as `useT`|under another name than the item `useSession`/)
+      }
+    }
+  })
+})
+
+describe('the carry changes nothing for a file that only imports a component', () => {
+  // `carryDeclaringModuleItems` runs for every value import; a component's module that imports a store must not change
+  // what the importing screen emits (the carried store is `external`: typing only, never declared or read here).
+  const ROW = (withStore: boolean) => `import { Button } from '@pyreon/primitives'
+${withStore ? "import { useSession } from './session'\n" : ''}export function Row(props: { label: string }) {
+  return <Button onPress={() => ${withStore ? "useSession().store.token.set('t')" : 'void 0'}}>{props.label}</Button>
+}
+`
+  const SCREEN = `import { Stack } from '@pyreon/primitives'
+import { Row } from './row'
+export function Screen() {
+  return <Stack><Row label="a" /></Stack>
+}
+`
+  for (const target of ['swift', 'kotlin'] as const) {
+    it(`the screen emits the same with or without a store in the component's module (${target})`, () => {
+      const withStore = build({ 'src/session.tsx': SESSION, 'src/row.tsx': ROW(true), 'src/screen.tsx': SCREEN }, target)
+      const without = build({ 'src/session.tsx': SESSION, 'src/row.tsx': ROW(false), 'src/screen.tsx': SCREEN }, target)
+      expect(code(withStore['src/screen.tsx'])).toBe(code(without['src/screen.tsx']))
+      expect(code(withStore['src/screen.tsx'])).not.toContain('PyreonStore_session')
+      expectLoweredAndCompiles(withStore, target)
+    })
+  }
 })
 
 describe('middleware that cannot lower: the declaration and every read go the same way', () => {

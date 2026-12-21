@@ -3076,6 +3076,7 @@ function tryHelperFnFromArrowConst(node: AnyNode, ctx: ParseCtx): boolean | { vi
 
     return { viewFunction: d.id.name as string }
   }
+  failIfHelperCallsAHook(d.id.name as string, arrow)
   if (!unsupportedHelperParams(arrow, d.id.name as string, ctx)) ctx.helperFns.push(decl)
 
   return true
@@ -3532,6 +3533,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
     //     both toolchains). Kotlin auto-promotes Int×Double, needing only the
     //     Double return. A genuinely-un-inferable body is warned + dropped by
     //     `refineHelperReturns`.
+    failIfHelperCallsAHook(name, fn)
     if (!unsupportedHelperParams(fn, name, ctx)) ctx.helperFns.push(tryFunctionDecl(name, fn, ctx))
     // The deferred props warnings were about PARAMETERS, not props. An
     // unresolvable parameter type still reaches the native signature verbatim,
@@ -4562,7 +4564,7 @@ function moduleParseContextFor(ctx: ParseCtx, owner: string, site?: AstNode): Mo
 class NativeCompileError extends Error {}
 
 /** `message`, then each reason a hook reported before it gave up. */
-function compileError(message: string, reasons: readonly string[]): NativeCompileError {
+export function compileError(message: string, reasons: readonly string[]): NativeCompileError {
   return new NativeCompileError(`[Pyreon] ${message}${reasons.map((r) => `\n  - ${r}`).join('')}`)
 }
 
@@ -5376,26 +5378,91 @@ function failIfDeclinedIsRead(name: string, init: AnyNode, ctx: ParseCtx, reason
   })
 }
 
+/**
+ * A plain (non-`use*`) helper that calls a hook the native build lowers: a hook lowers only in a component or in a
+ * `use*` hook (inlined where it is called), so the helper would be emitted calling a name nothing declares natively, a
+ * build that fails with only a warning from `check`. Refuse it, naming the two ways out.
+ */
+function failIfHelperCallsAHook(name: string, fn: AnyNode): void {
+  const registries = activeRegistries()
+  const hooks = new Set([...registries.serviceTables.hooks, ...registries.calls.names].filter((h) => /^use[A-Z0-9]/.test(h)))
+  let hook: string | undefined
+  const visit = (n: unknown): void => {
+    if (hook !== undefined || n === null || typeof n !== 'object') return
+    if (Array.isArray(n)) {
+      for (const c of n) visit(c)
+      return
+    }
+    const node = n as AnyNode
+    if (node.type === 'CallExpression' && node.callee?.type === 'Identifier' && hooks.has(node.callee.name as string)) {
+      hook = node.callee.name as string
+      return
+    }
+    for (const [k, v] of Object.entries(node)) if (k !== 'parent') visit(v)
+  }
+  visit(fn.body)
+  if (hook === undefined) return
+  throw compileError(
+    `\`${hook}(…)\` is called in \`${name}\`, a plain function: native code lowers a hook only in a component or in a \`use*\` hook (inlined where it is called), so \`${name}\` would call a name nothing declares natively. Rename it \`use${name.charAt(0).toUpperCase()}${name.slice(1)}\` and call it in the component, or call \`${hook}\` in the component and pass its value in.`,
+    [],
+  )
+}
+
 /** Fail the compile when a declined declaration (`failIfDeclinedIsRead`) is still read in the component's finished IR. */
 function failIfDeclinedSurvives(ir: unknown, ctx: ParseCtx): void {
   const pending = ctx.declinedReads
   ctx.declinedReads = undefined
   if (pending === undefined || pending.length === 0) return
-  const names = new Set(pending.map((p) => p.name))
-  const found = new Set<string>()
-  const visit = (n: unknown): void => {
-    if (n === null || typeof n !== 'object') return
-    if (Array.isArray(n)) {
-      for (const c of n) visit(c)
-      return
-    }
-    const node = n as { kind?: unknown; name?: unknown }
-    if (node.kind === 'identifier' && typeof node.name === 'string' && names.has(node.name)) found.add(node.name)
-    for (const v of Object.values(n)) visit(v)
-  }
-  visit(ir)
+  const found = freeReadsOf(ir, new Set(pending.map((p) => p.name)))
   const first = pending.find((p) => found.has(p.name))
   if (first !== undefined) throw compileError(first.message, first.reasons)
+}
+
+/** The names among `names` that `ir` reads as the OUTER binding: a closure parameter, loop item, catch binding or local of the same name shadows it in its own scope. */
+export function freeReadsOf(ir: unknown, names: ReadonlySet<string>): Set<string> {
+  const found = new Set<string>()
+  const visit = (n: unknown, shadow: ReadonlySet<string>): void => {
+    if (n === null || typeof n !== 'object') return
+    if (Array.isArray(n)) {
+      visitList(n, shadow)
+      return
+    }
+    const node = n as Record<string, unknown>
+    if (node.kind === 'identifier' && typeof node.name === 'string' && names.has(node.name) && !shadow.has(node.name)) found.add(node.name)
+    // A component is read through its tag (`<Panel />`).
+    if (node.kind === 'jsx-element' && typeof node.tag === 'string' && names.has(node.tag) && !shadow.has(node.tag)) found.add(node.tag)
+    const inner = withBound(shadow, boundBy(node))
+    for (const [k, v] of Object.entries(node)) {
+      // A loop's iterable and a range's bounds are read outside the binding it introduces.
+      visit(v, k === 'iterable' || k === 'from' || k === 'to' || k === 'step' ? shadow : k === 'catchBody' ? withBound(shadow, [node.catchParam]) : inner)
+    }
+  }
+  // A local declared in a statement list shadows the name for the statements after it.
+  const visitList = (list: readonly unknown[], shadow: ReadonlySet<string>): void => {
+    let scope = shadow
+    for (const item of list) {
+      visit(item, scope)
+      const s = item as { kind?: unknown; name?: unknown } | null
+      if (s !== null && typeof s === 'object' && s.kind === 'let' && typeof s.name === 'string') scope = withBound(scope, [s.name])
+    }
+  }
+  visit(ir, new Set())
+
+  return found
+}
+
+/** The names a node binds for its own subtree: closure / function parameters and a loop's item. */
+function boundBy(node: Record<string, unknown>): unknown[] {
+  const params = Array.isArray(node.params) ? node.params.map((p) => (typeof p === 'string' ? p : (p as { name?: unknown } | null)?.name)) : []
+  const item = node.kind === 'for-of' || node.kind === 'for-range' ? [node.item] : []
+
+  return [...params, ...item]
+}
+
+function withBound(shadow: ReadonlySet<string>, names: readonly unknown[]): ReadonlySet<string> {
+  const add = names.filter((x): x is string => typeof x === 'string' && !shadow.has(x))
+
+  return add.length === 0 ? shadow : new Set([...shadow, ...add])
 }
 
 /**

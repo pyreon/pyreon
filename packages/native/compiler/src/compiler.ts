@@ -10,9 +10,9 @@ import { kotlinBackend, swiftBackend } from './backends'
 import { BUILT_IN_PLUGINS } from './built-in-plugins'
 import { isUntypeableLiteralWarning, moduleTag, untypeableLiteralSurvives, withSynthStructSuffix } from './expr-utils'
 import { parseSync } from 'oxc-parser'
-import { parsePyreon, prepareForInlining } from './parse'
+import { compileError, freeReadsOf, parsePyreon, prepareForInlining } from './parse'
 import { inlineCustomHooks, inlinedSibling } from './inline-hooks'
-import { createModuleIndex, exportedValueNames, importedDeclarations, withImportedItems, type ImportResolution, type ModuleIndex } from './module-index'
+import { createModuleIndex, exportedValueNames, importedDeclarations, withImportedItems, type ImportedDeclarations, type ImportResolution, type ModuleIndex } from './module-index'
 import {
   renameSwiftReservedNames,
   sourceSpelling,
@@ -164,6 +164,7 @@ function parseWithSiblings(source: string, filename: string | undefined, resolut
   const imported = importedDeclarationsAfterInlining(source, filename, resolution)
   const importedElsewhere = /\buse[A-Z0-9]/.test(source) ? importedByBuild(filename, resolution) : undefined
   const module = withImportedItems(imported.moduleItems, () => parsePyreon(source, filename, { resolution, importedElsewhere, collectDecodeEvidence: true }))
+  failIfUnreachableImportIsRead(module, imported)
   module.moduleItems.push(...imported.moduleItems)
   module.warnings.push(...imported.warnings)
   // A sibling's type this file already has (copied in with an imported type) is not added twice.
@@ -178,6 +179,21 @@ function parseWithSiblings(source: string, filename: string | undefined, resolut
   }
 
   return module
+}
+
+/**
+ * An import native code cannot reach (`ImportedDeclarations.unreachable`) that the file still reads would emit a name
+ * nothing declares natively: the build fails there with nothing but a warning from `check`. Refuse the compile instead,
+ * with the warning that names the cause; an import the lowering dropped every read of stays a warning.
+ */
+function failIfUnreachableImportIsRead(module: CompilerModule, imported: ImportedDeclarations): void {
+  const { unreachable } = imported
+  if (unreachable.length === 0) return
+  const ir = { components: module.components, moduleDecls: module.moduleDecls, helperFns: module.helperFns, moduleItems: module.moduleItems }
+  const read = freeReadsOf(ir, new Set(unreachable.map((u) => u.local)))
+  const first = unreachable.find((u) => read.has(u.local))
+  // The file's other warnings follow the cause: the refusal replaces the whole result they were part of.
+  if (first !== undefined) throw compileError(`\`${first.local}\` is read here, and nothing declares it natively:`, [...new Set([first.message, ...imported.warnings, ...module.warnings])])
 }
 
 /**
@@ -297,6 +313,18 @@ function mergedTypeNames(module: () => CompilerModule, prepare: () => void): Set
   prepare()
 
   return new Set([...moduleTypeNames(module())].filter((n) => !before.has(n)))
+}
+
+/** `parseWithSiblings`, whose `[Pyreon]` refusal names the user's types and bindings as they spelled them, like every warning. */
+function parseInSourceSpelling(swift: SwiftNames, filename: string | undefined, resolution: ImportResolution): CompilerModule {
+  try {
+    return parseWithSiblings(swift.source, filename, resolution)
+  } catch (error) {
+    const user = swift.enabled ? (swift.reserved?.renamed ?? []) : []
+    if (user.length === 0 || !(error instanceof Error) || !error.message.startsWith('[Pyreon] ')) throw error
+    error.message = sourceSpelling(error.message, user)
+    throw error
+  }
 }
 
 /**
@@ -515,7 +543,7 @@ export function createCompiler<Target extends string = never>(
       )
     }
     const swift = swiftNames(original, resolvedOptions.target, resolvedOptions.filename, runtimeSource, index)
-    let module = parseWithSiblings(swift.source, resolvedOptions.filename, siblingResolution({ target: resolvedOptions.target, runtimeSource, index }, registries))
+    let module = parseInSourceSpelling(swift, resolvedOptions.filename, siblingResolution({ target: resolvedOptions.target, runtimeSource, index }, registries))
     const warnings: string[] = []
     const context = (owner: string): CompilerContext =>
       Object.freeze({

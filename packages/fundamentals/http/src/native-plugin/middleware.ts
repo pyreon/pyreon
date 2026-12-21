@@ -105,6 +105,7 @@ function moduleReactiveNames(body: readonly AnyNode[]): Set<string> {
       }
     }
   }
+
   return out
 }
 
@@ -125,6 +126,7 @@ function referencedNames(node: AnyNode, out: Set<string> = new Set()): Set<strin
     if (node.type === 'Property' && key === 'key' && !node.computed) continue
     referencedNames(node[key], out)
   }
+
   return out
 }
 
@@ -176,6 +178,10 @@ export function crossFileTokenProblem(mw: ClientMiddleware, file: string, scan: 
       // Natively a declaration has ONE name across the app's files: the one it is declared under.
       const here = scan.importedBindings.find((b) => b.local === bound.name)
       const other = here !== undefined && (here.path !== bound.path || here.name !== bound.name)
+      const aliased = scan.importedBindings.find((b) => b.path === bound.path && b.name === bound.name && b.local !== bound.name)
+      if (aliased !== undefined) {
+        return `its \`bearer\` token reads \`${bound.name}\`, which this file imports as \`${aliased.local}\`; natively a declaration has ONE name across the app's files, so the token cannot reach it here — import it as \`${bound.name}\``
+      }
       if (other || !carried.has(bound.name)) {
         return `its \`bearer\` token reads \`${bound.name}\` of ${bound.path.split(/[\\/]/).pop() ?? bound.path}, which does not lower in this file: ${other ? `this file imports another \`${bound.name}\`` : `no compiled \`.tsx\` module declares it as a store, or this file binds the name \`${bound.name}\` itself`} — import it here from the same module, or rename the binding that takes its name`
       }
@@ -223,6 +229,7 @@ function returnedExpression(fn: AnyNode | undefined): AnyNode | undefined {
   const stmts = f.body.body as AnyNode[]
   if (stmts.length === 1 && stmts[0]?.type === 'ReturnStatement' && stmts[0].argument)
     return stmts[0].argument
+
   return undefined
 }
 
@@ -249,6 +256,7 @@ function literalArray<T extends string | number>(
     if (typeof x !== kind) return undefined
     out.push(x as T)
   }
+
   return out
 }
 
@@ -265,6 +273,7 @@ function readOptions(arg: AnyNode | undefined, what: string): Map<string, AnyNod
       return `${what}'s options contain a spread or computed key, which cannot be read at build time`
     out.set(key, prop.value as AnyNode)
   }
+
   return out
 }
 
@@ -307,6 +316,7 @@ function scanRetry(arg: AnyNode | undefined): RetryEntry | string {
         return `retry({ ${key} }) is not a retry option the native runtime knows`
     }
   }
+
   return entry
 }
 
@@ -349,6 +359,7 @@ function scanEntry(
       if (b === undefined) return 'bearer({ crossOrigin }) must be a boolean literal'
       crossOrigin = b
     }
+
     return { entry: { kind: 'bearer', crossOrigin }, tokenNode: token, tokenNames: tokenBindings(token, scan) }
   }
   if (imported('retry')) {
@@ -370,6 +381,7 @@ function scanEntry(
       if (b === undefined) return 'logger({ production }) must be a boolean literal'
       production = b
     }
+
     return { entry: { kind: 'logger', production } }
   }
   if (imported('forwardHeaders')) {
@@ -388,6 +400,7 @@ function scanEntry(
     return `\`${callee.name}(…)\` is not a middleware the native runtime knows, and a custom middleware function cannot be compiled`
   if (node?.type === 'Identifier')
     return `\`${node.name}\` is a custom middleware function, which cannot be compiled`
+
   return 'a computed middleware entry cannot be read at build time'
 }
 
@@ -418,6 +431,7 @@ export function scanClientMiddleware(cfg: AnyNode | undefined, scan: ModuleScan)
     if (typeof r === 'string') unlowerable.push(r)
     else entries.push(r)
   }
+
   return { entries, unlowerable }
 }
 
@@ -435,6 +449,7 @@ export function middlewareExpr(
   // The web client checks the status AFTER its `use` chain returns (`throwHttpErrors`, the default), and rejects with
   // `HttpError` naming the request as sent — so the native check is the OUTERMOST layer, around every `use` entry.
   const payload: MiddlewarePayload = { baseUrl, entries: [{ kind: 'throwHttpErrors' }, ...mw.entries.map((e) => e.entry)] }
+
   return {
     kind: 'ext-expr',
     plugin: HTTP_PLUGIN_NAME,
@@ -465,6 +480,7 @@ function retryFields(
   if (r.network !== undefined) out.push(`network${sep}${r.network}`)
   if (r.respectRetryAfter !== undefined) out.push(`respectRetryAfter${sep}${r.respectRetryAfter}`)
   if (r.maxDelay !== undefined) out.push(`maxDelay${sep}${r.maxDelay}.0`)
+
   return out
 }
 
@@ -486,6 +502,7 @@ export const middlewareExprEmitter: ExprEmitter = {
             (s) => ctx.stringLiteral(s),
             ': ',
           )
+
           return `.retry(PyreonRetryPolicy(${fields.join(', ')}))`
         }
         case 'logger':
@@ -494,6 +511,7 @@ export const middlewareExprEmitter: ExprEmitter = {
           return '.throwHttpErrors'
       }
     })
+
     return `[${items.join(', ')}] as [PyreonHttpMiddleware]`
   },
   kotlin: (e, ctx) => {
@@ -512,6 +530,7 @@ export const middlewareExprEmitter: ExprEmitter = {
             (s) => ctx.stringLiteral(s),
             ' = ',
           )
+
           return `PyreonHttpMiddleware.Retry(PyreonRetryPolicy(${fields.join(', ')}))`
         }
         case 'logger':
@@ -520,6 +539,7 @@ export const middlewareExprEmitter: ExprEmitter = {
           return 'PyreonHttpMiddleware.ThrowHttpErrors'
       }
     })
+
     return `listOf<PyreonHttpMiddleware>(${items.join(', ')})`
   },
 }

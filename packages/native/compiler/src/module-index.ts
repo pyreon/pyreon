@@ -455,6 +455,12 @@ export interface ImportedDeclarations {
   /** The local names above — a parser must not treat them as unknown imports. */
   readonly names: ReadonlySet<string>
   readonly warnings: string[]
+  /**
+   * Imports native code cannot reach from here (an aliased import, a module the build does not compile, a relative one not found; not an unresolved path alias, which a compiled file may still declare),
+   * each with the warning that names why. The compiler refuses the file when one of them is still read in its finished
+   * IR (`compiler.ts`): every such read would be a name nothing declares natively.
+   */
+  readonly unreachable: { readonly local: string; readonly message: string }[]
 }
 
 export interface ImportResolution {
@@ -476,6 +482,7 @@ const EMPTY: ImportedDeclarations = Object.freeze({
   enums: [],
   names: new Set<string>(),
   warnings: [],
+  unreachable: [],
 })
 
 /**
@@ -500,6 +507,7 @@ export function importedDeclarations(source: string, filename: string | undefine
     enums: [],
     names: new Set<string>(),
     warnings: [],
+    unreachable: [],
   }
   const used = referencedNames(parsed.program as Node)
   const members = namespaceMembers(parsed.program as Node)
@@ -517,12 +525,20 @@ export function importedDeclarations(source: string, filename: string | undefine
       }
       const exportName = sp.type === 'ImportDefaultSpecifier' ? 'default' : ((sp.imported.name ?? sp.imported.value) as string)
       const warning = collectImport({ local: sp.local.name as string, exportName, spec, path: mod?.path, alias: !isRelative(spec) }, resolution, out)
-      if (warning !== undefined) out.warnings.push(warning)
+      // An unresolved path ALIAS is unknown, not unreachable: a compiled file may still declare the name.
+      recordImportWarning(out, sp.local.name as string, warning, mod !== undefined || isRelative(spec))
     }
   }
   carryDeclaringModuleItems(parsed.program as Node, callerPath, resolution, out)
 
   return out
+}
+
+/** A warning about one import, and whether every read of the import would name nothing declared natively. */
+function recordImportWarning(out: Collected, local: string, warning: string | undefined, unreachable: boolean): void {
+  if (warning === undefined) return
+  out.warnings.push(warning)
+  if (unreachable) out.unreachable.push({ local, message: warning })
 }
 
 /**
@@ -531,7 +547,7 @@ export function importedDeclarations(source: string, filename: string | undefine
  * client's `bearer(() => useSession().store.token())` token is built into each request where the request is sent (#5162).
  * A shared item is one app-wide declaration natively (a store's singleton), so the expression lowers here exactly as in
  * its own file once the name it reads is known here. Only a name this file never mentions is carried (here it can then
- * mean nothing else), only an item a compiled module declares under that very name, and a name two declaring modules
+ * mean nothing else), each under its declared name (the declaring module may import it under an alias), and a name two declaring modules
  * carry to different items is carried by neither. Whoever lowers such an expression still checks each name it reads
  * resolves to the same declaration (`ImportedBinding`), as the http plugin does.
  */
@@ -541,32 +557,40 @@ function carryDeclaringModuleItems(program: Node, callerPath: string, resolution
   const mentioned = identifierNames(program)
   const carried = new Map<string, { readonly key: string; readonly item: ExtModuleItem } | null>()
   for (const path of declaring) {
-    for (const { local, found } of appImportsOf(path, resolution)) {
-      if (mentioned.has(local) || out.names.has(local)) continue
-      const item = sharedItemNamed(local, found, resolution)
+    // Keyed by the DECLARED name, the one native name the item has in every file, however the declaring module
+    // spells its import (`import { useSession as useS }` there carries `useSession`).
+    for (const { found } of appImportsOf(path, resolution)) {
+      const name = found.name
+      if (mentioned.has(name) || out.names.has(name)) continue
+      const item = sharedItem(found, resolution)
       if (item === undefined) continue
-      const key = `${found.path}\0${found.name}`
-      const prior = carried.get(local)
-      carried.set(local, prior === undefined || prior?.key === key ? { key, item } : null)
+      const key = `${found.path}\0${name}`
+      const prior = carried.get(name)
+      carried.set(name, prior === undefined || prior?.key === key ? { key, item } : null)
     }
   }
-  for (const [local, c] of carried) {
+  for (const [name, c] of carried) {
     if (c === null) continue
     out.moduleItems.push({ ...c.item, external: true })
-    out.names.add(local)
+    out.names.add(name)
   }
 }
 
-/** The module item a compiled module declares under `local` itself (no rename), or undefined. */
-function sharedItemNamed(local: string, found: ResolvedExport, resolution: ImportResolution): ExtModuleItem | undefined {
-  if (found.name !== local || !resolution.index.compiles(found.path)) return undefined
+/** The module item a compiled module declares as `found`, or undefined. */
+function sharedItem(found: ResolvedExport, resolution: ImportResolution): ExtModuleItem | undefined {
+  if (!resolution.index.compiles(found.path)) return undefined
   const what = declarationIn(found, resolution)
 
   return what?.kind === 'item' ? what.item : undefined
 }
 
-/** Every value import of an app module in the module at `path`, resolved to its declaration. */
-function appImportsOf(path: string, resolution: ImportResolution): { local: string; found: ResolvedExport }[] {
+/** Every value import of an app module in the module at `path`, resolved to its declaration (memoized on the index). */
+function appImportsOf(path: string, resolution: ImportResolution): readonly { local: string; found: ResolvedExport }[] {
+  // Once per module and view, as the index's other per-module facts: every file importing from `path` asks again.
+  return resolution.index.memo(`carry-imports\0${resolution.view.key}\0${path}`, () => appImportsUncached(path, resolution))
+}
+
+function appImportsUncached(path: string, resolution: ImportResolution): { local: string; found: ResolvedExport }[] {
   const source = resolution.index.source(path, resolution.view)
   if (source === undefined || !/\bimport\b/.test(source)) return []
   const parsed = parseSync(path, source, { sourceType: 'module', lang: path.endsWith('.ts') ? 'ts' : 'tsx' })
