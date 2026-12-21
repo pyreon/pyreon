@@ -3259,6 +3259,10 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
         } else if (ctx.scopeShadows !== undefined) {
           collectPatternNames(declarator.id as AnyNode, ctx.scopeShadows)
         }
+        // `const listItems = other` naming a request (an endpoint) is metadata like the endpoint's own declaration: its
+        // calls lower through the alias (`requestBindingName`), and it declares nothing natively. Emitted, it named
+        // `other`, which no native code declares, so neither target built.
+        if (stmt.kind === 'const' && declarator.id?.type === 'Identifier' && isRequestAlias(declarator, ctx)) continue
         const decl = tryDeclFromVarDeclarator(declarator, ctx)
         // `const id = setInterval(fn, ms)` (or `setTimeout`, `const` or `let`) in the component body. The web runs the
         // body once, so this starts ONE timer. Emitted as a body value it ran on every SwiftUI `body` evaluation /
@@ -4664,6 +4668,23 @@ function requestBindingName(name: string, ctx: ParseCtx, site?: AnyNode): string
     if (local.type !== 'Identifier') return undefined
     current = local.name as string
   }
+}
+
+/** The request an identifier READ names (through scope and component aliases), or `undefined`. */
+function requestValueName(node: AnyNode, ctx: ParseCtx): string | undefined {
+  if (activeRegistries().scan.sources.length === 0) return undefined
+  const name = requestBindingName(node.name as string, ctx, node)
+
+  return name !== undefined && requestSourceFor(name, parseContextFor('', node, ctx)) !== undefined ? (node.name as string) : undefined
+}
+
+/** `const x = <request>` (an alias of an endpoint, followed through other aliases): declares nothing natively. */
+function isRequestAlias(declarator: AnyNode, ctx: ParseCtx): boolean {
+  const init = unwrapTypeLayers(declarator.init as AnyNode) as AnyNode | undefined
+  if (init?.type !== 'Identifier' || activeRegistries().scan.sources.length === 0) return false
+  const name = requestBindingName(declarator.id.name as string, ctx, init)
+
+  return name !== undefined && requestSourceFor(name, parseContextFor('', init, ctx)) !== undefined
 }
 
 function requestSourceFor(name: string, facade: ParseContext) {
@@ -7763,6 +7784,19 @@ function parseExpr(node: AnyNode, ctx: ParseCtx): ExprIR {
       // emitters.)
       // `undefined: true` keeps which nil the source wrote, for the readers that must tell them apart (see ExprIR).
       if (node.name === 'undefined') return { kind: 'literal', value: null, undefined: true }
+      {
+        // A request binding (an endpoint) has no native value: only its calls lower. Read as a value (`run(other)`,
+        // `[other]`, a prop) it named a declaration no native code makes, and neither target built, with no warning.
+        const request = requestValueName(node, ctx)
+        if (request !== undefined) {
+          return unsupportedExpr(
+            ctx,
+            node,
+            `the request \`${request}\` used as a value`,
+            `a request (an @pyreon/http endpoint) declares nothing natively; only its calls lower. Call it where it is used (\`await ${request}(…)\`, \`${request}.query()\`, \`${request}.mutation()\`); an alias \`const x = ${request}\` in a component lowers the same calls of \`x\`.`,
+          )
+        }
+      }
       const pluginAlias = ctx.pluginAliases.get(node.name as string)
       if (pluginAlias !== undefined) return structuredClone(pluginAlias)
       // Hook-field-alias lowering: a name bound via `const { data } =

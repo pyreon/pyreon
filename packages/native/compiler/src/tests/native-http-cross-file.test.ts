@@ -465,6 +465,81 @@ import { Stack, Text } from '@pyreon/primitives'
     }
   })
 
+  // `const listItems = other` is metadata like the endpoint itself: it declares nothing natively (it used to emit
+  // `let listItems = other`, naming a declaration no native code makes), and its calls lower through it.
+  describe('an alias of an endpoint declares nothing, and its calls lower', () => {
+    const decls = (exp: string) => `import { createHttp } from '@pyreon/http'
+${exp}type Items = { names: string[] }
+const http = createHttp({ baseUrl: 'http://localhost:8080' })
+${exp}const listItems = http.endpoint<'GET /items', (raw: unknown) => Items>('GET /items')
+${exp}const other = http.endpoint<'GET /other', (raw: unknown) => Items>('GET /other')
+${exp}const ping = http.endpoint('POST /ping')
+`
+    const body = `export function App() {
+  const items = useQuery<Items>(() => listItems.query())
+  return <Stack><Text>{String(items.data()?.names.length ?? 0)}</Text><Inner /></Stack>
+}
+function Inner() {
+  const listItems = other
+  const send = ping
+  const q = useQuery<Items>(() => listItems.query())
+  return <Button onPress={() => { send() }}><Text>{String(q.data()?.names.length ?? 0)}</Text></Button>
+}
+`
+    const head = `import { useQuery } from '@pyreon/query'
+import { Stack, Text, Button } from '@pyreon/primitives'
+`
+    const layouts = {
+      'one file': { 'App.tsx': head + decls('') + body },
+      imported: { 'data.tsx': decls('export '), 'App.tsx': head + `import { listItems, other, ping, type Items } from './data'\n` + body },
+    }
+    for (const [label, files] of Object.entries(layouts)) {
+      const built = build(files)
+      for (const target of ['swift', 'kotlin'] as const) {
+        it(`${target}, ${label}: no alias declaration, /other queried, /ping sent, no warning, compiles`, () => {
+          const app = built['App.tsx']![target]
+          expect(app.warnings).toEqual([])
+          expect(app.code).not.toMatch(/(let|val) (listItems|send) =/)
+          expect(app.code).toContain('http://localhost:8080/other')
+          expect(app.code).toContain('http://localhost:8080/ping')
+          const codes = Object.values(built).map((f) => f[target].code)
+          if (target === 'swift' && isSwiftcAvailable()) {
+            const v = validateSwiftFilesWithStubs(codes)
+            expect(v.ok, v.error).toBe(true)
+          }
+          if (target === 'kotlin' && isKotlincAvailable()) {
+            const v = validateKotlinFiles(codes)
+            expect(v.ok, v.error).toBe(true)
+          }
+        })
+      }
+    }
+  })
+
+  // An endpoint READ as a value (#5267's shapes) has nothing native to name: the read is named, never a dangling identifier.
+  describe('an endpoint read as a value is named', () => {
+    const decls = `import { createHttp } from '@pyreon/http'
+const http = createHttp({ baseUrl: 'http://localhost:8080' })
+const other = http.endpoint('POST /other')
+`
+    const shapes: Record<string, [string, string]> = {
+      'passed to a function': [`  return <Button onPress={() => { const run = (f: () => void) => { f() }; run(other) }}><Text>b</Text></Button>`, 'other'],
+      'in an array': [`  return <Button onPress={() => { [other].forEach((ep) => { ep() }) }}><Text>b</Text></Button>`, 'other'],
+      'as a prop': [`  return <Button onPress={other}><Text>b</Text></Button>`, 'other'],
+      'through an alias': [`  const send = other\n  return <Button onPress={() => { const g = (f: () => void) => f(); g(send) }}><Text>b</Text></Button>`, 'send'],
+    }
+    for (const [label, [body, name]] of Object.entries(shapes)) {
+      const src = `import { Text, Button } from '@pyreon/primitives'\n${decls}export function App() {\n${body}\n}\n`
+      for (const target of ['swift', 'kotlin'] as const) {
+        it(`${target}, ${label}: the read is named, and no dangling \`${name}\` is emitted`, () => {
+          const app = build({ 'App.tsx': src })['App.tsx']![target]
+          expect(app.warnings.some((w) => w.includes(`the request \`${name}\` used as a value`))).toBe(true)
+          expect(app.code).not.toMatch(new RegExp(`[(\\[{=,]\\s*${name}\\b(?!\\s*[(:])`))
+        })
+      }
+    }
+  })
+
   // A NESTED scope (a callback's parameter, inside a handler) binding the endpoint's name: the call is that binding's.
   describe('a nested callback parameter named like the endpoint is not the endpoint', () => {
     const decls = (exp: string) => `import { createHttp } from '@pyreon/http'
