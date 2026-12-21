@@ -4143,9 +4143,11 @@ export function transformJSX_JS(
    * namespaces by its own tag alone — so `<svg>{on && <a href={u}>…</a>}</svg>`
    * would build an HTML `<a>`, where `h()` mounts it in its parent's namespace.
    * Such a hole is still walked (never sliced), but with its JSX kept on the
-   * h() path (`hPathHoles`), until a template can carry its namespace. The chain
-   * runs through elements (components included) and fragments up to the first
-   * non-JSX parent; `foreignObject` returns to HTML. Mirrored by
+   * h() path (`hPathHoles`), until a template can carry its namespace. `svg`,
+   * `math` and every SVG-only or MathML-only tag (`SVG_ROOT_TAGS`,
+   * `MATHML_ROOT_TAGS`) enter foreign content. The chain runs through elements
+   * (components included) and fragments up to the first non-JSX parent;
+   * `foreignObject` returns to HTML. Mirrored by
    * `collect_foreign_holes` in the Rust backend.
    */
   function inForeignContent(el: N | undefined): boolean {
@@ -4154,7 +4156,7 @@ export function transformJSX_JS(
       if (n.type !== 'JSXElement') return false
       const tag = jsxTagName(n)
       if (tag === 'foreignObject') return false
-      if (tag === 'svg' || tag === 'math' || SVG_ONLY_TAGS.has(tag)) return true
+      if (tag === 'svg' || tag === 'math' || SVG_ROOT_TAGS.has(tag) || MATHML_ROOT_TAGS.has(tag)) return true
     }
 
     return false
@@ -6464,6 +6466,9 @@ export function transformJSX_JS(
     // h() path (see `RAW_TEXT_ELEMENTS`).
     if ((RAW_TEXT_ELEMENTS.has(tag) || VOID_ELEMENTS.has(tag)) && jsxChildren(node).length > 0)
       return -1
+    // A child the parser would move out of SVG/MathML content (see
+    // `foreignChildrenBreakOut`) keeps the h() path, which builds it in place.
+    if (foreignChildrenBreakOut(node, tag)) return -1
     let count = 1
     // Decided ONCE per element and threaded down, including through fragment
     // children — a fragment flattens into its enclosing element's child list,
@@ -6634,12 +6639,13 @@ export function transformJSX_JS(
    * The template HTML of a branch that templates with NO binding (`_tpl(html,
    * () => null)`), as a string literal — or null. Same gates as
    * `tryTemplateEmit` (`templateElementCount`; a self-closing element stays on
-   * h()), no SVG root (its
-   * HTML parses only inside an `<svg>` wrapper). `buildTemplateCall` on a fully
+   * h()), no SVG or MathML root (its
+   * HTML parses only inside an `<svg>` / `<math>` wrapper, which a baked arm,
+   * built with no flags, does not get). `buildTemplateCall` on a fully
    * static subtree registers nothing and sets no import flag.
    */
   function staticBranchHtml(node: N): string | null {
-    if (wrappedJsxDepth > 0 || isSelfClosing(node) || SVG_ROOT_TAGS.has(jsxTagName(node)) || !isStaticDomJsx(node)) return null
+    if (wrappedJsxDepth > 0 || isSelfClosing(node) || foreignRootFlag(jsxTagName(node)) !== 0 || !isStaticDomJsx(node)) return null
     // The template emitter's OWN eligibility (`tryTemplateEmit`): raw-text
     // elements, void elements written with children and property-only
     // attributes (`defaultValue`, `textContent`, …) are refused there, so they
@@ -8559,7 +8565,8 @@ export function transformJSX_JS(
 
     // Third `_tpl` argument, a bit set: 1 = a component child that may be
     // re-mounted, 2 = rooted at a bare SVG element (parsed inside an `<svg>`
-    // wrapper by the runtime — see `SVG_ROOT_TAGS`).
+    // wrapper by the runtime — see `SVG_ROOT_TAGS`), 4 = rooted at a bare
+    // MathML element (inside a `<math>` wrapper — see `MATHML_ROOT_TAGS`).
     //
     // A KEYED root passes its key as the fourth argument and is always
     // re-mountable: the item is a value handed to a reconciler (a keyed
@@ -8569,7 +8576,7 @@ export function transformJSX_JS(
     // its mount — the re-mountable item builds on first use.
     const keyArg = rootKeyArg(node)
     const tplFlags =
-      (remountable || keyArg !== '' ? 1 : 0) | (SVG_ROOT_TAGS.has(jsxTagName(node)) ? 2 : 0)
+      (remountable || keyArg !== '' ? 1 : 0) | foreignRootFlag(jsxTagName(node))
     const remountArg = (tplFlags !== 0 ? `, ${tplFlags}` : '') + keyArg
     if (refLines.length === 0 && bindLines.length === 0 && disposerNames.length === 0) {
       return `_tpl("${escaped}", () => null${remountArg})`
@@ -9186,28 +9193,6 @@ const RAW_TEXT_ELEMENTS = new Set([
   'noscript',
 ])
 
-/**
- * SVG element names that are NOT also HTML element names (`a`, `script`,
- * `style`, `title`, `font` are left out; `svg` is checked by name). An element
- * with one of these tags is SVG content wherever it is written, so a hole under
- * it is foreign content (`inForeignContent`). The same list as runtime-dom's
- * `SVG_ROOT_TAGS`. Mirrored by `is_svg_only_tag` in the Rust backend.
- */
-const SVG_ONLY_TAGS = new Set([
-  'altGlyph', 'altGlyphDef', 'altGlyphItem', 'animate', 'animateColor', 'animateMotion',
-  'animateTransform', 'circle', 'clipPath', 'color-profile', 'cursor', 'defs', 'desc', 'discard',
-  'ellipse', 'feBlend', 'feColorMatrix', 'feComponentTransfer', 'feComposite',
-  'feConvolveMatrix', 'feDiffuseLighting', 'feDisplacementMap', 'feDistantLight',
-  'feDropShadow', 'feFlood', 'feFuncA', 'feFuncB', 'feFuncG', 'feFuncR', 'feGaussianBlur',
-  'feImage', 'feMerge', 'feMergeNode', 'feMorphology', 'feOffset', 'fePointLight',
-  'feSpecularLighting', 'feSpotLight', 'feTile', 'feTurbulence', 'filter', 'font-face',
-  'font-face-format', 'font-face-name', 'font-face-src', 'font-face-uri', 'foreignObject', 'g',
-  'glyph', 'glyphRef', 'hkern', 'image', 'line', 'linearGradient', 'marker', 'mask',
-  'metadata', 'missing-glyph', 'mpath', 'path', 'pattern', 'polygon', 'polyline',
-  'radialGradient', 'rect', 'set', 'stop', 'switch', 'symbol', 'text', 'textPath', 'tref',
-  'tspan', 'use', 'view', 'vkern',
-])
-
 const VOID_ELEMENTS = new Set([
   'area',
   'base',
@@ -9249,7 +9234,8 @@ const VOID_ELEMENTS = new Set([
  * almost always the HTML element — and `svg` opens SVG content by itself. The
  * list has to be complete: a missing name (`feDropShadow` was one) parses as an
  * inert HTML element. Deciding this here keeps the table out of every client
- * bundle. The Rust backend carries the same list (`SVG_ROOT_TAGS` in lib.rs).
+ * bundle. A hole under one of these tags is foreign content (`inForeignContent`).
+ * The Rust backend carries the same list (`is_svg_root_tag` in lib.rs).
  */
 const SVG_ROOT_TAGS = new Set([
   'altGlyph', 'altGlyphDef', 'altGlyphItem', 'animate', 'animateColor', 'animateMotion',
@@ -9265,6 +9251,113 @@ const SVG_ROOT_TAGS = new Set([
   'radialGradient', 'rect', 'set', 'stop', 'switch', 'symbol', 'text', 'textPath', 'tref',
   'tspan', 'use', 'view', 'vkern',
 ])
+
+/**
+ * Every MathML presentation element name (MathML Core and the MathML 3 names)
+ * plus the semantics/annotation elements; `math` opens MathML content by itself.
+ * A template ROOTED at one of these carries `_tpl` flag 4 so the runtime parses
+ * it inside a `<math>` wrapper, for the reason SVG roots carry flag 2: the HTML
+ * parser enters MathML only at a literal `<math>`, so a string rooted at `<mi>`
+ * parsed as HTML elements (#5279). The parser then applies MathML's own rules
+ * inside the wrapper (the text integration points `mi`/`mo`/`mn`/`ms`/`mtext`
+ * and an HTML-encoded `annotation-xml` hold HTML), which is exactly what the
+ * browser does with the server's markup under the document's `<math>`. No name
+ * here is an HTML or SVG element name, so the root tag alone decides. Content
+ * MathML (`apply`, `ci`, `set`, …) is left out: browsers do not render it and
+ * some of its names are SVG ones. A hole under one of these tags is foreign
+ * content (`inForeignContent`). Mirrored by `is_mathml_root_tag` in lib.rs.
+ */
+const MATHML_ROOT_TAGS = new Set([
+  'annotation', 'annotation-xml', 'maction', 'maligngroup', 'malignmark', 'menclose', 'merror',
+  'mfenced', 'mfrac', 'mglyph', 'mi', 'mlabeledtr', 'mlongdiv', 'mmultiscripts', 'mn', 'mo',
+  'mover', 'mpadded', 'mphantom', 'mprescripts', 'mroot', 'mrow', 'ms', 'mscarries', 'mscarry',
+  'msgroup', 'msline', 'mspace', 'msqrt', 'msrow', 'mstack', 'mstyle', 'msub', 'msubsup', 'msup',
+  'mtable', 'mtd', 'mtext', 'mtr', 'munder', 'munderover', 'none', 'semantics',
+])
+
+/**
+ * The foreign-root bit of a template rooted at `tag`: 2 parses it inside an
+ * `<svg>` wrapper, 4 inside a `<math>` wrapper, 0 as HTML.
+ */
+function foreignRootFlag(tag: string): number {
+  return SVG_ROOT_TAGS.has(tag) ? 2 : MATHML_ROOT_TAGS.has(tag) ? 4 : 0
+}
+
+/**
+ * The HTML elements that end foreign content (the "breakout" start tags of the
+ * HTML spec's foreign-content rules; `font` is included whatever its
+ * attributes). Written under an SVG or MathML element that is not an
+ * integration point, the parser closes the foreign elements and puts the tag
+ * AFTER them: in a template string it lands outside the `<svg>` / `<math>`
+ * wrapper and `_tpl` drops it, where `h()` keeps it in place. Such an element
+ * keeps the h() path (`foreignChildrenBreakOut`). Mirrored by
+ * `is_breakout_tag` in lib.rs.
+ */
+const BREAKOUT_TAGS = new Set([
+  'b', 'big', 'blockquote', 'body', 'br', 'center', 'code', 'dd', 'div', 'dl', 'dt', 'em',
+  'embed', 'font', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'head', 'hr', 'i', 'img', 'li',
+  'listing', 'menu', 'meta', 'nobr', 'ol', 'p', 'pre', 'ruby', 's', 'small', 'span', 'strong',
+  'strike', 'sub', 'sup', 'table', 'tt', 'u', 'ul', 'var',
+])
+
+/** The MathML text integration points: their children are HTML content. */
+const MATHML_TEXT_POINTS = new Set(['mi', 'mo', 'mn', 'ms', 'mtext'])
+
+/**
+ * How an `<annotation-xml>`'s `encoding` makes the parser treat its children:
+ * `html` (a literal `text/html` / `application/xhtml+xml`: an HTML integration
+ * point), `foreign` (any other literal, or none) or `dynamic` (an expression or
+ * a spread, decided only at runtime, which a template string cannot carry).
+ * Mirrors `annotation_encoding` in lib.rs.
+ */
+function annotationEncoding(node: N): 'html' | 'foreign' | 'dynamic' {
+  let kind: 'html' | 'foreign' | 'dynamic' = 'foreign'
+  for (const attr of jsxAttrs(node)) {
+    if (attr.type === 'JSXSpreadAttribute') return 'dynamic'
+    if (attr.type !== 'JSXAttribute' || jsxAttrName(attr) !== 'encoding') continue
+    const v = attr.value
+    if (!v) kind = 'foreign'
+    else if (v.type === 'StringLiteral' || (v.type === 'Literal' && typeof v.value === 'string')) {
+      const enc = (v.value as string).toLowerCase()
+      kind = enc === 'text/html' || enc === 'application/xhtml+xml' ? 'html' : 'foreign'
+    } else kind = 'dynamic'
+  }
+
+  return kind
+}
+
+/** The lowercase tags of an element's child elements, through fragments. */
+function childElementTags(node: N, out: string[] = []): string[] {
+  for (const child of jsxChildren(node)) {
+    if (child.type === 'JSXFragment') childElementTags(child, out)
+    else if (child.type === 'JSXElement') {
+      const t = jsxTagName(child)
+      if (t && isLowerCase(t)) out.push(t)
+    }
+  }
+
+  return out
+}
+
+/**
+ * Would parsing this element's template string put one of its children
+ * somewhere else than `h()` does? Under an SVG or MathML element that is not
+ * an integration point, a breakout tag (`<mrow><div>`, `<g><p>`) leaves the
+ * foreign content, so the template loses it. Under an `<annotation-xml>` whose
+ * `encoding` is an expression, the parser sees no encoding (HTML children
+ * break out, and a MathML child's namespace cannot follow the runtime value)
+ * while `h()` reads the value on mount: any child but `<svg>` keeps the h()
+ * path. Mirrors `foreign_children_break_out` in lib.rs.
+ */
+function foreignChildrenBreakOut(node: N, tag: string): boolean {
+  const svg = tag === 'svg' || (SVG_ROOT_TAGS.has(tag) && tag !== 'foreignObject')
+  const math = tag === 'math' || (MATHML_ROOT_TAGS.has(tag) && !MATHML_TEXT_POINTS.has(tag))
+  if (!svg && !math) return false
+  const enc = tag === 'annotation-xml' ? annotationEncoding(node) : 'foreign'
+  if (enc === 'html') return false
+
+  return childElementTags(node).some((t) => BREAKOUT_TAGS.has(t) || (enc === 'dynamic' && t !== 'svg'))
+}
 
 const TPL_PROPERTY_ONLY_ATTRS = new Set([
   'innerHTML',
