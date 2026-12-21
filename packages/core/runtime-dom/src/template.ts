@@ -33,15 +33,7 @@ import {
   devAdoptedTextWrite,
   reportTextWrite,
 } from './hydration-debug'
-import {
-  bindPolymorphicText,
-  createPolyTextCore,
-  MATHML_NS,
-  mountChild,
-  mountChildAsUnit,
-  type PolyTextCore,
-  SVG_NS,
-} from './mount'
+import { bindPolymorphicText, createPolyTextCore, mountChild, mountChildAsUnit, type PolyTextCore } from './mount'
 import { _bindEvent } from './props'
 
 // Dev-mode gates in this file use the bare bundler-agnostic
@@ -1058,8 +1050,9 @@ function sweepHoles(holes: Map<Element, ChildNode | null>): void {
  * catches a template string written or compiled elsewhere.
  */
 function warnForeignSpill(content: DocumentFragment, html: string): void {
-  const uri = (content.firstChild as Element | null)?.namespaceURI
-  const ns = uri === SVG_NS ? 'SVG' : uri === MATHML_NS ? 'MathML' : ''
+  // `localName` is enough: the wrapper and a literal root are `svg` / `math`.
+  const tag = (content.firstChild as Element | null)?.localName
+  const ns = tag === 'svg' ? 'SVG' : tag === 'math' ? 'MathML' : ''
   if (process.env.NODE_ENV !== 'production' && ns !== '' && content.childNodes.length > 1) {
     console.warn(
       `[Pyreon] _tpl: an HTML element in this ${ns} template ends foreign content, so the parser moved it out and it is dropped: ${html}. Put HTML inside <foreignObject> (SVG) or <mtext> / <annotation-xml encoding="text/html"> (MathML), or build the element with h().`,
