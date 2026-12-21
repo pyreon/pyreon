@@ -50,7 +50,8 @@ describe('parse.ts — inferTypeFromInitial residual arms', () => {
   })
 
   it('types a unary `!` initial as boolean', () => {
-    expect(swift(body('  const p = signal(!true)')).code).toContain('@State private var p: Bool = !true')
+    // A literal operand folds to its JS truth value (truthiness.ts).
+    expect(swift(body('  const p = signal(!true)')).code).toContain('@State private var p: Bool = (false)')
   })
 
   it('does NOT claim a numeric type when the unary operand is not a number', () => {
