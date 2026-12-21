@@ -9,7 +9,7 @@
  */
 import { h, Suspense } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
-import { _bindText, _setChild, _tpl, hydrateRoot } from '@pyreon/runtime-dom'
+import { _bindText, _dispose2, _setChild, _tpl, hydrateRoot } from '@pyreon/runtime-dom'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ASYNC_TPL_CASE } from './_async-tpl-adoption-case'
 
@@ -30,9 +30,10 @@ function hydrateLate(html: string, wrap: (app: unknown) => unknown) {
     '_tpl',
     '_bindText',
     '_setChild',
+    '_dispose2',
     'S',
     `${ASYNC_TPL_CASE.compiled}\nreturn App`,
-  )(_tpl, _bindText, _setChild, S) as () => unknown
+  )(_tpl, _bindText, _setChild, _dispose2, S) as () => unknown
   const dispose = hydrateRoot(host, wrap(App) as never)
 
   return { host, server, heading, dispose }

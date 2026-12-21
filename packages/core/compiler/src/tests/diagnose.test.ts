@@ -781,6 +781,14 @@ describe('diagnoseError — compiled sink version skew (_setProp / _setText)', (
     // Answered by the generic undeclared-name entry, not as a version skew.
     expect(diagnoseError('ReferenceError: _setTextContent is not defined')?.cause ?? '').not.toContain('version skew')
   })
+
+  it('names the static attribute twins (#5182)', () => {
+    for (const name of ['_setAttrStatic', '_setClassStatic', '_setHtmlStatic']) {
+      const msg = `SyntaxError: The requested module '/node_modules/@pyreon/runtime-dom/lib/index.js' does not provide an export named '${name}'`
+      expect(diagnoseError(msg)?.cause, name).toContain(name)
+      expect(diagnoseError(`ReferenceError: ${name} is not defined`)?.cause, name).toContain('version skew')
+    }
+  })
 })
 
 // #5103 / #5130: the router's runtime text for a thrown client guard, a

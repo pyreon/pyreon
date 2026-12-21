@@ -677,6 +677,9 @@ struct Ctx<'a> {
     needs_set_value_import: bool,
     needs_set_prop_import: bool,
     needs_set_prop_static_import: bool,
+    needs_set_attr_static_import: bool,
+    needs_set_class_static_import: bool,
+    needs_set_html_static_import: bool,
     needs_set_html_import: bool,
     needs_set_text_import: bool,
     needs_ref_import: bool,
@@ -983,6 +986,9 @@ impl<'a> Ctx<'a> {
             needs_set_value_import: false,
             needs_set_prop_import: false,
             needs_set_prop_static_import: false,
+            needs_set_attr_static_import: false,
+            needs_set_class_static_import: false,
+            needs_set_html_static_import: false,
             needs_set_html_import: false,
             needs_set_text_import: false,
             needs_ref_import: false,
@@ -1201,6 +1207,15 @@ impl<'a> Ctx<'a> {
             }
             if self.needs_set_prop_static_import {
                 imports.push("_setPropStatic");
+            }
+            if self.needs_set_attr_static_import {
+                imports.push("_setAttrStatic");
+            }
+            if self.needs_set_class_static_import {
+                imports.push("_setClassStatic");
+            }
+            if self.needs_set_html_static_import {
+                imports.push("_setHtmlStatic");
             }
             if self.needs_set_html_import {
                 imports.push("_setHtml");
@@ -6715,6 +6730,43 @@ fn is_primitive_literal_expr(expr: &Expression) -> bool {
     }
 }
 
+/// An expression whose value can never be a FUNCTION: a literal, a template,
+/// `undefined`, an object or array literal, a unary or binary operation, a pure coercion or
+/// allow-listed pure call, or a conditional whose branches are all of these.
+/// Anything else may hold an accessor, which a static-position attribute sink
+/// must bind live (#5182). Mirrors the JS backend's `isNeverFunctionNode`.
+fn is_never_function_expr(expr: &Expression) -> bool {
+    match unwrap_type_layers(expr) {
+        Expression::TemplateLiteral(_)
+        | Expression::ObjectExpression(_)
+        | Expression::ArrayExpression(_)
+        | Expression::BinaryExpression(_)
+        | Expression::UnaryExpression(_) => true,
+        Expression::ConditionalExpression(c) => {
+            is_never_function_expr(&c.consequent) && is_never_function_expr(&c.alternate)
+        }
+        // `cond ? 'true' : undefined` — the attribute-removal idiom.
+        Expression::Identifier(id) => id.name == "undefined",
+        // `String(x)` / `Number(x)` / `Boolean(x)` and the allow-listed pure
+        // calls over literal arguments (`Math.max(1, 2)`) return data.
+        Expression::CallExpression(call) => is_pure_coercion_call(call) || is_pure_static_call(call),
+        other => is_primitive_literal_expr(other),
+    }
+}
+
+/// A static CHILD value that can never be a function OR mount anything:
+/// `is_never_function_expr` minus object and array literals, through
+/// conditionals. Mirrors the JS backend's `isPlainChildNode`.
+fn is_plain_child_expr(expr: &Expression) -> bool {
+    match unwrap_type_layers(expr) {
+        Expression::ObjectExpression(_) | Expression::ArrayExpression(_) => false,
+        Expression::ConditionalExpression(c) => {
+            is_plain_child_expr(&c.consequent) && is_plain_child_expr(&c.alternate)
+        }
+        other => is_never_function_expr(other),
+    }
+}
+
 fn unwrap_type_layers<'a>(expr: &'a Expression<'a>) -> &'a Expression<'a> {
     let mut cur = expr;
     loop {
@@ -9581,6 +9633,9 @@ struct TemplateBuilder {
     needs_set_value: bool,
     needs_set_prop: bool,
     needs_set_prop_static: bool,
+    needs_set_attr_static: bool,
+    needs_set_class_static: bool,
+    needs_set_html_static: bool,
     needs_set_html: bool,
     needs_set_text: bool,
     needs_ref: bool,
@@ -9627,6 +9682,9 @@ impl TemplateBuilder {
             needs_set_value: false,
             needs_set_prop: false,
             needs_set_prop_static: false,
+            needs_set_attr_static: false,
+            needs_set_class_static: false,
+            needs_set_html_static: false,
             needs_set_html: false,
             needs_set_text: false,
             needs_ref: false,
@@ -9653,6 +9711,18 @@ impl TemplateBuilder {
         self.disp_idx += 1;
         self.disposer_names.push(name.clone());
         name
+    }
+
+    /// A static-position setter that may start a live binding returns its
+    /// disposer, owned by the template's cleanup (#5182 review). Mirrors the
+    /// JS backend's `pushStaticSetter`.
+    fn push_static_setter(&mut self, call: String, may_bind: bool) {
+        if may_bind {
+            let d = self.next_disp();
+            self.bind_lines.push(format!("const {} = {}", d, call));
+        } else {
+            self.bind_lines.push(call);
+        }
     }
 
     fn next_text_var(&mut self) -> String {
@@ -9796,6 +9866,15 @@ fn build_template_call(
     }
     if tb.needs_set_prop_static {
         ctx.needs_set_prop_static_import = true;
+    }
+    if tb.needs_set_attr_static {
+        ctx.needs_set_attr_static_import = true;
+    }
+    if tb.needs_set_class_static {
+        ctx.needs_set_class_static_import = true;
+    }
+    if tb.needs_set_html_static {
+        ctx.needs_set_html_static_import = true;
     }
     if tb.needs_set_html {
         ctx.needs_set_html_import = true;
@@ -10695,19 +10774,51 @@ fn emit_dynamic_attr(
     tb: &mut TemplateBuilder,
     ctx: &mut Ctx,
 ) {
+    let (expr_text, is_reactive) = unwrap_accessor(expr_node, ctx);
+    // Class, `dangerouslySetInnerHTML` and a generic attribute in static
+    // position: a value that may be a FUNCTION goes through the sink's static
+    // twin, which binds it live (a renderEffect, as the h() path does) since no
+    // enclosing binding will re-run it (#5182). Mirrors jsx.ts's
+    // emitDynamicAttr. Checked before the `_setClass` import below so a class
+    // that only uses the twin does not import `_setClass` (the JS backend sets
+    // `needsSetClass` only where it emits it).
+    if !is_reactive
+        && html_attr_name != "style"
+        && !is_dom_prop(html_attr_name)
+        && !is_never_function_expr(expr_node)
+    {
+        if html_attr_name == "class" {
+            tb.needs_set_class_static = true;
+            tb.push_static_setter(format!("_setClassStatic({}, {})", var_name, expr_text), true);
+        } else if html_attr_name == "dangerouslySetInnerHTML" {
+            tb.needs_set_html_static = true;
+            tb.push_static_setter(format!("_setHtmlStatic({}, {})", var_name, expr_text), true);
+        } else {
+            tb.needs_set_attr_static = true;
+            tb.push_static_setter(
+                format!(
+                    "_setAttrStatic({}, \"{}\", {})",
+                    var_name, html_attr_name, expr_text
+                ),
+                true,
+            );
+        }
+        return;
+    }
     // class always routes through `attr_setter`'s `_setClass` form (SVG-safe),
     // so `_setClass` is imported whenever a (static-or-reactive) class binding
     // is emitted here. Mirrors the JS backend setting `needsSetClass`.
     if html_attr_name == "class" {
         tb.needs_set_class = true;
     }
-    let (expr_text, is_reactive) = unwrap_accessor(expr_node, ctx);
     if html_attr_name == "style" {
         if !is_reactive {
             // Runs exactly once — see the JS backend's emitDynamicAttr.
             tb.needs_set_style_once = true;
-            tb.bind_lines
-                .push(format!("_setStyleOnce({}, {})", var_name, expr_text));
+            tb.push_static_setter(
+                format!("_setStyleOnce({}, {})", var_name, expr_text),
+                !is_never_function_expr(expr_node),
+            );
             return;
         }
         tb.needs_set_style = true;
@@ -10720,10 +10831,13 @@ fn emit_dynamic_attr(
             && !is_primitive_literal_expr(expr_node)
         {
             tb.needs_set_prop_static = true;
-            tb.bind_lines.push(format!(
-                "_setPropStatic({}, \"{}\", {})",
-                var_name, html_attr_name, expr_text
-            ));
+            tb.push_static_setter(
+                format!(
+                    "_setPropStatic({}, \"{}\", {})",
+                    var_name, html_attr_name, expr_text
+                ),
+                !is_never_function_expr(expr_node),
+            );
             return;
         }
         let line = attr_setter(html_attr_name, var_name, &expr_text, tag, tb, false);
@@ -11182,6 +11296,7 @@ fn emit_fused_text_child(
 
 fn emit_static_text_child(
     expr_text: &str,
+    expr_node: &Expression,
     var_name: &str,
     parent_ref: &str,
     child_node_idx: usize,
@@ -11194,15 +11309,19 @@ fn emit_static_text_child(
         // value at the placeholder position, else replaces it with a text
         // node (the historical shape). Mirrors JS.
         tb.needs_set_child_at = true;
-        tb.bind_lines
-            .push(format!("_setChildAt({}, {}, {})", parent_ref, p_var, expr_text));
+        tb.push_static_setter(
+            format!("_setChildAt({}, {}, {})", parent_ref, p_var, expr_text),
+            !is_plain_child_expr(expr_node),
+        );
         "<!>".to_string()
     } else {
         // Sole static child — `_setChild` mounts a VNode/VNode[] value into the
         // element, else sets textContent exactly as before. Mirrors JS.
         tb.needs_set_child = true;
-        tb.bind_lines
-            .push(format!("_setChild({}, {})", var_name, expr_text));
+        tb.push_static_setter(
+            format!("_setChild({}, {})", var_name, expr_text),
+            !is_plain_child_expr(expr_node),
+        );
         String::new()
     }
 }
@@ -11821,6 +11940,7 @@ fn process_one_child(
                 );
                 Some(emit_static_text_child(
                     &expr_text,
+                    expr,
                     var_name,
                     parent_ref,
                     child_node_idx,
@@ -11850,7 +11970,13 @@ fn process_children(
     // `_setChild`. Mirrors JS.
     if let Some(fused) = fuse_text_children(el, ctx, true) {
         tb.needs_set_child = true;
-        tb.bind_lines.push(format!("_setChild({}, {})", var_name, fused));
+        // `_fuse` returns an accessor when a part may be a function. Mirrors JS.
+        let may_bind = el.children.iter().any(|c| match c {
+            JSXChild::ExpressionContainer(container) => jsx_expr_as_expression(&container.expression)
+                .map_or(false, |e| !is_plain_child_expr(e)),
+            _ => false,
+        });
+        tb.push_static_setter(format!("_setChild({}, {})", var_name, fused), may_bind);
         return Some((String::new(), false));
     }
     let flat = flatten_children(&el.children, ctx.templatize_component_children);

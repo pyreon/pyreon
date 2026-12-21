@@ -46,8 +46,13 @@ import {
 } from '../index'
 import { disableHydrationWarnings } from '../hydration-debug'
 import { bindPolymorphicText } from '../mount'
+import { _dispose2, _dispose3, _dispose4, _disposeN } from '../dispose-helpers'
 
 const RUNTIME_DEPS = {
+  _dispose2,
+  _dispose3,
+  _dispose4,
+  _disposeN,
   _tpl,
   _bind,
   renderEffect,
