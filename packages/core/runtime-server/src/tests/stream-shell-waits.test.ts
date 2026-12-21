@@ -142,7 +142,7 @@ const RECURSION: Array<[prefix: string, reason: string]> = [
 const MARKER = '// shell-wait-scan: boundary-only'
 
 const BOUNDARY_ONLY: Array<[fn: string, prefix: string, reason: string]> = [
-  ['streamSuspenseBoundary', 'Promise.race([', 'the boundary\'s own resolution against its timeout: runs after the shell, never on it'],
+  ['streamSuspenseBoundary', 'raceSuspenseTimeout(', 'the boundary\'s own resolution against its timeout: runs after the shell, never on it'],
   ['streamSuspenseBoundary', 'untilInDocument(', 'a resolved boundary waiting for its target to land: boundary resolution only'],
 ]
 

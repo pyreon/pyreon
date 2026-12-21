@@ -1125,6 +1125,7 @@ The timeout is per-boundary -- other Suspense boundaries that resolve faster are
 | `suspenseTimeoutMs` | `number` | Per-boundary Suspense timeout in ms. Default `30_000`. |
 | `signal` | `AbortSignal` | Abandons pending Suspense boundaries when aborted (pass the incoming `Request.signal` to stop waiting when the client disconnects). The async work itself is not killed; the stream just stops awaiting it. |
 | `nonce` | `string` | CSP nonce stamped on every inline `<script>`/`<style>` the stream emits (the Suspense swap helper and calls, styler flushes). |
+| `onFlowControl` | `(thrown: unknown) => void` | Called with each `redirect()` / `notFound()` a component threw that the stream contained (the component is left out, or a late Suspense boundary keeps its fallback). Once the response has started the stream cannot answer it with a status, so the host decides. `@pyreon/server` answers a `redirect()` with its 3xx before the headers and with a client-side redirect after. A throwing callback is logged and the stream goes on. |
 
 ```ts
 const stream = renderToStream(<App />, {
