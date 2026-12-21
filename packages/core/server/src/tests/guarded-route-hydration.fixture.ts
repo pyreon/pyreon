@@ -22,18 +22,21 @@ const page =
     ran.push(name)
     return h('section', { id: name }, h('input', { id: `${name}-q` }), h('p', null, name))
   }
+
 const layout =
   (name: string): ComponentFn =>
   () => {
     ran.push(name)
     return h('div', { id: name }, h(RouterView, null))
   }
+
 const guard =
   (name: string, decide: () => boolean | string | Promise<boolean>) =>
   (): boolean | string | Promise<boolean> => {
     ran.push(`${name}-guard`)
     return decide()
   }
+
 const Loaded: ComponentFn = () => {
   ran.push('loaded')
   const data = useLoaderData<string>()

@@ -2509,10 +2509,12 @@ export function createRouter<TNames extends string = string>(
         initialGate.set(true)
       }
       // 'superseded': a newer navigation took over; it clears the gate when
-      // it commits. If it has already committed, the gate is already clear.
-      // 'cancel' (both envs), a server 'redirect' and a server 'error' keep
-      // the gate set: there is no approved route to show. `preloadComponents` turns a server redirect into
-      // the HTTP redirect.
+      // it commits. If it has already committed, the gate is already clear;
+      // on a page the server approved it stays open (the server's approval
+      // stands until a navigation decides otherwise). A server 'redirect' and
+      // a server 'error' keep the gate set: there is no approved route to
+      // show. `preloadComponents` turns a server redirect into the HTTP
+      // redirect.
       return outcome
     }, (err: unknown) => {
       // The initial pipeline threw: the gate stays SHUT (nothing of the route

@@ -56,7 +56,8 @@ describe('the server says it approved the route (serializeLoaderData)', () => {
 
 describe('the browser hydrating a page the server approved', () => {
   it('the route is exposed at once; the guards still run; it stays when they approve', async () => {
-    const guard = vi.fn(() => later(true))
+    let decided = false
+    const guard = vi.fn(() => later(true).then((v) => ((decided = true), v)))
     const routes: RouteRecord[] = [{ path: '/a', component: Page, meta: { title: 'A' }, beforeEnter: guard }]
     const router = hydrated(routes, '/a', { __pyreonApproved: true })
     expect(router._initialGate()).toBe(false)
@@ -64,8 +65,10 @@ describe('the browser hydrating a page the server approved', () => {
     expect(router.currentRoute().meta.title).toBe('A')
     // Components load without waiting for the browser's guards.
     expect(await router.preloadComponents('/a')).toBe(true)
+    expect(decided).toBe(false)
     expect(router._initialGate()).toBe(false)
     await later(null, 60)
+    expect(decided).toBe(true)
     expect(guard).toHaveBeenCalledTimes(1)
     expect(router._initialGate()).toBe(false)
     expect(router.currentRoute().path).toBe('/a')
