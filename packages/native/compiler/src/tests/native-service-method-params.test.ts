@@ -26,6 +26,14 @@ export function Paywall() {
 `
 
 describe('pay.connect(() => ({ purchase, restore })) builds the runtime actions (#5105)', () => {
+  it('a block body with one return builds the same as the expression body', () => {
+    const block = CONNECT.replace('pay.connect(() => ({', 'pay.connect(() => { return {').replace("}))}>Connect", "} })}>Connect")
+    for (const target of ['swift', 'kotlin'] as const) {
+      const r = transform(block, { target })
+      expect(r.warnings, target).toEqual([])
+      expect(r.code, target).toBe(transform(CONNECT, { target }).code)
+    }
+  })
   it('Swift: the labelled register closure returns PyreonPaymentActions, with no warning', () => {
     const r = transform(CONNECT, { target: 'swift' })
     expect(r.warnings).toEqual([])
