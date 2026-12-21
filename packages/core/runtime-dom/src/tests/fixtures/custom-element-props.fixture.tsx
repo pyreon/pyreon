@@ -86,3 +86,13 @@ export function TakenOver(props: { v: Signal<unknown> }) {
     </div>
   )
 }
+
+export function Locked(props: { v: Signal<unknown> }) {
+  return (
+    <div>
+      <ce-lock-frozen count={props.v()} />
+      <ce-lock-sealed count={props.v()} />
+      <ce-lock-data count={props.v()} />
+    </div>
+  )
+}

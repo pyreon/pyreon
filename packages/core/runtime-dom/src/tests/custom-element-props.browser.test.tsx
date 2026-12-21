@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   AttrOnly,
   Late,
+  Locked,
   OwnAccessor,
   PropOnly,
   Sequence,
@@ -416,5 +417,37 @@ describe('custom elements in real Chromium, compiled and through h() (#5216)', (
       }
     }
     expect(writes).toEqual({ 'ce-to-acc-n': [5, 5], 'ce-to-acc-c': [5, 5] })
+  })
+
+  it('after an object write, a frozen or sealed element or a non-configurable property keeps ours: no throw (both paths)', () => {
+    const first = { o: 1 }
+    const v = signal<unknown>(first)
+    const tags = ['ce-lock-frozen', 'ce-lock-sealed', 'ce-lock-data']
+    const roots = [
+      render(h(Locked, { v })),
+      render(h('div', null, ...tags.map((t) => h(t, { count: () => v() })))),
+    ]
+    for (const root of roots) {
+      Object.freeze(root.querySelector('ce-lock-frozen'))
+      Object.seal(root.querySelector('ce-lock-sealed'))
+      const data = root.querySelector<Rec>('ce-lock-data')!
+      Object.defineProperty(data, 'count', {
+        value: data.count,
+        writable: true,
+        configurable: false,
+      })
+    }
+    expect(() => v.set(5)).not.toThrow()
+    for (const root of roots) {
+      const frozen = root.querySelector<Rec>('ce-lock-frozen')!
+      expect(frozen.count).toBe(first)
+      expect(frozen.getAttribute('count')).toBe('5')
+      for (const t of ['ce-lock-sealed', 'ce-lock-data']) {
+        const el = root.querySelector<Rec>(t)!
+        expect(Object.hasOwn(el, 'count')).toBe(true)
+        expect(el.count).toBe(5)
+        expect(el.hasAttribute('count')).toBe(false)
+      }
+    }
   })
 })

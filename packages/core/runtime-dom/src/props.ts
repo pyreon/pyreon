@@ -1404,7 +1404,9 @@ function setStaticProp(el: Element, key: string, value: unknown): void {
  * name the element did not have. `_ceExpandos` records the value written and
  * the element's prototype at that moment. The property is deleted only when
  * BOTH hold: the prototype is unchanged or the new one has the key, AND the
- * own property is still a data property holding exactly the value written.
+ * own property is still a CONFIGURABLE data property holding exactly the
+ * value written (a frozen or sealed element, or a property redefined
+ * non-configurable, cannot lose it: deleting would throw).
  * Anything else (a value assigned by hand, an accessor defined on the element,
  * a class field) is the element's own: the entry is forgotten and the value
  * assigned. A primitive that deletes ours goes to the attribute. An upgrade
@@ -1424,10 +1426,8 @@ function setCustomElementProp(el: Element, key: string, value: unknown): boolean
   if (mine) {
     owned?.delete(key)
     const proto: object = Object.getPrototypeOf(el)
-    if (
-      (mine[1] === proto || key in proto) &&
-      Object.getOwnPropertyDescriptor(el, key)?.value === mine[0]
-    ) {
+    const own = Object.getOwnPropertyDescriptor(el, key)
+    if ((mine[1] === proto || key in proto) && own?.configurable && own.value === mine[0]) {
       delete record[key]
     }
   }

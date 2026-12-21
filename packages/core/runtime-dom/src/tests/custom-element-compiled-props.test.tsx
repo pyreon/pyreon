@@ -601,6 +601,43 @@ describe('a custom element gets the same property-or-attribute rule compiled and
     },
   )
 
+  // Our own property still holds our object, but it can no longer be deleted
+  // (deleting would throw). It is kept, and the write is an assignment, or the
+  // attribute when the property is read-only (as main's `key in el` catch does).
+  // A frozen element is covered in Chromium only: happy-dom keeps its own state
+  // on the element, so a frozen happy-dom element cannot take an attribute.
+  const LOCKED: Record<string, [lock: (el: Rec & HTMLElement) => void, assigned: boolean]> = {
+    'a sealed element': [(el) => Object.seal(el), true],
+    'a non-configurable data property holding our object': [
+      (el) =>
+        Object.defineProperty(el, 'count', {
+          value: el.count,
+          writable: true,
+          configurable: false,
+        }),
+      true,
+    ],
+  }
+
+  it.each(Object.entries(LOCKED))(
+    'after an object write, %s keeps our property: no throw',
+    (_label, [lock, assigned]) => {
+      const t = tag('locked')
+      const first = { o: 1 }
+      const v = signal<unknown>(first)
+      const els = both(t, `function App() { return <div><${t} count={v()} /></div> }`, { v }, () =>
+        h('div', null, h(t, { count: () => v() })),
+      )
+      for (const el of els) lock(el)
+      expect(() => v.set(5)).not.toThrow()
+      for (const el of els) {
+        expect(Object.hasOwn(el, 'count')).toBe(true)
+        expect(el.count).toBe(assigned ? 5 : first)
+        expect(el.getAttribute('count')).toBe(assigned ? null : '5')
+      }
+    },
+  )
+
   it('accepted: an attribute-only element defined after an object write keeps that name as a property', () => {
     const t = tag('late-attr')
     const v = signal<unknown>({ o: 1 })
