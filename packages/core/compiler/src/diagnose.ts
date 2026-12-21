@@ -2911,6 +2911,26 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
     }),
   },
   {
+    // #5146: on the client, steps (guards, middleware, loaders, afterEach) that
+    // push() each other synchronously are stopped 11 step calls deep.
+    pattern: /\[Pyreon\] (?:Navigation to "([^"\n]*)" stopped: guards or afterEach hooks kept starting navigations from one another|navigation loop stopped)/,
+    diagnose: (m) => ({
+      cause: `The navigation${m[1] && m[1] !== '${}' ? ` to ${m[1]}` : ''} was stopped: guards, middleware, loaders or afterEach hooks called push() or replace() while they ran, and each of those navigations started another, 11 steps deep. The push() that started it rejects and the router stays on its last committed route.`,
+      fix: 'Return the target path from the guard, middleware or loader instead of calling push() or replace() inside it, and make sure the navigations reach a route whose own guards let it stay. An afterEach hook must not navigate back to where it came from.',
+      fixCode: "router.beforeEach((to) => (to.path !== '/login' && !signedIn() ? '/login' : true))",
+    }),
+  },
+  {
+    // #5146: development-only warning; an async chain of navigations (a push
+    // after an await, or the app's own) started 500 times without a commit.
+    pattern: /\[Pyreon\] 500 navigations started without one committing/,
+    diagnose: () => ({
+      cause: 'Navigations kept starting one another (through an await in a guard, middleware or loader, or from input bound to the URL) and 500 of them started without one committing. The router does not stop these; it warns once per chain, in development only.',
+      fix: 'If a guard, middleware or loader keeps navigating, return a redirect from it instead of calling push(), or stop the cycle. If a slider or text input is bound to the URL, debounce the URL writes or use @pyreon/url-state.',
+      fixCode: "import { useUrlState } from '@pyreon/url-state'\nconst q = useUrlState('q', '', { debounceMs: 200 })",
+    }),
+  },
+  {
     // `runServerLoaders(router, path, request, { from })` after an await: the
     // initial navigation already started with the START route.
     pattern: /A `from` was passed after the initial navigation had started/,

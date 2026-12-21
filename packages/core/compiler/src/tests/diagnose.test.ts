@@ -839,3 +839,34 @@ describe('diagnoseError — router redirect cap (#5112)', () => {
     expect(diagnoseError('[Pyreon Router] Navigation to "/a" was cancelled')).toBeNull()
   })
 })
+
+// #5146: the client's step-loop stop (dev and production) and the dev-only
+// warning for an async chain that never commits.
+describe('diagnoseError — client navigation loops (#5146)', () => {
+  it('explains the dev step-loop message, naming the target', () => {
+    const d = diagnoseError(
+      '[Pyreon] Navigation to "/next" stopped: guards or afterEach hooks kept starting navigations from one another (/a → /b → /a). Steps that ran: nextPage (/next). A guard, middleware, loader or afterEach that calls push() or replace() should return the path instead, and the navigations must reach a route that stays. See https://pyreon.dev/docs/router#redirect-loops',
+    )
+    expect(d?.cause).toContain('to /next')
+    expect(d?.cause).toContain('11 steps deep')
+    expect(d?.fixCode).toContain("'/login'")
+  })
+
+  it('explains the production step-loop message', () => {
+    const d = diagnoseError('[Pyreon] navigation loop stopped: https://pyreon.dev/docs/router#redirect-loops')
+    expect(d?.cause).toContain('was stopped:')
+    expect(d?.cause).not.toContain(' to ')
+  })
+
+  it('explains the dev-only async-chain warning', () => {
+    const d = diagnoseError(
+      '[Pyreon] 500 navigations started without one committing (last: /s?q=1 → /s?q=2). If a guard, middleware or loader keeps navigating, return a redirect from it or stop the cycle. If a slider or text input is bound to the URL, debounce it or use @pyreon/url-state. See https://pyreon.dev/docs/router#redirect-loops',
+    )
+    expect(d?.cause).toContain('does not stop these')
+    expect(d?.fixCode).toContain('debounceMs')
+  })
+
+  it('leaves an unrelated navigation message alone', () => {
+    expect(diagnoseError('[Pyreon] Navigation to "/a" was cancelled by a guard')).toBeNull()
+  })
+})

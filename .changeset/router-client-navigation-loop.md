@@ -1,5 +1,6 @@
 ---
 '@pyreon/router': patch
+'@pyreon/compiler': patch
 ---
 
 Guards that start each other's navigation with `push()` / `replace()` synchronously are now stopped in the browser too (#5146). Before, only returned redirects were capped there, so two guards pushing each other locked the tab.
@@ -11,3 +12,5 @@ What is not stopped:
 - **A loop where every hop commits** is neither stopped nor warned about, as before.
 
 Clicking a link again while its page loads restarts the navigation, as before. Returned redirects keep their cap of 10.
+
+`pyreon doctor diagnose` and the MCP `diagnose` tool explain the stopped step loop (development and production text) and the development warning.
