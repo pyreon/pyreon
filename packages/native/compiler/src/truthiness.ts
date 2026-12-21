@@ -79,6 +79,7 @@ function literalTruth(e: ExprIR, ctx: InferenceCtx): boolean | undefined {
     if (v === null) return false
     if (typeof v === 'number') return v !== 0 && !Number.isNaN(v)
     if (typeof v === 'string') return v !== ''
+
     return v
   }
   if (e.kind === 'template' && e.exprs.length === 0) return e.quasis.join('') !== ''

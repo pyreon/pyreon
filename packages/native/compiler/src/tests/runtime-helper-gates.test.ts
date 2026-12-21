@@ -25,6 +25,7 @@ function declared(dir: string, ext: string, pattern: RegExp): Set<string> {
     if (!f.endsWith(ext) || PLUGIN_OWNED.test(f)) continue
     for (const m of readFileSync(join(dir, f), 'utf8').matchAll(pattern)) out.add(m[1]!)
   }
+
   return out
 }
 
@@ -32,7 +33,7 @@ function declared(dir: string, ext: string, pattern: RegExp): Set<string> {
 function sources(dir: string): string[] {
   if (!existsSync(dir)) return []
   return readdirSync(dir, { recursive: true, encoding: 'utf8' })
-    .filter((f) => f.endsWith('.ts') && !f.includes('tests/') && !/\.test\.ts$/.test(f))
+    .filter((f) => f.endsWith('.ts') && !f.includes('tests/') && !f.endsWith('.test.ts'))
     .map((f) => join(dir, f))
 }
 
@@ -51,6 +52,7 @@ function emitterNames(): Set<string> {
   }
   const out = new Set<string>()
   for (const f of files) for (const m of readFileSync(f, 'utf8').matchAll(/\b(pyreon[A-Z]\w*)\b/g)) out.add(m[1]!)
+
   return out
 }
 
@@ -58,9 +60,11 @@ const emitted = emitterNames()
 // Top-level declarations only (column 0): a method of a runtime type is not a free function.
 const swiftHelpers = [...declared(SWIFT_RUNTIME, '.swift', /^public func (pyreon[A-Z]\w*)/gm)].filter((n) => emitted.has(n))
 const kotlinHelpers = [...declared(KOTLIN_RUNTIME, '.kt', /^(?:inline )?fun (?:<[^>]+> )?(pyreon[A-Z]\w*)/gm)].filter((n) => emitted.has(n))
+
 const helperTable = new Set(
   [...readFileSync(join(SRC, 'validate.ts'), 'utf8').matchAll(/\{ name: '(\w+)', file: '\w+\.swift' \}/g)].map((m) => m[1]!),
 )
+
 // The stubs gate links the real `PyreonCollections.swift` beside the stubs (`swiftCollectionsRuntime`).
 const swiftStubs = readFileSync(join(SRC, 'swift-stubs.ts'), 'utf8') + readFileSync(join(SWIFT_RUNTIME, 'PyreonCollections.swift'), 'utf8')
 const declares = (text: string, kw: string, n: string): boolean => new RegExp(`\\b${kw} (?:<[^>]+> )?${n}[(<]`).test(text)
