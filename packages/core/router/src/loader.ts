@@ -133,6 +133,7 @@ export async function prefetchChain(
   const ac = new AbortController()
   // The not-found state holds the page on screen's path only (#5261). The
   // server recipe prefetches the router's own URL, so it is written there.
+  // pyreon-lint-disable-next-line pyreon/prefer-use-is-active -- the router's own state: exact path identity, not route matching
   const onScreen = (): boolean => route.path === router.currentRoute().path
   await Promise.all(
     route.matched
