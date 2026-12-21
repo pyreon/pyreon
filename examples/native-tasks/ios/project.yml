@@ -47,6 +47,8 @@ targets:
       - path: ../../../packages/fundamentals/storage/native/swift
       - path: ../../../packages/fundamentals/auth/native/swift
       - path: ../../../packages/fundamentals/hooks/native/swift
+      # <WebView> (and Flow/Code/RichText webviews): @pyreon/primitives' use-gated WKWebView host.
+      - path: ../../../packages/core/primitives/native/swift-webview
       # Added with the ToolkitScreen — the Swift mirror of the Gradle srcDir
       # additions. Both are needed: the stub gate models these types, the real
       # build needs their co-source compiled in.

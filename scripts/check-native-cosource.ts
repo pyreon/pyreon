@@ -75,6 +75,9 @@ interface CoSourcePkg {
   // capability, so a file here verified by nothing is the same hole as one in
   // `native/kotlin`.
   kotlinOptInDirs?: string[]
+  // Use-gated Swift dirs (`pyreon.native.swiftOptIn`, absolute). `wire` compiles each into every app that uses the
+  // capability, so they are verified with the package's always-wired Swift, exactly as the Kotlin opt-ins are.
+  swiftOptInDirs?: string[]
   // Files from the base runtime or another package that the Swift sources
   // compile AGAINST (`@base/PyreonHttp.swift`, `@pyreon/storage/PyreonSecureStorage.swift`)
   // — see native-companions.ts.
@@ -126,6 +129,7 @@ function scanCoSourcePackages(): CoSourcePkg[] {
             kotlinServices?: Record<string, string[]>
             kotlinSdkOnly?: string[]
             kotlinOptIn?: { dir: string }[]
+            swiftOptIn?: { dir: string }[]
             swiftCompileWith?: string[]
           }
         }
@@ -153,6 +157,7 @@ function scanCoSourcePackages(): CoSourcePkg[] {
         ...(native.kotlinServices ? { kotlinServices: native.kotlinServices } : {}),
         ...(native.kotlinSdkOnly ? { kotlinSdkOnly: native.kotlinSdkOnly } : {}),
         ...(native.kotlinOptIn ? { kotlinOptInDirs: native.kotlinOptIn.map((o) => o.dir) } : {}),
+        ...(native.swiftOptIn ? { swiftOptInDirs: native.swiftOptIn.map((o) => join(dir, o.dir)) } : {}),
         ...(native.swiftCompileWith ? { swiftCompileWith: native.swiftCompileWith } : {}),
         dependencies: Object.keys(manifest.dependencies ?? {}),
       })
@@ -389,7 +394,8 @@ function cachedKotlin(
 
 for (const pkg of pkgs) {
   // --- Kotlin ---
-  if (pkg.kotlinDir) {
+  // A package whose Kotlin is all use-gated (`@pyreon/primitives`) has no always-wired dir and is verified all the same.
+  if (pkg.kotlinDir || (pkg.kotlinOptInDirs?.length ?? 0) > 0) {
     if (!kotlinc) {
       if (requireNativeValidate) {
         failures++
@@ -416,7 +422,7 @@ for (const pkg of pkgs) {
       const resolveGroupFile = (f: string): string => {
         // A file of a use-gated dir, named by its package-relative path.
         if (isOptInRef(f)) return join(pkg.dir, f)
-        if (!isCompanionRef(f)) return join(pkg.kotlinDir!, 'com', 'pyreon', 'runtime', f)
+        if (!isCompanionRef(f)) return join(pkg.kotlinDir ?? join(pkg.dir, 'native', 'kotlin'), 'com', 'pyreon', 'runtime', f)
         const r = resolveCompanion(f, 'kotlin', companionCtx(pkg))
         if (r.ok) return r.path
         companionErrors.push(r.error)
@@ -430,7 +436,7 @@ for (const pkg of pkgs) {
       // exists but is declared NOWHERE is silently never verified — and a
       // hand-maintained list beside a real directory drifts by construction.
       // Every `.kt` must be in a group or in kotlinSdkOnly; neither is a pass.
-      const runtimeDir = join(pkg.kotlinDir!, 'com', 'pyreon', 'runtime')
+      const runtimeDir = pkg.kotlinDir === undefined ? undefined : join(pkg.kotlinDir, 'com', 'pyreon', 'runtime')
       const declared = new Set(
         Object.values(pkg.kotlinServices)
           .flat()
@@ -438,7 +444,7 @@ for (const pkg of pkgs) {
       )
       for (const f of pkg.kotlinSdkOnly ?? []) declared.add(f)
       const unlisted = [
-        ...filesUnder(runtimeDir, '.kt').map((f) => f.slice(runtimeDir.length + 1)),
+        ...(runtimeDir === undefined ? [] : filesUnder(runtimeDir, '.kt').map((f) => f.slice(runtimeDir.length + 1))),
         ...(pkg.kotlinOptInDirs ?? []).flatMap((d) =>
           existsSync(join(pkg.dir, d)) ? filesUnder(join(pkg.dir, d), '.kt').map((f) => f.slice(pkg.dir.length + 1)) : [],
         ),
@@ -470,7 +476,7 @@ for (const pkg of pkgs) {
           continue
         }
         // Tests whose base (minus "Test") matches a group file's base.
-        const groupBases = new Set(files.filter((f) => !isCompanionRef(f)).map((f) => f.replace(/\.kt$/, '')))
+        const groupBases = new Set(files.filter((f) => !isCompanionRef(f)).map((f) => f.replace(/^.*\//, '').replace(/\.kt$/, '')))
         const tests = ktTests.filter((t) => {
           const base = t.replace(/^.*\//, '').replace(/Test\.kt$/, '')
           return t.endsWith('Test.kt') && groupBases.has(base)
@@ -521,6 +527,10 @@ for (const pkg of pkgs) {
           if (!ok) failures++
         }
       }
+    } else if (!pkg.kotlinDir) {
+      // Use-gated dirs are verified per group, through `--files`; there is no single dir to hand whole-dir mode.
+      failures++
+      console.error(`  ✗ ${pkg.name} [kotlin]: its Kotlin is all use-gated (kotlinOptIn) but it declares no kotlinServices groups to verify it with.`)
     } else {
       // WHOLE-DIR: a single-concept runtime (or interdependent files sharing ONE
       // stub bundle — PyreonForm + PyreonFieldArray). `--service` (from the
@@ -574,13 +584,13 @@ for (const pkg of pkgs) {
   }
 
   // --- Swift ---
-  if (pkg.swiftDir) {
+  if (pkg.swiftDir || (pkg.swiftOptInDirs?.length ?? 0) > 0) {
     if (!swiftFullSdk) {
       console.log(
         `  ${pkg.name} [swift]: SKIPPED — full Swift SDK (SwiftUI/Observation) absent here; the macOS \`validate-swift-typecheck\` job runs this script with the real SDK`,
       )
     } else {
-      const ownFiles = filesUnder(pkg.swiftDir, '.swift')
+      const ownFiles = [pkg.swiftDir, ...(pkg.swiftOptInDirs ?? [])].flatMap((d) => (d === undefined ? [] : filesUnder(d, '.swift')))
       const companions = (pkg.swiftCompileWith ?? []).map((ref) => resolveCompanion(ref, 'swift', companionCtx(pkg)))
       const companionErrors = companions.flatMap((r) => (r.ok ? [] : [r.error]))
       const companionFiles = companions.flatMap((r) => (r.ok ? [r.path] : []))

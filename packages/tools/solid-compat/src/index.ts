@@ -56,7 +56,12 @@ import {
 } from '@pyreon/reactivity'
 import { _hasSubscribers } from '@pyreon/reactivity/internal'
 import { hydrateRoot, mount as pyreonMount } from '@pyreon/runtime-dom'
-import { getCurrentCtx, getHookIndex, toCompatComponent } from './jsx-runtime'
+import {
+  getCurrentCtx,
+  getHookIndex,
+  registerRenderCleanup,
+  toCompatComponent,
+} from './jsx-runtime'
 import { _STORE_SIGNAL_CACHE } from './store-signal-cache'
 
 // Dev-mode counter sink — see packages/internals/perf-harness for contract.
@@ -356,7 +361,8 @@ export function on<S extends (() => unknown) | AccessorArray, V>(
         prevInput = input
         return prevValue
       }
-      prevValue = fn(input, undefined, undefined)
+      // Untracked like every later call: Solid's `on` tracks only `deps`.
+      prevValue = runUntracked(() => fn(input, undefined, undefined))
       prevInput = input
       return prevValue
     }
@@ -418,11 +424,7 @@ export function onCleanup(fn: () => void): void {
   }
   const ctx = getCurrentCtx()
   if (ctx) {
-    const idx = getHookIndex()
-    if (idx >= ctx.hooks.length) {
-      ctx.hooks[idx] = true
-      ctx.unmountCallbacks.push(fn)
-    }
+    registerRenderCleanup(ctx, fn)
     return
   }
 

@@ -26,18 +26,42 @@ const splitClasses = (classes: string): string[] => {
   return cached
 }
 
-/** Adds space-separated CSS classes to an element. */
-export const addClasses = (el: HTMLElement, classes: string | undefined) => {
-  if (!classes) return
-  const list = splitClasses(classes)
-  if (list.length > 0) el.classList.add(...list)
+/**
+ * The two owners of an element's class, recorded while kinetic keeps the
+ * user's reactive `class` / `style` live on it (`decoratedProps`, #5197):
+ * `user` is the user's class tokens now, `kin` the tokens kinetic has added
+ * and not removed. A token either side still holds stays on the element.
+ * Keyed weakly and deleted when the tracker stops. (Style needs no record: the
+ * tracker leaves alone a property whose value is no longer the user's.)
+ */
+export interface Layers {
+  readonly user: Set<string>
+  readonly kin: Set<string>
+}
+export const layers = new WeakMap<HTMLElement, Layers>()
+
+const classOp = (el: HTMLElement, classes: string | undefined, add?: 1) => {
+  const layer = layers.get(el)
+  for (const token of classes ? splitClasses(classes) : []) {
+    if (add) {
+      el.classList.add(token)
+      layer?.kin.add(token)
+    } else {
+      layer?.kin.delete(token)
+      if (!layer?.user.has(token)) el.classList.remove(token)
+    }
+  }
 }
 
-/** Removes space-separated CSS classes from an element. */
-export const removeClasses = (el: HTMLElement, classes: string | undefined) => {
-  if (!classes) return
-  const list = splitClasses(classes)
-  if (list.length > 0) el.classList.remove(...list)
+/** Adds space-separated CSS classes to an element. */
+export const addClasses = (el: HTMLElement, classes: string | undefined) => classOp(el, classes, 1)
+
+/** Removes space-separated CSS classes from an element, keeping a token the user's live class still has. */
+export const removeClasses = (el: HTMLElement, classes: string | undefined) => classOp(el, classes)
+
+/** Writes kinetic's style onto an element. */
+export const assignStyle = (el: HTMLElement, style: CSSProperties | undefined) => {
+  if (style) Object.assign(el.style, style)
 }
 
 /**
@@ -173,7 +197,7 @@ export const mergeStyles = (
 }
 
 /** `{ opacity: 0, '--i': 2 }` → `opacity: 0; --i: 2`, with the renderer's rules. */
-const styleText = (style: CSSProperties): string =>
+export const styleText = (style: CSSProperties): string =>
   Object.entries(style)
     .filter(([, value]) => value != null && value !== '')
     .map(([key, value]) => `${key.startsWith('--') ? key : toKebabCase(key)}: ${normalizeStyleValue(key, value)}`)

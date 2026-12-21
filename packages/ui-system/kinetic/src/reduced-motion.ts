@@ -1,5 +1,5 @@
 import type { ClassTransitionProps, StyleTransitionProps } from './types'
-import { addClasses, removeClasses } from './utils'
+import { addClasses, assignStyle, removeClasses } from './utils'
 
 /**
  * Puts `el` straight into the END state of an enter or leave, with no
@@ -33,7 +33,7 @@ export const applyReducedMotionEnd = (
     removeClasses(el, config.enter)
     removeClasses(el, config.enterFrom)
     addClasses(el, config.enterTo)
-    if (config.enterToStyle) Object.assign(el.style, config.enterToStyle)
+    assignStyle(el, config.enterToStyle)
   } else if (stage === 'leaving') {
     removeClasses(el, config.enter)
     removeClasses(el, config.enterFrom)
@@ -41,6 +41,6 @@ export const applyReducedMotionEnd = (
     removeClasses(el, config.leave)
     removeClasses(el, config.leaveFrom)
     addClasses(el, config.leaveTo)
-    if (config.leaveToStyle) Object.assign(el.style, config.leaveToStyle)
+    assignStyle(el, config.leaveToStyle)
   }
 }

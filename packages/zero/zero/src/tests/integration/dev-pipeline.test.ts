@@ -147,6 +147,38 @@ describe("zero dev runs the production request pipeline", { timeout: DEV_SERVER_
 		expect([mine.headers.get("cache-control"), mine.headers.get("x-pyreon-per-visitor")]).toEqual(["private", "locals"]);
 	});
 
+	it("a page an <ErrorBoundary> showed its fallback in answers no-store in dev as in production (#5185)", async () => {
+		const res = await devFetch(`${baseUrl}/degraded`, "page with a boundary fallback", {
+			observe: state,
+			headers: { accept: "text/html" },
+		});
+		expect(res.status).toBe(200);
+		expect(await res.text()).toContain('<p id="fb">fallback</p>');
+		expect([res.headers.get("cache-control"), res.headers.get("x-pyreon-per-visitor")]).toEqual(["no-store", null]);
+		// A page with no failure keeps the entry middleware's caching.
+		const fine = await devFetch(`${baseUrl}/`, "page with no failure", { observe: state, headers: { accept: "text/html" } });
+		await fine.text();
+		expect(fine.headers.get("cache-control")).toBe("public, s-maxage=60");
+	});
+
+	it("a route's error page answers 500 in dev, and a page with none still gets the error overlay (#5185)", async () => {
+		const res = await devFetch(`${baseUrl}/route-error`, "page with a route error page", {
+			observe: state,
+			headers: { accept: "text/html" },
+		});
+		expect(res.status).toBe(500);
+		const html = await res.text();
+		expect(html).toContain('<p id="route-error">route error page: route page failed</p>');
+		const crash = await devFetch(`${baseUrl}/crash`, "page with no error page", {
+			observe: state,
+			headers: { accept: "text/html" },
+		});
+		expect(crash.status).toBe(500);
+		const overlay = await crash.text();
+		expect(overlay).toContain("crash page failed");
+		expect(overlay).not.toContain('id="route-error"');
+	});
+
 	it("middleware and the page render are one request: a handler middleware registered hears the page's errors (#5135)", async () => {
 		const heard = ((globalThis as Record<string, unknown>).__PYREON_TEST_DEV_ERRORS__ ??= []) as string[];
 		const res = await devFetch(`${baseUrl}/report`, "page reporting an error", {

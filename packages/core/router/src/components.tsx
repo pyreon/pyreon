@@ -3,7 +3,6 @@ import { isStaleChunk, loadWithRetry } from './stale-chunk'
 import {
   createRef,
   cx,
-  ErrorBoundary,
   h,
   mergeProps,
   nativeCompat,
@@ -13,6 +12,7 @@ import {
   splitProps,
   useContext,
 } from '@pyreon/core'
+import { _readServerFallback, createErrorBoundary } from '@pyreon/core/internal'
 import { computed, isClient, signal } from '@pyreon/reactivity'
 import { announceRouteChange } from './announcer'
 import { createLoaderDataCell, LoaderDataContext, type LoaderDataCell, prefetchChain } from './loader'
@@ -855,7 +855,7 @@ function renderWithLoader(
 
   // If route has an error component, wrap rendering in error boundary
   if (record.errorComponent) {
-    return h(ErrorBoundary, {
+    return h(RouteErrorBoundary, {
       fallback: (error: unknown, reset: () => void) => {
         // The page stays mounted across a query-only navigation, so the
         // boundary must be told to recover: RouterView remounts it on the
@@ -881,6 +881,13 @@ function renderWithLoader(
 
   return renderLoaderContent(router, record, Comp, routeProps, state)
 }
+
+/**
+ * A route's `errorComponent` boundary: an `<ErrorBoundary>` whose fallback is
+ * the route's error page, so a server answer showing it is a 500 (string mode,
+ * and stream mode while the headers are unsent), as when nothing caught it.
+ */
+const RouteErrorBoundary = /* @__PURE__ */ createErrorBoundary({ status: 500, read: _readServerFallback })
 
 /** The error page's props: the LIVE route props (descriptors, not a spread snapshot), `error` and `reset`. */
 function withError(

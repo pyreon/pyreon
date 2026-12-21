@@ -123,7 +123,7 @@ tags.set(['a', 'b'])  // ?tags=a&tags=b
 - Expecting a malformed value in the URL to surface as an error — it does not, by design: a URL is untrusted input (hand-edited, truncated by a chat client, shared from an older build), so a value the serializer cannot read falls back to the default and dev-warns naming the param, rather than throwing out of component setup.
 - Forgetting the default value — the type is inferred from it and determines the auto-coercion strategy (number default = coerce to number, boolean default = coerce to boolean)
 - Reading useUrlState in a non-reactive scope at component setup — the signal reads the URL once; wrap in a reactive scope to track URL changes
-- Calling setUrlRouter before the router is available — SSR renders may not have a router instance yet
+- Calling setUrlRouter before the router is available — SSR renders may not have a router instance yet. On the server setUrlRouter does nothing at all (url-state reads no URL there), so a call from a component that also renders on the server keeps no request's router in memory
 - Assuming a hand-rolled router object with only `replace` honours `{ replace: false }` — it cannot, so the update is downgraded to a replace and Back will not undo it. Give it a `push(path)`; a dev warning fires once if you do not.
 - Assuming the params live in `location.search` in a hash-routed app — they do not. `@pyreon/router` defaults to `mode: "hash"`, so a registered router puts the whole route, query included, in the fragment (`#/products?page=3`) and leaves `location.search` empty. url-state follows the REGISTERED router: read the value through `useUrlState` / `getParam` rather than `new URLSearchParams(location.search)`.
 

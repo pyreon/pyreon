@@ -40,7 +40,7 @@ describe('jsx.ts — namespaced attribute names (JSXNamespacedName)', () => {
   it('a DYNAMIC namespaced attribute emits a setter under the qualified name', () => {
     const out = t('<svg><use xlink:href={u} /></svg>')
     expect(out).toContain('"xlink:href"')
-    expect(out).not.toContain('_setAttr(__root, ""')
+    expect(out).not.toMatch(/_setAttr(?:Static)?\(__root, ""/)
   })
 })
 

@@ -581,6 +581,16 @@ function changedFiles(baseRev: string, headRev: string): string[] | null {
   }
 }
 
+/** Whether `rev` names a commit in this clone. */
+function revExists(rev: string): boolean {
+  try {
+    execFileSync('git', ['rev-parse', '--verify', '--quiet', `${rev}^{commit}`], { stdio: 'ignore' })
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** The merge-base the `...` diff compares against, or null when git cannot find it. */
 function mergeBase(baseRev: string, headRev: string): string | null {
   try {
@@ -725,6 +735,19 @@ function main(): void {
   const baseRev = argRev('base') ?? `origin/${BASE_REF}`
   const headRev = argRev('head') ?? 'HEAD'
 
+  // validate-fast runs this gate with no arguments in a local clone. A clone
+  // without the base branch (no `origin` remote, a fork that never fetched
+  // it) has nothing to diff against: say so and step aside. CI never takes
+  // this path: it passes `--base` and sets `CI`, and there the gate still
+  // fails closed below.
+  if (argRev('base') === undefined && process.env['CI'] !== 'true' && !revExists(baseRev)) {
+    console.log(
+      `[check-diagnose-catalog] SKIPPED locally: ${baseRev} does not exist in this clone, so there is no base to diff against. ` +
+        `Run \`git fetch origin ${BASE_REF}\` to check; CI runs this gate on every pull request.`,
+    )
+    process.exit(0)
+  }
+
   const files = changedFiles(baseRev, headRev)
   const base = files === null ? null : mergeBase(baseRev, headRev)
   if (files === null || base === null) {
@@ -845,7 +868,7 @@ function main(): void {
       console.error(
         "If the message is not one a user can act on (an internal invariant, a debug string), add the",
       )
-      console.error("'skip-diagnose-catalog' label to bypass.")
+      console.error("'skip-diagnose-catalog' label to bypass (locally, where no label is visible: HAS_SKIP_LABEL=true).")
       console.error(
         `[check-diagnose-catalog] ERROR_PATTERNS entries: base=${result.baseCount} → head=${result.headCount}.`,
       )

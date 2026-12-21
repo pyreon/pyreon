@@ -59,6 +59,7 @@ import {
   TransitionGroup as PyreonTransitionGroup,
 } from '@pyreon/runtime-dom'
 import { getCurrentCtx, getHookIndex, toCompatComponent } from './jsx-runtime'
+import { normalizeProps, type PropsOption, resolveProps, warnInvalidProps } from './prop-options'
 
 // ─── Internal symbols ─────────────────────────────────────────────────────────
 
@@ -806,7 +807,13 @@ function _watchDispatch(
   flush: WatchOptions['flush'],
   fire: (n: unknown, o: unknown) => void,
 ): ((n: unknown, o: unknown) => void) & { cancel: () => void } {
-  if (flush === 'sync') return Object.assign(fire, { cancel: () => {} })
+  // Untracked, as Vue tracks only the source: the sync callback runs inside
+  // the watcher's effect, so a value it reads would otherwise re-run it.
+  if (flush === 'sync') {
+    return Object.assign((n: unknown, o: unknown) => runUntracked(() => fire(n, o)), {
+      cancel: () => {},
+    })
+  }
   let pending = false
   let active = true
   // A write the callback makes to its own source does not call it again (the
@@ -1326,8 +1333,13 @@ interface ComponentOptions<P extends Props = Props> {
   setup: (props: P, ctx?: SetupContext) => (() => VNodeChild) | VNodeChild
   /** Optional name for debugging. */
   name?: string
-  /** Prop definitions (not validated at runtime, used for type documentation). */
-  props?: Record<string, unknown>
+  /**
+   * Prop declarations, as Vue's `props` option: an array of names, or an
+   * object of types / `{ type, required, default, validator }`. Declared
+   * names are excluded from `attrs`; `default` and Boolean casting apply;
+   * `required`, `type` and `validator` warn in development.
+   */
+  props?: PropsOption
 }
 
 /**
@@ -1352,6 +1364,20 @@ function splitVueAttrs(
 }
 
 /**
+ * The per-instance store for resolved prop defaults: a hook slot, so a
+ * default factory's object survives re-renders (vue-compat re-runs the
+ * component function on each). Outside a render context, a fresh store.
+ */
+function instanceDefaults(): Map<string, unknown> {
+  const ctx = getCurrentCtx()
+  if (!ctx) return new Map()
+  const idx = getHookIndex()
+  if (idx >= ctx.hooks.length) ctx.hooks[idx] = new Map<string, unknown>()
+
+  return ctx.hooks[idx] as Map<string, unknown>
+}
+
+/**
  * Defines a component using Vue 3 Composition API style.
  * Only supports the `setup()` function — Options API is not supported.
  */
@@ -1361,8 +1387,17 @@ export function defineComponent<P extends Props = Props>(
   if (typeof options === 'function') {
     return options as ComponentFn<P>
   }
-  const declaredProps = options.props ? Object.keys(options.props) : undefined
-  const comp = (props: P) => {
+  const normalized = options.props ? normalizeProps(options.props) : undefined
+  const declaredProps = normalized?.names
+  const comp = (rawProps: P) => {
+    const props = (
+      normalized?.resolves
+        ? resolveProps(rawProps as Record<string, unknown>, normalized, instanceDefaults())
+        : rawProps
+    ) as P
+    if (process.env.NODE_ENV !== 'production' && normalized) {
+      warnInvalidProps(props as Record<string, unknown>, normalized, options.name ?? '')
+    }
     // Extract children from props for slots
     const children = (props as Record<string, unknown>).children as VNodeChild | undefined
     // Publish the declared-prop names on the active render context so the
@@ -2391,6 +2426,7 @@ export const version = '3.5.0-pyreon'
 // ─── Type exports ────────────────────────────────────────────────────────────
 
 export type { ComponentFn as Component } from '@pyreon/core'
+export type { PropConstructor, PropOptions, PropsOption, PropTypeOption } from './prop-options'
 export type { VNodeChild as VNode } from '@pyreon/core'
 
 /** Vue-compatible PropType — a callable that returns T. */

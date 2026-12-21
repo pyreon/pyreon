@@ -94,7 +94,7 @@ export const COMPILED_MISMATCH_CASES: CompiledMismatchCase[] = [
   {
     name: "second `<For>` row (plan replay)",
     source: "const rows = signal([{ id: 1, n: 'a' }, { id: 2, n: 'b' }])\nexport const App = () => h('ul', null, h(For, { each: rows, by: (r) => r.id }, (r) => <li>Row {r.n}</li>))",
-    compiled: "const rows = signal([{ id: 1, n: \"a\" }, { id: 2, n: \"b\" }]);\nconst App = () => h(\"ul\", null, h(For, { each: rows, by: (r) => r.id }, (r) => _tpl(\"<li></li>\", (__root) => {\n  _setChild(__root, _fuse(\"Row \", r.n));\n  return null;\n})));\n",
+    compiled: "const rows = signal([{ id: 1, n: \"a\" }, { id: 2, n: \"b\" }]);\nconst App = () => h(\"ul\", null, h(For, { each: rows, by: (r) => r.id }, (r) => _tpl(\"<li></li>\", (__root) => {\n  const __d0 = _setChild(__root, _fuse(\"Row \", r.n));\n  return __d0;\n})));\n",
     match: "<ul><!--pyreon-for--><li>Row a</li><li>Row b</li><!--/pyreon-for:1 2--></ul>",
     server: "<ul><!--pyreon-for--><li>Row a</li><li>Row x</li><!--/pyreon-for:1 2--></ul>",
     reports: [{ type: "text", expected: "Row b", actual: "Row x", path: "root > ul > li > text" }],

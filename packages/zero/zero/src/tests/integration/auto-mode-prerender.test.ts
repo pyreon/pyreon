@@ -163,4 +163,21 @@ describe('hybrid prerender follows the resolved per-route mode', () => {
     expect(prerendered('/posts')).toBe(NOT_PRERENDERED)
     expect(ssgManifest()).toEqual(['/ruled'])
   }, 180_000)
+
+  it('a page an <ErrorBoundary> showed its fallback in is not prerendered; the build records why (#5185)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await buildFixture({ mode: 'ssr', routeRules: { '/degraded': { renderMode: 'ssg' }, '/ruled': { renderMode: 'ssg' } } })
+
+    // Before boundaries worked on the server the throw failed this path; a
+    // fallback page must not be written in its place.
+    expect(prerendered('/degraded')).toBe(NOT_PRERENDERED)
+    expect(prerendered('/ruled')).toContain('RULE_DECLARED_SSG')
+    expect(ssgManifest()).toEqual(['/ruled'])
+    const errorsFile = [join(DIST, 'client', '_pyreon-ssg-errors.json'), join(DIST, '_pyreon-ssg-errors.json')].find((f) => existsSync(f))
+    expect(errorsFile).toBeDefined()
+    const errors = readFileSync(errorsFile as string, 'utf-8')
+    expect(errors).toContain('/degraded')
+    expect(errors).toContain('rendered its fallback')
+  }, 180_000)
 })

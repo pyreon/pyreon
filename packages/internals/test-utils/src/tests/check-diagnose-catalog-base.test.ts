@@ -1,9 +1,10 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { CATALOG_FILE, CATALOG_MARKER } from '../../../../../scripts/check-diagnose-catalog'
+import { ciComplementGates } from '../../../../../scripts/gate-wiring'
 
 /**
  * The gate run for real, in a throwaway git repo, against the one input the
@@ -119,5 +120,62 @@ describe('check-diagnose-catalog measures growth from the merge-base', () => {
     const r = runGate(s.root)
     expect(r.out).toContain('base=2 → head=2')
     expect(r.status).toBe(1)
+  })
+})
+
+// validate-fast runs the gate with no arguments, so a local clone without
+// origin/main must step aside with a line, while CI (`CI=true`, and `--base`
+// from the job) still refuses to pass a diff it could not compute.
+describe('check-diagnose-catalog without origin/main', () => {
+  function noOrigin() {
+    const s = scenario(false)
+    s.git('checkout', '-q', 'pr')
+    s.git('update-ref', '-d', 'refs/remotes/origin/main')
+
+    return s
+  }
+  const run = (root: string, extra: Record<string, string>, args: string[] = []) => {
+    const r = spawnSync('bun', [SCRIPT, ...args], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, BASE_REF: 'main', HEAD_REF: 'pr', HAS_SKIP_LABEL: 'false', CI: '', ...extra },
+    })
+
+    return { status: r.status, out: `${r.stdout}${r.stderr}` }
+  }
+
+  it('skips locally with a clear line', () => {
+    const r = run(noOrigin().root, {})
+    expect(r.status).toBe(0)
+    expect(r.out).toContain('SKIPPED locally: origin/main does not exist in this clone')
+  })
+
+  it('still fails closed in CI', () => {
+    const r = run(noOrigin().root, { CI: 'true' })
+    expect(r.status).toBe(1)
+    expect(r.out).toContain('REFUSING to pass')
+  })
+
+  it('still fails closed for an explicit --base that does not exist', () => {
+    const r = run(noOrigin().root, {}, ['--base=origin/main'])
+    expect(r.status).toBe(1)
+    expect(r.out).toContain('REFUSING to pass')
+  })
+})
+
+// The gate runs in validate-fast (before the push), and the `Diagnose Catalog`
+// job keeps running it in CI, so `--ci-complement` must not run it twice.
+describe('check-diagnose-catalog wiring', () => {
+  const ROOT = resolve(import.meta.dirname, '..', '..', '..', '..', '..')
+  const CMD = 'bun scripts/check-diagnose-catalog.ts'
+
+  it('is a validate-fast gate', () => {
+    const src = readFileSync(join(ROOT, 'scripts', 'validate-fast.ts'), 'utf8')
+    expect(src).toContain(`{ name: 'check-diagnose-catalog', cmd: '${CMD}' }`)
+  })
+
+  it('is still run by a workflow, so the CI complement leaves it out', () => {
+    const complement = ciComplementGates([{ name: 'check-diagnose-catalog', cmd: CMD }], join(ROOT, '.github', 'workflows'))
+    expect(complement).toEqual([])
   })
 })

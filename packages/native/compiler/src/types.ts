@@ -470,7 +470,7 @@ export type StatementIR =
        * `listOf()`. The annotation is the only place that element type exists.
        */
       declaredType?: TypeIR
-      /** an ARRAY-literal local later mutated via push/pop/shift/unshift/splice — Kotlin must emit mutableListOf */
+      /** an ARRAY-literal local later changed in place (any array mutator: push, reverse, sort, …) — Kotlin must emit mutableListOf */
       methodMutated?: boolean | undefined
     }
   /**
