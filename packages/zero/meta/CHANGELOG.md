@@ -1,5 +1,43 @@
 # @pyreon/meta
 
+## 0.58.0
+
+### Patch Changes
+
+- Updated dependencies [[`63148ad`](https://github.com/pyreon/pyreon/commit/63148ad3308c847ff7796d8d093c32b481277b0f), [`df19b4b`](https://github.com/pyreon/pyreon/commit/df19b4bb2ec7ed2af59628739968ab9934f9f3d3), [`1efad13`](https://github.com/pyreon/pyreon/commit/1efad134d7c97107c868bcf542252620025294a3), [`fed23e9`](https://github.com/pyreon/pyreon/commit/fed23e95dc5bd61cfd691d14dd3bc975952b090a), [`9c521f4`](https://github.com/pyreon/pyreon/commit/9c521f401e478da69e20f4eefa5488cf0ec95c9f), [`df19b4b`](https://github.com/pyreon/pyreon/commit/df19b4bb2ec7ed2af59628739968ab9934f9f3d3)]:
+  - @pyreon/charts@0.58.0
+  - @pyreon/feature@0.58.0
+  - @pyreon/query@0.58.0
+  - @pyreon/store@0.58.0
+  - @pyreon/reactivity@0.58.0
+  - @pyreon/virtual@0.58.0
+  - @pyreon/kinetic@0.58.0
+  - @pyreon/code@0.58.0
+  - @pyreon/dnd@0.58.0
+  - @pyreon/flow@0.58.0
+  - @pyreon/form@0.58.0
+  - @pyreon/hooks@0.58.0
+  - @pyreon/hotkeys@0.58.0
+  - @pyreon/i18n@0.58.0
+  - @pyreon/machine@0.58.0
+  - @pyreon/permissions@0.58.0
+  - @pyreon/rx@0.58.0
+  - @pyreon/state-tree@0.58.0
+  - @pyreon/storage@0.58.0
+  - @pyreon/table@0.58.0
+  - @pyreon/toast@0.58.0
+  - @pyreon/url-state@0.58.0
+  - @pyreon/validation@0.58.0
+  - @pyreon/attrs@0.58.0
+  - @pyreon/coolgrid@0.58.0
+  - @pyreon/elements@0.58.0
+  - @pyreon/kinetic-presets@0.58.0
+  - @pyreon/rocketstyle@0.58.0
+  - @pyreon/styler@0.58.0
+  - @pyreon/ui-core@0.58.0
+  - @pyreon/unistyle@0.58.0
+  - @pyreon/document@0.58.0
+
 ## 0.57.0
 
 ### Patch Changes

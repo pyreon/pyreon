@@ -1,5 +1,5 @@
 /// <reference lib="esnext.temporal" />
-import { type Api, ZONE } from './common'
+import { type Api, type ObjApi, ZONE } from './common'
 
 export function temporalApi(): Api {
   const T = (globalThis as unknown as { Temporal: typeof Temporal }).Temporal
@@ -29,8 +29,25 @@ export function temporalApi(): Api {
 
       return d.year * 10_000 + d.month * 100 + d.day
     },
-    toWall: (t) => T.Instant.fromEpochMilliseconds(t).toZonedDateTimeISO(ZONE).toPlainDateTime().toString(),
+    toWall: (t) =>
+      T.Instant.fromEpochMilliseconds(t).toZonedDateTimeISO(ZONE).toPlainDateTime().toString(),
     toInstant: (w) => T.PlainDateTime.from(w).toZonedDateTime(ZONE).epochMilliseconds,
   }
 }
 
+/** Temporal holding `PlainDate` objects between calls. */
+export function temporalObjApi(): ObjApi<Temporal.PlainDate> {
+  const T = (globalThis as unknown as { Temporal: typeof Temporal }).Temporal
+
+  return {
+    from: (s) => T.PlainDate.from(s),
+    iso: (d) => d.toString(),
+    read: (d) => d.day,
+    addDays: (d) => d.add({ days: 1 }),
+    addMonths: (d) => d.add({ months: 1 }),
+    diffDays: (a, b) => a.until(b, { largestUnit: 'day' }).days,
+    isBefore: (a, b) => T.PlainDate.compare(a, b) < 0,
+    startOfWeek: (d) => d.subtract({ days: d.dayOfWeek - 1 }),
+    startOfMonth: (d) => d.with({ day: 1 }),
+  }
+}

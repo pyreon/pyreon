@@ -1,5 +1,13 @@
 # @pyreon/connector-document
 
+## 0.58.0
+
+### Patch Changes
+
+- Updated dependencies [[`fed23e9`](https://github.com/pyreon/pyreon/commit/fed23e95dc5bd61cfd691d14dd3bc975952b090a)]:
+  - @pyreon/core@0.58.0
+  - @pyreon/document@0.58.0
+
 ## 0.57.0
 
 ### Patch Changes

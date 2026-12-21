@@ -2,7 +2,7 @@ import dayjs from 'dayjs'
 import isoWeek from 'dayjs/plugin/isoWeek.js'
 import timezone from 'dayjs/plugin/timezone.js'
 import utc from 'dayjs/plugin/utc.js'
-import { type Api, ZONE } from './common'
+import { type Api, type ObjApi, ZONE } from './common'
 
 dayjs.extend(utc)
 dayjs.extend(timezone)
@@ -36,3 +36,17 @@ export function dayjsApi(): Api {
   }
 }
 
+/** Day.js holding `Dayjs` objects between calls (local zone, its default). */
+export function dayjsObjApi(): ObjApi<dayjs.Dayjs> {
+  return {
+    from: (s) => dayjs(s),
+    iso: (d) => d.format('YYYY-MM-DD'),
+    read: (d) => d.date(),
+    addDays: (d) => d.add(1, 'day'),
+    addMonths: (d) => d.add(1, 'month'),
+    diffDays: (a, b) => b.diff(a, 'day'),
+    isBefore: (a, b) => a.isBefore(b),
+    startOfWeek: (d) => d.startOf('isoWeek'),
+    startOfMonth: (d) => d.startOf('month'),
+  }
+}

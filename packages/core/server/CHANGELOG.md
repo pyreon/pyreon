@@ -1,5 +1,77 @@
 # @pyreon/server
 
+## 0.58.0
+
+### Minor Changes
+
+- [#5163](https://github.com/pyreon/pyreon/pull/5163) [`9c521f4`](https://github.com/pyreon/pyreon/commit/9c521f401e478da69e20f4eefa5488cf0ec95c9f) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Store state filled on the server now reaches the browser on streamed pages too.
+
+  Before, only string rendering (`renderPage`) wrote store state into the page, and only as one `window.__PYREON_STORE_STATE__` script. A streamed page (`mode: 'stream'`) sent none, so every store started from its initial value in the browser and hydration rendered different text than the server did.
+
+  Now the server sends store state through a small transfer channel (`self.__PYREON_TRANSFER__`), in both modes:
+
+  - string rendering writes one transfer script next to the loader data;
+  - streaming writes one after the shell, one after each late Suspense boundary, and one at the end, each holding only the top-level store fields that changed since the previous one. The browser patches exactly those fields, so a late write never resets a field the visitor changed after hydration;
+  - a store whose state cannot be serialized (a `BigInt`, a cycle) is reported with its id and left out; the other stores are still sent;
+  - it works on a server that has a `document` (happy-dom, a DOM polyfill) too;
+  - every script carries the request's CSP nonce, escapes `<`, U+2028/U+2029 and `__proto__`, and is never written for a redirected or guard-refused page;
+  - `ssr: false` stores are never sent, and an app that does not use `@pyreon/store` writes nothing.
+
+  The server does all of the work (it reads the stores from the registry a store access uses, a `setStoreRegistryProvider` map included, then diffs, serializes and reports), so `@pyreon/store`'s browser code only applies state. In the browser the store applies each script itself when its module loads (the ones already in the page, a lazy chunk's predecessors included), then each one a stream writes later, and patches a store already in use. Each script applies once; the client entries carry none of this, so an app without stores pays nothing.
+
+  `hydrateStores()` called twice now merges per field: a later snapshot that carries only some fields of a store keeps the others from the earlier one.
+
+  An older `@pyreon/store` with this `@pyreon/server` still gets its state, written the old way (`window.__PYREON_STORE_STATE__`).
+
+  Upgrade: manual — a custom client that read `window.__PYREON_STORE_STATE__` written by `renderPage` no longer finds it. Import `@pyreon/store` in the client entry instead (it reads the transfer scripts itself), or, for a fully custom server, keep writing `dehydrateStores()` yourself and call `hydrateStores()` in the client.
+
+### Patch Changes
+
+- [#5180](https://github.com/pyreon/pyreon/pull/5180) [`90c6e5d`](https://github.com/pyreon/pyreon/commit/90c6e5d23345d82c9b8283517b04a4290c9c18f3) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Cookies set while answering a request now reach the browser on every answer, not only on a rendered page and the data endpoint's answer ([#5176](https://github.com/pyreon/pyreon/issues/5176)). Middleware rotating a session, a loader, or a server action can set a cookie on `ctx.headers`. Before, that cookie was dropped whenever something other than the page render answered:
+
+  - a gate's redirect or 401, or any Response a middleware or API route returned;
+  - a loader's `throw redirect()` (a login loader lost its session) and a failed render;
+  - a guard's `notFound()` and the 405;
+  - the server action answer to the direct call and the enhanced `<Form>` (a sign-in action signed nobody in), and the form action's 303.
+
+  Now each cookie goes out once, and a cookie the answer sets itself wins over an earlier one with the same name, domain, path and `Partitioned` flag. An answer that gains a cookie this way is private and keeps no shared-cache permission, and ISR does not store it. A middleware that throws now answers its 500 with the cookies set earlier in the chain.
+
+  Never carried, so the answer stays exactly as it was:
+  - an answer that grants shared caching itself (`public`, `s-maxage`, or a CDN header such as `CDN-Cache-Control`), such as an OG image or a public API feed. `no-store` anywhere wins: `public, no-store`, or a CDN header of `no-store`, grants nothing, so that answer carries the cookie and goes out private;
+  - a protocol switch (`101`, a WebSocket upgrade).
+
+  The answer is copied, never edited, so a module-level Response returned to every visitor is safe. The copy keeps Cloudflare's `encodeBody`.
+
+  Several `Set-Cookie` headers on one answer no longer collapse to the last one:
+  - in the generated Node server, which affected every Node deployment, for example a session cookie and a locale cookie on the same page;
+  - in ISR's BYPASS and unstored MISS answers;
+  - in a no-JS form action's re-render;
+  - in `@pyreon/vite-plugin`'s SSR dev server.
+
+  Only `Set-Cookie` is carried onto a Response that app code or a middleware returned; its other headers stay its own. Every JSON answer zero builds for its own client now carries the rest of the middleware's headers too (CORS, `Server-Timing`, the app's own), as the data endpoint's answer already does ([#5173](https://github.com/pyreon/pyreon/issues/5173)): the action answer to the direct call, `useSubmission` and the enhanced `<Form>`, and the gate envelopes of action and data requests. They follow the data answer's rule: `private, no-store`, without shared-cache headers or validators.
+
+- [#5140](https://github.com/pyreon/pyreon/pull/5140) [`020c6ec`](https://github.com/pyreon/pyreon/commit/020c6ec968f51b2bfe6dd6212a4fa63757e47b33) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Navigation safety: guard push loops on the server stop at the redirect cap, the initial gate opens with the path, and `loading()` always returns to false.
+
+  - **On the server, guards that navigate each other no longer loop forever ([#5112](https://github.com/pyreon/pyreon/issues/5112)).** During a server request a navigation started while another one runs (a `router.push()` / `router.replace()` from its guard, route middleware, route `redirect` function, loader or `afterEach`) belongs to that navigation's redirect chain, so it meets the existing cap of 10 redirects. Before, each push started a fresh count: two guards that push each other (or a guard that pushes its own route) looped in microtasks, pegged a core and starved every timer of the process. Past the cap the request fails (`preloadRoute` / `renderPage` reject, so the host answers 500 with `no-store`; `runServerLoaders` answers `guardError`). The navigations a guard starts now run inside the request: the answer (a redirect to where the chain ended) waits for them, and nothing keeps running after it.
+  - **What is capped on the client is unchanged: returned redirects only.** A chain of more than 10 redirects that guards, middleware, loaders or route `redirect` functions RETURN is cancelled, and is now also reported (`onError` receives an `Error`, "more than 10 redirects in one chain"; before it only logged in dev). A navigation the client starts with `push()` / `replace()` always starts its own count, as before: app code legitimately navigates from navigations (an `afterEach` that normalises the URL, a run of `replace()` calls), and no timing rule tells those from a loop. Guards that `push()` each other on the client still loop, as before ([#5146](https://github.com/pyreon/pyreon/issues/5146)); return the path instead.
+  - **A guarded layout never renders before its guard's redirect ([#5108](https://github.com/pyreon/pyreon/issues/5108)).** On an SPA cold start the commit opened the initial gate before it moved the path, so for one render `<RouterView>` mounted the refused route's components. The gate, the initial error state, the tab stacks, the not-found state and the path now change in one batch.
+  - **`currentRoute()` never exposes a refused or not yet approved initial route ([#5108](https://github.com/pyreon/pyreon/issues/5108)).** While the initial gate is set, `currentRoute()` / `useRoute()` carry the URL (path, params, query) but no `matched` records and no `meta`, so an app shell outside `<RouterView>` (a document title, a breadcrumb) no longer shows a denied route's title over a blank view. For a route with guards, middleware, a `redirect` or a lazy `validateSearch` the gate is set from `createRouter`; guards added later with `router.beforeEach()` set it when the initial navigation starts.
+  - **`loading()` / `useTransition()` return to false after every navigation ([#5104](https://github.com/pyreon/pyreon/issues/5104), [#5109](https://github.com/pyreon/pyreon/issues/5109)).** A throw from a route `redirect` function, a blocker, route middleware or the commit no longer leaves the count up, and a lazy route component loading in `<RouterView>` no longer counts as a navigation (it left `loading()` true for the page's life).
+
+  Upgrade: code reading `useRoute()().meta` or `matched` outside `<RouterView>` before the initial navigation is approved now sees an empty `meta` and no records until it is. A guard that navigates should return the path instead of calling `push()`.
+
+  `pyreon doctor diagnose` explains the redirect-cap message.
+
+  Dev SSR (`renderPage({ bailOnUnmatched })`) and zero's dev error overlay read the route at the path, so a guard-denied page is not answered as unmatched.
+
+- Updated dependencies [[`fed23e9`](https://github.com/pyreon/pyreon/commit/fed23e95dc5bd61cfd691d14dd3bc975952b090a), [`62f64e4`](https://github.com/pyreon/pyreon/commit/62f64e450fa0e9814085491489228a52b118cc2d), [`fed23e9`](https://github.com/pyreon/pyreon/commit/fed23e95dc5bd61cfd691d14dd3bc975952b090a), [`de29f93`](https://github.com/pyreon/pyreon/commit/de29f93a0859a462ebb385483fd927a6398ad99b), [`ac03b8a`](https://github.com/pyreon/pyreon/commit/ac03b8ad555e22c2553ef1c5fe5ad54684baaea9), [`020c6ec`](https://github.com/pyreon/pyreon/commit/020c6ec968f51b2bfe6dd6212a4fa63757e47b33), [`de29f93`](https://github.com/pyreon/pyreon/commit/de29f93a0859a462ebb385483fd927a6398ad99b), [`fed23e9`](https://github.com/pyreon/pyreon/commit/fed23e95dc5bd61cfd691d14dd3bc975952b090a), [`9c521f4`](https://github.com/pyreon/pyreon/commit/9c521f401e478da69e20f4eefa5488cf0ec95c9f), [`87c93c5`](https://github.com/pyreon/pyreon/commit/87c93c549dcababd523b1366f39f740b65780e1a), [`1a0e7ce`](https://github.com/pyreon/pyreon/commit/1a0e7ceff545d091d6610e93b6811a4befaf4a2c)]:
+  - @pyreon/head@0.58.0
+  - @pyreon/core@0.58.0
+  - @pyreon/router@0.58.0
+  - @pyreon/runtime-server@0.58.0
+  - @pyreon/reactivity@0.58.0
+  - @pyreon/runtime-dom@0.58.0
+
 ## 0.57.0
 
 ### Minor Changes

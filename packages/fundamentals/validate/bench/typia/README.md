@@ -11,6 +11,11 @@ for how its numbers should be read.
 benchmark actually imports: plain JavaScript with the validators already
 inlined, so `bun bench/validation.ts` needs no transformer.
 
+**State (2026-12):** the checked-in `generated.js` was emitted by **typia 14**, while the
+devDependency (whose runtime helpers it imports) is typia 15. It has not been regenerated
+with typia 15; the benchmark's banner and header say so. Regenerating needs the toolchain
+below.
+
 It is generated **outside this repo**, deliberately. typia 14 compiles through
 `ttsc` (the TypeScript-Go toolchain) and requires **TypeScript 7**, which this
 repo pins away from on purpose — TS7 removed the classic Compiler API that
@@ -22,7 +27,7 @@ To regenerate, in a scratch directory outside the repo:
 
 ```bash
 npm init -y
-npm i typia@14        # keep in step with the devDependency in package.json
+npm i typia@14        # what produced the checked-in generated.js; package.json now pins typia 15
 npm i -D ttsc typescript@7
 # copy schemas.source.ts to src/index.ts, set rootDir + strict in tsconfig
 npx ttsc --emit       # first run builds a native Go plugin; minutes, then cached

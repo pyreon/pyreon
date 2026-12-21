@@ -462,6 +462,12 @@ An `@pyreon/http` endpoint with a runtime path param (`getUser.query({ params: {
 
 ---
 
+### Ask a request source only for what the caller uses.
+
+`ctx.requests.resolve` refuses a client with middleware unless the caller declares it applies it (`middleware: true`), because a send without the bearer token is wrong. A caller that only reads the request's method and URL sends nothing, so that refusal dropped work that had nothing to do with it: `endpoint.mutation({ invalidates: [list] })` was ignored on iOS and Android for every client with `use: [...]`. Pass `identityOnly: true` for such a read (`invalidationRoots` in `query/src/native-plugin/mutation.ts`); never `middleware: true` with the result thrown away, which lowers the token expression at a site that does not use it. Lock: `native/compiler/src/tests/native-http-middleware.test.ts`.
+
+---
+
 ### A coverage exclusion that points at another environment needs a gate in that environment.
 
 The charts node config excludes the canvas hosts as covered in real Chromium. `packages/fundamentals/charts/vitest.browser.config.ts` collects coverage over exactly that exclusion list with measured, ratcheting thresholds; keep the two lists in sync. When many components share a host, drive every one through the whole host surface in one parameterised spec (`src/engine/host-sweep.browser.test.tsx`: paint, a11y, tooltip hit/miss/leave, click and keyboard select, export), so a host that forgets a hook fails by name. Before a real-pointer Playwright interaction, call `scrollIntoViewIfNeeded()`.

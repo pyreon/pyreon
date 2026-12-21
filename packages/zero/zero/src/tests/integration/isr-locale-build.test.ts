@@ -95,8 +95,11 @@ describe('built ISR app from the create-zero template', () => {
         302,
         '/de/',
         'private, no-store',
-        'Accept-Language, Cookie',
+        // The template's `varyEncoding()` reaches every answer, this redirect included (#5179).
+        'Accept-Language, Cookie, Accept-Encoding',
       ])
+      // So do its security headers (#5179).
+      expect(res.headers.get('x-content-type-options')).toBe('nosniff')
     }
   })
 

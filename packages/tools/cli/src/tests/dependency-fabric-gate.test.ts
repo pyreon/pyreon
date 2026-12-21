@@ -25,6 +25,7 @@ import {
   loomFailureReason,
   resolveLoomBin,
   runDependencyFabricGate,
+  suppressedCount,
 } from '../doctor/gates/dependency-fabric'
 
 const roots: string[] = []
@@ -55,6 +56,7 @@ function project(withLoom: boolean): string {
     mkdirSync(join(root, 'node_modules/@pyreon'), { recursive: true })
     symlinkSync(LOOM_PKG, join(root, 'node_modules/@pyreon/loom'))
   }
+
   return root
 }
 
@@ -79,6 +81,25 @@ describe('findingsFromReport', () => {
 
   it('an empty report yields no findings, not a fabricated pass', () => {
     expect(findingsFromReport({})).toEqual([])
+  })
+})
+
+describe('suppressed findings (#5183)', () => {
+  const report = {
+    issues: [
+      { code: 'unused-dep', severity: 'info', pkg: '@x/a', dep: 'peer', message: 'declares peer', ignored: 'the app provides it' },
+      { code: 'phantom-dep', severity: 'info', pkg: '@x/a', dep: 'ghost', message: 'imports ghost', ignored: 'hoisted on purpose' },
+      { code: 'unused-dep', severity: 'info', pkg: '@x/a', dep: 'left-pad', message: 'declares left-pad' },
+    ],
+  }
+
+  it('a finding a loom.ignore entry matched is not scored', () => {
+    expect(findingsFromReport(report).map((f) => f.message)).toEqual(['declares left-pad'])
+  })
+
+  it('their count is reported', () => {
+    expect(suppressedCount(report)).toBe(2)
+    expect(suppressedCount({})).toBe(0)
   })
 })
 

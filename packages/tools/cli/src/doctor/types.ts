@@ -149,6 +149,12 @@ export interface GateResult {
      * unexpected empty scan usually means a workspace-layout problem.
      */
     emptyScan?: boolean | undefined
+    /**
+     * Findings the project suppressed with a recorded reason (a `loom.ignore`
+     * entry). They are left out of `findings` and the score; the count is
+     * shown so a suppression is visible, never silent.
+     */
+    suppressed?: number | undefined
   }
 }
 
