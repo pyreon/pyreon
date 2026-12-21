@@ -50,7 +50,7 @@ export interface BoundaryRules {
    */
   readonly status?: number | undefined
   /**
-   * Reads the marker after the range's opening (`_serverFallback`'s) into the
+   * Reads the marker after the range's opening (`@pyreon/runtime-server`'s `serverFallback`) into the
    * error to show, or `null` when `data` is not one: `_readServerFallback`.
    * Absent on a boundary that does not adopt: the server writes no marker
    * for it, and hydration renders its fallback again from the children's
@@ -78,33 +78,10 @@ export const SERVER_FALLBACK_MARKER = 'pyreon-eb'
  */
 export const SERVER_RENDER_ERROR_MESSAGE = '[Pyreon] This part of the page failed to render on the server.'
 
-/** URI-encoding that also escapes `-`, so a comment can never hold `--`. */
-function encodeMarkerPart(s: string): string {
-  return encodeURIComponent(s).replace(/-/g, '%2D')
-}
-
-/**
- * @internal The server side of a caught error: what the boundary's fallback
- * receives (`shown`) and the marker that tells hydration so (`marker`, the
- * comment's data). In development both carry the error's name and message, so
- * the browser's fallback renders what the server's did; in production neither
- * carries anything of the error.
- */
-export function _serverFallback(err: unknown): { shown: unknown; marker: string } {
-  if (process.env.NODE_ENV === 'production') {
-    return { shown: new Error(SERVER_RENDER_ERROR_MESSAGE), marker: SERVER_FALLBACK_MARKER }
-  }
-  const detail =
-    err instanceof Error
-      ? `${encodeMarkerPart(err.name)}:${encodeMarkerPart(err.message)}`
-      : `~:${encodeMarkerPart(String(err))}`
-
-  return { shown: err, marker: `${SERVER_FALLBACK_MARKER}:${detail}` }
-}
-
 /**
  * @internal The browser side: the error a boundary hydrating a server
- * fallback shows, read from the marker's data (`null` when `data` is not a
+ * fallback shows (the server side is `@pyreon/runtime-server`'s
+ * `serverFallback`), read from the marker's data (`null` when `data` is not a
  * marker). A production marker carries nothing to read; the error's name and
  * message are read in development only. Passed to the boundaries that adopt a
  * server fallback (`<ErrorBoundary>`, a route's error page), so an app that

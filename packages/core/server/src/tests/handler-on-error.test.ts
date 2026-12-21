@@ -1,5 +1,6 @@
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
+import { useHead } from '@pyreon/head'
 import { redirect, RouterView } from '@pyreon/router'
 import { createHandler } from '../handler'
 import type { ServerErrorInfo } from '../middleware'
@@ -129,5 +130,45 @@ describe('createHandler — onError', () => {
     const handler = createHandler({ App, routes })
     expect((await handler(new Request('http://localhost/boom'))).status).toBe(500)
     expect(errorSpy).toHaveBeenCalled()
+  })
+
+  // The stream's head goes out with the first chunk, after the headers: a head
+  // that cannot be serialized there (a throwing `titleTemplate`) is left out,
+  // and reported once with phase "stream", not as a caught render error.
+  test('a streamed head that cannot be serialized is reported with phase "stream"', async () => {
+    const { seen, onError } = collect()
+    const headFailure = new Error('template exploded')
+    const Titled: ComponentFn = () => {
+      useHead({
+        title: 'T',
+        titleTemplate: () => {
+          throw headFailure
+        },
+      })
+      return h('p', null, 'titled')
+    }
+    const handler = createHandler({ App, routes: [{ path: '/', component: Titled }], mode: 'stream', onError })
+    const res = await handler(new Request('http://localhost/'))
+    const html = await res.text()
+    expect(res.status).toBe(200)
+    expect(html).toContain('<p>titled</p>')
+    expect(html).not.toContain('<title>')
+    expect(seen).toEqual([{ error: headFailure, info: expect.objectContaining({ phase: 'stream' }) }])
+  })
+
+  test('without onError, the same streamed head is only logged', async () => {
+    const Titled: ComponentFn = () => {
+      useHead({
+        title: 'T',
+        titleTemplate: () => {
+          throw new Error('template exploded')
+        },
+      })
+      return h('p', null, 'titled')
+    }
+    const handler = createHandler({ App, routes: [{ path: '/', component: Titled }], mode: 'stream' })
+    const res = await handler(new Request('http://localhost/'))
+    expect(await res.text()).toContain('<p>titled</p>')
+    expect(errorSpy.mock.calls.some((args: unknown[]) => String(args[1]).includes('useHead() could not be serialized'))).toBe(true)
   })
 })

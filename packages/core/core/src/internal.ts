@@ -19,12 +19,12 @@ export { _runHooked, _takeHooks, dispatchToErrorBoundary, propagateError, runWit
 export {
   _isFlowControl,
   _readServerFallback,
-  _serverFallback,
   createErrorBoundary,
   ERROR_BOUNDARY_RENDER,
   type ErrorBoundaryOptions,
   type ErrorBoundaryRender,
   SERVER_FALLBACK_MARKER,
+  SERVER_RENDER_ERROR_MESSAGE,
 } from './error-boundary'
 export {
   _devMarkOwnerAlias,

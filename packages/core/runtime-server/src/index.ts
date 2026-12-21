@@ -22,7 +22,6 @@ import {
   _isVNodeLike,
   _requestIdFrame,
   _isFlowControl,
-  _serverFallback,
   ERROR_BOUNDARY_RENDER,
   type ErrorBoundaryRender,
   isSafeImageDataUri,
@@ -30,6 +29,7 @@ import {
   runWithHooks,
   setContextStackProvider,
 } from '@pyreon/core/internal'
+import { serverFallback } from './server-fallback'
 import { _setRenderPositionReader } from './render-position'
 import { type HandlerScope, _privateResponse, _setRequestScopeImpl } from './request-scope'
 import { STREAM_FLUSH_BYTES } from './stream-flush'
@@ -1931,7 +1931,7 @@ async function streamPart(p: unknown, enqueue: (s: string) => void): Promise<voi
 // they throw an error the boundary takes, it throws away what they rendered
 // and renders the fallback in their place. The range keeps the accessor's
 // `<!--$-->…<!--/$-->` markers; a fallback's range opens with a marker comment
-// (`_serverFallback`) so hydration adopts it instead of re-running the
+// (`serverFallback`) so hydration adopts it instead of re-running the
 // children. An error the boundary does not take (`redirect()`, `notFound()`
 // outside a `NotFoundBoundary`, a throw from the fallback itself) goes on up,
 // to an outer boundary or out of the render.
@@ -1978,7 +1978,7 @@ class BoundaryAttempt {
     trimContextStack(this.stackLen)
     this.content.dead = true
     this.leave()
-    const { shown, marker } = _serverFallback(err)
+    const { shown, marker } = serverFallback(err)
     if (!boundary.rules.accepts(err)) throw err
     this.shown = shown
     const mark = this.req?.mark

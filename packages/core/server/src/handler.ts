@@ -358,13 +358,9 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
     const path = ctx.path
     // An error the render contained (an `<ErrorBoundary>` caught it, or the
     // stream left the failing component out) reaches `onError` too, once,
-    // with the error thrown (#5185). `notFound()` / `redirect()` are flow
-    // control, as from a loader.
-    if (onError) {
-      _onRequestCaughtError((err) => {
-        if (!isNotFoundError(err) && getRedirectInfo(err) === null) callOnError(onError, err, req, 'render')
-      })
-    }
+    // with the error thrown (#5185). The renderer never reports flow control
+    // (`notFound()` / `redirect()`) here.
+    if (onError) _onRequestCaughtError((err) => callOnError(onError, err, req, 'render'))
 
     // ── PR-S6: HTTP method gating ───────────────────────────────────────────
     // Middleware (API routes, server actions, user middleware) gets first
@@ -566,10 +562,7 @@ async function readFirstChunk(
   routerStatus: number,
 ): Promise<{ first: ReturnType<ReadableStreamDefaultReader<string>['read']>; answerStatus: number }> {
   const first = reader.read()
-  await first.then(
-    () => undefined,
-    () => undefined,
-  )
+  await Promise.allSettled([first])
 
   return { first, answerStatus: pageStatus(routerStatus) }
 }

@@ -765,7 +765,7 @@ const EB_RENDER: unique symbol = Symbol.for('pyreon.eb') as never
 
 /**
  * An `<ErrorBoundary>` whose server render failed: the server rendered its
- * fallback, and opened the range with a marker saying so (`_serverFallback`).
+ * fallback, and opened the range with a marker saying so (`serverFallback` in `@pyreon/runtime-server`).
  * The boundary reads the marker (`restore`) and starts in its error state, so
  * its first value is the fallback and the walk adopts the server's nodes; the
  * children that failed on the server are not run again until the fallback
