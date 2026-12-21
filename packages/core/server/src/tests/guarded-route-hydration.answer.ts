@@ -12,4 +12,18 @@ export async function answer(url: string, mode: 'string' | 'stream'): Promise<An
   return { status: res.status, html, blob: blob ? (JSON.parse(blob) as Record<string, unknown>) : undefined }
 }
 
-export const PATHS = ['/sync', '/async', '/redirect', '/deny', '/throws', '/nested/inner', '/loaded', '/lazy', '/open']
+export const PATHS = [
+  '/sync',
+  '/async',
+  '/deny',
+  '/deny-async',
+  '/redirect',
+  '/throws',
+  '/never',
+  '/slow-deny',
+  '/validate-fails',
+  '/nested/inner',
+  '/loaded',
+  '/lazy',
+  '/open',
+]

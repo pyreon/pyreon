@@ -2485,14 +2485,8 @@ export function createRouter<TNames extends string = string>(
       _initialNav = Promise.resolve({ kind: 'continue' })
       return _initialNav
     }
-    // A page the server rendered after its guards approved this route (the
-    // loader-data blob says so, `hydrateLoaderData`): the server's page stays
-    // on screen and hydrates while the browser's guards run (#5262); only a
-    // different decision here changes it. Anything else shows nothing until
-    // they approve (#5108).
-    router._gated = true
     const commitsBefore = _commitCount
-    if (!router._approvedByServer) initialGate.set(true)
+    initialGate.set(true)
     loadingSignal.update((n) => n + 1)
     _initialNav = runInitialPipeline(to).then(async (outcome) => {
       loadingSignal.update((n) => n - 1)
@@ -2503,18 +2497,13 @@ export function createRouter<TNames extends string = string>(
         await applyRedirect(outcome.target, true, 1, true)
         // A redirect that itself got cancelled leaves nothing approved.
         if (_commitCount === commitsBefore) initialGate.set(true)
-      } else if (outcome.kind === 'cancel') {
-        // Refused (or a guard threw): nothing approved is on screen, the
-        // server's page included.
-        initialGate.set(true)
+      } else if (outcome.kind === 'superseded') {
+        // A newer navigation took over; it clears the gate when it commits.
+        // If it has already committed, the gate is already clear.
       }
-      // 'superseded': a newer navigation took over; it clears the gate when
-      // it commits. If it has already committed, the gate is already clear;
-      // on a page the server approved it stays open (the server's approval
-      // stands until a navigation decides otherwise). A server 'redirect' and
-      // a server 'error' keep the gate set: there is no approved route to
-      // show. `preloadComponents` turns a server redirect into the HTTP
-      // redirect.
+      // 'cancel' (both envs), a server 'redirect' and a server 'error' keep
+      // the gate set: there is no approved route to show. `preloadComponents` turns a server redirect into
+      // the HTTP redirect.
       return outcome
     }, (err: unknown) => {
       // The initial pipeline threw: the gate stays SHUT (nothing of the route
@@ -2523,7 +2512,6 @@ export function createRouter<TNames extends string = string>(
       // route; on the server it propagates (`preloadRoute` → an error
       // response).
       loadingSignal.update((n) => n - 1)
-      initialGate.set(true)
       if (isClient) firstNavigationFailed(err, initialPath, true, 'preparation')
       throw err
     })
@@ -2689,9 +2677,7 @@ export function createRouter<TNames extends string = string>(
       // navigation's guards first (`_approveInitial`). A route the guards did
       // not approve is never preloaded: its chunk is not fetched, and the
       // result is `false` so `preloadRoute` skips its loaders.
-      // A page the server rendered and approved (#5262): its components load
-      // now, so it hydrates while the browser's guards run.
-      if (!(isClient && router._approvedByServer) && !(await router._approveInitial(path))) return false
+      if (!(await router._approveInitial(path))) return false
       const resolved = resolveRoute(path, routes)
       // The route's lazy `validateSearch` too: SSR renders, and the client
       // hydrates, with the validated search (#5085). For the initial path the

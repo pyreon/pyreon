@@ -1,6 +1,5 @@
 ---
-'@pyreon/router': patch
 '@pyreon/server': patch
 ---
 
-A guarded route rendered by the server now hydrates instead of being rebuilt. The server marks the loader-data blob when its run of the initial route's guards approved the page, and the browser's router starts with the initial gate open, so the first client render uses the server's match and keeps its DOM (node identity, typed values, focus) while the browser's own guards run. The page changes only if they decide differently: a redirect replaces it with the target, a refusal, a throw or a failed preparation step shows nothing of the route. Without the mark (a SPA) nothing of a guarded route renders until the browser's guards approve it, as before. `@pyreon/server`'s `startClient` now awaits `router.preloadComponents` before hydrating, so a lazy route component hydrates too.
+`startClient` now hydrates a server-rendered page after the route's components have loaded and the initial navigation's guards have decided (`router.preloadComponents`), as `@pyreon/zero`'s client does. A guarded or lazy route is adopted instead of rebuilt: node identity, typed values and focus survive. Until then the server's markup stays on screen untouched and no component of the route runs, so a guard that refuses or redirects in the browser never runs the refused page. Calling the returned cleanup before hydration removes the server's markup, as it does after hydration.

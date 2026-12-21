@@ -180,6 +180,8 @@ startClient({ App, routes, container: '#app' })
 
 Pairs with `createHandler` for the full SSR → hydration flow. Hydrates the router state from `window.__PYREON_LOADER_DATA__` and calls `router.replace(...)` on SPA cold-start so direct URL navigation works.
 
+On a server-rendered page, `startClient` hydrates once the route's components have loaded and the initial navigation's guards have decided (`router.preloadComponents`), as `@pyreon/zero`'s client does. Until then the server's markup stays on screen, untouched, and no component of the route runs. When the guards approve, hydration adopts the server's nodes (node identity, typed values and focus survive). When they refuse or redirect, nothing of the refused route ever runs. Calling the returned cleanup before hydration removes the server's markup, as it does after hydration.
+
 `startClient` hard-throws if called server-side.
 
 ## Templates
