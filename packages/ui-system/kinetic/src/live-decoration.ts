@@ -1,6 +1,7 @@
 import type { ClassValue } from '@pyreon/core'
 import { cx } from '@pyreon/core'
 import { isDynamicProp, readLiveValue } from './live-prop'
+import { attach } from './live-track'
 import type { CSSProperties } from './types'
 import { layers, mergeRefs, mergeStyles } from './utils'
 
@@ -33,13 +34,6 @@ export const decorationStyle = (holder: object): CSSProperties | string | undefi
   readLiveValue<CSSProperties | string>(holder, 'style')
 
 /**
- * The diff that applies the user's later changes. It is loaded on first use,
- * so an app whose kinetic class and style are never functions does not ship
- * it. Exported for tests, which await it before changing a signal.
- */
-export const loadTracker = (): Promise<typeof import('./live-track')> => import('./live-track')
-
-/**
  * The props kinetic renders its element with: the user's class and style (as
  * they are now) merged with kinetic's own (`added`: the hidden state, the
  * stagger variables, the collapse height), plus `ref` with the live tracker
@@ -53,10 +47,9 @@ export const loadTracker = (): Promise<typeof import('./live-track')> => import(
  * kinetic cannot know where it puts it.
  *
  * A taken-over key whose value can change is followed by the tracker in
- * `live-track.ts`, loaded on attach. Its baseline is the user's value at
- * attach, which is what the first render wrote, so a change made before the
- * module has loaded is applied once it has. A detach stops it; a remounted
- * element gets a fresh one. A static value costs no ref and no module load.
+ * `live-track.ts`, attached by the ref. Its baseline is the user's value at
+ * attach, which is what the first render wrote. A detach stops it; a remounted
+ * element gets a fresh one. A static value costs no ref and no tracker.
  */
 export const decoratedProps = (
   holder: object,
@@ -80,17 +73,11 @@ export const decoratedProps = (
   extra.ref = mergeRefs(ref, (el: HTMLElement | null) => {
     stop?.()
     if (!el) return
-    // Each live key with the user's value now: the diff's baseline.
-    const baseline = live.map((key) => [key, readLiveValue(holder, key)] as const)
-    // 0 once stopped; the tracker's own stop once it runs.
-    let off: (() => void) | 0 | undefined
-    stop = () => {
-      if (off) off()
-      off = 0
-    }
-    void loadTracker().then((m) => {
-      if (off !== 0) off = m.attach(el, holder, baseline, added.class, layers)
-    })
+    // Each live key with the user's value now: the diff's baseline. Attached
+    // synchronously, as every other binding is: a change made right after the
+    // mount lands in the same flush. (It used to load as a lazy chunk, so the
+    // class lagged until the chunk arrived and stayed frozen if it never did.)
+    stop = attach(el, holder, live.map((key) => [key, readLiveValue(holder, key)] as const), added.class, layers)
   })
 
   return extra

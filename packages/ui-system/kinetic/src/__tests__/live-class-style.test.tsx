@@ -22,7 +22,6 @@ import { query } from '@pyreon/test-utils'
 import Stagger from '../Stagger'
 import Transition from '../Transition'
 import { kinetic } from '../index'
-import { loadTracker } from '../live-decoration'
 
 const cleanups: Array<() => void> = []
 
@@ -51,7 +50,7 @@ const classesOf = (el: Element): string[] => [...el.classList].sort()
 
 describe('kinetic(tag) mounted hidden keeps a reactive class live', () => {
   describe.each(SHAPES)('%s', (label, wrap) => {
-    it(`${label}: applied at first render, updated, kinetic's hidden class kept`, async () => {
+    it(`${label}: applied at first render, updated, kinetic's hidden class kept`, () => {
       const open = signal(false)
       const K = kinetic('div').enterClass({ from: 'k-from' }).leaveClass({ to: 'k-gone' })
       const root = mountIn(
@@ -66,7 +65,6 @@ describe('kinetic(tag) mounted hidden keeps a reactive class live', () => {
         ),
       )
       const el = query(root, '[data-id="k"]')
-      await loadTracker()
       expect(classesOf(el)).toEqual(['k-gone', 'panel'])
       open.set(true)
       expect(classesOf(el)).toEqual(['k-gone', 'panel', 'panel--open'])
@@ -74,14 +72,13 @@ describe('kinetic(tag) mounted hidden keeps a reactive class live', () => {
       expect(classesOf(el)).toEqual(['k-gone', 'panel'])
     })
 
-    it(`${label}: a reactive style is applied and updated, kinetic's hidden style kept`, async () => {
+    it(`${label}: a reactive style is applied and updated, kinetic's hidden style kept`, () => {
       const color = signal('red')
       const K = kinetic('div').enter({ opacity: 0 })
       const root = mountIn(
         h(K, { show: () => false, style: wrap(() => ({ color: color() })), 'data-id': 'k' }, 'hi'),
       )
       const el = query(root, '[data-id="k"]') as HTMLElement
-      await loadTracker()
       expect(el.style.color).toBe('red')
       expect(el.style.opacity).toBe('0')
       color.set('blue')
@@ -90,7 +87,7 @@ describe('kinetic(tag) mounted hidden keeps a reactive class live', () => {
     })
   })
 
-  it('static control: a plain class string is unchanged', async () => {
+  it('static control: a plain class string is unchanged', () => {
     const K = kinetic('div').leaveClass({ to: 'k-gone' })
     const root = mountIn(h(K, { show: () => false, class: 'panel', 'data-id': 'k' }, 'hi'))
     expect(classesOf(query(root, '[data-id="k"]'))).toEqual(['k-gone', 'panel'])
@@ -99,7 +96,7 @@ describe('kinetic(tag) mounted hidden keeps a reactive class live', () => {
 
 describe('<Transition> mounted hidden keeps the child element’s reactive class live', () => {
   describe.each(SHAPES)('%s', (label, wrap) => {
-    it(label, async () => {
+    it(label, () => {
       const open = signal(false)
       const root = mountIn(
         h(
@@ -109,7 +106,6 @@ describe('<Transition> mounted hidden keeps the child element’s reactive class
         ),
       )
       const el = query(root, '[data-id="t"]')
-      await loadTracker()
       expect(classesOf(el)).toEqual(['a', 'k-gone'])
       open.set(true)
       expect(classesOf(el)).toEqual(['a', 'b', 'k-gone'])
@@ -119,7 +115,7 @@ describe('<Transition> mounted hidden keeps the child element’s reactive class
 
 describe('<Stagger> keeps a child element’s reactive style live', () => {
   describe.each(SHAPES)('%s', (label, wrap) => {
-    it(label, async () => {
+    it(label, () => {
       const color = signal('red')
       const root = mountIn(
         h(
@@ -129,7 +125,6 @@ describe('<Stagger> keeps a child element’s reactive style live', () => {
         ),
       )
       const el = query(root, '[data-id="s"]') as HTMLElement
-      await loadTracker()
       expect(el.style.color).toBe('red')
       expect(el.style.getPropertyValue('--stagger-index')).toBe('0')
       color.set('blue')
@@ -141,7 +136,7 @@ describe('<Stagger> keeps a child element’s reactive style live', () => {
 
 describe('kinetic(tag).collapse() keeps a reactive wrapper style live', () => {
   describe.each(SHAPES)('%s', (label, wrap) => {
-    it(label, async () => {
+    it(label, () => {
       const color = signal('red')
       const root = mountIn(
         h(
@@ -151,7 +146,6 @@ describe('kinetic(tag).collapse() keeps a reactive wrapper style live', () => {
         ),
       )
       const el = query(root, '[data-id="c"]') as HTMLElement
-      await loadTracker()
       expect(el.style.color).toBe('red')
       expect(el.style.height).toBe('0px')
       color.set('blue')
@@ -162,7 +156,7 @@ describe('kinetic(tag).collapse() keeps a reactive wrapper style live', () => {
 })
 
 describe('the diff covers CSS text, removed declarations and the server render', () => {
-  it('a CSS-text style accessor: declarations are added, changed and removed', async () => {
+  it('a CSS-text style accessor: declarations are added, changed and removed', () => {
     const wide = signal(false)
     const K = kinetic('div').enter({ opacity: 0 })
     const root = mountIn(
@@ -177,7 +171,6 @@ describe('the diff covers CSS text, removed declarations and the server render',
       ),
     )
     const el = query(root, '[data-id="k"]') as HTMLElement
-    await loadTracker()
     expect(el.style.color).toBe('red')
     wide.set(true)
     expect(el.style.color).toBe('blue')
@@ -188,7 +181,7 @@ describe('the diff covers CSS text, removed declarations and the server render',
     expect(el.style.opacity).toBe('0')
   })
 
-  it('an object style key that goes away is removed; numbers get px; custom properties and no style work', async () => {
+  it('an object style key that goes away is removed; numbers get px; custom properties and no style work', () => {
     const big = signal<boolean | undefined>(true)
     const K = kinetic('div').enter({ opacity: 0 })
     const root = mountIn(
@@ -204,7 +197,6 @@ describe('the diff covers CSS text, removed declarations and the server render',
       ),
     )
     const el = query(root, '[data-id="k"]') as HTMLElement
-    await loadTracker()
     expect(el.style.width).toBe('10px')
     expect(el.style.getPropertyValue('--gap')).toBe('2')
     big.set(false)
@@ -216,14 +208,13 @@ describe('the diff covers CSS text, removed declarations and the server render',
     expect(el.style.opacity).toBe('0')
   })
 
-  it('stops following the element once it unmounts', async () => {
+  it('stops following the element once it unmounts', () => {
     const open = signal(false)
     const K = kinetic('div').leaveClass({ to: 'k-gone' })
     const root = mountIn(
       h(K, { show: () => false, class: () => (open() ? 'on' : 'off'), 'data-id': 'k' }, 'hi'),
     )
     const el = query(root, '[data-id="k"]')
-    await loadTracker()
     cleanups.pop()?.()
     open.set(true)
     expect(classesOf(el)).toEqual(['k-gone', 'off'])
@@ -241,32 +232,30 @@ describe('the diff covers CSS text, removed declarations and the server render',
 })
 
 describe('kinetic and the user each keep what the other still holds (#5221 review)', () => {
-  it('a class token both hold stays when the user drops it', async () => {
+  it('a class token both hold stays when the user drops it', () => {
     const flag = signal(true)
     const K = kinetic('div').leaveClass({ to: 'hidden' })
     const root = mountIn(
       h(K, { show: () => false, class: () => (flag() ? 'panel hidden' : 'panel'), 'data-id': 'k' }, 'hi'),
     )
     const el = query(root, '[data-id="k"]')
-    await loadTracker()
     expect(classesOf(el)).toEqual(['hidden', 'panel'])
     flag.set(false)
     expect(classesOf(el)).toEqual(['hidden', 'panel'])
   })
 
-  it('a class token the user holds stays when kinetic removes its own', async () => {
+  it('a class token the user holds stays when kinetic removes its own', () => {
     const show = signal(false)
     const K = kinetic('div').leaveClass({ to: 'k-gone' })
     const root = mountIn(
       h(K, { show: () => show(), class: () => 'panel k-gone', 'data-id': 'k' }, 'hi'),
     )
     const el = query(root, '[data-id="k"]')
-    await loadTracker()
     show.set(true)
     expect(classesOf(el)).toContain('k-gone')
   })
 
-  it("kinetic's hidden style wins over the user's, and a user style that drops it does not clear it", async () => {
+  it("kinetic's hidden style wins over the user's, and a user style that drops it does not clear it", () => {
     const dim = signal<boolean | undefined>(false)
     const K = kinetic('div').enter({ opacity: 0 })
     const root = mountIn(
@@ -281,7 +270,6 @@ describe('kinetic and the user each keep what the other still holds (#5221 revie
       ),
     )
     const el = query(root, '[data-id="k"]') as HTMLElement
-    await loadTracker()
     expect(el.style.opacity).toBe('0')
     dim.set(true)
     expect(el.style.opacity).toBe('0')
@@ -290,7 +278,7 @@ describe('kinetic and the user each keep what the other still holds (#5221 revie
     expect(el.style.color).toBe('red')
   })
 
-  it('an element mounted shown keeps its leave classes when its reactive class changes mid-leave', async () => {
+  it('an element mounted shown keeps its leave classes when its reactive class changes mid-leave', () => {
     const show = signal(true)
     const wide = signal(false)
     const K = kinetic('div').leaveClass({ active: 'k-leaving', from: 'k-from' })
@@ -298,14 +286,13 @@ describe('kinetic and the user each keep what the other still holds (#5221 revie
       h(K, { show: () => show(), class: () => (wide() ? 'panel wide' : 'panel'), 'data-id': 'k' }, 'hi'),
     )
     const el = query(root, '[data-id="k"]')
-    await loadTracker()
     show.set(false)
     expect(classesOf(el)).toEqual(['k-from', 'k-leaving', 'panel'])
     wide.set(true)
     expect(classesOf(el)).toEqual(['k-from', 'k-leaving', 'panel', 'wide'])
   })
 
-  it('<Transition> mounted shown keeps its leave class when the child class changes mid-leave', async () => {
+  it('<Transition> mounted shown keeps its leave class when the child class changes mid-leave', () => {
     const show = signal(true)
     const wide = signal(false)
     const root = mountIn(
@@ -316,23 +303,30 @@ describe('kinetic and the user each keep what the other still holds (#5221 revie
       ),
     )
     const el = query(root, '[data-id="t"]')
-    await loadTracker()
     show.set(false)
     wide.set(true)
     expect(classesOf(el)).toEqual(['a', 'b', 'k-leaving'])
   })
 })
 
-describe('the diff module loads on first use', () => {
-  it('a change made before it has loaded is applied once it has', async () => {
-    const open = signal(false)
-    const K = kinetic('div').leaveClass({ to: 'k-gone' })
-    const root = mountIn(
-      h(K, { show: () => false, class: () => (open() ? 'on' : 'off'), 'data-id': 'k' }, 'hi'),
-    )
+describe('the diff is attached with the element, not later', () => {
+  // It used to be a lazy chunk (`import('./live-track')` in the ref), so a
+  // change made right after the mount landed only once the chunk had loaded:
+  // a cold dev server failed kinetic.browser.test.tsx on release PR #5224, and
+  // a chunk that never loads froze the class for good. Nothing is awaited here.
+  it('a change made right after the mount is applied synchronously', () => {
+    const cls = signal('one')
+    const root = mountIn(h(kinetic('div'), { show: () => true, class: _rp(() => cls()), 'data-id': 'k' }, 'hi'))
     const el = query(root, '[data-id="k"]')
+    cls.set('two')
+    expect(el.className).toBe('two')
+    const K = kinetic('div').leaveClass({ to: 'k-gone' })
+    const open = signal(false)
+    const hidden = query(
+      mountIn(h(K, { show: () => false, class: () => (open() ? 'on' : 'off'), 'data-id': 'h' }, 'hi')),
+      '[data-id="h"]',
+    )
     open.set(true)
-    await loadTracker()
-    expect(classesOf(el)).toEqual(['k-gone', 'on'])
+    expect(classesOf(hidden)).toEqual(['k-gone', 'on'])
   })
 })

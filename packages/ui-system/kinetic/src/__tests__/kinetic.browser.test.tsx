@@ -138,6 +138,21 @@ describe('@pyreon/kinetic browser smoke', () => {
     unmount()
   })
 
+  // The class diff used to load as a lazy chunk, so the two tests above
+  // passed only when the chunk arrived within one flush: a cold dev server
+  // (release PR #5224) failed them. The update must not wait on anything.
+  it('applies a reactive class change made right after the mount synchronously, in both modes', () => {
+    for (const K of [kinetic('div'), kinetic('div').collapse()]) {
+      const cls = signal('one')
+      const { container, unmount } = mountInBrowser(
+        h(K, { show: () => true, class: _rp(() => cls()), 'data-id': 'sync' }, 'x'),
+      )
+      cls.set('two')
+      expect(container.querySelector('[data-id="sync"]')?.className).toBe('two')
+      unmount()
+    }
+  })
+
   it('runs in a real browser — Vitest defines `process.env.NODE_ENV !== "production"`', () => {
     // Sanity check the test env: dev gates use bundler-agnostic
     // `process.env.NODE_ENV !== 'production'`. Vitest's Vite pipeline
