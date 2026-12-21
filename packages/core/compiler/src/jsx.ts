@@ -2323,24 +2323,39 @@ export function transformJSX_JS(
   // keeps the runtime `_ssrAttr*` (null-omit safety preserved).
 
   /**
-   * Is the global `name` (String/Number) provably NOT rebound anywhere in the
-   * module? Any occurrence of the identifier that is not immediately a CALL —
-   * a declaration, a parameter, an import specifier, a member read — is
-   * treated as a rebinding; a conservative false only forgoes a bake (the
-   * runtime helper renders byte-identically), never correctness. Memoised per
-   * module: one regex scan per name.
+   * Is the global `name` provably NOT rebound anywhere in the module? Used for
+   * the roots of `PURE_CALLS` names (`parseInt`, `Math`, `JSON`, …): a
+   * file-local `parseInt` or `Math` that returns an accessor must bind live
+   * (#5244); and by the SSR emit's `ssrProvablyString` / number checks for
+   * `String` / `Number`. A call (`parseInt(x)`) or a member read
+   * (`Math.max`) is a use of the global. Any other occurrence of the
+   * identifier (a declaration, a parameter, a rest element `...Math`, an
+   * import specifier, an object key, a word in a string or comment) counts as
+   * a rebinding, as does a `function` / `class` declaration of the name. A
+   * conservative false only forgoes a shortcut (the value is bound like any
+   * other call; the SSR runtime helper renders byte-identically), never
+   * correctness. Memoised per module: one regex scan per name, made only once
+   * a caller asks.
    */
-  const ssrGlobalIntactMemo = new Map<string, boolean>()
-  function ssrGlobalIntact(name: string): boolean {
-    let v = ssrGlobalIntactMemo.get(name)
+  const globalIntactMemo = new Map<string, boolean>()
+  function globalIntact(name: string): boolean {
+    let v = globalIntactMemo.get(name)
     if (v === undefined) {
-      // A non-call occurrence, or a `function`/`class` declaration (which
-      // is followed by `(`/`{` like a call and must still count).
-      v = !new RegExp(`(?<![\\w$.])${name}\\b(?!\\s*\\()|\\b(?:function|class)\\s+${name}\\b`).test(code)
-      ssrGlobalIntactMemo.set(name, v)
+      v = !new RegExp(
+        `(?<![\\w$])(?<!(?<!\\.\\.)\\.)${name}(?![\\w$])(?!\\s*[(.])|(?<![\\w$])(?:function|class)\\s+${name}(?![\\w$])`,
+      ).test(code)
+      globalIntactMemo.set(name, v)
     }
 
     return v
+  }
+
+  /** `isPureStaticCall` whose callee root is the global (`globalIntact`). */
+  function isGlobalPureStaticCall(node: N): boolean {
+    if (!isPureStaticCall(node)) return false
+    const callee = node.callee
+
+    return globalIntact(callee.type === 'Identifier' ? callee.name : callee.object.name)
   }
 
   /** The expression provably evaluates to a STRING (never null/bool). */
@@ -2363,7 +2378,7 @@ export function transformJSX_JS(
       // receiver is untyped, so the name says only what a built-in of that
       // name returns — a user object's `join()` returning null baked
       // `name="null"` where the h() path omits the attribute.
-      if (callee?.type === 'Identifier' && callee.name === 'String') return ssrGlobalIntact('String')
+      if (callee?.type === 'Identifier' && callee.name === 'String') return globalIntact('String')
       return false
     }
     // `a + b` where EITHER operand is provably a string → string concat coerces
@@ -2391,7 +2406,7 @@ export function transformJSX_JS(
     // `Number(x)` → always a number (NaN is still a number) — same global
     // caveat as `String` above.
     if (node.type === 'CallExpression' && node.callee?.type === 'Identifier' && node.callee.name === 'Number') {
-      return ssrGlobalIntact('Number')
+      return globalIntact('Number')
     }
     // `a + b` with both operands non-null-non-boolean → number-or-string.
     if (node.type === 'BinaryExpression' && node.operator === '+') {
@@ -5414,7 +5429,7 @@ export function transformJSX_JS(
     if (node.type === 'UpdateExpression' || node.type === 'ClassExpression') return true
     // Call expression (non-pure)
     if (node.type === 'CallExpression') {
-      if (isPureStaticCall(node)) {
+      if (isGlobalPureStaticCall(node)) {
         // Pure static (all args are literals) — entire call is static, no recurse needed.
       } else if (isPureCoercionCall(node)) {
         // Pure coercion (String/Number/Boolean as global) — the FUNCTION is
@@ -5511,7 +5526,7 @@ export function transformJSX_JS(
   function shouldWrap(node: N): boolean {
     if (node.type === 'ArrowFunctionExpression' || node.type === 'FunctionExpression') return false
     if (isStatic(node)) return false
-    if (node.type === 'CallExpression' && isPureStaticCall(node)) return false
+    if (node.type === 'CallExpression' && isGlobalPureStaticCall(node)) return false
 
     return isDynamic(node)
   }
@@ -5552,7 +5567,7 @@ export function transformJSX_JS(
         if (callee?.type === 'Identifier' && isActiveSignal(callee.name) && args.length === 0) {
           return !cond
         }
-        if (isPureStaticCall(node)) return true
+        if (isGlobalPureStaticCall(node)) return true
         if (isPureCoercionCall(node)) return args.every((a) => hasFixedDeps(a, cond))
 
         return false

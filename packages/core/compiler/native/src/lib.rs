@@ -639,9 +639,12 @@ struct Hoist {
 struct Ctx<'a> {
     source: &'a str,
     program: &'a Program<'a>,
-    /// `String` / `Number` are provably the globals (see `ssr_global_intact`).
+    /// `String` / `Number` are provably the globals (see `global_intact`).
     string_global_intact: std::cell::OnceCell<bool>,
     number_global_intact: std::cell::OnceCell<bool>,
+    /// Roots of `PURE_CALLS` names (`parseInt`, `Math`, …) the file never
+    /// rebinds (see `global_intact`), memoised per root (#5244).
+    pure_root_intact: std::cell::RefCell<FxHashMap<String, bool>>,
     line_index: LineIndex,
     ssr: bool,
     /// Compile-to-string SSR fast path (`options.ssrTemplate`). Only true when
@@ -938,6 +941,7 @@ impl<'a> Ctx<'a> {
             // pays. Mirrors the JS twin's `ssrGlobalIntactMemo`.
             string_global_intact: std::cell::OnceCell::new(),
             number_global_intact: std::cell::OnceCell::new(),
+            pure_root_intact: std::cell::RefCell::new(FxHashMap::default()),
             collapse,
             ssr_template,
             templatize_component_children,
@@ -1432,6 +1436,30 @@ fn is_pure_static_call(call: &CallExpression) -> bool {
         Argument::SpreadElement(_) => false,
         _ => arg.as_expression().map_or(false, |e| is_static(e)),
     })
+}
+
+/// `is_pure_static_call` whose callee root is the global (`global_intact`,
+/// memoised per root on the ctx). A file-local `parseInt` or `Math` that
+/// returns an accessor must bind live (#5244). Mirrors the JS
+/// `isGlobalPureStaticCall`.
+fn is_global_pure_static_call(call: &CallExpression, ctx: &Ctx) -> bool {
+    if !is_pure_static_call(call) {
+        return false;
+    }
+    let root = match &call.callee {
+        Expression::Identifier(id) => id.name.as_str(),
+        Expression::StaticMemberExpression(m) => match &m.object {
+            Expression::Identifier(obj) => obj.name.as_str(),
+            _ => return false,
+        },
+        _ => return false,
+    };
+    if let Some(&v) = ctx.pure_root_intact.borrow().get(root) {
+        return v;
+    }
+    let v = global_intact(ctx.source, root);
+    ctx.pure_root_intact.borrow_mut().insert(root.to_string(), v);
+    v
 }
 
 /// Pure-coercion globals (String/Number/Boolean) — referentially transparent
@@ -2258,7 +2286,7 @@ fn is_dynamic(expr: &Expression, ctx: &mut Ctx) -> bool {
 fn is_dynamic_impl(expr: &Expression, ctx: &mut Ctx) -> bool {
     match expr {
         Expression::CallExpression(call) => {
-            if is_pure_static_call(call) {
+            if is_global_pure_static_call(call, ctx) {
                 // Pure static call (all literal args) — fall through to recurse.
             } else if is_pure_coercion_call(call) {
                 // Pure coercion (String/Number/Boolean as global) — the
@@ -2352,7 +2380,7 @@ fn expr_children_any_dynamic(expr: &Expression, ctx: &mut Ctx) -> bool {
         }),
         Expression::ChainExpression(c) => match &c.expression {
             ChainElement::CallExpression(call) => {
-                if !is_pure_static_call(call) {
+                if !is_global_pure_static_call(call, ctx) {
                     return true;
                 }
                 is_dynamic(&call.callee, ctx)
@@ -2545,7 +2573,7 @@ fn call_has_fixed_deps(call: &CallExpression, cond: bool, ctx: &mut Ctx) -> bool
             return !cond;
         }
     }
-    if is_pure_static_call(call) {
+    if is_global_pure_static_call(call, ctx) {
         return true;
     }
     if is_pure_coercion_call(call) {
@@ -2879,7 +2907,7 @@ fn should_wrap(expr: &Expression, ctx: &mut Ctx) -> bool {
         return false;
     }
     if let Expression::CallExpression(call) = expr {
-        if is_pure_static_call(call) {
+        if is_global_pure_static_call(call, ctx) {
             return false;
         }
     }
@@ -7037,11 +7065,14 @@ fn ssr_is_url_attr(name: &str) -> bool {
     )
 }
 
-/// Is the global `name` (`String`/`Number`) provably NOT rebound in the
-/// module? Any occurrence of the identifier that is not immediately a call is
-/// treated as a rebinding (conservative: forgoes a bake, never correctness).
-/// Mirrors JS `ssrGlobalIntact`.
-fn ssr_global_intact(source: &str, name: &str) -> bool {
+/// Is the global `name` provably NOT rebound anywhere in the module? Used for
+/// the roots of `PURE_CALLS` names (`parseInt`, `Math`, …, #5244) and by the
+/// SSR emit's `String` / `Number` checks. A call or a member read is a use of
+/// the global; any other occurrence (a declaration, a parameter, a rest
+/// element `...Math`, an import, an object key, a word in a string or comment)
+/// and a `function` / `class` declaration count as a rebinding. A false only
+/// forgoes a shortcut. Mirrors the JS `globalIntact` byte for byte.
+fn global_intact(source: &str, name: &str) -> bool {
     let bytes = source.as_bytes();
     let n = name.len();
     let mut i = 0;
@@ -7049,10 +7080,14 @@ fn ssr_global_intact(source: &str, name: &str) -> bool {
         let start = i + pos;
         let end = start + n;
         i = end;
-        // word boundary on the left (and not a member read `.String`)
+        // word boundary on the left; a member read `x.Math` is another name,
+        // but the `...` of a rest element is not a member read
         if start > 0 {
             let p = bytes[start - 1];
-            if p.is_ascii_alphanumeric() || p == b'_' || p == b'$' || p == b'.' {
+            if p.is_ascii_alphanumeric() || p == b'_' || p == b'$' {
+                continue;
+            }
+            if p == b'.' && !(start >= 3 && bytes[start - 2] == b'.' && bytes[start - 3] == b'.') {
                 continue;
             }
         }
@@ -7073,12 +7108,12 @@ fn ssr_global_intact(source: &str, name: &str) -> bool {
                 return false;
             }
         }
-        // immediately a call → the global usage the bake relies on
+        // immediately a call or a member read → a use of the global
         let mut k = end;
         while k < bytes.len() && bytes[k].is_ascii_whitespace() {
             k += 1;
         }
-        if bytes.get(k) == Some(&b'(') {
+        if matches!(bytes.get(k), Some(&b'(') | Some(&b'.')) {
             continue;
         }
         return false;
@@ -7339,7 +7374,7 @@ fn ssr_provably_string(node: &Expression, ctx: &Ctx) -> bool {
         // nothing about an untyped receiver (see JS `ssrProvablyString`).
         Expression::CallExpression(call) => match &call.callee {
             Expression::Identifier(id) if id.name.as_str() == "String" => {
-                *ctx.string_global_intact.get_or_init(|| ssr_global_intact(ctx.source, "String"))
+                *ctx.string_global_intact.get_or_init(|| global_intact(ctx.source, "String"))
             }
             _ => false,
         },
@@ -7364,7 +7399,7 @@ fn ssr_provably_non_null_non_boolean(node: &Expression, ctx: &Ctx) -> bool {
         Expression::NumericLiteral(_) => true,
         Expression::CallExpression(call) => {
             matches!(&call.callee, Expression::Identifier(id) if id.name.as_str() == "Number")
-                && *ctx.number_global_intact.get_or_init(|| ssr_global_intact(ctx.source, "Number"))
+                && *ctx.number_global_intact.get_or_init(|| global_intact(ctx.source, "Number"))
         }
         Expression::BinaryExpression(b) if b.operator == BinaryOperator::Addition => {
             ssr_provably_non_null_non_boolean(&b.left, ctx)

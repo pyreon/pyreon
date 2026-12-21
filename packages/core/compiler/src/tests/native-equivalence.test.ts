@@ -3461,3 +3461,44 @@ describe('JS syntax and optional native parity — await and yield stay values (
     test(`${name} — knownSignals`, () => compareWithSignals(src, ['s', 'load']))
   }
 })
+
+describe('JS syntax and optional native parity — a rebound PURE_CALLS root is not the pure static call (#5244)', () => {
+  const REBOUND: Record<string, string> = {
+    'local parseInt': `const parseInt = (s) => () => s.length\nexport const D = () => <div><i title={parseInt('abc')} /></div>`,
+    'local Math object': `const Math = { max: (a, b) => () => a + b }\nexport const D = () => <div><i title={Math.max(1, 2)} /></div>`,
+    'imported JSON': `import JSON from './json'\nexport const D = () => <div><i title={JSON.stringify(1)} /></div>`,
+    'function declaration': `function parseFloat(s) { return () => s }\nexport const D = () => <div><i title={parseFloat('1')} /></div>`,
+    'class declaration': `class Date { static now() { return () => 1 } }\nexport const D = () => <div><i title={Date.now()} /></div>`,
+    parameter: `export const D = (isNaN) => <div><i title={isNaN(1)} /></div>`,
+    'rest parameter': `export const D = (...Array) => <div><i title={Array.of(1)} /></div>`,
+    'component prop': `const parseInt = (s) => () => s.length\nexport const D = () => <Comp x={parseInt('abc')} />`,
+    'optional call': `export const D = () => <div><i title={Math?.max(1, 2)} /></div>`,
+  }
+  const GLOBAL: Record<string, string> = {
+    'global parseInt': `export const D = () => <div><i title={parseInt('42')} /></div>`,
+    'global Math with member reads': `const m = Math.PI\nexport const D = () => <div><i title={Math.max(1, 2)} data-m={m} /></div>`,
+    'global JSON beside a member named JSON': `const o = { x: a.JSON }\nexport const D = () => <div><i title={JSON.stringify(1)} /></div>`,
+    'global String and Number beside their member reads (SSR)': `const c = String.fromCharCode(65)\nconst ok = Number.isFinite(n)\nexport const D = () => <div><i title={String(x)} data-n={Number(y)} data-c={c} data-ok={ok} /></div>`,
+  }
+  for (const [name, src] of Object.entries({ ...REBOUND, ...GLOBAL })) {
+    test(`${name} — client`, () => compare(src))
+    test(`${name} — ssr`, () => compareSsr(src))
+    test(`${name} — ssrTemplate`, () => compareSsrTemplate(src))
+    test(`${name} — templatizeComponentChildren`, () => compareTplComponents(src))
+  }
+
+  test('a rebound root is bound live; the global one is set once', () => {
+    expect(transformJSX_JS(REBOUND['local parseInt']!, 'test.tsx').code).toContain(
+      `renderEffect(() => { _setAttr(__e0, "title", parseInt('abc')) })`,
+    )
+    expect(transformJSX_JS(REBOUND['local Math object']!, 'test.tsx').code).toContain(
+      'renderEffect(() => { _setAttr(__e0, "title", Math.max(1, 2)) })',
+    )
+    expect(transformJSX_JS(GLOBAL['global parseInt']!, 'test.tsx').code).toMatch(
+      /^\s*_setAttr\(__e0, "title", parseInt\('42'\)\);?$/m,
+    )
+    expect(transformJSX_JS(GLOBAL['global Math with member reads']!, 'test.tsx').code).toMatch(
+      /^\s*_setAttr\(__e0, "title", Math\.max\(1, 2\)\);?$/m,
+    )
+  })
+})
