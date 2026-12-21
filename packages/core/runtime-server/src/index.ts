@@ -1743,12 +1743,7 @@ async function streamComponentNode(vnode: VNode, enqueue: (s: string) => void): 
     // re-throw so that boundary handles (and reports) it. Anywhere else,
     // swallow the error and emit a marker so the stream can continue.
     if (_catchAls.getStore()?.catches === true) throw err
-    // A host that takes the stream's flow control (`onFlowControl`) answers
-    // it; it is not an error to log.
-    if (process.env.NODE_ENV !== 'production' && !(_isFlowControl(err) && _streamCtxAls.getStore()?.onFlowControl)) {
-      const name = (vnode.type as ComponentFn).name || 'Anonymous'
-      console.error(`[Pyreon SSR] Error rendering <${name}>:`, err)
-    }
+    if (process.env.NODE_ENV !== 'production') logStreamComponentError(vnode, err)
     reportStreamContained(err, (vnode.type as ComponentFn).name || 'Anonymous')
     enqueue(asyncOpen ? '<!--pyreon-error--><!--$pae-->' : '<!--pyreon-error-->')
     single = false
@@ -2034,6 +2029,17 @@ function firstReport(mark: VisitorMark | undefined, err: unknown): boolean {
   reported.add(err)
 
   return true
+}
+
+/**
+ * The dev log of a component the stream left out. A `redirect()` /
+ * `notFound()` a host takes (`onFlowControl`) is answered there, so it is not
+ * an error to log.
+ */
+function logStreamComponentError(vnode: VNode, err: unknown): void {
+  if (_isFlowControl(err) && _streamCtxAls.getStore()?.onFlowControl) return
+  const name = (vnode.type as ComponentFn).name || 'Anonymous'
+  console.error(`[Pyreon SSR] Error rendering <${name}>:`, err)
 }
 
 /**

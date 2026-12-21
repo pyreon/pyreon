@@ -22,12 +22,15 @@ async function collect(stream: ReadableStream<string>): Promise<string> {
 /** A thrown value with the router's realm-shared redirect brand. */
 const redirectThrow = (url: string): Error =>
   Object.assign(new Error('redirect'), { [Symbol.for('pyreon.redirect')]: { url, status: 307 } })
+
 const notFoundThrow = (): Error => Object.assign(new Error('not found'), { [Symbol.for('pyreon.notFound')]: true })
+
 const throwing =
   (err: unknown): ComponentFn =>
   () => {
     throw err
   }
+
 const tick = () => new Promise<void>((r) => setTimeout(r, 2))
 
 afterEach(() => vi.restoreAllMocks())
