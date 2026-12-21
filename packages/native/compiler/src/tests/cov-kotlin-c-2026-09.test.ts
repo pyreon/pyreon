@@ -603,7 +603,7 @@ export function App() {
     expect(line('a4')).toBe('val a4 = xs.all({ x -> x > 1L })')
     expect(line('a5')).toBe('val a5 = xs.filter({ x -> x > 1L })')
     // A `fromIndex` lowers faithfully (List has no fromIndex overload).
-    expect(line('a6')).toContain('__pyRecv.subList(__pyFrom, __pyRecv.size).contains(1L)')
+    expect(line('a6')).toBe('val a6 = pyreonNumIncludes(xs, 1L, 2L)')
     expect(line('a7')).toBe('val a7 = s.charAt()')
     expect(line('a8')).toBe('val a8 = s.charCodeAt()')
     // An argument past `join(separator)` is one JS never reads — dropped, named.

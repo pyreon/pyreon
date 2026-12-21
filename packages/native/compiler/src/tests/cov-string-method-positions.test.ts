@@ -44,7 +44,7 @@ describe('string / array methods at their edges', () => {
     expect(warnings).toEqual([LOCALE])
     expect(code).toContain('out = pyreonOptionalText(s?.let { java.text.Collator.getInstance().compare(it, t).toLong() }, "undefined")')
     expect(code).toContain('s?.getOrNull((f).toInt())?.toString() ?: ""')
-    expect(code).toContain('__pyRecv.subList(__pyFrom, __pyRecv.size).contains(2L) }).toString()')
+    expect(code).toContain('(pyreonNumIncludes(xs, 2L, 1L)).toString()')
     expect(code).toContain('__pyRecv.drop(maxOf(0, (f).toInt())).startsWith("w") }).toString()')
     expect(code).toContain('__pyRecv.take((3).coerceIn(0, __pyRecv.length)).endsWith("d") }).toString()')
   })

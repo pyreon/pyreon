@@ -13204,7 +13204,10 @@ function swiftNumericSearch(
 ): string | undefined {
   if (!isNumericSearchMethod(prop) || objDot !== '.' || e.args.length < 1 || e.args.length > 2) return undefined
   const needle = inferType(e.args[0]!, _activeInferCtx)
-  if (!searchesNumbersByValue('swift', inferType((e.callee as { object: ExprIR }).object, _activeInferCtx), needle)) return undefined
+  const receiver = inferType((e.callee as { object: ExprIR }).object, _activeInferCtx)
+  // `lastIndexOf(v, from)` has no Swift lowering of its own; the helper takes the position as JS does.
+  const positionedLast = prop === 'lastIndexOf' && e.args.length === 2 && searchesNumbersByValue('kotlin', receiver, needle)
+  if (!positionedLast && !searchesNumbersByValue('swift', receiver, needle)) return undefined
   const nv = normalizeNumericAlias(needle)
   const v = nv.kind === 'number' && nv.float === true ? args[0]! : `Double(${args[0]!})`
 
