@@ -7,6 +7,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import {
   classifyMacosLane,
@@ -25,7 +26,7 @@ const REPO = resolve(__dirname, '../../../../..')
 const read = (rel: string): string => readFileSync(resolve(REPO, rel), 'utf8')
 const noFs = () => null
 const MAC_JOBS = ['validate-swift-typecheck']
-const DEVICE_JOBS = { ios: ['ios-build'], android: ['android-build'] }
+const DEVICE_JOBS = { ios: ['ios-shard', 'ios-build'], android: ['android-build'] }
 const VALIDATE = '.github/workflows/native-validate.yml'
 const DEVICE = '.github/workflows/native-device.yml'
 
@@ -284,13 +285,13 @@ describe('iOS lane (native-device.yml)', () => {
     const d = device([DEVICE], edited(DEVICE, deviceText, android))
     expect(d.selection.ios).toBe('none')
     expect(d.selection.android).toBe('all')
-    const changes = editJob(deviceText, 'changes', 'timeout-minutes: 5', 'timeout-minutes: 6')
+    const changes = editJob(deviceText, 'changes', 'timeout-minutes: 30', 'timeout-minutes: 31')
     const e = device([DEVICE], edited(DEVICE, deviceText, changes))
     expect(e.run).toBe(false)
     expect(e.selection.ios).toBe('none')
   })
-  it('an edit inside the iOS job selects every iOS app and no Android app', () => {
-    const ios = editJob(deviceText, 'ios-build', 'timeout-minutes:', 'timeout-minutes: 1 #')
+  it.each(['ios-shard', 'ios-build'])('an edit inside the iOS lane job %s selects every iOS app and no Android app', (job) => {
+    const ios = editJob(deviceText, job, 'timeout-minutes:', 'timeout-minutes: 1 #')
     const d = device([DEVICE], edited(DEVICE, deviceText, ios))
     expect(d.run).toBe(true)
     expect(d.selection.ios).toBe('all')
@@ -312,7 +313,7 @@ describe('iOS lane (native-device.yml)', () => {
 describe('the workflow reader', () => {
   it('finds the three lane jobs in the real workflows', () => {
     expect(laneSurface(validateText, MAC_JOBS)).not.toBeNull()
-    expect(laneSurface(deviceText, ['ios-build'])).not.toBeNull()
+    expect(laneSurface(deviceText, ['ios-shard', 'ios-build'])).not.toBeNull()
     expect(laneSurface(deviceText, ['android-build'])).not.toBeNull()
   })
   it('names the scripts the macOS job runs', () => {
@@ -411,6 +412,110 @@ describe('the workflows are wired to the decision (a skipped job still reports s
     expect(validateText).toContain("needs.decide.outputs.run == 'true' || needs.decide.outputs.graph == 'true'")
   })
   it('the device workflow names both lane jobs to the classifier', () => {
-    expect(deviceText).toContain('--ios-jobs=ios-build --android-jobs=android-build')
+    expect(deviceText).toContain('--ios-jobs=ios-shard,ios-build --android-jobs=android-build')
+  })
+})
+
+// The iOS lane is two macOS shards behind a Linux aggregator that carries the
+// required check name. A skipped required check reports success, so the
+// aggregator must fail closed, and the shards must cover every app.
+describe('the iOS shards and their fail-closed aggregator (native-device.yml)', () => {
+  /** The text of one job block (from `  <id>:` to the next job). */
+  const jobBlock = (id: string): string => {
+    const start = deviceText.indexOf(`\n  ${id}:\n`)
+    expect(start, `job ${id}`).toBeGreaterThan(-1)
+    const next = deviceText.slice(start + 1).search(/\n {2}[A-Za-z_][\w-]*:\n/)
+
+    return next === -1 ? deviceText.slice(start) : deviceText.slice(start, start + 1 + next)
+  }
+  /** A folded expression with its whitespace collapsed, for comparison. */
+  const flat = (text: string): string => text.replace(/\s+/g, ' ').trim()
+
+  it('the aggregator carries the required name, needs both shards and always runs', () => {
+    const agg = jobBlock('ios-build')
+    expect(agg).toContain('    name: iOS — xcodebuild (Simulator SDK)\n')
+    expect(agg).toContain('    needs: [changes, ios-shard]\n')
+    expect(agg).toContain('    if: always()\n')
+    expect(agg).toContain('    runs-on: ubuntu-latest\n')
+    expect(jobBlock('ios-shard')).toContain('      fail-fast: false\n')
+  })
+
+  it("the aggregator's SELECTED is the shards' own if: without !cancelled()", () => {
+    const shardIf = /\n {4}if: >-\n((?: {6}.*\n)+)/.exec(jobBlock('ios-shard'))?.[1]
+    const selected = /\n {10}SELECTED: >-\n {12}\$\{\{\n((?: {14}.*\n)+) {12}\}\}\n/.exec(jobBlock('ios-build'))?.[1]
+    expect(shardIf, 'shard if').toBeDefined()
+    expect(selected, 'aggregator SELECTED').toBeDefined()
+    expect(flat(selected!)).toBe(flat(shardIf!).replace(' && !cancelled()', ''))
+  })
+
+  // Every combination the aggregator can see, run through its real script.
+  const aggScript = (): string => {
+    const block = jobBlock('ios-build')
+    const at = block.indexOf('        run: |\n')
+    expect(at).toBeGreaterThan(-1)
+
+    return block
+      .slice(at + '        run: |\n'.length)
+      .split('\n')
+      .filter((l) => l.startsWith('          ') || l === '')
+      .map((l) => l.slice(10))
+      .join('\n')
+  }
+  it.each([
+    ['success', 'true', 0],
+    ['success', 'false', 0],
+    ['skipped', 'false', 0],
+    ['skipped', 'true', 1],
+    ['skipped', '', 1],
+    ['failure', 'true', 1],
+    ['failure', 'false', 1],
+    ['cancelled', 'true', 1],
+    ['cancelled', 'false', 1],
+    ['', 'true', 1],
+    ['', 'false', 1],
+    ['neutral', 'false', 1],
+  ])('shards %j, selected %j → exit %i', (shards, selected, code) => {
+    const r = spawnSync('bash', ['-e', '-c', aggScript()], { env: { PATH: process.env.PATH, SHARDS: shards, SELECTED: selected }, encoding: 'utf8' })
+    expect(r.status, r.stdout + r.stderr).toBe(code)
+  })
+
+  it('every iOS app a step selects by is in exactly one shard, and there are two shards', () => {
+    const shards = /\n {6}IOS_SHARDS: '([^']+)'\n/.exec(jobBlock('ios-shard'))?.[1]
+    expect(shards, 'IOS_SHARDS').toBeDefined()
+    const owner = new Map<string, string>()
+    const names: string[] = []
+    for (const entry of shards!.split(';')) {
+      const [name, apps] = entry.split('=') as [string, string]
+      names.push(name)
+      for (const app of apps.split(' ').filter(Boolean)) {
+        expect(owner.has(app), `${app} in two shards`).toBe(false)
+        owner.set(app, name)
+      }
+    }
+    expect(names).toEqual(['a', 'b'])
+    expect(jobBlock('ios-shard')).toContain('        shard: [a, b]\n')
+    const keys = new Set([...deviceText.matchAll(/contains\(format\(' \{0\} ', env\.IOS_APPS\), ' ([\w-]+) '\)/g)].map((m) => m[1]!))
+    expect(keys.size).toBeGreaterThanOrEqual(6)
+    for (const key of keys) expect(owner.has(key), `${key} has a shard`).toBe(true)
+    for (const app of owner.keys()) expect(keys.has(app), `${app} has steps`).toBe(true)
+  })
+
+  it('a shard with nothing to do runs no prelude step', () => {
+    const block = jobBlock('ios-shard')
+    for (const step of [
+      'Restore source-hashed lib/ (read-only)',
+      'Resolve ONE concrete Simulator device (by UDID) and start booting it',
+      'Setup Bun',
+      'Install workspace deps',
+      'Build lib/',
+      'Install XcodeGen',
+      'Create the shared Xcode workspace',
+    ]) {
+      const at = block.indexOf(`      - name: ${step}`)
+      expect(at, step).toBeGreaterThan(-1)
+      const body = block.slice(at, block.indexOf('\n      - ', at + 1))
+      expect(body, step).toContain("        if: env.IOS_APPS != 'none'\n")
+    }
+    expect(block).toContain("        if: env.IOS_SWIFT_UNIT == 'true'\n")
   })
 })

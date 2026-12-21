@@ -57,6 +57,14 @@ name: Required Check Autoheal
 # run (a mixed run included) keeps the whole run red and un-retried — a real
 # failure must stay loud. `rerun-failed-jobs` re-runs only the unstarted job,
 # so the sibling that already passed (e.g. the Linux job) is not repeated.
+# One exception to "one genuinely failed job keeps the run red": a fail-closed
+# AGGREGATOR whose only cause is an unstarted job. Since 2026-12-22 the
+# required `iOS — xcodebuild (Simulator SDK)` is a Linux aggregator over two
+# macOS shards (`iOS shard a` / `iOS shard b`); a not-acquired shard makes it
+# fail by design. The aggregator is ignored ONLY when at least one other bad
+# job is a not-acquired one and no bad job is a real failure; the rerun then
+# re-runs the unstarted shard and the aggregator after it.
+#
 # The decision logic is covered by
 # packages/internals/test-utils/src/tests/required-check-autoheal.test.ts,
 # which executes THIS script against mocked GitHub responses.
@@ -172,8 +180,12 @@ jobs:
                 core.notice(`run ${run.id} concluded ${run.conclusion} with no non-successful job — nothing to heal.`)
                 return
               }
+              // Fail-closed aggregators over other jobs of the run: their red is
+              // derived from the jobs they need, judged below on their own.
+              const aggregators = new Set(['iOS — xcodebuild (Simulator SDK)'])
               const unstarted = []
               for (const j of bad) {
+                if (j.conclusion === 'failure' && aggregators.has(j.name)) continue
                 if (j.conclusion !== 'cancelled' || (j.steps ?? []).length > 0) {
                   core.notice(`run ${run.id}: job "${j.name}" genuinely ${j.conclusion} — a real failure stays red, not rerunning.`)
                   return
@@ -195,6 +207,10 @@ jobs:
                   return
                 }
                 unstarted.push(j.name)
+              }
+              if (unstarted.length === 0) {
+                core.notice(`run ${run.id}: only an aggregator failed, with no unstarted job behind it — a real failure stays red, not rerunning.`)
+                return
               }
               cause = `never got a runner (GitHub: "The job was not acquired by Runner of type hosted even after multiple attempts"; ${unstarted.map((n) => '`' + n + '`').join(', ')} ran no steps)`
             }
