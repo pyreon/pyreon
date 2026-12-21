@@ -1336,7 +1336,9 @@ function setStaticProp(el: Element, key: string, value: unknown): void {
     return
   }
 
-  if (key in el) {
+  // A custom element was assigned already (`setCustomElementProp`); assigning
+  // again would run a throwing setter twice.
+  if (key in el && !el.localName.includes('-')) {
     // `key in el` answers "does this property EXIST?", but the assignment below
     // needs the stronger "is it WRITABLE?" — and `in` is true for a getter-only
     // IDL accessor (`input.list` / `input.form` / `select.options` /
@@ -1428,7 +1430,12 @@ function setCustomElementProp(el: Element, key: string, value: unknown): boolean
     const proto: object = Object.getPrototypeOf(el)
     const own = Object.getOwnPropertyDescriptor(el, key)
     if ((mine[1] === proto || key in proto) && own?.configurable && own.value === mine[0]) {
-      delete record[key]
+      // Still ours. A class accessor now on the prototype, or a primitive (the
+      // attribute): delete it. Another object with the prototype unchanged:
+      // keep it and assign in place, since an element made non-extensible since
+      // could not take it back.
+      if (key in proto || Object(value) !== value) delete record[key]
+      else owned?.set(key, [value, proto])
     }
   }
   if (key in el) {
@@ -1436,7 +1443,8 @@ function setCustomElementProp(el: Element, key: string, value: unknown): boolean
       record[key] = value
       return true
     } catch {
-      // A getter-only accessor: the attribute, as `setStaticProp`'s `key in el` branch does.
+      // Not writable (a getter-only accessor, a frozen element) or the setter
+      // threw: the caller's attribute writes, which do not assign again.
       return false
     }
   }

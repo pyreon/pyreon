@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   AttrOnly,
   Late,
+  LockAfter,
   Locked,
   NonExtensible,
   OwnAccessor,
@@ -476,5 +477,61 @@ describe('custom elements in real Chromium, compiled and through h() (#5216)', (
     for (const root of roots) {
       for (const t of tags) expect(root.querySelector(t)!.getAttribute('count')).toBe('b')
     }
+  })
+
+  it('locked after our object write: the next object is assigned in place; a throwing setter runs once (both paths)', () => {
+    let calls = 0
+    class Throwing extends HTMLElement {}
+    Object.defineProperty(Throwing.prototype, 'count', {
+      get: () => undefined,
+      set: () => {
+        calls++
+        throw new Error('rejected')
+      },
+      configurable: true,
+    })
+    customElements.define('ce-throwing', Throwing)
+    const v = signal<unknown>({ o: 1 })
+    const s = signal<unknown>('a')
+    const roots = [
+      render(h(LockAfter, { v, s })),
+      render(
+        h(
+          'div',
+          null,
+          h('ce-la-prevented', { count: () => v() }),
+          h('ce-la-sealed', { count: () => v() }),
+          h('ce-throwing', { count: () => s() }),
+        ),
+      ),
+    ]
+    expect(calls).toBe(2)
+    for (const root of roots) {
+      Object.preventExtensions(root.querySelector('ce-la-prevented'))
+      Object.seal(root.querySelector('ce-la-sealed'))
+      expect(root.querySelector('ce-throwing')!.getAttribute('count')).toBe('a')
+    }
+    const second = { o: 2 }
+    expect(() => v.set(second)).not.toThrow()
+    for (const root of roots) {
+      for (const t of ['ce-la-prevented', 'ce-la-sealed']) {
+        const el = root.querySelector<Rec>(t)!
+        expect(el.count).toBe(second)
+        expect(el.hasAttribute('count')).toBe(false)
+      }
+    }
+    expect(() => v.set(5)).not.toThrow()
+    for (const root of roots) {
+      const prevented = root.querySelector<Rec>('ce-la-prevented')!
+      expect(Object.hasOwn(prevented, 'count')).toBe(false)
+      expect(prevented.getAttribute('count')).toBe('5')
+      const sealed = root.querySelector<Rec>('ce-la-sealed')!
+      expect(sealed.count).toBe(5)
+      expect(sealed.hasAttribute('count')).toBe(false)
+    }
+    s.set('b')
+    expect(calls).toBe(4)
+    for (const root of roots)
+      expect(root.querySelector('ce-throwing')!.getAttribute('count')).toBe('b')
   })
 })

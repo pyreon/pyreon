@@ -664,6 +664,62 @@ describe('a custom element gets the same property-or-attribute rule compiled and
     },
   )
 
+  // Locked AFTER our object write: our own property must survive the next
+  // object (a non-extensible element could not take it back after a delete).
+  it.each([
+    ['made non-extensible', (el: Rec & HTMLElement) => Object.preventExtensions(el), false],
+    ['sealed', (el: Rec & HTMLElement) => Object.seal(el), true],
+  ] as const)(
+    'an element %s after an object write: the next object is assigned in place, then a primitive',
+    (_label, lock, primitiveAssigned) => {
+      const t = tag('lock-after')
+      const v = signal<unknown>({ o: 1 })
+      const els = both(t, `function App() { return <div><${t} count={v()} /></div> }`, { v }, () =>
+        h('div', null, h(t, { count: () => v() })),
+      )
+      for (const el of els) lock(el)
+      const second = { o: 2 }
+      expect(() => v.set(second)).not.toThrow()
+      for (const el of els) {
+        expect(Object.hasOwn(el, 'count')).toBe(true)
+        expect(el.count).toBe(second)
+        expect(el.hasAttribute('count')).toBe(false)
+      }
+      expect(() => v.set(5)).not.toThrow()
+      for (const el of els) {
+        // non-extensible: ours is deleted and the attribute written; sealed: ours
+        // is non-configurable, so it stays and is assigned (as main does)
+        expect(Object.hasOwn(el, 'count')).toBe(primitiveAssigned)
+        expect(el.count).toBe(primitiveAssigned ? 5 : undefined)
+        expect(el.getAttribute('count')).toBe(primitiveAssigned ? null : '5')
+      }
+    },
+  )
+
+  it('a setter that throws runs once per write; the value goes to the attribute', () => {
+    const t = tag('throwing-setter')
+    let calls = 0
+    class Throwing extends HTMLElement {}
+    Object.defineProperty(Throwing.prototype, 'count', {
+      get: () => undefined,
+      set: () => {
+        calls++
+        throw new Error('rejected')
+      },
+      configurable: true,
+    })
+    customElements.define(t, Throwing)
+    const v = signal<unknown>('a')
+    const els = both(t, `function App() { return <div><${t} count={v()} /></div> }`, { v }, () =>
+      h('div', null, h(t, { count: () => v() })),
+    )
+    expect(calls).toBe(2)
+    for (const el of els) expect(el.getAttribute('count')).toBe('a')
+    v.set('b')
+    expect(calls).toBe(4)
+    for (const el of els) expect(el.getAttribute('count')).toBe('b')
+  })
+
   it('accepted: an attribute-only element defined after an object write keeps that name as a property', () => {
     const t = tag('late-attr')
     const v = signal<unknown>({ o: 1 })

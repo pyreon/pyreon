@@ -106,3 +106,13 @@ export function NonExtensible(props: { v: Signal<unknown> }) {
     </div>
   )
 }
+
+export function LockAfter(props: { v: Signal<unknown>; s: Signal<unknown> }) {
+  return (
+    <div>
+      <ce-la-prevented count={props.v()} />
+      <ce-la-sealed count={props.v()} />
+      <ce-throwing count={props.s()} />
+    </div>
+  )
+}

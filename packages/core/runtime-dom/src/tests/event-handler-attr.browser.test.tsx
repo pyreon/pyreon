@@ -154,10 +154,13 @@ describe('event-handler attributes never reach the DOM (real Chromium)', () => {
     if (!customElements.get('on-probe')) customElements.define('on-probe', OnProbe)
     const el = document.createElement('on-probe')
     document.body.append(el)
+    // A name the element does not declare is an attribute on both paths…
+    _setAttr(el, 'onward', 'yes')
+    expect(el.getAttribute('onward')).toBe('yes')
+    // …and a declared one is its property, compiled and through h() alike (#5216)
     _setAttr(el, 'online', 'yes')
     applyProps(el, { onboarding: 'step-2' } as never)
-    expect(el.getAttribute('online')).toBe('yes')
-    // (h() path sets a custom element's known property rather than the attribute)
+    expect((el as unknown as { online: string }).online).toBe('yes')
     expect((el as unknown as { onboarding: string }).onboarding).toBe('step-2')
     // …while a real handler on the same element is still refused
     _setAttr(el, 'onclick', 'window.__pwnI = 1')
