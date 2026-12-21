@@ -43,7 +43,7 @@
     "test:browser": "vitest run --config ./vitest.browser.config.ts",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint .",
-    "bench:rivals": "NODE_ENV=production bun bench/dnd-rivals.ts"
+    "bench:rivals": "bun ../../../scripts/bench/folded.ts bench/dnd-rivals.ts"
   },
   "peerDependencies": {
     "@pyreon/core": "workspace:^",

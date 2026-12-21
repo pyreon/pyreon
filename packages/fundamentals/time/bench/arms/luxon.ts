@@ -1,5 +1,5 @@
 import { DateTime, IANAZone } from 'luxon'
-import { type Api, ZONE } from './common'
+import { type Api, type ObjApi, ZONE } from './common'
 
 export function luxonApi(): Api {
   const zone = IANAZone.create(ZONE)
@@ -29,3 +29,17 @@ export function luxonApi(): Api {
   }
 }
 
+/** Luxon holding `DateTime` objects between calls (local zone, its default, as in the ISO rows). */
+export function luxonObjApi(): ObjApi<DateTime> {
+  return {
+    from: (s) => DateTime.fromISO(s),
+    iso: (d) => d.toISODate() as string,
+    read: (d) => d.day,
+    addDays: (d) => d.plus({ days: 1 }),
+    addMonths: (d) => d.plus({ months: 1 }),
+    diffDays: (a, b) => Math.trunc(b.diff(a, 'days').days),
+    isBefore: (a, b) => a < b,
+    startOfWeek: (d) => d.startOf('week'),
+    startOfMonth: (d) => d.startOf('month'),
+  }
+}

@@ -10,7 +10,7 @@ import {
   startOfMonth as dfStartOfMonth,
   startOfWeek as dfStartOfWeek,
 } from 'date-fns'
-import { type Api, ZONE } from './common'
+import { type Api, type ObjApi, ZONE } from './common'
 
 const num = (s: string, from: number, len: number): number => Number(s.slice(from, from + len))
 
@@ -36,7 +36,30 @@ export function dateFnsApi(): Api {
       return d.getFullYear() * 10_000 + (d.getMonth() + 1) * 100 + d.getDate()
     },
     toWall: (t) => dfFormat(new TZDate(t, ZONE), "yyyy-MM-dd'T'HH:mm:ss"),
-    toInstant: (w) => new TZDate(num(w, 0, 4), num(w, 5, 2) - 1, num(w, 8, 2), num(w, 11, 2), num(w, 14, 2), num(w, 17, 2), ZONE).getTime(),
+    toInstant: (w) =>
+      new TZDate(
+        num(w, 0, 4),
+        num(w, 5, 2) - 1,
+        num(w, 8, 2),
+        num(w, 11, 2),
+        num(w, 14, 2),
+        num(w, 17, 2),
+        ZONE,
+      ).getTime(),
   }
 }
 
+/** date-fns holding `Date` objects (local midnight) between calls. */
+export function dateFnsObjApi(): ObjApi<Date> {
+  return {
+    from: (s) => parseISO(s),
+    iso: (d) => dfFormat(d, 'yyyy-MM-dd'),
+    read: (d) => d.getDate(),
+    addDays: (d) => dfAddDays(d, 1),
+    addMonths: (d) => dfAddMonths(d, 1),
+    diffDays: (a, b) => differenceInCalendarDays(b, a),
+    isBefore: (a, b) => dfIsBefore(a, b),
+    startOfWeek: (d) => dfStartOfWeek(d, { weekStartsOn: 1 }),
+    startOfMonth: (d) => dfStartOfMonth(d),
+  }
+}
