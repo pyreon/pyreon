@@ -536,28 +536,18 @@ export function importedDeclarations(source: string, filename: string | undefine
  * resolves to the same declaration (`ImportedBinding`), as the http plugin does.
  */
 function carryDeclaringModuleItems(program: Node, callerPath: string, resolution: ImportResolution, out: Collected): void {
-  const { index, view } = resolution
-  const declaring = new Set<string>()
-  for (const imp of program.body as Node[]) {
-    if (imp.type !== 'ImportDeclaration' || imp.importKind === 'type' || !index.isAppImport(callerPath, imp.source.value as string)) continue
-    const mod = index.resolve(callerPath, imp.source.value as string)
-    for (const sp of mod === undefined ? [] : (imp.specifiers as Node[])) {
-      if (sp.importKind === 'type' || sp.type === 'ImportNamespaceSpecifier') continue
-      const found = index.resolveExport(mod!.path, sp.type === 'ImportDefaultSpecifier' ? 'default' : ((sp.imported.name ?? sp.imported.value) as string), view)
-      if (!('reason' in found) && found.path !== callerPath) declaring.add(found.path)
-    }
-  }
+  const declaring = new Set(valueImportsIn(program, callerPath, resolution).flatMap(({ found }) => (found.path === callerPath ? [] : [found.path])))
   if (declaring.size === 0) return
   const mentioned = identifierNames(program)
   const carried = new Map<string, { readonly key: string; readonly item: ExtModuleItem } | null>()
   for (const path of declaring) {
     for (const { local, found } of appImportsOf(path, resolution)) {
-      if (mentioned.has(local) || out.names.has(local) || found.name !== local || !index.compiles(found.path)) continue
-      const what = declarationIn(found, resolution)
-      if (what?.kind !== 'item') continue
+      if (mentioned.has(local) || out.names.has(local)) continue
+      const item = sharedItemNamed(local, found, resolution)
+      if (item === undefined) continue
       const key = `${found.path}\0${found.name}`
       const prior = carried.get(local)
-      carried.set(local, prior === undefined || prior?.key === key ? { key, item: what.item } : null)
+      carried.set(local, prior === undefined || prior?.key === key ? { key, item } : null)
     }
   }
   for (const [local, c] of carried) {
@@ -567,15 +557,29 @@ function carryDeclaringModuleItems(program: Node, callerPath: string, resolution
   }
 }
 
+/** The module item a compiled module declares under `local` itself (no rename), or undefined. */
+function sharedItemNamed(local: string, found: ResolvedExport, resolution: ImportResolution): ExtModuleItem | undefined {
+  if (found.name !== local || !resolution.index.compiles(found.path)) return undefined
+  const what = declarationIn(found, resolution)
+
+  return what?.kind === 'item' ? what.item : undefined
+}
+
 /** Every value import of an app module in the module at `path`, resolved to its declaration. */
 function appImportsOf(path: string, resolution: ImportResolution): { local: string; found: ResolvedExport }[] {
-  const { index, view } = resolution
-  const source = index.source(path, view)
+  const source = resolution.index.source(path, resolution.view)
   if (source === undefined || !/\bimport\b/.test(source)) return []
   const parsed = parseSync(path, source, { sourceType: 'module', lang: path.endsWith('.ts') ? 'ts' : 'tsx' })
   if (parsed.errors.length > 0) return []
+
+  return valueImportsIn(parsed.program as Node, path, resolution)
+}
+
+/** The value imports of app modules in `program` (the module at `path`), each resolved to its declaration. */
+function valueImportsIn(program: Node, path: string, resolution: ImportResolution): { local: string; found: ResolvedExport }[] {
+  const { index, view } = resolution
   const out: { local: string; found: ResolvedExport }[] = []
-  for (const imp of (parsed.program as Node).body as Node[]) {
+  for (const imp of program.body as Node[]) {
     if (imp.type !== 'ImportDeclaration' || imp.importKind === 'type' || !index.isAppImport(path, imp.source.value as string)) continue
     const mod = index.resolve(path, imp.source.value as string)
     for (const sp of mod === undefined ? [] : (imp.specifiers as Node[])) {

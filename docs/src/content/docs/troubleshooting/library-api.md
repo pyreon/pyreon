@@ -216,6 +216,12 @@ A 27-package audit of `packages/fundamentals` (PRs #3642–#3653) found the same
 
 ---
 
+### [FIXED, 2026-12] "Stays web" with a warning, while the view still reads the declaration, is a broken build that `check` passes
+
+(#5162, the `@pyreon/http` / `@pyreon/query` instance). A recognizer verdict of `null` drops the declaration from the native emit; the component's reads of it stayed, so the output referenced a name nothing declared (swiftc "cannot find 'list' in scope") and a `mutate` handler became an empty closure, with exit 0. A decline only stays a warning when NOTHING reads the name. **Fix shape: the decision is the core's, not each plugin's**: `parse.ts` throws a `[Pyreon]` compile error when a declined declaration is read by the component's final IR (`failIfDeclinedIsRead` + `failIfDeclinedSurvives`), and a call whose request cannot be built refuses through `ParseContext.fail` instead of lowering to nothing. Never a warning plus an emit that does not build or silently does nothing. Locked by `native-http-cross-file-middleware.test.ts`; the golden records each refused fixture as an `error:` entry.
+
+---
+
 ### A readonly Proxy that traps only `set` and `deleteProperty`
 
 A Proxy forwards every internal method it does not trap to the target, so `Object.defineProperty`, `Object.setPrototypeOf` and `Object.preventExtensions` (and `Object.freeze`/`Object.seal`, built on them) mutate the source behind the "readonly" view, and `Object.getOwnPropertyDescriptor(ro, k).value` hands out the raw nested object. A readonly view traps all five write methods (`set`, `deleteProperty`, `defineProperty`, `setPrototypeOf`, `preventExtensions`) from one shared handler, and a deep one wraps nested values on BOTH read paths (`get` and `getOwnPropertyDescriptor`, except the invariant-pinned non-configurable non-writable case). Vue 3's own readonly traps only set/delete, so "match Vue" is not a defence. Reference: `vue-compat/src/index.ts:readonlyWriteTraps`; lock: `vue-compat/src/tests/readonly-write-traps.test.ts`.

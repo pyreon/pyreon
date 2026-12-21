@@ -81,6 +81,7 @@ export function Near() {
 `
 
 let seq = 0
+
 /** Both files compiled with one module index (as `pyreon-native build` does); the screen's code and the whole module's verdict. */
 function buildNear(venues: string, target: 'swift' | 'kotlin'): { near: string; ok: string } {
   const dir = join(root, `p${seq++}`)
