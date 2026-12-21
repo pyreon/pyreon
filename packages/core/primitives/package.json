@@ -17,7 +17,14 @@
     "!lib/analysis",
     "src",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "native/swift-webview",
+    "native/swift-audio",
+    "native/swift-video",
+    "native/kotlin-webview-host",
+    "native/kotlin-webview",
+    "native/kotlin-audio",
+    "native/kotlin-video"
   ],
   "type": "module",
   "sideEffects": false,
@@ -56,9 +63,6 @@
     "lint": "oxlint .",
     "prepublishOnly": "bun run build"
   },
-  "dependencies": {
-    "@pyreon/hooks": "workspace:^"
-  },
   "devDependencies": {
     "@happy-dom/global-registrator": "21.0.4",
     "@pyreon/manifest": "workspace:*",
@@ -85,9 +89,99 @@
   "pyreon": {
     "stability": "experimental",
     "native": {
+      "swiftOptIn": [
+        {
+          "dir": "native/swift-webview",
+          "whenUses": [
+            "WebView",
+            "FlowWebView",
+            "CodeWebView",
+            "RichTextWebView"
+          ]
+        },
+        {
+          "dir": "native/swift-audio",
+          "whenUses": [
+            "Audio"
+          ]
+        },
+        {
+          "dir": "native/swift-video",
+          "whenUses": [
+            "Video"
+          ]
+        }
+      ],
+      "kotlinOptIn": [
+        {
+          "dir": "native/kotlin-webview-host",
+          "whenUses": [
+            "WebView",
+            "FlowWebView",
+            "CodeWebView",
+            "RichTextWebView"
+          ]
+        },
+        {
+          "dir": "native/kotlin-webview",
+          "whenUses": [
+            "WebView",
+            "FlowWebView",
+            "CodeWebView",
+            "RichTextWebView"
+          ],
+          "gradle": [
+            "androidx.webkit:webkit:1.18.0"
+          ],
+          "proguard": "native/kotlin-webview/proguard.pro",
+          "degradable": true
+        },
+        {
+          "dir": "native/kotlin-audio",
+          "whenUses": [
+            "Audio"
+          ]
+        },
+        {
+          "dir": "native/kotlin-video",
+          "whenUses": [
+            "Video"
+          ]
+        }
+      ],
       "plugin": "./lib/native-plugin.js",
       "modules": [
         "@pyreon/primitives"
+      ],
+      "kotlinServices": {
+        "PyreonAudioPlayer": [
+          "native/kotlin-audio/com/pyreon/runtime/PyreonAudioPlayer.kt"
+        ],
+        "PyreonAudioPlayerAndroid": [
+          "native/kotlin-audio/com/pyreon/runtime/PyreonAudioPlayer.kt",
+          "native/kotlin-audio/com/pyreon/runtime/PyreonAudioPlayerAndroid.kt"
+        ],
+        "PyreonAudioEngineMedia3": [
+          "native/kotlin-audio/com/pyreon/runtime/PyreonAudioPlayer.kt",
+          "native/kotlin-audio/com/pyreon/runtime/PyreonAudioEngineMedia3.kt"
+        ],
+        "PyreonVideoPlayerAndroid": [
+          "native/kotlin-video/com/pyreon/runtime/PyreonVideoPlayerAndroid.kt"
+        ],
+        "PyreonWebChromePolicy": [
+          "native/kotlin-webview-host/com/pyreon/runtime/PyreonWebChromePolicy.kt"
+        ],
+        "PyreonWebViewDocumentStart": [
+          "native/kotlin-webview-host/com/pyreon/runtime/PyreonWebViewDocumentStart.kt"
+        ],
+        "PyreonWebViewDocumentStartWebkit": [
+          "native/kotlin-webview/com/pyreon/runtime/PyreonWebViewDocumentStartWebkit.kt",
+          "native/kotlin-webview-host/com/pyreon/runtime/PyreonWebViewDocumentStart.kt"
+        ]
+      },
+      "kotlinSdkOnly": [
+        "native/kotlin-webview-host/com/pyreon/runtime/PyreonWebView.kt",
+        "native/kotlin-webview-host/com/pyreon/runtime/PyreonWebChromeAndroid.kt"
       ]
     }
   }

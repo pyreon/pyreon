@@ -152,7 +152,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.19.1")
     // useBiometrics: BiometricManager + BiometricPrompt (PyreonBiometricsAndroid.kt).
     implementation("androidx.biometric:biometric:1.1.0")
-    // <WebView> document start — the use-gated hooks/native/kotlin-webview source root
+    // <WebView> document start — the use-gated primitives/native/kotlin-webview source root
     // (below) calls androidx.webkit. No R8 rule
     // needed here: this app's builds are not minified.
     implementation("androidx.webkit:webkit:1.18.0")
@@ -177,15 +177,16 @@ dependencies {
     androidTestUtil("androidx.test.services:test-services:1.6.0")
 }
 
-// <WebView> document start: the use-gated hooks/native/kotlin-webview source root
-// (PyreonWebViewDocumentStartWebkit.kt, which calls androidx.webkit, declared in
-// dependencies above). Its own block, apart from the main source-root list, and
-// added with `directories` (AGP 9 deprecates `srcDir`).
+// <WebView>: @pyreon/primitives' use-gated source roots — the host (kotlin-webview-host)
+// and its document start (kotlin-webview: PyreonWebViewDocumentStartWebkit.kt, which
+// calls androidx.webkit, declared in dependencies above). Their own block, apart from
+// the main source-root list, and added with `directories` (AGP 9 deprecates `srcDir`).
 android {
     sourceSets {
         getByName("main") {
             kotlin {
-                directories.add("../../../../packages/fundamentals/hooks/native/kotlin-webview")
+                directories.add("../../../../packages/core/primitives/native/kotlin-webview-host")
+                directories.add("../../../../packages/core/primitives/native/kotlin-webview")
             }
         }
     }

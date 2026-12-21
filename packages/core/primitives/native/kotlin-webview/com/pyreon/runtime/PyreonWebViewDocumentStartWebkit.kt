@@ -1,7 +1,7 @@
 // PyreonWebViewDocumentStartWebkit — androidx.webkit's document-start scripts
 // for the `<WebView>` host (#4958). The ONLY file that imports androidx.webkit.
 //
-// Use-gated (`pyreon.native.kotlinOptIn` in @pyreon/hooks' package.json):
+// Use-gated (`pyreon.native.kotlinOptIn` in @pyreon/primitives' package.json):
 // `pyreon-native wire` compiles this dir, adds `androidx.webkit:webkit` and the
 // keep rule in proguard.pro only for an app whose source uses `WebView` (or a
 // component lowering to it). The always-compiled host reaches this class by name

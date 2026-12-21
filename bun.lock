@@ -1283,9 +1283,6 @@
     "packages/core/primitives": {
       "name": "@pyreon/primitives",
       "version": "0.58.0",
-      "dependencies": {
-        "@pyreon/hooks": "workspace:^",
-      },
       "devDependencies": {
         "@happy-dom/global-registrator": "21.0.4",
         "@pyreon/manifest": "workspace:*",

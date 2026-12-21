@@ -1,6 +1,6 @@
 // Executable checks for PyreonWebView's browser-chrome policy (#3982).
 //
-// NOT @main: PyreonBluetoothTests owns this directory's single entry point and
+// NOT @main: PyreonPrimitivesTests owns this directory's single entry point and
 // calls `runAll()`. What is under test is the part of the WKUIDelegate that is
 // a DECISION rather than UIKit plumbing — which URLs a page may hand to the
 // system, and what a JS dialog is titled — so it runs with no simulator.

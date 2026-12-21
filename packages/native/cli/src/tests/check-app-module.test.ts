@@ -31,13 +31,20 @@ const PACKAGES: Record<string, string> = {
 
 let seq = 0
 
+interface AppShape {
+  /** Declared packages to leave out of the app entirely. */
+  omit?: string[]
+  /** Packages installed (linked into `node_modules`) because a declared one depends on them, but not declared. */
+  installed?: Record<string, string>
+}
+
 /** An app with the workspace packages linked in; `runtime: false` leaves the Swift runtime out (hand-wired apps). */
-function app(files: Record<string, string>, runtime = true): string {
+function app(files: Record<string, string>, runtime = true, shape: AppShape = {}): string {
   const dir = join(root, `app${seq++}`)
   mkdirSync(join(dir, 'src'), { recursive: true })
   mkdirSync(join(dir, 'node_modules', '@pyreon'), { recursive: true })
-  const linked = Object.entries(PACKAGES).filter(([n]) => runtime || !n.startsWith('@pyreon/native-'))
-  for (const [name, path] of linked) symlinkSync(join(REPO, path), join(dir, 'node_modules', name))
+  const linked = Object.entries(PACKAGES).filter(([n]) => (runtime || !n.startsWith('@pyreon/native-')) && !shape.omit?.includes(n))
+  for (const [name, path] of [...linked, ...Object.entries(shape.installed ?? {})]) symlinkSync(join(REPO, path), join(dir, 'node_modules', name))
   const deps = Object.fromEntries(linked.map(([n]) => [n, '*']))
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'app', private: true, type: 'module', dependencies: deps }))
   for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, 'src', name), text)
@@ -68,7 +75,48 @@ export function App() {
 }
 `
 
+// `<WebView>`, `<Video>` and `<Audio>` lower to hosts `@pyreon/primitives` ships use-gated (`swiftOptIn`), #5174.
+const MEDIA = `import { Audio, Stack, Video, WebView } from '@pyreon/primitives'
+
+export function App() {
+  return (
+    <Stack>
+      <WebView src="https://example.com" />
+      <Video src="https://example.com/a.mp4" />
+      <Audio src="https://example.com/a.mp3" />
+    </Stack>
+  )
+}
+`
+
+// `useSecureStorage` is exported by `@pyreon/hooks`; its runtime `PyreonSecureStorage` ships in `@pyreon/storage`, which
+// installing hooks installs and the app does not declare.
+const SECRET = `import { useSecureStorage } from '@pyreon/hooks'
+import { Stack, Text } from '@pyreon/primitives'
+
+export function App() {
+  const secrets = useSecureStorage()
+  return (
+    <Stack>
+      <Text>{secrets.read('k') ?? 'none'}</Text>
+    </Stack>
+  )
+}
+`
+
 describe('check --typecheck compiles the app module', () => {
+  it.skipIf(!isSwiftUIAvailable())('WebView, Video and Audio typecheck in an app that declares only @pyreon/primitives (#5174)', async () => {
+    const res = await checkApp(app({ 'App.tsx': MEDIA }, true, { omit: ['@pyreon/hooks'] }), true)
+    expect(res.findings).toEqual([])
+    expect(res.errorCount).toBe(0)
+  }, 300_000)
+
+  it.skipIf(!isSwiftUIAvailable())('a runtime a declared library brings (hooks → storage) is in the typechecked module, as in wire', async () => {
+    const res = await checkApp(app({ 'App.tsx': SECRET }, true, { installed: { '@pyreon/storage': 'packages/fundamentals/storage' } }), true)
+    expect(res.findings).toEqual([])
+    expect(res.errorCount).toBe(0)
+  }, 300_000)
+
   it.skipIf(!isSwiftUIAvailable())('a co-located capability (useFetch → PyreonFetch) typechecks (#4944)', async () => {
     const res = await checkApp(app({ 'App.tsx': FETCH }), true)
     expect(res.findings).toEqual([])

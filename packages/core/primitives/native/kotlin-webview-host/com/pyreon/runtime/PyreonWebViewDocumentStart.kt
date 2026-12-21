@@ -1,9 +1,9 @@
 // PyreonWebViewDocumentStart — the seam between the always-compiled `<WebView>`
 // host and androidx.webkit's document-start scripts (#4958).
 //
-// `native/kotlin` is compiled into EVERY Android app that depends on
-// @pyreon/hooks, whether it renders a `<WebView>` or not, so nothing here may
-// import androidx.webkit: an app without the artifact must still build. The one
+// `native/kotlin-webview-host` is compiled into EVERY Android app that renders a
+// `<WebView>`, including one whose app module cannot take androidx.webkit, so
+// nothing here may import it: an app without the artifact must still build. The one
 // class that calls androidx.webkit, `PyreonWebViewDocumentStartWebkit`, lives in
 // the use-gated dir `native/kotlin-webview` (`pyreon.native.kotlinOptIn`):
 // `pyreon-native wire` adds that dir, the `androidx.webkit:webkit` artifact and

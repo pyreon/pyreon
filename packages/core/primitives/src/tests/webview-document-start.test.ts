@@ -15,7 +15,7 @@
  * `native/tests/PyreonWebChromePolicyTest.kt`; the device proof is
  * `PyreonWebViewDocumentStartTest` in examples/native-tasks.
  */
-import policy from '../../native/kotlin/com/pyreon/runtime/PyreonWebChromePolicy.kt?raw'
+import policy from '../../native/kotlin-webview-host/com/pyreon/runtime/PyreonWebChromePolicy.kt?raw'
 
 function script(name: string): string {
   const match = new RegExp(`const val ${name} = """([\\s\\S]*?)"""`).exec(policy)

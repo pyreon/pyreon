@@ -228,7 +228,7 @@ fun pyreonWebViewTokenMatches(expected: String, given: String?): Boolean {
 // message.
 //
 // The scripts are function expressions kept as raw strings with no `$`, so
-// `hooks/src/__tests__/webview-document-start.test.ts` lifts them out of this file
+// `primitives/src/tests/webview-document-start.test.ts` lifts them out of this file
 // and runs them; the host appends the call with every value as a JS string literal.
 
 /**
@@ -1062,7 +1062,7 @@ fun pyreonJsString(s: String): String {
 // bytes in total, the oldest evicted first; a Blob larger than that is never
 // kept (it could not be downloaded anyway). A later download of an evicted Blob
 // falls back to `fetch`, and under such a CSP reaches `onDownloadError`.
-// Locked by `hooks/src/__tests__/webview-download-shim.browser.test.ts`.
+// Locked by `primitives/src/tests/webview-download-shim.browser.test.ts`.
 //
 // The scripts themselves are evaluated by the host (`evaluateJavascript`), which
 // no CSP `script-src` (inline or eval) or Trusted Types policy applies to, and

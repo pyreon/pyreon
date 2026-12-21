@@ -277,12 +277,6 @@
     ],
     "ignore": [
       {
-        "pkg": "@pyreon/primitives",
-        "dep": "@pyreon/hooks",
-        "code": "unused-dep",
-        "reason": "Consumed by the native build, not by an import: <WebView>, <Video> and <Audio> lower to PyreonWebView, PyreonVideoPlayer and PyreonAudioPlayer, which ship co-located in @pyreon/hooks (native/swift, native/kotlin). The dependency is what installs those sources for an app that imports only @pyreon/primitives (#5174); primitive-native-sources.test.ts in @pyreon/native-cli locks it."
-      },
-      {
         "pkg": "@pyreon/cli",
         "dep": "@pyreon/ansi",
         "code": "prod-import-of-dev-dep",
