@@ -272,10 +272,9 @@ describe('NotFoundBoundary', () => {
   })
 
   it('re-throws non-notFound errors to the OUTER boundary, never as a 404', () => {
-    // The NotFoundBoundary's fallback is invoked for EVERY thrown error and
-    // rethrows anything that is not a notFound() — a real bug must not be
-    // masked as a 404, and it must reach the boundary outside (it used to end
-    // as an "Unhandled effect error" and a blank page).
+    // A NotFoundBoundary takes only notFound(): a real bug must not be masked
+    // as a 404, and it must reach the boundary outside (it used to end as an
+    // "Unhandled effect error" and a blank page).
     const Inner = () => {
       throw new Error('regular error, not notFound')
     }
@@ -292,5 +291,22 @@ describe('NotFoundBoundary', () => {
     expect(container.querySelector('[data-fb="outer"]')?.textContent).toBe(
       'Error: regular error, not notFound',
     )
+  })
+
+  it('a plain ErrorBoundary between them passes notFound() on to the NotFoundBoundary (#5185)', () => {
+    // notFound() is flow control, not an error: before, the nearest plain
+    // boundary rendered its error fallback for it and the 404 was lost.
+    const Inner = () => {
+      throw notFound()
+    }
+    const tree = h(
+      NotFoundBoundary,
+      { fallback: h('span', { 'data-fb': 'nf' }, 'not found') },
+      h(ErrorBoundary, { fallback: () => h('p', { 'data-fb': 'error' }, 'error') }, h(Inner, null)),
+    )
+    const container = document.createElement('div')
+    mount(tree, container)
+    expect(container.querySelector('[data-fb="error"]')).toBeNull()
+    expect(container.querySelector('[data-fb="nf"]')?.textContent).toBe('not found')
   })
 })

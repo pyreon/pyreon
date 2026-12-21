@@ -55,6 +55,7 @@ function workspace(opts: {
   if (opts.configSource !== undefined) {
     writeFileSync(join(root, 'pyreon.config.mjs'), opts.configSource)
   }
+
   return root
 }
 
@@ -243,5 +244,22 @@ describe('settings reach the report', () => {
     expect(issue?.severity).toBe('info')
     expect(issue?.message).toMatch(/ignored: loaded by a bin at runtime/)
     expect(report.stats.errors).toBe(0)
+  })
+
+  it('an ignore on a finding that is already info marks it and shows the reason (#5183)', () => {
+    // `unused-dep` is info by default. The entry used to match (no stale-ignore)
+    // but leave no trace: no reason in the message, no `ignored` in the JSON.
+    const root = workspace({
+      files: { 'src/i.ts': 'export const x = 1' },
+      pkg: { dependencies: { 'left-pad': '1.3.0' } },
+    })
+    const report = buildReport(root, {
+      settings: { ignores: [{ dep: 'left-pad', code: 'unused-dep', reason: 'loaded by a plugin at runtime' }] },
+    })
+    const issue = report.issues.find((i) => i.code === 'unused-dep')
+    expect(issue?.severity).toBe('info')
+    expect(issue?.ignored).toBe('loaded by a plugin at runtime')
+    expect(issue?.message).toMatch(/\(ignored: loaded by a plugin at runtime\)$/)
+    expect(report.issues.some((i) => i.code === 'stale-ignore')).toBe(false)
   })
 })

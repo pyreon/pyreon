@@ -32,10 +32,11 @@ import {
   PROPS_PRELUDE,
   propProblems,
   READ_SHAPES,
-  resolvePropUses,
+  resolvePropUsesMany,
   REVIEW_PROBES_3,
-  resolveReads,
+  resolveReadsMany,
   resolveUses,
+  resolveUsesMany,
   rewrittenReads,
   useProblems,
   WRITE_SHAPES,
@@ -68,32 +69,63 @@ function parses(code: string): string | null {
   return errors.length > 0 ? errors[0]!.message : null
 }
 
-function run(src: string, label: string, out: Outcome, known: string[] | null = null): void {
-  const oracle = resolveReads(src, 'count')
-  if (oracle.invalid !== null) {
-    out.invalid.push(`${label}: ${oracle.invalid}`)
-    return
-  }
-  const js = transformPlain(src, 'c.tsx', known ? { knownSignals: known } : {})
-  if (!js) throw new Error(`[test] not a Plain Mode module: ${label}`)
-  const jsError = parses(js.code)
-  if (jsError) out.mismatches.push(`${label}: JS output does not parse (${jsError})\n${js.code}`)
-  if (nativePlain) {
-    const rs = nativePlain(src, 'c.tsx', known)
-    if (rs?.code !== js.code) {
-      out.mismatches.push(`${label}: Rust ≢ JS\n--- JS\n${js.code}\n--- Rust\n${rs?.code}`)
+/**
+ * Under coverage (`PYREON_COVERAGE_RUN`, set by `scripts/check-coverage.ts`)
+ * a grid runs every 8th case, in a fixed order. V8 coverage slows the
+ * TypeScript checker like any other code, and the grids alone took about
+ * 300 s of the package's 600 s coverage deadline on a CI runner. The sample
+ * covers exactly the statements, branches and functions the full grids do
+ * (measured: identical covered counts), and the full grids gate in the Test
+ * job, which runs this file on every pull request. A set under 64 cases
+ * always runs whole.
+ */
+const STRIDE = process.env.PYREON_COVERAGE_RUN === '1' ? 8 : 1
+
+function sample<T>(cases: readonly T[]): readonly T[] {
+  return STRIDE === 1 || cases.length < 64 ? cases : cases.filter((_, i) => i % STRIDE === 0)
+}
+
+/** A lower bound on the checked cases of a grid, scaled to the sample that ran. */
+const atLeast = (n: number): number => Math.floor(n / STRIDE)
+
+/** One generated case: its source, the label a failure is reported under, the file name it is parsed as. */
+type Case = { src: string; label: string; file?: string; allowKeep?: boolean }
+
+/**
+ * Every case of a test goes through the oracle together: one TypeScript
+ * program for the sources and one for the outputs (`checkMany` in
+ * `_scope-oracle.ts`), not two per case.
+ */
+function run(all: readonly Case[], out: Outcome, known: string[] | null = null): void {
+  const cases = sample(all)
+  const oracles = resolveReadsMany(cases.map((c) => ({ code: c.src })), 'count')
+  cases.forEach(({ src, label }, i) => {
+    const oracle = oracles[i]!
+    if (oracle.invalid !== null) {
+      out.invalid.push(`${label}: ${oracle.invalid}`)
       return
     }
-  }
-  const rewritten = rewrittenReads(js.code, 'count')
-  if (rewritten.length !== oracle.reads.length) {
-    out.countChanged.push(label)
-    return
-  }
-  out.checked++
-  if (rewritten.some((r, i) => r !== oracle.reads[i])) {
-    out.mismatches.push(`${label}\n  oracle    ${JSON.stringify(oracle.reads)}\n  pre-pass  ${JSON.stringify(rewritten)}\n${js.code}`)
-  }
+    const js = transformPlain(src, 'c.tsx', known ? { knownSignals: known } : {})
+    if (!js) throw new Error(`[test] not a Plain Mode module: ${label}`)
+    const jsError = parses(js.code)
+    if (jsError) out.mismatches.push(`${label}: JS output does not parse (${jsError})\n${js.code}`)
+    if (nativePlain) {
+      const rs = nativePlain(src, 'c.tsx', known)
+      if (rs?.code !== js.code) {
+        out.mismatches.push(`${label}: Rust ≢ JS\n--- JS\n${js.code}\n--- Rust\n${rs?.code}`)
+        return
+      }
+    }
+    const rewritten = rewrittenReads(js.code, 'count')
+    if (rewritten.length !== oracle.reads.length) {
+      out.countChanged.push(label)
+      return
+    }
+    out.checked++
+    if (rewritten.some((r, k) => r !== oracle.reads[k])) {
+      out.mismatches.push(`${label}\n  oracle    ${JSON.stringify(oracle.reads)}\n  pre-pass  ${JSON.stringify(rewritten)}\n${js.code}`)
+    }
+  })
 }
 
 describe('Plain Mode pre-pass — a shadowed name is never rewritten (TypeScript checker oracle)', () => {
@@ -102,18 +134,20 @@ describe('Plain Mode pre-pass — a shadowed name is never rewritten (TypeScript
       for (const [binding, wrapper] of Object.entries(BINDINGS)) {
         it(binding, { timeout: 120_000 }, () => {
           const out: Outcome = { checked: 0, mismatches: [], countChanged: [], invalid: [] }
+          const cases: Case[] = []
           for (const [shape, read] of Object.entries(READ_SHAPES)) {
             for (const c of CONTAINERS) {
               if (c.name in PLAIN_NOT_WALKED) continue
               const src = prelude + wrapper.replace('@C@', c.src.replace('@J@', read))
-              run(src, `${c.name} | ${binding} | ${shape}`, out, known)
+              cases.push({ src, label: `${c.name} | ${binding} | ${shape}` })
             }
           }
+          run(cases, out, known)
           expect(out.mismatches, out.mismatches.join('\n\n')).toEqual([])
           // A changed occurrence count is never a silent pass: each is listed with its reason.
           expect(out.countChanged.filter((l) => !(l.split(' | ')[0]! in COUNT_CHANGES))).toEqual([])
           // Most containers form a valid program in every binding position.
-          expect(out.checked, JSON.stringify(out)).toBeGreaterThan(CONTAINERS.length)
+          expect(out.checked, JSON.stringify(out)).toBeGreaterThan(atLeast(CONTAINERS.length))
         })
       }
     })
@@ -121,7 +155,7 @@ describe('Plain Mode pre-pass — a shadowed name is never rewritten (TypeScript
 
   it('whole programs: overloads, declare functions, decorators, try bodies, import-equals', () => {
     const out: Outcome = { checked: 0, mismatches: [], countChanged: [], invalid: [] }
-    for (const [label, src] of Object.entries(EXTRA)) run(src, label, out)
+    run(Object.entries(EXTRA).map(([label, src]) => ({ src, label })), out)
     expect(out.mismatches, out.mismatches.join('\n\n')).toEqual([])
     expect(out.invalid).toEqual([])
     expect(out.countChanged).toEqual([])
@@ -133,7 +167,7 @@ describe('Plain Mode pre-pass — a shadowed name is never rewritten (TypeScript
     for (const probe of REVIEW_PROBES_3) {
       const imported = probe.startsWith('KS:')
       const src = imported ? PRELUDE_IMPORTED + probe.slice(3) : PRELUDE + probe
-      run(src, probe, out, imported ? ['count'] : null)
+      run([{ src, label: probe }], out, imported ? ['count'] : null)
     }
     expect(out.mismatches, out.mismatches.join('\n\n')).toEqual([])
     expect(out.invalid).toEqual([])
@@ -156,25 +190,34 @@ describe('Plain Mode pre-pass — a shadowed name is never rewritten (TypeScript
  * with no shadow and under a parameter, and every shape under every binding
  * in three containers.
  */
-function runUses(src: string, label: string, out: Outcome, known: string[] | null, file: string): void {
-  const input = resolveUses(src, 'count', file)
-  if (input.invalid !== null) {
-    out.invalid.push(`${label}: ${input.invalid}`)
-    return
-  }
-  const js = transformPlain(src, file, known ? { knownSignals: known } : {})
-  if (!js) throw new Error(`[test] not a Plain Mode module: ${label}`)
-  if (nativePlain) {
-    const rs = nativePlain(src, file, known)
-    if (rs?.code !== js.code) {
-      out.mismatches.push(`${label}: Rust ≢ JS\n--- JS\n${js.code}\n--- Rust\n${rs?.code}`)
+function runUses(all: readonly Case[], out: Outcome, known: string[] | null): void {
+  const cases = sample(all)
+  const inputs = resolveUsesMany(cases.map((c) => ({ code: c.src, file: c.file! })), 'count')
+  const pending: Array<{ label: string; file: string; input: (typeof inputs)[number]; code: string }> = []
+  cases.forEach(({ src, label, file }, i) => {
+    const input = inputs[i]!
+    if (input.invalid !== null) {
+      out.invalid.push(`${label}: ${input.invalid}`)
       return
     }
-  }
-  const output = resolveUses(js.code, 'count', file)
-  out.checked++
-  const problems = output.invalid !== null ? [`output: ${output.invalid}`] : useProblems(input, output, known !== null)
-  if (problems.length > 0) out.mismatches.push(`${label}: ${problems.join('; ')}\n${js.code}`)
+    const js = transformPlain(src, file!, known ? { knownSignals: known } : {})
+    if (!js) throw new Error(`[test] not a Plain Mode module: ${label}`)
+    if (nativePlain) {
+      const rs = nativePlain(src, file!, known)
+      if (rs?.code !== js.code) {
+        out.mismatches.push(`${label}: Rust ≢ JS\n--- JS\n${js.code}\n--- Rust\n${rs?.code}`)
+        return
+      }
+    }
+    pending.push({ label, file: file!, input, code: js.code })
+  })
+  const outputs = resolveUsesMany(pending.map(({ code, file }) => ({ code, file })), 'count')
+  pending.forEach(({ label, input, code }, i) => {
+    const output = outputs[i]!
+    out.checked++
+    const problems = output.invalid !== null ? [`output: ${output.invalid}`] : useProblems(input, output, known !== null)
+    if (problems.length > 0) out.mismatches.push(`${label}: ${problems.join('; ')}\n${code}`)
+  })
 }
 
 const WRITE_GRID_BINDINGS = ['no shadow (control)', 'parameter', 'body var, container in a parameter default']
@@ -190,42 +233,48 @@ describe('Plain Mode pre-pass — a write through any wrapper is a write (TypeSc
       for (const binding of WRITE_GRID_BINDINGS) {
         it(`every shape in every container: ${binding}`, { timeout: 120_000 }, () => {
           const out: Outcome = { checked: 0, mismatches: [], countChanged: [], invalid: [] }
+          const cases: Case[] = []
           for (const [shape, write, file] of shapes()) {
             for (const c of CONTAINERS) {
               if (c.name in PLAIN_NOT_WALKED) continue
               const src = prelude + BINDINGS[binding]!.replace('@C@', c.src.replace('@J@', write))
-              runUses(src, `${c.name} | ${shape} | ${file}`, out, known, file)
+              cases.push({ src, label: `${c.name} | ${shape} | ${file}`, file })
             }
           }
+          runUses(cases, out, known)
           expect(out.mismatches, out.mismatches.slice(0, 20).join('\n\n')).toEqual([])
-          expect(out.checked, JSON.stringify(out.invalid.slice(0, 5))).toBeGreaterThan(CONTAINERS.length * 10)
+          expect(out.checked, JSON.stringify(out.invalid.slice(0, 5))).toBeGreaterThan(atLeast(CONTAINERS.length * 10))
         })
       }
 
       it('every shape under every binding', { timeout: 120_000 }, () => {
         const out: Outcome = { checked: 0, mismatches: [], countChanged: [], invalid: [] }
+        const cases: Case[] = []
         for (const [binding, wrapper] of Object.entries(BINDINGS)) {
           for (const [shape, write, file] of shapes()) {
             for (const name of WRITE_GRID_CONTAINERS) {
               const c = CONTAINERS.find((x) => x.name === name)!
               const src = prelude + wrapper.replace('@C@', c.src.replace('@J@', write))
-              runUses(src, `${name} | ${binding} | ${shape} | ${file}`, out, known, file)
+              cases.push({ src, label: `${name} | ${binding} | ${shape} | ${file}`, file })
             }
           }
         }
+        runUses(cases, out, known)
         expect(out.mismatches, out.mismatches.slice(0, 20).join('\n\n')).toEqual([])
-        expect(out.checked).toBeGreaterThan(Object.keys(BINDINGS).length * 40)
+        expect(out.checked).toBeGreaterThan(atLeast(Object.keys(BINDINGS).length * 40))
       })
 
       it('for-in / for-of heads stay as written, wrapped or not, under every binding', () => {
         const out: Outcome = { checked: 0, mismatches: [], countChanged: [], invalid: [] }
+        const cases: Case[] = []
         for (const [binding, wrapper] of Object.entries(BINDINGS)) {
           for (const [shape, head] of Object.entries(FOR_WRITES)) {
-            runUses(prelude + wrapper.replace('@C@', head), `${binding} | ${shape}`, out, known, 'c.tsx')
+            cases.push({ src: prelude + wrapper.replace('@C@', head), label: `${binding} | ${shape}`, file: 'c.tsx' })
           }
         }
+        runUses(cases, out, known)
         expect(out.mismatches, out.mismatches.slice(0, 20).join('\n\n')).toEqual([])
-        expect(out.checked).toBeGreaterThan(Object.keys(BINDINGS).length * 3)
+        expect(out.checked).toBeGreaterThan(atLeast(Object.keys(BINDINGS).length * 3))
       })
     })
   }
@@ -241,29 +290,39 @@ describe('Plain Mode pre-pass — a write through any wrapper is a write (TypeSc
  */
 const PROP_KEY: Record<string, string> = { 'prop: renamed': 'total', 'prop: nested': 'data.count' }
 
-function runProp(src: string, label: string, binding: string, out: Outcome, { file, allowKeep = false }: { file: string; allowKeep?: boolean }): void {
+function runProp(all: readonly Case[], binding: string, out: Outcome): void {
+  const cases = sample(all)
   const key = PROP_KEY[binding] ?? 'count'
-  const input = resolvePropUses(src, 'count', key, file)
-  if (input.invalid !== null) {
-    out.invalid.push(`${label}: ${input.invalid}`)
-    return
-  }
-  const js = transformPlain(src, file, {})
-  if (!js) throw new Error(`[test] not a Plain Mode module: ${label}`)
-  if (nativePlain && nativePlain(src, file, null)?.code !== js.code) {
-    out.mismatches.push(`${label}: Rust ≢ JS`)
-    return
-  }
-  const output = resolvePropUses(js.code, 'count', key, file)
-  out.checked++
-  const problems = output.invalid !== null ? [`output: ${output.invalid}`] : propProblems(input, output, src, allowKeep)
-  if (problems.length > 0) out.mismatches.push(`${label}: ${problems.join('; ')}\n${js.code}`)
+  const inputs = resolvePropUsesMany(cases.map((c) => ({ code: c.src, file: c.file! })), 'count', key)
+  const pending: Array<{ src: string; label: string; file: string; allowKeep: boolean; input: (typeof inputs)[number]; code: string }> = []
+  cases.forEach(({ src, label, file, allowKeep = false }, i) => {
+    const input = inputs[i]!
+    if (input.invalid !== null) {
+      out.invalid.push(`${label}: ${input.invalid}`)
+      return
+    }
+    const js = transformPlain(src, file!, {})
+    if (!js) throw new Error(`[test] not a Plain Mode module: ${label}`)
+    if (nativePlain && nativePlain(src, file!, null)?.code !== js.code) {
+      out.mismatches.push(`${label}: Rust ≢ JS`)
+      return
+    }
+    pending.push({ src, label, file: file!, allowKeep, input, code: js.code })
+  })
+  const outputs = resolvePropUsesMany(pending.map(({ code, file }) => ({ code, file })), 'count', key)
+  pending.forEach(({ src, label, allowKeep, input, code }, i) => {
+    const output = outputs[i]!
+    out.checked++
+    const problems = output.invalid !== null ? [`output: ${output.invalid}`] : propProblems(input, output, src, allowKeep)
+    if (problems.length > 0) out.mismatches.push(`${label}: ${problems.join('; ')}\n${code}`)
+  })
 }
 
 describe('Plain Mode pre-pass — destructured props as the tracked binding (TypeScript checker)', () => {
   for (const [binding, wrapper] of Object.entries(PROP_BINDINGS)) {
     it(`${binding}: every read shape in every container`, { timeout: 120_000 }, () => {
       const out: Outcome = { checked: 0, mismatches: [], countChanged: [], invalid: [] }
+      const cases: Case[] = []
       for (const [shape, read] of Object.entries(READ_SHAPES)) {
         for (const c of CONTAINERS) {
           // A module-only container (an export, a namespace) is not valid inside
@@ -273,11 +332,12 @@ describe('Plain Mode pre-pass — destructured props as the tracked binding (Typ
           // (\`scripts/plain-no-regression.ts\` checks it byte for byte).
           if (c.name in PLAIN_NOT_WALKED) continue
           const src = PROPS_PRELUDE + wrapper.replace('@C@', c.src.replace('@J@', read))
-          runProp(src, `${c.name} | ${binding} | ${shape}`, binding, out, { file: 'c.tsx', allowKeep: rebindsBodyProps(binding, c.src, read) })
+          cases.push({ src, label: `${c.name} | ${binding} | ${shape}`, file: 'c.tsx', allowKeep: rebindsBodyProps(binding, c.src, read) })
         }
       }
+      runProp(cases, binding, out)
       expect(out.mismatches, out.mismatches.slice(0, 20).join('\n\n')).toEqual([])
-      expect(out.checked).toBeGreaterThan(CONTAINERS.length)
+      expect(out.checked).toBeGreaterThan(atLeast(CONTAINERS.length))
     })
 
     it(`${binding}: every write shape`, { timeout: 120_000 }, () => {
@@ -286,18 +346,20 @@ describe('Plain Mode pre-pass — destructured props as the tracked binding (Typ
         ...Object.entries(WRITE_SHAPES).map(([k, v]): [string, string, string] => [k, v, 'c.tsx']),
         ...Object.entries(WRITE_SHAPES_TS).map(([k, v]): [string, string, string] => [k, v, 'c.ts']),
       ]
+      const cases: Case[] = []
       for (const [shape, write, file] of shapes) {
         for (const name of WRITE_GRID_CONTAINERS) {
           const c = CONTAINERS.find((x) => x.name === name)!
           const src = PROPS_PRELUDE + wrapper.replace('@C@', c.src.replace('@J@', write))
-          runProp(src, `${name} | ${binding} | ${shape} | ${file}`, binding, out, { file })
+          cases.push({ src, label: `${name} | ${binding} | ${shape} | ${file}`, file })
         }
       }
       for (const [shape, head] of Object.entries(FOR_WRITES)) {
-        runProp(PROPS_PRELUDE + wrapper.replace('@C@', head), `${binding} | ${shape}`, binding, out, { file: 'c.tsx' })
+        cases.push({ src: PROPS_PRELUDE + wrapper.replace('@C@', head), label: `${binding} | ${shape}`, file: 'c.tsx' })
       }
+      runProp(cases, binding, out)
       expect(out.mismatches, out.mismatches.slice(0, 20).join('\n\n')).toEqual([])
-      expect(out.checked).toBeGreaterThan(40)
+      expect(out.checked).toBeGreaterThan(atLeast(40))
     })
   }
 
@@ -309,7 +371,7 @@ describe('Plain Mode pre-pass — destructured props as the tracked binding (Typ
       ['prop: plain', 'export function Comp({ count }) { var count; g(() => count) }'],
       ['prop: body form', 'export function Comp(props) { let { count } = props; count = 1; return count }'],
     ]
-    for (const [binding, src] of cases) runProp(PROPS_PRELUDE + src, src, binding, out, { file: 'c.tsx' })
+    for (const [binding, src] of cases) runProp([{ src: PROPS_PRELUDE + src, label: src, file: 'c.tsx' }], binding, out)
     expect(out.mismatches, out.mismatches.join('\n\n')).toEqual([])
     expect(out.checked).toBe(cases.length)
   })
@@ -320,24 +382,64 @@ describe('Plain Mode pre-pass — destructured props as the tracked binding (Typ
   it('a prop read inside an inner binding stays live unless that binding re-binds a pasted name', { timeout: 120_000 }, () => {
     const wrong: string[] = []
     let checked = 0
-    for (const { label, src, keep } of livenessInputs()) {
-      const input = resolvePropUses(src, 'count', 'count', 'c.tsx')
+    const all = sample(livenessInputs())
+    const inputs = resolvePropUsesMany(all.map(({ src }) => ({ code: src })), 'count', 'count')
+    const pending: Array<{ label: string; src: string; keep: boolean; input: (typeof inputs)[number]; code: string }> = []
+    all.forEach(({ label, src, keep }, i) => {
+      const input = inputs[i]!
       if (input.invalid !== null) {
         wrong.push(`${label}: input ${input.invalid}`)
-        continue
+        return
       }
       const js = transformPlain(src, 'c.tsx', {})!
       if (nativePlain && nativePlain(src, 'c.tsx', null)?.code !== js.code) {
         wrong.push(`${label}: Rust ≢ JS`)
-        continue
+        return
       }
-      const output = resolvePropUses(js.code, 'count', 'count', 'c.tsx')
+      pending.push({ label, src, keep, input, code: js.code })
+    })
+    const outputs = resolvePropUsesMany(pending.map(({ code }) => ({ code })), 'count', 'count')
+    pending.forEach(({ label, src, keep, input, code }, i) => {
+      const output = outputs[i]!
       checked++
       const problems = output.invalid !== null ? [`output: ${output.invalid}`] : propProblems(input, output, src, keep)
       if (output.kept !== keep) problems.push(keep ? 'live, but a pasted name is re-bound at the read' : 'kept for no reason')
-      if (problems.length > 0) wrong.push(`${label}: ${problems.join('; ')}\n${js.code}`)
-    }
+      if (problems.length > 0) wrong.push(`${label}: ${problems.join('; ')}\n${code}`)
+    })
     expect(wrong, wrong.slice(0, 20).join('\n\n')).toEqual([])
-    expect(checked).toBe(livenessInputs().length)
+    expect(checked).toBe(all.length)
+  })
+})
+
+/**
+ * The grids above check many cases in one TypeScript program. That is only
+ * sound if a case gets the answer it would get in a program of its own.
+ */
+describe('the scope oracle — one shared program answers as a program per case does', () => {
+  it('every 16th case of a write grid', () => {
+    const cases: Array<{ code: string; file: string }> = []
+    const shapes = [
+      ...Object.values(WRITE_SHAPES).map((write): [string, string] => [write, 'c.tsx']),
+      ...Object.values(WRITE_SHAPES_TS).map((write): [string, string] => [write, 'c.ts']),
+    ]
+    for (const [write, file] of shapes) {
+      for (const c of CONTAINERS) cases.push({ code: PRELUDE + BINDINGS.parameter!.replace('@C@', c.src.replace('@J@', write)), file })
+    }
+    const picked = cases.filter((_, i) => i % 16 === 0)
+    const together = resolveUsesMany(picked, 'count')
+    expect(picked.length).toBeGreaterThan(100)
+    expect(together).toEqual(picked.map(({ code, file }) => resolveUses(code, 'count', file)))
+  })
+
+  it('a script beside a module does not give the module its globals', () => {
+    // Alone, the free `count` in the component resolves to nothing. A script
+    // in the same program would declare a global `count` for it to find.
+    const component = `${PROPS_PRELUDE}export function Comp({ total }) { return count + total }`
+    const script = 'var count = 2\ncount = 3'
+    const alone = resolvePropUsesMany([{ code: component }], 'count', 'count')[0]!
+    const [beside] = resolvePropUsesMany([{ code: component }, { code: script }], 'count', 'count')
+    expect(alone.unresolved).toBe(1)
+    expect(beside).toEqual(alone)
+    expect(resolveUsesMany([{ code: `${PRELUDE}count = 1` }, { code: script }], 'count')[1]).toEqual(resolveUses(script, 'count'))
   })
 })

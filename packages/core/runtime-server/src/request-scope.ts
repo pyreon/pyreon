@@ -35,9 +35,17 @@ export interface HandlerScope {
   /** Whether a render of this request received visitor data (request locals). */
   readonly perVisitor: boolean
   /**
+   * Whether an `<ErrorBoundary>` rendered its fallback during a render of this
+   * request: the page answers 200 but is not the page, so a cache never
+   * stores it (see {@link _requestShowedFallback}).
+   */
+  readonly showedFallback: boolean
+  /**
    * The response this entry sends, finished: when the request is per-visitor,
    * with no shared-cache permission in any header ({@link _privateResponse});
-   * then this opener's hold is released. Call it once, inside the scope.
+   * when a render showed an `<ErrorBoundary>` fallback before this point, with
+   * `Cache-Control: no-store` and the same headers removed; then this opener's
+   * hold is released. Call it once, inside the scope.
    */
   finish(response: Response): Response
   /**
@@ -58,6 +66,14 @@ export interface RequestScopeImpl {
   markPerVisitor(): void
   /** Whether the active request is per-visitor. */
   perVisitor(): boolean
+  /** Whether a render of the active request showed an `<ErrorBoundary>` fallback. */
+  showedFallback(): boolean
+  /** The status the shown fallbacks of the active request ask for (see `_requestFallbackStatus`). */
+  fallbackStatus(): number | undefined
+  /** Hear each error a boundary of the active request caught (see `_onRequestCaughtError`). */
+  onCaughtError(listener: (err: unknown) => void): void
+  /** Whether a boundary of the active request caught and reported `err`. */
+  reportedError(err: unknown): boolean
   /** The active request's `Request` (see {@link _currentRequest}). */
   currentRequest(): Request | undefined
   /** Run `fn` outside every request: no handler or render frame, no styler bag. */
@@ -95,7 +111,7 @@ export function _openHandlerScope(request: Request): HandlerScope {
   if (impl !== undefined) return impl.openHandler(request)
 
   /* v8 ignore next 2 -- the renderer installs `impl` when it loads; every caller loads it */
-  return { run: (fn) => fn(), perVisitor: false, finish: (r) => r, release: () => {} }
+  return { run: (fn) => fn(), perVisitor: false, showedFallback: false, finish: (r) => r, release: () => {} }
 }
 
 /**
@@ -132,6 +148,49 @@ export function _markPerVisitor(): void {
 /** Whether the active request is per-visitor (see {@link _markPerVisitor}). */
 export function _requestPerVisitor(): boolean {
   return getImpl()?.perVisitor() === true
+}
+
+/**
+ * Whether an `<ErrorBoundary>` rendered its fallback in place of a child that
+ * threw during a render of the active request (#5185). The page answers 200,
+ * but it is a degraded page: ISR never stores it (a revalidation keeps the
+ * good page it has) and a prerender fails that path, as the 500 did before
+ * boundaries worked on the server. No-op outside a request (false).
+ */
+export function _requestShowedFallback(): boolean {
+  return getImpl()?.showedFallback() === true
+}
+
+/**
+ * The status the active request's page answers with because of a boundary
+ * that showed its fallback, or `undefined` (the status stays): 500 when a
+ * route's `errorComponent` stands in for the page, 404 when a
+ * `NotFoundBoundary` caught a component's `notFound()`, the higher of the two
+ * when both did. A boundary inside a part an enclosing boundary dropped does
+ * not count. Any other boundary leaves the status alone (a small failed part of
+ * a working page answers 200).
+ */
+export function _requestFallbackStatus(): number | undefined {
+  return getImpl()?.fallbackStatus()
+}
+
+/**
+ * Hear each error an `<ErrorBoundary>` catches while the active request
+ * renders, once, with the error thrown (the handler's `onError`). The first
+ * listener of a request wins (zero's handler and the `createHandler` inside it
+ * share one `onError`). No-op outside a request.
+ */
+export function _onRequestCaughtError(listener: (err: unknown) => void): void {
+  getImpl()?.onCaughtError(listener)
+}
+
+/**
+ * Whether a boundary caught `err` during the active request and reported it
+ * (a fallback that rethrew it failed the render): the handler then does not
+ * report it a second time.
+ */
+export function _requestReportedError(err: unknown): boolean {
+  return getImpl()?.reportedError(err) === true
 }
 
 /**
@@ -225,16 +284,20 @@ export function _privateCacheControl(value: string | null): string {
  * `private` (set to `private` when absent, so neither a CDN that caches
  * responses without `Cache-Control` by default nor an `Expires` lets it be
  * shared), every targeted CDN header is removed, and {@link PER_VISITOR_HEADER}
- * is set to `reason`. Throws when `headers` is immutable.
+ * is set to `reason` (`null`: not set, the response is not per-visitor).
+ *
+ * `noStore`: `Cache-Control` is `no-store` instead, whatever it said: no cache
+ * keeps it at all (a page an `<ErrorBoundary>` rendered its fallback in,
+ * #5185). Throws when `headers` is immutable.
  */
-export function _privateHeaders(headers: Headers, reason: 'locals' | 'locale' = 'locals'): void {
-  headers.set('cache-control', _privateCacheControl(headers.get('cache-control')))
+export function _privateHeaders(headers: Headers, reason: 'locals' | 'locale' | null = 'locals', noStore = false): void {
+  headers.set('cache-control', noStore ? 'no-store' : _privateCacheControl(headers.get('cache-control')))
   const targeted: string[] = []
   headers.forEach((_v, name) => {
     if (_isSharedCacheHeader(name.toLowerCase())) targeted.push(name)
   })
   for (const name of targeted) headers.delete(name)
-  headers.set(PER_VISITOR_HEADER, reason)
+  if (reason !== null) headers.set(PER_VISITOR_HEADER, reason)
 }
 
 /**
@@ -242,13 +305,13 @@ export function _privateHeaders(headers: Headers, reason: 'locals' | 'locale' = 
  * headers are mutable, else a copy (a `Response.redirect`, a proxied `fetch`).
  * Its body is never read.
  */
-export function _privateResponse(response: Response): Response {
+export function _privateResponse(response: Response, reason: 'locals' | 'locale' | null = 'locals', noStore = false): Response {
   try {
-    _privateHeaders(response.headers)
+    _privateHeaders(response.headers, reason, noStore)
     return response
   } catch {
     const headers = new Headers(response.headers)
-    _privateHeaders(headers)
+    _privateHeaders(headers, reason, noStore)
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
   }
 }
@@ -383,6 +446,16 @@ export function _holdEventStream(response: Response, request: object): Response 
 const _heldResponses: WeakSet<Response> = ((globalThis as unknown as Record<symbol, WeakSet<Response> | undefined>)[
   Symbol.for('pyreon.request.heldResponses')
 ] ??= new WeakSet<Response>())
+
+/**
+ * `to` takes over `from`'s hold: a copy of a held response built on its body
+ * (a header added by `@pyreon/server`'s `_copyResponse`) is the one the request
+ * answers with, so replacing THAT copy is what must end the hold. `from` is no
+ * longer held, so replacing it with its copy never cancels the shared body.
+ */
+export function _carryHeldBody(from: Response, to: Response): void {
+  if (_heldResponses.delete(from)) _heldResponses.add(to)
+}
 
 /**
  * Release the hold {@link _holdResponseBody} put on `response`'s request when

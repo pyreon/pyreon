@@ -3,7 +3,8 @@ import { h } from '@pyreon/core'
 import { readLive, resolveLive } from '../live-prop'
 import type { CSSProperties, TransitionCallbacks } from '../types'
 import { childProps, flattenChildren } from '../child-shape'
-import { cloneVNode, mergeStyles } from '../utils'
+import { cloneVNode, consumerRef } from '../utils'
+import { decoratedProps } from '../live-decoration'
 import TransitionItem from './TransitionItem'
 import type { KineticConfig } from './types'
 
@@ -94,19 +95,27 @@ const StaggerRenderer = ({
             : undefined
         }
       >
-        {cloneVNode(child as VNode, {
-          style: mergeStyles(childProps(child).style as CSSProperties | string | undefined, {
-            '--stagger-index': index,
-            '--stagger-interval': `${effectiveInterval}ms`,
-            // Stable delay sources — survive the `transition` shorthand reset
-            // AND the `transition=''` reset at 'entered'; `setTransition`
-            // restores `transition-delay` from `--kinetic-delay` on enter and
-            // `--kinetic-leave-delay` on leave.
-            '--kinetic-delay': `${enterDelay}ms`,
-            '--kinetic-leave-delay': `${leaveDelay}ms`,
-            transitionDelay: `${enterDelay}ms`,
-          } as CSSProperties),
-        })}
+        {cloneVNode(
+          child as VNode,
+          decoratedProps(
+            childProps(child),
+            {
+              style: {
+                '--stagger-index': index,
+                '--stagger-interval': `${effectiveInterval}ms`,
+                // Stable delay sources — survive the `transition` shorthand reset
+                // AND the `transition=''` reset at 'entered'; `setTransition`
+                // restores `transition-delay` from `--kinetic-delay` on enter and
+                // `--kinetic-leave-delay` on leave.
+                '--kinetic-delay': `${enterDelay}ms`,
+                '--kinetic-leave-delay': `${leaveDelay}ms`,
+                transitionDelay: `${enterDelay}ms`,
+              } as CSSProperties,
+            },
+            consumerRef<HTMLElement>(childProps(child)),
+            (child as VNode).type,
+          ),
+        )}
       </TransitionItem>
     )
   })

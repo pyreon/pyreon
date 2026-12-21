@@ -11,6 +11,7 @@
  *   - check-multiplatform-matrix (matrix headline drifted from its own table)
  *   - gen-native-crossing-table (per-package native crossing table drifted from the coverage registry)
  *   - check-changeset-required (no changeset for published-pkg source change)
+ *   - check-diagnose-catalog (a new or edited user-visible message no ERROR_PATTERNS entry explains)
  *   - check-no-major-changesets (a `major` bump needs APPROVED_MAJOR in scripts/major-release.ts)
  *   - check-bundle-budgets   (local mode: a package that fails to bundle or has no
  *                             ceiling; over-ceiling sizes are printed, CI judges them)
@@ -59,7 +60,7 @@
  *                            manifest edits leave the docs-site reference,
  *                            troubleshooting and examples pages stale)
  *
- * 68 gates, ~4-15s warm on an unloaded machine. The point is: catch ALL the
+ * 78 gates, ~4-15s warm on an unloaded machine. The point is: catch ALL the
  * cheap-to-detect failures locally with ONE command before pushing.
  *
  * That number is worth keeping honest, because it is what decides whether
@@ -188,6 +189,13 @@ const GATES: Gate[] = [
   { name: 'gen-native-crossing-table', cmd: 'bun scripts/gen-native-crossing-table.ts --check' },
   { name: 'check-no-legacy-playground', cmd: 'bun scripts/check-no-legacy-playground.ts' },
   { name: 'check-changeset-required', cmd: 'bun scripts/check-changeset-required.ts' },
+  // A new or edited user-visible message in framework source needs a matching
+  // `ERROR_PATTERNS` entry (diagnose.ts). Diffs against the merge-base with
+  // origin/main; skips with a line when the clone has no origin/main. The
+  // `Diagnose Catalog` job in pr-gates.yml stays the required gate (it also
+  // honours the skip label); this copy only moves the failure before the push
+  // (#5243 went red in CI after a green local run).
+  { name: 'check-diagnose-catalog', cmd: 'bun scripts/check-diagnose-catalog.ts' },
   { name: 'check-lockfile-version', cmd: 'bun scripts/check-lockfile-version.ts' },
   // A tracked file that .gitignore excludes stays tracked (the rule does not
   // apply to it), so a test artifact committed once keeps churning (#4571).

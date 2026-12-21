@@ -3,12 +3,14 @@
  *
  * The server half of #5112 (a `push()` from a guard joins the chain of the
  * navigation whose guard started it) lives in `guard-push-loop-ssr.test.ts`.
- * The client does not inherit: app code there legitimately starts
+ * The client does not inherit the server's depth: app code there legitimately starts
  * navigations from navigations (an `afterEach` that normalises the URL, a run
  * of `replace()` calls separated by microtasks), and an earlier timing-based
  * client cap cancelled those with a false "redirect loop". On the client only
  * RETURNED redirects are capped, and the capped navigation is reported
- * through `onError`.
+ * through `onError`. Navigations that start one another are stopped by the
+ * client's own chain rule (#5146, `guard-push-chain.test.tsx`); the app-code
+ * sequences below must never meet it.
  */
 import { createRouter } from '../index'
 import { setActiveRouter } from '../router'

@@ -94,6 +94,68 @@ export function kindOf(file: string): ts.ScriptKind {
   return ts.ScriptKind.TSX
 }
 
+/** One case for the oracle: a module's text, and the file name it is parsed as. */
+export interface OracleInput {
+  code: string
+  file?: string
+}
+
+interface Checked {
+  sf: ts.SourceFile
+  checker: ts.TypeChecker
+  /** The case is not a clean program (syntax error or ambiguous binding). */
+  invalid: string | null
+}
+
+/**
+ * Parse and check every input, sharing ONE TypeScript program between them.
+ *
+ * A program per case costs a compiler host, a program and a type checker for
+ * each ~150-character module; a grid of a few thousand cases spent most of
+ * its time there (and V8 coverage doubles it). Each case is its own file, and
+ * a file with an import or export is a module, so no case can see another's
+ * bindings. A case that is a SCRIPT, or that augments the global scope, would
+ * add globals a free name in another case could resolve to, so each of those
+ * gets a program of its own.
+ */
+function checkMany(inputs: readonly OracleInput[]): Checked[] {
+  const parsed = inputs.map((input, i) => {
+    const kind = kindOf(input.file ?? 'c.tsx')
+    const ext = kind === ts.ScriptKind.TS ? 'ts' : kind === ts.ScriptKind.JSX ? 'jsx' : 'tsx'
+    const sf = ts.createSourceFile(`/case${i}.${ext}`, input.code, ts.ScriptTarget.ESNext, true, kind)
+
+    return { sf, isolated: ts.isExternalModule(sf) && !/\bglobal\b/.test(input.code) }
+  })
+  const shared = checkProgram(parsed.filter((p) => p.isolated).map((p) => p.sf))
+
+  return parsed.map((p) => shared.get(p.sf) ?? checkProgram([p.sf]).get(p.sf)!)
+}
+
+function checkProgram(sources: readonly ts.SourceFile[]): Map<ts.SourceFile, Checked> {
+  const out = new Map<ts.SourceFile, Checked>()
+  if (sources.length === 0) return out
+  const files = new Map(sources.map((sf) => [sf.fileName, sf]))
+  const host = ts.createCompilerHost(OPTIONS)
+  host.getSourceFile = (f) => files.get(f)
+  host.fileExists = (f) => files.has(f)
+  host.readFile = (f) => files.get(f)?.text
+  const program = ts.createProgram([...files.keys()], OPTIONS, host)
+  const checker = program.getTypeChecker()
+  for (const sf of sources) {
+    const syntax = program.getSyntacticDiagnostics(sf)
+    const ambiguous = syntax.length > 0 ? undefined : program.getSemanticDiagnostics(sf).find((d) => AMBIGUOUS.has(d.code))
+    const invalid =
+      syntax.length > 0
+        ? `syntax: ${ts.flattenDiagnosticMessageText(syntax[0]!.messageText, ' ')}`
+        : ambiguous
+          ? `ambiguous: ${ts.flattenDiagnosticMessageText(ambiguous.messageText, ' ')}`
+          : null
+    out.set(sf, { sf, checker, invalid })
+  }
+
+  return out
+}
+
 /**
  * Resolve every occurrence of `name` in `code` (a module whose first
  * declaration of `name` is the plain binding), from offset `from` on, parsed
@@ -101,19 +163,16 @@ export function kindOf(file: string): ts.ScriptKind {
  * comparison there, so \`f\` is an expression, not a hoisted declaration).
  */
 export function resolveReads(code: string, name: string, from = 0, file = 'c.tsx'): OracleResult {
-  const kind = kindOf(file)
-  const fileName = kind === ts.ScriptKind.TS ? '/case.ts' : kind === ts.ScriptKind.JSX ? '/case.jsx' : '/case.tsx'
-  const host = ts.createCompilerHost(OPTIONS)
-  const sf = ts.createSourceFile(fileName, code, ts.ScriptTarget.ESNext, true, kind)
-  host.getSourceFile = (f) => (f === fileName ? sf : undefined)
-  host.fileExists = (f) => f === fileName
-  host.readFile = (f) => (f === fileName ? code : undefined)
-  const program = ts.createProgram([fileName], OPTIONS, host)
-  const syntax = program.getSyntacticDiagnostics(sf)
-  if (syntax.length > 0) return { reads: [], invalid: `syntax: ${ts.flattenDiagnosticMessageText(syntax[0]!.messageText, ' ')}` }
-  const ambiguous = program.getSemanticDiagnostics(sf).find((d) => AMBIGUOUS.has(d.code))
-  if (ambiguous) return { reads: [], invalid: `ambiguous: ${ts.flattenDiagnosticMessageText(ambiguous.messageText, ' ')}` }
-  const checker = program.getTypeChecker()
+  return readsOf(checkMany([{ code, file }])[0]!, name, from)
+}
+
+/** `resolveReads` for many cases at once, in one program (see `checkMany`). */
+export function resolveReadsMany(inputs: readonly OracleInput[], name: string): OracleResult[] {
+  return checkMany(inputs).map((checked) => readsOf(checked, name, 0))
+}
+
+function readsOf({ sf, checker, invalid }: Checked, name: string, from: number): OracleResult {
+  if (invalid !== null) return { reads: [], invalid }
   // The plain binding: a \`let ${name} = state(…)\` declaration, or an
   // \`import { ${name} }\` (imported state, passed to the pre-pass as knownSignals).
   const decl = occurrences(sf, name).find(
@@ -483,21 +542,18 @@ function useOf(id: ts.Identifier): Use {
  * \`count()\` calls, while every other binding's uses are exactly as written.
  */
 export function resolveUses(code: string, name: string, file = 'c.tsx'): UseResult {
-  const kind = kindOf(file)
-  const fileName = kind === ts.ScriptKind.TS ? '/case.ts' : kind === ts.ScriptKind.JSX ? '/case.jsx' : '/case.tsx'
-  const host = ts.createCompilerHost(OPTIONS)
-  const sf = ts.createSourceFile(fileName, code, ts.ScriptTarget.ESNext, true, kind)
-  host.getSourceFile = (f) => (f === fileName ? sf : undefined)
-  host.fileExists = (f) => f === fileName
-  host.readFile = (f) => (f === fileName ? code : undefined)
-  const program = ts.createProgram([fileName], OPTIONS, host)
+  return usesOf(checkMany([{ code, file }])[0]!, name)
+}
+
+/** `resolveUses` for many cases at once, in one program (see `checkMany`). */
+export function resolveUsesMany(inputs: readonly OracleInput[], name: string): UseResult[] {
+  return checkMany(inputs).map((checked) => usesOf(checked, name))
+}
+
+function usesOf({ sf, checker, invalid }: Checked, name: string): UseResult {
   const state = newTally()
   const other = newTally()
-  const syntax = program.getSyntacticDiagnostics(sf)
-  if (syntax.length > 0) return { state, other, invalid: `syntax: ${ts.flattenDiagnosticMessageText(syntax[0]!.messageText, ' ')}` }
-  const ambiguous = program.getSemanticDiagnostics(sf).find((d) => AMBIGUOUS.has(d.code))
-  if (ambiguous) return { state, other, invalid: `ambiguous: ${ts.flattenDiagnosticMessageText(ambiguous.messageText, ' ')}` }
-  const checker = program.getTypeChecker()
+  if (invalid !== null) return { state, other, invalid }
   const decl = occurrences(sf, name).find(
     (id) => (ts.isVariableDeclaration(id.parent) || ts.isImportSpecifier(id.parent)) && id.parent.name === id,
   )
@@ -712,20 +768,17 @@ function findElement(pattern: ts.ObjectBindingPattern, name: string): ts.Binding
 
 /** Every use of the destructured prop `name` (key `key`) of `Comp`, split from every other binding of the name. */
 export function resolvePropUses(code: string, name: string, key: string, file = 'c.tsx'): PropUses {
-  const kind = kindOf(file)
-  const fileName = kind === ts.ScriptKind.TS ? '/case.ts' : kind === ts.ScriptKind.JSX ? '/case.jsx' : '/case.tsx'
-  const host = ts.createCompilerHost(OPTIONS)
-  const sf = ts.createSourceFile(fileName, code, ts.ScriptTarget.ESNext, true, kind)
-  host.getSourceFile = (f) => (f === fileName ? sf : undefined)
-  host.fileExists = (f) => f === fileName
-  host.readFile = (f) => (f === fileName ? code : undefined)
-  const program = ts.createProgram([fileName], OPTIONS, host)
+  return propUsesOf(checkMany([{ code, file }])[0]!, name, key)
+}
+
+/** `resolvePropUses` for many cases at once, in one program (see `checkMany`). */
+export function resolvePropUsesMany(inputs: readonly OracleInput[], name: string, key: string): PropUses[] {
+  return checkMany(inputs).map((checked) => propUsesOf(checked, name, key))
+}
+
+function propUsesOf({ sf, checker, invalid }: Checked, name: string, key: string): PropUses {
   const out: PropUses = { invalid: null, kept: false, prop: newTally(), other: newTally(), unresolved: 0, propsReads: 0 }
-  const syntax = program.getSyntacticDiagnostics(sf)
-  if (syntax.length > 0) return { ...out, invalid: `syntax: ${ts.flattenDiagnosticMessageText(syntax[0]!.messageText, ' ')}` }
-  const ambiguous = program.getSemanticDiagnostics(sf).find((d) => AMBIGUOUS.has(d.code))
-  if (ambiguous) return { ...out, invalid: `ambiguous: ${ts.flattenDiagnosticMessageText(ambiguous.messageText, ' ')}` }
-  const checker = program.getTypeChecker()
+  if (invalid !== null) return { ...out, invalid }
   const pattern = propsPattern(sf)
   const el = pattern ? findElement(pattern, name) : undefined
   out.kept = el !== undefined

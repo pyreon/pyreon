@@ -182,7 +182,7 @@ function compareEntries(a: RankedEntry, b: RankedEntry): number {
  * render. `version()` moves on every registration and every liveness change,
  * so an unchanged head skips the diff.
  */
-function orderedHeadContext(position: (() => StreamPosition | undefined) | undefined): {
+export function orderedHeadContext(position: (() => StreamPosition | undefined) | undefined): {
   ctx: HeadContextValue
   version: () => number
 } {

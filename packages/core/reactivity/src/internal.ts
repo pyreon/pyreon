@@ -63,7 +63,7 @@ export {
   type SoleSubscriberToken,
 } from './signal'
 export { _resetSentinel } from './singleton-sentinel'
-export { _frameReads, _replayReads, _sampleReads } from './tracking'
+export { _frameReads, _replayReads, _sampleReads, _t } from './tracking'
 // The browser side of the server-to-browser state channel (store; query
 // next). See ./transfer.
 export { _consumeTransfer, TRANSFER_GLOBAL, type TransferEntry } from './transfer'

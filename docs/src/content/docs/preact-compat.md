@@ -141,6 +141,17 @@ count.value++ // same API
 console.log(count.value) // same API
 ```
 
+## Known limitation: a parent re-render mounts its children again
+
+When a component re-renders, the compat layer mounts its child components again instead of updating them in place. In `@pyreon/preact-compat` the child is a new instance: its `useState` / `useReducer` / `useRef` start over, its `useEffect([])` runs again, and its DOM is rebuilt. Preact keeps the child and updates it.
+
+What works today:
+
+- Keep state that must survive in a store, or in a signal created outside the component, and read it from the child, or lift it into the parent and pass it down.
+- Drive the update through signals so the parent does not re-render: read a `@pyreon/reactivity` signal in a function child, `{() => count()}`, and only that part of the DOM updates.
+
+Real reconciliation, which updates children in place, is planned.
+
 ## Module Structure
 
 `@pyreon/preact-compat` mirrors Preact's multi-module structure:

@@ -69,6 +69,7 @@
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "21.0.4",
+    "@legendapp/state": "2.1.15",
     "@pyreon/core": "workspace:*",
     "@pyreon/manifest": "workspace:*",
     "@pyreon/native-compiler": "workspace:*",
@@ -80,6 +81,7 @@
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
     "@reduxjs/toolkit": "^2.16.0",
+    "@tanstack/store": "^0.11.3",
     "@vitest/browser": "^5.1.0",
     "@vitest/browser-playwright": "^5.1.0",
     "arktype": "^3.0.4",

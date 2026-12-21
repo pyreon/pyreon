@@ -39,7 +39,7 @@ describe('the reserved list is generated from the runtime sources', () => {
   it('scans the shipped runtime, and holds the names that broke a real build', () => {
     const files = shippedRuntimeSwift()
     expect(files.length).toBeGreaterThan(60)
-    expect(files.some((f) => f.endsWith('/hooks/native/swift/PyreonWebView.swift'))).toBe(true)
+    expect(files.some((f) => f.endsWith('/primitives/native/swift-webview/PyreonWebView.swift'))).toBe(true)
     expect(files.some((f) => /Tests?\.swift$/.test(f) || f.includes('/tests/'))).toBe(false)
     for (const n of ['Task', 'Error', 'Data', 'Color', 'State', 'Group', 'Binding', 'Button', 'Identifiable', 'URL', 'View', 'Text', 'Date']) {
       expect(SWIFT_RESERVED_NAMES.has(n), n).toBe(true)

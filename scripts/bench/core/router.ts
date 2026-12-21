@@ -15,7 +15,10 @@
  *
  * OBJECTIVITY CONTRACT (mirrors packages/fundamentals/validate/bench):
  *   1. `NODE_ENV=production` forced before imports — several routers gate
- *      dev-only warnings/instrumentation on it.
+ *      dev-only warnings/instrumentation on it. Every arm runs from the
+ *      bench's PRODUCTION BUNDLE (`ensureFolded` → scripts/bench/folded.ts),
+ *      so Pyreon's dev gates are constants as in a shipped app rather than a
+ *      per-call env read only the source-imported Pyreon arm would pay.
  *   2. INPUT ROTATION: every timed loop cycles through 8 path VARIANTS of the
  *      scenario shape (different ids / files / misses). A constant input lets
  *      JSC/V8 hoist loop-invariant work and hands an unfair win to whichever
@@ -35,6 +38,19 @@
  *      (fake losses). Warmup amortizes compile/JIT (Hono's SmartRouter picks
  *      + builds its RegExpRouter on first match; TanStack/Vue precompute).
  *   7. Machine stamp printed with results.
+ *
+ *   8. SINK: every arm's timed result has one field read into a numeric
+ *      sink (`Adapter.field`: chain length or route-id length), checked
+ *      non-zero by the gate and printed per lib.
+ *   9. TWO MISS ROWS: "first-char miss" (`/zzz-…`, a first character no route
+ *      has: the best case for Pyreon's first-character index) and "miss under
+ *      a known prefix" (`/user/:id/x/y`, a real route plus extra segments).
+ *      The per-size "average" line covers the MATCHING rows only; the miss
+ *      rows and a geometric mean over all rows are printed beside it, so no
+ *      headline average hinges on a miss row.
+ *  10. React Router is timed through the data router's matcher (branches
+ *      flattened and ranked once, `V6RegExMatcher`), not bare `matchRoutes`,
+ *      which re-flattens the table on every call.
  *
  * HONEST LIMITS (author-judge): written + judged by the Pyreon authors. All
  * routers are exercised through their public match/resolve APIs, but they do
@@ -71,6 +87,8 @@
 // is part of the type because the guard inherits the child's streams; the
 // previous declaration only covered `{ env }`, which the orchestrator's later
 // call happened not to need.
+import { ensureFolded } from '../ensure-folded'
+
 declare const Bun: {
   spawnSync: (
     cmd: string[],
@@ -81,6 +99,11 @@ declare const Bun: {
   ) => { stdout: Uint8Array; stderr: Uint8Array; exitCode: number }
   version: string
 }
+
+// Run from the production bundle (NODE_ENV folded, as an app bundler does), not from source. From source every
+// Pyreon dev gate on the match path reads `process.env.NODE_ENV` per call, which the pre-built rivals do not pay.
+// See ensure-folded.ts. Inside the bundle the guard below is folded away; it remains for PYREON_BENCH_UNFOLDED=1.
+ensureFolded(import.meta.path)
 
 if (process.env.NODE_ENV !== 'production') {
   const child = Bun.spawnSync(['bun', import.meta.path, ...process.argv.slice(2)], {
@@ -282,7 +305,9 @@ function scenarios(count: number): Scenario[] {
       })),
     },
     {
-      name: 'miss → catch-all',
+      // The FIRST-CHARACTER MISS: no route starts with `z`, so a first-segment / first-character index (Pyreon's
+      // `firstCharMask`) rejects it at once. Kept, labelled, as the best case for such an index.
+      name: 'miss → catch-all (first-char miss)',
       variants: ids.map((id) => ({ path: `/zzz-${id}/nope`, rid: 'catchall' })),
     },
     {
@@ -319,6 +344,11 @@ const LIBS: Lib[] = [
 
 interface Adapter {
   match: (path: string) => unknown
+  /**
+   * Reads one field of a `match` result into a number for the sink (the matched chain length, the route id's
+   * length, …). Every arm's result is consumed this way, so no match can be dropped as unused.
+   */
+  field: (result: any) => number
   /** Return the matched route id + extracted params for the correctness gate */
   inspect: (path: string) => { rid: string | null; params: Record<string, unknown> }
 }
@@ -356,6 +386,7 @@ function buildPyreon({ pyreonRoutes }: Table): Adapter {
   // Pyreon
   return {
     match: (p) => resolveRoute(p, pyreonRoutes),
+    field: (r) => r.matched.length,
     inspect: (p) => {
       const r = resolveRoute(p, pyreonRoutes)
       const leaf = r.matched[r.matched.length - 1]
@@ -379,6 +410,7 @@ function buildFindMyWay({ flatDefs }: Table): Adapter {
   }
   return {
     match: (p) => fmw.find('GET', p),
+    field: (r) => (r === null ? 0 : (r.handler as { rid: string }).rid.length),
     inspect: (p) => {
       const res = fmw.find('GET', p)
       return {
@@ -430,6 +462,7 @@ function buildHono({ flatDefs }: Table): Adapter {
   }
   return {
     match: honoResolve,
+    field: (r) => (r.rid === null ? 0 : r.rid.length),
     inspect: honoResolve,
   }
 }
@@ -443,6 +476,7 @@ function buildRadix3({ flatDefs }: Table): Adapter {
   radix.insert('/**', { rid: 'catchall' })
   return {
     match: (p) => radix.lookup(p),
+    field: (r) => (r === null ? 0 : r.rid.length),
     inspect: (p) => {
       const res = radix.lookup(p) as { rid?: string; params?: Record<string, unknown> } | null
       return { rid: res?.rid ?? null, params: res?.params ?? {} }
@@ -464,6 +498,7 @@ function buildReactRouter({ flatDefs }: Table): Adapter {
   matcher.update(rrRoutes)
   return {
     match: (p) => matcher.match(p),
+    field: (r) => (r === null ? 0 : r.length),
     inspect: (p) => {
       const res = matcher.match(p)
       const leaf = res?.[res.length - 1]
@@ -497,6 +532,7 @@ function buildTanStack({ flatDefs }: Table): Adapter {
     // deps, context), which is navigation work no other arm does. It keeps a cache per path, so the rows that rotate
     // 8 paths time that cache; the 4,096-id row is the one that runs the tree match.
     match: (p) => tanstackRouter.getMatchedRoutes(p),
+    field: (r) => r[0].length,
     inspect: (p) => {
       const [matchedRoutes, rawParams] = tanstackRouter.getMatchedRoutes(p)
       const leaf = matchedRoutes[matchedRoutes.length - 1] as { id: string } | undefined
@@ -520,6 +556,7 @@ function buildVue({ flatDefs }: Table): Adapter {
   const vueRouter = createVueRouter({ history: createMemoryHistory(), routes: vueRoutes })
   return {
     match: (p) => vueRouter.resolve(p),
+    field: (r) => r.matched.length,
     inspect: (p) => {
       const res = vueRouter.resolve(p)
       const leaf = res.matched[res.matched.length - 1]
@@ -545,6 +582,7 @@ function buildNextJs({ flatDefs }: Table): Adapter {
   }
   return {
     match: (p) => ptrScan(p),
+    field: (r) => (r === false ? 0 : r.rid.length),
     inspect: (p) => {
       const res = ptrScan(p)
       return res === false ? { rid: null, params: {} } : res
@@ -595,8 +633,8 @@ function measureSamples(
 
 const SIZES = [10, 50, 200]
 
-/** Every timed result is stored here, so no engine can drop a match whose result nobody reads. */
-let lastMatch: unknown
+/** Every timed result has one field read into this sink (`Adapter.field`), so no match can be dropped as unused. */
+let sink = 0
 
 const cellArg = process.argv.indexOf('--cell')
 if (cellArg !== -1) {
@@ -607,17 +645,18 @@ if (cellArg !== -1) {
   const sc = scenarios(size).find((x) => x.name === scenarioName)
   if (!sc) throw new Error(`unknown scenario ${scenarioName}`)
   const matchFn = adapter.match
+  const field = adapter.field
   const paths = sc.variants.map((v) => v.path)
   const mask = paths.length - 1 // both sizes used (8 and 4,096) are powers of two
   let i = 0
   // Rotate the variants through the timed loop (see OBJECTIVITY CONTRACT #2)
   const fn = () => {
-    lastMatch = matchFn(paths[i]!)
+    sink = (sink + field(matchFn(paths[i]!))) | 0
     i = (i + 1) & mask
   }
   const quick = process.argv.includes('--quick')
   const samples = measureSamples(fn, quick ? { warmupMs: 150, runMs: 10, runs: 8 } : {})
-  process.stdout.write(JSON.stringify({ samples, sink: typeof lastMatch }))
+  process.stdout.write(JSON.stringify({ samples, sink }))
   process.exit(0)
 }
 
@@ -650,12 +689,20 @@ const PROCS = QUICK ? 1 : 5
               )
             }
           }
+          // The field the timed loop sinks must be readable from the TIMED call's result, and non-zero: every path
+          // here matches a route (misses match the catch-all).
+          const f = adapters[lib].field(adapters[lib].match(v.path))
+          if (!Number.isFinite(f) || f <= 0) {
+            throw new Error(`[correctness] size=${size} ${sc.name} ${lib}: sink field of "${v.path}" read ${f}`)
+          }
           checked++
         }
       }
     }
   }
   console.log(`✓ correctness gate passed — ${checked} (size × scenario × variant × lib) cells agree\n`)
+  // `BENCH_GATE_ONLY=1`: stop after the gate (a smoke check on a busy machine; no timing).
+  if (process.env.BENCH_GATE_ONLY === '1') process.exit(0)
 }
 
 interface CellResult {
@@ -671,23 +718,26 @@ const fmtOps = (n: number) => n.toLocaleString('en-US')
 console.log('Router Matching Benchmark (protocol run)')
 console.log(
   `Bun ${Bun.version} · ${process.platform}/${process.arch} · NODE_ENV=production · ` +
-    `${PROCS} process(es) pooled per cell · median ns/op ± bootstrap CI95 · 🤝 = CI overlaps winner`,
+    `${PROCS} process(es) per cell, interleaved across libs · median ns/op ± cluster-bootstrap CI95 over processes · 🤝 = CI overlaps winner`,
 )
 console.log('* Next.js uses path-to-regexp internally (pre-compiled, linear scan)')
 console.log('AUTHOR-JUDGE CAVEAT: written + judged by the Pyreon authors — see file header.\n')
 
 const allJson: unknown[] = []
+const sinks = Object.fromEntries(LIBS.map((l) => [l, 0])) as Record<Lib, number>
 
 for (const size of SIZES) {
   const scs = scenarios(size)
   const rows: Array<{ scenario: string; cells: Record<Lib, CellResult> }> = []
 
-  for (const sc of scs) {
+  for (const [scIndex, sc] of scs.entries()) {
     const cells = {} as Record<Lib, CellResult>
-    for (const lib of LIBS) {
-      const key = `${size}|${sc.name}|${lib}`
-      const clusters: number[][] = []
-      for (let p = 0; p < PROCS; p++) {
+    const clustersByLib = Object.fromEntries(LIBS.map((l) => [l, [] as number[][]])) as Record<Lib, number[][]>
+    // Process p of every lib, then p + 1 (a load burst spreads over the row), lib order rotated per process and row.
+    for (let p = 0; p < PROCS; p++) {
+      const k = (p + scIndex) % LIBS.length
+      for (const lib of [...LIBS.slice(k), ...LIBS.slice(0, k)]) {
+        const key = `${size}|${sc.name}|${lib}`
         const proc = Bun.spawnSync(
           ['bun', import.meta.path, '--cell', key, ...(QUICK ? ['--quick'] : [])],
           { env: { ...process.env, NODE_ENV: 'production' } },
@@ -697,11 +747,14 @@ for (const size of SIZES) {
             `cell worker failed: ${key}\n${new TextDecoder().decode(proc.stderr)}`,
           )
         }
-        const { samples } = JSON.parse(new TextDecoder().decode(proc.stdout)) as {
-          samples: number[]
-        }
-        clusters.push(samples)
+        const out = JSON.parse(new TextDecoder().decode(proc.stdout)) as { samples: number[]; sink: number }
+        if (typeof out.sink !== 'number') throw new Error(`cell worker returned no sink: ${key}`)
+        sinks[lib] += out.sink
+        clustersByLib[lib].push(out.samples)
       }
+    }
+    for (const lib of LIBS) {
+      const clusters = clustersByLib[lib]
       // Samples from one process share its JIT tiering, so the processes are the independent draws.
       const [lo, hi] = clusterBootstrapCI95(clusters, { resamples: 1500 })
       cells[lib] = { median: medianOf(clusters.flat()), lo, hi }
@@ -733,17 +786,32 @@ for (const size of SIZES) {
 
   // ── Averages (ops/sec of the mean ns — keeps run-all.ts extractor contract:
   // "average" line, first number = Pyreon ops/sec) ──
-  const avgNs = LIBS.map(
-    (l) => rows.reduce((t, r) => t + r.cells[l].median, 0) / rows.length,
-  )
+  // The "average" line covers the MATCHING rows only. A mean of ns/op is dominated by the slowest rows, and for the
+  // linear-scan arms those are the misses; the first-character miss is also Pyreon's index best case. Both miss rows
+  // are averaged separately, and a geometric mean of per-row times (no single row dominates it) is printed too.
+  const isMiss = (name: string) => name.startsWith('miss')
+  const hitRows = rows.filter((r) => !isMiss(r.scenario))
+  const missRows = rows.filter((r) => isMiss(r.scenario))
+  const meanNs = (rs: typeof rows) => LIBS.map((l) => rs.reduce((t, r) => t + r.cells[l].median, 0) / rs.length)
+  const avgNs = meanNs(hitRows)
   const avgOps = avgNs.map((ns) => opsPerSec(ns))
   console.log(`  ${'-'.repeat(LABEL_W + COL_W * LIBS.length)}`)
   console.log(
-    `  ${'average'.padEnd(LABEL_W)}${avgOps.map((o) => fmtOps(o).padStart(COL_W)).join('')}`,
+    `  ${'average'.padEnd(LABEL_W)}${avgOps.map((o) => fmtOps(o).padStart(COL_W)).join('')}   (ops/s of the mean ns, matching rows only)`,
   )
   const best = Math.min(...avgNs)
   console.log(
     `  ${'vs best'.padEnd(LABEL_W)}${avgNs.map((ns) => `${(ns / best).toFixed(2)}x`.padStart(COL_W)).join('')}`,
+  )
+  const missNs = meanNs(missRows)
+  const bestMiss = Math.min(...missNs)
+  console.log(
+    `  ${'miss rows, vs best'.padEnd(LABEL_W)}${missNs.map((ns) => `${(ns / bestMiss).toFixed(2)}x`.padStart(COL_W)).join('')}   (mean of both miss rows)`,
+  )
+  const geo = LIBS.map((l) => Math.exp(rows.reduce((t, r) => t + Math.log(r.cells[l].median), 0) / rows.length))
+  const bestGeo = Math.min(...geo)
+  console.log(
+    `  ${'geomean all rows, vs best'.padEnd(LABEL_W)}${geo.map((g) => `${(g / bestGeo).toFixed(2)}x`.padStart(COL_W)).join('')}`,
   )
 
   // Per-size verdict counts (row wins + ties)
@@ -778,13 +846,14 @@ for (const size of SIZES) {
   })
 }
 
+console.log(`sink per lib (one field of every match result read): ${LIBS.map((l) => `${l}=${sinks[l]}`).join(' · ')}\n`)
 console.log(
   JSON.stringify({
     meta: {
       bun: Bun.version,
       platform: `${process.platform}/${process.arch}`,
-      isolation: `per-cell, ${PROCS} process(es) pooled`,
-      ci: 'bootstrap-95 (seeded)',
+      isolation: `per-cell, ${PROCS} process(es), interleaved across libs, order rotated`,
+      ci: 'cluster-bootstrap-95 over processes (seeded)',
       rotation: '8 path variants cycled per timed loop',
     },
     sizes: allJson,

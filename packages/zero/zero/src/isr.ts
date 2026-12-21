@@ -726,7 +726,7 @@ export function _createISRHandler(
       // Its own handler scope (the inner handler joins it), so the render's
       // per-visitor mark is read here: a marked render is never stored,
       // whatever its headers or `responseFilter` say (#5012).
-      const { response: res, perVisitor, markedNow } = await Promise.race([
+      const { response: res, unstorable, unstorableNow } = await Promise.race([
         renderInScope(req),
         new Promise<never>((_, reject) => {
           timeoutId = setTimeout(() => {
@@ -745,11 +745,11 @@ export function _createISRHandler(
       // this, an in-flight revalidation started before the invalidator
       // would re-populate the cache AFTER the delete, defeating the
       // invalidation's intent.
-      const finalRes = perVisitor ? null : filtered(res)
+      const finalRes = unstorable ? null : filtered(res)
       if (finalRes !== null && isCacheable(finalRes, originalReq) && _ticketCurrent(ticket)) {
         const html = await finalRes.text()
         // Marked while its body streamed: never stored either.
-        if (markedNow()) return
+        if (unstorableNow()) return
         const headers = storedHeaders(finalRes, req, front)
         await store.set(key, { html, headers, timestamp: Date.now() })
         await recordTags(key, originalReq)
@@ -965,7 +965,7 @@ export function _createISRHandler(
    */
   async function renderInScope(
     req: Request,
-  ): Promise<{ response: Response; perVisitor: boolean; markedNow: () => boolean }> {
+  ): Promise<{ response: Response; unstorable: boolean; unstorableNow: () => boolean }> {
     // Dev: a handler that turns out to run middleware here had its front
     // hidden by a wrapper; its front warns (`keepCacheFront`).
     if (process.env.NODE_ENV !== 'production' && front === undefined) _noteFrontlessRender(req)
@@ -973,10 +973,16 @@ export function _createISRHandler(
     try {
       const response = await scope.run(() => handler(req))
 
-      // `markedNow` reads the mark again later: a STREAMED page renders while
-      // its body is read, so a component that reads the visitor's request
-      // (`useCookie`, `currentRequest()`) marks it only then (#5068).
-      return { response, perVisitor: scope.perVisitor, markedNow: () => scope.perVisitor }
+      // Never stored: a per-visitor render (#5012), or a page an
+      // `<ErrorBoundary>` rendered its fallback in, which answers 200 but is
+      // not the page (#5185; before, its 500 kept it out of the store).
+      // `unstorableNow` reads the mark again later: a STREAMED page renders
+      // while its body is read, so a component that reads the visitor's
+      // request (`useCookie`, `currentRequest()`) or a boundary that fails
+      // late marks it only then (#5068).
+      const unstorableNow = (): boolean => scope.perVisitor || scope.showedFallback
+
+      return { response, unstorable: unstorableNow(), unstorableNow }
     } finally {
       scope.release()
     }
@@ -993,7 +999,7 @@ export function _createISRHandler(
     ticket: RenderTicket,
     onCached?: (snap: MissSnapshot) => void,
   ): Promise<Response> {
-    const { response: rawRes, perVisitor, markedNow } = await renderInScope(req)
+    const { response: rawRes, unstorable, unstorableNow } = await renderInScope(req)
 
     // PR-S4: apply responseFilter BEFORE consuming the body so the user
     // can re-construct a Response with `res.body` (otherwise the body
@@ -1002,7 +1008,7 @@ export function _createISRHandler(
     // cache + serve.
     // Marked during the render (the page received visitor data): never
     // stored or shared, whatever `responseFilter` or the headers say (#5012).
-    const res = perVisitor ? null : filtered(rawRes)
+    const res = unstorable ? null : filtered(rawRes)
     if (res === null) {
       const html = await rawRes.text()
 
@@ -1015,9 +1021,9 @@ export function _createISRHandler(
 
     const html = await res.text()
 
-    // `markedNow()`: a streamed page marks its request per-visitor while its
-    // body renders, after `perVisitor` above was read.
-    if (markedNow() || !isCacheable(res, req)) {
+    // `unstorableNow()`: a streamed page marks its request while its body
+    // renders, after `unstorable` above was read.
+    if (unstorableNow() || !isCacheable(res, req)) {
       return new Response(html, {
         status: res.status,
         statusText: res.statusText,

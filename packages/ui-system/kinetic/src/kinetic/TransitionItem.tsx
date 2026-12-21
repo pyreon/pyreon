@@ -1,7 +1,8 @@
 import type { VNode } from '@pyreon/core'
-import { createRef, cx, Show } from '@pyreon/core'
+import { createRef, Show } from '@pyreon/core'
 import { watch } from '@pyreon/reactivity'
 import { readCallbacks, readLive, resolveLive } from '../live-prop'
+import { decorationStyle, decoratedProps } from '../live-decoration'
 import type { ClassTransitionProps, StyleTransitionProps, TransitionCallbacks } from '../types'
 import useAnimationEnd from '../useAnimationEnd'
 import { useReducedMotion } from '../useReducedMotion'
@@ -9,6 +10,7 @@ import { applyReducedMotionEnd } from '../reduced-motion'
 import useTransitionState from '../useTransitionState'
 import {
   addClasses,
+  assignStyle,
   cloneVNode,
   consumerRef,
   mergeRefs,
@@ -43,13 +45,13 @@ const applyEnter = (el: HTMLElement, config: ClassTransitionProps & StyleTransit
 
   addClasses(el, config.enter)
   addClasses(el, config.enterFrom)
-  if (config.enterStyle) Object.assign(el.style, config.enterStyle)
+  assignStyle(el, config.enterStyle)
   if (config.enterTransition) setTransition(el, config.enterTransition)
 
   return nextFrame(() => {
     removeClasses(el, config.enterFrom)
     addClasses(el, config.enterTo)
-    if (config.enterToStyle) Object.assign(el.style, config.enterToStyle)
+    assignStyle(el, config.enterToStyle)
   })
 }
 
@@ -59,13 +61,13 @@ const applyLeave = (el: HTMLElement, config: ClassTransitionProps & StyleTransit
 
   addClasses(el, config.leave)
   addClasses(el, config.leaveFrom)
-  if (config.leaveStyle) Object.assign(el.style, config.leaveStyle)
+  assignStyle(el, config.leaveStyle)
   if (config.leaveTransition) setTransition(el, config.leaveTransition, 'leave')
 
   return nextFrame(() => {
     removeClasses(el, config.leaveFrom)
     addClasses(el, config.leaveTo)
-    if (config.leaveToStyle) Object.assign(el.style, config.leaveToStyle)
+    assignStyle(el, config.leaveToStyle)
   })
 }
 
@@ -113,6 +115,7 @@ const TransitionItem = (props: TransitionItemProps): VNode | null => {
   const unmount = props.unmount ?? true
   // Accessor: resolved inside `useAnimationEnd`'s watch, once per active cycle.
   const timeout = () => resolveLive(props.timeout) ?? 5000
+
   const reducedMotion = useReducedMotion()
   const { stage, ref: stateRef, shouldMount, complete } = useTransitionState({
     show: props.show,
@@ -181,6 +184,7 @@ const TransitionItem = (props: TransitionItemProps): VNode | null => {
         applyReducedMotion(currentStage, readCallbacks(props), complete, () =>
           applyReducedMotionEnd(el, currentStage, transitionConfig),
         )
+
         return
       }
 
@@ -216,6 +220,7 @@ const TransitionItem = (props: TransitionItemProps): VNode | null => {
   // Mirrors the fix in `<Transition>` and `TransitionRenderer`.
   // Ecosystem norm: content is structural, animation is visual.
   const wasInitiallyShown = props.show()
+
   if (wasInitiallyShown) {
     return (
       <Show
@@ -226,15 +231,13 @@ const TransitionItem = (props: TransitionItemProps): VNode | null => {
             : cloneVNode(child, {
                 ref: mergedRef,
                 style: mergeStyles(
-                  (child?.props as Record<string, unknown>)?.style as
-                    | Record<string, string | number | undefined>
-                    | undefined,
+                  decorationStyle((child?.props ?? {}) as object),
                   { display: 'none' },
                 ),
               })
         }
       >
-        {cloneVNode(child, { ref: mergedRef })}
+        {cloneVNode(child, decoratedProps((child?.props ?? {}) as object, {}, mergedRef, child?.type))}
       </Show>
     )
   }
@@ -252,18 +255,7 @@ const TransitionItem = (props: TransitionItemProps): VNode | null => {
   const hiddenClass = props.leaveTo ?? props.enterFrom
   const hiddenStyle = props.leaveToStyle ?? props.enterStyle
   const childProps = (child?.props ?? {}) as Record<string, unknown>
-  const childClass = childProps.class
-  const mergedClass = hiddenClass
-    ? cx([childClass as Parameters<typeof cx>[0], hiddenClass])
-    : undefined
-  const mergedStyle = mergeStyles(
-    childProps.style as Record<string, string | number | undefined> | undefined,
-    hiddenStyle,
-  )
-
-  const extra: Record<string, unknown> = { ref: mergedRef }
-  if (mergedClass !== undefined) extra.class = mergedClass
-  if (mergedStyle !== undefined) extra.style = mergedStyle
+  const extra = decoratedProps(childProps, { class: hiddenClass, style: hiddenStyle }, mergedRef, child?.type)
 
   return cloneVNode(child, extra)
 }

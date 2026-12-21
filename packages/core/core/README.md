@@ -262,7 +262,7 @@ Nothing here is compiler- or renderer-special-cased — `use()` just returns an 
 </ErrorBoundary>
 ```
 
-Captures any error thrown in descendants. Pair with `registerErrorHandler` / `reportError` for telemetry.
+Captures any error thrown in descendants, in the browser and while the server renders (the fallback is rendered in the failed part's place, the page keeps its 200, and hydration adopts that fallback; in production the fallback receives a generic error so no detail reaches the HTML). `redirect()` and `notFound()` from `@pyreon/router` are not errors and pass through to the boundary outside (a `NotFoundBoundary` takes `notFound()`). Pair with `registerErrorHandler` / `reportError` for telemetry.
 
 ## Compiler-emitted helpers
 

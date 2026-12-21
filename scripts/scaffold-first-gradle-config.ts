@@ -4,8 +4,9 @@
 //
 //   bun scripts/scaffold-first-gradle-config.ts [extra gradle args, e.g. --offline]
 //
-// Scaffold an app, add `@pyreon/hooks` and a `<WebView>` (its Kotlin is co-located in hooks, not in the base
-// runtime), link the declared dependencies from this checkout the way an install would, and run Gradle's
+// Scaffold an app, add `@pyreon/hooks` and a `<WebView>` (co-located Kotlin outside the base runtime: hooks' always-wired
+// `native/kotlin`, and `@pyreon/primitives`' use-gated `native/kotlin-webview-host`), link the declared dependencies
+// from this checkout the way an install would, and run Gradle's
 // CONFIGURATION phase once (`gradle help` through scripts/native-gradle.sh, which retries a failed download), on a
 // tree where none of wire's gitignored outputs exist yet: a fresh clone. The Kotlin source directories the app module
 // configured must be exactly the set wire resolves. Before #4963 they were the two hard-coded base runtimes, the
@@ -110,6 +111,9 @@ function checkFirstConfiguration(app: string, dir: string, env: Record<string, s
   }
   const hooksKotlin = realpathSync(join(REPO, 'packages/fundamentals/hooks/native/kotlin'))
   if (!configured.includes(hooksKotlin)) fail(`@pyreon/hooks' co-located Kotlin (${hooksKotlin}) is not configured:${show(configured)}`)
+  // The use-gated half: the app renders a <WebView>, so primitives' WebView host must be configured too (#5174).
+  const webViewHost = realpathSync(join(REPO, 'packages/core/primitives/native/kotlin-webview-host'))
+  if (!configured.includes(webViewHost)) fail(`@pyreon/primitives' use-gated WebView host (${webViewHost}) is not configured:${show(configured)}`)
   if (!existsSync(srcDirsFile)) fail(`${srcDirsFile} was not written by the configuration.`)
   console.log(`${LABEL} ✓ the first Gradle configuration of a fresh scaffold compiles the ${configured.length} source roots wire resolves:${show(configured)}`)
 }

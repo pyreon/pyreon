@@ -53,8 +53,8 @@ describe('corsMiddleware — preflight + edges', () => {
   })
 
   it('credentials true sets header on non-preflight requests', () => {
-    const mw = corsMiddleware({ origin: '*', credentials: true })
-    const ctx = mockCtx('/api/x', 'GET')
+    const mw = corsMiddleware({ origin: ['https://allowed.com'], credentials: true })
+    const ctx = mockCtx('/api/x', 'GET', 'https://allowed.com')
     mw(ctx)
     expect(ctx.headers.get('Access-Control-Allow-Credentials')).toBe('true')
   })

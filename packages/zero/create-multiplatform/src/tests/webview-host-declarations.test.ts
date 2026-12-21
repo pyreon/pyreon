@@ -23,7 +23,7 @@ const files = buildScaffold({ name: 'my-app' })
 const get = (p: string): string => files.find((f) => f.path === p)?.content ?? ''
 const manifest = get('android/app/src/main/AndroidManifest.xml')
 const plist = get('ios/Info.plist')
-const runtime = read('packages/fundamentals/hooks/native/kotlin/com/pyreon/runtime/PyreonWebChromeAndroid.kt')
+const runtime = read('packages/core/primitives/native/kotlin-webview-host/com/pyreon/runtime/PyreonWebChromeAndroid.kt')
 
 /** The manifest with its XML comments removed — what Android actually reads. */
 const live = (xml: string): string => xml.replace(/<!--[\s\S]*?-->/g, '')

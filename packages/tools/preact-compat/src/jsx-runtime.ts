@@ -279,6 +279,21 @@ export function toCompatComponent<P extends object>(component: ComponentFn<P>): 
 
 // ─── JSX functions ───────────────────────────────────────────────────────────
 
+/**
+ * A component with typed props takes exactly those props, as core's `h()`
+ * does: a `ComponentFn` (`Props`) signature alone rejected every component
+ * whose props have a required field.
+ */
+export function jsx<P extends object>(
+  type: ComponentFn<P>,
+  props: P & { children?: VNodeChild | VNodeChild[] },
+  key?: string | number | null,
+): VNode
+export function jsx(
+  type: string | ComponentFn | symbol,
+  props: Props & { children?: VNodeChild | VNodeChild[] },
+  key?: string | number | null,
+): VNode
 export function jsx(
   type: string | ComponentFn | symbol,
   props: Props & { children?: VNodeChild | VNodeChild[] },
@@ -322,6 +337,16 @@ export const jsxs = jsx
  * `key` in `props` is passed as the key, and positional `children` win over
  * `props.children`, as in Preact.
  */
+export function createElement<P extends object>(
+  type: ComponentFn<P>,
+  props: (P & { key?: string | number | null }) | null,
+  ...children: VNodeChild[]
+): VNode
+export function createElement(
+  type: string | ComponentFn | symbol,
+  props?: (Props & { key?: string | number | null }) | null,
+  ...children: VNodeChild[]
+): VNode
 export function createElement(
   type: string | ComponentFn | symbol,
   props?: (Props & { key?: string | number | null }) | null,
