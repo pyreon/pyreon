@@ -37,6 +37,7 @@ const SVG_NS = 'http://www.w3.org/2000/svg'
 const HTML_NS = 'http://www.w3.org/1999/xhtml'
 
 const cleanups: (() => void)[] = []
+
 afterEach(() => {
   for (const c of cleanups.splice(0)) c()
   document.body.innerHTML = ''
