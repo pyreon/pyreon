@@ -2926,8 +2926,8 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
     pattern: /\[Pyreon\] 500 navigations started without one committing/,
     diagnose: () => ({
       cause: 'Navigations kept starting one another (through an await in a guard, middleware or loader, or from input bound to the URL) and 500 of them started without one committing. The router does not stop these; it warns once per chain, in development only.',
-      fix: 'If a guard, middleware or loader keeps navigating, return a redirect from it instead of calling push(), or stop the cycle. If a slider or text input is bound to the URL, debounce the URL writes or use @pyreon/url-state.',
-      fixCode: "import { useUrlState } from '@pyreon/url-state'\nconst q = useUrlState('q', '', { debounceMs: 200 })",
+      fix: 'If a guard, middleware or loader keeps navigating, return a redirect from it instead of calling push(), or stop the cycle. If a slider or text input is bound to the URL, debounce the URL writes (useUrlState takes a debounceMs option).',
+      fixCode: "let timer: ReturnType<typeof setTimeout> | undefined\nconst onInput = (q: string) => {\n  clearTimeout(timer)\n  timer = setTimeout(() => router.replace(`/search?q=${encodeURIComponent(q)}`), 200)\n}",
     }),
   },
   {

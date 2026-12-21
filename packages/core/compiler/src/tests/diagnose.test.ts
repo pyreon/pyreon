@@ -863,7 +863,8 @@ describe('diagnoseError — client navigation loops (#5146)', () => {
       '[Pyreon] 500 navigations started without one committing (last: /s?q=1 → /s?q=2). If a guard, middleware or loader keeps navigating, return a redirect from it or stop the cycle. If a slider or text input is bound to the URL, debounce it or use @pyreon/url-state. See https://pyreon.dev/docs/router#redirect-loops',
     )
     expect(d?.cause).toContain('does not stop these')
-    expect(d?.fixCode).toContain('debounceMs')
+    expect(d?.fix).toContain('debounceMs')
+    expect(d?.fixCode).toContain('clearTimeout')
   })
 
   it('leaves an unrelated navigation message alone', () => {
