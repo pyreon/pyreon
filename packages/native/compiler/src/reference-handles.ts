@@ -57,9 +57,11 @@ function isHandleCall(init: unknown, framework: ReadonlySet<string>): boolean {
 interface BindingKind {
   readonly annotated: (annotation: Node) => boolean
   readonly initialised: (init: Node) => boolean
+  /** A function with no return type is of the kind when every value it returns is (`returns`). */
+  readonly inferReturns?: boolean
 }
 
-const COLLECTIONS = new Set(['Map', 'Set'])
+const COLLECTIONS = new Set(['Map', 'Set', 'ReadonlyMap', 'ReadonlySet'])
 
 const referenceName = (n: Node): string | undefined => {
   const name = n.type === 'TSTypeReference' ? (n.typeName as { name?: unknown } | undefined)?.name : undefined
@@ -68,6 +70,7 @@ const referenceName = (n: Node): string | undefined => {
 }
 
 const COLLECTION_KIND: BindingKind = {
+  inferReturns: true,
   annotated: (a) => COLLECTIONS.has(referenceName(a) ?? ''),
   initialised: (e) => {
     const callee = e.type === 'NewExpression' ? (e.callee as { type?: string; name?: unknown } | undefined) : undefined
@@ -140,5 +143,71 @@ function bindingIs(decl: Node, kind: BindingKind): boolean {
 }
 
 function returns(fn: Node, kind: BindingKind): boolean {
-  return annotatedAs(fn, 'returnType', kind) === true
+  const annotated = annotatedAs(fn, 'returnType', kind)
+  if (annotated !== undefined || kind.inferReturns !== true) return annotated === true
+  // No return type: every value it returns makes one (`return new Map()`, `return x ? a : b` of such values, a
+  // parameter or a local of the kind), #5172.
+  const values = returnedValues(fn)
+
+  return values.length > 0 && values.every((v) => madeBy(v, fn, kind))
+}
+
+function bare(e: Node | null | undefined): Node | undefined {
+  let x = e ?? undefined
+  while (x?.type === 'TSAsExpression' || x?.type === 'TSNonNullExpression' || x?.type === 'ParenthesizedExpression' || x?.type === 'TSSatisfiesExpression') {
+    x = x.expression as Node
+  }
+
+  return x
+}
+
+/** Whether the returned expression is a value of the kind: made here, a branch of such values, or a binding of the kind. */
+function madeBy(e: Node | undefined, fn: Node, kind: BindingKind): boolean {
+  const x = bare(e)
+  if (x === undefined) return false
+  if (kind.initialised(x)) return true
+  if (x.type === 'ConditionalExpression') return madeBy(x.consequent as Node, fn, kind) && madeBy(x.alternate as Node, fn, kind)
+  if (x.type !== 'Identifier' || typeof x.name !== 'string') return false
+  const param = ((fn.params as Node[] | undefined) ?? []).find((p) => p.type === 'Identifier' && p.name === x.name)
+  if (param !== undefined) return annotatedAs(param, 'typeAnnotation', kind) === true
+  const local = localDeclarator(fn.body as Node | undefined, x.name)
+
+  return local !== undefined && bindingIs(local, kind)
+}
+
+/** The function's own `const name = …` (not one of a nested function), if any. */
+function localDeclarator(body: Node | undefined, name: string): Node | undefined {
+  let found: Node | undefined
+  walkOwn(body, (n) => {
+    if (n.type === 'VariableDeclarator' && (n.id as Node | undefined)?.type === 'Identifier' && (n.id as Node).name === name) found = n
+  })
+
+  return found
+}
+
+/** The values a function returns: its expression body, or every `return` argument of its own body. */
+function returnedValues(fn: Node): (Node | undefined)[] {
+  const body = fn.body as Node | undefined
+  if (body === undefined || body === null) return []
+  if (body.type !== 'BlockStatement') return [body]
+  const out: (Node | undefined)[] = []
+  walkOwn(body, (n) => {
+    if (n.type === 'ReturnStatement') out.push((n.argument as Node | null | undefined) ?? undefined)
+  })
+
+  return out
+}
+
+/** Visits every node of `root` outside nested functions. */
+function walkOwn(root: unknown, visit: (n: Node) => void): void {
+  if (Array.isArray(root)) {
+    for (const x of root) walkOwn(x, visit)
+    return
+  }
+  if (root === null || typeof root !== 'object') return
+  const n = root as Node
+  if (typeof n.type !== 'string') return
+  if (n.type === 'ArrowFunctionExpression' || n.type === 'FunctionExpression' || n.type === 'FunctionDeclaration') return
+  visit(n)
+  for (const [k, v] of Object.entries(n)) if (k !== 'type') walkOwn(v, visit)
 }

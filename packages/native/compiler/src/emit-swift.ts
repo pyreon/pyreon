@@ -312,7 +312,7 @@ import {
   sortComparator,
 } from './in-place-methods'
 import type { InPlaceCall, InPlaceForm } from './in-place-methods'
-import { describeAccess } from './value-alias'
+import { collectionWrittenLets, describeAccess, judgedCollectionLets, unjudgedCollectionWarning } from './value-alias'
 import {
   stretchAlignWarning,
   bakedPropDynamicWarning,
@@ -815,7 +815,8 @@ function warnStructLiteralNil(structName: string, fields: readonly { name: strin
 
 /** The struct `_expectedType` names, when it accepts the literal's fields (every unset field may be absent). */
 function expectedStructFor(fields: readonly { name: string }[]): string | null {
-  const t = _expectedType
+  // An optional position (`o: O | undefined`, `return … as O | undefined`) wants an `O` all the same (#5198).
+  const t = _expectedType === undefined ? undefined : unwrapOptionalType(_expectedType)
   if (t === undefined || t.kind !== 'typeRef') return null
   const st = [..._declaredStructs, ..._synthExprStructs].find((s) => s.name === t.name)
   if (st === undefined) return null
@@ -1385,7 +1386,20 @@ function warnSwiftCopiedReceiver(e: Extract<ExprIR, { kind: 'call' }>, discarded
 
 /** Whether a body `let` is emitted as a Swift `var` (`emitSwiftStatement`): an in-place method may change it. */
 function swiftLetIsVar(s: Extract<StatementIR, { kind: 'let' }>): boolean {
-  return s.mutable === true || s.expr.kind === 'new-collection' || propertyWrittenLocals.has(s)
+  return s.mutable === true || s.expr.kind === 'new-collection' || propertyWrittenLocals.has(s) || judgedCollectionLets.has(s)
+}
+
+/**
+ * A `Map` / `Set` local changed through `set` / `add` / `delete` / `clear` that stays a Swift `let`: the ownership
+ * check could not tell it holds a collection, so it did not judge the write, and a `var` could then change a copy
+ * with no warning (#5172). Named instead of a silent build failure.
+ */
+function warnUnjudgedCollectionLet(s: Extract<StatementIR, { kind: 'let' }>, kw: 'var' | 'let'): void {
+  if (kw === 'var' || !collectionWrittenLets.has(s)) return
+  const t = inferType(s.expr, _activeInferCtx)
+  if (t.kind !== 'map' && t.kind !== 'set') return
+  const w = unjudgedCollectionWarning(s.name, t.kind === 'map' ? 'Map' : 'Set')
+  if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
 }
 
 /** The Swift statement of an in-place call on a place, and the value the web's call gives. */
@@ -2266,7 +2280,10 @@ function emitSwiftModuleDecl(md: ModuleDeclIR): string {
   // compile at all, and a view cannot be a stored value anyway.
   const vh = viewHelperFromModuleDecl(md)
   if (vh !== null) return emitSwiftViewHelper(vh, exported ? 'internal' : 'private', 0)
-  const kw = md.mutable ? 'var' : 'let'
+  // A `PyreonMap` / `PyreonSet` is a value type: a file-scope `const` one is still written through `set` / `add` /
+  // `delete` / `clear`, which a Swift `let` rejects (#5169).
+  const collection = md.initial.kind === 'new-collection' || md.type.kind === 'map' || md.type.kind === 'set'
+  const kw = md.mutable || collection ? 'var' : 'let'
   const visibility = exported ? '' : 'private '
   const initial = emitSwiftAgainst(md.type, md.initial, 0)
   if (md.type.kind === 'unknown') {
@@ -4443,6 +4460,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
             : ''
       // A literal written through a property later (`o.tag = x`, #5128) is a struct value: `let` rejects the write.
       const kw = swiftLetIsVar(s) ? 'var' : 'let'
+      warnUnjudgedCollectionLet(s, kw)
       const prevTyped = _typedClosureLet
       if (s.expr.kind === 'arrow') _typedClosureLet = true
       // `const e: LegendEntry = { label, color }` — the ANNOTATION names the

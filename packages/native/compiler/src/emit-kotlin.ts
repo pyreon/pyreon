@@ -786,7 +786,8 @@ let _expectedTypeKotlin: TypeIR | undefined
 
 /** The struct `_expectedTypeKotlin` names, when it accepts the literal's fields (every unset field may be absent). */
 function expectedStructForKotlin(fields: readonly { name: string }[]): string | null {
-  const t = _expectedTypeKotlin
+  // An optional position (`o: O | undefined`, `return … as O | undefined`) wants an `O` all the same (#5198).
+  const t = _expectedTypeKotlin === undefined ? undefined : unwrapOptionalType(_expectedTypeKotlin)
   if (t === undefined || t.kind !== 'typeRef') return null
   const st = [..._declaredStructs, ..._synthExprStructs].find((s) => s.name === t.name)
   if (st === undefined) return null

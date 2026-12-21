@@ -2792,7 +2792,7 @@
       "warnings": 0
     },
     "golden-fixture:flow-46.tsx|swift": {
-      "sha": "76371111eb014c675eb1a284fa7cb5058245fc2a820819d375a0c0c383494dcc",
+      "sha": "227f2d49edd5ea15fe70b04cadf95591faeda2b24e31f742454b3bde57a9057c",
       "bytes": 162415,
       "warnings": 3
     },
@@ -7692,7 +7692,7 @@
       "warnings": 0
     },
     "example:native-tasks/TasksApp.tsx|swift": {
-      "sha": "31f025cdfe24f3da44948d9f506554111c127e4693afa5a28999dde67f1d2e2b",
+      "sha": "7779b395fddd1c06aa4e24dceb79c53d53ee6b83f2bc72ad521859717d7d711f",
       "bytes": 192744,
       "warnings": 3
     },

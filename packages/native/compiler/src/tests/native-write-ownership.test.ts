@@ -135,6 +135,10 @@ interface Obtained {
   readonly args: (s: Shape) => string
   /** Statements binding `r` (empty when `r` is the parameter). */
   readonly bind: (k: number, s: Shape) => string
+  /** Crossed with the `Map` / `Set` shapes only: where the check must learn the receiver is a collection (#5172). */
+  readonly collectionOnly?: true
+  /** A fresh value like a literal: its writes are proven. */
+  readonly freshLike?: true
 }
 
 const OBTAINED: readonly Obtained[] = [
@@ -159,6 +163,50 @@ const OBTAINED: readonly Obtained[] = [
   // A module binding: the body does not declare it, so the body cannot see who else holds it (a struct VALUE on iOS).
   { id: 'module_const', decls: (k, s) => `const r${k}: ${s.type} = ${s.literal}`, params: () => '', args: () => '', bind: () => '' },
   { id: 'module_let', decls: (k, s) => `let r${k}: ${s.type} = ${s.literal}`, params: () => '', args: () => '', bind: () => '' },
+  // A `Map` / `Set` known only through inference, which the ownership check must follow like the emitter (#5172): a
+  // helper with no return type, a ternary of fresh values or of other locals, a field of a typed parameter, and a
+  // destructured one.
+  {
+    id: 'call_inferred',
+    decls: (k, s) => `function mk${k}() { return ${s.literal} }`,
+    params: () => '',
+    args: () => '',
+    bind: (k) => `const r${k} = mk${k}()`,
+    collectionOnly: true,
+  },
+  {
+    id: 'ternary_fresh',
+    decls: () => '',
+    params: () => '',
+    args: () => '',
+    bind: (k, s) => `const r${k} = [${k}].length > 0 ? ${s.literal} : ${s.literal}`,
+    collectionOnly: true,
+    freshLike: true,
+  },
+  {
+    id: 'ternary_alias',
+    decls: () => '',
+    params: () => '',
+    args: () => '',
+    bind: (k, s) => `const a${k} = ${s.literal}; const b${k} = ${s.literal}; const r${k} = [${k}].length > 0 ? a${k} : b${k}`,
+    collectionOnly: true,
+  },
+  {
+    id: 'field',
+    decls: (k, s) => `interface Box${k} { r${k}: ${s.type} }`,
+    params: () => 'box: Box',
+    args: (s) => `{ rK: ${s.literal} }`,
+    bind: (k) => `const r${k} = box.r${k}`,
+    collectionOnly: true,
+  },
+  {
+    id: 'destructured',
+    decls: (k, s) => `interface Box${k} { r${k}: ${s.type} }`,
+    params: () => 'box: Box',
+    args: (s) => `{ rK: ${s.literal} }`,
+    bind: (k) => `const { r${k} } = box`,
+    collectionOnly: true,
+  },
 ]
 
 /**
@@ -236,28 +284,29 @@ for (const s of SHAPES) {
   for (const o of OBTAINED) {
     // A spread copies an object or an array, not a `Map` / `Set`.
     if (s.collection === true && o.id === 'spread') continue
+    if (o.collectionOnly === true && s.collection !== true) continue
     for (const rd of READS) {
       const r = o.id === 'param' ? 'r' : `r${k}`
       const name = `c_own_${s.id}_${pos.id}_${o.id}_${rd.id}`
       const decls = [o.decls(k, s), rd.decls?.(k, s) ?? ''].filter((d) => d !== '').join('\n')
       // The helper's own `r` (a parameter) is renamed per cell so a warning naming it is the cell's own.
-      const params = o.params(s).replace(/^r:/, `r${k}:`)
+      const params = o.params(s).replace(/^r:/, `r${k}:`).replace(/^box: Box$/, `box: Box${k}`)
       const root = o.id === 'param' ? `r${k}` : r
       const body = [o.bind(k, s), rd.before(k, root, s), pos.place(k, s.write(root)), rd.after?.(k, root) ?? '', `return String(${rd.result(k, root, s)})`]
         .filter((x) => x !== '')
         .join('; ')
       CELLS.push({
         name,
-        source: `${decls}\nfunction g${k}(${params}) { ${body} }\nexport function ${name}(): string { return g${k}(${o.args(s)}) }`,
-        own: [`g${k}`, `r${k}`, `c${k}`, `src${k}`, `arr${k}`, `box${k}`, `mk${k}`, `keep${k}`, `get${k}`, `v${k}`, `w${k}`, `e${k}`],
+        source: `${decls}\nfunction g${k}(${params}) { ${body} }\nexport function ${name}(): string { return g${k}(${o.args(s).replace('rK', `r${k}`)}) }`,
+        own: [`g${k}`, `r${k}`, `c${k}`, `src${k}`, `arr${k}`, `box${k}`, `mk${k}`, `keep${k}`, `get${k}`, `v${k}`, `w${k}`, `e${k}`, `a${k}`, `b${k}`],
         // A spread copy is a fresh container itself: a write to its own slots is proven, one through a part it
         // copied is not.
         proven:
-          (o.id === 'fresh' || (o.id === 'spread' && ['prop', 'elem', 'update'].includes(s.id))) &&
+          (o.id === 'fresh' || o.freshLike === true || (o.id === 'spread' && ['prop', 'elem', 'update'].includes(s.id))) &&
           (rd.id === 'root' || rd.id === 'closure' || (rd.id === 'after' && !DEFERRED_POSITIONS.has(pos.id))) &&
           // An expression-bodied closure returns what `reverse()` gives, the array itself: handed on, it is named.
           !(s.id === 'reverse' && ['expr_closure', 'sync_expr'].includes(pos.id)),
-        fresh: o.id === 'fresh',
+        fresh: o.id === 'fresh' || o.freshLike === true,
       })
       k++
     }
@@ -336,6 +385,32 @@ CELLS.push({
   own: ['gp1', 'bp1', 'ids', 'cp1'],
   proven: true,
   fresh: true,
+})
+
+// The collection a `Map` / `Set` callback is handed (`m.forEach((v, k, all) => all.set(…))`) is the receiver itself
+// (#5178): its write is named like one through `m`.
+CELLS.push({
+  name: 'c_own_foreach_collection_param',
+  source: `function gf3(): string { const mf3 = new Map<string, number>([['a', 1]]); mf3.forEach((v, key, all) => { if (key === 'a') all.set('b', v) }); return String(mf3.size) }\nexport function c_own_foreach_collection_param(): string { return gf3() }`,
+  own: ['gf3', 'mf3'],
+  proven: false,
+})
+
+CELLS.push({
+  name: 'c_own_foreach_param_collection_param',
+  source: `function gf5(mf5: Map<string, number>): string { mf5.forEach((v, key, all) => { if (key === 'a') all.set('b', v) }); return String(mf5.size) }\nexport function c_own_foreach_param_collection_param(): string { return gf5(new Map<string, number>([['a', 1]])) }`,
+  // Named by the callback's own parameter: the write is through \`all\`, the receiver it stands for.
+  own: ['all'],
+  proven: false,
+})
+
+// A parameter shadows the file's array of the same name (#5178): its own `forEach` may keep the callback, so a write
+// in it keeps the closure rule.
+CELLS.push({
+  name: 'c_own_shadowed_module_array',
+  source: `const itemsf4 = [1, 2]\nfunction gf4(itemsf4: { each: number; forEach: (f: () => void) => void }): string { const of4 = { n: 0 }; itemsf4.forEach(() => { of4.n = 5 }); const cf4 = of4; return String(cf4.n) + String(itemsf4.each) }\nexport function c_own_shadowed_module_array(): string { return gf4({ each: 1, forEach: (f: () => void) => { f() } }) + String(itemsf4.length) }`,
+  own: ['gf4', 'of4', 'cf4'],
+  proven: false,
 })
 
 CELLS.push({

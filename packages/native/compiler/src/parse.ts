@@ -225,6 +225,8 @@ interface ParseCtx {
   /** The file's `Map` / `Set` bindings, and the parsed function's `Map` / `Set` parameters (`collectCollectionBindings`). */
   collectionBindings?: ReadonlySet<string> | undefined
   blockCollectionParams?: ReadonlySet<string> | undefined
+  /** The parsed function's parameter fields declared as a `Map` / `Set` (`b.m`), for the ownership check. */
+  blockCollectionFields?: ReadonlySet<string> | undefined
   /** The same for arrays (`collectArrayBindings`): a built-in callback on one runs during the call. */
   arrayBindings?: ReadonlySet<string> | undefined
   blockArrayParams?: ReadonlySet<string> | undefined
@@ -6106,19 +6108,7 @@ function tryFunctionDeclBody(
   const body = arrow.body as AnyNode
   let stmts: StatementIR[]
   if (body.type === 'BlockStatement') {
-    const outerParams = ctx.blockParams
-    const outerCollections = ctx.blockCollectionParams
-    const outerArrays = ctx.blockArrayParams
-    ctx.blockParams = new Set(params.map((p) => p.name))
-    ctx.blockCollectionParams = new Set(params.filter((p) => isCollectionType(p.type)).map((p) => p.name))
-    ctx.blockArrayParams = new Set(params.filter((p) => p.type.kind === 'array').map((p) => p.name))
-    try {
-      stmts = parseStatementBlock(body, ctx)
-    } finally {
-      ctx.blockParams = outerParams
-      ctx.blockCollectionParams = outerCollections
-      ctx.blockArrayParams = outerArrays
-    }
+    stmts = parseBlockWithParams(body, params, ctx)
   } else {
     // Concise arrow body (`const fn = () => expr`): wrap as
     // `{ return expr }` for uniformity. The emitter pattern-matches
@@ -6371,8 +6361,9 @@ function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx): StatementIR[] {
   for (const w of bodyLevel ? aliasedValueLocalWarnings(out, {
           params: ctx.blockParams ?? new Set(),
           handles: ctx.referenceHandles ?? new Set(),
-          collections: new Set([...(ctx.collectionBindings ?? []), ...(ctx.blockCollectionParams ?? [])]),
-          arrays: new Set([...(ctx.arrayBindings ?? []), ...(ctx.blockArrayParams ?? [])]),
+          collections: unshadowed(ctx.collectionBindings, ctx.blockParams, ctx.blockCollectionParams),
+          arrays: unshadowed(ctx.arrayBindings, ctx.blockParams, ctx.blockArrayParams),
+          collectionFields: ctx.blockCollectionFields,
         }) : []) {
     const message = `${ctx.filename ?? 'input.tsx'}: ${w}`
     if (!ctx.warnings.includes(message)) ctx.warnings.push(message)
@@ -6385,6 +6376,18 @@ function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx): StatementIR[] {
   })
 
   return out
+}
+
+/**
+ * The file's bindings of one kind a body sees, plus its own parameters of that kind. A parameter of the same name
+ * shadows the file's binding (#5178): it is that kind only when its own type says so.
+ */
+function unshadowed(
+  file: ReadonlySet<string> | undefined,
+  params: ReadonlySet<string> | undefined,
+  ofKind: ReadonlySet<string> | undefined,
+): ReadonlySet<string> {
+  return new Set([...[...(file ?? [])].filter((n) => params?.has(n) !== true), ...(ofKind ?? [])])
 }
 
 /** The source line of each parsed `let`, for warnings that name where a binding is declared. */
@@ -7232,6 +7235,45 @@ function warnOnce(ctx: ParseCtx, message: string): void {
   if (!ctx.warnings.includes(message)) ctx.warnings.push(message)
 }
 
+/** A function body parsed with its parameters in scope for the ownership check (names, collections, arrays, fields). */
+function parseBlockWithParams(body: AnyNode, params: readonly { name: string; type: TypeIR }[], ctx: ParseCtx): StatementIR[] {
+  const outer = [ctx.blockParams, ctx.blockCollectionParams, ctx.blockArrayParams, ctx.blockCollectionFields] as const
+  ctx.blockParams = new Set(params.map((p) => p.name))
+  ctx.blockCollectionParams = new Set(params.filter((p) => isCollectionType(p.type)).map((p) => p.name))
+  ctx.blockArrayParams = new Set(params.filter((p) => p.type.kind === 'array').map((p) => p.name))
+  ctx.blockCollectionFields = collectionFieldPaths(params, ctx)
+  try {
+    return parseStatementBlock(body, ctx)
+  } finally {
+    ;[ctx.blockParams, ctx.blockCollectionParams, ctx.blockArrayParams, ctx.blockCollectionFields] = outer
+  }
+}
+
+/** `b.m`, `b.inner.s`: each field path of a parameter whose declared type is a `Map` / `Set` (three levels deep). */
+function collectionFieldPaths(params: readonly { name: string; type: TypeIR }[], ctx: ParseCtx): ReadonlySet<string> {
+  const out = new Set<string>()
+  const walk = (prefix: string, t: TypeIR, depth: number): void => {
+    const shape = depth < 3 ? resolveObjectShape(stripNullish(t), ctx) : undefined
+    for (const f of shape?.fields ?? []) {
+      const ft = stripNullish(f.type)
+      if (isCollectionType(ft)) out.add(`${prefix}.${f.name}`)
+      else walk(`${prefix}.${f.name}`, ft, depth + 1)
+    }
+  }
+  for (const p of params) walk(p.name, p.type, 0)
+
+  return out
+}
+
+/** The collection TypeIR a `Map` / `Set` type reference names, or undefined (another name, or the file's own type). */
+function collectionTypeOf(name: string, args: readonly TypeIR[], ctx: ParseCtx): TypeIR | undefined {
+  if (ctx.objectTypeAliases.has(name)) return undefined
+  if ((name === 'Map' || name === 'ReadonlyMap') && args.length === 2) return { kind: 'map', key: args[0]!, value: args[1]! }
+  if ((name === 'Set' || name === 'ReadonlySet') && args.length === 1) return { kind: 'set', element: args[0]! }
+
+  return undefined
+}
+
 /**
  * Resolve a type to the OBJECT shape it names, when we can see one: an inline
  * `{ … }` literal, or a zero-arg reference to a local `type X = { … }` alias.
@@ -7558,6 +7600,10 @@ function parseTypeAnnotation(node: AnyNode, ctx: ParseCtx): TypeIR {
       // `ReadonlyArray<T>` is the long spelling of `readonly T[]` — the same
       // runtime array, lowered as one (see the TSTypeOperator case).
       if (name === 'ReadonlyArray' && args.length === 1) return { kind: 'array', element: args[0]! }
+      // `Map<K, V>` / `Set<T>` (and their read-only spellings) are the collection types every other position already
+      // lowers to (`PyreonMap` / `MutableMap`), unless the file declares its own type of that name (#5169).
+      const collection = collectionTypeOf(name, args, ctx)
+      if (collection !== undefined) return collection
       // A `Date` is its epoch milliseconds natively (date-lowering.ts); the mark keeps a `Date` FIELD crossing JSON as
       // its ISO string (date-json.ts).
       if (name === 'Date' && args.length === 0) return { kind: 'number', float: true, date: true }

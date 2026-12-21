@@ -27,10 +27,21 @@
 import { childStatementLists } from './throw-lowering'
 import { discardedCalls, ELEMENT_RESULT_METHODS, inPlaceLocals, namedCopyingCall, RECEIVER_RESULT_METHODS, walkedWriteCalls, walkedWriteLets } from './in-place-methods'
 import { chainRoot, expressionWrites, MUTATING_METHODS, statementWrites } from './write-sites'
+import { irSideTable } from './source-location'
 import type { WriteSite } from './write-sites'
 import type { ExprIR, StatementIR, TypeIR } from './types'
 
 type LetStatement = Extract<StatementIR, { kind: 'let' }>
+
+/**
+ * Body `let`s written through `set` / `add` / `delete` / `clear` that this check knows hold a `Map` / `Set`, so it
+ * judged the write (#5172). Only these become a Swift `var` when the initialiser is not a literal `new Map` / `new
+ * Set`: a `PyreonMap` is a value, and a write the check could not see would reach a copy with no warning.
+ */
+export const judgedCollectionLets = irSideTable(new WeakSet<LetStatement>())
+
+/** Every body `let` such a call goes straight through, judged or not: the emitter names a Swift `let` it cannot change. */
+export const collectionWrittenLets = irSideTable(new WeakSet<LetStatement>())
 /** Where a read or write sits: its order in the body, the loops around it, and how many closures deep it is. */
 type Site = { seq: number; loops: readonly number[]; depth: number }
 type Write = Site & { root: string | undefined; display: string; containers: string[]; call?: ExprIR | undefined }
@@ -54,6 +65,8 @@ export interface OuterRoots {
   readonly collections: ReadonlySet<string>
   /** Roots the body does not declare that are an array (a module or component binding, a typed parameter). */
   readonly arrays: ReadonlySet<string>
+  /** Fields of such roots declared as a `Map` / `Set`, as written (`b.m`, `b.inner.s`). */
+  readonly collectionFields?: ReadonlySet<string> | undefined
 }
 
 /**
@@ -66,10 +79,17 @@ const ARRAY_CALLBACK_METHODS = new Set([
   'flatMap', 'sort', 'toSorted',
 ])
 
-export function aliasedValueLocalWarnings(stmts: readonly StatementIR[], outer: OuterRoots): string[] {
-  const scope = resolveScopes(stmts)
-  const stored = new Map<string, (ExprIR | typeof UNKNOWN)[]>()
+/** Records what a path holds, and each field / element path inside an object or array literal it holds. */
+function storeInto(stored: Map<string, (ExprIR | typeof UNKNOWN)[]>): (path: string, value: ExprIR | typeof UNKNOWN) => void {
   const store = (path: string, value: ExprIR | typeof UNKNOWN): void => {
+    const branch = value === UNKNOWN ? undefined : unwrap(value)
+    // `c ? a : b` holds what one of its branches holds.
+    if (branch?.kind === 'ternary') {
+      store(path, branch.then)
+      store(path, branch.otherwise)
+
+      return
+    }
     stored.set(path, [...(stored.get(path) ?? []), value])
     if (value === UNKNOWN) return
     const v = unwrap(value)
@@ -82,6 +102,14 @@ export function aliasedValueLocalWarnings(stmts: readonly StatementIR[], outer: 
       store(`${path}[]`, UNKNOWN)
     }
   }
+
+  return store
+}
+
+export function aliasedValueLocalWarnings(stmts: readonly StatementIR[], outer: OuterRoots): string[] {
+  const scope = resolveScopes(stmts)
+  const stored = new Map<string, (ExprIR | typeof UNKNOWN)[]>()
+  const store = storeInto(stored)
   for (const [decl, id] of scope.decls) store(id, decl.expr)
   const { isCollection, callsNow } = receiverKinds(scope, stored, outer)
   // The loops each local is declared in: a loop around the declaration makes a NEW binding per iteration, so a read
@@ -240,25 +268,41 @@ type Stored = ReadonlyMap<string, readonly (ExprIR | typeof UNKNOWN)[]>
 function receiverKinds(scope: Scopes, stored: Stored, outer: OuterRoots) {
   const declared = (is: (t: TypeIR | undefined) => boolean): ReadonlySet<string> =>
     new Set([...scope.decls].filter(([decl]) => is(decl.declaredType)).map(([, id]) => id))
-  const known = (direct: (t: ExprIR) => boolean, declaredIds: ReadonlySet<string>, names: ReadonlySet<string>) => {
+  const known = (
+    direct: (t: ExprIR) => boolean,
+    declaredIds: ReadonlySet<string>,
+    names: ReadonlySet<string>,
+    fields: ReadonlySet<string> = new Set(),
+  ) => {
     const is = (target: ExprIR, seen: ReadonlySet<string>): boolean => {
       const t = unwrap(target)
       if (direct(t)) return true
+      const alias = t.kind === 'identifier' ? scope.aliases.get(t) : undefined
+      if (alias !== undefined) return is(alias, seen)
       const free = (e: ExprIR): boolean => e.kind === 'identifier' && scope.free.has(e) && names.has(e.name)
       if (t.kind === 'call') return free(unwrap(t.callee))
       const path = accessPath(t, scope.ids)
-      if (path === undefined) return free(t)
+      // A field of a typed parameter or module binding (`b.m` where `b: Box` declares `m: Map<…>`).
+      if (path === undefined) return free(t) || (freeRooted(t, scope) && fields.has(display(t)))
       if (declaredIds.has(path)) return true
       if (seen.has(path)) return false
       const values = stored.get(path) ?? []
       const next = new Set([...seen, path])
+      // A field of a local nothing stored into directly (`const { m } = b`): the same field of what the local holds.
+      if (values.length === 0 && t.kind === 'member') return fieldOfStored(t, next)
 
       return values.length > 0 && values.every((v) => v !== UNKNOWN && is(v, next))
+    }
+    const fieldOfStored = (t: Extract<ExprIR, { kind: 'member' }>, seen: ReadonlySet<string>): boolean => {
+      const owner = accessPath(t.object, scope.ids)
+      const values = owner === undefined ? [] : (stored.get(owner) ?? [])
+
+      return values.length > 0 && values.every((v) => v !== UNKNOWN && is({ ...t, object: v }, seen))
     }
 
     return (target: ExprIR): boolean => is(target, new Set())
   }
-  const isCollection = known((t) => t.kind === 'new-collection', declared(isCollectionType), outer.collections)
+  const isCollection = known((t) => t.kind === 'new-collection', declared(isCollectionType), outer.collections, outer.collectionFields)
   const isArray = known((t) => t.kind === 'array' || freshArrayCall(t), declared((t) => t?.kind === 'array'), outer.arrays)
   const callsNow = (receiver: ExprIR, method: string): boolean =>
     (ARRAY_CALLBACK_METHODS.has(method) && isArray(receiver)) || (method === 'forEach' && isCollection(receiver))
@@ -287,6 +331,29 @@ interface Scopes {
   readonly decls: Map<LetStatement, string>
   /** Identifiers bound by nothing in the body: a parameter, or a binding captured from the component or module. */
   readonly free: WeakSet<ExprIR>
+  /**
+   * A built-in callback's collection parameter (`m.forEach((v, k, mm) => …)`, `xs.map((x, i, all) => …)`): each of
+   * its identifiers is the receiver itself.
+   */
+  readonly aliases: WeakMap<ExprIR, ExprIR>
+}
+
+/** The body `let` a `set` / `add` / `delete` / `clear` call goes straight through (`m.set(…)`, the callback's `mm.set(…)`). */
+function markCollectionWrite(target: ExprIR, scope: Scopes, judged: boolean): void {
+  const id = target.kind === 'identifier' ? scope.ids.get(target) : undefined
+  if (id === undefined) return
+  for (const [decl, did] of scope.decls) {
+    if (did !== id) continue
+    collectionWrittenLets.add(decl)
+    if (judged) judgedCollectionLets.add(decl)
+  }
+}
+
+/** Whether the access chain is rooted at an identifier the body does not bind. */
+function freeRooted(e: ExprIR, scope: Scopes): boolean {
+  const root = chainRoot(e)
+
+  return root.kind === 'identifier' && scope.free.has(root)
 }
 
 /**
@@ -298,12 +365,27 @@ function resolveScopes(stmts: readonly StatementIR[]): Scopes {
   const ids = new WeakMap<ExprIR, string>()
   const decls = new Map<LetStatement, string>()
   const free = new WeakSet<ExprIR>()
+  const aliases = new WeakMap<ExprIR, ExprIR>()
   let next = 0
-  const stack: Map<string, string | null>[] = []
-  const lookup = (name: string): string | null | undefined => {
+  // A name bound to a local (its id), to a parameter that is not judged (`null`), or to a callback's collection
+  // parameter (the receiver it is).
+  const stack: Map<string, string | null | { receiver: ExprIR }>[] = []
+  const lookup = (name: string): string | null | { receiver: ExprIR } | undefined => {
     for (let i = stack.length - 1; i >= 0; i--) if (stack[i]!.has(name)) return stack[i]!.get(name)
 
     return undefined
+  }
+  const identifier = (node: Extract<ExprIR, { kind: 'identifier' }>): void => {
+    const id = lookup(node.name)
+    if (typeof id === 'string') ids.set(node, id)
+    else if (id === undefined) free.add(node)
+    else if (id !== null) {
+      aliases.set(node, id.receiver)
+      const r = unwrap(id.receiver)
+      const rid = r.kind === 'identifier' ? ids.get(r) : undefined
+      if (rid !== undefined) ids.set(node, rid)
+      else free.add(node)
+    }
   }
   const expr = (n: unknown): void => {
     if (Array.isArray(n)) {
@@ -313,24 +395,41 @@ function resolveScopes(stmts: readonly StatementIR[]): Scopes {
     if (n === null || typeof n !== 'object') return
     const node = n as ExprIR
     if (node.kind === 'identifier') {
-      const id = lookup(node.name)
-      if (typeof id === 'string') ids.set(node, id)
-      else if (id === undefined) free.add(node)
+      identifier(node)
 
       return
     }
     if (node.kind === 'arrow') {
-      stack.push(new Map(node.params.map((p) => [p, null] as const)))
-      if (node.stmts !== undefined) block(node.stmts)
-      expr(node.body)
-      stack.pop()
+      arrow(node, undefined)
+
+      return
+    }
+    if (node.kind === 'call' && node.callee.kind === 'member' && ARRAY_CALLBACK_METHODS.has(String(node.callee.property))) {
+      // `receiver.forEach((v, k, all) => …)`: `all` is the receiver.
+      expr(node.callee)
+      const receiver = node.callee.object
+      const slot = node.callee.property === 'reduce' || node.callee.property === 'reduceRight' ? 3 : 2
+      for (const a of node.args) {
+        if (a.kind === 'arrow') arrow(a, { slot, receiver })
+        else expr(a)
+      }
 
       return
     }
     for (const [k, v] of Object.entries(node)) if (k !== 'kind') expr(v)
   }
+  const arrow = (node: Extract<ExprIR, { kind: 'arrow' }>, collection: { slot: number; receiver: ExprIR } | undefined): void => {
+    stack.push(
+      new Map(
+        node.params.map((p, i) => [p, collection !== undefined && i === collection.slot ? { receiver: collection.receiver } : null] as const),
+      ),
+    )
+    if (node.stmts !== undefined) block(node.stmts)
+    expr(node.body)
+    stack.pop()
+  }
   const block = (list: readonly StatementIR[]): void => {
-    const own = new Map<string, string | null>()
+    const own = new Map<string, string | null | { receiver: ExprIR }>()
     for (const s of list) {
       if (s.kind !== 'let') continue
       const id = `${s.name}#${next++}`
@@ -355,7 +454,7 @@ function resolveScopes(stmts: readonly StatementIR[]): Scopes {
   }
   block(stmts)
 
-  return { ids, decls, free }
+  return { ids, decls, free, aliases }
 }
 
 /** The path of an access chain rooted at a body local (`o.inner.n`, `xs[]`, `o.items[].n`), or undefined. */
@@ -444,6 +543,7 @@ function recordWrites(
       continue
     }
     if (w.kind === 'mutator') {
+      if (w.collection === true) markCollectionWrite(t, scope, isCollection(t))
       if (w.collection === true && !isCollection(t)) continue
       // A copying `reverse` / `sort` / `fill` on a receiver no local roots is named by the emitter, with its reason.
       const named = namedCopyingCall(w.call, w.method, w.call === own || discardedCalls.has(w.call))
@@ -591,4 +691,13 @@ function visitIndexes(e: ExprIR, visit: (i: ExprIR) => void): void {
     if (x.kind === 'index') visit(x.index)
     x = unwrap(x.object)
   }
+}
+
+export function unjudgedCollectionWarning(name: string, kind: 'Map' | 'Set'): string {
+  return (
+    `\`${name}\` holds a \`${kind}\` that is changed in place, but where it comes from does not show that it is the only ` +
+    `copy (a call, a field or an element the compiler cannot follow). On iOS a \`${kind}\` is a value, so it stays a ` +
+    `\`let\` and the change does not build. Build it with \`new ${kind}(…)\` in this function, or annotate it ` +
+    `(\`const ${name}: ${kind}<…> = …\`), so the write can be checked.`
+  )
 }

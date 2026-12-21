@@ -1587,7 +1587,17 @@ on the web. What each framework call lowers to is one table
 (`framework-calls.ts`), so `untrack(() => v)` and `batch(() => v)`, which
 lower to `v` itself, are judged like `v`. `m.set(k, v)`, `s.add(v)`,
 `.delete(k)` and `.clear()` on a `Map` or `Set` are writes too (both are
-value types on Swift), and so is a write in a `case` test. A callback that a
+value types on Swift), and so is a write in a `case` test. A local is known to
+hold a `Map` or `Set` the same ways the emitter types it: `new Map` / `new Set`,
+a declared type, a helper whose every return is one (also with no return type,
+`function mk() { return new Map() }`), either branch of a ternary, a field of a
+typed parameter or of what a local holds (`b.m`, `const { m } = b`), and the
+collection a built-in callback is handed (`m.forEach((v, k, all) => …)`, where
+`all` is `m`). Only such a local becomes a Swift `var` when its initialiser is
+not a literal `new Map` / `new Set`; one changed in place that the check cannot
+follow stays a `let`, so its write does not build on iOS, and is named. A
+ternary of fresh collections is fresh (`x ? new Set() : new Set([1])`), and a
+parameter shadows the file's binding of the same name. A callback that a
 built-in runs during the call (`forEach`, `map`, `filter`, `reduce`, `some`,
 `every`, `find`, `flatMap`, `sort`, and `forEach` on a `Map` or `Set`) on a
 receiver known to be an array, `Map` or `Set` is judged as if its body were a
