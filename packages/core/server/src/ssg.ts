@@ -30,6 +30,7 @@
 
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
+import { _openHandlerScope } from '@pyreon/runtime-server/internal'
 
 export interface PrerenderOptions {
   /** SSR handler created by createHandler() */
@@ -81,33 +82,56 @@ export async function prerender(options: PrerenderOptions): Promise<PrerenderRes
   async function renderPage(path: string): Promise<void> {
     const url = new URL(path, origin)
     const req = new Request(url.href)
+    // The request's handler scope, opened here so its mark outlives the
+    // handler (which joins it, the same `Request`): a page an
+    // `<ErrorBoundary>` showed its fallback in is not the page (#5185), so it
+    // is never written. The mark is read after the body is read: a streamed
+    // page's boundary can fail while it streams.
+    const scope = _openHandlerScope(req)
+    try {
+      const res = await respond(path, req, scope)
+      await writePage(path, res, scope)
+    } finally {
+      scope.release()
+    }
+  }
+
+  /** The handler's answer for `path`, or a timeout error after 30 s. */
+  async function respond(path: string, req: Request, scope: ReturnType<typeof _openHandlerScope>): Promise<Response> {
     // Class I — capture timer id outside Promise.race; clearTimeout
     // on the success path in finally. Without this, every successful
     // prerender leaks a 30s pending timer + reject callback until it
     // fires. Same shape as #734's isr.ts revalidate() fix.
     let timeoutId: ReturnType<typeof setTimeout> | undefined
-    let res: Response
     try {
-      res = await Promise.race([
-        handler(req),
+      return await Promise.race([
+        scope.run(() => handler(req)),
         new Promise<never>((_, reject) => {
-          timeoutId = setTimeout(
-            () => reject(new Error(`Prerender timeout for "${path}" (30s)`)),
-            30_000,
-          )
+          timeoutId = setTimeout(() => reject(new Error(`Prerender timeout for "${path}" (30s)`)), 30_000)
         }),
       ])
-    }
-    finally {
+    } finally {
       if (timeoutId !== undefined) clearTimeout(timeoutId)
     }
+  }
 
+  async function writePage(path: string, res: Response, scope: ReturnType<typeof _openHandlerScope>): Promise<void> {
     if (!res.ok) {
       errors.push({ path, error: new Error(`HTTP ${res.status}`) })
       return
     }
 
     const html = await res.text()
+    if (scope.showedFallback) {
+      errors.push({
+        path,
+        error: new Error(
+          `[Pyreon] ${path} was not prerendered: a component threw while the page rendered, so an <ErrorBoundary> rendered its fallback or the stream left the component out (the error was logged above). Fix the error, or handle the failure in the route's loader.`,
+        ),
+      })
+
+      return
+    }
 
     if (onPage) {
       const result = await onPage(path, html)

@@ -743,11 +743,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 
 									return;
 								}
-								res.statusCode = result.status;
-								sendCookies();
-								res.setHeader("Content-Type", "text/html; charset=utf-8");
-								res.setHeader("Content-Length", Buffer.byteLength(result.html));
-								res.end(result.html);
+								sendDevPage(res, result, sendCookies);
 							},
 							(err: unknown) => {
 								// Loader-thrown `redirect()` — convert to a real HTTP redirect
@@ -1476,7 +1472,7 @@ function inDevHandlerScope<T>(req: IncomingMessage, fn: () => Promise<T>): Promi
 function finishDevPage(req: IncomingMessage, res: ServerResponse): void {
 	const scope = devHandlerScope(req);
 	if (scope === undefined) return;
-	if (scope.perVisitor) privatizeDevResponse(res);
+	if (scope.perVisitor) privateDevHeaders(res, "locals", false);
 	scope.release();
 }
 
@@ -1750,18 +1746,37 @@ function localsMarkPage(locals: Record<string, unknown>): boolean {
  * `x-pyreon-per-visitor: locals`).
  */
 function markDevPagePerVisitor(res: ServerResponse, locals: Record<string, unknown>): void {
-	if (localsMarkPage(locals)) privatizeDevResponse(res);
+	if (localsMarkPage(locals)) privateDevHeaders(res, "locals", false);
 }
 
-/** `_privateHeaders` on the headers already set on dev's Node response (its cookies untouched). */
-function privatizeDevResponse(res: ServerResponse): void {
+/**
+ * A dev page an `<ErrorBoundary>` rendered its fallback in: production's
+ * exit (`scope.finish`) answers it `Cache-Control: no-store` with every
+ * shared-cache header removed (#5185); dev's Node response gets the same.
+ */
+function noStoreDevPage(res: ServerResponse): void {
+	privateDevHeaders(res, null, true);
+}
+
+/** A rendered dev page, with the cookies the render set and production's no-store rule. */
+function sendDevPage(res: ServerResponse, result: { html: string; status: number; showedFallback: boolean }, sendCookies: () => void): void {
+	if (result.showedFallback) noStoreDevPage(res);
+	res.statusCode = result.status;
+	sendCookies();
+	res.setHeader("Content-Type", "text/html; charset=utf-8");
+	res.setHeader("Content-Length", Buffer.byteLength(result.html));
+	res.end(result.html);
+}
+
+/** `_privateHeaders` on the headers already set on dev's Node response. */
+function privateDevHeaders(res: ServerResponse, reason: "locals" | null, noStore: boolean): void {
 	const headers = new Headers();
 	for (const name of res.getHeaderNames()) {
 		const value = res.getHeader(name);
 		if (name !== "set-cookie" && value !== undefined) headers.set(name, Array.isArray(value) ? value.join(", ") : String(value));
 	}
 	const before = [...headers.keys()];
-	_privateHeaders(headers);
+	_privateHeaders(headers, reason, noStore);
 	for (const name of before) if (!headers.has(name)) res.removeHeader(name);
 	// Built without `set-cookie` above: the response's own cookies stay as they are.
 	headers.forEach((value, name) => {
@@ -1790,7 +1805,9 @@ async function renderDevActionPage(
 		state?.locals,
 	);
 	const headers = new Headers(state?.headers);
-	if (state !== undefined && localsMarkPage(state.locals)) _privateHeaders(headers);
+	const perVisitor = state !== undefined && localsMarkPage(state.locals);
+	const showedFallback = result !== null && result.kind === "html" && result.showedFallback;
+	if (perVisitor || showedFallback) _privateHeaders(headers, perVisitor ? "locals" : null, showedFallback);
 	if (result === null) return new Response("Not Found", { status: 404, headers });
 	if (result.kind === "guardNotFound") {
 		return new Response("Not Found", {
@@ -1913,6 +1930,7 @@ async function handle404(
 		// anything that isn't rendered HTML as "fall through to the bare page".
 		if (result !== null && result.kind === "html") {
 			if (req !== undefined) finishDevPage(req, res);
+			if (result.showedFallback) noStoreDevPage(res);
 			res.statusCode = result.status;
 			res.setHeader("Content-Type", "text/html; charset=utf-8");
 			res.setHeader("Content-Length", Buffer.byteLength(result.html));
@@ -1988,7 +2006,7 @@ async function renderSsr(
 	req?: Request,
 	locals?: Record<string, unknown>,
 ): Promise<
-	| { kind: "html"; html: string; status: number }
+	| { kind: "html"; html: string; status: number; showedFallback: boolean }
 	| { kind: "redirect"; to: string; status: number }
 	| { kind: "guardNotFound" }
 	| null
@@ -2124,7 +2142,7 @@ async function renderSsr(
 	// `$'` / `` $` `` inside the rendered page (see `fillDevTemplate`).
 	const html = fillDevTemplate(template, result);
 
-	return { kind: "html", html, status: result.status };
+	return { kind: "html", html, status: result.status, showedFallback: result.showedFallback };
 }
 
 /**

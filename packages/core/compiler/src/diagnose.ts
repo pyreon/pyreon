@@ -1865,6 +1865,30 @@ return (
     }),
   },
   {
+    // runtime-server: an <ErrorBoundary> took a child's throw during a server
+    // render (dev console line; the real error follows it).
+    pattern: /<ErrorBoundary> caught an error; its fallback was rendered in its place/,
+    diagnose: () => ({
+      cause:
+        'A child of an `<ErrorBoundary>` threw while the page rendered on the server. The boundary rendered its fallback in that place, the page still answers 200, and the error went to `registerErrorHandler`. The error itself is logged after this line.',
+      fix: 'Fix the thrown error. In the browser the fallback is kept when the page hydrates; its `reset()` renders the children again.',
+      fixCode: `<ErrorBoundary fallback={(err, reset) => <button onClick={reset}>Retry</button>}>
+  <Widget />
+</ErrorBoundary>`,
+    }),
+  },
+  {
+    // core: what a boundary's fallback receives for an error a PRODUCTION
+    // server render caught (the thrown value stays on the server).
+    pattern: /This part of the page failed to render on the server/,
+    diagnose: () => ({
+      cause:
+        'A production server render caught an error in an `<ErrorBoundary>`. The fallback receives this generic error, never the thrown one, so no detail reaches the HTML; the real error went to `registerErrorHandler` on the server.',
+      fix: 'Read the server log or your `registerErrorHandler` sink for the real error. Do not branch on the error type in `fallback`; decide such cases in a loader.',
+      fixCode: `registerErrorHandler((ctx) => report(ctx.error))`,
+    }),
+  },
+  {
     // Deferred lazy hydration: a server-rendered `lazy()` whose client chunk
     // had not landed keeps its server nodes until the chunk settles. When the
     // chunk FAILS instead, those nodes are dropped and the error reaches the

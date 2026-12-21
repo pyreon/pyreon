@@ -769,6 +769,8 @@ export function generateRouteModuleFromRoutes(
   let needsLazyValidateSearch = false
   // Set when a client record fetches server-loader data (`serverData()`).
   let needsServerData = false
+  // Set when a lazy page exports its own `error` page (`_errorPage`).
+  let needsErrorPage = false
 
   function nextImport(filePath: string, exportName = 'default'): string {
     const name = `_${importCounter++}`
@@ -1044,13 +1046,13 @@ export function generateRouteModuleFromRoutes(
         }
         emitInlineMeta(exp, props, indent)
         if (errorName || exp.hasError) {
-          // For error components we can't easily await — pass the lazy
-          // thunk through `lazy()` so the router resolves it like any
-          // other lazy component when an error fires.
-          const errorRef = exp.hasError
-            ? `lazy(() => ${dynImport(fullPath)}.then((m) => ({ default: m.error })))`
-            : errorName
-          if (exp.hasError) needsLazyImport = true
+          // The page's own `error` export is code-split with the page: an
+          // error-page COMPONENT whose chunk loads when it is first shown (a
+          // server render waits for it). A router `lazy()` descriptor is a
+          // route-component shape only; as an `errorComponent` it rendered as
+          // an element whose tag was the descriptor.
+          const errorRef = exp.hasError ? `__errorPage(() => ${dynImport(fullPath)})` : errorName
+          if (exp.hasError) needsErrorPage = true
           props.push(`${indent}  errorComponent: ${errorRef}`)
         }
       } else if (hasMeta) {
@@ -1246,6 +1248,7 @@ export function generateRouteModuleFromRoutes(
     ...(needsServerData ? ['serverData'] : []),
   ]
   if (routerImports.length > 0) lines.push(`import { ${routerImports.join(', ')} } from "@pyreon/router"`, '')
+  if (needsErrorPage) lines.push('import { _errorPage as __errorPage } from "@pyreon/zero/internal"', '')
   if (needsServerData) lines.push('const __serverData = serverData()', '')
   lines.push(...imports, '')
   if (needsLoadOutside) {
