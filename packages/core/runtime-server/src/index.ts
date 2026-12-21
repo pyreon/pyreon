@@ -1713,7 +1713,6 @@ async function streamComponentNode(vnode: VNode, enqueue: (s: string) => void): 
       const resolved = await output
       if (resolved !== null) await streamNode(resolved, enqueue)
       enqueue('<!--$pae-->')
-      asyncOpen = false
     } else if (output !== null) {
       const t = typeof output === 'object' ? (output as VNode).type : undefined
       if (typeof t === 'function' && t !== Suspense) {
