@@ -20,8 +20,12 @@ function PartialRow() {
   )
 }
 
-function PartialMi() {
-  return <mi data-testid="late-math-partial">w</mi>
+function PartialG() {
+  return (
+    <g data-testid="late-svg-partial">
+      <text>w</text>
+    </g>
+  )
 }
 
 function FallbackRow(props: { error: unknown }) {
@@ -32,12 +36,18 @@ function FallbackRow(props: { error: unknown }) {
   )
 }
 
-function FallbackMi() {
-  return <mi data-testid="late-math-fallback">EDGE_LATE_MATH_FALLBACK</mi>
+// Rooted at a bare SVG element: compiled with the SVG-root flag, so the
+// client renders it in the SVG namespace too.
+function FallbackG() {
+  return (
+    <g data-testid="late-svg-fallback">
+      <text>EDGE_LATE_SVG_FALLBACK</text>
+    </g>
+  )
 }
 
 const SlowRow = slow(() => <PartialRow />)
-const SlowMi = slow(() => <PartialMi />)
+const SlowG = slow(() => <PartialG />)
 
 function Broken(): never {
   throw new Error('EDGE_LATE_FAILURE')
@@ -48,8 +58,8 @@ function Broken(): never {
  * async child), so that child's markup is already on the wire when the next
  * child throws. The stream closes what it opened and a script replaces the
  * boundary's range with the fallback, parsed in the range's context: table
- * rows inside a `<tbody>`, MathML inside a `<math>` (where a `<template>` or a
- * `<script>` would be a MathML element, so the swap waits for the `</math>`).
+ * rows inside a `<tbody>`, SVG inside an `<svg>`. (The MathML case, where the
+ * swap waits for the `</math>`, is covered by runtime-server's Chromium tests.)
  */
 export default function LateFailPage() {
   return (
@@ -62,14 +72,12 @@ export default function LateFailPage() {
           </ErrorBoundary>
         </tbody>
       </table>
-      <math>
-        <mrow>
-          <ErrorBoundary fallback={() => <FallbackMi />}>
-            <SlowMi />
-            <Broken />
-          </ErrorBoundary>
-        </mrow>
-      </math>
+      <svg viewBox="0 0 10 10">
+        <ErrorBoundary fallback={() => <FallbackG />}>
+          <SlowG />
+          <Broken />
+        </ErrorBoundary>
+      </svg>
       <p data-testid="late-after">EDGE_LATE_AFTER</p>
     </section>
   )

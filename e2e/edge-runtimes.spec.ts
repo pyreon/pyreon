@@ -97,20 +97,21 @@ test.describe('edge runtime deploy artifact', () => {
     page.on('pageerror', (err) => errors.push(err.message))
     const swapped = async (): Promise<void> => {
       // The partial content is gone, each fallback sits where its range was
-      // (a row in the table, an `<mi>` in the MathML namespace), and the
+      // (a row in the table, a `<g>` in the SVG namespace), and the
       // markup after them survived the swap.
       await expect(page.getByTestId('late-partial')).toHaveCount(0)
-      await expect(page.getByTestId('late-math-partial')).toHaveCount(0)
+      await expect(page.getByTestId('late-svg-partial')).toHaveCount(0)
       await expect(page.locator('table > tbody > tr > td[data-testid="late-fallback"]')).toHaveCount(1)
       // A production build hands the fallback a redacted error, so the
       // server's message stays out of the document.
       await expect(page.getByTestId('late-fallback')).toContainText('EDGE_LATE_FALLBACK')
       await expect(page.getByTestId('late-fallback')).not.toContainText('EDGE_LATE_FAILURE')
-      const mi = page.getByTestId('late-math-fallback')
-      await expect(mi).toHaveText('EDGE_LATE_MATH_FALLBACK')
-      expect(await mi.evaluate((el) => [el.namespaceURI, el.parentElement?.localName])).toEqual([
-        'http://www.w3.org/1998/Math/MathML',
-        'mrow',
+      const g = page.getByTestId('late-svg-fallback')
+      await expect(g).toHaveText('EDGE_LATE_SVG_FALLBACK')
+      expect(await g.evaluate((el) => [el.namespaceURI, el.parentElement?.localName, el.firstElementChild?.namespaceURI])).toEqual([
+        'http://www.w3.org/2000/svg',
+        'svg',
+        'http://www.w3.org/2000/svg',
       ])
       await expect(page.getByTestId('late-after')).toHaveText('EDGE_LATE_AFTER')
     }
@@ -121,6 +122,7 @@ test.describe('edge runtime deploy artifact', () => {
     await page.goto('/late-fail')
     await swapped()
     expect(await page.locator('script').evaluateAll((els) => els.filter((e) => e.textContent?.includes('pyreon-l:')).length)).toBe(0)
+    await expect(page.locator('template')).toHaveCount(0)
 
     // Then with the client: hydration keeps the swapped document.
     await page.unroute('**/assets/*.js')
@@ -132,7 +134,7 @@ test.describe('edge runtime deploy artifact', () => {
     // The bytes: the released content went out, then the swap's marker and script.
     const html = await (await request.get('/late-fail')).text()
     expect(html).toContain('EDGE_LATE_PARTIAL')
-    expect(html).toMatch(/<!--pyreon-l:\d+--><script[^>]*>\(function\(i,h,s\)\{/)
+    expect(html).toMatch(/<!--pyreon-l:\d+--><template>[\s\S]*?<\/template><script[^>]*>\(function\(i,k,s,h\)\{/)
   })
 
   test('hashed client assets are served as JavaScript', async ({ request }) => {
