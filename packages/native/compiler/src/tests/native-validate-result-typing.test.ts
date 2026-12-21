@@ -16,6 +16,7 @@ export function App() {
   return <Text>{${render}}</Text>
 }
 `
+
 const FLAT = `s.object({ name: s.string() })`
 const NESTED = `s.object({ name: s.string(), owner: s.object({ city: s.string(), age: s.number(), visits: s.number().int() }) })`
 const NESTED_VALUE = `{ name: 'x', owner: { city: 'Brno', age: 3.5, visits: 2 } }`

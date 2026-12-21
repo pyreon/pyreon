@@ -109,6 +109,7 @@ export function createSchemaItem(options: { readonly declaredBy?: string } = {})
 
 const structName = (schemaName: string): string => `PyreonZodSchema_${schemaName}`
 const numberType = (integer: boolean | undefined): TypeIR => (integer === true ? { kind: 'number' } : { kind: 'number', float: true })
+
 const scalarType = (t: 'string' | 'number' | 'boolean' | { kind: 'object'; schemaName: string }, integer: boolean | undefined): TypeIR =>
   t === 'string' ? { kind: 'string' } : t === 'boolean' ? { kind: 'boolean' } : t === 'number' ? numberType(integer) : { kind: 'typeRef', name: structName(t.schemaName), args: [] }
 
