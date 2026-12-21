@@ -3,7 +3,7 @@ import { createContext, useContext } from '@pyreon/core'
 import { type Computed, computed } from '@pyreon/reactivity'
 import type { RouterInstance } from './types'
 import { loaderContext, withRequest } from './loader-context'
-import { setLoaderData } from './loader-data-store'
+import { mayStorePrefetched, setLoaderData } from './loader-data-store'
 import { isNotFoundError } from './not-found'
 
 // Dev-mode gate + counter sink. See packages/internals/perf-harness for contract.
@@ -131,6 +131,9 @@ export async function prefetchChain(
   // navigation. Previously, hovering a link during a navigation replaced
   // the nav's controller, destroying its abort capability.
   const ac = new AbortController()
+  // The not-found state holds the page on screen's path only (#5261). The
+  // server recipe prefetches the router's own URL, so it is written there.
+  const onScreen = (): boolean => route.path === router.currentRoute().path
   await Promise.all(
     route.matched
       .filter((r) => r.loader)
@@ -153,12 +156,13 @@ export async function prefetchChain(
           )
         } catch (err) {
           // `notFound()` → the path's not-found state (see `preloadRoute`),
-          // not a rejection. A navigation's commit overwrites it.
+          // not a rejection. Another path's does not replace the page on
+          // screen's: navigating there runs the loader and commits its own.
           if (!isNotFoundError(err)) throw err
-          router._loaderNotFound?.set(route.path)
+          if (onScreen()) router._loaderNotFound?.set(route.path)
           return
         }
-        setLoaderData(router, r, route, data)
+        if (mayStorePrefetched(router, r, route)) setLoaderData(router, r, route, data)
       }),
   )
 }
