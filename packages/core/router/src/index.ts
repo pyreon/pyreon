@@ -143,6 +143,8 @@ export type {
 // Lazy helper
 export { lazy, lazyValidateSearch } from './types'
 export { serverData } from './server-data'
+// A guard's notFound() page (#5114), a value so only apps that pass it bundle it
+export { guardNotFoundPages } from './guard-not-found'
 export type { LoaderKeys } from './query-read-keys'
 export { queryReadKeys } from './query-read-keys'
 export type { ServerData } from './server-data'

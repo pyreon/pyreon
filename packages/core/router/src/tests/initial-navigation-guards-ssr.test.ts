@@ -5,7 +5,8 @@ import { isNotFoundError, notFound } from '../not-found'
 import { getRedirectInfo, redirect } from '../redirect'
 import { preloadRoute, runServerLoaders } from '../server-loaders'
 import { createRouter } from '../router'
-import { guardNotFoundPages } from '../server'
+import { guardNotFoundPages } from '../guard-not-found'
+import { lazy } from '../types'
 import type { RouteRecord, Router, RouterInstance, RouterOptions } from '../types'
 
 // Server half of the initial-navigation guard contract: an SSR host calls
@@ -565,6 +566,15 @@ describe('a guard that throws notFound() during SSR (#5114)', () => {
     expect(blob['/']).toBe('R')
   })
 
+  it("preloading fetches the page's chunks, never the denied route's lazy component", async () => {
+    const { routes, RootNf } = probe()
+    const chunk = vi.fn(async () => Marked('LAZY DASH'))
+    routes[1]!.children![1]!.children![0]!.component = lazy(chunk)
+    const { route } = await render(routes)
+    expect(components(route)).toEqual([routes[1]!.component, RootNf])
+    expect(chunk).not.toHaveBeenCalled()
+  })
+
   it('a catch-all route is never chosen (as for a loader notFound()) and its loader does not run', async () => {
     const { routes, ran, RootNf } = probe({ catchAll: true })
     const { route } = await render(routes)
@@ -677,13 +687,66 @@ describe('a guard that throws notFound() during SSR (#5114)', () => {
     expect(ran).toEqual([])
   })
 
-  it('the data request answers a document load (page: true) and runs no loader; without a page, denied 404', async () => {
+  it("the data request answers the page's server-loader data with `at`; without a page, denied 404", async () => {
     const a = probe()
+    a.routes[1]!.serverLoader = async () => (a.ran.push('root (server)'), 'SR')
+    const group = a.routes[1]!.children![1]!
+    group.serverLoader = async () => (a.ran.push('group (server)'), 'SG')
     const r1 = createRouter({ routes: a.routes, url: '/dash', mode: 'history', guardNotFound: guardNotFoundPages() })
-    expect(await runServerLoaders(r1, '/dash')).toEqual({ kind: 'denied', status: 404, page: true })
-    expect(a.ran).toEqual([])
+    expect(await runServerLoaders(r1, '/dash')).toEqual({ kind: 'data', data: { 0: 'SR' }, at: '/' })
+    expect(a.ran).toEqual(['root (server)'])
     const b = probe({ rootNf: false })
     const r2 = createRouter({ routes: b.routes, url: '/dash', mode: 'history', guardNotFound: guardNotFoundPages() })
     expect(await runServerLoaders(r2, '/dash')).toEqual({ kind: 'denied', status: 404 })
+  })
+
+  describe("the page's own guards decide before it renders (MF1)", () => {
+    it('a layout above a denying middleware redirects: the redirect, nothing renders', async () => {
+      const { routes, ran } = probe({ groupDenies: false })
+      routes[1]!.children![1]!.middleware = deny
+      routes[1]!.beforeEnter = (to) => (to.isNotFound === true ? '/other' : true)
+      const { err, router } = await render(routes)
+      expect(getRedirectInfo(err)?.url).toBe('/other')
+      expect(gateOf(router)).toBe(true)
+      expect(ran).toEqual([])
+    })
+
+    it('a layout above a denying middleware cancels: the cancel, no loader runs, no blob', async () => {
+      const { routes, ran } = probe({ groupDenies: false })
+      routes[1]!.children![1]!.middleware = deny
+      routes[1]!.beforeEnter = (to) => to.isNotFound !== true
+      const { err, router, blob } = await render(routes)
+      expect(err).toBeNull()
+      expect(gateOf(router)).toBe(true)
+      expect(ran).toEqual([])
+      expect(blob).toEqual({})
+    })
+
+    it('a global guard still to run redirects the page; one that approved is not asked again', async () => {
+      const { routes, ran } = probe()
+      const seen: Array<boolean | undefined> = []
+      const { err } = await render(routes, '/dash', {
+        beforeEach: [(to) => (seen.push(to.isNotFound), to.isNotFound === true ? '/other' : true)],
+      })
+      expect(getRedirectInfo(err)?.url).toBe('/other')
+      expect(seen).toEqual([true])
+      expect(ran).toEqual([])
+    })
+
+    it("a notFound() from the page's guards moves the denier up; none left: the bare 404", async () => {
+      const a = probe({ groupDenies: false })
+      const shop = a.routes[1]!.children![2]!
+      shop.children![0]!.middleware = deny
+      shop.beforeEnter = (to) => (to.isNotFound === true ? notFound() : true)
+      const { route, blob } = await render(a.routes, '/shop/item')
+      expect(components(route)).toEqual([a.routes[1]!.component, a.RootNf])
+      expect(blob.__pyreonNotFound).toBe('/')
+      const b = probe({ groupDenies: false })
+      b.routes[1]!.children![1]!.middleware = deny
+      b.routes[1]!.beforeEnter = (to) => (to.isNotFound === true ? notFound() : true)
+      const { err } = await render(b.routes)
+      expect(isNotFoundError(err)).toBe(true)
+      expect(b.ran).toEqual([])
+    })
   })
 })

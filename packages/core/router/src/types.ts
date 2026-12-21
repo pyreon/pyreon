@@ -123,19 +123,48 @@ export interface ResolvedRoute<
   _href?: string | undefined
   /** @internal Part of a fresh document's cold-start chain (the reload belt applies). */
   _coldStart?: boolean | undefined
+  /**
+   * @internal A guard's `notFound()` page (#5114): its state (the router's
+   * `_guardNotFound` once it commits). The data request compares its `at`
+   * with the server's.
+   */
+  _guard?: GuardNotFoundState | undefined
 }
 
 /**
- * Picks the not-found page for `route`, denied by `step` (the guard or route
- * middleware function that threw `notFound()`): the path the page is looked
- * up for (`pageAt(path)` is the not-found route that path renders), or `null`
- * for a bare 404. See `guardNotFoundPages()` in `@pyreon/router/server`.
+ * @internal How one guard step of a navigation ended. `threw.pos`: the step
+ * that threw (a guard's `notFound()` page is looked up above it, #5114): `~i`
+ * for record i's middleware, `i` for its `beforeEnter`, `matched.length + k`
+ * for global guard k; none for a `beforeLeave`.
+ */
+export type GuardStepOutcome =
+  | { action: 'continue' }
+  /** `by`: the guard that returned `false`, for messages. */
+  | { action: 'cancel'; by?: string | undefined }
+  | { action: 'redirect'; target: string }
+  | { action: 'threw'; error: unknown; pos?: number | undefined }
+
+/** @internal What `guardNotFoundPages()` needs of the navigation it serves. */
+export interface GuardNotFoundHost {
+  readonly routes: RouteRecord[]
+  /** The global guards, in order. */
+  readonly guards: readonly NavigationGuard[]
+  /** Run one guard for this navigation (a superseded navigation answers `cancel`). */
+  run(guard: NavigationGuard, to: ResolvedRoute, from: ResolvedRoute): Promise<GuardStepOutcome>
+}
+
+/**
+ * The router's `guardNotFound` option, from `guardNotFoundPages()` (#5114):
+ * the not-found page for a navigation whose guard or route middleware threw
+ * `notFound()` (its guards approved), or how its guards ended instead.
  */
 export type GuardNotFoundPages = (
-  route: ResolvedRoute,
-  step: unknown,
-  pageAt: (path: string) => ResolvedRoute,
-) => string | null
+  host: GuardNotFoundHost,
+  to: ResolvedRoute,
+  from: ResolvedRoute,
+  error: unknown,
+  pos: number | undefined,
+) => Promise<ResolvedRoute | Exclude<GuardStepOutcome, { action: 'continue' }>>
 
 /** See `RouterInstance._guardNotFound`. */
 export interface GuardNotFoundState {
@@ -691,11 +720,16 @@ export interface RouterOptions {
    */
   loaderKeys?: LoaderKeys
   /**
-   * Server only: render the app's not-found page for a route whose guard or
-   * route middleware threw `notFound()` (#5114), instead of a bare 404.
-   * `guardNotFoundPages()` from `@pyreon/router/server`; `@pyreon/server` and
-   * `@pyreon/zero` pass it. A separate value so a browser bundle never carries
-   * the selection: the browser looks the page up for the path the server chose.
+   * `guardNotFoundPages()`: a guard's or route middleware's `notFound()`
+   * renders the app's not-found page above the record that denied (#5114),
+   * once that page's own guards approve it. Without it the navigation keeps
+   * the bare outcome (the server's bare 404, a cancelled client navigation),
+   * and the bundle does not carry the selection. A server host that passes it
+   * must answer the page `private, no-store` and send no store state with it.
+   * `@pyreon/server` and zero pass it to their server and browser routers;
+   * a hand-built setup passes it on both sides. A browser router without it
+   * still hydrates a page the server sent. SSG does not pass it (a
+   * guard-denied path is not prerendered).
    */
   guardNotFound?: GuardNotFoundPages | undefined
   /**
@@ -1095,19 +1129,12 @@ export interface RouterInstance extends Router {
   _loaderNotFound: Signal<string | null>
   /**
    * Guard-not-found state (#5114): the path whose guard or route middleware
-   * threw `notFound()` on the server, and the path its not-found page is
-   * looked up for (the server's choice, sent to the browser in the loader-data
-   * blob). Set together with `_loaderNotFound` (which readers track); the next
-   * committed navigation clears it.
+   * threw `notFound()`, and the path its not-found page is looked up for (on
+   * a server render it reaches the browser in the loader-data blob). Set
+   * together with `_loaderNotFound` (which readers track); the next committed
+   * navigation replaces it.
    */
   _guardNotFound?: GuardNotFoundState | undefined
-  /**
-   * The page this router started on was rendered by a server
-   * (`hydrateLoaderData`, zero's client). A client navigation whose guard
-   * throws `notFound()` then loads the document so the server renders the
-   * not-found page (#5114); without it (a SPA) the navigation is cancelled.
-   */
-  _serverRendered?: boolean | undefined
   /** Key-based loader cache: cacheKey → { data, timestamp } */
   _loaderCache: SizedMap<string, { data: unknown; timestamp: number }>
   /**

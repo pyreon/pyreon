@@ -56,9 +56,9 @@ describe('diagnoseError — a late `from`', () => {
 describe('diagnoseError — SSG and a guard notFound()', () => {
   it('explains a path not prerendered because a guard threw notFound()', () => {
     const d = diagnoseError(
-      '[Pyreon] /admin was not prerendered: a guard or route middleware threw notFound() and no not-found page sits on a layout above the guard. Put a _404 page (or a notFoundComponent) in a layout above the guarded one to prerender one.',
+      "[Pyreon] /admin was not prerendered: a guard or route middleware threw notFound(). Throw notFound() from the route's loader to prerender a not-found page.",
     )
-    expect(d?.cause).toContain('no not-found page sits on a layout above the guard')
-    expect(d?.fix).toContain('_404.tsx')
+    expect(d?.cause).toContain('bare 404')
+    expect(d?.fix).toContain("route's loader")
   })
 })

@@ -88,6 +88,8 @@ describe('gen-docs — router snapshot', () => {
   it('renders @pyreon/router to MCP api-reference entries — one per api[] item', () => {
     const record = renderApiReferenceEntries(routerManifest)
     expect(Object.keys(record).length).toBe(36)
+    // #5114: the guard's not-found page value.
+    expect(Object.keys(record)).toContain('router/guardNotFoundPages')
     expect(Object.keys(record)).toContain('router/serverData')
     // #5085: the lazily loaded route validator.
     expect(Object.keys(record)).toContain('router/lazyValidateSearch')

@@ -53,13 +53,20 @@ interface TransferableEntry {
 const TRANSFER_REGISTRIES: ReadonlyArray<readonly [key: string, resolver: string]> = [['store', '__PYREON_STORE_REGISTRY__']]
 
 /**
- * Whether the page's route chain was approved — the condition under which
- * `serializeLoaderData` writes loader data, and the one under which the
- * transfer is written: a chain a guard refused rendered nothing of the page,
- * so what its guards and middleware wrote is never sent.
+ * Whether the page's store state may be sent: its route chain was approved
+ * (the condition under which `serializeLoaderData` writes loader data) and
+ * it is not a guard's not-found page (#5114). A chain a guard refused
+ * rendered nothing of the page, so what its guards and middleware wrote is
+ * never sent. A guard's not-found page renders the layouts above the guard
+ * that denied, but what the denying guard (or the middleware below it) wrote
+ * cannot be told apart from what those layouts wrote, so that page sends no
+ * store state at all: its stores start from their initial state in the
+ * browser.
  */
 export function routeChainApproved(router: object): boolean {
-  return (router as { _initialGate?: () => boolean })._initialGate?.() !== true
+  const r = router as { _initialGate?: () => boolean; _guardNotFound?: unknown }
+
+  return r._initialGate?.() !== true && r._guardNotFound === undefined
 }
 
 interface RegistryHost {

@@ -166,8 +166,10 @@ export async function prefetchChain(
 /**
  * Key in the serialized loader-data blob marking a not-found page: `true`
  * for a loader's `notFound()`; for a guard's (#5114), the path the SERVER
- * looked the page up for (`guardNotFoundPages()`), which the browser looks it
- * up for too. Route paths always start with `/`, so it cannot collide.
+ * looked the page up for, which the browser looks it up for too. Route paths
+ * always start with `/`, so it cannot collide. The blob is page text: a
+ * hand-edited one can only make that browser render another not-found chain
+ * (code it already has) without data; the server sends nothing for it.
  */
 const LOADER_NOT_FOUND_KEY = '__pyreonNotFound'
 
@@ -470,10 +472,8 @@ export function hydrateLoaderData(router: RouterInstance, serialized: unknown): 
   // Server rendered the loader-not-found chain → enter the same state BEFORE
   // resolving, so the walk below (and the first render) uses that chain.
   const path = router.currentRoute().path
-  // The server rendered this page: a client guard's `notFound()` now loads
-  // the next URL as a document so the server renders its page (#5114).
-  router._serverRendered = true
-  // A guard's `notFound()` page: looked up for the path the server sent.
+  // A guard's `notFound()` page (#5114): looked up for the path the server
+  // sent, by the same resolver as the server's (`resolveLoaderNotFound`).
   const nf = serialized[LOADER_NOT_FOUND_KEY]
   if (typeof nf === 'string') router._guardNotFound = { path, at: nf }
   // Any other value the server never writes: a not-found page all the same.

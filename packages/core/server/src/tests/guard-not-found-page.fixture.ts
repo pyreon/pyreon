@@ -2,14 +2,15 @@
  * #5114: one app, rendered by the real server (`guard-not-found-page.test.ts`
  * checks the HTML and the loader-data blob below are exactly what
  * `createHandler` answers) and hydrated in real Chromium
- * (`guard-not-found-page.browser.test.ts`). `renderToString` does not run in
- * the page, so the server's answer is pinned here.
+ * (`guard-not-found-page.browser.test.ts`), where client navigations from
+ * /home render a guard's not-found page in place. `renderToString` does not
+ * run in the page, so the server's answer is pinned here.
  */
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import { isServer } from '@pyreon/reactivity'
-import { notFound, RouterView } from '@pyreon/router'
-import type { RouteRecord } from '@pyreon/router'
+import { notFound, RouterView, useRouter } from '@pyreon/router'
+import type { RouteRecord, Router } from '@pyreon/router'
 
 /** What ran, by name: components and loaders. */
 export const ran: string[] = []
@@ -42,16 +43,23 @@ export function denyOnlyInBrowser(on: boolean): void {
 const deny = (): true => (browserOnly && isServer ? true : notFound())
 
 /**
- * root layout (its not-found page) > pathless group layout (denies) > /dash;
- * a /shop layout with its own not-found page > /shop/item (denies).
+ * root layout (its not-found page) > /home, and a pathless group layout
+ * (denies) > /dash; a /shop layout with its own not-found page > /shop/item
+ * (denies); a /bare layout with no not-found page above /bare/x (denies).
  */
 export const routes: RouteRecord[] = [
+  {
+    path: '/bare',
+    component: layout('bare'),
+    children: [{ path: 'x', component: page('x'), beforeEnter: deny }],
+  },
   {
     path: '/',
     component: layout('root'),
     notFoundComponent: notFoundPage('root-nf'),
     loader: async () => (ran.push('root-loader'), 'R'),
     children: [
+      { path: 'home', component: page('home') },
       {
         path: '/',
         component: layout('group'),
@@ -69,7 +77,13 @@ export const routes: RouteRecord[] = [
   },
 ]
 
-export const App: ComponentFn = () => h(RouterView, null)
+/** The router the app runs on (the browser test navigates it). */
+export let appRouter: Router | undefined
+
+export const App: ComponentFn = () => {
+  appRouter = useRouter()
+  return h(RouterView, null)
+}
 
 /** The server's answers: the app's HTML and its loader-data blob. */
 export const SERVER = {
@@ -82,6 +96,11 @@ export const SERVER = {
   shopItem: {
     html: "<div data-pyreon-router-view><div id=\"root\"><div data-pyreon-router-view><div id=\"shop\"><div data-pyreon-router-view><div id=\"shop-nf\"><input id=\"shop-nf-q\" /><p>not found</p></div></div></div></div></div></div>",
     blob: {"__pyreonNotFound": "/shop", "/": "R"} as Record<string, unknown>,
+  },
+  /** /home: the page client navigations start from. */
+  home: {
+    html: "<div data-pyreon-router-view><div id=\"root\"><div data-pyreon-router-view><p id=\"home\">home</p></div></div></div>",
+    blob: {"/": "R"} as Record<string, unknown>,
   },
   /** /dash, denied only in the browser: the server rendered the real page. */
   dashBrowserOnly: {

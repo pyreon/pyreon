@@ -30,6 +30,7 @@ import { HeadContext } from '@pyreon/head/context'
 import {
   createRouter,
   getRedirectInfo,
+  guardNotFoundPages,
   isNotFoundError,
   preloadRoute,
   safeRedirectLocation,
@@ -37,7 +38,6 @@ import {
   RouterProvider,
   serializeLoaderData,
 } from '@pyreon/router'
-import { guardNotFoundPages } from '@pyreon/router/server'
 import { createStreamHead } from '@pyreon/head/ssr'
 import { renderToStream, runWithRequestContext } from '@pyreon/runtime-server'
 import {
@@ -324,8 +324,6 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
     clientPreload,
   } = options
   const base = normalizeHandlerBase(options.base)
-  // Picks a guard's not-found page (#5114); one per handler, it holds no state.
-  const pickGuardNotFound = guardNotFoundPages()
 
   // Pre-compile once at handler creation — avoids 3x string scan per request
   const compiled = compileTemplate(template)
@@ -405,21 +403,20 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
     // never `appPath` (stripping twice turned `/app/app/admin` into `/admin`,
     // so the router rendered a route whose guards `preloadRoute` never ran).
     // `guardNotFound`: a guard's `notFound()` renders the app's not-found page
-    // (#5114). A guard decided that page for this visitor, so, like the bare
-    // 404, it is never stored by a shared cache.
+    // above the record that denied (#5114). A guard decided that page for
+    // this visitor, so, like the bare 404, no shared cache stores it.
+    let made: object | undefined
     const newRouter = () =>
-      createRouter({
+      (made = createRouter({
         routes,
         mode: 'history',
         url: base ? base + appPath : appPath,
+        guardNotFound: guardNotFoundPages(),
         ...(base ? { base } : {}),
-        guardNotFound: (route, step, pageAt) => {
-          const at = pickGuardNotFound(route, step, pageAt)
-          if (at !== null) ctx.headers.set('Cache-Control', 'private, no-store')
-
-          return at
-        },
-      })
+      }))
+    const privateIfGuardPage = (): void => {
+      if ((made as { _guardNotFound?: unknown } | undefined)?._guardNotFound) ctx.headers.set('Cache-Control', 'private, no-store')
+    }
 
     if (mode === 'stream') {
       // Streaming keeps its own pipeline — renderToStream's shell flush +
@@ -443,6 +440,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
             if (isNotFoundError(err)) return guardNotFoundResponse()
             throw err
           }
+          privateIfGuardPage()
 
           const app = h(RouterProvider, { router }, h(App, null))
           // Pass through `req.signal` so an upstream abort (client disconnect,
@@ -508,6 +506,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
       })
 
       if (result.kind === 'guardNotFound') return guardNotFoundResponse()
+      privateIfGuardPage()
       if (result.kind === 'redirect') {
         return new Response(null, {
           status: result.status,

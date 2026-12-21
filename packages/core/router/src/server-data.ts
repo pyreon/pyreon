@@ -13,7 +13,10 @@
  *   { redirect: { to, status } }          → a client navigation
  *   { notFound: true }                    → the not-found state
  *   { document: true }                    → load the page as a document (#5084)
- *   403 / 404 without `document`          → cancelled (the server's guards refused)
+ *   404 { at, data }                      → a guard's not-found page (#5114):
+ *                                           the data, when the browser renders
+ *                                           the page looked up for `at` too
+ *   403 / 404 otherwise                   → cancelled (the server's guards refused)
  *
  * A revalidate of the route on screen reads the answer differently (#5130):
  * an answer without data that REFUSES it (403/404, a guard or middleware
@@ -98,6 +101,9 @@ interface DataPayload {
   // Which step of the endpoint failed (a 500): `loader` after the guards
   // approved, `guard` or `preparation` before.
   failed?: string
+  // A 404 for a guard's `notFound()` with the data of the not-found page the
+  // server chose (#5114): the path that page is looked up for.
+  at?: string
 }
 
 const isDataAnswer = (res: Response): boolean =>
@@ -291,6 +297,13 @@ async function fetchServerLoaderData(host: ServerDataHost, request: ServerDataRe
     if (!isDataAnswer(res)) return pageAnswer(host, request, res)
     const payload = await readDataPayload(res)
     if (!host.isCurrent(gen)) return { action: 'cancel' }
+    // A guard's `notFound()` (#5114): the data of the not-found page the
+    // server chose, used only when this browser renders that same page (its
+    // guards denied too); otherwise a denial as below.
+    if (res.status === 404 && payload.at !== undefined && payload.at === to._guard?.at) {
+      applyData(host, request, payload)
+      return { action: 'continue' }
+    }
     if (request.revalidate && (payload.document === true || !res.ok)) return revalidateWithoutData(host, request, res, payload)
     // Read before the status: a refusing MIDDLEWARE gate's envelope keeps its
     // 401/403 and shows its own page (a document load).

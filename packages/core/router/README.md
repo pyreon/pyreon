@@ -258,6 +258,14 @@ loader: async ({ params }) => {
 
 Pair with `<NotFoundBoundary fallback={<NotFoundPage />}>...</NotFoundBoundary>` at your layout root.
 
+A guard or route middleware that throws `notFound()` renders the app's not-found page inside the layouts above the record that denied (#5114), once that page's own guards approve it. This takes the value `guardNotFoundPages()`:
+
+```ts
+const router = createRouter({ routes, mode: 'history', guardNotFound: guardNotFoundPages() })
+```
+
+`@pyreon/server` (`createHandler`, `startClient`) and zero pass it for you. A hand-built SPA or SSR setup passes it itself, on the server and in the browser. Without it, a guard's `notFound()` keeps the earlier behaviour: a bare 404 on the server and a cancelled navigation in the browser, never a blank page. An app that does not pass it does not bundle the page selection.
+
 ### Redirect-target security
 
 `redirect(url)` trusts `url`: a same-origin path is an SPA navigation, an explicit `https://…` URL is a real cross-origin navigation on both server and client. If `url` ever comes from untrusted input (a `?next=` query param, anything a user can influence), validate it first — otherwise `redirect()` is an open redirect. `classifyRedirectTarget(target)` is the classifier the router and the SSR handler both use internally, exported so app code can reuse the same judgment: it returns `{ kind: 'internal' | 'external' | 'block', url }`, blocking protocol-relative targets (`//evil.com`, and the `\\`/`/\`/`\/` variants the URL parser treats identically) and non-`http(s)` schemes (`javascript:`, `data:`, …). `safeRedirectLocation(target)` is the one-line version for the common case — pass it an untrusted target and get back a safe string (block verdicts collapse to `/`).

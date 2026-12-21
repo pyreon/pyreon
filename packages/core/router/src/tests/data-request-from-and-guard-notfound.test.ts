@@ -6,13 +6,14 @@
  *    cold start) sends the `from` of the navigation that committed it, or
  *    none (START); after a guard redirect A → B, B's `from` is the route on
  *    screen when the navigation to A started.
- *  - #5114, the browser half: the SERVER chooses a guard's not-found page and
- *    sends the path it looked the page up for; the browser looks it up for the
- *    same path (the loader notFound() rule). A client
- *    guard's `notFound()` in a server-rendered app loads the document (the
- *    server renders the page); in a pure SPA it cancels, as before.
+ *  - #5114, the browser half: a client guard's `notFound()` renders the
+ *    not-found page above the record that denied IN PLACE (no document load)
+ *    once that page's own guards approve, and cancels as before when there is
+ *    none; a hydrating browser looks the server's page up for the path the
+ *    loader-data blob carries, with the same resolver.
  */
 import { createRouter } from '../router'
+import { guardNotFoundPages } from '../guard-not-found'
 import { hydrateLoaderData, prefetchLoaderData } from '../loader'
 import { notFound } from '../not-found'
 import { serverData } from '../server-data'
@@ -124,19 +125,23 @@ describe("a guard's notFound() in the browser (#5114)", () => {
         ],
       },
       { path: '/other', component: Page },
+      { path: '/login', component: Page },
     ]
 
     return { routes, loaders, RootNf, ShopNf, CatchAll }
   }
 
+  const chain = (router: RouterInstance) => router.currentRoute().matched.map((m) => m.component)
+
   let assign: ReturnType<typeof vi.spyOn>
   let replace: ReturnType<typeof vi.spyOn>
+  let reload: ReturnType<typeof vi.spyOn>
   let warn: ReturnType<typeof vi.spyOn>
   beforeEach(() => {
     window.history.replaceState(null, '', '/')
     assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {})
     replace = vi.spyOn(window.location, 'replace').mockImplementation(() => {})
-    vi.spyOn(window.location, 'reload').mockImplementation(() => {})
+    reload = vi.spyOn(window.location, 'reload').mockImplementation(() => {})
     warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
   })
   afterEach(() => {
@@ -145,135 +150,224 @@ describe("a guard's notFound() in the browser (#5114)", () => {
     window.history.replaceState(null, '', '/')
   })
 
-  describe('a pure SPA keeps cancelling (the stated limit)', () => {
-    it('a navigation is cancelled, even with a not-found page: nothing commits, no loader runs, no document load', async () => {
-      const { routes, loaders } = probe()
-      const router = createRouter({ routes, mode: 'history', url: '/home' }) as unknown as RouterInstance
+  const noDocumentLoad = () => {
+    expect(assign).not.toHaveBeenCalled()
+    expect(replace).not.toHaveBeenCalled()
+    expect(reload).not.toHaveBeenCalled()
+  }
+
+  /** A router on `url` whose initial navigation settled. */
+  async function at(routes: RouteRecord[], url = '/home'): Promise<RouterInstance> {
+    window.history.replaceState(null, '', url)
+    const router = createRouter({ routes, mode: 'history', guardNotFound: guardNotFoundPages() }) as unknown as RouterInstance
+    await router.preloadComponents(url)
+
+    return router
+  }
+
+  describe('a navigation renders the page in place', () => {
+    it('push: the not-found page above the denier commits, the URL moves, no document load; its layout loaders run, nothing of the denied route', async () => {
+      const { routes, loaders, RootNf } = probe()
+      const router = await at(routes)
+      loaders.length = 0
+      const length = window.history.length
+      expect(await router.push('/dash?tag=a')).toBe('committed')
+      const r = router.currentRoute()
+      expect(r.path).toBe('/dash')
+      expect(r.query).toEqual({ tag: 'a' })
+      expect(r.isNotFound).toBe(true)
+      expect(chain(router)).toEqual([routes[0]!.component, RootNf])
+      expect(r.meta.title).toBe('ROOT TITLE')
+      expect(window.location.pathname + window.location.search).toBe('/dash?tag=a')
+      expect(window.history.length).toBe(length + 1)
+      expect(loaders).toEqual(['root'])
+      expect(router._loaderData.get(routes[0]!)).toBe('R')
+      noDocumentLoad()
+      // The next navigation leaves the page.
+      expect(await router.push('/home')).toBe('committed')
+      expect(router.currentRoute().isNotFound).not.toBe(true)
+      expect(router._guardNotFound).toBeUndefined()
+    })
+
+    it('replace keeps the entry; a deeper layout gives its own page', async () => {
+      const { routes, ShopNf } = probe()
+      const router = await at(routes)
+      const length = window.history.length
+      expect(await router.replace('/shop/item')).toBe('committed')
+      expect(window.history.length).toBe(length)
+      expect(chain(router)).toEqual([routes[0]!.component, routes[0]!.children![2]!.component, ShopNf])
+      noDocumentLoad()
+    })
+
+    it('route middleware and a global guard: the same page', async () => {
+      const a = probe({ groupDenies: false })
+      a.routes[0]!.children![1]!.middleware = deny
+      const r1 = await at(a.routes)
+      expect(await r1.push('/dash')).toBe('committed')
+      expect(chain(r1)).toEqual([a.routes[0]!.component, a.RootNf])
+      // A global guard has no layout above it: only a layout-less page would do.
+      const b = probe({ groupDenies: false })
+      const r2 = await at(b.routes)
+      r2.beforeEach((to) => (to.path === '/dash' ? notFound() : true))
+      expect(await r2.push('/dash')).toBe('cancelled')
+      expect(r2.currentRoute().path).toBe('/home')
+      noDocumentLoad()
+    })
+
+    it('no not-found page above the denier: cancelled as before, no document load, also after a server render', async () => {
+      const routes: RouteRecord[] = [
+        { path: '/', component: Page, children: [{ path: 'home', component: Page }, { path: 's', component: Page, beforeEnter: deny }] },
+      ]
+      window.history.replaceState(null, '', '/home')
+      const router = createRouter({ routes, mode: 'history', guardNotFound: guardNotFoundPages() }) as unknown as RouterInstance
+      // A server-rendered page: the router hydrates the server's loader data.
+      expect(hydrateLoaderData(router, {})).toBe(true)
       await router.preloadComponents('/home')
+      expect(await router.push('/s')).toBe('cancelled')
+      expect(router.currentRoute().path).toBe('/home')
+      expect(window.location.pathname).toBe('/home')
+      noDocumentLoad()
+    })
+
+    it('a memory and a hash router render it too', async () => {
+      for (const mode of ['memory', 'hash'] as const) {
+        const { routes, RootNf } = probe()
+        const router = createRouter({ routes, mode, url: '/home', guardNotFound: guardNotFoundPages() }) as unknown as RouterInstance
+        await router.preloadComponents('/home')
+        expect(await router.push('/dash')).toBe('committed')
+        expect(chain(router)).toEqual([routes[0]!.component, RootNf])
+      }
+      noDocumentLoad()
+    })
+
+    it('the initial navigation (a cold start, no server render): the page, the gate opens', async () => {
+      const { routes, loaders, RootNf } = probe()
+      const router = createRouter({ routes, mode: 'history', url: '/dash', guardNotFound: guardNotFoundPages() }) as unknown as RouterInstance
+      expect(await router.preloadComponents('/dash')).toBe(true)
+      expect(router._initialGate()).toBe(false)
+      expect(chain(router)).toEqual([routes[0]!.component, RootNf])
+      expect(loaders).toEqual([])
+      noDocumentLoad()
+    })
+  })
+
+  describe("the page's own guards decide (MF1)", () => {
+    it('a layout above a denying middleware: its beforeEnter runs, with the page as `to`; a redirect wins', async () => {
+      const { routes } = probe({ groupDenies: false })
+      routes[0]!.children![1]!.children![0]!.middleware = deny
+      const seen: Array<boolean | undefined> = []
+      routes[0]!.beforeEnter = (to) => (seen.push(to.isNotFound), to.path === '/dash' ? '/login' : true)
+      const router = await at(routes)
+      seen.length = 0
+      await router.push('/dash')
+      expect(router.currentRoute().path).toBe('/login')
+      expect(seen).toEqual([true])
+      noDocumentLoad()
+    })
+
+    it('a cancel wins: nothing commits, no loader runs', async () => {
+      const { routes, loaders } = probe({ groupDenies: false })
+      routes[0]!.children![1]!.middleware = deny
+      routes[0]!.beforeEnter = (to) => to.path !== '/dash'
+      const router = await at(routes)
       loaders.length = 0
       expect(await router.push('/dash')).toBe('cancelled')
       expect(router.currentRoute().path).toBe('/home')
-      expect(router.currentRoute().isNotFound).not.toBe(true)
       expect(loaders).toEqual([])
-      expect(assign).not.toHaveBeenCalled()
-      expect(replace).not.toHaveBeenCalled()
     })
 
-    it('the initial navigation is cancelled: the gate stays shut, no loader runs', async () => {
-      const { routes, loaders } = probe()
-      const router = createRouter({ routes, mode: 'history', url: '/dash' }) as unknown as RouterInstance
-      expect(await router.preloadComponents('/dash')).toBe(false)
-      expect(router._initialGate()).toBe(true)
-      expect(loaders).toEqual([])
-      expect(assign).not.toHaveBeenCalled()
-    })
-
-    it('the workaround: a guard that navigates to a not-found route renders it', async () => {
-      const { routes, CatchAll } = probe({ groupDenies: false })
-      routes[0]!.children![1]!.beforeEnter = (to) => (to.path === '/dash' ? '/missing' : true)
-      const router = createRouter({ routes, mode: 'history', url: '/home' })
-      await router.push('/dash')
-      expect(router.currentRoute().path).toBe('/missing')
-      expect(router.currentRoute().matched.at(-1)!.component).toBe(CatchAll)
-    })
-
-    it('a guardNotFound option on a browser router changes nothing (the server chooses)', async () => {
+    it('the global guards run for the page, once; the guards that approved before the denier do not run again', async () => {
       const { routes } = probe()
-      const pick = vi.fn((): string => '/')
-      const router = createRouter({ routes, mode: 'history', url: '/dash', guardNotFound: pick })
-      expect(await router.preloadComponents('/dash')).toBe(false)
-      expect(pick).not.toHaveBeenCalled()
+      let rootRuns = 0
+      routes[0]!.beforeEnter = () => (rootRuns++, true)
+      const router = await at(routes)
+      rootRuns = 0
+      const globals: Array<boolean | undefined> = []
+      router.beforeEach((to) => (globals.push(to.isNotFound), to.isNotFound === true ? '/login' : true))
+      await router.push('/dash')
+      expect(router.currentRoute().path).toBe('/login')
+      expect(globals).toEqual([true, undefined])
+      // It approved before the group denied: the page does not ask it again.
+      expect(rootRuns).toBe(1)
+    })
+
+    it("another notFound() from the page's guards moves the denier up", async () => {
+      const { routes, RootNf } = probe()
+      const shop = routes[0]!.children![2]!
+      // The item's middleware denies first, so the shop's guard runs for the page.
+      shop.children![0]!.middleware = deny
+      shop.beforeEnter = (to) => (to.isNotFound === true ? notFound() : true)
+      const router = await at(routes)
+      expect(await router.push('/shop/item')).toBe('committed')
+      expect(chain(router)).toEqual([routes[0]!.component, RootNf])
+    })
+
+    it('a page guard that throws anything else fails the navigation as any guard throw does', async () => {
+      const { routes } = probe()
+      const boom = new Error('boom')
+      routes[0]!.children![2]!.children![0]!.middleware = deny
+      routes[0]!.children![2]!.beforeEnter = (to) => {
+        if (to.isNotFound === true) throw boom
+        return true
+      }
+      const onError = vi.fn()
+      window.history.replaceState(null, '', '/home')
+      const router = createRouter({ routes, mode: 'history', onError, guardNotFound: guardNotFoundPages() }) as unknown as RouterInstance
+      await router.preloadComponents('/home')
+      expect(await router.push('/shop/item')).toBe('cancelled')
+      expect(onError).toHaveBeenCalledWith(boom, expect.anything())
+      expect(router.currentRoute().path).toBe('/home')
     })
   })
 
-  describe('a server-rendered app loads the document', () => {
-    async function hydrated(routes: RouteRecord[], url = '/home'): Promise<RouterInstance> {
-      window.history.replaceState(null, '', url)
-      const router = createRouter({ routes, mode: 'history' }) as unknown as RouterInstance
-      router._serverRendered = true
-      await router.preloadComponents(url)
+  describe("server loaders on the page's chain (the data endpoint)", () => {
+    function endpoint(status: number, body: Record<string, unknown>): ReturnType<typeof vi.fn> {
+      const fetch = vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }))
+      vi.stubGlobal('fetch', fetch)
 
-      return router
+      return fetch
     }
 
-    it('push: one document load of the same-origin URL, as asked (query kept); nothing commits, no loader runs', async () => {
-      const { routes, loaders } = probe()
-      const router = await hydrated(routes)
-      loaders.length = 0
-      expect(await router.push('/dash?tag=a&tag=b')).toBe('committed')
-      expect(assign).toHaveBeenCalledTimes(1)
-      expect(assign).toHaveBeenCalledWith(`${window.location.origin}/dash?tag=a&tag=b`)
-      expect(replace).not.toHaveBeenCalled()
-      // The URL is the browser's to move (the load pushes ONE entry): the
-      // router neither commits nor writes history.
-      expect(router.currentRoute().path).toBe('/home')
-      expect(window.location.pathname).toBe('/home')
-      expect(loaders).toEqual([])
+    it("the server's 404 with the same page's data: applied, the page commits (one request)", async () => {
+      const { routes, RootNf } = probe({ remoteRoot: true })
+      const router = await at(routes, '/other')
+      const fetch = endpoint(404, { error: 'not found', at: '/', data: { 0: 'SERVER ROOT' } })
+      expect(await router.push('/dash')).toBe('committed')
+      expect(fetch).toHaveBeenCalledTimes(1)
+      expect(chain(router)).toEqual([routes[0]!.component, RootNf])
+      expect(router._loaderData.get(routes[0]!)).toBe('SERVER ROOT')
+      noDocumentLoad()
     })
 
-    it('replace: location.replace (the entry is kept)', async () => {
-      const router = await hydrated(probe().routes)
-      await router.replace('/dash')
-      expect(replace).toHaveBeenCalledWith(`${window.location.origin}/dash`)
-      expect(assign).not.toHaveBeenCalled()
-    })
-
-    it('a global guard and route middleware: the same', async () => {
-      const a = probe({ groupDenies: false })
-      a.routes[0]!.children![1]!.middleware = deny
-      const r1 = await hydrated(a.routes)
-      await r1.push('/dash')
-      const b = probe({ groupDenies: false })
-      const r2 = await hydrated(b.routes)
-      r2.beforeEach((to) => (to.path === '/dash' ? notFound() : true))
-      await r2.push('/dash')
-      expect(assign.mock.calls).toEqual([[`${window.location.origin}/dash`], [`${window.location.origin}/dash`]])
-    })
-
-    it('the page on screen is never loaded again (it would loop): cancelled', async () => {
-      const { routes } = probe({ groupDenies: false })
-      let denyNow = false
-      routes[0]!.children![1]!.beforeEnter = () => (denyNow ? notFound() : true)
-      const router = await hydrated(routes, '/dash')
-      denyNow = true
-      expect(await router.replace('/dash')).toBe('cancelled')
-      expect(assign).not.toHaveBeenCalled()
-      expect(replace).not.toHaveBeenCalled()
-    })
-
-    it('a memory or hash router never leaves the page: cancelled', async () => {
-      for (const mode of ['memory', 'hash'] as const) {
-        const router = createRouter({ routes: probe().routes, mode, url: '/home' }) as unknown as RouterInstance
-        router._serverRendered = true
-        expect(await router.push('/dash')).toBe('cancelled')
+    it('another page, a bare 404 or a 403: cancelled, as before', async () => {
+      for (const [status, body] of [
+        [404, { error: 'not found', at: '/shop', data: { 0: 'X' } }],
+        [404, { error: 'not found' }],
+        [403, { error: 'navigation denied' }],
+      ] as const) {
+        const { routes } = probe({ remoteRoot: true })
+        const router = await at(routes, '/other')
+        endpoint(status, body)
+        expect(await router.push('/dash'), JSON.stringify(body)).toBe('cancelled')
+        expect(router.currentRoute().path).toBe('/other')
       }
-      expect(assign).not.toHaveBeenCalled()
+      noDocumentLoad()
     })
 
-    it('a server guard that denies a data request with a not-found page: a document load', async () => {
+    it('a page the browser did not choose (only the server denies): cancelled', async () => {
       const { routes } = probe({ groupDenies: false, remoteRoot: true })
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(
-          async () =>
-            new Response(JSON.stringify({ error: 'not found', document: true }), {
-              status: 404,
-              headers: { 'Content-Type': 'application/json' },
-            }),
-        ),
-      )
-      const router = await hydrated(routes)
-      await router.push('/dash')
-      expect(assign).toHaveBeenCalledWith(`${window.location.origin}/dash`)
-      expect(router.currentRoute().path).toBe('/home')
+      const router = await at(routes, '/other')
+      endpoint(404, { error: 'not found', at: '/', data: { 0: 'X' } })
+      expect(await router.push('/dash')).toBe('cancelled')
+      expect(router.currentRoute().path).toBe('/other')
     })
   })
 
-  describe('hydrating the page the server answered (no loop)', () => {
-    /** The page the document load lands on: the server rendered the chain it chose. */
-    async function landOn(routes: RouteRecord[], blob: Record<string, unknown>, url = '/dash'): Promise<RouterInstance> {
+  describe('hydrating the page the server answered', () => {
+    /** The server rendered the chain it chose; the blob carries the path it looked it up for. */
+    async function landOn(routes: RouteRecord[], blob: Record<string, unknown>, url = '/dash', value = true): Promise<RouterInstance> {
       window.history.replaceState(null, '', url)
-      const router = createRouter({ routes, mode: 'history' }) as unknown as RouterInstance
+      const router = createRouter({ routes, mode: 'history', ...(value ? { guardNotFound: guardNotFoundPages() } : {}) }) as unknown as RouterInstance
       expect(hydrateLoaderData(router, blob)).toBe(true)
       await router.preloadComponents(url)
 
@@ -286,45 +380,40 @@ describe("a guard's notFound() in the browser (#5114)", () => {
       const r = router.currentRoute()
       expect(r.path).toBe('/dash')
       expect(r.isNotFound).toBe(true)
-      expect(r.matched.map((m) => m.component)).toEqual([routes[0]!.component, RootNf])
+      expect(chain(router)).toEqual([routes[0]!.component, RootNf])
       expect(r.meta.title).toBe('ROOT TITLE')
       expect(router._initialGate()).toBe(false)
       expect(router._loaderData.get(routes[0]!)).toBe('R')
       expect(loaders).toEqual([])
-      expect(assign).not.toHaveBeenCalled()
-      expect(replace).not.toHaveBeenCalled()
-      // The next navigation leaves the state.
+      noDocumentLoad()
+    })
+
+    it('a browser router without the value still hydrates the page the server sent (never a blank page); its next denial cancels', async () => {
+      const { routes, RootNf } = probe()
+      const router = await landOn(routes, { '/': 'R', __pyreonNotFound: '/' }, '/dash', false)
+      expect(router._initialGate()).toBe(false)
+      expect(chain(router)).toEqual([routes[0]!.component, RootNf])
+      expect(router.currentRoute().isNotFound).toBe(true)
       expect(await router.push('/home')).toBe('committed')
-      expect(router.currentRoute().isNotFound).not.toBe(true)
-      expect(router._guardNotFound).toBeUndefined()
+      expect(await router.push('/shop/item')).toBe('cancelled')
+      expect(router.currentRoute().path).toBe('/home')
+      noDocumentLoad()
     })
 
     it("a deeper layout's page, looked up for its path", async () => {
       const { routes, ShopNf } = probe()
       const router = await landOn(routes, { __pyreonNotFound: '/shop' }, '/shop/item')
-      expect(router.currentRoute().matched.map((m) => m.component)).toEqual([routes[0]!.component, routes[0]!.children![2]!.component, ShopNf])
-      expect(assign).not.toHaveBeenCalled()
-    })
-
-    it("a guard that denies only in the browser: the server's page wins (it rendered the real route)", async () => {
-      const { routes, loaders } = probe()
-      const router = await landOn(routes, { '/': 'R', '/#1': 'G', dash: 'D' })
-      const r = router.currentRoute()
-      expect(r.isNotFound).not.toBe(true)
-      expect(r.matched.at(-1)!.path).toBe('dash')
-      expect(router._initialGate()).toBe(false)
-      expect(loaders).toEqual([])
-      expect(assign).not.toHaveBeenCalled()
-      expect(replace).not.toHaveBeenCalled()
+      expect(chain(router)).toEqual([routes[0]!.component, routes[0]!.children![2]!.component, ShopNf])
+      noDocumentLoad()
     })
 
     it('an unknown or stale path (a deploy changed the tree), or a value the server never writes: a not-found page, never a throw', async () => {
-      for (const at of ['/nowhere/at/all', '/dash', '', 'x', '/:lang', '//', 7, null, { 0: 0 }, ['/shop']]) {
+      for (const where of ['/nowhere/at/all', '/dash', '', 'x', '/:lang', '//', 7, null, { 0: 0 }, ['/shop']]) {
         const { routes, RootNf } = probe()
-        const router = await landOn(routes, { __pyreonNotFound: at })
+        const router = await landOn(routes, { __pyreonNotFound: where })
         const r = router.currentRoute()
-        expect(r.isNotFound, String(at)).toBe(true)
-        expect(r.matched.map((m) => m.component), String(at)).toEqual([routes[0]!.component, RootNf])
+        expect(r.isNotFound, String(where)).toBe(true)
+        expect(chain(router), String(where)).toEqual([routes[0]!.component, RootNf])
       }
       // An app with no not-found page at all: an empty chain (RouterView renders nothing).
       const router = await landOn([{ path: '/', component: Page }, { path: '/dash', component: Page }], { __pyreonNotFound: '/' })
@@ -338,10 +427,28 @@ describe("a guard's notFound() in the browser (#5114)", () => {
       await prefetchLoaderData(router, '/gone/2')
       expect(loaders).toContain('gone')
       expect(loaders).not.toContain('group')
-      const r = router.currentRoute()
-      expect(r.isNotFound).toBe(true)
-      expect(r.matched.map((m) => m.component)).toEqual([routes[0]!.component, RootNf])
-      expect(r.matched.map((m) => m.component)).not.toContain(routes[0]!.children![1]!.component)
+      expect(chain(router)).toEqual([routes[0]!.component, RootNf])
+    })
+  })
+
+  describe("without the guardNotFound value: main's behaviour", () => {
+    it('a navigation cancels, no document load', async () => {
+      const { routes } = probe()
+      window.history.replaceState(null, '', '/home')
+      const router = createRouter({ routes, mode: 'history' }) as unknown as RouterInstance
+      await router.preloadComponents('/home')
+      expect(await router.push('/dash')).toBe('cancelled')
+      expect(router.currentRoute().path).toBe('/home')
+      expect(router._guardNotFound).toBeUndefined()
+      noDocumentLoad()
+    })
+
+    it('a cold start cancels: the gate stays shut, no page', async () => {
+      const { routes } = probe()
+      const router = createRouter({ routes, mode: 'memory', url: '/dash' }) as unknown as RouterInstance
+      expect(await router.preloadComponents('/dash')).toBe(false)
+      expect(router._initialGate()).toBe(true)
+      expect(router.currentRoute().matched).toEqual([])
     })
   })
 
@@ -354,6 +461,7 @@ describe("a guard's notFound() in the browser (#5114)", () => {
       ],
       mode: 'memory',
       url: '/a',
+      guardNotFound: guardNotFoundPages(),
     })
     await router.preloadComponents('/a')
     expect(await router.push('/b')).toBe('cancelled')

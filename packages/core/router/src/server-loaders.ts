@@ -31,7 +31,9 @@ import { _pendingSearchValidators } from './types'
 export async function preloadRoute(router: Router, path: string, request?: Request): Promise<void> {
   const r = router as unknown as RouterInstance
   // A route the guards did not approve runs no loader. A guard's `notFound()`
-  // rejects here with it (hosts answer a bare 404), like any guard throw.
+  // rejects here with it (hosts answer a bare 404), like any guard throw,
+  // unless the router's `guardNotFound` option renders the not-found page
+  // above it (#5114): `_resolve` is then that page, and its loaders run.
   if (!(await r.preloadComponents(path))) return
   await runChainLoaders(r, r._resolve(path), request)
 }
@@ -102,18 +104,23 @@ const _warnedDataDenial = new WeakSet<RouteRecord>()
 
 /** What {@link runServerLoaders} answers for the single-fetch data endpoint. */
 export type ServerLoadersResult =
-  | { kind: 'data'; data: Record<number, unknown> }
+  /**
+   * `at`: a guard or route middleware threw `notFound()` and the router's
+   * `guardNotFound` option renders the not-found page above it (#5114). The
+   * data is that page's chain's (looked up for `at`), and the endpoint
+   * answers it with status 404 so that only a browser that resolved the same
+   * page uses it.
+   */
+  | { kind: 'data'; data: Record<number, unknown>; at?: string | undefined }
   | { kind: 'redirect'; to: string; status: number }
   | { kind: 'notFound' }
   /**
    * The target's guards or route middleware did not approve it; no loader
    * ran. `status` 403: a guard cancelled (`false`). `status` 404: a guard or
-   * route middleware threw `notFound()`. `page: true`: the server renders a
-   * not-found page for it (`@pyreon/router/server`), so the browser loads the
-   * URL as a document to show it (#5114); without it the endpoint answers a
-   * bare 404 and the navigation is cancelled.
+   * route middleware threw `notFound()` and the router has no not-found page
+   * for it (the endpoint answers a bare 404).
    */
-  | { kind: 'denied'; status: 403 | 404; page?: true }
+  | { kind: 'denied'; status: 403 | 404 }
   /**
    * A guard or route middleware THREW (not `notFound()`, not `redirect()`);
    * no loader ran. Distinct from a loader failure, which rejects.
@@ -141,7 +148,10 @@ export type ServerLoadersResult =
  * `{ kind: 'denied', status: 403 }`, a guard redirect answers the redirect, a
  * guard's `notFound()` answers `{ kind: 'denied', status: 404 }`, and a
  * guard or middleware that throws anything else answers
- * `{ kind: 'guardError', error }`; in all five no server loader runs. The endpoint is
+ * `{ kind: 'guardError', error }`; in all five no server loader runs. With
+ * the router's `guardNotFound` option a guard's `notFound()` that has a
+ * not-found page above the denier (#5114) answers that page's data instead,
+ * with `at` (its guards approved it). The endpoint is
  * reachable directly, so a route's data must be gated by the same guards as
  * its page.
  *
@@ -193,10 +203,6 @@ export async function runServerLoaders(
   }
   // Resolved after the preparation: the validated search.
   const resolved = r._resolve(path)
-  // A guard's `notFound()` with a not-found page the server renders (#5114):
-  // the browser loads the document, so no loader runs here. (This router's
-  // only navigation is the one to `path`, so the state is about it.)
-  if (r._guardNotFound) return { kind: 'denied', status: 404, page: true }
   const ac = new AbortController()
   const loaderCtx = withRequest(loaderContext(resolved, ac.signal), request)
   const data: Record<number, unknown> = {}
@@ -226,7 +232,7 @@ export async function runServerLoaders(
   }
   if (notFoundThrown) return { kind: 'notFound' }
 
-  return { kind: 'data', data }
+  return r._guardNotFound ? { kind: 'data', data, at: r._guardNotFound.at } : { kind: 'data', data }
 }
 
 /**

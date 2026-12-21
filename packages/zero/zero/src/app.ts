@@ -2,7 +2,7 @@ import type { ComponentFn, Props } from '@pyreon/core'
 import { Fragment, h } from '@pyreon/core'
 import { HeadProvider } from '@pyreon/head'
 import type { LinkConfig, RouteRecord, RouterOptions } from '@pyreon/router'
-import { createRouter, queryReadKeys, RouterView } from '@pyreon/router'
+import { createRouter, guardNotFoundPages, queryReadKeys, RouterView } from '@pyreon/router'
 
 // ─── App assembly ────────────────────────────────────────────────────────────
 
@@ -62,12 +62,12 @@ export interface CreateAppOptions {
   onError?: RouterOptions['onError'] | undefined
 
   /**
-   * Server only: forwarded to `createRouter({ guardNotFound })`. zero's
-   * server renders, SSG and data endpoint pass `guardNotFoundPages()` (from
-   * `@pyreon/router/server`), so a guard's `notFound()` renders the app's
-   * not-found page (#5114). The browser never needs it.
+   * `true`: `createRouter({ guardNotFound: guardNotFoundPages() })`, so a
+   * guard's `notFound()` renders the app's not-found page above the record
+   * that denied (#5114). zero's dev server and its browser client pass it;
+   * SSG does not (a guard-denied path is not prerendered).
    */
-  guardNotFound?: RouterOptions['guardNotFound']
+  guardNotFound?: boolean | undefined
 }
 
 /**
@@ -143,7 +143,7 @@ export function createApp(options: CreateAppOptions) {
     ...(options.links ? { links: options.links } : {}),
     ...(options.trailingSlash ? { trailingSlash: options.trailingSlash } : {}),
     onError: options.onError ?? reportNavigationError,
-    ...(options.guardNotFound ? { guardNotFound: options.guardNotFound } : {}),
+    ...(options.guardNotFound ? { guardNotFound: guardNotFoundPages() } : {}),
     // Loader results keyed on the query parameters each loader reads (#5089).
     // With loaders compiled out (`__PYREON_ROUTER_LOADERS__` false) this
     // folds away and the tracking is not bundled.

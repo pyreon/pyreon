@@ -179,7 +179,7 @@ import { renderWithHead } from "@pyreon/head/ssr"
 import { renderPage } from "@pyreon/server"
 import { runWithRequestContext } from "@pyreon/runtime-server"
 import { collectRouteModes, createApp, prerenderServerIslandLocals, resolveRenderModeForPath } from "@pyreon/zero/server"
-import { guardNotFoundPages, renderOgSvgFromLoaded } from "@pyreon/zero/internal-server"
+import { renderOgSvgFromLoaded } from "@pyreon/zero/internal-server"
 
 // Phase 2 — route-level render modes. The plugin filters/validates the
 // resolved path list through THESE exports so build-time mode decisions
@@ -238,8 +238,6 @@ export default async function renderPath(path, options) {
     routerMode: "history",
     url: path,
     ...(__ssgBase ? { base: __ssgBase } : {}),
-    // A guard's \`notFound()\` prerenders the app's not-found page (#5114).
-    guardNotFound: guardNotFoundPages(),
   })
 
   // Phase 1 (render-pipeline unification): the per-page sequence — preload →
@@ -266,11 +264,10 @@ export default async function renderPath(path, options) {
   if (result.kind === "redirect") {
     return { kind: "redirect", from: path, to: result.to, status: result.status }
   }
-  // A guard or route middleware threw \`notFound()\` and the app has no
-  // not-found page (\`_404\`) for it: the path is not prerendered (no page is
-  // written); the build records it. With one, the page above is written.
+  // A guard or route middleware threw \`notFound()\`: the path is not
+  // prerendered (no page is written); the build records it.
   if (result.kind === "guardNotFound") {
-    throw new Error("[Pyreon] " + path + " was not prerendered: a guard or route middleware threw notFound() and no not-found page sits on a layout above the guard. Put a _404 page (or a notFoundComponent) in a layout above the guarded one to prerender one.")
+    throw new Error("[Pyreon] " + path + " was not prerendered: a guard or route middleware threw notFound(). Throw notFound() from the route's loader to prerender a not-found page.")
   }
   // An \`<ErrorBoundary>\` rendered its fallback because a child threw
   // (#5185): the page answers 200 at runtime, but a prerendered file would

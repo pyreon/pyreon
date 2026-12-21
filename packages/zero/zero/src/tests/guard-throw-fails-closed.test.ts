@@ -219,14 +219,16 @@ describe('zero createServer — a throwing guard fails closed', () => {
   // (#5114): the `_404` a loader's notFound() renders, on layouts above the
   // denier only, status 404, `private, no-store` in every render mode (ISR
   // stores nothing). Nothing of the denying layout or below renders and none
-  // of their loaders runs. The data endpoint answers 404 `{ document: true }`:
-  // the client loads the page as a document. A route group that denies and
+  // of their loaders runs. The data endpoint answers 404 with `at` (the path
+  // the page is looked up for) and the page chain's server-loader data: a
+  // browser whose own guards chose that page renders it with that data, any
+  // other cancels. A route group that denies and
   // has its own `_404` (it shadows the root one) answers the bare 404 (a
   // documented limit), and its data request the bare 404 JSON.
   const expected = {
     'group _layout guard': null,
-    'admin _layout guard': { shows: ['ROOT', 'GROUP', 'GROUP-NF'], loaders: ['group', 'root'] },
-    'child page guard': { shows: ['ROOT', 'GROUP', 'ADMIN', 'ADMIN-NF'], loaders: ['admin', 'group', 'root'] },
+    'admin _layout guard': { shows: ['ROOT', 'GROUP', 'GROUP-NF'], loaders: ['group', 'root'], at: '/' },
+    'child page guard': { shows: ['ROOT', 'GROUP', 'ADMIN', 'ADMIN-NF'], loaders: ['admin', 'group', 'root'], at: '/admin' },
   } as const
   const ALL = ['ROOT', 'GROUP', 'ADMIN', 'ROOT-NF', 'GROUP-NF', 'ADMIN-NF']
   for (const [label, config] of configs) {
@@ -302,10 +304,10 @@ describe('zero createServer — a throwing guard fails closed', () => {
         loaders.length = 0
         const data = await handler(new Request(`http://localhost/_pyreon/data?path=${encodeURIComponent('/admin/users')}`))
         expect(data.status).toBe(404)
-        // The client loads the URL as a document (the server renders the
-        // page above); no loader runs for the data request.
+        // The page chain's SERVER loaders only (its layouts have isomorphic
+        // ones, which the browser runs); the denied route's never.
         expect(data.headers.get('Cache-Control')).toBe('private, no-store')
-        expect(await data.json()).toEqual(want === null ? { error: 'not found' } : { error: 'not found', document: true })
+        expect(await data.json()).toEqual(want === null ? { error: 'not found' } : { error: 'not found', at: want.at, data: {} })
         expect(loaders).toEqual([])
       })
     }

@@ -1,10 +1,8 @@
 /**
  * Production-truth probe (ssr-node / isr-node e2e, #5114): a page guard that
- * throws `notFound()` only in the browser. A client navigation here loads the
- * document (a server-rendered app's guard `notFound()` page is the server's
- * to render); the server's guard lets it through, so the server renders the
- * real page and the hydrating browser keeps it (the server's answer wins)
- * without navigating again.
+ * throws `notFound()` only in the browser. A client navigation here renders
+ * the app's not-found page in place (the browser's guard decides, no
+ * document load); the server renders the real page for a direct load.
  */
 import { h } from '@pyreon/core'
 import { isServer } from '@pyreon/reactivity'

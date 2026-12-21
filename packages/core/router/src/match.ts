@@ -1,4 +1,4 @@
-import type { ResolvedRoute, RouteComponent, RouteMeta, RouteRecord } from './types'
+import type { GuardNotFoundState, ResolvedRoute, RouteComponent, RouteMeta, RouteRecord } from './types'
 
 // ─── Default chrome layout registration ──────────────────────────────────────
 //
@@ -1382,13 +1382,13 @@ export function resolveRoute(rawPath: string, routes: RouteRecord[]): ResolvedRo
  * empty when no record carries a `notFoundComponent`; `isNotFound` is `true`
  * either way, so SSR answers 404.
  *
- * `at` is the path the not-found page is looked up for (default: the route's
- * own). A guard's `notFound()` (#5114) passes the path of a layout above the
+ * `guard.at` is the path the not-found page is looked up for (default: the
+ * route's own); `guard` is kept as `_guard`. A guard's `notFound()` (#5114) passes the path of a layout above the
  * record that denied, which the server chose (`guardNotFoundPages()`); any
  * path resolves, so a stale one is still a not-found page, never a throw.
  */
-export function resolveLoaderNotFound(route: ResolvedRoute, routes: RouteRecord[], at = route.path): ResolvedRoute {
-  const nfb = findNotFoundFallback(routes, at, buildRouteIndex(routes).notFoundTrie)
+export function resolveLoaderNotFound(route: ResolvedRoute, routes: RouteRecord[], guard?: GuardNotFoundState): ResolvedRoute {
+  const nfb = findNotFoundFallback(routes, guard?.at ?? route.path, buildRouteIndex(routes).notFoundTrie)
   return {
     path: route.path,
     params: route.params,
@@ -1398,6 +1398,7 @@ export function resolveLoaderNotFound(route: ResolvedRoute, routes: RouteRecord[
     meta: nfb ? mergeMeta(nfb) : {},
     search: {},
     isNotFound: true,
+    _guard: guard,
   }
 }
 

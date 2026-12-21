@@ -1,16 +1,19 @@
-import { onHydrationMismatch } from '@pyreon/runtime-dom'
+import { h } from '@pyreon/core'
+import { createRouter, hydrateLoaderData, RouterProvider } from '@pyreon/router'
+import { hydrateRoot, onHydrationMismatch } from '@pyreon/runtime-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { startClient } from '../client'
-import { App, denyOnlyInBrowser, ran, routes, SERVER } from './guard-not-found-page.fixture'
+import { App, appRouter, denyOnlyInBrowser, ran, routes, SERVER } from './guard-not-found-page.fixture'
 
 /**
  * #5114, real Chromium: the page the server answered for a guard's
  * `notFound()` hydrates through `startClient`. The server's nodes are adopted
  * (what the visitor typed survives), nothing of the denied route renders or
- * loads, no hydration mismatch, and the browser does not leave the page (a
- * document load here would loop). The server HTML and blob are pinned in the
- * fixture, which `guard-not-found-page.test.ts` checks against the real
- * handler.
+ * loads, no hydration mismatch, and the browser does not leave the page. A
+ * client navigation into a denied route renders the not-found page IN PLACE
+ * (no document load), or is cancelled when there is none. The server HTML
+ * and blob are pinned in the fixture, which `guard-not-found-page.test.ts`
+ * checks against the real handler.
  */
 const win = window as unknown as Record<string, unknown>
 let host: HTMLElement
@@ -93,17 +96,13 @@ describe("hydrating a guard's not-found page (real Chromium)", () => {
     expect(window.location.pathname).toBe('/shop/item')
   })
 
-  it("denied only in the browser: the server's real page wins, no document load", async () => {
+  it("denied only in the browser: the browser's guard decides, as on a navigation (its not-found page), no document load", async () => {
     denyOnlyInBrowser(true)
-    const dash = () => host.querySelector('#dash')
-    const { mismatches } = await land('/dash', SERVER.dashBrowserOnly)
-    expect(mismatches).toEqual([])
-    expect(dash()?.textContent).toBe('dash')
-    expect(markup(host)).toBe(asParsed(SERVER.dashBrowserOnly.html))
-    // Hydrated from the server's data: no loader ran in the browser.
-    expect(ran.filter((r) => r.endsWith('-loader'))).toEqual([])
+    await land('/dash', SERVER.dashBrowserOnly)
+    expect(host.querySelector('#dash')).toBeNull()
+    expect(host.querySelector('#group')).toBeNull()
+    expect(host.querySelector('#root-nf')).not.toBeNull()
     expect(window.location.pathname).toBe('/dash')
-    expect(errorSpy).not.toHaveBeenCalled()
   })
 
   it('a stale path in the blob (a deploy changed the tree) still hydrates a not-found page, never a throw', async () => {
@@ -112,6 +111,28 @@ describe("hydrating a guard's not-found page (real Chromium)", () => {
     expect(host.querySelector('#root-nf')).not.toBeNull()
     expect(ran).not.toContain('group')
     expect(errorSpy).not.toHaveBeenCalled()
+  })
+
+  it('a hand-built client whose router has no guardNotFound value still hydrates the page the server sent (never blank); its next denial cancels', async () => {
+    window.history.replaceState(null, '', '/dash')
+    host.innerHTML = SERVER.dash.html
+    const router = createRouter({ routes, mode: 'history' })
+    hydrateLoaderData(router as never, SERVER.dash.blob)
+    const mismatches: unknown[] = []
+    const off = onHydrationMismatch((ctx) => mismatches.push(ctx))
+    await router.preloadComponents('/dash')
+    dispose = hydrateRoot(host, h(RouterProvider, { router }, h(App, null)))
+    await settle()
+    off()
+    expect(mismatches).toEqual([])
+    expect(markup(host)).toBe(asParsed(SERVER.dash.html))
+    expect(ran).not.toContain('group')
+    expect(await router.push('/home')).toBe('committed')
+    await settle()
+    expect(await router.push('/shop/item')).toBe('cancelled')
+    await settle()
+    expect(window.location.pathname).toBe('/home')
+    expect(host.querySelector('#home')?.textContent).toBe('home')
   })
 
   // `startClient` hydrates after the initial navigation's guards decided
@@ -124,10 +145,65 @@ describe("hydrating a guard's not-found page (real Chromium)", () => {
       expect(document.activeElement).toBe(input)
     })
 
-    it("the server's real page when only the browser denies", async () => {
-      denyOnlyInBrowser(true)
-      const { input } = await land('/dash', SERVER.dashBrowserOnly, 'dash')
-      expect(host.querySelector('#dash')).toBe(input)
+    it("/home (the page the navigations below start from)", async () => {
+      const { mismatches } = await land('/home', SERVER.home)
+      expect(mismatches).toEqual([])
+      expect(markup(host)).toBe(asParsed(SERVER.home.html))
     })
+  })
+})
+
+/** A marker on this document: a document load would lose it. */
+const SENTINEL = '__pyreonGuardNotFoundSentinel'
+
+describe('a client navigation into a denied route (real Chromium)', () => {
+  async function fromHome() {
+    await land('/home', SERVER.home)
+    win[SENTINEL] = true
+    const root = host.querySelector('#root')
+    const navigations = performance.getEntriesByType('navigation').length
+
+    return { root, navigations, entries: window.history.length }
+  }
+  afterEach(() => {
+    delete win[SENTINEL]
+  })
+
+  it("renders the not-found page above the denier in place: the URL moves, the root layout's node stays, no document load", async () => {
+    const { root, navigations, entries } = await fromHome()
+    ran.length = 0
+    expect(await appRouter!.push('/dash')).toBe('committed')
+    await settle()
+    expect(window.location.pathname).toBe('/dash')
+    expect(window.history.length).toBe(entries + 1)
+    expect(host.querySelector('#root')).toBe(root)
+    expect(host.querySelector('#root-nf')).not.toBeNull()
+    expect(host.querySelector('#home')).toBeNull()
+    // Nothing of the denied group: no component, no loader.
+    expect(ran.filter((r) => r.startsWith('group') || r.startsWith('dash'))).toEqual([])
+    expect(win[SENTINEL]).toBe(true)
+    expect(performance.getEntriesByType('navigation').length).toBe(navigations)
+    // A deeper layout's page, then back to a real page.
+    expect(await appRouter!.push('/shop/item')).toBe('committed')
+    await settle()
+    expect(host.querySelector('#shop-nf')).not.toBeNull()
+    expect(await appRouter!.push('/home')).toBe('committed')
+    await settle()
+    expect(host.querySelector('#home')?.textContent).toBe('home')
+    expect(win[SENTINEL]).toBe(true)
+    expect(errorSpy).not.toHaveBeenCalled()
+  })
+
+  it('no not-found page above the denier (/bare/x): cancelled, nothing moves, no document load', async () => {
+    const { root, navigations, entries } = await fromHome()
+    const html = host.innerHTML
+    expect(await appRouter!.push('/bare/x')).toBe('cancelled')
+    await settle()
+    expect(window.location.pathname).toBe('/home')
+    expect(window.history.length).toBe(entries)
+    expect(host.querySelector('#root')).toBe(root)
+    expect(host.innerHTML).toBe(html)
+    expect(win[SENTINEL]).toBe(true)
+    expect(performance.getEntriesByType('navigation').length).toBe(navigations)
   })
 })
