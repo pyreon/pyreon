@@ -1760,8 +1760,9 @@ function noStoreDevPage(res: ServerResponse): void {
 }
 
 /** A rendered dev page, with the cookies the render set and production's no-store rule. */
-function sendDevPage(res: ServerResponse, result: { html: string; status: number; showedFallback: boolean }, sendCookies: () => void): void {
+function sendDevPage(res: ServerResponse, result: { html: string; status: number; showedFallback: boolean; guardPage: boolean }, sendCookies: () => void): void {
 	if (result.showedFallback) noStoreDevPage(res);
+	if (result.guardPage) res.setHeader("Cache-Control", "private, no-store");
 	res.statusCode = result.status;
 	sendCookies();
 	res.setHeader("Content-Type", "text/html; charset=utf-8");
@@ -2007,7 +2008,7 @@ async function renderSsr(
 	req?: Request,
 	locals?: Record<string, unknown>,
 ): Promise<
-	| { kind: "html"; html: string; status: number; showedFallback: boolean }
+	| { kind: "html"; html: string; status: number; showedFallback: boolean; guardPage: boolean }
 	| { kind: "redirect"; to: string; status: number }
 	| { kind: "guardNotFound" }
 	| null
@@ -2148,7 +2149,11 @@ async function renderSsr(
 	// `$'` / `` $` `` inside the rendered page (see `fillDevTemplate`).
 	const html = fillDevTemplate(template, result);
 
-	return { kind: "html", html, status: result.status, showedFallback: result.showedFallback };
+	// A guard's not-found page (#5114): a guard decided it for this visitor,
+	// so it is `private, no-store`, as production's `createHandler` answers it.
+	const guardPage = (routerInst as { _guardNotFound?: unknown })._guardNotFound !== undefined;
+
+	return { kind: "html", html, status: result.status, showedFallback: result.showedFallback, guardPage };
 }
 
 /**
