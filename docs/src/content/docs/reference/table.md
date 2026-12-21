@@ -13,7 +13,7 @@ Reactive TanStack Table v9 adapter for Pyreon. Options are passed as a function 
 
 the TanStack-backed `useTable` (row model / faceting / virtual sizing) stays web; the dependency-free `createTableState` engine lowers to the native PyreonTableState port, rendered with `<For>` + primitives
 
-**What crosses natively:** PyreonTableState — `createTableState({ data, columns, pageSize })` (sort / filter / paginate / select over `<For each={t.rows()}>`); scalar columns with the default row[id] accessor
+**What crosses natively:** PyreonTableState — `createTableState({ data, columns, pageSize, rowId, filterFn })` (sort / filter / paginate / select over `<For each={t.rows()}>`); columns are `{ id }` or `{ id, accessor: (row) => value }`, callbacks are inline expression-body arrows, and an option that cannot lower is refused by name instead of dropped
 
 See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multiplatform libraries](/docs/multiplatform-libraries) for every package's tier.
 

@@ -69,7 +69,7 @@ Native leaves Experimental when all four hold on `main`, each checkable by the n
 
    The record is the `silent-miscompile` label's history plus the tracker's summaries. A run that goes red for infrastructure and turns green on rerun does not reset the clock, but the rerun has to be noted on the run.
 
-**Known leftovers to close before the clock starts.** None open. The last one, a change handler passed by reference and called without its value (#4544), is fixed: a value-change handler passed by reference (`onChangeText={save}`, `onChange={props.onPick}`, `onChangeText={draft.set}`) now receives the value on both targets when the referenced function takes a parameter, and a zero-parameter callback keeps the no-argument call.
+**Known leftovers to close before the clock starts.** Eleven are open, so the clock has not started: #5240, #5199 and #5259 (number and array text, number typing), #5232 (statement narrowing), #5207, #5208, #5191 and #5152 (truthiness and nil-only helpers), #5287 (prefix `++i` read as postfix), #5288 (a destructured for-of, `for … in` and `Object.is` compile to a different value), and #4964 (colour tokens). The live list is the `silent-miscompile` issue label; this line is checked against it whenever a leftover closes. The earlier batch is closed: the last of it, a change handler passed by reference and called without its value (#4544), is fixed: a value-change handler passed by reference (`onChangeText={save}`, `onChange={props.onPick}`, `onChangeText={draft.set}`) now receives the value on both targets when the referenced function takes a parameter, and a zero-parameter callback keeps the no-argument call.
 
 The other leftovers listed here before landed together in the 2026-11-17 native batch: the fix PRs #4533, #4534, #4538, #4549, #4550 and #4552 (#4547 merged on its own), the ISO-string `Date` field (#4567, fixed by #4597), and the iOS key-order and duplicate-key decodes (#4568, fixed by #4594).
 
@@ -235,9 +235,11 @@ Same source. Three idiomatic outputs (web rendered live; iOS/Android emitted as 
 | `@pyreon/dnd` | `@atlaskit/pragmatic-drag-and-drop` (HTML5 drag events on `HTMLElement`) |
 | `@pyreon/document` / `@pyreon/document-primitives` | pdfmake/docx/exceljs/pptxgenjs + `Blob`/`document` download |
 | `@pyreon/query` | TanStack Query core + the `EventSource`-based `useSSE` hook — but `useQuery` lowers to `PyreonQuery` and **`useStream` over `@pyreon/http/stream` lowers to `PyreonStream`** (SSE + NDJSON); use **`useFetch`** for simple data |
-| `@pyreon/table` / `@pyreon/virtual` | TanStack headless cores bound to DOM cells / scroll containers |
+| `@pyreon/table` — ONLY the TanStack-backed `useTable` render surface (`getRowModel` / `flexRender`) | `createTableState` (sort / filter / paginate / select) lowers to the native `PyreonTableState` engine; render its `rows()` with `<For>` |
+| `@pyreon/virtual` | DOM virtualization over scroll containers — a `<For>` as the only child of a `<Scroll>` is lazy natively |
 | `@pyreon/hotkeys` | `window` keyboard listeners |
-| `@pyreon/kinetic`, `@pyreon/unistyle`, `@pyreon/ui-components` | DOM transitions and the responsive CSS engine — use `<Transition>` / `<TransitionGroup>` from `@pyreon/primitives` for animation on native |
+| `@pyreon/unistyle`, `@pyreon/ui-components`, `@pyreon/ui-primitives` | The responsive CSS engine and the DOM component libraries built on it |
+| `@pyreon/kinetic` — everything except preset chains | A preset chain lowers to the native transition path; the CSS-class transition machinery stays web. `<Transition>` / `<TransitionGroup>` from `@pyreon/primitives` animate on every target |
 
 **🌉 Escape hatch — host a web-only component in a `<WebView>` (the bridge).** The "❌" packages can't be *native-rendered*, but a `<WebView>` embeds a real browser engine (WKWebView on iOS, Android WebView), so the web component runs *inside* it — flow's SVG host, CodeMirror, a document preview. The bridge is **bidirectional**:
 

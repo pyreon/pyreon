@@ -12,7 +12,7 @@ export default defineManifest({
     rationale:
       'the TanStack-backed `useTable` (row model / faceting / virtual sizing) stays web; the dependency-free `createTableState` engine lowers to the native PyreonTableState port, rendered with `<For>` + primitives',
     nativeFrontend:
-      'PyreonTableState — `createTableState({ data, columns, pageSize })` (sort / filter / paginate / select over `<For each={t.rows()}>`); scalar columns with the default row[id] accessor',
+      'PyreonTableState — `createTableState({ data, columns, pageSize, rowId, filterFn })` (sort / filter / paginate / select over `<For each={t.rows()}>`); columns are `{ id }` or `{ id, accessor: (row) => value }`, callbacks are inline expression-body arrows, and an option that cannot lower is refused by name instead of dropped',
   },
   longExample: `import {
   useTable, flexRender, flexRenderCell, visibleCells,
