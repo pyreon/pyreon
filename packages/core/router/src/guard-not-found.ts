@@ -98,7 +98,14 @@ async function approve(
  * (a server starts the request's stores over), then the page's middleware,
  * every `beforeEnter` of its records and the global guards, from the start,
  * so what the page and its stores see is what its own chain wrote, on the
- * server and in the browser alike. A redirect wins; another `notFound()`
+ * server and in the browser alike. The step that denied contributes nothing
+ * to the page: it is not run again, and on the server what it wrote is
+ * discarded with the request's stores (a route `beforeEnter`, a route
+ * middleware and a global guard alike). So a guard that both loads shared
+ * state (a session) and denies leaves the page without it: load it in an
+ * earlier step. In a browser stores do not start over: the denier's writes
+ * stay and the page's steps run a second time (keep their writes
+ * idempotent). A redirect wins; another `notFound()`
  * moves the denier up. A cancel refuses the page, so the denial stays bare:
  * the `threw` outcome of the last `notFound()`, as when there is no page (or
  * the step cannot have one, a `beforeLeave`). Any other error a step of the

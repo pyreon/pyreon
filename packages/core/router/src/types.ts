@@ -752,6 +752,10 @@ export interface RouterOptions {
    * (its middleware and guards, run again from the start) the server
    * request's stores start over, so the state sent with the page is what
    * that chain wrote; a server host answers the page `private, no-store`.
+   * The step that denied is not run again and its writes are discarded on
+   * the server, so a guard that loads a session and denies leaves the page
+   * without it (load it in an earlier step). A browser's stores do not start
+   * over: the denier's writes stay there.
    * `@pyreon/server` and zero pass it to their server and browser routers;
    * a hand-built setup passes it on both sides. A browser router without it
    * still hydrates a page the server sent. SSG does not pass it (a
