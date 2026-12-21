@@ -66,14 +66,10 @@ interface NavChain {
    * start is at 0.
    */
   depth: number
-  /** Navigations started in the chain. */
-  starts: number
-  /**
-   * The router's commit count when the chain began: once a navigation of the
-   * chain commits, starts no step traces no longer join it (a step's own
-   * `push()`, an `afterEach` one included, still does).
-   */
-  readonly commits: number
+  /** Development only: navigations started in the chain with none committing. */
+  starts?: number
+  /** Development only: the router's commit count when the chain began. */
+  commits?: number
   /** Development only: the targets in start order (the last 30). */
   cycle?: string[]
   /** Development only: the steps that ran, as `name (path)`. */
@@ -2200,19 +2196,17 @@ export function createRouter<TNames extends string = string>(
    * CLIENT (#5146): the chain of navigations that start one another. A
    * navigation joins the current chain when a step call starts it (a `push()`
    * inside a route `redirect`, middleware, guard, loader or `afterEach`:
-   * `_stepChain`), when it is a returned redirect, or when it starts while
-   * another navigation of the chain is still in flight and none of the chain
-   * has committed yet; otherwise it starts a new one. A commit closes the
-   * chain to starts no step traces, and the chain ends once a navigation
-   * settles with nothing pending.
-   *
-   * Within one chain these stop it: a navigation started more than 10 step
-   * calls deep (guards or `afterEach` hooks that push each other
-   * synchronously), or more than 500 starts in all (a loop through an
-   * `await`, which no step traces: no person clicks that often before a
-   * navigation lands). That push rejects with a `[Pyreon]` error (in
+   * `_stepChain`) or when it is a returned redirect; otherwise it starts a new
+   * one. A navigation started more than 10 step calls deep (guards or
+   * `afterEach` hooks that push each other synchronously, which freezes the
+   * tab) stops the chain: that push rejects with a `[Pyreon]` error (in
    * development naming the routes and the steps that ran), and the router
    * stays on its last committed route.
+   *
+   * A loop through an `await` is never stopped: from outside it looks the
+   * same as a person typing faster than the loader. Development warns once
+   * when 500 navigations start with none committing; production carries
+   * none of that.
    */
   let _chain: NavChain | null = null
   /**
@@ -2239,18 +2233,32 @@ export function createRouter<TNames extends string = string>(
 
   /** CLIENT: the chain a navigation to `path` starting now belongs to; throws when it has to stop (see `_chain`). */
   function joinChain(path: string, hops: number): void {
-    let chain = hops > 0 ? _chain : (_stepChain ?? (loadingSignal.peek() > 0 && _chain?.commits === _commitCount ? _chain : null))
-    chain ??= { depth: 0, starts: 0, commits: _commitCount }
+    let chain = hops > 0 ? _chain : _stepChain
+    if (process.env.NODE_ENV !== 'production') {
+      // Development also follows starts no step traces (a push after an
+      // `await`, the app's own) while the chain is in flight and nothing of it
+      // committed, to warn about an async loop. It never stops one: from
+      // outside, a loop and a person faster than the loader look the same.
+      if (chain === null && loadingSignal.peek() > 0 && _chain?.commits === _commitCount) chain = _chain
+      chain ??= { depth: 0, starts: 0, commits: _commitCount }
+      // The recent targets only: enough to name a cycle, bounded for a long chain.
+      if ((chain.cycle ??= []).push(path) > 30) chain.cycle.shift()
+      chain.starts = (chain.starts ?? 0) + 1
+      if (chain.starts === 500) {
+        console.warn(
+          `[Pyreon] 500 navigations started without one committing (last: ${chain.cycle.slice(-5).join(' → ')}). If a guard, middleware or loader keeps navigating, return a redirect from it or stop the cycle. If a slider or text input is bound to the URL, debounce it or use @pyreon/url-state. See https://pyreon.dev/docs/router#redirect-loops`,
+        )
+      }
+    }
+    chain ??= { depth: 0 }
     if (hops === 0) chain.depth = _stepChain === null ? 0 : chain.depth + 1
-    // The recent targets only: enough to name a cycle, bounded for a long chain.
-    if (process.env.NODE_ENV !== 'production' && (chain.cycle ??= []).push(path) > 30) chain.cycle.shift()
-    if (chain.depth > 10 || ++chain.starts > 500) {
+    if (chain.depth > 10) {
       _chain = null
       if (process.env.NODE_ENV !== 'production') {
         const cycle = `${[...new Set(chain.cycle)].join(' → ')} → ${path}`
         const steps = [...(chain.ran ?? [])].join(', ') || 'none'
         throw new Error(
-          `[Pyreon] Navigation to "${path}" stopped: navigations that start one another ${chain.depth > 10 ? 'kept starting from guards or afterEach hooks' : `started ${chain.starts} times`} (${cycle}). Steps that ran: ${steps}. A guard, middleware, loader or afterEach that calls push() or replace() should return the path instead, and the navigations must reach a route that stays. See https://pyreon.dev/docs/router#redirect-loops`,
+          `[Pyreon] Navigation to "${path}" stopped: guards or afterEach hooks kept starting navigations from one another (${cycle}). Steps that ran: ${steps}. A guard, middleware, loader or afterEach that calls push() or replace() should return the path instead, and the navigations must reach a route that stays. See https://pyreon.dev/docs/router#redirect-loops`,
         )
       }
       throw new Error('[Pyreon] navigation loop stopped: https://pyreon.dev/docs/router#redirect-loops')
@@ -2389,8 +2397,6 @@ export function createRouter<TNames extends string = string>(
     } finally {
       loadingSignal.update((n) => n - 1)
       if (_stepGen === gen) _stepGen = -1
-      // Settled with nothing pending: the chain of navigations ends (#5146).
-      if (loadingSignal.peek() === 0) _chain = null
     }
   }
 
