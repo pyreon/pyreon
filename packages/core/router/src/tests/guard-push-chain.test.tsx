@@ -3,15 +3,14 @@
  * each other's navigation with `push()` / `replace()` are stopped.
  *
  * A chain is a run of navigations that start one another: from inside a step
- * call (the step token: TRACED), or while another navigation of the chain is
- * still in flight and none of it has committed (UNTRACED). A commit closes it
- * to untraced starts; it ends once a navigation settles with nothing pending.
- * More than 10 traced starts of one target, 11 step calls deep, more than 100
- * untraced starts of one target or more than 500 untraced starts in all stop
- * it: that push rejects with a `[Pyreon]` error (naming the routes and steps
- * in development) and the router stays usable on its last committed route.
- * The same `push()` / `replace()` as the one in flight joins it. The
- * app-code sequences in `guard-push-loop.test.tsx` must keep passing.
+ * call (the step token), or while another navigation of the chain is still in
+ * flight and none of it has committed. A commit closes it to the latter; it
+ * ends once a navigation settles with nothing pending. A navigation started 11
+ * step calls deep, or more than 500 starts in all, stop it: that push rejects
+ * with a `[Pyreon]` error (naming the routes and steps in development) and the
+ * router stays usable on its last committed route. A second `push()` of the
+ * target in flight restarts it, as before. The app-code sequences in
+ * `guard-push-loop.test.tsx` must keep passing.
  */
 import { createRouter } from '../index'
 import { setActiveRouter } from '../router'
@@ -149,10 +148,9 @@ describe('client: navigations that start one another are stopped (#5146)', () =>
     void router.push('/a')
     await vi.waitFor(() => expect(errors).toHaveLength(1), { timeout: 5000, interval: 20 })
     // An await between the guard and its push: no step traces it, so the
-    // untraced cap (100 starts of one target) stops it.
-    expect(runs).toBeGreaterThan(150)
-    expect(runs).toBeLessThan(250)
-    expect(loopMessage()).toMatch(/started it 101 times \((\/[ab] → )+\/[ab]\)/)
+    // chain's 500 starts stop it.
+    expect(runs).toBe(500)
+    expect(loopMessage()).toMatch(/started 501 times \((\/[ab] → )+\/[ab]\)/)
     await expectUsable(router, '/')
     router.destroy()
   })
@@ -183,7 +181,7 @@ describe('client: navigations that start one another are stopped (#5146)', () =>
     router.destroy()
   })
 
-  test('a mixed loop (one guard pushes synchronously, the other after an await): the traced cap of 10 stops it', async () => {
+  test('a mixed loop (one guard pushes synchronously, the other after an await): the 500 starts stop it', async () => {
     const holder: { router: Router | null } = { router: null }
     let runs = 0
     const routes: RouteRecord[] = [
@@ -212,9 +210,9 @@ describe('client: navigations that start one another are stopped (#5146)', () =>
     await router.push('/')
     void router.push('/a')
     await vi.waitFor(() => expect(errors).toHaveLength(1), { timeout: 5000, interval: 20 })
-    // Depth never passes 1 (the await resets it); /b's starts are all traced.
-    expect(runs).toBeLessThan(30)
-    expect(loopMessage()).toMatch(/^\[Pyreon\] Navigation to "\/b" stopped: navigations that start one another started it 11 times/)
+    // Depth never passes 1 (the await resets it), so the 500 starts stop it.
+    expect(runs).toBe(500)
+    expect(loopMessage()).toMatch(/^\[Pyreon\] Navigation to "\/[ab]" stopped: navigations that start one another started 501 times/)
     await expectUsable(router, '/')
     router.destroy()
   })
@@ -240,13 +238,13 @@ describe('client: navigations that start one another are stopped (#5146)', () =>
     await router.push('/')
     void router.push('/a')
     await vi.waitFor(() => expect(errors).toHaveLength(1), { timeout: 5000, interval: 20 })
-    expect(runs).toBeLessThan(400)
+    expect(runs).toBe(500)
     expect(loopMessage()).toMatch(/\((\/[abc]) → (\/[abc]) → (\/[abc]) → \/[abc]\)/)
     await expectUsable(router, '/')
     router.destroy()
   })
 
-  test('an async guard that pushes a new counter query each hop: the 500 untraced starts stop it', async () => {
+  test('an async guard that pushes a new counter query each hop: the 500 starts stop it', async () => {
     const holder: { router: Router | null } = { router: null }
     let runs = 0
     const routes: RouteRecord[] = [
@@ -365,7 +363,8 @@ describe('client: what is not a loop is never stopped (#5146)', () => {
     expect(await router.push('/flaky')).toBe('committed')
     router.destroy()
   })
-  test('rage-clicking a slow link: 12 pushes 20 ms apart are one navigation', async () => {
+
+  test('rage-clicking a slow link: 12 pushes 20 ms apart, the last commits, nothing rejects', async () => {
     const onError = vi.fn()
     let loads = 0
     const routes: RouteRecord[] = [
@@ -379,14 +378,17 @@ describe('client: what is not a loop is never stopped (#5146)', () => {
       out.push(router.push('/slow'))
       await settle(20)
     }
-    expect(await Promise.all(out)).toEqual(Array(12).fill('committed'))
-    expect(loads).toBe(1)
+    const results = await Promise.all(out)
+    expect(results.at(-1)).toBe('committed')
+    expect(results.slice(0, -1)).toEqual(Array(11).fill('superseded'))
+    // Each click restarts the navigation, as before: the loader runs again.
+    expect(loads).toBe(12)
     expect(onError).not.toHaveBeenCalled()
     expect(router.currentRoute().path).toBe('/slow')
     router.destroy()
   })
 
-  test('a held key on one link: 200 identical pushes, one loader run, no rejection', async () => {
+  test('a held key on one link: 200 identical pushes, the last commits, nothing rejects', async () => {
     let loads = 0
     const routes: RouteRecord[] = [
       { path: '/', component: Page },
@@ -396,24 +398,28 @@ describe('client: what is not a loop is never stopped (#5146)', () => {
     await router.push('/')
     const out: Array<Promise<string>> = []
     for (let i = 0; i < 200; i++) out.push(router.push('/slow'))
-    expect(new Set(await Promise.all(out))).toEqual(new Set(['committed']))
-    expect(loads).toBe(1)
+    const results = await Promise.all(out)
+    expect(results.at(-1)).toBe('committed')
+    expect(new Set(results.slice(0, -1))).toEqual(new Set(['superseded']))
+    expect(loads).toBeGreaterThan(0)
     router.destroy()
   })
 
-  test('a replace() of the target a push() is loading is a new navigation, not the same one', async () => {
+  test('a loader that hangs, then the same link again: the second push runs it again and commits', async () => {
+    let calls = 0
     const routes: RouteRecord[] = [
       { path: '/', component: Page },
-      { path: '/slow', component: Page, loader: () => new Promise((r) => setTimeout(() => r(1), 30)) },
+      { path: '/d', component: Page, loader: () => (++calls === 1 ? new Promise(() => {}) : Promise.resolve('data')) },
     ]
     const router = createRouter({ routes, mode: 'history' })
     await router.push('/')
-    const first = router.push('/slow')
-    const second = router.replace('/slow')
-    const third = router.push('/slow', { scroll: false })
-    expect(await first).toBe('superseded')
-    expect(await second).toBe('superseded')
-    expect(await third).toBe('committed')
+    const first = router.push('/d')
+    await settle()
+    expect(await router.push('/d')).toBe('committed')
+    expect(calls).toBe(2)
+    // The first stays pending on its loader, as on main; it never commits.
+    void first
+    expect(router.currentRoute().path).toBe('/d')
     router.destroy()
   })
 
@@ -438,7 +444,7 @@ describe('client: what is not a loop is never stopped (#5146)', () => {
     router.destroy()
   }, 10_000)
 
-  test('a navigation that never settles does not poison the session: 110 visits each to /x and /y commit', async () => {
+  test('a navigation that never settles does not poison the session: 260 visits each to /x and /y commit (more than the 500 starts)', async () => {
     const routes: RouteRecord[] = [
       { path: '/', component: Page },
       { path: '/hang', component: Page, loader: () => new Promise(() => {}) },
@@ -449,7 +455,7 @@ describe('client: what is not a loop is never stopped (#5146)', () => {
     await router.push('/')
     void router.push('/hang')
     await settle()
-    for (let i = 0; i < 110; i++) {
+    for (let i = 0; i < 260; i++) {
       expect(await router.push('/x')).toBe('committed')
       expect(await router.push('/y')).toBe('committed')
     }
