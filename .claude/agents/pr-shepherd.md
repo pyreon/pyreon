@@ -27,7 +27,7 @@ and PR rules are in `AGENTS.md` ("Git") and `.agents/rules/workflow.md`.
 
 ## Worktrees
 
-- Create one off `origin/main`: `git worktree add /tmp/wt-<name> origin/main -b <branch>`.
+- Create one off `origin/main`, as a sibling directory of the checkout, never under /tmp: `git worktree add ../wt-<name>.noindex origin/main -b <branch>`.
 - Never checkout + pull in the primary tree. Use worktree-prefixed absolute paths.
 - A failed `worktree add` makes a chained `cd` fall through to the primary tree —
   verify `pwd`.
