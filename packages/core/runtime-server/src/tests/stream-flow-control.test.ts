@@ -91,4 +91,37 @@ describe('renderToStream onFlowControl', () => {
     expect(html).toBe('<main><!--pyreon-error--><p>rest</p></main>')
     expect(error.mock.calls.flat().join(' ')).toContain('onFlowControl threw')
   })
+
+  it("a redirect in a late Suspense boundary's children is not logged as an error either", async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    async function Late(): Promise<VNodeChild> {
+      await tick()
+      throw redirectThrow('/late')
+    }
+    await collect(
+      renderToStream(h(Suspense, { fallback: h('i', null, 'loading') }, h(Late as unknown as ComponentFn, null)), {
+        onFlowControl: () => {},
+      }),
+    )
+    expect(error).not.toHaveBeenCalled()
+  })
+})
+
+describe('a cancelled render clears a pending Suspense timeout', () => {
+  it('the timer is cleared when the render is aborted, not left until it fires', async () => {
+    const set = vi.spyOn(globalThis, 'setTimeout')
+    const clear = vi.spyOn(globalThis, 'clearTimeout')
+    const ac = new AbortController()
+    const Never = (() => new Promise<VNodeChild>(() => {})) as unknown as ComponentFn
+    const reader = renderToStream(h('main', null, h(Suspense, { fallback: h('i', null, 'loading') }, h(Never, null))), {
+      signal: ac.signal,
+      suspenseTimeoutMs: 60_000,
+    }).getReader()
+    await reader.read()
+    const timer = set.mock.results[set.mock.calls.findIndex((c) => c[1] === 60_000)]?.value
+    expect(timer).toBeDefined()
+    ac.abort()
+    await tick()
+    expect(clear).toHaveBeenCalledWith(timer)
+  })
 })

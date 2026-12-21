@@ -591,6 +591,33 @@ function streamRenderOptions(
   return options
 }
 
+/**
+ * The first component `redirect()` a stream contained (#5209): `take` is the
+ * stream's `onFlowControl`, and `arrived` settles (with `null`) the moment a
+ * redirect is taken, so the response's read loop leaves without waiting for
+ * the next chunk.
+ */
+interface StreamRedirectWatch {
+  redirect: StreamRedirect | null
+  take: (thrown: unknown) => void
+  arrived: Promise<null>
+}
+
+function watchStreamRedirect(): StreamRedirectWatch {
+  const arrived = Promise.withResolvers<null>()
+  const watch: StreamRedirectWatch = {
+    redirect: null,
+    take: (thrown: unknown): void => {
+      if (watch.redirect !== null) return
+      watch.redirect = getRedirectInfo(thrown)
+      if (watch.redirect !== null) arrived.resolve(null)
+    },
+    arrived: arrived.promise,
+  }
+
+  return watch
+}
+
 /** A component's `redirect()` before the headers went out: its 3xx, and the render stops. */
 async function redirectBeforeHeaders(reader: ReadableStreamDefaultReader<string>, to: StreamRedirect): Promise<Response> {
   await reader.cancel()
@@ -760,11 +787,8 @@ async function renderStreamResponse(
   // A component's `redirect()` (#5209): the first one the stream contained.
   // Before the headers go out it is answered with its 3xx, as in string mode;
   // after that with a client-side redirect (`clientRedirectTail`).
-  const thrown: { redirect: StreamRedirect | null } = { redirect: null }
-  const onFlowControl = (err: unknown): void => {
-    thrown.redirect ??= getRedirectInfo(err)
-  }
-  const options = streamRenderOptions({ shellPrefix: renderShell, interleave, onFlowControl }, signal, suspenseTimeoutMs, nonce)
+  const thrown = watchStreamRedirect()
+  const options = streamRenderOptions({ shellPrefix: renderShell, interleave, onFlowControl: thrown.take }, signal, suspenseTimeoutMs, nonce)
   const reader = renderToStream(app, options).getReader()
   const { first, answerStatus } = await readFirstChunk(reader, status)
   // The response has not started: the redirect is the answer.
@@ -802,12 +826,14 @@ async function renderStreamResponse(
         let done = false
         let next: typeof first | undefined = first
         while (!done) {
-          if (thrown.redirect !== null) return await leave(thrown.redirect)
-          const result = await (next ?? reader.read())
+          // A redirect wakes the loop at once: it never waits for the next
+          // chunk (a slow or never-settling Suspense sibling).
+          const result = await Promise.race([next ?? reader.read(), thrown.arrived])
           next = undefined
           if (cancelled) return
           // What rendered after the redirect stays out of the document.
           if (thrown.redirect !== null) return await leave(thrown.redirect)
+          if (result === null) continue
           done = result.done
           if (result.value) {
             if (islandPreloads && !sawIsland) sawIsland = hasIslandToHydrate(result.value)

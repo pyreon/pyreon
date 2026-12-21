@@ -121,4 +121,31 @@ describe('createHandler stream mode — a component redirect()', () => {
       expect(html).toContain('<script nonce="n0nce42">location.replace("/login")</script>')
     })
   })
+
+  describe('a redirect never waits for the next chunk', () => {
+    test('a late Suspense redirect next to a sibling that never settles: the redirect goes out at once, and the response ends', async () => {
+      const never = lazy(() => new Promise<{ default: ComponentFn }>(() => {}))
+      const Page = page(
+        () => h(Suspense, { fallback: h('p', null, 'loading a') }, h(later(to('/next')), null)),
+        () => h(Suspense, { fallback: h('p', null, 'loading b') }, h(never, null)),
+      )
+      const res = await createHandler({
+        App,
+        routes: [{ path: '/', component: Page }],
+        mode: 'stream',
+        suspenseTimeoutMs: Infinity,
+        clientEntry: '/entry-client.js',
+      })(new Request('http://localhost/'))
+      expect(res.status).toBe(200)
+      const started = Date.now()
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const timedOut = new Promise<string>((resolve) => {
+        timer = setTimeout(() => resolve('TIMED OUT'), 1000)
+      })
+      const html = await Promise.race([res.text(), timedOut]).finally(() => clearTimeout(timer))
+      expect(html).toContain('<script>location.replace("/next")</script>')
+      expect(html).not.toContain('/entry-client.js')
+      expect(Date.now() - started).toBeLessThan(500)
+    })
+  })
 })
