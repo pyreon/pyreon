@@ -229,8 +229,9 @@ describe('custom elements in real Chromium, compiled and through h() (#5216)', (
         }
       }
     }
-    for (const list of Object.values(ownWrites))
+    for (const list of Object.values(ownWrites)) {
       expect(list).toEqual(sequence.flatMap((x) => [x, x]))
+    }
   })
 
   it('an element upgraded after an object was written: the next write drops our own property and goes through the real one', () => {
