@@ -117,9 +117,11 @@ function guardNotFoundPageSpecs(): void {
     page.on('console', (m) => {
       if (m.type() === 'error') errors.push(m.text())
     })
+    // Document requests, not `framenavigated`: that also fires for the
+    // router's same-document `history.replaceState` on start.
     const loads: string[] = []
-    page.on('framenavigated', (f) => {
-      if (f === page.mainFrame()) loads.push(new URL(f.url()).pathname)
+    page.on('request', (r) => {
+      if (r.isNavigationRequest() && r.frame() === page.mainFrame()) loads.push(new URL(r.url()).pathname)
     })
     await page.goto('/gate-nav-probe')
     // A marker on window survives a client navigation, not a document load.
@@ -148,9 +150,11 @@ function guardNotFoundPageSpecs(): void {
   // #5114: a guard that denies only in the browser. The document load reaches
   // the server, whose guard lets it through: the server's real page stays.
   test("a guard that denies only in the browser: the server's page wins, no loop", async ({ page }) => {
+    // Document requests, not `framenavigated`: that also fires for the
+    // router's same-document `history.replaceState` on start.
     const loads: string[] = []
-    page.on('framenavigated', (f) => {
-      if (f === page.mainFrame()) loads.push(new URL(f.url()).pathname)
+    page.on('request', (r) => {
+      if (r.isNavigationRequest() && r.frame() === page.mainFrame()) loads.push(new URL(r.url()).pathname)
     })
     await page.goto('/gate-nav-probe')
     await page.getByTestId('nav-guard-not-found-client').click()
