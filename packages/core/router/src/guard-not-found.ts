@@ -7,7 +7,10 @@
  */
 import { isNotFoundError } from './not-found'
 import { resolveLoaderNotFound } from './match'
-import type { GuardNotFoundHost, GuardNotFoundPages, GuardStepOutcome, ResolvedRoute, RouteRecord } from './types'
+import type { GuardNotFoundHost, GuardNotFoundPages, GuardNotFoundPagesOptions, GuardStepOutcome, ResolvedRoute, RouteRecord } from './types'
+
+/** The host, with the app's `onDenial` (`GuardNotFoundPagesOptions`). */
+type PageHost = GuardNotFoundHost & GuardNotFoundPagesOptions
 
 /**
  * The path the not-found page for `to` is looked up for when the record at
@@ -18,7 +21,7 @@ import type { GuardNotFoundHost, GuardNotFoundPages, GuardStepOutcome, ResolvedR
  * chain runs only through layouts above it, else for `/`. So nothing of the
  * denier or below renders.
  */
-function notFoundAt(host: GuardNotFoundHost, to: ResolvedRoute, depth: number): string | null {
+function notFoundAt(host: PageHost, to: ResolvedRoute, depth: number): string | null {
   const above = to.matched.slice(0, depth)
   const paths = ['/']
   let parent = ''
@@ -44,7 +47,7 @@ function notFoundAt(host: GuardNotFoundHost, to: ResolvedRoute, depth: number): 
  * outcome carries the step (`pos`) in the denied route's own numbering.
  */
 async function approve(
-  host: GuardNotFoundHost,
+  host: PageHost,
   to: ResolvedRoute,
   page: ResolvedRoute,
   from: ResolvedRoute,
@@ -72,12 +75,15 @@ async function approve(
  * (`GuardStepOutcome`'s `threw`). The not-found page above the record that
  * denied (`notFoundAt`), once ITS guards approve: the `beforeEnter` of its
  * layouts that has not run yet, then the global guards still to run, each
- * called with the page as `to`. A cancel or redirect wins; another
- * `notFound()` moves the denier up. A `threw` outcome when there is no page
- * (or the step cannot have one, a `beforeLeave`).
+ * called with the page as `to`. A redirect wins; another `notFound()` moves
+ * the denier up. Anything else they end with (a cancel, a thrown error)
+ * refuses the page, so the denial stays bare: the `threw` outcome of the
+ * last `notFound()`, as when there is no page (or the step cannot have one,
+ * a `beforeLeave`). `onDenial` runs at each denial a page is looked up for,
+ * before that page's guards.
  */
 async function guardNotFoundPage(
-  host: GuardNotFoundHost,
+  host: PageHost,
   to: ResolvedRoute,
   from: ResolvedRoute,
   error: unknown,
@@ -96,8 +102,16 @@ async function guardNotFoundPage(
     const page = resolveLoaderNotFound(to, host.routes, { path: to.path, at })
     page._href = to._href
     page._middlewareData = to._middlewareData
+    host.onDenial?.()
     const outcome = await approve(host, to, page, from, done)
-    if (outcome.action !== 'threw') return outcome.action === 'continue' ? page : outcome
+    if (outcome.action === 'continue') return page
+    if (outcome.action === 'redirect') return outcome
+    if (outcome.action === 'cancel' || !isNotFoundError(outcome.error)) {
+      if (process.env.NODE_ENV !== 'production' && outcome.action === 'threw') {
+        console.warn(`[Pyreon] A guard of the not-found page for "${to.path}" threw, so the guard's notFound() is answered without a page. Fix the guard, or let it return false.`, outcome.error)
+      }
+      break
+    }
     error = outcome.error
     pos = outcome.pos
     if (pos !== undefined && pos >= n) done.next = pos - n + 1
@@ -110,12 +124,17 @@ async function guardNotFoundPage(
  * The router's `guardNotFound` option: a guard's or route middleware's
  * `notFound()` renders the app's not-found page inside the layouts above the
  * record that denied (#5114), once that page's own guards approve it.
- * `@pyreon/server` and zero pass it to their server and browser routers (not
- * to SSG's: a guard-denied path is not prerendered).
+ * `@pyreon/server` and zero pass it to their server routers (with an
+ * `onDenial` that resets the request's stores), and `lazyGuardNotFoundPages`
+ * to their browser routers; SSG passes neither (a guard-denied path is not
+ * prerendered).
  *
  * @example
  * const router = createRouter({ routes, guardNotFound: guardNotFoundPages() })
  */
-export function guardNotFoundPages(): GuardNotFoundPages {
-  return guardNotFoundPage
+export function guardNotFoundPages(options?: GuardNotFoundPagesOptions): GuardNotFoundPages {
+  const onDenial = options?.onDenial
+  if (onDenial === undefined) return guardNotFoundPage
+
+  return (host, to, from, error, pos) => guardNotFoundPage({ ...host, onDenial }, to, from, error, pos)
 }

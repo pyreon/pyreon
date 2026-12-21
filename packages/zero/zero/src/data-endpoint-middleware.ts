@@ -43,11 +43,12 @@
  * page) `{ document: true }`.
  */
 import type { RouteRecord, ServerLoadersResult } from '@pyreon/router'
-import { createRouter, guardNotFoundPages, runServerLoaders, stringifyLoaderData } from '@pyreon/router'
+import { createRouter, runServerLoaders, stringifyLoaderData } from '@pyreon/router'
+import { guardNotFoundPages } from '@pyreon/router/guard-not-found'
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { provideRequestLocals } from '@pyreon/server'
 import { _logSafe, _withRequestCookies } from '@pyreon/server/internal'
-import { _isSharedCacheHeader } from '@pyreon/runtime-server/internal'
+import { _isSharedCacheHeader, _resetRequestRegistries } from '@pyreon/runtime-server/internal'
 import { runWithRequestContext } from '@pyreon/runtime-server'
 import { _linkVisitorRequest } from './visitor-request'
 
@@ -408,8 +409,14 @@ async function answerDataRequest(routes: RouteRecord[], ctx: MiddlewareContext):
   return runWithRequestContext(async () => {
     // Created inside the render frame, never the handler's (#5012).
     // `guardNotFound`: as the page render, a guard's `notFound()` answers the
-    // data of the not-found page above it (#5114).
-    const router = createRouter({ routes, mode: 'history', url: path, guardNotFound: guardNotFoundPages() })
+    // data of the not-found page above it (#5114), with the request's stores
+    // started over at the denial.
+    const router = createRouter({
+      routes,
+      mode: 'history',
+      url: path,
+      guardNotFound: guardNotFoundPages({ onDenial: _resetRequestRegistries }),
+    })
     provideRequestLocals(ctx.locals)
     /**
      * A failure: logged (constant format string; the path is request text),

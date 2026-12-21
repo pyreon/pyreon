@@ -12,6 +12,7 @@ import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
 import { notFound, RouterView } from '@pyreon/router'
+import { guardNotFoundPages } from '@pyreon/router/guard-not-found'
 import { renderPage } from '@pyreon/server'
 import { runWithRequestContext } from '@pyreon/runtime-server'
 import { readFileSync } from 'node:fs'
@@ -32,7 +33,7 @@ const routes: RouteRecord[] = [
 
 function render(guardNotFound: boolean) {
   return runWithRequestContext(() => {
-    const { App, router } = createApp({ routes, routerMode: 'history', url: '/admin', ...(guardNotFound ? { guardNotFound } : {}) })
+    const { App, router } = createApp({ routes, routerMode: 'history', url: '/admin', ...(guardNotFound ? { guardNotFound: guardNotFoundPages() } : {}) })
 
     return renderPage(App, router, '/admin')
   })

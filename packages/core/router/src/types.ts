@@ -166,6 +166,18 @@ export type GuardNotFoundPages = (
   pos: number | undefined,
 ) => Promise<ResolvedRoute | Exclude<GuardStepOutcome, { action: 'continue' }>>
 
+/** `guardNotFoundPages(options)`. */
+export interface GuardNotFoundPagesOptions {
+  /**
+   * Runs at a guard's `notFound()` that has a not-found page, before that
+   * page's own guards, its loaders and its render. A server resets the
+   * request's state there (`@pyreon/server` resets the request's store
+   * registries), so what the denying guard or the middleware before it wrote
+   * never reaches the page or the state it sends to the browser.
+   */
+  readonly onDenial?: (() => void) | undefined
+}
+
 /** See `RouterInstance._guardNotFound`. */
 export interface GuardNotFoundState {
   readonly path: string

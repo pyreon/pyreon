@@ -1,7 +1,7 @@
 import type { ComponentFn } from '@pyreon/core'
 import { h, isServer } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
-import { hydrateLoaderData, RouterProvider } from '@pyreon/router'
+import { hydrateLoaderData, lazyGuardNotFoundPages, RouterProvider } from '@pyreon/router'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { type CreateAppOptions, createApp } from './app'
 import { type IslandsOnlyOptions, isIslandsOnlyPage, startIslandsOnlyPage } from './client-marker'
@@ -149,8 +149,10 @@ export function startClient(options: StartClientOptions) {
     ...(base ? { base } : {}),
     trailingSlash: options.trailingSlash,
     ...(options.onError ? { onError: options.onError } : {}),
-    // A guard's `notFound()` renders the not-found page in place (#5114).
-    guardNotFound: true,
+    // A guard's `notFound()` renders the not-found page in place (#5114). Its
+    // page selection loads on the first denial in the browser: hydrating a
+    // page the server rendered needs none of it.
+    guardNotFound: lazyGuardNotFoundPages(() => import('@pyreon/router/guard-not-found')),
   })
 
   // A client-side navigation to an islands-only route becomes a full page

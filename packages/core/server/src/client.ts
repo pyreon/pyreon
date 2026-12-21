@@ -30,7 +30,7 @@ import { h } from '@pyreon/core'
 import { _IslandIds } from '@pyreon/core/internal'
 import {
   createRouter,
-  guardNotFoundPages,
+  lazyGuardNotFoundPages,
   hydrateLoaderData,
   type NavigationGuard,
   type RouteRecord,
@@ -211,7 +211,13 @@ export function startClient(options: StartClientOptions): () => void {
 
   // Create client-side router (history mode to match SSR)
   // A guard's `notFound()` renders the not-found page in place (#5114).
-  const router = createRouter({ routes, mode: 'history', guardNotFound: guardNotFoundPages() })
+  // Its page selection loads on the first denial in the browser: hydrating a
+  // page the server rendered needs none of it.
+  const router = createRouter({
+    routes,
+    mode: 'history',
+    guardNotFound: lazyGuardNotFoundPages(() => import('@pyreon/router/guard-not-found')),
+  })
   if (islandsOnly) router.beforeEach(islandsOnly.guard)
 
   // Hydrate loader data from SSR (avoids re-fetching on initial render). Only

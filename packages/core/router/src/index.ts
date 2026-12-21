@@ -144,11 +144,12 @@ export type {
 export { lazy, lazyValidateSearch } from './types'
 export { serverData } from './server-data'
 // A guard's notFound() page (#5114), a value so only apps that pass it bundle it
-export { guardNotFoundPages } from './guard-not-found'
+export { lazyGuardNotFoundPages } from './guard-not-found-lazy'
+export type { GuardNotFoundModule } from './guard-not-found-lazy'
 export type { LoaderKeys } from './query-read-keys'
 export { queryReadKeys } from './query-read-keys'
 export type { ServerData } from './server-data'
-export type { GuardNotFoundPages, SearchValidator } from './types'
+export type { GuardNotFoundPages, GuardNotFoundPagesOptions, SearchValidator } from './types'
 // Per-tab back stacks (a function, so the tab engine is bundled only when used)
 export type { RouterTabs } from './tabs'
 export { routerTabs } from './tabs'

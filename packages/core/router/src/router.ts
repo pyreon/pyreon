@@ -2398,6 +2398,8 @@ export function createRouter<TNames extends string = string>(
       // denied, rendered in place once its guards approve (#5114).
       if (gate.action === 'threw' && opts.guardNotFound && gen === _navGen) {
         gate = await opts.guardNotFound(pageHost(gen), to, from, gate.error, gate.pos)
+        // A navigation that started while the page (or its chunk) loaded wins.
+        if (gen !== _navGen) return 'superseded'
       }
       if ('action' in gate && gate.action !== 'continue') {
         if (gate.action === 'threw' && gen === _navGen) return stepThrew(gate.error, path, coldStart, replace, redirectDepth)

@@ -2,6 +2,7 @@
 '@pyreon/router': minor
 '@pyreon/zero': minor
 '@pyreon/server': minor
+'@pyreon/runtime-server': minor
 ---
 
 A guard or route middleware that throws `notFound()` now renders the app's not-found page instead of a bare 404 (#5114).
@@ -13,13 +14,13 @@ Before the page shows, its own guards run, each with the not-found route as `to`
 - the `beforeEnter` of its layouts that had not run yet (route middleware denies before any `beforeEnter` runs);
 - the global guards still to run.
 
-A cancel or a redirect wins, and another `notFound()` moves the denier up. Nothing of the denied route or below renders, none of its loaders runs, and none of its meta applies. The loaders of the layouts above it do run.
+A redirect wins, and another `notFound()` moves the denier up. Anything else they end with (a cancel, a thrown error, sync or async) refuses the page: the denial stays bare, the server's 404 with `private, no-store` and a cancelled navigation in the browser. Nothing of the denied route or below renders, none of its loaders runs, and none of its meta applies. The loaders of the layouts above it do run.
 
-- **Who passes it:** It takes the router option `guardNotFound: guardNotFoundPages()`. `@pyreon/server` (`createHandler`, `startClient`) and zero (server render, dev server, data endpoint, browser client) pass it for you; a hand-built SPA or SSR setup passes it to `createRouter` itself, on the server and in the browser. Without it a guard's `notFound()` keeps the earlier behaviour: a bare 404 on the server and a cancelled navigation in the browser, never a blank page (a browser router without it still hydrates a page the server sent). The selection is a separate value, so an app that does not pass it does not bundle it.
+- **Who passes it:** It takes the router option `guardNotFound`. On a server, `guardNotFoundPages()` from the new subpath `@pyreon/router/guard-not-found`. In a browser, `lazyGuardNotFoundPages(() => import('@pyreon/router/guard-not-found'))`, which loads the page selection on the first denial that happens in the browser; hydrating a page the server rendered does not load it. `@pyreon/server` (`createHandler`, and `startClient` lazily) and zero (server render, dev server, data endpoint, and its browser client lazily) pass them for you. A hand-built SPA or SSR setup passes them to `createRouter` itself. Without the option a guard's `notFound()` keeps the earlier behaviour: a bare 404 on the server and a cancelled navigation in the browser, never a blank page (a browser router without it still hydrates a page the server sent). A chunk that cannot load cancels the navigation as without the option, with a warning in development.
 - **In the browser** a client navigation renders the page in place: the URL moves as on any navigation, with no document load, in every router mode. The first navigation of a client-rendered app does the same.
 - **On the server:**
   - The page answers status 404 with `Cache-Control: private, no-store`.
-  - It sends no store state, because what the denying guard wrote to a store cannot be told apart from what the layouts above wrote.
+  - At the denial the request's stores start over (`guardNotFoundPages({ onDenial })`; `@pyreon/runtime-server/internal` gains `_resetRequestRegistries`), before the page's guards, loaders and render. What the denying guard or the middleware before it wrote never reaches the page, and the page sends the store state its own chain wrote, as any page does.
   - The loader-data blob carries the path the page was looked up for, and a hydrating browser resolves it with the same resolver.
 - **SSG** does not pass the value: a guard-denied path is still not prerendered.
 - **The data endpoint** answers 404 with the page the server chose (`at`) and that page's server-loader data (`runServerLoaders` returns `{ kind: 'data', data, at }`). A browser uses it only when its own guards chose the same page. When only the server's guard denies, the client navigation is still cancelled.
@@ -33,4 +34,4 @@ These keep the bare 404 (`private, no-store`) on the server and the cancelled na
 
 Workaround: put the `notFoundComponent` on a layout above the guarded one. For a global guard, deny with a `beforeEnter` on the guarded layout instead.
 
-Upgrade: manual — an app that relied on a guard's `notFound()` showing nothing of the app now shows its `_404` page inside the layouts above the guard. A client that read the data endpoint's 404 body directly can now get `at` and `data` in it. `runServerLoaders` can now return `at` on its `data` result.
+Upgrade: manual — zero's `createApp({ guardNotFound })` takes the router value instead of `true`. An app that relied on a guard's `notFound()` showing nothing of the app now shows its `_404` page inside the layouts above the guard. A client that read the data endpoint's 404 body directly can now get `at` and `data` in it. `runServerLoaders` can now return `at` on its `data` result. The server HTML and the client JS must come from the same router version: HTML from this version hydrated by an older router's client renders blank.

@@ -30,7 +30,6 @@ import { HeadContext } from '@pyreon/head/context'
 import {
   createRouter,
   getRedirectInfo,
-  guardNotFoundPages,
   isNotFoundError,
   preloadRoute,
   safeRedirectLocation,
@@ -38,6 +37,7 @@ import {
   RouterProvider,
   serializeLoaderData,
 } from '@pyreon/router'
+import { guardNotFoundPages } from '@pyreon/router/guard-not-found'
 import { createStreamHead } from '@pyreon/head/ssr'
 import { type RenderToStreamOptions, renderToStream, runWithRequestContext } from '@pyreon/runtime-server'
 import {
@@ -45,6 +45,7 @@ import {
   _onRequestCaughtError,
   _renderPosition,
   _requestReportedError,
+  _resetRequestRegistries,
   _withHandlerScope,
 } from '@pyreon/runtime-server/internal'
 import {
@@ -404,14 +405,17 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
     // so the router rendered a route whose guards `preloadRoute` never ran).
     // `guardNotFound`: a guard's `notFound()` renders the app's not-found page
     // above the record that denied (#5114). A guard decided that page for
-    // this visitor, so, like the bare 404, no shared cache stores it.
+    // this visitor, so, like the bare 404, no shared cache stores it. At the
+    // denial the request's stores start over (`onDenial`), so what the denying
+    // guard or the middleware before it wrote never reaches the page, and the
+    // page's own chain (approved) sends its state as any page does.
     let made: object | undefined
     const newRouter = () =>
       (made = createRouter({
         routes,
         mode: 'history',
         url: base ? base + appPath : appPath,
-        guardNotFound: guardNotFoundPages(),
+        guardNotFound: guardNotFoundPages({ onDenial: _resetRequestRegistries }),
         ...(base ? { base } : {}),
       }))
     const privateIfGuardPage = (): void => {

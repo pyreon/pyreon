@@ -258,13 +258,22 @@ loader: async ({ params }) => {
 
 Pair with `<NotFoundBoundary fallback={<NotFoundPage />}>...</NotFoundBoundary>` at your layout root.
 
-A guard or route middleware that throws `notFound()` renders the app's not-found page inside the layouts above the record that denied (#5114), once that page's own guards approve it. This takes the value `guardNotFoundPages()`:
+A guard or route middleware that throws `notFound()` renders the app's not-found page inside the layouts above the record that denied (#5114), once that page's own guards approve it. A cancel or a thrown error from those guards refuses the page and leaves the bare denial. This takes a value: `guardNotFoundPages()` on a server, `lazyGuardNotFoundPages()` in a browser, which loads the page selection on the first denial in the browser:
 
 ```ts
-const router = createRouter({ routes, mode: 'history', guardNotFound: guardNotFoundPages() })
+// server
+import { guardNotFoundPages } from '@pyreon/router/guard-not-found'
+const router = createRouter({ routes, url, mode: 'history', guardNotFound: guardNotFoundPages({ onDenial: resetRequestState }) })
+
+// browser
+const router = createRouter({
+  routes,
+  mode: 'history',
+  guardNotFound: lazyGuardNotFoundPages(() => import('@pyreon/router/guard-not-found')),
+})
 ```
 
-`@pyreon/server` (`createHandler`, `startClient`) and zero pass it for you. A hand-built SPA or SSR setup passes it itself, on the server and in the browser. Without it, a guard's `notFound()` keeps the earlier behaviour: a bare 404 on the server and a cancelled navigation in the browser, never a blank page. An app that does not pass it does not bundle the page selection.
+`@pyreon/server` (`createHandler`, `startClient`) and zero pass them for you, and their servers start the request's stores over at the denial (`onDenial`), so the denying guard's writes never reach the page. A hand-built SPA or SSR setup passes them itself. Without the option a guard's `notFound()` keeps the earlier behaviour: a bare 404 on the server and a cancelled navigation in the browser, never a blank page. An app that does not pass them does not bundle the page selection, and a browser bundle carries only the small lazy wrapper. The server HTML and the client JS must come from the same router version: HTML from this version hydrated by an older router's client renders blank.
 
 ### Redirect-target security
 

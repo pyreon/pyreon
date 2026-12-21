@@ -698,6 +698,12 @@ function releaseRequest(req: RequestCtx): void {
   } catch (err) {
     console.error('[Pyreon SSR] An effect cleanup threw while a request ended:', err)
   }
+  disposeRegistries(req)
+  frameEnded(req.mark)
+}
+
+/** Hand each of the request's registries to its package's disposer (`REGISTRY_DISPOSERS`). */
+function disposeRegistries(req: RequestCtx): void {
   for (const [name, map] of req.registries) {
     const key = REGISTRY_DISPOSERS[name]
     const dispose =
@@ -713,7 +719,21 @@ function releaseRequest(req: RequestCtx): void {
       console.error(`[Pyreon SSR] Disposing the request registry (${key}) threw:`, err)
     }
   }
-  frameEnded(req.mark)
+}
+
+/**
+ * @internal Start the active request's registries over: each is disposed as
+ * at the request's end, and the next access creates a fresh one, so a store
+ * runs its setup again. `@pyreon/server` calls it at a guard's `notFound()`
+ * that renders a not-found page (#5114): what the denying guard, or the
+ * middleware before it, wrote never reaches the page or the state it sends.
+ * Outside a request it does nothing.
+ */
+export function _resetRequestRegistries(): void {
+  const req = _contextAls.getStore()
+  if (req === undefined) return
+  disposeRegistries(req)
+  req.registries.clear()
 }
 
 // ─── Per-request registry isolation ──────────────────────────────────────────

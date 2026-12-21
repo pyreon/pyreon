@@ -76,11 +76,13 @@ describe("createHandler: a guard's notFound() page (#5114)", () => {
   }
 })
 
-// What the denying guard (or anything below the denier) wrote to a store must
-// not reach the page: it cannot be told from what the layouts above wrote, so
-// a guard's not-found page sends no store state at all (MF3). FAKE registry
-// entries, as `stream-transfer.test.ts`.
-describe("a guard's not-found page sends no store state", () => {
+// What the denying guard (or the middleware before it) wrote to a store must
+// not reach the page. The request's stores start over at the denial
+// (`onDenial`), before the page's guards, loaders and render, so the page
+// sends the state its own approved chain wrote, as any page does. FAKE
+// registry entries, as `stream-transfer.test.ts`; real stores, and the
+// hydration in Chromium, are `@pyreon/store`'s `guard-page-store` tests.
+describe("a guard's not-found page: the request's stores start over at the denial", () => {
   const SSR = Symbol.for('pyreon.ssr')
   const put = (id: string, state: Record<string, unknown>): void => {
     const resolve = (globalThis as { __PYREON_REQUEST_REGISTRY__?: (n: string) => Map<string, unknown> | undefined })
@@ -109,15 +111,65 @@ describe("a guard's not-found page sends no store state", () => {
   const App: ComponentFn = () => h(RouterView, null)
 
   for (const mode of ['string', 'stream'] as const) {
-    test(`${mode}: the page renders, no transfer script, no store state`, async () => {
+    test(`${mode}: the denying guard's writes are gone; the layout's go out with the page`, async () => {
       const html = await (await createHandler({ App, routes, mode })(new Request('http://localhost/p/7'))).text()
       expect(html).toContain('NF')
       expect(html).not.toContain('PROJECT-SECRET')
-      expect(html).not.toContain('LAYOUT-STATE')
-      expect(html).not.toContain('__PYREON_TRANSFER__')
-      // An approved page still sends it (the rule is about the guard's page only).
-      const open = await (await createHandler({ App, routes, mode })(new Request('http://localhost/open'))).text()
-      expect(open).toContain('LAYOUT-STATE')
+      expect(html).toContain('__PYREON_TRANSFER__')
+      expect(html).toContain('LAYOUT-STATE')
     })
+  }
+})
+
+// The not-found page's OWN guards refuse it (a cancel, a thrown error, sync or
+// async; here a layout's `beforeEnter`, the global guards are in the router's
+// tests): the denial stays bare, the same 404 as a router without the option,
+// never a blank 200.
+describe("the not-found page's own guards refuse it: the denier's bare 404", () => {
+  const sleep = (): Promise<void> => new Promise((r) => setTimeout(r, 1))
+  const refusals: Record<string, () => boolean | Promise<boolean>> = {
+    'returns false': () => false,
+    'resolves false': async () => (await sleep(), false),
+    'throws an Error': () => {
+      throw new Error('guard failed')
+    },
+    'rejects with an Error': async () => {
+      await sleep()
+      throw new Error('guard failed')
+    },
+  }
+  const App: ComponentFn = () => h(RouterView, null)
+  /** `/app` (its not-found page, guarded by `refuse`) > `p/:id`, whose middleware denies. */
+  const appRoutes = (refuse: () => boolean | Promise<boolean>) => [
+    {
+      path: '/app',
+      component: () => h('section', { id: 'app-layout' }, h(RouterView, null)),
+      notFoundComponent: () => h('p', null, 'APP-NF'),
+      beforeEnter: refuse,
+      children: [
+        {
+          path: 'p/:id',
+          component: () => h('p', null, 'project'),
+          middleware: () => {
+            throw notFound()
+          },
+        },
+      ],
+    },
+  ]
+
+  for (const [what, refuse] of Object.entries(refusals)) {
+    for (const mode of ['string', 'stream'] as const) {
+      test(`its layout's beforeEnter ${what} (${mode}): 404, bare, private`, async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        const res = await createHandler({ App, routes: appRoutes(refuse), mode })(new Request('http://localhost/app/p/1'))
+        expect(res.status).toBe(404)
+        expect(res.headers.get('Cache-Control')).toBe('private, no-store')
+        const body = await res.text()
+        expect(body).not.toContain('APP-NF')
+        expect(body).not.toContain('app-layout')
+        warn.mockRestore()
+      })
+    }
   }
 })

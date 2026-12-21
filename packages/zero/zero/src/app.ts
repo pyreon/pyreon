@@ -2,7 +2,7 @@ import type { ComponentFn, Props } from '@pyreon/core'
 import { Fragment, h } from '@pyreon/core'
 import { HeadProvider } from '@pyreon/head'
 import type { LinkConfig, RouteRecord, RouterOptions } from '@pyreon/router'
-import { createRouter, guardNotFoundPages, queryReadKeys, RouterView } from '@pyreon/router'
+import { createRouter, queryReadKeys, RouterView } from '@pyreon/router'
 
 // ─── App assembly ────────────────────────────────────────────────────────────
 
@@ -62,12 +62,15 @@ export interface CreateAppOptions {
   onError?: RouterOptions['onError'] | undefined
 
   /**
-   * `true`: `createRouter({ guardNotFound: guardNotFoundPages() })`, so a
-   * guard's `notFound()` renders the app's not-found page above the record
-   * that denied (#5114). zero's dev server and its browser client pass it;
-   * SSG does not (a guard-denied path is not prerendered).
+   * Forwarded to `createRouter({ guardNotFound })`, so a guard's `notFound()`
+   * renders the app's not-found page above the record that denied (#5114).
+   * A value, so the page selection is bundled only where it is passed:
+   * zero's browser client passes `lazyGuardNotFoundPages(...)` (loaded on the
+   * first denial in the browser), its dev server
+   * `guardNotFoundPages({ onDenial })`; SSG passes nothing (a guard-denied
+   * path is not prerendered).
    */
-  guardNotFound?: boolean | undefined
+  guardNotFound?: RouterOptions['guardNotFound'] | undefined
 }
 
 /**
@@ -143,7 +146,7 @@ export function createApp(options: CreateAppOptions) {
     ...(options.links ? { links: options.links } : {}),
     ...(options.trailingSlash ? { trailingSlash: options.trailingSlash } : {}),
     onError: options.onError ?? reportNavigationError,
-    ...(options.guardNotFound ? { guardNotFound: guardNotFoundPages() } : {}),
+    ...(options.guardNotFound ? { guardNotFound: options.guardNotFound } : {}),
     // Loader results keyed on the query parameters each loader reads (#5089).
     // With loaders compiled out (`__PYREON_ROUTER_LOADERS__` false) this
     // folds away and the tracking is not bundled.

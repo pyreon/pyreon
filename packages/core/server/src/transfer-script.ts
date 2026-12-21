@@ -54,19 +54,14 @@ const TRANSFER_REGISTRIES: ReadonlyArray<readonly [key: string, resolver: string
 
 /**
  * Whether the page's store state may be sent: its route chain was approved
- * (the condition under which `serializeLoaderData` writes loader data) and
- * it is not a guard's not-found page (#5114). A chain a guard refused
- * rendered nothing of the page, so what its guards and middleware wrote is
- * never sent. A guard's not-found page renders the layouts above the guard
- * that denied, but what the denying guard (or the middleware below it) wrote
- * cannot be told apart from what those layouts wrote, so that page sends no
- * store state at all: its stores start from their initial state in the
- * browser.
+ * (the condition under which `serializeLoaderData` writes loader data). A
+ * chain a guard refused rendered nothing of the page, so what its guards and
+ * middleware wrote is never sent. A guard's not-found page (#5114) is an
+ * approved chain of its own: the request's stores started over at the denial
+ * (`onDenial` in `handler.ts`), so what they hold is what that chain wrote.
  */
 export function routeChainApproved(router: object): boolean {
-  const r = router as { _initialGate?: () => boolean; _guardNotFound?: unknown }
-
-  return r._initialGate?.() !== true && r._guardNotFound === undefined
+  return (router as { _initialGate?: () => boolean })._initialGate?.() !== true
 }
 
 interface RegistryHost {

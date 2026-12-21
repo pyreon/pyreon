@@ -30,6 +30,11 @@
       "import": "./lib/index.js",
       "types": "./lib/types/index.d.ts"
     },
+    "./guard-not-found": {
+      "bun": "./src/guard-not-found.ts",
+      "import": "./lib/guard-not-found.js",
+      "types": "./lib/types/guard-not-found.d.ts"
+    },
     "./native-plugin": {
       "bun": "./src/native-plugin.ts",
       "import": "./lib/native-plugin.js",
