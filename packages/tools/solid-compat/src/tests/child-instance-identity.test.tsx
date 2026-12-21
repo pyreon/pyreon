@@ -10,7 +10,7 @@
  */
 import type { Props, VNode } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
-import { createEffect, createSignal, onCleanup, onMount } from '../index'
+import { createEffect, createSignal, ErrorBoundary, onCleanup, onMount, Show } from '../index'
 import { jsx } from '../jsx-runtime'
 
 const tick = () => new Promise<void>((r) => setTimeout(r, 10))
@@ -363,5 +363,100 @@ describe('solid-compat child instance identity', () => {
     setSource(1)
     await tick()
     expect(seen).toEqual([0, 1])
+  })
+
+  // A child the parent created (called `jsx()` for) but never mounted holds no
+  // claim: the mount it replaced is removed, and its cleanup runs once.
+  it('a child hidden by <Show> is cleaned up once; unmounting afterwards runs nothing more', async () => {
+    const root = container()
+    let cleanups = 0
+    let hide!: () => void
+    function Child() {
+      onCleanup(() => {
+        cleanups++
+      })
+
+      return jsx('i', { children: 'c' })
+    }
+    function Parent() {
+      const [s, setS] = createSignal(0)
+      hide = () => setS(9)
+
+      return jsx(Show, { when: s() !== 9, children: jsx(Child, {}) })
+    }
+    const dispose = mount(jsx(Parent, {}), root)
+    await tick()
+    hide()
+    await tick()
+    expect(root.textContent).toBe('')
+    dispose()
+    await tick()
+    expect(cleanups).toBe(1)
+  })
+
+  it('tabs: the tab switched away from and the last one shown are each cleaned up once', async () => {
+    const root = container()
+    const log: string[] = []
+    let select!: (i: number) => void
+    function A() {
+      onCleanup(() => log.push('A'))
+      return jsx('i', { children: 'a' })
+    }
+    function B() {
+      onCleanup(() => log.push('B'))
+      return jsx('i', { children: 'b' })
+    }
+    function Tabs() {
+      const [i, setI] = createSignal(0)
+      select = setI
+      const panes = [jsx(A, {}), jsx(B, {})]
+
+      return jsx('div', { children: panes[i()] })
+    }
+    const dispose = mount(jsx(Tabs, {}), root)
+    await tick()
+    select(1)
+    await tick()
+    expect(root.textContent).toBe('b')
+    expect(log).toEqual(['A'])
+    dispose()
+    await tick()
+    expect(log).toEqual(['A', 'B'])
+  })
+
+  it('a parent re-render that throws after creating the child: unmounting still cleans the child up once', async () => {
+    const root = container()
+    let cleanups = 0
+    let explode!: () => void
+    function Child() {
+      onCleanup(() => {
+        cleanups++
+      })
+
+      return jsx('i', { children: 'c' })
+    }
+    function Parent() {
+      const [boom, setBoom] = createSignal(false)
+      explode = () => setBoom(true)
+      const child = jsx(Child, {})
+      if (boom()) throw new Error('boom')
+
+      return jsx('div', { children: child })
+    }
+    const dispose = mount(
+      jsx(ErrorBoundary, {
+        fallback: () => jsx('b', { children: 'error' }),
+        children: jsx(Parent, {}),
+      }),
+      root,
+    )
+    await tick()
+    explode()
+    await tick()
+    // The re-render threw; the mounted child is the first render's, still live.
+    expect(cleanups).toBe(0)
+    dispose()
+    await tick()
+    expect(cleanups).toBe(1)
   })
 })

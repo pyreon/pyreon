@@ -158,7 +158,7 @@ interface ChildInstance {
   type: Function
   /** The JSX key it was created with; a different key never reuses it. */
   key: string | number | null
-  /** How many parent renders have claimed this instance; see the wrapper's `onUnmount`. */
+  /** How many mounts have claimed this instance; see the wrapper's `onUnmount`. */
   claims: number
 }
 
@@ -203,6 +203,13 @@ function wrapCompatComponent(solidComponent: Function): ComponentFn {
       | ChildInstance
       | undefined
 
+    // An instance removed before this mount reached it (the removal check runs
+    // after the rebuild) starts over in place, so the parent's slot stays live.
+    if (existing?.ctx.unmounted) {
+      const fresh = createChildInstance(existing.type, existing.key)
+      existing.ctx = fresh.ctx
+      existing.version = fresh.version
+    }
     const ctx: RenderContext = existing?.ctx ?? {
       hooks: [],
       scheduleRerender: () => {
@@ -214,12 +221,10 @@ function wrapCompatComponent(solidComponent: Function): ComponentFn {
       unmountCallbacks: [],
     }
 
-    // A reused instance is live (a removed one is never reused; see
-    // `resolveChildInstance`). Its unmount callbacks are kept: a parent
-    // re-render does not run them (see `onUnmount` below).
-    // The claim count at this mount. A later parent render that keeps this
-    // instance claims it again before this mount's DOM is torn down.
-    const claimsAtMount = existing?.claims
+    // A reused instance keeps its unmount callbacks: a parent re-render does
+    // not run them (see `onUnmount` below). This mount claims it; the teardown
+    // of an earlier mount reads the count.
+    const claimsAtMount = existing ? ++existing.claims : 0
 
     const version = existing?.version ?? signal(0)
 
@@ -240,11 +245,13 @@ function wrapCompatComponent(solidComponent: Function): ComponentFn {
     // the subtree), and the cleanups must not run then: running them ran a
     // cleanup for every rebuild while `onMount` runs once, and a cleanup that
     // wrote the parent's state re-rendered the parent, which ran it again, an
-    // endless loop (#5260). A kept instance is claimed again by the render
-    // that keeps it: its parent's render claims it before this teardown; a
-    // deeper one (inside a kept HOC) is claimed when its parent's body runs,
-    // within the same synchronous rebuild. So an unclaimed instance is checked
-    // again after the rebuild, and removed only if nothing claimed it.
+    // endless loop (#5260). A kept instance is claimed by its NEXT MOUNT,
+    // which runs within the same synchronous rebuild, usually after this
+    // teardown. So the teardown checks again after the rebuild, and removes
+    // the instance only if no newer mount claimed it. Claiming at mount, not
+    // when the parent calls `jsx()`, matters: an instance the parent created
+    // but never mounted (a hidden `<Show>` child, an unselected tab, a render
+    // that threw) holds no claim, so the mount it replaced is removed.
     const remove = () => {
       ctx.unmounted = true
       const callbacks = ctx.unmountCallbacks
@@ -349,10 +356,7 @@ function resolveChildInstance(
   const idx = _hookIndex++
   const existing = parentCtx.hooks[idx] as ChildInstance | null | undefined
   if (existing != null && !existing.ctx.unmounted && existing.key === key) {
-    if (existing.type === type) {
-      existing.claims++
-      return existing
-    }
+    if (existing.type === type) return existing
     // A new function with the same source: a component defined inside the
     // parent's body, or a HOC applied during render, is a new function on
     // every parent render. Same source means the same hook layout, so the slot
@@ -362,7 +366,6 @@ function resolveChildInstance(
     // components at one position, as before this check existed.
     if (typeof existing.type === 'function' && existing.type.toString() === type.toString()) {
       existing.type = type
-      existing.claims++
       return existing
     }
   }

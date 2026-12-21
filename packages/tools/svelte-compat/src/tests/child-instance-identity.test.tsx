@@ -9,7 +9,8 @@
  * same component with a different key, must start fresh, and the instance it
  * replaces must be destroyed (its `onDestroy` runs once).
  */
-import type { Props, VNode } from '@pyreon/core'
+import type { ComponentFn, Props, VNode } from '@pyreon/core'
+import { ErrorBoundary, Show } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import { onDestroy, onMount, writable } from '../index'
 import { jsx } from '../jsx-runtime'
@@ -380,5 +381,106 @@ describe('svelte-compat child instance identity', () => {
     value.set('b')
     await tick()
     expect(root.textContent).toBe('1b')
+  })
+
+  // A child the parent created (called `jsx()` for) but never mounted holds no
+  // claim: the mount it replaced is removed, and its onDestroy runs once.
+  it('a child hidden by <Show> is destroyed once; unmounting afterwards runs nothing more', async () => {
+    const root = container()
+    let destroyed = 0
+    const sStore = writable(0)
+    function Child() {
+      onDestroy(() => {
+        destroyed++
+      })
+
+      return jsx('i', { children: 'c' })
+    }
+    function Parent() {
+      let s = 0
+      sStore.subscribe((v) => {
+        s = v
+      })
+
+      return jsx(Show as unknown as ComponentFn, { when: s !== 9, children: jsx(Child, {}) })
+    }
+    const dispose = mount(jsx(Parent, {}), root)
+    await tick()
+    sStore.set(9)
+    await tick()
+    expect(root.textContent).toBe('')
+    dispose()
+    await tick()
+    expect(destroyed).toBe(1)
+  })
+
+  it('tabs: the tab switched away from and the last one shown are each destroyed once', async () => {
+    const root = container()
+    const log: string[] = []
+    const iStore = writable(0)
+    function A() {
+      onDestroy(() => log.push('A'))
+      return jsx('i', { children: 'a' })
+    }
+    function B() {
+      onDestroy(() => log.push('B'))
+      return jsx('i', { children: 'b' })
+    }
+    function Tabs() {
+      let i = 0
+      iStore.subscribe((v) => {
+        i = v
+      })
+      const panes = [jsx(A, {}), jsx(B, {})]
+
+      return jsx('div', { children: panes[i] })
+    }
+    const dispose = mount(jsx(Tabs, {}), root)
+    await tick()
+    iStore.set(1)
+    await tick()
+    expect(root.textContent).toBe('b')
+    expect(log).toEqual(['A'])
+    dispose()
+    await tick()
+    expect(log).toEqual(['A', 'B'])
+  })
+
+  it('a parent re-render that throws after creating the child: unmounting still destroys the child once', async () => {
+    const root = container()
+    let destroyed = 0
+    const boomStore = writable(false)
+    function Child() {
+      onDestroy(() => {
+        destroyed++
+      })
+
+      return jsx('i', { children: 'c' })
+    }
+    function Parent() {
+      let boom = false
+      boomStore.subscribe((v) => {
+        boom = v
+      })
+      const child = jsx(Child, {})
+      if (boom) throw new Error('boom')
+
+      return jsx('div', { children: child })
+    }
+    const dispose = mount(
+      jsx(ErrorBoundary as unknown as ComponentFn, {
+        fallback: () => jsx('b', { children: 'error' }),
+        children: jsx(Parent, {}),
+      }),
+      root,
+    )
+    await tick()
+    boomStore.set(true)
+    await tick()
+    // The re-render threw; the mounted child is the first render's, still live.
+    expect(destroyed).toBe(0)
+    dispose()
+    await tick()
+    expect(destroyed).toBe(1)
   })
 })
