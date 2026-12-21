@@ -15,4 +15,4 @@ A pure SPA, a memory router and a hash router still cancel the navigation. To sh
 
 An app with no not-found page keeps the bare 404 (`private, no-store`), the data endpoint's 404 `{ "error": "not found" }`, and the cancelled client navigation. `pyreon doctor diagnose` explains the SSG message for that case.
 
-Upgrade: manual. An app that relied on a guard's `notFound()` showing nothing of the app now shows its `_404` page inside the layouts above the guard. A client that reads the data endpoint's 404 body directly can now get `"document": true`.
+Upgrade: manual — an app that relied on a guard's `notFound()` showing nothing of the app now shows its `_404` page inside the layouts above the guard, and a client that reads the data endpoint's 404 body directly can now get `"document": true`.

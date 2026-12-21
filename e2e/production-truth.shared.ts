@@ -43,6 +43,50 @@ export function productionTruthSpecs(): void {
       .toMatch(/\[Pyreon\][^\n]*\/guard-throws[\s\S]*GUARD_PROBE_auth_service_down/)
   })
 
+  guardNotFoundPageSpecs()
+
+  test('app middleware 401s a server-action POST before the handler runs', async ({ page }) => {
+    // Loading the page evaluates the action's module on the server (actions
+    // register lazily) and gives us the real browser POST.
+    await page.goto('/action-probe')
+    const denied = page.waitForResponse((r) => r.url().includes('/_zero/actions/'))
+    await page.getByTestId('action-probe').click()
+    const res = await denied
+    expect(res.status()).toBe(401)
+    expect(await res.text()).not.toContain('ACTION_HANDLER_SENTINEL_z3k8')
+
+    // With the credential the same action runs — the 401 came from the
+    // middleware, not from a broken endpoint.
+    await page.setExtraHTTPHeaders({ 'x-demo-auth': 'let-me-in' })
+    const allowed = page.waitForResponse((r) => r.url().includes('/_zero/actions/'))
+    await page.getByTestId('action-probe').click()
+    const ok = await allowed
+    expect(ok.status()).toBe(200)
+    // The in-page call sends `X-Zero-Action: 1`, so the endpoint answers with
+    // the marked envelope every framework caller reads.
+    expect(ok.request().headers()['x-zero-action']).toBe('1')
+    expect(ok.headers()['x-zero-action-answer']).toBe('1')
+    expect(await ok.json()).toEqual({ kind: 'data', status: 200, data: { secret: 'ACTION_HANDLER_SENTINEL_z3k8' } })
+
+    // A client without the header (curl, another service) still gets the
+    // handler's value as plain JSON, unmarked. Same origin as the page, so the
+    // CSRF origin check admits it; the credential admits it past the middleware.
+    const plain = await page.request.post(ok.url(), {
+      headers: {
+        'x-demo-auth': 'let-me-in',
+        origin: new URL(page.url()).origin,
+        'content-type': ok.request().headers()['content-type'] ?? 'application/json',
+      },
+      data: ok.request().postData() ?? '[]',
+    })
+    expect(plain.status()).toBe(200)
+    expect(plain.headers()['x-zero-action-answer']).toBeUndefined()
+    expect(await plain.json()).toEqual({ secret: 'ACTION_HANDLER_SENTINEL_z3k8' })
+  })
+}
+
+/** #5114: a guard's `notFound()` page (server render, client navigation, hydration). */
+function guardNotFoundPageSpecs(): void {
   // #5114: a page guard that throws notFound() renders the app's not-found
   // page inside the layouts ABOVE the denier (here the root layout and its
   // `_404`), status 404. Nothing of the denied page renders and its loader
@@ -114,44 +158,5 @@ export function productionTruthSpecs(): void {
     await page.waitForLoadState('networkidle')
     await expect(page.getByTestId('guard-nf-client-page')).toBeVisible()
     expect(loads.filter((p) => p === '/guard-not-found-client')).toHaveLength(1)
-  })
-
-  test('app middleware 401s a server-action POST before the handler runs', async ({ page }) => {
-    // Loading the page evaluates the action's module on the server (actions
-    // register lazily) and gives us the real browser POST.
-    await page.goto('/action-probe')
-    const denied = page.waitForResponse((r) => r.url().includes('/_zero/actions/'))
-    await page.getByTestId('action-probe').click()
-    const res = await denied
-    expect(res.status()).toBe(401)
-    expect(await res.text()).not.toContain('ACTION_HANDLER_SENTINEL_z3k8')
-
-    // With the credential the same action runs — the 401 came from the
-    // middleware, not from a broken endpoint.
-    await page.setExtraHTTPHeaders({ 'x-demo-auth': 'let-me-in' })
-    const allowed = page.waitForResponse((r) => r.url().includes('/_zero/actions/'))
-    await page.getByTestId('action-probe').click()
-    const ok = await allowed
-    expect(ok.status()).toBe(200)
-    // The in-page call sends `X-Zero-Action: 1`, so the endpoint answers with
-    // the marked envelope every framework caller reads.
-    expect(ok.request().headers()['x-zero-action']).toBe('1')
-    expect(ok.headers()['x-zero-action-answer']).toBe('1')
-    expect(await ok.json()).toEqual({ kind: 'data', status: 200, data: { secret: 'ACTION_HANDLER_SENTINEL_z3k8' } })
-
-    // A client without the header (curl, another service) still gets the
-    // handler's value as plain JSON, unmarked. Same origin as the page, so the
-    // CSRF origin check admits it; the credential admits it past the middleware.
-    const plain = await page.request.post(ok.url(), {
-      headers: {
-        'x-demo-auth': 'let-me-in',
-        origin: new URL(page.url()).origin,
-        'content-type': ok.request().headers()['content-type'] ?? 'application/json',
-      },
-      data: ok.request().postData() ?? '[]',
-    })
-    expect(plain.status()).toBe(200)
-    expect(plain.headers()['x-zero-action-answer']).toBeUndefined()
-    expect(await plain.json()).toEqual({ secret: 'ACTION_HANDLER_SENTINEL_z3k8' })
   })
 }

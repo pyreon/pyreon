@@ -192,6 +192,7 @@ describe("a guard's notFound() in the browser (#5114)", () => {
       const router = createRouter({ routes, mode: 'history' }) as unknown as RouterInstance
       router._serverRendered = true
       await router.preloadComponents(url)
+
       return router
     }
 
@@ -275,6 +276,7 @@ describe("a guard's notFound() in the browser (#5114)", () => {
       const router = createRouter({ routes, mode: 'history' }) as unknown as RouterInstance
       expect(hydrateLoaderData(router, blob)).toBe(true)
       await router.preloadComponents(url)
+
       return router
     }
 
