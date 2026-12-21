@@ -125,6 +125,7 @@ const User = () => {
 | [`lazy`](#lazy-function) | function | Code-split a route component. |
 | [`serverData`](#serverdata-function) | function | The client side of server loaders (`hasServerLoader` records): on a client navigation it fetches the whole chain's data… |
 | [`queryReadKeys`](#queryreadkeys-function) | function | Keys loader cache entries on the query parameters each loader READS (#5089): each loader's `ctx.query` records the… |
+| [`guardNotFoundPages`](#guardnotfoundpages-function) | function | Server only, from the `@pyreon/router/server` subpath (#5114). |
 | [`lazyValidateSearch`](#lazyvalidatesearch-function) | function | A route `validateSearch` that lives in a lazily loaded module (the route's own chunk). |
 | [`LoaderData`](#loaderdata-type) | type | Derive a route loader's RESOLVED data type from the loader function itself — pair with… |
 | [`getActiveRouter / setActiveRouter`](#getactiverouter-setactiverouter-function) | function | The module-level FALLBACK a hook resolves against when no `<RouterProvider>` context is above it. |
@@ -162,10 +163,10 @@ const html = await renderToString(h(RouterProvider, { router }, h(App, null)))
 ### `runServerLoaders` `function`
 
 ```ts
-runServerLoaders(router: Router, path: string, request?: Request, options?: { from?: string }): Promise<{ kind: 'data'; data: Record<number, unknown> } | { kind: 'redirect'; to: string; status: number } | { kind: 'notFound' } | { kind: 'denied'; status: 403 | 404 } | { kind: 'guardError'; error: unknown } | { kind: 'prepareError'; error: unknown }>
+runServerLoaders(router: Router, path: string, request?: Request, options?: { from?: string }): Promise<{ kind: 'data'; data: Record<number, unknown> } | { kind: 'redirect'; to: string; status: number } | { kind: 'notFound' } | { kind: 'denied'; status: 403 | 404; page?: true } | { kind: 'guardError'; error: unknown } | { kind: 'prepareError'; error: unknown }>
 ```
 
-The single-fetch data endpoint's worker (server-only — `serverLoader` functions exist only in the SSR module graph). Runs ONLY the matched chain's `serverLoader` records (NOT isomorphic `loader`s — those run client-side; running them here would double-fire side effects) and keys results by MATCHED-CHAIN INDEX (a layout and its index page share a `path`, so path-keying collided). The target's initial navigation (its preparation — the route's lazy `validateSearch` — then route `redirect`, route `middleware`, `beforeEnter`, global guards) runs FIRST, as for a server render (create the router with `url: path`), so the guards see the validated search (the server loaders read the raw `query`: `LoaderContext` has no `search`): a preparation that fails (the validator's chunk did not load) returns `{ kind: 'prepareError', error }`, a cancel returns `{ kind: 'denied', status: 403 }`, a guard redirect returns the redirect descriptor, a guard's `notFound()` returns `{ kind: 'guardNotFound', depth, data }` when the app has a not-found page for it (`depth` is the denying record's chain index, `data` the not-found page's server loaders; zero answers 404 with both) and `{ kind: 'denied', status: 404 }` when it has none (zero answers a bare 404), and a guard or middleware that throws anything else returns `{ kind: 'guardError', error }` — in all of them no server loader of the target runs, because the endpoint is reachable directly (`guardNotFound` runs only the not-found page's). A `redirect()` thrown by any server loader returns the redirect descriptor instead of data; a `notFound()` returns `{ kind: 'notFound' }`. A free function, so client bundles do not carry it.
+The single-fetch data endpoint's worker (server-only — `serverLoader` functions exist only in the SSR module graph). Runs ONLY the matched chain's `serverLoader` records (NOT isomorphic `loader`s — those run client-side; running them here would double-fire side effects) and keys results by MATCHED-CHAIN INDEX (a layout and its index page share a `path`, so path-keying collided). The target's initial navigation (its preparation — the route's lazy `validateSearch` — then route `redirect`, route `middleware`, `beforeEnter`, global guards) runs FIRST, as for a server render (create the router with `url: path`), so the guards see the validated search (the server loaders read the raw `query`: `LoaderContext` has no `search`): a preparation that fails (the validator's chunk did not load) returns `{ kind: 'prepareError', error }`, a cancel returns `{ kind: 'denied', status: 403 }`, a guard redirect returns the redirect descriptor, a guard's `notFound()` returns `{ kind: 'denied', status: 404, page: true }` when the router's `guardNotFound` option renders a not-found page for it (zero answers 404 `{ "error": "not found", "document": true }` and the client loads the URL as a document, so the server renders that page) and `{ kind: 'denied', status: 404 }` otherwise (zero answers a bare 404 and the client cancels), and a guard or middleware that throws anything else returns `{ kind: 'guardError', error }` — in all of them no server loader runs, because the endpoint is reachable directly. A `redirect()` thrown by any server loader returns the redirect descriptor instead of data; a `notFound()` returns `{ kind: 'notFound' }`. A free function, so client bundles do not carry it.
 
 **Example**
 
@@ -834,7 +835,7 @@ const page = () => search().page
 notFound(message?: string) => never · NotFoundBoundary(props: { fallback: ComponentFn | VNodeChild; children?: VNodeChild }) => VNodeChild
 ```
 
-The Next.js-style 404 pair. `notFound()` THROWS a branded Error (message defaults to 'Not Found'); `isNotFoundError` detects the brand (`Symbol.for('pyreon.notFound')`, realm-shared). Thrown from a LOADER (`loader` / `serverLoader`) it is flow control, like `redirect()`: the route enters the router's not-found state — `currentRoute()` resolves to the same `notFoundComponent` / `_404.tsx` chain an unmatched URL gets (inside its layouts, `isNotFound: true`, URL/params/query kept), SSR answers HTTP 404 in string and stream mode (404 with an empty chain when no `notFoundComponent` exists), the loader-data blob carries a marker so the hydrating client resolves the same chain, the data endpoint answers `{ notFound: true }`, a client navigation lands on the same page, `onError` is not called, and the next navigation leaves the state. Thrown from a GUARD or route middleware it renders the app's not-found page inside the layouts ABOVE the denier, status 404, on the server and on a client navigation (#5114): the deepest `notFoundComponent` among those layouts or a catch-all route above it, else the app's top-level not-found page bare; nothing of the denying route or below renders and none of its loaders runs. Only an app with no not-found page answers a bare 404 (the client cancels). Thrown from a COMPONENT it is caught by the nearest `NotFoundBoundary`, which wraps the core `ErrorBoundary` wraps the core `ErrorBoundary`: it renders `children` normally, and when a `notFound()` is thrown in its subtree it renders `fallback` (invoked as a component with `{ error, reset }` when its arity is &lt;= 1, else returned as a plain VNodeChild). It RE-THROWS any non-notFound error so real errors still propagate to an outer error boundary.
+The Next.js-style 404 pair. `notFound()` THROWS a branded Error (message defaults to 'Not Found'); `isNotFoundError` detects the brand (`Symbol.for('pyreon.notFound')`, realm-shared). Thrown from a LOADER (`loader` / `serverLoader`) it is flow control, like `redirect()`: the route enters the router's not-found state — `currentRoute()` resolves to the same `notFoundComponent` / `_404.tsx` chain an unmatched URL gets (inside its layouts, `isNotFound: true`, URL/params/query kept), SSR answers HTTP 404 in string and stream mode (404 with an empty chain when no `notFoundComponent` exists), the loader-data blob carries a marker so the hydrating client resolves the same chain, the data endpoint answers `{ notFound: true }`, a client navigation lands on the same page, `onError` is not called, and the next navigation leaves the state. Thrown from a GUARD or route middleware on the server it renders the app's not-found page inside the layouts ABOVE the denier, status 404 (#5114), when the server router has `guardNotFound: guardNotFoundPages()` (from `@pyreon/router/server`; `@pyreon/server` and zero pass it): the deepest `notFoundComponent` among those layouts or a catch-all route above it, else the app's top-level not-found page on its own; nothing of the denying route or below renders and none of its loaders runs. The hydrating browser decodes the server's choice from the loader-data blob. In a server-rendered app a client navigation into a denied route loads the URL as a document so the server renders that page; a pure SPA (and a memory or hash router) cancels the navigation (return the path of a not-found route from the guard instead). An app with no not-found page answers a bare 404 (the client cancels). Thrown from a COMPONENT it is caught by the nearest `NotFoundBoundary`, which wraps the core `ErrorBoundary` wraps the core `ErrorBoundary`: it renders `children` normally, and when a `notFound()` is thrown in its subtree it renders `fallback` (invoked as a component with `{ error, reset }` when its arity is &lt;= 1, else returned as a plain VNodeChild). It RE-THROWS any non-notFound error so real errors still propagate to an outer error boundary.
 
 **Example**
 
@@ -938,6 +939,32 @@ const router = createRouter({ routes, mode: 'history', loaderKeys: queryReadKeys
 - Returning a Proxy in loader data: it cannot be detected by the scan; return plain data or set a `loaderKey`.
 
 **See also:** `createRouter` · `serverData`
+
+---
+
+### `guardNotFoundPages` `function`
+
+```ts
+guardNotFoundPages() => GuardNotFoundPages  // from '@pyreon/router/server'
+```
+
+Server only, from the `@pyreon/router/server` subpath (#5114). The router's `guardNotFound` option for a server render or data request: a guard's or route middleware's `notFound()` renders the app's own not-found page, status 404, instead of a bare 404. It picks, from the records strictly ABOVE the one that denied: a catch-all route whose layouts are all above it, else the deepest `notFoundComponent` among those layouts (inside them), else the app's top-level `notFoundComponent` on its own; nothing of the denying route or below renders, none of its loaders runs, none of its meta applies. The choice goes to the browser in the loader-data blob as a position in route-tree order, which the browser only decodes (a position that does not decode, such as a stale page after a deploy, falls back to the top-level not-found page on its own), so the selection never ships in a client bundle. With it, `runServerLoaders` answers a denied route with a not-found page as `{ kind: 'denied', status: 404, page: true }`. `@pyreon/server`'s `createHandler` and every zero render (server, dev, SSG, data endpoint) pass it; a custom server host that creates its own router passes it too.
+
+**Example**
+
+```tsx
+import { guardNotFoundPages } from '@pyreon/router/server'
+
+const router = createRouter({ routes, url: path, mode: 'history', guardNotFound: guardNotFoundPages() })
+await preloadRoute(router, path, request) // a guard's notFound(): renders the not-found page, currentRoute().isNotFound
+```
+
+**Common mistakes**
+
+- Passing it to a browser router: it is never consulted there (the browser decodes the server's choice); it only adds bytes.
+- Expecting a pure SPA to render the page: a client guard's `notFound()` cancels there. Return the path of a not-found route from the guard instead.
+
+**See also:** `createRouter` · `runServerLoaders` · `notFound`
 
 ---
 
