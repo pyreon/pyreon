@@ -29,8 +29,13 @@ import * as dom from '../index'
 import { hydrateRoot, onHydrationMismatch } from '../index'
 import { bindPolymorphicText } from '../mount'
 import { PLACEHOLDER_RANGE_CASES } from './_placeholder-range-cases'
+import { _dispose2, _dispose3, _dispose4, _disposeN } from '../dispose-helpers'
 
 const DEPS: Record<string, unknown> = {
+  _dispose2,
+  _dispose3,
+  _dispose4,
+  _disposeN,
   ...Object.fromEntries(Object.entries(dom).filter(([k]) => k.startsWith('_'))),
   ...Object.fromEntries(Object.entries(core).filter(([k]) => k.startsWith('_'))),
   bindPolymorphicText,

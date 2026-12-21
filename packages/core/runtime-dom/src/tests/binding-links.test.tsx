@@ -248,8 +248,10 @@ function Structural() {
 
   it('a static attribute inside <For> / <Show> is not linked to the structural binding', () => {
     const out = backend(STRUCTURAL, 'links.tsx').code
-    expect(out).toContain('_setAttr(__root, "data-id", r.id)')
-    expect(out).toContain('_setAttr(__root, "data-x", cfg.x)')
+    // Static position: the twin binds only a FUNCTION value, so a plain value
+    // is written once and links nothing (#5182).
+    expect(out).toContain('_setAttrStatic(__root, "data-id", r.id)')
+    expect(out).toContain('_setAttrStatic(__root, "data-x", cfg.x)')
     const mod = compile(backend, STRUCTURAL, 'Structural')
     dispose = runtimeDom.mount(core.h(mod.Structural as core.ComponentFn, null), container)
     const trs = [...container.querySelectorAll('tr')]

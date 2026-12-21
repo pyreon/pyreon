@@ -7,7 +7,6 @@ import { useMutation as _useMutation, useQuery as _useQuery, useQueryClient } fr
 import {
   createFetchTransport,
   createHttp,
-  type HttpMethod,
   pathPartEnd,
   type RequestOptions,
 } from '@pyreon/http'
@@ -21,6 +20,7 @@ import { type FeatureTableFeatures, featureTableFeatures } from './table-feature
 import type {
   Feature,
   FeatureConfig,
+  FeatureErrorResponse,
   FeatureFormOptions,
   FeatureFormState,
   FeatureTableOptions,
@@ -55,7 +55,20 @@ import type {
  * verbatim. Migrating the transport must not silently re-shape what
  * consumers catch.
  */
-function createFetcher(baseFetcher?: typeof fetch) {
+/** A write's query keys, resolved once when it starts (see `writeKeys`). */
+interface WriteKeys {
+  root: QueryKey
+  item: QueryKey
+}
+
+/** The parts of `FeatureConfig` the REST layer reads. */
+type RestOptions<TValues extends Record<string, unknown>> = Pick<
+  FeatureConfig<TValues>,
+  'fetcher' | 'updateMethod' | 'mapError' | 'unwrapList'
+>
+
+function createFetcher<TValues extends Record<string, unknown>>(rest: RestOptions<TValues>) {
+  const { fetcher: baseFetcher, mapError, unwrapList, updateMethod = 'PUT' } = rest
   const client = createHttp({
     // Feature owns its error contract — see above.
     throwHttpErrors: false,
@@ -64,31 +77,27 @@ function createFetcher(baseFetcher?: typeof fetch) {
   })
 
   async function request<T>(
-    method: HttpMethod,
+    method: FeatureErrorResponse['method'],
     path: string,
     options: RequestOptions & { displayUrl: string },
   ): Promise<T> {
-    const { displayUrl, ...requestOptions } = options
+    const { displayUrl: url, ...requestOptions } = options
     const res = await client.request(method, path, requestOptions)
+    const { status } = res
 
     if (!res.ok) {
-      let message = `${method} ${displayUrl} failed: ${res.status}`
-      try {
-        const body = await res.raw.json()
-        if (body?.message) message = body.message
-        if (body?.errors) {
-          throw Object.assign(new Error(message), {
-            status: res.status,
-            errors: body.errors,
-          })
-        }
-      } catch (e) {
-        if (e instanceof Error && 'errors' in e) throw e
-      }
-      throw Object.assign(new Error(message), { status: res.status })
+      // An unreadable body is `undefined`, never an error of its own.
+      const body: unknown = await res.raw.json().catch(() => {})
+      if (mapError) throw mapError({ status, body, method, url, headers: res.headers })
+      const { message, errors } = (body ?? {}) as { message?: unknown; errors?: unknown }
+      throw Object.assign(
+        new Error(message ? String(message) : `${method} ${url} failed: ${status}`),
+        errors ? { status, errors } : { status },
+      )
     }
 
-    if (res.status === 204) return undefined as T
+    if (status === 204) return undefined as T
+
     return res.raw.json() as Promise<T>
   }
 
@@ -102,11 +111,13 @@ function createFetcher(baseFetcher?: typeof fetch) {
       const query = params
         ? `?${new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)])).toString()}`
         : ''
-      return request<T[]>('GET', url, {
+      const answer = request<unknown>('GET', url, {
         ...(params ? { query: params } : {}),
         signal: abortSignal,
         displayUrl: `${url}${query}`,
       })
+
+      return (unwrapList ? answer.then(unwrapList) : answer) as Promise<T[]>
     },
     getById<T>(url: string, id: string | number, abortSignal: AbortSignal): Promise<T> {
       return request<T>('GET', itemUrl(url, ':id'), {
@@ -119,7 +130,7 @@ function createFetcher(baseFetcher?: typeof fetch) {
       return request<T>('POST', url, { json: data, displayUrl: url })
     },
     update<T>(url: string, id: string | number, data: unknown): Promise<T> {
-      return request<T>('PUT', itemUrl(url, ':id'), {
+      return request<T>(updateMethod, itemUrl(url, ':id'), {
         params: { id },
         json: data,
         displayUrl: itemUrl(url, String(id)),
@@ -207,8 +218,8 @@ function resolvePageValue(page: number | (() => number) | undefined): number | u
 export function defineFeature<TValues extends Record<string, unknown>>(
   config: FeatureConfig<TValues>,
 ): Feature<TValues> {
-  const { name, schema, api, fetcher: customFetcher } = config
-  const http = createFetcher(customFetcher)
+  const { name, schema, api } = config
+  const http = createFetcher<TValues>(config)
 
   // Introspect schema fields
   const fields = extractFields(schema)
@@ -250,9 +261,28 @@ export function defineFeature<TValues extends Record<string, unknown>>(
     )
   }
 
-  const queryKeyBase = [name] as const
-  const queryKey = (suffix?: string | number): QueryKey =>
-    suffix !== undefined ? [name, suffix] : [name]
+  // Every key starts `[...keyScope, name]`. The scope is read each time a key
+  // is built: inside a query's options function an accessor scope is tracked,
+  // so a change re-keys the query.
+  const { keyScope = [] } = config
+  const featureKey = (...rest: unknown[]): QueryKey => {
+    const scope = typeof keyScope === 'function' ? keyScope() : keyScope
+
+    return [...scope, name, ...rest] as QueryKey
+  }
+  const queryKey = (suffix?: string | number): QueryKey => (suffix !== undefined ? featureKey(suffix) : featureKey())
+  // Every write (useCreate, useUpdate, useDelete, a useForm submit) resolves
+  // its keys HERE, once, when it starts, and uses only these afterwards: an
+  // accessor `keyScope` (the current tenant) may change while the request is
+  // in flight, and the optimistic write, the rollback and the invalidation
+  // must all touch the scope the write started in. `root` is the feature's
+  // root; invalidation matches by prefix, so it refetches the list, the
+  // search and every item.
+  const writeKeys = (id?: string | number): WriteKeys => {
+    const root = featureKey()
+
+    return { root, item: id === undefined ? root : [...root, id] }
+  }
 
   return {
     name,
@@ -281,10 +311,8 @@ export function defineFeature<TValues extends Record<string, unknown>>(
           params.pageSize = pageSize
         }
 
-        const queryKeyParts: unknown[] = [...queryKeyBase, 'list', params]
-
         return {
-          queryKey: queryKeyParts as QueryKey,
+          queryKey: featureKey('list', params),
           // `{ signal }` is TanStack's per-fetch AbortSignal. Forwarding it
           // is what makes cancellation work at all; dropping it (as this
           // did until now) leaves an unmounted component fetching.
@@ -308,7 +336,7 @@ export function defineFeature<TValues extends Record<string, unknown>>(
       return _useQuery(() => {
         const current = typeof id === 'function' ? id() : id
         return {
-          queryKey: [name, current],
+          queryKey: featureKey(current),
           queryFn: ({ signal: abortSignal }) =>
             http.getById<TValues>(api, current as string | number, abortSignal),
           enabled: current !== undefined && current !== null,
@@ -318,7 +346,7 @@ export function defineFeature<TValues extends Record<string, unknown>>(
 
     useSearch(searchTerm, options?: ListOptions) {
       return _useQuery(() => ({
-        queryKey: [...queryKeyBase, 'search', searchTerm()],
+        queryKey: featureKey('search', searchTerm()),
         queryFn: ({ signal: abortSignal }) =>
           http.list<TValues>(api, { ...options?.params, q: searchTerm() }, abortSignal),
         enabled: searchTerm().length > 0,
@@ -330,65 +358,61 @@ export function defineFeature<TValues extends Record<string, unknown>>(
 
     useCreate() {
       const client = useQueryClient()
-      return _useMutation({
+      return _useMutation<TValues, unknown, Partial<TValues>, WriteKeys>({
         mutationFn: (data: Partial<TValues>) => http.create<TValues>(api, data),
-        onSuccess: () => {
-          client.invalidateQueries({
-            queryKey: queryKeyBase as unknown as QueryKey,
-          })
+        onMutate: () => writeKeys(),
+        onSuccess: (_data, _variables, keys) => {
+          client.invalidateQueries({ queryKey: keys.root })
         },
-      })
+      }) as ReturnType<Feature<TValues>['useCreate']>
     },
 
     useUpdate() {
       type TVariables = { id: string | number; data: Partial<TValues> }
       const client = useQueryClient()
-      return _useMutation<TValues, unknown, TVariables, { previous?: unknown }>({
+      // The keys travel in the mutation's context (see `writeKeys`).
+      return _useMutation<TValues, unknown, TVariables, { previous?: unknown; keys: WriteKeys }>({
         mutationFn: ({ id, data }: TVariables) => http.update<TValues>(api, id, data),
         onMutate: async (variables) => {
-          await client.cancelQueries({ queryKey: [name, variables.id] })
-          const previous = client.getQueryData([name, variables.id])
-          client.setQueryData([name, variables.id], (old: unknown) => {
-            if (old && typeof old === 'object') {
-              return { ...old, ...variables.data }
-            }
-            return variables.data
-          })
-          return { previous }
+          const keys = writeKeys(variables.id)
+          const key = keys.item
+          await client.cancelQueries({ queryKey: key })
+          const previous = client.getQueryData(key)
+          client.setQueryData(key, (old: unknown) =>
+            old && typeof old === 'object' ? { ...old, ...variables.data } : variables.data,
+          )
+
+          return { previous, keys }
         },
-        onError: (_err, variables, context) => {
+        onError: (_err, _variables, context) => {
           /* v8 ignore next — context is undefined only when onMutate itself threw,
              i.e. before the optimistic write; there is nothing to undo then. */
           if (!context) return
           if (context.previous !== undefined) {
-            client.setQueryData([name, variables.id], context.previous)
+            client.setQueryData(context.keys.item, context.previous)
           } else {
             // Nothing was cached before the optimistic write, so there is no
             // snapshot to restore — the optimistic PARTIAL object (just the
             // changed fields) must go, or every `useById(id)` reader sees a
             // half-record that the server rejected.
-            client.removeQueries({ queryKey: [name, variables.id], exact: true })
+            client.removeQueries({ queryKey: context.keys.item, exact: true })
           }
         },
-        onSuccess: (_data, variables) => {
-          client.invalidateQueries({
-            queryKey: queryKeyBase as unknown as QueryKey,
-          })
-          client.invalidateQueries({ queryKey: [name, variables.id] })
+        onSuccess: (_data, _variables, context) => {
+          client.invalidateQueries({ queryKey: context.keys.root })
         },
       }) as ReturnType<Feature<TValues>['useUpdate']>
     },
 
     useDelete() {
       const client = useQueryClient()
-      return _useMutation({
+      return _useMutation<void, unknown, string | number, WriteKeys>({
         mutationFn: (id: string | number) => http.delete(api, id),
-        onSuccess: () => {
-          client.invalidateQueries({
-            queryKey: queryKeyBase as unknown as QueryKey,
-          })
+        onMutate: () => writeKeys(),
+        onSuccess: (_data, _id, keys) => {
+          client.invalidateQueries({ queryKey: keys.root })
         },
-      })
+      }) as ReturnType<Feature<TValues>['useDelete']>
     },
 
     // ─── Field (schema-driven per-field renderer) ───────────────────
@@ -429,6 +453,7 @@ export function defineFeature<TValues extends Record<string, unknown>>(
                 `blank values are not written over it. See form.loadError().`,
             )
           }
+          const keys = writeKeys()
           try {
             let result: unknown
             if (mode === 'edit' && options?.id !== undefined) {
@@ -436,10 +461,8 @@ export function defineFeature<TValues extends Record<string, unknown>>(
               // Invalidate the list AND the per-id query — mirrors
               // useUpdate()'s mutation behaviour so any list/detail
               // view auto-refetches after the form's submit succeeds.
-              client.invalidateQueries({
-                queryKey: queryKeyBase as unknown as QueryKey,
-              })
-              client.invalidateQueries({ queryKey: [name, options.id] })
+              // The feature root matches the item's key by prefix too.
+              client.invalidateQueries({ queryKey: keys.root })
             } else {
               result = await http.create<TValues>(api, values)
               // Invalidate the list query — without this, the list view
@@ -447,9 +470,7 @@ export function defineFeature<TValues extends Record<string, unknown>>(
               // the UI silently doesn't show the new entry until reload.
               // Mirrors useCreate()'s mutation onSuccess behaviour so
               // feature.useForm has parity with feature.useCreate.
-              client.invalidateQueries({
-                queryKey: queryKeyBase as unknown as QueryKey,
-              })
+              client.invalidateQueries({ queryKey: keys.root })
             }
             options?.onSuccess?.(result)
           } catch (err) {
@@ -483,7 +504,7 @@ export function defineFeature<TValues extends Record<string, unknown>>(
         // load surfaces promptly instead of after three silent retries.
         client
           .fetchQuery({
-            queryKey: [name, id],
+            queryKey: featureKey(id),
             queryFn: ({ signal: abortSignal }) => http.getById<TValues>(api, id, abortSignal),
           })
           .then(

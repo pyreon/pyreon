@@ -2,10 +2,11 @@ import type { VNode } from '@pyreon/core'
 import { createRef, h, mergeProps, Show } from '@pyreon/core'
 import { runUntracked, signal, watch } from '@pyreon/reactivity'
 import { readLive, resolveLive } from '../live-prop'
-import type { CSSProperties, TransitionCallbacks, TransitionStage } from '../types'
+import type { TransitionCallbacks, TransitionStage } from '../types'
 import useAnimationEnd from '../useAnimationEnd'
 import { useReducedMotion } from '../useReducedMotion'
 import { consumerRef, mergeRefs } from '../utils'
+import { decoratedProps } from '../live-decoration'
 import type { KineticConfig } from './types'
 
 type CollapseRendererProps = {
@@ -128,6 +129,7 @@ const CollapseRenderer = ({
           readLive<TransitionCallbacks['onAfterLeave']>(callbacks, 'onAfterLeave')?.()
           stage.set('hidden')
         }
+
         return
       }
 
@@ -192,8 +194,9 @@ const CollapseRenderer = ({
   // one-shot at entered (height:auto) / hidden (height:0px). Split across
   // lines so a single `/* v8 ignore next */` targets ONLY the unreachable
   // tail, leaving the two SSR-covered `?` arms measured.
-  const wrapperStyle: CSSProperties = {
-    ...(htmlProps.style as CSSProperties),
+  // Merged into the user's style by `decoratedProps` below, which keeps that
+  // style live (#5197).
+  const collapseStyle = {
     ...(stage() !== 'entered' ? { overflow: 'hidden' } : {}),
     ...(stage() === 'hidden'
       ? { height: '0px' }
@@ -201,6 +204,7 @@ const CollapseRenderer = ({
         ? { height: 'auto' }
         : /* v8 ignore next */ {}),
   }
+
 
   // Initially-visible Collapses keep the original Show-gated inner content,
   // preserving the runtime-unmount semantic that frees the inner subtree
@@ -238,19 +242,24 @@ const CollapseRenderer = ({
   // mergeProps (descriptor-preserving) instead of `{ ...htmlProps }` —
   // every non-style HTML attr keeps its reactive getter; ref + the
   // collapse-controlled style come last so they win (mergeProps is
-  // last-source-wins). The one-time `htmlProps.style` read above that
-  // seeds wrapperStyle is intentional: collapse OWNS the style prop
-  // (height/overflow are animation-driven), so a static merge of the
-  // user's initial style with the collapse overrides is correct here.
+  // last-source-wins). `decoratedProps` seeds the first render with the
+  // user's style plus the collapse's height/overflow and applies later
+  // changes to the user's style per declaration, never touching the
+  // height/overflow/transition the animation writes (their values are not
+  // the user's; see live-track.ts).
   //
   // The internal ref winning would drop the consumer's own `ref`, so it is
   // merged in — `wrapperRef` stays an OBJECT for `useAnimationEnd`.
   return h(
     config.tag,
-    mergeProps(htmlProps, {
-      ref: mergeRefs<HTMLElement>(wrapperRef, consumerRef<HTMLElement>(htmlProps)),
-      style: wrapperStyle,
-    }),
+    mergeProps(
+      htmlProps,
+      decoratedProps(
+        htmlProps,
+        { style: collapseStyle },
+        mergeRefs<HTMLElement>(wrapperRef, consumerRef<HTMLElement>(htmlProps)),
+      ),
+    ),
     innerContent,
   )
 }

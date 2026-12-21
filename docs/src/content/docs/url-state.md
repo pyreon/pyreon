@@ -405,7 +405,7 @@ With a router registered, a write goes through `router.replace(url)`, and a writ
 :::
 
 :::note[Register the router after it exists]
-Don't call `setUrlRouter` before the router instance is available (e.g. during early SSR setup where no router exists yet). Wire it up where you have a live router — typically your client entry or root component setup.
+Don't call `setUrlRouter` before the router instance is available (e.g. during early SSR setup where no router exists yet). Wire it up where you have a live router — typically your client entry or root component setup. On the server `setUrlRouter` does nothing (url-state reads no URL there), so a component that also renders on the server can call it without one request's router staying in memory for the next.
 :::
 
 ## SSR

@@ -3,7 +3,7 @@ title: '@pyreon/solid-compat'
 description: SolidJS-compatible reactive API that runs on Pyreon's reactive engine.
 ---
 
-`@pyreon/solid-compat` provides a SolidJS-compatible API -- `createSignal`, `createEffect`, `createMemo`, control flow components, and more -- all running on Pyreon's reactive engine. The API names map closely to Solid's, but the **update model is coarser**: a Solid `createSignal` setter bumps an internal version signal that re-runs the whole component body (inside `runUntracked`), rather than updating only the exact DOM node Solid's compiler would. Output and lifecycle stay correct (child instances are preserved, effects and cleanups fire as expected) -- but reactivity is per-component re-run, not Solid's fine-grained per-node. Some SolidJS APIs are also not implemented -- see [Not supported](#not-supported).
+`@pyreon/solid-compat` provides a SolidJS-compatible API -- `createSignal`, `createEffect`, `createMemo`, control flow components, and more -- all running on Pyreon's reactive engine. The API names map closely to Solid's, but the **update model is coarser**: a Solid `createSignal` setter bumps an internal version signal that re-runs the whole component body (inside `runUntracked`), rather than updating only the exact DOM node Solid's compiler would. Output stays correct -- but reactivity is per-component re-run, not Solid's fine-grained per-node. Some SolidJS APIs are also not implemented -- see [Not supported](#not-supported).
 
 <PackageBadge name="@pyreon/solid-compat" href="/docs/solid-compat" />
 
@@ -92,6 +92,17 @@ The API names and shapes line up closely with Solid:
 3. **Control flow is component-based** -- `<Show>`, `<For>`, `<Switch>`, `<Match>`
 
 The key difference is the **update granularity**. In real Solid a signal setter updates only the precise DOM nodes the compiler bound to it. In this shim every `createSignal` setter bumps an internal version signal that re-runs the **entire component body** (inside `runUntracked` to avoid tracking signal reads in the reactive accessor). The rendered output and lifecycle are correct -- child component instances are preserved across re-runs, and effects / cleanups fire as expected -- but the model is coarse per-component re-render, not Solid's fine-grained per-node reactivity. Most Solid code still works after a simple import swap; just don't rely on Solid's exact update-granularity guarantees (and check [Not supported](#not-supported) for APIs this layer omits).
+
+## Known limitation: a parent re-render mounts its children again
+
+When a component re-renders, the compat layer mounts its child components again instead of updating them in place. `@pyreon/solid-compat` keeps the child's `createSignal` state by position: a child rendered at the same place, by the same component and with the same key, gets its previous state back (a different component or key starts fresh; a component defined inside the parent's body, or a HOC applied during render, counts as the same component because its source is the same, and so do two same-source components from one factory). Its DOM is still rebuilt, though: `onMount` does not run again (and `onCleanup` does not run, since the child lives on), so an element captured in `onMount` is left detached. A component's `onCleanup` runs once, when it is removed. Its body runs again on every re-render, so each render registers its `onCleanup` again: the latest render's closure is the one that runs, and one registered in a branch that no longer runs is kept and runs on removal too. A child that was removed and is shown again starts fresh, with its own `onMount`. The component body runs again on every parent re-render, so create timers and subscriptions in `onMount`, not in the body: a timer the body starts on each render is cleared only by the cleanup of the render that is current when the component is removed. SolidJS keeps the child and its DOM. Tracked in [#5256](https://github.com/pyreon/pyreon/issues/5256).
+
+What works today:
+
+- Keep state that must survive in a store, or in a signal created outside the component, and read it from the child.
+- Drive the update through signals so the parent does not re-render: read a `@pyreon/reactivity` signal in a function child, `{() => count()}`, and only that part of the DOM updates.
+
+Real reconciliation, which updates children in place, is planned.
 
 ## API Reference
 

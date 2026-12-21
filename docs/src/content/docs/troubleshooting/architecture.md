@@ -80,6 +80,12 @@ The router's initial gate (RouterView renders nothing while it is set) was clear
 
 ---
 
+### Letting page data open the initial gate before the browser's guards decide
+
+A flag in the loader-data blob ("the server approved this route") that opens the gate at hydration so the first render adopts the server's DOM. It runs the guarded route's components (setup, effects, `onMount` and their fetches) before the browser's guards decide, and tears them down only after a refusal; a redirect runs the refused page first; a guard that never settles leaves it live; a navigation that supersedes the initial one and is cancelled leaves a page its own guard would refuse. A prerendered, ISR- or CDN-cached page behind a client-only guard (`isServer ? true : check()`), or an edited blob, triggers it. Tried and cut for #5262. Contract: nothing in the page switches the gate off; a host adopts a guarded page by hydrating AFTER `router.preloadComponents(location)` (components loaded, initial guards decided), with the server's markup left untouched meanwhile, as zero's client and `@pyreon/server`'s `startClient` do. Test: `server/src/tests/guarded-route-hydration.cases.ts` (real Chromium, through both client entries, string and stream: adopted on approval; nothing of the route runs while a guard is pending, refuses, redirects, throws, never settles, is superseded and cancelled, or its lazy `validateSearch` fails; a blob with an approval flag changes nothing).
+
+---
+
 ### A wrapper that spreads consumer props, then sets its own handler
 
 `h('a', { ...rest, onClick: handleClick })` silently overwrites the consumer's `onClick`. Fixing one prop (`class`) and leaving the others is not a fix; the class is every prop the wrapper also sets. Destructure the consumer's handler and compose, user first; the internal handler bails on `e.defaultPrevented`, so a consumer `preventDefault()` suppresses navigation. A test that mocks the wrapper encodes what the author believes it does and can hide this. Reference: `packages/core/router/src/components.tsx` (`composedClick`/`composedMouseEnter`/`composedFocus`) + `tests/link-dx.test.ts`. `ref` is a member of the same class: `mergeProps(htmlProps, { ref: internalRef })` replaces the consumer's ref, so a callback ref is never called (kinetic's scroll-reveal `useIntersection(() => node)` never saw an element). Merge the consumer's ref into the internal one, read when the element attaches. Reference: `packages/ui-system/kinetic/src/utils.ts` (`consumerRef`) + `src/__tests__/consumer-ref.test.tsx`.

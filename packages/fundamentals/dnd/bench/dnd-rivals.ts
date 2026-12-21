@@ -47,7 +47,12 @@
  * absolute times are not.
  */
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import { ensureFolded } from '../../../../scripts/bench/ensure-folded'
 import { runRivalBench, type Arm } from '../../../../scripts/bench/rivals-harness'
+
+// Run from the production bundle (NODE_ENV folded, as an app bundler does), not from source: from source every
+// Pyreon dev gate reads `process.env.NODE_ENV` per call, which the pre-built dnd-kit does not pay. See ensure-folded.ts.
+ensureFolded(import.meta.path)
 
 GlobalRegistrator.register()
 

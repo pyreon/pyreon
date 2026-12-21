@@ -38,7 +38,6 @@ struct PyreonBluetoothTests {
             PyreonLatestTests.runAll()
             PyreonDeviceInfoTests.runAll()
             PyreonSafeAreaTests.runAll()
-            PyreonAudioPlayerTests.runAll()
             PyreonAudioRecorderTests.runAll()
             PyreonCameraTests.runAll()
             PyreonSpeechTests.runAll()
@@ -52,7 +51,6 @@ struct PyreonBluetoothTests {
         // PyreonRateLimitTests for why they cannot own their own entry point.
         PyreonRateLimitTests.runAll()
         PyreonFilePickerTests.runAll()
-        PyreonWebViewTests.runAll()
     }
 
     @available(iOS 17.0, macOS 14.0, *)

@@ -146,7 +146,7 @@ describe('event-handler attributes never reach the DOM (real Chromium)', () => {
     expect(checked, 'the enumeration must not silently collapse').toBeGreaterThan(500)
   })
 
-  it('a custom element property that merely starts with "on" keeps its attribute', () => {
+  it('a custom element name that merely starts with "on" is not a handler: an attribute or its property', () => {
     class OnProbe extends HTMLElement {
       online = false
       onboarding = 'step-1'

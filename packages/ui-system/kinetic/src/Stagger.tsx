@@ -5,7 +5,8 @@ import { showAccessorFrom } from './show-accessor'
 import Transition from './Transition'
 import type { CSSProperties, StaggerProps, TransitionCallbacks } from './types'
 import { childProps, flattenChildren } from './child-shape'
-import { cloneVNode, mergeStyles } from './utils'
+import { cloneVNode, consumerRef } from './utils'
+import { decoratedProps } from './live-decoration'
 
 const Stagger = (props: StaggerProps): VNode | null => {
   const [own, transitionProps] = splitProps(props, [
@@ -31,6 +32,7 @@ const Stagger = (props: StaggerProps): VNode | null => {
   const reverseLeave = own.reverseLeave ?? false
   // CONSTRUCTION-TIME: a first-mount question (see `<Transition>`).
   const appear = own.appear ?? false
+
   // LIVE: each child re-arms its own deadline per cycle, so forward a thunk.
   const timeout = () => readLiveValue<number>(own, 'timeout') ?? 5000
 
@@ -79,19 +81,27 @@ const Stagger = (props: StaggerProps): VNode | null => {
                 ? () => readLive<TransitionCallbacks['onAfterLeave']>(own, 'onAfterLeave')?.()
                 : undefined,
           }),
-          cloneVNode(child as VNode, {
-              style: mergeStyles(childProps(child).style as CSSProperties | string | undefined, {
-                '--stagger-index': index,
-                '--stagger-interval': `${interval}ms`,
-                // Stable delay sources — survive the `transition` shorthand
-                // reset AND the `transition=''` reset at 'entered'; kinetic's
-                // `setTransition` restores `transition-delay` from `--kinetic-delay`
-                // on enter and `--kinetic-leave-delay` on leave (see utils.ts).
-                '--kinetic-delay': `${enterDelay}ms`,
-                '--kinetic-leave-delay': `${leaveDelay}ms`,
-                transitionDelay: `${enterDelay}ms`,
-            } as CSSProperties),
-          }),
+          cloneVNode(
+              child as VNode,
+              decoratedProps(
+                childProps(child),
+                {
+                  style: {
+                    '--stagger-index': index,
+                    '--stagger-interval': `${interval}ms`,
+                    // Stable delay sources — survive the `transition` shorthand
+                    // reset AND the `transition=''` reset at 'entered'; kinetic's
+                    // `setTransition` restores `transition-delay` from `--kinetic-delay`
+                    // on enter and `--kinetic-leave-delay` on leave (see utils.ts).
+                    '--kinetic-delay': `${enterDelay}ms`,
+                    '--kinetic-leave-delay': `${leaveDelay}ms`,
+                    transitionDelay: `${enterDelay}ms`,
+                  } as CSSProperties,
+                },
+                consumerRef<HTMLElement>(childProps(child)),
+                (child as VNode).type,
+              ),
+          ),
         )
       })}
     </>

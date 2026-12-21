@@ -42,6 +42,36 @@ describe('startClient', () => {
     cleanup()
   })
 
+  // #5262: hydration waits for the route's components and the initial
+  // guards (a lazy route would otherwise hydrate its loading state, a guarded
+  // one an empty RouterView, and rebuild the page). Real-Chromium node
+  // identity and "nothing of a refused route runs":
+  // guarded-route-hydration.browser.test.ts.
+  test('hydrates after preloadComponents settles; a disposer called before that takes the server markup away and hydrates nothing', async () => {
+    let renders = 0
+    const App: ComponentFn = () => {
+      renders++
+      return h('div', null, 'SSR Content')
+    }
+    document.body.innerHTML = '<div id="app"><div>SSR Content</div></div>'
+    const early = startClient({ App, routes: [{ path: '/', component: App }] })
+    expect(renders).toBe(0)
+    expect(document.querySelector('#app')!.innerHTML).toBe('<div>SSR Content</div>')
+    early()
+    expect(document.querySelector('#app')!.innerHTML).toBe('')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(renders).toBe(0)
+    expect(document.querySelector('#app')!.innerHTML).toBe('')
+    early()
+
+    document.body.innerHTML = '<div id="app"><div>SSR Content</div></div>'
+    const late = startClient({ App, routes: [{ path: '/', component: App }] })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(renders).toBe(1)
+    late()
+    expect(document.querySelector('#app')!.innerHTML).toBe('')
+  })
+
   test('hydrates loader data from window global', () => {
     document.body.innerHTML = '<div id="app"></div>'
     ;(window as unknown as Record<string, unknown>).__PYREON_LOADER_DATA__ = {

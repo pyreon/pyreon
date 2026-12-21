@@ -10,7 +10,7 @@ import { term } from '@pyreon/ansi'
 import { devOverlayDisabled } from "./dev-overlay-env";
 import { declareDevParity } from "./dev-parity";
 import { applyResponseHooks, claimResponseHooks, recordResponseError } from "./response-hooks";
-import { _privateHeaders } from "@pyreon/runtime-server/internal";
+import { _privateHeaders, type HandlerScope } from "@pyreon/runtime-server/internal";
 import { _localsCarryVisitorData, _newLocals } from "@pyreon/server/internal";
 import { collectBuildStats, formatBuildSummary } from './build-summary'
 import { Readable } from 'node:stream'
@@ -724,16 +724,12 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 						const pageLocals = devPipelineCtx(req)?.locals;
 						if (pageLocals !== undefined) markDevPagePerVisitor(res, pageLocals);
 						const sendCookies = devPageVisitor(req, res, webReq);
-						renderSsr(
-							server,
-							root,
-							req.originalUrl ?? pathname,
-							pathname,
-							webReq,
-							pageLocals,
-						).then(
+						// Inside the pipeline's handler scope, as production renders (#5135).
+						const url = req.originalUrl ?? pathname;
+						inDevHandlerScope(req, () => renderSsr(server, root, url, pathname, webReq, pageLocals)).then(
 							(result) => {
 								if (result === null) return next();
+								finishDevPage(req, res);
 								if (result.kind === "guardNotFound") return endGuardNotFound(res);
 								if (result.kind === "redirect") {
 									// Loader-thrown `redirect()` — real HTTP redirect, same
@@ -747,11 +743,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 
 									return;
 								}
-								res.statusCode = result.status;
-								sendCookies();
-								res.setHeader("Content-Type", "text/html; charset=utf-8");
-								res.setHeader("Content-Length", Buffer.byteLength(result.html));
-								res.end(result.html);
+								sendDevPage(res, result, sendCookies);
 							},
 							(err: unknown) => {
 								// Loader-thrown `redirect()` — convert to a real HTTP redirect
@@ -854,6 +846,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 					res,
 					root,
 					req.originalUrl ?? pathname,
+					req,
 				).then(
 					(handled) => {
 						if (!handled) next();
@@ -1430,6 +1423,59 @@ const DEV_PIPELINE_CTX = Symbol.for("pyreon.zero.devPipelineCtx");
 
 type DevPipelineCtx = import("@pyreon/server").MiddlewareContext;
 
+/**
+ * Where a dev request that fell through the pipeline keeps the pipeline's
+ * HANDLER scope (#5135). Production's `createServer` opens one scope for the
+ * request and renders the page inside it; dev renders the page in a later
+ * Connect middleware, so the scope stays open on the request until the page
+ * render finishes it (`finishDevPage`), or until the response closes (any
+ * other answer: Vite's SPA shell, the 404 page, a user's dev middleware).
+ * Middleware and the page are then one request in dev as in production: an
+ * error handler middleware registered hears the page render's errors, and a
+ * per-visitor mark the render sets reaches the response.
+ */
+const DEV_HANDLER_SCOPE = Symbol.for("pyreon.zero.devHandlerScope");
+
+function devHandlerScope(req: IncomingMessage): HandlerScope | undefined {
+	return (req as unknown as Record<symbol, HandlerScope | undefined>)[DEV_HANDLER_SCOPE];
+}
+
+/** A pipeline answer leaves through the handler scope, as production's 405/204 does. */
+function finishInScope(scope: HandlerScope | undefined, response: Response): Response {
+	return scope === undefined ? response : scope.run(() => scope.finish(response));
+}
+
+/**
+ * Keep the pipeline's handler scope on a request that fell through, for the
+ * page render; released when the response closes at the latest (the page
+ * render finishes it first).
+ */
+function keepDevHandlerScope(req: IncomingMessage, res: ServerResponse, scope: HandlerScope | undefined): void {
+	if (scope === undefined) return;
+	(req as unknown as Record<symbol, HandlerScope>)[DEV_HANDLER_SCOPE] = scope;
+	res.once("close", () => scope.release());
+}
+
+/** Run `fn` (a page render) inside the request's handler scope, when the pipeline left one open. */
+function inDevHandlerScope<T>(req: IncomingMessage, fn: () => Promise<T>): Promise<T> {
+	const scope = devHandlerScope(req);
+
+	return scope === undefined ? fn() : scope.run(fn);
+}
+
+/**
+ * The page response's exit, production's `scope.finish` on dev's Node
+ * response: a request the render marked per-visitor grants no shared cache
+ * permission, then the scope is released. Call before the status line and
+ * headers are written.
+ */
+function finishDevPage(req: IncomingMessage, res: ServerResponse): void {
+	const scope = devHandlerScope(req);
+	if (scope === undefined) return;
+	if (scope.perVisitor) privateDevHeaders(res, "locals", false);
+	scope.release();
+}
+
 /** The pipeline context the dev pipeline ran for this request, if any. */
 export function devPipelineCtx(req: IncomingMessage): DevPipelineCtx | undefined {
 	return (req as unknown as Record<symbol, DevPipelineCtx | undefined>)[DEV_PIPELINE_CTX];
@@ -1631,8 +1677,11 @@ async function dispatchDevPipeline(
 	// failure here, and whatever answers a request that falls through (the
 	// dev SSR render, Vite's SPA shell), observed when its response closes.
 	let answered: Response | void;
+	let scope: HandlerScope | undefined;
 	try {
-		answered = await runRequestPipeline(pipeline, ctx);
+		answered = await runRequestPipeline(pipeline, ctx, (open) => {
+			scope = open;
+		});
 	} catch (err) {
 		recordResponseError(webReq, err);
 		const failed = await applyResponseHooks(webReq, new Response(null, { status: 500 }));
@@ -1654,13 +1703,14 @@ async function dispatchDevPipeline(
 		// context owns the URL (the proxy runs downstream of this middleware).
 		(proxyOwned || apiOwnedDownstream ? undefined : pageMethodResponse(webReq.method));
 	if (response) {
-		sendWebResponse(res, await applyResponseHooks(webReq, response));
+		sendWebResponse(res, await applyResponseHooks(webReq, finishInScope(scope, response)));
 		return true;
 	}
 	res.once("close", () => {
 		void applyResponseHooks(webReq, new Response(null, { status: res.statusCode }));
 	});
 	(req as unknown as Record<symbol, DevPipelineCtx>)[DEV_PIPELINE_CTX] = ctx;
+	keepDevHandlerScope(req, res, scope);
 	// Headers a middleware set for the PAGE (CSP, security headers, cookies)
 	// apply to whatever answers next — the dev SSR render or Vite's SPA shell.
 	const cookies = ctx.headers.getSetCookie();
@@ -1675,10 +1725,11 @@ async function dispatchDevPipeline(
 /**
  * Whether a page render that receives `locals` marks its request per-visitor:
  * the rule `provideRequestLocals` applies in production (a key set to a value,
- * framework keys excepted). Dev decides it here, from the same rule, because
- * its page render runs in Vite's SSR copy of the runtime, outside any handler
- * scope this config-side code could read the mark from. A throwing getter
- * counts (the render then fails with its own `[Pyreon]` error).
+ * framework keys excepted). Dev decides it here, from the same rule, before
+ * a render starts, and for a no-JS action's re-render, which runs outside the
+ * pipeline's handler scope. A page render inside the scope also marks it, and
+ * `finishDevPage` applies that mark. A throwing getter counts (the render
+ * then fails with its own `[Pyreon]` error).
  */
 function localsMarkPage(locals: Record<string, unknown>): boolean {
 	try {
@@ -1695,14 +1746,37 @@ function localsMarkPage(locals: Record<string, unknown>): boolean {
  * `x-pyreon-per-visitor: locals`).
  */
 function markDevPagePerVisitor(res: ServerResponse, locals: Record<string, unknown>): void {
-	if (!localsMarkPage(locals)) return;
+	if (localsMarkPage(locals)) privateDevHeaders(res, "locals", false);
+}
+
+/**
+ * A dev page an `<ErrorBoundary>` rendered its fallback in: production's
+ * exit (`scope.finish`) answers it `Cache-Control: no-store` with every
+ * shared-cache header removed (#5185); dev's Node response gets the same.
+ */
+function noStoreDevPage(res: ServerResponse): void {
+	privateDevHeaders(res, null, true);
+}
+
+/** A rendered dev page, with the cookies the render set and production's no-store rule. */
+function sendDevPage(res: ServerResponse, result: { html: string; status: number; showedFallback: boolean }, sendCookies: () => void): void {
+	if (result.showedFallback) noStoreDevPage(res);
+	res.statusCode = result.status;
+	sendCookies();
+	res.setHeader("Content-Type", "text/html; charset=utf-8");
+	res.setHeader("Content-Length", Buffer.byteLength(result.html));
+	res.end(result.html);
+}
+
+/** `_privateHeaders` on the headers already set on dev's Node response. */
+function privateDevHeaders(res: ServerResponse, reason: "locals" | null, noStore: boolean): void {
 	const headers = new Headers();
 	for (const name of res.getHeaderNames()) {
 		const value = res.getHeader(name);
 		if (name !== "set-cookie" && value !== undefined) headers.set(name, Array.isArray(value) ? value.join(", ") : String(value));
 	}
 	const before = [...headers.keys()];
-	_privateHeaders(headers);
+	_privateHeaders(headers, reason, noStore);
 	for (const name of before) if (!headers.has(name)) res.removeHeader(name);
 	// Built without `set-cookie` above: the response's own cookies stay as they are.
 	headers.forEach((value, name) => {
@@ -1731,7 +1805,9 @@ async function renderDevActionPage(
 		state?.locals,
 	);
 	const headers = new Headers(state?.headers);
-	if (state !== undefined && localsMarkPage(state.locals)) _privateHeaders(headers);
+	const perVisitor = state !== undefined && localsMarkPage(state.locals);
+	const showedFallback = result !== null && result.kind === "html" && result.showedFallback;
+	if (perVisitor || showedFallback) _privateHeaders(headers, perVisitor ? "locals" : null, showedFallback);
 	if (result === null) return new Response("Not Found", { status: 404, headers });
 	if (result.kind === "guardNotFound") {
 		return new Response("Not Found", {
@@ -1829,6 +1905,7 @@ async function handle404(
 	res: import("http").ServerResponse,
 	root: string,
 	originalUrl: string,
+	req?: IncomingMessage,
 ): Promise<boolean> {
 	if (await pageRouteMatches(server, pathname)) {
 		return false; // Route matches — not a 404
@@ -1844,11 +1921,16 @@ async function handle404(
 	// fallback than crash the 404 handler. The caller's error path catches
 	// `next(err)` if renderSsr rejects in a way we can't recover from.
 	try {
-		const result = await renderSsr(server, root, originalUrl, pathname);
+		// Inside the pipeline's handler scope when it left one open (#5135).
+		const result = req === undefined
+			? await renderSsr(server, root, originalUrl, pathname)
+			: await inDevHandlerScope(req, () => renderSsr(server, root, originalUrl, pathname));
 		// A loader-thrown redirect on the 404 path is nonsensical (skipLoaders
 		// isn't set here, but the not-found probe rarely has loaders) — treat
 		// anything that isn't rendered HTML as "fall through to the bare page".
 		if (result !== null && result.kind === "html") {
+			if (req !== undefined) finishDevPage(req, res);
+			if (result.showedFallback) noStoreDevPage(res);
 			res.statusCode = result.status;
 			res.setHeader("Content-Type", "text/html; charset=utf-8");
 			res.setHeader("Content-Length", Buffer.byteLength(result.html));
@@ -1924,7 +2006,7 @@ async function renderSsr(
 	req?: Request,
 	locals?: Record<string, unknown>,
 ): Promise<
-	| { kind: "html"; html: string; status: number }
+	| { kind: "html"; html: string; status: number; showedFallback: boolean }
 	| { kind: "redirect"; to: string; status: number }
 	| { kind: "guardNotFound" }
 	| null
@@ -2060,7 +2142,7 @@ async function renderSsr(
 	// `$'` / `` $` `` inside the rendered page (see `fillDevTemplate`).
 	const html = fillDevTemplate(template, result);
 
-	return { kind: "html", html, status: result.status };
+	return { kind: "html", html, status: result.status, showedFallback: result.showedFallback };
 }
 
 /**

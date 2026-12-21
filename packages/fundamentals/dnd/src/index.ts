@@ -13,6 +13,8 @@ export type {
   DragPreviewOptions,
   DropEdge,
   DropLocation,
+  SortableAnnouncement,
+  SortableMessages,
   UseDraggableOptions,
   UseDraggableResult,
   UseDroppableOptions,
@@ -29,4 +31,4 @@ export { useDraggable } from './use-draggable'
 export { useDroppable } from './use-droppable'
 export type { FileRejectReason, UseFileDropOptions, UseFileDropResult } from './use-file-drop'
 export { useFileDrop } from './use-file-drop'
-export { useSortable } from './use-sortable'
+export { defaultSortableMessages, useSortable } from './use-sortable'

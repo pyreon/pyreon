@@ -290,6 +290,13 @@ function readNativeFiles(root: string): NativeFile[] {
   const dirs = [
     'packages/fundamentals/hooks/native/swift',
     'packages/fundamentals/hooks/native/kotlin/com/pyreon/runtime',
+    // The media and web hosts `@pyreon/primitives` ships use-gated (#5174).
+    'packages/core/primitives/native/swift-audio',
+    'packages/core/primitives/native/swift-video',
+    'packages/core/primitives/native/swift-webview',
+    'packages/core/primitives/native/kotlin-audio/com/pyreon/runtime',
+    'packages/core/primitives/native/kotlin-video/com/pyreon/runtime',
+    'packages/core/primitives/native/kotlin-webview-host/com/pyreon/runtime',
   ]
   const files: NativeFile[] = []
   for (const d of dirs) {

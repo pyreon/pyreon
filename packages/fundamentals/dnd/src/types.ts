@@ -190,9 +190,43 @@ export interface UseSortableOptions<T> {
    */
   label?: (item: T) => string
   /**
+   * The screen-reader text, for translation. Each key you leave out, or set
+   * to `undefined` (`moved: dict[locale]?.moved`), keeps its English default.
+   * Each key is looked up when its text is used, and a function is read
+   * then, so one that reads a reactive locale (`() => t('…')`) follows it.
+   */
+  messages?: { [K in keyof SortableMessages]?: SortableMessages[K] | undefined } | undefined
+  /**
    * Disable reordering (pointer drag AND keyboard). Reactive when a function.
    */
   disabled?: boolean | (() => boolean)
+}
+
+/** What a sortable announcement describes. Positions are 1-based. */
+export interface SortableAnnouncement {
+  /** The item's `label(item)`, or its key. */
+  label: string
+  position: number
+  total: number
+}
+
+/**
+ * `useSortable`'s screen-reader text. The defaults are English;
+ * `defaultSortableMessages` holds them.
+ */
+export interface SortableMessages {
+  /** `aria-roledescription` on every item. Default `'sortable item'`. */
+  roleDescription: string | (() => string)
+  /** The visually-hidden keyboard instructions each item is described by. */
+  instructions: string | (() => string)
+  /** An item was picked up, by keyboard (Space / Enter) or by pointer. */
+  pickedUp: (a: SortableAnnouncement & { via: 'keyboard' | 'pointer' }) => string
+  /** A picked-up item moved (arrow keys, or Alt + arrow). */
+  moved: (a: SortableAnnouncement) => string
+  /** An item was dropped; `crossList` when it arrived from another list in the same `groupId`. */
+  dropped: (a: SortableAnnouncement & { crossList: boolean }) => string
+  /** A keyboard reorder was cancelled with Escape; `position` is where it returned to. */
+  cancelled: (a: SortableAnnouncement) => string
 }
 
 export interface UseSortableResult {

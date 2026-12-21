@@ -639,10 +639,13 @@ struct Hoist {
 struct Ctx<'a> {
     source: &'a str,
     program: &'a Program<'a>,
-    /// `String` / `Number` are provably the globals (see `ssr_global_intact`).
+    /// `String` / `Number` are provably the globals (see `global_intact`).
     string_global_intact: std::cell::OnceCell<bool>,
     number_global_intact: std::cell::OnceCell<bool>,
     boolean_global_intact: std::cell::OnceCell<bool>,
+    /// Roots of `PURE_CALLS` names (`parseInt`, `Math`, …) the file never
+    /// rebinds (see `global_intact`), memoised per root (#5244).
+    pure_root_intact: std::cell::RefCell<FxHashMap<String, bool>>,
     line_index: LineIndex,
     ssr: bool,
     /// Compile-to-string SSR fast path (`options.ssrTemplate`). Only true when
@@ -678,6 +681,9 @@ struct Ctx<'a> {
     needs_set_value_import: bool,
     needs_set_prop_import: bool,
     needs_set_prop_static_import: bool,
+    needs_set_attr_static_import: bool,
+    needs_set_class_static_import: bool,
+    needs_set_html_static_import: bool,
     needs_set_html_import: bool,
     needs_set_text_import: bool,
     needs_ref_import: bool,
@@ -936,10 +942,11 @@ impl<'a> Ctx<'a> {
             program,
             // LAZY (each is a whole-source scan): only the SSR template emit's
             // `ssr_provably_*` checks read them, so a client transform never
-            // pays. Mirrors the JS twin's `ssrGlobalIntactMemo`.
+            // pays. Mirrors the JS twin's `globalIntactMemo`.
             string_global_intact: std::cell::OnceCell::new(),
             number_global_intact: std::cell::OnceCell::new(),
             boolean_global_intact: std::cell::OnceCell::new(),
+            pure_root_intact: std::cell::RefCell::new(FxHashMap::default()),
             collapse,
             ssr_template,
             templatize_component_children,
@@ -985,6 +992,9 @@ impl<'a> Ctx<'a> {
             needs_set_value_import: false,
             needs_set_prop_import: false,
             needs_set_prop_static_import: false,
+            needs_set_attr_static_import: false,
+            needs_set_class_static_import: false,
+            needs_set_html_static_import: false,
             needs_set_html_import: false,
             needs_set_text_import: false,
             needs_ref_import: false,
@@ -1203,6 +1213,15 @@ impl<'a> Ctx<'a> {
             }
             if self.needs_set_prop_static_import {
                 imports.push("_setPropStatic");
+            }
+            if self.needs_set_attr_static_import {
+                imports.push("_setAttrStatic");
+            }
+            if self.needs_set_class_static_import {
+                imports.push("_setClassStatic");
+            }
+            if self.needs_set_html_static_import {
+                imports.push("_setHtmlStatic");
             }
             if self.needs_set_html_import {
                 imports.push("_setHtml");
@@ -1436,6 +1455,30 @@ fn is_pure_static_call(call: &CallExpression) -> bool {
     })
 }
 
+/// `is_pure_static_call` whose callee root is the global (`global_intact`,
+/// memoised per root on the ctx). A file-local `parseInt` or `Math` that
+/// returns an accessor must bind live (#5244). Mirrors the JS
+/// `isGlobalPureStaticCall`.
+fn is_global_pure_static_call(call: &CallExpression, ctx: &Ctx) -> bool {
+    if !is_pure_static_call(call) {
+        return false;
+    }
+    let root = match &call.callee {
+        Expression::Identifier(id) => id.name.as_str(),
+        Expression::StaticMemberExpression(m) => match &m.object {
+            Expression::Identifier(obj) => obj.name.as_str(),
+            _ => return false,
+        },
+        _ => return false,
+    };
+    if let Some(&v) = ctx.pure_root_intact.borrow().get(root) {
+        return v;
+    }
+    let v = global_intact(ctx.source, root);
+    ctx.pure_root_intact.borrow_mut().insert(root.to_string(), v);
+    v
+}
+
 /// Pure-coercion globals (String/Number/Boolean) — referentially transparent
 /// functions whose result depends ONLY on their argument. Unlike
 /// `is_pure_static_call` (requires all args be literals), only checks the
@@ -1462,9 +1505,9 @@ fn is_pure_coercion_call(call: &CallExpression) -> bool {
 }
 
 /// The callee of a pure-coercion call is the GLOBAL `String` / `Number` /
-/// `Boolean`: the file never rebinds the name (`ssr_global_intact`, memoised
+/// `Boolean`: the file never rebinds the name (`global_intact`, memoised
 /// per name). A file-local `String` that returns an accessor must bind live
-/// (#5217). Mirrors the JS `ssrGlobalIntact(callee.name)` gate.
+/// (#5217). Mirrors the JS `globalIntact(callee.name)` gate.
 fn coercion_global_intact(call: &CallExpression, ctx: &Ctx) -> bool {
     let Expression::Identifier(id) = &call.callee else {
         return false;
@@ -1475,7 +1518,7 @@ fn coercion_global_intact(call: &CallExpression, ctx: &Ctx) -> bool {
         "Boolean" => &ctx.boolean_global_intact,
         _ => return false,
     };
-    *cell.get_or_init(|| ssr_global_intact(ctx.source, id.name.as_str()))
+    *cell.get_or_init(|| global_intact(ctx.source, id.name.as_str()))
 }
 
 /// `new` callees whose instances are used as VALUES (`Date`, `URL`, `RegExp`,
@@ -2277,7 +2320,7 @@ fn is_dynamic(expr: &Expression, ctx: &mut Ctx) -> bool {
 fn is_dynamic_impl(expr: &Expression, ctx: &mut Ctx) -> bool {
     match expr {
         Expression::CallExpression(call) => {
-            if is_pure_static_call(call) {
+            if is_global_pure_static_call(call, ctx) {
                 // Pure static call (all literal args) — fall through to recurse.
             } else if is_pure_coercion_call(call) && coercion_global_intact(call, ctx) {
                 // Pure coercion (String/Number/Boolean as global, never
@@ -2372,7 +2415,7 @@ fn expr_children_any_dynamic(expr: &Expression, ctx: &mut Ctx) -> bool {
         }),
         Expression::ChainExpression(c) => match &c.expression {
             ChainElement::CallExpression(call) => {
-                if !is_pure_static_call(call) {
+                if !is_global_pure_static_call(call, ctx) {
                     return true;
                 }
                 is_dynamic(&call.callee, ctx)
@@ -2565,7 +2608,7 @@ fn call_has_fixed_deps(call: &CallExpression, cond: bool, ctx: &mut Ctx) -> bool
             return !cond;
         }
     }
-    if is_pure_static_call(call) {
+    if is_global_pure_static_call(call, ctx) {
         return true;
     }
     if is_pure_coercion_call(call) && coercion_global_intact(call, ctx) {
@@ -2899,7 +2942,7 @@ fn should_wrap(expr: &Expression, ctx: &mut Ctx) -> bool {
         return false;
     }
     if let Expression::CallExpression(call) = expr {
-        if is_pure_static_call(call) {
+        if is_global_pure_static_call(call, ctx) {
             return false;
         }
     }
@@ -6749,6 +6792,43 @@ fn is_primitive_literal_expr(expr: &Expression) -> bool {
     }
 }
 
+/// An expression whose value can never be a FUNCTION: a literal, a template,
+/// `undefined`, an object or array literal, a unary or binary operation, a pure coercion or
+/// allow-listed pure call, or a conditional whose branches are all of these.
+/// Anything else may hold an accessor, which a static-position attribute sink
+/// must bind live (#5182). Mirrors the JS backend's `isNeverFunctionNode`.
+fn is_never_function_expr(expr: &Expression) -> bool {
+    match unwrap_type_layers(expr) {
+        Expression::TemplateLiteral(_)
+        | Expression::ObjectExpression(_)
+        | Expression::ArrayExpression(_)
+        | Expression::BinaryExpression(_)
+        | Expression::UnaryExpression(_) => true,
+        Expression::ConditionalExpression(c) => {
+            is_never_function_expr(&c.consequent) && is_never_function_expr(&c.alternate)
+        }
+        // `cond ? 'true' : undefined` — the attribute-removal idiom.
+        Expression::Identifier(id) => id.name == "undefined",
+        // `String(x)` / `Number(x)` / `Boolean(x)` and the allow-listed pure
+        // calls over literal arguments (`Math.max(1, 2)`) return data.
+        Expression::CallExpression(call) => is_pure_coercion_call(call) || is_pure_static_call(call),
+        other => is_primitive_literal_expr(other),
+    }
+}
+
+/// A static CHILD value that can never be a function OR mount anything:
+/// `is_never_function_expr` minus object and array literals, through
+/// conditionals. Mirrors the JS backend's `isPlainChildNode`.
+fn is_plain_child_expr(expr: &Expression) -> bool {
+    match unwrap_type_layers(expr) {
+        Expression::ObjectExpression(_) | Expression::ArrayExpression(_) => false,
+        Expression::ConditionalExpression(c) => {
+            is_plain_child_expr(&c.consequent) && is_plain_child_expr(&c.alternate)
+        }
+        other => is_never_function_expr(other),
+    }
+}
+
 fn unwrap_type_layers<'a>(expr: &'a Expression<'a>) -> &'a Expression<'a> {
     let mut cur = expr;
     loop {
@@ -7071,11 +7151,14 @@ fn ssr_is_url_attr(name: &str) -> bool {
     )
 }
 
-/// Is the global `name` (`String`/`Number`) provably NOT rebound in the
-/// module? Any occurrence of the identifier that is not immediately a call is
-/// treated as a rebinding (conservative: forgoes a bake, never correctness).
-/// Mirrors JS `ssrGlobalIntact`.
-fn ssr_global_intact(source: &str, name: &str) -> bool {
+/// Is the global `name` provably NOT rebound anywhere in the module? Used for
+/// the roots of `PURE_CALLS` names (`parseInt`, `Math`, …, #5244) and by the
+/// SSR emit's `String` / `Number` checks. A call or a member read is a use of
+/// the global; any other occurrence (a declaration, a parameter, a rest
+/// element `...Math`, an import, an object key, a word in a string or comment)
+/// and a `function` / `class` declaration count as a rebinding. A false only
+/// forgoes a shortcut. Mirrors the JS `globalIntact` byte for byte.
+fn global_intact(source: &str, name: &str) -> bool {
     let bytes = source.as_bytes();
     let n = name.len();
     let mut i = 0;
@@ -7083,10 +7166,14 @@ fn ssr_global_intact(source: &str, name: &str) -> bool {
         let start = i + pos;
         let end = start + n;
         i = end;
-        // word boundary on the left (and not a member read `.String`)
+        // word boundary on the left; a member read `x.Math` is another name,
+        // but the `...` of a rest element is not a member read
         if start > 0 {
             let p = bytes[start - 1];
-            if p.is_ascii_alphanumeric() || p == b'_' || p == b'$' || p == b'.' {
+            if p.is_ascii_alphanumeric() || p == b'_' || p == b'$' {
+                continue;
+            }
+            if p == b'.' && !(start >= 3 && bytes[start - 2] == b'.' && bytes[start - 3] == b'.') {
                 continue;
             }
         }
@@ -7096,28 +7183,93 @@ fn ssr_global_intact(source: &str, name: &str) -> bool {
                 continue;
             }
         }
-        // a `function`/`class` declaration is followed by `(`/`{` like a
-        // call and must still count as a rebinding
-        let before = source[..start].trim_end();
-        if before.ends_with("function") || before.ends_with("class") {
-            let kw_start = before.len() - if before.ends_with("function") { 8 } else { 5 };
-            let boundary = kw_start == 0
-                || !(bytes[kw_start - 1].is_ascii_alphanumeric() || bytes[kw_start - 1] == b'_' || bytes[kw_start - 1] == b'$');
-            if boundary && before.len() < start {
-                return false;
-            }
-        }
-        // immediately a call → the global usage the bake relies on
-        let mut k = end;
-        while k < bytes.len() && bytes[k].is_ascii_whitespace() {
-            k += 1;
-        }
-        if bytes.get(k) == Some(&b'(') {
+        // immediately a call or a member read → a use of the global (JS `\s`
+        // between them, as the JS regex's `(?!\s*[(.])`)
+        let next = source[end..].trim_start_matches(is_js_regex_space);
+        if next.starts_with('(') || next.starts_with('.') {
             continue;
         }
         return false;
     }
-    true
+    // a `function`/`class` declaration is followed by `(`/`{` like a call and
+    // must still count as a rebinding
+    !declares_global(source, name)
+}
+
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
+}
+
+/// Does `source` declare `function name` / `function* name` / `class name`?
+/// Mirrors JS `declaresGlobal`: the keyword with a left word boundary, then a
+/// gap (JS `\s` chars, block comments up to their first `*/`, line comments to
+/// the end of the line), for `function` an optional `*` and another gap, then
+/// the name with a right word boundary. Linear: each gap is skipped once and
+/// each comment by a binary search over positions found once (`GapIndex`), so
+/// thousands of unclosed `function /*` do not rescan to the end each time.
+fn declares_global(source: &str, name: &str) -> bool {
+    let bytes = source.as_bytes();
+    let mut g = GapIndex { src: source, closes: None, eols: None };
+    for kw in ["function", "class"] {
+        let mut i = 0;
+        while let Some(pos) = source[i..].find(kw) {
+            let start = i + pos;
+            i = start + kw.len();
+            if start > 0 && is_ident_byte(bytes[start - 1]) {
+                continue;
+            }
+            let mut p = g.skip(i);
+            if kw == "function" && bytes.get(p) == Some(&b'*') {
+                p = g.skip(p + 1);
+            }
+            if source[p..].starts_with(name) && !bytes.get(p + name.len()).is_some_and(|&b| is_ident_byte(b)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Block-comment closes and line terminators of a source (byte offsets),
+/// each found once on first use. Mirrors JS `GapIndex`.
+struct GapIndex<'a> {
+    src: &'a str,
+    closes: Option<Vec<usize>>,
+    eols: Option<Vec<usize>>,
+}
+
+impl GapIndex<'_> {
+    /// Skip JS `\s` whitespace and comments from byte offset `i` (a block
+    /// comment up to its first `*/`; a line comment up to, not including, its
+    /// line terminator). An unclosed block comment is not skipped.
+    fn skip(&mut self, mut i: usize) -> usize {
+        let src = self.src;
+        loop {
+            i += src[i..].len() - src[i..].trim_start_matches(is_js_regex_space).len();
+            if src[i..].starts_with("/*") {
+                let closes = self.closes.get_or_insert_with(|| src.match_indices("*/").map(|(p, _)| p).collect());
+                match first_at_or_after(closes, i + 2) {
+                    Some(c) => i = c + 2,
+                    None => return i,
+                }
+            } else if src[i..].starts_with("//") {
+                let eols = self.eols.get_or_insert_with(|| {
+                    src.char_indices()
+                        .filter(|&(_, c)| matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
+                        .map(|(p, _)| p)
+                        .collect()
+                });
+                i = first_at_or_after(eols, i + 2).unwrap_or(src.len());
+            } else {
+                return i;
+            }
+        }
+    }
+}
+
+/// The first entry of the sorted `positions` that is `>= i`.
+fn first_at_or_after(positions: &[usize], i: usize) -> Option<usize> {
+    positions.get(positions.partition_point(|&p| p < i)).copied()
 }
 
 /// The LOWERCASE handler names `renderPropSkipped` drops — mirrors JS
@@ -7373,7 +7525,7 @@ fn ssr_provably_string(node: &Expression, ctx: &Ctx) -> bool {
         // nothing about an untyped receiver (see JS `ssrProvablyString`).
         Expression::CallExpression(call) => match &call.callee {
             Expression::Identifier(id) if id.name.as_str() == "String" => {
-                *ctx.string_global_intact.get_or_init(|| ssr_global_intact(ctx.source, "String"))
+                *ctx.string_global_intact.get_or_init(|| global_intact(ctx.source, "String"))
             }
             _ => false,
         },
@@ -7398,7 +7550,7 @@ fn ssr_provably_non_null_non_boolean(node: &Expression, ctx: &Ctx) -> bool {
         Expression::NumericLiteral(_) => true,
         Expression::CallExpression(call) => {
             matches!(&call.callee, Expression::Identifier(id) if id.name.as_str() == "Number")
-                && *ctx.number_global_intact.get_or_init(|| ssr_global_intact(ctx.source, "Number"))
+                && *ctx.number_global_intact.get_or_init(|| global_intact(ctx.source, "Number"))
         }
         Expression::BinaryExpression(b) if b.operator == BinaryOperator::Addition => {
             ssr_provably_non_null_non_boolean(&b.left, ctx)
@@ -9615,6 +9767,9 @@ struct TemplateBuilder {
     needs_set_value: bool,
     needs_set_prop: bool,
     needs_set_prop_static: bool,
+    needs_set_attr_static: bool,
+    needs_set_class_static: bool,
+    needs_set_html_static: bool,
     needs_set_html: bool,
     needs_set_text: bool,
     needs_ref: bool,
@@ -9661,6 +9816,9 @@ impl TemplateBuilder {
             needs_set_value: false,
             needs_set_prop: false,
             needs_set_prop_static: false,
+            needs_set_attr_static: false,
+            needs_set_class_static: false,
+            needs_set_html_static: false,
             needs_set_html: false,
             needs_set_text: false,
             needs_ref: false,
@@ -9687,6 +9845,18 @@ impl TemplateBuilder {
         self.disp_idx += 1;
         self.disposer_names.push(name.clone());
         name
+    }
+
+    /// A static-position setter that may start a live binding returns its
+    /// disposer, owned by the template's cleanup (#5182 review). Mirrors the
+    /// JS backend's `pushStaticSetter`.
+    fn push_static_setter(&mut self, call: String, may_bind: bool) {
+        if may_bind {
+            let d = self.next_disp();
+            self.bind_lines.push(format!("const {} = {}", d, call));
+        } else {
+            self.bind_lines.push(call);
+        }
     }
 
     fn next_text_var(&mut self) -> String {
@@ -9830,6 +10000,15 @@ fn build_template_call(
     }
     if tb.needs_set_prop_static {
         ctx.needs_set_prop_static_import = true;
+    }
+    if tb.needs_set_attr_static {
+        ctx.needs_set_attr_static_import = true;
+    }
+    if tb.needs_set_class_static {
+        ctx.needs_set_class_static_import = true;
+    }
+    if tb.needs_set_html_static {
+        ctx.needs_set_html_static_import = true;
     }
     if tb.needs_set_html {
         ctx.needs_set_html_import = true;
@@ -10729,19 +10908,51 @@ fn emit_dynamic_attr(
     tb: &mut TemplateBuilder,
     ctx: &mut Ctx,
 ) {
+    let (expr_text, is_reactive) = unwrap_accessor(expr_node, ctx);
+    // Class, `dangerouslySetInnerHTML` and a generic attribute in static
+    // position: a value that may be a FUNCTION goes through the sink's static
+    // twin, which binds it live (a renderEffect, as the h() path does) since no
+    // enclosing binding will re-run it (#5182). Mirrors jsx.ts's
+    // emitDynamicAttr. Checked before the `_setClass` import below so a class
+    // that only uses the twin does not import `_setClass` (the JS backend sets
+    // `needsSetClass` only where it emits it).
+    if !is_reactive
+        && html_attr_name != "style"
+        && !is_dom_prop(html_attr_name)
+        && !is_never_function_expr(expr_node)
+    {
+        if html_attr_name == "class" {
+            tb.needs_set_class_static = true;
+            tb.push_static_setter(format!("_setClassStatic({}, {})", var_name, expr_text), true);
+        } else if html_attr_name == "dangerouslySetInnerHTML" {
+            tb.needs_set_html_static = true;
+            tb.push_static_setter(format!("_setHtmlStatic({}, {})", var_name, expr_text), true);
+        } else {
+            tb.needs_set_attr_static = true;
+            tb.push_static_setter(
+                format!(
+                    "_setAttrStatic({}, \"{}\", {})",
+                    var_name, html_attr_name, expr_text
+                ),
+                true,
+            );
+        }
+        return;
+    }
     // class always routes through `attr_setter`'s `_setClass` form (SVG-safe),
     // so `_setClass` is imported whenever a (static-or-reactive) class binding
     // is emitted here. Mirrors the JS backend setting `needsSetClass`.
     if html_attr_name == "class" {
         tb.needs_set_class = true;
     }
-    let (expr_text, is_reactive) = unwrap_accessor(expr_node, ctx);
     if html_attr_name == "style" {
         if !is_reactive {
             // Runs exactly once — see the JS backend's emitDynamicAttr.
             tb.needs_set_style_once = true;
-            tb.bind_lines
-                .push(format!("_setStyleOnce({}, {})", var_name, expr_text));
+            tb.push_static_setter(
+                format!("_setStyleOnce({}, {})", var_name, expr_text),
+                !is_never_function_expr(expr_node),
+            );
             return;
         }
         tb.needs_set_style = true;
@@ -10754,10 +10965,13 @@ fn emit_dynamic_attr(
             && !is_primitive_literal_expr(expr_node)
         {
             tb.needs_set_prop_static = true;
-            tb.bind_lines.push(format!(
-                "_setPropStatic({}, \"{}\", {})",
-                var_name, html_attr_name, expr_text
-            ));
+            tb.push_static_setter(
+                format!(
+                    "_setPropStatic({}, \"{}\", {})",
+                    var_name, html_attr_name, expr_text
+                ),
+                !is_never_function_expr(expr_node),
+            );
             return;
         }
         let line = attr_setter(html_attr_name, var_name, &expr_text, tag, tb, false);
@@ -11216,6 +11430,7 @@ fn emit_fused_text_child(
 
 fn emit_static_text_child(
     expr_text: &str,
+    expr_node: &Expression,
     var_name: &str,
     parent_ref: &str,
     child_node_idx: usize,
@@ -11228,15 +11443,19 @@ fn emit_static_text_child(
         // value at the placeholder position, else replaces it with a text
         // node (the historical shape). Mirrors JS.
         tb.needs_set_child_at = true;
-        tb.bind_lines
-            .push(format!("_setChildAt({}, {}, {})", parent_ref, p_var, expr_text));
+        tb.push_static_setter(
+            format!("_setChildAt({}, {}, {})", parent_ref, p_var, expr_text),
+            !is_plain_child_expr(expr_node),
+        );
         "<!>".to_string()
     } else {
         // Sole static child — `_setChild` mounts a VNode/VNode[] value into the
         // element, else sets textContent exactly as before. Mirrors JS.
         tb.needs_set_child = true;
-        tb.bind_lines
-            .push(format!("_setChild({}, {})", var_name, expr_text));
+        tb.push_static_setter(
+            format!("_setChild({}, {})", var_name, expr_text),
+            !is_plain_child_expr(expr_node),
+        );
         String::new()
     }
 }
@@ -11855,6 +12074,7 @@ fn process_one_child(
                 );
                 Some(emit_static_text_child(
                     &expr_text,
+                    expr,
                     var_name,
                     parent_ref,
                     child_node_idx,
@@ -11884,7 +12104,13 @@ fn process_children(
     // `_setChild`. Mirrors JS.
     if let Some(fused) = fuse_text_children(el, ctx, true) {
         tb.needs_set_child = true;
-        tb.bind_lines.push(format!("_setChild({}, {})", var_name, fused));
+        // `_fuse` returns an accessor when a part may be a function. Mirrors JS.
+        let may_bind = el.children.iter().any(|c| match c {
+            JSXChild::ExpressionContainer(container) => jsx_expr_as_expression(&container.expression)
+                .map_or(false, |e| !is_plain_child_expr(e)),
+            _ => false,
+        });
+        tb.push_static_setter(format!("_setChild({}, {})", var_name, fused), may_bind);
         return Some((String::new(), false));
     }
     let flat = flatten_children(&el.children, ctx.templatize_component_children);

@@ -420,6 +420,121 @@ const TYPE_ONLY_CHILD_KEYS = new Set([
   'predicate',
 ])
 
+/**
+ * The block-comment closes and line terminators of a source, found once (each
+ * a sorted list of positions) so that skipping any number of comments costs a
+ * binary search each, not a rescan to the next close: a source with thousands
+ * of `function /*` and no close stays linear. Built lazily, per transform.
+ */
+export interface GapIndex {
+  src: string
+  closes: number[] | null
+  eols: number[] | null
+}
+
+export function createGapIndex(src: string): GapIndex {
+  return { src, closes: null, eols: null }
+}
+
+/** The first entry of `sorted` that is `>= i`, or -1. */
+function firstAtOrAfter(sorted: number[], i: number): number {
+  let lo = 0
+  let hi = sorted.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (sorted[mid]! < i) lo = mid + 1
+    else hi = mid
+  }
+
+  return lo < sorted.length ? sorted[lo]! : -1
+}
+
+function blockCloses(g: GapIndex): number[] {
+  if (g.closes === null) {
+    const out: number[] = []
+    for (let p = g.src.indexOf('*/'); p !== -1; p = g.src.indexOf('*/', p + 2)) out.push(p)
+    g.closes = out
+  }
+
+  return g.closes
+}
+
+function lineEnds(g: GapIndex): number[] {
+  if (g.eols === null) {
+    const out: number[] = []
+    for (let p = 0; p < g.src.length; p++) {
+      const c = g.src.charCodeAt(p)
+      if (c === 10 || c === 13 || c === 0x2028 || c === 0x2029) out.push(p)
+    }
+    g.eols = out
+  }
+
+  return g.eols
+}
+
+/** JS regex `\s`: the tokenizer's whitespace and line terminators (Rust: `is_js_regex_space`). */
+function isJsSpace(c: number): boolean {
+  return (
+    (c >= 9 && c <= 13) ||
+    c === 32 ||
+    c === 0xa0 ||
+    c === 0x1680 ||
+    (c >= 0x2000 && c <= 0x200a) ||
+    c === 0x2028 ||
+    c === 0x2029 ||
+    c === 0x202f ||
+    c === 0x205f ||
+    c === 0x3000 ||
+    c === 0xfeff
+  )
+}
+
+function isIdentCode(c: number): boolean {
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36
+}
+
+/**
+ * Skip JS whitespace and comments from `i`: a block comment up to its first
+ * close, a line comment up to (not including) its line terminator. An
+ * unclosed block comment is not skipped. Mirrors Rust `skip_js_gap`.
+ */
+export function skipJsGap(g: GapIndex, i: number): number {
+  const src = g.src
+  for (;;) {
+    while (i < src.length && isJsSpace(src.charCodeAt(i))) i++
+    if (src.startsWith('/*', i)) {
+      const close = firstAtOrAfter(blockCloses(g), i + 2)
+      if (close === -1) return i
+      i = close + 2
+    } else if (src.startsWith('//', i)) {
+      const end = firstAtOrAfter(lineEnds(g), i + 2)
+      i = end === -1 ? src.length : end
+    } else {
+      return i
+    }
+  }
+}
+
+/**
+ * Does the source declare `function name`, `function* name` or `class name`,
+ * with whitespace or comments in the gaps? A forward scan over keyword
+ * occurrences (each gap skipped once, comments by binary search), linear in
+ * the source. Mirrors Rust `declares_global` exactly.
+ */
+export function declaresGlobal(g: GapIndex, name: string): boolean {
+  const src = g.src
+  for (const kw of ['function', 'class']) {
+    for (let at = src.indexOf(kw); at !== -1; at = src.indexOf(kw, at + kw.length)) {
+      if (at > 0 && isIdentCode(src.charCodeAt(at - 1))) continue
+      let p = skipJsGap(g, at + kw.length)
+      if (kw === 'function' && src.charCodeAt(p) === 42 /* * */) p = skipJsGap(g, p + 1)
+      if (src.startsWith(name, p) && !isIdentCode(src.charCodeAt(p + name.length))) return true
+    }
+  }
+
+  return false
+}
+
 function getLang(filename: string): 'tsx' | 'jsx' {
   if (filename.endsWith('.jsx')) return 'jsx'
   // Default to tsx so JSX is always parsed — matches the original TypeScript
@@ -1557,6 +1672,9 @@ export function transformJSX_JS(
   let needsSetValueImportGlobal = false
   let needsSetPropImportGlobal = false
   let needsSetPropStaticImportGlobal = false
+  let needsSetAttrStaticImportGlobal = false
+  let needsSetClassStaticImportGlobal = false
+  let needsSetHtmlStaticImportGlobal = false
   let needsSetHtmlImportGlobal = false
   let needsSetTextImportGlobal = false
   let needsRefImportGlobal = false
@@ -2323,25 +2441,50 @@ export function transformJSX_JS(
   // keeps the runtime `_ssrAttr*` (null-omit safety preserved).
 
   /**
-   * Is the global `name` (String/Number/Boolean) provably NOT rebound anywhere
-   * in the module? Also gates the pure-coercion rule (`String(x)` returns data,
-   * #5217): a file-local `String` that returns an accessor must bind live. Any occurrence of the identifier that is not immediately a CALL —
-   * a declaration, a parameter, an import specifier, a member read — is
-   * treated as a rebinding; a conservative false only forgoes a bake (the
-   * runtime helper renders byte-identically), never correctness. Memoised per
-   * module: one regex scan per name.
+   * Is the global `name` provably NOT rebound anywhere in the module? Used for
+   * the roots of `PURE_CALLS` names (`parseInt`, `Math`, `JSON`, …): a
+   * file-local `parseInt` or `Math` that returns an accessor must bind live
+   * (#5244); by the SSR emit's `ssrProvablyString` / number checks for
+   * `String` / `Number`; and by the pure-coercion rule (`String(x)` returns
+   * data, #5217): a file-local `String` that returns an accessor must bind
+   * live. A call (`parseInt(x)`) or a member read
+   * (`Math.max`) is a use of the global. Any other occurrence of the
+   * identifier (a declaration, a parameter, a rest element `...Math`, an
+   * import specifier, an object key, a word in a string or comment) counts as
+   * a rebinding, as does a `function` / `class` declaration of the name. A
+   * conservative false only forgoes a shortcut (the value is bound like any
+   * other call; the SSR runtime helper renders byte-identically), never
+   * correctness. Memoised per module: one regex scan per name, made only once
+   * a caller asks.
+   *
+   * "Whitespace" is JS's `\s` set throughout (the tokenizer's whitespace and
+   * line terminators: NBSP, `\v`, U+FEFF, U+2028, …), and between `function`
+   * (or `function*`) / `class` and the name a block or line comment counts as
+   * whitespace too. The Rust twin (`global_intact`) uses the same set and the
+   * same comment rule. Declarations are found by a forward scan
+   * (`declaresGlobal`), not a regex: a regex over long gaps backtracks
+   * quadratically, and a scan treats each comment as one unit.
    */
-  const ssrGlobalIntactMemo = new Map<string, boolean>()
-  function ssrGlobalIntact(name: string): boolean {
-    let v = ssrGlobalIntactMemo.get(name)
+  const globalIntactMemo = new Map<string, boolean>()
+  let gapIndex: GapIndex | undefined
+  function globalIntact(name: string): boolean {
+    let v = globalIntactMemo.get(name)
     if (v === undefined) {
-      // A non-call occurrence, or a `function`/`class` declaration (which
-      // is followed by `(`/`{` like a call and must still count).
-      v = !new RegExp(`(?<![\\w$.])${name}\\b(?!\\s*\\()|\\b(?:function|class)\\s+${name}\\b`).test(code)
-      ssrGlobalIntactMemo.set(name, v)
+      v =
+        !new RegExp(`(?<![\\w$])(?<!(?<!\\.\\.)\\.)${name}(?![\\w$])(?!\\s*[(.])`).test(code) &&
+        !declaresGlobal((gapIndex ??= createGapIndex(code)), name)
+      globalIntactMemo.set(name, v)
     }
 
     return v
+  }
+
+  /** `isPureStaticCall` whose callee root is the global (`globalIntact`). */
+  function isGlobalPureStaticCall(node: N): boolean {
+    if (!isPureStaticCall(node)) return false
+    const callee = node.callee
+
+    return globalIntact(callee.type === 'Identifier' ? callee.name : callee.object.name)
   }
 
   /** The expression provably evaluates to a STRING (never null/bool). */
@@ -2364,7 +2507,7 @@ export function transformJSX_JS(
       // receiver is untyped, so the name says only what a built-in of that
       // name returns — a user object's `join()` returning null baked
       // `name="null"` where the h() path omits the attribute.
-      if (callee?.type === 'Identifier' && callee.name === 'String') return ssrGlobalIntact('String')
+      if (callee?.type === 'Identifier' && callee.name === 'String') return globalIntact('String')
       return false
     }
     // `a + b` where EITHER operand is provably a string → string concat coerces
@@ -2392,7 +2535,7 @@ export function transformJSX_JS(
     // `Number(x)` → always a number (NaN is still a number) — same global
     // caveat as `String` above.
     if (node.type === 'CallExpression' && node.callee?.type === 'Identifier' && node.callee.name === 'Number') {
-      return ssrGlobalIntact('Number')
+      return globalIntact('Number')
     }
     // `a + b` with both operands non-null-non-boolean → number-or-string.
     if (node.type === 'BinaryExpression' && node.operator === '+') {
@@ -4266,6 +4409,48 @@ export function transformJSX_JS(
     }
   }
 
+  /** An expression whose value can never be a FUNCTION: a literal, a
+   *  template, `undefined`, an object or array literal, a unary or binary
+   *  operation, a pure coercion or allow-listed pure call, or a conditional
+   *  whose branches are all of these. Everything else (a name, a member read,
+   *  another call, `a || b`) may hold an accessor, which a static-position
+   *  attribute sink must bind live (#5182). Mirrored by `is_never_function_expr` in
+   *  `native/src/lib.rs`. */
+  function isNeverFunctionNode(node: N): boolean {
+    const n = unwrapTypeLayers(node)
+    switch (n.type) {
+      case 'TemplateLiteral':
+      case 'ObjectExpression':
+      case 'ArrayExpression':
+      case 'BinaryExpression':
+      case 'UnaryExpression':
+        return true
+      case 'ConditionalExpression':
+        return isNeverFunctionNode(n.consequent) && isNeverFunctionNode(n.alternate)
+      case 'Identifier':
+        // `cond ? 'true' : undefined` — the attribute-removal idiom.
+        return n.name === 'undefined'
+      case 'CallExpression':
+        // `String(x)` / `Number(x)` / `Boolean(x)` and the allow-listed pure
+        // calls over literal arguments (`Math.max(1, 2)`) return data.
+        return isPureCoercionCall(n) || isPureStaticCall(n)
+      default:
+        return isPrimitiveLiteralNode(n)
+    }
+  }
+
+  /** A static CHILD value that can never be a function OR mount anything (a
+   *  VNode, an array of them): `isNeverFunctionNode` minus object and array
+   *  literals, through conditionals. `_setChild` / `_setChildAt` on such a
+   *  value only write text, so the compiler drops their (no-op) disposer.
+   *  Mirrored by `is_plain_child_expr` in `native/src/lib.rs`. */
+  function isPlainChildNode(node: N): boolean {
+    const n = unwrapTypeLayers(node)
+    if (n.type === 'ObjectExpression' || n.type === 'ArrayExpression') return false
+    if (n.type === 'ConditionalExpression') return isPlainChildNode(n.consequent) && isPlainChildNode(n.alternate)
+    return isNeverFunctionNode(n)
+  }
+
   function unwrapTypeLayers(expr: N): N {
     let cur: N = expr
     while (
@@ -5415,10 +5600,10 @@ export function transformJSX_JS(
     if (node.type === 'UpdateExpression' || node.type === 'ClassExpression') return true
     // Call expression (non-pure)
     if (node.type === 'CallExpression') {
-      if (isPureStaticCall(node)) {
+      if (isGlobalPureStaticCall(node)) {
         // Pure static (all args are literals) — entire call is static, no recurse needed.
-      } else if (isPureCoercionCall(node) && ssrGlobalIntact(node.callee.name)) {
-        // Pure coercion (String/Number/Boolean as global — `ssrGlobalIntact`
+      } else if (isPureCoercionCall(node) && globalIntact(node.callee.name)) {
+        // Pure coercion (String/Number/Boolean as global — `globalIntact`
         // proves the file never rebinds the name, #5217) — the FUNCTION is
         // referentially transparent. Whether the CALL is dynamic depends on
         // its arguments. Fall through to the recurse-into-children logic:
@@ -5513,7 +5698,7 @@ export function transformJSX_JS(
   function shouldWrap(node: N): boolean {
     if (node.type === 'ArrowFunctionExpression' || node.type === 'FunctionExpression') return false
     if (isStatic(node)) return false
-    if (node.type === 'CallExpression' && isPureStaticCall(node)) return false
+    if (node.type === 'CallExpression' && isGlobalPureStaticCall(node)) return false
 
     return isDynamic(node)
   }
@@ -5554,8 +5739,8 @@ export function transformJSX_JS(
         if (callee?.type === 'Identifier' && isActiveSignal(callee.name) && args.length === 0) {
           return !cond
         }
-        if (isPureStaticCall(node)) return true
-        if (isPureCoercionCall(node) && ssrGlobalIntact(callee.name)) return args.every((a) => hasFixedDeps(a, cond))
+        if (isGlobalPureStaticCall(node)) return true
+        if (isPureCoercionCall(node) && globalIntact(callee.name)) return args.every((a) => hasFixedDeps(a, cond))
 
         return false
       }
@@ -5957,6 +6142,9 @@ export function transformJSX_JS(
     if (needsSetValueImportGlobal) runtimeDomImports.push('_setValue')
     if (needsSetPropImportGlobal) runtimeDomImports.push('_setProp')
     if (needsSetPropStaticImportGlobal) runtimeDomImports.push('_setPropStatic')
+    if (needsSetAttrStaticImportGlobal) runtimeDomImports.push('_setAttrStatic')
+    if (needsSetClassStaticImportGlobal) runtimeDomImports.push('_setClassStatic')
+    if (needsSetHtmlStaticImportGlobal) runtimeDomImports.push('_setHtmlStatic')
     if (needsSetHtmlImportGlobal) runtimeDomImports.push('_setHtml')
     if (needsSetTextImportGlobal) runtimeDomImports.push('_setText')
     if (needsRefImportGlobal) runtimeDomImports.push('_ref')
@@ -6523,6 +6711,9 @@ export function transformJSX_JS(
     let needsSetValue = false
     let needsSetProp = false
     let needsSetPropStatic = false
+    let needsSetAttrStatic = false
+    let needsSetClassStatic = false
+    let needsSetHtmlStatic = false
     let needsSetHtml = false
     let needsSetText = false
     let needsRef = false
@@ -6537,6 +6728,13 @@ export function transformJSX_JS(
     }
     function nextTextVar(): string {
       return `__t${varIdx++}`
+    }
+    /** A static-position setter that may start a live binding (a function
+     *  value) returns its disposer, and the template's cleanup owns it like a
+     *  reactive binding's (#5182 review). Where the value can never start
+     *  one, the call stays a plain statement and adds nothing to the cleanup. */
+    function pushStaticSetter(call: string, mayBind: boolean): void {
+      bindLines.push(mayBind ? `const ${nextDisp()} = ${call}` : call)
     }
     function nextPlaceholderVar(): string {
       return `__p${placeholderIdx++}`
@@ -7178,6 +7376,60 @@ export function transformJSX_JS(
       return `_setAttr(${varName}, "${htmlAttrName}", ${expr})`
     }
 
+    /** A dynamic attribute in STATIC position: nothing wraps the setter in a
+     *  binding, so it runs once. Split out of `emitDynamicAttr`. */
+    function emitStaticAttr(
+      exprNode: N,
+      expr: string,
+      htmlAttrName: string,
+      varName: string,
+      tag: string,
+    ): void {
+      // A style written outside any reactive binding runs exactly once, so it
+      // goes through `_setStyleOnce`, which skips the skip-if-equal cache
+      // (and the `cssText` readback that cache needs) — pure mount cost for
+      // a write that can never re-run.
+      if (htmlAttrName === 'style') {
+        needsSetStyleOnce = true
+        pushStaticSetter(`_setStyleOnce(${varName}, ${expr})`, !isNeverFunctionNode(exprNode))
+        return
+      }
+      // A DOM property in static position: `_setPropStatic` binds a
+      // FUNCTION value live (a renderEffect, as the h() path does) since no
+      // enclosing binding will re-run it — `checked={isOn}` with a named
+      // accessor follows its signal (#4086). Non-functions assign once.
+      // A primitive LITERAL can never be a function, so it keeps the plain
+      // setter (no helper import, byte-identical to before).
+      if (
+        (DOM_PROPS.has(htmlAttrName) || (htmlAttrName === 'value' && (tag === 'input' || tag === 'textarea'))) &&
+        !isPrimitiveLiteralNode(exprNode)
+      ) {
+        needsSetPropStatic = true
+        pushStaticSetter(`_setPropStatic(${varName}, "${htmlAttrName}", ${expr})`, !isNeverFunctionNode(exprNode))
+        return
+      }
+      // Class, `dangerouslySetInnerHTML` and a generic attribute in static
+      // position: a value that may be a FUNCTION goes through the sink's
+      // static twin, which binds it live (a renderEffect, as the h() path
+      // does) since no enclosing binding will re-run it — `title={label}`
+      // with `const label = () => size()` follows `size` (#5182). A value
+      // that can never be a function keeps the one-shot setter.
+      if (!DOM_PROPS.has(htmlAttrName) && !isNeverFunctionNode(exprNode)) {
+        if (htmlAttrName === 'class') {
+          needsSetClassStatic = true
+          pushStaticSetter(`_setClassStatic(${varName}, ${expr})`, true)
+        } else if (htmlAttrName === 'dangerouslySetInnerHTML') {
+          needsSetHtmlStatic = true
+          pushStaticSetter(`_setHtmlStatic(${varName}, ${expr})`, true)
+        } else {
+          needsSetAttrStatic = true
+          pushStaticSetter(`_setAttrStatic(${varName}, "${htmlAttrName}", ${expr})`, true)
+        }
+        return
+      }
+      bindLines.push(attrSetter(htmlAttrName, varName, expr, tag, false))
+    }
+
     function emitDynamicAttr(
       _expr: string,
       exprNode: N,
@@ -7187,31 +7439,7 @@ export function transformJSX_JS(
     ): void {
       const { expr, isReactive } = unwrapAccessor(exprNode)
       if (!isReactive) {
-        // A style written outside any reactive binding runs exactly once, so it
-        // goes through `_setStyleOnce`, which skips the skip-if-equal cache
-        // (and the `cssText` readback that cache needs) — pure mount cost for
-        // a write that can never re-run.
-        if (htmlAttrName === 'style') {
-          needsSetStyleOnce = true
-          bindLines.push(`_setStyleOnce(${varName}, ${expr})`)
-          return
-        }
-        // A DOM property in static position: `_setPropStatic` binds a
-        // FUNCTION value live (a renderEffect, as the h() path does) since no
-        // enclosing binding will re-run it — `checked={isOn}` with a named
-        // accessor follows its signal (#4086). Non-functions assign once.
-        // A primitive LITERAL can never be a function, so it keeps the plain
-        // setter (no helper import, byte-identical to before).
-        if (
-          (DOM_PROPS.has(htmlAttrName) || (htmlAttrName === 'value' && (tag === 'input' || tag === 'textarea'))) &&
-          !isPrimitiveLiteralNode(exprNode)
-        ) {
-          needsSetPropStatic = true
-          bindLines.push(`_setPropStatic(${varName}, "${htmlAttrName}", ${expr})`)
-          return
-        }
-        bindLines.push(attrSetter(htmlAttrName, varName, expr, tag, false))
-
+        emitStaticAttr(exprNode, expr, htmlAttrName, varName, tag)
         return
       }
       lens(
@@ -7630,7 +7858,7 @@ export function transformJSX_JS(
     }
 
     function emitStaticTextChild(
-      expr: string,
+      child: { text: string; node: N },
       varName: string,
       parentRef: string,
       childNodeIdx: number,
@@ -7643,7 +7871,7 @@ export function transformJSX_JS(
         // node (the historical shape). Covers `<div>a{items}b</div>` where
         // `items` is a VNode array.
         needsSetChildAtImportGlobal = true
-        bindLines.push(`_setChildAt(${parentRef}, ${pVar}, ${expr})`)
+        pushStaticSetter(`_setChildAt(${parentRef}, ${pVar}, ${child.text})`, !isPlainChildNode(child.node))
 
         return '<!>'
       }
@@ -7651,7 +7879,7 @@ export function transformJSX_JS(
       // element (so `<div>{items}</div>` with a VNode[] prop/param/return
       // renders the elements), else sets `textContent` exactly as before.
       needsSetChildImportGlobal = true
-      bindLines.push(`_setChild(${varName}, ${expr})`)
+      pushStaticSetter(`_setChild(${varName}, ${child.text})`, !isPlainChildNode(child.node))
 
       return ''
     }
@@ -8162,7 +8390,7 @@ export function transformJSX_JS(
         'baked once into the DOM — never re-renders (no signal read here)',
       )
 
-      return emitStaticTextChild(expr, varName, parentRef, childNodeIdx, needsPlaceholder)
+      return emitStaticTextChild({ text: expr, node: childExpr }, varName, parentRef, childNodeIdx, needsPlaceholder)
     }
 
     function processChildren(
@@ -8183,7 +8411,16 @@ export function transformJSX_JS(
       const fusedStatic = fuseTextChildren(el, true)
       if (fusedStatic !== null) {
         needsSetChildImportGlobal = true
-        bindLines.push(`_setChild(${varName}, ${fusedStatic})`)
+        // `_fuse` returns an accessor when a part may be a function, so the
+        // `_setChild` may bind live and its disposer is template-owned.
+        const mayBind = jsxChildren(el).some(
+          (c: N) =>
+            c.type === 'JSXExpressionContainer' &&
+            c.expression &&
+            c.expression.type !== 'JSXEmptyExpression' &&
+            !isPlainChildNode(c.expression),
+        )
+        pushStaticSetter(`_setChild(${varName}, ${fusedStatic})`, mayBind)
         return { html: '', isHole: false }
       }
       const flatChildren = flattenChildren(jsxChildren(el))
@@ -8297,6 +8534,9 @@ export function transformJSX_JS(
     if (needsSetValue) needsSetValueImportGlobal = true
     if (needsSetProp) needsSetPropImportGlobal = true
     if (needsSetPropStatic) needsSetPropStaticImportGlobal = true
+    if (needsSetAttrStatic) needsSetAttrStaticImportGlobal = true
+    if (needsSetClassStatic) needsSetClassStaticImportGlobal = true
+    if (needsSetHtmlStatic) needsSetHtmlStaticImportGlobal = true
     if (needsSetHtml) needsSetHtmlImportGlobal = true
     if (needsSetText) needsSetTextImportGlobal = true
     if (needsRef) needsRefImportGlobal = true
@@ -9885,7 +10125,7 @@ function isPureStaticCall(node: N): boolean {
  * in arg), `String(props.x)` IS dynamic (props access).
  *
  * Shadowing: this checks the callee SHAPE only. Both callers also require
- * `ssrGlobalIntact(name)`, so a file that rebinds `String` (a local function
+ * `globalIntact(name)`, so a file that rebinds `String` (a local function
  * returning an accessor, #5217) never gets the coercion rule.
  */
 function isPureCoercionCall(node: N): boolean {

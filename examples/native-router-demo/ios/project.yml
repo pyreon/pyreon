@@ -57,6 +57,10 @@ targets:
         # build (it's gitignored). xcodegen tolerates the missing dir;
         # the preBuildScript creates it.
         optional: true
+      # <WebView>, <Audio>, <Video>: @pyreon/primitives' use-gated hosts.
+      - path: ../../../packages/core/primitives/native/swift-webview
+      - path: ../../../packages/core/primitives/native/swift-audio
+      - path: ../../../packages/core/primitives/native/swift-video
 
     # Depends on the @pyreon/native-router-swift package (the runtime
     # PyreonRouter / RouterProvider / NavigationLink helpers). Local
