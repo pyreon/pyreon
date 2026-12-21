@@ -12,6 +12,13 @@ import { describe, expect, it } from 'vitest'
 import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 import { isKotlincAvailable, isSwiftcAvailable, isSwiftUIAvailable } from '../validate'
 import { runtimeSwiftSources, swiftErrorLines, typecheckAgainstRealRuntime } from './real-runtime-swift'
+import { untypedComputedWarning } from '../computed-type'
+
+/**
+ * The warning a computed whose Swift type is `Any` draws (#5212). Its value is a read the compiler cannot type
+ * (`r.value.name`), so a declaration would not be used, and the warning does not suggest one.
+ */
+const untypedComputed = (name: string): string => untypedComputedWarning(name, undefined, 'Any', false)
 
 const BOUND = `import { computed } from '@pyreon/reactivity'
 import { s } from '@pyreon/validate'
@@ -39,7 +46,9 @@ export const Pet = s.object({ name: s.string(), age: s.number() })
 describe('`Binding.safeParse(x)` on a file-scope @pyreon/validate schema', () => {
   it('Swift: the library\'s own non-throwing result over the struct\'s parse, argument as a dictionary', () => {
     const { code, warnings } = transform(BOUND, { target: 'swift' })
+    // `r.value.name` is typed through the schema's struct (`ModuleItemTyping.structs`), so `name` is a `String`.
     expect(warnings).toEqual([])
+    expect(code).toMatch(/var name: String \{/)
     expect(code).toContain(
       'pyreonValidateResult { try PyreonZodSchema_Pet.parse(["name": "x", "age": 3] as [String: Any]) }.ok',
     )
@@ -135,7 +144,8 @@ export function App() {
     // which no struct can be synthesized for, so it emits `let other = (parse: { x in … })` — a one-element labelled
     // tuple swiftc rejects ("cannot create a single-element tuple with an element label"; Kotlin's
     // `(parse = { … })` fails kotlinc too). It was silent before #4961; the `.parse` call is left alone either way.
-    expect(warnings.map((w) => w.slice(0, w.indexOf(':')))).toEqual(['object literal { parse }'])
+    // …and `n` over it is Swift `Any`, named since #5212.
+    expect(warnings.map((w) => w.slice(0, w.indexOf(':')))).toEqual(['object literal { parse }', untypedComputed('n').slice(0, untypedComputed('n').indexOf(':'))])
     expect(warnings[0]).toContain('does NOT compile')
     expect(code).toContain('other.parse(2)')
   })

@@ -4,7 +4,7 @@ import { createHttp } from '../client'
 import { AbortError, HttpError } from '../errors'
 import { bearer, dedupe, logger, refresh, retry } from '../middleware'
 import { createMock } from '../mock'
-import { toHttpResponse } from '../transport'
+import { createFetchTransport, toHttpResponse } from '../transport'
 import type { HttpMiddleware, HttpRequest, Transport } from '../types'
 
 const req = (overrides: Partial<HttpRequest> = {}): HttpRequest => ({
@@ -28,6 +28,7 @@ describe('compose', () => {
       order.push(`>${name}`)
       const response = await next(request)
       order.push(`<${name}`)
+
       return response
     }
 
@@ -165,13 +166,40 @@ describe('retry', () => {
     let calls = 0
     const transport: Transport = (request) => {
       calls += 1
-      if (calls === 1) return Promise.reject(new Error('offline'))
+      if (calls === 1) return Promise.reject(new TypeError('Failed to fetch'))
       return Promise.resolve(toHttpResponse(new Response('{}'), request))
     }
     const api = createHttp({ transport, use: [retry({ limit: 2, backoff: () => 0 })] })
 
     expect((await api.get('/x')).status).toBe(200)
     expect(calls).toBe(2)
+  })
+
+  it('never replays an error built from a response (#5195)', async () => {
+    class Conflict extends Error {
+      readonly status = 409
+    }
+    const impl = vi.fn(async () => {
+      throw new Conflict('name_taken')
+    })
+    const api = createHttp({
+      transport: createFetchTransport(impl as unknown as typeof fetch),
+      use: [retry({ limit: 2, methods: ['PUT'], backoff: () => 0 })],
+    })
+
+    await expect(api.put('/items/1', { json: {} })).rejects.toBeInstanceOf(Conflict)
+    expect(impl).toHaveBeenCalledTimes(1)
+  })
+
+  it('replays a fetch implementation’s own network failure', async () => {
+    const impl = vi
+      .fn<typeof fetch>()
+      .mockRejectedValueOnce(Object.assign(new Error('socket hang up'), { name: 'FetchError' }))
+      .mockResolvedValueOnce(new Response('{}'))
+    const api = createHttp({ transport: createFetchTransport(impl), use: [retry({ limit: 2, backoff: () => 0 })] })
+
+    expect((await api.get('/x')).status).toBe(200)
+    expect(impl).toHaveBeenCalledTimes(2)
   })
 
   it('never replays a cancellation', async () => {
@@ -305,9 +333,11 @@ describe('retry', () => {
 
   it('stops replaying a NETWORK failure once the caller aborts', async () => {
     let calls = 0
+    // A transport failure (#5195's rule): a plain Error('offline') is an app
+    // error now, so it would reject at once, before the abort this test is about.
     const transport: Transport = () => {
       calls += 1
-      return Promise.reject(new Error('offline'))
+      return Promise.reject(new TypeError('Failed to fetch'))
     }
     const api = createHttp({ transport, use: [retry({ limit: 5, backoff: () => 50 })] })
 

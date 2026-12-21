@@ -41,6 +41,7 @@ import {
   bindPolymorphicText,
   mountChild,
 } from '../index'
+import { _dispose2, _dispose3, _dispose4, _disposeN } from '../dispose-helpers'
 
 function stripImports(code: string): string {
   return code.replace(/^import\s+.*$/gm, '').trim()
@@ -57,6 +58,10 @@ function lowerJsx(code: string): string {
 }
 
 const RUNTIME_DEPS = {
+  _dispose2,
+  _dispose3,
+  _dispose4,
+  _disposeN,
   _tpl,
   _bind,
   _bindText,

@@ -536,7 +536,10 @@ export interface RouteRecord<TPath extends string = string> {
    * Stale data is still served immediately if `staleWhileRevalidate` is true.
    */
   gcTime?: number
-  /** Component rendered when this route's loader throws an error */
+  /**
+   * Component rendered when this route's loader throws an error, or its
+   * component throws while it renders (a server render then answers 500).
+   */
   errorComponent?: ComponentFn
   /**
    * Component rendered when a URL doesn't match any descendant route under

@@ -33,8 +33,13 @@ import { afterEach, describe, expect, it } from 'vitest'
 import * as dom from '../index'
 import { bindPolymorphicText } from '../mount'
 import * as cases from './_hydration-recovery-4764-cases'
+import { _dispose2, _dispose3, _dispose4, _disposeN } from '../dispose-helpers'
 
 const DEPS: Record<string, unknown> = {
+  _dispose2,
+  _dispose3,
+  _dispose4,
+  _disposeN,
   ...Object.fromEntries(Object.entries(dom).filter(([k]) => k.startsWith('_'))),
   ...Object.fromEntries(Object.entries(core).filter(([k]) => k.startsWith('_'))),
   bindPolymorphicText,

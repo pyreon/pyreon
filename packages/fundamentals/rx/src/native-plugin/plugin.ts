@@ -207,13 +207,21 @@ const rxExpr: ExprEmitter = {
         case 'takeWhile':
         case 'dropWhile':
           return { kind: 'array', element: elementType }
-        // The element type would need arrow-body typeflow (map) or per-method semantics (compact strips null, flatten unwraps
-        // a level): degrade, and the per-call closure inference still typechecks.
+        // `rx.map(xs, f)` is `xs.map(f)` natively, so it is typed exactly as that array method is (the callback's parameter
+        // bound to the element). An untyped element left the computed `[Any]` (#5212).
         case 'map':
-        case 'compact':
-        case 'flatten':
+          return e.args[1] === undefined
+            ? { kind: 'array', element: { kind: 'unknown' } }
+            : infer({ kind: 'call', callee: { kind: 'member', object: e.args[0] as ExprIR, property: 'map' }, args: [e.args[1] as ExprIR] })
+        // `unique` keeps the element; `compact` drops its null / undefined; `flatten` unwraps one array level.
         case 'unique':
-          return { kind: 'array', element: { kind: 'unknown' } }
+          return { kind: 'array', element: elementType }
+        case 'compact': {
+          const kept = elementType.kind === 'union' ? elementType.branches.filter((b) => b.kind !== 'null' && b.kind !== 'undefined') : [elementType]
+          return { kind: 'array', element: kept.length === 1 ? kept[0]! : kept.length === 0 ? { kind: 'unknown' } : { kind: 'union', branches: kept } }
+        }
+        case 'flatten':
+          return { kind: 'array', element: elementType.kind === 'array' ? elementType.element : { kind: 'unknown' } }
         // Swift `.first` / `.last` / `.first(where:)` and Kotlin `.firstOrNull` / `.find` all return Optional<T>, and so does
         // JS `rx.first(arr)` (`T | undefined`). The computed MUST be annotated `T?`: the bare element type emitted
         // `var x: T { arr.first }`, which does not typecheck.

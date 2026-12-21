@@ -11,8 +11,8 @@ import {
   isSafeImageDataUri,
 } from '@pyreon/core/internal'
 
-import { batch, renderEffect } from '@pyreon/reactivity'
-import { _rdLabelBinding, _rdNoteTarget, _renderBind } from '@pyreon/reactivity/internal'
+import { batch } from '@pyreon/reactivity'
+import { _noopDispose, _rdLabelBinding, _rdNoteTarget, _renderBind } from '@pyreon/reactivity/internal'
 import { _ref } from './compiled-ref'
 import { DELEGATED_EVENTS, delegatedPropName } from './delegate'
 import { _userCodeHook } from './parked-text'
@@ -467,6 +467,14 @@ export function _markAdoptedHtmlEl(el: Element): void {
  */
 export function applyDangerousHtml(el: Element, value: unknown): void {
   if (process.env.NODE_ENV !== 'production') _rdNoteTarget(el, 'prop', 'innerHTML')
+  // A function is an accessor, as on the h() path (`applyProp`'s function
+  // branch). Resolved BEFORE the adoption skip below: inside a reactive binding
+  // the read must happen on the first run too, or the binding tracks nothing
+  // and never re-runs.
+  if (typeof value === 'function') {
+    value = (value as () => unknown)()
+    if (process.env.NODE_ENV !== 'production') _rdNoteTarget(el, 'prop', 'innerHTML')
+  }
   if (_adoptedHtmlEls.has(el)) {
     // Hydration adoption: the server children ARE the parse of __html.
     _adoptedHtmlEls.delete(el)
@@ -600,12 +608,19 @@ const _prevStyleText: WeakMap<HTMLElement, { raw: string; css: string | null }> 
  * with a computed static style, for a write that can never be repeated. Any
  * other value takes the normal path.
  */
-export function applyStyleOnce(el: HTMLElement, value: unknown): void {
+export function applyStyleOnce(el: HTMLElement, value: unknown): () => void {
   if (typeof value === 'string') {
     el.style.cssText = value
-    return
+    return _noopDispose
   }
+  // A function is an accessor (`style={styleOf}` with `const styleOf = () => …`,
+  // a helper param, a function-valued prop). No enclosing binding re-runs this
+  // call, so bind it live — the h() path wraps a function prop in a
+  // `renderEffect` too (#5182). The binding is TEMPLATE-owned: its disposer is
+  // returned for the compiled template's cleanup (see `applyAttrStatic`).
+  if (typeof value === 'function') return _renderBind(() => applyStyleProp(el, value))
   applyStyleProp(el, value)
+  return _noopDispose
 }
 
 /**
@@ -616,6 +631,17 @@ export function applyStyleOnce(el: HTMLElement, value: unknown): void {
  * number→px + stale-key removal; null → clear).
  */
 export function applyStyleProp(el: HTMLElement, value: unknown): void {
+  // A function is an accessor, as on the h() path. Inside a reactive binding
+  // the call runs in its tracked frame, so the style stays live (#5182).
+  if (typeof value === 'function') {
+    // Dev: note the target before the accessor's reads too (#4446).
+    if (process.env.NODE_ENV !== 'production') _rdNoteTarget(el, 'style')
+    value = (value as () => unknown)()
+  }
+  writeStyle(el, value)
+}
+
+function writeStyle(el: HTMLElement, value: unknown): void {
   if (process.env.NODE_ENV !== 'production') _rdNoteTarget(el, 'style')
   if (typeof value === 'string') {
     // Skip-if-equal: reactive style effects re-run with unchanged output, and
@@ -703,6 +729,13 @@ export function applyStyleProp(el: HTMLElement, value: unknown): void {
 // once `_tpl` gave them the correct SVG namespace.
 export function applyClassProp(el: Element, value: unknown): void {
   if (process.env.NODE_ENV !== 'production') _rdNoteTarget(el, 'class')
+  // A function is an accessor, as on the h() path; `cx` would read it as an
+  // empty object and write `class=""`. Inside a reactive binding the call runs
+  // in its tracked frame, so the class stays live (#5182).
+  if (typeof value === 'function') {
+    value = (value as () => unknown)()
+    if (process.env.NODE_ENV !== 'production') _rdNoteTarget(el, 'class')
+  }
   const resolved = (typeof value === 'string' ? value : cx(value as ClassValue)) || ''
   // Dev: `cx` calls accessor values (`{ on: isOn }`); report the write again
   // after those reads so they are attributed to this element (#4446). Every
@@ -939,6 +972,13 @@ export function applyAttrProp(el: Element, key: string, value: unknown): void {
   // past it. A blocked write leaves the attribute untouched (the last SAFE
   // value stays), mirroring `setStaticProp`'s early return.
   if (isBlockedUrl(el, key, value)) return
+  // A custom element takes the h() path's writer whole (`setStaticProp`), so
+  // its property-or-attribute rule (`setCustomElementProp`, #5216) and its
+  // attribute writes are one implementation for both paths.
+  if (el.localName.includes('-')) {
+    setStaticProp(el, key, value)
+    return
+  }
   if (key === 'muted') applyMediaMutedProp(el, value)
   if (value == null) {
     removeAttr(el, key)
@@ -1019,16 +1059,55 @@ export function applyDomProp(el: Element, key: string, value: unknown): void {
  * component's), so it is disposed with the component like every other
  * template binding. Non-function values pay one `typeof`.
  */
-export function applyDomPropStatic(el: Element, key: string, value: unknown): void {
+export function applyDomPropStatic(el: Element, key: string, value: unknown): () => void {
   if (typeof value === 'function') {
     const read = value as () => unknown
-    // Not relabelled: `applyDomProp` names the binding (`prop`), and taking the
-    // disposer just to move its creation site off this file would add a
-    // variable to the production build. Its `loc` therefore points here.
-    renderEffect(() => applyDomProp(el, key, read()))
-    return
+    // Not relabelled: `applyDomProp` names the binding (`prop`). Its `loc`
+    // therefore points here. Template-owned, see `applyAttrStatic`.
+    return _renderBind(() => applyDomProp(el, key, read()))
   }
   applyDomProp(el, key, value)
+  return _noopDispose
+}
+
+/**
+ * The STATIC-position twins of `applyAttrProp` (`_setAttrStatic`),
+ * `applyClassProp` (`_setClassStatic`) and `applyDangerousHtml`
+ * (`_setHtmlStatic`), on the `applyDomPropStatic` pattern. The compiler emits
+ * them where it saw no signal read and the value is not a literal, so nothing
+ * wraps the call in a binding. The compiler cannot tell whether a NAMED value
+ * holds an accessor (`title={label}` with `const label = () => …`, a helper
+ * param, an import, a function-valued prop); the h() path treats any function
+ * prop as one and wraps it in a `renderEffect`, and so do these, so the
+ * attribute follows its signals instead of resolving once (#5182). The setter
+ * itself resolves the function, so `applyAttrProp`'s event-handler refusal
+ * still runs before any user code. Non-function values pay one `typeof`.
+ *
+ * The binding is TEMPLATE-owned (`_renderBind`): its disposer is RETURNED and
+ * the compiler collects it into the template's cleanup, like a reactive
+ * binding's. It must not register with the ambient EffectScope: a `_cond` arm
+ * or a `_mountSlot` re-run builds its template outside any component scope, so
+ * a scope-owned binding outlived every re-run on a detached node and kept
+ * running after unmount. A non-function value returns `_noopDispose`.
+ */
+export function applyAttrStatic(el: Element, key: string, value: unknown): () => void {
+  if (typeof value === 'function') return _renderBind(() => applyAttrProp(el, key, value))
+  applyAttrProp(el, key, value)
+  return _noopDispose
+}
+
+/** See `applyAttrStatic`. */
+export function applyClassStatic(el: Element, value: unknown): () => void {
+  if (typeof value === 'function') return _renderBind(() => applyClassProp(el, value))
+  applyClassProp(el, value)
+  return _noopDispose
+}
+
+/** See `applyAttrStatic`. */
+export function applyDangerousHtmlStatic(el: Element, value: unknown): () => void {
+  if (typeof value === 'function') return _renderBind(() => applyDangerousHtml(el, value))
+  applyDangerousHtml(el, value)
+  return _noopDispose
 }
 
 /**
@@ -1225,6 +1304,8 @@ function setStaticProp(el: Element, key: string, value: unknown): void {
     return
   }
 
+  if (setCustomElementProp(el, key, value)) return
+
   // Input checkedness and mixed state must bypass boolean-presence and
   // nullish attribute handling. Keep their namespace check and live-property
   // assignment together, including the checked/defaultChecked reset contract.
@@ -1327,7 +1408,9 @@ function setStaticProp(el: Element, key: string, value: unknown): void {
     return
   }
 
-  if (key in el) {
+  // A custom element was assigned already (`setCustomElementProp`); assigning
+  // again would run a throwing setter twice.
+  if (key in el && !el.localName.includes('-')) {
     // `key in el` answers "does this property EXIST?", but the assignment below
     // needs the stronger "is it WRITABLE?" — and `in` is true for a getter-only
     // IDL accessor (`input.list` / `input.form` / `select.options` /
@@ -1370,14 +1453,89 @@ function setStaticProp(el: Element, key: string, value: unknown): void {
     }
   }
 
-  // Custom elements: set as property (element may not be upgraded yet,
-  // so `key in el` missed it). Properties set before upgrade are picked
-  // up when the element's constructor runs.
-  const tag = el.tagName
-  if (tag.includes('-')) {
-    ;(el as unknown as Record<string, unknown>)[key] = value
-    return
-  }
-
   el.setAttribute(key, String(value))
 }
+
+/**
+ * Where a prop goes on a CUSTOM element (an XHTML element with a hyphenated
+ * tag), for the h() path (`setStaticProp`) and the compiled path
+ * (`applyAttrProp`) alike (#5216). An object or function (`Object(value) ===
+ * value`) is a property, which an attribute would stringify. A primitive is a
+ * property only when the element has a REAL one, on its prototype chain;
+ * otherwise it goes to the caller's attribute writes (set, or removed for
+ * null/undefined/false), so an element that reads `observedAttributes` sees
+ * it, after deleting any own property an earlier object write left (which
+ * would otherwise capture every later write). A hyphenated name (`data-*`,
+ * `aria-*`, `camera-orbit`) is always an attribute, and so is a lowercase
+ * global whose property is spelled differently (`tabindex` / `tabIndex`).
+ * Decided at EACH write, so an element defined after mount gets properties
+ * from its next update on. Returns whether it wrote.
+ *
+ * A property is REAL when the element has it: on its prototype chain, or as an
+ * own property its class made (a class field, an accessor defined in the
+ * constructor). Real properties are only ever assigned. The one property this
+ * may delete is an own property the runtime CREATED, by writing an object to a
+ * name the element did not have. `_ceExpandos` records the value written and
+ * the element's prototype at that moment. The property is deleted only when
+ * BOTH hold: the prototype is unchanged or the new one has the key, AND the
+ * own property is still a CONFIGURABLE data property holding exactly the
+ * value written (a frozen or sealed element, or a property redefined
+ * non-configurable, cannot lose it: deleting would throw).
+ * Anything else (a value assigned by hand, an accessor defined on the element,
+ * a class field) is the element's own: the entry is forgotten and the value
+ * assigned. A primitive that deletes ours goes to the attribute. An upgrade
+ * always swaps the prototype: if the new one has the key, the next write deletes ours and goes
+ * through the class's accessor; if not, the class may have kept or redefined
+ * the property (a class field, `count = this.count ?? 0`, the Lit upgrade
+ * pattern), so it is real from then on and is assigned. Accepted consequence:
+ * an ATTRIBUTE-only element defined late that received an object before its
+ * definition keeps that name as a property afterwards (later primitives are
+ * assigned; the attribute is not written).
+ */
+function setCustomElementProp(el: Element, key: string, value: unknown): boolean {
+  if (!el.localName.includes('-') || el.namespaceURI !== XHTML_NS || key.includes('-')) return false
+  const record = el as unknown as Record<string, unknown>
+  const owned = _ceExpandos.get(el)
+  const mine = owned?.get(key)
+  if (mine) {
+    owned?.delete(key)
+    const proto: object = Object.getPrototypeOf(el)
+    const own = Object.getOwnPropertyDescriptor(el, key)
+    if ((mine[1] === proto || key in proto) && own?.configurable && own.value === mine[0]) {
+      // Still ours. A class accessor now on the prototype, or a primitive (the
+      // attribute): delete it. Another object with the prototype unchanged:
+      // keep it and assign in place, since an element made non-extensible since
+      // could not take it back.
+      if (key in proto || Object(value) !== value) delete record[key]
+      else owned?.set(key, [value, proto])
+    }
+  }
+  if (key in el) {
+    try {
+      record[key] = value
+      return true
+    } catch {
+      // Not writable (a getter-only accessor, a frozen element) or the setter
+      // threw: the caller's attribute writes, which do not assign again.
+      return false
+    }
+  }
+  // A primitive, or an element that cannot take a new property (frozen, sealed,
+  // `preventExtensions`): the attribute, and nothing is recorded.
+  if (Object(value) !== value || !Object.isExtensible(el)) return false
+  record[key] = value
+  _ceExpandos.set(el, (owned ?? new Map<string, CeExpando>()).set(key, [value, Object.getPrototypeOf(el)]))
+
+  return true
+}
+
+// The own properties `setCustomElementProp` created on each custom element, with
+// the value written and the element's prototype then: the only properties it
+// may delete. Filled only on that rare path (an object written to a name the element does not have). Keyed by the element, so an
+// entry is evicted when its element is garbage-collected (memory-leak class C:
+// no module-level growth past live elements); the write sequence tests in
+// custom-element-compiled-props.test.tsx exercise the add and delete paths.
+/** The value written, and the element's prototype at that moment. */
+type CeExpando = [value: unknown, proto: object]
+
+const _ceExpandos: WeakMap<Element, Map<string, CeExpando>> = new WeakMap()

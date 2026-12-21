@@ -2329,9 +2329,9 @@ fun computeLayout(cfg: LayoutConfig, measure: (String, Double) -> Double): PlotL
     val provisionalLabels = if (cfg.horizontal == true) if (cfg.showYAxis) sideLabels else listOf() else if (cfg.showYAxis) valueTicksY(cfg.height, 0.0).map({ t -> t.label }) else listOf()
     val yProvisional = labelSample(provisionalLabels, cfg.fontSize, 0.0, measure)
     val widest = yProvisional.widest
-    val yTitleH = if (cfg.yTitle != null && cfg.yTitle != "" && cfg.showYAxis) titleH else 0.0
+    val yTitleH = if (when (val yTitle = cfg.yTitle) { null -> false else -> yTitle != "" && cfg.showYAxis }) titleH else 0.0
     val yBand = (if (cfg.showYAxis) widest + labelGap + tickLen else 0.0) + yTitleH
-    val xTitleH = if (cfg.xTitle != null && cfg.xTitle != "" && cfg.showXAxis) titleH else 0.0
+    val xTitleH = if (when (val xTitle = cfg.xTitle) { null -> false else -> xTitle != "" && cfg.showXAxis }) titleH else 0.0
     val y2dom = (cfg.y2Domain ?: Domain(min = 0.0, max = 1.0))
     val hasY2 = cfg.y2Domain != null && cfg.horizontal != true && cfg.showYAxis
     var widest2 = 0.0
@@ -2343,7 +2343,7 @@ fun computeLayout(cfg: LayoutConfig, measure: (String, Double) -> Double): PlotL
         }
       }
     }
-    val y2TitleH = if (hasY2 && cfg.y2Title != null && cfg.y2Title != "") titleH else 0.0
+    val y2TitleH = if (hasY2 && when (val y2Title = cfg.y2Title) { null -> false else -> y2Title != "" }) titleH else 0.0
     val left = yBand
     val right = (if (hasY2) widest2 + labelGap + tickLen else padRight) + y2TitleH + ((cfg.rightReserve ?: 0.0))
     val provisionalW = Math.max(0.0, cfg.width - left - right)
@@ -5179,10 +5179,10 @@ fun valuePoint(s: VisualStrip, at: PyreonChartPt, v: Double): PyreonChartPt {
   }
 
 fun pieceContains(p: VisualPiece, v: Double): Boolean {
-    if (p.min != null && v < ((p.min ?: v))) {
+    if (when (val min = p.min) { null -> false else -> v < (min) }) {
       return false
     }
-    if (p.max != null && v > ((p.max ?: v))) {
+    if (when (val max = p.max) { null -> false else -> v > (max) }) {
       return false
     }
     return true

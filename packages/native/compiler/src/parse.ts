@@ -7,7 +7,7 @@
 import { nilLocalsReturned, nilLocalWrites } from './nil-kind'
 import { computedReturnsDisagreeWarning } from './type-unify'
 import { collectViewFunctions, viewFunctionWarning } from './view-functions'
-import { aliasedValueLocalWarnings, describeAccess, isCollectionType } from './value-alias'
+import { aliasedValueLocalWarnings, describeAccess, freshArrayCall, isCollectionType } from './value-alias'
 import { allWrites, expressionWrites, pushValueUses, statementWrites, writtenRoot } from './write-sites'
 import { collectArrayBindings, collectCollectionBindings, collectReferenceHandles } from './reference-handles'
 import type { WriteSite } from './write-sites'
@@ -21,6 +21,7 @@ import { GESTURE_EVENTS, isGestureEventName } from './gesture-events'
 import { THIRD_PARTY_SCHEMA_LIBRARIES } from './verbatim-call-warning'
 import { widenLiteralsInDoubleContexts } from './contextual-double-literals'
 import { forEachExpr } from './expr-walk'
+import { assignedLets, discardedCalls, IN_PLACE_METHODS, inPlaceLocals, reassignedLists, receiverRootName } from './in-place-methods'
 import { alwaysReturns, liftBlockAccessors } from './block-accessor-lift'
 import { CORE_LOWERED_SURFACE, PLUGIN_OWNED_MODULES } from './plugin-packages'
 import { WEB_ONLY_PACKAGES } from './web-only-packages'
@@ -63,7 +64,7 @@ import {
   type MethodCallSite,
   type ModuleParseContext,
 } from './module-items'
-import type { JsxRewriteContext, ModuleScan } from './module-scan'
+import { recordScanState, type JsxRewriteContext, type ModuleScan, type ResponseSchemaRef } from './module-scan'
 import { parseSync } from 'oxc-parser'
 import { detectPlain, transformPlain } from '@pyreon/compiler/plain'
 import {
@@ -78,7 +79,9 @@ import {
   type InferenceCtx,
 } from './infer-type'
 import { canonicalizeHookBindings } from './hook-binding'
-import { importedItems } from './module-index'
+import { importedBindings, importedItems } from './module-index'
+import { recordDecodeEvidence, refineDecodeTypes } from './decode-evidence'
+import { referencesOf, type Reference } from './request-scope'
 import { desugarTsEnums } from './ts-enum-desugar'
 import { inlineCustomHooks, type InlineHooksOptions } from './inline-hooks'
 import type { ImportResolution } from './module-index'
@@ -123,8 +126,18 @@ interface ParseCtx {
   dateShadowed?: boolean | undefined
   /** The file being parsed, for diagnostics that name a location. */
   filename?: string
+  /** How this file reads its siblings (`ParseOptions.resolution`), for the plugins' `ModuleScan.importedBindings`. */
+  resolution?: ImportResolution | undefined
   /** Component-local immutable literal bindings available to structural recognizers. */
   staticExprs?: Map<string, AnyNode>
+  /**
+   * Every other name the current component binds (its parameters, `let` / `var`, destructured names, local functions):
+   * each shadows a module-scope or imported binding of that name, so a request lookup must not reach past it.
+   */
+  scopeShadows?: Set<string>
+  /** The file's program, and where each name a request lookup asked about is bound in it (`request-scope.ts`). */
+  programAst?: AnyNode
+  requestReferences?: Map<string, Reference[]>
   /** Module-scope immutable literal bindings, collected before components. */
   moduleStaticExprs?: Map<string, AnyNode>
   /**
@@ -264,7 +277,9 @@ interface ParseCtx {
    * Decode sites: a hook's type argument paired with the same-module schema its request's `response`
    * names. Handed to every plugin's `refineStructs` once the structs are built.
    */
-  responseDecodes: { type: TypeIR; response: { binding: string; array: boolean } | undefined }[]
+  responseDecodes: { type: TypeIR; response: ResponseSchemaRef | undefined }[]
+  /** Read the build's decodes of this file's types (`decode-evidence.ts`): a compile's own parse, never a sibling's. */
+  collectDecodeEvidence?: boolean | undefined
   /** Items plugins synthesized outside a declaration (`ModuleParseContext.addItem`), appended after the declaration-level ones. */
   lateModuleItems: ExtModuleItem[]
 }
@@ -298,6 +313,8 @@ export interface ParseOptions {
    * hook inlining). A hook among them is inlined there, so it is not named here. Empty for a lone `transform`.
    */
   readonly importedElsewhere?: ReadonlySet<string> | undefined
+  /** This is a compile's own parse: read the build's decodes of its types (`decode-evidence.ts`). */
+  readonly collectDecodeEvidence?: boolean | undefined
 }
 
 export function parsePyreon(
@@ -311,7 +328,7 @@ export function parsePyreon(
     : withRegistries(registries, () => parsePyreonWithPlain(source, filename, options))
 }
 
-type ModuleReader = Pick<ParseOptions, 'resolution' | 'importedElsewhere'>
+type ModuleReader = Pick<ParseOptions, 'resolution' | 'importedElsewhere' | 'collectDecodeEvidence'>
 
 function parsePyreonWithPlain(source: string, filename: string, readModule: ModuleReader = {}): ParseResult {
   return parsePyreonPlainStage(source, filename, readModule)
@@ -343,7 +360,7 @@ function parseWithInlinedHooks(source: string, filename: string, readModule: Mod
   const destructured = rewritePropsDestructuring(forms?.code ?? source, filename)
   const code = destructured?.code ?? forms?.code ?? source
   const inlined = inlineCustomHooks(code, filename, inlineOptionsOf(readModule))
-  const result = parsePyreonClassic(inlined?.code ?? code, filename, new Set(inlined?.externalTypes ?? []), readModule.importedElsewhere)
+  const result = parsePyreonClassic(inlined?.code ?? code, filename, new Set(inlined?.externalTypes ?? []), readModule)
   const prepended = [...(forms?.warnings ?? []), ...(destructured?.warnings ?? []), ...(inlined?.warnings ?? [])]
   if (prepended.length > 0) result.warnings.unshift(...prepended)
 
@@ -407,13 +424,16 @@ function parsePyreonClassic(
   source: string,
   filename = 'input.tsx',
   externalTypes: ReadonlySet<string> = new Set(),
-  importedElsewhere: ReadonlySet<string> = new Set(),
+  reader: ModuleReader = {},
 ): ParseResult {
+  const { resolution } = reader
   const ctx: ParseCtx = {
-    importedElsewhere,
+    importedElsewhere: reader.importedElsewhere ?? new Set(),
+    collectDecodeEvidence: reader.collectDecodeEvidence,
     warnings: [],
     source,
     filename,
+    resolution,
     objectTypeAliases: new Map(),
     liftedPropsStructs: new Map(),
     enumTypeNames: new Set(),
@@ -436,6 +456,7 @@ function parsePyreonClassic(
     stringConsts: new Map(),
   }
   const ast = parseSync(filename, source, { sourceType: 'module', lang: 'tsx' })
+  ctx.programAst = ast.program as unknown as AnyNode
   // A SYNTAX ERROR must stop here, loudly.
   //
   // oxc reports these in `ast.errors` and this call used to ignore them, so an
@@ -581,6 +602,7 @@ function parsePyreonClassic(
     ctx.hookFieldAliases.clear()
     ctx.hookDestructureCounter = 0
     ctx.staticExprs = new Map()
+    ctx.scopeShadows = new Set()
     // Loud-warning: surface top-level declaration kinds PMTC silently
     // DROPS (no emit → the body references an undefined symbol on the
     // target — a confusing real-compiler error the parse-only gate can't
@@ -726,9 +748,17 @@ function parsePyreonClassic(
   // accepts `1.5`, so an `Int` field fails to decode the very payload the web accepts. The schema is the
   // evidence, and it is a plugin's: every `CompilerPlugin.refineStructs` reads its own items against the
   // decode sites the request-owning plugins recorded.
-  for (const { refine } of activeRegistries().items.structRefinements) {
-    refine({ structs, items: moduleItems, decodes: ctx.responseDecodes })
-  }
+  // The schema may be another module's (an imported schema or endpoint), and the decode may be another file's (this
+  // file declares the type a sibling decodes): `decode-evidence.ts` reads both through the build's index.
+  const decodeTypes = refineDecodeTypes({
+    structs,
+    items: moduleItems,
+    decodes: ctx.responseDecodes,
+    filename: ctx.filename ?? 'input.tsx',
+    resolution: ctx.resolution,
+    collect: ctx.collectDecodeEvidence === true,
+    refiners: activeRegistries().items.structRefinements,
+  })
 
   // Same evidence as the pass above, for the shape that has no StructIR to
   // attach it to: an inline object generic (`signal<{ price: number }[]>([{
@@ -800,7 +830,8 @@ function parsePyreonClassic(
   // fetch's, with no response schema to refine it.
   warnIntegerDecodeFields(
     structs,
-    [...ctx.responseDecodes, ...typedJsonParseTargets([ctx.helperFns, components, moduleDecls]).map((type) => ({ type, response: undefined }))],
+    // A decode whose schema could not be read is warned like one with no schema: never an `Int` in silence.
+    [...ctx.responseDecodes.map((d) => (decodeTypes.proven.has(d) ? d : { type: d.type, response: undefined })), ...typedJsonParseTargets([ctx.helperFns, components, moduleDecls]).map((type) => ({ type, response: undefined }))],
     ctx.warnings,
   )
   // A helper returning an object literal no declared struct describes (`return { id: 'i' }`, #5111) returns a struct of
@@ -871,6 +902,9 @@ function parsePyreonClassic(
     helperFns: ctx.helperFns,
     warnings: ctx.warnings,
   }
+  // What this file's plugin scans recorded, for a file that imports from it (`ModuleScan.importedBindings`).
+  recordScanState(result, ctx.pluginState)
+  recordDecodeEvidence(result, decodeTypes.evidence)
   // `const Pet = …` beside `type Pet = …` is two namespaces in TypeScript and
   // one on native — the value is renamed so the pair compiles (a feature's
   // alias, a schema binding and a plain const alike). See
@@ -1035,7 +1069,7 @@ function tryModuleDeclsFromTopLevel(node: AnyNode, ctx: ParseCtx): ModuleDeclIR[
           continue
         }
         if (decl?.kind === 'computed' && decl.expr !== undefined) {
-          out.push({ name, mutable: false, type: { kind: 'unknown' }, initial: decl.expr, reactive: { kind: 'computed' } })
+          out.push({ name, mutable: false, type: decl.type ?? { kind: 'unknown' }, initial: decl.expr, reactive: { kind: 'computed' } })
           continue
         }
         ctx.warnings.push(
@@ -1932,7 +1966,9 @@ function warnIntegerDecodeFields(
         return
       case 'typeRef': {
         const s = byName.get(t.name)
-        if (s === undefined || s.external === true || visited.has(s.name)) return
+        // A type declared in another file (`external` here) is named too: the decode is THIS file's, and the declaring
+        // file never sees it, so skipping it left an imported decode type's integer fields unwarned in every file.
+        if (s === undefined || visited.has(s.name)) return
         visited.add(s.name)
         ordered.push(s)
         for (const f of s.fields) visit(f.type)
@@ -3171,6 +3207,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
     ((fn.params as AnyNode[] | undefined)?.length ?? 0) > 0
   const propsWarnMark = ctx.warnings.length
   const { props, propsParamName } = parseProps(fn.params as AnyNode[] | undefined, ctx)
+  for (const param of (fn.params as AnyNode[] | undefined) ?? []) collectPatternNames(param, ctx.scopeShadows ?? new Set())
 
   // Round-3 audit fix: an untyped `props` parameter (no `: { … }`
   // annotation) means `props` array stays empty. Member rewrites for
@@ -3221,7 +3258,13 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
             declarator.id.name as string,
             unwrapTypeLayers(declarator.init as AnyNode),
           )
+        } else if (ctx.scopeShadows !== undefined) {
+          collectPatternNames(declarator.id as AnyNode, ctx.scopeShadows)
         }
+        // `const listItems = other` naming a request (an endpoint) is metadata like the endpoint's own declaration: its
+        // calls lower through the alias (`requestBindingName`), and it declares nothing natively. Emitted, it named
+        // `other`, which no native code declares, so neither target built.
+        if (stmt.kind === 'const' && declarator.id?.type === 'Identifier' && isRequestAlias(declarator, ctx)) continue
         const decl = tryDeclFromVarDeclarator(declarator, ctx)
         // `const id = setInterval(fn, ms)` (or `setTimeout`, `const` or `let`) in the component body. The web runs the
         // body once, so this starts ONE timer. Emitted as a body value it ran on every SwiftUI `body` evaluation /
@@ -4499,11 +4542,21 @@ function parseContextFor(declName: string, call: AnyNode, ctx: ParseCtx): ParseC
       if (!ctx.pluginState.has(key)) ctx.pluginState.set(key, init())
       return ctx.pluginState.get(key) as T
     },
+    // A request binding is looked up through the component's scope first (`requestBindingName`).
     requests: {
-      has: (requestName) => requestSourceFor(requestName, facade) !== undefined,
+      has: (requestName) => {
+        const name = requestBindingName(requestName, ctx, call)
+        return name !== undefined && requestSourceFor(name, facade) !== undefined
+      },
       resolve: (requestName, arg, options) => {
-        const source = requestSourceFor(requestName, facade)
-        return source === undefined ? null : source.resolve(requestName, arg, options, facade)
+        const name = requestBindingName(requestName, ctx, call)
+        const source = name === undefined ? undefined : requestSourceFor(name, facade)
+        return name === undefined || source === undefined ? null : source.resolve(name, arg, options, facade)
+      },
+      identity: (requestName) => {
+        const name = requestBindingName(requestName, ctx, call)
+        const source = name === undefined ? undefined : requestSourceFor(name, facade)
+        return name === undefined || source?.identity === undefined ? null : source.identity(name, facade)
       },
     },
     recordDecode: (type, response) => {
@@ -4515,7 +4568,7 @@ function parseContextFor(declName: string, call: AnyNode, ctx: ParseCtx): ParseC
 }
 
 /** The facade a plugin's module-level recognizers read the parser through. */
-function moduleParseContextFor(ctx: ParseCtx, owner: string): ModuleParseContext {
+function moduleParseContextFor(ctx: ParseCtx, owner: string, site?: AstNode): ModuleParseContext {
   return {
     source: ctx.source,
     theme: ctx.theme,
@@ -4561,9 +4614,11 @@ function moduleParseContextFor(ctx: ParseCtx, owner: string): ModuleParseContext
     // A request source reads its facts through a ParseContext; an expression-position call has no declaration, so
     // the facade it gets carries an empty `declName` (a source reports through `report`, never `warn`).
     requests: {
-      has: (requestName) => parseContextFor('', { arguments: [] }, ctx).requests.has(requestName),
+      // The call being recognized, when there is one: a lookup reads the request name as bound THERE.
+      has: (requestName) => parseContextFor('', (site as AnyNode | undefined) ?? { arguments: [] }, ctx).requests.has(requestName),
       resolve: (requestName, arg, options) =>
-        parseContextFor('', { arguments: [] }, ctx).requests.resolve(requestName, arg, options),
+        parseContextFor('', (site as AnyNode | undefined) ?? { arguments: [] }, ctx).requests.resolve(requestName, arg, options),
+      identity: (requestName) => parseContextFor('', (site as AnyNode | undefined) ?? { arguments: [] }, ctx).requests.identity(requestName),
     },
     recordDecode: (type, response) => {
       ctx.responseDecodes.push({ type, response })
@@ -4588,7 +4643,7 @@ function tryPluginTopLevel(node: AnyNode, ctx: ParseCtx): ExtModuleItem | undefi
   const registry = activeRegistries().items
   for (const { owner, recognize } of registry.topLevel) {
     const spec = runPluginHook(owner, 'topLevel', () =>
-      recognize(node as AstNode, moduleParseContextFor(ctx, owner)),
+      recognize(node as AstNode, moduleParseContextFor(ctx, owner, node as AstNode)),
     )
     if (spec !== undefined) return stampModuleItem(registry, owner, spec)
   }
@@ -4619,7 +4674,7 @@ function tryPluginMethodCall(node: AnyNode, ctx: ParseCtx): ExprIR | undefined {
   }
   for (const { owner, recognize } of recognizers) {
     const verdict = runPluginHook(owner, `methodCalls.${method}`, () =>
-      recognize(site, moduleParseContextFor(ctx, owner)),
+      recognize(site, moduleParseContextFor(ctx, owner, site.node)),
     )
     if (verdict === undefined) continue
     return verdict === null
@@ -4645,7 +4700,7 @@ function tryPluginCallExpr(node: AnyNode, ctx: ParseCtx): ExprIR | undefined {
   }
   for (const { owner, recognize } of registry.callExprs) {
     const verdict = runPluginHook(owner, 'callExprs', () =>
-      recognize(site, moduleParseContextFor(ctx, owner)),
+      recognize(site, moduleParseContextFor(ctx, owner, site.node)),
     )
     if (verdict === undefined) continue
     return verdict === null
@@ -4675,6 +4730,52 @@ function runModuleFinishers(items: ExtModuleItem[], ctx: ParseCtx): void {
 }
 
 /** The first registered request source that resolves `name`, or `undefined`. */
+/**
+ * The module-scope binding a request call names, read through the component's scope: `const listItems = other` makes
+ * `listItems.query()` a call of `other`, and any other local binding of the name (`const listItems = { … }`, a parameter,
+ * a `let`) hides the module-scope or imported one, so the call is not a request of it (`undefined`). Request sources
+ * record module-scope bindings only.
+ */
+function requestBindingName(name: string, ctx: ParseCtx, site?: AnyNode): string | undefined {
+  // A binding of the name in a scope NESTED in the function (a callback's parameter, a block's `const`) that a
+  // reference inside the call being lowered resolves to is not the module's endpoint — nor, when the call also names
+  // the module one, is it known which one is meant: either way no request is lowered from the module binding.
+  const [start, end] = [site?.start, site?.end]
+  if (typeof start === 'number' && typeof end === 'number' && ctx.programAst !== undefined) {
+    const cache = (ctx.requestReferences ??= new Map())
+    let refs = cache.get(name)
+    if (refs === undefined) cache.set(name, (refs = referencesOf(ctx.programAst, name)))
+    if (refs.some((r) => r.level === 'nested' && r.start >= start && r.start < end)) return undefined
+  }
+  let current = name
+  const seen = new Set<string>()
+  for (;;) {
+    if (seen.has(current)) return undefined
+    seen.add(current)
+    const local = ctx.staticExprs?.get(current)
+    if (local === undefined) return ctx.scopeShadows?.has(current) === true ? undefined : current
+    if (local.type !== 'Identifier') return undefined
+    current = local.name as string
+  }
+}
+
+/** The request an identifier READ names (through scope and component aliases), or `undefined`. */
+function requestValueName(node: AnyNode, ctx: ParseCtx): string | undefined {
+  if (activeRegistries().scan.sources.length === 0) return undefined
+  const name = requestBindingName(node.name as string, ctx, node)
+
+  return name !== undefined && requestSourceFor(name, parseContextFor('', node, ctx)) !== undefined ? (node.name as string) : undefined
+}
+
+/** `const x = <request>` (an alias of an endpoint, followed through other aliases): declares nothing natively. */
+function isRequestAlias(declarator: AnyNode, ctx: ParseCtx): boolean {
+  const init = unwrapTypeLayers(declarator.init as AnyNode) as AnyNode | undefined
+  if (init?.type !== 'Identifier' || activeRegistries().scan.sources.length === 0) return false
+  const name = requestBindingName(declarator.id.name as string, ctx, init)
+
+  return name !== undefined && requestSourceFor(name, parseContextFor('', init, ctx)) !== undefined
+}
+
 function requestSourceFor(name: string, facade: ParseContext) {
   for (const { source } of activeRegistries().scan.sources) {
     if (source.has(name, facade)) return source
@@ -4707,6 +4808,7 @@ function runModuleScanners(program: AnyNode, source: string, ctx: ParseCtx): voi
     }
   }
   let importReference: ReturnType<typeof createImportReferenceQuery> | undefined
+  let bindings: ModuleScan['importedBindings'] | undefined
   const scan: ModuleScan = {
     program: program as AstNode,
     constant: (node) =>
@@ -4742,6 +4844,9 @@ function runModuleScanners(program: AnyNode, source: string, ctx: ParseCtx): voi
       ctx.warnings.push(message)
     },
     importedItems: importedItems(),
+    get importedBindings() {
+      return (bindings ??= importedBindings(program, ctx.filename, ctx.resolution))
+    },
   }
   for (const { owner, scan: run } of scanners) {
     try {
@@ -5026,6 +5131,11 @@ function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
       return null
     }
     const body = arg.body
+    // The declared type (#5212): the generic, else the arrow's return annotation. Inference still decides when complete.
+    const returnAnno = (arg.returnType as { typeAnnotation?: AnyNode } | undefined)?.typeAnnotation
+    const declaredType = parseGenericTypeArg(init, ctx)
+    const declared = declaredType.kind !== 'unknown' ? declaredType : returnAnno !== undefined ? parseTypeAnnotation(returnAnno, ctx) : undefined
+    const typed = declared === undefined || declared.kind === 'unknown' ? {} : { type: declared }
     // computed-with-BlockStatement-body (multi-statement) requires the
     // same shape as a regular function-decl arrow. The emitter handles
     // it: a single-return BlockStatement renders inline as a Swift
@@ -5039,7 +5149,7 @@ function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
       // Both shapes type-check identically; the legacy form keeps the
       // existing snapshots stable for the common-case 1-return body.
       if (stmts.length === 1 && stmts[0]?.kind === 'return' && stmts[0].expr !== undefined) {
-        return { kind: 'computed', name, expr: stmts[0].expr }
+        return { kind: 'computed', name, expr: stmts[0].expr, ...typed }
       }
       // Multi-statement body — populate `body` with the full statement
       // sequence. The emit pass renders this as a Swift multi-statement
@@ -5048,11 +5158,11 @@ function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
       // etc. Phase 2 follow-up closing the TodoMVC `visible: Any { xs }`
       // typecheck blocker — pre-PR the parser silently dropped
       // pre-return statements and emitted a synthetic expression.
-      return { kind: 'computed', name, body: stmts }
+      return { kind: 'computed', name, body: stmts, ...typed }
     }
     const expr: ExprIR = parseExpr(body, ctx)
 
-    return { kind: 'computed', name, expr }
+    return { kind: 'computed', name, expr, ...typed }
   }
   // C4 — `@pyreon/router` hook recognition. Three shapes:
   //
@@ -6333,7 +6443,11 @@ function parseStatementBlockBody(block: AnyNode, ctx: ParseCtx): StatementIR[] {
   markMethodMutatedLocals(out)
   // Judged once per function or handler body (a nested block's writes reach locals of the body around it).
   const bodyLevel = (ctx.statementBlockDepth ?? 0) <= 1
+  // A `push` / `unshift` whose result is used on a receiver no body local roots (a parameter, a prop, a constant): it
+  // keeps the plain `append` / `add`, whose result is not the web's new length. One rooted at a local lowers in place
+  // with the web's result (in-place-methods.ts; Kotlin names a local that is not a `MutableList` itself).
   for (const call of bodyLevel ? pushValueUses(out) : []) {
+    if ((inPlaceLocals.get(call)?.length ?? 0) > 0) continue
     const method = call.kind === 'call' && call.callee.kind === 'member' ? String(call.callee.property) : 'push'
     const receiver = call.kind === 'call' && call.callee.kind === 'member' ? describeAccess(call.callee.object) : '…'
     const message =
@@ -6389,7 +6503,7 @@ function lineOfOffset(source: string, offset: number): number {
 
 /**
  * Kotlin's List has no `add` — a local ARRAY literal that later receives a
- * mutating method (`push`/`pop`/`shift`/`unshift`/`splice`) must emit as
+ * mutating method (`push`/`pop`/`shift`/`unshift`/`splice`/`reverse`/`sort`/`fill`/`copyWithin`) must emit as
  * `mutableListOf`. Reassignment marking (`mutable`) cannot carry this: `val`
  * is correct for a list that mutates in place (idiomatic Kotlin), only the
  * LIST type must be mutable. Swift needs nothing (collection locals are
@@ -6398,11 +6512,11 @@ function lineOfOffset(source: string, offset: number): number {
 function markMethodMutatedLocals(stmts: StatementIR[]): void {
   // A list changed in place is a Kotlin `mutableListOf`: a mutator on it (`xs.push(v)`) or an element write
   // (`xs[0] = v`, `xs[0]++`), anywhere in the body, closures included (the same write list as the `var` decision).
-  const mutators = new Set(['push', 'pop', 'shift', 'unshift', 'splice'])
+  // Every in-place method (`reverse` / `sort` / `fill` as well: they change the list itself, #5160).
   const names = new Set<string>()
   for (const w of allWrites(stmts)) {
     const t = w.target
-    if (w.kind === 'mutator' && t.kind === 'identifier' && mutators.has(w.method)) names.add(t.name)
+    if (w.kind === 'mutator' && w.collection !== true && t.kind === 'identifier') names.add(t.name)
     if (w.kind !== 'mutator' && t.kind === 'index' && t.object.kind === 'identifier') names.add(t.object.name)
   }
   for (const st of stmts) {
@@ -6455,6 +6569,15 @@ function markPropertyWrittenName(name: string, scopes: readonly Map<string, LetS
   }
 }
 
+// `xs.reverse()` / `o.items.push(v)`: the `let`s its root names here, the only receivers that lower in place
+// (in-place-methods.ts). A nested block is walked again from each enclosing body, the outermost last, so the entry
+// that stays is resolved against the whole function body.
+function recordInPlaceRoot(x: ExprIR, resolve: (name: string) => LetStatement[]): void {
+  if (x.kind !== 'call' || x.callee.kind !== 'member' || !IN_PLACE_METHODS.has(x.callee.property)) return
+  const root = receiverRootName(x.callee.object)
+  inPlaceLocals.set(x, root === undefined ? [] : resolve(root))
+}
+
 function markReassignedLocalsMutable(stmts: StatementIR[]): void {
   // name → the `let`s that declare it in this scope (empty: a non-`let` binding that shadows outer ones).
   type Scope = Map<string, LetStatement[]>
@@ -6497,6 +6620,7 @@ function markReassignedLocalsMutable(stmts: StatementIR[]): void {
     }
     if (n === null || typeof n !== 'object') return
     const node = n as Record<string, unknown> & { kind?: string }
+    recordInPlaceRoot(node as unknown as ExprIR, resolve)
     if (node.kind === 'arrow') {
       const arrow = node as unknown as Extract<ExprIR, { kind: 'arrow' }>
       arrowDepth++
@@ -6516,11 +6640,16 @@ function markReassignedLocalsMutable(stmts: StatementIR[]): void {
     for (const v of Object.values(node)) expressions(v)
   }
   // What a plain `x = v` writes, and whether `return x` reads the binding: the evidence an un-annotated
-  // `let x = undefined` is typed from (#5077).
+  // `let x = undefined` is typed from (#5077). `xs = ys` on a list local changed in place also makes it a Kotlin
+  // `var` `MutableList`, assigned a mutable copy.
   const recordNilEvidence = (s: StatementIR): void => {
-    // A block re-walks its nested blocks (each was already walked when it was parsed), so record a value once.
     if (s.kind === 'assign' && s.op === '=' && s.target.kind === 'identifier') {
-      for (const d of resolve(s.target.name)) {
+      const lets = resolve(s.target.name)
+      assignedLets.set(s, lets)
+      // A block re-walks its nested blocks (each was already walked when it was parsed), so record a value once.
+      for (const d of lets) {
+        // Only a new array keeps it a list of its own; `xs = other` aliases `other`, which a `MutableList` copy would not.
+        if (s.value.kind === 'array' || freshArrayCall(s.value)) reassignedLists.add(d)
         const values = nilLocalWrites.get(d) ?? []
         if (!values.includes(s.value)) values.push(s.value)
         nilLocalWrites.set(d, values)
@@ -7768,6 +7897,19 @@ function parseExpr(node: AnyNode, ctx: ParseCtx): ExprIR {
       // emitters.)
       // `undefined: true` keeps which nil the source wrote, for the readers that must tell them apart (see ExprIR).
       if (node.name === 'undefined') return { kind: 'literal', value: null, undefined: true }
+      {
+        // A request binding (an endpoint) has no native value: only its calls lower. Read as a value (`run(other)`,
+        // `[other]`, a prop) it named a declaration no native code makes, and neither target built, with no warning.
+        const request = requestValueName(node, ctx)
+        if (request !== undefined) {
+          return unsupportedExpr(
+            ctx,
+            node,
+            `the request \`${request}\` used as a value`,
+            `a request (an @pyreon/http endpoint) declares nothing natively; only its calls lower. Call it where it is used (\`await ${request}(…)\`, \`${request}.query()\`, \`${request}.mutation()\`); an alias \`const x = ${request}\` in a component lowers the same calls of \`x\`.`,
+          )
+        }
+      }
       const pluginAlias = ctx.pluginAliases.get(node.name as string)
       if (pluginAlias !== undefined) return structuredClone(pluginAlias)
       // Hook-field-alias lowering: a name bound via `const { data } =
@@ -8195,13 +8337,17 @@ function parseExpr(node: AnyNode, ctx: ParseCtx): ExprIR {
               body: { kind: 'literal', value: '' },
             }
 
+          const collapsed = parseExpr(inner, ctx)
+          // `{ xs.reverse() }` discards the call's result; the collapsed `() => xs.reverse()` would return it.
+          if (only.type === 'ExpressionStatement' && collapsed.kind === 'call') discardedCalls.add(collapsed)
+
           return {
             kind: 'arrow',
             async: node.async === true,
             params,
             paramTypes,
             returnAnnot,
-            body: parseExpr(inner, ctx),
+            body: collapsed,
           }
         }
         // MULTIPLE statements (or a single non-expr/return statement like an

@@ -661,8 +661,8 @@ interface StartClientOptions {
 
 1. **Router creation** — creates a history-mode router for client-side navigation.
 2. **Loader data hydration** — reads `window.__PYREON_LOADER_DATA__` injected by SSR to avoid re-fetching data on initial render.
-3. **Hydration or mount** — if the container has SSR content, it hydrates; otherwise it performs a fresh mount.
-4. **Cleanup** — returns a function that unmounts the app.
+3. **Hydration or mount** — if the container has SSR content, it hydrates once the route's components have loaded and the initial navigation's guards have decided (`router.preloadComponents`); otherwise it performs a fresh mount. Until hydration the server's markup stays on screen untouched and no component of the route runs: when the guards approve, hydration adopts the server's nodes (node identity, typed values and focus survive); when they refuse or redirect, nothing of the refused route runs.
+4. **Cleanup** — returns a function that unmounts the app. Called before hydration, it removes the server's markup.
 
 #### Custom container
 

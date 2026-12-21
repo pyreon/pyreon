@@ -28,6 +28,8 @@ export type WriteSite =
       readonly target: ExprIR
       readonly method: string
       readonly args: readonly ExprIR[]
+      /** The call itself. */
+      readonly call: Extract<ExprIR, { kind: 'call' }>
       /** A `Map` / `Set` method name: a write only on a receiver known to be one. */
       readonly collection?: true
     }
@@ -76,8 +78,9 @@ function collect(n: unknown, out: WriteSite[]): void {
   }
   if (node.kind === 'call' && node.callee.kind === 'member' && typeof node.callee.property === 'string') {
     const method = node.callee.property
-    if (MUTATING_METHODS.has(method)) out.push({ kind: 'mutator', target: node.callee.object, method, args: node.args })
-    else if (COLLECTION_METHODS.has(method)) out.push({ kind: 'mutator', target: node.callee.object, method, args: node.args, collection: true })
+    const site = { kind: 'mutator', target: node.callee.object, method, args: node.args, call: node } as const
+    if (MUTATING_METHODS.has(method)) out.push(site)
+    else if (COLLECTION_METHODS.has(method)) out.push({ ...site, collection: true })
   }
   for (const [k, v] of Object.entries(node)) if (k !== 'kind') collect(v, out)
 }

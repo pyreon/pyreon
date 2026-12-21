@@ -124,8 +124,15 @@ export function trackUrlRouter(): UrlRouter | null {
  */
 let _warnedNoPush = false
 
-/** Register a router to use for URL updates instead of the raw history API. */
+/**
+ * Register a router to use for URL updates instead of the raw history API.
+ * Browser only: on the server it does nothing (#5133). A call from a
+ * component that also renders on the server would otherwise keep that
+ * request's router (and its route state) in this module slot until the next
+ * call; url-state reads nothing from the URL on the server anyway.
+ */
 export function setUrlRouter(router: UrlRouter | null): void {
+  if (!isClient) return
   _router = router
   _routerSignal.set(router)
   // A different router deserves its own verdict — the previous one's missing

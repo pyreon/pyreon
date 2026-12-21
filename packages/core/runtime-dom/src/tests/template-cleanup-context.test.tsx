@@ -59,7 +59,9 @@ describe('a mounted template does not pin its component function context', () =>
       ['Comp'],
       { a, b, refs, WeakRef },
     )
-    expect(code).toContain('return _dispose2(__d0, __d1)')
+    // `title={big.tag}` may hold an accessor, so its static twin's disposer
+    // (a no-op here) joins the template's cleanup too (#5182 review).
+    expect(code).toContain('return _dispose3(__d0, __d1, __d2)')
     // Production: in dev, the reactive devtools record each binding's creation
     // site, and that stack record holds the bind function (and so its context)
     // by design. The retention this test pins is the production one.

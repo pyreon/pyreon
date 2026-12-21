@@ -397,6 +397,8 @@ const toastExpr: ExprEmitter = {
   // The node was a closed `toast-call` compiler kind before it moved here; the struct names the compiler derives
   // from an expression's shape hash it under that name, so emitted names did not move.
   legacyHash: (e) => ({ kind: TOAST_EXPR, message: e.args[0], ...payloadOf(e) }),
+  // The toast's id, as on the web (`toast()` returns it): `PyreonToast.add` returns it as a `String` on both targets.
+  typing: { type: () => ({ kind: 'string' }) },
 }
 
 /**

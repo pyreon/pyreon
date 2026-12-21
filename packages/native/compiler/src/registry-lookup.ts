@@ -242,6 +242,11 @@ export function pluginItemType(
   return activeRegistries().items.emitter(item.plugin, item.type)?.typing?.type?.(item, expr, infer)
 }
 
+/** The native types an item declares, for member typing (`ModuleItemTyping.structs`). */
+export function pluginItemStructs(item: ExtModuleItem): readonly { readonly name: string; readonly fields: readonly { readonly name: string; readonly type: TypeIR }[] }[] {
+  return activeRegistries().items.emitter(item.plugin, item.type)?.typing?.structs?.(item) ?? []
+}
+
 /** Declaration scopes owned by the item; live functions receive ordinary numeric refinement. */
 export function pluginItemScopes(item: ExtModuleItem): readonly MemberEmitScope[] {
   return activeRegistries().items.emitter(item.plugin, item.type)?.typing?.scopes?.(item) ?? []

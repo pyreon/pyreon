@@ -4,7 +4,7 @@
 
 SolidJS-compatible API shim — write Solid-style code that runs on Pyreon's reactive engine.
 
-`@pyreon/solid-compat` provides the SolidJS surface (`createSignal`, `createEffect`, `createMemo`, `createComputed`, `createRenderEffect`, `createResource`, `createSelector`, `createRoot`, `createStore`, `createContext`/`useContext`, `mergeProps`, `splitProps`, `untrack`, `batch`, lifecycle hooks `onMount` / `onCleanup`, control-flow components `<For>` / `<Show>` / `<Switch>` / `<Match>` / `<Index>` / `<Dynamic>` / `<Portal>` / `<ErrorBoundary>` / `<Suspense>`, transitions, observables, `reconcile` / `unwrap` / `produce`) all on Pyreon's reactive engine. The signal/effect API names map closely to Solid's, but **the update model is coarser**: a Solid `createSignal` setter bumps an internal version signal that re-runs the whole component body (inside `runUntracked`), not just the exact DOM node Solid's compiler would update. Output and lifecycle stay correct (child instances are preserved, effects/cleanups fire as expected), but reactivity is per-component re-run, not Solid's fine-grained per-node. Some SolidJS APIs are not implemented — see [Not supported](#not-supported).
+`@pyreon/solid-compat` provides the SolidJS surface (`createSignal`, `createEffect`, `createMemo`, `createComputed`, `createRenderEffect`, `createResource`, `createSelector`, `createRoot`, `createStore`, `createContext`/`useContext`, `mergeProps`, `splitProps`, `untrack`, `batch`, lifecycle hooks `onMount` / `onCleanup`, control-flow components `<For>` / `<Show>` / `<Switch>` / `<Match>` / `<Index>` / `<Dynamic>` / `<Portal>` / `<ErrorBoundary>` / `<Suspense>`, transitions, observables, `reconcile` / `unwrap` / `produce`) all on Pyreon's reactive engine. The signal/effect API names map closely to Solid's, but **the update model is coarser**: a Solid `createSignal` setter bumps an internal version signal that re-runs the whole component body (inside `runUntracked`), not just the exact DOM node Solid's compiler would update. Output stays correct, but reactivity is per-component re-run, not Solid's fine-grained per-node. Some SolidJS APIs are not implemented — see [Not supported](#not-supported).
 
 ## Install
 
@@ -126,6 +126,17 @@ Several real SolidJS APIs are not implemented. Importing them will fail (they ar
 - **`createStore` mutation tracking covers the common shapes** (top-level set, nested path set, function updaters). Deep proxy semantics in unusual edge cases may diverge from Solid's implementation.
 - **`createResource`'s `mutate` / `refetch`** work but are implemented as imperative writes to the underlying Pyreon signal — not a fully transparent observer of an external fetcher.
 - **`render`'s cleanup return value** maps to Pyreon's `mount()` cleanup function — semantically equivalent.
+
+## Known limitation: a parent re-render mounts its children again
+
+When a component re-renders, the compat layer mounts its child components again instead of updating them in place. `@pyreon/solid-compat` keeps the child's `createSignal` state by position: a child rendered at the same place, by the same component and with the same key, gets its previous state back (a different component or key starts fresh; a component defined inside the parent's body, or a HOC applied during render, counts as the same component because its source is the same, and so do two same-source components from one factory). Its DOM is still rebuilt, though: `onMount` does not run again (and `onCleanup` does not run, since the child lives on), so an element captured in `onMount` is left detached. A component's `onCleanup` runs once, when it is removed. Its body runs again on every re-render, so each render registers its `onCleanup` again: the latest render's closure is the one that runs, and one registered in a branch that no longer runs is kept and runs on removal too. A child that was removed and is shown again starts fresh, with its own `onMount`. The component body runs again on every parent re-render, so create timers and subscriptions in `onMount`, not in the body: a timer the body starts on each render is cleared only by the cleanup of the render that is current when the component is removed. SolidJS keeps the child and its DOM. Tracked in [#5256](https://github.com/pyreon/pyreon/issues/5256).
+
+What works today:
+
+- Keep state that must survive in a store, or in a signal created outside the component, and read it from the child.
+- Drive the update through signals so the parent does not re-render: read a `@pyreon/reactivity` signal in a function child, `{() => count()}`, and only that part of the DOM updates.
+
+Real reconciliation, which updates children in place, is planned.
 
 ## Documentation
 

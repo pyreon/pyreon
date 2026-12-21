@@ -465,30 +465,32 @@ export const recognizeMutateCall: MethodCallRecognizer = (site, ctx) => {
  * the first path parameter. A native query is keyed on `GET:<url>`, and `PyreonQueryCache` invalidates a root, every
  * key under it as a path segment (`/…`), its query strings (`?…`) and the `:`-scoped keys — so `GET:https://h/books`
  * refreshes the list AND every `/books/:id`, the same set the web's key prefixes match. A message when a target
- * cannot be read (not a same-file GET endpoint).
+ * cannot be read (not a GET endpoint).
  */
 const ROOT_SENTINEL = 'pyreon-invalidation-root'
 
 function invalidationRoots(node: AnyNode, ctx: ParseContext): string[] | string {
   const list = unwrapTypeLayers(node) as AnyNode
-  if (list?.type !== 'ArrayExpression') return 'pass an array literal of same-file endpoints, `[listX, getX]`.'
+  if (list?.type !== 'ArrayExpression') return 'pass an array literal of endpoints, `[listX, getX]`.'
   const roots: string[] = []
   for (const el of (list.elements as AnyNode[] | undefined) ?? []) {
     const target = unwrapTypeLayers(el) as AnyNode
     const name = target?.type === 'Identifier' ? (target.name as string) : undefined
-    if (name === undefined || !ctx.requests.has(name)) return 'each entry must name a same-file `@pyreon/http` endpoint.'
-    const decl = ctx.unwrap(ctx.resolveStatic(target)) as AnyNode
-    const spec = decl?.type === 'CallExpression' ? ctx.staticString((decl.arguments as AnyNode[] | undefined)?.[0]) : null
-    const [method, path] = spec === null ? [] : [spec.slice(0, spec.indexOf(' ')), spec.slice(spec.indexOf(' ') + 1)]
-    if (method !== 'GET' || path === undefined) return `\`${name}\` is not a \`GET\` endpoint — only queries are cached natively.`
+    if (name === undefined || !ctx.requests.has(name)) return 'each entry must name an `@pyreon/http` endpoint (declared in this file or imported).'
+    // The method and path parameters come from the endpoint's facts, never this file's AST: an imported endpoint's
+    // declaration is in another file, and reading it here called a GET endpoint "not a GET endpoint".
+    const identity = ctx.requests.identity(name)
+    if (identity === null) return `\`${name}\` does not resolve to a native request.`
+    if (identity.method !== 'GET') return `\`${name}\` is not a \`GET\` endpoint — only queries are cached natively.`
     // A sentinel for each path parameter: the root is the URL up to the first one.
-    const names = [...path.matchAll(/(?<!\\):([A-Za-z_][A-Za-z0-9_]*)/g)].map((m) => m[1] as string)
+    const names = identity.pathParams
     const prop = (key: string, value: AnyNode): AnyNode => ({ type: 'Property', key: { type: 'Identifier', name: key }, value, kind: 'init', computed: false, shorthand: false, method: false })
     const arg: AnyNode | undefined =
       names.length === 0
         ? undefined
         : { type: 'ObjectExpression', properties: [prop('params', { type: 'ObjectExpression', properties: names.map((n) => prop(n, { type: 'Literal', value: ROOT_SENTINEL })) })] }
-    const resolved = ctx.requests.resolve(name, arg, { allowRuntimeParams: true, streaming: false })
+    // Only the URL is read (an invalidation sends nothing), so the client's `use: [...]` must not decide this.
+    const resolved = ctx.requests.resolve(name, arg, { allowRuntimeParams: true, streaming: false, identityOnly: true })
     if (resolved === null) return `\`${name}\` does not resolve to a native request.`
     const cut = resolved.url.indexOf(`/${ROOT_SENTINEL}`)
     roots.push(`GET:${cut === -1 ? resolved.url : resolved.url.slice(0, cut)}`)

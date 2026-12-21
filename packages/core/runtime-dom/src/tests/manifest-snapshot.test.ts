@@ -14,7 +14,7 @@ describe('gen-docs — runtime-dom snapshot', () => {
     expect(renderLlmsFullSection(runtimeDomManifest)).toMatchInlineSnapshot(`
       "## @pyreon/runtime-dom — DOM Renderer
 
-      Surgical signal-to-DOM renderer with zero virtual DOM overhead. The compiler emits \`_tpl()\` (cloneNode-based template instantiation) + \`_bind()\` (per-node reactive bindings) calls that mount directly to the DOM without VNode diffing. Reactive text uses \`TextNode.data\` assignment (not \`.textContent\`) for minimal DOM mutation. Supports SVG/MathML namespace auto-detection (67 tags), custom elements (props as properties), CSS transitions via \`<Transition>\` / \`<TransitionGroup>\`, and component caching via \`<KeepAlive>\`. Dev-mode warnings use the bundler-agnostic bare \`process.env.NODE_ENV\` production gate (auto-replaced by every modern bundler) so they tree-shake to zero bytes in production Vite builds.
+      Surgical signal-to-DOM renderer with zero virtual DOM overhead. The compiler emits \`_tpl()\` (cloneNode-based template instantiation) + \`_bind()\` (per-node reactive bindings) calls that mount directly to the DOM without VNode diffing. Reactive text uses \`TextNode.data\` assignment (not \`.textContent\`) for minimal DOM mutation. Supports SVG/MathML namespace auto-detection (67 tags), custom elements (a property when the element has one or the value is an object, else an attribute), CSS transitions via \`<Transition>\` / \`<TransitionGroup>\`, and component caching via \`<KeepAlive>\`. Dev-mode warnings use the bundler-agnostic bare \`process.env.NODE_ENV\` production gate (auto-replaced by every modern bundler) so they tree-shake to zero bytes in production Vite builds.
 
       \`\`\`typescript
       import { mount, hydrateRoot, Transition, TransitionGroup, KeepAlive } from "@pyreon/runtime-dom"
@@ -60,7 +60,7 @@ describe('gen-docs — runtime-dom snapshot', () => {
 
       > **SVG/MathML uses setAttribute only**: SVG and MathML elements ALWAYS use \`setAttribute()\` for prop forwarding, never property assignment. Many SVG properties (\`markerWidth\`, \`refX\`, etc.) are read-only \`SVGAnimatedLength\` getters — \`el[key] = value\` crashes. Detected by \`el.namespaceURI !== "http://www.w3.org/1999/xhtml"\`.
       >
-      > **Custom elements use property assignment**: Elements with a hyphen in their tag name (custom elements) get props set as JS properties, not HTML attributes. This matches the web components spec — attributes are strings, properties can be any type.
+      > **Custom elements: property or attribute**: On a hyphenated tag (a custom element), a prop is a JS property when the value is an object or function, or when the element has a real property of that name (on its prototype, or an own property its class made, such as a class field; Pyreon deletes only an own property it created itself); otherwise it is an attribute (removed for null/undefined/false), so an element that reads \`observedAttributes\` sees it. Hyphenated names (\`data-*\`, \`aria-*\`, \`camera-orbit\`) are always attributes, and so is \`tabindex\` (the property is \`tabIndex\`). Decided at each write, the same on the compiled and h() paths, so an element defined after mount gets its properties from the next update.
       >
       > **Transition 5s safety timeout**: If \`transitionend\` or \`animationend\` never fires (missing CSS, display:none, zero-duration), the transition completes automatically after 5 seconds to prevent stuck UI.
       >

@@ -17,6 +17,16 @@ export { _resetAsyncWarning } from './async'
 export { _childText, _isStructuralChild, _isVNodeLike } from './child-text'
 export { _runHooked, _takeHooks, dispatchToErrorBoundary, propagateError, runWithHooks } from './component'
 export {
+  _isFlowControl,
+  _readServerFallback,
+  createErrorBoundary,
+  ERROR_BOUNDARY_RENDER,
+  type ErrorBoundaryOptions,
+  type ErrorBoundaryRender,
+  SERVER_FALLBACK_MARKER,
+  SERVER_RENDER_ERROR_MESSAGE,
+} from './error-boundary'
+export {
   _devMarkOwnerAlias,
   getContextStackLength,
   removeContextFrame,

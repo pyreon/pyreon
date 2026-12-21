@@ -95,7 +95,7 @@ describe('jsx.ts — pure-call attribute values need no tracked binding', () => 
 
   it('a pure call with a DYNAMIC argument is treated as dynamic', () => {
     const out = t(HOST('<span id={Math.max(1, x)}>t</span>'))
-    expect(out).not.toContain('_setAttr(__root, "id", Math.max(1, x));\n  return null')
+    expect(out).not.toMatch(/_setAttr(?:Static)?\(__root, "id", Math\.max\(1, x\)\);\n  return null/)
   })
 
   it('a pure call with a SPREAD argument is treated as dynamic', () => {
@@ -121,12 +121,12 @@ describe('jsx.ts — pure-call attribute values need no tracked binding', () => 
 
   it('a coercion call with TWO arguments is NOT the pure-coercion shape', () => {
     const out = t(HOST('<span id={String(a, b)}>t</span>'))
-    expect(out).not.toContain('_setAttr(__root, "id", String(a, b));\n  return null')
+    expect(out).not.toMatch(/_setAttr(?:Static)?\(__root, "id", String\(a, b\)\);\n  return null/)
   })
 
   it('a coercion call with a SPREAD argument is NOT the pure-coercion shape', () => {
     const out = t(HOST('<span id={String(...a)}>t</span>'))
-    expect(out).not.toContain('_setAttr(__root, "id", String(...a));\n  return null')
+    expect(out).not.toMatch(/_setAttr(?:Static)?\(__root, "id", String\(\.\.\.a\)\);\n  return null/)
   })
 
   it('a coercion call with a MEMBER callee is not recognised', () => {

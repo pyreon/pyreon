@@ -1,5 +1,5 @@
 import { loaderContext, withRequest } from './loader-context'
-import { setLoaderData } from './loader-data-store'
+import { mayStorePrefetched, setLoaderData } from './loader-data-store'
 import { markLoaderError } from './loader-error'
 import { isNotFoundError } from './not-found'
 import { getRedirectInfo } from './redirect'
@@ -42,6 +42,9 @@ async function runChainLoaders(r: RouterInstance, resolved: ResolvedRoute, reque
   // `router._abortController`, which belongs to the active navigation.
   const ac = new AbortController()
   let notFoundThrown = false
+  // The not-found state holds the page on screen's path only: preloading
+  // another path does not change the page shown (#5261).
+  const onScreen = resolved.path === r.currentRoute().path
   await Promise.all(
     resolved.matched
       // `serverLoader` runs here exactly like `loader`: this pass only executes
@@ -72,12 +75,13 @@ async function runChainLoaders(r: RouterInstance, resolved: ResolvedRoute, reque
           notFoundThrown = true
           return
         }
-        setLoaderData(r, rec, resolved, data)
+        if (mayStorePrefetched(r, rec, resolved)) setLoaderData(r, rec, resolved, data)
       }),
   )
   // The not-found chain needs no extra component loading: its layouts are a
   // prefix of this chain (loaded above) and its leaf is the eager
   // `notFoundComponent`.
+  if (!onScreen) return
   if (notFoundThrown) {
     r._loaderNotFound.set(resolved.path)
   } else if (r._loaderNotFound.peek() === resolved.path) {

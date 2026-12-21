@@ -201,6 +201,63 @@ export function C() {
   })
 })
 
+// An invalidation sends no request: it only names the cache root of its target (`GET:<url>`). So the target's client
+// middleware must not decide whether it lowers — with a bearer client it used to be dropped (warned, but the list
+// never refreshed on iOS or Android).
+describe('a mutation invalidates an endpoint of a client that has middleware', () => {
+  const src = (use: string, imports = 'bearer'): string => `
+import { For } from '@pyreon/core'
+import { createHttp } from '@pyreon/http'
+import { ${imports} } from '@pyreon/http/middleware'
+import { useMutation, useQuery } from '@pyreon/query'
+import { defineStore } from '@pyreon/store'
+import { signal } from '@pyreon/reactivity'
+import { Button, Stack, Text } from '@pyreon/primitives'
+type Item = { id: string; likes: number }
+type Items = { items: Item[] }
+const useSession = defineStore('session', () => ({ token: signal('') }))
+const api = createHttp({ baseUrl: 'https://api.example.com'${use === '' ? '' : `, use: [${use}]`} })
+const list = api.endpoint<'GET /items', (raw: unknown) => Items>('GET /items')
+const one = api.endpoint<'GET /items/:id', (raw: unknown) => Item>('GET /items/:id')
+const like = api.endpoint<'POST /items/:id/like', (raw: unknown) => Item>('POST /items/:id/like')
+export function C() {
+  const q = useQuery<Items>(() => list.query())
+  const m = useMutation<Item, Error, { params: { id: string } }>(like.mutation({ invalidates: [list, one] }))
+  return (
+    <Stack>
+      <For each={() => q.data()?.items ?? []} by={(i) => i.id}>
+        {(i) => <Button onPress={() => m.mutate({ params: { id: i.id } })}><Text>{String(i.likes)}</Text></Button>}
+      </For>
+    </Stack>
+  )
+}
+`
+  const BEARER = 'bearer(() => useSession().store.token())'
+  const ignored = (warnings: readonly string[]): string[] => warnings.filter((w) => w.includes('invalidates'))
+
+  it('emits the same invalidation as the client without middleware, on both targets', () => {
+    for (const compile of [swift, kotlin]) {
+      const plain = compile(src(''))
+      const withBearer = compile(src(BEARER))
+      const settle = (code: string): string[] => code.match(/settleMutation\((?:invalidating: )?"GET:[^"]+"\)/g) ?? []
+
+      expect(ignored(withBearer.warnings)).toEqual([])
+      expect(settle(plain.code)).toHaveLength(1)
+      expect(settle(plain.code)[0]).toContain('"GET:https://api.example.com/items"')
+      expect(settle(withBearer.code)).toEqual(settle(plain.code))
+      // The send itself still runs through the client's middleware.
+      expect(withBearer.code).toMatch(/middleware\s*[:=]/)
+    }
+  })
+
+  it('lowers the invalidation for every lowerable middleware, not just bearer', () => {
+    const r = swift(src(`${BEARER}, retry({ limit: 2 }), logger()`, 'bearer, retry, logger'))
+
+    expect(ignored(r.warnings)).toEqual([])
+    expect(r.code).toContain('settleMutation(invalidating: "GET:https://api.example.com/items")')
+  })
+})
+
 describe('the emitted middleware compiles on both toolchains', () => {
   it.runIf(isSwiftcAvailable())('typechecks against the Swift stubs', () => {
     const v = validateSwiftWithStubs(swift(FULL).code)
