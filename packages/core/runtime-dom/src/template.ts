@@ -733,6 +733,8 @@ let _tplAdoptTarget: Element | null = null
 const TPL_REMOUNTABLE = 1
 /** `_tpl` flag: the template is rooted at a bare SVG element — parse it as SVG. */
 const TPL_SVG_ROOT = 2
+/** `_tpl` flag: the template is rooted at a bare MathML element — parse it as MathML. */
+const TPL_MATHML_ROOT = 4
 let _tplAdoptConsumed = false
 let _tplAdoptAllowPlan = false
 
@@ -1019,10 +1021,18 @@ function sweepHoles(holes: Map<Element, ChildNode | null>): void {
  *   render nothing (the `@pyreon/flow` edge bug: edges lower to
  *   `_tpl("<g><path…")`). With the flag the string is parsed inside an `<svg>`
  *   wrapper and the children are lifted back out, correctly namespaced.
+ * - `TPL_MATHML_ROOT` (4): the same for a template rooted at a bare MathML
+ *   element (`<mi>`, `<mrow>`, `<annotation-xml>`, … not enclosed in a
+ *   `<math>`), parsed inside a `<math>` wrapper (#5279). The parser's MathML
+ *   rules then hold inside it: a text integration point (`<mi>`, `<mtext>`, …)
+ *   and an HTML-encoded `<annotation-xml>` keep HTML children HTML, as the
+ *   browser does for the server's markup under the document's `<math>`.
  *
- * The compiler decides the SVG root at build time from the tag (its table is
- * every SVG element name that is not also an HTML one), so the runtime carries
- * no tag list.
+ * The compiler decides the foreign root at build time from the tag (its tables
+ * are every SVG and MathML element name that is not also an HTML one), so the
+ * runtime carries no tag list. A tag HTML shares (`<a>`, `<title>`, `<script>`,
+ * `<style>`) gets no flag: its namespace depends on where the component is
+ * mounted, which a template parsed once per string cannot know.
  *
  * `key` is the JSX `key` of a KEYED root (`<tr key={row.id}>`). The compiler
  * passes it with `TPL_REMOUNTABLE` set, and the item carries it as `key`, the
@@ -1038,20 +1048,23 @@ export function _tpl(
   flags = 0,
   key: string | number | null = null,
 ): NativeItem {
-  if ((flags & TPL_REMOUNTABLE) !== 0) return new RemountableItem(html, bind, flags & TPL_SVG_ROOT, key)
+  if ((flags & TPL_REMOUNTABLE) !== 0) return new RemountableItem(html, bind, flags & ~TPL_REMOUNTABLE, key)
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('runtime.tpl')
   let tpl = _tplCache.get(html)
   if (!tpl) {
     tpl = document.createElement('template')
-    if ((flags & TPL_SVG_ROOT) !== 0) {
-      // Parse inside an `<svg>` wrapper so root + descendants land in the SVG
-      // namespace, then MOVE the parsed children into the cache template's
-      // content — moving preserves `namespaceURI`, and the cloned root inherits it.
+    if ((flags & (TPL_SVG_ROOT | TPL_MATHML_ROOT)) !== 0) {
+      // Parse inside an `<svg>` / `<math>` wrapper so root + descendants land in
+      // the foreign namespace (the parser applies that namespace's own rules,
+      // integration points included), then MOVE the parsed children into the
+      // cache template's content — moving preserves `namespaceURI`, and the
+      // cloned root inherits it.
+      const ns = (flags & TPL_SVG_ROOT) !== 0 ? 'svg' : 'math'
       const wrapper = document.createElement('template')
-      wrapper.innerHTML = `<svg>${html}</svg>`
-      const svg = wrapper.content.firstElementChild
-      if (svg) {
-        while (svg.firstChild) tpl.content.appendChild(svg.firstChild)
+      wrapper.innerHTML = `<${ns}>${html}</${ns}>`
+      const root = wrapper.content.firstElementChild
+      if (root) {
+        while (root.firstChild) tpl.content.appendChild(root.firstChild)
       } else {
         tpl.innerHTML = html
       }
