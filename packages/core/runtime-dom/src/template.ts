@@ -1049,7 +1049,7 @@ function sweepHoles(holes: Map<Element, ChildNode | null>): void {
  * h() path; this catches a template string written or compiled elsewhere.
  */
 function warnForeignSpill(wrapper: HTMLTemplateElement, ns: string, html: string): void {
-  if (wrapper.content.childNodes.length > 1) {
+  if (process.env.NODE_ENV !== 'production' && wrapper.content.childNodes.length > 1) {
     console.warn(
       `[Pyreon] _tpl: an HTML element in this ${ns === 'svg' ? 'SVG' : 'MathML'} template ends foreign content, so the parser moved it out and it is dropped: ${html}. Put HTML inside <foreignObject> (SVG) or <mtext> / <annotation-xml encoding="text/html"> (MathML), or build the element with h().`,
     )
