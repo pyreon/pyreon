@@ -109,3 +109,20 @@ export function isVoidHelperCall(
   const h = helpers.get(e.callee.name)
   return h !== undefined && h.returnType.kind === 'unknown' && !bodyReturnsValue(h.body)
 }
+
+/**
+ * A container child that branches into a call with no result: `{on() && maybe(1)}`, `{on() ? maybe(1) : maybe(2)}`.
+ * It lowers to the `if` form of a conditional view, each such call a statement, never to an interpolated `Text`.
+ */
+export function branchesIntoVoidHelperCall(
+  e: ExprIR,
+  helpers: ReadonlyMap<string, { returnType: { kind: string }; body: readonly StatementIR[] }>,
+): boolean {
+  let x = e
+  while (x.kind === 'paren') x = x.inner
+  if (x.kind === 'logical') return x.op === '&&' && (isVoidHelperCall(x.right, helpers) || branchesIntoVoidHelperCall(x.right, helpers))
+  if (x.kind !== 'ternary') return false
+  const arm = (a: ExprIR): boolean => isVoidHelperCall(a, helpers) || branchesIntoVoidHelperCall(a, helpers)
+
+  return arm(x.then) || arm(x.otherwise)
+}

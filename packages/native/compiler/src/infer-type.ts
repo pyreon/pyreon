@@ -2932,6 +2932,8 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // unresolved `typeRef` as "not a number" typed it Int — which put a
       // redundant `Double(...)` back around the negation.
       const at = normalizeNumericAlias(inferType(expr.argument, ctx))
+      // `+'0'` / `-s` convert a string the way `Number(s)` does: a Double (NaN when it is not a number).
+      if (at.kind === 'string') return { kind: 'number', float: true }
       // Only attach `float` when true — `exactOptionalPropertyTypes` forbids
       // an explicit `float: undefined`.
       return at.kind === 'number' && at.float === true

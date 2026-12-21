@@ -59,7 +59,7 @@ function emitterNames(): Set<string> {
 const emitted = emitterNames()
 // Top-level declarations only (column 0): a method of a runtime type is not a free function.
 const swiftHelpers = [...declared(SWIFT_RUNTIME, '.swift', /^public func (pyreon[A-Z]\w*)/gm)].filter((n) => emitted.has(n))
-const kotlinHelpers = [...declared(KOTLIN_RUNTIME, '.kt', /^(?:inline )?fun (?:<[^>]+> )?(pyreon[A-Z]\w*)/gm)].filter((n) => emitted.has(n))
+const kotlinHelpers = [...declared(KOTLIN_RUNTIME, '.kt', /^(?:public )?(?:inline )?fun (?:<[^>]+> )?(pyreon[A-Z]\w*)/gm)].filter((n) => emitted.has(n))
 
 const helperTable = new Set(
   [...readFileSync(join(SRC, 'validate.ts'), 'utf8').matchAll(/\{ name: '(\w+)', file: '\w+\.swift' \}/g)].map((m) => m[1]!),

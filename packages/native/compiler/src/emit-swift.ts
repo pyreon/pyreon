@@ -135,6 +135,7 @@ import {
   asyncValueReturnWarning,
   bodyAwaitsFallible,
   bodyReturnsValue,
+  branchesIntoVoidHelperCall,
   isVoidHelperCall,
   indentLines,
   SWIFT_TASK,
@@ -315,6 +316,8 @@ import {
 } from './in-place-methods'
 import type { InPlaceCall, InPlaceForm } from './in-place-methods'
 import { describeAccess } from './value-alias'
+import { isNumericSearchMethod, NUMERIC_SEARCH_HELPERS, searchesNumbersByValue } from './numeric-search'
+import { SWIFTUI_VIEW_MEMBERS } from './swiftui-view-members'
 import {
   stretchAlignWarning,
   bakedPropDynamicWarning,
@@ -966,8 +969,10 @@ function isViewHelperRefSwift(x: ExprIR): x is Extract<ExprIR, { kind: 'identifi
  * does not fall back to the free function, so `props.fmt + fmt()` emitted as `fmt + fmt()` failed to compile.
  */
 function swiftModuleCallableRef(ref: Extract<ExprIR, { kind: 'identifier' }>): string {
+  // A helper named like a SwiftUI `View` member (`hidden`, `padding`, …) is captured by that member inside the
+  // component's struct, as a prop is (`swiftui-view-members.ts`).
   if (
-    _activeMemberPropNames.has(ref.name) &&
+    (_activeMemberPropNames.has(ref.name) || SWIFTUI_VIEW_MEMBERS.has(ref.name)) &&
     _scopeModuleFunctions.has(ref.name) &&
     _componentScopes?.resolve(ref.name, ref).kind === 'module'
   ) {
@@ -6230,7 +6235,9 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
           if (!_emitWarnings.includes(ignored.warning)) _emitWarnings.push(ignored.warning)
           return emitSwiftExpr({ ...e, args: e.args.slice(0, ignored.core) }, indent)
         }
-        const argExprs = swiftSearchArgs(e, emitSwiftMemberCallArgs(e, indent))
+        const argExprs = emitSwiftMemberCallArgs(e, indent)
+        const byValue = swiftNumericSearch(e, prop, objDot, obj, argExprs)
+        if (byValue !== undefined) return byValue
         const warningsBeforeArms = _emitWarnings.length
         // Map/Set method vocabulary — typed off the receiver's inferred
         // kind (locals seed via seedHandlerLocals). Value-position-only
@@ -7407,6 +7414,11 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
         const arg = emitSwiftExpr(e.argument, indent)
         return typeIsOptional(inferType(e.argument, _activeInferCtx)) ? `(${arg})!` : arg
       }
+      // `+s` / `-s` on a string is `Number(s)` (and its negation), as on the web; verbatim it did not build.
+      if ((e.op === '+' || e.op === '-') && normalizeNumericAlias(inferType(e.argument, _activeInferCtx)).kind === 'string') {
+        const n = `pyreonToNumber(${emitSwiftExpr(e.argument, indent)})`
+        return e.op === '+' ? n : `(-${n})`
+      }
       if (e.op === '!') {
         // JS truthiness of the operand by its type (truthiness.ts): `!''`, `!0`, `!NaN`, `!false` and `!undefined`
         // are all true, an optional included.
@@ -8514,6 +8526,9 @@ function swiftInterpSegment(e: ExprIR, indent: number): string {
   // would never fire for an arrow-wrapped optional.
   const expr = resolveAccessorChild(e)
   const emitted = emitSwiftExpr(expr, indent)
+  // A helper that only returns `null` / `undefined` has no result natively: the web renders its nil as nothing, so
+  // the call runs and the text gets "" (an interpolated `()` printed `()`).
+  if (isVoidHelperCall(expr, _helperDecls)) return `\\({ ${emitted}; return "" }())`
   // An enum renders its raw value (`list-view`), never the case name `listView` (enum-string.ts).
   const raw = swiftEnumRaw(expr, emitted)
   if (raw !== undefined) return typeIsOptional(inferType(expr, _activeInferCtx)) ? `\\(${optionalTextCall(raw, '')})` : `\\(${raw})`
@@ -13179,27 +13194,28 @@ function swiftSlotCallMark(slot: SlotProp): string {
  * `[Double]` rejects an `Int` argument, so a non-literal integer argument is converted (`Double(n)`), as JS compares
  * one number type. An integer literal already takes the element type from context.
  */
-function swiftSearchArgs(e: Extract<ExprIR, { kind: 'call' }>, out: string[]): string[] {
-  if (e.callee.kind !== 'member' || e.args.length === 0) return out
-  const method = e.callee.property
-  if (method !== 'indexOf' && method !== 'lastIndexOf' && method !== 'includes') return out
-  const recv = inferType(e.callee.object, _activeInferCtx)
-  const el = recv.kind === 'array' ? normalizeNumericAlias(recv.element) : undefined
-  if (el?.kind !== 'number' || el.float !== true) return out
-  const arg = unparenExpr(e.args[0]!)
-  const argT = normalizeNumericAlias(inferType(arg, _activeInferCtx))
-  if (argT.kind !== 'number' || argT.float === true || arg.kind === 'literal') return out
-  const copy = [...out]
-  copy[0] = `Double(${copy[0]!})`
+/** A numeric array search compared by value (`numeric-search.ts`), or undefined. */
+function swiftNumericSearch(
+  e: Extract<ExprIR, { kind: 'call' }>,
+  prop: string,
+  objDot: string,
+  obj: string,
+  args: readonly string[],
+): string | undefined {
+  if (!isNumericSearchMethod(prop) || objDot !== '.' || e.args.length < 1 || e.args.length > 2) return undefined
+  const needle = inferType(e.args[0]!, _activeInferCtx)
+  if (!searchesNumbersByValue('swift', inferType((e.callee as { object: ExprIR }).object, _activeInferCtx), needle)) return undefined
+  const nv = normalizeNumericAlias(needle)
+  const v = nv.kind === 'number' && nv.float === true ? args[0]! : `Double(${args[0]!})`
 
-  return copy
+  return `${NUMERIC_SEARCH_HELPERS[prop]}(${[obj, v, ...args.slice(1)].join(', ')})`
 }
 
 function emitSwiftChild(c: ChildIR, indent: number): string {
   if (c.kind === 'text') return `Text(${swiftStr(c.value)})`
   const slotUse = emitSwiftSlotUse(c.expr, indent)
   if (slotUse !== null) return slotUse
-  if (!swiftExprProducesView(c.expr)) {
+  if (!swiftExprProducesView(c.expr) && !branchesIntoVoidHelperCall(c.expr, _helperDecls)) {
     // The expression is about to be STRINGIFIED. If it builds JSX anywhere
     // inside, the author wrote a list and is getting a debug description —
     // `{items.map((i) => <Row/>)}` is the shape. `<For>` is what lowers.
@@ -13241,7 +13257,12 @@ function emitSwiftChild(c: ChildIR, indent: number): string {
   // SwiftUI `@ViewBuilder`, so lower it to the SAME `if cond { view }`
   // form `<Show>` emits. The RHS recurses through `emitSwiftChild` so a
   // nested `a && b && <X/>` / `a && (c ? <X/> : <Y/>)` lowers correctly.
-  if (c.expr.kind === 'logical' && c.expr.op === '&&' && swiftExprProducesView(c.expr.right)) {
+  // A call with no result on the right (`{on() && maybe(1)}`) runs only when the left holds, as on the web.
+  if (
+    c.expr.kind === 'logical' &&
+    c.expr.op === '&&' &&
+    (swiftExprProducesView(c.expr.right) || isVoidHelperCall(c.expr.right, _helperDecls) || branchesIntoVoidHelperCall(c.expr.right, _helperDecls))
+  ) {
     // Same optional-truthiness lowering as the ternary: `{t && <X/>}` where
     // `t` is OPTIONAL (e.g. a `.find` result) → `if t != nil { … }` (and `{!t
     // && <X/>}` → `if t == nil { … }`), not the bare `if t { … }` swiftc
@@ -13263,7 +13284,7 @@ function emitSwiftChild(c: ChildIR, indent: number): string {
   // `emitSwiftExpr` and stay a `? :` expression.
   if (
     c.expr.kind === 'ternary' &&
-    (swiftExprProducesView(c.expr.then) || swiftExprProducesView(c.expr.otherwise))
+    (swiftExprProducesView(c.expr.then) || swiftExprProducesView(c.expr.otherwise) || branchesIntoVoidHelperCall(c.expr, _helperDecls))
   ) {
     return emitSwiftViewTernary(c.expr, indent)
   }

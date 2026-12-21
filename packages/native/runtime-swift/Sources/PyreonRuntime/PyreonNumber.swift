@@ -111,6 +111,45 @@ public func pyreonTruthy(_ v: Double) -> Bool { v != 0 && !v.isNaN }
 /// The optional overload: an absent value is falsy.
 public func pyreonTruthy(_ v: Double?) -> Bool { v.map { pyreonTruthy($0) } ?? false }
 
+/// JavaScript's `indexOf` / `lastIndexOf` / `includes` on an array of numbers: elements compare by VALUE, so `1` and
+/// `1.0` are one number, as on the web (one `number` type there). `includes` uses SameValueZero (it finds `NaN`);
+/// `indexOf` / `lastIndexOf` use strict equality (they never do). The compiler calls these whenever the element type
+/// or the needle is fractional (`truthiness.ts` / `emit-swift.ts`), where a typed search cannot hold both kinds.
+public func pyreonNumIndexOf<T: BinaryInteger>(_ xs: [T], _ v: Double, _ from: Int = 0) -> Int {
+    pyreonNumSearch(xs.map { Double($0) }, v, from: from, last: false, sameValueZero: false)
+}
+public func pyreonNumIndexOf<T: BinaryFloatingPoint>(_ xs: [T], _ v: Double, _ from: Int = 0) -> Int {
+    pyreonNumSearch(xs.map { Double($0) }, v, from: from, last: false, sameValueZero: false)
+}
+public func pyreonNumLastIndexOf<T: BinaryInteger>(_ xs: [T], _ v: Double, _ from: Int? = nil) -> Int {
+    pyreonNumSearch(xs.map { Double($0) }, v, from: from, last: true, sameValueZero: false)
+}
+public func pyreonNumLastIndexOf<T: BinaryFloatingPoint>(_ xs: [T], _ v: Double, _ from: Int? = nil) -> Int {
+    pyreonNumSearch(xs.map { Double($0) }, v, from: from, last: true, sameValueZero: false)
+}
+public func pyreonNumIncludes<T: BinaryInteger>(_ xs: [T], _ v: Double, _ from: Int = 0) -> Bool {
+    pyreonNumSearch(xs.map { Double($0) }, v, from: from, last: false, sameValueZero: true) >= 0
+}
+public func pyreonNumIncludes<T: BinaryFloatingPoint>(_ xs: [T], _ v: Double, _ from: Int = 0) -> Bool {
+    pyreonNumSearch(xs.map { Double($0) }, v, from: from, last: false, sameValueZero: true) >= 0
+}
+
+/// The shared walk: a negative start counts from the end (clamped), as the web's `fromIndex`.
+func pyreonNumSearch(_ xs: [Double], _ v: Double, from: Int?, last: Bool, sameValueZero: Bool) -> Int {
+    let n = xs.count
+    let same: (Double) -> Bool = { x in x == v || (sameValueZero && x.isNaN && v.isNaN) }
+    if last {
+        let start = from.map { $0 < 0 ? n + $0 : min($0, n - 1) } ?? (n - 1)
+        if start < 0 { return -1 }
+        var i = start
+        while i >= 0 { if same(xs[i]) { return i }; i -= 1 }
+        return -1
+    }
+    var i = max(from.map { $0 < 0 ? n + $0 : $0 } ?? 0, 0)
+    while i < n { if same(xs[i]) { return i }; i += 1 }
+    return -1
+}
+
 /// JavaScript's `Math.round`: the nearest integer, a tie rounding toward +Infinity (`-2.5` is `-2`), and NaN,
 /// ±Infinity and every value already whole (|x| >= 2^52) returned unchanged. The Android emit calls the same
 /// function, so `Math.round(0 / 0) + 1` is NaN on both targets (and `0` once stored into an integer field)

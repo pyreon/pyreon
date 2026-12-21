@@ -4256,22 +4256,73 @@ function refineHelperReturns(
  * a JSX child or an arrow's expression body discards the value, as the web does; anywhere else the value is read,
  * and a native call to a function with no result cannot give it. Each such helper is named once.
  */
+/**
+ * Where a call's value goes: `discard` (a statement, a handler's or callback's expression body), `view` (a child of a
+ * container element, rendered as nothing), `text` (a child of `<Text>` / `<Heading>`, rendered as text: the web
+ * renders a nil as "", and so does the emit), or `value` (everything else reads it: an argument, a prop, a return, a
+ * template or concatenation, an operand, a `<For>` render function's result).
+ */
+type NilUse = 'discard' | 'view' | 'text' | 'value'
+
+/** Element tags whose children are joined into one string. */
+const TEXT_CHILD_TAGS: ReadonlySet<string> = new Set(['Text', 'Heading'])
+
+/**
+ * Names every use of a nil-only helper's call as a VALUE: natively it is a function with no result, so the use does
+ * not build. A statement, a container child and a text child are not uses (the emit runs the call there, and renders
+ * nothing or "", as the web does).
+ */
 function warnNilHelperValueUses(names: ReadonlySet<string>, roots: readonly unknown[], warnings: string[]): void {
   if (names.size === 0) return
   const used = new Set<string>()
-  const walk = (node: unknown, discarded: boolean): void => {
-    if (Array.isArray(node)) return node.forEach((n) => walk(n, false))
+  const walk = (node: unknown, use: NilUse): void => {
+    if (Array.isArray(node)) return node.forEach((n) => walk(n, use === 'discard' ? 'discard' : 'value'))
     if (node === null || typeof node !== 'object') return
-    const n = node as { kind?: string; expr?: unknown; body?: unknown; callee?: { kind?: string; name?: string } }
-    // A statement `f()` and a JSX child `{f()}` share the `{ kind: 'expr', expr }` shape.
-    if (n.kind === 'expr' && n.expr !== undefined) return walk(n.expr, true)
-    if (n.kind === 'call' && !discarded && n.callee?.kind === 'identifier' && names.has(n.callee.name!)) used.add(n.callee.name!)
-    for (const [key, value] of Object.entries(node)) walk(value, n.kind === 'arrow' && key === 'body')
+    const n = node as Record<string, unknown> & { kind?: string }
+    switch (n.kind) {
+      case 'expr':
+        // A statement `f()`; a JSX child is walked from its element below.
+        return walk(n.expr, 'discard')
+      case 'jsx-element':
+      case 'jsx-fragment': {
+        const childUse: NilUse = n.kind === 'jsx-element' && TEXT_CHILD_TAGS.has(String(n.tag)) ? 'text' : 'view'
+        for (const a of (n.attrs as { kind: string; value?: unknown; handler?: unknown }[] | undefined) ?? []) {
+          walk(a.kind === 'event' ? a.handler : (a.value ?? a), 'value')
+        }
+        for (const c of (n.children as { kind: string; expr?: unknown }[]) ?? []) if (c.kind === 'expr') walk(c.expr, childUse)
+        return
+      }
+      case 'paren':
+        return walk(n.inner, use)
+      // In a container a ternary's arms and an `&&`'s right side are children (`if on { … } else { … }`); inside a
+      // `<Text>` they are one interpolated string, which a call with no result cannot be part of.
+      case 'ternary':
+        walk(n.cond, 'value')
+        walk(n.then, use === 'text' ? 'value' : use)
+        return walk(n.otherwise, use === 'text' ? 'value' : use)
+      case 'logical':
+        walk(n.left, 'value')
+        return walk(n.right, n.op === '&&' && use !== 'text' ? use : 'value')
+      case 'arrow':
+        // A handler or a callback discards its expression body. In a child position, an accessor `{() => f()}` is
+        // the child itself (the emit unwraps it); a render function with parameters (`<For>`'s) returns its result.
+        walk(n.stmts, 'discard')
+        if (use !== 'view' && use !== 'text') return walk(n.body, 'discard')
+        return walk(n.body, (n.params as unknown[]).length === 0 ? use : 'value')
+      case 'call': {
+        const callee = n.callee as { kind?: string; name?: string } | undefined
+        if (callee?.kind === 'identifier' && names.has(callee.name!) && use === 'value') used.add(callee.name!)
+        walk(n.callee, 'value')
+        return walk(n.args, 'value')
+      }
+      default:
+        for (const [key, value] of Object.entries(n)) if (key !== 'kind') walk(value, use === 'discard' && key === 'body' ? 'discard' : 'value')
+    }
   }
-  walk(roots, false)
+  walk(roots, 'discard')
   for (const name of used) {
     warnings.push(
-      `${name} returns only \`null\` / \`undefined\`, so natively it is a function with no result, and its call is used as a value here, which does not build on iOS or Android. Annotate the return type (\`function ${name}(…): string | null\`) to give it a value type, or call it as a statement or a JSX child, where its result is discarded as on the web.`,
+      `${name} returns only \`null\` / \`undefined\`, so natively it is a function with no result, and its call is used as a value here (an argument, a prop, a return, a template, an operand, a render function's result, or a ternary or \`&&\` branch inside a \`<Text>\`), which does not build on iOS or Android. Annotate the return type (\`function ${name}(…): string | null\`) to give it a value type, or call it as a statement, a container child or a \`<Text>\` child, where the web renders its nil as nothing.`,
     )
   }
 }

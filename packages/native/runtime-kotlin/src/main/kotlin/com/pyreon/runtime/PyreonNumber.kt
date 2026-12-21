@@ -357,3 +357,38 @@ fun pyreonTruthy(value: Double?): Boolean {
     val d: Double = value
     return d != 0.0 && !d.isNaN()
 }
+
+/**
+ * JavaScript's `indexOf` / `lastIndexOf` / `includes` on a list of numbers: elements compare by VALUE, so `1L` and
+ * `1.0` are one number, as on the web. A list the emit spells `listOf(1L, 2.5)` holds both kinds, and `List.indexOf`
+ * compares by `equals`, which never matches a `Long` with a `Double`. `includes` uses SameValueZero (it finds `NaN`);
+ * `indexOf` / `lastIndexOf` use strict equality (they never do). A negative start counts from the end.
+ */
+fun pyreonNumIndexOf(xs: List<Number>, v: Number, from: Long = 0L): Long = pyreonNumSearch(xs, v.toDouble(), from, false, false)
+
+fun pyreonNumLastIndexOf(xs: List<Number>, v: Number, from: Long? = null): Long = pyreonNumSearch(xs, v.toDouble(), from, true, false)
+
+fun pyreonNumIncludes(xs: List<Number>, v: Number, from: Long = 0L): Boolean = pyreonNumSearch(xs, v.toDouble(), from, false, true) >= 0L
+
+internal fun pyreonNumSearch(xs: List<Number>, v: Double, from: Long?, last: Boolean, sameValueZero: Boolean): Long {
+    val n = xs.size.toLong()
+    // Primitive `Double`s compare by IEEE 754 (`-0.0 == 0.0`, `NaN != NaN`).
+    fun same(x: Number): Boolean {
+        val d: Double = x.toDouble()
+        return d == v || (sameValueZero && d.isNaN() && v.isNaN())
+    }
+    if (last) {
+        var i = if (from == null) n - 1 else if (from < 0L) n + from else minOf(from, n - 1)
+        while (i >= 0L) {
+            if (same(xs[i.toInt()])) return i
+            i--
+        }
+        return -1L
+    }
+    var i = maxOf(if (from == null) 0L else if (from < 0L) n + from else from, 0L)
+    while (i < n) {
+        if (same(xs[i.toInt()])) return i
+        i++
+    }
+    return -1L
+}

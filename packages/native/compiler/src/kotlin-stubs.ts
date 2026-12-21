@@ -1522,6 +1522,10 @@ fun pyreonNumberString(value: Number): String = ""
 // pyreonTruthy — JS truthiness of a fractional number: 0, NaN and null are falsy (PyreonNumber.kt).
 // Mirrors the real signature.
 fun pyreonTruthy(value: Double?): Boolean = false
+// pyreonNumIndexOf / pyreonNumLastIndexOf / pyreonNumIncludes — a numeric list search by value (PyreonNumber.kt).
+@Suppress("UNUSED_PARAMETER") fun pyreonNumIndexOf(xs: List<Number>, v: Number, from: Long = 0L): Long = -1L
+@Suppress("UNUSED_PARAMETER") fun pyreonNumLastIndexOf(xs: List<Number>, v: Number, from: Long? = null): Long = -1L
+@Suppress("UNUSED_PARAMETER") fun pyreonNumIncludes(xs: List<Number>, v: Number, from: Long = 0L): Boolean = false
 // pyreonToFixed — JS \`n.toFixed(d)\` (PyreonNumber.kt). Mirrors the real signature.
 fun pyreonToFixed(value: Number, digits: Number): String = ""
 // pyreonRound — JS \`Math.round\` (PyreonNumber.kt). Mirrors the real signature.

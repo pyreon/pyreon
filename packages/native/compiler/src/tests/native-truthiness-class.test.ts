@@ -11,7 +11,7 @@
 // (#5152).
 
 import { describe, expect, it } from 'vitest'
-import { canRunKotlinLite, canRunSwift, caseNames, emitCorpus, mismatches, runKotlinLite, runSwift, runWeb } from './differential-harness'
+import { canRunKotlinLite, canRunSwift, caseNames, emitCorpus, mismatches, runKotlinLite, runKotlinProgram, runSwift, runSwiftProgram, runWeb } from './differential-harness'
 import { transform, validateKotlin } from './first-party-plugins'
 import { isKotlincAvailable, isSwiftUIAvailable, validateSwiftTypecheck } from '../validate'
 
@@ -42,6 +42,8 @@ const TRUTHINESS: readonly string[] = [
   cell('c_tc_bool_ternary_number', 'function f5207a(c: boolean, a: number | undefined, b: number | undefined): boolean { return Boolean(c ? a : b) }\nexport function CASE(): string { return String(f5207a(true, undefined, 3)) + String(f5207a(false, 1, undefined)) + String(f5207a(true, 2, undefined)) }'),
   // A literal operand folds to its JS truth value (`!0` is true, `if ('')` never runs).
   cell('c_tc_lit_not', "export function CASE(): string { return String(!0) + String(!'') + String(!!'a') + String(!null) + String(!undefined) + String(!!NaN) + String(!-0) + String(!!``) }"),
+  // A sign converts a string first (`+'0'` is 0), so it is a number's truth, not the string's.
+  cell('c_tc_lit_sign_string', "export function CASE(): string { return String(!+'0') + String(!-'') + String(!+'1') + String(!!-'x') + String(!-1) }"),
   cell('c_tc_lit_bool', "export function CASE(): string { return String(Boolean(0)) + String(Boolean('x')) + String(Boolean(null)) + String(Boolean(1.5)) }"),
   // A present object or array is truthy whatever it holds (`!{}` and `![]` are false).
   cell('c_tc_obj_not', "interface O5253 { a: number }\nfunction f5253o(o: O5253, xs: number[]): string { const e: number[] = []; return String(!o) + String(!!o) + String(!xs) + String(!e) + String(o ? 'y' : 'n') }\nexport function CASE(): string { return f5253o({ a: 1 }, [1]) }"),
@@ -180,4 +182,87 @@ export function App() { return <Stack>{maybe(2)}<Text>a</Text></Stack> }`
     const view = "import { Text } from '@pyreon/primitives'\nexport function badge(props: { n: number }) { if (props.n > 1) return <Text>{'big'}</Text>; return null }"
     expect(transform(view, { target: 'swift' }).warnings.join('\n')).not.toContain('badge is a top-level helper')
   })
+})
+
+describe('a nil-only helper: where its value is read (#5253 review)', () => {
+  const HELPER = 'export function maybe(n: number) { if (n > 1) return null; return undefined }'
+  // Text children, a container child, and a ternary or `&&` branch in a container: the web renders the nil as nothing.
+  const RENDERS = `import { Stack, Text } from '@pyreon/primitives'
+import { signal } from '@pyreon/reactivity'
+${HELPER}
+export function App() {
+  const on = signal(true)
+  return <Stack><Text>{maybe(2)}</Text><Text>a{maybe(2)}b</Text>{on() ? maybe(1) : <Text>b</Text>}{on() && maybe(1)}{on() ? maybe(1) : maybe(2)}</Stack>
+}`
+  const texts = (code: string, head: string): string[] =>
+    code.split('\n').filter((l) => l.includes(head)).map((l) => l.slice(l.indexOf(head) + head.length, l.lastIndexOf(')')))
+
+  it('renders with no warning on both targets', () => {
+    expect(transform(RENDERS, { target: 'swift' }).warnings).toEqual([])
+    expect(transform(RENDERS, { target: 'kotlin' }).warnings).toEqual([])
+  })
+  it.runIf(isSwiftUIAvailable())('type-checks against the real SDK', () => {
+    const r = validateSwiftTypecheck(transform(RENDERS, { target: 'swift' }).code ?? '')
+    expect(r.ok, r.error).toBe(true)
+  }, 180_000)
+  it.runIf(isKotlincAvailable())('kotlinc compiles it', () => {
+    const r = validateKotlin(transform(RENDERS, { target: 'kotlin' }).code ?? '')
+    expect(r.ok, r.error).toBe(true)
+  }, 180_000)
+  // The text each `<Text>` gets, executed: "" for the call, as on the web (it printed `()` / `kotlin.Unit`).
+  it.runIf(canRunSwift())('Swift: the text is the web\'s', () => {
+    const swift = transform(RENDERS, { target: 'swift' }).code ?? ''
+    const lits = texts(swift, 'Text(verbatim: ').filter((t) => t.includes('maybe'))
+    expect(lits).toHaveLength(2)
+    const helper = emitCorpus(HELPER, 'swift').code
+    expect(runSwiftProgram(`${helper}\n${lits.map((t) => `print("[" + ${t} + "]")`).join('\n')}`)).toBe('[]\n[ab]\n')
+  }, 180_000)
+  it.runIf(canRunKotlinLite())('Kotlin: the text is the web\'s, on the JVM', () => {
+    const kotlin = transform(RENDERS, { target: 'kotlin' }).code ?? ''
+    const lits = texts(kotlin, 'Text(text = ').filter((t) => t.includes('maybe'))
+    expect(lits).toHaveLength(2)
+    const helper = emitCorpus(HELPER, 'kotlin').code
+    expect(runKotlinProgram(`${helper}\nfun main() {\n${lits.map((t) => `  println("[" + ${t} + "]")`).join('\n')}\n}`)).toBe('[]\n[ab]\n')
+  }, 180_000)
+
+  // Every other position reads the value, which a function with no result cannot give: named, on both targets.
+  const READS: readonly (readonly [string, string])[] = [
+    ['a template', `export function c_r1(): string { return \`x\${maybe(2)}\` }`],
+    ['a concatenation', "export function c_r2(): string { return 'x' + maybe(2) }"],
+    ['an argument', 'export function c_r3(): string { return String(maybe(2)) }'],
+    ['a return', 'export function wrap(n: number): string | null { return maybe(n) }'],
+    ['a prop', "import { Text } from '@pyreon/primitives'\nfunction Label(props: { text?: string | null }) { return <Text>{props.text ?? 'none'}</Text> }\nexport function App() { return <Label text={maybe(2)} /> }"],
+    ['a ternary inside a <Text>', "import { Text } from '@pyreon/primitives'\nimport { signal } from '@pyreon/reactivity'\nexport function App() { const on = signal(true); return <Text>{on() ? maybe(1) : 'b'}</Text> }"],
+    ['an && inside a <Text>', "import { Text } from '@pyreon/primitives'\nimport { signal } from '@pyreon/reactivity'\nexport function App() { const on = signal(true); return <Text>{on() && maybe(1)}</Text> }"],
+    ['a <For> render function', "import { Stack, For } from '@pyreon/primitives'\nimport { signal } from '@pyreon/reactivity'\nexport function App() { const xs = signal([1, 2]); return <Stack><For each={xs()} by={(x) => x}>{(x) => maybe(x)}</For></Stack> }"],
+  ]
+  for (const [where, src] of READS) {
+    it(`names ${where}`, () => {
+      for (const target of ['swift', 'kotlin'] as const) {
+        expect(transform(`${HELPER}\n${src}`, { target }).warnings.join('\n'), target).toContain('maybe returns only `null` / `undefined`')
+      }
+    })
+  }
+})
+
+describe('a helper named like a SwiftUI View member builds inside a component (#5253 review)', () => {
+  // `hidden(false)` inside the `View` struct is the `View.hidden()` modifier; the call goes through the file-scope alias.
+  const HIDDEN = `import { Stack, Text } from '@pyreon/primitives'
+function hidden(show: boolean) { if (!show) return null; return null }
+function padding(n: number): number { return n * 2 }
+export function App() { return <Stack>{hidden(false)}<Text>{String(padding(2))}</Text></Stack> }`
+  it('calls it through its alias, with no warning', () => {
+    const r = transform(HIDDEN, { target: 'swift' })
+    expect(r.warnings).toEqual([])
+    expect(r.code).toContain('let _ = __pyreonFn_hidden(false)')
+    expect(r.code).toContain('private let __pyreonFn_padding = padding')
+  })
+  it.runIf(isSwiftUIAvailable())('type-checks against the real SDK', () => {
+    const r = validateSwiftTypecheck(transform(HIDDEN, { target: 'swift' }).code ?? '')
+    expect(r.ok, r.error).toBe(true)
+  }, 180_000)
+  it.runIf(isKotlincAvailable())('kotlinc compiles it (a Compose component is a function: nothing to capture the name)', () => {
+    const r = validateKotlin(transform(HIDDEN, { target: 'kotlin' }).code ?? '')
+    expect(r.ok, r.error).toBe(true)
+  }, 180_000)
 })

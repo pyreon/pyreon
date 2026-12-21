@@ -1907,6 +1907,13 @@ public func pyreonNumberString(_ v: Int) -> String { "" }
 // Mirrors the real overload pair.
 public func pyreonTruthy(_ v: Double) -> Bool { false }
 public func pyreonTruthy(_ v: Double?) -> Bool { false }
+// pyreonNumIndexOf / pyreonNumLastIndexOf / pyreonNumIncludes — a numeric array search by value (PyreonNumber.swift).
+public func pyreonNumIndexOf<T: BinaryInteger>(_ xs: [T], _ v: Double, _ from: Int = 0) -> Int { -1 }
+public func pyreonNumIndexOf<T: BinaryFloatingPoint>(_ xs: [T], _ v: Double, _ from: Int = 0) -> Int { -1 }
+public func pyreonNumLastIndexOf<T: BinaryInteger>(_ xs: [T], _ v: Double, _ from: Int? = nil) -> Int { -1 }
+public func pyreonNumLastIndexOf<T: BinaryFloatingPoint>(_ xs: [T], _ v: Double, _ from: Int? = nil) -> Int { -1 }
+public func pyreonNumIncludes<T: BinaryInteger>(_ xs: [T], _ v: Double, _ from: Int = 0) -> Bool { false }
+public func pyreonNumIncludes<T: BinaryFloatingPoint>(_ xs: [T], _ v: Double, _ from: Int = 0) -> Bool { false }
 // pyreonToFixed — JS \`n.toFixed(d)\` (PyreonNumber.swift). Mirrors the real signatures.
 public func pyreonToFixed(_ x: Double, _ digits: Int) -> String { "" }
 public func pyreonToFixed(_ x: Int, _ digits: Int) -> String { "" }

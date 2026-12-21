@@ -83,7 +83,14 @@ function literalTruth(e: ExprIR, ctx: InferenceCtx): boolean | undefined {
     return v
   }
   if (e.kind === 'template' && e.exprs.length === 0) return e.quasis.join('') !== ''
-  if (e.kind === 'unary' && (e.op === '-' || e.op === '+')) return literalTruth(unparenExpr(e.argument), ctx)
+  // `-1`, `+0`, `-Infinity`: a sign keeps a NUMBER's truth. On anything else it converts first (`+'0'` is 0, `-''` is
+  // -0, `+[]` is 0), so it is not folded.
+  if (e.kind === 'unary' && (e.op === '-' || e.op === '+')) {
+    const a = unparenExpr(e.argument)
+    const numeric = (a.kind === 'literal' && typeof a.value === 'number') || (a.kind === 'identifier' && (a.name === 'NaN' || a.name === 'Infinity'))
+
+    return numeric ? literalTruth(a, ctx) : undefined
+  }
   // The global names, unless a local shadows them.
   if (e.kind === 'identifier' && !ctx.locals.has(e.name)) {
     if (e.name === 'undefined' || e.name === 'NaN') return false

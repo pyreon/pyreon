@@ -389,6 +389,9 @@ const SWIFT_RUNTIME_HELPERS: readonly { readonly name: string; readonly file: st
   { name: 'pyreonNumberString', file: 'PyreonNumber.swift' },
   // `!x` / `Boolean(x)` / a condition on a fractional number (truthiness.ts).
   { name: 'pyreonTruthy', file: 'PyreonNumber.swift' },
+  { name: 'pyreonNumIndexOf', file: 'PyreonNumber.swift' },
+  { name: 'pyreonNumLastIndexOf', file: 'PyreonNumber.swift' },
+  { name: 'pyreonNumIncludes', file: 'PyreonNumber.swift' },
   // `n.toFixed(d)` lowers to it on both targets (the web's rounding of the exact value).
   { name: 'pyreonToFixed', file: 'PyreonNumber.swift' },
   // A whole-valued Double stored into an integer struct field (integer-field-coercion.ts).

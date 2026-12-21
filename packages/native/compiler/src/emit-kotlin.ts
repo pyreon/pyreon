@@ -5,6 +5,7 @@
 // `derivedStateOf { ... }`, JSX elements to Composable function calls.
 
 import { describeAccess, freshArrayCall } from './value-alias'
+import { isNumericSearchMethod, NUMERIC_SEARCH_HELPERS, searchesNumbersByValue } from './numeric-search'
 import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
 import { unloweredSignalMethodWarning } from './signal-object-methods'
 import { bitwiseHelper, integerOpHelper, isNumericConstant, numericKind } from './integer-arithmetic'
@@ -51,6 +52,7 @@ import {
   bodyAwaitsFallible,
   bodyReturns,
   bodyReturnsValue,
+  branchesIntoVoidHelperCall,
   isVoidHelperCall,
   indentLines,
   KOTLIN_UNHANDLED_ASYNC,
@@ -5225,7 +5227,9 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
           }
         }
         markForEachBodyDiscarded(e, _discardedKotlin)
-        const argExprs = kotlinSearchArgs(prop, e.callee.object, e.args, indent)
+        const argExprs = e.args.map((a) => emitKotlinExpr(a, indent))
+        const byValue = kotlinNumericSearch(e, prop, objDot, obj, argExprs)
+        if (byValue !== undefined) return byValue
         warningsBeforeArms = _emitWarnings.length
         // Map/Set method vocabulary — mirror of the Swift rewrites, typed
         // off the receiver's inferred kind.
@@ -6099,6 +6103,11 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       if (e.op === 'non-null') {
         const arg = emitKotlinExpr(e.argument, indent)
         return typeIsOptional(inferType(e.argument, _kotlinExprInferCtx)) ? `(${arg})!!` : arg
+      }
+      // `+s` / `-s` on a string is `Number(s)` (and its negation), as on the web; verbatim it did not build.
+      if ((e.op === '+' || e.op === '-') && normalizeNumericAlias(inferType(e.argument, _kotlinExprInferCtx)).kind === 'string') {
+        const n = `pyreonToNumber(${emitKotlinExpr(e.argument, indent)})`
+        return e.op === '+' ? n : `(-${n})`
       }
       if (e.op === '!') {
         // JS truthiness of the operand by its type (truthiness.ts): `!''`, `!0`, `!NaN`, `!false` and `!undefined`
@@ -7283,6 +7292,9 @@ function kotlinInterpSegment(e: ExprIR, indent: number): string {
   // inferType also fixes optional inference (an arrow's type is never optional).
   const expr = resolveAccessorChild(e)
   const emitted = emitKotlinExpr(expr, indent)
+  // A helper that only returns `null` / `undefined` has no result natively: the web renders its nil as nothing, so
+  // the call runs and the text gets "" (an interpolated `Unit` printed `kotlin.Unit`).
+  if (isVoidHelperCall(expr, _helperDecls)) return `\${run { ${emitted}; "" }}`
   const t = normalizeNumericAlias(inferType(expr, _kotlinExprInferCtx))
   // An absent JSX text child renders nothing on the web; a present Double prints `7`, not `7.0` (the old `?: ""`
   // printed `7.0`). An optional — an optional chain, or a read the inference cannot type (a plugin's `q.data`) —
@@ -7846,18 +7858,19 @@ function enterColorScope(
  * Kotlin's `List<Double>.indexOf` rejects the `Long` an integer argument emits as ("type inference failed"), so the
  * searched value is converted to the element type (`1.0`, `(n).toDouble()`), as JS compares one number type.
  */
-function kotlinSearchArgs(method: string, receiver: ExprIR, args: readonly ExprIR[], indent: number): string[] {
-  const out = args.map((a) => emitKotlinExpr(a, indent))
-  if ((method !== 'indexOf' && method !== 'lastIndexOf' && method !== 'includes') || args.length === 0) return out
-  const recv = inferType(receiver, _kotlinExprInferCtx)
-  const el = recv.kind === 'array' ? normalizeNumericAlias(recv.element) : undefined
-  if (el?.kind !== 'number' || el.float !== true) return out
-  const argT = normalizeNumericAlias(inferType(args[0]!, _kotlinExprInferCtx))
-  if (argT.kind !== 'number' || argT.float === true) return out
-  const a = unparenExpr(args[0]!)
-  out[0] = a.kind === 'literal' && typeof a.value === 'number' && Number.isInteger(a.value) ? `${a.value}.0` : `(${out[0]!}).toDouble()`
+/** A numeric list search compared by value (`numeric-search.ts`), or undefined. */
+function kotlinNumericSearch(
+  e: Extract<ExprIR, { kind: 'call' }>,
+  prop: string,
+  objDot: string,
+  obj: string,
+  args: readonly string[],
+): string | undefined {
+  if (!isNumericSearchMethod(prop) || objDot !== '.' || e.args.length < 1 || e.args.length > 2) return undefined
+  const recv = inferType((e.callee as { object: ExprIR }).object, _kotlinExprInferCtx)
+  if (!searchesNumbersByValue('kotlin', recv, inferType(e.args[0]!, _kotlinExprInferCtx))) return undefined
 
-  return out
+  return `${NUMERIC_SEARCH_HELPERS[prop]}(${[obj, ...args].join(', ')})`
 }
 
 function pushEmitWarning(w: string): void {
@@ -11719,7 +11732,7 @@ function emitKotlinChild(c: ChildIR, indent: number): string {
   }
   const slotUse = emitKotlinSlotUse(c.expr, indent)
   if (slotUse !== null) return slotUse
-  if (!kotlinExprProducesView(c.expr)) {
+  if (!kotlinExprProducesView(c.expr) && !branchesIntoVoidHelperCall(c.expr, _helperDecls)) {
     // Swift twin's rationale. Compose is the WORSE half of this bug: the
     // stringified list compiles and renders a debug description, where Swift
     // at least produces something visibly wrong in the same place.
@@ -11757,7 +11770,12 @@ function emitKotlinChild(c: ChildIR, indent: number): string {
   // in a Compose `@Composable` block, so lower it to the SAME
   // `if (cond) { view }` form `<Show>` emits. The RHS recurses through
   // `emitKotlinChild` so a nested `a && b && <X/>` lowers correctly.
-  if (c.expr.kind === 'logical' && c.expr.op === '&&' && kotlinExprProducesView(c.expr.right)) {
+  // Swift twin: a call with no result on the right runs only when the left holds.
+  if (
+    c.expr.kind === 'logical' &&
+    c.expr.op === '&&' &&
+    (kotlinExprProducesView(c.expr.right) || isVoidHelperCall(c.expr.right, _helperDecls) || branchesIntoVoidHelperCall(c.expr.right, _helperDecls))
+  ) {
     // Same optional-truthiness lowering as the ternary: `{t && <X/>}` where
     // `t` is NULLABLE (e.g. a `.find` result) → `if (t != null) { … }` (and `{!t
     // && <X/>}` → `if (t == null) { … }`), not the bare `if (t) { … }` kotlinc
