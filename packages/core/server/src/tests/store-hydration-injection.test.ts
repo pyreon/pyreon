@@ -16,7 +16,7 @@
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import { createRouter, RouterView } from '@pyreon/router'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { renderPage } from '../render-page'
 
 function makeRouter(routes: import('@pyreon/router').RouteRecord[], url: string) {
@@ -183,6 +183,35 @@ describe('mixed versions: an @pyreon/store from before the transfer channel', ()
       expect(result.loaderScript).not.toContain('__PYREON_STORE_STATE__')
       expect(result.loaderScript).toContain('__PYREON_TRANSFER__')
     })
+  })
+
+  test('an old snapshot that is not JSON-serializable is left out, with one error saying so', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await withOldStore({ cart: { count: 4n } }, async () => {
+        const router = makeRouter([{ path: '/', component: pageProviding({ cart: { count: 4 } }, 'legacy') }], '/')
+        const result = await renderPage(() => h(RouterView, null), router as never, '/')
+        if (result.kind !== 'html') throw new Error('expected html')
+        expect(result.loaderScript).toBe('')
+      })
+      expect(error).toHaveBeenCalledTimes(1)
+      expect(String(error.mock.calls[0]?.[0])).toContain('The "store" state was left out of the page: it is not JSON-serializable.')
+    } finally {
+      error.mockRestore()
+    }
+  })
+
+  test('old-style entries without the old bridge write nothing', async () => {
+    const previous = g.__PYREON_DEHYDRATE_STORES__
+    g.__PYREON_DEHYDRATE_STORES__ = undefined
+    try {
+      const router = makeRouter([{ path: '/', component: pageProviding({ cart: { count: 4 } }, 'legacy') }], '/')
+      const result = await renderPage(() => h(RouterView, null), router as never, '/')
+      if (result.kind !== 'html') throw new Error('expected html')
+      expect(result.loaderScript).toBe('')
+    } finally {
+      g.__PYREON_DEHYDRATE_STORES__ = previous
+    }
   })
 
   test('an empty old snapshot, or a request without stores, writes nothing', async () => {

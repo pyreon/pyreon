@@ -711,12 +711,12 @@ describe('a guard that throws notFound() during SSR (#5114)', () => {
       expect(ran).toEqual([])
     })
 
-    it('a layout above a denying middleware cancels: the cancel, no loader runs, no blob', async () => {
+    it("a layout above a denying middleware cancels: the denier's notFound() (a bare 404), no loader runs, no blob", async () => {
       const { routes, ran } = probe({ groupDenies: false })
       routes[1]!.children![1]!.middleware = deny
       routes[1]!.beforeEnter = (to) => to.isNotFound !== true
       const { err, router, blob } = await render(routes)
-      expect(err).toBeNull()
+      expect(isNotFoundError(err)).toBe(true)
       expect(gateOf(router)).toBe(true)
       expect(ran).toEqual([])
       expect(blob).toEqual({})

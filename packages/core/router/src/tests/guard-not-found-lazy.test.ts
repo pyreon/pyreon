@@ -48,6 +48,11 @@ async function at(guardNotFound: GuardNotFoundPages, routes = app(), url = '/hom
   return router
 }
 
+// The Node process, typed as far as this file uses it (the router's types carry no `@types/node`).
+const proc = (globalThis as unknown as {
+  process: { on(event: string, fn: (r: unknown) => void): void; off(event: string, fn: (r: unknown) => void): void }
+}).process
+
 let warn: ReturnType<typeof vi.spyOn>
 beforeEach(() => {
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -95,7 +100,7 @@ describe('lazyGuardNotFoundPages', () => {
 
   it('a chunk that fails to load: the navigation is cancelled, one warning, no unhandled rejection; the next denial retries', async () => {
     const unhandled = vi.fn()
-    process.on('unhandledRejection', unhandled)
+    proc.on('unhandledRejection', unhandled)
     try {
       const load = vi.fn<() => Promise<typeof pagesModule>>(async () => {
         throw new TypeError('Failed to fetch dynamically imported module')
@@ -104,14 +109,14 @@ describe('lazyGuardNotFoundPages', () => {
       expect(await router.push('/dash')).toBe('cancelled')
       expect(router.currentRoute().path).toBe('/home')
       expect(window.location.pathname).toBe('/home')
-      expect(warn.mock.calls.filter((c) => String(c[0]).includes('could not load'))).toHaveLength(1)
+      expect(warn.mock.calls.filter((c: unknown[]) => String(c[0]).includes('could not load'))).toHaveLength(1)
       load.mockImplementation(async () => pagesModule)
       expect(await router.push('/dash')).toBe('committed')
       expect(load).toHaveBeenCalledTimes(2)
       await tick()
       expect(unhandled).not.toHaveBeenCalled()
     } finally {
-      process.off('unhandledRejection', unhandled)
+      proc.off('unhandledRejection', unhandled)
     }
   })
 
@@ -176,7 +181,7 @@ describe("the not-found page's own guards refuse it", () => {
       }, 'beforeEnter'),
     )
     await router.push('/app/p/1')
-    expect(warn.mock.calls.some((c) => String(c[0]).includes('threw, so the guard\'s notFound() is answered without a page'))).toBe(true)
+    expect(warn.mock.calls.some((c: unknown[]) => String(c[0]).includes('threw, so the guard\'s notFound() is answered without a page'))).toBe(true)
   })
 })
 

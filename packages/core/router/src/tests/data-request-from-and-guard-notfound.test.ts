@@ -302,7 +302,7 @@ describe("a guard's notFound() in the browser (#5114)", () => {
       expect(chain(router)).toEqual([routes[0]!.component, RootNf])
     })
 
-    it('a page guard that throws anything else fails the navigation as any guard throw does', async () => {
+    it("a page guard that throws anything else: answered as the denier's notFound() without the page, which cancels in the browser", async () => {
       const { routes } = probe()
       const boom = new Error('boom')
       routes[0]!.children![2]!.children![0]!.middleware = deny
@@ -315,7 +315,8 @@ describe("a guard's notFound() in the browser (#5114)", () => {
       const router = createRouter({ routes, mode: 'history', onError, guardNotFound: guardNotFoundPages() }) as unknown as RouterInstance
       await router.preloadComponents('/home')
       expect(await router.push('/shop/item')).toBe('cancelled')
-      expect(onError).toHaveBeenCalledWith(boom, expect.anything())
+      expect(onError).not.toHaveBeenCalledWith(boom, expect.anything())
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('A guard of the not-found page for "/shop/item" threw'), boom)
       expect(router.currentRoute().path).toBe('/home')
     })
   })
