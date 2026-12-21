@@ -281,7 +281,7 @@ window.__PYREON_DEVTOOLS__.reactive.getGraph()  // { nodes, edges }`,
     },
     {
       label: 'Custom elements: property or attribute',
-      note: 'On a hyphenated tag (a custom element), a prop is a JS property when the element has one (`key in el`) or the value is an object or function; otherwise it is an attribute (removed for null/undefined/false), so an element that reads `observedAttributes` sees it. Hyphenated names (`data-*`, `aria-*`, `camera-orbit`) are always attributes, and so is `tabindex` (the property is `tabIndex`). Decided at each write, the same on the compiled and h() paths, so an element defined after mount gets its properties from the next update.',
+      note: 'On a hyphenated tag (a custom element), a prop is a JS property when the value is an object or function, or when the element has a real property of that name (on its prototype); otherwise it is an attribute (removed for null/undefined/false), so an element that reads `observedAttributes` sees it. Hyphenated names (`data-*`, `aria-*`, `camera-orbit`) are always attributes, and so is `tabindex` (the property is `tabIndex`). Decided at each write, the same on the compiled and h() paths, so an element defined after mount gets its properties from the next update.',
     },
     {
       label: 'Transition 5s safety timeout',

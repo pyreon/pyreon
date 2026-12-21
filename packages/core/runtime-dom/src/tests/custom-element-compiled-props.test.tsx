@@ -208,9 +208,69 @@ describe('a custom element gets the same property-or-attribute rule compiled and
     }
     config.set(null)
     for (const el of els) {
-      expect(el.config).toBe(null)
+      expect(Object.hasOwn(el, 'config')).toBe(false)
       expect(el.hasAttribute('config')).toBe(false)
     }
+  })
+
+  it("an attribute keeps updating after the prop took an object: 'a' → {a:1} → null → 'b'", () => {
+    const t = tag('attr-only')
+    const changes = defineAttrOnly(t, ['count'])
+    const v = signal<unknown>('a')
+    const obj = { a: 1 }
+    const els = both(
+      t,
+      `function App() { return <section><${t} count={v()} /></section> }`,
+      { v },
+      () => h('section', null, h(t, { count: () => v() })),
+    )
+    for (const el of els) expect(el.getAttribute('count')).toBe('a')
+    v.set(obj)
+    for (const el of els) expect(el.count).toBe(obj)
+    v.set(null)
+    for (const el of els) {
+      expect(el.hasAttribute('count')).toBe(false)
+      expect(Object.hasOwn(el, 'count')).toBe(false)
+    }
+    v.set('b')
+    for (const el of els) {
+      expect(el.getAttribute('count')).toBe('b')
+      expect(Object.hasOwn(el, 'count')).toBe(false)
+    }
+    expect(changes).toEqual(['count=a', 'count=a', 'count=null', 'count=null', 'count=b', 'count=b'])
+  })
+
+  it('string → object → string: a real property takes all three; an attribute-only name returns to the attribute', () => {
+    const t = tag('both-el')
+    defineAttrOnly(t, ['label'])
+    const writes: unknown[] = []
+    Object.defineProperty(customElements.get(t)!.prototype, 'items', {
+      get() {
+        return writes.at(-1)
+      },
+      set(v: unknown) {
+        writes.push(v)
+      },
+      configurable: true,
+    })
+    const v = signal<unknown>('x')
+    const obj = { k: 1 }
+    const els = both(
+      t,
+      `function App() { return <div><${t} label={v()} items={v()} /></div> }`,
+      { v },
+      () => h('div', null, h(t, { label: () => v(), items: () => v() })),
+    )
+    for (const el of els) expect(el.getAttribute('label')).toBe('x')
+    v.set(obj)
+    for (const el of els) expect(el.label).toBe(obj)
+    v.set('y')
+    for (const el of els) {
+      expect(el.getAttribute('label')).toBe('y')
+      expect(Object.hasOwn(el, 'label')).toBe(false)
+      expect(el.hasAttribute('items')).toBe(false)
+    }
+    expect(writes).toEqual(['x', 'x', obj, obj, 'y', 'y'])
   })
 
   it('a primitive on an attribute-only element: false and null remove the attribute', () => {

@@ -28,3 +28,12 @@ export function Late(props: { n: Signal<number> }) {
     </div>
   )
 }
+
+export function Sequence(props: { v: Signal<unknown> }) {
+  return (
+    <section>
+      <ce-attr-only count={props.v()} />
+      <ce-prop-only renderer={props.v()} />
+    </section>
+  )
+}

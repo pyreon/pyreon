@@ -1529,8 +1529,8 @@ The description above is for `h()`/component-produced elements. When the compile
 
 When a DOM element tag contains a hyphen (e.g., `my-component`, `sl-button`), Pyreon treats it as a custom element. Each prop goes where the element can read it:
 
-- **A property** when the element has one (`key in el`, so a declared setter receives numbers and strings too) or when the value is an object or a function, which an attribute would turn into `"[object Object]"`. `null` on a property sets it to `null`.
-- **An attribute** otherwise, so an element that reads `observedAttributes` sees it and its `attributeChangedCallback` fires. `null`, `undefined` and `false` remove it; `true` sets it empty.
+- **A property** when the value is an object or a function, which an attribute would turn into `"[object Object]"`, and for any value when the element has a real property of that name (on its prototype, so a declared setter receives numbers, strings and `null` too).
+- **An attribute** otherwise, so an element that reads `observedAttributes` sees it and its `attributeChangedCallback` fires. `null`, `undefined` and `false` remove it; `true` sets it empty. If an earlier object left an own property of that name, it is deleted first, so the attribute keeps updating (`'a'` → `{…}` → `null` → `'b'`).
 - **Always an attribute** for a hyphenated name (`data-*`, `aria-*`, `camera-orbit`). The lowercase globals whose property is spelled differently (`tabindex` / `tabIndex`, `contenteditable` / `contentEditable`) are attributes too, since the element has no property of that exact name.
 
 ```tsx

@@ -1385,29 +1385,27 @@ function setStaticProp(el: Element, key: string, value: unknown): void {
 /**
  * Where a prop goes on a CUSTOM element (an XHTML element with a hyphenated
  * tag), for the h() path (`setStaticProp`) and the compiled path
- * (`applyAttrProp`) alike (#5216). A property when the element has one
- * (`key in el`) or the value is an object or function (`Object(value) ===
- * value`), which an attribute would stringify. Everything else is left to the
- * caller's attribute writes (set, or removed for null/undefined/false), so an
- * element that reads `observedAttributes` sees it: a hyphenated name
- * (`data-*`, `aria-*`, `camera-orbit`) always, and a primitive for a name the
- * element has no property for, which includes the lowercase globals whose
- * property is spelled differently (`tabindex` / `tabIndex`). Decided at EACH
- * write, so an element defined after mount gets properties from its next
- * update on; an object set before upgrade is an own property its constructor
- * can pick up. Returns whether it wrote.
+ * (`applyAttrProp`) alike (#5216). An object or function (`Object(value) ===
+ * value`) is a property, which an attribute would stringify. A primitive is a
+ * property only when the element has a REAL one, on its prototype chain;
+ * otherwise it goes to the caller's attribute writes (set, or removed for
+ * null/undefined/false), so an element that reads `observedAttributes` sees
+ * it, after deleting any own property an earlier object write left (which
+ * would otherwise capture every later write). A hyphenated name (`data-*`,
+ * `aria-*`, `camera-orbit`) is always an attribute, and so is a lowercase
+ * global whose property is spelled differently (`tabindex` / `tabIndex`).
+ * Decided at EACH write, so an element defined after mount gets properties
+ * from its next update on. Returns whether it wrote.
  */
 function setCustomElementProp(el: Element, key: string, value: unknown): boolean {
-  if (
-    !el.localName.includes('-') ||
-    el.namespaceURI !== XHTML_NS ||
-    key.includes('-') ||
-    (!(key in el) && Object(value) !== value)
-  ) {
+  if (!el.localName.includes('-') || el.namespaceURI !== XHTML_NS || key.includes('-')) return false
+  const record = el as unknown as Record<string, unknown>
+  if (Object(value) !== value && !(key in Object.getPrototypeOf(el))) {
+    delete record[key]
     return false
   }
   try {
-    ;(el as unknown as Record<string, unknown>)[key] = value
+    record[key] = value
   } catch {
     // A getter-only accessor: the attribute, as `setStaticProp`'s `key in el` branch does.
     return false

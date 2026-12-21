@@ -10,7 +10,7 @@ import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, describe, expect, it } from 'vitest'
-import { AttrOnly, Late, PropOnly } from './fixtures/custom-element-props.fixture'
+import { AttrOnly, Late, PropOnly, Sequence } from './fixtures/custom-element-props.fixture'
 
 type Rec = HTMLElement & Record<string, unknown>
 
@@ -84,7 +84,7 @@ describe('custom elements in real Chromium, compiled and through h() (#5216)', (
     expect(changes.filter((c) => c === 'count=2').length).toBe(2)
   })
 
-  it('a declared property and an object value are properties; null clears the object', () => {
+  it('a declared property and an object value are properties; null drops the object', () => {
     const renderer = { draw: () => 'x' }
     const config = signal<object | null>({ zoom: 2 })
     const first = config()
@@ -101,7 +101,7 @@ describe('custom elements in real Chromium, compiled and through h() (#5216)', (
     }
     expect(rendererWrites).toEqual([renderer, renderer])
     config.set(null)
-    for (const el of els) expect(el.config).toBe(null)
+    for (const el of els) expect(Object.hasOwn(el, 'config')).toBe(false)
   })
 
   it('an element defined after mount gets its property from the next update', () => {
@@ -122,5 +122,33 @@ describe('custom elements in real Chromium, compiled and through h() (#5216)', (
     )
     n.set(2)
     expect(writes).toEqual([2, 2])
+  })
+
+  it("'a' → {a:1} → null → 'b': the attribute keeps updating; a real property takes every value", () => {
+    const v = signal<unknown>('a')
+    const obj = { a: 1 }
+    const roots = [
+      render(h(Sequence, { v })),
+      render(h('section', null, h('ce-attr-only', { count: () => v() }), h('ce-prop-only', { renderer: () => v() }))),
+    ]
+    const attrs = roots.map((r) => r.querySelector<Rec>('ce-attr-only')!)
+    const props = roots.map((r) => r.querySelector<Rec>('ce-prop-only')!)
+    changes.length = 0
+    rendererWrites.length = 0
+    v.set(obj)
+    for (const el of attrs) expect(el.count).toBe(obj)
+    v.set(null)
+    for (const el of attrs) {
+      expect(el.hasAttribute('count')).toBe(false)
+      expect(Object.hasOwn(el, 'count')).toBe(false)
+    }
+    v.set('b')
+    for (const el of attrs) expect(el.getAttribute('count')).toBe('b')
+    expect(changes).toEqual(['count=null', 'count=null', 'count=b', 'count=b'])
+    for (const el of props) {
+      expect(el.renderer).toBe('b')
+      expect(el.hasAttribute('renderer')).toBe(false)
+    }
+    expect(rendererWrites).toEqual([obj, obj, null, null, 'b', 'b'])
   })
 })
