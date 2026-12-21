@@ -74,8 +74,26 @@ interface NavChain {
   cycle?: string[]
   /** Development only: the steps that started a navigation of the chain, as `name (path)`. */
   ran?: Set<string>
-  /** Development only: the step being called right now (see `callStep`). */
-  step?: string | undefined
+  /** Development only: the steps being called right now, innermost last (see `callStep`). */
+  calling?: Array<string | false>
+}
+
+/**
+ * Development only: record a navigation to `path` starting in `chain`, and
+ * warn once when 500 have started with none committing. `step` is the step
+ * whose `push()` started it: only a step that navigates is part of a loop, so
+ * it alone is named, not every step of every navigation that joined.
+ */
+function trackStart(chain: NavChain, path: string, step: string | false | undefined): void {
+  if (step) (chain.ran ??= new Set()).add(step)
+  // The recent targets only: enough to name a cycle, bounded for a long chain.
+  if ((chain.cycle ??= []).push(path) > 30) chain.cycle.shift()
+  chain.starts = (chain.starts ?? 0) + 1
+  if (chain.starts === 500) {
+    console.warn(
+      `[Pyreon] 500 navigations started without one committing (last: ${chain.cycle.slice(-5).join(' → ')}). If a guard, middleware or loader keeps navigating, return a redirect from it or stop the cycle. If a slider or text input is bound to the URL, debounce it or use @pyreon/url-state. See https://pyreon.dev/docs/router#redirect-loops`,
+    )
+  }
 }
 
 /** Development only: a step as a loop report names it, `name (path)`. */
@@ -2224,15 +2242,15 @@ export function createRouter<TNames extends string = string>(
     const chain = _chain
     if (chain === null) return fn()
     // Development names the step a push inside it came from (`joinChain`).
-    const prevStep = process.env.NODE_ENV !== 'production' ? chain.step : undefined
-    if (process.env.NODE_ENV !== 'production') chain.step = step || undefined
+    // try/finally nests strictly, so the pop below always removes this push.
+    if (process.env.NODE_ENV !== 'production') (chain.calling ??= []).push(step)
     const prev = _stepChain
     _stepChain = chain
     try {
       return fn()
     } finally {
       _stepChain = prev
-      if (process.env.NODE_ENV !== 'production') chain.step = prevStep
+      if (process.env.NODE_ENV !== 'production') chain.calling?.pop()
     }
   }
 
@@ -2246,17 +2264,7 @@ export function createRouter<TNames extends string = string>(
       // outside, a loop and a person faster than the loader look the same.
       if (chain === null && loadingSignal.peek() > 0 && _chain?.commits === _commitCount) chain = _chain
       chain ??= { depth: 0, starts: 0, commits: _commitCount }
-      // Only a step that navigates is part of a loop: name it, not every step
-      // of every navigation that joined the chain.
-      if (hops === 0 && _stepChain?.step) (chain.ran ??= new Set()).add(_stepChain.step)
-      // The recent targets only: enough to name a cycle, bounded for a long chain.
-      if ((chain.cycle ??= []).push(path) > 30) chain.cycle.shift()
-      chain.starts = (chain.starts ?? 0) + 1
-      if (chain.starts === 500) {
-        console.warn(
-          `[Pyreon] 500 navigations started without one committing (last: ${chain.cycle.slice(-5).join(' → ')}). If a guard, middleware or loader keeps navigating, return a redirect from it or stop the cycle. If a slider or text input is bound to the URL, debounce it or use @pyreon/url-state. See https://pyreon.dev/docs/router#redirect-loops`,
-        )
-      }
+      trackStart(chain, path, hops === 0 ? _stepChain?.calling?.at(-1) : undefined)
     }
     chain ??= { depth: 0 }
     if (hops === 0) chain.depth = _stepChain === null ? 0 : chain.depth + 1
