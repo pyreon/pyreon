@@ -13,9 +13,9 @@ import type { ClientMiddleware } from './middleware'
  * An imported endpoint brings its client along under the client's declared name, or `name (file)` when this file already
  * has a client by that name. What cannot cross the file boundary is named, never dropped: a `bearer` token is an
  * expression of the DECLARING file (lowered where the request is built, it would name that file's bindings), so such a
- * client's calls stay web here with a reason; and a `response` schema is a binding of the declaring file, so it cannot
- * refine this file's decode type (nor the struct the declaring file emits for it): such an endpoint's calls stay web
- * here, by name (`crossFileSchema`), because lowering them would decode an `s.number()` field as an integer.
+ * client's calls stay web here with a reason. A `response` schema is a binding of the declaring file, so the endpoint
+ * carries where it lives (`responseSchema.home`): the compiler reads the schema's number evidence from that module, for
+ * this file's decode AND for the file that declares the decode type (`decode-evidence.ts`).
  *
  * A client brought along is keyed by its name, then `name (file)`, then `name (path)`: three `api.tsx` files that each
  * declare `http` are three clients, and none overwrites another's base URL or middleware.
@@ -58,12 +58,9 @@ export function importSiblingFacts(scan: ModuleScan, facts: HttpFacts): void {
     const id = `${b.path}\0${def.clientName}`
     if (!clientKeys.has(id)) importClient(sibling, def.clientName, b.path, freeKey(def.clientName, b.path))
     const { responseSchema, ...rest } = def
-    const file = b.path.split(/[\\/]/).pop() ?? b.path
-    facts.endpoints.set(b.local, {
-      ...rest,
-      clientName: clientKeys.get(id) as string,
-      ...(responseSchema === undefined ? {} : { crossFileSchema: { binding: responseSchema.binding, file } }),
-    })
+    // The schema is a binding of the declaring file (or of the module it imported it from, already in `home`).
+    const response = responseSchema === undefined ? undefined : { ...responseSchema, home: responseSchema.home ?? { path: b.path, name: responseSchema.binding } }
+    facts.endpoints.set(b.local, { ...rest, clientName: clientKeys.get(id) as string, ...(response === undefined ? {} : { responseSchema: response }) })
   }
 }
 

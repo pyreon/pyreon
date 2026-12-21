@@ -163,7 +163,7 @@ function siblingResolution(
 function parseWithSiblings(source: string, filename: string | undefined, resolution: ImportResolution): CompilerModule {
   const imported = importedDeclarationsAfterInlining(source, filename, resolution)
   const importedElsewhere = /\buse[A-Z0-9]/.test(source) ? importedByBuild(filename, resolution) : undefined
-  const module = withImportedItems(imported.moduleItems, () => parsePyreon(source, filename, { resolution, importedElsewhere }))
+  const module = withImportedItems(imported.moduleItems, () => parsePyreon(source, filename, { resolution, importedElsewhere, collectDecodeEvidence: true }))
   module.moduleItems.push(...imported.moduleItems)
   module.warnings.push(...imported.warnings)
   // A sibling's type this file already has (copied in with an imported type) is not added twice.

@@ -21,6 +21,7 @@ import {
   type ModuleScan,
   type ParseContext,
   type RequestIdentity,
+  type ResponseSchemaRef,
   type ResolvedRequest,
 } from '@pyreon/native-compiler/plugin-api'
 import { middlewareExpr, middlewareNames, NO_MIDDLEWARE, scanClientMiddleware, type ClientMiddleware } from './middleware'
@@ -62,13 +63,11 @@ export interface EndpointDef {
   responseType?: string
   /** The declaration's `timeout` (see {@link TimeoutSetting}); absent when it declares none. */
   timeout?: TimeoutSetting
-  /** The `response` schema when it names a same-module schema binding — evidence for the decode type's number fields. */
-  responseSchema?: { binding: string; array: boolean }
   /**
-   * An endpoint imported from another file whose declaration names a `response` schema (`cross-file.ts`). The schema
-   * is a binding of that file, so it cannot refine the decode type here; calls stay web, by name.
+   * The `response` schema binding — evidence for the decode type's number fields. `home` names the module that declares
+   * it when that is not this file: the schema was imported here, or the endpoint was (`cross-file.ts`).
    */
-  crossFileSchema?: { binding: string; file: string }
+  responseSchema?: ResponseSchemaRef
   /** The declaration's `keyScope` (a string literal), or `null` when it is not one. Absent: the client's applies. */
   keyScope?: string | null
 }
@@ -104,7 +103,7 @@ export function httpFacts(source: { fileState<T>(key: string, init: () => T): T 
  * of this module: `book_schema` or `<prefix>.array(book_schema)`. Anything
  * else (an inline object, a call chain) yields `undefined` — no evidence.
  */
-function readResponseSchemaRef(node: AnyNode | undefined): { binding: string; array: boolean } | undefined {
+function readResponseSchemaRef(node: AnyNode | undefined): ResponseSchemaRef | undefined {
   const v = unwrapTypeLayers(node) as AnyNode | undefined
   if (v?.type === 'Identifier') return { binding: v.name as string, array: false }
   if (
@@ -543,7 +542,7 @@ function collectEndpointDefs(body: AnyNode[], facts: HttpFacts): void {
       const declUnlowerable: string[] = []
       let responseType: string | undefined
       let keyScope: string | null | undefined
-      let responseSchema: { binding: string; array: boolean } | undefined
+      let responseSchema: ResponseSchemaRef | undefined
       let endpointTimeout: TimeoutSetting | undefined
       const optsArg = init.arguments?.[1] as AnyNode | undefined
       const declHeaders = readLiteralHeaders(readObjectProp(optsArg, 'headers'), (what) =>
@@ -662,15 +661,6 @@ function resolveEndpointParts(
   }
   const warn = (message: string): void => {
     ctx.report(`endpoint ${endpointName}: ${message}`)
-  }
-  // An identity read (an invalidation's cache key) decodes nothing, so the schema does not concern it.
-  if (def.crossFileSchema !== undefined && !identityOnly) {
-    const { binding, file } = def.crossFileSchema
-    warn(
-      `it is declared in ${file} with \`response: ${binding}\`, and a schema is evidence for the decode type's number fields only in the file that declares it: here an \`s.number()\` field would decode as an INTEGER natively, and a fractional value would fail the whole decode. Call the endpoint from a component in ${file}, or declare the endpoint (with its schema) in this file. This call stays web.`,
-    )
-
-    return null
   }
 
   // --- client middleware -------------------------------------------------
@@ -1095,10 +1085,26 @@ export function scanHttp(scan: ModuleScan): void {
   collectHttpClients(body, scan, facts)
   importSiblingFacts(scan, facts)
   collectEndpointDefs(body, facts)
+  locateImportedSchemas(scan, facts)
   // Where each endpoint CALL sits (awaited in a handler, fired, value-used) — see `call.ts`.
   scanCallRoles(body, facts.endpoints, scan)
   if (facts.clients.size > 0 || facts.endpoints.size > 0) {
     scan.skipTopLevel((node) => isHttpMetadataNode(node as AnyNode, facts))
+  }
+}
+
+/**
+ * An endpoint declared here whose `response` schema is IMPORTED (`import { book_schema } from './schemas'`) names the
+ * module that declares the schema, so the compiler reads the schema's number evidence there: before, the binding was
+ * looked up among this file's items only, found nothing, and an `s.number()` field decoded as an integer in silence.
+ */
+function locateImportedSchemas(scan: ModuleScan, facts: HttpFacts): void {
+  for (const [name, def] of facts.endpoints) {
+    const ref = def.responseSchema
+    if (ref === undefined || ref.home !== undefined) continue
+    const imported = scan.importedBindings.find((b) => b.local === ref.binding)
+    if (imported === undefined) continue
+    facts.endpoints.set(name, { ...def, responseSchema: { ...ref, home: { path: imported.path, name: imported.name } } })
   }
 }
 

@@ -300,9 +300,8 @@ ${exp}const list = api.endpoint<'GET /items', (raw: unknown) => Items>('GET /ite
 ${exp}const one = api.endpoint<'GET /items/:id', (raw: unknown) => Item>('GET /items/:id')
 ${exp}const like = api.endpoint<'POST /items/:id/like', (raw: unknown) => Item>('POST /items/:id/like')
 `
-    const head = `import { createHttp } from '@pyreon/http'
-import { retry, logger } from '@pyreon/http/middleware'
-`
+    const head = (use: string) => `import { createHttp } from '@pyreon/http'
+${use === '' ? '' : `import { retry, logger } from '@pyreon/http/middleware'\n`}`
     const app = (imports: string) => `import { useMutation } from '@pyreon/query'
 import { Button, Text } from '@pyreon/primitives'
 ${imports}
@@ -312,13 +311,14 @@ export function C() {
 }
 `
     for (const [label, use] of [['without middleware', ''], ['with client middleware', ', use: [retry({ limit: 2 }), logger()]']] as const) {
-      const single = build({ 'App.tsx': app(head + decls('', use)) })
-      const cross = build({ 'data.tsx': head + decls('export ', use), 'App.tsx': app(`import { list, one, like, type Item } from './data'`) })
+      const single = build({ 'App.tsx': app(head(use) + decls('', use)) })
+      const cross = build({ 'data.tsx': head(use) + decls('export ', use), 'App.tsx': app(`import { list, one, like, type Item } from './data'`) })
       for (const target of ['swift', 'kotlin'] as const) {
-        it(`${target}, ${label}: no warning, and the same mutate call as the single-file App`, () => {
+        it(`${target}, ${label}: the single-file App's warnings (no false "not a GET endpoint"), and its mutate call`, () => {
           const mutate = (code: string): string => code.split('\n').filter((l) => l.includes('GET:https://api.example.com/v2/items')).join('\n')
           const crossApp = cross['App.tsx']![target]
-          expect(crossApp.warnings).toEqual([])
+          expect(crossApp.warnings.filter((w) => w.includes('GET'))).toEqual([])
+          expect(crossApp.warnings).toEqual(single['App.tsx']![target].warnings)
           expect(mutate(crossApp.code)).not.toBe('')
           expect(mutate(crossApp.code)).toBe(mutate(single['App.tsx']![target].code))
           const codes = [cross['data.tsx']![target].code, crossApp.code]
@@ -335,30 +335,94 @@ export function C() {
     }
   })
 
-  it.each(['swift', 'kotlin'] as const)('%s: an imported endpoint with a `response` schema stays web, by name, instead of decoding `s.number()` as an integer', (target) => {
-    const data = `import { createHttp } from '@pyreon/http'
-import { standardSchema } from '@pyreon/http/schema'
-import { s } from '@pyreon/validate'
-const api = createHttp({ baseUrl: 'http://localhost:5199/v1', schema: standardSchema })
+  // The Lathe layout #5162 was filed for: types, schema and endpoints in one file, the screen in another. The schema's
+  // `s.number()` is the only evidence that `price` may be fractional; the struct is declared where the type is.
+  describe('a `response` schema types the decode struct wherever the schema, type, endpoint and call live', () => {
+    const SCHEMA = `import { s } from '@pyreon/validate'
 export const book_schema = s.object({ id: s.string(), price: s.number(), pages: s.number().int() })
-export type Book = { id: string; price: number; pages: number }
-export const getBook = api.endpoint('GET /books/:bookId', { response: book_schema })
 `
-    const built = build({
-      'data.tsx': data,
-      'App.tsx': `import { useQuery } from '@pyreon/query'
+    const TYPE = `export type Book = { id: string; price: number; pages: number }
+`
+    const CLIENT = `import { createHttp } from '@pyreon/http'
+import { standardSchema } from '@pyreon/http/schema'
+const api = createHttp({ baseUrl: 'http://localhost:5199/v1', schema: standardSchema })
+`
+    const ENDPOINT = `export const getBook = api.endpoint('GET /books/:bookId', { response: book_schema })
+`
+    const SCREEN = `import { useQuery } from '@pyreon/query'
 import { Stack, Text } from '@pyreon/primitives'
-import { getBook, type Book } from './data'
-export function App() {
+`
+    const BODY = `export function App() {
   const b = useQuery<Book>(() => getBook.query({ params: { bookId: '1' } }))
   return <Stack><Text>{String(b.data()?.price ?? 0)}</Text></Stack>
 }
-`,
-    })
-    const app = built['App.tsx']![target]
-    expect(app.code).not.toContain('PyreonQuery<Book>')
-    expect(app.code).not.toContain('localhost:5199')
-    expect(app.warnings.some((w) => w.includes('endpoint getBook') && w.includes('declared in data.tsx with `response: book_schema`') && w.includes('stays web'))).toBe(true)
+`
+    const own = `import { s } from '@pyreon/validate'\nexport const book_schema = s.object({ id: s.string(), price: s.number(), pages: s.number().int() })\n`
+    const layouts: Record<string, Record<string, string>> = {
+      'one file (the reference)': { 'App.tsx': SCREEN + CLIENT + own + TYPE + ENDPOINT + BODY },
+      'lathe: types, schema and endpoints in data.tsx, the screen in App.tsx': {
+        'data.tsx': CLIENT + own + TYPE + ENDPOINT,
+        'App.tsx': SCREEN + `import { getBook, type Book } from './data'\n` + BODY,
+      },
+      'lathe, the screen compiled first': {
+        'App.tsx': SCREEN + `import { getBook, type Book } from './data'\n` + BODY,
+        'data.tsx': CLIENT + own + TYPE + ENDPOINT,
+      },
+      'the schema imported from a third file': {
+        'schema.tsx': SCHEMA,
+        'data.tsx': CLIENT + `import { book_schema } from './schema'\n` + TYPE + ENDPOINT,
+        'App.tsx': SCREEN + `import { getBook, type Book } from './data'\n` + BODY,
+      },
+      'the type declared in a third file': {
+        'types.tsx': TYPE,
+        'data.tsx': CLIENT + own + ENDPOINT,
+        'App.tsx': SCREEN + `import { getBook } from './data'\nimport type { Book } from './types'\n` + BODY,
+      },
+      'one file with the schema imported (a .ts module)': {
+        'schema.ts': SCHEMA,
+        'App.tsx': SCREEN + CLIENT + `import { book_schema } from './schema'\n` + TYPE + ENDPOINT + BODY,
+      },
+    }
+    const bookDecl: Record<'swift' | 'kotlin', RegExp> = {
+      swift: /struct Book: Codable \{\n  var id: String\n  var price: (\w+)\n  var pages: (\w+)\n\}/,
+      kotlin: /data class Book\(var id: String, var price: (\w+), var pages: (\w+)\)/,
+    }
+    const expected = { swift: ['Double', 'Int'], kotlin: ['Double', 'Long'] }
+    for (const [label, files] of Object.entries(layouts)) {
+      const built = build(files)
+      for (const target of ['swift', 'kotlin'] as const) {
+        it(`${target}, ${label}: Book is declared once, price Double and pages integer, and the query lowers`, () => {
+          const decls = Object.values(built).flatMap((f) => [...f[target].code.matchAll(new RegExp(bookDecl[target], 'g'))])
+          expect(decls.map((m) => [m[1], m[2]])).toEqual([expected[target]])
+          const app = built['App.tsx']![target]
+          expect(app.code).toContain('PyreonQuery<Book>')
+          expect(app.code).toContain('http://localhost:5199/v1/books/1')
+          for (const f of Object.values(built)) expect(f[target].warnings).toEqual([])
+          const codes = Object.values(built).map((f) => f[target].code)
+          if (target === 'swift' && isSwiftcAvailable()) {
+            const v = validateSwiftFilesWithStubs(codes)
+            expect(v.ok, v.error).toBe(true)
+          }
+          if (target === 'kotlin' && isKotlincAvailable()) {
+            const v = validateKotlinFiles(codes)
+            expect(v.ok, v.error).toBe(true)
+          }
+        })
+      }
+    }
+
+    // Without evidence the decoding file names the integer fields, also when the type is declared in another file (its
+    // copy here is `external`, and was skipped, so neither file warned).
+    const unproven = {
+      'a schema that is no plugin item': CLIENT + `const book_schema = { parse: (raw: unknown) => raw }\n` + TYPE + ENDPOINT,
+      'no schema at all': CLIENT + TYPE + `export const getBook = api.endpoint('GET /books/:bookId')\n`,
+    }
+    for (const [label, data] of Object.entries(unproven)) {
+      it.each(['swift', 'kotlin'] as const)(`%s, ${label}: the decode of the imported type names its integer fields`, (target) => {
+        const built = build({ 'data.tsx': data, 'App.tsx': SCREEN + `import { getBook, type Book } from './data'\n` + BODY })
+        expect(built['App.tsx']![target].warnings.some((w) => w.includes('targets `Book`') && w.includes('`price`'))).toBe(true)
+      })
+    }
   })
 
   describe('a local binding of the endpoint name is read through scope', () => {
@@ -396,6 +460,36 @@ import { Stack, Text } from '@pyreon/primitives'
           const app = build(files)['App.tsx']![target].code
           const urls = [...app.matchAll(/"http:\/\/localhost:8080(\/\w+)"/g)].map((m) => m[1])
           expect(urls).toEqual(['/items', '/other'])
+        })
+      }
+    }
+  })
+
+  // A NESTED scope (a callback's parameter, inside a handler) binding the endpoint's name: the call is that binding's.
+  describe('a nested callback parameter named like the endpoint is not the endpoint', () => {
+    const decls = (exp: string) => `import { createHttp } from '@pyreon/http'
+const http = createHttp({ baseUrl: 'http://localhost:8080' })
+${exp}const listItems = http.endpoint('POST /items')
+`
+    const body = `export function App() {
+  return <Stack><Button onPress={() => { listItems() }}><Text>fires</Text></Button><Button onPress={() => { [() => {}].forEach((listItems) => { listItems() }) }}><Text>local</Text></Button></Stack>
+}
+`
+    const head = `import { Stack, Text, Button } from '@pyreon/primitives'
+`
+    const layouts = {
+      'one file': { 'App.tsx': head + decls('') + body },
+      imported: { 'data.tsx': decls('export '), 'App.tsx': head + `import { listItems } from './data'\n` + body },
+    }
+    for (const [label, files] of Object.entries(layouts)) {
+      const built = build(files)
+      for (const target of ['swift', 'kotlin'] as const) {
+        it(`${target}, ${label}: only the module binding's call sends a request`, () => {
+          const app = built['App.tsx']![target]
+          expect(app.code.match(/localhost:8080\/items/g)?.length).toBe(1)
+          // Declined, not claimed and emptied: the endpoint recognizer leaves the closure's own call alone.
+          expect(app.code).not.toMatch(/listItems (in|->) ""/)
+          expect(app.warnings).toEqual([])
         })
       }
     }

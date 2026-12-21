@@ -1,5 +1,5 @@
 ---
-'@pyreon/native-compiler': patch
+'@pyreon/native-compiler': minor
 '@pyreon/http': patch
 '@pyreon/query': patch
 ---
@@ -12,5 +12,7 @@ On iOS and Android, an `@pyreon/http` endpoint imported from another file now lo
 - Plugins can read another module's scan through the new `ModuleScan.importedBindings`.
 - Three files that each declare a client by the same name (`users/api.tsx`, `posts/api.tsx`, `tags/api.tsx`, each with `const http = createHttp(...)`) keep three clients: each imported endpoint calls its own base URL with its own middleware.
 - `mutation({ invalidates: [list, one] })` on imported endpoints invalidates the same `GET:` roots as in one file, with or without client middleware, instead of warning that `list` is not a `GET` endpoint.
-- An imported endpoint declared with a `response` schema stays web in the importing file and `check` names it, because the schema cannot type the decode across files and an `s.number()` field would decode as an integer.
-- A request name is read through scope, in one file and across files: inside a component, `const listItems = other` requests `other`'s URL, and a local `listItems` that is not an endpoint is not lowered as the module-level one.
+- A `response` schema types the decode struct wherever the schema, the type, the endpoint and the call live. In the Lathe layout (types, schema and endpoints in one file, the screen in another) and with the schema or the type in a third file, `price: s.number()` is now `Double` in the one struct the build declares, as in a single file; before, it was an integer with no warning. A schema imported into the endpoint's own file was likewise ignored and is now read.
+- A decode of a type declared in another file now gets the integer-field warning when no schema proves its number fields (before, neither file warned).
+- A request name is read through scope, in one file and across files: inside a component, `const listItems = other` requests `other`'s URL, a local `listItems` that is not an endpoint is not lowered as the module-level one, and a nested callback's parameter named like an endpoint (`(listItems) => listItems()`) is that parameter, not a request.
+- Plugin API (`@pyreon/native-compiler/plugin-api`, additive): `RequestSource.identity(name, ctx)` and `ParseContext.requests.identity(name)` return an endpoint's declared method and path parameters (`RequestIdentity`); `ResolvedRequest.response` is a `ResponseSchemaRef`, whose optional `home` names the module that declares the schema.

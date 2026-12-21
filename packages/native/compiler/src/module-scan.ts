@@ -64,6 +64,16 @@ export interface ModuleScan {
   readonly importedBindings: readonly ImportedBinding[]
 }
 
+/**
+ * A request's `response` schema. Without `home` the schema is a binding of the file being compiled; with it, a binding of
+ * another module (the endpoint, or the schema itself, was imported), which the compiler reads through the build's index.
+ */
+export interface ResponseSchemaRef {
+  readonly binding: string
+  readonly array: boolean
+  readonly home?: { readonly path: string; readonly name: string } | undefined
+}
+
 /** One imported value, resolved to its declaring module (see {@link ModuleScan.importedBindings}). */
 export interface ImportedBinding {
   /** The name it has in this file (`import { a as local }`). */
@@ -144,8 +154,11 @@ export interface ResolvedRequest {
    * call the request writers lower (`swiftHttpRequestArgs` / `kotlinHttpRequestArgs`). Exclusive with the others.
    */
   readonly upload?: ExprIR | undefined
-  /** The same-module schema binding the request's `response` names (evidence for the decode type's `Int`/`Double` fields). */
-  readonly response?: { readonly binding: string; readonly array: boolean } | undefined
+  /**
+   * The schema binding the request's `response` names (evidence for the decode type's `Int`/`Double` fields): a binding
+   * of this file, or, with `home`, the module that DECLARES the schema (absolute path) and its name there.
+   */
+  readonly response?: ResponseSchemaRef | undefined
   /**
    * The client's lowered `use: [...]` middleware, as an expression the request's EMITTER passes to the native
    * `PyreonHttp.send(…, middleware:)`. Only set for a caller that declared {@link RequestOptions.middleware}; a client with

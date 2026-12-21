@@ -129,6 +129,8 @@ export const recognizeEndpointCall: CallExprRecognizer = (site, ctx) => {
   if (facts.endpoints.size === 0) return undefined
   const name = endpointCallee(site.node as AnyNode, facts.endpoints)
   if (name === undefined || site.construct === true) return undefined
+  // A closer binding of the name (a callback's parameter, a local) is not the endpoint: the call is that binding's.
+  if (!ctx.requests.has(name)) return undefined
   const role = callRoles(ctx).roles.get(site.node)
   if (role === undefined) return undefined
   if (role === 'value') {

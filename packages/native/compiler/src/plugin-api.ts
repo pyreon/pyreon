@@ -101,6 +101,7 @@ export type {
   RequestOptions,
   RequestSource,
   ResolvedRequest,
+  ResponseSchemaRef,
 } from './module-scan'
 export type {
   ParseRefinement,
