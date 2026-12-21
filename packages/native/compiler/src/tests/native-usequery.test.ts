@@ -59,9 +59,10 @@ describe('useQuery() emit', () => {
     // Stable-identity host so .task fires once (not restarted per branch flip).
     expect(r.code).toContain('ZStack {')
     // Reactive reads are bare @Observable properties on Swift (all four fields).
-    // (optional-typed fields go through pyreonOptionalText(x, "") — no Optional(...) print)
-    expect(r.code).toContain('\\(pyreonOptionalText(q.isPending, ""))')
-    expect(r.code).toContain('\\(pyreonOptionalText(q.isFetching, ""))')
+    // The two flags are typed `Bool` (#5212), so they interpolate as they are; the optional fields go through
+    // pyreonOptionalText(x, "") — no Optional(...) print.
+    expect(r.code).toContain('"\\(q.isPending)"')
+    expect(r.code).toContain('"\\(q.isFetching)"')
     expect(r.code).toContain('\\(pyreonOptionalText(q.data, ""))')
     expect(r.code).toContain('\\(pyreonOptionalText(q.error, ""))')
   })
@@ -79,8 +80,8 @@ describe('useQuery() emit', () => {
     expect(r.code).toContain('PyreonHttp.send(PyreonHttpRequest(url = "https://api.example.com/todos/1"), fallback = PyreonHttpOkHttp) }.body')
     expect(r.code).toContain('PyreonJson.decode<Todo>(body)')
     // Reactive member reads append .value (Compose MutableState) — all four.
-    expect(r.code).toContain('${pyreonOptionalText(q.isPending.value, "")}')
-    expect(r.code).toContain('${pyreonOptionalText(q.isFetching.value, "")}')
+    expect(r.code).toContain('"${q.isPending.value}"')
+    expect(r.code).toContain('"${q.isFetching.value}"')
     expect(r.code).toContain('${pyreonOptionalText(q.data.value, "")}')
     expect(r.code).toContain('${pyreonOptionalText(q.error.value, "")}')
   })

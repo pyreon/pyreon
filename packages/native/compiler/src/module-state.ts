@@ -24,7 +24,7 @@ export function moduleStateDecls(mds: readonly ModuleDeclIR[]): DeclIR[] {
   const out: DeclIR[] = []
   for (const md of mds) {
     if (md.reactive?.kind === 'signal') out.push({ kind: 'signal', name: md.name, type: md.type, initial: md.initial })
-    else if (md.reactive?.kind === 'computed') out.push({ kind: 'computed', name: md.name, expr: md.initial })
+    else if (md.reactive?.kind === 'computed') out.push({ kind: 'computed', name: md.name, expr: md.initial, ...(md.type.kind === 'unknown' ? {} : { type: md.type }) })
   }
   return out
 }

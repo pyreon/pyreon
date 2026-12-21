@@ -84,11 +84,30 @@ export const queryContainerDecl: DeclEmitter = {
     kotlin: (d, ctx) => ({ pending: `${ctx.ident(d.name)}.isPending.value`, error: `${ctx.ident(d.name)}.error.value != null` }),
   },
   // `q.error()` is the optional error OBJECT on every layer, so `q.error()?.message` reads the error's message (the
-  // web's `HttpError` / TanStack text) instead of a `message` member a native `Error` does not have.
+  // web's `HttpError` / TanStack text) instead of a `message` member a native `Error` does not have. `q.data()` is the
+  // declared `useQuery<T>` type, optional (the web signal is `T | undefined`, Swift `T?`, Kotlin `MutableState<T?>`):
+  // untyped, every computed over it (`computed(() => q.data()?.items ?? [])`) was Swift `Any` (#5212).
   typing: {
-    callRead: (_d, property) => (property === 'error' ? { kind: 'union', branches: [ERROR_OBJECT, { kind: 'undefined' }] } : undefined),
-    member: (_d, property) => (property === 'error' ? { kind: 'union', branches: [ERROR_OBJECT, { kind: 'null' }] } : undefined),
+    callRead: (d, property) => {
+      if (property === 'data') return optionalData((d.payload as unknown as QueryPayload).type)
+      if (property === 'isPending' || property === 'isFetching') return { kind: 'boolean' }
+      return property === 'error' ? { kind: 'union', branches: [ERROR_OBJECT, { kind: 'undefined' }] } : undefined
+    },
+    member: (d, property) => {
+      // The property form is the native field itself, `T?` on both runtimes: a bare `T` here dropped the optional text
+      // unwrap of `{q.data}` (Swift printed `Optional(…)`).
+      if (property === 'data') return optionalData((d.payload as unknown as QueryPayload).type)
+      if (property === 'isPending' || property === 'isFetching') return { kind: 'boolean' }
+      return property === 'error' ? { kind: 'union', branches: [ERROR_OBJECT, { kind: 'null' }] } : undefined
+    },
   },
+}
+
+/** `T | undefined`, without nesting a second optional layer on a `T` that already carries one. */
+function optionalData(t: TypeIR): TypeIR {
+  if (t.kind === 'union' && t.branches.some((b) => b.kind === 'null' || b.kind === 'undefined')) return t
+
+  return { kind: 'union', branches: [t, { kind: 'undefined' }] }
 }
 
 const queryDecl: DeclEmitter = {

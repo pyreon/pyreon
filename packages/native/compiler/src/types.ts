@@ -169,7 +169,14 @@ export type DeclIR =
    * Exactly one of `expr` / `body` is populated. Phase 2 follow-up
    * closing the TodoMVC `visible: Any { xs }` typecheck blocker.
    */
-  | { kind: 'computed'; name: string; expr?: ExprIR; body?: StatementIR[] }
+  | {
+      kind: 'computed'
+      name: string
+      expr?: ExprIR
+      body?: StatementIR[]
+      /** The declared type (`computed<T>(…)` or `computed((): T => …)`); fills only what inference leaves unknown, where the value takes its type from context (`computed-type.ts`). */
+      type?: TypeIR | undefined
+    }
   /**
    * Local function declaration via `const fn = () => { ... }`
    * (Parser-A from `native-platforms-todomvc-walkthrough.md`). Emits
