@@ -531,7 +531,8 @@ describe('custom elements in real Chromium, compiled and through h() (#5216)', (
     }
     s.set('b')
     expect(calls).toBe(4)
-    for (const root of roots)
+    for (const root of roots) {
       expect(root.querySelector('ce-throwing')!.getAttribute('count')).toBe('b')
+    }
   })
 })
