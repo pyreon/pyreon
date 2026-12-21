@@ -439,10 +439,25 @@ function plainPass(
   let rewrites = 0
   /** The warning for a props pattern kept as written: why, what it costs, how to avoid it. */
   const keptMessage = (why: string, fix: string): string => `${why}: props destructuring kept, read once, not live. ${fix}.`
-  /** While a props default is rendered: the names it reads from outside itself. */
-  let defaultSink: { reads: DefaultRead[]; depth: number } | null = null
+  /**
+   * While a props default is rendered: the names it reads from outside itself,
+   * and the names not yet initialized where JS evaluates it (`tdz`).
+   */
+  let defaultSink: { reads: DefaultRead[]; depth: number; tdz: Set<string>; lazy: number; owner: number } | null = null
+  /** Open functions that are not immediately invoked: a read inside one is deferred. */
+  let lazy = 0
+  /** The callee being walked (an IIFE runs where it is written). */
+  let iife: N = null
   const noteDefaultRead = (name: string): void => {
     if (defaultSink === null) return
+    // A read of a later parameter, or of the pattern's own or a later key or
+    // rest, outside a function that is not immediately invoked (TypeScript's
+    // rule, error 2373): a TDZ error in JS when the prop is missing. Pasted at
+    // a read site it would read the initialized binding, so the pattern is
+    // kept and still throws.
+    if (defaultSink.lazy === lazy && defaultSink.tdz.has(name)) {
+      keepPropsLocal(defaultSink.owner, `\`${name}\` is read before it is initialized`, 'Declare it before that default')
+    }
     const index = scopeIndexOf(name)
     if (index >= defaultSink.depth) return
     const reads = defaultSink.reads
@@ -603,6 +618,21 @@ function plainPass(
         found = true
         return
       }
+      // A parameter or a catch binding binds it too.
+      const params: N[] | null =
+        n.type === 'CatchClause'
+          ? [n.param]
+          : n.type === 'FunctionDeclaration' || n.type === 'FunctionExpression' || n.type === 'ArrowFunctionExpression'
+            ? n.params
+            : null
+      if (params) {
+        const names = new Set<string>()
+        for (const p of params) collectPatternNames(p, names)
+        if (names.has(name)) {
+          found = true
+          return
+        }
+      }
       for (const key of Object.keys(n)) {
         if (key === 'typeAnnotation' || key === 'typeParameters' || key === 'returnType') continue
         const v = n[key]
@@ -737,8 +767,9 @@ function plainPass(
     splitPropsUsed = true
     return `${splitPropsName}(${propsVar}, [${pattern.topKeys.map((k) => `'${k}'`).join(', ')}])[1]`
   }
-  const declarePropsPattern = (pattern: PropsPattern, propsVar: string, owner: number): void => {
-    const defaulted: Array<{ binding: Extract<BindingKind, { kind: 'prop' }>; node: N }> = []
+  /** `pending`: the pattern's names and the later parameters' (each key leaves it once its default is behind it). */
+  const declarePropsPattern = (pattern: PropsPattern, propsVar: string, owner: number, pending: Set<string>): void => {
+    const defaulted: Array<{ binding: Extract<BindingKind, { kind: 'prop' }>; node: N; tdz: Set<string> }> = []
     for (const entry of pattern.entries) {
       const binding = {
         kind: 'prop' as const,
@@ -750,7 +781,8 @@ function plainPass(
         defaultReads: [] as DefaultRead[],
       }
       declareBinding(entry.local, binding)
-      if (entry.defaultNode) defaulted.push({ binding, node: entry.defaultNode })
+      if (entry.defaultNode) defaulted.push({ binding, node: entry.defaultNode, tdz: new Set(pending) })
+      pending.delete(entry.local)
     }
     if (pattern.rest !== null) {
       declareBinding(pattern.rest, { kind: 'shadow' })
@@ -760,10 +792,10 @@ function plainPass(
     // (law 1) — with every prop of the pattern in scope, as JS has them. It is
     // re-emitted at each read site (`(props.k ?? (default))`), so it is
     // rewritten on a scratch copy rather than in place.
-    for (const { binding, node } of defaulted) {
+    for (const { binding, node, tdz } of defaulted) {
       const saved = defaultSink
       const reads: DefaultRead[] = []
-      defaultSink = { reads, depth: scopes.length }
+      defaultSink = { reads, depth: scopes.length, tdz, lazy, owner }
       binding.defaultText = `(${rewrittenText(node)})`
       binding.defaultReads = reads
       defaultSink = saved
@@ -827,6 +859,8 @@ function plainPass(
 
     // Parameter decorators run where the function is DEFINED, outside its scope.
     for (const p of fn.params ?? []) walkDecorators(p)
+    const deferred = fn === iife ? 0 : 1
+    lazy += deferred
     funcDepth++
     scopes.push(new Map())
     const savedCond = condDepth
@@ -844,6 +878,9 @@ function plainPass(
 
     // Params: possibly the props-destructure rewrite; everything else shadows.
     const params: N[] = fn.params ?? []
+    // Every parameter is in scope for every default (a later one in its TDZ):
+    // `(props = { icon: count })` reads the parameter `props`, not an outer one.
+    for (const p of params) declarePatternAsShadow(p)
     let propsVar: string | null = null
     if (isComponent && params.length >= 1) {
       const p0 = params[0]
@@ -865,17 +902,21 @@ function plainPass(
           const names = new Set<string>()
           collectPatternNames(p0, names)
           for (const other of params.slice(1)) collectPatternNames(other, names)
-          // The chosen props name must be free EVERYWHERE in the function —
-          // a body-level `const props = {}` (even in a nested block or
-          // closure) would shadow the param and the emitted `props.a` reads
-          // would resolve to the wrong binding.
-          propsVar =
-            names.has('props') || hoisted.has('props') || declaresNameDeep(body, 'props')
-              ? '__props'
-              : 'props'
+          // The props variable is the first of props, __props, __props2, …
+          // bound nowhere in the function (a nested `const props`, a
+          // closure's `props` parameter would re-bind the emitted
+          // `props.a`) and in no enclosing scope (an enclosing component's
+          // props variable, whose reads inside this one would resolve here).
+          let pv = 'props'
+          for (let i = 1; names.has(pv) || hoisted.has(pv) || scopeIndexOf(pv) !== -1 || declaresNameDeep(body, pv); i++) {
+            pv = i === 1 ? '__props' : `__props${i}`
+          }
+          propsVar = pv
           const annStart: number | undefined = p0.typeAnnotation?.start
-          ms.overwrite(p0.start, annStart ?? p0.end, propsVar)
-          declarePropsPattern(simple, propsVar, p0.start)
+          ms.overwrite(p0.start, annStart ?? p0.end, pv)
+          // Declared, so a pasted read that it would re-bind is seen (`propText`).
+          declareBinding(pv, { kind: 'shadow' })
+          declarePropsPattern(simple, pv, p0.start, names)
           if (simple.rest !== null) {
             const decl = `const ${simple.rest} = ${restInit(propsVar, simple)};`
             if (body?.type === 'BlockStatement') {
@@ -930,6 +971,7 @@ function plainPass(
     scopes.pop()
     scopes.pop()
     funcDepth--
+    lazy -= deferred
     condDepth = savedCond
     awaitSeen = savedAwait
     exitSeen = savedExit
@@ -1398,7 +1440,9 @@ function plainPass(
           } else {
             ms.remove(stmt.start, stmt.end)
           }
-          declarePropsPattern(simple, fnInfo.propsVar, d.id.start)
+          const names = new Set<string>()
+          collectPatternNames(d.id, names)
+          declarePropsPattern(simple, fnInfo.propsVar, d.id.start, names)
           continue
         } else {
           warn(
@@ -1651,6 +1695,7 @@ function plainPass(
             return
           }
         }
+        iife = unwrapTs(callee)
         walkExpr(callee, true)
         for (const a of node.arguments ?? []) walkExpr(a, true)
 

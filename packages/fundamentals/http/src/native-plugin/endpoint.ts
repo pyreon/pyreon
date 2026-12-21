@@ -20,10 +20,13 @@ import {
   type ExprIR,
   type ModuleScan,
   type ParseContext,
+  type RequestIdentity,
+  type ResponseSchemaRef,
   type ResolvedRequest,
 } from '@pyreon/native-compiler/plugin-api'
 import { middlewareExpr, middlewareNames, NO_MIDDLEWARE, scanClientMiddleware, type ClientMiddleware } from './middleware'
 import { scanCallRoles } from './call'
+import { importSiblingFacts } from './cross-file'
 import { endpointQueryHash } from './query-hash'
 import { decideTimeoutMs, readTimeout, type TimeoutSetting } from './timeout'
 import { encodeForm } from '../body'
@@ -44,7 +47,7 @@ type AnyNode = any
  * (so its endpoints still register) but any endpoint call against it must stay web, and the
  * resolver names why. The NUL prefix can never collide with a real baseUrl string.
  */
-const HTTP_NONLITERAL_BASEURL = '\0__pyreon_nonliteral_baseurl__'
+export const HTTP_NONLITERAL_BASEURL = '\0__pyreon_nonliteral_baseurl__'
 
 /** What a file's `createHttp` clients and `.endpoint()` bindings recorded (see {@link httpFacts}). */
 export interface EndpointDef {
@@ -60,8 +63,11 @@ export interface EndpointDef {
   responseType?: string
   /** The declaration's `timeout` (see {@link TimeoutSetting}); absent when it declares none. */
   timeout?: TimeoutSetting
-  /** The `response` schema when it names a same-module schema binding — evidence for the decode type's number fields. */
-  responseSchema?: { binding: string; array: boolean }
+  /**
+   * The `response` schema binding — evidence for the decode type's number fields. `home` names the module that declares
+   * it when that is not this file: the schema was imported here, or the endpoint was (`cross-file.ts`).
+   */
+  responseSchema?: ResponseSchemaRef
   /** The declaration's `keyScope` (a string literal), or `null` when it is not one. Absent: the client's applies. */
   keyScope?: string | null
 }
@@ -79,7 +85,7 @@ export interface HttpFacts {
   readonly timeouts: Map<string, TimeoutSetting>
 }
 
-const FACTS_KEY = '@pyreon/http:facts'
+export const FACTS_KEY = '@pyreon/http:facts'
 
 /** The facts this file's scan recorded. Other plugins read them through the request source, never this. */
 export function httpFacts(source: { fileState<T>(key: string, init: () => T): T }): HttpFacts {
@@ -97,7 +103,7 @@ export function httpFacts(source: { fileState<T>(key: string, init: () => T): T 
  * of this module: `book_schema` or `<prefix>.array(book_schema)`. Anything
  * else (an inline object, a call chain) yields `undefined` — no evidence.
  */
-function readResponseSchemaRef(node: AnyNode | undefined): { binding: string; array: boolean } | undefined {
+function readResponseSchemaRef(node: AnyNode | undefined): ResponseSchemaRef | undefined {
   const v = unwrapTypeLayers(node) as AnyNode | undefined
   if (v?.type === 'Identifier') return { binding: v.name as string, array: false }
   if (
@@ -536,7 +542,7 @@ function collectEndpointDefs(body: AnyNode[], facts: HttpFacts): void {
       const declUnlowerable: string[] = []
       let responseType: string | undefined
       let keyScope: string | null | undefined
-      let responseSchema: { binding: string; array: boolean } | undefined
+      let responseSchema: ResponseSchemaRef | undefined
       let endpointTimeout: TimeoutSetting | undefined
       const optsArg = init.arguments?.[1] as AnyNode | undefined
       const declHeaders = readLiteralHeaders(readObjectProp(optsArg, 'headers'), (what) =>
@@ -1077,7 +1083,9 @@ export function scanHttp(scan: ModuleScan): void {
   const facts = httpFacts(scan)
   const body = scan.body as AnyNode[]
   collectHttpClients(body, scan, facts)
+  importSiblingFacts(scan, facts)
   collectEndpointDefs(body, facts)
+  locateImportedSchemas(scan, facts)
   // Where each endpoint CALL sits (awaited in a handler, fired, value-used) — see `call.ts`.
   scanCallRoles(body, facts.endpoints, scan)
   if (facts.clients.size > 0 || facts.endpoints.size > 0) {
@@ -1085,9 +1093,29 @@ export function scanHttp(scan: ModuleScan): void {
   }
 }
 
+/**
+ * An endpoint declared here whose `response` schema is IMPORTED (`import { book_schema } from './schemas'`) names the
+ * module that declares the schema, so the compiler reads the schema's number evidence there: before, the binding was
+ * looked up among this file's items only, found nothing, and an `s.number()` field decoded as an integer in silence.
+ */
+function locateImportedSchemas(scan: ModuleScan, facts: HttpFacts): void {
+  for (const [name, def] of facts.endpoints) {
+    const ref = def.responseSchema
+    if (ref === undefined || ref.home !== undefined) continue
+    const imported = scan.importedBindings.find((b) => b.local === ref.binding)
+    if (imported === undefined) continue
+    facts.endpoints.set(name, { ...def, responseSchema: { ...ref, home: { path: imported.path, name: imported.name } } })
+  }
+}
+
 /** The request source over this file's endpoints. */
 export const httpRequestSource = {
   has: (name: string, ctx: ParseContext): boolean => httpFacts(ctx).endpoints.has(name),
+  identity: (name: string, ctx: ParseContext): RequestIdentity | null => {
+    const def = httpFacts(ctx).endpoints.get(name)
+
+    return def === undefined ? null : { method: def.method, pathParams: def.paramNames }
+  },
   resolve: (
     name: string,
     arg: AnyNode | undefined,

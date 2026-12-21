@@ -18,3 +18,20 @@ export function setLoaderData(
   router._loaderData.set(record, value)
   router._loaderDataKeys.set(record, router._loaderKeyOf(record, route))
 }
+
+/**
+ * Whether a prefetch or preload of `route` may store `record`'s data (#5261).
+ * The store holds what the router shows: a record on screen keeps the data it
+ * shows (a sibling `/items/2` shares the record of `/items/1`), and the other
+ * page's data stays in the loader cache, where its navigation finds it. A
+ * record not on screen is stored, so a host that preloads a path renders it.
+ */
+export function mayStorePrefetched(
+  router: RouterInstance,
+  record: RouteRecord,
+  route: Pick<ResolvedRoute, 'params' | 'query'>,
+): boolean {
+  const shown = router.currentRoute()
+
+  return !shown.matched.includes(record) || router._loaderKeyOf(record, route) === router._loaderKeyOf(record, shown)
+}

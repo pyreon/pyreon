@@ -1171,7 +1171,7 @@ interface TypeCopy {
 }
 
 /** A parsed module's top-level bindings, for type lookup. */
-interface ModuleTypes {
+export interface ModuleTypes {
   readonly path: string
   readonly program: Node
   readonly top: Map<string, TopBinding>
@@ -1196,6 +1196,21 @@ function loadModule(
   modules.set(path, mod)
 
   return mod
+}
+
+/**
+ * The module that DECLARES the type `name` as the module at `path` sees it: `path` itself when it declares it, else the
+ * module its (non-aliased) import of `name` leads to, through re-exports. `undefined` when neither. Natively one name is
+ * one type across the app (an aliased type import is refused), so a type is identified by its name and this module.
+ */
+export function typeHome(path: string, name: string, readModule: (p: string) => string | undefined, modules: Map<string, ModuleTypes | null> = new Map()): string | undefined {
+  const mod = loadModule(path, readModule, modules)
+  const own = mod?.top.get(name)
+  if (own?.kind === 'type') return path
+  if (own?.kind !== 'import' || own.imported !== name || !isAppImport(path, own.spec, readModule)) return undefined
+  const next = resolveModule(path, own.spec, readModule)
+
+  return next === undefined ? undefined : findExportedType(next.path, name, readModule, modules)?.path
 }
 
 /**

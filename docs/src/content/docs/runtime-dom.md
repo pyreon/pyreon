@@ -1527,21 +1527,22 @@ The description above is for `h()`/component-produced elements. When the compile
 
 ## Custom Elements
 
-When a DOM element tag contains a hyphen (e.g., `my-component`, `sl-button`), Pyreon treats it as a custom element and sets props as **properties** rather than attributes:
+When a DOM element tag contains a hyphen (e.g., `my-component`, `sl-button`), Pyreon treats it as a custom element. Each prop goes where the element can read it:
+
+- **A property** when the value is an object or a function, which an attribute would turn into `"[object Object]"`, and for any value when the element has a real property of that name: on its prototype (a declared setter receives numbers, strings and `null` too), or an own property its class made (a class field, an accessor defined in the constructor). A real property is only ever assigned, never deleted.
+- **An attribute** otherwise, so an element that reads `observedAttributes` sees it and its `attributeChangedCallback` fires. `null`, `undefined` and `false` remove it; `true` sets it empty. If an earlier object made Pyreon create an own property of that name, Pyreon deletes that property first, so the attribute keeps updating (`'a'` → `{…}` → `null` → `'b'`). It never deletes a property it did not create.
+- **Always an attribute** for a hyphenated name (`data-*`, `aria-*`, `camera-orbit`). The lowercase globals whose property is spelled differently (`tabindex` / `tabIndex`, `contenteditable` / `contentEditable`) are attributes too, since the element has no property of that exact name.
 
 ```tsx
-// Props are set as properties on custom elements:
-<my-slider value={50} min={0} max={100} onChange={handler} />
-// Equivalent to: el.value = 50; el.min = 0; el.max = 100;
-
-// Regular elements still use attributes:
-<div class="box" data-id="123" />
-// Equivalent to: el.setAttribute("class", "box"); el.setAttribute("data-id", "123");
+// <my-chart> declares `points` and observes the `theme` attribute:
+<my-chart renderer={renderer} points={points()} theme={theme()} camera-orbit={orbit()} />
+// el.renderer = renderer (object); el.points = points() (declared property, kept live)
+// el.setAttribute('theme', …); el.setAttribute('camera-orbit', …)
 ```
 
-This matches the Web Components convention where custom element properties reflect richer types than string attributes.
+The rule is decided at every write. An element that is defined (upgraded) after it was mounted gets attributes until then, and its properties from the next update on; an object written before the upgrade is an own property the element's constructor can pick up, the usual Web Components upgrade pattern. After the upgrade, if the element's class declares that name on its prototype, the next write removes the own property Pyreon created and assigns the value through the class's accessor. If it does not, the class may have kept or redefined the property (a class field, the Lit upgrade pattern), so Pyreon treats it as real and assigns it from then on. Pyreon deletes its own property only while it is still a configurable data property holding the value Pyreon wrote; a value assigned or an accessor defined by other code, or a frozen or sealed element, is assigned to (a read-only property gets the attribute), never deleted. An object for a name the element does not have, on an element that cannot take a new property (frozen, sealed, `Object.preventExtensions`), goes to the attribute. One consequence: an element that only observes the attribute, defined after it received an object, keeps that name as a property; later primitives are assigned and the attribute is not written.
 
-One carve-out: `data-*` and `aria-*` props ALWAYS go through `setAttribute` — even on custom elements. They have attribute semantics by definition; routing `data-name` through the property path would set a JS property (`el['data-name']`) that `getAttribute('data-name')` / `dataset` / CSS attribute selectors can't see.
+The rule is the same whether the compiler turns the element into a template or it goes through `h()`. A literal written in the JSX (`label="Total"`, `min={0}`) is part of a compiled template's HTML and arrives as an attribute, as it does in server-rendered HTML. Pass an expression when the element needs the value as a property.
 
 ## Transition Timeout
 

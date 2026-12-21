@@ -337,6 +337,8 @@ interface StreamCtx {
   held: HeldBoundary[]
   /** Write `RenderToStreamOptions.interleave()` here, at the top level of the output. */
   interleave: () => void
+  /** `RenderToStreamOptions.onFlowControl`. */
+  onFlowControl: ((thrown: unknown) => void) | undefined
   /**
    * Whether the swap helper (`__NS`) was written, and the subtree it was
    * written in: it goes out with the first boundary, and again with the next
@@ -1351,6 +1353,18 @@ export interface RenderToStreamOptions {
    * Added in 0.56.
    */
   interleave?: () => string
+  /**
+   * Called with each `redirect()` or `notFound()` a component threw that the
+   * stream contained: the component was left out in place, or a late Suspense
+   * boundary kept its fallback. Once the response has started the stream can
+   * no longer answer it with a status, so the host decides what to do with
+   * it. `@pyreon/server` answers a `redirect()` with a 3xx when the headers
+   * have not gone out yet, and with a client-side redirect after that. A
+   * throwing `onFlowControl` is logged and the stream goes on.
+   *
+   * Added in 0.59.
+   */
+  onFlowControl?: (thrown: unknown) => void
 }
 
 /**
@@ -1483,6 +1497,7 @@ export function renderToStream(
         },
         held,
         interleave,
+        onFlowControl: options.onFlowControl,
         swapHelper: { written: false, scope: undefined },
         lateSwaps: [],
       }
@@ -2087,9 +2102,24 @@ function firstReport(mark: VisitorMark | undefined, err: unknown): boolean {
 
 /** A component the stream leaves out: logged in development, and reported. */
 function containComponentError(vnode: VNode, err: unknown): void {
+  if (process.env.NODE_ENV !== 'production') logStreamComponentError(vnode, err)
+  reportStreamContained(err, (vnode.type as ComponentFn).name || 'Anonymous')
+}
+
+/** A `redirect()` / `notFound()` the stream's host takes (`onFlowControl`): not an error to log. */
+function hostTakesFlowControl(err: unknown): boolean {
+  return _isFlowControl(err) && _streamCtxAls.getStore()?.onFlowControl !== undefined
+}
+
+/**
+ * The dev log of a component the stream left out. A `redirect()` /
+ * `notFound()` a host takes (`onFlowControl`) is answered there, so it is not
+ * an error to log.
+ */
+function logStreamComponentError(vnode: VNode, err: unknown): void {
+  if (hostTakesFlowControl(err)) return
   const name = (vnode.type as ComponentFn).name || 'Anonymous'
-  if (process.env.NODE_ENV !== 'production') console.error(`[Pyreon SSR] Error rendering <${name}>:`, err)
-  reportStreamContained(err, name)
+  console.error(`[Pyreon SSR] Error rendering <${name}>:`, err)
 }
 
 /**
@@ -2104,8 +2134,18 @@ function reportStreamContained(err: unknown, component: string): void {
   // fallback it is not the page, so ISR, SSG and `prerender()` never keep it.
   if (mark !== undefined) mark.showedFallback = true
   // A `redirect()` / `notFound()` the stream could no longer answer is flow
-  // control, not a failure (the dev log above still names it).
-  if (!_isFlowControl(err) && firstReport(mark, err)) reportContained(mark, err, component)
+  // control, not a failure (the dev log above still names it): the host
+  // hears of it (`onFlowControl`), monitoring does not.
+  if (_isFlowControl(err)) {
+    const onFlowControl = _streamCtxAls.getStore()?.onFlowControl
+    try {
+      onFlowControl?.(err)
+    } catch (hookErr) {
+      console.error('[Pyreon SSR] renderToStream onFlowControl threw; the stream went on:', hookErr)
+    }
+    return
+  }
+  if (firstReport(mark, err)) reportContained(mark, err, component)
 }
 
 function reportContained(mark: VisitorMark | undefined, err: unknown, component: string): void {
@@ -2393,6 +2433,38 @@ function writeSwapHelper(ctx: StreamCtx, scope: PositionScope | undefined, enque
 }
 
 /**
+ * A late Suspense boundary's resolution against its timeout (skipped with
+ * `Infinity`; the drain loop's abort race still applies then). Class I: the
+ * timer is cleared on every exit, and an abort (the render was cancelled) ends
+ * the wait too, so the timer never stays pending until it fires.
+ */
+async function raceSuspenseTimeout(
+  work: Promise<void>,
+  timeoutMs: number,
+  signal: AbortSignal | undefined,
+): Promise<'resolved' | 'timeout'> {
+  if (timeoutMs === Infinity) {
+    await work
+    return 'resolved'
+  }
+  let timeoutId: ReturnType<typeof setTimeout> | undefined
+  let onAbort: (() => void) | undefined
+  try {
+    return await Promise.race([
+      work.then(() => 'resolved' as const),
+      new Promise<'timeout'>((resolve) => {
+        timeoutId = setTimeout(() => resolve('timeout'), timeoutMs)
+        onAbort = () => resolve('timeout')
+        signal?.addEventListener('abort', onAbort, { once: true })
+      }),
+    ])
+  } finally {
+    if (timeoutId !== undefined) clearTimeout(timeoutId)
+    if (onAbort !== undefined) signal?.removeEventListener('abort', onAbort)
+  }
+}
+
+/**
  * Stream a Suspense boundary: emit fallback immediately, then resolve children
  * asynchronously and emit them as a `<template>` + client-side swap.
  *
@@ -2486,35 +2558,16 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
       try {
         const buf: string[] = []
 
-        // Race the async children against a timeout (skipped when the user opted
-        // out with `Infinity`). Class I — capture the timer id and clear it on the
-        // success path, or every successful boundary leaks a pending timer +
-        // resolve callback until it fires.
-        let result: 'resolved' | 'timeout'
-        if (suspenseTimeoutMs === Infinity) {
-          // No-timeout mode: just await children. AbortSignal still
-          // applies via the outer drain-loop race in renderToStream.
-          await _bufferFrameAls.run(ownFrame, () => streamNode(children ?? null, (s) => buf.push(s)))
-          result = 'resolved'
-        } else {
-          let timeoutId: ReturnType<typeof setTimeout> | undefined
-          try {
-            // shell-wait-scan: boundary-only (the boundary's own resolution, after the shell)
-            result = await Promise.race([
-              _bufferFrameAls
-                .run(ownFrame, () => streamNode(children ?? null, (s) => buf.push(s)))
-                .then(() => 'resolved' as const),
-              new Promise<'timeout'>((resolve) => {
-                timeoutId = setTimeout(() => resolve('timeout'), suspenseTimeoutMs)
-              }),
-            ])
-          } finally {
-            if (timeoutId !== undefined) clearTimeout(timeoutId)
-          }
-        }
+        // The async children against the boundary's timeout (`raceSuspenseTimeout`).
+        // shell-wait-scan: boundary-only (the boundary's own resolution, after the shell)
+        const result = await raceSuspenseTimeout(
+          _bufferFrameAls.run(ownFrame, () => streamNode(children ?? null, (s) => buf.push(s))),
+          suspenseTimeoutMs,
+          ctx.signal,
+        )
 
         if (result === 'timeout') {
-          if (process.env.NODE_ENV !== 'production') {
+          if (process.env.NODE_ENV !== 'production' && !ctx.signal?.aborted) {
             _countSink.__pyreon_count__?.('runtime-server.suspense.fallback')
             console.warn(
               `[Pyreon SSR] Suspense boundary timed out after ${suspenseTimeoutMs}ms — fallback will remain.`,
@@ -2570,7 +2623,7 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
         // The swap is ready — deliver it now, not with the next boundary.
         ctx.flush()
       } catch (err) {
-        if (process.env.NODE_ENV !== 'production') {
+        if (process.env.NODE_ENV !== 'production' && !hostTakesFlowControl(err)) {
           console.error(
             `[Pyreon SSR] Suspense boundary caught an error — fallback will remain:`,
             err,

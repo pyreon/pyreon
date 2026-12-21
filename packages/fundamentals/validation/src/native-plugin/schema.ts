@@ -102,7 +102,33 @@ export function createSchemaItem(options: { readonly declaredBy?: string } = {})
     },
     swift: (item) => emitSwiftSchemaTree(schemaOf(item)),
     kotlin: (item) => emitKotlinSchemaTree(schemaOf(item)),
+    // `Pet.parse(x).value.owner.city` reads the emitted structs' fields: typed here as the emitters declare them.
+    typing: { structs: (item) => schemaStructs(schemaOf(item)) },
   }
+}
+
+const structName = (schemaName: string): string => `PyreonZodSchema_${schemaName}`
+const numberType = (integer: boolean | undefined): TypeIR => (integer === true ? { kind: 'number' } : { kind: 'number', float: true })
+
+const scalarType = (t: 'string' | 'number' | 'boolean' | { kind: 'object'; schemaName: string }, integer: boolean | undefined): TypeIR =>
+  t === 'string' ? { kind: 'string' } : t === 'boolean' ? { kind: 'boolean' } : t === 'number' ? numberType(integer) : { kind: 'typeRef', name: structName(t.schemaName), args: [] }
+
+/** A schema field's native type: what `emitSwiftSchemaTree` / `emitKotlinSchemaTree` declare it as. */
+function schemaFieldType(f: ZodSchemaDefnIR['fields'][number]): TypeIR {
+  const t = f.type
+  const base: TypeIR =
+    typeof t === 'string' || t.kind === 'object'
+      ? scalarType(t, f.integer)
+      : t.kind === 'array'
+        ? { kind: 'array', element: scalarType(t.element, t.elementInteger) }
+        : { kind: 'map', key: { kind: 'string' }, value: t.valueNullable === true ? { kind: 'union', branches: [scalarType(t.value, t.valueInteger), { kind: 'null' }] } : scalarType(t.value, t.valueInteger) }
+
+  return f.optional === true ? { kind: 'union', branches: [base, { kind: 'null' }] } : base
+}
+
+/** The structs a schema declares natively (its own and its nested ones), with their field types. */
+function schemaStructs(zs: ZodSchemaDefnIR): { name: string; fields: { name: string; type: TypeIR }[] }[] {
+  return [zs, ...auxOf(zs.auxSchemas)].map((s) => ({ name: structName(s.bindingName), fields: s.fields.map((f) => ({ name: f.name, type: schemaFieldType(f) })) }))
 }
 
 /**

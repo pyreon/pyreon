@@ -70,6 +70,7 @@ import {
   PRELUDE,
   PROP_BINDINGS,
   livenessInputs,
+  rebindsBodyProps,
   PROPS_PRELUDE,
   propProblems,
   resolvePropUses,
@@ -391,8 +392,8 @@ for (const [binding, wrapper] of Object.entries(PROP_BINDINGS)) {
       for (const [shape, w] of Object.entries({ ...READ_SHAPES, ...WRITE_SHAPES })) checkNotWalked(`${c.name} | ${binding} | ${shape}`, place(w))
       continue
     }
-    for (const [shape, w] of Object.entries({ ...READ_SHAPES, ...WRITE_SHAPES })) checkProp(`${c.name} | ${binding} | ${shape}`, binding, place(w), 'c.tsx')
-    for (const [shape, w] of Object.entries(WRITE_SHAPES_TS)) checkProp(`${c.name} | ${binding} | ${shape}`, binding, place(w), 'c.ts')
+    for (const [shape, w] of Object.entries({ ...READ_SHAPES, ...WRITE_SHAPES })) checkProp(`${c.name} | ${binding} | ${shape}`, binding, place(w), 'c.tsx', rebindsBodyProps(binding, c.src, w))
+    for (const [shape, w] of Object.entries(WRITE_SHAPES_TS)) checkProp(`${c.name} | ${binding} | ${shape}`, binding, place(w), 'c.ts', rebindsBodyProps(binding, c.src, w))
   }
   for (const [shape, head] of Object.entries(FOR_WRITES)) checkProp(`for head | ${binding} | ${shape}`, binding, PROPS_PRELUDE + wrapper.replace('@C@', head), 'c.tsx')
 }

@@ -27,7 +27,7 @@
 
 import type { ThemeTable } from './theme-native'
 import { isJson, type AstNode } from './call-lowering'
-import type { RequestOptions, ResolvedRequest } from './module-scan'
+import type { RequestIdentity, RequestOptions, ResolvedRequest } from './module-scan'
 import type {
   EmitContext,
   KotlinEmitContext,
@@ -107,6 +107,8 @@ export interface ModuleParseContext {
   readonly requests: {
     has(name: string): boolean
     resolve(name: string, arg: AstNode | undefined, options: RequestOptions): ResolvedRequest | null
+    /** The declared method and path parameters of `name` (see `RequestSource.identity`), or `null`. */
+    identity(name: string): RequestIdentity | null
   }
   /**
    * Record that `type` is a JSON decode target of a request resolved in an EXPRESSION (a `save.mutate({ json })`) —
@@ -177,6 +179,12 @@ export interface ModuleItemTyping {
   scopes?(item: ExtModuleItem): readonly MemberEmitScope[]
   /** Mutable field IR, so seed/struct refinement edits the owning item rather than a detached copy. */
   fields?(item: ExtModuleItem): readonly { name: string; type: TypeIR; initial: ExprIR }[]
+  /**
+   * The native types the item DECLARES, with their field types (a schema's `PyreonZodSchema_Pet` struct and its nested
+   * ones): a value of one (`Pet.parse(x).value`) is typed through its fields like a declared struct's. A name a struct
+   * of the file already has is not replaced.
+   */
+  structs?(item: ExtModuleItem): readonly { readonly name: string; readonly fields: readonly { readonly name: string; readonly type: TypeIR }[] }[]
   /** A read/call rooted at the item's primary binding, or `undefined` to decline. */
   type?(
     item: ExtModuleItem,

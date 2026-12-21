@@ -18,6 +18,7 @@
 // that would require a real type checker. It covers the shapes the
 // emitter actually emits, which is a fixed-and-growing surface.
 
+import { computedTypeOf } from './computed-type'
 import { literalValuesFit, nilLocalWrites, structHoldingWrittenNils } from './nil-kind'
 import { fits, fullyKnown, sameType, typesClash, unifyTypes } from './type-unify'
 import { indexReadsOptionally } from './destructure-absence'
@@ -29,7 +30,7 @@ import type { ComponentIR, DeclIR, EnumIR, ExprIR, ExtDecl, ExtModuleItem, Modul
 import { rootReceiverName } from './expr-lowering'
 import { ECMASCRIPT_MATH_CONSTANTS } from './math-lowering'
 import { isNumberGlobal, isNumberStatic } from './number-constants'
-import { findFunctionLowering, pluginItemType, findService, pluginCallReadType, pluginDeclIsCallable, pluginValueType, pluginExprMemberType, pluginMemberReadType, pluginMethodReturnType, pluginExprSeedsModuleConst, pluginExprType, pluginResultTypeMember } from './registry-lookup'
+import { findFunctionLowering, pluginItemType, findService, pluginCallReadType, pluginDeclIsCallable, pluginValueType, pluginExprMemberType, pluginMemberReadType, pluginMethodReturnType, pluginExprSeedsModuleConst, pluginExprType, pluginResultTypeMember, pluginItemStructs } from './registry-lookup'
 
 export interface InferenceCtx {
   /** Signal name → declared type. Filled from the component's decls. */
@@ -535,6 +536,16 @@ export function registerComponentFnReturns(decls: DeclIR[], ctx: InferenceCtx): 
   ctx.helperReturns = map
 }
 
+/** The file's structs by name, then the types its plugin items declare (`ModuleItemTyping.structs`), never replacing one. */
+function structTable(structDefs: readonly StructIR[], moduleItems: readonly ExtModuleItem[]): Map<string, Map<string, TypeIR>> {
+  const table = new Map(structDefs.map((s) => [s.name, new Map(s.fields.map((f) => [f.name, f.type]))]))
+  for (const item of moduleItems) {
+    for (const st of pluginItemStructs(item)) if (!table.has(st.name)) table.set(st.name, new Map(st.fields.map((f) => [f.name, f.type])))
+  }
+
+  return table
+}
+
 export function buildInferenceCtx(
   decls: DeclIR[],
   structDefs: StructIR[] = [],
@@ -575,9 +586,7 @@ export function buildInferenceCtx(
     helperReturns: componentFnReturns(decls, helperReturns),
     props: new Map(props.map((p) => [p.name, p.type])),
     propsParamName,
-    structs: new Map(
-      structDefs.map((s) => [s.name, new Map(s.fields.map((f) => [f.name, f.type]))]),
-    ),
+    structs: structTable(structDefs, moduleItems),
     extDecls: new Map(decls.flatMap((d) => (d.kind === 'ext' ? [[d.name, d] as const] : []))),
     // Service-container binding -> decl kind, so a member read on one can be
     // typed against SERVICE_OPTIONAL_FIELDS above.
@@ -652,10 +661,64 @@ function inferComputedReturnType(
   d: Extract<DeclIR, { kind: 'computed' }>,
   ctx: InferenceCtx,
 ): TypeIR {
-  if (d.expr !== undefined) return inferType(d.expr, ctx)
-  if (d.body !== undefined) return unifiedReturnType(d.body, ctx)
+  const inferred: TypeIR = d.expr !== undefined ? inferType(d.expr, ctx) : d.body !== undefined ? unifiedReturnType(d.body, ctx) : { kind: 'unknown' }
 
-  return { kind: 'unknown' }
+  return computedType(d, inferred, ctx)
+}
+
+type ComputedLike = { type?: TypeIR | undefined; expr?: ExprIR | undefined; body?: readonly StatementIR[] | undefined }
+
+/** A computed's type from its inference and its declaration (`computedTypeOf`, with `declaredTypeCanFill` judged here). */
+export function computedType(d: ComputedLike, inferred: TypeIR, ctx: InferenceCtx): TypeIR {
+  return computedTypeOf(d.type, inferred, declaredTypeCanFill(d, ctx))
+}
+
+/**
+ * Whether a computed's declared type may fill what its inference leaves unknown (#5212): only when every value it
+ * returns takes its type from context where the inference has none: an array or object literal (`[]` included), a
+ * nil, or a body local seeded from one. Anything else the compiler cannot type (a plugin's read such as `flow.nodes()`,
+ * an untyped helper, signal or prop) already HAS a native type, which the declaration may contradict: emitting the
+ * declaration there gives the property a type its body cannot be assigned to (`[N]` around a `[PyreonFlowNode<…>]`).
+ */
+export function declaredTypeCanFill(d: ComputedLike, ctx: InferenceCtx): boolean {
+  const known = (e: ExprIR): boolean => fullyKnown(inferType(e, ctx))
+  const literalLocals = new Set<string>()
+  const adopts = (e: ExprIR): boolean => {
+    switch (e.kind) {
+      case 'paren':
+        return adopts(e.inner)
+      case 'array':
+        return e.elements.every((el) => known(el) || adopts(el))
+      case 'object':
+        return true
+      case 'literal':
+        return e.value === null
+      case 'identifier':
+        return literalLocals.has(e.name)
+      case 'logical':
+        return [e.left, e.right].every((op) => known(op) || adopts(op))
+      case 'ternary':
+        return [e.then, e.otherwise].every((op) => known(op) || adopts(op))
+      default:
+        return false
+    }
+  }
+  if (d.expr !== undefined) return known(d.expr) || adopts(d.expr)
+  if (d.body === undefined) return false
+  let fills = true
+  const walk = (stmts: readonly StatementIR[]): void => {
+    for (const s of stmts) {
+      if (s.kind === 'let') {
+        if (s.declaredType === undefined && adopts(s.expr)) literalLocals.add(s.name)
+        continue
+      }
+      if (s.kind === 'return' && s.expr !== undefined && !known(s.expr) && !adopts(s.expr)) fills = false
+      for (const body of childReturnLists(s)) walk(body)
+    }
+  }
+  walk(d.body)
+
+  return fills
 }
 
 /**
@@ -2730,6 +2793,12 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // rejects the moment it's consumed (`.reduce`, indexing, …). The `array`
       // case above already covered array `.length`; strings were the gap.
       if (objType.kind === 'string' && expr.property === 'length') {
+        return { kind: 'number' }
+      }
+      // `.length` on a receiver the compiler cannot type (a plugin's read: `flow.nodes().length`) is still a number: every
+      // value the web reads `.length` of (array, string, function, typed array) answers one, and both emitters lower it
+      // to `.count` / `.size`. Typed `unknown`, the computed around it became Swift `Any` for no reason.
+      if (objType.kind === 'unknown' && expr.property === 'length') {
         return { kind: 'number' }
       }
 
