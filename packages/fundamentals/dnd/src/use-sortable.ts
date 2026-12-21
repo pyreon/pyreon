@@ -29,8 +29,12 @@ let _sortableCounter = 0
 // child, so every clear fell back to the per-node walk). Cleanup contract:
 // each sortable removes its OWN node by identity; the host is removed when its
 // last node goes (refcount = host.childElementCount).
-/** `useSortable`'s English screen-reader text, the default for each `messages` key. */
-export const defaultSortableMessages: Readonly<SortableMessages> = Object.freeze<SortableMessages>({
+/**
+ * `useSortable`'s English screen-reader text, the default for each `messages`
+ * key. The freeze is marked pure so a bundle that imports only `useDraggable`
+ * (or anything but `useSortable`) drops this object and its strings.
+ */
+export const defaultSortableMessages: Readonly<SortableMessages> = /* @__PURE__ */ Object.freeze<SortableMessages>({
   roleDescription: 'sortable item',
   instructions:
     'To reorder, press Space or Enter to pick up an item, use the arrow keys to move it, then Space or Enter to drop it, or Escape to cancel. Alt plus an arrow key moves an item directly.',
