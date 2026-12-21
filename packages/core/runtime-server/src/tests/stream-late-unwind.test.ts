@@ -70,6 +70,55 @@ describe('a throw inside elements that went out closes them', () => {
       '<main><!--$pas--><i>w</i><!--$pae--><div class="a>b"><ul><li><img src="x"><b title="t"><!--$--><!--/$--></b></li></ul></div><!--pyreon-error--></main>',
     )
   })
+
+  it('the statics scanner skips what they closed themselves: ranges, closed elements, self-closing and void tags', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const before = '<div class="a>b"><!--$--><!--/$--><i>x</i><svg><path d="m"/></svg><p><!--$--><br><b title="t">'
+    const Page: ComponentFn = () =>
+      _ssrDeferred(() => _ssr([before, '</b><!--/$--></p></div>'], _ssrNode(() => boom()))) as unknown as VNodeChild
+    const html = await collect(renderToStream(h('main', null, h(Wait, null), h(Page, null)) as never))
+    expect(html).toBe(`<main><!--$pas--><i>w</i><!--$pae-->${before}<!--$--><!--/$--></b><!--/$--></p></div><!--pyreon-error--></main>`)
+  })
+})
+
+describe('what a released boundary takes', () => {
+  it('only its first late failure: the fallback is for that one', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const fails =
+      (message: string): ComponentFn =>
+      () => {
+        throw new Error(message)
+      }
+    const html = await collect(
+      renderToStream(h('main', null, h(ErrorBoundary, { fallback }, h(Wait, null), h(fails('first'), null), h(fails('second'), null))) as never),
+    )
+    expect(html).toContain('<!--pyreon-error--><!--pyreon-error--><!--/$--><!--pyreon-l:')
+    expect(html).toContain('fallback: first')
+    expect(html).not.toContain('fallback: second')
+  })
+
+  it('a redirect() that reaches the boundary itself is passed on, not swapped', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const r = Object.assign(new Error('redirect'), { [Symbol.for('pyreon.redirect')]: { url: '/x', status: 307 } })
+    const seen: unknown[] = []
+    // A throw from the boundary's own child expression (not a component), after
+    // the release: it reaches the boundary, which does not take a redirect.
+    const html = await collect(
+      renderToStream(
+        h(
+          'main',
+          null,
+          h(ErrorBoundary, { fallback }, h(Wait, null), () => {
+            throw r
+          }),
+        ) as never,
+        { onFlowControl: (thrown) => void seen.push(thrown) },
+      ),
+    )
+    expect(seen).toEqual([r])
+    expect(html).not.toContain('pyreon-l:')
+    expect(html).not.toContain('fallback')
+  })
 })
 
 describe('the late swap inside <svg>/<math>', () => {
