@@ -270,7 +270,7 @@ export default async function renderPath(path, options) {
   // not-found page (\`_404\`) for it: the path is not prerendered (no page is
   // written); the build records it. With one, the page above is written.
   if (result.kind === "guardNotFound") {
-    throw new Error("[Pyreon] " + path + " was not prerendered: a guard or route middleware threw notFound() and the app has no not-found page for it. Add a _404 page (or a notFoundComponent) above the guard to prerender one.")
+    throw new Error("[Pyreon] " + path + " was not prerendered: a guard or route middleware threw notFound() and no not-found page sits on a layout above the guard. Put a _404 page (or a notFoundComponent) in a layout above the guarded one to prerender one.")
   }
   // An \`<ErrorBoundary>\` rendered its fallback because a child threw
   // (#5185): the page answers 200 at runtime, but a prerendered file would
