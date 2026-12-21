@@ -657,19 +657,21 @@ export default defineConfig({
   {
     // #4086 residual. The compiled DOM-property sinks `_setProp` /
     // `_setPropStatic` (a function value in `checked={isOn}` is an ACCESSOR,
-    // as on the h() path) and the text sink `_setText` (#4446) are runtime-dom
+    // as on the h() path), their attribute / class / innerHTML siblings
+    // `_setAttrStatic` / `_setClassStatic` / `_setHtmlStatic` (#5182) and the
+    // text sink `_setText` (#4446) are runtime-dom
     // exports a compiler newer than the resolved `@pyreon/runtime-dom` can name,
     // so the error names a symbol the user never wrote.
     pattern:
-      /(?:does not provide an export named|no exported member|is not a function|is not defined)[^\n]*?['"`]?_set(?:Prop(?:Static)?|Text)\b['"`]?|\b_set(?:Prop(?:Static)?|Text)\b[^\n]*?(?:is not a function|is not defined)/,
+      /(?:does not provide an export named|no exported member|is not a function|is not defined)[^\n]*?['"`]?_set(?:Prop(?:Static)?|(?:Attr|Class|Html)Static|Text)\b['"`]?|\b_set(?:Prop(?:Static)?|(?:Attr|Class|Html)Static|Text)\b[^\n]*?(?:is not a function|is not defined)/,
     diagnose: () => ({
       cause:
-        '`_setProp` / `_setPropStatic` are emitted by the compiler for DOM-property bindings (`checked`, `disabled`, `selected`, `multiple`, `readOnly`, `indeterminate`, `value`) whose value is not a literal, so that a FUNCTION held in a named binding (`checked={isOn}`, a helper param, a function-valued prop) is treated as an accessor rather than assigned as-is (which left a checkbox permanently checked). `_setText` is emitted for formatted single-signal text (`{price().toFixed(2)}`) and a selector ternary in a text position, so devtools can link the text to its signal. All three are exported by `@pyreon/runtime-dom`, so this error means the resolved `@pyreon/runtime-dom` predates the compiler — a version skew, not a bad emit.',
-      fix: 'Align the `@pyreon/*` versions — they ship as one fixed release group. `pyreon info` reports the skew and `pyreon upgrade` aligns it. If you evaluate compiled output by hand (a test harness passing runtime helpers as function arguments), add `_setProp`, `_setPropStatic` and `_setText` to the helpers you provide.',
+        '`_setProp` / `_setPropStatic` are emitted by the compiler for DOM-property bindings (`checked`, `disabled`, `selected`, `multiple`, `readOnly`, `indeterminate`, `value`) whose value is not a literal, so that a FUNCTION held in a named binding (`checked={isOn}`, a helper param, a function-valued prop) is treated as an accessor rather than assigned as-is (which left a checkbox permanently checked). `_setAttrStatic` / `_setClassStatic` / `_setHtmlStatic` do the same for a static-position attribute, class or `dangerouslySetInnerHTML` whose value may be a function (`title={label}` with `const label = () => …` follows its signal). `_setText` is emitted for formatted single-signal text (`{price().toFixed(2)}`) and a selector ternary in a text position, so devtools can link the text to its signal. All of them are exported by `@pyreon/runtime-dom`, so this error means the resolved `@pyreon/runtime-dom` predates the compiler — a version skew, not a bad emit.',
+      fix: 'Align the `@pyreon/*` versions — they ship as one fixed release group. `pyreon info` reports the skew and `pyreon upgrade` aligns it. If you evaluate compiled output by hand (a test harness passing runtime helpers as function arguments), add `_setProp`, `_setPropStatic`, `_setAttrStatic`, `_setClassStatic`, `_setHtmlStatic` and `_setText` to the helpers you provide.',
       fixCode: `// $ pyreon info      # prints the mismatched versions
 // $ pyreon upgrade   # aligns them`,
       related:
-        'A named accessor as a CHILD (`<p>{label}</p>`) is mounted reactively by `_setChild`; as a generic attribute it resolves through `_setAttr` once in static position — wrap it (`title={() => label()}`) when the attribute must stay live.',
+        'A named accessor as a CHILD (`<p>{label}</p>`) is mounted reactively by `_setChild`; as an attribute, class or style it is bound live by the static twin (or `_setStyleOnce`), as the h() path binds a function prop.',
     }),
   },
   {
@@ -1863,6 +1865,30 @@ return (
     }),
   },
   {
+    // runtime-server: an <ErrorBoundary> took a child's throw during a server
+    // render (dev console line; the real error follows it).
+    pattern: /<ErrorBoundary> caught an error; its fallback was rendered in its place/,
+    diagnose: () => ({
+      cause:
+        'A child of an `<ErrorBoundary>` threw while the page rendered on the server. The boundary rendered its fallback in that place, the page still answers 200, and the error went to `registerErrorHandler`. The error itself is logged after this line.',
+      fix: 'Fix the thrown error. In the browser the fallback is kept when the page hydrates; its `reset()` renders the children again.',
+      fixCode: `<ErrorBoundary fallback={(err, reset) => <button onClick={reset}>Retry</button>}>
+  <Widget />
+</ErrorBoundary>`,
+    }),
+  },
+  {
+    // core: what a boundary's fallback receives for an error a PRODUCTION
+    // server render caught (the thrown value stays on the server).
+    pattern: /This part of the page failed to render on the server/,
+    diagnose: () => ({
+      cause:
+        'A production server render caught an error in an `<ErrorBoundary>`. The fallback receives this generic error, never the thrown one, so no detail reaches the HTML; the real error went to `registerErrorHandler` on the server.',
+      fix: 'Read the server log or your `registerErrorHandler` sink for the real error. Do not branch on the error type in `fallback`; decide such cases in a loader.',
+      fixCode: `registerErrorHandler((ctx) => report(ctx.error))`,
+    }),
+  },
+  {
     // Deferred lazy hydration: a server-rendered `lazy()` whose client chunk
     // had not landed keeps its server nodes until the chunk settles. When the
     // chunk FAILS instead, those nodes are dropped and the error reaches the
@@ -2908,6 +2934,26 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
       cause: `The navigation${m[1] ? ` to ${m[1]}` : ''} was stopped after more than 10 redirects in one chain: a redirect loop (guards, middleware or loaders that return each other's path), or on the server guards that navigate to each other (A push()es B, B push()es A, or a guard that push()es its own route). On the client the navigation is cancelled and reported; on the server the request fails with HTTP 500.`,
       fix: 'Return the redirect target from the guard ("/login") instead of calling router.push() inside it, and make sure every chain ends: the redirect target\'s own guards must approve it.',
       fixCode: "router.beforeEach((to) => (to.path !== '/login' && !signedIn() ? '/login' : true))",
+    }),
+  },
+  {
+    // #5146: on the client, steps (guards, middleware, loaders, afterEach) that
+    // push() each other synchronously are stopped 11 step calls deep.
+    pattern: /\[Pyreon\] (?:Navigation to "([^"\n]*)" stopped: guards or afterEach hooks kept starting navigations from one another|navigation loop stopped)/,
+    diagnose: (m) => ({
+      cause: `The navigation${m[1] && m[1] !== '${}' ? ` to ${m[1]}` : ''} was stopped: guards, middleware, loaders or afterEach hooks called push() or replace() while they ran, and each of those navigations started another, 11 steps deep. The push() that started it rejects and the router stays on its last committed route.`,
+      fix: 'Return the target path from the guard, middleware or loader instead of calling push() or replace() inside it, and make sure the navigations reach a route whose own guards let it stay. An afterEach hook must not navigate back to where it came from.',
+      fixCode: "router.beforeEach((to) => (to.path !== '/login' && !signedIn() ? '/login' : true))",
+    }),
+  },
+  {
+    // #5146: development-only warning; an async chain of navigations (a push
+    // after an await, or the app's own) started 500 times without a commit.
+    pattern: /\[Pyreon\] 500 navigations started without one committing/,
+    diagnose: () => ({
+      cause: 'Navigations kept starting one another (through an await in a guard, middleware or loader, or from input bound to the URL) and 500 of them started without one committing. The router does not stop these; it warns once per chain, in development only.',
+      fix: 'If a guard, middleware or loader keeps navigating, return a redirect from it instead of calling push(), or stop the cycle. If a slider or text input is bound to the URL, debounce the URL writes (useUrlState takes a debounceMs option).',
+      fixCode: "let timer: ReturnType<typeof setTimeout> | undefined\nconst onInput = (q: string) => {\n  clearTimeout(timer)\n  timer = setTimeout(() => router.replace(`/search?q=${encodeURIComponent(q)}`), 200)\n}",
     }),
   },
   {

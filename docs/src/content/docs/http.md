@@ -307,6 +307,8 @@ RequestError                  base — catch this to cover everything
 
 `AbortError` is kept deliberately distinct: "the user navigated away" and "the API is down" demand opposite handling.
 
+`NetworkError` is only for a transport failure: a `TypeError` whose constructor is exactly `TypeError` (what `fetch` rejects with), an error named `FetchError` or `NetworkError`, a Node network `code` (`ECONNRESET`, `ECONNREFUSED`, `ENOTFOUND`, `ETIMEDOUT`, `EAI_AGAIN`, `EPIPE`, `UND_ERR_*`), a `DOMException` named `NetworkError` or `TimeoutError`, a plain `Error` whose message is a platform transport message (case-insensitive: "network connection lost", "fetch failed", "failed to fetch", "load failed", "NetworkError…", "socket hang up", "terminated"), `status: 0`, or a thrown non-object. The original is its `cause`, and `retry()` replays it. Every other error, a plain `Error('name_taken')` included, passes through unchanged and is never retried. The rule never reads other own properties, so it decides the same on every engine (V8 and JSC list an `Error`'s own properties differently). To mark an error as a transport failure yourself, throw `new NetworkError(cause)`.
+
 ### Timeout vs cancellation inside a middleware
 
 The request's signal says which one happened, the way `AbortSignal.timeout()` does.

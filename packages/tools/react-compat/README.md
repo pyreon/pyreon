@@ -137,6 +137,17 @@ export default { plugins: [pyreon({ compat: 'react' })] }
 
 If you hit a library that should work but doesn't, file an issue with a minimal repro — many gaps are fixable by adding the matching shim to `@pyreon/react-compat`.
 
+## Known limitation: a parent re-render mounts its children again
+
+When a component re-renders, the compat layer mounts its child components again instead of updating them in place. In `@pyreon/react-compat` the child is a new instance: its `useState` / `useReducer` / `useRef` start over, its `useEffect([])` runs again, and its DOM is rebuilt. React keeps the child and updates it.
+
+What works today:
+
+- Keep state that must survive in a store, or in a signal created outside the component, and read it from the child, or lift it into the parent and pass it down.
+- Drive the update through signals so the parent does not re-render: read a `@pyreon/reactivity` signal in a function child, `{() => count()}`, and only that part of the DOM updates.
+
+Real reconciliation, which updates children in place, is planned.
+
 ## Documentation
 
 Full docs: [pyreon.dev/docs/react-compat](https://pyreon.dev/docs/react-compat) (or `docs/src/content/docs/react-compat.md` in this repo).

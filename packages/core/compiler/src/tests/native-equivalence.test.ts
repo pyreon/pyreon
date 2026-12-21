@@ -3016,7 +3016,7 @@ describe('namespaced attribute names — both backends emit identically', () => 
 
   test('the element KEEPS its template and carries the QUALIFIED name', () => {
     for (const [src, expected] of [
-      ['<div><use xlink:href={u} /></div>', '_setAttr(__e0, "xlink:href", u)'],
+      ['<div><use xlink:href={u} /></div>', '_setAttrStatic(__e0, "xlink:href", u)'],
       ['<div><use xlink:href="/static" /></div>', 'xlink:href=\\"/static\\"'],
     ] as const) {
       for (const [name, code] of [
@@ -3028,7 +3028,7 @@ describe('namespaced attribute names — both backends emit identically', () => 
         expect(code, `${name}: must templatize`).toContain('_tpl(')
         expect(code, `${name}: must carry the qualified name`).toContain(expected)
         // The two pre-fix wrong answers, one per backend.
-        expect(code, `${name}: no empty-named setter`).not.toContain('_setAttr(__e0, ""')
+        expect(code, `${name}: no empty-named setter`).not.toMatch(/_setAttr(?:Static)?\(__e0, ""/)
         expect(code, `${name}: no empty-named bake`).not.toContain('<use =')
       }
     }
@@ -3042,7 +3042,7 @@ describe('namespaced attribute names — both backends emit identically', () => 
         : []),
     ]) {
       expect(code).toContain('_tpl(')
-      expect(code).toContain('_setAttr(__e0, "href", u)')
+      expect(code).toContain('_setAttrStatic(__e0, "href", u)')
     }
   })
 })
@@ -3249,6 +3249,41 @@ describe('JS syntax and optional native parity — named accessor DOM props (#40
   test('named accessor child', () => {
     compare('function A() { const label = () => n(); return <p>{label}</p> }')
     compare('function A() { function label() { return n() } return <p><b/>{label}<i/></p> }')
+  })
+})
+
+describe('JS syntax and optional native parity — named accessor attributes (#5182)', () => {
+  // A static-position class / generic attribute / dangerouslySetInnerHTML whose
+  // value may be a function goes through the sink's static twin; a value that
+  // can never be one (literal, template, object, array, unary, binary, a
+  // conditional of those) keeps the one-shot setter. Both backends must draw
+  // the line in the same place, and a class served only by the twin must not
+  // import `_setClass`.
+  test('named binding / member / call / logical on each sink', () => {
+    compare('function A() { const f = () => n(); return <div><span title={f} class={f} style={f} /><b/></div> }')
+    compare('<div><span title={x.y} class={pick()} dangerouslySetInnerHTML={html} data-a={a || b} /><b/></div>')
+    compare('<div><span title={c ? f : "b"} aria-label={(f as never)} onclick={f} /><b/></div>')
+    compare('import f from "./f"; export const C = () => <div><span title={f} /><b/></div>')
+  })
+  test('never-function values keep the one-shot setter', () => {
+    compare('<div><span title={`a${b}`} class={["a", b]} dangerouslySetInnerHTML={{ __html: h }} /><b/></div>')
+    compare('<div><span data-n={a + 1} data-u={-a} data-t={typeof a} data-c={c ? "a" : `b${d}`} /><b/></div>')
+    compare('<div><span title={null} class={undefined} /><b/></div>')
+    compare("<div><span id={String(x)} data-m={Math.max(1, 2)} data-o={Math.max(1, x)} /><b/></div>")
+  })
+  test('reactive position is unchanged', () => {
+    compare('function A(p) { return <div><span title={p.t} class={p.c} style={p.s} /><b/></div> }')
+  })
+  // #5182 review: a static setter that may start a live binding returns its
+  // disposer into the template's cleanup; one that never can stays a plain
+  // statement. Both backends must collect the same calls in the same order.
+  test('static setters that may bind are collected into the template cleanup', () => {
+    compare('function A() { const f = () => n(); return <div>{() => s() ? <p><i title={f} class={f} style={f} /><b/></p> : <b/>}</div> }')
+    compare('<div><input checked={f} value={g} /><input checked={a > b} /><b/></div>')
+    compare('<div><span style={f} /><span style={{ color: c }} /><span style={`w:${w}`} /><b/></div>')
+    compare('<div><i>{f}</i><i>a{f}b</i><i>{x.y}</i><i>{a + b}</i><i>{c ? "a" : "b"}</i><i>{[a, b]}</i><b/></div>')
+    compare('<ul><b/>{items}<i>{n}</i><b/></ul>')
+    compare('function A(r) { return <For each={rows} by={(x) => x.id}>{(x) => <li title={x.t}>{x.label}</li>}</For> }')
   })
 })
 
@@ -3460,4 +3495,108 @@ describe('JS syntax and optional native parity — await and yield stay values (
     test(`${name} — templatizeComponentChildren`, () => compareTplComponents(src))
     test(`${name} — knownSignals`, () => compareWithSignals(src, ['s', 'load']))
   }
+})
+
+describe('JS syntax and optional native parity — a rebound PURE_CALLS root is not the pure static call (#5244)', () => {
+  const REBOUND: Record<string, string> = {
+    'local parseInt': `const parseInt = (s) => () => s.length\nexport const D = () => <div><i title={parseInt('abc')} /></div>`,
+    'local Math object': `const Math = { max: (a, b) => () => a + b }\nexport const D = () => <div><i title={Math.max(1, 2)} /></div>`,
+    'imported JSON': `import JSON from './json'\nexport const D = () => <div><i title={JSON.stringify(1)} /></div>`,
+    'function declaration': `function parseFloat(s) { return () => s }\nexport const D = () => <div><i title={parseFloat('1')} /></div>`,
+    'class declaration': `class Date { static now() { return () => 1 } }\nexport const D = () => <div><i title={Date.now()} /></div>`,
+    parameter: `export const D = (isNaN) => <div><i title={isNaN(1)} /></div>`,
+    'rest parameter': `export const D = (...Array) => <div><i title={Array.of(1)} /></div>`,
+    'component prop': `const parseInt = (s) => () => s.length\nexport const D = () => <Comp x={parseInt('abc')} />`,
+    'optional call': `export const D = () => <div><i title={Math?.max(1, 2)} /></div>`,
+  }
+  const GLOBAL: Record<string, string> = {
+    'global parseInt': `export const D = () => <div><i title={parseInt('42')} /></div>`,
+    'global Math with member reads': `const m = Math.PI\nexport const D = () => <div><i title={Math.max(1, 2)} data-m={m} /></div>`,
+    'global JSON beside a member named JSON': `const o = { x: a.JSON }\nexport const D = () => <div><i title={JSON.stringify(1)} /></div>`,
+    'global String and Number beside their member reads (SSR)': `const c = String.fromCharCode(65)\nconst ok = Number.isFinite(n)\nexport const D = () => <div><i title={String(x)} data-n={Number(y)} data-c={c} data-ok={ok} /></div>`,
+  }
+  for (const [name, src] of Object.entries({ ...REBOUND, ...GLOBAL })) {
+    test(`${name} — client`, () => compare(src))
+    test(`${name} — ssr`, () => compareSsr(src))
+    test(`${name} — ssrTemplate`, () => compareSsrTemplate(src))
+    test(`${name} — templatizeComponentChildren`, () => compareTplComponents(src))
+  }
+
+  test('a rebound root is bound live; the global one is set once', () => {
+    expect(transformJSX_JS(REBOUND['local parseInt']!, 'test.tsx').code).toContain(
+      `renderEffect(() => { _setAttr(__e0, "title", parseInt('abc')) })`,
+    )
+    expect(transformJSX_JS(REBOUND['local Math object']!, 'test.tsx').code).toContain(
+      'renderEffect(() => { _setAttr(__e0, "title", Math.max(1, 2)) })',
+    )
+    expect(transformJSX_JS(GLOBAL['global parseInt']!, 'test.tsx').code).toMatch(
+      /^\s*_setAttr\(__e0, "title", parseInt\('42'\)\);?$/m,
+    )
+    expect(transformJSX_JS(GLOBAL['global Math with member reads']!, 'test.tsx').code).toMatch(
+      /^\s*_setAttr\(__e0, "title", Math\.max\(1, 2\)\);?$/m,
+    )
+  })
+})
+
+describe('#5244 review: JS whitespace and comments in the global scan agree across backends', () => {
+  // JS `\s` (what the tokenizer treats as whitespace) between a callee and `(`
+  // or `.`, or inside a member chain; the Rust scan must use the same set.
+  const SPACES: Record<string, string> = {
+    NBSP: '\u00A0',
+    VT: '\v',
+    FF: '\f',
+    BOM: '\uFEFF',
+    LS: '\u2028',
+    PS: '\u2029',
+  }
+  const WS: Record<string, string> = {}
+  for (const [label, ws] of Object.entries(SPACES)) {
+    WS[`${label} between callee and (`] = `export const D = () => <div><i title={parseInt${ws}('42')} /></div>`
+    WS[`${label} between callee and .`] = `export const D = () => <div><i title={Math${ws}.max(1, 2)} /></div>`
+    WS[`${label} inside a member chain`] = `export const D = () => <div><i title={Math.${ws}max${ws}(1, 2)} /></div>`
+  }
+  // A comment between the keyword and the name is still a declaration.
+  const COMMENTED: Record<string, string> = {
+    'function /* c */ name': `function /* c */ parseInt(s) { return () => s }\nexport const D = () => <div><i title={parseInt('abc')} /></div>`,
+    'function // c (newline) name': `function // c\nparseInt(s) { return () => s }\nexport const D = () => <div><i title={parseInt('abc')} /></div>`,
+    'function* /* c */ name': `function* /* c */ parseInt(s) { yield s }\nexport const D = () => <div><i title={parseInt('abc')} /></div>`,
+    'function /* a */ * /* b */ name': `function /* a */ * /* b */ parseInt(s) { yield s }\nexport const D = () => <div><i title={parseInt('abc')} /></div>`,
+    'class /* c */ name': `class /* c */ Math { static max() { return () => 1 } }\nexport const D = () => <div><i title={Math.max(1, 2)} /></div>`,
+    'import /* c */ name from': `import /* c */ Math from './m'\nexport const D = () => <div><i title={Math.max(1, 2)} /></div>`,
+    'const /* c */ name =': `const /* c */ Math = { max: () => () => 1 }\nexport const D = () => <div><i title={Math.max(1, 2)} /></div>`,
+  }
+  // A comment is one unit: backtracking must not split it and find the name
+  // inside (the scan also reads strings, so this source has no declaration).
+  const NOT_DECLARED: Record<string, string> = {
+    'block comment not split': `const s = 'function /* x */ y */ parseInt(1)'\nexport const D = () => <div><i title={parseInt('42')} data-s={s} /></div>`,
+    'line comment not split': `const s = 'function // parseInt(1)'\nexport const D = () => <div><i title={parseInt('42')} data-s={s} /></div>`,
+  }
+  // Long gaps (the inputs that were quadratic in the JS regex): both backends
+  // must reach the same verdict. Linearity itself is locked by counting in
+  // global-scan-linear.test.ts.
+  const LONG: Record<string, string> = {
+    '20,000 spaces before a declared name': `function${' '.repeat(20_000)}parseInt(s) { return () => s }\nexport const D = () => <div><i title={parseInt('abc')} /></div>`,
+    '40,000 empty comments before a declared name': `function ${'/**/'.repeat(40_000)}parseInt(s) { return () => s }\nexport const D = () => <div><i title={parseInt('abc')} /></div>`,
+    '16,000 unclosed function comments in a template': `const t = \`${'function /*'.repeat(16_000)}\`\nexport const D = () => <div><i title={parseInt('42')} data-t={t} /></div>`,
+  }
+  for (const [name, src] of Object.entries({ ...WS, ...COMMENTED, ...NOT_DECLARED, ...LONG })) {
+    test(`${name} — client`, () => compare(src))
+    test(`${name} — ssr`, () => compareSsr(src))
+    test(`${name} — ssrTemplate`, () => compareSsrTemplate(src))
+    test(`${name} — templatizeComponentChildren`, () => compareTplComponents(src))
+  }
+
+  test('JS whitespace keeps the global call static; a commented declaration binds live', () => {
+    for (const [label, ws] of Object.entries(SPACES)) {
+      const code = transformJSX_JS(WS[`${label} between callee and (`]!, 'test.tsx').code
+      expect(code, label).not.toContain('renderEffect')
+      expect(code, label).toContain(`_setAttr(__e0, "title", parseInt${ws}('42'))`)
+    }
+    for (const [name, src] of Object.entries(COMMENTED)) {
+      expect(transformJSX_JS(src, 'test.tsx').code, name).toContain('renderEffect(() => { _setAttr(__e0, "title", ')
+    }
+    for (const [name, src] of Object.entries(NOT_DECLARED)) {
+      expect(transformJSX_JS(src, 'test.tsx').code, name).toMatch(/^\s*_setAttr\(__e0, "title", parseInt\('42'\)\);?$/m)
+    }
+  })
 })

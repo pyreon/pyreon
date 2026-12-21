@@ -272,6 +272,17 @@ export default async function renderPath(path, options) {
   if (result.kind === "guardNotFound") {
     throw new Error("[Pyreon] " + path + " was not prerendered: a guard or route middleware threw notFound() and the app has no not-found page for it. Add a _404 page (or a notFoundComponent) above the guard to prerender one.")
   }
+  // An \`<ErrorBoundary>\` rendered its fallback because a child threw
+  // (#5185): the page answers 200 at runtime, but a prerendered file would
+  // ship the fallback as the page until the next build. The path fails, as
+  // the throw failed it before boundaries worked on the server.
+  // A \`NotFoundBoundary\` that caught a component's \`notFound()\` (the page
+  // answers 404 at runtime) is not prerendered either, like a guard's.
+  if (result.showedFallback) {
+    throw new Error(result.status === 404
+      ? "[Pyreon] " + path + " was not prerendered: a component threw notFound() and a NotFoundBoundary rendered its fallback (the page answers 404). Throw notFound() from the route's loader to prerender a not-found page."
+      : "[Pyreon] " + path + " was not prerendered: an <ErrorBoundary> rendered its fallback because a child threw while the page rendered (the error was logged above). Fix the error, or handle the failure in the route's loader.")
+  }
   // Route OG images: render the leaf route's \`og\` export to SVG with the
   // loader data THIS render already produced (loaders run once per path).
   // Rasterization happens in the outer plugin (Node + sharp).

@@ -163,7 +163,11 @@ export function computeWiring(res: NativeSourceResolution, used: ReadonlySet<str
     targetByModule.set(module, [])
   }
 
-  for (const s of res.swift) {
+  // A use-gated Swift dir compiles into its module's target only when the app names its capability, so an app that never
+  // uses `<WebView>` links no WebKit code (pyreon.native.swiftOptIn).
+  const usedSwift = (res.swiftOptIn ?? []).filter((s) => s.whenUses.some((name) => used.has(name)))
+  for (const s of [...res.swift, ...usedSwift]) {
+    if (!targetByModule.has(s.module)) targetByModule.set(s.module, [])
     const root = packageRootOf(s.dir)
     const isSpm = root ? existsSync(`${root}/Package.swift`) : false
     if (isSpm && root) {
@@ -171,7 +175,7 @@ export function computeWiring(res: NativeSourceResolution, used: ReadonlySet<str
         spmSeen.add(root)
         iosSpmPackages.push({ module: s.module, path: root })
       }
-    } else {
+    } else if (!targetByModule.get(s.module)!.includes(s.dir)) {
       targetByModule.get(s.module)!.push(s.dir)
     }
   }
@@ -249,7 +253,7 @@ export function usedIdentifiers(file: string, text: string, names: ReadonlySet<s
  * never a broken build), while a false negative would leave a used capability unwired.
  */
 export function usedOptInNames(res: NativeSourceResolution, appSource: string): Set<string> {
-  const names = new Set((res.kotlinOptIn ?? []).flatMap((k) => k.whenUses))
+  const names = new Set([...(res.kotlinOptIn ?? []), ...(res.swiftOptIn ?? [])].flatMap((k) => k.whenUses))
   const used = new Set<string>()
   if (names.size === 0) return used
   for (const file of sourceFiles(appSource)) {

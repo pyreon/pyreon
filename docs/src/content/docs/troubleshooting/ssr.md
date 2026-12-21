@@ -474,3 +474,15 @@ WebSockets are not subject to CORS, and the browser attaches the endpoint's cook
 (#4434). The styler's class caches were keyed `$rocketstyle` → `$rocketstate` (rocketstyle) and theme → `$element` bundle (elements), but a style callback may read any prop: the documented `cursor: pointer` gate reads `onClick` / `href`. Every instance with the same key got the class of the first instance resolved in the process, so an SSG build (one process, many pages) and a hydrating island resolved the same button to different classes, and hydration rewrote the class on an adopted node, which no removal check sees. **Rule: a cache in front of a user callback keys on what the callback actually READ, not on what the cache author expected it to read.** The miss resolves through a Proxy that records the props read (`get`, `in`, `getOwnPropertyDescriptor`); the entry stores their values (primitives by value, objects through a `WeakRef` so the cache holds no prop objects, functions by presence, absent as absent) and a hit compares them; a callback that enumerates its props is not cached. **Corollary: once a cache keys on reads, a shared helper on the read path that enumerates its input switches the cache off for everyone, silently.** `makeItResponsive`'s `({ theme = {}, ...props })` did exactly that for every ui-components base; correctness tests stayed green, only a resolve count showed it. Lock the hit rate with a counter test over real shipped components, not only the correctness. Reference: `packages/ui-system/styler/src/styled.tsx` (`ClassEntry`); locks `styler/src/__tests__/class-cache-prop-reads.test.tsx`, `ui/components/src/tests/warm-mount-class-cache.test.ts`, `ui/components/src/el-prop-read-class-cache.browser.test.tsx` and the `trackIslandClasses` check in the site e2e specs (`e2e/site-islands.ts`), all bisect-verified.
 
 ---
+
+### [FIXED, 2026-12] A component catch that only the browser runs (#5185).
+
+`<ErrorBoundary>` recovers through its reactive accessor (the child's throw sets its error signal, the accessor re-runs). A server render runs no effects, so `renderToString` rejected (the page answered 500) and the stream wrote `<!--pyreon-error-->` where the fallback belonged. Any component whose behaviour depends on an effect re-running needs an explicit server protocol (`ErrorBoundaryRender`), and the hydration side must agree with what the server then writes (`adoptServerFallback`).
+
+---
+
+### [FIXED, 2026-12] Async-scoped render state kept as a counter on the stream.
+
+`StreamCtx.suspenseDepth` (rethrow inside a late Suspense resolution) was incremented by a resolution running CONCURRENTLY with the shell, so a shell component that threw while any boundary resolved rethrew and errored the whole stream instead of writing its `<!--pyreon-error-->` marker. State that belongs to one async branch of the render lives in an `AsyncLocalStorage` (`_catchAls`), never on the shared stream object.
+
+---

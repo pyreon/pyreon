@@ -39,6 +39,11 @@ export { _selectWait } from './select-wait'
 export {
   applyAttrProp as _setAttr,
   applyClassProp as _setClass,
+  // Static-position twins: a FUNCTION value binds live, as on the h() path
+  // (#5182). Emitted where no enclosing binding would re-run the setter.
+  applyAttrStatic as _setAttrStatic,
+  applyClassStatic as _setClassStatic,
+  applyDangerousHtmlStatic as _setHtmlStatic,
   applyProp,
   applyProps,
   // The compiled `<div {...props}>` template path lowers to `_applyProps`; it

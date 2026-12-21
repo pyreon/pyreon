@@ -31,8 +31,13 @@ import { hydrateRoot, onHydrationMismatch } from '../index'
 import { bindPolymorphicText } from '../mount'
 import * as parked from '../parked-text'
 import { SETCHILD_EMPTY_CASES } from './_setchild-empty-cases'
+import { _dispose2, _dispose3, _dispose4, _disposeN } from '../dispose-helpers'
 
 const DEPS: Record<string, unknown> = {
+  _dispose2,
+  _dispose3,
+  _dispose4,
+  _disposeN,
   ...Object.fromEntries(Object.entries(dom).filter(([k]) => k.startsWith('_'))),
   ...Object.fromEntries(Object.entries(core).filter(([k]) => k.startsWith('_'))),
   bindPolymorphicText,

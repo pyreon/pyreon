@@ -118,6 +118,17 @@ export default { plugins: [pyreon({ compat: 'preact' })] }
 - **Partial class lifecycle.** `componentDidMount` / `componentDidUpdate` / `componentWillUnmount` / `shouldComponentUpdate` fire; `componentDidCatch` / `getDerivedStateFromError` / `getDerivedStateFromProps` / `getSnapshotBeforeUpdate` are not implemented — **class-based error boundaries do not catch**. Use function components + `onMount` / `onUnmount` from `@pyreon/core` for lifecycle, and an `ErrorBoundary` component for error handling.
 - **`version`** reports `10.0.0-pyreon` — code that gates on Preact 10 keeps working; code that asserts equality to a specific Preact version won't match.
 
+## Known limitation: a parent re-render mounts its children again
+
+When a component re-renders, the compat layer mounts its child components again instead of updating them in place. In `@pyreon/preact-compat` the child is a new instance: its `useState` / `useReducer` / `useRef` start over, its `useEffect([])` runs again, and its DOM is rebuilt. Preact keeps the child and updates it.
+
+What works today:
+
+- Keep state that must survive in a store, or in a signal created outside the component, and read it from the child, or lift it into the parent and pass it down.
+- Drive the update through signals so the parent does not re-render: read a `@pyreon/reactivity` signal in a function child, `{() => count()}`, and only that part of the DOM updates.
+
+Real reconciliation, which updates children in place, is planned.
+
 ## Documentation
 
 Full docs: [pyreon.dev/docs/preact-compat](https://pyreon.dev/docs/preact-compat) (or `docs/src/content/docs/preact-compat.md` in this repo).

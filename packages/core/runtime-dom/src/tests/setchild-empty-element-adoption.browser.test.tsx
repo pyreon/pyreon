@@ -11,7 +11,7 @@
  */
 import { _fuse, For, Fragment, h } from '@pyreon/core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { _applyProps, _dispose2, _mountChild, _ref, _setChild, _tpl, hydrateRoot, mount, onHydrationMismatch } from '../index'
+import { _applyProps, _dispose2, _dispose3, _mountChild, _ref, _setChild, _tpl, hydrateRoot, mount, onHydrationMismatch } from '../index'
 import { SETCHILD_EMPTY_CASES, type SetChildEmptyCase } from './_setchild-empty-cases'
 
 const SCOPE = {
@@ -38,7 +38,7 @@ const SCOPE = {
   ],
 }
 
-const DEPS = { _applyProps, _dispose2, _fuse, _mountChild, _ref, _setChild, _tpl, For, Fragment, h, ...SCOPE }
+const DEPS = { _applyProps, _dispose2, _dispose3, _fuse, _mountChild, _ref, _setChild, _tpl, For, Fragment, h, ...SCOPE }
 
 function compiledApp(code: string): () => unknown {
   return new Function(...Object.keys(DEPS), `${code}\nreturn App`)(...Object.values(DEPS)) as () => unknown
@@ -110,7 +110,8 @@ describe('an empty `_setChild` element adopts the server structure in Chromium (
 
   it('server structure the client leaves empty is swept and reported', () => {
     const c = SETCHILD_EMPTY_CASES[0] as SetChildEmptyCase
-    const empty = c.compiled.replace('  _setChild(__e0, vNode);\n', '')
+    const empty = c.compiled.replace('  const __d0 = _setChild(__e0, vNode);\n  return __d0;', '  return null;')
+    expect(empty).not.toBe(c.compiled)
     const r = hydrate(c, c.server, empty)
     expect(r.html).toBe('<div><span></span></div>')
     expect(r.replaced).toEqual(['b'])

@@ -70,7 +70,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "oxlint .",
     "bench:react-query": "NODE_ENV=production bun bench/query-bench.ts",
-    "bench:rivals": "NODE_ENV=production bun bench/query-rivals.ts"
+    "bench:rivals": "bun ../../../scripts/bench/folded.ts bench/query-rivals.ts"
   },
   "peerDependencies": {
     "@pyreon/core": "workspace:^",
@@ -106,12 +106,16 @@
     "@pyreon/vitest-config": "workspace:*",
     "@pyreon/zero": "workspace:*",
     "@tanstack/react-query": "5.108.6",
+    "@tanstack/solid-query": "5.108.9",
+    "@tanstack/vue-query": "5.108.9",
     "@vitest/browser-playwright": "^5.1.0",
     "graphql": "17.1.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "rxjs": "^7.8.2",
-    "swr": "2.5.1"
+    "solid-js": "^1.9.19",
+    "swr": "2.5.1",
+    "vue": "^3.5.45"
   },
   "engines": {
     "node": ">=22"

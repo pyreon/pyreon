@@ -233,16 +233,37 @@ export function startClient(options: StartClientOptions): () => void {
   // Build app tree
   const app = h(RouterProvider, { router }, h(App, null))
 
-  // Hydrate if container has SSR content, mount fresh otherwise
-  if (el.childNodes.length > 0) {
-    // A server-rendered app: a client guard's `notFound()` loads the URL as a
-    // document so the server renders its not-found page (#5114). Set before
-    // the initial navigation starts (the next microtask).
-    ;(router as { _serverRendered?: boolean })._serverRendered = true
-    return hydrateRoot(el, app)
-  }
+  // Mount fresh when the container has no server markup.
+  if (el.childNodes.length === 0) return mount(app, el as HTMLElement)
 
-  return mount(app, el as HTMLElement)
+  // A server-rendered app: a client guard's `notFound()` loads the URL as a
+  // document so the server renders its not-found page (#5114). Set before
+  // the initial navigation starts (the next microtask).
+  ;(router as { _serverRendered?: boolean })._serverRendered = true
+
+  // Hydrate once the route's components are loaded and the initial
+  // navigation's guards have decided, as `@pyreon/zero`'s client does: a lazy
+  // route's first render is otherwise its loading state, and a guarded route
+  // shows nothing while the initial gate is set, so hydrating earlier would
+  // throw the server's DOM away and build the page again (#5262). Meanwhile
+  // the server's markup stays on screen, untouched, and none of the route's
+  // components run, so a guard that refuses or redirects in the browser never
+  // runs the refused page. A failure to load hydrates anyway, as before.
+  let dispose: (() => void) | null = null
+  let disposed = false
+  const hydrate = (): void => {
+    if (!disposed) dispose = hydrateRoot(el, app)
+  }
+  router.preloadComponents(window.location.pathname + window.location.search).then(hydrate, hydrate)
+
+  return () => {
+    if (disposed) return
+    disposed = true
+    // Before hydration nothing owns the server's markup yet: take it away, as
+    // disposing a hydrated (or mounted) app does.
+    if (dispose) dispose()
+    else el.textContent = ''
+  }
 }
 
 // ─── Island hydration ────────────────────────────────────────────────────────

@@ -31,7 +31,8 @@
 //     (`plugin.ts`), which every hook here reads through.
 //
 // What does not lower is NAMED, never emitted verbatim: an `api` that is not an absolute literal URL (native has no
-// origin to resolve `/api/todos` against), a custom `fetcher`, every other generated hook (`useSearch`, `useForm`,
+// origin to resolve `/api/todos` against), a custom `fetcher`, the web-only options (`updateMethod`, `mapError`,
+// `unwrapList`, `keyScope`), every other generated hook (`useSearch`, `useForm`,
 // `useTable`, …) and every `useList` option but a literal `staleTime`.
 
 import { pathPartEnd, pathPartStart } from '@pyreon/http'
@@ -149,12 +150,20 @@ const ABSOLUTE = /^https?:\/\/[^/]/i
 /** A path token the web's `applyPathParams` would try to fill (`:tenant`, `\:`) in the PATH part — it throws for a list URL holding one. */
 const PATH_TOKEN = /\\:|:[A-Za-z_]/
 
+/**
+ * `defineFeature` options the native requests do not apply: three are JS
+ * functions, and `updateMethod` is not lowered yet. A feature that sets one is
+ * refused by name rather than lowered with the web's request shape changed.
+ */
+const WEB_ONLY_OPTIONS = new Set(['updateMethod', 'mapError', 'unwrapList', 'keyScope'])
+
 /** The `api` / `fetcher` facts of one `defineFeature({ … })` config. */
 function readCrudConfig(binding: string, config: AnyNode): CrudFeature {
   let featureName: string | undefined
   let apiNode: AnyNode | undefined
   let hasApi = false
   let fetcher = false
+  const webOnly: string[] = []
   for (const prop of (config.properties as AnyNode[] | undefined) ?? []) {
     if (prop?.type !== 'Property' && prop?.type !== 'ObjectProperty') continue
     const key = staticPropKey(prop)
@@ -164,12 +173,18 @@ function readCrudConfig(binding: string, config: AnyNode): CrudFeature {
       hasApi = true
       apiNode = value
     } else if (key === 'fetcher') fetcher = true
+    else if (key !== undefined && WEB_ONLY_OPTIONS.has(key)) webOnly.push(key)
   }
   const fix = `Write the absolute URL literally: \`defineFeature({ …, api: 'https://api.example.com/${featureName ?? 'items'}' })\`.`
   const refuse = (why: string): CrudFeature => ({ featureName, api: undefined, refusal: why })
   if (fetcher) {
     return refuse(
       `\`${binding}\` passes a custom \`fetcher\`, which is a JS function the native request cannot call — remove it (the native request is sent by the platform HTTP client) or keep this hook web-only.`,
+    )
+  }
+  if (webOnly.length > 0) {
+    return refuse(
+      `\`${binding}\` sets ${webOnly.map((k) => `\`${k}\``).join(', ')}, which the native requests do not apply yet — remove ${webOnly.length > 1 ? 'them' : 'it'} or keep this feature's hooks web-only.`,
     )
   }
   if (!hasApi) return refuse(`\`${binding}\` declares no \`api\`, so there is no URL to request. ${fix}`)

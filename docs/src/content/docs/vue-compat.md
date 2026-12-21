@@ -94,6 +94,17 @@ createApp(Counter).mount('#app')
 | Plugins / directives       | `app.use()`, `v-model`, `v-if`, etc.     | `app.use(plugin)` calls `plugin.install(app)`; the app has only `mount`, `use` and `provide`, so a plugin that needs `app.component`, `app.directive` or `app.config` fails. Directives are not supported |
 | Lifecycle timing           | `beforeMount` vs `mounted` distinction   | No distinction -- both map to `onMount`                       |
 
+## Known limitation: a parent re-render mounts its children again
+
+When a component re-renders, the compat layer mounts its child components again instead of updating them in place. In `@pyreon/vue-compat` the child is a new instance: its `ref` / `reactive` state created in `setup()` starts over and its DOM is rebuilt. Vue keeps the child and updates it.
+
+What works today:
+
+- Keep state that must survive in a store, or in a signal created outside the component, and read it from the child, or lift it into the parent and pass it down.
+- Drive the update through signals so the parent does not re-render: read a `@pyreon/reactivity` signal in a function child, `{() => count()}`, and only that part of the DOM updates.
+
+Real reconciliation, which updates children in place, is planned.
+
 ## API Reference
 
 ### Refs
@@ -662,7 +673,7 @@ state.user.name = 'Bob' // logs: "Name changed: Alice -> Bob"
 
 When `immediate: true`, the callback fires synchronously with the current value before any changes occur. The `oldValue` is `undefined` on the first call.
 
-**Flush timing.** As in Vue, the callback runs after the current tick, once, however many times the source changed: `c.value = 1; c.value = 2; c.value = 3` calls it once with `(3, 0)`, and a value that ends where it started calls nothing. Pass `flush: 'sync'` to be called on every change. A write the callback makes to its own source does not call it again.
+**Flush timing.** As in Vue, the callback runs after the current tick, once, however many times the source changed: `c.value = 1; c.value = 2; c.value = 3` calls it once with `(3, 0)`, and a value that ends where it started calls nothing. Pass `flush: 'sync'` to be called on every change. A write the callback makes to its own source does not call it again. With every `flush`, only the source is tracked: a value the callback reads does not call it again.
 
 ```tsx
 const count = ref(5)
@@ -1110,7 +1121,7 @@ type SetupContext = {
 
 Defines a component. Accepts either an options object with a `setup` function, or a plain function component.
 
-**`props` declares names only.** The keys of `props` decide which passed props are declared and which fall through to `ctx.attrs` (as Vue's `attrs` excludes declared props). Nothing else in a Vue props definition is applied: no `default` values, no `required` check, no `type` or `validator` checks. Give defaults in `setup` (`props.size ?? 'md'`) and type props with the generic (`defineComponent<UserCardProps>(…)`). Without `props`, `ctx.attrs` holds every passed prop.
+**The `props` option** works as in Vue. It takes an array of names (`props: ['title']`) or an object whose values are a type (`String`, `Number`, `Boolean`, `Array`, `Object`, `Function`, `Symbol`, `BigInt`, a class, an array of these, or `null` for any) or a declaration `{ type, required, default, validator }`. Declared names are left out of `ctx.attrs`. A `default` applies when the prop is absent or `undefined`. A function default is a factory: it is called once per component instance with the raw props, unless `type` is `Function`, and the component's re-renders get the same object back. A `Boolean` prop is `false` when absent (and it has no default), and `true` when passed `''` or its own hyphenated name (`disabled="disabled"`, `ariaHidden="aria-hidden"`), unless `String` comes before `Boolean` in its type list. A `Boolean` prop passed `undefined` explicitly takes its default, or stays `undefined` without one, as in Vue. One known gap: a parent re-render rebuilds its child components, so a child's default factory runs again then, just as the child's `ref`s start over (#5249). A prop with a default stays reactive: when the parent later passes a value, `props.x` returns it. In development, a missing `required` prop, a value of the wrong `type` and a `validator` that returns `false` each log a `[Pyreon]` warning. The checks run when the component is set up, not on later updates. Type props for TypeScript with the generic (`defineComponent<UserCardProps>(…)`). Without `props`, `ctx.attrs` holds every passed prop.
 
 **Options object with named component:**
 

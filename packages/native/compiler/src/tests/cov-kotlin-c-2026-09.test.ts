@@ -708,8 +708,8 @@ export function List() {
   const sel = signal<Item | undefined>(undefined)
   return (
     <Stack>
-      {items().find((x) => x.id === 1) ? <Text>{items().find((x) => x.id === 1)!.name}</Text> : null}
-      {items().find((x) => x.id === 2) && <Text>{items().find((x) => x.id === 2)!.name}</Text>}
+      {items().find((x) => x.id === 1) ? <Text>{items().find((x) => x.id === 1).name}</Text> : null}
+      {items().find((x) => x.id === 2) && <Text>{items().find((x) => x.id === 2).name}</Text>}
       {sel() ? <Button onPress={() => { const sel = 3; console.log(sel) }}>{sel().name}</Button> : <Text>none</Text>}
       {sel() && <Button onPress={() => { const sel = 3; console.log(sel) }}>{sel().name}</Button>}
     </Stack>
@@ -719,6 +719,19 @@ export function List() {
 
   it('a re-evaluated call subject (items().find(…)) is named once per distinct subject', () => {
     expect(w.filter((x) => x.includes('is tested for presence and then read again'))).toHaveLength(2)
+  })
+
+  it('a re-read the source asserts (`items().find(…)!.name`) is evaluated again, as on the web, and not named', () => {
+    const asserted = kt(`
+import { signal } from '@pyreon/reactivity'
+import { Text } from '@pyreon/primitives'
+type Item = { id: number; name: string }
+export function One() {
+  const items = signal<Item[]>([])
+  return items().find((x) => x.id === 1) ? <Text>{items().find((x) => x.id === 1)!.name}</Text> : null
+}`)
+    expect(asserted.warnings.filter((x) => x.includes('is tested for presence and then read again'))).toEqual([])
+    expect(asserted.code).toContain('!!.name')
   })
 
   it('a branch that shadows the subject cannot be rewritten — named once, deduplicated across both forms', () => {

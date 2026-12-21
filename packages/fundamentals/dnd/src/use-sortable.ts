@@ -7,8 +7,8 @@ import {
   extractClosestEdge,
 } from '@atlaskit/pragmatic-drag-and-drop-hitbox/closest-edge'
 import { announce } from '@pyreon/a11y'
-import { batch, createSelector, isServer, onCleanup, signal } from '@pyreon/reactivity'
-import type { DropEdge, UseSortableOptions, UseSortableResult } from './types'
+import { batch, createSelector, effect, isServer, onCleanup, signal } from '@pyreon/reactivity'
+import type { DropEdge, SortableMessages, UseSortableOptions, UseSortableResult } from './types'
 
 const SORT_KEY = '__pyreon_sortable_key'
 const SORT_ID = '__pyreon_sortable_id'
@@ -29,11 +29,44 @@ let _sortableCounter = 0
 // child, so every clear fell back to the per-node walk). Cleanup contract:
 // each sortable removes its OWN node by identity; the host is removed when its
 // last node goes (refcount = host.childElementCount).
-const INSTRUCTIONS =
-  'To reorder, press Space or Enter to pick up an item, use the arrow keys to move it, then Space or Enter to drop it, or Escape to cancel. Alt plus an arrow key moves an item directly.'
+/**
+ * `useSortable`'s English screen-reader text, the default for each `messages`
+ * key. The freeze is marked pure so a bundle that imports only `useDraggable`
+ * (or anything but `useSortable`) drops this object and its strings.
+ */
+export const defaultSortableMessages: Readonly<SortableMessages> = /* @__PURE__ */ Object.freeze<SortableMessages>({
+  roleDescription: 'sortable item',
+  instructions:
+    'To reorder, press Space or Enter to pick up an item, use the arrow keys to move it, then Space or Enter to drop it, or Escape to cancel. Alt plus an arrow key moves an item directly.',
+  pickedUp: ({ label, position, total, via }) =>
+    via === 'keyboard'
+      ? `Picked up ${label}. Current position ${position} of ${total}. Use the arrow keys to move, Space or Enter to drop, Escape to cancel.`
+      : `Picked up ${label}`,
+  moved: ({ label, position, total }) => `Moved ${label} to position ${position} of ${total}`,
+  dropped: ({ label, position, total, crossList }) =>
+    `Dropped ${label} at position ${position} of ${total}${crossList ? ' in the receiving list' : ''}`,
+  cancelled: ({ label, position, total }) =>
+    `Reorder cancelled. ${label} returned to position ${position} of ${total}`,
+})
+
+/**
+ * Write a text option to `write`: once for a string, and from an effect for
+ * an accessor, so a reactive locale updates it. Returns the effect's stop.
+ */
+function bindText(value: string | (() => string), write: (text: string) => void): () => void {
+  if (typeof value === 'string') {
+    write(value)
+
+    return () => {}
+  }
+  const e = effect(() => write(value()))
+
+  return () => e.dispose()
+}
+
 let _instructionsHost: HTMLElement | null = null
 
-function mountInstructions(id: string): () => void {
+function mountInstructions(id: string, text: string | (() => string)): () => void {
   /* v8 ignore next — callers run client-side only (containerRef is a DOM ref) */
   if (isServer) return () => {}
   if (!_instructionsHost || !_instructionsHost.isConnected) {
@@ -46,9 +79,13 @@ function mountInstructions(id: string): () => void {
   const node = document.createElement('div')
   node.id = id
   node.setAttribute('data-pyreon-sortable-instructions', '')
-  node.textContent = INSTRUCTIONS
+  const unbind = bindText(text, (t) => {
+    node.textContent = t
+  })
   host.appendChild(node)
+
   return () => {
+    unbind()
     node.remove()
     if (host.childElementCount === 0) {
       host.remove()
@@ -153,6 +190,10 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
     return typeof d === 'function' ? d() : !!d
   }
 
+  /** A `messages` key at use time; a missing or `undefined` key is the English default. */
+  const message = <K extends keyof SortableMessages>(key: K): SortableMessages[K] =>
+    options.messages?.[key] ?? defaultSortableMessages[key]
+
   /** Resolve the announcement label for an item: `label(item)` else the key. */
   function labelOf(item: T | undefined, key: string | number): string {
     if (item !== undefined && options.label) return options.label(item)
@@ -219,7 +260,14 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
     reordered.splice(insertAt, 0, moved)
     options.onReorder(reordered)
     // Screen-reader announcement — position is 1-based for humans.
-    announce(`Dropped ${labelOf(moved, dragId)} at position ${insertAt + 1} of ${reordered.length}`)
+    announce(
+      message('dropped')({
+        label: labelOf(moved, dragId),
+        position: insertAt + 1,
+        total: reordered.length,
+        crossList: false,
+      }),
+    )
   }
 
   /** Announce a cross-list receive on THIS (destination) sortable. */
@@ -229,9 +277,7 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
     // max() keeps the count honest if the commit is deferred.
     const count = Math.max(options.items().length, insertAt + 1)
     const key = options.by(item)
-    announce(
-      `Dropped ${labelOf(item, key)} at position ${insertAt + 1} of ${count} in the receiving list`,
-    )
+    announce(message('dropped')({ label: labelOf(item, key), position: insertAt + 1, total: count, crossList: true }))
   }
 
   /** Returns true when `source` belongs to this sortable or to a sibling
@@ -260,7 +306,7 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
     // an item and hear how to reorder it). Lives in a shared host OUTSIDE
     // the container (see mountInstructions), removed with the container
     // registration.
-    containerCleanups.push(mountInstructions(instructionsId))
+    containerCleanups.push(mountInstructions(instructionsId, message('instructions')))
 
     // A non-list container gets `role="list"` so its `listitem` children are
     // valid; a <ul>/<ol> (implicit list) or a consumer-set role is left alone.
@@ -382,9 +428,7 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
           const from = indexOf(picked.key)
           const to = isUp ? from - 1 : from + 1
           if (moveTo(picked.key, to)) {
-            announce(
-              `Moved ${labelFor(picked.key)} to position ${to + 1} of ${options.items().length}`,
-            )
+            announce(message('moved')({ label: labelFor(picked.key), position: to + 1, total: options.items().length }))
           }
           return
         }
@@ -393,7 +437,12 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
           const key = picked.key
           endPickup()
           announce(
-            `Dropped ${labelFor(key)} at position ${indexOf(key) + 1} of ${options.items().length}`,
+            message('dropped')({
+              label: labelFor(key),
+              position: indexOf(key) + 1,
+              total: options.items().length,
+              crossList: false,
+            }),
           )
           return
         }
@@ -402,9 +451,7 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
           const { key, origin } = picked
           moveTo(key, origin)
           endPickup()
-          announce(
-            `Reorder cancelled. ${labelFor(key)} returned to position ${origin + 1} of ${options.items().length}`,
-          )
+          announce(message('cancelled')({ label: labelFor(key), position: origin + 1, total: options.items().length }))
         }
         return
       }
@@ -429,7 +476,12 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
         // Real key type (number keys stay numbers) so isActive(key) matches.
         activeId.set(options.by(options.items()[origin] as T))
         announce(
-          `Picked up ${labelFor(focusedKey)}. Current position ${origin + 1} of ${options.items().length}. Use the arrow keys to move, Space or Enter to drop, Escape to cancel.`,
+          message('pickedUp')({
+            label: labelFor(focusedKey),
+            position: origin + 1,
+            total: options.items().length,
+            via: 'keyboard',
+          }),
         )
         return
       }
@@ -440,7 +492,7 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
       const to = isUp ? from - 1 : from + 1
       if (moveTo(focusedKey, to)) {
         // Screen-reader announcement for the keyboard path (1-based).
-        announce(`Moved ${labelFor(focusedKey)} to position ${to + 1} of ${options.items().length}`)
+        announce(message('moved')({ label: labelFor(focusedKey), position: to + 1, total: options.items().length }))
       }
     }
 
@@ -541,7 +593,7 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
     if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '0')
     // A consumer-supplied role (option, row, treeitem, …) wins.
     if (!el.hasAttribute('role')) el.setAttribute('role', 'listitem')
-    el.setAttribute('aria-roledescription', 'sortable item')
+    const unbindRole = bindText(message('roleDescription'), (t) => el.setAttribute('aria-roledescription', t))
     // Link the container's visually-hidden keyboard instructions so a
     // screen-reader user focusing the item hears how to reorder it.
     // A consumer-supplied aria-describedby wins.
@@ -553,6 +605,7 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
     const handle = itemHandles.get(key)
 
     const cleanup = combine(
+      unbindRole,
       draggable({
         element: el,
         // Per-item drag handle (pdnd dragHandle) — drag initiation is
@@ -575,7 +628,14 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
         },
         onDragStart: () => {
           activeId.set(key)
-          announce(`Picked up ${labelFor(key)}`)
+          announce(
+            message('pickedUp')({
+              label: labelFor(key),
+              position: options.items().findIndex((i) => options.by(i) === key) + 1,
+              total: options.items().length,
+              via: 'pointer',
+            }),
+          )
         },
         onDrop: () => {
           queueMicrotask(() => {

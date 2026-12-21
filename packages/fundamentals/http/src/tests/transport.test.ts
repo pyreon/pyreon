@@ -7,6 +7,7 @@
  * with no coverage.
  */
 
+import { runInNewContext } from 'node:vm'
 import { describe, expect, it, vi } from 'vitest'
 import { createHttp } from '../client'
 import { AbortError, NetworkError } from '../errors'
@@ -70,6 +71,40 @@ describe('createFetchTransport', () => {
     expect(error).toBeInstanceOf(NetworkError)
     expect((error as NetworkError).cause).toBeInstanceOf(TypeError)
     expect((error as NetworkError).message).toContain('https://api.test/x')
+  })
+
+  it('passes a fetch implementation’s error that carries a `status` through unchanged (#5195)', async () => {
+    // A fetcher that read a 409 and threw its own typed error had a response:
+    // it is not a transport failure, and must not be relabelled as one.
+    class Conflict extends Error {
+      readonly status = 409
+      readonly code = 'name_taken'
+    }
+    const thrown = new Conflict('name_taken')
+    const impl = vi.fn(async () => {
+      throw thrown
+    })
+    const error = await createFetchTransport(impl as unknown as typeof fetch)(request()).catch(
+      (e: unknown) => e,
+    )
+
+    expect(error).toBe(thrown)
+    expect(error).not.toBeInstanceOf(NetworkError)
+  })
+
+  it.each([
+    ['node-fetch FetchError', Object.assign(new Error('request failed, reason: ECONNRESET'), { name: 'FetchError', type: 'system' })],
+    ['a fetcher’s own timeout', new DOMException('The operation timed out.', 'TimeoutError')],
+    ['a plain Error', new Error('Network connection lost.')],
+    ['a non-Error value', 'nope'],
+    ['a TypeError from another realm', runInNewContext("new TypeError('Failed to fetch')")],
+  ])('any other rejection is a NetworkError with the original as cause: %s', async (_label, thrown) => {
+    const error = await createFetchTransport((async () => {
+      throw thrown
+    }) as unknown as typeof fetch)(request()).catch((e: unknown) => e)
+
+    expect(error).toBeInstanceOf(NetworkError)
+    expect((error as NetworkError).cause).toBe(thrown)
   })
 
   it('maps a DOMException abort to AbortError, keeping it out of NetworkError', async () => {

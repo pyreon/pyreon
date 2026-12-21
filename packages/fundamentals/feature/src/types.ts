@@ -52,8 +52,57 @@ export interface FeatureConfig<TValues extends Record<string, unknown>> {
   api: string
   /** Default initial values for create forms. If not provided, auto-generated from schema field types. */
   initialValues?: Partial<TValues>
-  /** Custom fetch function. Defaults to global fetch. */
+  /**
+   * Custom fetch function. Defaults to global fetch. An error it throws
+   * reaches the caller unchanged and is never retried, unless it is a
+   * transport failure (`@pyreon/http`'s `isTransportFailure`: a `TypeError`,
+   * a Node network code, `Error('Failed to fetch')`, …), which becomes a
+   * `NetworkError` with the original as `cause`. To turn error bodies into
+   * app errors, prefer returning the response and using `mapError`.
+   */
   fetcher?: typeof fetch
+  /**
+   * The method `useUpdate()` and an edit-mode `useForm()` submit send to
+   * `<api>/<id>`. Default `'PUT'`.
+   */
+  updateMethod?: 'PUT' | 'PATCH'
+  /**
+   * Builds the error a non-2xx answer throws, from the status and the parsed
+   * body (`undefined` when the body is empty or not JSON). Without it the error
+   * is `Error(body.message ?? '<METHOD> <url> failed: <status>')` with `status`,
+   * plus `errors` when the body has them.
+   *
+   * @example
+   * mapError: ({ status, body }) => new ApiError(status, (body as ApiBody)?.error?.code)
+   */
+  mapError?: (response: FeatureErrorResponse) => Error
+  /**
+   * Reads the records out of a list answer that is not a bare array, for
+   * `useList()` and `useSearch()`: `(body) => (body as { items: Item[] }).items`.
+   */
+  unwrapList?: (body: unknown) => TValues[]
+  /**
+   * Put in front of every query key the feature reads, writes or invalidates:
+   * `[...keyScope, name, …]` (`@pyreon/http`'s client and endpoints call their
+   * key namespace `keyScope` too). An accessor is read each time a key is built, so a
+   * reactive part (the current tenant) re-keys the feature's queries. It is not
+   * sent to the server: add request headers or parameters through `fetcher`.
+   * Every write (`useCreate()`, `useUpdate()`, `useDelete()`, a `useForm()`
+   * submit) resolves its keys when it starts, so a rollback or invalidation
+   * after the scope changed still touches the scope it wrote.
+   */
+  keyScope?: QueryKey | (() => QueryKey)
+}
+
+/** What `FeatureConfig.mapError` receives for a non-2xx answer. */
+export interface FeatureErrorResponse {
+  readonly status: number
+  /** The parsed JSON body, or `undefined` when it is empty or not JSON. */
+  readonly body: unknown
+  readonly method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+  /** The request URL as the default message writes it (path and query). */
+  readonly url: string
+  readonly headers: Headers
 }
 
 /**
