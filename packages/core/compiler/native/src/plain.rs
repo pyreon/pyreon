@@ -346,8 +346,13 @@ struct P<'a> {
     kept: FxHashMap<u32, String>,
     /// Props patterns found unsafe during this pass (mirror of JS `found`).
     found: FxHashMap<u32, String>,
-    /// While a props default is rendered: the names it reads from outside itself.
-    default_sink: Option<(Vec<DefaultRead>, usize)>,
+    /// While a props default is rendered: the names it reads from outside
+    /// itself, and the names not yet initialized where JS evaluates it.
+    default_sink: Option<DefaultSink>,
+    /// Open functions that are not immediately invoked (mirror of JS `lazy`).
+    lazy: u32,
+    /// The parameters' start of the callee being walked (an IIFE; mirror of JS `iife`).
+    iife: Option<u32>,
     /// The `...rest` local of each replaced props pattern: (scope index, name) → owner.
     rest_owners: FxHashMap<(usize, String), u32>,
 }
@@ -458,7 +463,15 @@ impl<'a> P<'a> {
     /// Rewrite a READ of a tracked binding at an identifier (span given).
     /// Mirror of JS `noteDefaultRead`.
     fn note_default_read(&mut self, name: &str) {
-        let Some(depth) = self.default_sink.as_ref().map(|(_, d)| *d) else { return };
+        let Some(sink) = self.default_sink.as_ref() else { return };
+        let depth = sink.depth;
+        // A read of a later parameter, or of the pattern's own or a later key
+        // or rest, outside a function that is not immediately invoked: a TDZ
+        // error in JS, so the pattern is kept (mirror of JS).
+        if sink.lazy == self.lazy && sink.tdz.contains(name) {
+            let owner = sink.owner;
+            self.keep_props_local(owner, &format!("`{name}` is read before it is initialized"), "Declare it before that default");
+        }
         let index = self.scope_index_of(name);
         if !index.map_or(true, |i| i < depth) {
             return;
@@ -473,7 +486,7 @@ impl<'a> P<'a> {
             }
             _ => vec![DefaultRead { name: name.to_string(), index }],
         };
-        if let Some((reads, _)) = self.default_sink.as_mut() {
+        if let Some(DefaultSink { reads, .. }) = self.default_sink.as_mut() {
             for r in found {
                 if !reads.iter().any(|x| x.name == r.name && x.index == r.index) {
                     reads.push(r);
@@ -806,7 +819,38 @@ impl<'a, 'q> Visit<'a> for DeclaresName<'q> {
                 }
             }
         }
+        // A parameter binds it too (a bodyless declaration binds nothing).
+        if matches!(it.r#type, FunctionType::FunctionDeclaration | FunctionType::FunctionExpression)
+            && params_bind(&it.params, self.name)
+        {
+            self.found = true;
+            return;
+        }
         walk::walk_function(self, it, flags);
+    }
+    fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+        if self.found {
+            return;
+        }
+        if params_bind(&it.params, self.name) {
+            self.found = true;
+            return;
+        }
+        walk::walk_arrow_function_expression(self, it);
+    }
+    fn visit_catch_clause(&mut self, it: &CatchClause<'a>) {
+        if self.found {
+            return;
+        }
+        if let Some(p) = &it.param {
+            let mut names = FxHashSet::default();
+            collect_pattern_names(&p.pattern, &mut names);
+            if names.contains(self.name) {
+                self.found = true;
+                return;
+            }
+        }
+        walk::walk_catch_clause(self, it);
     }
     fn visit_class(&mut self, it: &Class<'a>) {
         if self.found {
@@ -822,6 +866,17 @@ impl<'a, 'q> Visit<'a> for DeclaresName<'q> {
         }
         walk::walk_class(self, it);
     }
+}
+
+fn params_bind(params: &FormalParameters, name: &str) -> bool {
+    let mut names = FxHashSet::default();
+    for p in &params.items {
+        collect_pattern_names(&p.pattern, &mut names);
+    }
+    if let Some(rest) = &params.rest {
+        collect_pattern_names(&rest.rest.argument, &mut names);
+    }
+    names.contains(name)
 }
 
 fn declares_name_deep_block(body: &FunctionBody, name: &str) -> bool {
@@ -954,6 +1009,15 @@ impl<'a, 'q, 'p> Visit<'a> for ReactiveMention<'q, 'p> {
 struct DefaultRead {
     name: String,
     index: Option<usize>,
+}
+
+/// Mirror of the JS `defaultSink` record.
+struct DefaultSink {
+    reads: Vec<DefaultRead>,
+    depth: usize,
+    tdz: FxHashSet<String>,
+    lazy: u32,
+    owner: u32,
 }
 
 /// The warning for a props pattern kept as written (mirror of JS `keptMessage`).
@@ -1112,7 +1176,15 @@ impl<'a> P<'a> {
         let keys: Vec<String> = shape.top_keys.iter().map(|k| format!("'{k}'")).collect();
         format!("{}({props_var}, [{}])[1]", self.split_props_name, keys.join(", "))
     }
-    fn declare_props_shape(&mut self, shape: &PropsShape, props_var: &str, pat: &ObjectPattern<'a>, owner: u32) {
+    /// `tdz`: the pattern's names and the later parameters' (mirror of JS).
+    fn declare_props_shape(
+        &mut self,
+        shape: &PropsShape,
+        props_var: &str,
+        pat: &ObjectPattern<'a>,
+        owner: u32,
+        mut tdz: FxHashSet<String>,
+    ) {
         let mut defaults = Vec::new();
         collect_props_defaults(pat, &mut defaults);
         let mut defaults = defaults.into_iter();
@@ -1132,9 +1204,10 @@ impl<'a> P<'a> {
             );
             if default_text.is_some() {
                 if let Some(expr) = defaults.next() {
-                    defaulted.push((local.clone(), expr));
+                    defaulted.push((local.clone(), expr, tdz.clone()));
                 }
             }
+            tdz.remove(local);
         }
         if let Some(rest) = &shape.rest {
             self.declare_binding(rest, Bind::Shadow);
@@ -1143,10 +1216,11 @@ impl<'a> P<'a> {
         // A default's reads are rewritten (law 1), with every prop of the
         // pattern in scope; it is re-emitted at each read site, so it is
         // rewritten on a scratch copy (mirror of JS `rewrittenText`).
-        for (local, expr) in defaulted {
-            let saved = self.default_sink.replace((Vec::new(), self.scopes.len()));
+        for (local, expr, tdz) in defaulted {
+            let sink = DefaultSink { reads: Vec::new(), depth: self.scopes.len(), tdz, lazy: self.lazy, owner };
+            let saved = self.default_sink.replace(sink);
             let text = format!("({})", self.rewritten_text(expr));
-            let reads = std::mem::replace(&mut self.default_sink, saved).map(|(r, _)| r).unwrap_or_default();
+            let reads = std::mem::replace(&mut self.default_sink, saved).map(|s| s.reads).unwrap_or_default();
             if let Some(Bind::Prop { default_text, default_reads, .. }) =
                 self.scopes.last_mut().and_then(|s| s.get_mut(local.as_str()))
             {
@@ -1391,6 +1465,8 @@ impl<'a> P<'a> {
         if let Some(rest) = &params.rest {
             self.walk_decorators(&rest.decorators);
         }
+        let deferred = u32::from(self.iife != Some(params.span.start));
+        self.lazy += deferred;
         self.func_depth += 1;
         self.scopes.push(FxHashMap::default());
         let saved_cond = self.cond_depth;
@@ -1410,6 +1486,13 @@ impl<'a> P<'a> {
             _ => FxHashSet::default(),
         };
 
+        // Every parameter is in scope for every default (mirror of JS).
+        for p in &params.items {
+            self.declare_pattern_as_shadow(&p.pattern);
+        }
+        if let Some(rest) = &params.rest {
+            self.declare_pattern_as_shadow(&rest.rest.argument);
+        }
         // Params: possibly the props-destructure rewrite; everything else shadows.
         let mut props_var: Option<String> = None;
         let items = &params.items;
@@ -1449,21 +1532,24 @@ impl<'a> P<'a> {
                             if let Some(rest) = &params.rest {
                                 collect_pattern_names(&rest.rest.argument, &mut names);
                             }
-                            // The chosen props name must be free EVERYWHERE in
-                            // the function (see the JS comment).
-                            let deep_props = match &body {
-                                FnBody::Block(b) => declares_name_deep_block(b, "props"),
-                                FnBody::Expr(e) => declares_name_deep_expr(e, "props"),
-                                FnBody::None => false,
-                            };
-                            let pv = if names.contains("props")
-                                || hoisted.contains("props")
-                                || deep_props
+                            // The first of props, __props, __props2, … bound
+                            // nowhere in the function and in no enclosing
+                            // scope (see the JS comment).
+                            let mut pv = String::from("props");
+                            let mut i = 1;
+                            while names.contains(&pv)
+                                || hoisted.contains(&pv)
+                                || self.scope_index_of(&pv).is_some()
+                                || match &body {
+                                    FnBody::Block(b) => declares_name_deep_block(b, &pv),
+                                    FnBody::Expr(e) => declares_name_deep_expr(e, &pv),
+                                    FnBody::None => false,
+                                }
                             {
-                                "__props"
-                            } else {
-                                "props"
-                            };
+                                pv = if i == 1 { String::from("__props") } else { format!("__props{i}") };
+                                i += 1;
+                            }
+                            let pv = pv.as_str();
                             let ann_start = param0.type_annotation.as_ref().map(|t| t.span().start);
                             let p0span = p0.span();
                             self.ms.overwrite(
@@ -1471,7 +1557,9 @@ impl<'a> P<'a> {
                                 ann_start.unwrap_or(p0span.end),
                                 pv.to_string(),
                             );
-                            self.declare_props_shape(&entries, pv, op, p0.span().start);
+                            // Declared, so a pasted read that it would re-bind is seen.
+                            self.declare_binding(pv, Bind::Shadow);
+                            self.declare_props_shape(&entries, pv, op, p0.span().start, names);
                             if entries.rest.is_some() {
                                 let init = self.rest_init(pv, &entries);
                                 let decl = format!("const {} = {init};", entries.rest.as_ref().unwrap());
@@ -1557,6 +1645,7 @@ impl<'a> P<'a> {
         self.scopes.pop();
         self.scopes.pop();
         self.func_depth -= 1;
+        self.lazy -= deferred;
         self.cond_depth = saved_cond;
         self.await_seen = saved_await;
         self.exit_seen = saved_exit;
@@ -2139,7 +2228,9 @@ impl<'a> P<'a> {
                                     } else {
                                         self.ms.remove(stmt.span.start, stmt.span.end);
                                     }
-                                    self.declare_props_shape(&entries, &props_var, op, op.span.start);
+                                    let mut names = FxHashSet::default();
+                                    collect_pattern_names(&d.id, &mut names);
+                                    self.declare_props_shape(&entries, &props_var, op, op.span.start, names);
                                     continue;
                                 }
                                 PropsPattern::Complex => {
@@ -2478,6 +2569,11 @@ impl<'a> P<'a> {
                 None => {}
             }
         }
+        self.iife = match unwrap_ts(&call.callee) {
+            Expression::ArrowFunctionExpression(f) => Some(f.params.span.start),
+            Expression::FunctionExpression(f) => Some(f.params.span.start),
+            _ => None,
+        };
         self.walk_expr(&call.callee, true);
         for a in &call.arguments {
             self.walk_argument(a);
@@ -3419,6 +3515,8 @@ fn plain_pass(
         kept: kept.clone(),
         found: FxHashMap::default(),
         default_sink: None,
+        lazy: 0,
+        iife: None,
         rest_owners: FxHashMap::default(),
     };
 

@@ -28,6 +28,7 @@ import {
   PRELUDE_IMPORTED,
   PROP_BINDINGS,
   livenessInputs,
+  rebindsBodyProps,
   PROPS_PRELUDE,
   propProblems,
   READ_SHAPES,
@@ -88,7 +89,7 @@ function sample<T>(cases: readonly T[]): readonly T[] {
 const atLeast = (n: number): number => Math.floor(n / STRIDE)
 
 /** One generated case: its source, the label a failure is reported under, the file name it is parsed as. */
-type Case = { src: string; label: string; file?: string }
+type Case = { src: string; label: string; file?: string; allowKeep?: boolean }
 
 /**
  * Every case of a test goes through the oracle together: one TypeScript
@@ -293,8 +294,8 @@ function runProp(all: readonly Case[], binding: string, out: Outcome): void {
   const cases = sample(all)
   const key = PROP_KEY[binding] ?? 'count'
   const inputs = resolvePropUsesMany(cases.map((c) => ({ code: c.src, file: c.file! })), 'count', key)
-  const pending: Array<{ src: string; label: string; file: string; input: (typeof inputs)[number]; code: string }> = []
-  cases.forEach(({ src, label, file }, i) => {
+  const pending: Array<{ src: string; label: string; file: string; allowKeep: boolean; input: (typeof inputs)[number]; code: string }> = []
+  cases.forEach(({ src, label, file, allowKeep = false }, i) => {
     const input = inputs[i]!
     if (input.invalid !== null) {
       out.invalid.push(`${label}: ${input.invalid}`)
@@ -306,19 +307,16 @@ function runProp(all: readonly Case[], binding: string, out: Outcome): void {
       out.mismatches.push(`${label}: Rust ≢ JS`)
       return
     }
-    pending.push({ src, label, file: file!, input, code: js.code })
+    pending.push({ src, label, file: file!, allowKeep, input, code: js.code })
   })
   const outputs = resolvePropUsesMany(pending.map(({ code, file }) => ({ code, file })), 'count', key)
-  pending.forEach(({ src, label, input, code }, i) => {
+  pending.forEach(({ src, label, allowKeep, input, code }, i) => {
     const output = outputs[i]!
     out.checked++
-    const problems = output.invalid !== null ? [`output: ${output.invalid}`] : propProblems(input, output, src)
+    const problems = output.invalid !== null ? [`output: ${output.invalid}`] : propProblems(input, output, src, allowKeep)
     if (problems.length > 0) out.mismatches.push(`${label}: ${problems.join('; ')}\n${code}`)
   })
 }
-
-/** Containers that put the read inside a nested component whose own parameter is \`props\` (see the skip below). */
-const NESTED_PROPS_SHADOW = new Set(['component props default object', 'capitalized function prop default'])
 
 describe('Plain Mode pre-pass — destructured props as the tracked binding (TypeScript checker)', () => {
   for (const [binding, wrapper] of Object.entries(PROP_BINDINGS)) {
@@ -330,15 +328,11 @@ describe('Plain Mode pre-pass — destructured props as the tracked binding (Typ
           // A module-only container (an export, a namespace) is not valid inside
           // a component.
           if (c.moduleOnly) continue
-          // A nested component whose own parameter is \`props\`: the outer
-          // prop's \`props.count\` then reads the INNER props (wrong on main
-          // too; its own branch, fix/compiler-plain-nested-props).
-          if (NESTED_PROPS_SHADOW.has(c.name)) continue
           // Not walked (an enum initializer): the output there is main's
           // (\`scripts/plain-no-regression.ts\` checks it byte for byte).
           if (c.name in PLAIN_NOT_WALKED) continue
           const src = PROPS_PRELUDE + wrapper.replace('@C@', c.src.replace('@J@', read))
-          cases.push({ src, label: `${c.name} | ${binding} | ${shape}`, file: 'c.tsx' })
+          cases.push({ src, label: `${c.name} | ${binding} | ${shape}`, file: 'c.tsx', allowKeep: rebindsBodyProps(binding, c.src, read) })
         }
       }
       runProp(cases, binding, out)
