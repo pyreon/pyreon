@@ -131,6 +131,7 @@ describe('check-diagnose-catalog without origin/main', () => {
     const s = scenario(false)
     s.git('checkout', '-q', 'pr')
     s.git('update-ref', '-d', 'refs/remotes/origin/main')
+
     return s
   }
   const run = (root: string, extra: Record<string, string>, args: string[] = []) => {
@@ -139,6 +140,7 @@ describe('check-diagnose-catalog without origin/main', () => {
       encoding: 'utf8',
       env: { ...process.env, BASE_REF: 'main', HEAD_REF: 'pr', HAS_SKIP_LABEL: 'false', CI: '', ...extra },
     })
+
     return { status: r.status, out: `${r.stdout}${r.stderr}` }
   }
 
