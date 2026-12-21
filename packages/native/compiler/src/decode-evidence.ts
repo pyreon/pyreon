@@ -162,7 +162,7 @@ function buildDecodes(view: FileView, structs: readonly StructIR[], groups: Grou
   const compiled = view.resolution?.index.compiledModules
   const own = new Set(structs.map((st) => st.name))
   if (compiled === undefined || own.size === 0) return
-  const mentions = new RegExp(`\\b(?:${[...own].map((n) => n.replace(/[$]/g, '\\$')).join('|')})\\b`)
+  const mentions = new RegExp(`\\b(?:${[...own].map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\b`)
   for (const file of compiled) {
     if (pathKey(file) === view.selfKey || !mentions.test(view.read(file) ?? '')) continue
     const parsed = view.parsed(file)
