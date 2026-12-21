@@ -18,6 +18,7 @@ The bar is "do it properly, not quickly". When priorities across open work are u
 | Lint / format | `bun run lint` (oxlint) · `bun run lint:pyreon` (Pyreon's own rules) · `bun run format` |
 | Typecheck | `bun run typecheck` |
 | Cheap pre-push gates | `bun run validate-fast` |
+| Size gates as CI judges a PR (after committing) | `bun run check-budgets-pr` |
 | Regenerate docs from manifests | `bun run gen-docs && bun docs/scripts/gen-all.ts` |
 | Changeset | `bun changeset` |
 
