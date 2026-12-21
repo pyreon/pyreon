@@ -16,7 +16,7 @@ import { dirname, join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { createModuleIndex } from '../module-index'
 import { isSwiftUIAvailable } from '../validate'
-import { transform, transformOrRefusal, validateKotlinFiles, validateSwiftFilesWithStubs } from './first-party-plugins'
+import { transformOrRefusal, validateKotlinFiles, validateSwiftFilesWithStubs } from './first-party-plugins'
 import { runtimeSwiftSources, swiftErrorLines, typecheckAgainstRealRuntime } from './real-runtime-swift'
 
 const root = mkdtempSync(join(tmpdir(), 'pyreon-cross-file-decls-'))
