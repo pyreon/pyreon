@@ -3,6 +3,7 @@
 '@pyreon/zero': minor
 '@pyreon/server': minor
 '@pyreon/runtime-server': minor
+'@pyreon/compiler': patch
 ---
 
 A guard or route middleware that throws `notFound()` now renders the app's not-found page instead of a bare 404 (#5114).

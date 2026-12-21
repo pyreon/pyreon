@@ -54,9 +54,11 @@ const proc = (globalThis as unknown as {
 }).process
 
 let warn: ReturnType<typeof vi.spyOn>
+
 beforeEach(() => {
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
+
 afterEach(() => {
   vi.restoreAllMocks()
   window.history.replaceState(null, '', '/')
