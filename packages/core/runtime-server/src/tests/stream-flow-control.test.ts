@@ -73,6 +73,31 @@ describe('renderToStream onFlowControl', () => {
     expect(seen).toEqual([inBoundary, late])
   })
 
+  it('hears one inside a released <ErrorBoundary> (#5185): the boundary does not take it, nothing is swapped', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const r = redirectThrow('/after-release')
+    // The async child is the shell's real wait, where the boundary is released;
+    // the redirect comes after it, so it is a late throw the boundary passes on.
+    async function Wait(): Promise<VNodeChild> {
+      await tick()
+      return h('i', null, 'w')
+    }
+    const seen: unknown[] = []
+    const html = await collect(
+      renderToStream(
+        h(
+          'main',
+          null,
+          h(ErrorBoundary, { fallback: () => h('p', null, 'caught') }, h(Wait as unknown as ComponentFn, null), h(throwing(r), null)),
+        ),
+        { onFlowControl: (thrown) => void seen.push(thrown) },
+      ),
+    )
+    expect(seen).toEqual([r])
+    expect(html).toBe('<main><!--$--><!--$pas--><i>w</i><!--$pae--><!--pyreon-error--><!--/$--></main>')
+    expect(error).not.toHaveBeenCalled()
+  })
+
   it('a component redirect() is not logged as a render error when a host takes it', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     await collect(renderToStream(h(throwing(redirectThrow('/x')), null), { onFlowControl: () => {} }))
