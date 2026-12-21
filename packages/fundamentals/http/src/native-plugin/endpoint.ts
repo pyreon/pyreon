@@ -24,6 +24,7 @@ import {
 } from '@pyreon/native-compiler/plugin-api'
 import { middlewareExpr, middlewareNames, NO_MIDDLEWARE, scanClientMiddleware, type ClientMiddleware } from './middleware'
 import { scanCallRoles } from './call'
+import { importSiblingFacts } from './cross-file'
 import { endpointQueryHash } from './query-hash'
 import { decideTimeoutMs, readTimeout, type TimeoutSetting } from './timeout'
 import { encodeForm } from '../body'
@@ -44,7 +45,7 @@ type AnyNode = any
  * (so its endpoints still register) but any endpoint call against it must stay web, and the
  * resolver names why. The NUL prefix can never collide with a real baseUrl string.
  */
-const HTTP_NONLITERAL_BASEURL = '\0__pyreon_nonliteral_baseurl__'
+export const HTTP_NONLITERAL_BASEURL = '\0__pyreon_nonliteral_baseurl__'
 
 /** What a file's `createHttp` clients and `.endpoint()` bindings recorded (see {@link httpFacts}). */
 export interface EndpointDef {
@@ -79,7 +80,7 @@ export interface HttpFacts {
   readonly timeouts: Map<string, TimeoutSetting>
 }
 
-const FACTS_KEY = '@pyreon/http:facts'
+export const FACTS_KEY = '@pyreon/http:facts'
 
 /** The facts this file's scan recorded. Other plugins read them through the request source, never this. */
 export function httpFacts(source: { fileState<T>(key: string, init: () => T): T }): HttpFacts {
@@ -1077,6 +1078,7 @@ export function scanHttp(scan: ModuleScan): void {
   const facts = httpFacts(scan)
   const body = scan.body as AnyNode[]
   collectHttpClients(body, scan, facts)
+  importSiblingFacts(scan, facts)
   collectEndpointDefs(body, facts)
   // Where each endpoint CALL sits (awaited in a handler, fired, value-used) — see `call.ts`.
   scanCallRoles(body, facts.endpoints, scan)

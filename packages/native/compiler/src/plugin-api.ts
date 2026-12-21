@@ -92,6 +92,7 @@ export type {
   TopLevelRecognizer,
 } from './module-items'
 export type {
+  ImportedBinding,
   JsxElementRewrite,
   JsxRewriteContext,
   ModuleScan,

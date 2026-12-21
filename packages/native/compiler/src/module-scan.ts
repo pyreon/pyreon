@@ -55,6 +55,41 @@ export interface ModuleScan {
    * alias factory), so they read here exactly as they do where they are declared.
    */
   readonly importedItems: readonly ExtModuleItem[]
+  /**
+   * Every value this file imports from an app module, resolved through re-exports and barrels to the module that
+   * declares it (`.ts` or `.tsx`), with what THAT module's own scan recorded. A plugin whose facts are per-file metadata
+   * (an `@pyreon/http` client or endpoint, which declares nothing natively) reads them here, so an imported binding
+   * lowers exactly as a same-file one (#5162). Empty without the build's module index (a lone `transform`).
+   */
+  readonly importedBindings: readonly ImportedBinding[]
+}
+
+/** One imported value, resolved to its declaring module (see {@link ModuleScan.importedBindings}). */
+export interface ImportedBinding {
+  /** The name it has in this file (`import { a as local }`). */
+  readonly local: string
+  /** The name it is declared under in {@link path}. */
+  readonly name: string
+  /** The declaring module, absolute. */
+  readonly path: string
+  /** What the declaring module's scan stored under `key` (`fileState`), or `undefined` when it stored nothing. */
+  state<T>(key: string): T | undefined
+}
+
+/**
+ * Each parse's scan state (`fileState`), by its result: what `ImportedBinding.state` reads from a sibling's parse. Weak, so
+ * it lives exactly as long as the parse result the build's module index caches, and no longer.
+ */
+const scanStates = new WeakMap<object, ReadonlyMap<string, unknown>>()
+
+/** Record `state` as the scan state of the parse that produced `result`. */
+export function recordScanState(result: object, state: ReadonlyMap<string, unknown>): void {
+  scanStates.set(result, state)
+}
+
+/** The scan state of the parse that produced `result`. */
+export function scanStateOf(result: object): ReadonlyMap<string, unknown> | undefined {
+  return scanStates.get(result)
 }
 
 /** A per-file pre-pass; runs once per compile, in plugin order. */

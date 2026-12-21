@@ -63,7 +63,7 @@ import {
   type MethodCallSite,
   type ModuleParseContext,
 } from './module-items'
-import type { JsxRewriteContext, ModuleScan } from './module-scan'
+import { recordScanState, type JsxRewriteContext, type ModuleScan } from './module-scan'
 import { parseSync } from 'oxc-parser'
 import { detectPlain, transformPlain } from '@pyreon/compiler/plain'
 import {
@@ -78,7 +78,7 @@ import {
   type InferenceCtx,
 } from './infer-type'
 import { canonicalizeHookBindings } from './hook-binding'
-import { importedItems } from './module-index'
+import { importedBindings, importedItems } from './module-index'
 import { desugarTsEnums } from './ts-enum-desugar'
 import { inlineCustomHooks, type InlineHooksOptions } from './inline-hooks'
 import type { ImportResolution } from './module-index'
@@ -123,6 +123,8 @@ interface ParseCtx {
   dateShadowed?: boolean | undefined
   /** The file being parsed, for diagnostics that name a location. */
   filename?: string
+  /** How this file reads its siblings (`ParseOptions.resolution`), for the plugins' `ModuleScan.importedBindings`. */
+  resolution?: ImportResolution | undefined
   /** Component-local immutable literal bindings available to structural recognizers. */
   staticExprs?: Map<string, AnyNode>
   /** Module-scope immutable literal bindings, collected before components. */
@@ -343,7 +345,7 @@ function parseWithInlinedHooks(source: string, filename: string, readModule: Mod
   const destructured = rewritePropsDestructuring(forms?.code ?? source, filename)
   const code = destructured?.code ?? forms?.code ?? source
   const inlined = inlineCustomHooks(code, filename, inlineOptionsOf(readModule))
-  const result = parsePyreonClassic(inlined?.code ?? code, filename, new Set(inlined?.externalTypes ?? []), readModule.importedElsewhere)
+  const result = parsePyreonClassic(inlined?.code ?? code, filename, new Set(inlined?.externalTypes ?? []), readModule.importedElsewhere, readModule.resolution)
   const prepended = [...(forms?.warnings ?? []), ...(destructured?.warnings ?? []), ...(inlined?.warnings ?? [])]
   if (prepended.length > 0) result.warnings.unshift(...prepended)
 
@@ -408,12 +410,14 @@ function parsePyreonClassic(
   filename = 'input.tsx',
   externalTypes: ReadonlySet<string> = new Set(),
   importedElsewhere: ReadonlySet<string> = new Set(),
+  resolution?: ImportResolution | undefined,
 ): ParseResult {
   const ctx: ParseCtx = {
     importedElsewhere,
     warnings: [],
     source,
     filename,
+    resolution,
     objectTypeAliases: new Map(),
     liftedPropsStructs: new Map(),
     enumTypeNames: new Set(),
@@ -870,6 +874,8 @@ function parsePyreonClassic(
     helperFns: ctx.helperFns,
     warnings: ctx.warnings,
   }
+  // What this file's plugin scans recorded, for a file that imports from it (`ModuleScan.importedBindings`).
+  recordScanState(result, ctx.pluginState)
   // `const Pet = …` beside `type Pet = …` is two namespaces in TypeScript and
   // one on native — the value is renamed so the pair compiles (a feature's
   // alias, a schema binding and a plain const alike). See
@@ -4619,6 +4625,7 @@ function runModuleScanners(program: AnyNode, source: string, ctx: ParseCtx): voi
     }
   }
   let importReference: ReturnType<typeof createImportReferenceQuery> | undefined
+  let bindings: ModuleScan['importedBindings'] | undefined
   const scan: ModuleScan = {
     program: program as AstNode,
     constant: (node) =>
@@ -4654,6 +4661,9 @@ function runModuleScanners(program: AnyNode, source: string, ctx: ParseCtx): voi
       ctx.warnings.push(message)
     },
     importedItems: importedItems(),
+    get importedBindings() {
+      return (bindings ??= importedBindings(program, ctx.filename, ctx.resolution))
+    },
   }
   for (const { owner, scan: run } of scanners) {
     try {
