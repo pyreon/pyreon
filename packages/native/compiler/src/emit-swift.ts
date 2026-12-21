@@ -13214,6 +13214,11 @@ function swiftNumericSearch(
   return `${NUMERIC_SEARCH_HELPERS[prop]}(${[obj, v, ...args.slice(1)].join(', ')})`
 }
 
+/** A conditional child's branch that is a view, or a call with no result (which runs and renders nothing). */
+function swiftChildBranch(e: ExprIR): boolean {
+  return swiftExprProducesView(e) || isVoidHelperCall(e, _helperDecls) || branchesIntoVoidHelperCall(e, _helperDecls)
+}
+
 function emitSwiftChild(c: ChildIR, indent: number): string {
   if (c.kind === 'text') return `Text(${swiftStr(c.value)})`
   const slotUse = emitSwiftSlotUse(c.expr, indent)
@@ -13261,11 +13266,7 @@ function emitSwiftChild(c: ChildIR, indent: number): string {
   // form `<Show>` emits. The RHS recurses through `emitSwiftChild` so a
   // nested `a && b && <X/>` / `a && (c ? <X/> : <Y/>)` lowers correctly.
   // A call with no result on the right (`{on() && maybe(1)}`) runs only when the left holds, as on the web.
-  if (
-    c.expr.kind === 'logical' &&
-    c.expr.op === '&&' &&
-    (swiftExprProducesView(c.expr.right) || isVoidHelperCall(c.expr.right, _helperDecls) || branchesIntoVoidHelperCall(c.expr.right, _helperDecls))
-  ) {
+  if (c.expr.kind === 'logical' && c.expr.op === '&&' && swiftChildBranch(c.expr.right)) {
     // Same optional-truthiness lowering as the ternary: `{t && <X/>}` where
     // `t` is OPTIONAL (e.g. a `.find` result) → `if t != nil { … }` (and `{!t
     // && <X/>}` → `if t == nil { … }`), not the bare `if t { … }` swiftc

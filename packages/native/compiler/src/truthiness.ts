@@ -73,6 +73,13 @@ export function optionalTruthTest(subject: ExprIR, truthy: boolean, unwrapped: T
  * The JS truth value of a literal subject, or undefined when it is not one. Falsy: `0`, `-0`, `''`, `null`,
  * `undefined`, `false`, `NaN`, and a template literal with no substitutions whose text is empty.
  */
+/** The truth of a signed operand: a number literal or `NaN` / `Infinity` keeps its own; anything else converts first. */
+function signedLiteralTruth(a: ExprIR, ctx: InferenceCtx): boolean | undefined {
+  const numeric = (a.kind === 'literal' && typeof a.value === 'number') || (a.kind === 'identifier' && (a.name === 'NaN' || a.name === 'Infinity'))
+
+  return numeric ? literalTruth(a, ctx) : undefined
+}
+
 function literalTruth(e: ExprIR, ctx: InferenceCtx): boolean | undefined {
   if (e.kind === 'literal') {
     const v = e.value
@@ -85,12 +92,7 @@ function literalTruth(e: ExprIR, ctx: InferenceCtx): boolean | undefined {
   if (e.kind === 'template' && e.exprs.length === 0) return e.quasis.join('') !== ''
   // `-1`, `+0`, `-Infinity`: a sign keeps a NUMBER's truth. On anything else it converts first (`+'0'` is 0, `-''` is
   // -0, `+[]` is 0), so it is not folded.
-  if (e.kind === 'unary' && (e.op === '-' || e.op === '+')) {
-    const a = unparenExpr(e.argument)
-    const numeric = (a.kind === 'literal' && typeof a.value === 'number') || (a.kind === 'identifier' && (a.name === 'NaN' || a.name === 'Infinity'))
-
-    return numeric ? literalTruth(a, ctx) : undefined
-  }
+  if (e.kind === 'unary' && (e.op === '-' || e.op === '+')) return signedLiteralTruth(unparenExpr(e.argument), ctx)
   // The global names, unless a local shadows them.
   if (e.kind === 'identifier' && !ctx.locals.has(e.name)) {
     if (e.name === 'undefined' || e.name === 'NaN') return false

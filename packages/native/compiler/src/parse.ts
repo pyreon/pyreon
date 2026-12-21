@@ -4275,46 +4275,54 @@ const TEXT_CHILD_TAGS: ReadonlySet<string> = new Set(['Text', 'Heading'])
 function warnNilHelperValueUses(names: ReadonlySet<string>, roots: readonly unknown[], warnings: string[]): void {
   if (names.size === 0) return
   const used = new Set<string>()
+  type Node = Record<string, unknown> & { kind?: string }
+  const walkJsx = (n: Node): void => {
+    const childUse: NilUse = n.kind === 'jsx-element' && TEXT_CHILD_TAGS.has(String(n.tag)) ? 'text' : 'view'
+    for (const a of (n.attrs as { kind: string; value?: unknown; handler?: unknown }[] | undefined) ?? []) {
+      walk(a.kind === 'event' ? a.handler : (a.value ?? a), 'value')
+    }
+    for (const c of (n.children as { kind: string; expr?: unknown }[]) ?? []) if (c.kind === 'expr') walk(c.expr, childUse)
+  }
+  // A handler or a callback discards its expression body. In a child position, an accessor `{() => f()}` is the
+  // child itself (the emit unwraps it); a render function with parameters (`<For>`'s) returns its result.
+  const walkArrow = (n: Node, use: NilUse): void => {
+    walk(n.stmts, 'discard')
+    if (use !== 'view' && use !== 'text') return walk(n.body, 'discard')
+    walk(n.body, (n.params as unknown[]).length === 0 ? use : 'value')
+  }
+  const walkCall = (n: Node, use: NilUse): void => {
+    const callee = n.callee as { kind?: string; name?: string } | undefined
+    if (callee?.kind === 'identifier' && names.has(callee.name!) && use === 'value') used.add(callee.name!)
+    walk(n.callee, 'value')
+    walk(n.args, 'value')
+  }
+  // In a container a ternary's arms and an `&&`'s right side are children (`if on { … } else { … }`); inside a
+  // `<Text>` they are one interpolated string, which a call with no result cannot be part of.
+  const branchUse = (use: NilUse): NilUse => (use === 'text' ? 'value' : use)
   const walk = (node: unknown, use: NilUse): void => {
     if (Array.isArray(node)) return node.forEach((n) => walk(n, use === 'discard' ? 'discard' : 'value'))
     if (node === null || typeof node !== 'object') return
-    const n = node as Record<string, unknown> & { kind?: string }
+    const n = node as Node
     switch (n.kind) {
       case 'expr':
         // A statement `f()`; a JSX child is walked from its element below.
         return walk(n.expr, 'discard')
       case 'jsx-element':
-      case 'jsx-fragment': {
-        const childUse: NilUse = n.kind === 'jsx-element' && TEXT_CHILD_TAGS.has(String(n.tag)) ? 'text' : 'view'
-        for (const a of (n.attrs as { kind: string; value?: unknown; handler?: unknown }[] | undefined) ?? []) {
-          walk(a.kind === 'event' ? a.handler : (a.value ?? a), 'value')
-        }
-        for (const c of (n.children as { kind: string; expr?: unknown }[]) ?? []) if (c.kind === 'expr') walk(c.expr, childUse)
-        return
-      }
+      case 'jsx-fragment':
+        return walkJsx(n)
       case 'paren':
         return walk(n.inner, use)
-      // In a container a ternary's arms and an `&&`'s right side are children (`if on { … } else { … }`); inside a
-      // `<Text>` they are one interpolated string, which a call with no result cannot be part of.
       case 'ternary':
         walk(n.cond, 'value')
-        walk(n.then, use === 'text' ? 'value' : use)
-        return walk(n.otherwise, use === 'text' ? 'value' : use)
+        walk(n.then, branchUse(use))
+        return walk(n.otherwise, branchUse(use))
       case 'logical':
         walk(n.left, 'value')
-        return walk(n.right, n.op === '&&' && use !== 'text' ? use : 'value')
+        return walk(n.right, n.op === '&&' ? branchUse(use) : 'value')
       case 'arrow':
-        // A handler or a callback discards its expression body. In a child position, an accessor `{() => f()}` is
-        // the child itself (the emit unwraps it); a render function with parameters (`<For>`'s) returns its result.
-        walk(n.stmts, 'discard')
-        if (use !== 'view' && use !== 'text') return walk(n.body, 'discard')
-        return walk(n.body, (n.params as unknown[]).length === 0 ? use : 'value')
-      case 'call': {
-        const callee = n.callee as { kind?: string; name?: string } | undefined
-        if (callee?.kind === 'identifier' && names.has(callee.name!) && use === 'value') used.add(callee.name!)
-        walk(n.callee, 'value')
-        return walk(n.args, 'value')
-      }
+        return walkArrow(n, use)
+      case 'call':
+        return walkCall(n, use)
       default:
         for (const [key, value] of Object.entries(n)) if (key !== 'kind') walk(value, use === 'discard' && key === 'body' ? 'discard' : 'value')
     }
