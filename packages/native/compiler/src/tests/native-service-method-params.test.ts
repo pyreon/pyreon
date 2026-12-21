@@ -75,6 +75,7 @@ export function Paywall() {
 // A plugin's own service: the struct is the argument itself, and an optional field may be left out.
 const num = { kind: 'number' as const }
 const str = { kind: 'string' as const }
+
 const acmePlugin: CompilerPlugin = {
   name: '@acme/thing',
   apiVersion: 2,
@@ -126,7 +127,9 @@ class AcmeClient {
         : '',
   },
 }
+
 const acme = createCompiler({ discovered: FIRST_PARTY_PLUGINS, plugins: [acmePlugin] })
+
 const ACME = `
 import { useAcme } from '@acme/thing'
 export function Settings() {
