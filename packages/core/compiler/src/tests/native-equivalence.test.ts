@@ -3536,7 +3536,15 @@ describe('#5244 review: JS whitespace and comments in the global scan agree acro
     'block comment not split': `const s = 'function /* x */ y */ parseInt(1)'\nexport const D = () => <div><i title={parseInt('42')} data-s={s} /></div>`,
     'line comment not split': `const s = 'function // parseInt(1)'\nexport const D = () => <div><i title={parseInt('42')} data-s={s} /></div>`,
   }
-  for (const [name, src] of Object.entries({ ...WS, ...COMMENTED, ...NOT_DECLARED })) {
+  // Long gaps (the inputs that were quadratic in the JS regex): both backends
+  // must reach the same verdict. Linearity itself is locked by counting in
+  // global-scan-linear.test.ts.
+  const LONG: Record<string, string> = {
+    '20,000 spaces before a declared name': `function${' '.repeat(20_000)}parseInt(s) { return () => s }\nexport const D = () => <div><i title={parseInt('abc')} /></div>`,
+    '40,000 empty comments before a declared name': `function ${'/**/'.repeat(40_000)}parseInt(s) { return () => s }\nexport const D = () => <div><i title={parseInt('abc')} /></div>`,
+    '16,000 unclosed function comments in a template': `const t = \`${'function /*'.repeat(16_000)}\`\nexport const D = () => <div><i title={parseInt('42')} data-t={t} /></div>`,
+  }
+  for (const [name, src] of Object.entries({ ...WS, ...COMMENTED, ...NOT_DECLARED, ...LONG })) {
     test(`${name} — client`, () => compare(src))
     test(`${name} — ssr`, () => compareSsr(src))
     test(`${name} — ssrTemplate`, () => compareSsrTemplate(src))

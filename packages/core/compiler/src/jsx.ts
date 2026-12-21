@@ -420,6 +420,121 @@ const TYPE_ONLY_CHILD_KEYS = new Set([
   'predicate',
 ])
 
+/**
+ * The block-comment closes and line terminators of a source, found once (each
+ * a sorted list of positions) so that skipping any number of comments costs a
+ * binary search each, not a rescan to the next close: a source with thousands
+ * of `function /*` and no close stays linear. Built lazily, per transform.
+ */
+export interface GapIndex {
+  src: string
+  closes: number[] | null
+  eols: number[] | null
+}
+
+export function createGapIndex(src: string): GapIndex {
+  return { src, closes: null, eols: null }
+}
+
+/** The first entry of `sorted` that is `>= i`, or -1. */
+function firstAtOrAfter(sorted: number[], i: number): number {
+  let lo = 0
+  let hi = sorted.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (sorted[mid]! < i) lo = mid + 1
+    else hi = mid
+  }
+
+  return lo < sorted.length ? sorted[lo]! : -1
+}
+
+function blockCloses(g: GapIndex): number[] {
+  if (g.closes === null) {
+    const out: number[] = []
+    for (let p = g.src.indexOf('*/'); p !== -1; p = g.src.indexOf('*/', p + 2)) out.push(p)
+    g.closes = out
+  }
+
+  return g.closes
+}
+
+function lineEnds(g: GapIndex): number[] {
+  if (g.eols === null) {
+    const out: number[] = []
+    for (let p = 0; p < g.src.length; p++) {
+      const c = g.src.charCodeAt(p)
+      if (c === 10 || c === 13 || c === 0x2028 || c === 0x2029) out.push(p)
+    }
+    g.eols = out
+  }
+
+  return g.eols
+}
+
+/** JS regex `\s`: the tokenizer's whitespace and line terminators (Rust: `is_js_regex_space`). */
+function isJsSpace(c: number): boolean {
+  return (
+    (c >= 9 && c <= 13) ||
+    c === 32 ||
+    c === 0xa0 ||
+    c === 0x1680 ||
+    (c >= 0x2000 && c <= 0x200a) ||
+    c === 0x2028 ||
+    c === 0x2029 ||
+    c === 0x202f ||
+    c === 0x205f ||
+    c === 0x3000 ||
+    c === 0xfeff
+  )
+}
+
+function isIdentCode(c: number): boolean {
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36
+}
+
+/**
+ * Skip JS whitespace and comments from `i`: a block comment up to its first
+ * close, a line comment up to (not including) its line terminator. An
+ * unclosed block comment is not skipped. Mirrors Rust `skip_js_gap`.
+ */
+export function skipJsGap(g: GapIndex, i: number): number {
+  const src = g.src
+  for (;;) {
+    while (i < src.length && isJsSpace(src.charCodeAt(i))) i++
+    if (src.startsWith('/*', i)) {
+      const close = firstAtOrAfter(blockCloses(g), i + 2)
+      if (close === -1) return i
+      i = close + 2
+    } else if (src.startsWith('//', i)) {
+      const end = firstAtOrAfter(lineEnds(g), i + 2)
+      i = end === -1 ? src.length : end
+    } else {
+      return i
+    }
+  }
+}
+
+/**
+ * Does the source declare `function name`, `function* name` or `class name`,
+ * with whitespace or comments in the gaps? A forward scan over keyword
+ * occurrences (each gap skipped once, comments by binary search), linear in
+ * the source. Mirrors Rust `declares_global` exactly.
+ */
+export function declaresGlobal(g: GapIndex, name: string): boolean {
+  const src = g.src
+  for (const kw of ['function', 'class']) {
+    for (let at = src.indexOf(kw); at !== -1; at = src.indexOf(kw, at + kw.length)) {
+      if (at > 0 && isIdentCode(src.charCodeAt(at - 1))) continue
+      let p = skipJsGap(g, at + kw.length)
+      if (kw === 'function' && src.charCodeAt(p) === 42 /* * */) p = skipJsGap(g, p + 1)
+      if (src.startsWith(name, p) && !isIdentCode(src.charCodeAt(p + name.length))) return true
+    }
+  }
+
+  return false
+}
+
 function getLang(filename: string): 'tsx' | 'jsx' {
   if (filename.endsWith('.jsx')) return 'jsx'
   // Default to tsx so JSX is always parsed — matches the original TypeScript
@@ -2341,20 +2456,18 @@ export function transformJSX_JS(
    * line terminators: NBSP, `\v`, U+FEFF, U+2028, …), and between `function`
    * (or `function*`) / `class` and the name a block or line comment counts as
    * whitespace too. The Rust twin (`global_intact`) uses the same set and the
-   * same comment rule. Each comment matches as a unit (a block comment up to
-   * its first closing star-slash, a line comment to the end of its line, made atomic with a
-   * lookahead + backreference) so backtracking cannot split one and find the
-   * name inside it, which the Rust forward scan never would.
+   * same comment rule. Declarations are found by a forward scan
+   * (`declaresGlobal`), not a regex: a regex over long gaps backtracks
+   * quadratically, and a scan treats each comment as one unit.
    */
   const globalIntactMemo = new Map<string, boolean>()
+  let gapIndex: GapIndex | undefined
   function globalIntact(name: string): boolean {
     let v = globalIntactMemo.get(name)
     if (v === undefined) {
-      const gap = (group: number) =>
-        `(?:\\s|\\/\\*(?:[^*]|\\*(?!\\/))*\\*\\/|(?=(\\/\\/[^\\n\\r\\u2028\\u2029]*))\\${group})*`
-      v = !new RegExp(
-        `(?<![\\w$])(?<!(?<!\\.\\.)\\.)${name}(?![\\w$])(?!\\s*[(.])|(?<![\\w$])(?:function${gap(1)}\\*?|class)${gap(2)}${name}(?![\\w$])`,
-      ).test(code)
+      v =
+        !new RegExp(`(?<![\\w$])(?<!(?<!\\.\\.)\\.)${name}(?![\\w$])(?!\\s*[(.])`).test(code) &&
+        !declaresGlobal((gapIndex ??= createGapIndex(code)), name)
       globalIntactMemo.set(name, v)
     }
 

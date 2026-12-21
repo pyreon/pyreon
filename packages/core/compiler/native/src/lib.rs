@@ -7115,12 +7115,15 @@ fn is_ident_byte(b: u8) -> bool {
 }
 
 /// Does `source` declare `function name` / `function* name` / `class name`?
-/// Mirrors the JS `globalIntact` regex's second alternative: the keyword with a
-/// left word boundary, then a gap (JS `\s` chars, block comments up to their
-/// first `*/`, line comments to the end of the line), for `function` an
-/// optional `*` and another gap, then the name with a right word boundary.
+/// Mirrors JS `declaresGlobal`: the keyword with a left word boundary, then a
+/// gap (JS `\s` chars, block comments up to their first `*/`, line comments to
+/// the end of the line), for `function` an optional `*` and another gap, then
+/// the name with a right word boundary. Linear: each gap is skipped once and
+/// each comment by a binary search over positions found once (`GapIndex`), so
+/// thousands of unclosed `function /*` do not rescan to the end each time.
 fn declares_global(source: &str, name: &str) -> bool {
     let bytes = source.as_bytes();
+    let mut g = GapIndex { src: source, closes: None, eols: None };
     for kw in ["function", "class"] {
         let mut i = 0;
         while let Some(pos) = source[i..].find(kw) {
@@ -7129,13 +7132,11 @@ fn declares_global(source: &str, name: &str) -> bool {
             if start > 0 && is_ident_byte(bytes[start - 1]) {
                 continue;
             }
-            let mut rest = skip_js_gap(&source[i..]);
-            if kw == "function" {
-                if let Some(r) = rest.strip_prefix('*') {
-                    rest = skip_js_gap(r);
-                }
+            let mut p = g.skip(i);
+            if kw == "function" && bytes.get(p) == Some(&b'*') {
+                p = g.skip(p + 1);
             }
-            if rest.starts_with(name) && !rest.as_bytes().get(name.len()).is_some_and(|&b| is_ident_byte(b)) {
+            if source[p..].starts_with(name) && !bytes.get(p + name.len()).is_some_and(|&b| is_ident_byte(b)) {
                 return true;
             }
         }
@@ -7143,28 +7144,46 @@ fn declares_global(source: &str, name: &str) -> bool {
     false
 }
 
-/// Skip JS `\s` whitespace and comments (a block comment up to its first
-/// `*/`; a line comment up to, not including, its line terminator). An
-/// unclosed block comment is not skipped.
-fn skip_js_gap(mut s: &str) -> &str {
-    loop {
-        let t = s.trim_start_matches(is_js_regex_space);
-        if let Some(r) = t.strip_prefix("/*") {
-            match r.find("*/") {
-                Some(e) => {
-                    s = &r[e + 2..];
-                    continue;
+/// Block-comment closes and line terminators of a source (byte offsets),
+/// each found once on first use. Mirrors JS `GapIndex`.
+struct GapIndex<'a> {
+    src: &'a str,
+    closes: Option<Vec<usize>>,
+    eols: Option<Vec<usize>>,
+}
+
+impl GapIndex<'_> {
+    /// Skip JS `\s` whitespace and comments from byte offset `i` (a block
+    /// comment up to its first `*/`; a line comment up to, not including, its
+    /// line terminator). An unclosed block comment is not skipped.
+    fn skip(&mut self, mut i: usize) -> usize {
+        let src = self.src;
+        loop {
+            i += src[i..].len() - src[i..].trim_start_matches(is_js_regex_space).len();
+            if src[i..].starts_with("/*") {
+                let closes = self.closes.get_or_insert_with(|| src.match_indices("*/").map(|(p, _)| p).collect());
+                match first_at_or_after(closes, i + 2) {
+                    Some(c) => i = c + 2,
+                    None => return i,
                 }
-                None => return t,
+            } else if src[i..].starts_with("//") {
+                let eols = self.eols.get_or_insert_with(|| {
+                    src.char_indices()
+                        .filter(|&(_, c)| matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
+                        .map(|(p, _)| p)
+                        .collect()
+                });
+                i = first_at_or_after(eols, i + 2).unwrap_or(src.len());
+            } else {
+                return i;
             }
         }
-        if let Some(r) = t.strip_prefix("//") {
-            let e = r.find(['\n', '\r', '\u{2028}', '\u{2029}']).unwrap_or(r.len());
-            s = &r[e..];
-            continue;
-        }
-        return t;
     }
+}
+
+/// The first entry of the sorted `positions` that is `>= i`.
+fn first_at_or_after(positions: &[usize], i: usize) -> Option<usize> {
+    positions.get(positions.partition_point(|&p| p < i)).copied()
 }
 
 /// The LOWERCASE handler names `renderPropSkipped` drops — mirrors JS
