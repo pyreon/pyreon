@@ -66,8 +66,8 @@ export interface CreateAppOptions {
    * renders the app's not-found page above the record that denied (#5114).
    * A value, so the page selection is bundled only where it is passed:
    * zero's browser client passes `lazyGuardNotFoundPages(...)` (loaded on the
-   * first denial in the browser), its dev server
-   * `guardNotFoundPages({ onDenial })`; SSG passes nothing (a guard-denied
+   * first denial in the browser), its dev server `guardNotFoundPages()`
+   * (which starts the request's stores over at a denial); SSG passes nothing (a guard-denied
    * path is not prerendered).
    */
   guardNotFound?: RouterOptions['guardNotFound'] | undefined

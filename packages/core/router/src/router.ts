@@ -1448,7 +1448,10 @@ export function createRouter<TNames extends string = string>(
       return gen === _navGen ? { action: 'threw', error, pos } : { action: 'cancel' }
     }
     if (gen !== _navGen) return { action: 'cancel' }
-    if (result === false) return { action: 'cancel', by: guard.name ? `Navigation guard "${guard.name}"` : 'A navigation guard' }
+    // `by` names the guard in development warnings only.
+    if (result === false) {
+      return { action: 'cancel', by: process.env.NODE_ENV !== 'production' && guard.name ? `Navigation guard "${guard.name}"` : undefined }
+    }
     if (typeof result === 'string') return { action: 'redirect', target: result }
 
     return { action: 'continue' }
@@ -2533,7 +2536,12 @@ export function createRouter<TNames extends string = string>(
 
   /** What the `guardNotFound` option (#5114) needs of navigation `gen`. */
   function pageHost(gen: number): GuardNotFoundHost {
-    return { routes, guards, run: (guard, to, from) => evaluateGuard(guard, to, from, gen) }
+    return {
+      guards,
+      page: (to, guard) => resolveLoaderNotFound(to, routes, guard),
+      middleware: (page, from) => runMiddleware(page, from, gen),
+      run: (guard, to, from) => evaluateGuard(guard, to, from, gen),
+    }
   }
 
   /**
@@ -2560,7 +2568,7 @@ export function createRouter<TNames extends string = string>(
     }
     router._guardNotFound = page._guard
     loaderNotFound.set(to.path)
-    router._committedMiddlewareData = to._middlewareData ?? {}
+    router._committedMiddlewareData = page._middlewareData ?? {}
 
     return { kind: 'continue' }
   }

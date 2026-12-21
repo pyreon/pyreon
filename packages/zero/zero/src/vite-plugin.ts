@@ -10,7 +10,7 @@ import { term } from '@pyreon/ansi'
 import { devOverlayDisabled } from "./dev-overlay-env";
 import { declareDevParity } from "./dev-parity";
 import { applyResponseHooks, claimResponseHooks, recordResponseError } from "./response-hooks";
-import { _privateHeaders, _resetRequestRegistries, type HandlerScope } from "@pyreon/runtime-server/internal";
+import { _privateHeaders, type HandlerScope } from "@pyreon/runtime-server/internal";
 import { _localsCarryVisitorData, _newLocals } from "@pyreon/server/internal";
 import { collectBuildStats, formatBuildSummary } from './build-summary'
 import { Readable } from 'node:stream'
@@ -2079,7 +2079,7 @@ async function renderSsr(
 		// As the production handler: a guard's `notFound()` renders the app's
 		// not-found page (#5114), and the request's stores start over at the
 		// denial.
-		guardNotFound: guardNotFoundPages({ onDenial: _resetRequestRegistries }),
+		guardNotFound: guardNotFoundPages(),
 	});
 
 	// M1.2 — Unmatched URLs no longer bail to a static 404 page here; the

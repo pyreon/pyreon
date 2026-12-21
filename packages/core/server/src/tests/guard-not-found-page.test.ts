@@ -78,7 +78,8 @@ describe("createHandler: a guard's notFound() page (#5114)", () => {
 
 // What the denying guard (or the middleware before it) wrote to a store must
 // not reach the page. The request's stores start over at the denial
-// (`onDenial`), before the page's guards, loaders and render, so the page
+// (`guardNotFoundPages()`'s default `onDenial`), before the page's chain
+// (run again), loaders and render, so the page
 // sends the state its own approved chain wrote, as any page does. FAKE
 // registry entries, as `stream-transfer.test.ts`; real stores, and the
 // hydration in Chromium, are `@pyreon/store`'s `guard-page-store` tests.
@@ -121,10 +122,11 @@ describe("a guard's not-found page: the request's stores start over at the denia
   }
 })
 
-// The not-found page's OWN guards refuse it (a cancel, a thrown error, sync or
-// async; here a layout's `beforeEnter`, the global guards are in the router's
+// The not-found page's OWN guards refuse it with a cancel (sync or async;
+// here a layout's `beforeEnter`, the global guards are in the router's
 // tests): the denial stays bare, the same 404 as a router without the option,
-// never a blank 200.
+// never a blank 200. One that THROWS is the request's error, as on any route:
+// a 500, never a silent 404.
 describe("the not-found page's own guards refuse it: the denier's bare 404", () => {
   const sleep = (): Promise<void> => new Promise((r) => setTimeout(r, 1))
   const refusals: Record<string, () => boolean | Promise<boolean>> = {
@@ -160,15 +162,18 @@ describe("the not-found page's own guards refuse it: the denier's bare 404", () 
 
   for (const [what, refuse] of Object.entries(refusals)) {
     for (const mode of ['string', 'stream'] as const) {
-      test(`its layout's beforeEnter ${what} (${mode}): 404, bare, private`, async () => {
+      const threw = what.includes('Error')
+      test(`its layout's beforeEnter ${what} (${mode}): ${threw ? '500, the error' : '404, bare, private'}`, async () => {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {})
         const res = await createHandler({ App, routes: appRoutes(refuse), mode })(new Request('http://localhost/app/p/1'))
-        expect(res.status).toBe(404)
-        expect(res.headers.get('Cache-Control')).toBe('private, no-store')
+        expect(res.status).toBe(threw ? 500 : 404)
+        if (!threw) expect(res.headers.get('Cache-Control')).toBe('private, no-store')
         const body = await res.text()
         expect(body).not.toContain('APP-NF')
         expect(body).not.toContain('app-layout')
         warn.mockRestore()
+        error.mockRestore()
       })
     }
   }

@@ -276,7 +276,7 @@ describe("a guard's notFound() in the browser (#5114)", () => {
       expect(loaders).toEqual([])
     })
 
-    it('the global guards run for the page, once; the guards that approved before the denier do not run again', async () => {
+    it("the page's whole chain runs again: the root's beforeEnter that approved the route runs for the page too, then the global guards", async () => {
       const { routes } = probe()
       let rootRuns = 0
       routes[0]!.beforeEnter = () => (rootRuns++, true)
@@ -287,8 +287,8 @@ describe("a guard's notFound() in the browser (#5114)", () => {
       await router.push('/dash')
       expect(router.currentRoute().path).toBe('/login')
       expect(globals).toEqual([true, undefined])
-      // It approved before the group denied: the page does not ask it again.
-      expect(rootRuns).toBe(1)
+      // Once for the route, once for the page (its chain runs from the start).
+      expect(rootRuns).toBe(2)
     })
 
     it("another notFound() from the page's guards moves the denier up", async () => {
@@ -302,7 +302,7 @@ describe("a guard's notFound() in the browser (#5114)", () => {
       expect(chain(router)).toEqual([routes[0]!.component, RootNf])
     })
 
-    it("a page guard that throws anything else: answered as the denier's notFound() without the page, which cancels in the browser", async () => {
+    it("a page guard that throws anything else: the navigation's error, as on any route (reported, cancelled)", async () => {
       const { routes } = probe()
       const boom = new Error('boom')
       routes[0]!.children![2]!.children![0]!.middleware = deny
@@ -315,8 +315,8 @@ describe("a guard's notFound() in the browser (#5114)", () => {
       const router = createRouter({ routes, mode: 'history', onError, guardNotFound: guardNotFoundPages() }) as unknown as RouterInstance
       await router.preloadComponents('/home')
       expect(await router.push('/shop/item')).toBe('cancelled')
-      expect(onError).not.toHaveBeenCalledWith(boom, expect.anything())
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('A guard of the not-found page for "/shop/item" threw'), boom)
+      expect(onError).toHaveBeenCalledTimes(1)
+      expect(onError.mock.calls[0]![0]).toBe(boom)
       expect(router.currentRoute().path).toBe('/home')
     })
   })

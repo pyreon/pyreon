@@ -1,13 +1,13 @@
 import { h } from '@pyreon/core'
 import { flush, mountInBrowser } from '@pyreon/test-utils/browser'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRouter, RouterLink, RouterProvider, RouterView } from '../index'
 import { setActiveRouter } from '../router'
 import type { Router } from '../types'
 
 // Real-Chromium coverage for `mode: 'memory'` (#4372): a memory router embedded
 // in a page that already runs a browser router. Real browsers fire popstate /
-// hashchange on traversal, count `history.length`, and run View Transitions —
+// hashchange on traversal, keep a real session history, and run View Transitions —
 // the parts happy-dom stubs.
 
 const page = (name: string) => () => h('p', { 'data-page': name }, name)
@@ -44,7 +44,7 @@ describe('memory router beside a browser router (real Chromium)', () => {
     window.history.replaceState(null, '', original)
   })
 
-  it('the page URL and history.length do not change while the memory router navigates', async () => {
+  it('the page URL and session history do not change while the memory router navigates', async () => {
     const demo = createRouter({ routes, mode: 'memory' })
     const { container, unmount } = mountInBrowser(
       h(
@@ -55,7 +55,10 @@ describe('memory router beside a browser router (real Chromium)', () => {
       ),
     )
     const href = window.location.href
-    const length = window.history.length
+    // The page's history writes, not `history.length` (Chromium caps it at 50,
+    // so in a shared tab an unchanged length proves nothing).
+    const push = vi.spyOn(window.history, 'pushState')
+    const replace = vi.spyOn(window.history, 'replaceState')
 
     await demo.push('/a')
     await demo.push('/b')
@@ -68,7 +71,10 @@ describe('memory router beside a browser router (real Chromium)', () => {
     expect(container.querySelector('[data-page]')?.textContent).toBe('b')
 
     expect(window.location.href).toBe(href)
-    expect(window.history.length).toBe(length)
+    expect(push).not.toHaveBeenCalled()
+    expect(replace).not.toHaveBeenCalled()
+    push.mockRestore()
+    replace.mockRestore()
     expect(container.querySelector('#demo-link')?.getAttribute('href')).toBe('/user/3')
     unmount()
     demo.destroy()

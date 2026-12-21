@@ -4,13 +4,14 @@
  * does not ship it and a hydrated guard page does not load it.
  *  - loaded once, on the first denial; never for hydrating a page the server
  *    rendered (the blob names it);
- *  - a chunk that fails to load cancels the navigation as a router without
- *    the option does: one dev warning, no unhandled rejection; the next
- *    denial tries again;
+ *  - a chunk that fails to load (after the route chunk retries) fails the
+ *    navigation as a route chunk does: a stale deploy loads the target as a
+ *    document, anything else is reported and cancels; no unhandled
+ *    rejection; the next denial tries again;
  *  - a navigation that starts while the chunk loads wins.
  * And the page's own guards refusing it (a cancel, a thrown error, sync or
  * async, a layout's `beforeEnter` or a global guard) cancels a client
- * navigation; the server half is `guard-not-found-refused-ssr.test.ts`.
+ * navigation (a thrown error is reported, as on any route); the server half is `guard-not-found-refused-ssr.test.ts`.
  */
 import * as pagesModule from '../guard-not-found'
 import { guardNotFoundPages } from '../guard-not-found'
@@ -100,24 +101,57 @@ describe('lazyGuardNotFoundPages', () => {
     expect(await router.push('/dash')).toBe('cancelled')
   })
 
-  it('a chunk that fails to load: the navigation is cancelled, one warning, no unhandled rejection; the next denial retries', async () => {
-    const unhandled = vi.fn()
-    proc.on('unhandledRejection', unhandled)
+  it('a stale chunk (after a deploy) loads the target as a document, as a stale route chunk does; nothing commits', async () => {
+    const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {})
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
     try {
+      const onError = vi.fn()
       const load = vi.fn<() => Promise<typeof pagesModule>>(async () => {
         throw new TypeError('Failed to fetch dynamically imported module')
       })
-      const router = await at(lazyGuardNotFoundPages(load))
-      expect(await router.push('/dash')).toBe('cancelled')
+      window.history.replaceState(null, '', '/home')
+      const router = createRouter({ routes: app(), mode: 'history', onError, guardNotFound: lazyGuardNotFoundPages(load) }) as unknown as RouterInstance
+      await router.preloadComponents('/home')
+      const pushed = router.push('/dash')
+      await vi.advanceTimersByTimeAsync(4000)
+      await pushed
+      // The route chunk retry policy: the first load and three retries.
+      expect(load).toHaveBeenCalledTimes(4)
+      expect(assign).toHaveBeenCalledWith(`${window.location.origin}/dash`)
+      expect(router.currentRoute().path).toBe('/home')
+      expect(onError).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a chunk that fails otherwise: reported once (onError), the navigation cancelled, no unhandled rejection; the next denial loads again', async () => {
+    const unhandled = vi.fn()
+    proc.on('unhandledRejection', unhandled)
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const failure = new Error('offline')
+      const onError = vi.fn()
+      const load = vi.fn<() => Promise<typeof pagesModule>>(async () => {
+        throw failure
+      })
+      window.history.replaceState(null, '', '/home')
+      const router = createRouter({ routes: app(), mode: 'history', onError, guardNotFound: lazyGuardNotFoundPages(load) }) as unknown as RouterInstance
+      await router.preloadComponents('/home')
+      const pushed = router.push('/dash')
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(await pushed).toBe('cancelled')
       expect(router.currentRoute().path).toBe('/home')
       expect(window.location.pathname).toBe('/home')
-      expect(warn.mock.calls.filter((c: unknown[]) => String(c[0]).includes('could not load'))).toHaveLength(1)
+      expect(onError).toHaveBeenCalledTimes(1)
+      expect(onError.mock.calls[0]![0]).toBe(failure)
       load.mockImplementation(async () => pagesModule)
       expect(await router.push('/dash')).toBe('committed')
-      expect(load).toHaveBeenCalledTimes(2)
-      await tick()
+      expect(load).toHaveBeenCalledTimes(5)
+      await vi.advanceTimersByTimeAsync(10)
       expect(unhandled).not.toHaveBeenCalled()
     } finally {
+      vi.useRealTimers()
       proc.off('unhandledRejection', unhandled)
     }
   })
@@ -175,15 +209,31 @@ describe("the not-found page's own guards refuse it", () => {
     }
   }
 
-  it('a thrown error is named in a dev warning', async () => {
-    const router = await at(
-      guardNotFoundPages(),
-      routes(() => {
-        throw new Error('guard failed')
+  it("a thrown error is the navigation's error, as on any route: reported (onError), not swallowed", async () => {
+    const failure = new Error('guard failed')
+    const onError = vi.fn()
+    window.history.replaceState(null, '', '/home')
+    const router = createRouter({
+      routes: routes(() => {
+        throw failure
       }, 'beforeEnter'),
-    )
-    await router.push('/app/p/1')
-    expect(warn.mock.calls.some((c: unknown[]) => String(c[0]).includes('threw, so the guard\'s notFound() is answered without a page'))).toBe(true)
+      mode: 'history',
+      onError,
+      guardNotFound: guardNotFoundPages(),
+    }) as unknown as RouterInstance
+    await router.preloadComponents('/home')
+    expect(await router.push('/app/p/1')).toBe('cancelled')
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(onError.mock.calls[0]![0]).toBe(failure)
+  })
+
+  it('a cancel is not reported: the denial stays bare', async () => {
+    const onError = vi.fn()
+    window.history.replaceState(null, '', '/home')
+    const router = createRouter({ routes: routes(() => false, 'beforeEnter'), mode: 'history', onError, guardNotFound: guardNotFoundPages() }) as unknown as RouterInstance
+    await router.preloadComponents('/home')
+    expect(await router.push('/app/p/1')).toBe('cancelled')
+    expect(onError).not.toHaveBeenCalled()
   })
 })
 

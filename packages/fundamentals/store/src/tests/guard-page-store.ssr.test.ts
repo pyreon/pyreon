@@ -2,7 +2,8 @@
 /**
  * #5114 round 2: store state on a guard's not-found page, through the real
  * `createHandler`, in string and stream mode. The request's stores start over
- * at the denial (`onDenial`), before the page's guards, loaders and render:
+ * at the denial (`guardNotFoundPages()`'s default `onDenial`), before the
+ * page's chain (run again from the start), loaders and render:
  *  - A: what the denying guard wrote never reaches the page;
  *  - B: what the page's own approved chain wrote (the root layout's loader)
  *    renders AND goes to the browser, so a hydrating client shows the same
@@ -10,10 +11,13 @@
  *    the browser showed the store's default after hydration, while the root
  *    loader did not run again (its data comes from the blob).
  */
+import type { ComponentFn } from '@pyreon/core'
+import { h } from '@pyreon/core'
+import { notFound, type RouteRecord, RouterView } from '@pyreon/router'
 import { createHandler } from '@pyreon/server'
 import { afterEach, describe, expect, it } from 'vitest'
 import { resetAllStores } from '../index'
-import { App, routes } from './fixtures/guard-page-store-app'
+import { App, routes, useUser } from './fixtures/guard-page-store-app'
 
 const TEMPLATE =
   '<!DOCTYPE html><html><head><!--pyreon-head--></head>' +
@@ -37,8 +41,8 @@ function storeStateOf(html: string): Record<string, Record<string, unknown>> {
   return state
 }
 
-async function render(path: string, mode: 'string' | 'stream') {
-  const res = await createHandler({ App, routes, mode, template: TEMPLATE, clientEntry: false })(new Request(`http://localhost${path}`))
+async function render(path: string, mode: 'string' | 'stream', app: RouteRecord[] = routes) {
+  const res = await createHandler({ App, routes: app, mode, template: TEMPLATE, clientEntry: false })(new Request(`http://localhost${path}`))
 
   return { status: res.status, html: await res.text() }
 }
@@ -62,5 +66,58 @@ describe("store state on a guard's not-found page (#5114)", () => {
       const ok = await render('/ok', mode)
       expect(storeStateOf(ok.html)).toEqual(storeStateOf(page.html))
     })
+  }
+})
+
+// #5114 round 4: the page's WHOLE chain runs again after the stores start
+// over (its middleware, every `beforeEnter`, the global guards), so the state
+// its own steps wrote before the denial is written again, renders and goes
+// out; only the denied route's steps are gone.
+describe("a guard's not-found page: its own chain runs again from clean stores (#5114)", () => {
+  const Root: ComponentFn = () =>
+    h('section', null, h('span', { id: 'who' }, () => `who=${useUser().store.name()}${useUser().store.note()}`), h(RouterView, null))
+  const writeAlice = (): true => (useUser().store.name.set('alice'), true)
+  const leafWrites = (): void => useUser().store.note.set(' LEAF-WROTE')
+  /** `/` (its not-found page, `root` steps) > `/x` (`leaf` steps), `/login`. */
+  const app = (root: Partial<RouteRecord>, leaf: Partial<RouteRecord>): RouteRecord[] => [
+    { path: '/login', component: () => h('p', null, 'LOGIN') },
+    {
+      path: '/',
+      component: Root,
+      notFoundComponent: () => h('p', { id: 'nf' }, 'not found'),
+      ...root,
+      children: [{ path: 'x', component: () => h('p', null, 'X'), ...leaf }],
+    },
+  ]
+  const cases: Record<string, RouteRecord[]> = {
+    // V1: the root's beforeEnter writes who=alice, the leaf's beforeEnter denies.
+    'V1 a root beforeEnter wrote it; the leaf beforeEnter denies': app(
+      { beforeEnter: writeAlice },
+      { beforeEnter: () => (leafWrites(), notFound()) },
+    ),
+    // V2: the root's middleware writes who=alice, the leaf denies.
+    'V2 a root middleware wrote it; the leaf beforeEnter denies': app(
+      { middleware: () => void writeAlice() },
+      { beforeEnter: () => (leafWrites(), notFound()) },
+    ),
+    // V4: the root's middleware opens the session, the root's beforeEnter
+    // requires it (else /login), the leaf's middleware denies.
+    "V4 the root beforeEnter requires the session the root middleware opens; the leaf middleware denies": app(
+      { middleware: () => void writeAlice(), beforeEnter: () => (useUser().store.name() === 'alice' ? true : '/login') },
+      { middleware: () => (leafWrites(), notFound()) },
+    ),
+  }
+
+  for (const [name, chain] of Object.entries(cases)) {
+    for (const mode of ['string', 'stream'] as const) {
+      it(`${mode} ${name}: the page shows alice and sends alice, never the leaf's write`, async () => {
+        const { status, html } = await render('/x', mode, chain)
+        expect(status).toBe(404)
+        expect(html).toContain('id="nf"')
+        expect(html).toContain('who=alice<')
+        expect(html).not.toContain('LEAF-WROTE')
+        expect(storeStateOf(html)).toEqual({ 'guard-page-user': { name: 'alice', note: '' } })
+      })
+    }
   }
 })

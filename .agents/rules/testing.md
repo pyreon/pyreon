@@ -94,6 +94,10 @@ Reference: `packages/fundamentals/sync/src/tests/ws-relay.test.ts`.
 
   This applies to any assertion that fails only remotely (CI, device, load): print the observed state, not just the expectation.
 
+## Never assert a `history.length` delta in a shared-tab browser suite
+
+Chromium caps `history.length` at 50. A browser suite runs its files in one tab, so once earlier tests have pushed 50 entries a `+ 1` assertion fails and an "unchanged" assertion passes whatever the code did. Spy on `history.pushState` and `history.replaceState` and count the calls, or assert the URL or `history.state`.
+
 ## `mountInBrowser` takes a VNode
 
 `mountInBrowser(() => Comp(props))` passes a function child, i.e. a general reactive accessor, which runs twice at mount (untracked classification sample, then the tracked bind). The sampled instance is never mounted, but its setup already ran, so its effects, observers and timers are live. Use `mountInBrowser(h(Comp, props))` whenever the component owns a timer, observer or subscription.

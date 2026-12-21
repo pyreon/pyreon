@@ -23,7 +23,7 @@ const waitForDom = async (cond: () => boolean, timeoutMs = 5000): Promise<void> 
     await new Promise((r) => setTimeout(r, 10))
   }
 }
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createRouter,
   RouterLink,
@@ -446,12 +446,17 @@ describe('router in real browser', () => {
     await flush()
     expect(container.querySelector('#about')).not.toBeNull()
 
-    const histLenBefore = window.history.length
+    // A replace navigation adds no history entry. Counted on the writes, not
+    // `history.length` (Chromium caps it at 50, so a shared tab stops moving).
+    const push = vi.spyOn(window.history, 'pushState')
+    const replace = vi.spyOn(window.history, 'replaceState')
     container.querySelector<HTMLAnchorElement>('#l2')!.click()
     await flush()
     expect(container.querySelector('#home')).not.toBeNull()
-    // replace navigation should not increase history length.
-    expect(window.history.length).toBe(histLenBefore)
+    expect(push).not.toHaveBeenCalled()
+    expect(replace).toHaveBeenCalled()
+    push.mockRestore()
+    replace.mockRestore()
     unmount()
   })
 

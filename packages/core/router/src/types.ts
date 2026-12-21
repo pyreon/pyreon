@@ -144,11 +144,21 @@ export type GuardStepOutcome =
   | { action: 'redirect'; target: string }
   | { action: 'threw'; error: unknown; pos?: number | undefined }
 
-/** @internal What `guardNotFoundPages()` needs of the navigation it serves. */
+/**
+ * @internal What `guardNotFoundPages()` needs of the navigation it serves.
+ * The router's own functions, so the page selection imports nothing at
+ * runtime (its browser chunk moves no shared module out of the entry).
+ */
 export interface GuardNotFoundHost {
-  readonly routes: RouteRecord[]
   /** The global guards, in order. */
   readonly guards: readonly NavigationGuard[]
+  /** The not-found page for `to`, looked up for `guard.at` (`resolveLoaderNotFound`). */
+  page(to: ResolvedRoute, guard: GuardNotFoundState): ResolvedRoute
+  /**
+   * Run `page`'s route middleware (setting its `_middlewareData` when they
+   * continue). `threw.pos` is in `page`'s numbering.
+   */
+  middleware(page: ResolvedRoute, from: ResolvedRoute): Promise<GuardStepOutcome>
   /** Run one guard for this navigation (a superseded navigation answers `cancel`). */
   run(guard: NavigationGuard, to: ResolvedRoute, from: ResolvedRoute): Promise<GuardStepOutcome>
 }
@@ -170,10 +180,12 @@ export type GuardNotFoundPages = (
 export interface GuardNotFoundPagesOptions {
   /**
    * Runs at a guard's `notFound()` that has a not-found page, before that
-   * page's own guards, its loaders and its render. A server resets the
-   * request's state there (`@pyreon/server` resets the request's store
-   * registries), so what the denying guard or the middleware before it wrote
-   * never reaches the page or the state it sends to the browser.
+   * page's chain (its middleware, guards and loaders, run again from the
+   * start) and its render. Default: start the active server request's store
+   * registries over (`@pyreon/runtime-server`; nothing in a browser or
+   * outside a request), so the page and the state it sends to the browser
+   * hold only what the page's own chain wrote, never what the denied route's
+   * steps did. Pass your own to reset other per-request state as well.
    */
   readonly onDenial?: (() => void) | undefined
 }
@@ -736,8 +748,10 @@ export interface RouterOptions {
    * renders the app's not-found page above the record that denied (#5114),
    * once that page's own guards approve it. Without it the navigation keeps
    * the bare outcome (the server's bare 404, a cancelled client navigation),
-   * and the bundle does not carry the selection. A server host that passes it
-   * must answer the page `private, no-store` and send no store state with it.
+   * and the bundle does not carry the selection. Before the page's chain
+   * (its middleware and guards, run again from the start) the server
+   * request's stores start over, so the state sent with the page is what
+   * that chain wrote; a server host answers the page `private, no-store`.
    * `@pyreon/server` and zero pass it to their server and browser routers;
    * a hand-built setup passes it on both sides. A browser router without it
    * still hydrates a page the server sent. SSG does not pass it (a

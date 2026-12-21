@@ -33,6 +33,7 @@ afterEach(() => {
   dispose = undefined
   host.remove()
   errorSpy.mockRestore()
+  vi.restoreAllMocks()
   delete win.__PYREON_LOADER_DATA__
   denyOnlyInBrowser(false)
   window.history.replaceState(null, '', '/')
@@ -52,10 +53,21 @@ const settle = async (): Promise<void> => {
   for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0))
 }
 
+/**
+ * Spies on the history writes from here on. Never a `history.length` delta:
+ * Chromium caps it at 50, and a suite sharing one tab reaches the cap.
+ */
+function historyWrites(): { pushes: () => number; replaces: () => number } {
+  const push = vi.spyOn(window.history, 'pushState')
+  const replace = vi.spyOn(window.history, 'replaceState')
+
+  return { pushes: () => push.mock.calls.length, replaces: () => replace.mock.calls.length }
+}
+
 /** Land on `url` as the server answered it, type into `inputId`, start the client. */
 async function land(url: string, answer: { html: string; blob: Record<string, unknown> }, inputId?: string) {
   window.history.replaceState(null, '', url)
-  const entries = window.history.length
+  const writes = historyWrites()
   host.innerHTML = answer.html
   const input = inputId ? host.querySelector<HTMLInputElement>(`#${inputId}`) : null
   if (input) {
@@ -69,12 +81,12 @@ async function land(url: string, answer: { html: string; blob: Record<string, un
   await settle()
   off()
 
-  return { input, mismatches, entries }
+  return { input, mismatches, writes }
 }
 
 describe("hydrating a guard's not-found page (real Chromium)", () => {
   it('denied on both sides: the not-found page is adopted, the group never runs, no document load', async () => {
-    const { mismatches, entries } = await land('/dash', SERVER.dash)
+    const { mismatches, writes } = await land('/dash', SERVER.dash)
     expect(mismatches).toEqual([])
     expect(markup(host)).toBe(asParsed(SERVER.dash.html))
     // Nothing of the denied route: no component, no loader, no meta.
@@ -84,7 +96,7 @@ describe("hydrating a guard's not-found page (real Chromium)", () => {
     expect(ran).not.toContain('dash-loader')
     // The page stays: same URL, no new history entry, no error logged.
     expect(window.location.pathname).toBe('/dash')
-    expect(window.history.length).toBe(entries)
+    expect(writes.pushes()).toBe(0)
     expect(errorSpy).not.toHaveBeenCalled()
   })
 
@@ -163,19 +175,20 @@ describe('a client navigation into a denied route (real Chromium)', () => {
     const root = host.querySelector('#root')
     const navigations = performance.getEntriesByType('navigation').length
 
-    return { root, navigations, entries: window.history.length }
+    return { root, navigations, writes: historyWrites() }
   }
   afterEach(() => {
     delete win[SENTINEL]
   })
 
   it("renders the not-found page above the denier in place: the URL moves, the root layout's node stays, no document load", async () => {
-    const { root, navigations, entries } = await fromHome()
+    const { root, navigations, writes } = await fromHome()
     ran.length = 0
     expect(await appRouter!.push('/dash')).toBe('committed')
     await settle()
     expect(window.location.pathname).toBe('/dash')
-    expect(window.history.length).toBe(entries + 1)
+    // One new history entry, for /dash.
+    expect(writes.pushes()).toBe(1)
     expect(host.querySelector('#root')).toBe(root)
     expect(host.querySelector('#root-nf')).not.toBeNull()
     expect(host.querySelector('#home')).toBeNull()
@@ -195,12 +208,13 @@ describe('a client navigation into a denied route (real Chromium)', () => {
   })
 
   it('no not-found page above the denier (/bare/x): cancelled, nothing moves, no document load', async () => {
-    const { root, navigations, entries } = await fromHome()
+    const { root, navigations, writes } = await fromHome()
     const html = host.innerHTML
     expect(await appRouter!.push('/bare/x')).toBe('cancelled')
     await settle()
     expect(window.location.pathname).toBe('/home')
-    expect(window.history.length).toBe(entries)
+    expect(writes.pushes()).toBe(0)
+    expect(writes.replaces()).toBe(0)
     expect(host.querySelector('#root')).toBe(root)
     expect(host.innerHTML).toBe(html)
     expect(win[SENTINEL]).toBe(true)

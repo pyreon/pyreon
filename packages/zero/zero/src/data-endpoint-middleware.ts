@@ -48,7 +48,7 @@ import { guardNotFoundPages } from '@pyreon/router/guard-not-found'
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { provideRequestLocals } from '@pyreon/server'
 import { _logSafe, _withRequestCookies } from '@pyreon/server/internal'
-import { _isSharedCacheHeader, _resetRequestRegistries } from '@pyreon/runtime-server/internal'
+import { _isSharedCacheHeader } from '@pyreon/runtime-server/internal'
 import { runWithRequestContext } from '@pyreon/runtime-server'
 import { _linkVisitorRequest } from './visitor-request'
 
@@ -415,7 +415,7 @@ async function answerDataRequest(routes: RouteRecord[], ctx: MiddlewareContext):
       routes,
       mode: 'history',
       url: path,
-      guardNotFound: guardNotFoundPages({ onDenial: _resetRequestRegistries }),
+      guardNotFound: guardNotFoundPages(),
     })
     provideRequestLocals(ctx.locals)
     /**

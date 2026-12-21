@@ -2920,26 +2920,6 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
     }),
   },
   {
-    // #5114: a guard of the not-found page a guard's notFound() resolved threw.
-    pattern: /A guard of the not-found page for "([^"\n]*)" threw, so the guard's notFound\(\) is answered without a page/,
-    diagnose: (m) => ({
-      cause: `A guard threw notFound() for ${m[1] ?? 'the path'}, and the not-found page above it is guarded too: one of that page's own guards (a layout's beforeEnter, or a global beforeEach still to run) threw while deciding whether the page may show. The page is not shown: the server answers the bare 404 (private, no-store) and the browser cancels the navigation. The guard's error is logged after this line.`,
-      fix: 'A guard that runs for the not-found page sees `to.isNotFound === true`. Make it return true there (or false to refuse, or a path to redirect) instead of throwing, or fix what it threw on.',
-      fixCode: `beforeEnter: (to) => {
-  if (to.isNotFound) return true // let the not-found page show
-  return isSignedIn() ? true : '/login'
-}`,
-    }),
-  },
-  {
-    // #5114: the browser could not load the not-found page's code (a lazy chunk).
-    pattern: /The not-found page for "([^"\n]*)" could not load, so the navigation was cancelled/,
-    diagnose: (m) => ({
-      cause: `A guard threw notFound() on a client navigation to ${m[1] ?? 'the path'}, and the code that picks the not-found page (a chunk loaded on the first such denial) failed to load. That is usually a deploy that replaced the chunks of the version this tab runs, or a network failure. The navigation was cancelled; the next denial tries the load again.`,
-      fix: 'Reload the page to get the current deploy. Keep the previous deploy\'s assets available for a while after a release, so open tabs can still load their chunks.',
-    }),
-  },
-  {
     // A guard returned false on the server for a client navigation's data
     // request: the route's server loader is unreachable by navigation.
     pattern: /returned false for "([^"\n]*)" on a data request/,

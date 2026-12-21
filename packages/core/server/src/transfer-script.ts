@@ -58,7 +58,8 @@ const TRANSFER_REGISTRIES: ReadonlyArray<readonly [key: string, resolver: string
  * chain a guard refused rendered nothing of the page, so what its guards and
  * middleware wrote is never sent. A guard's not-found page (#5114) is an
  * approved chain of its own: the request's stores started over at the denial
- * (`onDenial` in `handler.ts`), so what they hold is what that chain wrote.
+ * (`guardNotFoundPages()`'s default `onDenial`) and that chain ran again, so
+ * what they hold is what it wrote.
  */
 export function routeChainApproved(router: object): boolean {
   return (router as { _initialGate?: () => boolean })._initialGate?.() !== true

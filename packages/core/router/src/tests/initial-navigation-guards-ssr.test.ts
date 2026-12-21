@@ -722,7 +722,7 @@ describe('a guard that throws notFound() during SSR (#5114)', () => {
       expect(blob).toEqual({})
     })
 
-    it('a global guard still to run redirects the page; one that approved is not asked again', async () => {
+    it('a global guard redirects the page (it runs for the page with `to.isNotFound`)', async () => {
       const { routes, ran } = probe()
       const seen: Array<boolean | undefined> = []
       const { err } = await render(routes, '/dash', {

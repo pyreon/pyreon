@@ -62,30 +62,3 @@ describe('diagnoseError — SSG and a guard notFound()', () => {
     expect(d?.fix).toContain("route's loader")
   })
 })
-
-// The real dev warnings of a guard's notFound() page (#5114), `${to.path}` filled in.
-describe("diagnoseError — a guard's notFound() page", () => {
-  it('explains a guard of the not-found page that threw', () => {
-    const d = diagnoseError(
-      '[Pyreon] A guard of the not-found page for "/shop/item" threw, so the guard\'s notFound() is answered without a page. Fix the guard, or let it return false.',
-    )
-    expect(d?.cause).toContain('/shop/item')
-    expect(d?.cause).toContain('bare 404')
-    expect(d?.fix).toContain('to.isNotFound === true')
-  })
-
-  it('explains a not-found page chunk that could not load', () => {
-    const d = diagnoseError(
-      '[Pyreon] The not-found page for "/dash" could not load, so the navigation was cancelled. Reload the page to get the current deploy.',
-    )
-    expect(d?.cause).toContain('/dash')
-    expect(d?.cause).toContain('chunk')
-    expect(d?.fix).toContain('Reload')
-  })
-
-  it('an unrelated not-found message matches neither', () => {
-    const d = diagnoseError('[Pyreon] The page for "/x" could not load.')
-    expect(d?.cause ?? '').not.toContain('picks the not-found page')
-    expect(d?.cause ?? '').not.toContain('not-found page above it is guarded')
-  })
-})
