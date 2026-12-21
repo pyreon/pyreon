@@ -215,11 +215,20 @@ describe('zero createServer — a throwing guard fails closed', () => {
 
   // fs-router shape: `admin/_layout.tsx` exporting `guard` (→ beforeEnter),
   // `admin/_404.tsx`, a route group `(app)/_layout.tsx` + `(app)/_404.tsx`. A
-  // guard's notFound() answers a bare 404 in every render mode (ISR stores
-  // nothing), and the data endpoint a bare 404 JSON. Nothing of the app.
+  // guard's notFound() renders the app's not-found page ABOVE the denier
+  // (#5114): the layouts above it with the deepest `_404` among them, status
+  // 404 in every render mode (ISR stores nothing). Nothing of the denying
+  // layout or below renders and none of their loaders runs. The data endpoint
+  // answers 404 with the denier's index and the not-found page's data.
+  const expected = {
+    'group _layout guard': { shows: ['ROOT', 'ROOT-NF'], loaders: ['root'], depth: 1 },
+    'admin _layout guard': { shows: ['ROOT', 'GROUP', 'GROUP-NF'], loaders: ['group', 'root'], depth: 2 },
+    'child page guard': { shows: ['ROOT', 'GROUP', 'ADMIN', 'ADMIN-NF'], loaders: ['admin', 'group', 'root'], depth: 3 },
+  } as const
+  const ALL = ['ROOT', 'GROUP', 'ADMIN', 'ROOT-NF', 'GROUP-NF', 'ADMIN-NF']
   for (const [label, config] of configs) {
     for (const which of ['group _layout guard', 'admin _layout guard', 'child page guard'] as const) {
-      it(`${label}: ${which} notFound(): bare 404, nothing of the app, never cached`, async () => {
+      it(`${label}: ${which} notFound(): the not-found page above the denier, 404, never stored`, async () => {
         const deny = () => routerMod.notFound()
         const loaders: string[] = []
         const load = (name: string) => async () => {
@@ -267,18 +276,26 @@ describe('zero createServer — a throwing guard fails closed', () => {
           ],
           config,
         })
+        const want = expected[which]
         for (let i = 0; i < 2; i++) {
+          loaders.length = 0
           const res = await handler(new Request('http://localhost/admin/users'))
           const body = await res.text()
           expect(res.status).toBe(404)
-          expect(body).toBe('Not Found')
-          expect(res.headers.get('Cache-Control')).toBe('private, no-store')
           expect(res.headers.get('x-isr-cache')).not.toBe('HIT')
-          expect(body).not.toMatch(/MARKER|SECRET|TITLE/)
+          expect(ALL.filter((m) => body.includes(`${m}-MARKER`))).toEqual(want.shows)
+          expect([...loaders].sort()).toEqual(want.loaders)
+          expect(body).not.toContain('users-LOADER-SECRET')
+          expect(body).not.toContain('TOP-SECRET')
+          if (which !== 'child page guard') expect(body).not.toContain('admin-LOADER-SECRET')
+          if (which === 'group _layout guard') expect(body).not.toContain('APP SECRET TITLE')
         }
+        loaders.length = 0
         const data = await handler(new Request(`http://localhost/_pyreon/data?path=${encodeURIComponent('/admin/users')}`))
         expect(data.status).toBe(404)
-        expect(await data.json()).toEqual({ error: 'not found' })
+        // The not-found page has no server loader: no data, and the denied
+        // page's server loader did not run.
+        expect(await data.json()).toEqual({ error: 'not found', guardNotFound: want.depth, data: {} })
         expect(loaders).toEqual([])
       })
     }
