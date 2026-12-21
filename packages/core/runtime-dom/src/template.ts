@@ -1062,6 +1062,13 @@ export function _tpl(
       const ns = (flags & TPL_SVG_ROOT) !== 0 ? 'svg' : 'math'
       const wrapper = document.createElement('template')
       wrapper.innerHTML = `<${ns}>${html}</${ns}>`
+      // An HTML element that ends foreign content (`<mrow><div>`, `<g><p>`)
+      // is put after the wrapper by the parser and is not part of the
+      // template. @pyreon/compiler keeps such an element on the h() path.
+      if (process.env.NODE_ENV !== 'production' && wrapper.content.childNodes.length > 1)
+        console.warn(
+          `[Pyreon] _tpl: an HTML element in this ${ns === 'svg' ? 'SVG' : 'MathML'} template ends foreign content, so the parser moved it out and it is dropped: ${html}. Put HTML inside <foreignObject> (SVG) or <mtext> / <annotation-xml encoding="text/html"> (MathML), or build the element with h().`,
+        )
       const root = wrapper.content.firstElementChild
       if (root) {
         while (root.firstChild) tpl.content.appendChild(root.firstChild)

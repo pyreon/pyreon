@@ -6466,6 +6466,9 @@ export function transformJSX_JS(
     // h() path (see `RAW_TEXT_ELEMENTS`).
     if ((RAW_TEXT_ELEMENTS.has(tag) || VOID_ELEMENTS.has(tag)) && jsxChildren(node).length > 0)
       return -1
+    // A child the parser would move out of SVG/MathML content (see
+    // `foreignChildrenBreakOut`) keeps the h() path, which builds it in place.
+    if (foreignChildrenBreakOut(node, tag)) return -1
     let count = 1
     // Decided ONCE per element and threaded down, including through fragment
     // children — a fragment flattens into its enclosing element's child list,
@@ -9278,6 +9281,82 @@ const MATHML_ROOT_TAGS = new Set([
  */
 function foreignRootFlag(tag: string): number {
   return SVG_ROOT_TAGS.has(tag) ? 2 : MATHML_ROOT_TAGS.has(tag) ? 4 : 0
+}
+
+/**
+ * The HTML elements that end foreign content (the "breakout" start tags of the
+ * HTML spec's foreign-content rules; `font` is included whatever its
+ * attributes). Written under an SVG or MathML element that is not an
+ * integration point, the parser closes the foreign elements and puts the tag
+ * AFTER them: in a template string it lands outside the `<svg>` / `<math>`
+ * wrapper and `_tpl` drops it, where `h()` keeps it in place. Such an element
+ * keeps the h() path (`foreignChildrenBreakOut`). Mirrored by
+ * `is_breakout_tag` in lib.rs.
+ */
+const BREAKOUT_TAGS = new Set([
+  'b', 'big', 'blockquote', 'body', 'br', 'center', 'code', 'dd', 'div', 'dl', 'dt', 'em',
+  'embed', 'font', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'head', 'hr', 'i', 'img', 'li',
+  'listing', 'menu', 'meta', 'nobr', 'ol', 'p', 'pre', 'ruby', 's', 'small', 'span', 'strong',
+  'strike', 'sub', 'sup', 'table', 'tt', 'u', 'ul', 'var',
+])
+
+/** The MathML text integration points: their children are HTML content. */
+const MATHML_TEXT_POINTS = new Set(['mi', 'mo', 'mn', 'ms', 'mtext'])
+
+/**
+ * How an `<annotation-xml>`'s `encoding` makes the parser treat its children:
+ * `html` (a literal `text/html` / `application/xhtml+xml`: an HTML integration
+ * point), `foreign` (any other literal, or none) or `dynamic` (an expression or
+ * a spread, decided only at runtime, which a template string cannot carry).
+ * Mirrors `annotation_encoding` in lib.rs.
+ */
+function annotationEncoding(node: N): 'html' | 'foreign' | 'dynamic' {
+  let kind: 'html' | 'foreign' | 'dynamic' = 'foreign'
+  for (const attr of jsxAttrs(node)) {
+    if (attr.type === 'JSXSpreadAttribute') return 'dynamic'
+    if (attr.type !== 'JSXAttribute' || jsxAttrName(attr) !== 'encoding') continue
+    const v = attr.value
+    if (!v) kind = 'foreign'
+    else if (v.type === 'StringLiteral' || (v.type === 'Literal' && typeof v.value === 'string')) {
+      const enc = (v.value as string).toLowerCase()
+      kind = enc === 'text/html' || enc === 'application/xhtml+xml' ? 'html' : 'foreign'
+    } else kind = 'dynamic'
+  }
+
+  return kind
+}
+
+/** The lowercase tags of an element's child elements, through fragments. */
+function childElementTags(node: N, out: string[] = []): string[] {
+  for (const child of jsxChildren(node)) {
+    if (child.type === 'JSXFragment') childElementTags(child, out)
+    else if (child.type === 'JSXElement') {
+      const t = jsxTagName(child)
+      if (t && isLowerCase(t)) out.push(t)
+    }
+  }
+
+  return out
+}
+
+/**
+ * Would parsing this element's template string put one of its children
+ * somewhere else than `h()` does? Under an SVG or MathML element that is not
+ * an integration point, a breakout tag (`<mrow><div>`, `<g><p>`) leaves the
+ * foreign content, so the template loses it. Under an `<annotation-xml>` whose
+ * `encoding` is an expression, the parser sees no encoding (HTML children
+ * break out, and a MathML child's namespace cannot follow the runtime value)
+ * while `h()` reads the value on mount: any child but `<svg>` keeps the h()
+ * path. Mirrors `foreign_children_break_out` in lib.rs.
+ */
+function foreignChildrenBreakOut(node: N, tag: string): boolean {
+  const svg = tag === 'svg' || (SVG_ROOT_TAGS.has(tag) && tag !== 'foreignObject')
+  const math = tag === 'math' || (MATHML_ROOT_TAGS.has(tag) && !MATHML_TEXT_POINTS.has(tag))
+  if (!svg && !math) return false
+  const enc = tag === 'annotation-xml' ? annotationEncoding(node) : 'foreign'
+  if (enc === 'html') return false
+
+  return childElementTags(node).some((t) => BREAKOUT_TAGS.has(t) || (enc === 'dynamic' && t !== 'svg'))
 }
 
 const TPL_PROPERTY_ONLY_ATTRS = new Set([

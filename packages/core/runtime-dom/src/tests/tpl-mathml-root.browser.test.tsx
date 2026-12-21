@@ -12,20 +12,24 @@
  */
 import { ErrorBoundary, h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
-import { hydrateRoot, mount, onHydrationMismatch } from '@pyreon/runtime-dom'
+import { _tpl, hydrateRoot, mount, onHydrationMismatch } from '@pyreon/runtime-dom'
 import { flush } from '@pyreon/test-utils/browser'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   Annotated,
+  AnnotationDyn,
   Chart,
   CondMi,
   FallbackMi,
   ForVars,
   Formula,
+  GroupP,
   Guarded,
   Label,
   MathLink,
+  MathSpan,
   Pending,
+  RowDiv,
   Sum,
   Toggle,
   Vars,
@@ -217,13 +221,85 @@ describe('the h() path, for parity', () => {
   })
 })
 
+describe('HTML that ends foreign content stays where the component put it (compiled)', () => {
+  // The parser moves an HTML "breakout" element (`div`, `span`, `p`, …) out of
+  // SVG/MathML content that is not an integration point, so a template string
+  // would lose it; the compiler keeps such an element on the h() path.
+  it('an <annotation-xml> root with an expression encoding keeps its HTML child', () => {
+    const math = mathHost()
+    cleanups.push(mount(h(AnnotationDyn, { enc: () => 'text/html' }), math))
+    const ax = math.querySelector('[data-testid="axd"]')!
+    expect(ax.namespaceURI).toBe(MATHML_NS)
+    expect(ax.getAttribute('encoding')).toBe('text/html')
+    const span = ax.querySelector('[data-testid="axd-span"]')!
+    expect(span.parentElement).toBe(ax)
+    expect(span.namespaceURI).toBe(HTML_NS)
+  })
+
+  it('a <div> under an <mrow> root stays inside the <mrow>', () => {
+    const math = mathHost()
+    cleanups.push(mount(h(RowDiv, null), math))
+    const row = math.querySelector('[data-testid="row-div"]')!
+    expect(row.namespaceURI).toBe(MATHML_NS)
+    expect(row.querySelector('[data-testid="row-div-div"]')?.parentElement).toBe(row)
+  })
+
+  it('a <p> under a <g> root stays inside the <g>', () => {
+    const svg = document.createElementNS(SVG_NS, 'svg')
+    host().appendChild(svg)
+    cleanups.push(mount(h(GroupP, null), svg))
+    const g = svg.querySelector('[data-testid="g-p"]')!
+    expect(g.namespaceURI).toBe(SVG_NS)
+    expect(g.querySelector('[data-testid="g-p-p"]')?.parentElement).toBe(g)
+  })
+
+  it('a <span> under <mrow> inside a whole <math> tree stays inside the <mrow>', () => {
+    const el = host()
+    cleanups.push(mount(h(MathSpan, null), el))
+    const row = el.querySelector('[data-testid="math-span"]')!
+    expect(row.namespaceURI).toBe(MATHML_NS)
+    expect(row.querySelector('[data-testid="math-span-span"]')?.parentElement).toBe(row)
+  })
+})
+
+describe('_tpl warns in development when the parser moved part of a foreign template out', () => {
+  for (const [flags, html] of [
+    [4, '<mrow><mi>warn-a</mi><div>d</div></mrow>'],
+    [2, '<g><circle></circle><p>warn-b</p></g>'],
+  ] as const) {
+    it(`flag ${flags}: ${html}`, () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        // The string is parsed when `_tpl` first sees it (one cache entry per
+        // string, so each case has its own).
+        expect(_tpl(html, () => null, flags)).toBeDefined()
+        expect(warn).toHaveBeenCalledTimes(1)
+        expect(String(warn.mock.calls[0]?.[0])).toContain('[Pyreon] _tpl: an HTML element')
+      } finally {
+        warn.mockRestore()
+      }
+    })
+  }
+
+  it('a well-formed foreign template does not warn', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      expect(_tpl('<mrow><mi>no-warn</mi><mtext><b>ok</b></mtext></mrow>', () => null, 4)).toBeDefined()
+      expect(warn).not.toHaveBeenCalled()
+    } finally {
+      warn.mockRestore()
+    }
+  })
+})
+
 describe('tags HTML shares with SVG (the namespace depends on where the component is used)', () => {
-  it('compiled: a component rooted at <a> inside <svg> is an HTML <a> (open, #5285)', () => {
+  // Open (#5285): the root tag alone cannot tell an SVG <a> from an HTML one,
+  // so the template parses it as HTML. This is the contract that should hold;
+  // it fails today, and `it.fails` turns red once #5285 is fixed.
+  it.fails('compiled: a component rooted at <a> inside <svg> is an SVG <a> (#5285)', () => {
     const el = host()
     cleanups.push(mount(h(Chart, null), el))
-    // The root tag alone cannot tell an SVG <a> from an HTML one, so the
-    // template parses it as HTML. The h() path below follows the parent.
-    expect(nsOf(el, '[data-testid="svg-a"]')).toEqual([HTML_NS])
+    expect(nsOf(el, '[data-testid="svg-a"]')).toEqual([SVG_NS])
   })
 
   it('h(): the same component inside <svg> is an SVG <a>', () => {

@@ -160,3 +160,46 @@ export function Chart() {
     </svg>
   )
 }
+
+/**
+ * An `<annotation-xml>` root whose `encoding` is an expression. A template
+ * string carries no encoding, so the parser would move the `<span>` out of it
+ * (#5296 review); the compiler keeps it on the h() path, which reads the value.
+ */
+export function AnnotationDyn(props: { enc: () => string }) {
+  return (
+    <annotation-xml encoding={props.enc()} data-testid="axd">
+      <span data-testid="axd-span">x</span>
+    </annotation-xml>
+  )
+}
+
+/** An HTML element that ends foreign content, under a MathML root (invalid). */
+export function RowDiv() {
+  return (
+    <mrow data-testid="row-div">
+      <mi>a</mi>
+      <div data-testid="row-div-div">d</div>
+    </mrow>
+  )
+}
+
+/** The same under an SVG root. */
+export function GroupP() {
+  return (
+    <g data-testid="g-p">
+      <p data-testid="g-p-p">p</p>
+    </g>
+  )
+}
+
+/** The same inside a whole `<math>` tree. */
+export function MathSpan() {
+  return (
+    <math>
+      <mrow data-testid="math-span">
+        <span data-testid="math-span-span">s</span>
+      </mrow>
+    </math>
+  )
+}

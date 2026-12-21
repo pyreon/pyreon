@@ -194,6 +194,87 @@ fn foreign_root_flag(tag: &str) -> u32 {
     }
 }
 
+/// The HTML elements that end foreign content (the parser's "breakout" start
+/// tags; `font` whatever its attributes). Under an SVG or MathML element that
+/// is not an integration point the parser moves them out of the `<svg>` /
+/// `<math>` wrapper, where `_tpl` drops them. Mirrors JS `BREAKOUT_TAGS`.
+fn is_breakout_tag(tag: &str) -> bool {
+    matches!(
+        tag,
+        "b" | "big" | "blockquote" | "body" | "br" | "center" | "code" | "dd" | "div" | "dl"
+            | "dt" | "em" | "embed" | "font" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "head"
+            | "hr" | "i" | "img" | "li" | "listing" | "menu" | "meta" | "nobr" | "ol" | "p"
+            | "pre" | "ruby" | "s" | "small" | "span" | "strong" | "strike" | "sub" | "sup"
+            | "table" | "tt" | "u" | "ul" | "var"
+    )
+}
+
+#[derive(PartialEq, Clone, Copy)]
+enum AnnotationEncoding {
+    Html,
+    Foreign,
+    Dynamic,
+}
+
+/// How an `<annotation-xml>`'s `encoding` makes the parser treat its children.
+/// Mirrors JS `annotationEncoding`.
+fn annotation_encoding(el: &JSXElement) -> AnnotationEncoding {
+    let mut kind = AnnotationEncoding::Foreign;
+    for attr in &el.opening_element.attributes {
+        match attr {
+            JSXAttributeItem::SpreadAttribute(_) => return AnnotationEncoding::Dynamic,
+            JSXAttributeItem::Attribute(a) => {
+                if jsx_attr_name(&a.name) != "encoding" {
+                    continue;
+                }
+                kind = match &a.value {
+                    None => AnnotationEncoding::Foreign,
+                    Some(JSXAttributeValue::StringLiteral(s)) => {
+                        let enc = js_text(s.value).to_lowercase();
+                        if enc == "text/html" || enc == "application/xhtml+xml" {
+                            AnnotationEncoding::Html
+                        } else {
+                            AnnotationEncoding::Foreign
+                        }
+                    }
+                    Some(_) => AnnotationEncoding::Dynamic,
+                };
+            }
+        }
+    }
+    kind
+}
+
+/// Does any child element (through fragments) have a lowercase tag `pred`
+/// accepts? Mirrors JS `childElementTags(...).some(pred)`.
+fn any_child_tag(children: &[JSXChild], pred: &dyn Fn(&str) -> bool) -> bool {
+    children.iter().any(|child| match child {
+        JSXChild::Fragment(f) => any_child_tag(&f.children, pred),
+        JSXChild::Element(el) => {
+            let t = jsx_tag_name(el);
+            !t.is_empty() && is_lower_case(t) && pred(t)
+        }
+        _ => false,
+    })
+}
+
+/// Would parsing this element's template string put one of its children
+/// somewhere else than `h()` does? Mirrors JS `foreignChildrenBreakOut` — see
+/// its doc comment.
+fn foreign_children_break_out(el: &JSXElement, tag: &str) -> bool {
+    let svg = tag == "svg" || (is_svg_root_tag(tag) && tag != "foreignObject");
+    let math = tag == "math"
+        || (is_mathml_root_tag(tag) && !matches!(tag, "mi" | "mo" | "mn" | "ms" | "mtext"));
+    if !svg && !math {
+        return false;
+    }
+    let enc = if tag == "annotation-xml" { annotation_encoding(el) } else { AnnotationEncoding::Foreign };
+    if enc == AnnotationEncoding::Html {
+        return false;
+    }
+    any_child_tag(&el.children, &|t| is_breakout_tag(t) || (enc == AnnotationEncoding::Dynamic && t != "svg"))
+}
+
 /// `<input>`, `<textarea>`, `<select>`: their `value` goes through the runtime
 /// `_setValue`. Mirrors jsx.ts `isValueControlTag`.
 fn is_value_control_tag(tag: &str) -> bool {
@@ -9641,6 +9722,11 @@ fn template_element_count(el: &JSXElement, is_root: bool, tpl_components: bool) 
     // Raw-text content never decodes a baked entity; a void element with
     // children parses them as siblings. Both keep the h() path (mirrors JS).
     if (is_raw_text_element(tag) || is_void_element(tag)) && !el.children.is_empty() {
+        return -1;
+    }
+    // A child the parser would move out of SVG/MathML content keeps the h()
+    // path, which builds it in place (mirrors JS `foreignChildrenBreakOut`).
+    if foreign_children_break_out(el, tag) {
         return -1;
     }
     let mut count = 1;

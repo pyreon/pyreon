@@ -73,6 +73,51 @@ const CASES: { name: string; src: string; flags: (string | null)[] }[] = [
   { name: 'a <math> root opens MathML by itself', src: 'export const F = () => <math><mrow><mi>x</mi></mrow></math>', flags: [null] },
   { name: 'HTML root', src: 'export const F = () => <div class="a"><span>{t()}</span></div>', flags: [null] },
   { name: 'SVG root keeps flag 2', src: 'export const F = () => <g class="a"><path /></g>', flags: ['2'] },
+  // HTML that ends foreign content: the parser moves a "breakout" tag out of a
+  // non-integration SVG/MathML element, so the template string would lose it;
+  // the element keeps the h() path (`foreignChildrenBreakOut`, #5296 review)
+  // and each child element is its own template, rooted where h() puts it.
+  {
+    name: '<annotation-xml> with an expression encoding and an HTML child: h() path',
+    src: 'export const F = (p) => <annotation-xml encoding={p.enc()}><span>x</span></annotation-xml>',
+    flags: ['1'],
+  },
+  {
+    name: '<annotation-xml> with an expression encoding and a MathML child: h() path (h() reads the value)',
+    src: 'export const F = (p) => <annotation-xml encoding={p.enc()}><mi>x</mi></annotation-xml>',
+    flags: ['5'],
+  },
+  {
+    name: '<annotation-xml> with an expression encoding and an <svg> child keeps its template',
+    src: 'export const F = (p) => <annotation-xml encoding={p.enc()}><svg><circle /></svg></annotation-xml>',
+    flags: ['4'],
+  },
+  {
+    name: '<annotation-xml> with a spread (encoding unknown) and an HTML child: h() path',
+    src: 'export const F = (p) => <annotation-xml {...p}><span>x</span></annotation-xml>',
+    flags: ['1'],
+  },
+  {
+    name: '<annotation-xml> with a non-HTML encoding and a breakout child: h() path',
+    src: 'export const F = () => <annotation-xml encoding="image/svg+xml"><div>x</div></annotation-xml>',
+    flags: ['1'],
+  },
+  {
+    name: 'an HTML encoding is matched without case',
+    src: 'export const F = () => <annotation-xml encoding="Application/XHTML+XML"><div>x</div></annotation-xml>',
+    flags: ['4'],
+  },
+  { name: '<div> under <mrow>: h() path', src: 'export const F = () => <mrow><mi>a</mi><div>d</div></mrow>', flags: ['5', '1'] },
+  { name: 'a breakout tag through a fragment: h() path', src: 'export const F = () => <mrow><><p>d</p></></mrow>', flags: ['1'] },
+  { name: '<div> inside <mi> (a text integration point) keeps its template', src: 'export const F = () => <mrow><mi><div>d</div></mi></mrow>', flags: ['4'] },
+  { name: '<p> under <g>: h() path', src: 'export const F = () => <g><p>p</p></g>', flags: ['1'] },
+  { name: '<span> under <mrow> inside <math>: h() path', src: 'export const F = () => <math><mrow><span>s</span></mrow></math>', flags: ['1'] },
+  {
+    name: 'HTML inside <foreignObject> keeps its template',
+    src: 'export const F = () => <svg><foreignObject><div>x</div></foreignObject></svg>',
+    flags: [null],
+  },
+  { name: 'a non-breakout HTML name under <mrow> keeps its template', src: 'export const F = () => <mrow><button>b</button></mrow>', flags: ['4'] },
   // The whole presentation vocabulary (MathML Core plus the MathML 3 names).
   ...['mfrac', 'msqrt', 'mroot', 'msubsup', 'munderover', 'mmultiscripts', 'mtable', 'mtr', 'mtd', 'mspace', 'mpadded',
     'mphantom', 'menclose', 'merror', 'mstyle', 'mtext', 'ms', 'mn', 'mo', 'maction', 'mfenced', 'mglyph', 'mstack',
