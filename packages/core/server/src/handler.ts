@@ -296,7 +296,8 @@ function renderFailedResponse(): Response {
  * instead and never reaches here). Bare, like the 500: nothing of the app
  * renders (no layout, no route component, no loader, no head, no loader
  * blob), and never stored by a shared cache. Not an error: not logged, not
- * reported to `onError`. A not-found PAGE comes from a loader's `notFound()`.
+ * reported to `onError`. Only for an app with no not-found page for the
+ * denier: otherwise the router resolves the not-found page above it (#5114).
  */
 function guardNotFoundResponse(): Response {
   return new Response('Not Found', {
@@ -412,7 +413,8 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
             await preloadRoute(router, appPath, req)
           } catch (err) {
             // Caught in the PRELOAD step, as in `renderPage`: a guard's or
-            // route middleware's `notFound()` is a bare 404.
+            // route middleware's `notFound()` the app has no not-found page
+            // for (#5114) is a bare 404.
             if (isNotFoundError(err)) return guardNotFoundResponse()
             throw err
           }

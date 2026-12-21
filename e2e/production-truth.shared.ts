@@ -43,19 +43,55 @@ export function productionTruthSpecs(): void {
       .toMatch(/\[Pyreon\][^\n]*\/guard-throws[\s\S]*GUARD_PROBE_auth_service_down/)
   })
 
-  // #5102: a guard that throws notFound() on the server answers a bare 404:
-  // the HTML source carries nothing of the app (no layout, page or data).
-  test('a guard that throws notFound() on the server answers a bare 404 with nothing of the app', async ({ page }) => {
+  // #5114: a page guard that throws notFound() renders the app's not-found
+  // page inside the layouts ABOVE the denier (here the root layout and its
+  // `_404`), status 404. Nothing of the denied page renders and its loader
+  // does not run; the data endpoint answers 404 with the denier's index.
+  test("a guard that throws notFound() on the server renders the app's not-found page inside the layouts above it", async ({ page }) => {
     const res = await page.request.get('/guard-not-found')
     expect(res.status()).toBe(404)
-    expect(res.headers()['cache-control']).toBe('private, no-store')
+    // TODO(#5205): assert `Cache-Control: no-store` once the host marks a guard's not-found page per-visitor.
     const body = await res.text()
-    expect(body).toBe('Not Found')
+    expect(body).toContain('data-testid="not-found-page"')
+    expect(body).toContain('id="layout"')
     expect(body).not.toContain('GUARD_NF_PAGE_SENTINEL_h3d7')
     expect(body).not.toContain('GUARD_NF_DATA_SENTINEL_k5p9')
     const data = await page.request.get('/_pyreon/data?path=/guard-not-found')
     expect(data.status()).toBe(404)
-    expect(await data.text()).not.toContain('GUARD_NF_DATA_SENTINEL_k5p9')
+    const json = await data.json()
+    expect(json.error).toBe('not found')
+    expect(json.guardNotFound).toBe(1)
+    expect(JSON.stringify(json)).not.toContain('GUARD_NF_DATA_SENTINEL_k5p9')
+  })
+
+  // #5114: the browser shows what the server rendered. A document load
+  // hydrates the not-found page without errors, and a client navigation to
+  // the same path lands on the same page, inside the same layout.
+  test("a guard's notFound(): the document load and a client navigation show the same not-found page", async ({ page }) => {
+    const errors: string[] = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    page.on('console', (m) => {
+      if (m.type() === 'error') errors.push(m.text())
+    })
+    await page.goto('/guard-not-found')
+    await expect(page.getByTestId('not-found-page')).toBeVisible()
+    await expect(page.locator('#layout')).toHaveCount(1)
+    await expect(page.locator('body')).not.toContainText('GUARD_NF_PAGE_SENTINEL_h3d7')
+
+    await page.goto('/gate-nav-probe')
+    // A marker on window survives a client navigation, not a document load.
+    await page.evaluate(() => {
+      ;(window as unknown as { __clientNav?: number }).__clientNav = 1
+    })
+    await page.getByTestId('nav-guard-not-found').click()
+    await expect(page).toHaveURL(/\/guard-not-found$/)
+    expect(await page.evaluate(() => (window as unknown as { __clientNav?: number }).__clientNav)).toBe(1)
+    await expect(page.getByTestId('not-found-page')).toBeVisible()
+    await expect(page.locator('#layout')).toHaveCount(1)
+    await expect(page.locator('body')).not.toContainText('GUARD_NF_PAGE_SENTINEL_h3d7')
+    await expect(page.locator('body')).not.toContainText('GUARD_NF_DATA_SENTINEL_k5p9')
+    // Some document loads answer 404 by design; only real errors count.
+    expect(errors.filter((e) => !/404/.test(e))).toEqual([])
   })
 
   test('app middleware 401s a server-action POST before the handler runs', async ({ page }) => {

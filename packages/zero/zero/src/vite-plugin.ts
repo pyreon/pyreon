@@ -2043,8 +2043,9 @@ async function renderSsr(
 	}
 
 	if (result.kind === "unmatched") return null;
-	// A guard's or route middleware's `notFound()` (caught in renderPage's
-	// preload step): the production handler's bare 404.
+	// A guard's or route middleware's `notFound()` the app has no not-found
+	// page for (caught in renderPage's preload step): the production
+	// handler's bare 404.
 	if (result.kind === "guardNotFound") return { kind: "guardNotFound" };
 	if (result.kind === "redirect") {
 		// Surface the loader-thrown `redirect()` AS DATA — the dev middleware

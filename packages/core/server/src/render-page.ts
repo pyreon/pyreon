@@ -161,7 +161,9 @@ export type RenderPageResult =
   | { kind: 'unmatched' }
   /**
    * A guard or route middleware threw `notFound()` during preload (the
-   * initial navigation). Nothing rendered; callers answer a bare 404
+   * initial navigation) and the app has no not-found page for it (with one,
+   * the not-found page above the denier renders, status 404: #5114).
+   * Nothing rendered; callers answer a bare 404
    * (`createHandler`), record the path as not prerendered (SSG). A loader's
    * `notFound()` never produces this (it renders the not-found page), and a
    * `notFound()` thrown while RENDERING is an ordinary render failure.

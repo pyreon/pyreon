@@ -2860,8 +2860,8 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
     // build tried to prerender.
     pattern: /was not prerendered: a guard or route middleware threw notFound\(\)/,
     diagnose: () => ({
-      cause: 'A guard (or router route middleware) threw notFound() while the SSG build prerendered this path, so no page was written for it. A guard\'s notFound() answers a bare 404 on the server; it never renders a not-found page.',
-      fix: 'To prerender a not-found page, throw notFound() from the route\'s loader instead (it renders the nearest notFoundComponent / _404 inside the layouts). Or leave the path out of getStaticPaths.',
+      cause: 'A guard (or router route middleware) threw notFound() while the SSG build prerendered this path, and the app has no not-found page for it, so no page was written. With a _404 page (or a notFoundComponent) above the guard, the guard\'s notFound() renders that page inside the layouts above the guard.',
+      fix: 'Add a _404.tsx next to (or above) the guarded layout, or a top-level one, to prerender a not-found page for the path. Or leave the path out of getStaticPaths.',
     }),
   },
   {

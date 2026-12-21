@@ -264,10 +264,11 @@ export default async function renderPath(path, options) {
   if (result.kind === "redirect") {
     return { kind: "redirect", from: path, to: result.to, status: result.status }
   }
-  // A guard or route middleware threw \`notFound()\`: the path is not
-  // prerendered (no page is written); the build records it.
+  // A guard or route middleware threw \`notFound()\` and the app has no
+  // not-found page (\`_404\`) for it: the path is not prerendered (no page is
+  // written); the build records it. With one, the page above is written.
   if (result.kind === "guardNotFound") {
-    throw new Error("[Pyreon] " + path + " was not prerendered: a guard or route middleware threw notFound(). Throw notFound() from the route's loader to prerender a not-found page.")
+    throw new Error("[Pyreon] " + path + " was not prerendered: a guard or route middleware threw notFound() and the app has no not-found page for it. Add a _404 page (or a notFoundComponent) above the guard to prerender one.")
   }
   // Route OG images: render the leaf route's \`og\` export to SVG with the
   // loader data THIS render already produced (loaders run once per path).
