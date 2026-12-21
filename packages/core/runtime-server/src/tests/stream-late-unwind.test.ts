@@ -28,10 +28,12 @@ async function collect(stream: ReadableStream<string>): Promise<string> {
 const boom = (): never => {
   throw new Error('boom')
 }
+
 const Wait = (async () => {
   await new Promise((r) => setTimeout(r, 1))
   return h('i', null, 'w')
 }) as unknown as ComponentFn
+
 const fallback = (err: unknown): VNodeChild => h('p', null, `fallback: ${(err as Error).message}`)
 
 afterEach(() => {

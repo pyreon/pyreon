@@ -1656,27 +1656,14 @@ async function streamVNode(vnode: VNode, enqueue: (s: string) => void): Promise<
         if (!marked && isSingleElementRow(row)) {
           leadKeys.push(safeKeyForMarker(key))
         } else if (!marked && isComponentRow(row)) {
-          // Classified by its render (see `renderForItems`), so the row streams
-          // into a buffer until the marker decision is known. The buffer is a
-          // frame: a `<Suspense>` inside the row must not swap before it lands.
-          let buf = ''
-          const frame = openBufferFrame(_bufferFrameAls.getStore())
-          try {
-            const single = await _bufferFrameAls.run(frame, () =>
-              streamComponentNode(row as VNode, (c) => {
-                buf += c
-              }),
-            )
-            if (single) leadKeys.push(safeKeyForMarker(key))
-            else {
-              marked = true
-              _count('runtime-server.for.keyMarker')
-              enqueue(`<!--k:${safeKeyForMarker(key)}-->`)
-            }
-            enqueue(buf)
-          } finally {
-            frame.release()
+          const { single, html } = await bufferComponentRow(row as VNode)
+          if (single) leadKeys.push(safeKeyForMarker(key))
+          else {
+            marked = true
+            _count('runtime-server.for.keyMarker')
+            enqueue(`<!--k:${safeKeyForMarker(key)}-->`)
           }
+          enqueue(html)
           continue
         } else {
           marked = true
@@ -1698,6 +1685,27 @@ async function streamVNode(vnode: VNode, enqueue: (s: string) => void): Promise<
   }
 
   await streamElementNode(vnode, enqueue)
+}
+
+/**
+ * A `<For>` component row, classified by its render (see `renderForItems`):
+ * it streams into a buffer until the marker decision is known. The buffer is
+ * a frame, so a `<Suspense>` inside the row does not swap before it lands.
+ */
+async function bufferComponentRow(row: VNode): Promise<{ single: boolean; html: string }> {
+  let html = ''
+  const frame = openBufferFrame(_bufferFrameAls.getStore())
+  try {
+    const single = await _bufferFrameAls.run(frame, () =>
+      streamComponentNode(row, (c) => {
+        html += c
+      }),
+    )
+
+    return { single, html }
+  } finally {
+    frame.release()
+  }
 }
 
 /** `<For>`'s closing marker, naming the keys of its leading single-element rows. */

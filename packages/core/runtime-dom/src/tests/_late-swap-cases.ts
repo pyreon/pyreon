@@ -34,8 +34,10 @@ function waits(render: () => VNodeChild): ComponentFn {
 
 const Wait = waits(() => h('i', null, 'w'))
 const fallback = (err: unknown): VNodeChild => h('p', { class: 'fb' }, `fallback: ${(err as Error).message}`)
+
 const boundary = (fb: (err: unknown) => VNodeChild, ...children: VNodeChild[]): VNodeChild =>
   h(ErrorBoundary, { fallback: fb }, ...children)
+
 const page = (...body: VNodeChild[]): VNodeChild =>
   h('main', null, h('h1', null, 'before'), ...body, h('footer', null, 'after'))
 
