@@ -3,6 +3,7 @@ import { h } from '@pyreon/core'
 import { useHead } from '@pyreon/head'
 import type { RouteRecord } from '@pyreon/router'
 import { createRouter, isNotFoundError, lazy, notFound, RouterView, useLoaderData } from '@pyreon/router'
+import { guardNotFoundPages } from '@pyreon/router/server'
 import { createHandler } from '../handler'
 import type { ServerErrorInfo } from '../middleware'
 import { renderPage } from '../render-page'
@@ -315,7 +316,7 @@ describe("a guard's notFound() on the server renders the not-found page above th
           for (const name of ['root', 'group', 'admin', 'users']) {
             expect(body.includes(`${name}-LOADER-SECRET`), name).toBe(want.loaders.includes(name))
           }
-          expect(body).toContain('"__pyreonGuardNotFound":')
+          expect(body).toContain('"__pyreonNotFound":[')
           expect(body).not.toContain('USERS SECRET TITLE')
           if (where !== 'child guard') expect(body).not.toContain('ADMIN SECRET TITLE')
           // Not an error: onError is not called.
@@ -337,7 +338,7 @@ describe("a guard's notFound() on the server renders the not-found page above th
   test('the not-found page carries only the meta above the denier', async () => {
     for (const where of wheres) {
       const { routes } = tree(where, false)
-      const router = createRouter({ routes, url: '/admin/users', mode: 'history' })
+      const router = createRouter({ routes, url: '/admin/users', mode: 'history', guardNotFound: guardNotFoundPages() })
       const page = await renderPage(App, router, '/admin/users')
       expect(page.kind, where).toBe('html')
       expect(router.currentRoute().isNotFound, where).toBe(true)
@@ -359,11 +360,23 @@ describe("a guard's notFound() on the server renders the not-found page above th
   test('a global beforeEach notFound() (renderPage, SSG prerender, zero dev): the top-level not-found page, bare, no loader', async () => {
     const { routes, loaders } = tree('admin layout guard', false)
     delete (routes[0]!.children![0]!.children![0]! as { beforeEnter?: unknown }).beforeEnter
-    const page = await renderPage(App, () => createRouter({ routes, url: '/admin/users', mode: 'history', beforeEach: [deny] }), '/admin/users')
+    // zero's dev server and SSG pass the option to the router they render with.
+    const page = await renderPage(
+      App,
+      () => createRouter({ routes, url: '/admin/users', mode: 'history', beforeEach: [deny], guardNotFound: guardNotFoundPages() }),
+      '/admin/users',
+    )
     if (page.kind !== 'html') throw new Error(`expected a page, got ${page.kind}`)
     expect(page.status).toBe(404)
     expect(page.appHtml).toContain('ROOT-NF-MARKER')
     expect(page.appHtml).not.toMatch(/(ROOT|GROUP|ADMIN|USERS)-MARKER/)
+    expect(loaders).toEqual([])
+  })
+
+  test('a custom host whose router has no guardNotFound option keeps the bare 404: { kind: "guardNotFound" }', async () => {
+    const { routes, loaders } = tree('admin layout guard', false)
+    const page = await renderPage(App, () => createRouter({ routes, url: '/admin/users', mode: 'history' }), '/admin/users')
+    expect(page.kind).toBe('guardNotFound')
     expect(loaders).toEqual([])
   })
 

@@ -22,13 +22,12 @@
  * (`runServerLoaders`), after the route's lazy `validateSearch` resolved: the
  * endpoint is reachable directly, so data the page would not render is never
  * answered here. A guard that cancels answers HTTP 403
- * `{ "error": "navigation denied" }` (the client router cancels the
- * navigation, as for a client guard returning false). A guard that throws
- * `notFound()` answers 404 `{ "error": "not found", "guardNotFound": n,
- * "data": {…} }` when the app has a not-found page for it (#5114: n is the
- * denying record's index, the data the not-found page's server loaders; the
- * client renders that page), else 404 `{ "error": "not found" }` (cancelled).
- * A guard redirect answers the redirect envelope.
+ * `{ "error": "navigation denied" }`; a guard that throws `notFound()`
+ * answers 404 `{ "error": "not found" }` (the client router cancels the
+ * navigation on either, as for a client guard returning false), or 404
+ * `{ "error": "not found", "document": true }` when the app has a not-found
+ * page for it (the client loads the URL as a document, and the server renders
+ * that page: #5114); a guard redirect answers the redirect envelope.
  *
  * Loader, guard or preparation THROWS (a lazy `validateSearch` chunk that
  * failed to load is the preparation) surface as HTTP 500 with a JSON error
@@ -44,6 +43,7 @@
  */
 import type { RouteRecord, ServerLoadersResult } from '@pyreon/router'
 import { createRouter, runServerLoaders, stringifyLoaderData } from '@pyreon/router'
+import { guardNotFoundPages } from '@pyreon/router/server'
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { provideRequestLocals } from '@pyreon/server'
 import { _logSafe, _withRequestCookies } from '@pyreon/server/internal'
@@ -407,7 +407,9 @@ async function answerDataRequest(routes: RouteRecord[], ctx: MiddlewareContext):
 
   return runWithRequestContext(async () => {
     // Created inside the render frame, never the handler's (#5012).
-    const router = createRouter({ routes, mode: 'history', url: path })
+    // `guardNotFound`: as the page render, so a guard's `notFound()` with a
+    // not-found page answers a document load (#5114).
+    const router = createRouter({ routes, mode: 'history', url: path, guardNotFound: guardNotFoundPages() })
     provideRequestLocals(ctx.locals)
     /**
      * A failure: logged (constant format string; the path is request text),
@@ -438,17 +440,12 @@ async function answerDataRequest(routes: RouteRecord[], ctx: MiddlewareContext):
     if (result.kind === 'prepareError') return failed(result.error, 'route preparation', 'preparation')
     // The target's guards or route middleware threw.
     if (result.kind === 'guardError') return failed(result.error, 'guard or middleware', 'guard')
-    // A guard's `notFound()` with a not-found page for it (#5114): 404 (a
-    // client from before cancels on it, as on any guard 404) with the record
-    // that denied and the not-found page's server-loader data, keyed by its
-    // chain index; the client renders that page.
-    if (result.kind === 'guardNotFound') {
-      return json(`{"error":"not found","guardNotFound":${result.depth},"data":${stringifyLoaderData(result.data)}}`, 404)
-    }
     // The guards did not approve it: no loader ran. A guard's `notFound()`
-    // without a not-found page is a bare 404; the client router cancels the
-    // navigation on 403 and 404.
+    // the page render shows a not-found page for answers a document load, so
+    // the browser shows that page (#5114); otherwise the client router
+    // cancels the navigation on 403 and 404.
     if (result.kind === 'denied') {
+      if (result.page === true) return json('{"error":"not found","document":true}', 404)
       return result.status === 404 ? json('{"error":"not found"}', 404) : json('{"error":"navigation denied"}', 403)
     }
     if (result.kind === 'redirect') return json(JSON.stringify({ redirect: { to: result.to, status: result.status } }))

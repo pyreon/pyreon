@@ -179,7 +179,7 @@ import { renderWithHead } from "@pyreon/head/ssr"
 import { renderPage } from "@pyreon/server"
 import { runWithRequestContext } from "@pyreon/runtime-server"
 import { collectRouteModes, createApp, prerenderServerIslandLocals, resolveRenderModeForPath } from "@pyreon/zero/server"
-import { renderOgSvgFromLoaded } from "@pyreon/zero/internal-server"
+import { guardNotFoundPages, renderOgSvgFromLoaded } from "@pyreon/zero/internal-server"
 
 // Phase 2 — route-level render modes. The plugin filters/validates the
 // resolved path list through THESE exports so build-time mode decisions
@@ -238,6 +238,8 @@ export default async function renderPath(path, options) {
     routerMode: "history",
     url: path,
     ...(__ssgBase ? { base: __ssgBase } : {}),
+    // A guard's \`notFound()\` prerenders the app's not-found page (#5114).
+    guardNotFound: guardNotFoundPages(),
   })
 
   // Phase 1 (render-pipeline unification): the per-page sequence — preload →

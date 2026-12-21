@@ -7,8 +7,11 @@
  *   `/about?next=/members?tab=1`, no reload.
  * - `/guarded` — a 401 gate → a document load of `/guarded`, which shows the
  *   gate's own 401 answer (what a full page load shows).
- * - `/guard-not-found` — a page guard that throws `notFound()` (#5114) → the
- *   app's not-found page inside the root layout, as the server renders it.
+ * - `/guard-not-found` — a page guard that throws `notFound()` (#5114) → a
+ *   document load of `/guard-not-found`: the server renders the app's
+ *   not-found page inside the root layout.
+ * - `/guard-not-found-client` — a guard that denies only in the browser → a
+ *   document load; the server renders the real page, which stays.
  */
 import { RouterLink } from '@pyreon/router'
 
@@ -23,6 +26,9 @@ export default function GateNavProbe() {
       </RouterLink>
       <RouterLink to="/guard-not-found" data-testid="nav-guard-not-found">
         Guard not found
+      </RouterLink>
+      <RouterLink to="/guard-not-found-client" data-testid="nav-guard-not-found-client">
+        Guard not found (browser only)
       </RouterLink>
     </main>
   )

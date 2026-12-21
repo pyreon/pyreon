@@ -60,6 +60,14 @@ export interface CreateAppOptions {
    * navigation of a throwing loader.
    */
   onError?: RouterOptions['onError'] | undefined
+
+  /**
+   * Server only: forwarded to `createRouter({ guardNotFound })`. zero's
+   * server renders, SSG and data endpoint pass `guardNotFoundPages()` (from
+   * `@pyreon/router/server`), so a guard's `notFound()` renders the app's
+   * not-found page (#5114). The browser never needs it.
+   */
+  guardNotFound?: RouterOptions['guardNotFound']
 }
 
 /**
@@ -135,6 +143,7 @@ export function createApp(options: CreateAppOptions) {
     ...(options.links ? { links: options.links } : {}),
     ...(options.trailingSlash ? { trailingSlash: options.trailingSlash } : {}),
     onError: options.onError ?? reportNavigationError,
+    ...(options.guardNotFound ? { guardNotFound: options.guardNotFound } : {}),
     // Loader results keyed on the query parameters each loader reads (#5089).
     // With loaders compiled out (`__PYREON_ROUTER_LOADERS__` false) this
     // folds away and the tracking is not bundled.

@@ -235,6 +235,10 @@ export function startClient(options: StartClientOptions): () => void {
 
   // Hydrate if container has SSR content, mount fresh otherwise
   if (el.childNodes.length > 0) {
+    // A server-rendered app: a client guard's `notFound()` loads the URL as a
+    // document so the server renders its not-found page (#5114). Set before
+    // the initial navigation starts (the next microtask).
+    ;(router as { _serverRendered?: boolean })._serverRendered = true
     return hydrateRoot(el, app)
   }
 

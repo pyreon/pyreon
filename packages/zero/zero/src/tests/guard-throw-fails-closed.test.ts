@@ -219,11 +219,11 @@ describe('zero createServer — a throwing guard fails closed', () => {
   // (#5114): the layouts above it with the deepest `_404` among them, status
   // 404 in every render mode (ISR stores nothing). Nothing of the denying
   // layout or below renders and none of their loaders runs. The data endpoint
-  // answers 404 with the denier's index and the not-found page's data.
+  // answers 404 `{ document: true }`: the client loads the page as a document.
   const expected = {
-    'group _layout guard': { shows: ['ROOT', 'ROOT-NF'], loaders: ['root'], depth: 1 },
-    'admin _layout guard': { shows: ['ROOT', 'GROUP', 'GROUP-NF'], loaders: ['group', 'root'], depth: 2 },
-    'child page guard': { shows: ['ROOT', 'GROUP', 'ADMIN', 'ADMIN-NF'], loaders: ['admin', 'group', 'root'], depth: 3 },
+    'group _layout guard': { shows: ['ROOT', 'ROOT-NF'], loaders: ['root'] },
+    'admin _layout guard': { shows: ['ROOT', 'GROUP', 'GROUP-NF'], loaders: ['group', 'root'] },
+    'child page guard': { shows: ['ROOT', 'GROUP', 'ADMIN', 'ADMIN-NF'], loaders: ['admin', 'group', 'root'] },
   } as const
   const ALL = ['ROOT', 'GROUP', 'ADMIN', 'ROOT-NF', 'GROUP-NF', 'ADMIN-NF']
   for (const [label, config] of configs) {
@@ -293,9 +293,10 @@ describe('zero createServer — a throwing guard fails closed', () => {
         loaders.length = 0
         const data = await handler(new Request(`http://localhost/_pyreon/data?path=${encodeURIComponent('/admin/users')}`))
         expect(data.status).toBe(404)
-        // The not-found page has no server loader: no data, and the denied
-        // page's server loader did not run.
-        expect(await data.json()).toEqual({ error: 'not found', guardNotFound: want.depth, data: {} })
+        // The client loads the URL as a document (the server renders the
+        // page above); no loader runs for the data request.
+        expect(data.headers.get('Cache-Control')).toBe('private, no-store')
+        expect(await data.json()).toEqual({ error: 'not found', document: true })
         expect(loaders).toEqual([])
       })
     }

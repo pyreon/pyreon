@@ -164,16 +164,12 @@ export async function prefetchChain(
 }
 
 /**
- * Key in the serialized loader-data blob marking a page whose loader threw
- * `notFound()`. Route paths always start with `/`, so it cannot collide.
+ * Key in the serialized loader-data blob marking a not-found page: `true`
+ * for a loader's `notFound()`, an array for a guard's (#5114), the page the
+ * SERVER chose (the browser only decodes it, `resolveGuardNotFound`). Route
+ * paths always start with `/`, so it cannot collide.
  */
 const LOADER_NOT_FOUND_KEY = '__pyreonNotFound'
-
-/**
- * Key in the blob marking the not-found page of a GUARD's `notFound()`
- * (#5114): the denying record's index, so the client resolves the same chain.
- */
-const GUARD_NOT_FOUND_KEY = '__pyreonGuardNotFound'
 
 /**
  * Serialize loader data to a JSON-safe plain object for embedding in SSR HTML.
@@ -208,9 +204,10 @@ export function serializeLoaderData(router: RouterInstance): Record<string, unkn
   // The server rendered the loader-not-found chain: tell the client so it
   // starts in the same state (otherwise it would resolve the real route and
   // the hydration would mismatch).
+  // A guard's `notFound()` page: the one the server chose (#5114).
   const g = router._guardNotFound?.peek()
-  if (current.isNotFound === true && g?.path === current.path) {
-    result[GUARD_NOT_FOUND_KEY] = g.depth
+  if (g?.path === current.path) {
+    result[LOADER_NOT_FOUND_KEY] = g.chain
   } else if (current.isNotFound === true && router._loaderNotFound?.peek() === current.path) {
     result[LOADER_NOT_FOUND_KEY] = true
   }
@@ -475,14 +472,15 @@ export function hydrateLoaderData(router: RouterInstance, serialized: unknown): 
   // Server rendered the loader-not-found chain → enter the same state BEFORE
   // resolving, so the walk below (and the first render) uses that chain.
   const path = router.currentRoute().path
-  const depth = serialized[GUARD_NOT_FOUND_KEY]
-  // A guard's `notFound()` page (#5114): the chain above the record the server named.
-  if (Number.isInteger(depth) && (depth as number) >= 0 && router._guardNotFound !== undefined) {
-    router._guardNotFound.set({ path, depth: depth as number })
-  }
-  const notFound = serialized[LOADER_NOT_FOUND_KEY] === true && router._loaderNotFound !== undefined
+  // The server rendered this page: a client guard's `notFound()` now loads
+  // the next URL as a document so the server renders its page (#5114).
+  router._serverRendered = true
+  // A guard's `notFound()` page: the one the server chose, decoded (and
+  // validated) when the route resolves; `_resolve` reads it.
+  const nf = serialized[LOADER_NOT_FOUND_KEY]
+  if (nf !== undefined && nf !== true) router._guardNotFound.set({ path, chain: nf })
+  const notFound = nf === true && router._loaderNotFound !== undefined
   if (notFound) router._loaderNotFound.set(path)
-  // `_resolve` holds the guard state just set.
   const route = notFound ? router.currentRoute() : router._resolve(path)
   // The data was loaded for the URL on screen, query included: store it under
   // that identity, or RouterView would hold it back as another URL's data.

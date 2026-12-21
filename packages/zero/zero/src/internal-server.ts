@@ -12,7 +12,8 @@
 //
 // What lives here:
 //   - plugin-generated-code helpers: `renderOgSvgFromLoaded` (the SSG entry
-//     `ssg-plugin.ts` generates renders route OG images through it)
+//     `ssg-plugin.ts` generates renders route OG images through it) and
+//     `guardNotFoundPages` (its router's `guardNotFound` option)
 //   - cross-module internals: `ROUTE_MIDDLEWARE_RAN` (request-locals flag)
 //   - test-reset helpers: `_resetVercelRevalidateHandlerCache` — drop the
 //     Vercel revalidate handler's cached prerender manifest
@@ -22,6 +23,8 @@
 //     internals
 
 export { generateAiPluginManifest, generateOpenApiSpec } from './ai-manifests'
+// The SSG entry's router option (#5114): a guard's `notFound()` prerenders the not-found page.
+export { guardNotFoundPages } from '@pyreon/router/server'
 export { compareApiRoutePatterns } from './api-route-order'
 export { matchGlob } from './cache-glob'
 export { isCompressible } from './compression-filter'

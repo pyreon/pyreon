@@ -198,6 +198,10 @@ export function startClient(options: StartClientOptions) {
   const hasSSRContent = !isStaticFallback && Array.from(container.childNodes).some(
     (n) => n.nodeType === 1 || (n.nodeType === 3 && n.textContent!.trim().length > 0),
   )
+  // A server-rendered page: a client guard's `notFound()` loads the URL as a
+  // document so the server renders its not-found page (#5114). Set before the
+  // initial navigation starts (the next microtask); an SPA keeps cancelling.
+  if (hasSSRContent) (router as { _serverRendered?: boolean })._serverRendered = true
 
   // The base-stripped pathname + search the router considers current. Shared by
   // the route pre-resolution below AND the SPA cold-start loader run.

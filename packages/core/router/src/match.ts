@@ -1397,55 +1397,32 @@ export function resolveLoaderNotFound(route: ResolvedRoute, routes: RouteRecord[
 }
 
 /**
- * The not-found page for a route whose GUARD (`beforeEnter`, route middleware
- * or a global `beforeEach`) threw `notFound()` (#5114). `depth` is the index
- * in `route.matched` of the record whose guard or middleware threw (0 for a
- * global guard). Nothing from the denier down renders, and none of its meta
- * applies:
- *
- * 1. a catch-all (`(.*)`) an unmatched URL would render, whose layouts all
- *    sit ABOVE the denier;
- * 2. else the deepest `notFoundComponent` of the layouts above the denier,
- *    inside those layouts;
- * 3. else the app's top-level `notFoundComponent`, bare (no layout of the
- *    denied chain).
- *
- * `null` when the app has none of these: the caller answers a bare 404.
+ * The not-found page a server chose for a route whose GUARD or route
+ * middleware threw `notFound()` (#5114) (`guardNotFoundPages()` in
+ * `@pyreon/router/server`), from the position it names in route-tree order
+ * (`routeTreeOrder`): `[n]` the catch-all at `n`, `[~n]` the
+ * `notFoundComponent` of the layout at `n`, inside it. Anything else (`[]`,
+ * out of range, stale after a deploy) is the app's top-level
+ * `notFoundComponent` on its own, never a throw.
  */
-export function resolveGuardNotFound(route: ResolvedRoute, depth: number, routes: RouteRecord[]): ResolvedRoute | null {
-  const above = route.matched.slice(0, depth)
-  const denied = route.matched.slice(depth)
-  let chain: RouteRecord[] | undefined
-  for (const w of buildRouteIndex(routes).wildcards) {
-    const c = w.matchedChain
-    const leaf = c.length - 1
-    if (leaf <= above.length && !denied.includes(c[leaf]!) && c.every((r, i) => i === leaf || r === above[i])) {
-      chain = c
-      break
-    }
-  }
-  for (let i = above.length - 1; chain === undefined && i >= 0; i--) {
-    const nf = above[i]!.notFoundComponent
-    if (nf) chain = [...above.slice(0, i + 1), { path: SYNTHETIC_NOT_FOUND_PATH, component: nf }]
-  }
-  const top = chain === undefined ? routes.find((r) => r.notFoundComponent)?.notFoundComponent : undefined
-  if (top) {
-    const leaf: RouteRecord = { path: SYNTHETIC_NOT_FOUND_PATH, component: top }
-    chain = _defaultChromeLayout ? [{ path: '/', component: _defaultChromeLayout }, leaf] : [leaf]
-  }
-  if (chain === undefined) return null
+export function resolveGuardNotFound(route: ResolvedRoute, chain: unknown, routes: RouteRecord[]): ResolvedRoute {
+  const n: unknown = Array.isArray(chain) ? chain[0] : undefined
+  const f = typeof n === 'number' ? routeTreeOrder(routes)[n < 0 ? ~n : n] : undefined
+  const nf = (n as number) < 0 ? f?.matchedChain.at(-1)?.notFoundComponent : undefined
+  const top = routes.find((r) => r.notFoundComponent)?.notFoundComponent
+  const matched = nf ? [...f!.matchedChain, notFoundLeaf(nf)] : f?.isWildcard ? f.matchedChain : top ? [notFoundLeaf(top)] : []
 
-  return {
-    path: route.path,
-    params: route.params,
-    query: route.query,
-    hash: route.hash,
-    matched: chain,
-    meta: mergeMeta(chain),
-    search: {},
-    isNotFound: true,
-  }
+  return { ...route, matched, meta: mergeMeta(matched), search: {}, isNotFound: true }
 }
+
+/**
+ * Every record's entry (its matched chain), in route-tree order: the order a
+ * guard's not-found page is named by (#5114). Built on demand (a server's
+ * guard `notFound()`, one hydration); `compileRoutes` is cached.
+ */
+export const routeTreeOrder = (routes: RouteRecord[]): FlattenedRoute[] => flattenRoutes(compileRoutes(routes))
+
+const notFoundLeaf = (component: RouteComponent): RouteRecord => ({ path: SYNTHETIC_NOT_FOUND_PATH, component })
 
 // ─── notFoundComponent walking ───────────────────────────────────────────────
 

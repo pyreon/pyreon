@@ -13,8 +13,6 @@
  *   { redirect: { to, status } }          → a client navigation
  *   { notFound: true }                    → the not-found state
  *   { document: true }                    → load the page as a document (#5084)
- *   404 { guardNotFound: n, data }        → the not-found page of a guard's
- *                                           `notFound()` above record n (#5114)
  *   403 / 404 without `document`          → cancelled (the server's guards refused)
  *
  * A revalidate of the route on screen reads the answer differently (#5130):
@@ -31,19 +29,14 @@
  */
 import { batch, isClient } from '@pyreon/reactivity'
 import { setLoaderData } from './loader-data-store'
-import { resolveGuardNotFound, resolveRoute } from './match'
+import { resolveRoute } from './match'
 import { encodeQueryKeys } from './query-keys'
 import { classifyRedirectTarget } from './redirect'
 import { reloadOnce } from './router'
 import type { ResolvedRoute, RouteRecord, RouterInstance } from './types'
 
 /** What a navigation step tells the router to do next. */
-export type ServerDataOutcome =
-  | { action: 'continue' }
-  | { action: 'cancel' }
-  | { action: 'redirect'; target: string }
-  /** The server's guards threw `notFound()`: the not-found page above record `depth`, its server data applied. */
-  | { action: 'notFound'; depth: number }
+export type ServerDataOutcome = { action: 'continue' } | { action: 'cancel' } | { action: 'redirect'; target: string }
 
 /** @internal What the router hands the server-data client. */
 export interface ServerDataHost {
@@ -100,9 +93,6 @@ interface DataPayload {
   data?: Record<string, unknown>
   redirect?: { to: string; status?: number }
   notFound?: boolean
-  // A guard's `notFound()` (404): the denying record's index; `data` is the
-  // not-found page's, keyed by ITS chain index (#5114).
-  guardNotFound?: number
   // Server middleware refused or answered the data request with a page.
   document?: boolean
   // Which step of the endpoint failed (a 500): `loader` after the guards
@@ -301,13 +291,6 @@ async function fetchServerLoaderData(host: ServerDataHost, request: ServerDataRe
     if (!isDataAnswer(res)) return pageAnswer(host, request, res)
     const payload = await readDataPayload(res)
     if (!host.isCurrent(gen)) return { action: 'cancel' }
-    // Before the status checks: a guard's `notFound()` page answers 404 (an
-    // older client cancels on it, as on any guard 404).
-    const depth = payload.guardNotFound
-    if (res.status === 404 && typeof depth === 'number' && Number.isInteger(depth) && depth >= 0) {
-      applyData(host, request, payload, depth)
-      return { action: 'notFound', depth }
-    }
     if (request.revalidate && (payload.document === true || !res.ok)) return revalidateWithoutData(host, request, res, payload)
     // Read before the status: a refusing MIDDLEWARE gate's envelope keeps its
     // 401/403 and shows its own page (a document load).
@@ -358,16 +341,8 @@ function revalidateWithoutData(
   return refuseShownData(host, request.href, res.status)
 }
 
-/**
- * Data (or a not-found answer) for the chain: applied, and this tab's
- * document-load belt released. The answer's keys index the chain the SERVER
- * resolved: the URL's route, or the not-found page above record `depth` of a
- * guard's `notFound()` (#5114). A value is applied to the record at that
- * index of that chain when the navigation asked for it (a remote record of
- * its own chain) or, for a guard's not-found page, when it has a server
- * loader; the isomorphic loaders ran (or run) locally.
- */
-function applyData(host: ServerDataHost, request: ServerDataRequest, payload: DataPayload, depth?: number): void {
+/** Data (or a not-found answer) for the chain: applied, and this tab's document-load belt released. */
+function applyData(host: ServerDataHost, request: ServerDataRequest, payload: DataPayload): void {
   const { records, to } = request
   releaseDocumentLoad(beltKey(host))
   if (request.revalidate) clearRefusal(host.router)
@@ -376,13 +351,11 @@ function applyData(host: ServerDataHost, request: ServerDataRequest, payload: Da
     return
   }
   const data = payload.data ?? {}
-  const route = resolveRoute(to.path, host.routes)
-  const chain = depth === undefined ? route.matched : (resolveGuardNotFound(route, depth, host.routes)?.matched ?? [])
-  for (let i = 0; i < chain.length; i++) {
-    const r = chain[i]
-    if (r && (records.includes(r) || (depth !== undefined && r.hasServerLoader === true)) && String(i) in data) {
-      setLoaderData(host.router, r, to, data[String(i)])
-    }
+  for (let i = 0; i < to.matched.length; i++) {
+    const r = to.matched[i]
+    // Only the records this navigation flagged as remote get applied;
+    // isomorphic loaders in the chain ran locally.
+    if (r && records.includes(r) && String(i) in data) setLoaderData(host.router, r, to, data[String(i)])
   }
 }
 

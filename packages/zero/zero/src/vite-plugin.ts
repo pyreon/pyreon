@@ -25,6 +25,7 @@ import { assertPublicEnv, loadPublicEnvVars } from './public-env'
 // Used in the dev-mode SSR catch handler to convert loader-thrown
 // `redirect()` errors into real HTTP redirects (302/307/308).
 import { getRedirectInfo } from '@pyreon/router'
+import { guardNotFoundPages } from '@pyreon/router/server'
 import { matchPattern } from './entry-server'
 import { _linkVisitorRequest } from './visitor-request'
 
@@ -1993,6 +1994,9 @@ async function renderSsr(
 		routerMode: "history",
 		url: routerPath,
 		...(routeBase !== "/" ? { base: routeBase } : {}),
+		// As the production handler: a guard's `notFound()` renders the app's
+		// not-found page (#5114).
+		guardNotFound: guardNotFoundPages(),
 	});
 
 	// M1.2 — Unmatched URLs no longer bail to a static 404 page here; the

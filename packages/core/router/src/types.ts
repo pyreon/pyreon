@@ -116,12 +116,6 @@ export interface ResolvedRoute<
    */
   _loaderNotFound?: boolean | undefined
   /**
-   * Internal: on a navigation's not-found route for a GUARD's `notFound()`
-   * (#5114), the index of the denying record in the denied route's `matched`.
-   * `commitNavigation` turns it into the router's guard-not-found state.
-   */
-  _guardNotFound?: number | undefined
-  /**
    * @internal The path a navigation was asked for (query as written), so a
    * document load of it keeps repeated keys and spelling the parsed `query`
    * cannot.
@@ -131,13 +125,26 @@ export interface ResolvedRoute<
   _coldStart?: boolean | undefined
 }
 
-/** Internal: how the initial navigation's guard pipeline ended. */
+/**
+ * Picks the not-found page for `route`, denied by `step` (the guard or route
+ * middleware function that threw `notFound()`), as a position in `flat` (every
+ * record's matched chain, in route-tree order): see `guardNotFoundPages()` in
+ * `@pyreon/router/server`. `null` answers a bare 404.
+ */
+export type GuardNotFoundPages = (
+  route: ResolvedRoute,
+  step: unknown,
+  flat: readonly { readonly matchedChain: readonly RouteRecord[] }[],
+) => [] | [number] | null
+
 /** See `RouterInstance._guardNotFound`. */
 export interface GuardNotFoundState {
   readonly path: string
-  readonly depth: number
+  /** The not-found chain the server chose, as a position in route-tree order (`resolveGuardNotFound`). */
+  readonly chain: unknown
 }
 
+/** Internal: how the initial navigation's guard pipeline ended. */
 export type InitialNavigationOutcome =
   | { kind: 'continue' }
   | { kind: 'redirect'; target: string }
@@ -146,11 +153,6 @@ export type InitialNavigationOutcome =
   | { kind: 'superseded' }
   /** Server only: a guard or route middleware threw. The route is never rendered. */
   | { kind: 'error'; error: unknown }
-  /**
-   * A guard or route middleware threw `notFound()` and the app has a
-   * not-found page for it (#5114): `depth` is the denying record's index.
-   */
-  | { kind: 'notFound'; depth: number }
 
 // ─── Lazy component ───────────────────────────────────────────────────────────
 
@@ -686,6 +688,14 @@ export interface RouterOptions {
    */
   loaderKeys?: LoaderKeys
   /**
+   * Server only: render the app's not-found page for a route whose guard or
+   * route middleware threw `notFound()` (#5114), instead of a bare 404.
+   * `guardNotFoundPages()` from `@pyreon/router/server`; `@pyreon/server` and
+   * `@pyreon/zero` pass it. A separate value so a browser bundle never carries
+   * the selection: the browser decodes the chain the server chose.
+   */
+  guardNotFound?: GuardNotFoundPages | undefined
+  /**
    * Base path for the application. Used when deploying to a sub-path
    * (e.g. `"/app"` for `https://example.com/app/`).
    * Only applies in history mode. Must start with `/`.
@@ -1082,12 +1092,18 @@ export interface RouterInstance extends Router {
   _loaderNotFound: Signal<string | null>
   /**
    * Guard-not-found state (#5114): the path whose guard or route middleware
-   * threw `notFound()`, and the denying record's index in its `matched`.
-   * While `path` is the current path, the route resolves to the not-found
-   * page above the denier (`resolveGuardNotFound`). The next committed
-   * navigation overwrites it.
+   * threw `notFound()` on the server, and the not-found chain the server
+   * chose for it. While `path` is the current path the route resolves to that
+   * chain (`resolveGuardNotFound`). The next committed navigation clears it.
    */
   _guardNotFound: Signal<GuardNotFoundState | null>
+  /**
+   * The page this router started on was rendered by a server
+   * (`hydrateLoaderData`, zero's client). A client navigation whose guard
+   * throws `notFound()` then loads the document so the server renders the
+   * not-found page (#5114); without it (a SPA) the navigation is cancelled.
+   */
+  _serverRendered?: boolean | undefined
   /** Key-based loader cache: cacheKey → { data, timestamp } */
   _loaderCache: SizedMap<string, { data: unknown; timestamp: number }>
   /**

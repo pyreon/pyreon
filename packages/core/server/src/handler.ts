@@ -37,6 +37,7 @@ import {
   RouterProvider,
   serializeLoaderData,
 } from '@pyreon/router'
+import { guardNotFoundPages } from '@pyreon/router/server'
 import { createStreamHead } from '@pyreon/head/ssr'
 import { renderToStream, runWithRequestContext } from '@pyreon/runtime-server'
 import {
@@ -393,8 +394,15 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
     // The router strips `base` from `url` itself: hand it the base-ful path,
     // never `appPath` (stripping twice turned `/app/app/admin` into `/admin`,
     // so the router rendered a route whose guards `preloadRoute` never ran).
+    // `guardNotFound`: a guard's `notFound()` renders the app's not-found page (#5114).
     const newRouter = () =>
-      createRouter({ routes, mode: 'history', url: base ? base + appPath : appPath, ...(base ? { base } : {}) })
+      createRouter({
+        routes,
+        mode: 'history',
+        url: base ? base + appPath : appPath,
+        ...(base ? { base } : {}),
+        guardNotFound: guardNotFoundPages(),
+      })
 
     if (mode === 'stream') {
       // Streaming keeps its own pipeline — renderToStream's shell flush +
