@@ -258,21 +258,143 @@ fn any_child_tag(children: &[JSXChild], pred: &dyn Fn(&str) -> bool) -> bool {
     })
 }
 
+/// The names HTML and SVG share (#5285). Mirrors JS `SHARED_TAGS`.
+fn is_shared_tag(tag: &str) -> bool {
+    matches!(tag, "a" | "font" | "script" | "style" | "title")
+}
+
+/// Are this element's CHILDREN parsed as SVG/MathML content? Mirrors JS
+/// `childrenForeign` — see its doc comment.
+fn children_foreign(el: &JSXElement, tag: &str, foreign: bool) -> bool {
+    if tag == "foreignObject" || matches!(tag, "mi" | "mo" | "mn" | "ms" | "mtext") {
+        return false;
+    }
+    if tag == "annotation-xml" {
+        return annotation_encoding(el) != AnnotationEncoding::Html;
+    }
+    if tag == "svg" || tag == "math" || is_svg_root_tag(tag) || is_mathml_root_tag(tag) {
+        return true;
+    }
+    foreign
+}
+
 /// Would parsing this element's template string put one of its children
-/// somewhere else than `h()` does? Mirrors JS `foreignChildrenBreakOut` — see
-/// its doc comment.
-fn foreign_children_break_out(el: &JSXElement, tag: &str) -> bool {
-    let svg = tag == "svg" || (is_svg_root_tag(tag) && tag != "foreignObject");
-    let math = tag == "math"
-        || (is_mathml_root_tag(tag) && !matches!(tag, "mi" | "mo" | "mn" | "ms" | "mtext"));
-    if !svg && !math {
+/// somewhere else than `h()` does? `foreign` is `children_foreign`. Mirrors JS
+/// `foreignChildrenBreakOut` — see its doc comment.
+fn foreign_children_break_out(el: &JSXElement, tag: &str, foreign: bool) -> bool {
+    if !foreign {
         return false;
     }
-    let enc = if tag == "annotation-xml" { annotation_encoding(el) } else { AnnotationEncoding::Foreign };
-    if enc == AnnotationEncoding::Html {
-        return false;
+    let dynamic = tag == "annotation-xml" && annotation_encoding(el) == AnnotationEncoding::Dynamic;
+    any_child_tag(&el.children, &|t| is_breakout_tag(t) || (dynamic && t != "svg"))
+}
+
+/// What a template rooted at a shared tag is, read from its content: 2 (SVG),
+/// 0 (HTML) or -1 (nothing or both decide; h() path). Mirrors JS
+/// `sharedRootFlag`.
+fn shared_root_flag(el: &JSXElement) -> i32 {
+    fn visit(children: &[JSXChild], svg: &mut bool, html: &mut bool) {
+        for child in children {
+            match child {
+                JSXChild::Fragment(f) => visit(&f.children, svg, html),
+                JSXChild::Element(c) => {
+                    let t = jsx_tag_name(c);
+                    if t.is_empty() || !is_lower_case(t) || t == "svg" || t == "math" {
+                        continue;
+                    }
+                    if is_shared_tag(t) {
+                        visit(&c.children, svg, html);
+                    } else if is_svg_root_tag(t) {
+                        *svg = true;
+                    } else {
+                        *html = true;
+                    }
+                }
+                _ => {}
+            }
+        }
     }
-    any_child_tag(&el.children, &|t| is_breakout_tag(t) || (enc == AnnotationEncoding::Dynamic && t != "svg"))
+    let (mut svg, mut html) = (false, false);
+    visit(&el.children, &mut svg, &mut html);
+    if svg == html {
+        -1
+    } else if svg {
+        2
+    } else {
+        0
+    }
+}
+
+/// The foreign-root bit of a template rooted at `el`, or -1 when it keeps the
+/// h() path. A shared tag takes its JSX ancestry's context
+/// (`collect_shared_contexts`): HTML gives 0, SVG/MathML content -1, none its
+/// content (`shared_root_flag`). Mirrors JS `rootFlag`.
+fn root_flag(el: &JSXElement, ctx: &Ctx) -> i32 {
+    let tag = jsx_tag_name(el);
+    if !is_shared_tag(tag) {
+        return foreign_root_flag(tag) as i32;
+    }
+    match ctx.shared_contexts.get(&el.span().start) {
+        Some(1) => 0,
+        Some(_) => -1,
+        None => shared_root_flag(el),
+    }
+}
+
+/// The JSX ancestry context of every shared-tag element (#5285), by span
+/// start: 1 = HTML, 2 = SVG/MathML content; absent when no ancestor decides.
+/// A pre-pass because the template walk has no parent links. Mirrors JS
+/// `ancestryContext`.
+fn collect_shared_contexts(program: &Program) -> FxHashMap<u32, u8> {
+    struct F {
+        inherited: u8,
+        out: FxHashMap<u32, u8>,
+    }
+    fn children<'a>(f: &mut F, kids: &[JSXChild<'a>], state: u8) {
+        for child in kids {
+            match child {
+                JSXChild::Element(c) => {
+                    f.inherited = state;
+                    f.visit_jsx_element(c);
+                }
+                JSXChild::Fragment(frag) => children(f, &frag.children, state),
+                other => {
+                    f.inherited = 0;
+                    f.visit_jsx_child(other);
+                }
+            }
+        }
+    }
+    impl<'a> Visit<'a> for F {
+        fn visit_jsx_element(&mut self, el: &JSXElement<'a>) {
+            let inherited = std::mem::replace(&mut self.inherited, 0);
+            let tag = jsx_tag_name(el);
+            if is_shared_tag(tag) && inherited != 0 {
+                self.out.insert(el.span().start, inherited);
+            }
+            let state = if tag.is_empty() || !is_lower_case(tag) || is_shared_tag(tag) {
+                inherited
+            } else if tag == "foreignObject" || matches!(tag, "mi" | "mo" | "mn" | "ms" | "mtext") {
+                1
+            } else if tag == "annotation-xml" {
+                if annotation_encoding(el) == AnnotationEncoding::Html { 1 } else { 2 }
+            } else if tag == "svg" || tag == "math" || is_svg_root_tag(tag) || is_mathml_root_tag(tag) {
+                2
+            } else {
+                1
+            };
+            self.visit_jsx_opening_element(&el.opening_element);
+            self.inherited = 0;
+            children(self, &el.children, state);
+        }
+        fn visit_jsx_fragment(&mut self, frag: &JSXFragment<'a>) {
+            let inherited = std::mem::replace(&mut self.inherited, 0);
+            children(self, &frag.children, inherited);
+        }
+    }
+    let mut f = F { inherited: 0, out: FxHashMap::default() };
+    f.visit_program(program);
+    f.out
 }
 
 /// `<input>`, `<textarea>`, `<select>`: their `value` goes through the runtime
@@ -917,6 +1039,8 @@ struct Ctx<'a> {
     /// Child expressions (raw span start) a client template never walks: their
     /// element is in SVG/MathML content (`collect_foreign_holes`).
     foreign_holes: FxHashSet<u32>,
+    /// Shared-tag elements' JSX ancestry context (`collect_shared_contexts`).
+    shared_contexts: FxHashMap<u32, u8>,
     /// SSR walk: the client-template state at this point (`SSR_CLIENT_*`).
     /// Mirrors the JS backend's `ssrClient`.
     ssr_client: u8,
@@ -1143,6 +1267,7 @@ impl<'a> Ctx<'a> {
             parent_eager_mount: false,
             client_tpl_components: false,
             foreign_holes: FxHashSet::default(),
+            shared_contexts: FxHashMap::default(),
             ssr_client: SSR_CLIENT_NONE,
             ssr_owner: None,
             ssr_next_eager: false,
@@ -5270,6 +5395,7 @@ pub fn transform_jsx(
     );
     ctx.client_tpl_components = client_tpl_components;
     ctx.foreign_holes = collect_foreign_holes(&ret.program);
+    ctx.shared_contexts = collect_shared_contexts(&ret.program);
     ctx.has_select_value = has_select_value(&ret.program);
 
     // Seed signal_vars from known_signals (cross-module imports resolved by Vite plugin)
@@ -6714,7 +6840,7 @@ fn client_templates_root(el: &JSXElement, eager: bool, ctx: &Ctx) -> bool {
     if ctx.client_tpl_components && eager && template_absorbs_component(&el.children) {
         return false;
     }
-    template_element_count(el, true, ctx.client_tpl_components) >= 1
+    template_element_count(el, true, ctx.client_tpl_components, false, root_flag(el, ctx)) >= 1
 }
 
 /// Enter a JSX element on the SSR walk (the caller saves and restores
@@ -9353,7 +9479,7 @@ fn try_template_emit(el: &JSXElement, ctx: &mut Ctx) -> bool {
     {
         return false;
     }
-    let elem_count = template_element_count(el, true, ctx.templatize_component_children);
+    let elem_count = template_element_count(el, true, ctx.templatize_component_children, false, root_flag(el, ctx));
     if elem_count < 1 {
         return false;
     }
@@ -9703,13 +9829,24 @@ fn absorbs_component_children(children: &[JSXChild]) -> bool {
     kinds[..first].iter().all(|k| *k == 0) && kinds[first..].iter().all(|k| *k == 1)
 }
 
-fn template_element_count(el: &JSXElement, is_root: bool, tpl_components: bool) -> i32 {
+/// `root` is the root's `root_flag` (read when `is_root`); `foreign` is the
+/// context a nested element's parent gives its children.
+fn template_element_count(el: &JSXElement, is_root: bool, tpl_components: bool, foreign: bool, root: i32) -> i32 {
     let tag = jsx_tag_name(el);
     if tag.is_empty() || !is_lower_case(tag) {
         return -1;
     }
     if has_bail_attr(el, is_root) {
         return -1;
+    }
+    let mut foreign = foreign;
+    if is_root {
+        // A root's context is the wrapper `_tpl` parses it in (its flag). A
+        // shared-tag root that cannot be placed keeps the h() path.
+        if root < 0 {
+            return -1;
+        }
+        foreign = root != 0;
     }
     // The bind callback is a plain arrow: an `await`/`yield` anywhere in the
     // tree keeps the h() path. Root only: its walk covers every descendant.
@@ -9726,7 +9863,8 @@ fn template_element_count(el: &JSXElement, is_root: bool, tpl_components: bool) 
     }
     // A child the parser would move out of SVG/MathML content keeps the h()
     // path, which builds it in place (mirrors JS `foreignChildrenBreakOut`).
-    if foreign_children_break_out(el, tag) {
+    let inner = children_foreign(el, tag, foreign);
+    if foreign_children_break_out(el, tag, inner) {
         return -1;
     }
     let mut count = 1;
@@ -9734,7 +9872,7 @@ fn template_element_count(el: &JSXElement, is_root: bool, tpl_components: bool) 
     // children — a fragment flattens into its enclosing element's child list.
     let absorb = tpl_components && absorbs_component_children(&el.children);
     for child in &el.children {
-        let c = count_child_for_template(child, absorb, tpl_components);
+        let c = count_child_for_template(child, absorb, tpl_components, inner);
         if c == -1 {
             return -1;
         }
@@ -9751,6 +9889,7 @@ fn count_child_for_template(
     child: &JSXChild,
     absorb_components: bool,
     tpl_components: bool,
+    foreign: bool,
 ) -> i32 {
     match child {
         JSXChild::Text(_) => 0,
@@ -9761,7 +9900,7 @@ fn count_child_for_template(
             if absorb_components && is_absorbable_component_child(el) {
                 return 0;
             }
-            template_element_count(el, false, tpl_components)
+            template_element_count(el, false, tpl_components, foreign, 0)
         }
         JSXChild::ExpressionContainer(c) => match &c.expression {
             JSXExpression::EmptyExpression(_) => 0,
@@ -9783,7 +9922,7 @@ fn count_child_for_template(
             }
         },
         JSXChild::Fragment(frag) => {
-            template_fragment_count(frag, absorb_components, tpl_components)
+            template_fragment_count(frag, absorb_components, tpl_components, foreign)
         }
         _ => -1,
     }
@@ -9793,10 +9932,11 @@ fn template_fragment_count(
     frag: &JSXFragment,
     absorb_components: bool,
     tpl_components: bool,
+    foreign: bool,
 ) -> i32 {
     let mut count = 0;
     for child in &frag.children {
-        let c = count_child_for_template(child, absorb_components, tpl_components);
+        let c = count_child_for_template(child, absorb_components, tpl_components, foreign);
         if c == -1 {
             return -1;
         }
@@ -10177,7 +10317,7 @@ fn build_template_call(
     // its mount — the re-mountable item builds on first use. Mirrors jsx.ts.
     let key_text = template_root_key_text(el, ctx);
     let tpl_flags = (if remountable || key_text.is_some() { 1 } else { 0 })
-        | foreign_root_flag(jsx_tag_name(el));
+        | root_flag(el, ctx).max(0) as u32;
     let mut flags_arg = if tpl_flags != 0 { format!(", {}", tpl_flags) } else { String::new() };
     if let Some(k) = key_text {
         flags_arg.push_str(", ");
@@ -11829,7 +11969,7 @@ fn is_static_dom_jsx(el: &JSXElement) -> bool {
 
 /// Mirrors jsx.ts `staticBranchHtml`.
 fn static_branch_html(el: &JSXElement, ctx: &mut Ctx) -> Option<String> {
-    if ctx.wrapped_jsx_depth > 0 || is_self_closing(el) || foreign_root_flag(jsx_tag_name(el)) != 0 {
+    if ctx.wrapped_jsx_depth > 0 || is_self_closing(el) || root_flag(el, ctx) != 0 {
         return None;
     }
     if !is_static_dom_jsx(el) {
@@ -11838,7 +11978,7 @@ fn static_branch_html(el: &JSXElement, ctx: &mut Ctx) -> Option<String> {
     // The template emitter's own eligibility (`try_template_emit`): raw-text
     // elements, void elements with children and property-only attributes are
     // refused there, so they are not baked here either. Mirrors jsx.ts.
-    if template_element_count(el, true, ctx.templatize_component_children) < 1 {
+    if template_element_count(el, true, ctx.templatize_component_children, false, root_flag(el, ctx)) < 1 {
         return None;
     }
     let mut holes: Vec<Span> = Vec::new();

@@ -108,7 +108,7 @@ describe('a plain attribute after a spread wins (JSX object semantics)', () => {
   })
 
   it('a plain attribute BEFORE the spread keeps the template (the spread legitimately wins)', () => {
-    const out = both('const a = <a rel="noopener" {...p}>x</a>')
+    const out = both('const a = <span rel="noopener" {...p}>x</span>')
     expect(out).toContain('_tpl(')
     expect(out).toContain('_applyProps(__root, p, 1)')
   })

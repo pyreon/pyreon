@@ -293,10 +293,9 @@ describe('_tpl warns in development when the parser moved part of a foreign temp
 })
 
 describe('tags HTML shares with SVG (the namespace depends on where the component is used)', () => {
-  // Open (#5285): the root tag alone cannot tell an SVG <a> from an HTML one,
-  // so the template parses it as HTML. This is the contract that should hold;
-  // it fails today, and `it.fails` turns red once #5285 is fixed.
-  it.fails('compiled: a component rooted at <a> inside <svg> is an SVG <a> (#5285)', () => {
+  // The root tag alone cannot tell an SVG <a> from an HTML one; its SVG
+  // content (`<text>`) makes it SVG (#5285, `tpl-svg-shared-root.browser.test.tsx`).
+  it('compiled: a component rooted at <a> inside <svg> is an SVG <a> (#5285)', () => {
     const el = host()
     cleanups.push(mount(h(Chart, null), el))
     expect(nsOf(el, '[data-testid="svg-a"]')).toEqual([SVG_NS])

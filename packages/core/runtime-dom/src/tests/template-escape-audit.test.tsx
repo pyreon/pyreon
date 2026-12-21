@@ -97,7 +97,7 @@ describe('a plain attribute after a spread wins over the spread key', () => {
 
   it('a spread AFTER a plain attribute still wins (unchanged template path)', () => {
     const p = { rel: 'fromSpread' }
-    const { container, cleanup, code } = mountSource('<a rel="static" {...p}>x</a>', { p })
+    const { container, cleanup, code } = mountSource('<span rel="static" {...p}>x</span>', { p })
     expect(code).toContain('_tpl(')
     expect(container.firstElementChild!.getAttribute('rel')).toBe('fromSpread')
     cleanup()

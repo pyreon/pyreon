@@ -4150,6 +4150,47 @@ export function transformJSX_JS(
    * `foreignObject` returns to HTML. Mirrored by
    * `collect_foreign_holes` in the Rust backend.
    */
+  /**
+   * The context a shared-tag element gets from its JSX ancestry (#5285): the
+   * nearest element that decides it, walking through components, fragments
+   * and other shared tags up to the first non-JSX parent. `svg`, `math` and
+   * SVG-only / MathML-only tags give `foreign`; `foreignObject`, the MathML
+   * text points, an HTML-encoded `<annotation-xml>` and any HTML tag give
+   * `html`; no deciding ancestor is `unknown`. Mirrors
+   * `collect_shared_contexts` in lib.rs.
+   */
+  function ancestryContext(node: N): 'html' | 'foreign' | 'unknown' {
+    for (let n = findParent(node); n; n = findParent(n)) {
+      if (n.type === 'JSXFragment') continue
+      if (n.type !== 'JSXElement') return 'unknown'
+      const tag = jsxTagName(n)
+      if (!tag || !isLowerCase(tag) || SHARED_TAGS.has(tag)) continue
+      if (tag === 'foreignObject' || MATHML_TEXT_POINTS.has(tag)) return 'html'
+      if (tag === 'annotation-xml') return annotationEncoding(n) === 'html' ? 'html' : 'foreign'
+      if (tag === 'svg' || tag === 'math' || SVG_ROOT_TAGS.has(tag) || MATHML_ROOT_TAGS.has(tag)) return 'foreign'
+
+      return 'html'
+    }
+
+    return 'unknown'
+  }
+
+  /**
+   * The foreign-root bit of a template rooted at `node`, or -1 when it keeps
+   * the h() path. A shared tag (`SHARED_TAGS`) takes its JSX ancestry's
+   * context: HTML gives 0; SVG/MathML content keeps the h() path, which builds
+   * it in its parent's namespace; with no deciding ancestor its content
+   * decides (`sharedRootFlag`). Any other tag decides by itself
+   * (`foreignRootFlag`). Mirrors `root_flag` in lib.rs.
+   */
+  function rootFlag(node: N): number {
+    const tag = jsxTagName(node)
+    if (!SHARED_TAGS.has(tag)) return foreignRootFlag(tag)
+    const context = ancestryContext(node)
+
+    return context === 'html' ? 0 : context === 'foreign' ? -1 : sharedRootFlag(node)
+  }
+
   function inForeignContent(el: N | undefined): boolean {
     for (let n = el; n; n = findParent(n)) {
       if (n.type === 'JSXFragment') continue
@@ -6409,6 +6450,7 @@ export function transformJSX_JS(
     child: N,
     absorbComponents: boolean,
     tplComp: boolean = tplComponentChildren,
+    foreign = false,
   ): number {
     if (child.type === 'JSXText') return 0
     if (child.type === 'JSXElement') {
@@ -6418,7 +6460,7 @@ export function transformJSX_JS(
       // — absorption is a property of the whole child list (see
       // `absorbsComponentChildren`), so it cannot be decided per child.
       if (absorbComponents && isAbsorbableComponentChild(child)) return 0
-      return templateElementCount(child, false, tplComp)
+      return templateElementCount(child, false, tplComp, foreign)
     }
     if (child.type === 'JSXExpressionContainer') {
       const expr = child.expression
@@ -6436,7 +6478,7 @@ export function transformJSX_JS(
       // jsx runtime. (Previously this whole branch returned -1 → bail.)
       return 0
     }
-    if (child.type === 'JSXFragment') return templateFragmentCount(child, absorbComponents, tplComp)
+    if (child.type === 'JSXFragment') return templateFragmentCount(child, absorbComponents, tplComp, foreign)
 
     return -1
   }
@@ -6451,10 +6493,18 @@ export function transformJSX_JS(
     node: N,
     isRoot = false,
     tplComp: boolean = tplComponentChildren,
+    foreign = false,
   ): number {
     const tag = jsxTagName(node)
     if (!tag || !isLowerCase(tag)) return -1
     if (hasBailAttr(node, isRoot)) return -1
+    if (isRoot) {
+      // A root's context is the wrapper `_tpl` parses it in (its flag). A
+      // shared-tag root that its content cannot place keeps the h() path.
+      const flag = rootFlag(node)
+      if (flag < 0) return -1
+      foreign = flag !== 0
+    }
     // The bind callback is a plain arrow: an `await`/`yield` anywhere in the
     // tree keeps it on the h() path, where it evaluates in the component body.
     // Checked at the root only: the root's walk covers every descendant.
@@ -6468,7 +6518,8 @@ export function transformJSX_JS(
       return -1
     // A child the parser would move out of SVG/MathML content (see
     // `foreignChildrenBreakOut`) keeps the h() path, which builds it in place.
-    if (foreignChildrenBreakOut(node, tag)) return -1
+    const inner = childrenForeign(node, tag, foreign)
+    if (foreignChildrenBreakOut(node, tag, inner)) return -1
     let count = 1
     // Decided ONCE per element and threaded down, including through fragment
     // children — a fragment flattens into its enclosing element's child list,
@@ -6478,7 +6529,7 @@ export function transformJSX_JS(
     // than correctness (the repo's documented misaligned-prescan bug class).
     const absorb = tplComp && absorbsComponentChildren(jsxChildren(node))
     for (const child of jsxChildren(node)) {
-      const c = countChildForTemplate(child, absorb, tplComp)
+      const c = countChildForTemplate(child, absorb, tplComp, inner)
       if (c === -1) return -1
       count += c
     }
@@ -6490,10 +6541,11 @@ export function transformJSX_JS(
     frag: N,
     absorbComponents: boolean,
     tplComp: boolean = tplComponentChildren,
+    foreign = false,
   ): number {
     let count = 0
     for (const child of jsxChildren(frag)) {
-      const c = countChildForTemplate(child, absorbComponents, tplComp)
+      const c = countChildForTemplate(child, absorbComponents, tplComp, foreign)
       if (c === -1) return -1
       count += c
     }
@@ -6645,7 +6697,7 @@ export function transformJSX_JS(
    * static subtree registers nothing and sets no import flag.
    */
   function staticBranchHtml(node: N): string | null {
-    if (wrappedJsxDepth > 0 || isSelfClosing(node) || foreignRootFlag(jsxTagName(node)) !== 0 || !isStaticDomJsx(node)) return null
+    if (wrappedJsxDepth > 0 || isSelfClosing(node) || rootFlag(node) !== 0 || !isStaticDomJsx(node)) return null
     // The template emitter's OWN eligibility (`tryTemplateEmit`): raw-text
     // elements, void elements written with children and property-only
     // attributes (`defaultValue`, `textContent`, …) are refused there, so they
@@ -8576,7 +8628,7 @@ export function transformJSX_JS(
     // its mount — the re-mountable item builds on first use.
     const keyArg = rootKeyArg(node)
     const tplFlags =
-      (remountable || keyArg !== '' ? 1 : 0) | foreignRootFlag(jsxTagName(node))
+      (remountable || keyArg !== '' ? 1 : 0) | Math.max(0, rootFlag(node))
     const remountArg = (tplFlags !== 0 ? `, ${tplFlags}` : '') + keyArg
     if (refLines.length === 0 && bindLines.length === 0 && disposerNames.length === 0) {
       return `_tpl("${escaped}", () => null${remountArg})`
@@ -9340,24 +9392,76 @@ function childElementTags(node: N, out: string[] = []): string[] {
 }
 
 /**
- * Would parsing this element's template string put one of its children
- * somewhere else than `h()` does? Under an SVG or MathML element that is not
- * an integration point, a breakout tag (`<mrow><div>`, `<g><p>`) leaves the
- * foreign content, so the template loses it. Under an `<annotation-xml>` whose
- * `encoding` is an expression, the parser sees no encoding (HTML children
- * break out, and a MathML child's namespace cannot follow the runtime value)
- * while `h()` reads the value on mount: any child but `<svg>` keeps the h()
- * path. Mirrors `foreign_children_break_out` in lib.rs.
+ * The names HTML and SVG share (`a`, `font`, `script`, `style`, `title`). The
+ * parser makes one an SVG element inside SVG content and an HTML element
+ * elsewhere, as `h()` does from its parent (#5285). Mirrored by
+ * `is_shared_tag` in lib.rs.
  */
-function foreignChildrenBreakOut(node: N, tag: string): boolean {
-  const svg = tag === 'svg' || (SVG_ROOT_TAGS.has(tag) && tag !== 'foreignObject')
-  const math = tag === 'math' || (MATHML_ROOT_TAGS.has(tag) && !MATHML_TEXT_POINTS.has(tag))
-  if (!svg && !math) return false
-  const enc = tag === 'annotation-xml' ? annotationEncoding(node) : 'foreign'
-  if (enc === 'html') return false
+const SHARED_TAGS = new Set(['a', 'font', 'script', 'style', 'title'])
 
-  return childElementTags(node).some((t) => BREAKOUT_TAGS.has(t) || (enc === 'dynamic' && t !== 'svg'))
+/**
+ * Are this element's CHILDREN parsed as SVG/MathML content? `foreign` is the
+ * element's own context (its parent's children). `svg`, `math` and every
+ * SVG-only or MathML-only tag open foreign content; `foreignObject`, the MathML
+ * text integration points and an HTML-encoded `<annotation-xml>` return to
+ * HTML; any other tag (a shared one, `<a>`) keeps its parent's context.
+ * Mirrors `children_foreign` in lib.rs.
+ */
+function childrenForeign(node: N, tag: string, foreign: boolean): boolean {
+  if (tag === 'foreignObject' || MATHML_TEXT_POINTS.has(tag)) return false
+  if (tag === 'annotation-xml') return annotationEncoding(node) !== 'html'
+  if (tag === 'svg' || tag === 'math' || SVG_ROOT_TAGS.has(tag) || MATHML_ROOT_TAGS.has(tag)) return true
+
+  return foreign
 }
+
+/**
+ * Would parsing this element's template string put one of its children
+ * somewhere else than `h()` does? `foreign` is whether its children are
+ * parsed as SVG/MathML content (`childrenForeign`), so a shared tag inside
+ * `<svg>` counts (`<svg><a><span>`, #5285). There a breakout tag
+ * (`<mrow><div>`, `<g><p>`) leaves the foreign content, so the template loses
+ * it. Under an `<annotation-xml>` whose `encoding` is an expression, the
+ * parser sees no encoding (HTML children break out, and a MathML child's
+ * namespace cannot follow the runtime value) while `h()` reads the value on
+ * mount: any child but `<svg>` keeps the h() path. Mirrors
+ * `foreign_children_break_out` in lib.rs.
+ */
+function foreignChildrenBreakOut(node: N, tag: string, foreign: boolean): boolean {
+  if (!foreign) return false
+  const dynamic = tag === 'annotation-xml' && annotationEncoding(node) === 'dynamic'
+
+  return childElementTags(node).some((t) => BREAKOUT_TAGS.has(t) || (dynamic && t !== 'svg'))
+}
+
+/**
+ * What a template ROOTED at a shared tag (`SHARED_TAGS`) with no deciding JSX
+ * ancestor is, read from its content: 2 when an SVG-only element is in it (it
+ * is SVG content wherever it is used), 0 when an HTML element is, -1 when
+ * nothing decides (text, holes, components only) or both do. A -1 root keeps
+ * the h() path, which takes the namespace from the parent it is mounted in.
+ * Shared tags are looked through; `<svg>` / `<math>` open their own content
+ * and decide nothing. Mirrors `shared_root_flag` in lib.rs.
+ */
+function sharedRootFlag(node: N): number {
+  let svg = false
+  let html = false
+  const visit = (n: N): void => {
+    for (const child of jsxChildren(n)) {
+      if (child.type === 'JSXFragment') visit(child)
+      if (child.type !== 'JSXElement') continue
+      const t = jsxTagName(child)
+      if (!t || !isLowerCase(t) || t === 'svg' || t === 'math') continue
+      if (SHARED_TAGS.has(t)) visit(child)
+      else if (SVG_ROOT_TAGS.has(t)) svg = true
+      else html = true
+    }
+  }
+  visit(node)
+
+  return svg === html ? -1 : svg ? 2 : 0
+}
+
 
 const TPL_PROPERTY_ONLY_ATTRS = new Set([
   'innerHTML',

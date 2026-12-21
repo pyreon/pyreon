@@ -33,7 +33,15 @@ import {
   devAdoptedTextWrite,
   reportTextWrite,
 } from './hydration-debug'
-import { bindPolymorphicText, createPolyTextCore, mountChild, mountChildAsUnit, type PolyTextCore } from './mount'
+import {
+  bindPolymorphicText,
+  createPolyTextCore,
+  MATHML_NS,
+  mountChild,
+  mountChildAsUnit,
+  type PolyTextCore,
+  SVG_NS,
+} from './mount'
 import { _bindEvent } from './props'
 
 // Dev-mode gates in this file use the bare bundler-agnostic
@@ -1044,14 +1052,17 @@ function sweepHoles(holes: Map<Element, ChildNode | null>): void {
  */
 /**
  * Dev-only: an HTML element that ends foreign content (`<mrow><div>`,
- * `<g><p>`) is put after the `<svg>` / `<math>` wrapper by the parser, so it
- * is not part of the template. @pyreon/compiler keeps such an element on the
- * h() path; this catches a template string written or compiled elsewhere.
+ * `<g><p>`, `<svg><a><span>`) is put after the `<svg>` / `<math>` wrapper, or
+ * after a literal `<svg>` / `<math>` root, by the parser, so it is not part of
+ * the template. @pyreon/compiler keeps such an element on the h() path; this
+ * catches a template string written or compiled elsewhere.
  */
-function warnForeignSpill(wrapper: HTMLTemplateElement, ns: string, html: string): void {
-  if (process.env.NODE_ENV !== 'production' && wrapper.content.childNodes.length > 1) {
+function warnForeignSpill(content: DocumentFragment, html: string): void {
+  const uri = (content.firstChild as Element | null)?.namespaceURI
+  const ns = uri === SVG_NS ? 'SVG' : uri === MATHML_NS ? 'MathML' : ''
+  if (process.env.NODE_ENV !== 'production' && ns !== '' && content.childNodes.length > 1) {
     console.warn(
-      `[Pyreon] _tpl: an HTML element in this ${ns === 'svg' ? 'SVG' : 'MathML'} template ends foreign content, so the parser moved it out and it is dropped: ${html}. Put HTML inside <foreignObject> (SVG) or <mtext> / <annotation-xml encoding="text/html"> (MathML), or build the element with h().`,
+      `[Pyreon] _tpl: an HTML element in this ${ns} template ends foreign content, so the parser moved it out and it is dropped: ${html}. Put HTML inside <foreignObject> (SVG) or <mtext> / <annotation-xml encoding="text/html"> (MathML), or build the element with h().`,
     )
   }
 }
@@ -1077,7 +1088,7 @@ export function _tpl(
       const wrapper = document.createElement('template')
       wrapper.innerHTML = `<${ns}>${html}</${ns}>`
       if (process.env.NODE_ENV !== 'production') {
-        warnForeignSpill(wrapper, ns, html)
+        warnForeignSpill(wrapper.content, html)
       }
       const root = wrapper.content.firstElementChild
       if (root) {
@@ -1087,6 +1098,10 @@ export function _tpl(
       }
     } else {
       tpl.innerHTML = html
+      // A literal `<svg>` / `<math>` root spills the same way (`<svg><a><span>`).
+      if (process.env.NODE_ENV !== 'production') {
+        warnForeignSpill(tpl.content, html)
+      }
     }
     // Strip the compiler's mount-hole declarations BEFORE the template is
     // reachable by any clone or signature walk, so the attribute is invisible
