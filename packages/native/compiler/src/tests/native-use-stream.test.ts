@@ -224,7 +224,7 @@ describe('useStream lowers to the native stream runtime', () => {
 
   it('`onEvent` runs after each event, with the event typed as the stream item', () => {
     expect(swift(GATED).code).toContain('onEvent: { ev in seen = pyreonAdd(seen, ev.data.message.utf16.count) }, decode:')
-    expect(kotlin(GATED).code).toContain('onEvent = { ev -> seen = seen + ev.data.message.length }) { m ->')
+    expect(kotlin(GATED).code).toContain('onEvent = { ev -> seen = pyreonAdd(seen, ev.data.message.length) }) { m ->')
     expect(swift(NDJSON_ON_EVENT).code).toContain('onEvent: { row in last = row.level }, decode: PyreonStreamDecode.ndjson(LogLine.self)')
     expect(kotlin(NDJSON_ON_EVENT).code).toContain('onEvent = { row -> last = row.level }) { line ->')
   })

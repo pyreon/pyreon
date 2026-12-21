@@ -174,7 +174,7 @@ export type DeclIR =
       name: string
       expr?: ExprIR
       body?: StatementIR[]
-      /** The declared type (`computed<T>(…)` or `computed((): T => …)`); used where inference is incomplete (`computed-type.ts`). */
+      /** The declared type (`computed<T>(…)` or `computed((): T => …)`); fills only what inference leaves unknown, where the value takes its type from context (`computed-type.ts`). */
       type?: TypeIR | undefined
     }
   /**

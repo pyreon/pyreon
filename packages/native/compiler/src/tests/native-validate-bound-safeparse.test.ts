@@ -12,10 +12,13 @@ import { describe, expect, it } from 'vitest'
 import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 import { isKotlincAvailable, isSwiftcAvailable, isSwiftUIAvailable } from '../validate'
 import { runtimeSwiftSources, swiftErrorLines, typecheckAgainstRealRuntime } from './real-runtime-swift'
+import { untypedComputedWarning } from '../computed-type'
 
-/** The warning a computed whose Swift type is `Any` draws (#5212). */
-const untypedComputed = (name: string): string =>
-  `The computed \`${name}\` has a type the compiler could not infer, so on Swift it is typed \`Any\`: reading it as a collection, a number or an object (\`.count\`, \`ForEach\`, a field) does not compile, and \`check\` cannot see that. Give it the type it returns: \`computed<T>(() => …)\` or \`computed((): T => …)\`.`
+/**
+ * The warning a computed whose Swift type is `Any` draws (#5212). Its value is a read the compiler cannot type
+ * (`r.value.name`), so a declaration would not be used, and the warning does not suggest one.
+ */
+const untypedComputed = (name: string): string => untypedComputedWarning(name, undefined, 'Any', false)
 
 const BOUND = `import { computed } from '@pyreon/reactivity'
 import { s } from '@pyreon/validate'

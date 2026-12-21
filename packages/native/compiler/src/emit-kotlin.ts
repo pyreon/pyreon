@@ -4,7 +4,6 @@
 // `var x by remember { mutableStateOf(initial) }`, computeds to
 // `derivedStateOf { ... }`, JSX elements to Composable function calls.
 
-import { computedTypeOf } from './computed-type'
 import { freshArrayCall } from './value-alias'
 import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
 import { unloweredSignalMethodWarning } from './signal-object-methods'
@@ -145,6 +144,7 @@ import {
   nilCoalesceTernary,
   buildArraySpreadConcat,
   buildInferenceCtx,
+  computedType,
   buildModuleConstTypes,
   arrayFromMapRewrite,
   classifyNegativeSlice,
@@ -2370,7 +2370,7 @@ function emitKotlinModuleState(state: DeclIR[]): string {
       const init = emitKotlinAgainst(t, d.initial, 0)
       lines.push(`    var ${kotlinIdent(d.name)} by mutableStateOf<${kotlinType(t)}>(${init})`)
     } else if (d.kind === 'computed' && d.expr !== undefined) {
-      const t = computedTypeOf(d.type, inferType(d.expr, _kotlinExprInferCtx))
+      const t = computedType(d, inferType(d.expr, _kotlinExprInferCtx), _kotlinExprInferCtx)
       // An object-literal value (`computed(() => ({ v: base(), w: 2 }))`) constructs its own data class: let the getter
       // infer it, as a component's `derivedStateOf` does. `Any` failed the first field read.
       let ex = d.expr

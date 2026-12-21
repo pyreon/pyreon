@@ -5,7 +5,9 @@
 // targets through the real compiler:
 //
 //   1. the declared type (`computed<T>(…)`, or the arrow's return annotation) was dropped by the parser, so a body the
-//      compiler cannot type (`[]`, an untyped read) fell to `Any`; it now fills the type where inference is incomplete;
+//      compiler cannot type (`[]`) fell to `Any`; it now fills the type where inference has nothing, and only where the
+//      value takes its type from context (a literal, a nil): a plugin's read such as `flow.nodes()` has a native type
+//      of its own, which the declaration must not contradict;
 //   2. `useQuery<T>`'s declared `T` never reached a read of `q.data()`, so every computed over a query was untyped;
 //   3. a computed whose Swift type still contains `Any` is now NAMED, instead of passing `check`.
 
@@ -158,5 +160,79 @@ describe('a computed Swift cannot type is named (#5212 face 3)', () => {
 
   it('Kotlin: no warning (derivedStateOf infers its own type)', () => {
     expect(untyped(kotlin(EMPTY).warnings)).toEqual([])
+  })
+})
+
+// The review of #5212's fix: a declaration overrode a value the compiler could not type but that HAS a native type, and
+// the build failed with no warning. `flow.nodes()` is natively a `[PyreonFlowNode<…>]`, never an `[N]` or a
+// `[FlowNode]` (a web-only name), so the declaration is not used there; and `.length` is a number whatever its receiver.
+describe('a declaration never retypes a value that has a native type of its own', () => {
+  const FLOW = `import { computed } from '@pyreon/reactivity'
+import { Stack, Text } from '@pyreon/primitives'
+import { createFlow } from '@pyreon/flow'
+import type { FlowNode } from '@pyreon/flow'
+
+type N = { id: string }
+`
+  const flowComponent = (decl: string, read: string): string => `${FLOW}
+export function P() {
+  const flow = createFlow({ nodes: [{ id: 'a', position: { x: 0, y: 0 }, data: { label: 'A' } }], edges: [] })
+  ${decl}
+  return <Stack><Text>{${read}}</Text></Stack>
+}
+`
+  const LOCAL_TYPE = flowComponent('const xs = computed<N[]>(() => flow.nodes())', 'xs()')
+  const WEB_TYPE = flowComponent('const xs = computed<FlowNode[]>(() => flow.nodes())', 'xs()')
+  const LENGTH = flowComponent('const c = computed(() => flow.nodes().length)', 'String(c() + 1)')
+  const KOTLIN_COUNT = flowComponent('const xs = computed<N[]>(() => flow.nodes())', 'String(xs().length)')
+
+  for (const [label, src, type] of [['computed<N[]>', LOCAL_TYPE, 'N'], ['computed<FlowNode[]>', WEB_TYPE, 'FlowNode']] as const) {
+    it(`${label}: the declaration is not emitted on either target, and the warning does not send the author to declare it`, () => {
+      const s = swift(src)
+      expect(s.code).not.toContain(`[${type}]`)
+      const w = untyped(s.warnings)
+      expect(w).toHaveLength(1)
+      expect(w[0]).toContain('Its declared type is not used')
+      expect(w[0]).not.toContain('computed<T>(() => …)')
+      expect(kotlin(src).code).not.toContain(`derivedStateOf<List<${type}>>`)
+    })
+
+    it.runIf(isSwiftcAvailable())(`${label}: Swift typechecks`, () => {
+      const v = validateSwiftWithStubs(swift(src).code)
+      expect(v.ok, v.error).toBe(true)
+    })
+
+    it.runIf(isKotlincAvailable())(`${label}: Kotlin typechecks`, () => {
+      const v = validateKotlin(kotlin(src).code)
+      expect(v.ok, v.error).toBe(true)
+    })
+  }
+
+  it.runIf(isKotlincAvailable())('Kotlin: computed<N[]> over flow.nodes() read as a count typechecks', () => {
+    const v = validateKotlin(kotlin(KOTLIN_COUNT).code)
+    expect(v.ok, v.error).toBe(true)
+  })
+
+  it('.length of a value the compiler cannot type is a number: no warning, an Int on Swift', () => {
+    const s = swift(LENGTH)
+    expect(s.code).toMatch(/var c: Int \{/)
+    expect(untyped(s.warnings)).toEqual([])
+  })
+
+  it.runIf(isSwiftcAvailable())('.length of a plugin read: Swift typechecks as arithmetic', () => {
+    const v = validateSwiftWithStubs(swift(LENGTH).code)
+    expect(v.ok, v.error).toBe(true)
+  })
+
+  it.runIf(isKotlincAvailable())('.length of a plugin read: Kotlin typechecks as arithmetic', () => {
+    const v = validateKotlin(kotlin(LENGTH).code)
+    expect(v.ok, v.error).toBe(true)
+  })
+
+  it('an undeclared computed over a plugin read is told a declaration would not help', () => {
+    const w = untyped(swift(flowComponent('const xs = computed(() => flow.nodes())', 'xs()')).warnings)
+    expect(w).toHaveLength(1)
+    expect(w[0]).toContain('A declared type would not change that')
+    expect(w[0]).not.toContain('computed<T>(() => …)')
   })
 })
