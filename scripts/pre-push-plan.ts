@@ -40,8 +40,9 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative, sep } from 'node:path'
+import { kotlinHomeDir } from '../packages/native/compiler/src/kotlin-home'
 import {
   discoverWorkspaces,
   docInputConsumer,
@@ -446,26 +447,12 @@ export function writeCacheFile(dir: string, cache: PassCache): void {
 
 /**
  * The kotlinc install home (the directory whose `lib/` holds
- * `kotlin-compiler.jar`), derived from the `kotlinc` on PATH. Covers the
- * distribution zip (`<home>/bin/kotlinc`) and Homebrew (`<cellar>/bin/kotlinc`
- * whose real home is `<cellar>/libexec`). Null when kotlinc is absent.
+ * `kotlin-compiler.jar`), or null. One implementation with the compiler's
+ * warm Kotlin daemon (`findKotlinLib` in packages/native/compiler/src/kotlin-home.ts):
+ * `KOTLIN_HOME`, the distribution zip, Homebrew's `libexec`, a wrapper script.
  */
 export function detectKotlinHome(): string | null {
-  let found: string
-  try {
-    found = execFileSync('which', ['kotlinc'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
-      .trim()
-      .split('\n')[0]!
-  } catch {
-    return null
-  }
-  if (!found) return null
-  const bin = dirname(realpathSync(found))
-  for (const home of [resolve(bin, '..'), resolve(bin, '..', 'libexec')]) {
-    if (existsSync(join(home, 'lib', 'kotlin-compiler.jar'))) return home
-  }
-
-  return null
+  return kotlinHomeDir()
 }
 
 /** A file's text, or null when it does not exist (read first, no exists-check race). */

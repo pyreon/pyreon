@@ -50,9 +50,12 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, join, resolve } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { onProcessEnd } from './exit-cleanup'
+import { findKotlinLib, kotlinLibDir, kotlinLibNotFound } from './kotlin-home'
 import { cacheDir } from './validate-cache'
+
+export { kotlinLibDir } from './kotlin-home'
 
 /** Field separator inside a request line; U+0001 cannot appear in a path. */
 const FS = '\u0001'
@@ -221,49 +224,6 @@ function sha(...parts: string[]): string {
   return h.digest('hex').slice(0, 24)
 }
 
-/**
- * The kotlinc install's `lib/` — where `kotlin-compiler.jar` and
- * `kotlin-stdlib.jar` live. `KOTLIN_HOME` first, else derived from the
- * resolved `kotlinc` script (`<home>/bin/kotlinc`; Homebrew's wrapper
- * resolves through `libexec/bin`, which the realpath follows).
- */
-export function kotlinLibDir(): string | null {
-  const candidates: string[] = []
-  const home = process.env.KOTLIN_HOME
-  if (home) candidates.push(join(home, 'lib'))
-  try {
-    const found = execFileSync(process.platform === 'win32' ? 'where' : 'which', ['kotlinc'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    })
-      .trim()
-      .split('\n')[0]
-    if (found) {
-      const script = realpathSync(found)
-      const bin = dirname(script)
-      // `<home>/bin/kotlinc` (the distribution zip, the ubuntu runner image's
-      // /usr/share/kotlinc) and Homebrew's `<cellar>/bin/kotlinc` shim whose
-      // real home is `<cellar>/libexec`.
-      candidates.push(resolve(bin, '..', 'lib'), resolve(bin, '..', 'libexec', 'lib'))
-      // A wrapper script that execs the real one names it: follow that too.
-      try {
-        for (const m of readFileSync(script, 'utf8').matchAll(/(\/[^\s"']+)\/bin\/kotlinc/g)) {
-          candidates.push(join(m[1]!, 'lib'))
-        }
-      } catch {
-        // Unreadable wrapper; the layout candidates above still apply.
-      }
-    }
-  } catch {
-    // Not on PATH; only KOTLIN_HOME can answer.
-  }
-  for (const c of candidates) {
-    if (existsSync(join(c, 'kotlin-compiler.jar')) && existsSync(join(c, 'kotlin-stdlib.jar')))
-      return c
-  }
-  return null
-}
-
 function runnable(java: string): boolean {
   try {
     execFileSync(java, ['-version'], { stdio: 'ignore', timeout: 60_000 })
@@ -398,6 +358,14 @@ function stopDaemon(d: Daemon): void {
   }
 }
 
+/**
+ * The one line printed when this process cannot use a warm compiler. It says
+ * what failed and what that costs, so a slow run explains itself.
+ */
+export function kotlinDaemonUnavailableLine(reason: string): string {
+  return `[pyreon] kotlin daemon not started in this process: ${reason}. Each Kotlin check now starts its own kotlinc JVM (seconds per check instead of ~0.1 s).`
+}
+
 function disable(reason: string): null {
   const s = slot()
   if (s.daemon) stopDaemon(s.daemon)
@@ -406,9 +374,7 @@ function disable(reason: string): null {
   // An explicit opt-out is not news; every other reason is printed once.
   if (!s.announced && reason !== 'PYREON_KOTLIN_DAEMON=0') {
     s.announced = true
-    process.stderr.write(
-      `[pyreon] kotlin daemon unavailable — ${reason}; validating with one kotlinc per check\n`,
-    )
+    process.stderr.write(`${kotlinDaemonUnavailableLine(reason)}\n`)
   }
   return null
 }
@@ -418,8 +384,9 @@ function disable(reason: string): null {
  * reason it could not start.
  */
 function spawnDaemon(kotlincVersion: string): Daemon | string {
-  const libDir = kotlinLibDir()
-  if (!libDir) return 'kotlin-compiler.jar not found beside kotlinc (set KOTLIN_HOME)'
+  const search = findKotlinLib()
+  const libDir = search.lib
+  if (!libDir) return kotlinLibNotFound(search)
   const java = javaCommand()
   if (!java) return 'no runnable java (set JAVACMD or JAVA_HOME)'
 
@@ -663,15 +630,51 @@ export function compileKotlinViaDaemon(
   kotlincVersion: string,
   timeoutMs: number,
 ): DaemonVerdict | null {
+  return compileNamed([['Input.kt', source]], stubs, augmentation, kotlincVersion, timeoutMs)
+}
+
+/**
+ * Several emitted files compiled together through the warm compiler — the
+ * daemon twin of `validateKotlinFiles`' per-check `kotlinc`. The files keep
+ * the names that path gives them (`Input0.kt`, `Input1.kt`, …), so a
+ * diagnostic names the same file either way, and stay separate files, so a
+ * `private` top-level declaration stays file-scoped. Null when the daemon
+ * cannot answer, exactly like `compileKotlinViaDaemon`.
+ */
+export function compileKotlinFilesViaDaemon(
+  sources: readonly string[],
+  stubs: string,
+  augmentation: string,
+  kotlincVersion: string,
+  timeoutMs: number,
+): DaemonVerdict | null {
+  return compileNamed(
+    sources.map((text, i) => [`Input${i}.kt`, text] as const),
+    stubs,
+    augmentation,
+    kotlincVersion,
+    timeoutMs,
+  )
+}
+
+function compileNamed(
+  inputs: ReadonlyArray<readonly [name: string, text: string]>,
+  stubs: string,
+  augmentation: string,
+  kotlincVersion: string,
+  timeoutMs: number,
+): DaemonVerdict | null {
   const d = daemon(kotlincVersion)
   if (!d) return null
   const jar = stubsJar(d, stubs, kotlincVersion, timeoutMs)
   if (!jar) return null
   const work = mkdtempSync(join(tmpdir(), 'pyreon-kotlin-check-'))
   try {
-    const input = join(work, 'Input.kt')
-    writeFileSync(input, source, 'utf8')
-    const files = [input]
+    const files = inputs.map(([name, text]) => {
+      const path = join(work, name)
+      writeFileSync(path, text, 'utf8')
+      return path
+    })
     if (augmentation) {
       const aug = join(work, 'PyreonStubsAugmentation.kt')
       writeFileSync(aug, augmentation, 'utf8')

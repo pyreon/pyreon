@@ -8,17 +8,18 @@
 // Gated on a real kotlinc like every other validate spec — a parity claim
 // made against a stub would be the exact hole this file exists to close.
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { transform } from '../index'
 import {
   _kotlinDaemonActive,
   _resetKotlinDaemon,
   compileKotlinViaDaemon,
   kotlinDaemonDisabledReason,
+  kotlinDaemonUnavailableLine,
   kotlinLibDir,
 } from '../kotlin-daemon'
 import { KOTLIN_COMPOSE_STUBS } from '../kotlin-stubs'
-import { isKotlincAvailable, validateKotlin } from '../validate'
+import { isKotlincAvailable, validateKotlin, validateKotlinFiles } from '../validate'
 import { _resetValidateCache } from '../validate-cache'
 
 const app = (body: string) =>
@@ -115,13 +116,70 @@ describe.runIf(isKotlincAvailable())('kotlin daemon — parity with per-check ko
     const path = process.env.PATH
     process.env.KOTLIN_HOME = '/nonexistent/kotlin-home'
     process.env.PATH = '/nonexistent/bin'
+    // The line this prints is this test's EXPECTED output, not news about the
+    // machine. Captured here rather than let through: printed into a suite
+    // run, it once read as "the daemon never starts on this Mac".
+    const printed: string[] = []
+    const write = vi.spyOn(process.stderr, 'write').mockImplementation((chunk: unknown) => {
+      printed.push(String(chunk))
+      return true
+    })
     try {
       expect(compileKotlinViaDaemon(VALID, KOTLIN_COMPOSE_STUBS, '', 'v', 10_000)).toBeNull()
-      expect(kotlinDaemonDisabledReason()).toContain('kotlin-compiler.jar')
+      const reason = kotlinDaemonDisabledReason() ?? ''
+      expect(reason).toContain('kotlin-compiler.jar')
+      // What was looked for, where, and the env var that fixes it.
+      expect(reason).toContain('/nonexistent/kotlin-home/lib')
+      expect(reason).toContain('KOTLIN_HOME=/nonexistent/kotlin-home')
+      expect(reason).toContain('set KOTLIN_HOME')
+      // Printed once, as one line.
+      expect(printed).toHaveLength(1)
+      expect(printed[0]).toBe(`${kotlinDaemonUnavailableLine(reason)}\n`)
+      expect(printed[0]!.trimEnd()).not.toContain('\n')
     } finally {
+      write.mockRestore()
       if (home === undefined) delete process.env.KOTLIN_HOME
       else process.env.KOTLIN_HOME = home
       process.env.PATH = path
+      _resetKotlinDaemon()
+    }
+  })
+
+  it('several emitted files compile together through the daemon with the per-check verdict', () => {
+    // `validateKotlinFiles` takes the daemon first. Two files that each declare
+    // the same top-level class are a Redeclaration only a multi-file compile
+    // sees; a pair that does not clash compiles. Same outcome both ways.
+    const a = 'class PyreonDaemonModuleProbe(val n: Int)\n'
+    const clash = 'class PyreonDaemonModuleProbe(val s: String)\n'
+    const fine = 'fun pyreonDaemonModuleProbeUse(): Int = PyreonDaemonModuleProbe(1).n\n'
+    const prevNoCache = process.env.PYREON_VALIDATE_NO_CACHE
+    process.env.PYREON_VALIDATE_NO_CACHE = '1'
+    try {
+      _resetKotlinDaemon()
+      delete process.env.PYREON_KOTLIN_DAEMON
+      const okWarm = validateKotlinFiles([a, fine])
+      const badWarm = validateKotlinFiles([a, clash])
+      expect(_kotlinDaemonActive()).toBe(true)
+      _resetKotlinDaemon()
+      process.env.PYREON_KOTLIN_DAEMON = '0'
+      const okCli = validateKotlinFiles([a, fine])
+      const badCli = validateKotlinFiles([a, clash])
+      expect(okWarm).toEqual({ ok: true })
+      expect(okCli).toEqual({ ok: true })
+      expect(badWarm.ok).toBe(false)
+      expect(badCli.ok).toBe(false)
+      const redeclared = (e: string | undefined) =>
+        (e ?? '')
+          .split('\n')
+          .filter((l) => l.includes('error:'))
+          .map((l) => l.replace(/^.*(Input\d\.kt:)/, '$1').trim())
+      expect(redeclared(badWarm.error).length).toBeGreaterThan(0)
+      expect(redeclared(badWarm.error)).toEqual(redeclared(badCli.error))
+    } finally {
+      delete process.env.PYREON_KOTLIN_DAEMON
+      if (prevNoCache === undefined) delete process.env.PYREON_VALIDATE_NO_CACHE
+      else process.env.PYREON_VALIDATE_NO_CACHE = prevNoCache
+      _resetValidateCache()
       _resetKotlinDaemon()
     }
   })
