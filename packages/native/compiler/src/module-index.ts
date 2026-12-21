@@ -30,6 +30,7 @@ import { platform } from 'node:os'
 import { isAbsolute, resolve, sep } from 'node:path'
 import { parseSync } from 'oxc-parser'
 import { freshDiskReader, isAppImport, isRelative, resolveModule, type ReadModule } from './module-resolve'
+import { scanStateOf, type ImportedBinding } from './module-scan'
 import type { ComponentIR, DeclIR, EnumIR, ExtModuleItem, ModuleDeclIR, ParseResult, StructIR } from './types'
 
 // oxc's ESTree output, read structurally.
@@ -391,6 +392,48 @@ export function withImportedItems<T>(items: readonly ExtModuleItem[], fn: () => 
 export const importedItems = (): readonly ExtModuleItem[] => activeImportedItems
 /** Their local names. */
 export const importedItemNames = (): ReadonlySet<string> => activeImportedNames
+
+/**
+ * Every value import of an app module in `program` (the file being parsed, at `filename`), resolved through re-exports
+ * and barrels to the module that declares it, `.ts` or `.tsx` alike: the `ModuleScan.importedBindings` a plugin reads
+ * another module's per-file facts through. A binding that does not resolve is left out (`importedDeclarations` names
+ * it). The declaring module is parsed only when a plugin asks for its state, once per build (the index caches it; a
+ * module whose parse is still running, in an import cycle, reads as unknown, and so does one that does not parse).
+ */
+export function importedBindings(program: Node, filename: string | undefined, resolution: ImportResolution | undefined): ImportedBinding[] {
+  if (resolution === undefined || filename === undefined) return []
+  const callerPath = isAbsolute(filename) ? filename : resolve(filename)
+  const { index, view } = resolution
+  // As `importedDeclarations`: a file compiled from memory (an editor buffer, the CLI matrix) has no siblings on disk,
+  // and resolving its package imports would read every config above it for nothing.
+  if (index.readModule(callerPath) === undefined) return []
+  const out: ImportedBinding[] = []
+  for (const imp of (program.body as Node[] | undefined) ?? []) {
+    if (imp.type !== 'ImportDeclaration' || imp.importKind === 'type') continue
+    const spec = imp.source?.value as string | undefined
+    if (spec === undefined || !index.isAppImport(callerPath, spec)) continue
+    const mod = index.resolve(callerPath, spec)
+    if (mod === undefined) continue
+    for (const sp of (imp.specifiers as Node[] | undefined) ?? []) {
+      if (sp.importKind === 'type' || sp.type === 'ImportNamespaceSpecifier') continue
+      const exportName = sp.type === 'ImportDefaultSpecifier' ? 'default' : ((sp.imported.name ?? sp.imported.value) as string)
+      const found = index.resolveExport(mod.path, exportName, view)
+      if ('reason' in found) continue
+      out.push({
+        local: sp.local.name as string,
+        name: found.name,
+        path: found.path,
+        state: <T>(key: string): T | undefined => {
+          const parsed = index.program(found.path, view, (source) => resolution.parse(source, found.path))
+
+          return parsed === undefined ? undefined : (scanStateOf(parsed)?.get(key) as T | undefined)
+        },
+      })
+    }
+  }
+
+  return out
+}
 
 /** One import of the file being compiled, resolved to a declaration a compiled sibling makes natively. */
 export interface ImportedDeclarations {

@@ -47,22 +47,28 @@ type CallRole = 'awaited' | 'fired' | 'value'
 
 interface CallRoles {
   readonly roles: WeakMap<object, CallRole>
+  /** Names a `const x = <endpoint>` (or an alias of one) binds anywhere in the file: their calls may be endpoint calls. */
+  aliases: Set<string>
 }
 
 const ROLES_KEY = '@pyreon/http:call-roles'
 
 /** The roles `scanCallRoles` recorded for this file. */
 function callRoles(source: { fileState<T>(key: string, init: () => T): T }): CallRoles {
-  return source.fileState<CallRoles>(ROLES_KEY, () => ({ roles: new WeakMap() }))
+  return source.fileState<CallRoles>(ROLES_KEY, () => ({ roles: new WeakMap(), aliases: new Set() }))
 }
 
-/** The endpoint binding `node` calls, when it is a call of one this file declared. */
-function endpointCallee(node: AnyNode, endpoints: ReadonlyMap<string, unknown>): string | undefined {
+/** The name `node` calls, when it is a call of a bare identifier (`listItems(…)`), else `undefined`. */
+function identifierCallee(node: AnyNode): string | undefined {
   if (node?.type !== 'CallExpression') return undefined
   const callee = node.callee as AnyNode
-  if (callee?.type !== 'Identifier') return undefined
-  return endpoints.has(callee.name as string) ? (callee.name as string) : undefined
+
+  return callee?.type === 'Identifier' ? (callee.name as string) : undefined
 }
+
+/** Whether `name` may be an endpoint here: one of the file's, or a name a `const` aliases one to. Scope decides later. */
+const mayBeEndpoint = (name: string, endpoints: ReadonlyMap<string, unknown>, aliases: ReadonlySet<string>): boolean =>
+  endpoints.has(name) || aliases.has(name)
 
 /**
  * Record the role of every endpoint call in the file: one walk over the whole program, carrying each node's parent.
@@ -74,7 +80,8 @@ export function scanCallRoles(
   source: { fileState<T>(key: string, init: () => T): T },
 ): void {
   if (endpoints.size === 0) return
-  const { roles } = callRoles(source)
+  const { roles, aliases } = callRoles(source)
+  collectAliases(body, endpoints, aliases)
   const visit = (node: AnyNode, parent: AnyNode | undefined, parentKey: string | undefined): void => {
     if (node === null || typeof node !== 'object') return
     if (Array.isArray(node)) {
@@ -87,12 +94,14 @@ export function scanCallRoles(
     const discarded =
       parent?.type === 'ExpressionStatement' ||
       (parent?.type === 'ArrowFunctionExpression' && parentKey === 'body')
-    if (node.type === 'AwaitExpression') {
-      const call = unwrapTypeLayers(node.argument as AnyNode) as AnyNode
-      if (endpointCallee(call, endpoints) !== undefined) roles.set(call, discarded ? 'awaited' : 'value')
-    } else if (discarded) {
-      const call = unwrapTypeLayers(node) as AnyNode
-      if (endpointCallee(call, endpoints) !== undefined && !roles.has(call)) roles.set(call, 'fired')
+    const awaited = node.type === 'AwaitExpression'
+    if (awaited || discarded) {
+      const call = unwrapTypeLayers((awaited ? node.argument : node) as AnyNode) as AnyNode
+      const name = identifierCallee(call)
+      if (name !== undefined && mayBeEndpoint(name, endpoints, aliases)) {
+        if (awaited) roles.set(call, discarded ? 'awaited' : 'value')
+        else if (!roles.has(call)) roles.set(call, 'fired')
+      }
     }
     for (const key of Object.keys(node)) {
       if (key === 'type' || key === 'start' || key === 'end' || key === 'loc' || key === 'range') continue
@@ -101,6 +110,37 @@ export function scanCallRoles(
     }
   }
   for (const node of body) visit(node, undefined, undefined)
+}
+
+/**
+ * Every name a `const x = y` binds where `y` is an endpoint or (transitively) such a name — the candidates for an alias
+ * call (`const send = other; send()`). A candidate only lowers when the compiler's scope-aware lookup resolves it to a
+ * request at the call (`ctx.requests`); a same-named binding elsewhere is not one.
+ */
+function collectAliases(body: readonly AnyNode[], endpoints: ReadonlyMap<string, unknown>, aliases: Set<string>): void {
+  const pairs: [string, string][] = []
+  const visit = (node: unknown): void => {
+    if (node === null || typeof node !== 'object') return
+    if (Array.isArray(node)) {
+      for (const child of node) visit(child)
+      return
+    }
+    const n = node as AnyNode
+    if (n.type === 'VariableDeclarator' && (n.id as AnyNode | undefined)?.type === 'Identifier') {
+      const init = unwrapTypeLayers(n.init as AnyNode) as AnyNode | undefined
+      if (init?.type === 'Identifier') pairs.push([(n.id as AnyNode).name as string, init.name as string])
+    }
+    for (const key of Object.keys(n)) if (key !== 'type' && key !== 'start' && key !== 'end') visit(n[key])
+  }
+  visit(body)
+  for (let grew = true; grew; ) {
+    grew = false
+    for (const [local, target] of pairs) {
+      if (aliases.has(local) || !mayBeEndpoint(target, endpoints, aliases)) continue
+      aliases.add(local)
+      grew = true
+    }
+  }
 }
 
 /** What the emitter reads back off an `http-call` node. The runtime halves live in `args`, so renames reach them. */
@@ -123,12 +163,21 @@ interface CallPayload {
   readonly timeoutMs?: number
 }
 
+/** The request a call site calls (an endpoint, or a `const` alias of one), or `undefined` when it calls something else. */
+function endpointCalled(site: Parameters<CallExprRecognizer>[0], ctx: Parameters<CallExprRecognizer>[1]): string | undefined {
+  const facts = httpFacts(ctx)
+  if (facts.endpoints.size === 0 || site.construct === true) return undefined
+  const name = identifierCallee(site.node as AnyNode)
+  if (name === undefined || !mayBeEndpoint(name, facts.endpoints, callRoles(ctx).aliases)) return undefined
+
+  // A closer binding of the name (a callback's parameter, a local) is not the endpoint: the call is that binding's.
+  return ctx.requests.has(name) ? name : undefined
+}
+
 /** Recognize an endpoint call in an expression position the scan classified. */
 export const recognizeEndpointCall: CallExprRecognizer = (site, ctx) => {
-  const facts = httpFacts(ctx)
-  if (facts.endpoints.size === 0) return undefined
-  const name = endpointCallee(site.node as AnyNode, facts.endpoints)
-  if (name === undefined || site.construct === true) return undefined
+  const name = endpointCalled(site, ctx)
+  if (name === undefined) return undefined
   const role = callRoles(ctx).roles.get(site.node)
   if (role === undefined) return undefined
   if (role === 'value') {
@@ -169,6 +218,7 @@ export const recognizeEndpointCall: CallExprRecognizer = (site, ctx) => {
     ...(resolved.middleware !== undefined ? { hasMiddleware: true } : {}),
     ...(resolved.timeoutMs !== undefined ? { timeoutMs: resolved.timeoutMs } : {}),
   }
+
   return { type: HTTP_CALL_TYPE, payload: payload as never, args }
 }
 
@@ -181,6 +231,7 @@ function partsOf(e: ExtExprIR, url: (literal: string | undefined, expr: ExprIR |
   const upload = p.hasUpload === true ? e.args[i++] : undefined
   const headerExprs: Record<string, ExprIR> = {}
   for (const h of p.headerExprNames) headerExprs[h] = e.args[i++] as ExprIR
+
   return {
     method: p.method,
     url: url(p.url, urlExpr),
