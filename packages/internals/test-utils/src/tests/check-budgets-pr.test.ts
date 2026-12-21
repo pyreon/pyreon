@@ -139,7 +139,7 @@ describe('failure report', () => {
   it('names each failing entry with the bytes over its allowance or ceiling, without the family total', () => {
     expect(failureSummary(output())).toEqual([
       '@pyreon/grew: +300 B (10000 → 10300 B), allowance 200 B, over the allowance by 100 B',
-      '@pyreon/over: 1100 B, ceiling 1000 B, over the ceiling by 100 B',
+      '@pyreon/over: 1100 B, ceiling 1000 B, over the ceiling by 100 B (this change adds +100 B)',
     ])
   })
 

@@ -107,6 +107,7 @@ export function checkEnv(
 const GROWTH_RE =
   /^(.+?): this change adds \+(\d+) B \((\d+) → (\d+) B\), [\d.]+% against an allowance of (\d+) B/
 const OVER_RE = /^(.+?): (?:new entry, )?(\d+) B is over its ceiling of (\d+) B by (\d+) B/
+const ADDED_RE = /this change adds \+(\d+) B/
 const FAMILY_TOTAL_RE = /^[^:]+: \d+ of \d+ entr(?:y|ies) failed, /
 
 /**
@@ -133,7 +134,9 @@ export function failureSummary(output: string): string[] {
     const over = OVER_RE.exec(text)
     if (over) {
       const [, id, size, ceiling, by] = over
-      lines.push(`${id}: ${size} B, ceiling ${ceiling} B, over the ceiling by ${by} B`)
+      const added = ADDED_RE.exec(text)
+      const delta = added ? ` (this change adds +${added[1]} B)` : ''
+      lines.push(`${id}: ${size} B, ceiling ${ceiling} B, over the ceiling by ${by} B${delta}`)
       continue
     }
     lines.push(text)
