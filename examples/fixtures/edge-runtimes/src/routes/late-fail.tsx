@@ -11,18 +11,37 @@ function slow(render: () => ReturnType<ComponentFn>): ComponentFn {
   return Slow as unknown as ComponentFn
 }
 
-const SlowRow = slow(() => (
-  <tr>
-    <td data-testid="late-partial">EDGE_LATE_PARTIAL</td>
-  </tr>
-))
-const SlowMi = slow(() => <mi data-testid="late-math-partial">w</mi>)
+// Each piece is its own component, so every element compiles to a template.
+function PartialRow() {
+  return (
+    <tr>
+      <td data-testid="late-partial">EDGE_LATE_PARTIAL</td>
+    </tr>
+  )
+}
+
+function PartialMi() {
+  return <mi data-testid="late-math-partial">w</mi>
+}
+
+function FallbackRow(props: { error: unknown }) {
+  return (
+    <tr>
+      <td data-testid="late-fallback">{`EDGE_LATE_FALLBACK ${props.error instanceof Error ? props.error.message : ''}`}</td>
+    </tr>
+  )
+}
+
+function FallbackMi() {
+  return <mi data-testid="late-math-fallback">EDGE_LATE_MATH_FALLBACK</mi>
+}
+
+const SlowRow = slow(() => <PartialRow />)
+const SlowMi = slow(() => <PartialMi />)
 
 function Broken(): never {
   throw new Error('EDGE_LATE_FAILURE')
 }
-
-const message = (err: unknown): string => (err instanceof Error ? err.message : '')
 
 /**
  * Late failures (#5185): each boundary is released at the shell's wait (its
@@ -37,13 +56,7 @@ export default function LateFailPage() {
     <section data-testid="late-page">
       <table>
         <tbody>
-          <ErrorBoundary
-            fallback={(err: unknown) => (
-              <tr>
-                <td data-testid="late-fallback">{`EDGE_LATE_FALLBACK ${message(err)}`}</td>
-              </tr>
-            )}
-          >
+          <ErrorBoundary fallback={(err: unknown) => <FallbackRow error={err} />}>
             <SlowRow />
             <Broken />
           </ErrorBoundary>
@@ -51,7 +64,7 @@ export default function LateFailPage() {
       </table>
       <math>
         <mrow>
-          <ErrorBoundary fallback={() => <mi data-testid="late-math-fallback">EDGE_LATE_MATH_FALLBACK</mi>}>
+          <ErrorBoundary fallback={() => <FallbackMi />}>
             <SlowMi />
             <Broken />
           </ErrorBoundary>
