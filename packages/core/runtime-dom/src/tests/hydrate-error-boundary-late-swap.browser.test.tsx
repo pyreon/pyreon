@@ -19,6 +19,7 @@ const LATE_SWAP =
   'while(n){if(n.nodeType===8){if(n.data==="/$")d++;else if(n.data==="$"){if(!d)break;d--}}n=n.previousSibling}' +
   'if(n){var r=document.createRange();r.setStartBefore(n);r.setEndAfter(e);r.deleteContents();' +
   't.parentNode.insertBefore(t.content.cloneNode(!0),t)}t.remove();s.remove()})(document.currentScript)'
+
 const FALLBACK_RANGE = '<!--$--><!--pyreon-eb:Error:boom--><p class="fb">fallback: boom</p><!--/$-->'
 const swap = (range: string): string => `<template>${range}</template><script>${LATE_SWAP}</script>`
 
@@ -41,6 +42,7 @@ async function parsed(html: string): Promise<HTMLElement> {
 }
 
 const fallback = (err: unknown): VNodeChild => h('p', { class: 'fb' }, `fallback: ${(err as Error).message}`)
+
 const page = (child: VNodeChild): VNodeChild =>
   h('main', null, h('h1', null, 'before'), h(ErrorBoundary, { fallback }, child), h('footer', null, 'after'))
 
