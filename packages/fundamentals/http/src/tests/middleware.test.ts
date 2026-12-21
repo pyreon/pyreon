@@ -333,9 +333,11 @@ describe('retry', () => {
 
   it('stops replaying a NETWORK failure once the caller aborts', async () => {
     let calls = 0
+    // A transport failure (#5195's rule): a plain Error('offline') is an app
+    // error now, so it would reject at once, before the abort this test is about.
     const transport: Transport = () => {
       calls += 1
-      return Promise.reject(new Error('offline'))
+      return Promise.reject(new TypeError('Failed to fetch'))
     }
     const api = createHttp({ transport, use: [retry({ limit: 5, backoff: () => 50 })] })
 

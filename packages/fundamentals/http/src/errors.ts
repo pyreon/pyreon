@@ -269,35 +269,16 @@ export function isAbortError(value: unknown): boolean {
 }
 
 /** Node's network error codes (`ECONNRESET`, …) and undici's (`UND_ERR_*`). */
-const NODE_NETWORK_CODES = new Set(['ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'ETIMEDOUT', 'EAI_AGAIN', 'EPIPE'])
-
-/** The constructor's own name, read the same way on every engine and realm. */
-function constructorName(error: object): string | undefined {
-  const ctor = (error as { constructor?: unknown }).constructor
-  return typeof ctor === 'function' ? ctor.name : undefined
-}
+const NODE_NETWORK_CODE = /^(?:E(?:CONNRESET|CONNREFUSED|NOTFOUND|TIMEDOUT|AI_AGAIN|PIPE)$|UND_ERR_)/
 
 /**
- * Messages that platform fetch implementations put on a PLAIN `Error` for a
- * lost connection, compared lowercased, trimmed, without a trailing period.
- * `networkerror` is a prefix (Firefox: "NetworkError when attempting to fetch
- * resource."); the rest must match whole.
+ * The messages platform fetch implementations put on a PLAIN `Error` for a
+ * lost connection, case-insensitive, whole message (surrounding space and a
+ * trailing period allowed), except `NetworkError…` (Firefox: "NetworkError
+ * when attempting to fetch resource."), which is a prefix.
  */
-const TRANSPORT_MESSAGES = new Set([
-  'network connection lost',
-  'fetch failed',
-  'failed to fetch',
-  'load failed',
-  'socket hang up',
-  'terminated',
-])
-
-function isTransportMessage(message: unknown): boolean {
-  if (typeof message !== 'string') return false
-  const m = message.trim().toLowerCase().replace(/\.$/, '')
-
-  return TRANSPORT_MESSAGES.has(m) || m.startsWith('networkerror')
-}
+const TRANSPORT_MESSAGE =
+  /^\s*(?:(?:network connection lost|fetch failed|failed to fetch|load failed|socket hang up|terminated)\.?\s*$|networkerror)/i
 
 /**
  * Whether a rejection is a TRANSPORT failure (no answer came back), as opposed
@@ -324,15 +305,20 @@ function isTransportMessage(message: unknown): boolean {
  */
 export function isTransportFailure(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) return true
-  const e = error as { name?: unknown; code?: unknown; status?: unknown; message?: unknown }
+  const e = error as { name?: unknown; code?: unknown; status?: unknown; message?: unknown; constructor?: { name?: unknown } }
+  const name = e.name
+  const ctor = e.constructor?.name
   if (e.status === 0) return true
+  // A DOMException is decided by its name alone: not an abort, not `SecurityError`.
   if (typeof DOMException === 'function' && error instanceof DOMException) {
-    return error.name === 'NetworkError' || error.name === 'TimeoutError'
+    return name === 'NetworkError' || name === 'TimeoutError'
   }
-  const ctor = constructorName(error)
-  if (e.name === 'TypeError' && ctor === 'TypeError') return true
-  if (e.name === 'FetchError' || e.name === 'NetworkError') return true
-  if (typeof e.code === 'string' && (NODE_NETWORK_CODES.has(e.code) || e.code.startsWith('UND_ERR_'))) return true
 
-  return ctor === 'Error' && e.name === 'Error' && isTransportMessage(e.message)
+  return (
+    (name === 'TypeError' && ctor === 'TypeError') ||
+    name === 'FetchError' ||
+    name === 'NetworkError' ||
+    (typeof e.code === 'string' && NODE_NETWORK_CODE.test(e.code)) ||
+    (ctor === 'Error' && name === 'Error' && typeof e.message === 'string' && TRANSPORT_MESSAGE.test(e.message))
+  )
 }
