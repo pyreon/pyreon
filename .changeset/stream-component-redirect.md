@@ -10,4 +10,6 @@ Stream mode answers a component's `redirect()` (#5209).
 
 Previously the component was left out and the page went on as if nothing had happened. In development a warning says to throw the redirect from the route's loader or a guard to answer an HTTP redirect.
 
-`renderToStream` has a new `onFlowControl(thrown)` option. It is called with each `redirect()` or `notFound()` a component threw that the stream contained.
+`renderToStream` has a new `onFlowControl(thrown)` option. It is called with each `redirect()` or `notFound()` a component threw that the stream contained. When a host takes flow control this way, development builds no longer log it as an error, including from inside a `<Suspense>` boundary. The redirect goes out as soon as it is thrown, even while a sibling boundary is still pending.
+
+A cancelled stream render now clears a pending `<Suspense>` timeout timer instead of leaving it to fire.
