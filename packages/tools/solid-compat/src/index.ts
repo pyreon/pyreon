@@ -56,6 +56,7 @@ import {
 } from '@pyreon/reactivity'
 import { _hasSubscribers } from '@pyreon/reactivity/internal'
 import { hydrateRoot, mount as pyreonMount } from '@pyreon/runtime-dom'
+import type { RenderContext } from './jsx-runtime'
 import { getCurrentCtx, getHookIndex, toCompatComponent } from './jsx-runtime'
 import { _STORE_SIGNAL_CACHE } from './store-signal-cache'
 
@@ -405,6 +406,32 @@ export function onMount(fn: () => CleanupFn | void | undefined): void {
 }
 
 /**
+ * Register a component-level cleanup for THIS render. The compat wrapper re-runs
+ * a component body on every re-render, so the slot keeps the latest render's
+ * callback, which sees what that render created (an interval, a subscription):
+ *
+ *  - after a parent re-render that kept this instance, the wrapper reset
+ *    `ctx.unmountCallbacks` (it already ran the old callbacks), so the current
+ *    one is added and runs on the next rebuild or on removal (#5256);
+ *  - on the component's own re-render it replaces the previous render's
+ *    callback in place. The replaced one is not run: it often releases
+ *    something the component keeps across renders, and Solid itself would not
+ *    run it (a Solid body runs once).
+ *
+ * Without this the slot kept the FIRST render's callback: it ran on every
+ * rebuild for resources it did not create, and later renders' callbacks
+ * never ran.
+ */
+function registerRenderCleanup(ctx: RenderContext, idx: number, fn: () => void): void {
+  const list = ctx.unmountCallbacks
+  const prev = ctx.hooks[idx]
+  ctx.hooks[idx] = fn
+  const at = typeof prev === 'function' ? list.indexOf(prev as () => void) : -1
+  if (at === -1) list.push(fn)
+  else list[at] = fn
+}
+
+/**
  * Solid-compatible `onCleanup` — registers `fn` on the current owner, as Solid
  * does: inside a `createEffect` it runs before the effect re-runs and when it
  * is disposed; in a component it runs on unmount; inside `createRoot` it runs
@@ -418,21 +445,7 @@ export function onCleanup(fn: () => void): void {
   }
   const ctx = getCurrentCtx()
   if (ctx) {
-    const idx = getHookIndex()
-    if (idx >= ctx.hooks.length) {
-      // Keep the callback in its hook slot: a parent re-render that keeps this
-      // child's instance resets `ctx.unmountCallbacks` (jsx-runtime.ts), so the
-      // re-render below has to put it back, or it never runs again, not even
-      // when the child is finally removed (#5256).
-      ctx.hooks[idx] = fn
-      ctx.unmountCallbacks.push(fn)
-    } else {
-      const stored = ctx.hooks[idx]
-      if (typeof stored === 'function') {
-        const cb = stored as () => void
-        if (!ctx.unmountCallbacks.includes(cb)) ctx.unmountCallbacks.push(cb)
-      }
-    }
+    registerRenderCleanup(ctx, getHookIndex(), fn)
     return
   }
 

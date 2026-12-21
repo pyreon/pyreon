@@ -182,5 +182,87 @@ describe('svelte-compat child instance identity', () => {
     expect(root.textContent).toBe('2')
     expect(log).toEqual(['mount 1'])
   })
+
+  it('each render registers its own onDestroy: a conditional one does not leave a stale slot', async () => {
+    const root = container()
+    const log: string[] = []
+    const onStore = writable(true)
+    const shownStore = writable(true)
+    const turnOff = () => onStore.set(false)
+    const hide = () => shownStore.set(false)
+    function Child(props: Props) {
+      if (props.on) onDestroy(() => log.push('A'))
+      onDestroy(() => log.push('B'))
+
+      return jsx('i', { children: 'c' })
+    }
+    function Parent() {
+      let on = true
+      let shown = true
+      onStore.subscribe((v) => {
+        on = v
+      })
+      shownStore.subscribe((v) => {
+        shown = v
+      })
+
+      return jsx('div', { children: shown ? jsx(Child, { on }) : jsx('s', {}) })
+    }
+    mount(jsx(Parent, {}), root)
+    await tick()
+    turnOff()
+    await tick()
+    // the first render registered A and B; its teardown runs both
+    expect(log).toEqual(['A', 'B'])
+    hide()
+    await tick()
+    // the second render registered only B
+    expect(log).toEqual(['A', 'B', 'B'])
+  })
+
+  it('onDestroy clears what its own render created: one live interval between rebuilds, none after removal', async () => {
+    const root = container()
+    const live = new Set<ReturnType<typeof setInterval>>()
+    const xStore = writable(0)
+    const shownStore = writable(true)
+    let x = 0
+    const rebuild = () => xStore.set(++x)
+    const hide = () => shownStore.set(false)
+    function Child() {
+      // The shape under test: a resource made in the component body, released by its cleanup.
+      // pyreon-lint-disable-next-line pyreon/no-raw-setinterval
+      const id = setInterval(() => {}, 10_000)
+      live.add(id)
+      onDestroy(() => {
+        clearInterval(id)
+        live.delete(id)
+      })
+
+      return jsx('i', { children: 'c' })
+    }
+    function Parent() {
+      let x = 0
+      let shown = true
+      xStore.subscribe((v) => {
+        x = v
+      })
+      shownStore.subscribe((v) => {
+        shown = v
+      })
+
+      return jsx('div', { children: [String(x), shown ? jsx(Child, {}) : jsx('s', {})] })
+    }
+    mount(jsx(Parent, {}), root)
+    await tick()
+    expect(live.size).toBe(1)
+    for (let i = 0; i < 3; i++) {
+      rebuild()
+      await tick()
+      expect(live.size).toBe(1)
+    }
+    hide()
+    await tick()
+    expect(live.size).toBe(0)
+  })
 })
 

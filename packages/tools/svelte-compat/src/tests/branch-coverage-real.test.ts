@@ -146,28 +146,30 @@ describe('onMount / onDestroy — re-render re-push', () => {
     expect(destroyed).toBe(true)
   })
 
-  it('onDestroy re-push on re-render hits the includes() guard (line 384)', () => {
+  it("onDestroy on the component's own re-render replaces the previous render's callback in place", () => {
     const ctx = makeCtx()
     const fired: string[] = []
 
     beginRender(ctx)
     onDestroy(() => {
-      fired.push('destroy')
+      fired.push('first render')
     })
     endRender()
 
-    // Re-render: hooks populated, same slot
+    // Re-render: hooks populated, same slot. The current render's callback
+    // takes the previous one's place (it sees what this render created), and
+    // the replaced one does not run.
     beginRender(ctx)
     onDestroy(() => {
-      fired.push('should-not-fire')
+      fired.push('second render')
     })
     endRender()
 
-    // Only one cleanup is queued (includes() guard)
     expect(ctx.unmountCallbacks.length).toBe(1)
+    expect(fired).toEqual([])
 
     for (const cb of ctx.unmountCallbacks) cb()
-    expect(fired).toEqual(['destroy'])
+    expect(fired).toEqual(['second render'])
   })
 
   it('onMount outside ctx routes to pyreon native onMount', () => {

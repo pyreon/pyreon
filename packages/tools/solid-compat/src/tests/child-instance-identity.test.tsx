@@ -221,5 +221,74 @@ describe('solid-compat child instance identity', () => {
     await tick()
     expect(cleanups).toBe(3)
   })
+
+  it('each render registers its own onCleanup: a conditional one does not leave a stale slot', async () => {
+    const root = container()
+    const log: string[] = []
+    let turnOff!: () => void
+    let hide!: () => void
+    function Child(props: Props) {
+      if (props.on) onCleanup(() => log.push('A'))
+      onCleanup(() => log.push('B'))
+
+      return jsx('i', { children: 'c' })
+    }
+    function Parent() {
+      const [on, setOn] = createSignal(true)
+      const [shown, setShown] = createSignal(true)
+      turnOff = () => setOn(false)
+      hide = () => setShown(false)
+
+      return jsx('div', { children: shown() ? jsx(Child, { on: on() }) : jsx('s', {}) })
+    }
+    mount(jsx(Parent, {}), root)
+    await tick()
+    turnOff()
+    await tick()
+    // the first render registered A and B; its teardown runs both
+    expect(log).toEqual(['A', 'B'])
+    hide()
+    await tick()
+    // the second render registered only B
+    expect(log).toEqual(['A', 'B', 'B'])
+  })
+
+  it('onCleanup clears what its own render created: one live interval between rebuilds, none after removal', async () => {
+    const root = container()
+    const live = new Set<ReturnType<typeof setInterval>>()
+    let rebuild!: () => void
+    let hide!: () => void
+    function Child() {
+      // The shape under test: a resource made in the component body, released by its cleanup.
+      // pyreon-lint-disable-next-line pyreon/no-raw-setinterval
+      const id = setInterval(() => {}, 10_000)
+      live.add(id)
+      onCleanup(() => {
+        clearInterval(id)
+        live.delete(id)
+      })
+
+      return jsx('i', { children: 'c' })
+    }
+    function Parent() {
+      const [x, setX] = createSignal(0)
+      const [shown, setShown] = createSignal(true)
+      rebuild = () => setX(x() + 1)
+      hide = () => setShown(false)
+
+      return jsx('div', { children: [String(x()), shown() ? jsx(Child, {}) : jsx('s', {})] })
+    }
+    mount(jsx(Parent, {}), root)
+    await tick()
+    expect(live.size).toBe(1)
+    for (let i = 0; i < 3; i++) {
+      rebuild()
+      await tick()
+      expect(live.size).toBe(1)
+    }
+    hide()
+    await tick()
+    expect(live.size).toBe(0)
+  })
 })
 
