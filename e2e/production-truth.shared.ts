@@ -94,14 +94,15 @@ function guardNotFoundPageSpecs(): void {
   test("a guard that throws notFound() on the server renders the app's not-found page inside the layouts above it", async ({ page }) => {
     const res = await page.request.get('/guard-not-found')
     expect(res.status()).toBe(404)
-    // TODO(#5205): assert `Cache-Control: no-store` once the host marks a guard's not-found page per-visitor.
+    // A guard decided the page for this visitor: no shared cache stores it.
+    expect(res.headers()['cache-control']).toBe('private, no-store')
     const body = await res.text()
     expect(body).toContain('data-testid="not-found-page"')
     expect(body).toContain('id="layout"')
     expect(body).not.toContain('GUARD_NF_PAGE_SENTINEL_h3d7')
     expect(body).not.toContain('GUARD_NF_DATA_SENTINEL_k5p9')
-    // The server's choice, as a position in route-tree order (the browser only decodes it).
-    expect(body).toContain('"__pyreonNotFound":[')
+    // The path the page was looked up for (the browser looks it up the same way).
+    expect(body).toContain('"__pyreonNotFound":"/"')
     const data = await page.request.get('/_pyreon/data?path=/guard-not-found')
     expect(data.status()).toBe(404)
     expect(await data.json()).toEqual({ error: 'not found', document: true })

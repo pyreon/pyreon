@@ -216,12 +216,15 @@ describe('zero createServer — a throwing guard fails closed', () => {
   // fs-router shape: `admin/_layout.tsx` exporting `guard` (→ beforeEnter),
   // `admin/_404.tsx`, a route group `(app)/_layout.tsx` + `(app)/_404.tsx`. A
   // guard's notFound() renders the app's not-found page ABOVE the denier
-  // (#5114): the layouts above it with the deepest `_404` among them, status
-  // 404 in every render mode (ISR stores nothing). Nothing of the denying
-  // layout or below renders and none of their loaders runs. The data endpoint
-  // answers 404 `{ document: true }`: the client loads the page as a document.
+  // (#5114): the `_404` a loader's notFound() renders, on layouts above the
+  // denier only, status 404, `private, no-store` in every render mode (ISR
+  // stores nothing). Nothing of the denying layout or below renders and none
+  // of their loaders runs. The data endpoint answers 404 `{ document: true }`:
+  // the client loads the page as a document. A route group that denies and
+  // has its own `_404` (it shadows the root one) answers the bare 404 (a
+  // documented limit), and its data request the bare 404 JSON.
   const expected = {
-    'group _layout guard': { shows: ['ROOT', 'ROOT-NF'], loaders: ['root'] },
+    'group _layout guard': null,
     'admin _layout guard': { shows: ['ROOT', 'GROUP', 'GROUP-NF'], loaders: ['group', 'root'] },
     'child page guard': { shows: ['ROOT', 'GROUP', 'ADMIN', 'ADMIN-NF'], loaders: ['admin', 'group', 'root'] },
   } as const
@@ -282,7 +285,13 @@ describe('zero createServer — a throwing guard fails closed', () => {
           const res = await handler(new Request('http://localhost/admin/users'))
           const body = await res.text()
           expect(res.status).toBe(404)
+          expect(res.headers.get('Cache-Control')).toBe('private, no-store')
           expect(res.headers.get('x-isr-cache')).not.toBe('HIT')
+          if (want === null) {
+            expect(body).toBe('Not Found')
+            expect(loaders).toEqual([])
+            continue
+          }
           expect(ALL.filter((m) => body.includes(`${m}-MARKER`))).toEqual(want.shows)
           expect([...loaders].sort()).toEqual(want.loaders)
           expect(body).not.toContain('users-LOADER-SECRET')
@@ -296,7 +305,7 @@ describe('zero createServer — a throwing guard fails closed', () => {
         // The client loads the URL as a document (the server renders the
         // page above); no loader runs for the data request.
         expect(data.headers.get('Cache-Control')).toBe('private, no-store')
-        expect(await data.json()).toEqual({ error: 'not found', document: true })
+        expect(await data.json()).toEqual(want === null ? { error: 'not found' } : { error: 'not found', document: true })
         expect(loaders).toEqual([])
       })
     }

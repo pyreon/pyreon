@@ -324,6 +324,8 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
     clientPreload,
   } = options
   const base = normalizeHandlerBase(options.base)
+  // Picks a guard's not-found page (#5114); one per handler, it holds no state.
+  const pickGuardNotFound = guardNotFoundPages()
 
   // Pre-compile once at handler creation — avoids 3x string scan per request
   const compiled = compileTemplate(template)
@@ -402,14 +404,21 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
     // The router strips `base` from `url` itself: hand it the base-ful path,
     // never `appPath` (stripping twice turned `/app/app/admin` into `/admin`,
     // so the router rendered a route whose guards `preloadRoute` never ran).
-    // `guardNotFound`: a guard's `notFound()` renders the app's not-found page (#5114).
+    // `guardNotFound`: a guard's `notFound()` renders the app's not-found page
+    // (#5114). A guard decided that page for this visitor, so, like the bare
+    // 404, it is never stored by a shared cache.
     const newRouter = () =>
       createRouter({
         routes,
         mode: 'history',
         url: base ? base + appPath : appPath,
         ...(base ? { base } : {}),
-        guardNotFound: guardNotFoundPages(),
+        guardNotFound: (route, step, pageAt) => {
+          const at = pickGuardNotFound(route, step, pageAt)
+          if (at !== null) ctx.headers.set('Cache-Control', 'private, no-store')
+
+          return at
+        },
       })
 
     if (mode === 'stream') {

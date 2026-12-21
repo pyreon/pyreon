@@ -218,13 +218,16 @@ describe('review round 1 of #5102 through createHandler', () => {
 
 })
 
-// A guard, route middleware or global beforeEach that throws notFound() on the
-// server renders the app's not-found page ABOVE the denier (#5114): a
-// catch-all whose layouts sit above it, else the deepest notFoundComponent of
-// the layouts above it (inside them), else the app's top-level
-// notFoundComponent bare. Status 404. Nothing of the denying record or below
-// renders: no layout, no not-found page, no meta, no loader. Only an app with
-// none of these answers the bare 404.
+// A guard or route middleware that throws notFound() on the server renders
+// the app's not-found page ABOVE the denier (#5114): the page a loader's
+// notFound() renders (the deepest notFoundComponent, inside its layouts; a
+// catch-all is not chosen), looked up for the deepest layout above the denier
+// whose not-found chain runs only through layouts above it, else for `/`.
+// Status 404, `private, no-store`. Nothing of the denying record or below
+// renders: no layout, no not-found page, no meta, no loader. The bare 404
+// answers when no such page exists: the root layout denies, a pathless group
+// that denies has its own not-found page (it shadows the root one at `/`), a
+// global beforeEach denies while the not-found pages sit on layouts.
 describe("a guard's notFound() on the server renders the not-found page above the denier (#5114)", () => {
   const Marked = (name: string): ComponentFn => () => h('div', null, `${name}-MARKER `, h(RouterView, null))
   const deny = (): never => notFound()
@@ -283,16 +286,17 @@ describe("a guard's notFound() on the server renders the not-found page above th
     return { routes, loaders }
   }
 
-  /** What each denier renders: the markers shown, the loaders run, the title. */
-  const expected: Record<Where, { shows: string[]; loaders: string[]; title: string | null }> = {
-    // Nothing above the root: the app's top-level not-found page, bare.
-    'root layout guard': { shows: ['ROOT-NF'], loaders: [], title: null },
-    'group layout guard': { shows: ['ROOT', 'ROOT-NF'], loaders: ['root'], title: 'ROOT TITLE' },
+  /** What each denier renders: the markers shown, the loaders run, the title; `null`: the bare 404. */
+  const expected: Record<Where, { shows: string[]; loaders: string[]; title: string | null } | null> = {
+    // Nothing above the root layout: the bare 404.
+    'root layout guard': null,
+    // The group's own not-found page shadows the root one at `/` (a limit).
+    'group layout guard': null,
     'admin layout guard': { shows: ['ROOT', 'GROUP', 'GROUP-NF'], loaders: ['group', 'root'], title: 'GROUP SECRET TITLE' },
     'admin middleware': { shows: ['ROOT', 'GROUP', 'GROUP-NF'], loaders: ['group', 'root'], title: 'GROUP SECRET TITLE' },
     'child guard': { shows: ['ROOT', 'GROUP', 'ADMIN', 'ADMIN-NF'], loaders: ['admin', 'group', 'root'], title: 'ADMIN SECRET TITLE' },
-    // What an unmatched URL renders: the catch-all inside the root layout.
-    'catch-all present': { shows: ['ROOT', 'CATCHALL'], loaders: ['root'], title: 'ROOT TITLE' },
+    // A catch-all is not chosen: the page a loader's notFound() renders at `/`.
+    'catch-all present': { shows: ['ROOT', 'GROUP', 'GROUP-NF'], loaders: ['group', 'root'], title: 'GROUP SECRET TITLE' },
   }
   const ALL = ['ROOT', 'GROUP', 'ADMIN', 'USERS', 'CATCHALL', 'ROOT-NF', 'GROUP-NF', 'ADMIN-NF']
 
@@ -309,6 +313,14 @@ describe("a guard's notFound() on the server renders the not-found page above th
           const body = await res.text()
           const want = expected[where]
           expect(res.status).toBe(404)
+          expect(res.headers.get('Cache-Control')).toBe('private, no-store')
+          expect(seen).toEqual([])
+          if (want === null) {
+            expect(body).toBe('Not Found')
+            expect(loaders).toEqual([])
+
+            return
+          }
           const shown = ALL.filter((m) => body.includes(`${m}-MARKER`))
           expect(shown).toEqual(want.shows)
           expect(loaders.sort()).toEqual(want.loaders)
@@ -316,7 +328,8 @@ describe("a guard's notFound() on the server renders the not-found page above th
           for (const name of ['root', 'group', 'admin', 'users']) {
             expect(body.includes(`${name}-LOADER-SECRET`), name).toBe(want.loaders.includes(name))
           }
-          expect(body).toContain('"__pyreonNotFound":[')
+          // The path the not-found page was looked up for (the browser looks it up the same way).
+          expect(body).toMatch(/"__pyreonNotFound":"\//)
           expect(body).not.toContain('USERS SECRET TITLE')
           if (where !== 'child guard') expect(body).not.toContain('ADMIN SECRET TITLE')
           // Not an error: onError is not called.
@@ -337,12 +350,14 @@ describe("a guard's notFound() on the server renders the not-found page above th
 
   test('the not-found page carries only the meta above the denier', async () => {
     for (const where of wheres) {
+      const want = expected[where]
+      if (want === null) continue
       const { routes } = tree(where, false)
       const router = createRouter({ routes, url: '/admin/users', mode: 'history', guardNotFound: guardNotFoundPages() })
       const page = await renderPage(App, router, '/admin/users')
       expect(page.kind, where).toBe('html')
       expect(router.currentRoute().isNotFound, where).toBe(true)
-      expect(router.currentRoute().meta.title ?? null, where).toBe(expected[where].title)
+      expect(router.currentRoute().meta.title ?? null, where).toBe(want.title)
     }
   })
 
@@ -357,7 +372,7 @@ describe("a guard's notFound() on the server renders the not-found page above th
     expect(body).toContain('ADMIN-NF-MARKER')
   })
 
-  test('a global beforeEach notFound() (renderPage, SSG prerender, zero dev): the top-level not-found page, bare, no loader', async () => {
+  test('a global beforeEach notFound() (renderPage, SSG prerender, zero dev) while the not-found pages sit on layouts: the bare 404 (a limit), no loader', async () => {
     const { routes, loaders } = tree('admin layout guard', false)
     delete (routes[0]!.children![0]!.children![0]! as { beforeEnter?: unknown }).beforeEnter
     // zero's dev server and SSG pass the option to the router they render with.
@@ -366,11 +381,22 @@ describe("a guard's notFound() on the server renders the not-found page above th
       () => createRouter({ routes, url: '/admin/users', mode: 'history', beforeEach: [deny], guardNotFound: guardNotFoundPages() }),
       '/admin/users',
     )
+    expect(page.kind).toBe('guardNotFound')
+    expect(loaders).toEqual([])
+  })
+
+  test('the workaround for a global guard: deny from the guarded layout, and the page above it renders', async () => {
+    const { routes, loaders } = tree('admin layout guard', false)
+    const page = await renderPage(
+      App,
+      () => createRouter({ routes, url: '/admin/users', mode: 'history', guardNotFound: guardNotFoundPages() }),
+      '/admin/users',
+    )
     if (page.kind !== 'html') throw new Error(`expected a page, got ${page.kind}`)
     expect(page.status).toBe(404)
-    expect(page.appHtml).toContain('ROOT-NF-MARKER')
-    expect(page.appHtml).not.toMatch(/(ROOT|GROUP|ADMIN|USERS)-MARKER/)
-    expect(loaders).toEqual([])
+    expect(page.appHtml).toContain('GROUP-NF-MARKER')
+    expect(page.appHtml).not.toMatch(/(ADMIN|USERS)-MARKER/)
+    expect(loaders.sort()).toEqual(['group', 'root'])
   })
 
   test('a custom host whose router has no guardNotFound option keeps the bare 404: { kind: "guardNotFound" }', async () => {
@@ -388,11 +414,14 @@ describe("a guard's notFound() on the server renders the not-found page above th
     expect(loaders).toEqual([])
   })
 
-  // The probe of #5114: a route group's guard denies; the app has a catch-all.
-  test('the issue probe: the catch-all inside the root layout, with the root loader, like an unmatched URL', async () => {
+  // The probe of #5114: a route group's guard denies; the group has its own
+  // not-found page, which shadows the root one at `/` (a documented limit:
+  // the bare 404). Moving the page to the root layout (the workaround) renders it.
+  test('the issue probe: a denying pathless group with its own not-found page answers the bare 404; the workaround renders the root page', async () => {
     const loaders: string[] = []
     const M = (n: string): ComponentFn => () => h('div', null, `${n} `, h(RouterView, null))
-    const routes: RouteRecord[] = [
+    // A fresh tree each time: the route index is cached per routes array.
+    const tree = (groupPage: boolean): RouteRecord[] => [
       {
         path: '/',
         component: M('ROOT LAYOUT'),
@@ -402,7 +431,7 @@ describe("a guard's notFound() on the server renders the not-found page above th
           {
             path: '/',
             component: M('APP GROUP LAYOUT'),
-            notFoundComponent: () => h('p', null, 'APP NF'),
+            ...(groupPage ? { notFoundComponent: () => h('p', null, 'APP NF') } : {}),
             meta: { title: 'APP SECRET TITLE' },
             beforeEnter: () => notFound(),
             loader: async () => (loaders.push('app'), { appSecret: 1 }),
@@ -412,17 +441,19 @@ describe("a guard's notFound() on the server renders the not-found page above th
         ],
       },
     ]
-    const res = await createHandler({ App, routes })(new Request('http://x/dash'))
-    const body = await res.text()
+    const res = await createHandler({ App, routes: tree(true) })(new Request('http://x/dash'))
     expect(res.status).toBe(404)
+    expect(await res.text()).toBe('Not Found')
+    expect(loaders).toEqual([])
+    // The workaround: the not-found page on the root layout only.
+    const fixed = await createHandler({ App, routes: tree(false) })(new Request('http://x/dash'))
+    const body = await fixed.text()
+    expect(fixed.status).toBe(404)
     expect(body).toContain('ROOT LAYOUT')
-    expect(body).toContain('CATCH-ALL 404')
+    expect(body).toContain('ROOT NF')
     expect(body).toContain('alice')
-    for (const hidden of ['APP GROUP LAYOUT', 'APP NF', 'appSecret', 'APP SECRET TITLE', 'DASH']) expect(body).not.toContain(hidden)
+    for (const hidden of ['APP GROUP LAYOUT', 'APP NF', 'appSecret', 'APP SECRET TITLE', 'DASH', 'CATCH-ALL 404']) expect(body).not.toContain(hidden)
     expect(loaders).toEqual(['root'])
-    // What an unmatched URL renders is the same chain.
-    const unmatched = await (await createHandler({ App, routes })(new Request('http://x/nope'))).text()
-    expect(unmatched).toContain('CATCH-ALL 404')
   })
 })
 
