@@ -78,6 +78,8 @@ describe('every runtime helper the emitter names is known to every type gate', (
     expect(kotlinHelpers).toContain('pyreonNumberString')
     // A helper only a native plugin emits (the validation plugin's safe-parse).
     expect(kotlinHelpers).toContain('pyreonSchemaObjectOf')
+    // A helper declared `public fun` (PyreonSlice.kt).
+    expect(kotlinHelpers).toContain('pyreonSlice')
   })
   it('Swift: SWIFT_RUNTIME_HELPERS links each one for the real-SDK typecheck', () => {
     expect(swiftHelpers.filter((n) => !helperTable.has(n))).toEqual([])

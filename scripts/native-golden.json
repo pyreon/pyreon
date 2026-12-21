@@ -4692,13 +4692,13 @@
       "warnings": 0
     },
     "golden-fixture:query-40.tsx|swift": {
-      "sha": "178a9766a4c3c9d2a340f88694ece33124a07d4fbcc9acf8e020a7310582b01b",
-      "bytes": 170,
+      "sha": "db6a74dc2f5bb0673fdea73aaa47a4d89a3682e78909a3e734edb1f72f53e92f",
+      "bytes": 191,
       "warnings": 0
     },
     "golden-fixture:query-40.tsx|kotlin": {
-      "sha": "081f49b66f9a5f0e71dae4f161c79d7ce212aedcb019673c4f8894785541edc6",
-      "bytes": 271,
+      "sha": "d7ff3fca4f2567112cc2f21d594062e98651165774657df12f5378d48d842b23",
+      "bytes": 289,
       "warnings": 0
     },
     "golden-fixture:query-41.tsx|swift": {
