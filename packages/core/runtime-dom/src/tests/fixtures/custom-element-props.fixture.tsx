@@ -74,3 +74,15 @@ export function UpgradeKept(props: { v: Signal<unknown> }) {
     </div>
   )
 }
+
+export function TakenOver(props: { v: Signal<unknown> }) {
+  return (
+    <div>
+      <ce-to-acc-n count={props.v()} />
+      <ce-to-acc-c count={props.v()} />
+      <ce-to-value count={props.v()} />
+      <ce-to-locked count={props.v()} />
+      <ce-to-field count={props.v()} />
+    </div>
+  )
+}

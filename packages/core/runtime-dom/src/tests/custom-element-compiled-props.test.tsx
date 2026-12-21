@@ -511,6 +511,96 @@ describe('a custom element gets the same property-or-attribute rule compiled and
     },
   )
 
+  // After the runtime wrote an object (an own property it created), something
+  // else takes the name over. The runtime may delete only its own data
+  // property holding the value it wrote; anything else is assigned, never
+  // deleted (a non-configurable one would throw on delete).
+  const TAKEN_OVER: Record<
+    string,
+    (t: string, els: Array<Rec & HTMLElement>, writes: unknown[]) => void
+  > = {
+    'a non-configurable accessor defined by hand': (_t, els, writes) => {
+      for (const el of els) {
+        let v: unknown
+        Object.defineProperty(el, 'count', {
+          get: () => v,
+          set: (n: unknown) => {
+            v = n
+            writes.push(n)
+          },
+          configurable: false,
+        })
+      }
+    },
+    'a configurable accessor defined by hand': (_t, els, writes) => {
+      for (const el of els) {
+        let v: unknown
+        Object.defineProperty(el, 'count', {
+          get: () => v,
+          set: (n: unknown) => {
+            v = n
+            writes.push(n)
+          },
+          configurable: true,
+        })
+      }
+    },
+    'a value assigned by hand': (_t, els) => {
+      for (const el of els) el.count = 'mine'
+    },
+    'an upgrade to a class with a prototype accessor and its own non-configurable property': (
+      t,
+    ) => {
+      class Locked extends HTMLElement {
+        constructor() {
+          super()
+          Object.defineProperty(this, 'count', { value: 0, writable: true, configurable: false })
+        }
+      }
+      Object.defineProperty(Locked.prototype, 'count', {
+        get: () => 'proto',
+        set: () => {
+          throw new Error('the prototype accessor is shadowed')
+        },
+        configurable: true,
+      })
+      customElements.define(t, Locked)
+    },
+    'an upgrade to a class whose field shadows a prototype accessor': (t) => {
+      class Fielded extends HTMLElement {
+        count: unknown = 0
+      }
+      Object.defineProperty(Fielded.prototype, 'count', {
+        get: () => 'proto',
+        set: () => {
+          throw new Error('the prototype accessor is shadowed')
+        },
+        configurable: true,
+      })
+      customElements.define(t, Fielded)
+    },
+  }
+
+  it.each(Object.entries(TAKEN_OVER))(
+    'after an object write, %s is assigned, never deleted',
+    (label, takeOver) => {
+      const t = tag('taken-over')
+      const v = signal<unknown>({ o: 1 })
+      const els = both(t, `function App() { return <div><${t} count={v()} /></div> }`, { v }, () =>
+        h('div', null, h(t, { count: () => v() })),
+      )
+      const writes: unknown[] = []
+      takeOver(t, els, writes)
+      expect(() => v.set(5)).not.toThrow()
+      for (const el of els) {
+        expect(Object.hasOwn(el, 'count')).toBe(true)
+        expect(el.count).toBe(5)
+        expect(el.hasAttribute('count')).toBe(false)
+      }
+      if (label.includes('accessor defined by hand')) expect(writes).toEqual([5, 5])
+    },
+  )
+
   it('accepted: an attribute-only element defined after an object write keeps that name as a property', () => {
     const t = tag('late-attr')
     const v = signal<unknown>({ o: 1 })

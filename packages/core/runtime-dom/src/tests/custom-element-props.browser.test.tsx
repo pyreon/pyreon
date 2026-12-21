@@ -16,6 +16,7 @@ import {
   OwnAccessor,
   PropOnly,
   Sequence,
+  TakenOver,
   Upgrade,
   UpgradeKept,
   UpgradeOwn,
@@ -357,5 +358,63 @@ describe('custom elements in real Chromium, compiled and through h() (#5216)', (
         expect(el.hasAttribute('count')).toBe(false)
       }
     }
+  })
+
+  it('after an object write, a property something else took over is assigned, never deleted (both paths)', () => {
+    const v = signal<unknown>({ o: 1 })
+    const tags = ['ce-to-acc-n', 'ce-to-acc-c', 'ce-to-value', 'ce-to-locked', 'ce-to-field']
+    const roots = [
+      render(h(TakenOver, { v })),
+      render(h('div', null, ...tags.map((t) => h(t, { count: () => v() })))),
+    ]
+    const writes: Record<string, unknown[]> = { 'ce-to-acc-n': [], 'ce-to-acc-c': [] }
+    for (const root of roots) {
+      for (const [t, configurable] of [
+        ['ce-to-acc-n', false],
+        ['ce-to-acc-c', true],
+      ] as const) {
+        let stored: unknown
+        Object.defineProperty(root.querySelector(t)!, 'count', {
+          get: () => stored,
+          set: (n: unknown) => {
+            stored = n
+            writes[t]!.push(n)
+          },
+          configurable,
+        })
+      }
+      root.querySelector<Rec>('ce-to-value')!.count = 'mine'
+    }
+    const shadowed = {
+      get: () => 'proto',
+      set: () => {
+        throw new Error('the prototype accessor is shadowed')
+      },
+      configurable: true,
+    }
+    class Locked extends HTMLElement {
+      constructor() {
+        super()
+        Object.defineProperty(this, 'count', { value: 0, writable: true, configurable: false })
+      }
+    }
+    Object.defineProperty(Locked.prototype, 'count', shadowed)
+    customElements.define('ce-to-locked', Locked)
+    class Fielded extends HTMLElement {
+      count: unknown = 0
+    }
+    Object.defineProperty(Fielded.prototype, 'count', shadowed)
+    customElements.define('ce-to-field', Fielded)
+
+    expect(() => v.set(5)).not.toThrow()
+    for (const root of roots) {
+      for (const t of tags) {
+        const el = root.querySelector<Rec>(t)!
+        expect(Object.hasOwn(el, 'count')).toBe(true)
+        expect(el.count).toBe(5)
+        expect(el.hasAttribute('count')).toBe(false)
+      }
+    }
+    expect(writes).toEqual({ 'ce-to-acc-n': [5, 5], 'ce-to-acc-c': [5, 5] })
   })
 })

@@ -1401,11 +1401,14 @@ function setStaticProp(el: Element, key: string, value: unknown): void {
  * own property its class made (a class field, an accessor defined in the
  * constructor). Real properties are only ever assigned. The one property this
  * may delete is an own property the runtime CREATED, by writing an object to a
- * name the element did not have. `_ceExpandos` records the element's prototype
- * at that moment; the property is ours while the prototype is unchanged (the
- * element has no such name, so only the runtime writes it). A primitive then
- * deletes it, so the attribute is written instead. An upgrade always swaps the
- * prototype: if the new one has the key, the next write deletes ours and goes
+ * name the element did not have. `_ceExpandos` records the value written and
+ * the element's prototype at that moment. The property is deleted only when
+ * BOTH hold: the prototype is unchanged or the new one has the key, AND the
+ * own property is still a data property holding exactly the value written.
+ * Anything else (a value assigned by hand, an accessor defined on the element,
+ * a class field) is the element's own: the entry is forgotten and the value
+ * assigned. A primitive that deletes ours goes to the attribute. An upgrade
+ * always swaps the prototype: if the new one has the key, the next write deletes ours and goes
  * through the class's accessor; if not, the class may have kept or redefined
  * the property (a class field, `count = this.count ?? 0`, the Lit upgrade
  * pattern), so it is real from then on and is assigned. Accepted consequence:
@@ -1421,7 +1424,10 @@ function setCustomElementProp(el: Element, key: string, value: unknown): boolean
   if (mine) {
     owned?.delete(key)
     const proto: object = Object.getPrototypeOf(el)
-    if (mine === proto || key in proto) {
+    if (
+      (mine[1] === proto || key in proto) &&
+      Object.getOwnPropertyDescriptor(el, key)?.value === mine[0]
+    ) {
       delete record[key]
     }
   }
@@ -1436,15 +1442,18 @@ function setCustomElementProp(el: Element, key: string, value: unknown): boolean
   }
   if (Object(value) !== value) return false
   record[key] = value
-  _ceExpandos.set(el, (owned ?? new Map<string, object>()).set(key, Object.getPrototypeOf(el)))
+  _ceExpandos.set(el, (owned ?? new Map<string, CeExpando>()).set(key, [value, Object.getPrototypeOf(el)]))
 
   return true
 }
 
 // The own properties `setCustomElementProp` created on each custom element, with
-// the element's prototype then: the only properties it may delete. Filled only
-// on that rare path (an object written to a name the element does not have). Keyed by the element, so an
+// the value written and the element's prototype then: the only properties it
+// may delete. Filled only on that rare path (an object written to a name the element does not have). Keyed by the element, so an
 // entry is evicted when its element is garbage-collected (memory-leak class C:
 // no module-level growth past live elements); the write sequence tests in
 // custom-element-compiled-props.test.tsx exercise the add and delete paths.
-const _ceExpandos: WeakMap<Element, Map<string, object>> = new WeakMap()
+/** The value written, and the element's prototype at that moment. */
+type CeExpando = [value: unknown, proto: object]
+
+const _ceExpandos: WeakMap<Element, Map<string, CeExpando>> = new WeakMap()
