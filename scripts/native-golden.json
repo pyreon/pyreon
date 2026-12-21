@@ -6532,9 +6532,9 @@
       "warnings": 0
     },
     "golden-fixture:toast-20.tsx|swift": {
-      "sha": "3a5feb25cd9b457c063dbc7458bb7ad3f9b8d35d3c45a2621ac41f50c55e7597",
-      "bytes": 346,
-      "warnings": 1
+      "sha": "db4479e9f8f6b82a869adc4be8d04d9e40247d2b74c4aee43b7e99fd02860ceb",
+      "bytes": 349,
+      "warnings": 0
     },
     "golden-fixture:toast-20.tsx|kotlin": {
       "sha": "dcea879dedd228b69af07d6b3105c44b05ee4b219125d6df10619e2cd97aafc2",

@@ -46,9 +46,9 @@ export const Pet = s.object({ name: s.string(), age: s.number() })
 describe('`Binding.safeParse(x)` on a file-scope @pyreon/validate schema', () => {
   it('Swift: the library\'s own non-throwing result over the struct\'s parse, argument as a dictionary', () => {
     const { code, warnings } = transform(BOUND, { target: 'swift' })
-    // `r.value.name` is not typed through the result (a gap of the result's typing), so `name` is Swift `Any`, and
-    // that is named (#5212) rather than passing silently.
-    expect(warnings).toEqual([untypedComputed('name')])
+    // `r.value.name` is typed through the schema's struct (`ModuleItemTyping.structs`), so `name` is a `String`.
+    expect(warnings).toEqual([])
+    expect(code).toMatch(/var name: String \{/)
     expect(code).toContain(
       'pyreonValidateResult { try PyreonZodSchema_Pet.parse(["name": "x", "age": 3] as [String: Any]) }.ok',
     )
@@ -108,8 +108,7 @@ export function App() {
       const { code, warnings } = transform(src, { target })
       expect(code).toContain('pyreonValidateResult {')
       expect(code).not.toMatch(/(?<!PyreonZodSchema_)\bPet\.parse\(/)
-      // Swift names the untyped `n` (see the BOUND case); Kotlin's `derivedStateOf` infers it.
-      expect(warnings).toEqual(target === 'swift' ? [untypedComputed('n')] : [])
+      expect(warnings).toEqual([])
     }
     expect(transform(src, { target: 'swift' }).code).not.toContain('try!')
   })

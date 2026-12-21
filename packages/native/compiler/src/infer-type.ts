@@ -30,7 +30,7 @@ import type { ComponentIR, DeclIR, EnumIR, ExprIR, ExtDecl, ExtModuleItem, Modul
 import { rootReceiverName } from './expr-lowering'
 import { ECMASCRIPT_MATH_CONSTANTS } from './math-lowering'
 import { isNumberGlobal, isNumberStatic } from './number-constants'
-import { findFunctionLowering, pluginItemType, findService, pluginCallReadType, pluginDeclIsCallable, pluginValueType, pluginExprMemberType, pluginMemberReadType, pluginMethodReturnType, pluginExprSeedsModuleConst, pluginExprType, pluginResultTypeMember } from './registry-lookup'
+import { findFunctionLowering, pluginItemType, findService, pluginCallReadType, pluginDeclIsCallable, pluginValueType, pluginExprMemberType, pluginMemberReadType, pluginMethodReturnType, pluginExprSeedsModuleConst, pluginExprType, pluginResultTypeMember, pluginItemStructs } from './registry-lookup'
 
 export interface InferenceCtx {
   /** Signal name → declared type. Filled from the component's decls. */
@@ -536,6 +536,16 @@ export function registerComponentFnReturns(decls: DeclIR[], ctx: InferenceCtx): 
   ctx.helperReturns = map
 }
 
+/** The file's structs by name, then the types its plugin items declare (`ModuleItemTyping.structs`), never replacing one. */
+function structTable(structDefs: readonly StructIR[], moduleItems: readonly ExtModuleItem[]): Map<string, Map<string, TypeIR>> {
+  const table = new Map(structDefs.map((s) => [s.name, new Map(s.fields.map((f) => [f.name, f.type]))]))
+  for (const item of moduleItems) {
+    for (const st of pluginItemStructs(item)) if (!table.has(st.name)) table.set(st.name, new Map(st.fields.map((f) => [f.name, f.type])))
+  }
+
+  return table
+}
+
 export function buildInferenceCtx(
   decls: DeclIR[],
   structDefs: StructIR[] = [],
@@ -576,9 +586,7 @@ export function buildInferenceCtx(
     helperReturns: componentFnReturns(decls, helperReturns),
     props: new Map(props.map((p) => [p.name, p.type])),
     propsParamName,
-    structs: new Map(
-      structDefs.map((s) => [s.name, new Map(s.fields.map((f) => [f.name, f.type]))]),
-    ),
+    structs: structTable(structDefs, moduleItems),
     extDecls: new Map(decls.flatMap((d) => (d.kind === 'ext' ? [[d.name, d] as const] : []))),
     // Service-container binding -> decl kind, so a member read on one can be
     // typed against SERVICE_OPTIONAL_FIELDS above.
