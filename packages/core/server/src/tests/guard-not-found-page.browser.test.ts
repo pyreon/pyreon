@@ -114,18 +114,17 @@ describe("hydrating a guard's not-found page (real Chromium)", () => {
     expect(errorSpy).not.toHaveBeenCalled()
   })
 
-  // #5262 (main): hydrating any page whose route has a guard rebuilds its DOM
-  // instead of adopting it (the initial gate exposes no route while the
-  // browser's guards run). These flip to passing when it is fixed.
-  describe('the server nodes are adopted (fails until #5262)', () => {
-    it.fails('the not-found page: the same input, its value and the focus', async () => {
+  // `startClient` hydrates after the initial navigation's guards decided
+  // (#5262), so the server's nodes are adopted, not rebuilt.
+  describe('the server nodes are adopted', () => {
+    it('the not-found page: the same input, its value and the focus', async () => {
       const { input } = await land('/dash', SERVER.dash, 'root-nf-q')
       expect(host.querySelector('#root-nf-q')).toBe(input)
       expect(input!.value).toBe('typed')
       expect(document.activeElement).toBe(input)
     })
 
-    it.fails("the server's real page when only the browser denies", async () => {
+    it("the server's real page when only the browser denies", async () => {
       denyOnlyInBrowser(true)
       const { input } = await land('/dash', SERVER.dashBrowserOnly, 'dash')
       expect(host.querySelector('#dash')).toBe(input)
