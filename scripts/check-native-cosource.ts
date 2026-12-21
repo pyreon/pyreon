@@ -527,6 +527,10 @@ for (const pkg of pkgs) {
           if (!ok) failures++
         }
       }
+    } else if (!pkg.kotlinDir) {
+      // Use-gated dirs are verified per group, through `--files`; there is no single dir to hand whole-dir mode.
+      failures++
+      console.error(`  ✗ ${pkg.name} [kotlin]: its Kotlin is all use-gated (kotlinOptIn) but it declares no kotlinServices groups to verify it with.`)
     } else {
       // WHOLE-DIR: a single-concept runtime (or interdependent files sharing ONE
       // stub bundle — PyreonForm + PyreonFieldArray). `--service` (from the

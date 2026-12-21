@@ -8,6 +8,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 const pkgDir = join(import.meta.dirname, '..', '..')
+
 const manifest = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8')) as {
   files: string[]
   pyreon: {
@@ -19,6 +20,7 @@ const manifest = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8')) 
     }
   }
 }
+
 const native = manifest.pyreon.native
 
 function filesUnder(dir: string, ext: string): string[] {
