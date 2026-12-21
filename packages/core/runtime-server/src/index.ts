@@ -334,6 +334,8 @@ interface StreamCtx {
   held: HeldBoundary[]
   /** Write `RenderToStreamOptions.interleave()` here, at the top level of the output. */
   interleave: () => void
+  /** `RenderToStreamOptions.onFlowControl`. */
+  onFlowControl: ((thrown: unknown) => void) | undefined
   /**
    * Whether the swap helper (`__NS`) was written, and the subtree it was
    * written in: it goes out with the first boundary, and again with the next
@@ -1331,6 +1333,18 @@ export interface RenderToStreamOptions {
    * Added in 0.56.
    */
   interleave?: () => string
+  /**
+   * Called with each `redirect()` or `notFound()` a component threw that the
+   * stream contained: the component was left out in place, or a late Suspense
+   * boundary kept its fallback. Once the response has started the stream can
+   * no longer answer it with a status, so the host decides what to do with
+   * it. `@pyreon/server` answers a `redirect()` with a 3xx when the headers
+   * have not gone out yet, and with a client-side redirect after that. A
+   * throwing `onFlowControl` is logged and the stream goes on.
+   *
+   * Added in 0.59.
+   */
+  onFlowControl?: (thrown: unknown) => void
 }
 
 /**
@@ -1463,6 +1477,7 @@ export function renderToStream(
         },
         held,
         interleave,
+        onFlowControl: options.onFlowControl,
         swapHelper: { written: false, scope: undefined },
       }
       // One shared abort-promise — registered ONCE, resolved on signal
@@ -1728,7 +1743,9 @@ async function streamComponentNode(vnode: VNode, enqueue: (s: string) => void): 
     // re-throw so that boundary handles (and reports) it. Anywhere else,
     // swallow the error and emit a marker so the stream can continue.
     if (_catchAls.getStore()?.catches === true) throw err
-    if (process.env.NODE_ENV !== 'production') {
+    // A host that takes the stream's flow control (`onFlowControl`) answers
+    // it; it is not an error to log.
+    if (process.env.NODE_ENV !== 'production' && !(_isFlowControl(err) && _streamCtxAls.getStore()?.onFlowControl)) {
       const name = (vnode.type as ComponentFn).name || 'Anonymous'
       console.error(`[Pyreon SSR] Error rendering <${name}>:`, err)
     }
@@ -2031,8 +2048,18 @@ function reportStreamContained(err: unknown, component: string): void {
   // fallback it is not the page, so ISR, SSG and `prerender()` never keep it.
   if (mark !== undefined) mark.showedFallback = true
   // A `redirect()` / `notFound()` the stream could no longer answer is flow
-  // control, not a failure (the dev log above still names it).
-  if (!_isFlowControl(err) && firstReport(mark, err)) reportContained(mark, err, component)
+  // control, not a failure (the dev log above still names it): the host
+  // hears of it (`onFlowControl`), monitoring does not.
+  if (_isFlowControl(err)) {
+    const onFlowControl = _streamCtxAls.getStore()?.onFlowControl
+    try {
+      onFlowControl?.(err)
+    } catch (hookErr) {
+      console.error('[Pyreon SSR] renderToStream onFlowControl threw; the stream went on:', hookErr)
+    }
+    return
+  }
+  if (firstReport(mark, err)) reportContained(mark, err, component)
 }
 
 function reportContained(mark: VisitorMark | undefined, err: unknown, component: string): void {
