@@ -57,12 +57,18 @@ const page = (child: VNodeChild): VNodeChild =>
 const FALLBACK_RANGE = '<!--$--><!--pyreon-eb:Error:boom--><p class="fb">fallback: boom</p><!--/$-->'
 const EXPECTED = `<main><h1>before</h1>${FALLBACK_RANGE}<footer>after</footer></main>`
 
-/** What a released boundary writes after its range when its children failed late (#5185). */
-const lateSwap = (range: string, nonce = ''): string =>
-  `<template>${range}</template><script${nonce}>(function(s){var t=s.previousSibling,e=t&&t.previousSibling,n=e&&e.previousSibling,d=0;` +
+/** The late-swap script body (#5185), locked byte for byte (the browser test pins the same). */
+const LATE_SWAP =
+  '(function(i,h,s){var w=document.createTreeWalker(document,128),m;' +
+  'while(m=w.nextNode())if(m.data==="pyreon-l:"+i)break;if(!m){s&&s.remove();return}' +
+  'var e=m.previousSibling,n=e&&e.previousSibling,d=0;' +
   'while(n){if(n.nodeType===8){if(n.data==="/$")d++;else if(n.data==="$"){if(!d)break;d--}}n=n.previousSibling}' +
-  'if(n){var r=document.createRange();r.setStartBefore(n);r.setEndAfter(e);r.deleteContents();' +
-  't.parentNode.insertBefore(t.content.cloneNode(!0),t)}t.remove();s.remove()})(document.currentScript)</script>'
+  'if(n&&e.nodeType===8&&e.data==="/$"){var r=document.createRange();r.setStartBefore(n);r.setEndAfter(e);' +
+  'var f=r.createContextualFragment(h);r.deleteContents();r.insertNode(f)}m.remove();s&&s.remove()})'
+
+/** What a released boundary writes after its range when its children failed late (#5185). */
+const lateSwap = (range: string, id = 0, nonce = ''): string =>
+  `<!--pyreon-l:${id}--><script${nonce}>${LATE_SWAP}(${id},${JSON.stringify(range).replace(/</g, '\\u003c')},document.currentScript)</script>`
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -296,7 +302,7 @@ describe('<ErrorBoundary> in renderToStream', () => {
       throw new Error('boom')
     }
     const html = await collect(renderToStream(page(h('div', null, h(LateBoom as unknown as ComponentFn, null))) as never, { nonce: 'n0nce' }))
-    expect(html).toContain(`</template><script nonce="n0nce">(function(s){`)
+    expect(html).toContain(`<!--pyreon-l:0--><script nonce="n0nce">(function(i,h,s){`)
   })
 
   it('a released boundary passes on what it does not take: redirect() is left out as before', async () => {

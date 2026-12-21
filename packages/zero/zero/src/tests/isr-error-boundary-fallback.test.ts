@@ -154,7 +154,7 @@ describe('ISR (stream) does not store a page whose fallback showed after its hea
     })
     const first = await handler(get())
     expect(first.status).toBe(200)
-    expect(await first.text()).toContain('(document.currentScript)</script>')
+    expect(await first.text()).toContain(',document.currentScript)</script>')
     fail = false
     const second = await handler(get())
     expect(second.headers.get('x-isr-cache')).not.toBe('HIT')

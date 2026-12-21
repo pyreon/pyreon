@@ -174,12 +174,14 @@ describe('createHandler — a page that showed a boundary fallback is not cached
     expect(res.status).toBe(200)
     expect(cacheHeaders(res)[0]).toBe(SHARED)
     // The awaited child released the boundary: its failure cannot take back
-    // what went out, so the fallback follows the range in a template with the
-    // script that swaps it in (#5185).
+    // what went out, so a marker follows the range with the script that swaps
+    // the fallback (carried as a script string) in (#5185).
     const html = await res.text()
     expect(html).toContain('<h1>page</h1>')
-    expect(html).toContain('<template><!--$--><!--pyreon-eb:Error:late%20failure--><p id="fb">fallback</p><!--/$--></template><script>')
-    expect(html).toContain('(document.currentScript)</script>')
+    expect(html).toMatch(/<!--\/\$--><!--pyreon-l:\d+--><script>\(function\(i,h,s\)\{/)
+    expect(html).toContain(
+      '"\\u003c!--$-->\\u003c!--pyreon-eb:Error:late%20failure-->\\u003cp id=\\"fb\\">fallback\\u003c/p>\\u003c!--/$-->",document.currentScript)</script>',
+    )
     expect(seen.map((e) => (e as Error).message)).toEqual(['late failure'])
   })
 })
@@ -418,7 +420,8 @@ describe('stream — a failure after the boundary released its children is never
     const res = await createHandler({ App, routes, mode: 'stream' })(new Request('http://localhost/'))
     const html = await res.text()
     expect(res.status).toBe(200)
-    expect(html).toMatch(/<template><!--\$--><!--pyreon-eb[^>]*--><p>route error page<\/p><!--\/\$--><\/template><script>/)
+    expect(html).toMatch(/<!--pyreon-l:\d+--><script>\(function\(i,h,s\)\{/)
+    expect(html).toMatch(/\\u003cp>route error page\\u003c\/p>\\u003c!--\/\$-->",document\.currentScript\)<\/script>/)
   })
 
   test('prerender() records it and writes no file', async () => {
