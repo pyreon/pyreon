@@ -133,6 +133,7 @@ describe('failure report', () => {
         },
       ),
     )
+
     return lines.join('\n')
   }
 

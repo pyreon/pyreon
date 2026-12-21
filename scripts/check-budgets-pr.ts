@@ -155,10 +155,11 @@ export function parseArgs(args: readonly string[]): Options {
   for (const arg of args) {
     if (arg.startsWith('--scratch=')) scratch = resolve(arg.slice('--scratch='.length))
     else if (arg === '--verbose') verbose = true
-    else
+    else {
       throw new Error(
         `[Pyreon] check-budgets-pr: unknown argument ${arg}. Usage: bun run check-budgets-pr [--scratch=<dir>] [--verbose]`,
       )
+    }
   }
   return { scratch, verbose }
 }
@@ -192,8 +193,9 @@ function run(
 
 function git(args: readonly string[]): string {
   const r = run('git', args)
-  if (r.status !== 0)
+  if (r.status !== 0) {
     throw new Error(`[Pyreon] check-budgets-pr: git ${args.join(' ')} failed.\n${r.output}`)
+  }
   return r.output.trim()
 }
 
@@ -228,8 +230,9 @@ function main(): void {
     return
   }
   const packages = changedPackages(changed)
-  if (packages.length > 0)
+  if (packages.length > 0) {
     console.log(`[check-budgets-pr] changed packages: ${packages.join(', ')}`)
+  }
 
   const boot = run('bun', [join(REPO_ROOT, 'scripts', 'bootstrap.ts')])
   if (boot.status !== 0) {
