@@ -17,6 +17,7 @@ import {
   PropOnly,
   Sequence,
   Upgrade,
+  UpgradeKept,
   UpgradeOwn,
 } from './fixtures/custom-element-props.fixture'
 
@@ -319,5 +320,42 @@ describe('custom elements in real Chromium, compiled and through h() (#5216)', (
       }
     }
     for (const list of Object.values(writes)) expect(list).toEqual([5, 5])
+  })
+
+  it('defined after an object write, a class that keeps that same object as its own property: the next write is assigned', () => {
+    const v = signal<unknown>({ o: 1 })
+    const tags = ['ce-kept-field', 'ce-kept-lit']
+    const roots = [
+      render(h(UpgradeKept, { v })),
+      render(h('div', null, ...tags.map((t) => h(t, { count: () => v() })))),
+    ]
+    customElements.define(
+      'ce-kept-field',
+      class extends HTMLElement {
+        count: unknown = (this as unknown as Rec).count ?? 0
+      },
+    )
+    customElements.define(
+      'ce-kept-lit',
+      class extends HTMLElement {
+        constructor() {
+          super()
+          const self = this as unknown as Rec
+          if (Object.hasOwn(this, 'count')) {
+            const saved = self.count
+            delete self.count
+            self.count = saved
+          }
+        }
+      },
+    )
+    v.set(5)
+    for (const root of roots) {
+      for (const t of tags) {
+        const el = root.querySelector<Rec>(t)!
+        expect(el.count).toBe(5)
+        expect(el.hasAttribute('count')).toBe(false)
+      }
+    }
   })
 })

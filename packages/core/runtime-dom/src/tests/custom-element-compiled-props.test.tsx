@@ -440,6 +440,23 @@ describe('a custom element gets the same property-or-attribute rule compiled and
       class extends HTMLElement {
         count: unknown = 0
       },
+    // The class keeps the SAME object the runtime wrote, as its own data property.
+    'a class field that keeps the pre-upgrade value': () =>
+      class extends HTMLElement {
+        count: unknown = (this as unknown as Rec).count ?? 0
+      },
+    'the Lit upgrade pattern (delete, then set again) with no accessor': () =>
+      class extends HTMLElement {
+        constructor() {
+          super()
+          const self = this as unknown as Rec
+          if (Object.hasOwn(this, 'count')) {
+            const saved = self.count
+            delete self.count
+            self.count = saved
+          }
+        }
+      },
     'a configurable accessor': (writes) =>
       class extends HTMLElement {
         constructor() {
@@ -488,9 +505,26 @@ describe('a custom element gets the same property-or-attribute rule compiled and
         expect(el.count).toBe(5)
         expect(el.hasAttribute('count')).toBe(false)
       }
-      if (label !== 'a class field') expect(writes).toEqual([5, 5])
+      if (label === 'a configurable accessor' || label === 'a non-configurable accessor') {
+        expect(writes).toEqual([5, 5])
+      }
     },
   )
+
+  it('accepted: an attribute-only element defined after an object write keeps that name as a property', () => {
+    const t = tag('late-attr')
+    const v = signal<unknown>({ o: 1 })
+    const els = both(t, `function App() { return <div><${t} count={v()} /></div> }`, { v }, () =>
+      h('div', null, h(t, { count: () => v() })),
+    )
+    const changes = defineAttrOnly(t, ['count'])
+    v.set(5)
+    for (const el of els) {
+      expect(el.count).toBe(5)
+      expect(el.hasAttribute('count')).toBe(false)
+    }
+    expect(changes).toEqual([])
+  })
 
   it('an ordinary element keeps the attribute', () => {
     const App = compile(`function App() { return <div><span title={t} /></div> }`, { t: 'hi' })

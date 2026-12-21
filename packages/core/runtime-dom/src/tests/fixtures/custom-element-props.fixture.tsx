@@ -65,3 +65,12 @@ export function UpgradeOwn(props: { v: Signal<unknown> }) {
     </div>
   )
 }
+
+export function UpgradeKept(props: { v: Signal<unknown> }) {
+  return (
+    <div>
+      <ce-kept-field count={props.v()} />
+      <ce-kept-lit count={props.v()} />
+    </div>
+  )
+}
