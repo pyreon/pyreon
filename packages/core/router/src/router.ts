@@ -89,7 +89,7 @@ function trackStart(chain: NavChain, path: string, step: string | false | undefi
   // The recent targets only: enough to name a cycle, bounded for a long chain.
   if ((chain.cycle ??= []).push(path) > 30) chain.cycle.shift()
   chain.starts = (chain.starts ?? 0) + 1
-  if (chain.starts === 500) {
+  if (process.env.NODE_ENV !== 'production' && chain.starts === 500) {
     console.warn(
       `[Pyreon] 500 navigations started without one committing (last: ${chain.cycle.slice(-5).join(' → ')}). If a guard, middleware or loader keeps navigating, return a redirect from it or stop the cycle. If a slider or text input is bound to the URL, debounce it or use @pyreon/url-state. See https://pyreon.dev/docs/router#redirect-loops`,
     )
