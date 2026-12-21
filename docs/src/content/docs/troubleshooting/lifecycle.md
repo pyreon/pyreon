@@ -125,6 +125,12 @@ Solid-compat's `onCleanup` always meant "component unmount", so a cleanup regist
 
 ---
 
+### A compat rebuild that runs removal cleanups
+
+Solid- and svelte-compat re-render a parent by tearing down and rebuilding its subtree, while a kept child's instance (hooks, `onMount` that already ran) lives on. Running the child's `onCleanup` / `onDestroy` / `onMount` cleanup / effect disposers / store unsubscribes on that teardown released live resources (an effect or store subscription in a kept child went dead after the first parent re-render), and a cleanup that writes the parent's state re-rendered the parent, which ran it again: the solid-compat example app never finished loading (#5260). A teardown is a removal only if no render claims the instance again: the parent's render claims a kept child before the old DOM is torn down (`ChildInstance.claims`), and a deeper child (inside a kept HOC) is checked after the synchronous rebuild. A removed instance is never reused. Unit tests whose cleanups only counted calls could not see the loop; test a child whose `onMount` and cleanup write the parent's state, bounded so the broken version fails instead of hanging. Test: `{solid,svelte}-compat/src/tests/child-instance-identity.test.tsx`.
+
+---
+
 ### An effect wrapper storing its per-run cleanup in a closure
 
 `watch(source, cb)` used to park a returned cleanup in a local `let`, so it ran only on the next re-run or an explicit `stop()` — never when the owning scope disposed the effect, which is how components use `watch`. Kinetic's `useAnimationEnd` then left a 5s timer and `transitionend`/`animationend` listeners pinning an unmounted subtree. Any wrapper whose callback may return a cleanup must hand it to the effect: `watch` calls `onCleanup(result)` inside the effect body, so it runs before each re-run, on `dispose()`, and untracked. Reference: `packages/core/reactivity/src/watch.ts`; `tests/watch.test.ts` ("per-run cleanup runs when the OWNING scope disposes").

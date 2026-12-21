@@ -7,14 +7,7 @@
 import { describe, expect, it } from 'vitest'
 import { h } from '@pyreon/core'
 import { mount as pyreonMount } from '@pyreon/runtime-dom'
-import {
-  createEventDispatcher,
-  derived,
-  onDestroy,
-  onMount,
-  readable,
-  writable,
-} from '../index'
+import { createEventDispatcher, derived, onDestroy, onMount, readable, writable } from '../index'
 import type { RenderContext } from '../jsx-runtime'
 import { beginRender, endRender } from '../jsx-runtime'
 
@@ -149,21 +142,19 @@ describe('onMount / onDestroy — re-render re-push', () => {
   it("onDestroy on the component's own re-render replaces the previous render's callback in place", () => {
     const ctx = makeCtx()
     const fired: string[] = []
+    const render = (label: string) => {
+      beginRender(ctx)
+      onDestroy(() => {
+        fired.push(label)
+      })
+      endRender()
+    }
 
-    beginRender(ctx)
-    onDestroy(() => {
-      fired.push('first render')
-    })
-    endRender()
-
-    // Re-render: hooks populated, same slot. The current render's callback
+    render('first render')
+    // Re-render: the same source, a new closure. The current render's callback
     // takes the previous one's place (it sees what this render created), and
     // the replaced one does not run.
-    beginRender(ctx)
-    onDestroy(() => {
-      fired.push('second render')
-    })
-    endRender()
+    render('second render')
 
     expect(ctx.unmountCallbacks.length).toBe(1)
     expect(fired).toEqual([])

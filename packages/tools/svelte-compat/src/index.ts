@@ -45,7 +45,7 @@ import {
   Switch,
 } from '@pyreon/core'
 import { mount as pyreonMount } from '@pyreon/runtime-dom'
-import { getCurrentCtx, getHookIndex, jsx } from './jsx-runtime'
+import { getCurrentCtx, getHookIndex, jsx, registerRenderCleanup } from './jsx-runtime'
 
 // Dev-mode counter sink — see packages/internals/perf-harness for contract.
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
@@ -201,15 +201,13 @@ export function writable<T>(value?: T, start: StartStopNotifier<T> = noop): Writ
         const cached = ctx.hooks[idx] as { unsub: Unsubscriber } | undefined
         if (cached) {
           run(v)
-          // Re-push the cached unsub into the (possibly-reset)
-          // unmountCallbacks array. When a parent re-renders and
-          // preserves the ChildInstance, the wrapper resets
-          // `ctx.unmountCallbacks = []` to drop stale cycle-N
-          // callbacks before cycle-N+1 begins (`jsx-runtime.ts:172`).
-          // Without this re-push the cached subscription's unsub is
-          // lost from the array and the subscription stays active on
-          // the store forever — one leaked subscriber per
-          // `writable.subscribe()` call per parent re-render cycle.
+          // Re-push the cached unsub if the unmountCallbacks array no
+          // longer holds it: the wrapper empties the array when it runs
+          // it on removal, and an instance can be mounted again at the
+          // same position. Without this re-push the unsub would be lost
+          // from the array and the subscription would stay on the store
+          // forever. A parent re-render that keeps the instance neither
+          // runs nor empties the array, so this is a no-op there.
           if (!ctx.unmountCallbacks.includes(cached.unsub)) {
             ctx.unmountCallbacks.push(cached.unsub)
             // Leak-class D diagnostic — emit per re-push that fires
@@ -392,11 +390,10 @@ export function onMount(fn: () => CleanupFn | void): void {
       })
       ctx.unmountCallbacks.push(unmountCb)
     } else {
-      // Re-render of a preserved child: the wrapper reset
-      // `ctx.unmountCallbacks = []` (jsx-runtime.ts:172), dropping this hook's
-      // cleanup. Re-push it so it still runs on final unmount — the lifecycle
-      // sibling of the #739 `writable.subscribe` re-push. `includes()` guards
-      // against a double-push within the same render.
+      // An instance mounted again after a removal: the wrapper emptied
+      // `ctx.unmountCallbacks` when it ran them. Re-push this hook's cleanup so
+      // it runs on the next removal, the lifecycle sibling of the #739
+      // `writable.subscribe` re-push. `includes()` makes it a no-op otherwise.
       const stored = ctx.hooks[idx]
       if (typeof stored === 'function') {
         const cb = stored as () => void
@@ -412,21 +409,10 @@ export function onMount(fn: () => CleanupFn | void): void {
 export function onDestroy(fn: () => void): void {
   const ctx = getCurrentCtx()
   if (ctx) {
-    // This render's callback, in its hook slot (it survives a parent re-render
-    // that resets `ctx.unmountCallbacks`, the #739 lifecycle sibling). The body
-    // re-runs on every re-render, so the slot keeps the CURRENT render's
-    // callback, which sees what that render created: after a parent re-render
-    // (the wrapper already ran the old callbacks) it is added; on the
-    // component's own re-render it replaces the previous render's callback in
-    // place. The replaced one is not run: it often releases something the
-    // component keeps across renders (a cached store subscription).
-    const idx = getHookIndex()
-    const list = ctx.unmountCallbacks
-    const prev = ctx.hooks[idx]
-    ctx.hooks[idx] = fn
-    const at = typeof prev === 'function' ? list.indexOf(prev as () => void) : -1
-    if (at === -1) list.push(fn)
-    else list[at] = fn
+    // Matched to the previous render's callback by source (see
+    // `registerRenderCleanup`): it runs once, as the latest closure, when the
+    // component is removed, not on a parent re-render.
+    registerRenderCleanup(ctx, fn)
     return
   }
   pyreonOnUnmount(fn)

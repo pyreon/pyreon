@@ -58,6 +58,8 @@ export interface RenderContext {
   unmounted: boolean
   /** Callbacks to run on unmount (lifecycle + effect cleanups) */
   unmountCallbacks: (() => void)[]
+  /** The component cleanups registered by the render in progress (`registerRenderCleanup`) */
+  renderCleanups?: (() => void)[] | undefined
   /** Current component props — read by createEventDispatcher() */
   props?: Record<string, unknown>
 }
@@ -84,6 +86,38 @@ export function beginRender(ctx: RenderContext): void {
   _hookIndex = 0
   ctx.pendingEffects = []
   ctx.pendingLayoutEffects = []
+  ctx.renderCleanups = undefined
+}
+
+// The callbacks `registerRenderCleanup` added: the only entries of
+// `unmountCallbacks` a later render may replace (never an effect's disposer or
+// a store unsubscribe). Weak, so a callback is dropped with its component.
+const _renderCleanupFns = new WeakSet<() => void>()
+
+/**
+ * Register a component cleanup (an `onCleanup` / `onDestroy` in the body) for
+ * the render in progress. The body runs again on every re-render of the
+ * instance, so each render registers its cleanups again. A cleanup replaces,
+ * in place, the first entry from an earlier render with the SAME SOURCE that
+ * this render has not claimed yet, so it runs once, as the latest closure,
+ * when the instance is removed. With no such entry it is added. An entry no
+ * render re-registered (a cleanup in a branch that no longer runs) is kept and
+ * runs on removal. A replaced callback is not run: the component lives on.
+ */
+export function registerRenderCleanup(ctx: RenderContext, fn: () => void): void {
+  const list = ctx.unmountCallbacks
+  const claimed = (ctx.renderCleanups ??= [])
+  const src = fn.toString()
+  for (let i = 0; i < list.length; i++) {
+    const old = list[i] as () => void
+    if (_renderCleanupFns.has(old) && !claimed.includes(old) && old.toString() === src) {
+      list[i] = fn
+      break
+    }
+  }
+  if (!list.includes(fn)) list.push(fn)
+  _renderCleanupFns.add(fn)
+  claimed.push(fn)
 }
 
 export function endRender(): void {
@@ -124,6 +158,8 @@ interface ChildInstance {
   type: Function
   /** The JSX key it was created with; a different key never reuses it. */
   key: string | number | null
+  /** How many parent renders have claimed this instance; see the wrapper's `onUnmount`. */
+  claims: number
 }
 
 // Internal prop keys for passing parent context info to child wrappers
@@ -178,12 +214,12 @@ function wrapCompatComponent(solidComponent: Function): ComponentFn {
       unmountCallbacks: [],
     }
 
-    // When reusing an existing ctx after parent re-render, reset unmounted flag
-    // and clear stale unmount callbacks (they belong to the previous mount cycle)
-    if (existing) {
-      ctx.unmounted = false
-      ctx.unmountCallbacks = []
-    }
+    // A reused instance is live (a removed one is never reused; see
+    // `resolveChildInstance`). Its unmount callbacks are kept: a parent
+    // re-render does not run them (see `onUnmount` below).
+    // The claim count at this mount. A later parent render that keeps this
+    // instance claims it again before this mount's DOM is torn down.
+    const claimsAtMount = existing?.claims
 
     const version = existing?.version ?? signal(0)
 
@@ -199,10 +235,28 @@ function wrapCompatComponent(solidComponent: Function): ComponentFn {
       })
     }
 
-    // Register cleanup when component unmounts
-    onUnmount(() => {
+    // Run the instance's cleanups when it is REMOVED. A re-render of an
+    // ancestor that keeps the instance also tears this mount down (it rebuilds
+    // the subtree), and the cleanups must not run then: running them ran a
+    // cleanup for every rebuild while `onMount` runs once, and a cleanup that
+    // wrote the parent's state re-rendered the parent, which ran it again, an
+    // endless loop (#5260). A kept instance is claimed again by the render
+    // that keeps it: its parent's render claims it before this teardown; a
+    // deeper one (inside a kept HOC) is claimed when its parent's body runs,
+    // within the same synchronous rebuild. So an unclaimed instance is checked
+    // again after the rebuild, and removed only if nothing claimed it.
+    const remove = () => {
       ctx.unmounted = true
-      for (const cb of ctx.unmountCallbacks) cb()
+      const callbacks = ctx.unmountCallbacks
+      ctx.unmountCallbacks = []
+      for (const cb of callbacks) cb()
+    }
+    onUnmount(() => {
+      if (!existing) return remove()
+      if (existing.claims !== claimsAtMount) return
+      queueMicrotask(() => {
+        if (existing.claims === claimsAtMount && !ctx.unmounted) remove()
+      })
     })
 
     // Strip the internal prop before passing to the component
@@ -271,6 +325,7 @@ function createChildInstance(type: Function, key: string | number | null): Child
     },
     version: signal(0),
     updateScheduled: false,
+    claims: 0,
   }
 }
 
@@ -282,7 +337,9 @@ function createChildInstance(type: Function, key: string | number | null): Child
  * matched by position, so `cond() ? jsx(B, {}) : jsx(A, {})` puts B where A
  * was; reusing A's instance would hand B A's hooks (its state). A mismatch
  * creates a fresh instance instead, and the old one is left to its own mount's
- * teardown, which unmounts it for real.
+ * teardown, which unmounts it for real. So does an instance that was removed
+ * (its cleanups ran): showing the component again at that position mounts a
+ * new instance, with fresh state and its own `onMount`, as a framework would.
  */
 function resolveChildInstance(
   parentCtx: RenderContext,
@@ -291,8 +348,11 @@ function resolveChildInstance(
 ): ChildInstance {
   const idx = _hookIndex++
   const existing = parentCtx.hooks[idx] as ChildInstance | null | undefined
-  if (existing != null && existing.key === key) {
-    if (existing.type === type) return existing
+  if (existing != null && !existing.ctx.unmounted && existing.key === key) {
+    if (existing.type === type) {
+      existing.claims++
+      return existing
+    }
     // A new function with the same source: a component defined inside the
     // parent's body, or a HOC applied during render, is a new function on
     // every parent render. Same source means the same hook layout, so the slot
@@ -302,6 +362,7 @@ function resolveChildInstance(
     // components at one position, as before this check existed.
     if (typeof existing.type === 'function' && existing.type.toString() === type.toString()) {
       existing.type = type
+      existing.claims++
       return existing
     }
   }

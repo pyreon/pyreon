@@ -183,60 +183,24 @@ describe('svelte-compat child instance identity', () => {
     expect(log).toEqual(['mount 1'])
   })
 
-  it('each render registers its own onDestroy: a conditional one does not leave a stale slot', async () => {
+  it('a parent rebuild that keeps the child runs neither onDestroy nor the onMount cleanup; removal runs each once', async () => {
     const root = container()
     const log: string[] = []
-    const onStore = writable(true)
-    const shownStore = writable(true)
-    const turnOff = () => onStore.set(false)
-    const hide = () => shownStore.set(false)
-    function Child(props: Props) {
-      if (props.on) onDestroy(() => log.push('A'))
-      onDestroy(() => log.push('B'))
-
-      return jsx('i', { children: 'c' })
-    }
-    function Parent() {
-      let on = true
-      let shown = true
-      onStore.subscribe((v) => {
-        on = v
-      })
-      shownStore.subscribe((v) => {
-        shown = v
-      })
-
-      return jsx('div', { children: shown ? jsx(Child, { on }) : jsx('s', {}) })
-    }
-    mount(jsx(Parent, {}), root)
-    await tick()
-    turnOff()
-    await tick()
-    // the first render registered A and B; its teardown runs both
-    expect(log).toEqual(['A', 'B'])
-    hide()
-    await tick()
-    // the second render registered only B
-    expect(log).toEqual(['A', 'B', 'B'])
-  })
-
-  it('onDestroy clears what its own render created: one live interval between rebuilds, none after removal', async () => {
-    const root = container()
     const live = new Set<ReturnType<typeof setInterval>>()
     const xStore = writable(0)
     const shownStore = writable(true)
-    let x = 0
-    const rebuild = () => xStore.set(++x)
-    const hide = () => shownStore.set(false)
     function Child() {
-      // The shape under test: a resource made in the component body, released by its cleanup.
-      // pyreon-lint-disable-next-line pyreon/no-raw-setinterval
-      const id = setInterval(() => {}, 10_000)
-      live.add(id)
-      onDestroy(() => {
-        clearInterval(id)
-        live.delete(id)
+      onMount(() => {
+        // pyreon-lint-disable-next-line pyreon/no-raw-setinterval
+        const id = setInterval(() => {}, 10_000)
+        live.add(id)
+        return () => {
+          clearInterval(id)
+          live.delete(id)
+          log.push('mount cleanup')
+        }
       })
+      onDestroy(() => log.push('destroy'))
 
       return jsx('i', { children: 'c' })
     }
@@ -255,14 +219,166 @@ describe('svelte-compat child instance identity', () => {
     mount(jsx(Parent, {}), root)
     await tick()
     expect(live.size).toBe(1)
-    for (let i = 0; i < 3; i++) {
-      rebuild()
-      await tick()
-      expect(live.size).toBe(1)
-    }
-    hide()
+    xStore.set(1)
     await tick()
+    xStore.set(2)
+    await tick()
+    expect(root.textContent).toBe('2c')
+    expect(log).toEqual([])
+    expect(live.size).toBe(1)
+    shownStore.set(false)
+    await tick()
+    expect(log).toEqual(['mount cleanup', 'destroy'])
     expect(live.size).toBe(0)
   })
-})
 
+  it('a child whose onMount and onDestroy write the parent state settles (the compat example apps hung)', async () => {
+    const root = container()
+    let parentRenders = 0
+    const events = writable<string[]>([])
+    const showStore = writable(true)
+    type InnerProps = Props & { onEvent: (msg: string) => void }
+    function Inner(props: Props) {
+      const { onEvent } = props as InnerProps
+      onMount(() => {
+        onEvent('mounted')
+      })
+      onDestroy(() => {
+        onEvent('destroyed')
+      })
+
+      return jsx('p', { children: 'alive' })
+    }
+    function Parent() {
+      parentRenders++
+      let list: string[] = []
+      let show = true
+      events.subscribe((v) => {
+        list = v
+      })
+      showStore.subscribe((v) => {
+        show = v
+      })
+      // Bounded, so the broken version fails on the count instead of hanging the run.
+      const onEvent = (msg: string) => {
+        if (parentRenders < 50) events.update((l) => [...l, msg])
+      }
+
+      return jsx('div', {
+        children: [show ? jsx(Inner, { onEvent }) : jsx('s', {}), list.join(',')],
+      })
+    }
+    mount(jsx(Parent, {}), root)
+    await tick()
+    await tick()
+    expect(root.textContent).toBe('alivemounted')
+    expect(parentRenders).toBeLessThan(5)
+    showStore.set(false)
+    await tick()
+    expect(root.textContent).toBe('mounted,destroyed')
+    showStore.set(true)
+    await tick()
+    await tick()
+    expect(root.textContent).toBe('alivemounted,destroyed,mounted')
+    expect(parentRenders).toBeLessThan(10)
+  })
+
+  it('an onDestroy registered in a branch that no longer runs is kept; the rest run as their latest closure', async () => {
+    const root = container()
+    const log: string[] = []
+    const onStore = writable(true)
+    const shownStore = writable(true)
+    let renders = 0
+    function Child() {
+      let on = true
+      onStore.subscribe((v) => {
+        on = v
+      })
+      const r = renders++
+      if (on) onDestroy(() => log.push(`A${r}`))
+      onDestroy(() => log.push(`B${r}`))
+
+      return jsx('i', { children: String(r) })
+    }
+    function Parent() {
+      let shown = true
+      shownStore.subscribe((v) => {
+        shown = v
+      })
+
+      return jsx('div', { children: shown ? jsx(Child, {}) : jsx('s', {}) })
+    }
+    mount(jsx(Parent, {}), root)
+    await tick()
+    onStore.set(false)
+    await tick()
+    expect(root.textContent).toBe('1')
+    expect(log).toEqual([])
+    shownStore.set(false)
+    await tick()
+    expect(log).toEqual(['A0', 'B1'])
+  })
+
+  it('two same-source onDestroy callbacks are each replaced in order and each run once', async () => {
+    const root = container()
+    const log: string[] = []
+    const nStore = writable(0)
+    const shownStore = writable(true)
+    function Child() {
+      let n = 0
+      nStore.subscribe((v) => {
+        n = v
+      })
+      const track = (id: string) => onDestroy(() => log.push(id))
+      track(`first@${n}`)
+      track(`second@${n}`)
+
+      return jsx('i', { children: String(n) })
+    }
+    function Parent() {
+      let shown = true
+      shownStore.subscribe((v) => {
+        shown = v
+      })
+
+      return jsx('div', { children: shown ? jsx(Child, {}) : jsx('s', {}) })
+    }
+    mount(jsx(Parent, {}), root)
+    nStore.set(1)
+    await tick()
+    nStore.set(2)
+    await tick()
+    expect(root.textContent).toBe('2')
+    shownStore.set(false)
+    await tick()
+    expect(log).toEqual(['first@2', 'second@2'])
+  })
+
+  it('a store subscription in a kept child still re-renders it after a parent rebuild', async () => {
+    const root = container()
+    const xStore = writable(0)
+    const value = writable('a')
+    function Child() {
+      let v = ''
+      value.subscribe((next) => {
+        v = next
+      })
+
+      return jsx('i', { children: v })
+    }
+    function Parent() {
+      let x = 0
+      xStore.subscribe((next) => {
+        x = next
+      })
+
+      return jsx('div', { children: [String(x), jsx(Child, {})] })
+    }
+    mount(jsx(Parent, {}), root)
+    xStore.set(1)
+    await tick()
+    value.set('b')
+    await tick()
+    expect(root.textContent).toBe('1b')
+  })
+})

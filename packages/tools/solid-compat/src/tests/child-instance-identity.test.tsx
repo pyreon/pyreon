@@ -10,7 +10,7 @@
  */
 import type { Props, VNode } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
-import { createSignal, onCleanup } from '../index'
+import { createEffect, createSignal, onCleanup, onMount } from '../index'
 import { jsx } from '../jsx-runtime'
 
 const tick = () => new Promise<void>((r) => setTimeout(r, 10))
@@ -191,7 +191,7 @@ describe('solid-compat child instance identity', () => {
     expect(root.textContent).toBe('2:1')
   })
 
-  it('onCleanup runs on each parent rebuild and once more when the child is removed', async () => {
+  it('a parent rebuild that keeps the child does not run its onCleanup; removal runs it once', async () => {
     const root = container()
     let cleanups = 0
     let sx!: (v: number) => void
@@ -216,79 +216,152 @@ describe('solid-compat child instance identity', () => {
     await tick()
     sx(2)
     await tick()
-    expect(cleanups).toBe(2)
+    expect(root.textContent).toBe('2c')
+    expect(cleanups).toBe(0)
     hide()
     await tick()
-    expect(cleanups).toBe(3)
+    expect(cleanups).toBe(1)
   })
 
-  it('each render registers its own onCleanup: a conditional one does not leave a stale slot', async () => {
+  it('a child whose onMount and onCleanup write the parent state settles (the solid-compat example app hung)', async () => {
+    // The LifecycleDemo shape: the child reports its lifecycle to the parent,
+    // whose state change re-renders the parent. A cleanup run by that rebuild
+    // wrote the parent state again, which rebuilt it again: an endless loop.
+    const root = container()
+    let parentRenders = 0
+    let toggle!: () => void
+    type InnerProps = Props & { onEvent: (msg: string) => void }
+    function Inner(props: Props) {
+      const { onEvent } = props as InnerProps
+      onMount(() => {
+        onEvent('mounted')
+      })
+      onCleanup(() => {
+        onEvent('cleaned up')
+      })
+
+      return jsx('p', { children: 'alive' })
+    }
+    function Parent() {
+      parentRenders++
+      const [show, setShow] = createSignal(true)
+      const [events, setEvents] = createSignal<string[]>([])
+      toggle = () => setShow(!show())
+      // Bounded, so the broken version fails on the count instead of hanging the run.
+      const onEvent = (msg: string) => {
+        if (parentRenders < 50) setEvents([...events(), msg])
+      }
+
+      return jsx('div', {
+        children: [show() ? jsx(Inner, { onEvent }) : jsx('s', {}), events().join(',')],
+      })
+    }
+    mount(jsx(Parent, {}), root)
+    await tick()
+    await tick()
+    expect(root.textContent).toBe('alivemounted')
+    expect(parentRenders).toBeLessThan(5)
+    toggle()
+    await tick()
+    expect(root.textContent).toBe('mounted,cleaned up')
+    toggle()
+    await tick()
+    await tick()
+    expect(root.textContent).toBe('alivemounted,cleaned up,mounted')
+    expect(parentRenders).toBeLessThan(10)
+  })
+
+  it('a cleanup registered in a branch that no longer runs is kept; the rest run as their latest closure', async () => {
     const root = container()
     const log: string[] = []
     let turnOff!: () => void
     let hide!: () => void
-    function Child(props: Props) {
-      if (props.on) onCleanup(() => log.push('A'))
-      onCleanup(() => log.push('B'))
+    function Child() {
+      const [on, setOn] = createSignal(true)
+      const [renders, setRenders] = createSignal(0)
+      turnOff = () => {
+        setOn(false)
+        setRenders(renders() + 1)
+      }
+      const r = renders()
+      if (on()) onCleanup(() => log.push(`A${r}`))
+      onCleanup(() => log.push(`B${r}`))
 
-      return jsx('i', { children: 'c' })
+      return jsx('i', { children: String(r) })
     }
     function Parent() {
-      const [on, setOn] = createSignal(true)
       const [shown, setShown] = createSignal(true)
-      turnOff = () => setOn(false)
       hide = () => setShown(false)
 
-      return jsx('div', { children: shown() ? jsx(Child, { on: on() }) : jsx('s', {}) })
+      return jsx('div', { children: shown() ? jsx(Child, {}) : jsx('s', {}) })
     }
     mount(jsx(Parent, {}), root)
     await tick()
     turnOff()
     await tick()
-    // the first render registered A and B; its teardown runs both
-    expect(log).toEqual(['A', 'B'])
+    expect(root.textContent).toBe('1')
+    expect(log).toEqual([])
     hide()
     await tick()
-    // the second render registered only B
-    expect(log).toEqual(['A', 'B', 'B'])
+    // A from the first render (its branch no longer runs), B from the latest render; each once
+    expect(log).toEqual(['A0', 'B1'])
   })
 
-  it('onCleanup clears what its own render created: one live interval between rebuilds, none after removal', async () => {
+  it('two same-source cleanups are each replaced in order and each run once', async () => {
     const root = container()
-    const live = new Set<ReturnType<typeof setInterval>>()
-    let rebuild!: () => void
+    const log: string[] = []
+    let bump!: () => void
     let hide!: () => void
     function Child() {
-      // The shape under test: a resource made in the component body, released by its cleanup.
-      // pyreon-lint-disable-next-line pyreon/no-raw-setinterval
-      const id = setInterval(() => {}, 10_000)
-      live.add(id)
-      onCleanup(() => {
-        clearInterval(id)
-        live.delete(id)
+      const [n, setN] = createSignal(0)
+      bump = () => setN(n() + 1)
+      const track = (id: string) => onCleanup(() => log.push(id))
+      track(`first@${n()}`)
+      track(`second@${n()}`)
+
+      return jsx('i', { children: String(n()) })
+    }
+    function Parent() {
+      const [shown, setShown] = createSignal(true)
+      hide = () => setShown(false)
+
+      return jsx('div', { children: shown() ? jsx(Child, {}) : jsx('s', {}) })
+    }
+    mount(jsx(Parent, {}), root)
+    bump()
+    await tick()
+    bump()
+    await tick()
+    expect(root.textContent).toBe('2')
+    hide()
+    await tick()
+    expect(log).toEqual(['first@2', 'second@2'])
+  })
+
+  it('a createEffect in a kept child keeps running after a parent rebuild', async () => {
+    const root = container()
+    const [source, setSource] = createSignal(0)
+    const seen: number[] = []
+    let rebuild!: () => void
+    function Child() {
+      createEffect(() => {
+        seen.push(source())
       })
 
       return jsx('i', { children: 'c' })
     }
     function Parent() {
       const [x, setX] = createSignal(0)
-      const [shown, setShown] = createSignal(true)
       rebuild = () => setX(x() + 1)
-      hide = () => setShown(false)
 
-      return jsx('div', { children: [String(x()), shown() ? jsx(Child, {}) : jsx('s', {})] })
+      return jsx('div', { children: [String(x()), jsx(Child, {})] })
     }
     mount(jsx(Parent, {}), root)
     await tick()
-    expect(live.size).toBe(1)
-    for (let i = 0; i < 3; i++) {
-      rebuild()
-      await tick()
-      expect(live.size).toBe(1)
-    }
-    hide()
+    rebuild()
     await tick()
-    expect(live.size).toBe(0)
+    setSource(1)
+    await tick()
+    expect(seen).toEqual([0, 1])
   })
 })
-
