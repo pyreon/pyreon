@@ -141,10 +141,14 @@ describe('Plain Mode props — the output computes what the source does', () => 
   // A default that reads a binding not yet initialized where JS evaluates it
   // (a later parameter, the pattern's own or a later key, its rest) throws a
   // TDZ ReferenceError when the prop is missing, unless the read is in a
-  // function that runs later. A function at any depth in the callee or an
-  // argument of a call, \`new\` or tag may run now. Pasted at a read site the
-  // default would read the initialized binding, so the pattern is kept and
-  // the output throws the same error.
+  // function that runs later. Only a function stored as a value runs later:
+  // the default itself, or an element or property value of an object or
+  // array literal that is (through parentheses, TS wrappers, \`?:\`, \`&&\` /
+  // \`||\` / \`??\` and sequences). Any member access, call, operator,
+  // template, spread or assignment on the way may run it now, and so does a
+  // default that runs a prop whose default reads a later name. Pasted at a
+  // read site the default would read the initialized binding, so the pattern
+  // is kept and the output throws the same error.
   const TDZ: Array<[string, string]> = [
     ['a later parameter', `function C({ a = b }, b) { return a }\n__o.v = C({}, 'B')`],
     ['a later parameter, read in JSX', `function C({ a = b }, b) { return <p>{a}</p> }\n__o.v = C({}, 'B')`],
@@ -179,6 +183,36 @@ describe('Plain Mode props — the output computes what the source does', () => 
     ['a later key in a closure passed to map', `function C({ a = [1].map(() => c)[0], c }) { return a }\n__o.v = C({ c: 'C' })`],
     ['the rest in a closure passed to map', `function C({ a = [1].map(() => rest)[0], ...rest }) { return a }\n__o.v = C({ z: 1 })`],
     ['a nested component, its own later key', `function A({ x }) { const B = ({ y = z, z }) => <i>{y}{x}</i>; return <B z="Z" /> }\n__o.v = A({ x: 1 })`],
+    // no call on the way: a getter, setter, coercion, iterator or another default runs the function now (#5277)
+    ['a getter of a literal', `function C({ a = { get v() { return b } }.v }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a getter, optional chaining', `function C({ a = { get v() { return b } }?.v }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a getter, computed member', `function C({ a = { get v() { return b } }['v'] }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a getter of a nested literal', `function C({ a = { o: { get v() { return b } } }.o.v }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a closure of an array literal, called', `function C({ a = [() => b][0]() }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a setter assignment', `function C({ a = ({ set v(x) { this.w = b } }).v = 1 }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['valueOf through unary plus', `function C({ a = +{ valueOf: () => b } }, b) { return a }\n__o.v = C({}, 7)`],
+    ['valueOf through a binary operator', `function C({ a = 1 + { valueOf: () => b } }, b) { return a }\n__o.v = C({}, 2)`],
+    ['toString in a template literal', `function C({ a = \`\${{ toString: () => b }}\` }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['toString in a tagged template', `const t = (s, v) => String(v)\nfunction C({ a = t\`\${{ toString: () => b }}\` }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['an iterator spread in an array', `function C({ a = [...{ *[Symbol.iterator]() { yield b } }][0] }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['an iterator spread in a call', `const id = (...x) => x\nfunction C({ a = id(...{ *[Symbol.iterator]() { yield b } })[0] }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['getters spread in an object', `function C({ a = { ...{ get v() { return b } } }.v }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a proxy trap of in', `function C({ a = 'x' in new Proxy({}, { has: () => b }) }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['Symbol.hasInstance of instanceof', `function C({ a = ({}) instanceof { [Symbol.hasInstance]: () => b } }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a proxy trap of delete', `function C({ a = delete new Proxy({ x: 1 }, { deleteProperty: () => b }).x }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a static method run by a static field', `function C({ a = class { static m() { return b } static v = this.m() } }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a getter of a constructed class', `function C({ a = new (class { get v() { return b } })().v }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['another default\'s closure, called', `function C({ f = () => b, a = f() }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['another default\'s closure, through a third', `function C({ f = () => b, g = f, a = g() }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['another default\'s closure that calls a later one', `function C({ f = () => g(), g = () => b, a = f() }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['another default\'s closure that calls an earlier one', `function C({ g = () => b, f = () => g(), a = f() }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['another default\'s getter', `function C({ o = { get v() { return b } }, a = o.v }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['another default\'s closure in an array', `function C({ fs = [() => b], a = fs[0]() }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['another default\'s closure through a conditional', `function C({ f = 1 ? () => b : null, a = f() }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['another default\'s closure returned by an IIFE', `function C({ f = () => b, a = (() => f)()() }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['another default\'s closure reading a later key', `function C({ f = () => c, a = f(), c }) { return a }\n__o.v = C({ c: 'C' })`],
+    ['another default\'s closure reading the rest', `function C({ f = () => rest.z, a = f(), ...rest }) { return a }\n__o.v = C({ z: 1 })`],
+    ['another default\'s closure, body form', `function C(props) { const { f = () => c, a = f(), c } = props; return a }\n__o.v = C({ c: 'C' })`],
   ]
   for (const [label, body] of TDZ) {
     it(`a default reading ${label} throws as JS does`, () => {
@@ -198,8 +232,9 @@ describe('Plain Mode props — the output computes what the source does', () => 
     })
   }
   // A read inside a function that is the default value, or in an object or
-  // array literal that is, runs later, when the binding is initialized: no
-  // TDZ error in JS, so it stays live.
+  // array literal that is (also through \`?:\`, \`||\`, a sequence, \`as\`), or
+  // a method or instance field of a class stored so, runs later, when the
+  // binding is initialized: no TDZ error in JS, so it stays live.
   const DEFERRED: Array<[string, string, string]> = [
     ['a closure reads a later parameter', `function C({ a = () => b }, b) { return a() }\n__o.v = C({}, 'B')`, '(props.a ?? (() => b))'],
     ['a closure reads a later key', `function C({ a = () => c, c }) { return a() }\n__o.v = C({ c: 'C' })`, '(props.a ?? (() => props.c))'],
@@ -211,6 +246,18 @@ describe('Plain Mode props — the output computes what the source does', () => 
     ['a component passed to a call', `const wrap = (c) => c\nconst C = wrap(({ a = () => b }, b) => <p>{a()}</p>)\n__o.v = C({}, 'B')`, '(props.a ?? (() => b))'],
     ['an earlier key', `function C({ c, a = c }) { return a }\n__o.v = C({ c: 'C' })`, '(props.a ?? (props.c))'],
     ['an outer component parameter', `function A({ x }, b) { const B = ({ y = b }) => <i>{y}{x}</i>; return <B /> }\n__o.v = A({ x: 1 }, 'B')`, '(__props.y ?? (b))'],
+    ['a closure in a nested literal', `function C({ a = { o: [{ g() { return b } }] } }, b) { return a.o[0].g() }\n__o.v = C({}, 'B')`, '(props.a ?? ({ o: [{ g() { return b } }] }))'],
+    ['a getter nobody reads in the default', `function C({ a = { get v() { return b } } }, b) { return a.v }\n__o.v = C({}, 'B')`, '(props.a ?? ({ get v() { return b } }))'],
+    ['a closure in a conditional', `const c = 1\nfunction C({ a = c ? () => b : null }, b) { return a() }\n__o.v = C({}, 'B')`, '(props.a ?? (c ? () => b : null))'],
+    ['a closure in a logical expression', `const c = 0\nfunction C({ a = c || (() => b) }, b) { return a() }\n__o.v = C({}, 'B')`, '(props.a ?? (c || (() => b)))'],
+    ['a closure at the end of a sequence', `function C({ a = (0, () => b) }, b) { return a() }\n__o.v = C({}, 'B')`, '(props.a ?? ((0, () => b)))'],
+    ['a closure through as', `function C({ a = (() => b) as () => string }, b) { return a() }\n__o.v = C({}, 'B')`, '(props.a ?? ((() => b) as () => string))'],
+    ['a class method', `function C({ a = class { m() { return b } } }, b) { return new a().m() }\n__o.v = C({}, 'B')`, '(props.a ?? (class { m() { return b } }))'],
+    ['a class instance field', `function C({ a = class { v = b } }, b) { return new a().v }\n__o.v = C({}, 'B')`, '(props.a ?? (class { v = b }))'],
+    ['another default\'s closure, stored', `function C({ f = () => b, a = f }, b) { return a() }\n__o.v = C({}, 'B')`, '(props.a ?? ((props.f ?? (() => b))))'],
+    ['another default\'s closure reading an earlier key, called', `function C({ c, f = () => c, a = f() }) { return a }\n__o.v = C({ c: 'C' })`, '(props.a ?? ((props.f ?? (() => props.c))()))'],
+    ['another default\'s closure reading a key initialized by then, called', `function C({ f = () => c, c, a = f() }) { return a }\n__o.v = C({ c: 'C' })`, '(props.a ?? ((props.f ?? (() => props.c))()))'],
+    ['a parameter of an IIFE named like a later one', `function C({ a = ((b) => b)(1) }, b) { return a }\n__o.v = C({}, 'B')`, '(props.a ?? (((b) => b)(1)))'],
   ]
   for (const [label, body, live] of DEFERRED) {
     it(`stays live — ${label}`, () => {
@@ -224,11 +271,16 @@ describe('Plain Mode props — the output computes what the source does', () => 
     })
   }
 
-  // A closure passed to a call may also run later: it is kept all the same
-  // (read once, with the warning), and the output computes what JS does.
+  // A function anywhere but a stored value may also run later (passed to a
+  // call that stores it, a JSX attribute, a method of a class with a static
+  // initializer): it is kept all the same (read once, with the warning), and
+  // the output computes what JS does.
   const KEPT_NO_THROW: Array<[string, string]> = [
     ['a closure passed to an IIFE', `function C({ a = ((f) => f)(() => b) }, b) { return a() }\n__o.v = C({}, 'B')`],
     ['a closure passed to a call that stores it', `const computed = (f) => f\nfunction C({ a = computed(() => b) }, b) { return a() }\n__o.v = C({}, 'B')`],
+    ['a closure in a JSX attribute', `function X(p) { return 'x' }\nfunction C({ a = <X r={() => b} /> }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a class method beside a static initializer', `function C({ a = class { static v = 1; m() { return b } } }, b) { return new a().m() }\n__o.v = C({}, 'B')`],
+    ['another default\'s closure, read by an operator', `function C({ f = () => b, a = typeof f }, b) { return a }\n__o.v = C({}, 'B')`],
   ]
   for (const [label, body] of KEPT_NO_THROW) {
     it(`kept, as JS computes it — ${label}`, () => {

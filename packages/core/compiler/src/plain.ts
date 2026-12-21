@@ -103,6 +103,39 @@ const REACTIVITY_SOURCE = '@pyreon/reactivity'
 const TARGET_WRAPPERS = new Set(['TSAsExpression', 'TSSatisfiesExpression', 'TSNonNullExpression', 'TSTypeAssertion', 'ParenthesizedExpression'])
 
 /**
+ * A class stored as a value: its methods and instance fields run later, unless
+ * a decorator, static block or static field initializer may run them now.
+ */
+const classDefers = (cls: N): boolean =>
+  !cls.decorators?.length &&
+  (cls.body?.body ?? []).every(
+    (el: N) =>
+      el.type !== 'StaticBlock' &&
+      !el.decorators?.length &&
+      !(el.static && el.value && el.type !== 'MethodDefinition') &&
+      !(el.value?.params ?? []).some((p: N) => p.decorators?.length),
+  )
+
+/**
+ * Expressions that hand a stored value through without running, reading,
+ * coercing or iterating it (\`?:\` and \`&&\` / \`||\` only test truthiness, which
+ * runs no code), and the stored values themselves (see \`asValue\`).
+ */
+const VALUE_PATH = new Set([
+  ...TARGET_WRAPPERS,
+  'TSInstantiationExpression',
+  'ConditionalExpression',
+  'LogicalExpression',
+  'SequenceExpression',
+  'ObjectExpression',
+  'ArrayExpression',
+  'ArrowFunctionExpression',
+  'FunctionExpression',
+  'ClassExpression',
+  'Identifier',
+])
+
+/**
  * Cheap pre-parse gate — callers use it to skip the parse entirely.
  *
  * Pure substring checks, deliberately NOT a regex: the gate runs on every
@@ -150,6 +183,12 @@ type BindingKind =
        * and its own default's names (transitively), not its local name.
        */
       defaultReads: DefaultRead[]
+      /**
+       * Names of its pattern (or later parameters) that its default reads
+       * where they may still be uninitialized when its value is used: inside
+       * a function that runs later, or through another such prop.
+       */
+      late: string[]
     }
 
 interface TrackFrame {
@@ -443,28 +482,55 @@ function plainPass(
    * While a props default is rendered: the names it reads from outside itself,
    * and the names not yet initialized where JS evaluates it (`tdz`).
    */
-  let defaultSink: { reads: DefaultRead[]; depth: number; tdz: Set<string>; lazy: number; owner: number } | null = null
+  let defaultSink: { reads: DefaultRead[]; depth: number; tdz: Set<string>; lazy: number; owner: number; late: string[] } | null = null
   /** Open functions that run later: a read inside one is deferred. */
   let lazy = 0
-  /** Open calls, \`new\` and tags of the default being rendered: a function in one may run now. */
-  let calls = 0
-  const noteDefaultRead = (name: string): void => {
-    if (defaultSink === null) return
-    // A read of a later parameter, or of the pattern's own or a later key or
-    // rest, that may run while the default is evaluated (not inside a
-    // function that runs later): a TDZ error in JS when the prop is missing.
-    // Pasted at a read site it would read the initialized binding, so the
-    // pattern is kept and still throws.
-    if (defaultSink.lazy === lazy && defaultSink.tdz.has(name)) {
-      keepPropsLocal(defaultSink.owner, `\`${name}\` is read before it is initialized`, 'Declare it before that default')
+  /**
+   * The expression being walked is only stored, never run, read from,
+   * coerced or iterated while a props default is evaluated: the default
+   * itself, or (through parentheses, TS wrappers, \`?:\`, \`&&\` / \`||\` /
+   * \`??\` and sequences) an element or property value of an object or array
+   * literal that is. A function there runs later; anywhere else it may run now.
+   */
+  let asValue = false
+  /** The first name of \`late\` (followed through the pattern's props) still uninitialized for the default being rendered. */
+  const lateTdz = (late: string[], sink: NonNullable<typeof defaultSink>): string | undefined => {
+    const seen = [...late]
+    for (let i = 0; i < seen.length; i++) {
+      const n = seen[i]!
+      if (sink.tdz.has(n)) return n
+      const p = scopes[sink.depth - 1]!.get(n)
+      if (p?.kind === 'prop' && p.owner === sink.owner) for (const m of p.late) if (!seen.includes(m)) seen.push(m)
     }
+
+    return undefined
+  }
+  const noteDefaultRead = (name: string): void => {
+    const sink = defaultSink
+    if (sink === null) return
     const index = scopeIndexOf(name)
-    if (index >= defaultSink.depth) return
-    const reads = defaultSink.reads
+    const b = lookup(name)
+    // A name of the pattern or a later parameter (not one re-bound inside the default).
+    if (index === sink.depth - 1) {
+      const now = sink.lazy === lazy
+      const late = b?.kind === 'prop' && b.owner === sink.owner ? b.late : []
+      // A read of a later parameter, or of the pattern's own or a later key
+      // or rest, that may run while the default is evaluated: a TDZ error in
+      // JS when the prop is missing. So is running a prop whose default reads
+      // one later. Pasted at a read site it would read the initialized
+      // binding, so the pattern is kept and still throws.
+      const tdz = sink.tdz.has(name) ? name : now && !asValue ? lateTdz(late, sink) : undefined
+      if (now && tdz !== undefined) {
+        keepPropsLocal(sink.owner, `\`${tdz}\` is read before it is initialized`, 'Declare it before that default')
+      } else if ((tdz !== undefined || late.length > 0) && !sink.late.includes(name)) {
+        sink.late.push(name)
+      }
+    }
+    if (index >= sink.depth) return
+    const reads = sink.reads
     const add = (n: string, i: number): void => {
       if (!reads.some((r) => r.name === n && r.index === i)) reads.push({ name: n, index: i })
     }
-    const b = lookup(name)
     if (b?.kind === 'prop') {
       // Pasted as \`(propsVar.key ?? (its default))\`: those are the names.
       // Its own reads are already flattened, so a chain is linear and a
@@ -779,6 +845,7 @@ function plainPass(
         owner,
         propsIndex: scopeIndexOf(propsVar),
         defaultReads: [] as DefaultRead[],
+        late: [] as string[],
       }
       declareBinding(entry.local, binding)
       if (entry.defaultNode) defaulted.push({ binding, node: entry.defaultNode, tdz: new Set(pending) })
@@ -794,14 +861,14 @@ function plainPass(
     // rewritten on a scratch copy rather than in place.
     for (const { binding, node, tdz } of defaulted) {
       const saved = defaultSink
-      const savedCalls = calls
+      const savedValue = asValue
       const reads: DefaultRead[] = []
-      defaultSink = { reads, depth: scopes.length, tdz, lazy, owner }
-      calls = 0
+      defaultSink = { reads, depth: scopes.length, tdz, lazy, owner, late: binding.late }
+      asValue = true
       binding.defaultText = `(${rewrittenText(node)})`
       binding.defaultReads = reads
       defaultSink = saved
-      calls = savedCalls
+      asValue = savedValue
     }
   }
   /**
@@ -860,12 +927,12 @@ function plainPass(
     const isComponent =
       (isPascalCase(componentName ?? undefined) || containsJsxReturn(body)) && !fn.generator
 
+    // Only a function stored as a value runs later (see \`asValue\`).
+    const deferred = asValue ? 1 : 0
+    const savedValue = asValue
+    asValue = false
     // Parameter decorators run where the function is DEFINED, outside its scope.
     for (const p of fn.params ?? []) walkDecorators(p)
-    // A function at any depth in the callee or an argument of a call, \`new\`
-    // or tag may be called there and then (an IIFE, \`[1].map(() => b)\`);
-    // any other one runs later (a closure that is the default value).
-    const deferred = calls > 0 ? 0 : 1
     lazy += deferred
     funcDepth++
     scopes.push(new Map())
@@ -978,6 +1045,7 @@ function plainPass(
     scopes.pop()
     funcDepth--
     lazy -= deferred
+    asValue = savedValue
     condDepth = savedCond
     awaitSeen = savedAwait
     exitSeen = savedExit
@@ -1481,6 +1549,10 @@ function plainPass(
    * fields, abstract members, static blocks).
    */
   function walkClass(cls: N): void {
+    const elements: N[] = cls.body?.body ?? []
+    const defers = asValue && classDefers(cls)
+    const savedValue = asValue
+    asValue = false
     walkDecorators(cls)
     // A named class expression binds its own name inside itself (not in its decorators).
     const own = cls.type === 'ClassExpression' && cls.id
@@ -1489,7 +1561,7 @@ function plainPass(
       declareBinding(cls.id.name, { kind: 'shadow' })
     }
     if (cls.superClass) walkExpr(cls.superClass, true)
-    for (const el of cls.body?.body ?? []) {
+    for (const el of elements) {
       if (el.type === 'StaticBlock') {
         walkBody(el.body)
         continue
@@ -1497,12 +1569,18 @@ function plainPass(
       walkDecorators(el)
       if (el.computed && el.key) walkExpr(el.key, true)
       if ((el.type === 'MethodDefinition' || el.type === 'TSAbstractMethodDefinition') && el.value) {
+        asValue = defers
         walkFunction(el.value, null)
+        asValue = false
       } else if ((el.type === 'PropertyDefinition' || el.type === 'AccessorProperty') && el.value) {
+        const later = +(defers && !el.static)
+        lazy += later
         walkExpr(el.value, true)
+        lazy -= later
       }
     }
     if (own) scopes.pop()
+    asValue = savedValue
   }
 
   // ── Tracked-callback machinery (effect / derived) ─────────────────────────
@@ -1565,11 +1643,17 @@ function plainPass(
   // ── Expressions ───────────────────────────────────────────────────────────
 
   function walkExpr(node: N, valueUsed: boolean): void {
-    const type = node?.type
-    const call = +(type === 'CallExpression' || type === 'NewExpression' || type === 'TaggedTemplateExpression')
-    calls += call
+    const saved = asValue
+    if (!VALUE_PATH.has(node?.type)) asValue = false
     walkNode(node, valueUsed)
-    calls -= call
+    asValue = saved
+  }
+  /** Walk a part evaluated now whose value is used, not stored (a computed key, a spread). */
+  function walkNow(node: N): void {
+    const saved = asValue
+    asValue = false
+    walkExpr(node, true)
+    asValue = saved
   }
   function walkNode(node: N, valueUsed: boolean): void {
     if (!node || typeof node.type !== 'string') return
@@ -1606,10 +1690,10 @@ function plainPass(
       case 'ObjectExpression':
         for (const p of node.properties ?? []) {
           if (p.type === 'SpreadElement') {
-            walkExpr(p.argument, true)
+            walkNow(p.argument)
             continue
           }
-          if (p.computed && p.key) walkExpr(p.key, true)
+          if (p.computed && p.key) walkNow(p.key)
           // `{ x: signalOf(x) }` → `{ x }` — the shorthand the classic source
           // had (the codemod expands `{ x }` this way). Restoring it keeps the
           // round trip byte-exact, which shape-matching consumers (PMTC's store

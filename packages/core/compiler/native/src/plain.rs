@@ -241,6 +241,9 @@ enum Bind {
         /// The free names of the default AS PASTED, with the scope each resolved
         /// to (mirror of JS `defaultReads`).
         default_reads: Vec<DefaultRead>,
+        /// Names its default reads where they may still be uninitialized when
+        /// its value is used (mirror of JS `late`).
+        late: Vec<String>,
     },
 }
 
@@ -351,8 +354,8 @@ struct P<'a> {
     default_sink: Option<DefaultSink>,
     /// Open functions that run later (mirror of JS `lazy`).
     lazy: u32,
-    /// Open calls, `new` and tags of the default being rendered (mirror of JS `calls`).
-    calls: u32,
+    /// The expression being walked is only stored as a value (mirror of JS `asValue`).
+    as_value: bool,
     /// The `...rest` local of each replaced props pattern: (scope index, name) → owner.
     rest_owners: FxHashMap<(usize, String), u32>,
 }
@@ -462,17 +465,61 @@ impl<'a> P<'a> {
 
     /// Rewrite a READ of a tracked binding at an identifier (span given).
     /// Mirror of JS `noteDefaultRead`.
+    /// Mirror of JS `lateTdz`.
+    fn late_tdz(&self, late: &[String], sink: &DefaultSink) -> Option<String> {
+        let mut seen: Vec<String> = late.to_vec();
+        let mut i = 0;
+        while i < seen.len() {
+            let n = &seen[i];
+            if sink.tdz.contains(n.as_str()) {
+                return Some(n.clone());
+            }
+            if let Some(Bind::Prop { owner, late, .. }) = self.scopes[sink.depth - 1].get(n.as_str()) {
+                if *owner == sink.owner {
+                    for m in late {
+                        if !seen.contains(m) {
+                            seen.push(m.clone());
+                        }
+                    }
+                }
+            }
+            i += 1;
+        }
+        None
+    }
+
     fn note_default_read(&mut self, name: &str) {
         let Some(sink) = self.default_sink.as_ref() else { return };
         let depth = sink.depth;
-        // A read of a later parameter, or of the pattern's own or a later key
-        // or rest, that may run while the default is evaluated: a TDZ error in
-        // JS, so the pattern is kept (mirror of JS).
-        if sink.lazy == self.lazy && sink.tdz.contains(name) {
-            let owner = sink.owner;
-            self.keep_props_local(owner, &format!("`{name}` is read before it is initialized"), "Declare it before that default");
-        }
         let index = self.scope_index_of(name);
+        // A name of the pattern or a later parameter: a read that may run while
+        // the default is evaluated, of it or of a prop whose default reads one
+        // later, is a TDZ error in JS, so the pattern is kept (mirror of JS).
+        if index == Some(depth - 1) {
+            let now = sink.lazy == self.lazy;
+            let late: Vec<String> = match self.lookup(name) {
+                Some(Bind::Prop { owner, late, .. }) if *owner == sink.owner => late.clone(),
+                _ => Vec::new(),
+            };
+            let tdz = if sink.tdz.contains(name) {
+                Some(name.to_string())
+            } else if now && !self.as_value {
+                self.late_tdz(&late, sink)
+            } else {
+                None
+            };
+            if now && tdz.is_some() {
+                let owner = sink.owner;
+                let n = tdz.unwrap_or_default();
+                self.keep_props_local(owner, &format!("`{n}` is read before it is initialized"), "Declare it before that default");
+            } else if tdz.is_some() || !late.is_empty() {
+                if let Some(sink) = self.default_sink.as_mut() {
+                    if !sink.late.iter().any(|l| l == name) {
+                        sink.late.push(name.to_string());
+                    }
+                }
+            }
+        }
         if !index.map_or(true, |i| i < depth) {
             return;
         }
@@ -504,7 +551,7 @@ impl<'a> P<'a> {
 
     /// Mirror of JS `propText`: the text a prop read becomes.
     fn prop_text(&mut self, name: &str, b: &Bind) -> String {
-        let Bind::Prop { props_var, key, default_text, owner, props_index, default_reads } = b else {
+        let Bind::Prop { props_var, key, default_text, owner, props_index, default_reads, .. } = b else {
             return String::new();
         };
         let access = format!("{props_var}.{key}");
@@ -1018,6 +1065,7 @@ struct DefaultSink {
     tdz: FxHashSet<String>,
     lazy: u32,
     owner: u32,
+    late: Vec<String>,
 }
 
 /// The warning for a props pattern kept as written (mirror of JS `keptMessage`).
@@ -1200,6 +1248,7 @@ impl<'a> P<'a> {
                     owner,
                     props_index,
                     default_reads: Vec::new(),
+                    late: Vec::new(),
                 },
             );
             if default_text.is_some() {
@@ -1217,17 +1266,20 @@ impl<'a> P<'a> {
         // pattern in scope; it is re-emitted at each read site, so it is
         // rewritten on a scratch copy (mirror of JS `rewrittenText`).
         for (local, expr, tdz) in defaulted {
-            let sink = DefaultSink { reads: Vec::new(), depth: self.scopes.len(), tdz, lazy: self.lazy, owner };
+            let sink =
+                DefaultSink { reads: Vec::new(), depth: self.scopes.len(), tdz, lazy: self.lazy, owner, late: Vec::new() };
             let saved = self.default_sink.replace(sink);
-            let saved_calls = std::mem::replace(&mut self.calls, 0);
+            let saved_value = std::mem::replace(&mut self.as_value, true);
             let text = format!("({})", self.rewritten_text(expr));
-            self.calls = saved_calls;
-            let reads = std::mem::replace(&mut self.default_sink, saved).map(|s| s.reads).unwrap_or_default();
-            if let Some(Bind::Prop { default_text, default_reads, .. }) =
+            self.as_value = saved_value;
+            let (reads, late_names) =
+                std::mem::replace(&mut self.default_sink, saved).map(|s| (s.reads, s.late)).unwrap_or_default();
+            if let Some(Bind::Prop { default_text, default_reads, late, .. }) =
                 self.scopes.last_mut().and_then(|s| s.get_mut(local.as_str()))
             {
                 *default_text = Some(text);
                 *default_reads = reads;
+                *late = late_names;
             }
         }
     }
@@ -1460,6 +1512,9 @@ impl<'a> P<'a> {
             || contains_jsx_return(&body))
             && !generator;
 
+        // Only a function stored as a value runs later (mirror of JS).
+        let deferred = u32::from(self.as_value);
+        let saved_value = std::mem::replace(&mut self.as_value, false);
         // Parameter decorators run where the function is DEFINED, outside its scope.
         for p in &params.items {
             self.walk_decorators(&p.decorators);
@@ -1467,9 +1522,6 @@ impl<'a> P<'a> {
         if let Some(rest) = &params.rest {
             self.walk_decorators(&rest.decorators);
         }
-        // A function at any depth in the callee or an argument of a call,
-        // `new` or tag may run now; any other one runs later (mirror of JS).
-        let deferred = u32::from(self.calls == 0);
         self.lazy += deferred;
         self.func_depth += 1;
         self.scopes.push(FxHashMap::default());
@@ -1650,6 +1702,7 @@ impl<'a> P<'a> {
         self.scopes.pop();
         self.func_depth -= 1;
         self.lazy -= deferred;
+        self.as_value = saved_value;
         self.cond_depth = saved_cond;
         self.await_seen = saved_await;
         self.exit_seen = saved_exit;
@@ -2015,6 +2068,23 @@ impl<'a> P<'a> {
     /// `extends` expression, and each element's decorators, computed key and
     /// value (methods, fields, `accessor` fields, abstract members, static blocks).
     fn walk_class(&mut self, cls: &Class<'a>) {
+        // Mirror of JS: stored as a value, its methods and instance fields run
+        // later, unless a decorator, static block or static field initializer
+        // may run them now.
+        let defers = self.as_value
+            && cls.decorators.is_empty()
+            && cls.body.body.iter().all(|el| match el {
+                ClassElement::StaticBlock(_) => false,
+                ClassElement::MethodDefinition(m) => {
+                    m.decorators.is_empty()
+                        && m.value.params.items.iter().all(|p| p.decorators.is_empty())
+                        && m.value.params.rest.as_ref().map_or(true, |r| r.decorators.is_empty())
+                }
+                ClassElement::PropertyDefinition(p) => p.decorators.is_empty() && !(p.r#static && p.value.is_some()),
+                ClassElement::AccessorProperty(p) => p.decorators.is_empty() && !(p.r#static && p.value.is_some()),
+                ClassElement::TSIndexSignature(_) => true,
+            });
+        let saved_value = std::mem::replace(&mut self.as_value, false);
         self.walk_decorators(&cls.decorators);
         // A named class expression binds its own name inside itself (not in its
         // decorators). Mirror of JS `walkClass`.
@@ -2036,7 +2106,9 @@ impl<'a> P<'a> {
                             self.walk_expr(key, true);
                         }
                     }
+                    self.as_value = defers;
                     self.walk_function_decl(&m.value, None);
+                    self.as_value = false;
                 }
                 ClassElement::PropertyDefinition(p) => {
                     self.walk_decorators(&p.decorators);
@@ -2046,7 +2118,10 @@ impl<'a> P<'a> {
                         }
                     }
                     if let Some(value) = &p.value {
+                        let later = u32::from(defers && !p.r#static);
+                        self.lazy += later;
                         self.walk_expr(value, true);
+                        self.lazy -= later;
                     }
                 }
                 ClassElement::AccessorProperty(p) => {
@@ -2057,7 +2132,10 @@ impl<'a> P<'a> {
                         }
                     }
                     if let Some(value) = &p.value {
+                        let later = u32::from(defers && !p.r#static);
+                        self.lazy += later;
                         self.walk_expr(value, true);
+                        self.lazy -= later;
                     }
                 }
                 ClassElement::TSIndexSignature(_) => {}
@@ -2066,6 +2144,7 @@ impl<'a> P<'a> {
         if own.is_some() {
             self.scopes.pop();
         }
+        self.as_value = saved_value;
     }
 
     fn walk_variable_declaration(&mut self, stmt: &VariableDeclaration<'a>) {
@@ -2287,16 +2366,37 @@ impl<'a> P<'a> {
         }
     }
 
-    /// Mirror of JS `walkExpr`: counts the open calls, `new` and tags.
+    /// Mirror of JS `walkExpr`: only a `VALUE_PATH` node keeps `as_value`.
     fn walk_expr(&mut self, node: &Expression<'a>, value_used: bool) {
-        let call = u32::from(match node {
-            Expression::CallExpression(_) | Expression::NewExpression(_) | Expression::TaggedTemplateExpression(_) => true,
-            Expression::ChainExpression(c) => matches!(c.expression, ChainElement::CallExpression(_)),
-            _ => false,
-        });
-        self.calls += call;
+        let keeps = matches!(
+            node,
+            Expression::Identifier(_)
+                | Expression::ParenthesizedExpression(_)
+                | Expression::TSAsExpression(_)
+                | Expression::TSSatisfiesExpression(_)
+                | Expression::TSNonNullExpression(_)
+                | Expression::TSTypeAssertion(_)
+                | Expression::TSInstantiationExpression(_)
+                | Expression::ConditionalExpression(_)
+                | Expression::LogicalExpression(_)
+                | Expression::SequenceExpression(_)
+                | Expression::ObjectExpression(_)
+                | Expression::ArrayExpression(_)
+                | Expression::ArrowFunctionExpression(_)
+                | Expression::FunctionExpression(_)
+                | Expression::ClassExpression(_)
+        );
+        let saved = self.as_value;
+        self.as_value &= keeps;
         self.walk_node(node, value_used);
-        self.calls -= call;
+        self.as_value = saved;
+    }
+
+    /// Mirror of JS `walkNow`: a part evaluated now whose value is used (a computed key, a spread).
+    fn walk_now(&mut self, node: &Expression<'a>) {
+        let saved = std::mem::replace(&mut self.as_value, false);
+        self.walk_expr(node, true);
+        self.as_value = saved;
     }
 
     fn walk_node(&mut self, node: &Expression<'a>, value_used: bool) {
@@ -2341,9 +2441,7 @@ impl<'a> P<'a> {
             Expression::ArrayExpression(a) => {
                 for el in &a.elements {
                     match el {
-                        ArrayExpressionElement::SpreadElement(s) => {
-                            self.walk_expr(&s.argument, true)
-                        }
+                        ArrayExpressionElement::SpreadElement(s) => self.walk_now(&s.argument),
                         ArrayExpressionElement::Elision(_) => {}
                         _ => {
                             if let Some(e) = el.as_expression() {
@@ -2356,13 +2454,11 @@ impl<'a> P<'a> {
             Expression::ObjectExpression(o) => {
                 for p in &o.properties {
                     match p {
-                        ObjectPropertyKind::SpreadProperty(s) => {
-                            self.walk_expr(&s.argument, true);
-                        }
+                        ObjectPropertyKind::SpreadProperty(s) => self.walk_now(&s.argument),
                         ObjectPropertyKind::ObjectProperty(prop) => {
                             if prop.computed {
                                 if let Some(key) = prop.key.as_expression() {
-                                    self.walk_expr(key, true);
+                                    self.walk_now(key);
                                 }
                             }
                             // `{ x: signalOf(x) }` → `{ x }` (mirror of plain.ts).
@@ -3527,7 +3623,7 @@ fn plain_pass(
         found: FxHashMap::default(),
         default_sink: None,
         lazy: 0,
-        calls: 0,
+        as_value: false,
         rest_owners: FxHashMap::default(),
     };
 
