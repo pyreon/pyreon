@@ -378,6 +378,21 @@ export function toCompatComponent<P extends object>(component: ComponentFn<P>): 
 
 // ─── JSX functions ───────────────────────────────────────────────────────────
 
+/**
+ * A component with typed props takes exactly those props, as `h()` does: a
+ * `ComponentFn` overload alone rejected every component whose props have a
+ * required field (`Show`'s `when`, `ErrorBoundary`'s `fallback`).
+ */
+export function jsx<P extends object>(
+  type: ComponentFn<P>,
+  props: P & { children?: VNodeChild | VNodeChild[] },
+  key?: string | number | null,
+): VNode
+export function jsx(
+  type: string | ComponentFn | symbol,
+  props: Props & { children?: VNodeChild | VNodeChild[] },
+  key?: string | number | null,
+): VNode
 export function jsx(
   type: string | ComponentFn | symbol,
   props: Props & { children?: VNodeChild | VNodeChild[] },

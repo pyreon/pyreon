@@ -9,7 +9,7 @@
  * same component with a different key, must start fresh, and the instance it
  * replaces must be destroyed (its `onDestroy` runs once).
  */
-import type { ComponentFn, Props, VNode } from '@pyreon/core'
+import type { Props, VNode } from '@pyreon/core'
 import { ErrorBoundary, Show } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import { onDestroy, onMount, writable } from '../index'
@@ -402,7 +402,7 @@ describe('svelte-compat child instance identity', () => {
         s = v
       })
 
-      return jsx(Show as unknown as ComponentFn, { when: s !== 9, children: jsx(Child, {}) })
+      return jsx(Show, { when: s !== 9, children: jsx(Child, {}) })
     }
     const dispose = mount(jsx(Parent, {}), root)
     await tick()
@@ -468,7 +468,7 @@ describe('svelte-compat child instance identity', () => {
       return jsx('div', { children: child })
     }
     const dispose = mount(
-      jsx(ErrorBoundary as unknown as ComponentFn, {
+      jsx(ErrorBoundary, {
         fallback: () => jsx('b', { children: 'error' }),
         children: jsx(Parent, {}),
       }),
