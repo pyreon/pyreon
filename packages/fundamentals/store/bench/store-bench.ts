@@ -1,6 +1,7 @@
 /**
- * @pyreon/store vs Zustand, Jotai, Valtio, nanostores, MobX, Redux Toolkit
- * and Pinia — objective head-to-head.
+ * @pyreon/store vs Zustand, Jotai, Valtio, nanostores, MobX, Redux Toolkit,
+ * Pinia, Legend-State, TanStack Store, and two signal libraries used as a store
+ * (@preact/signals-core, alien-signals) — objective head-to-head.
  *
  * Run: `bun run bench:stores` (from packages/fundamentals/store). The Pyreon arm is imported from SOURCE, so the file
  * always runs from a production bundle (`scripts/bench/folded.ts` folds `process.env.NODE_ENV` to a constant, as an
@@ -48,6 +49,15 @@
  *    A win or loss needs disjoint CIs; one run is first-pass.
  *  - A `sink` defeats DCE.
  *
+ * SIGNAL-LIBRARY PEERS. @pyreon/store is a thin layer over signals, so its
+ * nearest peers are signal libraries used the way their docs suggest for shared
+ * state: a plain object of signals plus an action. They have no store layer (no
+ * id registry, no per-key change events, no patch API, no devtools hook), so a
+ * lead for them on a row is the price of Pyreon's store layer, stated as such.
+ * Their subscriber is an `effect` that reads both fields; a two-field write is
+ * one `batch`. Legend-State (`observable` + `onChange` + `assign`) and TanStack
+ * Store (`createStore` + `setState` + `subscribe`) are store libraries proper.
+ *
  * NOTE Jotai is atom-granular (no "store of fields + actions") — its closest
  * shape is one atom per field; `dispatch` = `set(atom, updater)`. Comparable for
  * read/write/notify; flagged where the model differs. Jotai is ALSO optimized
@@ -76,9 +86,18 @@ import { map as nanoMap } from 'nanostores'
 import { makeAutoObservable, observe as mobxObserve } from 'mobx'
 import { configureStore, createSlice } from '@reduxjs/toolkit'
 import { createPinia, defineStore as definePinia, setActivePinia } from 'pinia'
+import {
+  batch as preactBatch,
+  effect as preactEffect,
+  signal as preactSignal,
+} from '@preact/signals-core'
+import { effect as alienEffect, endBatch, signal as alienSignal, startBatch } from 'alien-signals'
+import { observable as legendObservable } from '@legendapp/state'
+import { createStore as createTanstack } from '@tanstack/store'
 import { defineStore, resetAllStores } from '../src/index'
 import { cpus as benchCpus, loadavg as benchLoadavg } from 'node:os'
 import { clusterBootstrapCI95, medianOf } from '../../../../examples/benchmark/cluster-bootstrap'
+import { printReport, type Cell, type Row } from './store-report'
 
 ensureFolded(process.argv[1] as string)
 
@@ -145,8 +164,6 @@ function measureSamples(
   return samples
 }
 
-const overlaps = (a: [number, number], b: [number, number]) => a[0] <= b[1] && b[0] <= a[1]
-
 let sink = 0
 const IMPLS = [
   'pyreon',
@@ -157,6 +174,10 @@ const IMPLS = [
   'mobx',
   'rtk',
   'pinia',
+  'preact-signals',
+  'alien-signals',
+  'legend',
+  'tanstack',
 ] as const
 type ImplName = (typeof IMPLS)[number]
 type Impl = Record<ImplName, () => void>
@@ -249,6 +270,51 @@ function makePinia(id: string = `bench-${pyrId++}`) {
   })()
 }
 
+// ── signal libraries used as a store, and two more store libraries ──────────
+// @preact/signals-core: an object of signals and an action.
+function makePreact() {
+  const count = preactSignal(0)
+  const label = preactSignal('x')
+  return { count, label, inc: () => void count.value++ }
+}
+// alien-signals 3: a signal is a function, `s()` reads and `s(v)` writes.
+function makeAlien() {
+  const count = alienSignal(0)
+  const label = alienSignal('x')
+  return { count, label, inc: () => void count(count() + 1) }
+}
+// Legend-State 2: an observable object; `set` with an updater, `assign` to patch.
+function makeLegend() {
+  const state$ = legendObservable({ count: 0, label: 'x' })
+  return { state$, inc: () => void state$.count.set((c) => c + 1) }
+}
+// TanStack Store: an immutable state object replaced through `setState`.
+function makeTanstack() {
+  const store = createTanstack({ count: 0, label: 'x' })
+  return { store, inc: () => store.setState((s) => ({ ...s, count: s.count + 1 })) }
+}
+
+/**
+ * One synchronous change listener per peer. The two signal libraries have no
+ * store-level subscribe, so the listener is an effect that reads both fields
+ * (it also runs once when created, outside every timed window).
+ */
+function subscribePeers(
+  pr: ReturnType<typeof makePreact>,
+  al: ReturnType<typeof makeAlien>,
+  lg: ReturnType<typeof makeLegend>,
+  ts: ReturnType<typeof makeTanstack>,
+): void {
+  preactEffect(() => {
+    sink += pr.count.value + pr.label.value.length
+  })
+  alienEffect(() => {
+    sink += al.count() + al.label().length
+  })
+  lg.state$.onChange(() => void sink++)
+  ts.store.subscribe(() => void sink++)
+}
+
 /** Attach ONE synchronous change listener per rival store, each in its idiom. */
 function subscribeRivals(
   v: ReturnType<typeof makeValtio>,
@@ -290,6 +356,10 @@ const OPS: Record<string, OpSpec> = {
       const m = makeMobx()
       const r = makeRtk()
       const pi = makePinia()
+      const pr = makePreact()
+      const al = makeAlien()
+      const lg = makeLegend()
+      const ts = makeTanstack()
       p.subscribe(() => {
         sink++
       })
@@ -300,6 +370,7 @@ const OPS: Record<string, OpSpec> = {
         sink++
       })
       subscribeRivals(v, n, m, r, pi)
+      subscribePeers(pr, al, lg, ts)
       return {
         pyreon: () => p.store.inc(),
         zustand: () => z.getState().inc(),
@@ -309,6 +380,10 @@ const OPS: Record<string, OpSpec> = {
         mobx: () => m.inc(),
         rtk: () => void r.dispatch(rtkSlice.actions.inc()),
         pinia: () => pi.inc(),
+        'preact-signals': () => pr.inc(),
+        'alien-signals': () => al.inc(),
+        legend: () => lg.inc(),
+        tanstack: () => ts.inc(),
       }
     },
   },
@@ -323,6 +398,10 @@ const OPS: Record<string, OpSpec> = {
       const m = makeMobx()
       const r = makeRtk()
       const pi = makePinia()
+      const pr = makePreact()
+      const al = makeAlien()
+      const lg = makeLegend()
+      const ts = makeTanstack()
       p.subscribe(() => {
         sink++
       })
@@ -333,6 +412,7 @@ const OPS: Record<string, OpSpec> = {
         sink++
       })
       subscribeRivals(v, n, m, r, pi)
+      subscribePeers(pr, al, lg, ts)
       let i = 0
       return {
         pyreon: () => {
@@ -369,6 +449,28 @@ const OPS: Record<string, OpSpec> = {
           i++
           pi.$patch({ count: i, label: 'y' })
         },
+        'preact-signals': () => {
+          i++
+          preactBatch(() => {
+            pr.count.value = i
+            pr.label.value = 'y'
+          })
+        },
+        'alien-signals': () => {
+          i++
+          startBatch()
+          al.count(i)
+          al.label('y')
+          endBatch()
+        },
+        legend: () => {
+          i++
+          lg.state$.assign({ count: i, label: 'y' })
+        },
+        tanstack: () => {
+          i++
+          ts.store.setState((s) => ({ ...s, count: i, label: 'y' }))
+        },
       }
     },
   },
@@ -382,6 +484,10 @@ const OPS: Record<string, OpSpec> = {
       const m = makeMobx()
       const r = makeRtk()
       const pi = makePinia()
+      const pr = makePreact()
+      const al = makeAlien()
+      const lg = makeLegend()
+      const ts = makeTanstack()
       return {
         pyreon: () => {
           sink += p.store.count()
@@ -406,6 +512,18 @@ const OPS: Record<string, OpSpec> = {
         },
         pinia: () => {
           sink += pi.count
+        },
+        'preact-signals': () => {
+          sink += pr.count.value
+        },
+        'alien-signals': () => {
+          sink += al.count()
+        },
+        legend: () => {
+          sink += lg.state$.count.get()
+        },
+        tanstack: () => {
+          sink += ts.store.state.count
         },
       }
     },
@@ -461,6 +579,18 @@ const OPS: Record<string, OpSpec> = {
         pinia: () => {
           sink += makePinia(ids[next++] as string).count
         },
+        'preact-signals': () => {
+          sink += makePreact().count.value
+        },
+        'alien-signals': () => {
+          sink += makeAlien().count()
+        },
+        legend: () => {
+          sink += makeLegend().state$.count.get()
+        },
+        tanstack: () => {
+          sink += makeTanstack().store.state.count
+        },
       }
     },
   },
@@ -475,6 +605,10 @@ const OPS: Record<string, OpSpec> = {
       const m = makeMobx()
       const r = makeRtk()
       const pi = makePinia()
+      const pr = makePreact()
+      const al = makeAlien()
+      const lg = makeLegend()
+      const ts = makeTanstack()
       return {
         pyreon: () => {
           p.store.inc()
@@ -508,6 +642,22 @@ const OPS: Record<string, OpSpec> = {
           pi.inc()
           sink += pi.count
         },
+        'preact-signals': () => {
+          pr.inc()
+          sink += pr.count.value
+        },
+        'alien-signals': () => {
+          al.inc()
+          sink += al.count()
+        },
+        legend: () => {
+          lg.inc()
+          sink += lg.state$.count.get()
+        },
+        tanstack: () => {
+          ts.inc()
+          sink += ts.store.state.count
+        },
       }
     },
   },
@@ -522,6 +672,10 @@ const OPS: Record<string, OpSpec> = {
       const m = makeMobx()
       const r = makeRtk()
       const pi = makePinia()
+      const pr = makePreact()
+      const al = makeAlien()
+      const lg = makeLegend()
+      const ts = makeTanstack()
       let i = 0
       return {
         pyreon: () => {
@@ -557,6 +711,28 @@ const OPS: Record<string, OpSpec> = {
         pinia: () => {
           i++
           pi.$patch({ count: i, label: 'y' })
+        },
+        'preact-signals': () => {
+          i++
+          preactBatch(() => {
+            pr.count.value = i
+            pr.label.value = 'y'
+          })
+        },
+        'alien-signals': () => {
+          i++
+          startBatch()
+          al.count(i)
+          al.label('y')
+          endBatch()
+        },
+        legend: () => {
+          i++
+          lg.state$.assign({ count: i, label: 'y' })
+        },
+        tanstack: () => {
+          i++
+          ts.store.setState((s) => ({ ...s, count: i, label: 'y' }))
         },
       }
     },
@@ -622,7 +798,21 @@ function assert(cond: boolean, msg: string): void {
   const m = makeMobx()
   const r = makeRtk()
   const pi = makePinia()
-  const reads = () => [v.state.count, n.$s.get().count, m.count, r.getState().count, pi.count]
+  const pr = makePreact()
+  const al = makeAlien()
+  const lg = makeLegend()
+  const ts = makeTanstack()
+  const reads = () => [
+    v.state.count,
+    n.$s.get().count,
+    m.count,
+    r.getState().count,
+    pi.count,
+    pr.count.value,
+    al.count(),
+    lg.state$.count.get(),
+    ts.store.state.count,
+  ]
   assert(
     reads().every((x) => x === 0),
     `rivals read 0 (${reads()})`,
@@ -632,25 +822,57 @@ function assert(cond: boolean, msg: string): void {
   m.inc()
   r.dispatch(rtkSlice.actions.inc())
   pi.inc()
+  pr.inc()
+  al.inc()
+  lg.inc()
+  ts.inc()
   assert(
     reads().every((x) => x === 1),
     `rivals dispatch → 1 (${reads()})`,
   )
-  const before = sink
   subscribeRivals(v, n, m, r, pi)
+  subscribePeers(pr, al, lg, ts)
+  // Taken after subscribing: the two effects run once when created.
+  const before = sink
   v.inc()
   n.inc()
   m.inc()
   r.dispatch(rtkSlice.actions.inc())
   pi.inc()
-  assert(sink - before >= 5, `every rival listener fired synchronously (${sink - before} of 5)`)
+  pr.inc()
+  al.inc()
+  lg.inc()
+  ts.inc()
+  // Seven listeners add 1 each; the two effects add the count they read (2) plus
+  // the label length (1). Fewer than 13 means a listener did not fire in time.
+  assert(sink - before >= 13, `every rival listener fired synchronously (${sink - before} of 13)`)
   v.state.count = 5
   v.state.label = 'y'
   n.$s.set({ count: 5, label: 'y' })
   m.patch(5, 'y')
   r.dispatch(rtkSlice.actions.patch({ count: 5, label: 'y' }))
   pi.$patch({ count: 5, label: 'y' })
-  const labels = [v.state.label, n.$s.get().label, m.label, r.getState().label, pi.label]
+  preactBatch(() => {
+    pr.count.value = 5
+    pr.label.value = 'y'
+  })
+  startBatch()
+  al.count(5)
+  al.label('y')
+  endBatch()
+  lg.state$.assign({ count: 5, label: 'y' })
+  ts.store.setState((s) => ({ ...s, count: 5, label: 'y' }))
+  const labels = [
+    v.state.label,
+    n.$s.get().label,
+    m.label,
+    r.getState().label,
+    pi.label,
+    pr.label.value,
+    al.label(),
+    lg.state$.label.get(),
+    ts.store.state.label,
+  ]
   assert(
     reads().every((x) => x === 5) && labels.every((x) => x === 'y'),
     `rivals patch (${reads()} ${labels})`,
@@ -660,16 +882,6 @@ function assert(cond: boolean, msg: string): void {
 }
 // `BENCH_GATE_ONLY=1` checks correctness without timing (usable on a loaded machine).
 if (process.env.BENCH_GATE_ONLY) process.exit(0)
-
-interface Cell {
-  med: number
-  ci: [number, number]
-}
-interface Row {
-  op: string
-  cells: Record<ImplName, Cell>
-  note?: string
-}
 
 // Fresh child processes per cell; the processes are the bootstrap clusters.
 const CELL_REPEATS = Number(process.env.BENCH_REPEATS ?? 5)
@@ -707,66 +919,24 @@ for (let round = 0; round < CELL_REPEATS; round++) {
   })
 }
 
-const rows: Row[] = []
+const rows: Row<ImplName>[] = []
 for (const op of OP_ORDER) {
   const cells = {} as Record<ImplName, Cell>
   for (const impl of IMPLS) {
     const cl = clusters[op]![impl]
     cells[impl] = { med: medianOf(cl.flat()), ci: clusterBootstrapCI95(cl, { resamples: 1500 }) }
   }
-  const row: Row = { op, cells }
+  const row: Row<ImplName> = { op, cells }
   const note = OPS[op]?.note
   if (note !== undefined) row.note = note
   rows.push(row)
 }
 
-console.log(benchRuntimeBanner())
-console.log(
-  `=== @pyreon/store vs ${IMPLS.slice(1).join(' / ')} (${process.platform}/${process.arch}, NODE_ENV=production, per-(op×impl) isolated processes, median ns/op, 🤝 = CI95 overlap with Pyreon) ===\n`,
-)
-const pad = (s: string, n: number) => s.padEnd(n)
-const padL = (s: string, n: number) => s.padStart(n)
-console.log(`${pad('op', 32)} ${IMPLS.map((i) => padL(i, 15)).join('')}`)
-console.log('─'.repeat(32 + 15 * IMPLS.length + 1))
-for (const r of rows) {
-  const p = r.cells.pyreon
-  // Each rival cell: its median and its ratio to Pyreon (>1 ⇒ Pyreon faster),
-  // marked 🤝 when its CI95 overlaps Pyreon's.
-  const cell = (name: ImplName) => {
-    const c = r.cells[name]
-    if (name === 'pyreon') return padL(c.med.toFixed(0), 15)
-    const ratio = c.med / p.med
-    return padL(`${c.med.toFixed(0)} ${overlaps(p.ci, c.ci) ? '🤝' : ''}${ratio.toFixed(2)}x`, 15)
-  }
-  console.log(`${pad(r.op, 32)} ${IMPLS.map(cell).join('')}`)
-  if (r.note) console.log(`  └ ${r.note}`)
-}
-
-// Summary: the rows with a subscriber first (see ROW ORDER in the header), each
-// against the fastest rival, with the verdict the CIs allow.
-console.log(
-  '\nsummary — realistic rows first (a UI store always has a subscriber); diagnostics after',
-)
-for (const r of rows) {
-  const p = r.cells.pyreon
-  let best: ImplName = IMPLS[1]
-  for (const impl of IMPLS) {
-    if (impl !== 'pyreon' && r.cells[impl].med < r.cells[best].med) best = impl
-  }
-  const b = r.cells[best]
-  const verdict =
-    CELL_REPEATS < 3
-      ? 'no verdict (<3 processes)'
-      : overlaps(p.ci, b.ci)
-        ? 'tie'
-        : b.med > p.med
-          ? 'win'
-          : 'loss'
-  const tag = r.op.includes('no subscriber') ? ' (diagnostic)' : ''
-  console.log(
-    `  ${(r.op + tag).padEnd(46)} Pyreon ${p.med.toFixed(1)} vs ${best} ${b.med.toFixed(1)} ns · ratio ${(b.med / p.med).toFixed(2)}× · ${verdict}`,
-  )
-}
-console.log(
-  `\n(ratio = competitor ÷ Pyreon; >1 ⇒ Pyreon faster; 🤝 = CI95 overlap with Pyreon (a tie). ${MEASURE_RUNS} small windows × ${CELL_REPEATS} fresh processes per (op × impl), library order rotated; cluster-bootstrap CI95 over processes${CELL_REPEATS < 3 ? '; <3 processes: the CI cannot carry process variance' : ''}. One run is first-pass. ns machine-dependent — the ratio is the portable signal. sink ${sink})`,
-)
+printReport({
+  banner: benchRuntimeBanner(),
+  impls: IMPLS,
+  rows,
+  processes: CELL_REPEATS,
+  windows: MEASURE_RUNS,
+  sink,
+})
