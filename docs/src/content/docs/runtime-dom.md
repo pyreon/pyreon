@@ -1527,23 +1527,22 @@ The description above is for `h()`/component-produced elements. When the compile
 
 ## Custom Elements
 
-When a DOM element tag contains a hyphen (e.g., `my-component`, `sl-button`), Pyreon treats it as a custom element and sets props as **properties** rather than attributes:
+When a DOM element tag contains a hyphen (e.g., `my-component`, `sl-button`), Pyreon treats it as a custom element. Each prop goes where the element can read it:
+
+- **A property** when the element has one (`key in el`, so a declared setter receives numbers and strings too) or when the value is an object or a function, which an attribute would turn into `"[object Object]"`. `null` on a property sets it to `null`.
+- **An attribute** otherwise, so an element that reads `observedAttributes` sees it and its `attributeChangedCallback` fires. `null`, `undefined` and `false` remove it; `true` sets it empty.
+- **Always an attribute** for a hyphenated name (`data-*`, `aria-*`, `camera-orbit`). The lowercase globals whose property is spelled differently (`tabindex` / `tabIndex`, `contenteditable` / `contentEditable`) are attributes too, since the element has no property of that exact name.
 
 ```tsx
-// Expression values are set as properties on custom elements:
-<my-chart renderer={renderer} points={points()} onSelect={handler} />
-// Equivalent to: el.renderer = renderer; el.points = points() (kept live)
-
-// Regular elements still use attributes:
-<div class="box" data-id="123" />
-// Equivalent to: el.setAttribute("class", "box"); el.setAttribute("data-id", "123");
+// <my-chart> declares `points` and observes the `theme` attribute:
+<my-chart renderer={renderer} points={points()} theme={theme()} camera-orbit={orbit()} />
+// el.renderer = renderer (object); el.points = points() (declared property, kept live)
+// el.setAttribute('theme', …); el.setAttribute('camera-orbit', …)
 ```
 
-This matches the Web Components convention where custom element properties reflect richer types than string attributes.
+The rule is decided at every write. An element that is defined (upgraded) after it was mounted gets attributes until then, and its properties from the next update on; an object written before the upgrade is an own property the element's constructor can pick up, the usual Web Components upgrade pattern.
 
-The rule is the same whether the compiler turns the element into a template or it goes through `h()`. A literal written in the JSX (`label="Total"`, `min={0}`) is part of a compiled template's HTML and arrives as an attribute, as it does in server-rendered HTML; a custom element that reflects its attributes reads it from there. Pass an expression when the element needs the value as a property.
-
-One carve-out: `data-*` and `aria-*` props ALWAYS go through `setAttribute` — even on custom elements. They have attribute semantics by definition; routing `data-name` through the property path would set a JS property (`el['data-name']`) that `getAttribute('data-name')` / `dataset` / CSS attribute selectors can't see.
+The rule is the same whether the compiler turns the element into a template or it goes through `h()`. A literal written in the JSX (`label="Total"`, `min={0}`) is part of a compiled template's HTML and arrives as an attribute, as it does in server-rendered HTML. Pass an expression when the element needs the value as a property.
 
 ## Transition Timeout
 

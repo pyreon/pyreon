@@ -1,39 +1,47 @@
 /**
- * #5216: a custom element's attribute in a compiled template follows the h()
- * path's rule. `h()` sets a rich value on a hyphenated tag as a PROPERTY
- * (`setStaticProp`, so the element's constructor picks it up even before
- * upgrade); the compiled `_setAttr` wrote `String(value)` as an attribute, so
- * the same `<my-el renderer={r} />` handed the web component the object
- * through `h()` and `"[object Object]"` once templated. Both compiler backends
- * emit `_setAttr`, so the rule lives in `applyAttrProp`.
+ * #5216: a custom element gets the same property-or-attribute rule through a
+ * compiled template (`_setAttr` → `applyAttrProp`) as through `h()`
+ * (`setStaticProp`). Both call `setCustomElementProp`: a property when the
+ * element has one (`key in el`) or the value is an object or function; else
+ * the attribute (removed for null/undefined/false), and always the attribute
+ * for a hyphenated name or a lowercase global such as `tabindex`. Decided at
+ * each write, so an element defined after mount is right from its next update.
  *
- * Each case compiles REAL JSX through `transformJSX` (vitest's JSX transform
- * never emits `_tpl`) and mounts the same element through `h()` as the
- * reference.
+ * Each case runs twice: REAL JSX through `transformJSX` (vitest's JSX
+ * transform never emits `_tpl`), and the same tree through `h()`.
  */
-import { transformJSX } from '@pyreon/compiler'
+import { transformJSX, transformJSX_JS } from '@pyreon/compiler'
+import * as core from '@pyreon/core'
 import { h } from '@pyreon/core'
-import { signal } from '@pyreon/reactivity'
 import * as reactivity from '@pyreon/reactivity'
-import { transformSync } from 'esbuild'
+import { signal } from '@pyreon/reactivity'
+import * as server from '@pyreon/runtime-server'
+import { renderToString } from '@pyreon/runtime-server'
 import { query } from '@pyreon/test-utils'
+import { transformSync } from 'esbuild'
 import { afterEach, describe, expect, it } from 'vitest'
 import * as dom from '../index'
 
-const helpers = (mod: Record<string, unknown>) =>
-  Object.fromEntries(Object.entries(mod).filter(([k]) => k.startsWith('_')))
+const IDENT = /^[A-Za-z_$][\w$]*$/
+const RUNTIME: Record<string, unknown> = {}
 
-function compile(source: string, scope: Record<string, unknown>): () => unknown {
-  const { code } = transformJSX(source, 'case.tsx')
+for (const ns of [reactivity, core, server, dom] as Record<string, unknown>[]) {
+  for (const [k, v] of Object.entries(ns)) if (IDENT.test(k)) RUNTIME[k] = v
+}
+
+function load(code: string, scope: Record<string, unknown>): () => unknown {
   const js = transformSync(code.replace(/^import[^\n]*\n/gm, '').replace(/^export\s+/gm, ''), {
     loader: 'jsx',
     jsx: 'transform',
     jsxFactory: 'h',
   }).code
-  const deps = { h, ...helpers(reactivity), ...helpers(dom), ...scope }
+  const deps = { ...RUNTIME, h, ...scope }
 
   return new Function(...Object.keys(deps), `${js}\nreturn App`)(...Object.values(deps)) as () => unknown
 }
+
+const compile = (source: string, scope: Record<string, unknown>) =>
+  load(transformJSX(source, 'case.tsx').code, scope)
 
 const cleanups: Array<() => void> = []
 
@@ -53,41 +61,232 @@ function mountIn(vnode: unknown): HTMLElement {
   return host
 }
 
-type MyEl = HTMLElement & { renderer?: unknown; count?: unknown }
+let seq = 0
+/** A fresh tag per definition: the registry is global to the test file. */
+const tag = (base: string) => `${base}-${++seq}`
 
-describe('a custom element gets the same value compiled as through h()', () => {
-  it('a static object is set as a property, data-* and aria-* stay attributes', () => {
-    const renderer = { draw: () => 'x' }
-    const App = compile(
-      `function App() { return <div><my-el renderer={renderer} data-kind={kind} aria-label={label} /></div> }`,
-      { renderer, kind: 'chart', label: 'Chart' },
-    )
-    const compiled = query<MyEl>(mountIn(h(App as never, null)), 'my-el')
-    const reference = query<MyEl>(
-      mountIn(h('div', null, h('my-el', { renderer, 'data-kind': 'chart', 'aria-label': 'Chart' }))),
-      'my-el',
-    )
+type Rec = Record<string, unknown>
 
-    expect(reference.renderer).toBe(renderer)
-    expect(compiled.renderer).toBe(renderer)
-    expect(compiled.hasAttribute('renderer')).toBe(reference.hasAttribute('renderer'))
-    expect(compiled.getAttribute('data-kind')).toBe('chart')
-    expect(compiled.getAttribute('aria-label')).toBe('Chart')
+/** Reads only `observedAttributes`; declares no properties. */
+function defineAttrOnly(name: string, observed: string[]): string[] {
+  const changes: string[] = []
+  customElements.define(
+    name,
+    class extends HTMLElement {
+      static observedAttributes = observed
+
+      attributeChangedCallback(attr: string, _old: string | null, next: string | null) {
+        changes.push(`${attr}=${next}`)
+      }
+    },
+  )
+
+  return changes
+}
+
+/** Declares properties only (setters record what they get). */
+function definePropOnly(name: string, props: string[]): unknown[][] {
+  const writes: unknown[][] = []
+  class PropOnly extends HTMLElement {}
+  for (const p of props) {
+    let v: unknown
+    Object.defineProperty(PropOnly.prototype, p, {
+      get: () => v,
+      set(next: unknown) {
+        v = next
+        writes.push([p, next])
+      },
+      configurable: true,
+    })
+  }
+  customElements.define(name, PropOnly)
+
+  return writes
+}
+
+/** Mount the same tree compiled and through h(); returns [compiled, h()] elements. */
+function both(t: string, source: string, scope: Record<string, unknown>, ref: () => unknown): [Rec & HTMLElement, Rec & HTMLElement] {
+  const App = compile(source, scope)
+  const compiled = query<Rec & HTMLElement>(mountIn(h(App as never, null)), t)
+  const reference = query<Rec & HTMLElement>(mountIn(ref()), t)
+
+  return [compiled, reference]
+}
+
+describe('a custom element gets the same property-or-attribute rule compiled and through h() (#5216)', () => {
+  it('an attribute-only element gets attributes and attributeChangedCallback, on every change', () => {
+    const t = tag('attr-only')
+    const changes = defineAttrOnly(t, ['count', 'camera-orbit', 'tabindex'])
+    const n = signal(1)
+    const l = signal('a')
+    const els = both(
+      t,
+      `function App() { return <section><${t} count={n()} camera-orbit={l()} tabindex={n()} /></section> }`,
+      { n, l },
+      () => h('section', null, h(t, { count: () => n(), 'camera-orbit': () => l(), tabindex: () => n() })),
+    )
+    for (const el of els) {
+      expect(el.getAttribute('count')).toBe('1')
+      expect(el.getAttribute('camera-orbit')).toBe('a')
+      expect(el.getAttribute('tabindex')).toBe('1')
+      expect(Object.hasOwn(el, 'count')).toBe(false)
+    }
+    changes.length = 0
+    n.set(2)
+    l.set('b')
+    for (const el of els) {
+      expect(el.getAttribute('count')).toBe('2')
+      expect(el.getAttribute('camera-orbit')).toBe('b')
+      expect(el.tabIndex).toBe(2)
+    }
+    expect(changes.filter((c) => c === 'count=2').length).toBe(2)
+    expect(changes.filter((c) => c === 'camera-orbit=b').length).toBe(2)
   })
 
-  it('a reactive value is set as a property on every change', () => {
+  it('a property-only element gets properties, primitives included', () => {
+    const t = tag('prop-only')
+    const writes = definePropOnly(t, ['renderer', 'size'])
+    const renderer = { draw: () => 'x' }
     const n = signal(1)
-    const App = compile(`function App() { return <div><my-el count={n()} /></div> }`, { n })
-    const el = query<MyEl>(mountIn(h(App as never, null)), 'my-el')
-    expect(el.count).toBe(1)
+    const els = both(
+      t,
+      `function App() { return <div><${t} renderer={renderer} size={n()} /></div> }`,
+      { renderer, n },
+      () => h('div', null, h(t, { renderer, size: () => n() })),
+    )
+    n.set(3)
+    for (const el of els) {
+      expect(el.renderer).toBe(renderer)
+      expect(el.size).toBe(3)
+      expect(el.hasAttribute('renderer')).toBe(false)
+      expect(el.hasAttribute('size')).toBe(false)
+    }
+    expect(writes.filter(([p, v]) => p === 'size' && v === 3).length).toBe(2)
+  })
+
+  it('an element with both: the declared property and the observed attribute', () => {
+    const t = tag('both-el')
+    const changes = defineAttrOnly(t, ['label'])
+    Object.defineProperty(customElements.get(t)!.prototype, 'items', {
+      get(this: Rec) {
+        return this._items
+      },
+      set(this: Rec, v: unknown) {
+        this._items = v
+      },
+      configurable: true,
+    })
+    const items = ['a', 'b']
+    const els = both(
+      t,
+      `function App() { return <div><${t} label={label} items={items} /></div> }`,
+      { label: 'Fruit', items },
+      () => h('div', null, h(t, { label: 'Fruit', items })),
+    )
+    for (const el of els) {
+      expect(el.getAttribute('label')).toBe('Fruit')
+      expect(el.items).toBe(items)
+      expect(el.hasAttribute('items')).toBe(false)
+    }
+    expect(changes).toEqual(['label=Fruit', 'label=Fruit'])
+  })
+
+  it('an object value is a property even without a declared one; null afterwards clears it', () => {
+    const t = tag('attr-only')
+    defineAttrOnly(t, ['count'])
+    const config = signal<object | null>({ zoom: 2 })
+    const first = config()
+    const els = both(
+      t,
+      `function App() { return <div><${t} config={config()} /></div> }`,
+      { config },
+      () => h('div', null, h(t, { config: () => config() })),
+    )
+    for (const el of els) {
+      expect(el.config).toBe(first)
+      expect(el.hasAttribute('config')).toBe(false)
+    }
+    config.set(null)
+    for (const el of els) {
+      expect(el.config).toBe(null)
+      expect(el.hasAttribute('config')).toBe(false)
+    }
+  })
+
+  it('a primitive on an attribute-only element: false and null remove the attribute', () => {
+    const t = tag('attr-only')
+    defineAttrOnly(t, ['open'])
+    const v = signal<string | boolean | null>('yes')
+    const els = both(
+      t,
+      `function App() { return <div><${t} open={v()} /></div> }`,
+      { v },
+      () => h('div', null, h(t, { open: () => v() })),
+    )
+    for (const el of els) expect(el.getAttribute('open')).toBe('yes')
+    v.set(false)
+    for (const el of els) expect(el.hasAttribute('open')).toBe(false)
+    v.set(true)
+    for (const el of els) expect(el.getAttribute('open')).toBe('')
+    v.set(null)
+    for (const el of els) expect(el.hasAttribute('open')).toBe(false)
+  })
+
+  it('an element defined after mount: attributes until then, its properties from the next update', () => {
+    const t = tag('late-el')
+    const n = signal(1)
+    const els = both(
+      t,
+      `function App() { return <div><${t} count={n()} /></div> }`,
+      { n },
+      () => h('div', null, h(t, { count: () => n() })),
+    )
+    for (const el of els) {
+      expect(el.getAttribute('count')).toBe('1')
+      expect(Object.hasOwn(el, 'count')).toBe(false)
+    }
+    const writes = definePropOnly(t, ['count'])
     n.set(2)
-    expect(el.count).toBe(2)
-    expect(el.hasAttribute('count')).toBe(false)
+    for (const el of els) {
+      expect(el.count).toBe(2)
+      expect(el.getAttribute('count')).toBe('1')
+    }
+    expect(writes).toEqual([
+      ['count', 2],
+      ['count', 2],
+    ])
   })
 
   it('an ordinary element keeps the attribute', () => {
     const App = compile(`function App() { return <div><span title={t} /></div> }`, { t: 'hi' })
-    const span = query(mountIn(h(App as never, null)), 'span')
-    expect(span.getAttribute('title')).toBe('hi')
+    expect(query(mountIn(h(App as never, null)), 'span').getAttribute('title')).toBe('hi')
+  })
+})
+
+describe('server-rendered then hydrated, a custom element keeps its attributes on update (#5216)', () => {
+  it('count and tabindex stay attributes; tabIndex follows', async () => {
+    const t = tag('attr-only')
+    const changes = defineAttrOnly(t, ['count'])
+    const n = signal(1)
+    const source = `function App() { return <section><${t} count={n()} tabindex={n()} /></section> }`
+    const ssrApp = load(transformJSX_JS(source, 'ssr.tsx', { ssr: true }).code, { n })
+    const html = await renderToString(h(ssrApp as never, null) as never)
+    const host = document.createElement('div')
+    host.innerHTML = html
+    document.body.appendChild(host)
+    const el = query<Rec & HTMLElement>(host, t)
+    expect(el.getAttribute('count')).toBe('1')
+    const clientApp = load(transformJSX_JS(source, 'client.tsx').code, { n })
+    const dispose = dom.hydrateRoot(host, h(clientApp as never, null))
+    cleanups.push(() => {
+      dispose()
+      host.remove()
+    })
+    expect(query(host, t)).toBe(el)
+    n.set(5)
+    expect(el.getAttribute('count')).toBe('5')
+    expect(el.getAttribute('tabindex')).toBe('5')
+    expect(el.tabIndex).toBe(5)
+    expect(changes).toContain('count=5')
   })
 })

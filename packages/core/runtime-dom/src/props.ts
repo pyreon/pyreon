@@ -939,18 +939,10 @@ export function applyAttrProp(el: Element, key: string, value: unknown): void {
   // past it. A blocked write leaves the attribute untouched (the last SAFE
   // value stays), mirroring `setStaticProp`'s early return.
   if (isBlockedUrl(el, key, value)) return
-  // A custom element gets the h() path's rule (`setStaticProp`): a rich value
-  // (an object, a function's result) is set as a PROPERTY, which its
-  // constructor picks up even before upgrade; `data-*` / `aria-*` stay
-  // attributes. Without this the same `<my-el renderer={r} />` passed the
-  // object itself through `h()` but `String(r)` once the compiler templated
-  // it (#5216). Both compiler backends emit `_setAttr`, so the rule lives here.
-  if (
-    el.localName.includes('-') &&
-    el.namespaceURI === XHTML_NS &&
-    !key.startsWith('data-') &&
-    !key.startsWith('aria-')
-  ) {
+  // A custom element takes the h() path's writer whole (`setStaticProp`), so
+  // its property-or-attribute rule (`setCustomElementProp`, #5216) and its
+  // attribute writes are one implementation for both paths.
+  if (el.localName.includes('-')) {
     setStaticProp(el, key, value)
     return
   }
@@ -1240,6 +1232,8 @@ function setStaticProp(el: Element, key: string, value: unknown): void {
     return
   }
 
+  if (setCustomElementProp(el, key, value)) return
+
   // Input checkedness and mixed state must bypass boolean-presence and
   // nullish attribute handling. Keep their namespace check and live-property
   // assignment together, including the checked/defaultChecked reset contract.
@@ -1385,14 +1379,39 @@ function setStaticProp(el: Element, key: string, value: unknown): void {
     }
   }
 
-  // Custom elements: set as property (element may not be upgraded yet,
-  // so `key in el` missed it). Properties set before upgrade are picked
-  // up when the element's constructor runs.
-  const tag = el.tagName
-  if (tag.includes('-')) {
+  el.setAttribute(key, String(value))
+}
+
+/**
+ * Where a prop goes on a CUSTOM element (an XHTML element with a hyphenated
+ * tag), for the h() path (`setStaticProp`) and the compiled path
+ * (`applyAttrProp`) alike (#5216). A property when the element has one
+ * (`key in el`) or the value is an object or function (`Object(value) ===
+ * value`), which an attribute would stringify. Everything else is left to the
+ * caller's attribute writes (set, or removed for null/undefined/false), so an
+ * element that reads `observedAttributes` sees it: a hyphenated name
+ * (`data-*`, `aria-*`, `camera-orbit`) always, and a primitive for a name the
+ * element has no property for, which includes the lowercase globals whose
+ * property is spelled differently (`tabindex` / `tabIndex`). Decided at EACH
+ * write, so an element defined after mount gets properties from its next
+ * update on; an object set before upgrade is an own property its constructor
+ * can pick up. Returns whether it wrote.
+ */
+function setCustomElementProp(el: Element, key: string, value: unknown): boolean {
+  if (
+    !el.localName.includes('-') ||
+    el.namespaceURI !== XHTML_NS ||
+    key.includes('-') ||
+    (!(key in el) && Object(value) !== value)
+  ) {
+    return false
+  }
+  try {
     ;(el as unknown as Record<string, unknown>)[key] = value
-    return
+  } catch {
+    // A getter-only accessor: the attribute, as `setStaticProp`'s `key in el` branch does.
+    return false
   }
 
-  el.setAttribute(key, String(value))
+  return true
 }

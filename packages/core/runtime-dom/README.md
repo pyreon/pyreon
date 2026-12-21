@@ -4,7 +4,7 @@
 
 Surgical signal-to-DOM renderer — no virtual DOM, no diff.
 
-Mounts VNode trees and compiler-emitted `_tpl()` cloneNode templates directly into the DOM; per-node `_bind()` calls produce surgical signal-to-DOM updates without VDOM diffing. Reactive text uses `TextNode.data` (not `.textContent`) for minimal mutation; SVG / MathML namespaces are auto-detected (67 tags); custom elements receive props as properties. Ships CSS-transition support (`<Transition>` / `<TransitionGroup>`) and component caching (`<KeepAlive>`) — each also available as a subpath export so apps that don't use animations or caching can tree-shake them out.
+Mounts VNode trees and compiler-emitted `_tpl()` cloneNode templates directly into the DOM; per-node `_bind()` calls produce surgical signal-to-DOM updates without VDOM diffing. Reactive text uses `TextNode.data` (not `.textContent`) for minimal mutation; SVG / MathML namespaces are auto-detected (67 tags); custom elements receive a property when they have one or the value is an object, else an attribute. Ships CSS-transition support (`<Transition>` / `<TransitionGroup>`) and component caching (`<KeepAlive>`) — each also available as a subpath export so apps that don't use animations or caching can tree-shake them out.
 
 ## Install
 
@@ -89,7 +89,7 @@ Used by `innerHTML` / `dangerouslySetInnerHTML` paths. Default sanitizer is a co
 
 - **SVG / MathML** tags (67 detected) are auto-created via `createElementNS` with the correct namespace URI.
 - **SVG attribute application** ALWAYS uses `setAttribute()` (never property assignment) — many SVG properties (`SVGRectElement.x`, `SVGMarkerElement.refX`, etc.) are read-only `SVGAnimatedLength` getters and would crash on property write.
-- **Custom elements** (tag name with hyphen) receive props as properties, not attributes — matches React/Vue/Solid convention.
+- **Custom elements** (tag name with hyphen) receive a prop as a property when the element has one (`key in el`) or the value is an object or function, and as an attribute otherwise (so `observedAttributes` sees it). Hyphenated names are always attributes, and so is `tabindex` (the property is `tabIndex`). The rule is decided at each write, the same for compiled templates and `h()`.
 
 ## Templates
 

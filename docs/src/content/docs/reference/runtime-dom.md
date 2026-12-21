@@ -5,7 +5,7 @@ description: "DOM renderer, mount, hydrateRoot, Transition, TransitionGroup, Kee
 
 > **Generated** from `runtime-dom`'s `src/manifest.ts` — the same source that powers `llms.txt` and MCP `get_api`. Do not edit this page by hand; edit the manifest. For the conceptual guide, see [runtime-dom](/docs/runtime-dom).
 
-Surgical signal-to-DOM renderer with zero virtual DOM overhead. The compiler emits `_tpl()` (cloneNode-based template instantiation) + `_bind()` (per-node reactive bindings) calls that mount directly to the DOM without VNode diffing. Reactive text uses `TextNode.data` assignment (not `.textContent`) for minimal DOM mutation. Supports SVG/MathML namespace auto-detection (67 tags), custom elements (props as properties), CSS transitions via `<Transition>` / `<TransitionGroup>`, and component caching via `<KeepAlive>`. Dev-mode warnings use the bundler-agnostic bare `process.env.NODE_ENV` production gate (auto-replaced by every modern bundler) so they tree-shake to zero bytes in production Vite builds.
+Surgical signal-to-DOM renderer with zero virtual DOM overhead. The compiler emits `_tpl()` (cloneNode-based template instantiation) + `_bind()` (per-node reactive bindings) calls that mount directly to the DOM without VNode diffing. Reactive text uses `TextNode.data` assignment (not `.textContent`) for minimal DOM mutation. Supports SVG/MathML namespace auto-detection (67 tags), custom elements (a property when the element has one or the value is an object, else an attribute), CSS transitions via `<Transition>` / `<TransitionGroup>`, and component caching via `<KeepAlive>`. Dev-mode warnings use the bundler-agnostic bare `process.env.NODE_ENV` production gate (auto-replaced by every modern bundler) so they tree-shake to zero bytes in production Vite builds.
 
 ## Multiplatform
 
@@ -24,7 +24,7 @@ See [Multiplatform](/docs/multiplatform) for the capability matrix and [Multipla
 - KeepAlive — cache and restore component state across mount/unmount cycles
 - _tpl() + _bind() — compiler-driven template instantiation with zero VNode overhead
 - SVG/MathML — 67 tags auto-detected, correct namespace URI, setAttribute-only
-- Custom elements — props set as properties on hyphenated tag names
+- Custom elements — a property when the element has one or the value is an object or function, else an attribute its observedAttributes sees
 - Event delegation — synthetic event system for performance
 - Dev-mode warnings — container validation, output validation, duplicate keys, text-binding coercion ("[object Object]" / function-source), reactive-prop-call setup diagnosis
 
@@ -399,7 +399,7 @@ window.__PYREON_DEVTOOLS__.reactive.getGraph()  // { nodes, edges }
 
 > **SVG/MathML uses setAttribute only:** SVG and MathML elements ALWAYS use `setAttribute()` for prop forwarding, never property assignment. Many SVG properties (`markerWidth`, `refX`, etc.) are read-only `SVGAnimatedLength` getters — `el[key] = value` crashes. Detected by `el.namespaceURI !== "http://www.w3.org/1999/xhtml"`.
 
-> **Custom elements use property assignment:** Elements with a hyphen in their tag name (custom elements) get props set as JS properties, not HTML attributes. This matches the web components spec — attributes are strings, properties can be any type.
+> **Custom elements: property or attribute:** On a hyphenated tag (a custom element), a prop is a JS property when the element has one (`key in el`) or the value is an object or function; otherwise it is an attribute (removed for null/undefined/false), so an element that reads `observedAttributes` sees it. Hyphenated names (`data-*`, `aria-*`, `camera-orbit`) are always attributes, and so is `tabindex` (the property is `tabIndex`). Decided at each write, the same on the compiled and h() paths, so an element defined after mount gets its properties from the next update.
 
 > **Transition 5s safety timeout:** If `transitionend` or `animationend` never fires (missing CSS, display&#58;none, zero-duration), the transition completes automatically after 5 seconds to prevent stuck UI.
 

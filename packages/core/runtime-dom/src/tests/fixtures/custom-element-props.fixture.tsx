@@ -1,0 +1,30 @@
+// @ts-nocheck — custom-element tags are not in the JSX intrinsic element types.
+/**
+ * Compiled by the REAL Pyreon transform (see `../compiled-fixtures-plugin.ts`) for
+ * `custom-element-props.browser.test.tsx` (#5216).
+ */
+import type { Signal } from '@pyreon/reactivity'
+
+export function AttrOnly(props: { n: Signal<number>; l: Signal<string> }) {
+  return (
+    <section>
+      <ce-attr-only count={props.n()} camera-orbit={props.l()} tabindex={props.n()} />
+    </section>
+  )
+}
+
+export function PropOnly(props: { renderer: object; config: Signal<object | null> }) {
+  return (
+    <div>
+      <ce-prop-only renderer={props.renderer} config={props.config()} />
+    </div>
+  )
+}
+
+export function Late(props: { n: Signal<number> }) {
+  return (
+    <div>
+      <ce-late count={props.n()} />
+    </div>
+  )
+}
