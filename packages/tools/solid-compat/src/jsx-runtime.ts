@@ -117,10 +117,15 @@ interface ChildInstance {
   ctx: RenderContext
   version: ReturnType<typeof signal<number>>
   updateScheduled: boolean
+  /** The component this slot was created for; another component never reuses it. */
+  type: Function
+  /** The JSX key it was created with; a different key never reuses it. */
+  key: string | number | null
 }
 
 // Internal prop keys for passing parent context info to child wrappers
 const _CHILD_INSTANCE = Symbol.for('pyreon.childInstance')
+
 const noop = () => {
   /* noop */
 }
@@ -233,13 +238,16 @@ function wrapCompatComponent(solidComponent: Function): ComponentFn {
   }
 
   _wrapperCache.set(solidComponent, wrapped)
+
   return wrapped
 }
 
 // ─── Child instance lookup ───────────────────────────────────────────────────
 
-function createChildInstance(): ChildInstance {
+function createChildInstance(type: Function, key: string | number | null): ChildInstance {
   return {
+    type,
+    key,
     ctx: {
       hooks: [],
       scheduleRerender: noop,
@@ -255,18 +263,25 @@ function createChildInstance(): ChildInstance {
 
 /**
  * During a parent component render, get or create the child instance at the
- * current hook index. Returns undefined when called outside a component render.
+ * parent's current hook index.
+ *
+ * A slot is reused only by the same component with the same key. Slots are
+ * matched by position, so `cond() ? jsx(B, {}) : jsx(A, {})` puts B where A
+ * was; reusing A's instance would hand B A's hooks (its state). A mismatch
+ * creates a fresh instance instead, and the old one is left to its own mount's
+ * teardown, which unmounts it for real.
  */
-function resolveChildInstance(): ChildInstance | undefined {
-  const parentCtx = _currentCtx
-  if (!parentCtx) return undefined
-
+function resolveChildInstance(
+  parentCtx: RenderContext,
+  type: Function,
+  key: string | number | null,
+): ChildInstance {
   const idx = _hookIndex++
-  if (idx < parentCtx.hooks.length) {
-    return parentCtx.hooks[idx] as ChildInstance
-  }
-  const instance = createChildInstance()
+  const existing = parentCtx.hooks[idx] as ChildInstance | null | undefined
+  if (existing != null && existing.type === type && existing.key === key) return existing
+  const instance = createChildInstance(type, key)
   parentCtx.hooks[idx] = instance
+
   return instance
 }
 
@@ -317,9 +332,13 @@ export function jsx(
     const componentProps =
       children !== undefined ? { ...propsWithKey, children } : { ...propsWithKey }
 
-    const childInstance = resolveChildInstance()
-    if (childInstance) {
-      ;(componentProps as Record<symbol, unknown>)[_CHILD_INSTANCE] = childInstance
+    const parentCtx = _currentCtx
+    if (parentCtx) {
+      ;(componentProps as Record<symbol, unknown>)[_CHILD_INSTANCE] = resolveChildInstance(
+        parentCtx,
+        type,
+        key ?? null,
+      )
     }
 
     return h(wrapped, componentProps)

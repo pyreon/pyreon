@@ -109,6 +109,17 @@ wrapper's teardown-and-rebuild re-render model — a proper fix (running
 cleanup only on true unmount of a preserved child) is tracked.
 :::
 
+## Known limitation: a parent re-render mounts its children again
+
+When a component re-renders, the compat layer mounts its child components again instead of updating them in place. `@pyreon/svelte-compat` keeps the child's hook state (an `onMount` that already ran, a cached store subscription) by position: a child rendered at the same place, by the same component and with the same key, gets its previous state back (a different component or key starts fresh). Its DOM is still rebuilt, though: the rebuild runs its `onDestroy` (and a cleanup returned from `onMount`) although the child lives on, and `onMount` does not run again, so an element captured in `onMount` is left detached. Svelte keeps the child and its DOM. Tracked in [#5256](https://github.com/pyreon/pyreon/issues/5256).
+
+What works today:
+
+- Keep state that must survive in a store, or in a signal created outside the component, and read it from the child.
+- Drive the update through signals so the parent does not re-render: read a `@pyreon/reactivity` signal in a function child, `{() => count()}`, and only that part of the DOM updates.
+
+Real reconciliation, which updates children in place, is planned.
+
 ## Installation
 
 :::code-group
