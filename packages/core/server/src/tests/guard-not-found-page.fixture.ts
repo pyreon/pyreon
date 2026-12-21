@@ -20,21 +20,25 @@ const layout =
     ran.push(name)
     return h('div', { id: name }, h(RouterView, null))
   }
+
 const page =
   (name: string): ComponentFn =>
   () => {
     ran.push(name)
     return h('p', { id: name }, name)
   }
+
 const notFoundPage =
   (name: string): ComponentFn =>
   () => h('div', { id: name }, h('input', { id: `${name}-q` }), h('p', null, 'not found'))
 
 /** Denies everywhere, or only in the browser (the server rendered the real page). */
 let browserOnly = false
+
 export function denyOnlyInBrowser(on: boolean): void {
   browserOnly = on
 }
+
 const deny = (): true => (browserOnly && isServer ? true : notFound())
 
 /**

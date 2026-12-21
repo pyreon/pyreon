@@ -234,7 +234,9 @@ export function startClient(options: StartClientOptions): () => void {
   const app = h(RouterProvider, { router }, h(App, null))
 
   // Mount fresh when the container has no server markup.
-  if (el.childNodes.length === 0) return mount(app, el as HTMLElement)
+  if (el.childNodes.length === 0) {
+    return mount(app, el as HTMLElement)
+  }
 
   // A server-rendered app: a client guard's `notFound()` loads the URL as a
   // document so the server renders its not-found page (#5114). Set before
