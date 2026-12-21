@@ -76,7 +76,14 @@ const WEIGHTS: Record<BatchProfile, Record<string, number>> = {
   },
   e2e: {
     core: 98,
-    docs: 137,
+    // The docs suite as three Playwright shards (scripts/e2e-affected.ts).
+    // Measured whole on job 157154307800 (2026-12-21): site build 102 s, 549
+    // tests 766 s on 2 workers; `Check Site Route Budgets` after it, median
+    // 174 s (PR runs 2026-12-19..21). Per shard: the build plus a third of
+    // the tests; docs-1 also carries the budgets step. Re-measure per shard.
+    'docs-1': 529,
+    'docs-2': 357,
+    'docs-3': 357,
     'ui-regression': 29,
     islands: 12,
     'collab-board': 16,

@@ -4,7 +4,7 @@ name: Size Ceiling Status
 # take an entry over its ceiling with every pull request green. Main's push run
 # is where that shows: the size steps run against the ceilings and go red
 # (three in the `Build` job, and `Check Site Route Budgets` in the e2e cell
-# that runs the docs suite). Nobody watches main's Actions tab, so this
+# that runs the docs-1 shard of the docs suite). Nobody watches main's Actions tab, so this
 # workflow keeps ONE sticky issue in step with those steps: a red size step
 # creates the issue or comments on it, and the next run where all four pass
 # closes it.
@@ -66,7 +66,7 @@ jobs:
               name,
               conclusion: (build.steps ?? []).find((s) => s.name === name)?.conclusion ?? 'missing',
             }))
-            // The site step runs in the one e2e cell that ran the docs suite;
+            // The site step runs in the one e2e cell that ran the docs-1 shard;
             // every other cell skips it. No cell with a verdict reads as
             // `missing`, which is no verdict: it cannot close an open issue.
             const siteName = 'Check Site Route Budgets'
