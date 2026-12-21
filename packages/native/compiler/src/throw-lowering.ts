@@ -19,6 +19,34 @@
 import { syncThrowingPluginExpr } from './registry-lookup'
 import type { ExprIR, StatementIR, TypeIR } from './types'
 
+/** Every expression a statement owns directly (not those inside nested bodies). */
+export function statementExprs(s: StatementIR): ExprIR[] {
+  switch (s.kind) {
+    case 'let':
+      return [s.expr]
+    case 'assign':
+      return [s.target, s.value]
+    case 'return':
+      return s.expr ? [s.expr] : []
+    case 'expr':
+      return [s.expr]
+    case 'if':
+    case 'while':
+    case 'do-while':
+      return [s.cond]
+    case 'for-of':
+      return [s.iterable]
+    case 'for-range':
+      return s.step ? [s.from, s.to, s.step] : [s.from, s.to]
+    case 'switch':
+      return [s.discriminant, ...s.cases.flatMap((c) => c.tests)]
+    case 'throw':
+      return s.message ? [s.message] : []
+    default:
+      return []
+  }
+}
+
 /** Every nested statement list of `s` — the one place that knows which statement kinds own a body. */
 export function childStatementLists(s: StatementIR): StatementIR[][] {
   switch (s.kind) {

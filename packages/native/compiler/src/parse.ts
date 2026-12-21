@@ -76,6 +76,7 @@ import {
   returnedLiteralType,
   inferType,
   moduleConstType,
+  widenFloatLocals,
   type InferenceCtx,
 } from './infer-type'
 import { canonicalizeHookBindings } from './hook-binding'
@@ -800,6 +801,16 @@ function parsePyreonClassic(
   const defaultCtx = buildInferenceCtx([], structs, [], undefined, helperReturnSeed, moduleConsts)
   // Before return inference: a parameter a caller feeds a Double must be Double, and the return re-infers over it.
   refineParamFloatsFromCallSites(ctx.helperFns, components, defaultCtx, componentCtx)
+  // A file-scope function's locals are widened here, with its parameters in scope. The emitters run the same pass
+  // over a component's functions; a top-level one reached neither, so `let a = 0; a += 0.5` in it stayed an Int.
+  const widenHelperLocals = (): void => {
+    for (const fn of ctx.helperFns) {
+      const locals = new Map(defaultCtx.locals)
+      for (const p of fn.params) locals.set(p.name, p.type)
+      widenFloatLocals(fn.body, { ...defaultCtx, locals })
+    }
+  }
+  widenHelperLocals()
   refineFunctionDefaults(ctx.helperFns, defaultCtx)
   refinePluginItemMembers(moduleItems, structs, helperReturnSeed, moduleConsts)
   for (const component of components) {
@@ -860,6 +871,11 @@ function parsePyreonClassic(
       }),
     )
   }
+  refineHelperReturns(ctx.helperFns, structs, ctx.warnings, moduleConsts)
+  for (const helper of ctx.helperFns) helperReturnSeed.set(helper.name, helper.returnType)
+  // Once more with every helper's return known: `acc += half(x)` is a fraction only when `half` is typed, and a
+  // helper returning that local is a Double in turn. Both passes only ever add a Double, so the second round settles.
+  widenHelperLocals()
   refineHelperReturns(ctx.helperFns, structs, ctx.warnings, moduleConsts)
   for (const helper of ctx.helperFns) helperReturnSeed.set(helper.name, helper.returnType)
   checkGuardReturns(components, ctx.helperFns, guardsToCheck, ctx.warnings, buildInferenceCtx([], structs, [], undefined, helperReturnSeed, moduleConsts))

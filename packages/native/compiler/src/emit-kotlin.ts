@@ -173,6 +173,8 @@ import {
   unwrapOptionalType,
   isInlineObjectAnnotation,
   registerComponentFnReturns,
+  hasFractionalStep,
+  rangeTestOperator,
   widenFloatLocals,
   rootedAtExtDecl,
   widenFloatSignals,
@@ -744,6 +746,30 @@ function asFloatLiteral(v: ExprIR, t: TypeIR | undefined): ExprIR {
 }
 
 /** Whether `e` is provably a Double, provably an integer, or neither — the Kotlin twin of the Swift `numericFloatness`. */
+/**
+ * A count-loop whose step is a fraction (`x += 0.25`): the counter is a Double, and no `LongRange` takes a Double
+ * step. The sequence adds the step each turn, as the web does (see the Swift twin for why that is not `from + i * step`).
+ */
+function emitKotlinFractionalRange(
+  s: Extract<StatementIR, { kind: 'for-range' }>,
+  indent: number,
+  ctx: Parameters<typeof emitKotlinStmtLines>[2],
+): string {
+  const pad = ' '.repeat(indent)
+  const asDouble = (e: ExprIR): string => kotlinAsDouble(e, emitKotlinExpr(e, indent))
+  const step = emitKotlinExpr(s.step as ExprIR, indent)
+  const test = rangeTestOperator(s)
+  const hadItem = _kotlinExprInferCtx.locals.has(s.item)
+  const prevItem = _kotlinExprInferCtx.locals.get(s.item)
+  _kotlinExprInferCtx.locals.set(s.item, { kind: 'number', float: true })
+  const lines = emitKotlinStmtLines(s.body, indent + 2, ctx).join('\n')
+  if (hadItem) _kotlinExprInferCtx.locals.set(s.item, prevItem!)
+  else _kotlinExprInferCtx.locals.delete(s.item)
+  const head = `generateSequence(${asDouble(s.from)}) { it ${s.down === true ? '-' : '+'} ${step} }.takeWhile { it ${test} ${asDouble(s.to)} }`
+
+  return `for (${kotlinIdent(s.item)} in ${head}) {\n${lines}\n${pad}}`
+}
+
 function kotlinFloatness(e: ExprIR): 'double' | 'int' | 'other' {
   return numericKind(inferType(e, _kotlinExprInferCtx))
 }
@@ -3728,6 +3754,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
     case 'continue':
       return s.label !== undefined ? `continue@${kotlinIdent(s.label)}` : 'continue'
     case 'for-range': {
+      if (hasFractionalStep(s)) return emitKotlinFractionalRange(s, indent, ctx)
       // Canonical count-loop. Step 1 → `F until T` / `F..T` (inclusive);
       // a literal step > 1 appends `step K`. Ranges keep break/continue.
       const pad = ' '.repeat(indent)
@@ -6088,6 +6115,15 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
           enumTypeOfExpr(x) === undefined && x.kind !== 'literal' && !spellsEnumCase(x, enumType, _kotlinExprInferCtx) && inferType(x, _kotlinExprInferCtx).kind === 'string'
         if (isString(e.right)) leftStr = kotlinEnumRaw(e.left, leftStr) ?? leftStr
         else if (isString(e.left)) rightStr = kotlinEnumRaw(e.right, rightStr) ?? rightStr
+      }
+      // A whole-number OPERAND beside a Double one (`count === ratio`): Kotlin has no `Long == Double`, and the
+      // literal widening above only reaches a literal. The ordering operators do resolve across the two, so only
+      // equality converts. Mirror of the Swift twin's `Double(…)` wrap.
+      if (e.op === '==' || e.op === '!=') {
+        const lf = kotlinFloatness(e.left)
+        const rf = kotlinFloatness(e.right)
+        if (lf === 'double' && rf === 'int' && e.right.kind !== 'literal') rightStr = `(${rightStr}).toDouble()`
+        else if (lf === 'int' && rf === 'double' && e.left.kind !== 'literal') leftStr = `(${leftStr}).toDouble()`
       }
 
       return `${leftStr} ${e.op} ${rightStr}`

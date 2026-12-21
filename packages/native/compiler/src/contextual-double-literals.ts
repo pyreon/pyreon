@@ -20,7 +20,7 @@
 // touched.
 
 import { forEachExpr } from './expr-walk'
-import { childStatementLists } from './throw-lowering'
+import { childStatementLists, statementExprs } from './throw-lowering'
 import { inferType, typeIsOptional, unwrapOptionalType, type InferenceCtx } from './infer-type'
 import type { ComponentIR, DeclIR, ExprIR, ModuleDeclIR, StatementIR, TypeIR } from './types'
 
@@ -69,6 +69,10 @@ function expectDouble(e: ExprIR): void {
   }
 }
 
+function isFractionLiteral(e: ExprIR): boolean {
+  return e.kind === 'literal' && typeof e.value === 'number' && !Number.isInteger(e.value)
+}
+
 function expectDoubleArray(e: ExprIR): void {
   if (e.kind === 'array') for (const el of e.elements) expectDouble(el)
 }
@@ -82,34 +86,6 @@ function expectType(e: ExprIR, expected: TypeIR | undefined): void {
 /** Every statement list nested directly in `s`. */
 function nestedBodies(s: StatementIR): StatementIR[][] {
   return childStatementLists(s)
-}
-
-/** Every expression a statement owns directly (not those inside nested bodies). */
-function statementExprs(s: StatementIR): ExprIR[] {
-  switch (s.kind) {
-    case 'let':
-      return [s.expr]
-    case 'assign':
-      return [s.target, s.value]
-    case 'return':
-      return s.expr ? [s.expr] : []
-    case 'expr':
-      return [s.expr]
-    case 'if':
-    case 'while':
-    case 'do-while':
-      return [s.cond]
-    case 'for-of':
-      return [s.iterable]
-    case 'for-range':
-      return s.step ? [s.from, s.to, s.step] : [s.from, s.to]
-    case 'switch':
-      return [s.discriminant, ...s.cases.flatMap((c) => c.tests)]
-    case 'throw':
-      return s.message ? [s.message] : []
-    default:
-      return []
-  }
 }
 
 function forEachStatement(body: StatementIR[], visit: (s: StatementIR) => void): void {
@@ -158,6 +134,10 @@ export function widenLiteralsInDoubleContexts(input: ContextualDoubleInput): voi
               expectType(e.args[i] as ExprIR, sig.params[i]!.type)
             }
           }
+        } else if (e.kind === 'array' && e.elements.some(isFractionLiteral)) {
+          // `[1.5, 2, 2.5]` is a list of Doubles: one written fraction types the whole literal. Left as written,
+          // Kotlin builds a `List<Any>` out of a Double and a Long, and nothing numeric works on it.
+          expectDoubleArray(e)
         } else if (e.kind === 'logical' && e.op === '??') {
           // The other side decides: `geo.latitude ?? 0` is a Double expression when the
           // left infers Double, whatever the enclosing context says.
