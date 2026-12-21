@@ -1482,6 +1482,10 @@ every warning; treat any warning as "this construct is outside v1."
 | `string` / `number` / `boolean`, arrays, `T \| null` | **`number` infers `Int` OR `Double`** from literal evidence — including THROUGH an explicit annotation: `signal<{ price: number }[]>([{ price: 2.5 }])` types the field Double, because a TS `number` carries no int/float distinction and so must not override the initializer beside it (the annotated and un-annotated spellings emit identically). Literal evidence: a fractional literal (`12.5`) → `Double`, integer literals stay `Int`. Applies to scalars (`signal(12.5)` / `signal<number>(12.5)`), struct fields, array elements (`signal([12.5, 8.3])` → `[Double]`), and `reduce` seeds (a Double accumulation flips the seed to `0.0`). Whole-number elements in a Double array render `15.0` so `[Double]` / `List<Double>` stays homogeneous. |
 | `type X = {...}` / interfaces | become Codable structs / @Serializable data classes |
 | string-literal unions | become native enums. A binding annotated with one (`const m: Mode = 'off'`, `'on' as Mode`, `computed<Mode>`) stays the String it is on the web; where a position's TYPE is the union (a parameter, prop, struct field, `.set`, a return, a default) a literal is the case and any other String is looked up by its raw value (a string that is no member becomes the union's first member) (#4972). An enum value read as a string (concatenated, interpolated, rendered, passed to a `string` parameter or prop, a String method, a comparison with a string) is its original string on both targets. On Android the enum declares that string (`enum class Mode(val rawValue: String)`), and an entry whose name differs carries `@SerialName`, so JSON and storage carry the original string; data stored by 0.55 under a mangled entry name (`text_plain` for `'text/plain'`) still decodes |
+| `(typeof LIST)[number]` over `const LIST = ['en', 'cs'] as const` | the same union as `'en' | 'cs'`, and the same native enum (#5017) |
+| a value written into a map or array of union values by index (`r['a'] = 'list-view'`), and a literal key on a map keyed by a union (`counts['b-x']`) | written against the enum, as an object literal, `new Map` and `.set` are (#5022). `new Map<K, V>(xs.map(…))` spells its type arguments on Swift |
+| a primitive imported under another name (`import { Video as Clip } from '@pyreon/primitives'`) | lowers as the exported primitive (#5268). A package whose plugin owns its element lowering decides whether an alias is claimed (`ElementLowering.aliasable`). When the file also binds the exported name, Kotlin names the clash; Swift renames the file's binding and lowers both |
+| a type name that is not an identifier (`type Book$ = …`) | spelled at every use as its declaration is (`Book_` on Swift, `` `Book$` `` on Kotlin), #5269. Two names that spell the same on Swift are named |
 | TS `enum` | a STRING enum (`enum Filter { All = 'all', Done = 'done' }`) is its string-literal union — a native `enum Filter: String` / `enum class Filter`, and `Filter.Done` is `.done` / `Filter.done`; a NUMERIC enum (`enum Dir { Up, Down = 5, Left }`) is `number`, each member its value with TypeScript's auto-increment (`Dir.Left` is 6), as on the web. A mixed string / number or computed enum, and a reverse lookup `Dir[0]`, warn by name |
 | anonymous object types in props | synthesize named structs (`UserPage`+`params` → `UserPageParam`); declared structs win on structural match |
 | generics beyond the recognized hooks' `<T>` slots | NOT supported |
@@ -1809,6 +1813,12 @@ is **no Vite-plugin surfacer yet** — that's an explicit Phase 6 DX
 follow-up. `@pyreon/native-compiler` publishes to npm with the rest of
 the native stack, so `transform()` is importable from a standalone
 project as well as the workspace.
+
+`pyreon-native check --typecheck` compiles the Swift emit against the real SDK and links the runtime helpers it
+calls (`pyreonAdd`, `pyreonSlice`, `PyreonMap`, …) from `@pyreon/native-runtime-swift`. When that package is not
+installed, or the installed copy is older than the compiler and does not declare a helper the emit calls, the check
+fails with a message that names the helpers and asks for the matching runtime version, not with swiftc's
+`cannot find 'pyreonAdd' in scope`.
 
 ## WebView host — embedding web-only-rich viz (flow / editors)
 

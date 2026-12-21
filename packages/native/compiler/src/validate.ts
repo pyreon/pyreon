@@ -588,6 +588,41 @@ export function _missingSwiftRuntime(
 }
 
 /**
+ * A real-SDK typecheck whose emit names a runtime helper that cannot be linked: `@pyreon/native-runtime-swift` is not
+ * found, or the installed copy predates the helper (its file is missing or does not declare the name). swiftc would
+ * report the bare `cannot find 'pyreonAdd' in scope` against an emit that is correct with the matching runtime, which
+ * reads as a compiler bug. Said so by name, with the fix, instead.
+ */
+export function _unlinkedSwiftRuntime(
+  source: string,
+  runtimeDir: string | undefined,
+  read: (path: string) => string | undefined = readIfPresent,
+): ValidationResult | undefined {
+  const texts = new Map<string, string | undefined>()
+  const unlinked: string[] = []
+  for (const { name, file } of SWIFT_RUNTIME_HELPERS) {
+    if (!namesRuntimeHelper(source, name)) continue
+    if (!texts.has(file)) texts.set(file, runtimeDir === undefined ? undefined : read(join(runtimeDir, file)))
+    const text = texts.get(file)
+    const base = name.split('.')[0] as string
+    const declared = new RegExp(`\\b(?:func|struct|class|enum|typealias|protocol|actor)\\s+${base}\\b`)
+    if (text === undefined || !declared.test(text)) unlinked.push(name)
+  }
+  if (unlinked.length === 0) return undefined
+  const where =
+    runtimeDir === undefined
+      ? 'which was not found (neither beside @pyreon/native-compiler nor resolvable from this project)'
+      : `but the installed copy at ${runtimeDir} does not declare ${unlinked.length === 1 ? 'it' : 'them'} (it is older than this compiler)`
+
+  return {
+    ok: false,
+    error:
+      `[Pyreon] the emitted Swift uses ${unlinked.join(', ')} from @pyreon/native-runtime-swift, ${where}, so it cannot be ` +
+      'type-checked. Install the @pyreon/native-runtime-swift version that matches @pyreon/native-compiler and validate again.',
+  }
+}
+
+/**
  * swiftc warnings that mean the emitted code COMPILES but behaves unlike the web — a silent miscompile, so a
  * validation that sees one fails. `"\(x)"` over an optional prints `Optional(3)` / `nil` where the web prints `3` /
  * `undefined`; the emitters route every optional interpoland through `pyreonOptionalText`, and this keeps any
@@ -677,6 +712,8 @@ function validateSwiftTypecheckUncached(source: string): ValidationResult {
     return { ok: true, skipped: true, skipReason: 'SwiftUI SDK not available (non-macOS)' }
   }
 
+  const unlinked = _unlinkedSwiftRuntime(source, _swiftRuntimeSourcesDir())
+  if (unlinked !== undefined) return unlinked
   const preamble = _swiftTypecheckPreamble(source)
   const tempDir = mkdtempSync(join(tmpdir(), 'pyreon-native-typecheck-'))
   const filename = join(tempDir, 'input.swift')

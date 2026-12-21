@@ -728,8 +728,43 @@ function emitSwiftValueLet(d: Extract<DeclIR, { kind: 'value' }>, indent: number
  * already the enum), a String value is looked up by its raw value (`enumFromRawValue`); otherwise the value is emitted
  * against `expected` as every typed position is, so a case literal is the case.
  */
+/** Two declared types whose Swift spellings agree (`Book$` and `Book_` are both `Book_`) cannot both be declared. */
+function warnSwiftTypeNameCollisions(names: readonly string[]): void {
+  const bySpelling = new Map<string, string[]>()
+  for (const n of new Set(names)) {
+    const spelled = swiftIdent(n)
+    bySpelling.set(spelled, [...(bySpelling.get(spelled) ?? []), n])
+  }
+  for (const [spelled, group] of bySpelling) {
+    if (group.length < 2) continue
+    pushEmitWarning(
+      `The types ${group.map((n) => `\`${n}\``).join(' and ')} are all spelled \`${spelled}\` in Swift (a type name keeps only letters, digits and \`_\`), so the Swift file declares \`${spelled}\` twice and does not build. Rename one of them.`,
+    )
+  }
+}
+
 function emitSwiftAgainst(expected: TypeIR | undefined, value: ExprIR, indent: number): string {
   return swiftIntoEnum(expected, value, indent) ?? withExpectedType(expected, () => emitSwiftExpr(value, indent))
+}
+
+/** The key of `obj[index]` emitted against the map's enum key type, or undefined when the map is not keyed by an enum. */
+function swiftEnumMapKey(obj: ExprIR, index: ExprIR, indent: number): string | undefined {
+  const mapT = unwrapOptionalType(inferType(obj, _activeInferCtx))
+  if (mapT.kind !== 'map' || namedEnum(mapT.key, _enumTyping) === undefined) return undefined
+
+  return emitSwiftAgainst(mapT.key, index, indent)
+}
+
+/**
+ * The value written by `target = value` where the target is an element (`r['a'] = 'list-view'`, `xs[0] = m`): against
+ * the element's enum type, as an object literal, `new Map` and `.set` already write it. Undefined for any other write.
+ */
+function swiftElementWrite(target: ExprIR, op: string, value: ExprIR, indent: number): string | undefined {
+  if (op !== '=' || target.kind !== 'index') return undefined
+  const element = unwrapOptionalType(inferType(target, _activeInferCtx))
+  if (namedEnum(element, _enumTyping) === undefined) return undefined
+
+  return emitSwiftAgainst(element, value, indent)
 }
 
 /**
@@ -1702,6 +1737,7 @@ export function emitSwift(
   _declaredStructs = structs
   _synthExprStructs = []
   _synthExprStructKeys = new Map()
+  warnSwiftTypeNameCollisions([...structs.map((x) => x.name), ...enums.map((x) => x.name)])
   for (const s of structs) {
     const key = structShapeKey(s.fields)
     if (!_structTypedKeyToName.has(key)) _structTypedKeyToName.set(key, s.name)
@@ -4452,9 +4488,13 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       // annotated `TooltipRow` (same names, same types), and a literal that
       // omitted an optional field matched nothing and emitted a TUPLE.
       // An enum annotation does not retype the binding (#4972): see `emitSwiftValueLet`.
+      // An array of enum elements is a String array the same way (`const xs: V[] = ['a']` is `["a"]`): steered to the
+      // enum, its elements were cases with no type to resolve against (`[.a]`, which does not compile).
       const steer =
         s.declaredType !== undefined && (s.expr.kind === 'object' || s.expr.kind === 'array')
-          ? s.declaredType
+          ? s.declaredType.kind === 'array' && namedEnum(s.declaredType.element, _enumTyping) !== undefined
+            ? { kind: 'array' as const, element: annotatedBindingType(s.declaredType.element, _enumTyping) }
+            : s.declaredType
           : undefined
       try {
         const value = withExpectedType(steer, () => emitSwiftExpr(s.expr, indent))
@@ -4465,7 +4505,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
     }
     case 'assign': {
       warnPropertyWriteClash(s.target, s.op, s.value, _activeInferCtx)
-      const value = emitSwiftExpr(s.value, indent)
+      const value = swiftElementWrite(s.target, s.op, s.value, indent) ?? emitSwiftExpr(s.value, indent)
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed
       // config property takes a Double; an Int expression would not compile).
       const spelled = lowerPluginAssignValue(
@@ -5167,10 +5207,12 @@ export function swiftType(t: TypeIR, synth?: SwiftSynthCtx, declName?: string): 
       if (t.name === 'SseEvent' && t.args.length === 1) {
         return `PyreonSseEvent<${swiftType(t.args[0]!, synth, declName)}>`
       }
-      if (t.args.length === 0) return t.name
+      // A name that is not an identifier (`Book$`) is spelled as its declaration spells it (`swiftIdent`), #5269.
+      const name = /^[A-Za-z_][\w.]*$/.test(t.name) ? t.name : swiftIdent(t.name)
+      if (t.args.length === 0) return name
       // Explicit lambda — point-free `.map(swiftType)` would pass the
       // array index into the `synth` parameter slot.
-      return `${t.name}<${t.args.map((a) => swiftType(a, synth, declName)).join(', ')}>`
+      return `${name}<${t.args.map((a) => swiftType(a, synth, declName)).join(', ')}>`
     }
     case 'function': {
       // Swift function types: `(P1, P2) -> R`. Parameter NAMES from
@@ -5324,7 +5366,10 @@ function emitSwiftMapFromPairs(
     )
     const v = emitSwiftAgainst(mt.kind === 'map' ? mt.value : undefined, pairs.value, indent)
 
-    return `PyreonMap(${src}.map { ${swiftIdent(p)} in (${k}, ${v}) })`
+    // Written type arguments are spelled: a case literal (`.textPlain`) has no type to resolve against otherwise.
+    const typed = e.keyType !== undefined && e.valueType !== undefined ? `<${swiftType(e.keyType)}, ${swiftType(e.valueType)}>` : ''
+
+    return `PyreonMap${typed}(${src}.map { ${swiftIdent(p)} in (${k}, ${v}) })`
   } finally {
     _activeEnumType = prevEnum
     if (had[0]) _exprInferCtx.locals.set(p, had[1]!)
@@ -7059,6 +7104,9 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
       // Int() wrap Swift subscripts demand; unknown/Int stays bare.
       {
         const idxT = inferType(e.index, _activeInferCtx)
+        // A map keyed by a union takes the key against that enum: `counts['b-x']` is `counts[.bX]`, never the String.
+        const enumKey = swiftEnumMapKey(e.object, e.index, indent)
+        if (enumKey !== undefined) return `${emitSwiftExpr(e.object, indent)}[${enumKey}]`
         const idxRaw = emitSwiftExpr(e.index, indent)
         const idxOut = isFloatTypeIR(idxT) ? `Int(${idxRaw})` : (isStringKeyedIndex(e, _activeInferCtx) ? swiftEnumRaw(e.index, idxRaw) : undefined) ?? idxRaw
 

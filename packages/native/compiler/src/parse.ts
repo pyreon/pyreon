@@ -203,6 +203,8 @@ interface ParseCtx {
    * itself, so the alias is a TAG rename: `<RevenueBar>` lowers as `<Bar>`.
    */
   typedComponentAliases: Map<string, string>
+  /** Module `const X = ['a', 'b'] as const` lists of string literals, for `(typeof X)[number]` (#5017). */
+  constStringLists?: ReadonlyMap<string, readonly string[]>
   /**
    * Declarations a plugin's element rewrite asked for (`JsxRewriteContext.requestComponentDecls`), by key: applied to the
    * component when it is finished. One per key per component, not per element — every box of one kind enters on the same
@@ -555,6 +557,7 @@ function parsePyreonClassic(
   // from this parse are DISCARDED (a scratch ctx) — the main pass's
   // tryStructFromTypeAlias re-parses the same annotation and owns the
   // user-facing diagnostics, so nothing double-fires.
+  ctx.constStringLists = collectConstStringLists(ast.program.body as AnyNode[])
   collectObjectTypeAliases(ast.program.body as AnyNode[], ctx)
   // Pre-pass: warn on imports of WEB-ONLY @pyreon/* packages. These render
   // via the DOM / a browser-only library (ECharts, CodeMirror, elkjs,
@@ -564,6 +567,7 @@ function parsePyreonClassic(
   // scope`, far from the cause. Name the package + the escape-hatch fix.
   warnWebOnlyImports(ast.program.body as AnyNode[], ctx)
   collectTypedComponentAliases(ast.program.body as AnyNode[], ctx)
+  collectRenamedPyreonComponents(ast.program.body as AnyNode[], ctx)
   // Plugin pre-passes (`CompilerPlugin.scanModule`): a library records the facts its top-level
   // declarations carry (an `@pyreon/http` client and its endpoints) before any hook that reads
   // them is parsed, regardless of where the declaration sits relative to the component.
@@ -617,7 +621,7 @@ function parsePyreonClassic(
     const declaredElsewhere = typeName !== undefined && externalTypes.has(typeName)
     const markExternal = <T extends EnumIR | StructIR>(xs: T[]): T[] =>
       declaredElsewhere ? xs.map((x) => ({ ...x, external: true })) : xs
-    const en = tryEnumFromTypeAlias(node)
+    const en = tryEnumFromTypeAlias(node, ctx.constStringLists)
     if (en) enums.push(...markExternal([en]))
     // G5 follow-up: try struct extraction for object-shape type aliases.
     // Falls through silently when the alias is a union (already caught by
@@ -1219,6 +1223,65 @@ function collectTypedComponentAliases(body: AnyNode[], ctx: ParseCtx): void {
         ctx.typedComponentAliases.set(name, target)
     }
   }
+}
+
+/**
+ * `import { Video as Clip } from '@pyreon/primitives'`: `<Clip>` is the `Video` element (#5268). Every element
+ * lowering and the emitters' dispatch key on the exported name, so the local name was emitted as an unresolved
+ * `Clip(…)`. A renamed primitive import is read as its exported name, unless the file binds that
+ * name to something else too, which is named.
+ */
+function collectRenamedPyreonComponents(body: AnyNode[], ctx: ParseCtx): void {
+  const renamed = new Map<string, string>()
+  const bound = new Set<string>()
+  for (const node of body) {
+    if (node.type !== 'ImportDeclaration') {
+      for (const name of topLevelNames(node)) bound.add(name)
+      continue
+    }
+    for (const spec of (node.specifiers as AnyNode[]) ?? []) {
+      const local = spec?.local?.name as string | undefined
+      if (typeof local === 'string') bound.add(local)
+      const imported = renamedPyreonComponent(node, spec)
+      if (imported !== undefined) renamed.set(local as string, imported)
+    }
+  }
+  for (const [local, imported] of renamed) {
+    if (bound.has(imported)) {
+      ctx.warnings.push(
+        `\`${imported} as ${local}\` is imported from @pyreon/primitives, but this file also binds \`${imported}\`, so \`<${local}>\` cannot be lowered as \`<${imported}>\` and is emitted as written, which does not build on iOS or Android. Import it under its own name, or rename the other binding.`,
+      )
+      continue
+    }
+    ctx.typedComponentAliases.set(local, imported)
+  }
+}
+
+/**
+ * The exported name of `spec` when it renames a component (capitalized, not type-only) imported from
+ * `@pyreon/primitives`. A package whose plugin owns its element lowering decides for itself whether an alias is
+ * claimed (`ElementLowering.aliasable`).
+ */
+function renamedPyreonComponent(decl: AnyNode, spec: AnyNode): string | undefined {
+  const src = decl.source?.value
+  const primitives = typeof src === 'string' && (src === '@pyreon/primitives' || src.startsWith('@pyreon/primitives/'))
+  if (spec?.type !== 'ImportSpecifier' || !primitives) return undefined
+  if ((decl as { importKind?: string }).importKind === 'type' || (spec as { importKind?: string }).importKind === 'type') return undefined
+  const local = spec.local?.name as string | undefined
+  const imported = (spec.imported?.name ?? spec.imported?.value) as string | undefined
+  if (typeof local !== 'string' || typeof imported !== 'string' || local === imported) return undefined
+
+  return /^[A-Z]/.test(imported) ? imported : undefined
+}
+
+/** The names a top-level statement declares (a function, a class, each variable of a declaration, exported or not). */
+function topLevelNames(node: AnyNode): string[] {
+  const decl = node.type === 'ExportNamedDeclaration' || node.type === 'ExportDefaultDeclaration' ? (node.declaration as AnyNode | undefined) : node
+  if (decl === undefined || decl === null) return []
+  if ((decl.type === 'FunctionDeclaration' || decl.type === 'ClassDeclaration') && typeof decl.id?.name === 'string') return [decl.id.name as string]
+  if (decl.type === 'VariableDeclaration') return ((decl.declarations as AnyNode[]) ?? []).map((d) => d.id?.name).filter((n): n is string => typeof n === 'string')
+
+  return []
 }
 
 function isTypedAliasNode(node: AnyNode, ctx: ParseCtx): boolean {
@@ -2445,7 +2508,47 @@ function refineFunctionDefaults(
   }
 }
 
-function tryEnumFromTypeAlias(node: AnyNode): EnumIR | null {
+/** Module `const X = ['a', 'b'] as const` (exported or not): each list whose elements are all string literals. */
+function collectConstStringLists(body: AnyNode[]): Map<string, string[]> {
+  const out = new Map<string, string[]>()
+  for (const node of body) {
+    const decl = node.type === 'ExportNamedDeclaration' ? (node.declaration as AnyNode | undefined) : node
+    if (decl?.type !== 'VariableDeclaration' || decl.kind !== 'const') continue
+    for (const d of (decl.declarations as AnyNode[]) ?? []) {
+      const values = constStringList(d.init as AnyNode | undefined)
+      if (typeof d.id?.name === 'string' && values !== undefined) out.set(d.id.name as string, values)
+    }
+  }
+
+  return out
+}
+
+/** The strings of `['a', 'b'] as const`, or undefined for any other initializer. */
+function constStringList(init: AnyNode | undefined): string[] | undefined {
+  const constAssertion =
+    init?.type === 'TSAsExpression' && init.typeAnnotation?.type === 'TSTypeReference' && init.typeAnnotation.typeName?.name === 'const'
+  const list = constAssertion ? (init.expression as AnyNode) : undefined
+  if (list?.type !== 'ArrayExpression') return undefined
+  const values = ((list.elements as AnyNode[]) ?? []).map((el) => (el?.type === 'Literal' && typeof el.value === 'string' ? (el.value as string) : undefined))
+
+  return values.length > 0 && values.every((v) => v !== undefined) ? (values as string[]) : undefined
+}
+
+/**
+ * The string cases of `(typeof X)[number]` over a module `const X = [...] as const` of string literals (#5017), the
+ * same union as writing the literals out. Undefined for any other indexed access.
+ */
+function indexedConstListCases(body: AnyNode, lists: ReadonlyMap<string, readonly string[]> | undefined): string[] | undefined {
+  if (body.type !== 'TSIndexedAccessType' || body.indexType?.type !== 'TSNumberKeyword') return undefined
+  let obj = body.objectType as AnyNode | undefined
+  while (obj?.type === 'TSParenthesizedType') obj = obj.typeAnnotation as AnyNode | undefined
+  const name = obj?.type === 'TSTypeQuery' ? (obj.exprName?.name as string | undefined) : undefined
+  const cases = name === undefined ? undefined : lists?.get(name)
+
+  return cases === undefined ? undefined : [...new Set(cases)]
+}
+
+function tryEnumFromTypeAlias(node: AnyNode, constLists?: ReadonlyMap<string, readonly string[]>): EnumIR | null {
   // Walk through `ExportNamedDeclaration` to the type alias.
   let alias: AnyNode | null = null
   if (
@@ -2463,7 +2566,16 @@ function tryEnumFromTypeAlias(node: AnyNode): EnumIR | null {
   const name = alias.id?.name as string | undefined
   if (!name) return null
   const body = alias.typeAnnotation as AnyNode | undefined
-  if (!body || body.type !== 'TSUnionType') return null
+  const listed = body === undefined ? undefined : indexedConstListCases(body, constLists)
+  if (listed !== undefined) return { name, cases: listed }
+  const cases = body === undefined ? null : stringUnionCases(body)
+
+  return cases === null ? null : { name, cases }
+}
+
+/** The strings of a union of string literals (`'a' | 'b'`), or null for any other type. */
+function stringUnionCases(body: AnyNode): string[] | null {
+  if (body.type !== 'TSUnionType') return null
   const branches = body.types as AnyNode[] | undefined
   if (!branches || branches.length === 0) return null
   const cases: string[] = []
@@ -2479,7 +2591,7 @@ function tryEnumFromTypeAlias(node: AnyNode): EnumIR | null {
     cases.push(v)
   }
 
-  return { name, cases }
+  return cases
 }
 
 /**
@@ -2824,7 +2936,7 @@ function collectObjectTypeAliases(body: AnyNode[], ctx: ParseCtx): void {
     // alias still resolves a parameter typed with it. `tryEnumFromTypeAlias` is
     // the one predicate for "is this an enum", shared with the lifting pass, so
     // the two cannot disagree about which aliases are enums.
-    const preEnum = tryEnumFromTypeAlias(node)
+    const preEnum = tryEnumFromTypeAlias(node, ctx.constStringLists)
     if (preEnum) ctx.enumTypeNames.add(preEnum.name)
 
     let iface: AnyNode | null = null

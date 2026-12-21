@@ -694,6 +694,8 @@ function kotlinListIndex(obj: ExprIR, index: ExprIR, indent: number): string {
       base.kind === 'object' ||
       (base.kind === 'typeRef' && base.name === 'Record'))
   ) {
+    // A map keyed by a union takes the key against that enum: `counts['b-x']` is `counts[Mode.B_X]`, never the String.
+    if (base.kind === 'map' && namedEnum(base.key, _enumTypingKotlin) !== undefined) return emitKotlinAgainst(base.key, index, indent)
     const key = emitKotlinExpr(index, indent)
     // An enum key into a String-keyed map is its raw value (enum-string.ts).
     return isStringKeyedIndex({ kind: 'index', object: obj, index }, _kotlinExprInferCtx) ? (kotlinEnumRaw(index, key) ?? key) : key
@@ -812,6 +814,18 @@ let _returnsFromTypedFunctionKotlin = false
 /** Mirror of emit-swift's `emitSwiftAgainst`: THE funnel for a value written into an enum-typed position (#4972). */
 function emitKotlinAgainst(expected: TypeIR | undefined, value: ExprIR, indent: number): string {
   return kotlinIntoEnum(expected, value, indent) ?? withExpectedTypeKotlin(expected, () => emitKotlinExpr(value, indent))
+}
+
+/**
+ * The value written by `target = value` where the target is an element (`r['a'] = 'list-view'`, `xs[0] = m`): against
+ * the element's enum type, as an object literal, `new Map` and `.set` already write it. Undefined for any other write.
+ */
+function kotlinElementWrite(target: ExprIR, op: string, value: ExprIR, indent: number): string | undefined {
+  if (op !== '=' || target.kind !== 'index') return undefined
+  const element = unwrapOptionalType(inferType(target, _kotlinExprInferCtx))
+  if (namedEnum(element, _enumTypingKotlin) === undefined) return undefined
+
+  return emitKotlinAgainst(element, value, indent)
 }
 
 /**
@@ -3547,7 +3561,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
         return `${emitKotlinExpr(s.target, indent)} = ${emitKotlinFunctionValue(s.value, indent)}`
       }
       warnPropertyWriteClash(s.target, s.op, s.value, _kotlinExprInferCtx)
-      const value = emitKotlinExpr(s.value, indent)
+      const value = kotlinElementWrite(s.target, s.op, s.value, indent) ?? emitKotlinExpr(s.value, indent)
       // A plugin that owns the assignment's receiver may re-spell the VALUE (a Double-typed
       // config property takes a Double: a whole-number literal or an Int expression would not compile).
       const coerced =
@@ -3993,9 +4007,11 @@ export function kotlinType(t: TypeIR, ctx?: KotlinCtx, signalName?: string): str
       // `number` case gives: Swift's `Int` is 64-bit. Spelled verbatim it was the 32-bit `kotlin.Int`, so the integer
       // literals and `number` values PMTC emits as `Long` (`qty = 1L`, `row.qty + 1L`) failed to compile against it.
       if (t.name === 'Int' && t.args.length === 0 && !_declaredStructs.some((st) => st.name === 'Int')) return KOTLIN_INT
-      if (t.args.length === 0) return t.name
+      // A name that is not an identifier (`Book$`) is spelled as its declaration spells it (`kotlinIdent`), #5269.
+      const name = /^[A-Za-z_][\w.]*$/.test(t.name) ? t.name : kotlinIdent(t.name)
+      if (t.args.length === 0) return name
 
-      return `${t.name}<${t.args.map((a) => kotlinType(a, ctx, signalName)).join(', ')}>`
+      return `${name}<${t.args.map((a) => kotlinType(a, ctx, signalName)).join(', ')}>`
     }
     case 'function': {
       // Kotlin function types: `(P1, P2) -> R`. `unknown` return →
@@ -7279,6 +7295,9 @@ function kotlinInterpSegment(e: ExprIR, indent: number): string {
   // Same unwrap the `<Show when>` / modifier paths apply; unwrapping before
   // inferType also fixes optional inference (an arrow's type is never optional).
   const expr = resolveAccessorChild(e)
+  // `{m ?? 'none'}` over an optional enum: its raw-value form, as a template part takes it, never `m ?: Mode.none`.
+  const fallback = enumWithStringFallback(expr, enumTypeOfExpr) === undefined ? undefined : kotlinEnumRaw(expr, '')
+  if (fallback !== undefined) return `\${${fallback}}`
   const emitted = emitKotlinExpr(expr, indent)
   const t = normalizeNumericAlias(inferType(expr, _kotlinExprInferCtx))
   // An absent JSX text child renders nothing on the web; a present Double prints `7`, not `7.0` (the old `?: ""`
