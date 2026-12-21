@@ -95,3 +95,17 @@ export function asyncValueReturnWarning(name: string): string {
 }
 
 export type { ExprIR }
+
+/**
+ * Is `e` a call to a top-level helper that returns no value (an unannotated body with no `return <value>`, which
+ * emits as a `func` / `fun` with no result)? Such a call in a JSX child renders nothing, as `{undefined}` does on
+ * the web.
+ */
+export function isVoidHelperCall(
+  e: ExprIR,
+  helpers: ReadonlyMap<string, { returnType: { kind: string }; body: readonly StatementIR[] }>,
+): boolean {
+  if (e.kind !== 'call' || e.callee.kind !== 'identifier') return false
+  const h = helpers.get(e.callee.name)
+  return h !== undefined && h.returnType.kind === 'unknown' && !bodyReturnsValue(h.body)
+}

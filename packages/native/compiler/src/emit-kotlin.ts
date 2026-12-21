@@ -50,6 +50,7 @@ import {
   bodyAwaitsFallible,
   bodyReturns,
   bodyReturnsValue,
+  isVoidHelperCall,
   indentLines,
   KOTLIN_UNHANDLED_ASYNC,
 } from './async-function'
@@ -5155,7 +5156,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
             return `${obj}${objDot}${label}(${emitKotlinPlainCallback(cb, indent, label)})`
           }
         }
-        const argExprs = e.args.map((a) => emitKotlinExpr(a, indent))
+        const argExprs = kotlinSearchArgs(prop, e.callee.object, e.args, indent)
         warningsBeforeArms = _emitWarnings.length
         // Map/Set method vocabulary — mirror of the Swift rewrites, typed
         // off the receiver's inferred kind.
@@ -7778,6 +7779,25 @@ function enterColorScope(
   const provider = findScopeProvider(e.tag, canAliasIntercept, _aliasImports.get(e.tag)?.imported)
   if (provider === undefined) return outer
   return provider.enter(e, { warn: pushEmitWarning, outer: outer ?? undefined }) ?? null
+}
+
+/**
+ * The emitted arguments of a method call. A search on a fractional array (`[1, 2.5].indexOf(1)`) takes a `Double`:
+ * Kotlin's `List<Double>.indexOf` rejects the `Long` an integer argument emits as ("type inference failed"), so the
+ * searched value is converted to the element type (`1.0`, `(n).toDouble()`), as JS compares one number type.
+ */
+function kotlinSearchArgs(method: string, receiver: ExprIR, args: readonly ExprIR[], indent: number): string[] {
+  const out = args.map((a) => emitKotlinExpr(a, indent))
+  if ((method !== 'indexOf' && method !== 'lastIndexOf' && method !== 'includes') || args.length === 0) return out
+  const recv = inferType(receiver, _kotlinExprInferCtx)
+  const el = recv.kind === 'array' ? normalizeNumericAlias(recv.element) : undefined
+  if (el?.kind !== 'number' || el.float !== true) return out
+  const argT = normalizeNumericAlias(inferType(args[0]!, _kotlinExprInferCtx))
+  if (argT.kind !== 'number' || argT.float === true) return out
+  const a = unparenExpr(args[0]!)
+  out[0] = a.kind === 'literal' && typeof a.value === 'number' && Number.isInteger(a.value) ? `${a.value}.0` : `(${out[0]!}).toDouble()`
+
+  return out
 }
 
 function pushEmitWarning(w: string): void {
@@ -11623,6 +11643,8 @@ function emitKotlinChild(c: ChildIR, indent: number): string {
       const w = jsxInStringifiedChildWarning('kotlin')
       if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
     }
+    // Swift twin: a call to a helper that returns nothing renders nothing; it runs as a statement (#5152).
+    if (isVoidHelperCall(c.expr, _helperDecls)) return emitKotlinExpr(c.expr, indent)
     // Swift twin — a CALL to a JSX-returning helper. Here the emit was not
     // merely wrong but uncompilable (`row("a")` against a `fun row()` the
     // component emit gave no parameters), so the shape never shipped; it

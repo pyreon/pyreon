@@ -133,6 +133,7 @@ import {
   asyncValueReturnWarning,
   bodyAwaitsFallible,
   bodyReturnsValue,
+  isVoidHelperCall,
   indentLines,
   SWIFT_TASK,
   SWIFT_UNHANDLED_ASYNC,
@@ -6107,7 +6108,7 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
           if (!_emitWarnings.includes(ignored.warning)) _emitWarnings.push(ignored.warning)
           return emitSwiftExpr({ ...e, args: e.args.slice(0, ignored.core) }, indent)
         }
-        const argExprs = emitSwiftMemberCallArgs(e, indent)
+        const argExprs = swiftSearchArgs(e, emitSwiftMemberCallArgs(e, indent))
         const warningsBeforeArms = _emitWarnings.length
         // Map/Set method vocabulary — typed off the receiver's inferred
         // kind (locals seed via seedHandlerLocals). Value-position-only
@@ -13034,6 +13035,27 @@ function swiftSlotCallMark(slot: SlotProp): string {
   return _exprInferCtx.locals.has(slot.name) ? '' : '?'
 }
 
+/**
+ * A search on a fractional array (`ys.indexOf(n)`, `includes`, `lastIndexOf`) takes a `Double`: `firstIndex(of:)` on
+ * `[Double]` rejects an `Int` argument, so a non-literal integer argument is converted (`Double(n)`), as JS compares
+ * one number type. An integer literal already takes the element type from context.
+ */
+function swiftSearchArgs(e: Extract<ExprIR, { kind: 'call' }>, out: string[]): string[] {
+  if (e.callee.kind !== 'member' || e.args.length === 0) return out
+  const method = e.callee.property
+  if (method !== 'indexOf' && method !== 'lastIndexOf' && method !== 'includes') return out
+  const recv = inferType(e.callee.object, _activeInferCtx)
+  const el = recv.kind === 'array' ? normalizeNumericAlias(recv.element) : undefined
+  if (el?.kind !== 'number' || el.float !== true) return out
+  const arg = unparenExpr(e.args[0]!)
+  const argT = normalizeNumericAlias(inferType(arg, _activeInferCtx))
+  if (argT.kind !== 'number' || argT.float === true || arg.kind === 'literal') return out
+  const copy = [...out]
+  copy[0] = `Double(${copy[0]!})`
+
+  return copy
+}
+
 function emitSwiftChild(c: ChildIR, indent: number): string {
   if (c.kind === 'text') return `Text(${swiftStr(c.value)})`
   const slotUse = emitSwiftSlotUse(c.expr, indent)
@@ -13048,6 +13070,9 @@ function emitSwiftChild(c: ChildIR, indent: number): string {
       const w = jsxInStringifiedChildWarning('swift')
       if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
     }
+    // A call to a helper that returns nothing (`function maybe(n) { if (n > 1) return null; return undefined }`,
+    // #5152): the web renders nothing for `{undefined}`, so the call runs for its effects and adds no view.
+    if (isVoidHelperCall(c.expr, _helperDecls)) return `let _ = ${emitSwiftExpr(c.expr, indent)}`
     // A CALL to a JSX-returning helper. `exprContainsJsx` cannot see it (the
     // JSX is in the helper's body, not in this expression), which is why the
     // View was silently interpolated into the Text below.

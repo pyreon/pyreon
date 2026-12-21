@@ -10,8 +10,11 @@ import type { ExprIR, TypeIR } from './types'
 import { inferType, normalizeNumericAlias, typeIsOptional, unwrapOptionalType, type InferenceCtx } from './infer-type'
 import { unparenExpr } from './render-slots'
 
-/** How a value's truthiness is tested: by its own value (`int`, `double`, `string`, `boolean`) or by presence. */
-export type TruthKind = 'boolean' | 'int' | 'double' | 'string' | 'presence'
+/**
+ * How a value's truthiness is tested: by its own value (`int`, `double`, `string`, `boolean`), by presence, or not at
+ * all (`constant`: a literal, folded at compile time).
+ */
+export type TruthKind = 'boolean' | 'int' | 'double' | 'string' | 'presence' | 'constant'
 
 export interface TruthTest {
   /** The value tested, with every leading `!` stripped. */
@@ -20,11 +23,13 @@ export interface TruthTest {
   truthy: boolean
   kind: TruthKind
   optional: boolean
+  /** For `constant`: the subject's own JS truth value. */
+  value?: boolean
 }
 
 /**
  * The truthiness test `e` performs, or null when its type is not known well enough to choose one (the caller keeps
- * its own emit). A literal subject is left to the caller.
+ * its own emit). A literal subject folds to its JS truth value (`!0` is `true`, `if ('')` never runs).
  */
 export function truthTest(e: ExprIR, ctx: InferenceCtx): TruthTest | null {
   let subject = unparenExpr(e)
@@ -33,17 +38,58 @@ export function truthTest(e: ExprIR, ctx: InferenceCtx): TruthTest | null {
     truthy = !truthy
     subject = unparenExpr(subject.argument)
   }
-  if (subject.kind === 'literal') return null
+  const value = literalTruth(subject, ctx)
+  if (value !== undefined) return { subject, truthy, kind: 'constant', optional: false, value }
   const t = inferType(subject, ctx)
   const optional = typeIsOptional(t)
   const kind = truthKindOf(normalizeNumericAlias(optional ? unwrapOptionalType(t) : t), optional)
+  // A present array, map, set, object, function or struct is truthy on the web whatever it holds (`[]`, `{}`), so `!obj`
+  // folds to `false`. Only for a name or a property path: folding a call would drop its effects.
+  if (kind === null && !optional && alwaysTruthy(t, ctx) && isSideEffectFreePath(subject)) {
+    return { subject, truthy, kind: 'constant', optional: false, value: true }
+  }
 
   return kind === null ? null : { subject, truthy, kind, optional }
+}
+
+const ALWAYS_TRUTHY: ReadonlySet<string> = new Set(['array', 'map', 'set', 'object', 'function'])
+
+/** A collection, an object, a function, or a declared struct (`typeRef` to a struct; an enum value may be falsy). */
+function alwaysTruthy(t: TypeIR, ctx: InferenceCtx): boolean {
+  return ALWAYS_TRUTHY.has(t.kind) || (t.kind === 'typeRef' && ctx.structs.has(t.name))
+}
+
+function isSideEffectFreePath(e: ExprIR): boolean {
+  if (e.kind === 'identifier') return true
+  return e.kind === 'member' && isSideEffectFreePath(unparenExpr(e.object))
 }
 
 /** The test for an optional `subject` whose unwrapped type is known (a condition the narrowing pass classified). */
 export function optionalTruthTest(subject: ExprIR, truthy: boolean, unwrapped: TypeIR): TruthTest {
   return { subject, truthy, kind: truthKindOf(normalizeNumericAlias(unwrapped), true) ?? 'presence', optional: true }
+}
+
+/**
+ * The JS truth value of a literal subject, or undefined when it is not one. Falsy: `0`, `-0`, `''`, `null`,
+ * `undefined`, `false`, `NaN`, and a template literal with no substitutions whose text is empty.
+ */
+function literalTruth(e: ExprIR, ctx: InferenceCtx): boolean | undefined {
+  if (e.kind === 'literal') {
+    const v = e.value
+    if (v === null) return false
+    if (typeof v === 'number') return v !== 0 && !Number.isNaN(v)
+    if (typeof v === 'string') return v !== ''
+    return v
+  }
+  if (e.kind === 'template' && e.exprs.length === 0) return e.quasis.join('') !== ''
+  if (e.kind === 'unary' && (e.op === '-' || e.op === '+')) return literalTruth(unparenExpr(e.argument), ctx)
+  // The global names, unless a local shadows them.
+  if (e.kind === 'identifier' && !ctx.locals.has(e.name)) {
+    if (e.name === 'undefined' || e.name === 'NaN') return false
+    if (e.name === 'Infinity') return true
+  }
+
+  return undefined
 }
 
 function truthKindOf(t: TypeIR, optional: boolean): TruthKind | null {
@@ -85,7 +131,13 @@ export function swiftTruth(t: TruthTest, s: TruthSubject): string {
       return yes ? `!(${s.raw}).isEmpty` : `(${s.raw}).isEmpty`
     case 'presence':
       return yes ? `${p} != nil` : `${p} == nil`
+    case 'constant':
+      return constantTruth(t)
   }
+}
+
+function constantTruth(t: TruthTest): string {
+  return (t.value === true) === t.truthy ? 'true' : 'false'
 }
 
 /**
@@ -110,6 +162,8 @@ export function kotlinTruth(t: TruthTest, s: TruthSubject & { stable: boolean; z
       return kotlinStringTruth(t, p, s)
     case 'presence':
       return yes ? `${p} != null` : `${p} == null`
+    case 'constant':
+      return constantTruth(t)
   }
 }
 

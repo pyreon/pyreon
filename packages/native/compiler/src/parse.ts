@@ -829,7 +829,8 @@ function parsePyreonClassic(
       }),
     )
   }
-  refineHelperReturns(ctx.helperFns, structs, ctx.warnings, moduleConsts, moduleDecls)
+  const nilOnlyHelpers = refineHelperReturns(ctx.helperFns, structs, ctx.warnings, moduleConsts, moduleDecls)
+  warnNilHelperValueUses(nilOnlyHelpers, [components, ctx.helperFns, moduleDecls], ctx.warnings)
   for (const helper of ctx.helperFns) helperReturnSeed.set(helper.name, helper.returnType)
   checkGuardReturns(components, ctx.helperFns, guardsToCheck, ctx.warnings, buildInferenceCtx([], structs, [], undefined, helperReturnSeed, moduleConsts))
   for (const c of components) {
@@ -4124,14 +4125,44 @@ function helperCallees(body: readonly StatementIR[], names: ReadonlySet<string>,
  * so this can only ever ADD coverage, never regress. Mutates `helperFns` in place
  * (splices the un-inferable ones); iterates in reverse so the splice is safe.
  */
+/** Is `e` the literal `null` or `undefined`? */
+function isNilValue(e: ExprIR): boolean {
+  const x = unparenExpr(e)
+  if (x.kind === 'literal') return x.value === null
+  return x.kind === 'identifier' && x.name === 'undefined'
+}
+
+/**
+ * When every `return <value>` of THIS function (not a nested arrow's) returns the literal `null` / `undefined`, turn
+ * each into a bare `return` and say so; otherwise change nothing.
+ */
+function stripNilReturns(body: StatementIR[]): boolean {
+  const returns: Extract<StatementIR, { kind: 'return' }>[] = []
+  const walk = (node: unknown): void => {
+    if (Array.isArray(node)) return node.forEach(walk)
+    if (node === null || typeof node !== 'object') return
+    const n = node as { kind?: string }
+    if (n.kind === 'arrow') return
+    if (n.kind === 'return') returns.push(node as Extract<StatementIR, { kind: 'return' }>)
+    for (const v of Object.values(node)) walk(v)
+  }
+  walk(body)
+  const valued = returns.filter((r) => r.expr !== undefined)
+  if (valued.length === 0 || !valued.every((r) => isNilValue(r.expr!))) return false
+  for (const r of valued) delete r.expr
+
+  return true
+}
+
 function refineHelperReturns(
   helperFns: Extract<DeclIR, { kind: 'function' }>[],
   structs: StructIR[],
   warnings: string[],
   moduleConsts: Map<string, TypeIR>,
   moduleDecls: readonly ModuleDeclIR[],
-): void {
-  if (helperFns.length === 0) return
+): Set<string> {
+  const nilOnly = new Set<string>()
+  if (helperFns.length === 0) return nilOnly
   // Structs available so a typed-struct param / return resolves; no
   // signals/computeds (a pure helper reads only its own params and the file's
   // top-level bindings — `x * RATE` must see RATE, or it types Int and the
@@ -4155,6 +4186,13 @@ function refineHelperReturns(
     // A body with no `return <value>` is a VOID helper: an `unknown` return already emits as a plain `func` / `fun`
     // with no result type, which is exactly right. There is nothing to infer, and failing to infer it must not drop it.
     if (h.returnType.kind === 'unknown' && !bodyReturnsValue(h.body)) continue
+    // Every value it returns is `null` / `undefined` (#5152: `function maybe(n) { if (n > 1) return null; return
+    // undefined }`): its result is always absent, which is what a void helper gives, so it is one. Its call renders
+    // nothing in a JSX child, as the web renders nothing for `{null}`.
+    if (h.returnType.kind === 'unknown' && stripNilReturns(h.body)) {
+      nilOnly.add(h.name)
+      continue
+    }
     const inferred = inferredInRound.get(h) ?? { kind: 'unknown' }
     if (inferred.kind === 'unknown') {
       if (h.returnType.kind === 'number') continue // keep the `number` annotation
@@ -4165,6 +4203,33 @@ function refineHelperReturns(
     } else {
       h.returnType = inferred
     }
+  }
+
+  return nilOnly
+}
+
+/**
+ * A helper that returns only `null` / `undefined` is a void helper (see `stripNilReturns`). Its call as a statement,
+ * a JSX child or an arrow's expression body discards the value, as the web does; anywhere else the value is read,
+ * and a native call to a function with no result cannot give it. Each such helper is named once.
+ */
+function warnNilHelperValueUses(names: ReadonlySet<string>, roots: readonly unknown[], warnings: string[]): void {
+  if (names.size === 0) return
+  const used = new Set<string>()
+  const walk = (node: unknown, discarded: boolean): void => {
+    if (Array.isArray(node)) return node.forEach((n) => walk(n, false))
+    if (node === null || typeof node !== 'object') return
+    const n = node as { kind?: string; expr?: unknown; body?: unknown; callee?: { kind?: string; name?: string } }
+    // A statement `f()` and a JSX child `{f()}` share the `{ kind: 'expr', expr }` shape.
+    if (n.kind === 'expr' && n.expr !== undefined) return walk(n.expr, true)
+    if (n.kind === 'call' && !discarded && n.callee?.kind === 'identifier' && names.has(n.callee.name!)) used.add(n.callee.name!)
+    for (const [key, value] of Object.entries(node)) walk(value, n.kind === 'arrow' && key === 'body')
+  }
+  walk(roots, false)
+  for (const name of used) {
+    warnings.push(
+      `${name} returns only \`null\` / \`undefined\`, so natively it is a function with no result, and its call is used as a value here, which does not build on iOS or Android. Annotate the return type (\`function ${name}(…): string | null\`) to give it a value type, or call it as a statement or a JSX child, where its result is discarded as on the web.`,
+    )
   }
 }
 

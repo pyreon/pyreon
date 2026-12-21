@@ -40,6 +40,12 @@ const TRUTHINESS: readonly string[] = [
   cell('c_tc_or_not_opt_bool', "function f5191q(v: boolean | undefined, w: boolean): string { if (!v || w) return 'y'; return 'n' }\nexport function CASE(): string { return f5191q(false, false) + f5191q(true, false) + f5191q(undefined, false) + f5191q(true, true) }"),
   // `Boolean(c ? a : b)` keeps the ternary's grouping (#5207).
   cell('c_tc_bool_ternary_number', 'function f5207a(c: boolean, a: number | undefined, b: number | undefined): boolean { return Boolean(c ? a : b) }\nexport function CASE(): string { return String(f5207a(true, undefined, 3)) + String(f5207a(false, 1, undefined)) + String(f5207a(true, 2, undefined)) }'),
+  // A literal operand folds to its JS truth value (`!0` is true, `if ('')` never runs).
+  cell('c_tc_lit_not', "export function CASE(): string { return String(!0) + String(!'') + String(!!'a') + String(!null) + String(!undefined) + String(!!NaN) + String(!-0) + String(!!``) }"),
+  cell('c_tc_lit_bool', "export function CASE(): string { return String(Boolean(0)) + String(Boolean('x')) + String(Boolean(null)) + String(Boolean(1.5)) }"),
+  // A present object or array is truthy whatever it holds (`!{}` and `![]` are false).
+  cell('c_tc_obj_not', "interface O5253 { a: number }\nfunction f5253o(o: O5253, xs: number[]): string { const e: number[] = []; return String(!o) + String(!!o) + String(!xs) + String(!e) + String(o ? 'y' : 'n') }\nexport function CASE(): string { return f5253o({ a: 1 }, [1]) }"),
+  cell('c_tc_lit_if', "export function CASE(): string { let s = 'a'; if ('') s += 'b'; if (0) s += 'c'; if ('x') s += 'd'; if (!0) s += 'e'; return s + (0 ? 'y' : 'n') }"),
   cell('c_tc_bool_ternary_string', "function f5207b(c: boolean, a: string | undefined, b: string | undefined): boolean { return Boolean(c ? a : b) }\nexport function CASE(): string { return String(f5207b(true, undefined, 'x')) + String(f5207b(false, 'x', '')) + String(f5207b(true, 'y', undefined)) }"),
 ]
 
@@ -51,6 +57,9 @@ const JOIN: readonly string[] = [
   // `toString()` on a fractional number is the same formatter as `String(x)`.
   cell('c_tc_tostring', "export function CASE(): string { const x = 0.5 + 1.5; return x.toString() + '|' + [0.5, 1.5].map((y) => (y * 2).toString()).join(',') }"),
   // An integer beside a fractional literal is one JS number: a fractional array on both targets (Kotlin `List<Double>`).
+  // A search on a fractional array takes a Double on Kotlin: an integer argument is converted (`1.0`, `n.toDouble()`).
+  cell('c_tc_search_mixed', "export function CASE(): string { const xs = [1, 2.5]; return String(xs.indexOf(1)) + String(xs.includes(1)) + String(xs.indexOf(2.5)) + String(xs.lastIndexOf(1)) }"),
+  cell('c_tc_search_frac', "function q5253s(n: number): string { const ys = [0.5, 1, 1.5]; return String(ys.indexOf(n)) + String(ys.includes(n)) }\nexport function CASE(): string { return q5253s(1) + q5253s(2) }"),
   cell('c_tc_mixed_literal', "export function CASE(): string { const xs = [2, 0.5]; return String(xs[0]! + 1) + '|' + String([1, 2.5].filter((x) => x > 1).length) + '|' + xs.join(',') }"),
 ]
 
@@ -132,14 +141,40 @@ describe('a helper that writes and returns a module signal is typed through it (
 })
 
 describe('a camelCase function with no JSX and only nil returns is not a component (#5152)', () => {
-  const src = 'function maybe(n: number) { if (n > 1) return null; return undefined }\nexport function c_tc_nil(): string { return String(maybe(2) ?? "none") }'
-  it('it takes the helper path, which asks for a return annotation, on both targets', () => {
+  // Natively it is a function with no result: its call renders nothing as a JSX child (as `{undefined}` does on the
+  // web), runs as a statement, and is named where its value is read, which a function with no result cannot give.
+  const VALUE = 'function maybe(n: number) { if (n > 1) return null; return undefined }\nexport function c_tc_nil(): string { return String(maybe(2) ?? "none") }'
+  const CHILD = `import { Stack, Text } from '@pyreon/primitives'
+export function maybe(n: number) { if (n > 1) return null; return undefined }
+export function App() { return <Stack>{maybe(2)}<Text>a</Text></Stack> }`
+  it('it is a helper, not a component, on both targets', () => {
     for (const target of ['swift', 'kotlin'] as const) {
-      const { code, warnings } = emitCorpus(src, target)
-      expect(code, target).not.toMatch(/struct maybe|fun maybe\(\)/)
-      expect(warnings.join('\n'), target).toContain('maybe is a top-level helper function whose return type couldn')
+      const { code, warnings } = emitCorpus(VALUE, target)
+      expect(code, target).toMatch(/func maybe\(_ n: Int\) \{|fun maybe\(n: Long\) \{/)
+      expect(code, target).not.toMatch(/struct maybe/)
       expect(warnings.join('\n'), target).not.toContain('Component maybe')
     }
+  })
+  it('its value read is named', () => {
+    for (const target of ['swift', 'kotlin'] as const) {
+      expect(emitCorpus(VALUE, target).warnings.join('\n'), target).toContain('maybe returns only `null` / `undefined`')
+    }
+  })
+  it('as a JSX child it renders nothing, with no warning, on both targets', () => {
+    const swift = transform(CHILD, { target: 'swift' })
+    const kotlin = transform(CHILD, { target: 'kotlin' })
+    expect(swift.warnings).toEqual([])
+    expect(kotlin.warnings).toEqual([])
+    expect(swift.code).toContain('let _ = maybe(2)')
+    expect(kotlin.code).toMatch(/^\s*maybe\(2L\)$/m)
+  })
+  it.runIf(isSwiftUIAvailable())('as a JSX child it type-checks against the real SDK', () => {
+    const r = validateSwiftTypecheck(transform(CHILD, { target: 'swift' }).code ?? '')
+    expect(r.ok, r.error).toBe(true)
+  })
+  it.runIf(isKotlincAvailable())('as a JSX child kotlinc compiles it', () => {
+    const r = validateKotlin(transform(CHILD, { target: 'kotlin' }).code ?? '')
+    expect(r.ok, r.error).toBe(true)
   })
   it('a camelCase function that renders JSX somewhere and returns null keeps the component path', () => {
     const view = "import { Text } from '@pyreon/primitives'\nexport function badge(props: { n: number }) { if (props.n > 1) return <Text>{'big'}</Text>; return null }"
