@@ -69,14 +69,20 @@ interface NavChain {
   /** Navigations started in the chain. */
   starts: number
   /**
-   * A navigation of the chain committed: starts no step traces no longer join
-   * it (a step's own `push()`, an `afterEach` one included, still does).
+   * The router's commit count when the chain began: once a navigation of the
+   * chain commits, starts no step traces no longer join it (a step's own
+   * `push()`, an `afterEach` one included, still does).
    */
-  closed?: true
+  readonly commits: number
   /** Development only: the targets in start order (the last 30). */
   cycle?: string[]
   /** Development only: the steps that ran, as `name (path)`. */
   ran?: Set<string>
+}
+
+/** Development only: a step as a loop report names it, `name (path)`. */
+function stepName(fn: { name: string }, kind: string, path: string): string {
+  return `${fn.name || kind} (${path})`
 }
 
 /** A router path without its fragment: what a data request and a document load send. */
@@ -1408,7 +1414,7 @@ export function createRouter<TNames extends string = string>(
   ): Promise<GuardOutcome> {
     let result: NavigationGuardResult
     try {
-      result = await callStep(() => guard(to, from), process.env.NODE_ENV !== 'production' && `${guard.name || 'guard'} (${to.path})`)
+      result = await callStep(() => guard(to, from), process.env.NODE_ENV !== 'production' && stepName(guard, 'guard', to.path))
     } catch (err) {
       if (gen !== _navGen) return { action: 'cancel' }
       // The navigation decides what a throw means (`stepThrew`).
@@ -1901,8 +1907,6 @@ export function createRouter<TNames extends string = string>(
       // Any committed navigation supersedes the initial one: the route on
       // screen is now one the pipeline approved.
       _commitCount++
-      // A chain whose navigation landed takes no more untraced starts (#5146).
-      if (_chain !== null) _chain.closed = true
       // The `from` a later data request for this route sends (see
       // `dataRequestFrom`). A commit of the location already on screen keeps
       // the one that brought it there.
@@ -2059,7 +2063,7 @@ export function createRouter<TNames extends string = string>(
 
     for (const hook of afterHooks) {
       try {
-        callStep(() => hook(to, from), process.env.NODE_ENV !== 'production' && `${hook.name || 'afterEach'} (${to.path})`)
+        callStep(() => hook(to, from), process.env.NODE_ENV !== 'production' && stepName(hook, 'afterEach', to.path))
       } catch (err) {
         if (process.env.NODE_ENV !== 'production') {
           console.warn(`[Pyreon Router] afterEach hook threw an error:`, err)
@@ -2110,7 +2114,7 @@ export function createRouter<TNames extends string = string>(
       const mws = Array.isArray(record.middleware) ? record.middleware : [record.middleware]
       for (const mw of mws) {
         if (gen !== _navGen) return { action: 'cancel' }
-        const result = await callStep(() => mw(ctx), process.env.NODE_ENV !== 'production' && `${mw.name || 'middleware'} (${to.path})`)
+        const result = await callStep(() => mw(ctx), process.env.NODE_ENV !== 'production' && stepName(mw, 'middleware', to.path))
         if (result === false) return { action: 'cancel' }
         if (typeof result === 'string') return { action: 'redirect', target: result }
       }
@@ -2235,8 +2239,8 @@ export function createRouter<TNames extends string = string>(
 
   /** CLIENT: the chain a navigation to `path` starting now belongs to; throws when it has to stop (see `_chain`). */
   function joinChain(path: string, hops: number): void {
-    let chain = hops > 0 ? _chain : (_stepChain ?? (loadingSignal.peek() > 0 && !_chain?.closed ? _chain : null))
-    chain ??= { depth: 0, starts: 0 }
+    let chain = hops > 0 ? _chain : (_stepChain ?? (loadingSignal.peek() > 0 && _chain?.commits === _commitCount ? _chain : null))
+    chain ??= { depth: 0, starts: 0, commits: _commitCount }
     if (hops === 0) chain.depth = _stepChain === null ? 0 : chain.depth + 1
     // The recent targets only: enough to name a cycle, bounded for a long chain.
     if (process.env.NODE_ENV !== 'production' && (chain.cycle ??= []).push(path) > 30) chain.cycle.shift()
