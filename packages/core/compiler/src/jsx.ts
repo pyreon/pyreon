@@ -2336,13 +2336,24 @@ export function transformJSX_JS(
    * other call; the SSR runtime helper renders byte-identically), never
    * correctness. Memoised per module: one regex scan per name, made only once
    * a caller asks.
+   *
+   * "Whitespace" is JS's `\s` set throughout (the tokenizer's whitespace and
+   * line terminators: NBSP, `\v`, U+FEFF, U+2028, …), and between `function`
+   * (or `function*`) / `class` and the name a block or line comment counts as
+   * whitespace too. The Rust twin (`global_intact`) uses the same set and the
+   * same comment rule. Each comment matches as a unit (a block comment up to
+   * its first closing star-slash, a line comment to the end of its line, made atomic with a
+   * lookahead + backreference) so backtracking cannot split one and find the
+   * name inside it, which the Rust forward scan never would.
    */
   const globalIntactMemo = new Map<string, boolean>()
   function globalIntact(name: string): boolean {
     let v = globalIntactMemo.get(name)
     if (v === undefined) {
+      const gap = (group: number) =>
+        `(?:\\s|\\/\\*(?:[^*]|\\*(?!\\/))*\\*\\/|(?=(\\/\\/[^\\n\\r\\u2028\\u2029]*))\\${group})*`
       v = !new RegExp(
-        `(?<![\\w$])(?<!(?<!\\.\\.)\\.)${name}(?![\\w$])(?!\\s*[(.])|(?<![\\w$])(?:function|class)\\s+${name}(?![\\w$])`,
+        `(?<![\\w$])(?<!(?<!\\.\\.)\\.)${name}(?![\\w$])(?!\\s*[(.])|(?<![\\w$])(?:function${gap(1)}\\*?|class)${gap(2)}${name}(?![\\w$])`,
       ).test(code)
       globalIntactMemo.set(name, v)
     }

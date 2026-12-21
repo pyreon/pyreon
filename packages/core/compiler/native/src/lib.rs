@@ -7097,28 +7097,74 @@ fn global_intact(source: &str, name: &str) -> bool {
                 continue;
             }
         }
-        // a `function`/`class` declaration is followed by `(`/`{` like a
-        // call and must still count as a rebinding
-        let before = source[..start].trim_end();
-        if before.ends_with("function") || before.ends_with("class") {
-            let kw_start = before.len() - if before.ends_with("function") { 8 } else { 5 };
-            let boundary = kw_start == 0
-                || !(bytes[kw_start - 1].is_ascii_alphanumeric() || bytes[kw_start - 1] == b'_' || bytes[kw_start - 1] == b'$');
-            if boundary && before.len() < start {
-                return false;
-            }
-        }
-        // immediately a call or a member read → a use of the global
-        let mut k = end;
-        while k < bytes.len() && bytes[k].is_ascii_whitespace() {
-            k += 1;
-        }
-        if matches!(bytes.get(k), Some(&b'(') | Some(&b'.')) {
+        // immediately a call or a member read → a use of the global (JS `\s`
+        // between them, as the JS regex's `(?!\s*[(.])`)
+        let next = source[end..].trim_start_matches(is_js_regex_space);
+        if next.starts_with('(') || next.starts_with('.') {
             continue;
         }
         return false;
     }
-    true
+    // a `function`/`class` declaration is followed by `(`/`{` like a call and
+    // must still count as a rebinding
+    !declares_global(source, name)
+}
+
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
+}
+
+/// Does `source` declare `function name` / `function* name` / `class name`?
+/// Mirrors the JS `globalIntact` regex's second alternative: the keyword with a
+/// left word boundary, then a gap (JS `\s` chars, block comments up to their
+/// first `*/`, line comments to the end of the line), for `function` an
+/// optional `*` and another gap, then the name with a right word boundary.
+fn declares_global(source: &str, name: &str) -> bool {
+    let bytes = source.as_bytes();
+    for kw in ["function", "class"] {
+        let mut i = 0;
+        while let Some(pos) = source[i..].find(kw) {
+            let start = i + pos;
+            i = start + kw.len();
+            if start > 0 && is_ident_byte(bytes[start - 1]) {
+                continue;
+            }
+            let mut rest = skip_js_gap(&source[i..]);
+            if kw == "function" {
+                if let Some(r) = rest.strip_prefix('*') {
+                    rest = skip_js_gap(r);
+                }
+            }
+            if rest.starts_with(name) && !rest.as_bytes().get(name.len()).is_some_and(|&b| is_ident_byte(b)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Skip JS `\s` whitespace and comments (a block comment up to its first
+/// `*/`; a line comment up to, not including, its line terminator). An
+/// unclosed block comment is not skipped.
+fn skip_js_gap(mut s: &str) -> &str {
+    loop {
+        let t = s.trim_start_matches(is_js_regex_space);
+        if let Some(r) = t.strip_prefix("/*") {
+            match r.find("*/") {
+                Some(e) => {
+                    s = &r[e + 2..];
+                    continue;
+                }
+                None => return t,
+            }
+        }
+        if let Some(r) = t.strip_prefix("//") {
+            let e = r.find(['\n', '\r', '\u{2028}', '\u{2029}']).unwrap_or(r.len());
+            s = &r[e..];
+            continue;
+        }
+        return t;
+    }
 }
 
 /// The LOWERCASE handler names `renderPropSkipped` drops — mirrors JS

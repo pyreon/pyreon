@@ -3502,3 +3502,58 @@ describe('JS syntax and optional native parity — a rebound PURE_CALLS root is 
     )
   })
 })
+
+describe('#5244 review: JS whitespace and comments in the global scan agree across backends', () => {
+  // JS `\s` (what the tokenizer treats as whitespace) between a callee and `(`
+  // or `.`, or inside a member chain; the Rust scan must use the same set.
+  const SPACES: Record<string, string> = {
+    NBSP: '\u00A0',
+    VT: '\v',
+    FF: '\f',
+    BOM: '\uFEFF',
+    LS: '\u2028',
+    PS: '\u2029',
+  }
+  const WS: Record<string, string> = {}
+  for (const [label, ws] of Object.entries(SPACES)) {
+    WS[`${label} between callee and (`] = `export const D = () => <div><i title={parseInt${ws}('42')} /></div>`
+    WS[`${label} between callee and .`] = `export const D = () => <div><i title={Math${ws}.max(1, 2)} /></div>`
+    WS[`${label} inside a member chain`] = `export const D = () => <div><i title={Math.${ws}max${ws}(1, 2)} /></div>`
+  }
+  // A comment between the keyword and the name is still a declaration.
+  const COMMENTED: Record<string, string> = {
+    'function /* c */ name': `function /* c */ parseInt(s) { return () => s }\nexport const D = () => <div><i title={parseInt('abc')} /></div>`,
+    'function // c (newline) name': `function // c\nparseInt(s) { return () => s }\nexport const D = () => <div><i title={parseInt('abc')} /></div>`,
+    'function* /* c */ name': `function* /* c */ parseInt(s) { yield s }\nexport const D = () => <div><i title={parseInt('abc')} /></div>`,
+    'function /* a */ * /* b */ name': `function /* a */ * /* b */ parseInt(s) { yield s }\nexport const D = () => <div><i title={parseInt('abc')} /></div>`,
+    'class /* c */ name': `class /* c */ Math { static max() { return () => 1 } }\nexport const D = () => <div><i title={Math.max(1, 2)} /></div>`,
+    'import /* c */ name from': `import /* c */ Math from './m'\nexport const D = () => <div><i title={Math.max(1, 2)} /></div>`,
+    'const /* c */ name =': `const /* c */ Math = { max: () => () => 1 }\nexport const D = () => <div><i title={Math.max(1, 2)} /></div>`,
+  }
+  // A comment is one unit: backtracking must not split it and find the name
+  // inside (the scan also reads strings, so this source has no declaration).
+  const NOT_DECLARED: Record<string, string> = {
+    'block comment not split': `const s = 'function /* x */ y */ parseInt(1)'\nexport const D = () => <div><i title={parseInt('42')} data-s={s} /></div>`,
+    'line comment not split': `const s = 'function // parseInt(1)'\nexport const D = () => <div><i title={parseInt('42')} data-s={s} /></div>`,
+  }
+  for (const [name, src] of Object.entries({ ...WS, ...COMMENTED, ...NOT_DECLARED })) {
+    test(`${name} — client`, () => compare(src))
+    test(`${name} — ssr`, () => compareSsr(src))
+    test(`${name} — ssrTemplate`, () => compareSsrTemplate(src))
+    test(`${name} — templatizeComponentChildren`, () => compareTplComponents(src))
+  }
+
+  test('JS whitespace keeps the global call static; a commented declaration binds live', () => {
+    for (const [label, ws] of Object.entries(SPACES)) {
+      const code = transformJSX_JS(WS[`${label} between callee and (`]!, 'test.tsx').code
+      expect(code, label).not.toContain('renderEffect')
+      expect(code, label).toContain(`_setAttr(__e0, "title", parseInt${ws}('42'))`)
+    }
+    for (const [name, src] of Object.entries(COMMENTED)) {
+      expect(transformJSX_JS(src, 'test.tsx').code, name).toContain('renderEffect(() => { _setAttr(__e0, "title", ')
+    }
+    for (const [name, src] of Object.entries(NOT_DECLARED)) {
+      expect(transformJSX_JS(src, 'test.tsx').code, name).toMatch(/^\s*_setAttr\(__e0, "title", parseInt\('42'\)\);?$/m)
+    }
+  })
+})
