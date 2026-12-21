@@ -211,9 +211,9 @@ export function parseArgs(args: readonly string[]): Options {
 // child returns, and each step is a chain of such calls (size-base → bootstrap
 // → a build). A signal sent to this process alone therefore used to wait for
 // the whole chain. Each step now runs in its own process group; on a signal the
-// whole group gets it, this process waits until every member has exited (so the
-// steps' own cleanup is done and nothing still writes into the scratch tree),
-// then exits, and the `exit` handler of `remove-on-exit.ts` removes the scratch.
+// whole group gets it (repeatedly, see `stopGroup`), this process waits until
+// every member has exited (so nothing still writes into the scratch tree), then
+// exits, and the `exit` handler of `remove-on-exit.ts` removes the scratch.
 
 const SIGNALS = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 } as const
 type Signal = keyof typeof SIGNALS
@@ -233,25 +233,35 @@ function groupAlive(pgid: number): boolean {
   })
 }
 
-/** Sends `signal` to the group, waits for it to exit; SIGKILL after 15 s. */
+/**
+ * Stops process group `pgid` and waits until no member is left.
+ *
+ * One signal is not enough. A step whose code is synchronous (size-base is a
+ * chain of `spawnSync` calls) runs its handlers only between turns of its event
+ * loop, so when the signal kills the child it is waiting on, it simply starts
+ * the next command, which never saw the signal. The signal is therefore sent
+ * again every 200 ms: each new command dies at once, the failed command throws,
+ * and the step unwinds through its own `finally` cleanup. Whatever is still
+ * alive after 5 s gets SIGKILL; the base worktree and the scratch directory are
+ * then removed by this process.
+ */
 function stopGroup(pgid: number, signal: Signal): void {
-  try {
-    process.kill(-pgid, signal)
-  } catch {
-    return
+  const send = (sig: Signal | 'SIGKILL'): boolean => {
+    try {
+      process.kill(-pgid, sig)
+      return true
+    } catch {
+      return false
+    }
   }
-  const deadline = Date.now() + 15_000
-  while (groupAlive(pgid)) {
+  const deadline = Date.now() + 5000
+  while (send(signal) && groupAlive(pgid)) {
     if (Date.now() > deadline) {
-      try {
-        process.kill(-pgid, 'SIGKILL')
-      } catch {
-        return
-      }
-      sleep(500)
+      send('SIGKILL')
+      sleep(300)
       return
     }
-    sleep(100)
+    sleep(200)
   }
 }
 
