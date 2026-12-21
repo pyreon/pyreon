@@ -98,6 +98,7 @@ import {
   rewritePluginElement,
 } from './registry-lookup'
 import { createPluginScope, type PluginScope } from './plugin-scope'
+import { serviceCallArguments } from './service-arguments'
 import { renderKotlinService, type ServiceDescriptor } from './services'
 import {
   ICON_MAP,
@@ -5004,6 +5005,22 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
           const base = `${kotlinIdent(e.callee.object.name)}.${kotlinIdent(e.callee.property)}`
           return svc.kotlinState?.includes(e.callee.property) === true ? `${base}.value` : base
         }
+      }
+      // Swift twin: a service method's arguments built as its declared parameter types (#5105).
+      if (e.callee.kind === 'member' && e.callee.object.kind === 'identifier') {
+        const svc = _serviceBindingsKotlin.get(e.callee.object.name)
+        const args =
+          svc === undefined
+            ? undefined
+            : serviceCallArguments(svc, `${e.callee.object.name}.${e.callee.property}`, e.callee.property, e.args, {
+                target: 'kotlin',
+                against: (t, v) => emitKotlinAgainst(t, v, indent),
+                closureHead: (ps) => (ps.length === 0 ? '{' : `{ ${ps.map(kotlinIdent).join(', ')} ->`),
+                warn: (w) => {
+                  if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+                },
+              })
+        if (args !== undefined) return `${kotlinIdent(e.callee.object.name)}.${kotlinIdent(e.callee.property)}(${args.join(', ')})`
       }
       // `parseInt(s)` / `parseFloat(s)` / `Number(s)` → Kotlin
       // `(s).toIntOrNull() ?: 0` / `(s).toDoubleOrNull() ?: 0.0`. JS returns

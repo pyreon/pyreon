@@ -7136,7 +7136,7 @@ onMount(() => push.start((handlers) => {
   'hooks/usePayments': {
     signature: '() => { products: PyreonProduct[]; ownedProductIds: ReadonlySet<string>; purchasing: string | null; error: string | null; owns(id): boolean; productsStarted(): PyreonProductsLoad; productsLoaded(load, products): void; productsFailed(load, failure: string): void; purchaseStarted(id): PyreonPurchase; purchaseSucceeded(purchase): void; purchaseFailed(purchase, failure: string): void; restoreStarted(): PyreonRestore; restored(restore, ids): void; restoreFailed(restore, failure: string): void; entitled(ids): void; connect(register: () => { purchase(purchase: PyreonPurchase): void; restore(restore: PyreonRestore): void }): void; connectStore(productIds: string[]): void; purchase(id): void; restore(): void }',
     example: `// Your own provider. Each action reports its result WITH the operation it was handed.
-// (Native: lowering this object literal to PyreonPaymentActions is tracked in #5105.)
+// (Native: the object literal is built as the runtime's PyreonPaymentActions.)
 declare const store: {
   buy(productId: string): Promise<void>
   restorePurchases(): Promise<string[]>

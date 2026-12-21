@@ -134,7 +134,7 @@ export type {
 } from './signal-persistence'
 export type { StubAugmentation, ValidateOptions } from './stub-augmentation'
 export type { UnloweredSpec } from './unlowered-modules'
-export type { ServiceDescriptor } from './services'
+export type { RuntimeStruct, ServiceDescriptor, ServiceParam } from './services'
 export type { PluginScope } from './plugin-scope'
 
 export {

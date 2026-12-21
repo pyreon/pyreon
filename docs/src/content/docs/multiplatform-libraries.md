@@ -94,6 +94,8 @@ Choose the seam that matches the source:
 | A WebView page the lowered view loads          | `webHosts`                                          |
 | Package expression or receiver chain           | `callExprs`, `exprs`, `receivers`                   |
 
+A service method that takes a native runtime type declares it: `methodParams` gives each method's parameter types (and the Swift argument label, where the runtime declares one), and `structs` declares the runtime structs those types name, fields in initialiser order. An object literal argument, or a closure argument that returns one, is then built as that struct on both targets (`pay.connect(() => ({ purchase, restore }))` becomes `pay.connect(register: { PyreonPaymentActions(purchase: …, restore: …) })` on Swift). An argument shape that cannot be built that way is named in a warning. The compiler package README has the full field list.
+
 Factory recognizers can inspect `ModuleParseContext.binding(name)` to distinguish an import alias from a local or foreign binding. They read static theme tokens through `theme`. Item element hooks return ordinary JSX/style IR; the shared backend handles its native rendering. Plugin memory is scoped to one file or component, and an unsupported source shape should report an actionable diagnostic.
 
 ## Verification

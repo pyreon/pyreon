@@ -1818,7 +1818,7 @@ In-app-purchase STATE + INJECTED STORE ACTIONS, shared across web / iOS / Androi
 
 ```tsx
 // Your own provider. Each action reports its result WITH the operation it was handed.
-// (Native: lowering this object literal to PyreonPaymentActions is tracked in #5105.)
+// (Native: the object literal is built as the runtime's PyreonPaymentActions.)
 declare const store: {
   buy(productId: string): Promise<void>
   restorePurchases(): Promise<string[]>

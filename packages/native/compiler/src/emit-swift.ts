@@ -87,6 +87,7 @@ import {
 } from './registry-lookup'
 import { createPluginScope, type PluginScope } from './plugin-scope'
 import type { ServiceDescriptor } from './services'
+import { serviceCallArguments } from './service-arguments'
 import {
   ICON_MAP,
   isCanonicalPrimitive,
@@ -6008,6 +6009,24 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
           true
       ) {
         return `${swiftIdent(e.callee.object.name)}.${swiftIdent(e.callee.property)}`
+      }
+      // A service method whose parameters the service declares (services.ts `methodParams`): each argument is built
+      // as its parameter's type, a runtime struct from an object literal (#5105).
+      if (e.callee.kind === 'member' && e.callee.object.kind === 'identifier') {
+        const svc = _serviceBindings.get(e.callee.object.name)
+        const receiver = swiftIdent(e.callee.object.name)
+        const args =
+          svc === undefined
+            ? undefined
+            : serviceCallArguments(svc, `${e.callee.object.name}.${e.callee.property}`, e.callee.property, e.args, {
+                target: 'swift',
+                against: (t, v) => emitSwiftAgainst(t, v, indent),
+                closureHead: (ps) => (ps.length === 0 ? '{' : `{ ${ps.map(swiftIdent).join(', ')} in`),
+                warn: (w) => {
+                  if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+                },
+              })
+        if (args !== undefined) return `${receiver}.${swiftIdent(e.callee.property)}(${args.join(', ')})`
       }
       // `parseInt(s)` / `parseFloat(s)` / `Number(s)` → Swift `Int(s) ?? 0`
       // / `Double(s) ?? 0`. JS returns NaN on failure; the `?? 0` default

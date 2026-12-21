@@ -143,8 +143,8 @@ export function Paywall() {
 
 // Every payments result names its operation (#5080): shared source reports a result with the token its operation
 // returned, and a failure as a message (a string on the web; the native runtimes take it through an overload).
-// The object-literal form `pay.connect(() => ({ purchase, restore }))` does not lower yet (no contextual struct
-// for a service-method argument), tracked in #5105; this covers the transitions themselves.
+// The object-literal form `pay.connect(() => ({ purchase, restore }))` is covered in
+// `native-service-method-params.test.ts` (#5105); this covers the transitions themselves.
 const TOKENS = `
 import { usePayments } from '@pyreon/hooks'
 export function Checkout() {

@@ -111,6 +111,18 @@ These optional fields extend the plugin protocol:
   `context.services`, and it is the one the parser and both emitters read, so a
   plugin's hook is lowered end to end (on both targets) when it is imported from
   `@pyreon/*` or from one of the plugin's `modules`.
+  A method that takes a runtime struct declares its parameters in
+  `methodParams` (`{ connect: [{ type, swiftLabel?: 'register' }] }`) and the
+  struct in `structs` (`{ name, fields: [{ name, type, optional? }] }`, fields
+  in initialiser order). An object literal argument is then built as that struct
+  (`AcmeOptions(name: "main")`), on its own or as the result of a closure
+  argument (`pay.connect(() => ({ purchase, restore }))` →
+  `connect(register: { PyreonPaymentActions(purchase: …, restore: …) })`). The
+  Swift label is written where the runtime declares one, and Kotlin passes by
+  position. An optional field the literal leaves out takes the initialiser's
+  default. An argument the parameter cannot be built from (a variable, a closure
+  that returns something else, a literal with an unknown or missing field) is
+  named in a warning that says to write it inline.
 - `elements` — JSX element lowerings (`{ module, tags, retag?, emit?: { swift?,
 kotlin? }, styleBase? }`; `emit.kotlin` receives the `EmitContext` facade and
   `emit.swift` a `SwiftEmitContext`, which adds only the members with no Compose
