@@ -4,9 +4,7 @@ import { batch, computed, isClient, signal, untrack } from '@pyreon/reactivity'
 import { SizedMap } from '@pyreon/sized-map'
 import {
   buildNameIndex,
-  routeTreeOrder,
   buildPath,
-  resolveGuardNotFound,
   resolveLoaderNotFound,
   resolveRoute,
   isInPlaceReplace,
@@ -30,7 +28,6 @@ import {
   type BlockerFn,
   type BlockerOptions,
   type ComponentFn,
-  type GuardNotFoundState,
   type InitialNavigationOutcome,
   isLazy,
   _lazySearchState,
@@ -1054,7 +1051,7 @@ export function createRouter<TNames extends string = string>(
     // server's to render, so load the document. The page it answers hydrates
     // without navigating again (`initialThrow`). Never the page on screen,
     // nor on a cold start (that document is the one loaded for this URL).
-    if (isNotFoundError(error) && router._serverRendered === true && !coldStart && path !== currentPath.peek()) {
+    if (isNotFoundError(error) && router._serverRendered && !coldStart && path !== currentPath.peek()) {
       const left = leaveForDocument(path, replace, depth)
       if (left !== null) return left
     }
@@ -1115,27 +1112,25 @@ export function createRouter<TNames extends string = string>(
   // all render the SAME chain. Written only by commitNavigation, preloadRoute,
   // prefetch, revalidate and hydrateLoaderData; the next commit overwrites it.
   const loaderNotFound = signal<string | null>(null)
-  // Guard-not-found state (#5114): the path whose guard or route middleware
-  // threw `notFound()` on the SERVER, and the not-found chain the server chose
-  // for it (a position in route-tree order). While it is the current path the route is
-  // that chain, on the server and in the hydrating browser (seeded from the
-  // loader-data blob). A browser never chooses one: a client navigation into
-  // a denied route loads the document instead (`stepThrew`). The next commit
-  // clears it.
-  const guardNotFound = signal<GuardNotFoundState | null>(null)
-  /** `path` resolved, in the not-found state the router holds for it. */
-  function routeFor(path: string, g: GuardNotFoundState | null, nf: string | null): ResolvedRoute {
+  /**
+   * `path` resolved; while it is the path a guard's `notFound()` denied on the
+   * server (#5114, `_guardNotFound`), the not-found page the server chose, so
+   * the server render, its loaders and the hydrating browser all see it.
+   */
+  function resolveAt(path: string): ResolvedRoute {
     const r = resolveRoute(path, routes)
-    if (g !== null && g.path === r.path) return resolveGuardNotFound(r, g.chain, routes)
+    const g = router._guardNotFound
 
-    return nf !== null && nf === r.path ? resolveLoaderNotFound(r, routes) : r
+    return g?.path === r.path ? resolveLoaderNotFound(r, routes, g.at) : r
   }
   /** The route at the current path, approved or not (the router's own reads). */
   const routeAtPath = computed<ResolvedRoute>(() => {
     // A lazy `validateSearch` resolving re-validates the route on screen.
     validatorsVersion()
 
-    return routeFor(currentPath(), guardNotFound(), loaderNotFound())
+    const r = resolveAt(currentPath())
+
+    return loaderNotFound() === r.path && !r.isNotFound ? resolveLoaderNotFound(r, routes) : r
   })
   /** The guard or route middleware running in the initial navigation (a guard's `notFound()` names its record, #5114). */
   let stepFn: unknown
@@ -1938,7 +1933,7 @@ export function createRouter<TNames extends string = string>(
         initialError.set(null)
         if (tabPlan !== null) tabCtl!.commit(tabPlan, path)
         loaderNotFound.set(nf)
-        guardNotFound.set(null)
+        router._guardNotFound = undefined
         currentPath.set(path)
       })
       // A BROWSER-initiated traversal (popstate/hashchange) has already moved
@@ -2418,9 +2413,14 @@ export function createRouter<TNames extends string = string>(
       // hydrating browser keeps what the server rendered (its not-found page,
       // or the page itself when only the browser's guard denies: the server's
       // answer wins).
-      const chain = isClient ? router._serverRendered : opts.guardNotFound?.(to, stepFn, routeTreeOrder(routes))
-      if (chain) {
-        if (chain !== true) guardNotFound.set({ path: to.path, chain })
+      const at = isClient
+        ? router._serverRendered
+        : opts.guardNotFound?.(to, stepFn, (path) => resolveLoaderNotFound(to, routes, path))
+      if (at) {
+        if (at !== true) {
+          router._guardNotFound = { path: to.path, at }
+          loaderNotFound.set(to.path)
+        }
         return { kind: 'continue' }
       }
     }
@@ -2610,7 +2610,6 @@ export function createRouter<TNames extends string = string>(
     _navigationStartTime: Date.now(),
     _committedMiddlewareData: {},
     _loaderNotFound: loaderNotFound,
-    _guardNotFound: guardNotFound,
     _loaderCache: new SizedMap({ maxEntries: maxCacheSize }),
     _loaderInflight: new Map(),
     _executeLoader: (record, ctx, route) => executeLoader(record, ctx, route),
@@ -2881,7 +2880,7 @@ export function createRouter<TNames extends string = string>(
       }
     },
 
-    _resolve: (rawPath: string) => routeFor(rawPath, guardNotFound.peek(), null),
+    _resolve: resolveAt,
 
     // Dev-only HMR coordinator — see RouterInstance._hmrSwap JSDoc.
     // Gated to dev+browser so it's tree-shaken from production bundles.

@@ -7,13 +7,13 @@
  *    none (START); after a guard redirect A → B, B's `from` is the route on
  *    screen when the navigation to A started.
  *  - #5114, the browser half: the SERVER chooses a guard's not-found page and
- *    sends it as a position in route-tree order; the browser only decodes it. A client
+ *    sends the path it looked the page up for; the browser looks it up for the
+ *    same path (the loader notFound() rule). A client
  *    guard's `notFound()` in a server-rendered app loads the document (the
  *    server renders the page); in a pure SPA it cancels, as before.
  */
 import { createRouter } from '../router'
-import { hydrateLoaderData } from '../loader'
-import { routeTreeOrder } from '../match'
+import { hydrateLoaderData, prefetchLoaderData } from '../loader'
 import { notFound } from '../not-found'
 import { serverData } from '../server-data'
 import type { RouteRecord, RouterInstance } from '../types'
@@ -91,11 +91,15 @@ describe("a guard's notFound() in the browser (#5114)", () => {
   const Marked = (name: string) => Object.assign(() => null, { displayName: name })
   const deny = (): never => notFound()
 
-  /** root layout (top-level not-found page) > group layout (denies) > /dash, plus a catch-all under the root. */
+  /**
+   * root layout (its not-found page) > pathless group layout (denies) > /dash;
+   * a static /shop layout with its own not-found page; /gone/:id whose loader
+   * throws notFound(); a catch-all under the root.
+   */
   function probe(opts: { groupDenies?: boolean; remoteRoot?: boolean } = {}) {
     const loaders: string[] = []
     const RootNf = Marked('ROOT NF')
-    const GroupNf = Marked('GROUP NF')
+    const ShopNf = Marked('SHOP NF')
     const CatchAll = Marked('CATCH-ALL')
     const routes: RouteRecord[] = [
       {
@@ -109,25 +113,21 @@ describe("a guard's notFound() in the browser (#5114)", () => {
           {
             path: '/',
             component: Marked('GROUP'),
-            notFoundComponent: GroupNf,
             meta: { title: 'GROUP SECRET TITLE' },
             loader: async () => (loaders.push('group'), 'G'),
             ...(opts.groupDenies !== false ? { beforeEnter: deny } : {}),
             children: [{ path: 'dash', component: Marked('DASH'), loader: async () => (loaders.push('dash'), 'D') }],
           },
+          { path: 'shop', component: Marked('SHOP'), notFoundComponent: ShopNf, children: [{ path: 'item', component: Page, beforeEnter: deny }] },
+          { path: 'gone/:id', component: Marked('GONE'), loader: async () => (loaders.push('gone'), notFound()) },
           { path: '(.*)', component: CatchAll, loader: async () => (loaders.push('catch-all'), 'C') },
         ],
       },
       { path: '/other', component: Page },
     ]
 
-    return { routes, loaders, RootNf, GroupNf, CatchAll }
+    return { routes, loaders, RootNf, ShopNf, CatchAll }
   }
-
-  /** `record`'s position in the route index's route-tree order (what the server sends). */
-  const pos = (routes: RouteRecord[], record: RouteRecord): number =>
-    routeTreeOrder(routes).findIndex((f) => f.matchedChain.at(-1) === record)
-  const catchAllOf = (routes: RouteRecord[]) => routes[0]!.children![2]!
 
   let assign: ReturnType<typeof vi.spyOn>
   let replace: ReturnType<typeof vi.spyOn>
@@ -179,7 +179,7 @@ describe("a guard's notFound() in the browser (#5114)", () => {
 
     it('a guardNotFound option on a browser router changes nothing (the server chooses)', async () => {
       const { routes } = probe()
-      const pick = vi.fn((): [number] => [~0])
+      const pick = vi.fn((): string => '/')
       const router = createRouter({ routes, mode: 'history', url: '/dash', guardNotFound: pick })
       expect(await router.preloadComponents('/dash')).toBe(false)
       expect(pick).not.toHaveBeenCalled()
@@ -280,34 +280,30 @@ describe("a guard's notFound() in the browser (#5114)", () => {
       return router
     }
 
-    it('a guard that denies on both sides: the server chain hydrates, the gate opens, no navigation', async () => {
-      const { routes, loaders, CatchAll } = probe()
-      const router = await landOn(routes, { '/': 'R', __pyreonNotFound: [pos(routes, catchAllOf(routes))] })
+    it('a guard that denies on both sides: the server page hydrates, the gate opens, no navigation', async () => {
+      const { routes, loaders, RootNf } = probe()
+      const router = await landOn(routes, { '/': 'R', __pyreonNotFound: '/' })
       const r = router.currentRoute()
       expect(r.path).toBe('/dash')
       expect(r.isNotFound).toBe(true)
-      expect(r.matched.map((m) => m.component)).toEqual([routes[0]!.component, CatchAll])
+      expect(r.matched.map((m) => m.component)).toEqual([routes[0]!.component, RootNf])
       expect(r.meta.title).toBe('ROOT TITLE')
       expect(router._initialGate()).toBe(false)
       expect(router._loaderData.get(routes[0]!)).toBe('R')
-      expect(loaders).not.toContain('group')
-      expect(loaders).not.toContain('dash')
+      expect(loaders).toEqual([])
       expect(assign).not.toHaveBeenCalled()
       expect(replace).not.toHaveBeenCalled()
       // The next navigation leaves the state.
       expect(await router.push('/home')).toBe('committed')
       expect(router.currentRoute().isNotFound).not.toBe(true)
+      expect(router._guardNotFound).toBeUndefined()
     })
 
-    it('a not-found component inside its layout ([~n]) and on its own ([])', async () => {
-      const a = probe()
-      const r1 = await landOn(a.routes, { __pyreonNotFound: [~pos(a.routes, a.routes[0]!)] })
-      expect(r1.currentRoute().matched.map((m) => m.component)).toEqual([a.routes[0]!.component, a.RootNf])
-      const b = probe()
-      const r2 = await landOn(b.routes, { __pyreonNotFound: [] })
-      expect(r2.currentRoute().matched.map((m) => m.component)).not.toContain(b.routes[0]!.component)
-      expect(r2.currentRoute().matched.at(-1)!.component).toBe(b.RootNf)
-      expect(r2.currentRoute().meta.title).toBeUndefined()
+    it("a deeper layout's page, looked up for its path", async () => {
+      const { routes, ShopNf } = probe()
+      const router = await landOn(routes, { __pyreonNotFound: '/shop' }, '/shop/item')
+      expect(router.currentRoute().matched.map((m) => m.component)).toEqual([routes[0]!.component, routes[0]!.children![2]!.component, ShopNf])
+      expect(assign).not.toHaveBeenCalled()
     })
 
     it("a guard that denies only in the browser: the server's page wins (it rendered the real route)", async () => {
@@ -322,24 +318,30 @@ describe("a guard's notFound() in the browser (#5114)", () => {
       expect(replace).not.toHaveBeenCalled()
     })
 
-    it('invalid or stale indices (a deploy changed the tree): the top-level not-found page on its own, never a throw', async () => {
-      for (let k = 0; k < 13; k++) {
+    it('an unknown or stale path (a deploy changed the tree), or a value the server never writes: a not-found page, never a throw', async () => {
+      for (const at of ['/nowhere/at/all', '/dash', '', 'x', '/:lang', '//', 7, null, { 0: 0 }, ['/shop']]) {
         const { routes, RootNf } = probe()
-        const page = routes[0]!.children![1]!.children![0]!
-        const home = routes[0]!.children![0]!
-        // Out of range, a page (neither a catch-all nor a layout with a
-        // not-found page), a layout without one, a catch-all named as a
-        // layout, and values of the wrong shape.
-        const chain = [[999], [-999], [pos(routes, page)], [~pos(routes, home)], [1.5], ['x'], ['length'], 'x', null, { 0: 0 }, [], [Number.NaN], 7][k]
-        const router = await landOn(routes, { __pyreonNotFound: chain })
+        const router = await landOn(routes, { __pyreonNotFound: at })
         const r = router.currentRoute()
-        expect(r.isNotFound, String(k)).toBe(true)
-        expect(r.matched.map((m) => m.component), String(k)).toEqual([RootNf])
+        expect(r.isNotFound, String(at)).toBe(true)
+        expect(r.matched.map((m) => m.component), String(at)).toEqual([routes[0]!.component, RootNf])
       }
-      // An app with no top-level not-found page at all: an empty chain (RouterView renders nothing).
-      const router = await landOn([{ path: '/', component: Page }, { path: '/dash', component: Page }], { __pyreonNotFound: [7] })
+      // An app with no not-found page at all: an empty chain (RouterView renders nothing).
+      const router = await landOn([{ path: '/', component: Page }, { path: '/dash', component: Page }], { __pyreonNotFound: '/' })
       expect(router.currentRoute().matched).toEqual([])
       expect(router.currentRoute().isNotFound).toBe(true)
+    })
+
+    it("prefetching another path whose loader throws notFound() does not flip the guard's page (#5261 is the loader page's case)", async () => {
+      const { routes, loaders, RootNf } = probe()
+      const router = await landOn(routes, { __pyreonNotFound: '/' })
+      await prefetchLoaderData(router, '/gone/2')
+      expect(loaders).toContain('gone')
+      expect(loaders).not.toContain('group')
+      const r = router.currentRoute()
+      expect(r.isNotFound).toBe(true)
+      expect(r.matched.map((m) => m.component)).toEqual([routes[0]!.component, RootNf])
+      expect(r.matched.map((m) => m.component)).not.toContain(routes[0]!.children![1]!.component)
     })
   })
 

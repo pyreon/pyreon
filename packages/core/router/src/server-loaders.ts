@@ -80,7 +80,7 @@ async function runChainLoaders(r: RouterInstance, resolved: ResolvedRoute, reque
   // `notFoundComponent`.
   if (notFoundThrown) {
     r._loaderNotFound.set(resolved.path)
-  } else if (r._loaderNotFound.peek() === resolved.path) {
+  } else if (r._loaderNotFound.peek() === resolved.path && !resolved.isNotFound) {
     r._loaderNotFound.set(null)
   }
 }
@@ -194,8 +194,9 @@ export async function runServerLoaders(
   // Resolved after the preparation: the validated search.
   const resolved = r._resolve(path)
   // A guard's `notFound()` with a not-found page the server renders (#5114):
-  // the browser loads the document, so no loader runs here.
-  if (r._guardNotFound.peek()?.path === resolved.path) return { kind: 'denied', status: 404, page: true }
+  // the browser loads the document, so no loader runs here. (This router's
+  // only navigation is the one to `path`, so the state is about it.)
+  if (r._guardNotFound) return { kind: 'denied', status: 404, page: true }
   const ac = new AbortController()
   const loaderCtx = withRequest(loaderContext(resolved, ac.signal), request)
   const data: Record<number, unknown> = {}

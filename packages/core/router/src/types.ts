@@ -127,21 +127,21 @@ export interface ResolvedRoute<
 
 /**
  * Picks the not-found page for `route`, denied by `step` (the guard or route
- * middleware function that threw `notFound()`), as a position in `flat` (every
- * record's matched chain, in route-tree order): see `guardNotFoundPages()` in
- * `@pyreon/router/server`. `null` answers a bare 404.
+ * middleware function that threw `notFound()`): the path the page is looked
+ * up for (`pageAt(path)` is the not-found route that path renders), or `null`
+ * for a bare 404. See `guardNotFoundPages()` in `@pyreon/router/server`.
  */
 export type GuardNotFoundPages = (
   route: ResolvedRoute,
   step: unknown,
-  flat: readonly { readonly matchedChain: readonly RouteRecord[] }[],
-) => [] | [number] | null
+  pageAt: (path: string) => ResolvedRoute,
+) => string | null
 
 /** See `RouterInstance._guardNotFound`. */
 export interface GuardNotFoundState {
   readonly path: string
-  /** The not-found chain the server chose, as a position in route-tree order (`resolveGuardNotFound`). */
-  readonly chain: unknown
+  /** The path the not-found page is looked up for (`resolveLoaderNotFound`'s `at`). */
+  readonly at: string
 }
 
 /** Internal: how the initial navigation's guard pipeline ended. */
@@ -692,7 +692,7 @@ export interface RouterOptions {
    * route middleware threw `notFound()` (#5114), instead of a bare 404.
    * `guardNotFoundPages()` from `@pyreon/router/server`; `@pyreon/server` and
    * `@pyreon/zero` pass it. A separate value so a browser bundle never carries
-   * the selection: the browser decodes the chain the server chose.
+   * the selection: the browser looks the page up for the path the server chose.
    */
   guardNotFound?: GuardNotFoundPages | undefined
   /**
@@ -1092,11 +1092,12 @@ export interface RouterInstance extends Router {
   _loaderNotFound: Signal<string | null>
   /**
    * Guard-not-found state (#5114): the path whose guard or route middleware
-   * threw `notFound()` on the server, and the not-found chain the server
-   * chose for it. While `path` is the current path the route resolves to that
-   * chain (`resolveGuardNotFound`). The next committed navigation clears it.
+   * threw `notFound()` on the server, and the path its not-found page is
+   * looked up for (the server's choice, sent to the browser in the loader-data
+   * blob). Set together with `_loaderNotFound` (which readers track); the next
+   * committed navigation clears it.
    */
-  _guardNotFound: Signal<GuardNotFoundState | null>
+  _guardNotFound?: GuardNotFoundState | undefined
   /**
    * The page this router started on was rendered by a server
    * (`hydrateLoaderData`, zero's client). A client navigation whose guard

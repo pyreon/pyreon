@@ -1,0 +1,87 @@
+/**
+ * #5114: one app, rendered by the real server (`guard-not-found-page.test.ts`
+ * checks the HTML and the loader-data blob below are exactly what
+ * `createHandler` answers) and hydrated in real Chromium
+ * (`guard-not-found-page.browser.test.ts`). `renderToString` does not run in
+ * the page, so the server's answer is pinned here.
+ */
+import type { ComponentFn } from '@pyreon/core'
+import { h } from '@pyreon/core'
+import { isServer } from '@pyreon/reactivity'
+import { notFound, RouterView } from '@pyreon/router'
+import type { RouteRecord } from '@pyreon/router'
+
+/** What ran, by name: components and loaders. */
+export const ran: string[] = []
+
+const layout =
+  (name: string): ComponentFn =>
+  () => {
+    ran.push(name)
+    return h('div', { id: name }, h(RouterView, null))
+  }
+const page =
+  (name: string): ComponentFn =>
+  () => {
+    ran.push(name)
+    return h('p', { id: name }, name)
+  }
+const notFoundPage =
+  (name: string): ComponentFn =>
+  () => h('div', { id: name }, h('input', { id: `${name}-q` }), h('p', null, 'not found'))
+
+/** Denies everywhere, or only in the browser (the server rendered the real page). */
+let browserOnly = false
+export function denyOnlyInBrowser(on: boolean): void {
+  browserOnly = on
+}
+const deny = (): true => (browserOnly && isServer ? true : notFound())
+
+/**
+ * root layout (its not-found page) > pathless group layout (denies) > /dash;
+ * a /shop layout with its own not-found page > /shop/item (denies).
+ */
+export const routes: RouteRecord[] = [
+  {
+    path: '/',
+    component: layout('root'),
+    notFoundComponent: notFoundPage('root-nf'),
+    loader: async () => (ran.push('root-loader'), 'R'),
+    children: [
+      {
+        path: '/',
+        component: layout('group'),
+        loader: async () => (ran.push('group-loader'), 'G'),
+        beforeEnter: deny,
+        children: [{ path: 'dash', component: page('dash'), loader: async () => (ran.push('dash-loader'), 'D') }],
+      },
+      {
+        path: 'shop',
+        component: layout('shop'),
+        notFoundComponent: notFoundPage('shop-nf'),
+        children: [{ path: 'item', component: page('item'), beforeEnter: deny }],
+      },
+    ],
+  },
+]
+
+export const App: ComponentFn = () => h(RouterView, null)
+
+/** The server's answers: the app's HTML and its loader-data blob. */
+export const SERVER = {
+  /** /dash, denied on both sides: the root layout's not-found page, inside it. */
+  dash: {
+    html: "<div data-pyreon-router-view><div id=\"root\"><div data-pyreon-router-view><div id=\"root-nf\"><input id=\"root-nf-q\" /><p>not found</p></div></div></div></div>",
+    blob: {"__pyreonNotFound": "/", "/": "R"} as Record<string, unknown>,
+  },
+  /** /shop/item, denied: /shop's not-found page, inside /shop. */
+  shopItem: {
+    html: "<div data-pyreon-router-view><div id=\"root\"><div data-pyreon-router-view><div id=\"shop\"><div data-pyreon-router-view><div id=\"shop-nf\"><input id=\"shop-nf-q\" /><p>not found</p></div></div></div></div></div></div>",
+    blob: {"__pyreonNotFound": "/shop", "/": "R"} as Record<string, unknown>,
+  },
+  /** /dash, denied only in the browser: the server rendered the real page. */
+  dashBrowserOnly: {
+    html: "<div data-pyreon-router-view><div id=\"root\"><div data-pyreon-router-view><div id=\"group\"><div data-pyreon-router-view><p id=\"dash\">dash</p></div></div></div></div></div>",
+    blob: {"/": "R", "/#1": "G", "dash": "D"} as Record<string, unknown>,
+  },
+}
