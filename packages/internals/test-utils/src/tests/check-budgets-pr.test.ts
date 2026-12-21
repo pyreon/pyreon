@@ -11,35 +11,57 @@ import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import {
-  budgetRelevance,
   changedPackages,
   CHECKS,
   checkEnv,
   failureSummary,
   parseArgs,
+  planFor,
   sizeBaseArgs,
+  uncommittedPaths,
+  uncommittedRefusal,
 } from '../../../../../scripts/check-budgets-pr'
 import { formatVerdicts, judgeFamily } from '../../../../../scripts/size-budget-policy'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../../../../..')
 
 describe('which changes are judged', () => {
-  it('a docs-only or tooling-only change moves no size', () => {
-    expect(
-      budgetRelevance(['docs/src/a.md', 'scripts/foo.ts', 'packages/core/core/README.md']),
-    ).toEqual({
-      lib: false,
-      routes: false,
-    })
+  // A change can fail CI without moving a byte: a lowered ceiling, a new import
+  // scenario, a change to the measuring code. None of these moves a built size,
+  // so the gates must run whatever the changed paths are.
+  const verdictOnly = [
+    ['a lowered ceiling', 'scripts/size-budgets/packages/core.json'],
+    ['a route ceiling', 'scripts/size-budgets/apps/ssr-showcase.json'],
+    ['a new import scenario', 'scripts/import-budget-scenarios.ts'],
+    ['the measuring code', 'scripts/check-bundle-budgets.ts'],
+    ['the verdict rules', 'scripts/size-budget-policy.ts'],
+    ['the route cells', 'scripts/verify-modes.ts'],
+    ['nothing at all', ''],
+  ] as const
+
+  it.each(verdictOnly)('%s: every gate still runs', (_label, path) => {
+    const { steps, note } = planFor(path === '' ? [] : [path])
+    expect(steps).toEqual(['bootstrap', 'Prepare size base', ...CHECKS.map((c) => c.step)])
+    expect(note).toMatch(/base is not rebuilt.*every gate still judges/)
   })
 
-  it('package source moves libs and routes; an example moves routes only', () => {
-    expect(budgetRelevance(['packages/core/core/src/h.ts'])).toEqual({ lib: true, routes: true })
-    expect(budgetRelevance(['examples/ssr-showcase/src/app.tsx'])).toEqual({
-      lib: false,
-      routes: true,
+  it('a source change rebuilds the base and runs the same steps', () => {
+    const { steps, note } = planFor(['packages/core/core/src/h.ts'])
+    expect(steps).toEqual(['bootstrap', 'Prepare size base', ...CHECKS.map((c) => c.step)])
+    expect(note).toMatch(/the base is rebuilt/)
+  })
+
+  it('why: a lowered ceiling fails pr mode with base sizes equal to the head (size-base wrote sizes: null)', () => {
+    // The commit sets @pyreon/core's ceiling to 7000 below its measured 7575 B
+    // and moves no byte, so size-base.ts records `sizes: null`.
+    const verdicts = judgeFamily('pr', [{ id: '@pyreon/core', size: 7575, ceiling: 7000 }], {
+      sizes: null,
+      ceilings: { '@pyreon/core': 8000 },
     })
-    expect(budgetRelevance(['bun.lock'])).toEqual({ lib: true, routes: true })
+    expect(verdicts[0]?.fail).toBe(true)
+    expect(failureSummary(formatVerdicts('bundle sizes', 'pr', verdicts).lines.join('\n'))).toEqual(
+      ['@pyreon/core: 7575 B, ceiling 7000 B, over the ceiling by 575 B'],
+    )
   })
 
   it('changed packages are the package directories, once each, sorted, markdown ignored', () => {
@@ -148,5 +170,25 @@ describe('failure report', () => {
     expect(failureSummary('  ✗ FAILED @pyreon/core::jsx: cannot resolve\n✓ fine')).toEqual([
       'FAILED @pyreon/core::jsx: cannot resolve',
     ])
+  })
+})
+
+describe('uncommitted changes', () => {
+  it('reads the paths of git status --porcelain, renames by their new path', () => {
+    expect(
+      uncommittedPaths(' M packages/core/core/src/h.ts\n?? scripts/x.ts\nR  a.ts -> b.ts\n'),
+    ).toEqual(['packages/core/core/src/h.ts', 'scripts/x.ts', 'b.ts'])
+  })
+
+  it('a clean tree runs', () => {
+    expect(uncommittedRefusal([])).toBeUndefined()
+  })
+
+  it('any uncommitted path refuses the run and says HEAD would be judged without it', () => {
+    const msg = uncommittedRefusal(['scripts/size-budgets/packages/core.json'])
+    expect(msg).toMatch(
+      /^✗ not judged: uncommitted changes \(scripts\/size-budgets\/packages\/core\.json\)/,
+    )
+    expect(msg).toMatch(/judges HEAD, and those changes would not be measured/)
   })
 })
