@@ -271,14 +271,51 @@ function writesSignal(e: ExprIR, subject: ExprIR): boolean {
   return hit
 }
 
+/**
+ * The binder identifiers `narrowExpr` writes, by identity: a read of one is the UNWRAPPED subject, so a member
+ * chain from it has the declared field types, with no optional link left over from the source's `subject?.…`.
+ * Weak, so an IR tree that is dropped takes its entries with it.
+ */
+const narrowedBinders = new WeakSet<ExprIR>()
+
+/**
+ * `subject?.items ?? []` inside a branch that narrowed `subject`: the rewrite leaves `binder?.items ?? []`, and when
+ * `items` is declared non-optional the coalesce is on a non-optional (swiftc: "left side of nil coalescing operator
+ * '??' has non-optional type"). The left side, with its optional links spelled plain, when it is a member chain (no
+ * call, no index) from a narrowed binder in which every receiver and the result have a KNOWN non-optional type: the
+ * fallback can never be taken, so that chain alone is the same value. Null keeps the `??` (any unknown or optional
+ * link, `subject?.maybe?.items ?? []` included).
+ */
+export function coalesceNeverFires(left: ExprIR, ctx: InferenceCtx): ExprIR | null {
+  const known = (e: ExprIR): boolean => {
+    const t = inferType(e, ctx)
+    return t.kind !== 'unknown' && !typeIsOptional(t)
+  }
+  const plain = (e: ExprIR): ExprIR | null => {
+    const u = unparen(e)
+    if (u.kind !== 'member') return narrowedBinders.has(u) ? u : null
+    const object = plain(u.object)
+    if (object === null || !known(object)) return null
+
+    return { kind: 'member', object, property: u.property }
+  }
+  if (unparen(left).kind !== 'member') return null
+  const chain = plain(left)
+
+  return chain !== null && known(chain) ? chain : null
+}
+
 /** Rewrite every read of `subject` in `e` to the identifier `binder`. Null = cannot (a shadowing arrow, a statement-bodied closure). */
 export function narrowExpr(e: ExprIR, subject: ExprIR, binder: string): ExprIR | null {
+  const replacement: ExprIR = { kind: 'identifier', name: binder }
+  narrowedBinders.add(replacement)
   return substituteMatching(e, {
     // `x ?? fallback` where `x` is the narrowed subject is just the binding —
     // left as `x ?? fallback` it would be a coalesce on a non-optional, a
-    // warning on both targets.
+    // warning on both targets. `x?.field ?? fallback` is the same case one
+    // member down when `field` is non-optional: `coalesceNeverFires` at emit.
     matches: (n) => samePath(n, subject) || (n.kind === 'logical' && n.op === '??' && samePath(n.left, subject)),
-    replacement: { kind: 'identifier', name: binder },
+    replacement,
     shadow: pathRoot(subject) === binder ? binder : pathRoot(subject),
     narrowing: true,
   })

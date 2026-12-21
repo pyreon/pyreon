@@ -192,6 +192,11 @@ interface ParseCtx {
   /** Plugin aliases live within one component and are hidden by narrower bindings. */
   pluginAliases: Map<string, ExprIR>
   /**
+   * Declarations of the component being parsed that a plugin claimed without declaring while the component reads them
+   * (`failIfDeclinedIsRead`): checked against the component's finished IR (`failIfDeclinedSurvives`).
+   */
+  declinedReads?: { readonly name: string; readonly message: string; readonly reasons: readonly string[] }[] | undefined
+  /**
    * Next index for a destructured callback parameter's synthesized name (`__pN`). Unique per file, so a nested
    * destructured callback cannot shadow the outer one's name and capture its field aliases.
    */
@@ -3224,6 +3229,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
   // helper `f` was told "Component f: a top-level reassignment isn't emitted" about a statement its emit kept (and
   // that is not even a reassignment when it writes a property), and an `{}` was reported twice (#5128, #5022).
   const componentWalkMark = ctx.warnings.length
+  ctx.declinedReads = undefined
 
   const decls: DeclIR[] = []
   let returnExpr: ExprIR | null = null
@@ -3699,6 +3705,7 @@ function tryComponentFromTopLevel(node: AnyNode, ctx: ParseCtx): ComponentIR | n
   // A block-bodied accessor at the component's JSX scope becomes a synthetic `computed` (#4950).
   returnExpr = liftBlockAccessors(decls, returnExpr)
   warnLocalShadowsProp(name, props, decls, ctx)
+  failIfDeclinedSurvives({ decls, returnExpr }, ctx)
 
   return { name, props, propsParamName, decls, returnExpr }
 }
@@ -4408,6 +4415,7 @@ function bodyReferencesPropsParam(body: AnyNode[], paramName: string): boolean {
 
 /** The facade a plugin's `CallRecognizer` reads the call through; each member delegates to parser state. */
 function parseContextFor(declName: string, call: AnyNode, ctx: ParseCtx): ParseContext {
+  const reported = ctx.warnings.length
   const facade: ParseContext = {
     declName,
     initialType: (expression) => inferTypeFromInitial(expression),
@@ -4423,6 +4431,9 @@ function parseContextFor(declName: string, call: AnyNode, ctx: ParseCtx): ParseC
     },
     report: (message) => {
       ctx.warnings.push(message)
+    },
+    fail: (message) => {
+      throw compileError(message, ctx.warnings.slice(reported))
     },
     args: ((call.arguments as AnyNode[] | undefined) ?? []) as readonly AstNode[],
     typeArg: () => parseGenericTypeArg(call, ctx),
@@ -4481,12 +4492,17 @@ function parseContextFor(declName: string, call: AnyNode, ctx: ParseCtx): ParseC
 
 /** The facade a plugin's module-level recognizers read the parser through. */
 function moduleParseContextFor(ctx: ParseCtx, owner: string, site?: AstNode): ModuleParseContext {
+  const reported = ctx.warnings.length
+
   return {
     source: ctx.source,
     theme: ctx.theme,
     binding: (name) => ctx.moduleBindings.get(name),
     report: (message) => {
       ctx.warnings.push(message)
+    },
+    fail: (message) => {
+      throw compileError(message, ctx.warnings.slice(reported))
     },
     fileState: <T>(key: string, init: () => T): T => {
       if (!ctx.pluginState.has(key)) ctx.pluginState.set(key, init())
@@ -4539,10 +4555,22 @@ function moduleParseContextFor(ctx: ParseCtx, owner: string, site?: AstNode): Mo
 }
 
 /** Run a plugin hook, naming the plugin when it throws (a plugin failure must not read as a parser bug). */
+/**
+ * A compile that must stop with a message for the author (`ParseContext.fail`, a declined declaration still read): not a
+ * plugin crash, so `runPluginHook` passes it through as written.
+ */
+class NativeCompileError extends Error {}
+
+/** `message`, then each reason a hook reported before it gave up. */
+function compileError(message: string, reasons: readonly string[]): NativeCompileError {
+  return new NativeCompileError(`[Pyreon] ${message}${reasons.map((r) => `\n  - ${r}`).join('')}`)
+}
+
 function runPluginHook<T>(owner: string, hook: string, run: () => T): T {
   try {
     return run()
   } catch (cause) {
+    if (cause instanceof NativeCompileError) throw cause
     throw new Error(
       `[Pyreon] Native compiler plugin "${owner}" failed in ${hook}: ${cause instanceof Error ? cause.message : String(cause)}`,
       { cause },
@@ -5144,11 +5172,16 @@ function tryDeclFromVarDeclarator(node: AnyNode, ctx: ParseCtx): DeclIR | null {
   const recognized =
     calleeName === undefined ? undefined : activeRegistries().calls.calls.get(calleeName)
   if (recognized !== undefined && calleeName !== undefined) {
+    const reported = ctx.warnings.length
     const spec = recognized.recognizer(
       { callee: calleeName, argCount: init.arguments?.length ?? 0 },
       parseContextFor(name, init, ctx),
     )
-    if (spec === null) return null
+    if (spec === null) {
+      failIfDeclinedIsRead(name, init, ctx, ctx.warnings.slice(reported))
+
+      return null
+    }
     if (spec !== undefined) return declFromSpec(recognized.owner, name, spec, init, ctx)
   }
   // Phase 4 — `const scheme = useColorScheme()` from `@pyreon/hooks`
@@ -5305,14 +5338,64 @@ function tryPluginDeclCall(name: string, init: AnyNode, ctx: ParseCtx): DeclIR |
     args: ((init.arguments as AnyNode[] | undefined) ?? []) as readonly AstNode[],
   }
   for (const { owner, recognize } of recognizers) {
+    const reported = ctx.warnings.length
     const verdict = runPluginHook(owner, hook, () =>
       recognize(site, parseContextFor(name, init, ctx)),
     )
     if (verdict === undefined) continue
+    if (verdict === null) failIfDeclinedIsRead(name, init, ctx, ctx.warnings.slice(reported))
+
     return verdict === null ? null : declFromSpec(owner, name, verdict, init, ctx)
   }
 
   return undefined
+}
+
+/**
+ * A declaration a plugin claimed without declaring (`null`: it cannot lower, and said why) declares NOTHING natively, so a
+ * read of it that reaches the emit names nothing and fails to build — with only a warning, the emit was broken (#5162:
+ * `const list = useQuery(…)` declined, the view still read `list`). Recorded here when the component reads the name
+ * (a reference bound by this declaration, not a nested binding of the same name, nor a plugin's substitution); the
+ * compile fails at the end of the component if such a read survived into its IR (`failIfDeclinedSurvives`) — a read the
+ * emit drops anyway (`void r`) leaves the drop a warning, as before.
+ */
+function failIfDeclinedIsRead(name: string, init: AnyNode, ctx: ParseCtx, reasons: readonly string[]): void {
+  const program = ctx.programAst
+  const at = init.start
+  if (program === undefined || typeof at !== 'number' || ctx.pluginAliases.has(name)) return
+  const owner = ((program.body as AnyNode[] | undefined) ?? []).find((n) => typeof n.start === 'number' && typeof n.end === 'number' && n.start <= at && at < n.end)
+  if (owner === undefined) return
+  const reads = referencesOf(program, name).filter((r) => r.level === 'function' && r.start >= (owner.start as number) && r.start < (owner.end as number))
+  if (reads.length === 0) return
+  const fn = (owner.type === 'ExportNamedDeclaration' || owner.type === 'ExportDefaultDeclaration' ? owner.declaration : owner) as AnyNode | undefined
+  const where = typeof fn?.id?.name === 'string' ? `in ${fn.id.name as string}` : 'here'
+  ;(ctx.declinedReads ??= []).push({
+    name,
+    message: `\`${name}\` is read ${where}, but its declaration \`const ${name} = …\` does not lower to iOS/Android, so nothing declares \`${name}\` natively and every read of it would fail to build. ${reasons.length === 0 ? 'The plugin that claims the call gave no reason; keep this component off the native build, or declare it another way.' : 'Fix the cause below (or keep this component off the native build):'}`,
+    reasons,
+  })
+}
+
+/** Fail the compile when a declined declaration (`failIfDeclinedIsRead`) is still read in the component's finished IR. */
+function failIfDeclinedSurvives(ir: unknown, ctx: ParseCtx): void {
+  const pending = ctx.declinedReads
+  ctx.declinedReads = undefined
+  if (pending === undefined || pending.length === 0) return
+  const names = new Set(pending.map((p) => p.name))
+  const found = new Set<string>()
+  const visit = (n: unknown): void => {
+    if (n === null || typeof n !== 'object') return
+    if (Array.isArray(n)) {
+      for (const c of n) visit(c)
+      return
+    }
+    const node = n as { kind?: unknown; name?: unknown }
+    if (node.kind === 'identifier' && typeof node.name === 'string' && names.has(node.name)) found.add(node.name)
+    for (const v of Object.values(n)) visit(v)
+  }
+  visit(ir)
+  const first = pending.find((p) => found.has(p.name))
+  if (first !== undefined) throw compileError(first.message, first.reasons)
 }
 
 /**
@@ -5332,10 +5415,12 @@ function tryPluginConstruct(node: AnyNode, ctx: ParseCtx): DeclIR | null {
   const recognized = activeRegistries().calls.calls.get(calleeName)
   if (recognized === undefined) return null
   const name = node.id.name as string
+  const reported = ctx.warnings.length
   const spec = recognized.recognizer(
     { callee: calleeName, argCount: init.arguments?.length ?? 0, construct: true },
     parseContextFor(name, init, ctx),
   )
+  if (spec === null) failIfDeclinedIsRead(name, init, ctx, ctx.warnings.slice(reported))
 
   return spec === undefined || spec === null
     ? null

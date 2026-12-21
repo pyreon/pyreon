@@ -5,7 +5,7 @@
 // else is NAMED: a relative / non-literal `api`, a custom `fetcher`, the other generated hooks, unlowered options.
 
 import { describe, expect, it } from 'vitest'
-import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
+import { transform, transformOrRefusal, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
 
 const API = 'https://api.example.com/todos'
@@ -198,8 +198,10 @@ export function A(props: { id: string }) { const one = Todo.useById(() => props.
       ],
       ['keyScope', feature(`api: '${API}', keyScope: ['t1']`) + list, 'sets `keyScope`'],
       ['a path token in api', feature("api: 'https://x.dev/:tenant/todos'") + list, '`:param` token in its PATH'],
-    ])('%s drops the hook with the fix named', (_label, src, expected) => {
-      for (const r of [swiftOf(src), kotlinOf(src)]) {
+    ])('%s drops the hook with the fix named, and the read of `list` refuses the compile', (_label, src, expected) => {
+      for (const target of ['swift', 'kotlin'] as const) {
+        const r = transformOrRefusal(src, { target })
+        expect(r.refused).toMatch(/`list` is read in A, but its declaration/)
         expect(r.warnings.join('\n')).toContain('`Todo.useList()` does not lower to native')
         expect(r.warnings.join('\n')).toContain(expected)
         expect(r.code).not.toContain('Todo.useList(')

@@ -252,6 +252,7 @@ import { literalColorMode } from './color-mode'
 import { readTransitionBounce, transitionBounce, unknownTransitionPresetWarning } from './transition-presets'
 import {
   binderName,
+  coalesceNeverFires,
   narrowExpr,
   narrowingFor,
   narrowingLogical,
@@ -6131,6 +6132,10 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         // `x ?? null` (the web's undefined → null) is just `x` natively: one nullable stands for both, and kotlinc
         // flags `x ?: null` ("right operand of elvis operator is useless if it is null").
         if (e.right.kind === 'literal' && e.right.value === null) return emitKotlinExpr(e.left, indent)
+        // `subject?.items ?? []` in a branch that narrowed `subject`, `items` non-optional: the fallback never fires
+        // (kotlinc: "elvis operator always returns the left operand of non-nullable type").
+        const sure = coalesceNeverFires(e.left, _kotlinExprInferCtx)
+        if (sure !== null) return `(${emitKotlinExpr(sure, indent)})`
         const fnRef = (x: typeof e.left): string => {
           const raw = emitKotlinExpr(x, indent)
           // A top-level fn used as a VALUE needs the reference operator —

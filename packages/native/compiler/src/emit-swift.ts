@@ -264,6 +264,7 @@ import { literalColorMode } from './color-mode'
 import { readTransitionBounce, transitionBounce, unknownTransitionPresetWarning } from './transition-presets'
 import {
   binderName,
+  coalesceNeverFires,
   narrowExpr,
   narrowingFor,
   narrowingLogical,
@@ -7447,6 +7448,9 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
           const lt = inferType(e.left, _activeInferCtx)
           if (lt.kind !== 'unknown' && !typeIsOptional(lt)) return `Optional(${emitSwiftExpr(e.left, indent)})`
         }
+        // `subject?.items ?? []` in a branch that narrowed `subject`, `items` non-optional: the fallback never fires.
+        const sure = coalesceNeverFires(e.left, _activeInferCtx)
+        if (sure !== null) return `(${emitSwiftExpr(sure, indent)})`
         // A DEFAULT for an enum-typed optional is written as the literal the
         // union declares (`params.sourcePosition ?? 'bottom'`), and emitting it
         // raw is a type error on both targets ("binary operator '??' cannot be

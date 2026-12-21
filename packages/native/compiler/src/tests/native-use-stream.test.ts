@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
+import { transform, transformOrRefusal, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 import { KOTLIN_COMPOSE_STUBS } from '../kotlin-stubs'
 import { isKotlincAvailable, isSwiftcAvailable, isSwiftUIAvailable } from '../validate'
 import { oneModuleSource } from './real-runtime-swift'
@@ -22,6 +22,10 @@ import { oneModuleSource } from './real-runtime-swift'
 
 const swift = (s: string) => transform(s, { target: 'swift' })
 const kotlin = (s: string) => transform(s, { target: 'kotlin' })
+/** A shape that cannot lower while the view reads it refuses the compile, with the reason (#5162). */
+const swiftOrRefusal = (s: string) => transformOrRefusal(s, { target: 'swift' })
+const kotlinOrRefusal = (s: string) => transformOrRefusal(s, { target: 'kotlin' })
+const S_REFUSED = /^\[Pyreon\] `s` is read in /
 
 const app = (body: string, extra = ''): string => `
 import { createHttp } from '@pyreon/http'
@@ -368,35 +372,38 @@ describe('useStream emit compiles against the REAL runtime source', () => {
 
 describe('useStream — every shape that cannot lower says so', () => {
   it('an untyped stream bails by name (there is nothing to decode into)', () => {
-    const r = swift(
+    const r = swiftOrRefusal(
       app(`
   const s = useStream((ctx) => openEventStream((c) => tail({ params: { room: props.room }, signal: c.signal, headers: c.headers }), { signal: ctx.signal, onStatus: ctx.onStatus }))
   return <Text>{s.status()}</Text>`),
     )
+    expect(r.refused).toMatch(S_REFUSED)
     expect(r.warnings.some((w) => w.includes('useStream needs the event payload type'))).toBe(true)
   })
 
   it('a fetch transport bails by name', () => {
-    const r = kotlin(
+    const r = kotlinOrRefusal(
       app(`
   const s = useStream<SseEvent<LogLine>>((ctx) => openEventStream(async (c) => (await fetch('/x', { signal: c.signal })).body, { signal: ctx.signal }))
   return <Text>{s.status()}</Text>`),
     )
+    expect(r.refused).toMatch(S_REFUSED)
     expect(r.warnings.some((w) => w.includes('connects through a same-file `@pyreon/http` endpoint'))).toBe(true)
   })
 
   it('`onEvent` that USES the QueryClient bails — there is no shared client natively', () => {
-    const r = swift(
+    const r = swiftOrRefusal(
       app(`
   const s = useStream<SseEvent<LogLine>>((ctx) => openEventStream((c) => tail({ params: { room: props.room }, signal: c.signal, headers: c.headers }), { signal: ctx.signal }), { onEvent: (ev, qc) => qc.invalidateQueries() })
   return <Text>{s.status()}</Text>`),
     )
+    expect(r.refused).toMatch(S_REFUSED)
     expect(r.warnings.some((w) => w.includes('`onEvent` uses its second argument (`qc`, the QueryClient)'))).toBe(true)
     expect(r.code).not.toContain('PyreonStream<')
   })
 
   it('a non-inline `onEvent` bails by name', () => {
-    const r = kotlin(
+    const r = kotlinOrRefusal(
       app(
         `
   const s = useStream<SseEvent<LogLine>>((ctx) => openEventStream((c) => tail({ params: { room: props.room }, signal: c.signal, headers: c.headers }), { signal: ctx.signal }), { onEvent: handler })
@@ -404,6 +411,7 @@ describe('useStream — every shape that cannot lower says so', () => {
         `const handler = (e: unknown) => e`,
       ),
     )
+    expect(r.refused).toMatch(S_REFUSED)
     expect(r.warnings.some((w) => w.includes('needs `onEvent` to be an inline function'))).toBe(true)
   })
 
@@ -417,8 +425,9 @@ describe('useStream — every shape that cannot lower says so', () => {
     expect(r.code).toContain('PyreonStream<PyreonSseEvent<LogLine>>')
   })
 
-  it('an opener used OUTSIDE useStream keeps the import warning', () => {
-    const r = swift(
+  it('an opener used OUTSIDE useStream is refused: its endpoint call cannot build a request there', () => {
+    // On main the helper emitted `openEventStream({ c in "" })`, which named nothing natively (#5162).
+    const r = swiftOrRefusal(
       app(
         `
   const s = useStream<SseEvent<LogLine>>((ctx) => openEventStream((c) => tail({ params: { room: props.room }, signal: c.signal, headers: c.headers }), { signal: ctx.signal, onStatus: ctx.onStatus }))
@@ -426,11 +435,12 @@ describe('useStream — every shape that cannot lower says so', () => {
         `const loose = () => openEventStream((c) => tail({ params: { room: 'x' }, signal: c.signal }))`,
       ),
     )
-    expect(r.warnings.some((w) => w.startsWith('openEventStream (from @pyreon/http/stream) has NO native lowering'))).toBe(true)
+    expect(r.refused).toMatch(/^\[Pyreon\] `tail\(…\)` cannot build its request on iOS\/Android/)
+    expect(r.warnings.some((w) => w.includes("declared `responseType: 'stream'`"))).toBe(true)
   })
 
   it('a stream endpoint consumed by useQuery is refused — its body is not one JSON value', () => {
-    const r = swift(`
+    const r = swiftOrRefusal(`
 import { createHttp } from '@pyreon/http'
 import { useQuery } from '@pyreon/query'
 import { Text } from '@pyreon/primitives'
@@ -442,6 +452,7 @@ export function C() {
   return <Text>{q.data()?.message ?? ''}</Text>
 }
 `)
+    expect(r.refused).toMatch(/^\[Pyreon\] `q` is read in C/)
     expect(r.warnings.some((w) => w.includes("declared `responseType: 'stream'`"))).toBe(true)
   })
 })

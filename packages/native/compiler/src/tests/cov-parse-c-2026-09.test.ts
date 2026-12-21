@@ -14,7 +14,7 @@
 // must not, and asserts the emitted code, the parsed IR, or the named warning.
 
 import { describe, expect, it } from 'vitest'
-import { firstPartyCompiler, transform, parsePyreon } from './first-party-plugins'
+import { firstPartyCompiler, transform, transformOrRefusal, parsePyreon } from './first-party-plugins'
 import type {
   FlowStatePayload,
   FlowStateDecl,
@@ -24,6 +24,7 @@ import type { DeclIR } from '../types'
 const swift = (src: string) => transform(src, { target: 'swift' })
 const kotlin = (src: string) => transform(src, { target: 'kotlin' })
 const warn = (r: { warnings: string[] }) => r.warnings.join('\n')
+const swiftOrRefusal = (src: string) => transformOrRefusal(src, { target: 'swift' })
 
 // ---------------------------------------------------------------------------
 // useQuery helpers
@@ -200,12 +201,15 @@ describe('parse.ts — tryRxNamespaceLowering', () => {
   })
 
   it('a missing source argument, and a non-v1 method, warn by name', () => {
-    expect(
-      warn(swift(rxApp(`import { rx } from '@pyreon/rx'`, '  const r = rx.filter()'))),
-    ).toContain('rx.filter requires a signal source as its first argument.')
-    expect(
-      warn(swift(rxApp(`import { rx } from '@pyreon/rx'`, '  const r = rx.combine(nums, nums)'))),
-    ).toContain('rx.combine is not yet lowered to native')
+    // `r` is read, so each declined declaration refuses the compile, with the reason.
+    for (const [decl, reason] of [
+      ['  const r = rx.filter()', 'rx.filter requires a signal source as its first argument.'],
+      ['  const r = rx.combine(nums, nums)', 'rx.combine is not yet lowered to native'],
+    ] as const) {
+      const r = swiftOrRefusal(rxApp(`import { rx } from '@pyreon/rx'`, decl))
+      expect(r.refused).toMatch(/`r` is read in App, but its declaration/)
+      expect(warn(r)).toContain(reason)
+    }
   })
 
   it('a member call on a non-`rx` object, a computed member, or an unimported bare name is not rx', () => {
@@ -214,8 +218,8 @@ describe('parse.ts — tryRxNamespaceLowering', () => {
       "  const r = rx['filter'](nums, (x) => x > 1)",
       '  const r = filter(nums, (x) => x > 1)',
     ]) {
-      const w = warn(swift(rxApp(`import { rx } from '@pyreon/rx'`, b)))
-      expect(w).not.toContain('rx.filter')
+      const r = swiftOrRefusal(rxApp(`import { rx } from '@pyreon/rx'`, b))
+      expect(`${warn(r)}\n${r.refused ?? ''}`).not.toContain('rx.filter')
     }
   })
 

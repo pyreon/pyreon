@@ -7,7 +7,7 @@
 // buildQuery, executed) and `native-json-stringify-parity` (the body serializer).
 import { describe, expect, it } from 'vitest'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
-import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
+import { transform, transformOrRefusal, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 
 const HEAD = `
 import { signal } from '@pyreon/reactivity'
@@ -289,12 +289,13 @@ export function C(props: { org: string }) {
 
   it('compiles with invalidation roots', () => compiles(INVALIDATES), 120_000)
 
-  it('a mutationFn that does not call a same-file endpoint stays web, by name', () => {
-    const { swift } = both(`
+  it('a mutationFn that does not call a same-file endpoint is named, and the read of `m` refuses the compile', () => {
+    const swift = transformOrRefusal(`${HEAD}
 export function C() {
   const m = useMutation({ mutationFn: (v: string) => fetch('https://x', { method: 'POST', body: v }) })
   return <Button onPress={() => m.mutate('a')}>x</Button>
-}`)
+}`, { target: 'swift' })
+    expect(swift.refused).toMatch(/`m` is read in C, but its declaration/)
     expect(swift.warnings.some((w) => w.includes('must return a call of a same-file `@pyreon/http` endpoint'))).toBe(true)
   })
 

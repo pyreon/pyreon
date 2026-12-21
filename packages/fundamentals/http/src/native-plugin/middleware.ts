@@ -66,6 +66,13 @@ interface ScannedEntry {
   readonly entry: MiddlewareEntry
   /** The token function's returned expression (bearer only). */
   readonly tokenNode?: AnyNode
+  /**
+   * Each name the token reads from outside itself, with the declaration it is bound to in the DECLARING file: an import
+   * of an app module, resolved to the module that declares it (`ImportedBinding.path` / `.name`), or `undefined` for any
+   * other binding (a declaration of that file, a package import, a global). A file that IMPORTS the client lowers the
+   * token only where each name reads the same declaration there (see {@link crossFileTokenProblem}).
+   */
+  readonly tokenNames?: ReadonlyMap<string, { readonly path: string; readonly name: string } | undefined>
 }
 
 /** What a client's `use` array scanned into. */
@@ -119,6 +126,92 @@ function referencedNames(node: AnyNode, out: Set<string> = new Set()): Set<strin
     referencedNames(node[key], out)
   }
   return out
+}
+
+/** The names `node` reads from outside it: {@link referencedNames}, minus those a function inside it binds as parameters. */
+function freeNames(node: AnyNode): Set<string> {
+  const out = referencedNames(node)
+  const visit = (n: AnyNode): void => {
+    if (n === null || typeof n !== 'object') return
+    if (Array.isArray(n)) {
+      for (const c of n) visit(c)
+      return
+    }
+    if (n.type === 'ArrowFunctionExpression' || n.type === 'FunctionExpression') {
+      for (const name of referencedNames(n.params)) out.delete(name)
+    }
+    for (const key of Object.keys(n)) if (key !== 'type' && key !== 'start' && key !== 'end') visit(n[key])
+  }
+  visit(node)
+
+  return out
+}
+
+/** Where each free name of a bearer token is bound in the file that declares the client (see {@link ScannedEntry.tokenNames}). */
+function tokenBindings(token: AnyNode, scan: ModuleScan): NonNullable<ScannedEntry['tokenNames']> {
+  const out = new Map<string, { path: string; name: string } | undefined>()
+  for (const local of freeNames(token)) {
+    const binding = scan.importedBindings.find((b) => b.local === local)
+    out.set(local, binding === undefined ? undefined : { path: binding.path, name: binding.name })
+  }
+
+  return out
+}
+
+/**
+ * Why a client's bearer token, read in `file` where the client is declared, cannot lower in a file that imports the client,
+ * or `undefined` when it can. The token is built into each request where the request is SENT, so it lowers there only when
+ * every name it reads is the same declaration in that file: an app module's value (a store is one app-wide singleton
+ * natively) that this file imports from the same place, or that the compiler carried here because this file names nothing
+ * else by it (`ModuleScan.importedItems`). A declaration of the declaring file itself (a local token function), a package
+ * import and a global are not reachable from another file.
+ */
+export function crossFileTokenProblem(mw: ClientMiddleware, file: string, scan: ModuleScan): string | undefined {
+  const carried = new Set(scan.importedItems.map((item) => item.name))
+  for (const e of mw.entries) {
+    for (const [local, bound] of e.tokenNames ?? []) {
+      if (bound === undefined) {
+        return `its \`bearer\` token reads \`${local}\`, which ${file} (where the client is declared) does not import from an app module, and a native request built in another file cannot reach a binding of ${file} — read the token from a store (\`defineStore\` in a \`.tsx\` module) the client's file imports, or declare the client in this file`
+      }
+      // Natively a declaration has ONE name across the app's files: the one it is declared under.
+      const here = scan.importedBindings.find((b) => b.local === bound.name)
+      const other = here !== undefined && (here.path !== bound.path || here.name !== bound.name)
+      if (other || !carried.has(bound.name)) {
+        return `its \`bearer\` token reads \`${bound.name}\` of ${bound.path.split(/[\\/]/).pop() ?? bound.path}, which does not lower in this file: ${other ? `this file imports another \`${bound.name}\`` : `no compiled \`.tsx\` module declares it as a store, or this file binds the name \`${bound.name}\` itself`} — import it here from the same module, or rename the binding that takes its name`
+      }
+    }
+  }
+
+  return undefined
+}
+
+/**
+ * `mw` with each bearer token spelled as the file that imports the client reads it: every name the token reads is the
+ * declaration's own name (the declaring file's parse may spell an import otherwise, e.g. a store named like a framework
+ * hook is renamed there because nothing told that parse it is a store). Call after {@link crossFileTokenProblem} passed.
+ */
+export function respelledTokens(mw: ClientMiddleware): ClientMiddleware {
+  const entries = mw.entries.map((e) => {
+    if (e.tokenNode === undefined || e.tokenNames === undefined) return e
+    const to = new Map([...e.tokenNames].flatMap(([local, bound]) => (bound === undefined || bound.name === local ? [] : [[local, bound.name] as const])))
+    if (to.size === 0) return e
+    const tokenNode = structuredClone(e.tokenNode) as AnyNode
+    const visit = (n: AnyNode, parent: AnyNode | undefined, key: string): void => {
+      if (n === null || typeof n !== 'object') return
+      if (Array.isArray(n)) {
+        for (const c of n) visit(c, parent, key)
+        return
+      }
+      const property = (parent?.type === 'MemberExpression' && key === 'property' && parent.computed !== true) || (parent?.type === 'Property' && key === 'key' && parent.computed !== true)
+      if (n.type === 'Identifier' && !property && to.has(n.name as string)) n.name = to.get(n.name as string)
+      for (const k of Object.keys(n)) if (k !== 'type' && k !== 'start' && k !== 'end') visit(n[k], n, k)
+    }
+    visit(tokenNode, undefined, '')
+
+    return { ...e, tokenNode }
+  })
+
+  return { entries, unlowerable: mw.unlowerable }
 }
 
 /** The single expression a zero-parameter `() => expr` / `() => { return expr }` / `function () { return expr }` returns. */
@@ -256,7 +349,7 @@ function scanEntry(
       if (b === undefined) return 'bearer({ crossOrigin }) must be a boolean literal'
       crossOrigin = b
     }
-    return { entry: { kind: 'bearer', crossOrigin }, tokenNode: token }
+    return { entry: { kind: 'bearer', crossOrigin }, tokenNode: token, tokenNames: tokenBindings(token, scan) }
   }
   if (imported('retry')) {
     scan.lowered(MIDDLEWARE_MODULE, 'retry')

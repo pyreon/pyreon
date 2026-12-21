@@ -445,7 +445,8 @@ export const recognizeMutateCall: MethodCallRecognizer = (site, ctx) => {
     // error (`@pyreon/http`'s `HttpError`) rather than a bare status.
     middleware: true,
   })
-  if (resolved === null) return null
+  // Dropped, the call would leave a handler that sends nothing on iOS/Android while the web sends the request.
+  if (resolved === null) return ctx.fail(`\`${where}(…)\` cannot build its request on iOS/Android, and without it the call would do nothing there:`)
   // The response decodes into `useMutation<T>`'s T: record it, so the endpoint's `response` schema refines T's number
   // fields (without it an `s.number()` field stayed an integer and a fractional reply failed to decode), and with no
   // schema an integer-default field is named (#3956).

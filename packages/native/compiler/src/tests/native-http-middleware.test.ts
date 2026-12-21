@@ -8,7 +8,7 @@
 // `native-http-middleware-parity.test.ts`; this file is the scan and the emit.
 
 import { describe, expect, it } from 'vitest'
-import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
+import { transform, transformOrRefusal, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
 
 const swift = (s: string) => transform(s, { target: 'swift' })
@@ -110,14 +110,16 @@ describe('the lowerable middleware reaches both native requests, in order', () =
   })
 })
 
-describe('anything that cannot lower keeps the call on the web, and says which entry', () => {
+// A request without the middleware would be a different request, so none is built; and since the view reads the
+// declaration that request was for, the compile is refused with the entry named (#5162) — not emitted reading nothing.
+describe('anything that cannot lower refuses the compile, and says which entry', () => {
   const stays = (src: string, needle: string) => {
-    for (const r of [swift(src), kotlin(src)]) {
+    for (const r of [transformOrRefusal(src, { target: 'swift' }), transformOrRefusal(src, { target: 'kotlin' })]) {
+      expect(r.refused).toMatch(/^\[Pyreon\] `a` is read in C/)
       expect(
         r.warnings.some((w) => w.includes(needle) && w.includes('stays web')),
         r.warnings.join('\n'),
       ).toBe(true)
-      // No native request at all — a request without the middleware would be a different request.
       expect(r.code).not.toContain('PyreonHttp.send(')
     }
   }
@@ -169,15 +171,16 @@ describe('anything that cannot lower keeps the call on the web, and says which e
   it('a spread inside `use`', () =>
     stays(app('...mws', 'bearer', 'const mws = [bearer(() => "x")]'), 'a spread inside `use`'))
   it('every unlowerable entry is named, not just the first', () => {
-    const r = swift(app(`refresh({ refresh: async () => true }), dedupe()`, 'refresh, dedupe'))
-    expect(
-      r.warnings.filter((w) => w.includes('stays web') && w.includes("client api's `use`")),
-    ).toHaveLength(4)
+    const r = transformOrRefusal(app(`refresh({ refresh: async () => true }), dedupe()`, 'refresh, dedupe'), { target: 'swift' })
+    expect(r.refused).toMatch(/^\[Pyreon\] `a` is read in C/)
+    const named = r.warnings.filter((w) => w.includes('stays web') && w.includes("client api's `use`"))
+    expect(named).toHaveLength(2)
+    expect(named.join('\n')).toMatch(/refresh\(…\)[\s\S]*dedupe\(…\)/)
   })
 })
 
 describe('a caller that does not apply client middleware refuses it by name', () => {
-  it('useStream on a middleware client stays web', () => {
+  it('useStream on a middleware client is refused by name', () => {
     const src = `
 import { createHttp } from '@pyreon/http'
 import { bearer } from '@pyreon/http/middleware'
@@ -192,7 +195,8 @@ export function C() {
   return <Stack><Text>{String(s.latest()?.data.n ?? 0)}</Text></Stack>
 }
 `
-    const r = swift(src)
+    const r = transformOrRefusal(src, { target: 'swift' })
+    expect(r.refused).toMatch(/^\[Pyreon\] `s` is read in C/)
     expect(
       r.warnings.some(
         (w) => w.includes('applies middleware (bearer)') && w.includes('`useStream`'),

@@ -520,6 +520,88 @@ export function importedDeclarations(source: string, filename: string | undefine
       if (warning !== undefined) out.warnings.push(warning)
     }
   }
+  carryDeclaringModuleItems(parsed.program as Node, callerPath, resolution, out)
+
+  return out
+}
+
+/**
+ * The shared module items (a store) that the module DECLARING one of this file's value imports itself imports, carried
+ * here `external`. An imported value can carry an expression of its declaring file into this one: an `@pyreon/http`
+ * client's `bearer(() => useSession().store.token())` token is built into each request where the request is sent (#5162).
+ * A shared item is one app-wide declaration natively (a store's singleton), so the expression lowers here exactly as in
+ * its own file once the name it reads is known here. Only a name this file never mentions is carried (here it can then
+ * mean nothing else), only an item a compiled module declares under that very name, and a name two declaring modules
+ * carry to different items is carried by neither. Whoever lowers such an expression still checks each name it reads
+ * resolves to the same declaration (`ImportedBinding`), as the http plugin does.
+ */
+function carryDeclaringModuleItems(program: Node, callerPath: string, resolution: ImportResolution, out: Collected): void {
+  const { index, view } = resolution
+  const declaring = new Set<string>()
+  for (const imp of program.body as Node[]) {
+    if (imp.type !== 'ImportDeclaration' || imp.importKind === 'type' || !index.isAppImport(callerPath, imp.source.value as string)) continue
+    const mod = index.resolve(callerPath, imp.source.value as string)
+    for (const sp of mod === undefined ? [] : (imp.specifiers as Node[])) {
+      if (sp.importKind === 'type' || sp.type === 'ImportNamespaceSpecifier') continue
+      const found = index.resolveExport(mod!.path, sp.type === 'ImportDefaultSpecifier' ? 'default' : ((sp.imported.name ?? sp.imported.value) as string), view)
+      if (!('reason' in found) && found.path !== callerPath) declaring.add(found.path)
+    }
+  }
+  if (declaring.size === 0) return
+  const mentioned = identifierNames(program)
+  const carried = new Map<string, { readonly key: string; readonly item: ExtModuleItem } | null>()
+  for (const path of declaring) {
+    for (const { local, found } of appImportsOf(path, resolution)) {
+      if (mentioned.has(local) || out.names.has(local) || found.name !== local || !index.compiles(found.path)) continue
+      const what = declarationIn(found, resolution)
+      if (what?.kind !== 'item') continue
+      const key = `${found.path}\0${found.name}`
+      const prior = carried.get(local)
+      carried.set(local, prior === undefined || prior?.key === key ? { key, item: what.item } : null)
+    }
+  }
+  for (const [local, c] of carried) {
+    if (c === null) continue
+    out.moduleItems.push({ ...c.item, external: true })
+    out.names.add(local)
+  }
+}
+
+/** Every value import of an app module in the module at `path`, resolved to its declaration. */
+function appImportsOf(path: string, resolution: ImportResolution): { local: string; found: ResolvedExport }[] {
+  const { index, view } = resolution
+  const source = index.source(path, view)
+  if (source === undefined || !/\bimport\b/.test(source)) return []
+  const parsed = parseSync(path, source, { sourceType: 'module', lang: path.endsWith('.ts') ? 'ts' : 'tsx' })
+  if (parsed.errors.length > 0) return []
+  const out: { local: string; found: ResolvedExport }[] = []
+  for (const imp of (parsed.program as Node).body as Node[]) {
+    if (imp.type !== 'ImportDeclaration' || imp.importKind === 'type' || !index.isAppImport(path, imp.source.value as string)) continue
+    const mod = index.resolve(path, imp.source.value as string)
+    for (const sp of mod === undefined ? [] : (imp.specifiers as Node[])) {
+      if (sp.importKind === 'type' || sp.type === 'ImportNamespaceSpecifier') continue
+      const found = index.resolveExport(mod!.path, sp.type === 'ImportDefaultSpecifier' ? 'default' : ((sp.imported.name ?? sp.imported.value) as string), view)
+      if (!('reason' in found)) out.push({ local: sp.local.name as string, found })
+    }
+  }
+
+  return out
+}
+
+/** Every identifier name anywhere in `program` (references, bindings, imports). */
+function identifierNames(program: Node): Set<string> {
+  const out = new Set<string>()
+  const visit = (n: unknown): void => {
+    if (n === null || typeof n !== 'object') return
+    if (Array.isArray(n)) {
+      for (const c of n) visit(c)
+      return
+    }
+    const node = n as Node
+    if ((node.type === 'Identifier' || node.type === 'JSXIdentifier') && typeof node.name === 'string') out.add(node.name)
+    for (const k of Object.keys(node)) if (k !== 'type' && k !== 'start' && k !== 'end') visit(node[k])
+  }
+  visit(program.body)
 
   return out
 }

@@ -3,7 +3,7 @@
 // the per-page fetch, then starts the first page; reads are plain fields (Swift) / `.value` (Kotlin).
 
 import { describe, expect, it } from 'vitest'
-import { transform, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
+import { transform, transformOrRefusal, validateKotlin, validateSwiftWithStubs } from './first-party-plugins'
 import { isKotlincAvailable, isSwiftcAvailable } from '../validate'
 
 const SRC = `
@@ -56,7 +56,10 @@ describe('useInfiniteQuery native lowering', () => {
     ['a missing initialPageParam', (s: string) => s.replace("initialPageParam: '0',\n", ''), 'initialPageParam'],
     ['an unsupported option', (s: string) => s.replace("initialPageParam: '0',", "initialPageParam: '0', staleTime: 10,"), 'staleTime'],
   ])('names the refusal for %s', (_label, mutate, expected) => {
-    expect(swiftOf(mutate(SRC)).warnings.join('\n')).toContain(expected)
+    const r = transformOrRefusal(mutate(SRC), { target: 'swift' })
+    // The feed is read by the view: refused with the reason (#5162), not emitted dangling.
+    expect(r.refused).toMatch(/^\[Pyreon\] `feed` is read in Feed/)
+    expect(r.warnings.join('\n')).toContain(expected)
   })
 
   it.runIf(isSwiftcAvailable())('the Swift output type-checks against the stubs', () => {
