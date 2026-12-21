@@ -89,7 +89,7 @@ Used by `innerHTML` / `dangerouslySetInnerHTML` paths. Default sanitizer is a co
 
 - **SVG / MathML** tags (67 detected) are auto-created via `createElementNS` with the correct namespace URI.
 - **SVG attribute application** ALWAYS uses `setAttribute()` (never property assignment) — many SVG properties (`SVGRectElement.x`, `SVGMarkerElement.refX`, etc.) are read-only `SVGAnimatedLength` getters and would crash on property write.
-- **Custom elements** (tag name with hyphen) receive a prop as a property when the value is an object or function or the element has a real property of that name (on its prototype), and as an attribute otherwise (so `observedAttributes` sees it). Hyphenated names are always attributes, and so is `tabindex` (the property is `tabIndex`). The rule is decided at each write, the same for compiled templates and `h()`.
+- **Custom elements** (tag name with hyphen) receive a prop as a property when the value is an object or function or the element has a real property of that name (on its prototype, or an own property its class made, such as a class field; Pyreon deletes only an own property it created itself), and as an attribute otherwise (so `observedAttributes` sees it). Hyphenated names are always attributes, and so is `tabindex` (the property is `tabIndex`). The rule is decided at each write, the same for compiled templates and `h()`.
 
 ## Templates
 

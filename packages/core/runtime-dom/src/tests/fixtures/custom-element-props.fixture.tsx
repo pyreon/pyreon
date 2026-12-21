@@ -37,3 +37,21 @@ export function Sequence(props: { v: Signal<unknown> }) {
     </section>
   )
 }
+
+export function OwnAccessor(props: { v: Signal<unknown> }) {
+  return (
+    <section>
+      <ce-own-accessor count={props.v()} />
+      <ce-own-accessor-c count={props.v()} />
+      <ce-class-field count={props.v()} />
+    </section>
+  )
+}
+
+export function Upgrade(props: { v: Signal<unknown> }) {
+  return (
+    <div>
+      <ce-upgrade count={props.v()} />
+    </div>
+  )
+}

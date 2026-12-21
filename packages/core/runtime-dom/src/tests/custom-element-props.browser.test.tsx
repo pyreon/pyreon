@@ -10,7 +10,7 @@ import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, describe, expect, it } from 'vitest'
-import { AttrOnly, Late, PropOnly, Sequence } from './fixtures/custom-element-props.fixture'
+import { AttrOnly, Late, OwnAccessor, PropOnly, Sequence, Upgrade } from './fixtures/custom-element-props.fixture'
 
 type Rec = HTMLElement & Record<string, unknown>
 
@@ -60,6 +60,40 @@ customElements.define(
       this.#renderer = v
       rendererWrites.push(v)
     }
+  },
+)
+
+// Own properties the element's class makes: real, so assigned on every write
+// and never deleted (the runtime deletes only an own property it created).
+const ownWrites: Record<string, unknown[]> = { 'ce-own-accessor': [], 'ce-own-accessor-c': [] }
+
+for (const [name, configurable] of [
+  ['ce-own-accessor', false],
+  ['ce-own-accessor-c', true],
+] as const) {
+  customElements.define(
+    name,
+    class extends HTMLElement {
+      constructor() {
+        super()
+        let v: unknown
+        Object.defineProperty(this, 'count', {
+          get: () => v,
+          set: (next: unknown) => {
+            v = next
+            ownWrites[name]!.push(next)
+          },
+          configurable,
+        })
+      }
+    },
+  )
+}
+
+customElements.define(
+  'ce-class-field',
+  class extends HTMLElement {
+    count: unknown = 0
   },
 )
 
@@ -150,5 +184,66 @@ describe('custom elements in real Chromium, compiled and through h() (#5216)', (
       expect(el.hasAttribute('renderer')).toBe(false)
     }
     expect(rendererWrites).toEqual([obj, obj, null, null, 'b', 'b'])
+  })
+
+  it("own accessors and a class field take every value and are never deleted: 'a' → {o:1} → 5 → null → 'b'", () => {
+    const obj = { o: 1 }
+    const sequence: unknown[] = ['a', obj, 5, null, 'b']
+    const v = signal<unknown>(sequence[0])
+    for (const list of Object.values(ownWrites)) list.length = 0
+    const tags = ['ce-own-accessor', 'ce-own-accessor-c', 'ce-class-field']
+    const roots = [
+      render(h(OwnAccessor, { v })),
+      render(h('section', null, ...tags.map((t) => h(t, { count: () => v() })))),
+    ]
+    for (const next of sequence.slice(1)) {
+      v.set(next)
+      for (const root of roots) {
+        for (const t of tags) {
+          const el = root.querySelector<Rec>(t)!
+          expect(Object.hasOwn(el, 'count')).toBe(true)
+          expect(el.count).toBe(next)
+          expect(el.hasAttribute('count')).toBe(false)
+        }
+      }
+    }
+    for (const list of Object.values(ownWrites)) expect(list).toEqual(sequence.flatMap((x) => [x, x]))
+  })
+
+  it('an element upgraded after an object was written: the next write drops our own property and goes through the real one', () => {
+    const v = signal<unknown>({ o: 1 })
+    const els = [
+      render(h(Upgrade, { v })).querySelector<Rec>('ce-upgrade')!,
+      render(h('div', null, h('ce-upgrade', { count: () => v() }))).querySelector<Rec>('ce-upgrade')!,
+    ]
+    for (const el of els) expect(Object.hasOwn(el, 'count')).toBe(true)
+    const writes: unknown[] = []
+    customElements.define(
+      'ce-upgrade',
+      class extends HTMLElement {
+        #count: unknown
+
+        get count() {
+          return this.#count
+        }
+
+        set count(next: unknown) {
+          this.#count = next
+          writes.push(next)
+        }
+      },
+    )
+    const second = { o: 2 }
+    v.set(second)
+    for (const el of els) {
+      expect(Object.hasOwn(el, 'count')).toBe(false)
+      expect(el.count).toBe(second)
+    }
+    v.set(3)
+    for (const el of els) {
+      expect(el.count).toBe(3)
+      expect(el.hasAttribute('count')).toBe(false)
+    }
+    expect(writes).toEqual([second, second, 3, 3])
   })
 })

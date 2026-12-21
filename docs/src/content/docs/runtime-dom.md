@@ -1529,8 +1529,8 @@ The description above is for `h()`/component-produced elements. When the compile
 
 When a DOM element tag contains a hyphen (e.g., `my-component`, `sl-button`), Pyreon treats it as a custom element. Each prop goes where the element can read it:
 
-- **A property** when the value is an object or a function, which an attribute would turn into `"[object Object]"`, and for any value when the element has a real property of that name (on its prototype, so a declared setter receives numbers, strings and `null` too).
-- **An attribute** otherwise, so an element that reads `observedAttributes` sees it and its `attributeChangedCallback` fires. `null`, `undefined` and `false` remove it; `true` sets it empty. If an earlier object left an own property of that name, it is deleted first, so the attribute keeps updating (`'a'` → `{…}` → `null` → `'b'`).
+- **A property** when the value is an object or a function, which an attribute would turn into `"[object Object]"`, and for any value when the element has a real property of that name: on its prototype (a declared setter receives numbers, strings and `null` too), or an own property its class made (a class field, an accessor defined in the constructor). A real property is only ever assigned, never deleted.
+- **An attribute** otherwise, so an element that reads `observedAttributes` sees it and its `attributeChangedCallback` fires. `null`, `undefined` and `false` remove it; `true` sets it empty. If an earlier object made Pyreon create an own property of that name, Pyreon deletes that property first, so the attribute keeps updating (`'a'` → `{…}` → `null` → `'b'`). It never deletes a property it did not create.
 - **Always an attribute** for a hyphenated name (`data-*`, `aria-*`, `camera-orbit`). The lowercase globals whose property is spelled differently (`tabindex` / `tabIndex`, `contenteditable` / `contentEditable`) are attributes too, since the element has no property of that exact name.
 
 ```tsx
@@ -1540,7 +1540,7 @@ When a DOM element tag contains a hyphen (e.g., `my-component`, `sl-button`), Py
 // el.setAttribute('theme', …); el.setAttribute('camera-orbit', …)
 ```
 
-The rule is decided at every write. An element that is defined (upgraded) after it was mounted gets attributes until then, and its properties from the next update on; an object written before the upgrade is an own property the element's constructor can pick up, the usual Web Components upgrade pattern.
+The rule is decided at every write. An element that is defined (upgraded) after it was mounted gets attributes until then, and its properties from the next update on; an object written before the upgrade is an own property the element's constructor can pick up, the usual Web Components upgrade pattern. Once the element has a real property of that name, the next write removes the own property Pyreon created and assigns the value through the real one.
 
 The rule is the same whether the compiler turns the element into a template or it goes through `h()`. A literal written in the JSX (`label="Total"`, `min={0}`) is part of a compiled template's HTML and arrives as an attribute, as it does in server-rendered HTML. Pass an expression when the element needs the value as a property.
 

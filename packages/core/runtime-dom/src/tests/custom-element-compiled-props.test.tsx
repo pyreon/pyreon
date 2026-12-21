@@ -317,6 +317,112 @@ describe('a custom element gets the same property-or-attribute rule compiled and
     ])
   })
 
+  // A property the element's CLASS made as an own property is real: it is
+  // assigned on every write and never deleted. Only an own property the runtime
+  // created itself (an object written to a name the element did not have) may
+  // be deleted, so a primitive can go back to the attribute.
+  const SEQUENCE_OBJ = { o: 1 }
+  const SEQUENCE: unknown[] = ['a', SEQUENCE_OBJ, 5, null, 'b']
+
+  function runSequence(t: string) {
+    const v = signal<unknown>(SEQUENCE[0])
+    const els = both(
+      t,
+      `function App() { return <section><${t} count={v()} /></section> }`,
+      { v },
+      () => h('section', null, h(t, { count: () => v() })),
+    )
+    for (const next of SEQUENCE.slice(1)) v.set(next)
+
+    return els
+  }
+
+  for (const configurable of [false, true]) {
+    it(`an own ${configurable ? 'configurable' : 'non-configurable'} accessor from the constructor takes every value: 'a' → {o:1} → 5 → null → 'b'`, () => {
+      const t = tag('own-accessor')
+      const writes: unknown[] = []
+      customElements.define(
+        t,
+        class extends HTMLElement {
+          constructor() {
+            super()
+            let v: unknown
+            Object.defineProperty(this, 'count', {
+              get: () => v,
+              set: (next: unknown) => {
+                v = next
+                writes.push(next)
+              },
+              configurable,
+            })
+          }
+        },
+      )
+      const els = runSequence(t)
+      for (const el of els) {
+        expect(el.count).toBe('b')
+        expect(Object.hasOwn(el, 'count')).toBe(true)
+        expect(el.hasAttribute('count')).toBe(false)
+      }
+      expect(writes).toEqual(SEQUENCE.flatMap((x) => [x, x]))
+    })
+  }
+
+  it("a class field takes every value and is never deleted: 'a' → {o:1} → 5 → null → 'b'", () => {
+    const t = tag('class-field')
+    customElements.define(
+      t,
+      class extends HTMLElement {
+        count: unknown = 0
+      },
+    )
+    const v = signal<unknown>(SEQUENCE[0])
+    const els = both(
+      t,
+      `function App() { return <section><${t} count={v()} /></section> }`,
+      { v },
+      () => h('section', null, h(t, { count: () => v() })),
+    )
+    for (const next of SEQUENCE.slice(1)) {
+      v.set(next)
+      for (const el of els) {
+        expect(Object.hasOwn(el, 'count')).toBe(true)
+        expect(el.count).toBe(next)
+        expect(el.hasAttribute('count')).toBe(false)
+      }
+    }
+  })
+
+  it('an element upgraded after an object was written: the next write drops our own property and goes through the real one', () => {
+    const t = tag('upgrade-el')
+    const v = signal<unknown>({ o: 1 })
+    const els = both(
+      t,
+      `function App() { return <div><${t} count={v()} /></div> }`,
+      { v },
+      () => h('div', null, h(t, { count: () => v() })),
+    )
+    for (const el of els) expect(Object.hasOwn(el, 'count')).toBe(true)
+    const writes = definePropOnly(t, ['count'])
+    const second = { o: 2 }
+    v.set(second)
+    for (const el of els) {
+      expect(Object.hasOwn(el, 'count')).toBe(false)
+      expect(el.count).toBe(second)
+    }
+    v.set(3)
+    for (const el of els) {
+      expect(el.count).toBe(3)
+      expect(el.hasAttribute('count')).toBe(false)
+    }
+    expect(writes).toEqual([
+      ['count', second],
+      ['count', second],
+      ['count', 3],
+      ['count', 3],
+    ])
+  })
+
   it('an ordinary element keeps the attribute', () => {
     const App = compile(`function App() { return <div><span title={t} /></div> }`, { t: 'hi' })
     expect(query(mountIn(h(App as never, null)), 'span').getAttribute('title')).toBe('hi')
