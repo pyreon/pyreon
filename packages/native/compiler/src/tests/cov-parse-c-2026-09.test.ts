@@ -793,17 +793,20 @@ export function App(){
 }`
 
 describe('parse.ts — tryDeclFromCreateTableState', () => {
-  it('lowers data getter + string-id columns + numeric pageSize, skipping odd entries', () => {
+  it('lowers data getter + string-id columns + numeric pageSize', () => {
     const r = swift(
-      tableApp(
-        `{ 'data': () => rows(), pageSize: 10, ...rest, columns: [{ id: 'name', 'header': 'N', [k]: 1, ...c }, 5, { id: 1 }] }`,
-      ),
+      tableApp(`{ 'data': () => rows(), pageSize: 10, columns: [{ 'id': 'name' }] }`),
     )
-    // Only the computed column key is named.
-    expect(r.warnings).toEqual([
-      expect.stringContaining('createTableState declaration `t`: column: the computed key `[k]`'),
-    ])
+    expect(r.warnings).toEqual([])
     expect(r.code).toContain('"name"')
+  })
+
+  // An entry the plugin cannot read is refused by name; it used to be skipped, which gave a table
+  // with fewer columns than the web one.
+  it('refuses a spread in the options instead of skipping it', () => {
+    expect(
+      warn(swift(tableApp(`{ data: () => rows(), ...rest, columns: [{ id: 'name' }] }`))),
+    ).toContain('createTableState declaration `t`: a spread in the options cannot be read')
   })
 
   it('warns for a non-object config, a block-body data, and no string-id column', () => {
@@ -814,8 +817,11 @@ describe('parse.ts — tryDeclFromCreateTableState', () => {
       warn(swift(tableApp(`{ data: () => { return rows() }, columns: [{ id: 'a' }] }`))),
     ).toContain('`data` must be an expression-body getter')
     expect(
-      warn(swift(tableApp(`{ data: () => rows(), pageSize: p, columns: [{ id: x }] }`))),
-    ).toContain('needs at least one `columns: [{ id }]` entry')
+      warn(swift(tableApp(`{ data: () => rows(), pageSize: p, columns: [{ id: 'a' }] }`))),
+    ).toContain('`pageSize` must be a whole-number literal')
+    expect(warn(swift(tableApp(`{ data: () => rows(), columns: [] }`)))).toContain(
+      'needs at least one `columns: [{ id }]` entry',
+    )
   })
 })
 
@@ -1094,14 +1100,18 @@ describe('parse.ts — computed-expression keys are named by every literal-confi
     expect(warnings).toContain('`[a + b] (computed key)`')
   })
 
-  it('createTableState: config + column keys', () => {
-    const d = extDecl(
-      declsOf(
-        tableApp(`{ [a + b]: 1, data: () => rows(), columns: [{ [a + b]: 'x', id: 'name' }] }`),
-      ),
+  it('createTableState: a computed config or column key declines the table', () => {
+    for (const cfg of [
+      `{ [a + b]: 1, data: () => rows(), columns: [{ id: 'name' }] }`,
+      `{ data: () => rows(), columns: [{ [a + b]: 'x', id: 'name' }] }`,
+    ]) {
+      expect(extDecl(declsOf(tableApp(cfg)), 'table-state')).toBeUndefined()
+    }
+    const ok = extDecl(
+      declsOf(tableApp(`{ data: () => rows(), columns: [{ id: 'name' }] }`)),
       'table-state',
     )
-    expect(payloadOf(d).columns).toEqual([{ id: 'name' }])
+    expect(payloadOf(ok).columns).toEqual([{ id: 'name' }])
   })
 
   it('useSortable: a computed key is skipped', () => {
@@ -1182,9 +1192,9 @@ describe('parse.ts — createTableState / useSortable residual arms', () => {
     ).toContain('`items` must be an expression-body getter')
   })
 
-  it('a non-array `columns` contributes no columns', () => {
+  it('a non-array `columns` is refused by name', () => {
     expect(warn(swift(tableApp('{ data: () => rows(), columns: cols }')))).toContain(
-      'needs at least one `columns: [{ id }]` entry',
+      '`columns` must be an array literal of `{ id }` objects',
     )
   })
 })
