@@ -1884,7 +1884,7 @@ return (
     diagnose: () => ({
       cause:
         'The `onFlowControl` callback passed to `renderToStream` threw while handling a `redirect()` or `notFound()` a component threw. The stream logged it and went on, so the component was left out and the host did not act on it. The callback\'s error is logged after this line.',
-      fix: 'Make `onFlowControl` record what it needs and return; do not throw from it. `getRedirectInfo(thrown)` from `@pyreon/router` returns `null` for a `notFound()`.',
+      fix: 'Make `onFlowControl` record what it needs and return; do not throw from it. `getRedirectInfo(thrown)` returns `null` for a `notFound()`.',
       fixCode: `renderToStream(app, {
   onFlowControl: (thrown) => {
     redirect ??= getRedirectInfo(thrown)
