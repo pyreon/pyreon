@@ -98,7 +98,48 @@ describe('client: navigations that start one another are stopped (#5146)', () =>
     expect(message).toContain('/a → /b')
     expect(message).toContain('beforeEnter (/a)')
     expect(message).toContain('beforeEnter (/b)')
+    // No route here has a redirect: none is named.
+    expect(message).not.toContain('redirect (')
     await expectUsable(router, '/')
+    router.destroy()
+  })
+
+  test('the dev report names only the steps that navigated, not a loader of a navigation that joined the chain', async () => {
+    const holder: { router: Router | null } = { router: null }
+    let runs = 0
+    const routes: RouteRecord[] = [
+      { path: '/', component: Page },
+      { path: '/free', component: Page },
+      { path: '/slow', component: Page, loader: () => settle(30) },
+      {
+        path: '/a',
+        component: Page,
+        beforeEnter: function toB() {
+          if (++runs < 500) pushFrom(holder, '/b')
+          return false
+        },
+      },
+      {
+        path: '/b',
+        component: Page,
+        beforeEnter: function toA() {
+          if (++runs < 500) pushFrom(holder, '/a')
+          return false
+        },
+      },
+    ]
+    const router = createRouter({ routes, mode: 'history' })
+    holder.router = router
+    await router.push('/')
+    // An unrelated navigation is loading when the loop starts, so in
+    // development the loop's first push joins its chain.
+    void router.push('/slow')
+    await settle(1)
+    expect(router.loading()).toBe(true)
+    void router.push('/a')
+    await settle(60)
+    const steps = loopMessage().split('Steps that started them: ')[1]!.split('. ')[0]!
+    expect(steps.split(', ').sort()).toEqual(['toA (/b)', 'toB (/a)'])
     router.destroy()
   })
 

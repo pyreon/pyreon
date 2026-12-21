@@ -845,7 +845,7 @@ describe('diagnoseError — router redirect cap (#5112)', () => {
 describe('diagnoseError — client navigation loops (#5146)', () => {
   it('explains the dev step-loop message, naming the target', () => {
     const d = diagnoseError(
-      '[Pyreon] Navigation to "/next" stopped: guards or afterEach hooks kept starting navigations from one another (/a → /b → /a). Steps that ran: nextPage (/next). A guard, middleware, loader or afterEach that calls push() or replace() should return the path instead, and the navigations must reach a route that stays. See https://pyreon.dev/docs/router#redirect-loops',
+      '[Pyreon] Navigation to "/next" stopped: guards or afterEach hooks kept starting navigations from one another (/a → /b → /a). Steps that started them: nextPage (/next). A guard, middleware, loader or afterEach that calls push() or replace() should return the path instead, and the navigations must reach a route that stays. See https://pyreon.dev/docs/router#redirect-loops',
     )
     expect(d?.cause).toContain('to /next')
     expect(d?.cause).toContain('11 steps deep')

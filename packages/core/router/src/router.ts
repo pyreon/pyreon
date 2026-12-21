@@ -72,8 +72,10 @@ interface NavChain {
   commits?: number
   /** Development only: the targets in start order (the last 30). */
   cycle?: string[]
-  /** Development only: the steps that ran, as `name (path)`. */
+  /** Development only: the steps that started a navigation of the chain, as `name (path)`. */
   ran?: Set<string>
+  /** Development only: the step being called right now (see `callStep`). */
+  step?: string | undefined
 }
 
 /** Development only: a step as a loop report names it, `name (path)`. */
@@ -2221,13 +2223,16 @@ export function createRouter<TNames extends string = string>(
   function callStep<T>(fn: () => T, step: string | false): T {
     const chain = _chain
     if (chain === null) return fn()
-    if (process.env.NODE_ENV !== 'production' && step) (chain.ran ??= new Set()).add(step)
+    // Development names the step a push inside it came from (`joinChain`).
+    const prevStep = process.env.NODE_ENV !== 'production' ? chain.step : undefined
+    if (process.env.NODE_ENV !== 'production') chain.step = step || undefined
     const prev = _stepChain
     _stepChain = chain
     try {
       return fn()
     } finally {
       _stepChain = prev
+      if (process.env.NODE_ENV !== 'production') chain.step = prevStep
     }
   }
 
@@ -2241,6 +2246,9 @@ export function createRouter<TNames extends string = string>(
       // outside, a loop and a person faster than the loader look the same.
       if (chain === null && loadingSignal.peek() > 0 && _chain?.commits === _commitCount) chain = _chain
       chain ??= { depth: 0, starts: 0, commits: _commitCount }
+      // Only a step that navigates is part of a loop: name it, not every step
+      // of every navigation that joined the chain.
+      if (hops === 0 && _stepChain?.step) (chain.ran ??= new Set()).add(_stepChain.step)
       // The recent targets only: enough to name a cycle, bounded for a long chain.
       if ((chain.cycle ??= []).push(path) > 30) chain.cycle.shift()
       chain.starts = (chain.starts ?? 0) + 1
@@ -2258,7 +2266,7 @@ export function createRouter<TNames extends string = string>(
         const cycle = `${[...new Set(chain.cycle)].join(' → ')} → ${path}`
         const steps = [...(chain.ran ?? [])].join(', ') || 'none'
         throw new Error(
-          `[Pyreon] Navigation to "${path}" stopped: guards or afterEach hooks kept starting navigations from one another (${cycle}). Steps that ran: ${steps}. A guard, middleware, loader or afterEach that calls push() or replace() should return the path instead, and the navigations must reach a route that stays. See https://pyreon.dev/docs/router#redirect-loops`,
+          `[Pyreon] Navigation to "${path}" stopped: guards or afterEach hooks kept starting navigations from one another (${cycle}). Steps that started them: ${steps}. A guard, middleware, loader or afterEach that calls push() or replace() should return the path instead, and the navigations must reach a route that stays. See https://pyreon.dev/docs/router#redirect-loops`,
         )
       }
       throw new Error('[Pyreon] navigation loop stopped: https://pyreon.dev/docs/router#redirect-loops')
