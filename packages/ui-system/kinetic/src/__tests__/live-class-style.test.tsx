@@ -312,7 +312,7 @@ describe('kinetic and the user each keep what the other still holds (#5221 revie
 describe('the diff is attached with the element, not later', () => {
   // It used to be a lazy chunk (`import('./live-track')` in the ref), so a
   // change made right after the mount landed only once the chunk had loaded:
-  // a cold dev server failed kinetic.browser.test.tsx on release PR #5224, and
+  // a slow chunk load failed kinetic.browser.test.tsx on release PR #5224, and
   // a chunk that never loads froze the class for good. Nothing is awaited here.
   it('a change made right after the mount is applied synchronously', () => {
     const cls = signal('one')

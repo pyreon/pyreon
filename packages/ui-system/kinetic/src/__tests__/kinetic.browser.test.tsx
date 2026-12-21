@@ -139,7 +139,7 @@ describe('@pyreon/kinetic browser smoke', () => {
   })
 
   // The class diff used to load as a lazy chunk, so the two tests above
-  // passed only when the chunk arrived within one flush: a cold dev server
+  // passed only when the chunk arrived within one flush: a slow chunk load
   // (release PR #5224) failed them. The update must not wait on anything.
   it('applies a reactive class change made right after the mount synchronously, in both modes', () => {
     for (const K of [kinetic('div'), kinetic('div').collapse()]) {
