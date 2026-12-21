@@ -1,6 +1,6 @@
 import type { ComponentFn, Props, VNodeChild } from '@pyreon/core'
 import { h } from '@pyreon/core'
-import { createErrorBoundary } from '@pyreon/core/internal'
+import { _readServerFallback, createErrorBoundary } from '@pyreon/core/internal'
 
 // ─── NotFound symbol + throw ────────────────────────────────────────────────
 
@@ -50,9 +50,11 @@ export interface NotFoundBoundaryProps extends Props {
 
 /**
  * An error boundary that takes `notFound()` only: every other error goes to the
- * boundary outside it. A server answer whose page shows its fallback is a 404.
+ * boundary outside it. A server answer whose page shows its fallback is a 404,
+ * and hydration adopts the server's fallback (`read`) instead of running the
+ * children again.
  */
-const NotFoundCatch = /* @__PURE__ */ createErrorBoundary({ accepts: isNotFoundError, status: 404 })
+const NotFoundCatch = /* @__PURE__ */ createErrorBoundary({ accepts: isNotFoundError, status: 404, read: _readServerFallback })
 
 /**
  * Catches `notFound()` errors from child route components or loaders

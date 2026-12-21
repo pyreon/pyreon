@@ -52,9 +52,9 @@ export interface BoundaryRules {
   /**
    * Reads the marker after the range's opening (`_serverFallback`'s) into the
    * error to show, or `null` when `data` is not one: `_readServerFallback`.
-   * Absent on a boundary that does not adopt (`NotFoundBoundary`): the server
-   * writes no marker for it, and hydration renders its fallback again from
-   * the children's throw.
+   * Absent on a boundary that does not adopt: the server writes no marker
+   * for it, and hydration renders its fallback again from the children's
+   * throw. Every boundary the framework ships carries it.
    */
   readonly read?: ((data: string) => unknown) | undefined
 }
