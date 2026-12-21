@@ -360,6 +360,13 @@ const _streamCtxAls = new AsyncLocalStorage<StreamCtx>()
 // shell component's error escape while any boundary was resolving.
 interface CatchScope {
   catches: boolean
+  /**
+   * A released `<ErrorBoundary>` (#5185): whether it takes `err`, a failure
+   * in its children after its content went out. It records the first one and
+   * swaps its whole range for the fallback once its children finish
+   * (`LATE_SWAP`); the failing component is left out in place until then.
+   */
+  late?: (err: unknown) => boolean
 }
 const CATCHING: CatchScope = { catches: true }
 const _catchAls = new AsyncLocalStorage<CatchScope>()
@@ -372,8 +379,11 @@ const _catchAls = new AsyncLocalStorage<CatchScope>()
  * `STREAM_FLUSH_BYTES` (a large synchronous page), releases it: what it
  * holds goes out and its children stream straight through from then on, so
  * the page's content before the wait is not held back behind it. A released
- * boundary no longer catches (`catches` false): a component that fails after
- * that is swallowed in place as anywhere in the shell (`<!--pyreon-error-->`).
+ * boundary no longer catches (`catches` false), so a failure after that cannot
+ * take back what went out: the failing component is left out in place
+ * (`<!--pyreon-error-->`) and, when the boundary takes the error (`late`),
+ * the boundary's whole range is swapped for its fallback once its children
+ * finish (#5185).
  */
 interface HeldBoundary extends CatchScope {
   release(): void
@@ -1727,12 +1737,11 @@ async function streamComponentNode(vnode: VNode, enqueue: (s: string) => void): 
     // Inside a late Suspense boundary's children or an `<ErrorBoundary>`'s,
     // re-throw so that boundary handles (and reports) it. Anywhere else,
     // swallow the error and emit a marker so the stream can continue.
-    if (_catchAls.getStore()?.catches === true) throw err
-    if (process.env.NODE_ENV !== 'production') {
-      const name = (vnode.type as ComponentFn).name || 'Anonymous'
-      console.error(`[Pyreon SSR] Error rendering <${name}>:`, err)
-    }
-    reportStreamContained(err, (vnode.type as ComponentFn).name || 'Anonymous')
+    const catchScope = _catchAls.getStore()
+    if (catchScope?.catches === true) throw err
+    // A released `<ErrorBoundary>` that takes it reports it and swaps in its
+    // fallback when its children finish; the hole is swapped away with them.
+    if (catchScope?.late?.(err) !== true) containComponentError(vnode, err)
     enqueue(asyncOpen ? '<!--pyreon-error--><!--$pae-->' : '<!--pyreon-error-->')
     single = false
   } finally {
@@ -2019,6 +2028,13 @@ function firstReport(mark: VisitorMark | undefined, err: unknown): boolean {
   return true
 }
 
+/** A component the stream leaves out: logged in development, and reported. */
+function containComponentError(vnode: VNode, err: unknown): void {
+  const name = (vnode.type as ComponentFn).name || 'Anonymous'
+  if (process.env.NODE_ENV !== 'production') console.error(`[Pyreon SSR] Error rendering <${name}>:`, err)
+  reportStreamContained(err, name)
+}
+
 /**
  * Report an error the stream contained without a boundary's fallback (a
  * component left out in place, a late `<Suspense>` boundary keeping its
@@ -2090,13 +2106,17 @@ function renderErrorBoundary(boundary: ErrorBoundaryRender): MaybeAsync {
  * finish, the shell's next real wait releases it, or it holds a flush batch
  * (`STREAM_FLUSH_BYTES`), whichever comes first. A
  * failure while held leaves nothing of them in the output: the fallback
- * renders in their place. Released, they stream straight through, and a
- * failure is what it is anywhere in the shell (the failing component is left
- * out). A `<Suspense>` inside them is placed in that buffer (a buffer frame)
- * and never swaps when a held attempt fails. A boundary inside a late Suspense
- * boundary's resolution is never released (that resolution is itself a
- * buffer). A late Suspense boundary's own error keeps its fallback, as
- * everywhere: the boundary around it has already been written.
+ * renders in their place. Released, they stream straight through. A failure
+ * after that (#5185) leaves the failing component out in place while the rest
+ * of the children finish, so the markup stays balanced; then the fallback goes
+ * out in a `<template>` with a script that replaces the boundary's whole range
+ * with it (`LATE_SWAP`). The document ends up as string mode renders it, so
+ * hydration adopts the fallback. A `<Suspense>` inside them is placed in that
+ * buffer (a buffer frame) and never swaps once the attempt failed. A boundary
+ * inside a late Suspense boundary's resolution is never released (that
+ * resolution is itself a buffer). A late Suspense boundary's own error keeps
+ * its fallback, as everywhere: the boundary around it has already been
+ * written.
  */
 async function streamErrorBoundary(boundary: ErrorBoundaryRender, enqueue: (s: string) => void): Promise<void> {
   const attempt = new BoundaryAttempt()
@@ -2109,14 +2129,24 @@ async function streamErrorBoundary(boundary: ErrorBoundaryRender, enqueue: (s: s
     // A held boundary counts toward the first flush like any output: once it
     // holds a batch (`STREAM_FLUSH_BYTES`), every held boundary is released
     // as at a real wait, so a large synchronous page streams as on a page
-    // without one. A failure after that is a late one (the documented
-    // after-headers path).
+    // without one. A failure after that is a late one (the range swap).
     if (releasable && buf.length >= STREAM_FLUSH_BYTES) ctx?.flush()
+  }
+  // The first failure after the release that this boundary takes.
+  let late: { err: unknown } | undefined
+  const takeLate = (err: unknown): boolean => {
+    if (late === undefined) {
+      if (!boundary.rules.accepts(err)) return false
+      late = { err }
+    }
+
+    return boundary.rules.accepts(err)
   }
   const scope: HeldBoundary = {
     catches: true,
     release() {
       scope.catches = false
+      scope.late = takeLate
       enqueue(`<!--$-->${buf}`)
       buf = ''
       write = enqueue
@@ -2130,31 +2160,76 @@ async function streamErrorBoundary(boundary: ErrorBoundaryRender, enqueue: (s: s
       if (i !== -1) ctx.held.splice(i, 1)
     }
   }
-  let open: string
+  // The opening of the fallback's range, once a held attempt failed.
+  let open: string | undefined
   try {
     await _catchAls.run(scope, () =>
       _bufferFrameAls.run(frame, () => streamNode(boundaryChildren(boundary), (chunk) => write(chunk))),
     )
     unhold()
-    attempt.leave()
-    enqueue(scope.catches ? `<!--$-->${buf}<!--/$-->` : '<!--/$-->')
+    if (late === undefined) {
+      attempt.leave()
+      enqueue(scope.catches ? `<!--$-->${buf}<!--/$-->` : '<!--/$-->')
 
-    return
+      return
+    }
   } catch (err) {
     unhold()
-    if (!scope.catches) {
+    if (scope.catches) open = attempt.fail(boundary, err)
+    // Released: a throw that reached the boundary itself is a late failure
+    // too, when the boundary takes it.
+    else if (!takeLate(err)) {
       attempt.leave()
       throw err
     }
-    open = attempt.fail(boundary, err)
   } finally {
     frame.release()
   }
+  if (late !== undefined) return swapLateFallback(boundary, attempt, late.err, ctx, enqueue)
+  if (open === undefined) return
   try {
     enqueue(open)
     await streamNode(boundaryFallback(boundary, attempt), enqueue)
     enqueue('<!--/$-->')
   } finally {
+    attempt.leave()
+  }
+}
+
+/**
+ * Replace a released boundary's range with its fallback (#5185). Written right
+ * after the range's closing `<!--/$-->`, in the same parent: the script walks
+ * back from its template to the range's opening comment (depth-aware, ranges
+ * nest), removes the range and puts the template's content in its place, then
+ * removes itself. A range it cannot find (markup a throw left unbalanced) is
+ * left as it is.
+ */
+const LATE_SWAP =
+  '(function(s){var t=s.previousSibling,e=t&&t.previousSibling,n=e&&e.previousSibling,d=0;' +
+  'while(n){if(n.nodeType===8){if(n.data==="/$")d++;else if(n.data==="$"){if(!d)break;d--}}n=n.previousSibling}' +
+  'if(n){var r=document.createRange();r.setStartBefore(n);r.setEndAfter(e);r.deleteContents();' +
+  't.parentNode.insertBefore(t.content.cloneNode(!0),t)}t.remove();s.remove()})(document.currentScript)'
+
+async function swapLateFallback(
+  boundary: ErrorBoundaryRender,
+  attempt: BoundaryAttempt,
+  err: unknown,
+  ctx: StreamCtx | undefined,
+  enqueue: (s: string) => void,
+): Promise<void> {
+  enqueue('<!--/$-->')
+  // The children's range leaves the document: their head entries, statuses
+  // and Suspense swaps not yet written go with it (`fail` kills their scope).
+  const open = attempt.fail(boundary, err)
+  // The fallback is held in a frame until its template is written, so a
+  // `<Suspense>` inside it swaps only once its target is in the document.
+  const frame = openBufferFrame(_bufferFrameAls.getStore())
+  let html = ''
+  try {
+    await _bufferFrameAls.run(frame, () => streamNode(boundaryFallback(boundary, attempt), (chunk) => (html += chunk)))
+    enqueue(`<template>${open}${html}<!--/$--></template><script${ctx?.nonceAttr ?? ''}>${LATE_SWAP}</script>`)
+  } finally {
+    frame.release()
     attempt.leave()
   }
 }

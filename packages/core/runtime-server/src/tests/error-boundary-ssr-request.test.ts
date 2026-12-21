@@ -169,7 +169,7 @@ describe('the fallback on the server', () => {
 })
 
 describe('a stream boundary that holds a full flush batch', () => {
-  it('is released (its bytes stream as on a page without one); a failure after that is left out in place', async () => {
+  it('is released (its bytes stream as on a page without one); a failure after that is swapped for the fallback (#5185)', async () => {
     quiet()
     _setStreamFlushBytes(16)
     try {
@@ -177,9 +177,11 @@ describe('a stream boundary that holds a full flush batch', () => {
       const html = await collect(
         renderToStream(h('main', null, h(ErrorBoundary, { fallback }, h(Big, null), h(thrower(new Error('late')), null))) as never),
       )
+      // The released bytes went out; the fallback follows the range in a
+      // template, with the script that swaps it in.
       expect(html).toContain('x'.repeat(64))
-      expect(html).not.toContain('fallback: late')
-      expect(html).toContain('<!--pyreon-error-->')
+      expect(html).toContain('<!--pyreon-error--><!--/$--><template>')
+      expect(html).toMatch(/<template><!--\$--><!--pyreon-eb[^>]*-->[^<]*<p[^>]*>fallback: late<\/p><!--\/\$--><\/template><script>/)
     } finally {
       _setStreamFlushBytes(4096)
     }

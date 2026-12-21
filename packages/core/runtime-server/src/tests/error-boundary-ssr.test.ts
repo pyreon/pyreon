@@ -57,6 +57,13 @@ const page = (child: VNodeChild): VNodeChild =>
 const FALLBACK_RANGE = '<!--$--><!--pyreon-eb:Error:boom--><p class="fb">fallback: boom</p><!--/$-->'
 const EXPECTED = `<main><h1>before</h1>${FALLBACK_RANGE}<footer>after</footer></main>`
 
+/** What a released boundary writes after its range when its children failed late (#5185). */
+const lateSwap = (range: string, nonce = ''): string =>
+  `<template>${range}</template><script${nonce}>(function(s){var t=s.previousSibling,e=t&&t.previousSibling,n=e&&e.previousSibling,d=0;` +
+  'while(n){if(n.nodeType===8){if(n.data==="/$")d++;else if(n.data==="$"){if(!d)break;d--}}n=n.previousSibling}' +
+  'if(n){var r=document.createRange();r.setStartBefore(n);r.setEndAfter(e);r.deleteContents();' +
+  't.parentNode.insertBefore(t.content.cloneNode(!0),t)}t.remove();s.remove()})(document.currentScript)</script>'
+
 afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
@@ -245,12 +252,13 @@ describe('<ErrorBoundary> in renderToStream', () => {
     expect(rest).toBe('<i>late</i><!--$pae--></section><!--/$--><footer>after</footer></main>')
   })
 
-  it('a released boundary does not catch: a later failure is left out in place, as with no boundary', async () => {
+  it('a failure after the release swaps the whole range for the fallback (#5185)', async () => {
     quiet()
     // The awaited child is the shell's real wait: the boundary is released
-    // there, its content so far already sent. The failure after it cannot
-    // take that back (a swap for it is a follow-up), so the failing component
-    // is left out as anywhere in the shell.
+    // there, its content so far already sent. The failure after it leaves the
+    // component out while the children finish (the markup stays balanced),
+    // then the fallback goes out in a template with the script that replaces
+    // the range with it. Swapped, the document is EXPECTED (string mode).
     async function LateBoom(): Promise<VNodeChild> {
       await tick(2)
       throw new Error('boom')
@@ -260,7 +268,60 @@ describe('<ErrorBoundary> in renderToStream', () => {
     expect(out.length).toBeGreaterThan(1)
     expect(out[0]).toBe('<main><h1>before</h1><!--$--><section><b>partial</b><!--$pas-->')
     expect(out.join('')).toBe(
-      '<main><h1>before</h1><!--$--><section><b>partial</b><!--$pas--><!--pyreon-error--><!--$pae--></section><!--/$--><footer>after</footer></main>',
+      `<main><h1>before</h1><!--$--><section><b>partial</b><!--$pas--><!--pyreon-error--><!--$pae--></section><!--/$-->${lateSwap(FALLBACK_RANGE)}<footer>after</footer></main>`,
+    )
+  })
+
+  it('a late failure is reported once, as a caught error, and marks the request', async () => {
+    const seen: unknown[] = []
+    const off = registerErrorHandler((ctx) => void seen.push(ctx.error))
+    quiet()
+    async function LateBoom(): Promise<VNodeChild> {
+      await tick(2)
+      throw new Error('boom')
+    }
+    const Partial: ComponentFn = () => h('section', null, h('b', null, 'partial'), h(LateBoom as unknown as ComponentFn, null))
+    try {
+      await collect(renderToStream(page(h(Partial, null)) as never))
+    } finally {
+      off()
+    }
+    expect(seen.map((e) => (e as Error).message)).toEqual(['boom'])
+  })
+
+  it('the swap script carries the stream nonce', async () => {
+    quiet()
+    async function LateBoom(): Promise<VNodeChild> {
+      await tick(2)
+      throw new Error('boom')
+    }
+    const html = await collect(renderToStream(page(h('div', null, h(LateBoom as unknown as ComponentFn, null))) as never, { nonce: 'n0nce' }))
+    expect(html).toContain(`</template><script nonce="n0nce">(function(s){`)
+  })
+
+  it('a released boundary passes on what it does not take: redirect() is left out as before', async () => {
+    quiet()
+    const redirecting = Object.assign(new Error('redirect'), { [Symbol.for('pyreon.redirect')]: { url: '/x', status: 302 } })
+    async function LateRedirect(): Promise<VNodeChild> {
+      await tick(2)
+      throw redirecting
+    }
+    const html = await collect(renderToStream(page(h('div', null, h(LateRedirect as unknown as ComponentFn, null))) as never))
+    expect(html).toBe(
+      '<main><h1>before</h1><!--$--><div><!--$pas--><!--pyreon-error--><!--$pae--></div><!--/$--><footer>after</footer></main>',
+    )
+  })
+
+  it('an inner boundary takes its own late failure; the outer range stays', async () => {
+    quiet()
+    async function LateBoom(): Promise<VNodeChild> {
+      await tick(2)
+      throw new Error('boom')
+    }
+    const inner = h(ErrorBoundary, { fallback }, h('p', null, h(LateBoom as unknown as ComponentFn, null)))
+    const html = await collect(renderToStream(h(ErrorBoundary, { fallback }, h('div', null, h('b', null, 'outer'), inner)) as never))
+    expect(html).toBe(
+      `<!--$--><div><b>outer</b><!--$--><p><!--$pas--><!--pyreon-error--><!--$pae--></p><!--/$-->${lateSwap(FALLBACK_RANGE)}</div><!--/$-->`,
     )
   })
 
