@@ -10,6 +10,7 @@
 type AnyNode = { readonly type: string; readonly start?: number; readonly end?: number; readonly [key: string]: unknown }
 
 export type ReferenceLevel = 'module' | 'function' | 'nested'
+
 export interface Reference {
   readonly start: number
   readonly level: ReferenceLevel
@@ -30,28 +31,13 @@ const SKIPPED_KEYS = new Set(['type', 'start', 'end', 'range', 'loc', 'typeAnnot
 /** The names a binding pattern declares (`a`, `{ a, b: c }`, `[d, ...e]`, `f = 1`). */
 function bindPattern(p: AnyNode | null | undefined, out: Set<string>): void {
   if (p == null) return
-  switch (p.type) {
-    case 'Identifier':
-      out.add(p.name as string)
-      return
-    case 'ObjectPattern':
-      for (const prop of (p.properties as AnyNode[]) ?? []) bindPattern(prop.type === 'RestElement' ? (prop.argument as AnyNode) : (prop.value as AnyNode), out)
-      return
-    case 'ArrayPattern':
-      for (const el of (p.elements as (AnyNode | null)[]) ?? []) bindPattern(el, out)
-      return
-    case 'AssignmentPattern':
-      bindPattern(p.left as AnyNode, out)
-      return
-    case 'RestElement':
-      bindPattern(p.argument as AnyNode, out)
-      return
-    case 'TSParameterProperty':
-      bindPattern(p.parameter as AnyNode, out)
-      return
-    default:
-      return
-  }
+  if (p.type === 'Identifier') out.add(p.name as string)
+  else if (p.type === 'ObjectPattern') {
+    for (const prop of (p.properties as AnyNode[]) ?? []) bindPattern(prop.type === 'RestElement' ? (prop.argument as AnyNode) : (prop.value as AnyNode), out)
+  } else if (p.type === 'ArrayPattern') for (const el of (p.elements as (AnyNode | null)[]) ?? []) bindPattern(el, out)
+  else if (p.type === 'AssignmentPattern') bindPattern(p.left as AnyNode, out)
+  else if (p.type === 'RestElement') bindPattern(p.argument as AnyNode, out)
+  else if (p.type === 'TSParameterProperty') bindPattern(p.parameter as AnyNode, out)
 }
 
 /** The declarations a statement list makes in its own scope (`let`/`const`/`var`, functions, classes, imports). */
@@ -69,126 +55,143 @@ function hoist(statements: readonly AnyNode[], out: Set<string>): void {
 function levelOf(name: string, scope: Scope): ReferenceLevel {
   for (let s: Scope | undefined = scope; s !== undefined; s = s.parent) {
     if (!s.names.has(name)) continue
+
     return s.depth === 0 ? 'module' : s.depth === 1 ? 'function' : 'nested'
   }
 
   return 'module'
 }
 
+/** One walk: the name asked about and the references found. */
+interface Walk {
+  readonly name: string
+  readonly out: Reference[]
+}
+
+const child = (parent: Scope): Scope => ({ names: new Set(), depth: parent.depth === 0 ? 1 : parent.depth + 1, parent })
+const list = (v: unknown): AnyNode[] => (Array.isArray(v) ? (v as AnyNode[]) : [])
+
+function visitFunction(w: Walk, fn: AnyNode, scope: Scope): void {
+  const own = child(scope)
+  if (fn.type === 'FunctionExpression' && fn.id != null) own.names.add((fn.id as AnyNode).name as string)
+  for (const param of list(fn.params)) bindPattern(param, own.names)
+  const body = fn.body as AnyNode | undefined
+  const block = body?.type === 'BlockStatement' ? list(body.body) : undefined
+  if (block !== undefined) hoist(block, own.names)
+  for (const param of list(fn.params)) visitPattern(w, param, own)
+  if (block !== undefined) for (const st of block) visit(w, st, own)
+  else visit(w, body, own)
+}
+
+/** A pattern's defaults and computed keys are references; its names are not. */
+function visitPattern(w: Walk, p: AnyNode | null | undefined, scope: Scope): void {
+  if (p == null) return
+  if (p.type === 'AssignmentPattern') {
+    visitPattern(w, p.left as AnyNode, scope)
+    visit(w, p.right as AnyNode, scope)
+  } else if (p.type === 'ObjectPattern') {
+    for (const prop of list(p.properties)) {
+      if (prop.type === 'RestElement') visitPattern(w, prop.argument as AnyNode, scope)
+      else {
+        if (prop.computed === true) visit(w, prop.key as AnyNode, scope)
+        visitPattern(w, prop.value as AnyNode, scope)
+      }
+    }
+  } else if (p.type === 'ArrayPattern') for (const el of list(p.elements)) visitPattern(w, el, scope)
+  else if (p.type === 'RestElement') visitPattern(w, p.argument as AnyNode, scope)
+  else if (p.type === 'TSParameterProperty') visitPattern(w, p.parameter as AnyNode, scope)
+}
+
+function visitChildren(w: Walk, node: AnyNode, scope: Scope): void {
+  for (const key of Object.keys(node)) {
+    if (SKIPPED_KEYS.has(key)) continue
+    const value = node[key]
+    for (const v of Array.isArray(value) ? value : [value]) {
+      if (v !== null && typeof v === 'object' && typeof (v as AnyNode).type === 'string') visit(w, v as AnyNode, scope)
+    }
+  }
+}
+
+function visitBlock(w: Walk, node: AnyNode, scope: Scope): void {
+  const own = child(scope)
+  hoist(list(node.body), own.names)
+  for (const st of list(node.body)) visit(w, st, own)
+}
+
+function visitFor(w: Walk, node: AnyNode, scope: Scope): void {
+  const own = child(scope)
+  const head = (node.type === 'ForStatement' ? node.init : node.left) as AnyNode | null
+  if (head?.type === 'VariableDeclaration') for (const d of list(head.declarations)) bindPattern(d.id as AnyNode, own.names)
+  visitChildren(w, node, own)
+}
+
+type Visitor = (w: Walk, node: AnyNode, scope: Scope) => void
+
+const keyed = (node: AnyNode, w: Walk, scope: Scope): void => {
+  if (node.computed === true) visit(w, node.key as AnyNode, scope)
+  visit(w, node.value as AnyNode, scope)
+}
+
+/** Node types whose children are not all references (or that open a scope). Every other node: all children. */
+const VISITORS: Record<string, Visitor> = {
+  Identifier: (w, node, scope) => {
+    if (node.name === w.name && typeof node.start === 'number') w.out.push({ start: node.start, level: levelOf(w.name, scope) })
+  },
+  BlockStatement: visitBlock,
+  StaticBlock: visitBlock,
+  ForStatement: visitFor,
+  ForInStatement: visitFor,
+  ForOfStatement: visitFor,
+  CatchClause: (w, node, scope) => {
+    const own = child(scope)
+    bindPattern(node.param as AnyNode, own.names)
+    visit(w, node.body as AnyNode, own)
+  },
+  VariableDeclarator: (w, node, scope) => {
+    visitPattern(w, node.id as AnyNode, scope)
+    visit(w, node.init as AnyNode, scope)
+  },
+  MemberExpression: (w, node, scope) => {
+    visit(w, node.object as AnyNode, scope)
+    if (node.computed === true) visit(w, node.property as AnyNode, scope)
+  },
+  Property: (w, node, scope) => keyed(node, w, scope),
+  MethodDefinition: (w, node, scope) => keyed(node, w, scope),
+  PropertyDefinition: (w, node, scope) => keyed(node, w, scope),
+  ClassDeclaration: (w, node, scope) => {
+    visit(w, node.superClass as AnyNode, scope)
+    visit(w, node.body as AnyNode, scope)
+  },
+  LabeledStatement: (w, node, scope) => visit(w, node.body as AnyNode, scope),
+  ExportNamedDeclaration: (w, node, scope) => visit(w, node.declaration as AnyNode, scope),
+  BreakStatement: () => {},
+  ContinueStatement: () => {},
+  ImportDeclaration: () => {},
+  ExportAllDeclaration: () => {},
+}
+
+VISITORS.ClassExpression = VISITORS.ClassDeclaration!
+
+function visit(w: Walk, node: AnyNode | null | undefined, scope: Scope): void {
+  if (node == null) return
+  const t = node.type
+  if (FUNCTION_TYPES.has(t)) return visitFunction(w, node, scope)
+  if (t.startsWith('TS')) {
+    if (TS_VALUE_WRAPPERS.has(t)) visit(w, node.expression as AnyNode, scope)
+
+    return
+  }
+  const visitor = VISITORS[t]
+  if (visitor !== undefined) visitor(w, node, scope)
+  else visitChildren(w, node, scope)
+}
+
 /** Every reference of `name` in `program`, with where it is bound. */
 export function referencesOf(program: AnyNode, name: string): Reference[] {
-  const out: Reference[] = []
-  const child = (parent: Scope): Scope => ({ names: new Set(), depth: parent.depth === 0 ? 1 : parent.depth + 1, parent })
-  const visitFunction = (fn: AnyNode, scope: Scope): void => {
-    const own = child(scope)
-    if (fn.type === 'FunctionExpression' && fn.id != null) own.names.add((fn.id as AnyNode).name as string)
-    for (const param of (fn.params as AnyNode[]) ?? []) bindPattern(param, own.names)
-    const body = fn.body as AnyNode | undefined
-    if (body?.type === 'BlockStatement') hoist((body.body as AnyNode[]) ?? [], own.names)
-    for (const param of (fn.params as AnyNode[]) ?? []) visitPattern(param, own)
-    if (body?.type === 'BlockStatement') for (const st of (body.body as AnyNode[]) ?? []) visit(st, own)
-    else if (body !== undefined) visit(body, own)
-  }
-  // A pattern's defaults and computed keys are references; its names are not.
-  const visitPattern = (p: AnyNode | null | undefined, scope: Scope): void => {
-    if (p == null) return
-    if (p.type === 'AssignmentPattern') {
-      visitPattern(p.left as AnyNode, scope)
-      visit(p.right as AnyNode, scope)
-    } else if (p.type === 'ObjectPattern') {
-      for (const prop of (p.properties as AnyNode[]) ?? []) {
-        if (prop.type === 'RestElement') visitPattern(prop.argument as AnyNode, scope)
-        else {
-          if (prop.computed === true) visit(prop.key as AnyNode, scope)
-          visitPattern(prop.value as AnyNode, scope)
-        }
-      }
-    } else if (p.type === 'ArrayPattern') for (const el of (p.elements as (AnyNode | null)[]) ?? []) visitPattern(el, scope)
-    else if (p.type === 'RestElement') visitPattern(p.argument as AnyNode, scope)
-    else if (p.type === 'TSParameterProperty') visitPattern(p.parameter as AnyNode, scope)
-  }
-  const visitChildren = (node: AnyNode, scope: Scope): void => {
-    for (const key of Object.keys(node)) {
-      if (SKIPPED_KEYS.has(key)) continue
-      const value = node[key]
-      if (Array.isArray(value)) for (const v of value) visitAny(v, scope)
-      else visitAny(value, scope)
-    }
-  }
-  const visitAny = (value: unknown, scope: Scope): void => {
-    if (value !== null && typeof value === 'object' && typeof (value as AnyNode).type === 'string') visit(value as AnyNode, scope)
-  }
-  function visit(node: AnyNode | null | undefined, scope: Scope): void {
-    if (node == null) return
-    const t = node.type
-    if (FUNCTION_TYPES.has(t)) return visitFunction(node, scope)
-    if (t.startsWith('TS')) {
-      if (TS_VALUE_WRAPPERS.has(t)) visit(node.expression as AnyNode, scope)
-      return
-    }
-    switch (t) {
-      case 'Identifier':
-        if (node.name === name && typeof node.start === 'number') out.push({ start: node.start, level: levelOf(name, scope) })
-        return
-      case 'BlockStatement':
-      case 'StaticBlock': {
-        const own = child(scope)
-        hoist((node.body as AnyNode[]) ?? [], own.names)
-        for (const st of (node.body as AnyNode[]) ?? []) visit(st, own)
-        return
-      }
-      case 'ForStatement':
-      case 'ForInStatement':
-      case 'ForOfStatement': {
-        const own = child(scope)
-        const head = (t === 'ForStatement' ? node.init : node.left) as AnyNode | null
-        if (head?.type === 'VariableDeclaration') for (const d of (head.declarations as AnyNode[]) ?? []) bindPattern(d.id as AnyNode, own.names)
-        visitChildren(node, own)
-        return
-      }
-      case 'CatchClause': {
-        const own = child(scope)
-        bindPattern(node.param as AnyNode, own.names)
-        visit(node.body as AnyNode, own)
-        return
-      }
-      case 'VariableDeclarator':
-        visitPattern(node.id as AnyNode, scope)
-        visit(node.init as AnyNode, scope)
-        return
-      case 'MemberExpression':
-        visit(node.object as AnyNode, scope)
-        if (node.computed === true) visit(node.property as AnyNode, scope)
-        return
-      case 'Property':
-      case 'MethodDefinition':
-      case 'PropertyDefinition':
-        if (node.computed === true) visit(node.key as AnyNode, scope)
-        visit(node.value as AnyNode, scope)
-        return
-      case 'ClassDeclaration':
-      case 'ClassExpression':
-        visit(node.superClass as AnyNode, scope)
-        visit(node.body as AnyNode, scope)
-        return
-      case 'LabeledStatement':
-        visit(node.body as AnyNode, scope)
-        return
-      case 'BreakStatement':
-      case 'ContinueStatement':
-      case 'ImportDeclaration':
-      case 'ExportAllDeclaration':
-        return
-      case 'ExportNamedDeclaration':
-        visit(node.declaration as AnyNode, scope)
-        return
-      default:
-        visitChildren(node, scope)
-    }
-  }
+  const w: Walk = { name, out: [] }
   const root: Scope = { names: new Set(), depth: 0, parent: undefined }
-  hoist((program.body as AnyNode[]) ?? [], root.names)
-  for (const st of (program.body as AnyNode[]) ?? []) visit(st, root)
+  hoist(list(program.body), root.names)
+  for (const st of list(program.body)) visit(w, st, root)
 
-  return out
+  return w.out
 }

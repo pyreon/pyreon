@@ -359,7 +359,7 @@ function parseWithInlinedHooks(source: string, filename: string, readModule: Mod
   const destructured = rewritePropsDestructuring(forms?.code ?? source, filename)
   const code = destructured?.code ?? forms?.code ?? source
   const inlined = inlineCustomHooks(code, filename, inlineOptionsOf(readModule))
-  const result = parsePyreonClassic(inlined?.code ?? code, filename, new Set(inlined?.externalTypes ?? []), readModule.importedElsewhere, readModule.resolution, readModule.collectDecodeEvidence)
+  const result = parsePyreonClassic(inlined?.code ?? code, filename, new Set(inlined?.externalTypes ?? []), readModule)
   const prepended = [...(forms?.warnings ?? []), ...(destructured?.warnings ?? []), ...(inlined?.warnings ?? [])]
   if (prepended.length > 0) result.warnings.unshift(...prepended)
 
@@ -423,13 +423,12 @@ function parsePyreonClassic(
   source: string,
   filename = 'input.tsx',
   externalTypes: ReadonlySet<string> = new Set(),
-  importedElsewhere: ReadonlySet<string> = new Set(),
-  resolution?: ImportResolution | undefined,
-  collectDecodeEvidence?: boolean | undefined,
+  reader: ModuleReader = {},
 ): ParseResult {
+  const { resolution } = reader
   const ctx: ParseCtx = {
-    importedElsewhere,
-    collectDecodeEvidence,
+    importedElsewhere: reader.importedElsewhere ?? new Set(),
+    collectDecodeEvidence: reader.collectDecodeEvidence,
     warnings: [],
     source,
     filename,

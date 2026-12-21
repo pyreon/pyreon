@@ -67,82 +67,126 @@ export interface RefineDecodeTypesInput {
   readonly refiners: readonly { readonly refine: StructRefinement }[]
 }
 
+/** What one file's refinement reads: its own module, the index, and each schema module's items (cached). */
+class FileView {
+  readonly self: string
+  readonly selfKey: string
+  private readonly modules = new Map<string, ModuleTypes | null>()
+  private readonly homes = new Map<string, string | undefined>()
+  private readonly foreign = new Map<string, readonly ExtModuleItem[] | undefined>()
+
+  constructor(
+    filename: string,
+    private readonly items: readonly ExtModuleItem[],
+    readonly resolution: ImportResolution | undefined,
+  ) {
+    this.self = isAbsolute(filename) ? filename : resolve(filename)
+    this.selfKey = pathKey(this.self)
+  }
+
+  read(path: string): string | undefined {
+    return this.resolution?.index.source(path, this.resolution.view)
+  }
+
+  /** The module that declares the type `name` as this file sees it. */
+  typeHome(name: string): string | undefined {
+    if (!this.homes.has(name)) this.homes.set(name, this.resolution === undefined ? undefined : typeHome(this.self, name, (p) => this.read(p), this.modules))
+
+    return this.homes.get(name)
+  }
+
+  parsed(path: string) {
+    const r = this.resolution
+
+    return r?.index.program(path, r.view, (source) => r.parse(source, path))
+  }
+
+  /** The items of the module a schema lives in: this file's, or a sibling's parsed through the index. */
+  itemsAt(path: string): readonly ExtModuleItem[] | undefined {
+    if (pathKey(path) === this.selfKey) return this.items
+    if (!this.foreign.has(path)) this.foreign.set(path, this.parsed(path)?.moduleItems)
+
+    return this.foreign.get(path)
+  }
+
+  declares(path: string, name: string): boolean {
+    return this.itemsAt(path)?.some((item) => item.name === name) === true
+  }
+}
+
+/** Decodes grouped by the schema's module: each group is refined against that module's items alone, so two files' schemas of one name never meet. */
+type Groups = Map<string, { path: string; decodes: StructRefinementTarget['decodes'][number][] }>
+
+function addTo(groups: Groups, path: string, type: TypeIR, name: string, array: boolean): void {
+  const key = pathKey(path)
+  let group = groups.get(key)
+  if (group === undefined) groups.set(key, (group = { path, decodes: [] }))
+  group.decodes.push({ type, response: { binding: name, array } })
+}
+
+/** This file's own decodes whose schema is read: grouped, and recorded as evidence for the files that declare their types. */
+function ownDecodes(view: FileView, decodes: readonly Decode[], groups: Groups): { proven: Set<Decode>; evidence: DecodeEvidence[] } {
+  const proven = new Set<Decode>()
+  const evidence: DecodeEvidence[] = []
+  for (const d of decodes) {
+    const r = d.response
+    if (r === undefined) continue
+    const path = r.home?.path ?? view.self
+    const name = r.home?.name ?? r.binding
+    if (!view.declares(path, name)) continue
+    proven.add(d)
+    addTo(groups, path, d.type, name, r.array)
+    const typeHomes: Record<string, string> = {}
+    for (const t of rootTypeNames(d.type)) {
+      const home = view.typeHome(t)
+      if (home !== undefined) typeHomes[t] = home
+    }
+    evidence.push({ type: d.type, schema: { path, name, array: r.array }, typeHomes })
+  }
+
+  return { proven, evidence }
+}
+
+/** Whether `ev` decodes a type this file has: same name AND same declaring module. */
+function decodesOwnType(view: FileView, ev: DecodeEvidence, own: ReadonlySet<string>): boolean {
+  return [...rootTypeNames(ev.type)].some((n) => {
+    const there = ev.typeHomes[n]
+    const here = own.has(n) ? view.typeHome(n) : undefined
+
+    return there !== undefined && here !== undefined && pathKey(there) === pathKey(here)
+  })
+}
+
+/** The build's decodes of a type this file has (declares, or copied in to type its own code): only from a file that names it. */
+function buildDecodes(view: FileView, structs: readonly StructIR[], groups: Groups): void {
+  const compiled = view.resolution?.index.compiledModules
+  const own = new Set(structs.map((st) => st.name))
+  if (compiled === undefined || own.size === 0) return
+  const mentions = new RegExp(`\\b(?:${[...own].map((n) => n.replace(/[$]/g, '\\$')).join('|')})\\b`)
+  for (const file of compiled) {
+    if (pathKey(file) === view.selfKey || !mentions.test(view.read(file) ?? '')) continue
+    const parsed = view.parsed(file)
+    if (parsed === undefined) continue
+    for (const ev of decodeEvidenceOf(parsed)) {
+      if (decodesOwnType(view, ev, own) && view.declares(ev.schema.path, ev.schema.name)) addTo(groups, ev.schema.path, ev.type, ev.schema.name, ev.schema.array)
+    }
+  }
+}
+
 /**
  * Refine the file's structs from every schema its decodes, and the build's decodes of its types, name. Returns the
  * decodes whose schema was READ (the rest warn as schema-less decodes) and this file's evidence, for
  * {@link recordDecodeEvidence} once the parse result exists.
  */
 export function refineDecodeTypes(input: RefineDecodeTypesInput): { proven: Set<Decode>; evidence: DecodeEvidence[] } {
-  const { structs, items, decodes, resolution, refiners } = input
-  const self = isAbsolute(input.filename) ? input.filename : resolve(input.filename)
-  const selfKey = pathKey(self)
-  const index = resolution?.index
-  const read = (path: string): string | undefined => (index === undefined || resolution === undefined ? undefined : index.source(path, resolution.view))
-  const modules = new Map<string, ModuleTypes | null>()
-  const homeOf = new Map<string, string | undefined>()
-  const typeHomeHere = (name: string): string | undefined => {
-    if (!homeOf.has(name)) homeOf.set(name, index === undefined ? undefined : typeHome(self, name, read, modules))
-    return homeOf.get(name)
-  }
-  // The items of the module a schema lives in: this file's, or a sibling's parsed through the index.
-  const foreignItems = new Map<string, readonly ExtModuleItem[] | undefined>()
-  const itemsAt = (path: string): readonly ExtModuleItem[] | undefined => {
-    if (pathKey(path) === selfKey) return items
-    if (!foreignItems.has(path)) {
-      const parsed = index === undefined || resolution === undefined ? undefined : index.program(path, resolution.view, (source) => resolution.parse(source, path))
-      foreignItems.set(path, parsed?.moduleItems)
-    }
-    return foreignItems.get(path)
-  }
-  // Grouped by the schema's module: each group is refined against that module's items alone, so two files' schemas of
-  // one name never meet.
-  const groups = new Map<string, { path: string; decodes: StructRefinementTarget['decodes'][number][] }>()
-  const add = (path: string, type: TypeIR, name: string, array: boolean): void => {
-    const key = pathKey(path)
-    let group = groups.get(key)
-    if (group === undefined) groups.set(key, (group = { path, decodes: [] }))
-    group.decodes.push({ type, response: { binding: name, array } })
-  }
-  const proven = new Set<Decode>()
-  const evidence: DecodeEvidence[] = []
-  for (const d of decodes) {
-    const r = d.response
-    if (r === undefined) continue
-    const path = r.home?.path ?? self
-    const name = r.home?.name ?? r.binding
-    if (itemsAt(path)?.some((item) => item.name === name) !== true) continue
-    proven.add(d)
-    add(path, d.type, name, r.array)
-    const typeHomes: Record<string, string> = {}
-    for (const t of rootTypeNames(d.type)) {
-      const home = typeHomeHere(t)
-      if (home !== undefined) typeHomes[t] = home
-    }
-    evidence.push({ type: d.type, schema: { path, name, array: r.array }, typeHomes })
-  }
-  // The build's decodes of a type this file has (declares, or copied in to type its own code): only from a file that
-  // names it.
-  const compiled = index?.compiledModules
-  const own = new Set(structs.map((st) => st.name))
-  if (input.collect && compiled !== undefined && resolution !== undefined && own.size > 0) {
-    const mentions = new RegExp(`\\b(?:${[...own].map((n) => n.replace(/[$]/g, '\\$')).join('|')})\\b`)
-    for (const file of compiled) {
-      if (pathKey(file) === selfKey || !mentions.test(read(file) ?? '')) continue
-      const parsed = index!.program(file, resolution.view, (source) => resolution.parse(source, file))
-      if (parsed === undefined) continue
-      for (const ev of decodeEvidenceOf(parsed)) {
-        const names = [...rootTypeNames(ev.type)].filter((n) => own.has(n) && ev.typeHomes[n] !== undefined && typeHomeHere(n) !== undefined)
-        if (!names.some((n) => pathKey(ev.typeHomes[n]!) === pathKey(typeHomeHere(n)!))) continue
-        if (itemsAt(ev.schema.path)?.some((item) => item.name === ev.schema.name) !== true) continue
-        add(ev.schema.path, ev.type, ev.schema.name, ev.schema.array)
-      }
-    }
-  }
-
+  const view = new FileView(input.filename, input.items, input.resolution)
+  const groups: Groups = new Map()
+  const own = ownDecodes(view, input.decodes, groups)
+  if (input.collect) buildDecodes(view, input.structs, groups)
   for (const group of groups.values()) {
-    const groupItems = itemsAt(group.path) ?? []
-    for (const { refine } of refiners) refine({ structs, items: groupItems, decodes: group.decodes })
+    const items = view.itemsAt(group.path) ?? []
+    for (const { refine } of input.refiners) refine({ structs: input.structs, items, decodes: group.decodes })
   }
 
-  return { proven, evidence }
+  return own
 }
