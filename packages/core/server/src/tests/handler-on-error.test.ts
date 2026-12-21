@@ -145,6 +145,7 @@ describe('createHandler — onError', () => {
           throw headFailure
         },
       })
+
       return h('p', null, 'titled')
     }
     const handler = createHandler({ App, routes: [{ path: '/', component: Titled }], mode: 'stream', onError })
@@ -164,6 +165,7 @@ describe('createHandler — onError', () => {
           throw new Error('template exploded')
         },
       })
+
       return h('p', null, 'titled')
     }
     const handler = createHandler({ App, routes: [{ path: '/', component: Titled }], mode: 'stream' })

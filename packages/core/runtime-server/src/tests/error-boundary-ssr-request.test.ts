@@ -31,11 +31,13 @@ async function collect(stream: ReadableStream<string>): Promise<string> {
 }
 
 const fallback = (err: unknown): VNodeChild => h('p', null, `fallback: ${(err as Error).message}`)
+
 const thrower =
   (err: unknown): ComponentFn =>
   () => {
     throw err
   }
+
 const Status500 = createErrorBoundary({ status: 500 })
 const Status404 = createErrorBoundary({ status: 404 })
 
@@ -105,6 +107,7 @@ describe('what a caught error tells the request', () => {
       _onRequestCaughtError((e) => first.push(e))
       _onRequestCaughtError((e) => second.push(e))
       const html = await renderToString(node as never)
+
       return { html, reported: _requestReportedError(err), other: _requestReportedError(new Error('other')) }
     })
     scope.release()

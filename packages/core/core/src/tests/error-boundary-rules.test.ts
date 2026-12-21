@@ -32,13 +32,16 @@ function mount(Boundary: (p: ErrorBoundaryProps) => VNodeChild, props: ErrorBoun
     out = Boundary(props)
     return null
   }, {})
+
   return out as unknown as Getter
 }
 
 let prevOwner: ReturnType<typeof setContextOwner> = null
+
 beforeEach(() => {
   prevOwner = setContextOwner(effectScope())
 })
+
 afterEach(() => {
   setContextOwner(prevOwner)
 })
@@ -113,6 +116,7 @@ describe('a plain <ErrorBoundary>', () => {
           throw new Error('not mine')
         },
       })
+
       return null
     }, {})
     // Not taken by the inner boundary: the outer one shows it.
