@@ -56,10 +56,12 @@ const denyEnter = (run: Run, name: string): NavigationGuard => (to) => {
   run.session.leaf = 'LEAF-WROTE'
   return notFound()
 }
+
 const denyMw = (run: Run, name: string): RouteMiddleware => (ctx) => {
   run.steps.push(`${name}${mark(ctx.to)}`)
   run.session.leaf = 'LEAF-WROTE'
   ctx.data.leaf = 'LEAF-WROTE'
+
   return notFound()
 }
 

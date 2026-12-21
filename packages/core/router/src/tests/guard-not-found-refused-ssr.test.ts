@@ -18,6 +18,7 @@ const Page = () => null
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 1))
 
 const FAILURE = new Error('guard failed')
+
 const refusals: Record<string, () => boolean | Promise<boolean>> = {
   'returns false': () => false,
   'resolves false': async () => (await tick(), false),
