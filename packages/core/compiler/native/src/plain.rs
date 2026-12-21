@@ -349,10 +349,10 @@ struct P<'a> {
     /// While a props default is rendered: the names it reads from outside
     /// itself, and the names not yet initialized where JS evaluates it.
     default_sink: Option<DefaultSink>,
-    /// Open functions that are not immediately invoked (mirror of JS `lazy`).
+    /// Open functions that run later (mirror of JS `lazy`).
     lazy: u32,
-    /// The parameters' start of the callee being walked (an IIFE; mirror of JS `iife`).
-    iife: Option<u32>,
+    /// Open calls, `new` and tags of the default being rendered (mirror of JS `calls`).
+    calls: u32,
     /// The `...rest` local of each replaced props pattern: (scope index, name) → owner.
     rest_owners: FxHashMap<(usize, String), u32>,
 }
@@ -466,8 +466,8 @@ impl<'a> P<'a> {
         let Some(sink) = self.default_sink.as_ref() else { return };
         let depth = sink.depth;
         // A read of a later parameter, or of the pattern's own or a later key
-        // or rest, outside a function that is not immediately invoked: a TDZ
-        // error in JS, so the pattern is kept (mirror of JS).
+        // or rest, that may run while the default is evaluated: a TDZ error in
+        // JS, so the pattern is kept (mirror of JS).
         if sink.lazy == self.lazy && sink.tdz.contains(name) {
             let owner = sink.owner;
             self.keep_props_local(owner, &format!("`{name}` is read before it is initialized"), "Declare it before that default");
@@ -1219,7 +1219,9 @@ impl<'a> P<'a> {
         for (local, expr, tdz) in defaulted {
             let sink = DefaultSink { reads: Vec::new(), depth: self.scopes.len(), tdz, lazy: self.lazy, owner };
             let saved = self.default_sink.replace(sink);
+            let saved_calls = std::mem::replace(&mut self.calls, 0);
             let text = format!("({})", self.rewritten_text(expr));
+            self.calls = saved_calls;
             let reads = std::mem::replace(&mut self.default_sink, saved).map(|s| s.reads).unwrap_or_default();
             if let Some(Bind::Prop { default_text, default_reads, .. }) =
                 self.scopes.last_mut().and_then(|s| s.get_mut(local.as_str()))
@@ -1465,7 +1467,9 @@ impl<'a> P<'a> {
         if let Some(rest) = &params.rest {
             self.walk_decorators(&rest.decorators);
         }
-        let deferred = u32::from(self.iife != Some(params.span.start));
+        // A function at any depth in the callee or an argument of a call,
+        // `new` or tag may run now; any other one runs later (mirror of JS).
+        let deferred = u32::from(self.calls == 0);
         self.lazy += deferred;
         self.func_depth += 1;
         self.scopes.push(FxHashMap::default());
@@ -2283,7 +2287,19 @@ impl<'a> P<'a> {
         }
     }
 
+    /// Mirror of JS `walkExpr`: counts the open calls, `new` and tags.
     fn walk_expr(&mut self, node: &Expression<'a>, value_used: bool) {
+        let call = u32::from(match node {
+            Expression::CallExpression(_) | Expression::NewExpression(_) | Expression::TaggedTemplateExpression(_) => true,
+            Expression::ChainExpression(c) => matches!(c.expression, ChainElement::CallExpression(_)),
+            _ => false,
+        });
+        self.calls += call;
+        self.walk_node(node, value_used);
+        self.calls -= call;
+    }
+
+    fn walk_node(&mut self, node: &Expression<'a>, value_used: bool) {
         match node {
             Expression::Identifier(id) => {
                 self.rewrite_read(id.name.as_str(), id.span.start, id.span.end);
@@ -2569,11 +2585,6 @@ impl<'a> P<'a> {
                 None => {}
             }
         }
-        self.iife = match unwrap_ts(&call.callee) {
-            Expression::ArrowFunctionExpression(f) => Some(f.params.span.start),
-            Expression::FunctionExpression(f) => Some(f.params.span.start),
-            _ => None,
-        };
         self.walk_expr(&call.callee, true);
         for a in &call.arguments {
             self.walk_argument(a);
@@ -3516,7 +3527,7 @@ fn plain_pass(
         found: FxHashMap::default(),
         default_sink: None,
         lazy: 0,
-        iife: None,
+        calls: 0,
         rest_owners: FxHashMap::default(),
     };
 
