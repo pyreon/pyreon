@@ -1286,6 +1286,9 @@ class PyreonSchemaNils(val absent: Set<String> = emptySet(), val nulls: Set<Stri
 inline fun <reified T> pyreonSchemaInput(value: T, nils: PyreonSchemaNils): Map<String, Any?> = emptyMap()
 @Suppress("UNUSED_PARAMETER")
 inline fun <reified T> pyreonSchemaValue(value: T, nils: PyreonSchemaNils): Any? = null
+// The safe-parse emit reads a nested object value through it (PyreonSchema.kt). Mirrors the real signature.
+@Suppress("UNUSED_PARAMETER")
+fun pyreonSchemaObjectOf(value: Any?): Map<String, Any?> = emptyMap()
 fun pyreonSchemaNilValue(rule: String): Any? = if (rule == "null") null else PyreonUndefined
 fun pyreonSchemaWithUndefined(value: Map<String, Any?>, keys: Set<String>): Map<String, Any?> {
     return value.mapValues { (k, v) -> if (v == null && k in keys) PyreonUndefined else v }
@@ -1516,6 +1519,9 @@ object PyreonURL {
 // pyreonNumberString — JS \`String(number)\`, which every Double-typed
 // template interpoland lowers through. Mirrors the real signature.
 fun pyreonNumberString(value: Number): String = ""
+// pyreonTruthy — JS truthiness of a fractional number: 0, NaN and null are falsy (PyreonNumber.kt).
+// Mirrors the real signature.
+fun pyreonTruthy(value: Double?): Boolean = false
 // pyreonToFixed — JS \`n.toFixed(d)\` (PyreonNumber.kt). Mirrors the real signature.
 fun pyreonToFixed(value: Number, digits: Number): String = ""
 // pyreonRound — JS \`Math.round\` (PyreonNumber.kt). Mirrors the real signature.

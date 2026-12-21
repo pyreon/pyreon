@@ -387,6 +387,8 @@ const SWIFT_RUNTIME_HELPERS: readonly { readonly name: string; readonly file: st
   { name: 'pyreonRecordKeys', file: 'PyreonCollections.swift' },
   { name: 'pyreonRecordValues', file: 'PyreonCollections.swift' },
   { name: 'pyreonNumberString', file: 'PyreonNumber.swift' },
+  // `!x` / `Boolean(x)` / a condition on a fractional number (truthiness.ts).
+  { name: 'pyreonTruthy', file: 'PyreonNumber.swift' },
   // `n.toFixed(d)` lowers to it on both targets (the web's rounding of the exact value).
   { name: 'pyreonToFixed', file: 'PyreonNumber.swift' },
   // A whole-valued Double stored into an integer struct field (integer-field-coercion.ts).
@@ -467,6 +469,8 @@ const SWIFT_RUNTIME_HELPERS: readonly { readonly name: string; readonly file: st
   // `@pyreon/validate`'s `.parse` / `.safeParse` and an adapter's `.parse` lower to these (their own `{ ok, value, issues }`).
   { name: 'pyreonValidateResult', file: 'PyreonSchema.swift' },
   { name: 'pyreonValidationResult', file: 'PyreonSchema.swift' },
+  // A schema field value boxed for the validator (the validation native plugin's safe-parse emit).
+  { name: 'pyreonSchemaValue', file: 'PyreonSchema.swift' },
 ]
 
 /**

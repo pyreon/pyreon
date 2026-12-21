@@ -1903,6 +1903,10 @@ public enum PyreonURL {
 // template interpoland lowers through. Mirrors the real overload pair.
 public func pyreonNumberString(_ v: Double) -> String { "" }
 public func pyreonNumberString(_ v: Int) -> String { "" }
+// pyreonTruthy — JS truthiness of a fractional number: 0, NaN and nil are falsy (PyreonNumber.swift).
+// Mirrors the real overload pair.
+public func pyreonTruthy(_ v: Double) -> Bool { false }
+public func pyreonTruthy(_ v: Double?) -> Bool { false }
 // pyreonToFixed — JS \`n.toFixed(d)\` (PyreonNumber.swift). Mirrors the real signatures.
 public func pyreonToFixed(_ x: Double, _ digits: Int) -> String { "" }
 public func pyreonToFixed(_ x: Int, _ digits: Int) -> String { "" }
