@@ -1777,43 +1777,61 @@ export function createRouter<TNames extends string = string>(
     }
   }
 
-  async function runLoaders(
-    to: ResolvedRoute,
-    gen: number,
-    ac: AbortController,
-    navFrom: ResolvedRoute | undefined,
-    revalidate: boolean,
-    remoteDone = false,
-  ): Promise<GuardOutcome> {
-    if ((globalThis as { __PYREON_ROUTER_LOADERS__?: boolean }).__PYREON_ROUTER_LOADERS__ === false) return { action: 'continue' }
+  /**
+   * `to`'s loader records by how they run: `remote` (a server loader the
+   * client fetches from the data endpoint; none when `remoteDone`, the data
+   * already came with a guard's not-found answer), `blocking`, and `swr`
+   * (stale-while-revalidate records that already have data).
+   */
+  function loaderRecords(to: ResolvedRoute, remoteDone: boolean): { remote: RouteRecord[]; blocking: RouteRecord[]; swr: RouteRecord[] } {
     // Phase 5 — server loaders. On the SERVER the function import exists
     // (`serverLoader` is a fn) and runs like a normal loader. On the
     // CLIENT only the `hasServerLoader` marker exists — those records'
     // data comes from the data endpoint in ONE request for the whole
     // chain (single-fetch). `staleWhileRevalidate` does not apply to
     // server-loader records (documented).
-    const remote: RouteRecord[] = []
-    const loadableRecords: RouteRecord[] = []
+    const out = { remote: [] as RouteRecord[], blocking: [] as RouteRecord[], swr: [] as RouteRecord[] }
     for (const r of to.matched) {
-      if (typeof r.serverLoader === 'function') loadableRecords.push(r)
+      if (typeof r.serverLoader === 'function') out.blocking.push(r)
       else if (r.hasServerLoader) {
-        if (!remoteDone) remote.push(r)
-      }
-      else if (r.loader) loadableRecords.push(r)
-    }
-    if (loadableRecords.length === 0 && remote.length === 0) {
-      return { action: 'continue' }
+        if (!remoteDone) out.remote.push(r)
+      } else if (r.loader) (r.staleWhileRevalidate && router._loaderData.has(r) ? out.swr : out.blocking).push(r)
     }
 
-    const blocking: RouteRecord[] = []
-    const swr: RouteRecord[] = []
-    for (const r of loadableRecords) {
-      if (r.staleWhileRevalidate && router._loaderData.has(r)) {
-        swr.push(r)
-      } else {
-        blocking.push(r)
-      }
-    }
+    return out
+  }
+
+  /** `from`: the navigation's origin; `revalidate`: a reload of the route on screen; `remoteDone`: see `loaderRecords`. */
+  interface LoaderRun {
+    from?: ResolvedRoute | undefined
+    revalidate?: boolean
+    remoteDone?: boolean
+  }
+
+  /**
+   * Run `target`'s loaders for a navigation to `to`. When the server's guards
+   * threw `notFound()` its answer carried the data of the not-found page's
+   * server loaders: the target becomes that page and its other loaders run.
+   * A `cancel` outcome when the app has no not-found page for it.
+   */
+  async function loadTarget(
+    target: ResolvedRoute,
+    to: ResolvedRoute,
+    gen: number,
+    ac: AbortController,
+    from: ResolvedRoute,
+  ): Promise<{ outcome: GuardOutcome; target: ResolvedRoute }> {
+    const outcome = await runLoaders(target, gen, ac, { from })
+    if (outcome.action !== 'notFound') return { outcome, target }
+    const nf = notFoundPage(to, outcome.depth)
+    if (nf === null) return { outcome: { action: 'cancel' }, target }
+
+    return { outcome: await runLoaders(nf, gen, ac, { from, remoteDone: true }), target: nf }
+  }
+
+  async function runLoaders(to: ResolvedRoute, gen: number, ac: AbortController, run: LoaderRun): Promise<GuardOutcome> {
+    if ((globalThis as { __PYREON_ROUTER_LOADERS__?: boolean }).__PYREON_ROUTER_LOADERS__ === false) return { action: 'continue' }
+    const { remote, blocking, swr } = loaderRecords(to, run.remoteDone === true)
 
     if (remote.length > 0) {
       const client = opts.serverData ?? remote.find((r) => r.serverData !== undefined)?.serverData
@@ -1832,8 +1850,8 @@ export function createRouter<TNames extends string = string>(
         gen,
         ac,
         href: hrefOfRoute(to),
-        from: dataRequestFromPath(to, navFrom),
-        revalidate,
+        from: dataRequestFromPath(to, run.from),
+        revalidate: run.revalidate === true,
       })
       if (outcome.action !== 'continue') return outcome
     }
@@ -2352,15 +2370,9 @@ export function createRouter<TNames extends string = string>(
       const ac = new AbortController()
       router._abortController = ac
 
-      let loaderOutcome = await runLoaders(target, gen, ac, from, false)
-      // The server's guards threw `notFound()`: its answer carried the data of
-      // the not-found page's server loaders; its other loaders run here.
-      if (loaderOutcome.action === 'notFound') {
-        const nf = notFoundPage(to, loaderOutcome.depth)
-        if (nf === null) return 'cancelled'
-        target = nf
-        loaderOutcome = await runLoaders(target, gen, ac, from, false, true)
-      }
+      const loaded = await loadTarget(target, to, gen, ac, from)
+      const loaderOutcome = loaded.outcome
+      target = loaded.target
       if (loaderOutcome.action !== 'continue') {
         if (loaderOutcome.action === 'redirect') {
           return applyRedirect(loaderOutcome.target, replace, redirectDepth + 1, coldStart)
@@ -2823,7 +2835,7 @@ export function createRouter<TNames extends string = string>(
       // A failure (the loader failed, the network is down) keeps the data on
       // screen: the app hears of it and the caller's promise rejects. A
       // refusal is handled by the server-data client (`refuseShownData`).
-      const outcome = await runLoaders(to, _navGen, ac, undefined, true).catch((err: unknown) => {
+      const outcome = await runLoaders(to, _navGen, ac, { revalidate: true }).catch((err: unknown) => {
         reportNavigationFailure(err, currentPath.peek())
         throw err
       })
@@ -2837,7 +2849,7 @@ export function createRouter<TNames extends string = string>(
         const nf = resolveGuardNotFound(resolveRoute(to.path, routes), outcome.depth, routes)
         if (nf === null) return
         guardNotFound.set({ path: to.path, depth: outcome.depth })
-        await runLoaders(nf, _navGen, ac, undefined, true, true)
+        await runLoaders(nf, _navGen, ac, { revalidate: true, remoteDone: true })
       }
       // A stale loader chunk: reported, the data stays (a reload is the next navigation's job).
       if (outcome.action === 'threw') return reportNavigationFailure(outcome.error, currentPath.peek())
