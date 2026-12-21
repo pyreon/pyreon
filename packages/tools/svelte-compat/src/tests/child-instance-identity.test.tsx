@@ -9,7 +9,7 @@
  * same component with a different key, must start fresh, and the instance it
  * replaces must be destroyed (its `onDestroy` runs once).
  */
-import type { Props } from '@pyreon/core'
+import type { Props, VNode } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import { onDestroy, onMount, writable } from '../index'
 import { jsx } from '../jsx-runtime'
@@ -98,4 +98,89 @@ describe('svelte-compat child instance identity', () => {
     expect(root.textContent).toBe('y')
     expect(log).toEqual(['mount x', 'destroy x', 'mount y'])
   })
+
+  it('a component defined inside the parent body keeps its instance across parent re-renders', async () => {
+    const root = container()
+    const log: string[] = []
+    const x = writable(0)
+    function Parent() {
+      let current = 0
+      x.subscribe((v) => {
+        current = v
+      })
+      const Row = () => {
+        onMount(() => {
+          log.push('row mount')
+        })
+
+        return jsx('b', { children: 'row' })
+      }
+
+      return jsx('div', { children: [String(current), jsx(Row, {})] })
+    }
+    mount(jsx(Parent, {}), root)
+    await tick()
+    x.set(1)
+    await tick()
+    expect(root.textContent).toBe('1row')
+    expect(log).toEqual(['row mount'])
+  })
+
+  it('a HOC applied during render keeps the wrapped component instance', async () => {
+    const root = container()
+    const log: string[] = []
+    const x = writable(0)
+    function Counter() {
+      onMount(() => {
+        log.push('counter mount')
+      })
+
+      return jsx('b', { children: 'h' })
+    }
+    const withB = (C: () => VNode) => (props: Props) => jsx(C, props)
+    function Parent() {
+      let current = 0
+      x.subscribe((v) => {
+        current = v
+      })
+
+      return jsx('div', { children: [String(current), jsx(withB(Counter), {})] })
+    }
+    mount(jsx(Parent, {}), root)
+    await tick()
+    x.set(1)
+    await tick()
+    expect(root.textContent).toBe('1h')
+    expect(log).toEqual(['counter mount'])
+  })
+
+  it('same-source components from a factory share the slot at one position (the one shared case)', async () => {
+    const root = container()
+    const log: string[] = []
+    const flag = writable(false)
+    const make = (label: number) => () => {
+      onMount(() => {
+        log.push(`mount ${label}`)
+      })
+
+      return jsx('b', { children: String(label) })
+    }
+    const M1 = make(1)
+    const M2 = make(2)
+    function Parent() {
+      let f = false
+      flag.subscribe((v) => {
+        f = v
+      })
+
+      return jsx('div', { children: jsx(f ? M2 : M1, {}) })
+    }
+    mount(jsx(Parent, {}), root)
+    await tick()
+    flag.set(true)
+    await tick()
+    expect(root.textContent).toBe('2')
+    expect(log).toEqual(['mount 1'])
+  })
 })
+

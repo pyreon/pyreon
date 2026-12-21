@@ -95,7 +95,7 @@ The key difference is the **update granularity**. In real Solid a signal setter 
 
 ## Known limitation: a parent re-render mounts its children again
 
-When a component re-renders, the compat layer mounts its child components again instead of updating them in place. `@pyreon/solid-compat` keeps the child's `createSignal` state by position: a child rendered at the same place, by the same component and with the same key, gets its previous state back (a different component or key starts fresh). Its DOM is still rebuilt, though: the rebuild runs its `onCleanup` although the child lives on, and `onMount` does not run again, so an element captured in `onMount` is left detached. SolidJS keeps the child and its DOM. Tracked in [#5256](https://github.com/pyreon/pyreon/issues/5256).
+When a component re-renders, the compat layer mounts its child components again instead of updating them in place. `@pyreon/solid-compat` keeps the child's `createSignal` state by position: a child rendered at the same place, by the same component and with the same key, gets its previous state back (a different component or key starts fresh; a component defined inside the parent's body, or a HOC applied during render, counts as the same component because its source is the same, and so do two same-source components from one factory). Its DOM is still rebuilt, though, and its `onCleanup` runs on every parent re-render although the child lives on (and once more when the child is finally removed), while `onMount` does not run again, so an element captured in `onMount` is left detached. SolidJS keeps the child and its DOM. Tracked in [#5256](https://github.com/pyreon/pyreon/issues/5256).
 
 What works today:
 

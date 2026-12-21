@@ -420,8 +420,18 @@ export function onCleanup(fn: () => void): void {
   if (ctx) {
     const idx = getHookIndex()
     if (idx >= ctx.hooks.length) {
-      ctx.hooks[idx] = true
+      // Keep the callback in its hook slot: a parent re-render that keeps this
+      // child's instance resets `ctx.unmountCallbacks` (jsx-runtime.ts), so the
+      // re-render below has to put it back, or it never runs again, not even
+      // when the child is finally removed (#5256).
+      ctx.hooks[idx] = fn
       ctx.unmountCallbacks.push(fn)
+    } else {
+      const stored = ctx.hooks[idx]
+      if (typeof stored === 'function') {
+        const cb = stored as () => void
+        if (!ctx.unmountCallbacks.includes(cb)) ctx.unmountCallbacks.push(cb)
+      }
     }
     return
   }

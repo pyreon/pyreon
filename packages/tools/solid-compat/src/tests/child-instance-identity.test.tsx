@@ -8,7 +8,7 @@
  * component, or the same component with a different key, must start fresh,
  * and the instance it replaces must unmount (its cleanups run once).
  */
-import type { Props } from '@pyreon/core'
+import type { Props, VNode } from '@pyreon/core'
 import { mount } from '@pyreon/runtime-dom'
 import { createSignal, onCleanup } from '../index'
 import { jsx } from '../jsx-runtime'
@@ -113,4 +113,113 @@ describe('solid-compat child instance identity', () => {
     await tick()
     expect(root.textContent).toBe('1101')
   })
+
+  it('a component defined inside the parent body keeps its state across parent re-renders', async () => {
+    const root = container()
+    let sx!: (v: number) => void
+    let bumpRow!: () => void
+    function Parent() {
+      const [x, setX] = createSignal(0)
+      sx = setX
+      const Row = () => {
+        const [n, setN] = createSignal(0)
+        bumpRow = () => setN(n() + 1)
+
+        return jsx('b', { children: `row:${n()}` })
+      }
+
+      return jsx('div', { children: [String(x()), jsx(Row, {})] })
+    }
+    mount(jsx(Parent, {}), root)
+    bumpRow()
+    await tick()
+    bumpRow()
+    await tick()
+    sx(1)
+    await tick()
+    expect(root.textContent).toBe('1row:2')
+  })
+
+  it('a HOC applied during render keeps the wrapped component state', async () => {
+    const root = container()
+    let sx!: (v: number) => void
+    let bump!: () => void
+    function Counter() {
+      const [n, setN] = createSignal(0)
+      bump = () => setN(n() + 1)
+
+      return jsx('b', { children: `h:${n()}` })
+    }
+    const withB = (C: () => VNode) => (props: Props) => jsx(C, props)
+    function Parent() {
+      const [x, setX] = createSignal(0)
+      sx = setX
+
+      return jsx('div', { children: [String(x()), jsx(withB(Counter), {})] })
+    }
+    mount(jsx(Parent, {}), root)
+    bump()
+    await tick()
+    sx(1)
+    await tick()
+    expect(root.textContent).toBe('1h:1')
+  })
+
+  it('same-source components from a factory share the slot at one position (the one shared case)', async () => {
+    const root = container()
+    let flip!: () => void
+    let bump!: () => void
+    const make = (label: number) => () => {
+      const [n, setN] = createSignal(0)
+      bump = () => setN(n() + 1)
+
+      return jsx('b', { children: `${label}:${n()}` })
+    }
+    const M1 = make(1)
+    const M2 = make(2)
+    function Parent() {
+      const [f, setF] = createSignal(false)
+      flip = () => setF(!f())
+
+      return jsx('div', { children: jsx(f() ? M2 : M1, {}) })
+    }
+    mount(jsx(Parent, {}), root)
+    bump()
+    await tick()
+    flip()
+    await tick()
+    expect(root.textContent).toBe('2:1')
+  })
+
+  it('onCleanup runs on each parent rebuild and once more when the child is removed', async () => {
+    const root = container()
+    let cleanups = 0
+    let sx!: (v: number) => void
+    let hide!: () => void
+    function Child() {
+      onCleanup(() => {
+        cleanups++
+      })
+
+      return jsx('i', { children: 'c' })
+    }
+    function Parent() {
+      const [x, setX] = createSignal(0)
+      const [shown, setShown] = createSignal(true)
+      sx = setX
+      hide = () => setShown(false)
+
+      return jsx('div', { children: [String(x()), shown() ? jsx(Child, {}) : jsx('s', {})] })
+    }
+    mount(jsx(Parent, {}), root)
+    sx(1)
+    await tick()
+    sx(2)
+    await tick()
+    expect(cleanups).toBe(2)
+    hide()
+    await tick()
+    expect(cleanups).toBe(3)
+  })
 })
+

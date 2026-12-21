@@ -291,7 +291,20 @@ function resolveChildInstance(
 ): ChildInstance {
   const idx = _hookIndex++
   const existing = parentCtx.hooks[idx] as ChildInstance | null | undefined
-  if (existing != null && existing.type === type && existing.key === key) return existing
+  if (existing != null && existing.key === key) {
+    if (existing.type === type) return existing
+    // A new function with the same source: a component defined inside the
+    // parent's body, or a HOC applied during render, is a new function on
+    // every parent render. Same source means the same hook layout, so the slot
+    // is kept (its state survives, as it did before the type check) and the
+    // new closure renders. The one case where two different components share a
+    // slot this way is a factory (`make(1)` / `make(2)`) giving same-source
+    // components at one position, as before this check existed.
+    if (typeof existing.type === 'function' && existing.type.toString() === type.toString()) {
+      existing.type = type
+      return existing
+    }
+  }
   const instance = createChildInstance(type, key)
   parentCtx.hooks[idx] = instance
 
