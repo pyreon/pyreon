@@ -1377,7 +1377,7 @@ export function emitKotlin(
     undefined,
     _enumTypingKotlin,
   )
-  _kotlinVarNames = new Set(moduleDecls.filter((md) => md.mutable).map((md) => md.name))
+  for (const md of moduleDecls) if (md.mutable) _kotlinVarNames.add(md.name)
   for (const md of moduleDecls) {
     if (md.mutable) continue // `var` (TS `let`) is mutable — unsafe to inline
     if (md.initial.kind !== 'literal') continue // only direct literals
@@ -11978,6 +11978,7 @@ function emitKotlinArrow(e: Extract<ExprIR, { kind: 'arrow' }>, indent: number):
  * and transforms unrelated fixtures in both orders against a fresh process.
  */
 function resetKotlinEmitState(): void {
+  _kotlinVarNames = new Set()
   _enumNames = new Set()
   _enumCasesKotlin = new Map()
   _enumTypingKotlin = undefined

@@ -332,6 +332,13 @@ export function App() {
     expect(closureWarned(CLOSURE_VAL, 'kotlin')).toBe(false)
     expect(closureWarned(CLOSURE_LOGICAL, 'kotlin')).toBe(true)
   })
+  it('kotlin: a `var` from an earlier compile does not change the next file (the var-name set is reset)', () => {
+    const alone = transform(CLOSURE_PARAM, { target: 'kotlin' })
+    transform("let v: string | undefined = 'x'\nexport function c_prev(): string { v = undefined; return String(v) }", { target: 'kotlin' })
+    const after = transform(CLOSURE_PARAM, { target: 'kotlin' })
+    expect(after.code).toBe(alone.code)
+    expect(after.warnings).toEqual(alone.warnings)
+  })
   it('swift: a closure reading a narrowed parameter is still warned', () => {
     expect(closureWarned(CLOSURE_PARAM, 'swift')).toBe(true)
   })
