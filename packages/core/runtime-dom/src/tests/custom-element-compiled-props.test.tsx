@@ -37,7 +37,9 @@ function load(code: string, scope: Record<string, unknown>): () => unknown {
   }).code
   const deps = { ...RUNTIME, h, ...scope }
 
-  return new Function(...Object.keys(deps), `${js}\nreturn App`)(...Object.values(deps)) as () => unknown
+  return new Function(...Object.keys(deps), `${js}\nreturn App`)(
+    ...Object.values(deps),
+  ) as () => unknown
 }
 
 const compile = (source: string, scope: Record<string, unknown>) =>
@@ -105,7 +107,12 @@ function definePropOnly(name: string, props: string[]): unknown[][] {
 }
 
 /** Mount the same tree compiled and through h(); returns [compiled, h()] elements. */
-function both(t: string, source: string, scope: Record<string, unknown>, ref: () => unknown): [Rec & HTMLElement, Rec & HTMLElement] {
+function both(
+  t: string,
+  source: string,
+  scope: Record<string, unknown>,
+  ref: () => unknown,
+): [Rec & HTMLElement, Rec & HTMLElement] {
   const App = compile(source, scope)
   const compiled = query<Rec & HTMLElement>(mountIn(h(App as never, null)), t)
   const reference = query<Rec & HTMLElement>(mountIn(ref()), t)
@@ -123,7 +130,12 @@ describe('a custom element gets the same property-or-attribute rule compiled and
       t,
       `function App() { return <section><${t} count={n()} camera-orbit={l()} tabindex={n()} /></section> }`,
       { n, l },
-      () => h('section', null, h(t, { count: () => n(), 'camera-orbit': () => l(), tabindex: () => n() })),
+      () =>
+        h(
+          'section',
+          null,
+          h(t, { count: () => n(), 'camera-orbit': () => l(), tabindex: () => n() }),
+        ),
     )
     for (const el of els) {
       expect(el.getAttribute('count')).toBe('1')
@@ -237,7 +249,14 @@ describe('a custom element gets the same property-or-attribute rule compiled and
       expect(el.getAttribute('count')).toBe('b')
       expect(Object.hasOwn(el, 'count')).toBe(false)
     }
-    expect(changes).toEqual(['count=a', 'count=a', 'count=null', 'count=null', 'count=b', 'count=b'])
+    expect(changes).toEqual([
+      'count=a',
+      'count=a',
+      'count=null',
+      'count=null',
+      'count=b',
+      'count=b',
+    ])
   })
 
   it('string → object → string: a real property takes all three; an attribute-only name returns to the attribute', () => {
@@ -277,11 +296,8 @@ describe('a custom element gets the same property-or-attribute rule compiled and
     const t = tag('attr-only')
     defineAttrOnly(t, ['open'])
     const v = signal<string | boolean | null>('yes')
-    const els = both(
-      t,
-      `function App() { return <div><${t} open={v()} /></div> }`,
-      { v },
-      () => h('div', null, h(t, { open: () => v() })),
+    const els = both(t, `function App() { return <div><${t} open={v()} /></div> }`, { v }, () =>
+      h('div', null, h(t, { open: () => v() })),
     )
     for (const el of els) expect(el.getAttribute('open')).toBe('yes')
     v.set(false)
@@ -295,11 +311,8 @@ describe('a custom element gets the same property-or-attribute rule compiled and
   it('an element defined after mount: attributes until then, its properties from the next update', () => {
     const t = tag('late-el')
     const n = signal(1)
-    const els = both(
-      t,
-      `function App() { return <div><${t} count={n()} /></div> }`,
-      { n },
-      () => h('div', null, h(t, { count: () => n() })),
+    const els = both(t, `function App() { return <div><${t} count={n()} /></div> }`, { n }, () =>
+      h('div', null, h(t, { count: () => n() })),
     )
     for (const el of els) {
       expect(el.getAttribute('count')).toBe('1')
@@ -396,11 +409,8 @@ describe('a custom element gets the same property-or-attribute rule compiled and
   it('an element upgraded after an object was written: the next write drops our own property and goes through the real one', () => {
     const t = tag('upgrade-el')
     const v = signal<unknown>({ o: 1 })
-    const els = both(
-      t,
-      `function App() { return <div><${t} count={v()} /></div> }`,
-      { v },
-      () => h('div', null, h(t, { count: () => v() })),
+    const els = both(t, `function App() { return <div><${t} count={v()} /></div> }`, { v }, () =>
+      h('div', null, h(t, { count: () => v() })),
     )
     for (const el of els) expect(Object.hasOwn(el, 'count')).toBe(true)
     const writes = definePropOnly(t, ['count'])
@@ -435,7 +445,14 @@ describe('a custom element gets the same property-or-attribute rule compiled and
         constructor() {
           super()
           let v: unknown
-          Object.defineProperty(this, 'count', { get: () => v, set: (n: unknown) => void writes.push((v = n)), configurable: true })
+          Object.defineProperty(this, 'count', {
+            get: () => v,
+            set: (n: unknown) => {
+              v = n
+              writes.push(n)
+            },
+            configurable: true,
+          })
         }
       },
     'a non-configurable accessor': (writes) =>
@@ -443,7 +460,14 @@ describe('a custom element gets the same property-or-attribute rule compiled and
         constructor() {
           super()
           let v: unknown
-          Object.defineProperty(this, 'count', { get: () => v, set: (n: unknown) => void writes.push((v = n)), configurable: false })
+          Object.defineProperty(this, 'count', {
+            get: () => v,
+            set: (n: unknown) => {
+              v = n
+              writes.push(n)
+            },
+            configurable: false,
+          })
         }
       },
   }
@@ -453,11 +477,8 @@ describe('a custom element gets the same property-or-attribute rule compiled and
     (label, make) => {
       const t = tag('upgrade-own')
       const v = signal<unknown>({ o: 1 })
-      const els = both(
-        t,
-        `function App() { return <div><${t} count={v()} /></div> }`,
-        { v },
-        () => h('div', null, h(t, { count: () => v() })),
+      const els = both(t, `function App() { return <div><${t} count={v()} /></div> }`, { v }, () =>
+        h('div', null, h(t, { count: () => v() })),
       )
       const writes: unknown[] = []
       customElements.define(t, make(writes))

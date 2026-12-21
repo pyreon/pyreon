@@ -10,7 +10,15 @@ import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { afterEach, describe, expect, it } from 'vitest'
-import { AttrOnly, Late, OwnAccessor, PropOnly, Sequence, Upgrade, UpgradeOwn } from './fixtures/custom-element-props.fixture'
+import {
+  AttrOnly,
+  Late,
+  OwnAccessor,
+  PropOnly,
+  Sequence,
+  Upgrade,
+  UpgradeOwn,
+} from './fixtures/custom-element-props.fixture'
 
 type Rec = HTMLElement & Record<string, unknown>
 
@@ -103,8 +111,13 @@ describe('custom elements in real Chromium, compiled and through h() (#5216)', (
     const l = signal('a')
     const els = [
       render(h(AttrOnly, { n, l })).querySelector<Rec>('ce-attr-only')!,
-      render(h('section', null, h('ce-attr-only', { count: () => n(), 'camera-orbit': () => l(), tabindex: () => n() })))
-        .querySelector<Rec>('ce-attr-only')!,
+      render(
+        h(
+          'section',
+          null,
+          h('ce-attr-only', { count: () => n(), 'camera-orbit': () => l(), tabindex: () => n() }),
+        ),
+      ).querySelector<Rec>('ce-attr-only')!,
     ]
     changes.length = 0
     n.set(2)
@@ -125,7 +138,9 @@ describe('custom elements in real Chromium, compiled and through h() (#5216)', (
     rendererWrites.length = 0
     const els = [
       render(h(PropOnly, { renderer, config })).querySelector<Rec>('ce-prop-only')!,
-      render(h('div', null, h('ce-prop-only', { renderer, config: () => config() }))).querySelector<Rec>('ce-prop-only')!,
+      render(
+        h('div', null, h('ce-prop-only', { renderer, config: () => config() })),
+      ).querySelector<Rec>('ce-prop-only')!,
     ]
     for (const el of els) {
       expect(el.renderer).toBe(renderer)
@@ -163,7 +178,14 @@ describe('custom elements in real Chromium, compiled and through h() (#5216)', (
     const obj = { a: 1 }
     const roots = [
       render(h(Sequence, { v })),
-      render(h('section', null, h('ce-attr-only', { count: () => v() }), h('ce-prop-only', { renderer: () => v() }))),
+      render(
+        h(
+          'section',
+          null,
+          h('ce-attr-only', { count: () => v() }),
+          h('ce-prop-only', { renderer: () => v() }),
+        ),
+      ),
     ]
     const attrs = roots.map((r) => r.querySelector<Rec>('ce-attr-only')!)
     const props = roots.map((r) => r.querySelector<Rec>('ce-prop-only')!)
@@ -207,14 +229,17 @@ describe('custom elements in real Chromium, compiled and through h() (#5216)', (
         }
       }
     }
-    for (const list of Object.values(ownWrites)) expect(list).toEqual(sequence.flatMap((x) => [x, x]))
+    for (const list of Object.values(ownWrites))
+      expect(list).toEqual(sequence.flatMap((x) => [x, x]))
   })
 
   it('an element upgraded after an object was written: the next write drops our own property and goes through the real one', () => {
     const v = signal<unknown>({ o: 1 })
     const els = [
       render(h(Upgrade, { v })).querySelector<Rec>('ce-upgrade')!,
-      render(h('div', null, h('ce-upgrade', { count: () => v() }))).querySelector<Rec>('ce-upgrade')!,
+      render(h('div', null, h('ce-upgrade', { count: () => v() }))).querySelector<Rec>(
+        'ce-upgrade',
+      )!,
     ]
     for (const el of els) expect(Object.hasOwn(el, 'count')).toBe(true)
     const writes: unknown[] = []
@@ -250,7 +275,10 @@ describe('custom elements in real Chromium, compiled and through h() (#5216)', (
   it('defined after an object write, a class field or constructor accessor is real: the next write goes to it', () => {
     const v = signal<unknown>({ o: 1 })
     const tags = ['ce-up-field', 'ce-up-acc-c', 'ce-up-acc-n']
-    const roots = [render(h(UpgradeOwn, { v })), render(h('div', null, ...tags.map((t) => h(t, { count: () => v() }))))]
+    const roots = [
+      render(h(UpgradeOwn, { v })),
+      render(h('div', null, ...tags.map((t) => h(t, { count: () => v() })))),
+    ]
     const writes: Record<string, unknown[]> = { 'ce-up-acc-c': [], 'ce-up-acc-n': [] }
     customElements.define(
       'ce-up-field',
@@ -292,4 +320,3 @@ describe('custom elements in real Chromium, compiled and through h() (#5216)', (
     for (const list of Object.values(writes)) expect(list).toEqual([5, 5])
   })
 })
-
