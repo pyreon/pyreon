@@ -194,9 +194,7 @@ describe('2c. every other uncovered shape of a mapped method is named, on both t
   const cases: [string, string][] = [
     ['lastIndexOf', 'xs().lastIndexOf(2, 1)'],
     ['flat', 'xs().flat(2)'],
-    ['concat', 'xs().concat([1], [2])'],
     ['fill', 'xs().fill(0, 1, 2)'],
-    ['padStart', `s().padStart(5, 'ab')`],
     ['charAt', 's().charAt()'],
     ['at', 'xs().at()'],
     ['replace', `s().replace('a')`],

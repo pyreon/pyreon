@@ -319,7 +319,6 @@ const JS_ONLY_METHODS: readonly string[] = [
   'toSorted',
   'toReversed',
   'toSpliced',
-  'findLast',
   'findLastIndex',
   'splice',
   'unshift',
@@ -332,7 +331,7 @@ const JS_ONLY_METHODS: readonly string[] = [
 ]
 
 /** JavaScript methods Kotlin's standard library spells the same way (so only a SURVIVING Swift call is broken). */
-const JS_METHODS_SWIFT_ONLY: readonly string[] = ['padStart', 'padEnd', 'trimStart', 'trimEnd', 'substring', 'codePointAt']
+const JS_METHODS_SWIFT_ONLY: readonly string[] = ['findLast', 'padStart', 'padEnd', 'trimStart', 'trimEnd', 'substring', 'codePointAt']
 
 function targetLabel(target: string): string {
   return target === 'swift' ? 'Swift' : target === 'kotlin' ? 'Kotlin' : target

@@ -1234,6 +1234,20 @@ function swiftLoopBinding(item: string, body: string): string {
   return new RegExp(`(?<![A-Za-z0-9_$])${escaped}(?![A-Za-z0-9_$])`).test(body) ? ident : '_'
 }
 
+/**
+ * The JS text of one element of `receiver`, as a function of the element's emit: what a `sort()` with no comparator
+ * compares. `undefined` for an element type whose text is not one of the three scalar forms (the caller warns).
+ */
+function swiftDefaultSortKey(receiver: ExprIR): ((x: string) => string) | undefined {
+  const t = inferType(receiver, _activeInferCtx)
+  const el = t.kind === 'array' ? t.element : undefined
+  if (el === undefined) return undefined
+  if (el.kind === 'string') return (x) => x
+  if (el.kind !== 'number' || el.date === true) return undefined
+
+  return el.float === true ? (x) => `pyreonNumberString(${x})` : (x) => `String(${x})`
+}
+
 function numericFloatness(e: ExprIR): 'double' | 'int' | 'other' {
   const t = inferType(e, _activeInferCtx)
   // The `Double`/`Float` ALIAS arrives as an unresolved typeRef (a param
@@ -6633,6 +6647,13 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
 
               return prop === 'padStart' ? `(${fill} + ${obj})` : `(${obj} + ${fill})`
             }
+            // Any other pad (several characters, or a value): JS repeats it and CUTS it to the gap, in UTF-16 units,
+            // and an empty pad adds nothing.
+            if (e.args.length === 2) {
+              const joined = prop === 'padStart' ? '__f + __s' : '__s + __f'
+
+              return `({ let __s = ${obj}; let __p = ${argExprs[1]!}; let __n = Int(${argExprs[0]!}) - __s.utf16.count; if __n <= 0 || __p.isEmpty { return __s }; let __f = String(decoding: Array(String(repeating: __p, count: __n / __p.utf16.count + 1).utf16.prefix(__n)), as: UTF16.self); return ${joined} }())`
+            }
             break
           }
           case 'repeat':
@@ -6645,6 +6666,8 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
             // concat). Parenthesised so a following `.method()` / operator
             // binds to the whole concatenation, not just `other`.
             if (e.args.length === 1) return `(${obj} + ${argExprs[0]!})`
+            // `a.concat(b, c)` is `a.concat(b).concat(c)`.
+            if (e.args.length > 1) return `(${[obj, ...argExprs].join(' + ')})`
             break
           case 'fill': {
             // JS `arr.fill(v)` → Swift `Array(repeating: v, count: <n>)`
@@ -6853,6 +6876,14 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
             // numeric `flat(depth)` falls through to the generic emit.
             if (e.args.length === 0) return `${obj}${objDot}flatMap { $0 }`
             break
+          case 'findLastIndex':
+            // The last match's index, or JS's `-1` (see `findIndex`).
+            if (e.args.length === 1 && indexedArrayCallback(e.args) === null) {
+              return `(${obj}${objDot}lastIndex(where: ${argExprs[0]!}) ?? -1)`
+            }
+            break
+          // `toReversed` is `reverse` on a copy, and `reversed()` below already returns a new array.
+          case 'toReversed':
           case 'reverse':
             // JS `arr.reverse()` → Swift `Array(reversed())`. JS reverse
             // mutates in place AND returns the array; the native idiom is the
@@ -6913,6 +6944,8 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
           case 'toLowerCase':
             if (e.args.length === 0) return `${obj}${objDot}lowercased()`
             break
+          // `toSorted` is `sort` on a copy, and `sorted(by:)` below already returns a new array.
+          case 'toSorted':
           case 'sort': {
             // JS `arr.sort((a,b) => <numeric>)` → Swift
             // `sorted(by: { a, b in (<numeric>) < 0 })`. A JS comparator
@@ -6937,10 +6970,17 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
               const ps = cmp!.params.map((p) => swiftIdent(p)).join(', ')
               return `${obj}${objDot}sorted(by: { ${ps} in (${emitSwiftExpr(cmp!.body, indent)}) < 0 })`
             }
-            // Every OTHER shape — `sort()` with no comparator above all —
-            // used to break out silently into the verbatim re-emit. `sort` is
-            // MAPPED, so the unmapped-method guard at the fallthrough cannot
-            // see it; the warning has to live in its own case.
+            // No comparator: JS compares the elements AS TEXT, by UTF-16 code unit (`[10, 9, 1]` sorts to `[1, 10, 9]`,
+            // `'B'` before `'a'`). The key is each element's JS text.
+            if (e.args.length === 0) {
+              const key = swiftDefaultSortKey(e.callee.object)
+              if (key !== undefined) {
+                return `${obj}${objDot}sorted(by: { ${key('$0')}.utf16.lexicographicallyPrecedes(${key('$1')}.utf16) })`
+              }
+            }
+            // Every OTHER shape used to break out silently into the verbatim
+            // re-emit. `sort` is MAPPED, so the unmapped-method guard at the
+            // fallthrough cannot see it; the warning has to live in its own case.
             _emitWarnings.push(
               unloweredSortWarning(e.args.length === 0 ? 'no-comparator' : 'shape'),
             )

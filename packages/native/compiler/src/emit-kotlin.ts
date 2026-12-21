@@ -744,6 +744,17 @@ function asFloatLiteral(v: ExprIR, t: TypeIR | undefined): ExprIR {
 }
 
 /** Whether `e` is provably a Double, provably an integer, or neither — the Kotlin twin of the Swift `numericFloatness`. */
+/** The JS text of `it`, an element of `receiver`: what a `sort()` with no comparator compares (see the Swift twin). */
+function kotlinDefaultSortKey(receiver: ExprIR): string | undefined {
+  const t = inferType(receiver, _kotlinExprInferCtx)
+  const el = t.kind === 'array' ? t.element : undefined
+  if (el === undefined) return undefined
+  if (el.kind === 'string') return 'it'
+  if (el.kind !== 'number' || el.date === true) return undefined
+
+  return el.float === true ? 'pyreonNumberString(it)' : 'it.toString()'
+}
+
 function kotlinFloatness(e: ExprIR): 'double' | 'int' | 'other' {
   return numericKind(inferType(e, _kotlinExprInferCtx))
 }
@@ -5496,6 +5507,12 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
             ) {
               return `${obj}${objDot}${prop}(${kotlinIntArg(e.args[0]!, indent)}, '${padArg.value}')`
             }
+            // Any other pad (several characters, or a value): repeated and cut to the gap, as JS does.
+            if (e.args.length === 2) {
+              const joined = prop === 'padStart' ? '__f + __s' : '__s + __f'
+
+              return `${obj}.let { __s -> val __p = ${argExprs[1]!}; val __n = ${kotlinIntArg(e.args[0]!, indent)} - __s.length; if (__n <= 0 || __p.isEmpty()) __s else { val __f = __p.repeat(__n / __p.length + 1).take(__n); ${joined} } }`
+            }
             break
           }
           case 'join':
@@ -5512,6 +5529,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
             // concat). Parenthesised so a following operator / `.method()`
             // binds to the whole concatenation. (Swift mirror: `arr + other`.)
             if (e.args.length === 1) return `(${obj} + ${argExprs[0]!})`
+            if (e.args.length > 1) return `(${[obj, ...argExprs].join(' + ')})`
             break
           case 'fill': {
             // JS `arr.fill(v)` → Kotlin `List(<n>) { v }` (immutable). The
@@ -5658,6 +5676,13 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
             // `flatMap { $0 }`). No-arg (depth-1) form only.
             if (e.args.length === 0) return `${obj}${objDot}flatten()`
             break
+          case 'findLastIndex':
+            if (e.args.length === 1 && indexedArrayCallback(e.args) === null) {
+              return kotlinLongOf(`${obj}${objDot}indexOfLast(${argExprs[0]!})`)
+            }
+            break
+          // `toReversed` is `reverse` on a copy, and `reversed()` below already returns a new list.
+          case 'toReversed':
           case 'reverse':
             // JS `arr.reverse()` → Kotlin `reversed()` (non-mutating, returns
             // a new List<T> — render-safe, mirrors `rx.reverse`; Swift:
@@ -5704,6 +5729,8 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
           case 'toLowerCase':
             if (e.args.length === 0) return `${obj}${objDot}lowercase()`
             break
+          // `toSorted` is `sort` on a copy, and `sortedWith` below already returns a new list.
+          case 'toSorted':
           case 'sort': {
             // JS `arr.sort((a,b) => <numeric>)` → Kotlin
             // `sortedWith(Comparator { a, b -> <numeric> })`. Kotlin's
@@ -5727,8 +5754,13 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
 
               return `${obj}${objDot}sortedWith(${kotlinSortComparator(e.callee.object, cmp!, indent)})`
             }
-            // Swift twin's rationale — `sort()` with no comparator broke out
-            // of this case into the verbatim re-emit, silently.
+            // No comparator: the elements' JS text, compared by UTF-16 code unit, which is `String.compareTo`.
+            if (e.args.length === 0) {
+              const key = kotlinDefaultSortKey(e.callee.object)
+              if (key !== undefined) return `${obj}${objDot}sortedWith(compareBy { ${key} })`
+            }
+            // Swift twin's rationale — any other shape broke out of this case
+            // into the verbatim re-emit, silently.
             _emitWarnings.push(
               unloweredSortWarning(e.args.length === 0 ? 'no-comparator' : 'shape'),
             )
