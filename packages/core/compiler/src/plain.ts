@@ -444,17 +444,17 @@ function plainPass(
    * and the names not yet initialized where JS evaluates it (`tdz`).
    */
   let defaultSink: { reads: DefaultRead[]; depth: number; tdz: Set<string>; lazy: number; owner: number } | null = null
-  /** Open functions that are not immediately invoked: a read inside one is deferred. */
+  /** Open functions that run later: a read inside one is deferred. */
   let lazy = 0
-  /** The callee being walked (an IIFE runs where it is written). */
-  let iife: N = null
+  /** Open calls, \`new\` and tags of the default being rendered: a function in one may run now. */
+  let calls = 0
   const noteDefaultRead = (name: string): void => {
     if (defaultSink === null) return
     // A read of a later parameter, or of the pattern's own or a later key or
-    // rest, outside a function that is not immediately invoked (TypeScript's
-    // rule, error 2373): a TDZ error in JS when the prop is missing. Pasted at
-    // a read site it would read the initialized binding, so the pattern is
-    // kept and still throws.
+    // rest, that may run while the default is evaluated (not inside a
+    // function that runs later): a TDZ error in JS when the prop is missing.
+    // Pasted at a read site it would read the initialized binding, so the
+    // pattern is kept and still throws.
     if (defaultSink.lazy === lazy && defaultSink.tdz.has(name)) {
       keepPropsLocal(defaultSink.owner, `\`${name}\` is read before it is initialized`, 'Declare it before that default')
     }
@@ -794,11 +794,14 @@ function plainPass(
     // rewritten on a scratch copy rather than in place.
     for (const { binding, node, tdz } of defaulted) {
       const saved = defaultSink
+      const savedCalls = calls
       const reads: DefaultRead[] = []
       defaultSink = { reads, depth: scopes.length, tdz, lazy, owner }
+      calls = 0
       binding.defaultText = `(${rewrittenText(node)})`
       binding.defaultReads = reads
       defaultSink = saved
+      calls = savedCalls
     }
   }
   /**
@@ -859,7 +862,10 @@ function plainPass(
 
     // Parameter decorators run where the function is DEFINED, outside its scope.
     for (const p of fn.params ?? []) walkDecorators(p)
-    const deferred = fn === iife ? 0 : 1
+    // A function at any depth in the callee or an argument of a call, \`new\`
+    // or tag may be called there and then (an IIFE, \`[1].map(() => b)\`);
+    // any other one runs later (a closure that is the default value).
+    const deferred = calls > 0 ? 0 : 1
     lazy += deferred
     funcDepth++
     scopes.push(new Map())
@@ -1559,6 +1565,13 @@ function plainPass(
   // ── Expressions ───────────────────────────────────────────────────────────
 
   function walkExpr(node: N, valueUsed: boolean): void {
+    const type = node?.type
+    const call = +(type === 'CallExpression' || type === 'NewExpression' || type === 'TaggedTemplateExpression')
+    calls += call
+    walkNode(node, valueUsed)
+    calls -= call
+  }
+  function walkNode(node: N, valueUsed: boolean): void {
     if (!node || typeof node.type !== 'string') return
     switch (node.type) {
       case 'Identifier':
@@ -1695,7 +1708,6 @@ function plainPass(
             return
           }
         }
-        iife = unwrapTs(callee)
         walkExpr(callee, true)
         for (const a of node.arguments ?? []) walkExpr(a, true)
 
