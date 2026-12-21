@@ -270,6 +270,49 @@ describe('defineComponent props option — per-instance defaults and Vue casting
     unmount()
   })
 
+  it('a factory default runs again when a parent re-render recreates the child (the documented limitation)', async () => {
+    let calls = 0
+    const seen: unknown[] = []
+    let bumpParent = () => {}
+    const Child = defineComponent<{ opts?: Record<string, unknown> }>({
+      props: {
+        opts: {
+          type: Object,
+          default: () => {
+            calls++
+            return {}
+          },
+        },
+      },
+      setup(props) {
+        seen.push(props.opts)
+
+        return () => jsx('i', { children: 'c' })
+      },
+    })
+    const Parent = defineComponent({
+      setup() {
+        const n = ref(0)
+        bumpParent = () => {
+          n.value++
+        }
+
+        return () => jsx('div', { children: [String(n.value), jsx(Child as never, {})] })
+      },
+    })
+    const el = container()
+    const unmount = mount(jsx(Parent as never, {}), el)
+    for (let i = 0; i < 2; i++) {
+      bumpParent()
+      await tick()
+    }
+    expect(el.textContent).toBe('2c')
+    // the child is a new instance on each parent re-render: a new default object each time
+    expect(calls).toBe(3)
+    expect(new Set(seen).size).toBe(3)
+    unmount()
+  })
+
   it("a mutated array default keeps its mutation across the component's own re-render", async () => {
     const Comp = defineComponent<{ tags?: string[] }>({
       props: { tags: { type: Array, default: () => ['a'] } },

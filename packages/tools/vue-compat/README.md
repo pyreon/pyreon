@@ -108,7 +108,7 @@ Components are plain functions returning JSX that run on Pyreon's reactive engin
 
 ## Known limitation: a parent re-render mounts its children again
 
-When a component re-renders, the compat layer mounts its child components again instead of updating them in place. In `@pyreon/vue-compat` the child is a new instance: its `ref` / `reactive` state created in `setup()` starts over and its DOM is rebuilt. Vue keeps the child and updates it.
+When a component re-renders, the compat layer mounts its child components again instead of updating them in place. In `@pyreon/vue-compat` the child is a new instance: its `ref` / `reactive` state created in `setup()` starts over and its DOM is rebuilt. A prop's default factory (`default: () => ({ … })`) runs again for the new instance, so the child gets a new default object, and changes made to the previous one are gone; within one instance the factory runs once, across the component's own re-renders. Vue keeps the child and updates it.
 
 What works today:
 
