@@ -151,24 +151,24 @@ export function combine(...args: any[]): any {
  * // [['Alice', 30], ['Bob', 25]]
  * ```
  */
+export function zip<A, B>(a: readonly A[], b: readonly B[]): [A, B][]
 export function zip<A, B>(
   a: ReadableSignal<readonly A[]> | readonly A[],
   b: ReadableSignal<readonly B[]> | readonly B[],
 ): ReturnType<typeof computed<[A, B][]>>
-export function zip<A, B>(a: readonly A[], b: readonly B[]): [A, B][]
+export function zip<A, B, C>(a: readonly A[], b: readonly B[], c: readonly C[]): [A, B, C][]
 export function zip<A, B, C>(
   a: ReadableSignal<readonly A[]> | readonly A[],
   b: ReadableSignal<readonly B[]> | readonly B[],
   c: ReadableSignal<readonly C[]> | readonly C[],
 ): ReturnType<typeof computed<[A, B, C][]>>
-export function zip<A, B, C>(a: readonly A[], b: readonly B[], c: readonly C[]): [A, B, C][]
+export function zip<A, B, C, D>(a: readonly A[], b: readonly B[], c: readonly C[], d: readonly D[]): [A, B, C, D][]
 export function zip<A, B, C, D>(
   a: ReadableSignal<readonly A[]> | readonly A[],
   b: ReadableSignal<readonly B[]> | readonly B[],
   c: ReadableSignal<readonly C[]> | readonly C[],
   d: ReadableSignal<readonly D[]> | readonly D[],
 ): ReturnType<typeof computed<[A, B, C, D][]>>
-export function zip<A, B, C, D>(a: readonly A[], b: readonly B[], c: readonly C[], d: readonly D[]): [A, B, C, D][]
 export function zip(...sources: any[]): any {
   const hasSignal = sources.some(isSignal)
   const resolve = () => {

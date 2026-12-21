@@ -18,6 +18,7 @@
  */
 import { effect, signal } from '@pyreon/reactivity'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { UseSortableOptions } from '../types'
 
 let lastDraggableOpts: any = null
 const allDropTargetOpts: Array<{ element: HTMLElement; config: any }> = []
@@ -529,5 +530,151 @@ describe('useSortable — createSelector-backed isActive / isOverKey', () => {
     expect(runs).toEqual({ '1': 1, '2': 2, '3': 1, '4': 1, '5': 1 })
 
     for (const d of disposers) d.dispose()
+  })
+})
+
+// ─── useSortable messages (#5148) ───────────────────────────────────────────
+// Every screen-reader string was hard-coded English with no way to replace it.
+
+describe('useSortable — messages replace the screen-reader text', () => {
+  type Row = { id: string; name: string }
+  const rows = (): Row[] => [
+    { id: '1', name: 'Alice' },
+    { id: '2', name: 'Bob' },
+    { id: '3', name: 'Charlie' },
+  ]
+
+  async function setup(messages: UseSortableOptions<Row>['messages']) {
+    const { useSortable } = await import('../use-sortable')
+    const items = signal<Row[]>(rows())
+    const s = useSortable<Row>({
+      items,
+      by: (i) => i.id,
+      label: (i) => i.name,
+      onReorder: (next) => items.set(next),
+      messages,
+    })
+    const ul = document.createElement('ul')
+    document.body.appendChild(ul)
+    s.containerRef(ul)
+    const lis = rows().map((r) => {
+      const li = document.createElement('li')
+      s.itemRef(r.id)(li)
+      ul.appendChild(li)
+
+      return li
+    })
+    const key = (target: HTMLElement, init: KeyboardEventInit) =>
+      target.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, ...init }))
+    const instructions = () =>
+      document.getElementById(lis[0]!.getAttribute('aria-describedby') ?? '')?.textContent
+    const done = () => {
+      s.containerRef(null)
+      for (const r of rows()) s.itemRef(r.id)(null)
+      ul.remove()
+    }
+
+    return { items, ul, lis, key, instructions, done }
+  }
+
+  const cs = {
+    roleDescription: 'položka k řazení',
+    instructions: 'Mezerníkem zvednete položku.',
+    pickedUp: ({ label, position, total, via }: { label: string; position: number; total: number; via: string }) =>
+      `Zvednuto (${via}): ${label}, ${position} z ${total}`,
+    moved: ({ label, position, total }: { label: string; position: number; total: number }) =>
+      `${label} přesunuto na ${position} z ${total}`,
+    dropped: ({ label, position, total, crossList }: { label: string; position: number; total: number; crossList: boolean }) =>
+      `${label} položeno na ${position} z ${total}${crossList ? ' (jiný seznam)' : ''}`,
+    cancelled: ({ label, position, total }: { label: string; position: number; total: number }) =>
+      `Zrušeno. ${label} zpět na ${position} z ${total}`,
+  }
+
+  it('every keyboard announcement, the role description and the instructions use the messages', async () => {
+    const t = await setup(cs)
+    expect(t.lis[0]!.getAttribute('aria-roledescription')).toBe('položka k řazení')
+    expect(t.instructions()).toBe('Mezerníkem zvednete položku.')
+    t.lis[0]!.focus()
+    t.key(t.lis[0]!, { key: ' ' })
+    t.key(t.lis[0]!, { key: 'ArrowDown' })
+    t.key(t.lis[0]!, { key: 'Enter' })
+    t.lis[0]!.focus()
+    t.key(t.lis[0]!, { key: ' ' })
+    t.key(t.lis[0]!, { key: 'ArrowDown' })
+    t.key(t.lis[0]!, { key: 'Escape' })
+    expect(announced).toEqual([
+      'Zvednuto (keyboard): Alice, 1 z 3',
+      'Alice přesunuto na 2 z 3',
+      'Alice položeno na 2 z 3',
+      'Zvednuto (keyboard): Alice, 2 z 3',
+      'Alice přesunuto na 3 z 3',
+      'Zrušeno. Alice zpět na 2 z 3',
+    ])
+    t.done()
+  })
+
+  it('a pointer pickup uses pickedUp with via "pointer"', async () => {
+    const t = await setup(cs)
+    lastDraggableOpts.onDragStart()
+    expect(announced).toEqual(['Zvednuto (pointer): Charlie, 3 z 3'])
+    t.done()
+  })
+
+  it('a key left out keeps its English default', async () => {
+    const t = await setup({ moved: ({ label }) => `moved ${label}` })
+    expect(t.lis[0]!.getAttribute('aria-roledescription')).toBe('sortable item')
+    t.lis[0]!.focus()
+    t.key(t.lis[0]!, { key: ' ' })
+    t.key(t.lis[0]!, { key: 'ArrowDown' })
+    expect(announced).toEqual([
+      'Picked up Alice. Current position 1 of 3. Use the arrow keys to move, Space or Enter to drop, Escape to cancel.',
+      'moved Alice',
+    ])
+    t.done()
+  })
+
+  it('a key set to undefined keeps its English default (no throw, no effect error)', async () => {
+    const { defaultSortableMessages } = await import('../use-sortable')
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const t = await setup({ moved: undefined, roleDescription: undefined, instructions: undefined })
+    expect(t.lis[0]!.getAttribute('aria-roledescription')).toBe('sortable item')
+    expect(t.instructions()).toBe(defaultSortableMessages.instructions)
+    t.lis[0]!.focus()
+    t.key(t.ul, { key: 'ArrowDown', altKey: true })
+    expect(announced).toEqual([defaultSortableMessages.moved({ label: 'Alice', position: 2, total: 3 })])
+    expect(errors).not.toHaveBeenCalled()
+    errors.mockRestore()
+    t.done()
+  })
+
+  it('each key is looked up when it is used', async () => {
+    const messages: NonNullable<UseSortableOptions<Row>['messages']> = {}
+    const t = await setup(messages)
+    messages.moved = ({ label }) => `later ${label}`
+    t.lis[0]!.focus()
+    t.key(t.ul, { key: 'ArrowDown', altKey: true })
+    expect(announced).toEqual(['later Alice'])
+    t.done()
+  })
+
+  it('accessor texts follow a reactive locale', async () => {
+    const locale = signal<'en' | 'cs'>('en')
+    const t = await setup({
+      roleDescription: () => (locale() === 'cs' ? 'položka k řazení' : 'sortable item'),
+      instructions: () => (locale() === 'cs' ? 'Návod' : 'Instructions'),
+      moved: ({ label }) => (locale() === 'cs' ? `${label} přesunuto` : `${label} moved`),
+    })
+    expect(t.lis[1]!.getAttribute('aria-roledescription')).toBe('sortable item')
+    expect(t.instructions()).toBe('Instructions')
+    locale.set('cs')
+    expect(t.lis[1]!.getAttribute('aria-roledescription')).toBe('položka k řazení')
+    expect(t.instructions()).toBe('Návod')
+    t.lis[0]!.focus()
+    t.key(t.ul, { key: 'ArrowDown', altKey: true })
+    expect(announced).toEqual(['Alice přesunuto'])
+    t.done()
+    // Unmounted: the effects are gone, so a later locale change writes nothing.
+    locale.set('en')
+    expect(t.lis[1]!.getAttribute('aria-roledescription')).toBe('položka k řazení')
   })
 })
