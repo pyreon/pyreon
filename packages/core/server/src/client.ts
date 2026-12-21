@@ -233,12 +233,26 @@ export function startClient(options: StartClientOptions): () => void {
   // Build app tree
   const app = h(RouterProvider, { router }, h(App, null))
 
-  // Hydrate if container has SSR content, mount fresh otherwise
-  if (el.childNodes.length > 0) {
-    return hydrateRoot(el, app)
-  }
+  // Mount fresh when the container has no server markup.
+  if (el.childNodes.length === 0) return mount(app, el as HTMLElement)
 
-  return mount(app, el as HTMLElement)
+  // Hydrate once the route's components are loaded (a lazy route's first
+  // render is otherwise its loading state, and hydration would rebuild the
+  // page). Meanwhile the server's DOM stays as it is. On a page the server
+  // rendered after approving its guards, this does not wait for the browser's
+  // guards: the page hydrates while they run (#5262). A failure to load
+  // hydrates anyway, as before.
+  let dispose: (() => void) | null = null
+  let disposed = false
+  const hydrate = (): void => {
+    if (!disposed) dispose = hydrateRoot(el, app)
+  }
+  router.preloadComponents(window.location.pathname + window.location.search).then(hydrate, hydrate)
+
+  return () => {
+    disposed = true
+    dispose?.()
+  }
 }
 
 // ─── Island hydration ────────────────────────────────────────────────────────

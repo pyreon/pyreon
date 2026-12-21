@@ -170,6 +170,15 @@ export async function prefetchChain(
 const LOADER_NOT_FOUND_KEY = '__pyreonNotFound'
 
 /**
+ * Key in the blob marking a page whose initial route had guards (or other
+ * steps) that the SERVER ran and approved: the browser shows and hydrates the
+ * server's page while its own guards run (#5262). Absent (a SPA, a page
+ * rendered before its guards approved, an older server), nothing shows until
+ * the browser's guards approve (#5108).
+ */
+const APPROVED_KEY = '__pyreonApproved'
+
+/**
  * Serialize loader data to a JSON-safe plain object for embedding in SSR HTML.
  * Keys are route path patterns (stable across server and client).
  *
@@ -197,6 +206,7 @@ export function serializeLoaderData(router: RouterInstance): Record<string, unkn
   // Only the APPROVED chain is serialized: while the initial navigation's
   // guards are pending, or after they cancelled it, nothing was approved.
   if (router._initialGate?.() === true) return result
+  if (router._gated) result[APPROVED_KEY] = true
   const current = router.currentRoute()
   const matched = current.matched
   // The server rendered the loader-not-found chain: tell the client so it
@@ -465,6 +475,11 @@ export function hydrateLoaderData(router: RouterInstance, serialized: unknown): 
   if (!isObjectLiteral(serialized)) return false
   // Server rendered the loader-not-found chain → enter the same state BEFORE
   // resolving, so the walk below (and the first render) uses that chain.
+  // The server ran this route's guards and approved it: show its page now.
+  if (serialized[APPROVED_KEY] === true) {
+    router._approvedByServer = true
+    router._initialGate?.set(false)
+  }
   const notFound = serialized[LOADER_NOT_FOUND_KEY] === true && router._loaderNotFound !== undefined
   if (notFound) router._loaderNotFound.set(router.currentRoute().path)
   const route = notFound ? router.currentRoute() : router._resolve(router.currentRoute().path)

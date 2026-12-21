@@ -1038,6 +1038,19 @@ export interface RouterInstance extends Router {
    * while it is set, so a guarded deep link never shows its content first.
    */
   _initialGate: Signal<boolean>
+  /**
+   * The initial route had steps to run (guards, middleware, a redirect, a
+   * lazy `validateSearch`) before it could show. A server's
+   * `serializeLoaderData` then tells the browser it approved them (#5262).
+   */
+  _gated?: boolean | undefined
+  /**
+   * Browser: the server rendered this page after its own run of the initial
+   * route's guards approved it (`hydrateLoaderData`). The page shows and
+   * hydrates while the browser's guards run; a different decision then
+   * changes it (#5262).
+   */
+  _approvedByServer?: boolean | undefined
   /** Resolves the isReady() promise after initial navigation completes */
   _readyResolve: (() => void) | null
   /** The isReady() promise instance */
