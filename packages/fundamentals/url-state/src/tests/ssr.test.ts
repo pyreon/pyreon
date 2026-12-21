@@ -7,7 +7,7 @@
 // (NOT a mock / NOT a v8-ignore).
 import { describe, expect, it } from 'vitest'
 import { isClient } from '@pyreon/reactivity'
-import { commitParams, getParam, getParamAll, setParamRepeated, setParams } from '../url'
+import { commitParams, getParam, getParamAll, getUrlRouter, setParamRepeated, setParams, setUrlRouter, trackUrlRouter } from '../url'
 import { batchUrlUpdates, useUrlState } from '../index'
 
 describe('SSR safety (node environment)', () => {
@@ -17,6 +17,13 @@ describe('SSR safety (node environment)', () => {
   })
 
   // ── url.ts SSR guards ─────────────────────────────────────────────────────
+
+  it('setUrlRouter is a no-op on the server: no request keeps its router in the module slot (#5133)', () => {
+    const requestRouter = { replace: () => {}, mode: 'memory' as const, _currentPath: () => '/visitor?secret=1' }
+    setUrlRouter(requestRouter)
+    expect(getUrlRouter()).toBeNull()
+    expect(trackUrlRouter()).toBeNull()
+  })
 
   it('getParam returns null in SSR (url.ts L5 guard)', () => {
     expect(getParam('page')).toBeNull()
