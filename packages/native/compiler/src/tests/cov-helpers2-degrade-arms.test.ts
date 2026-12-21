@@ -68,8 +68,8 @@ describe('array member reads outside `.length`', () => {
 })
 
 describe('statement-shaped expressions are values with no useful type', () => {
-  it('a `toast(...)` used as a value degrades (its native emit returns an id nobody binds)', () => {
-    expect(annot(`  const a = computed(() => toast('hi'))`, 'a')).toContain('var a: Any')
+  it('a `toast(...)` used as a value is its id, a String (`PyreonToast.add` returns it on both targets)', () => {
+    expect(annot(`  const a = computed(() => toast('hi'))`, 'a')).toContain('var a: String')
     expect(transform(app(`  const a = computed(() => toast('hi'))`), { target: 'swift' }).code).toContain(
       'PyreonToast.shared.add(',
     )

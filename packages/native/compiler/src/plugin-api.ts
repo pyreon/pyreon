@@ -92,13 +92,16 @@ export type {
   TopLevelRecognizer,
 } from './module-items'
 export type {
+  ImportedBinding,
   JsxElementRewrite,
   JsxRewriteContext,
   ModuleScan,
   ModuleScanner,
+  RequestIdentity,
   RequestOptions,
   RequestSource,
   ResolvedRequest,
+  ResponseSchemaRef,
 } from './module-scan'
 export type {
   ParseRefinement,

@@ -3497,6 +3497,48 @@ describe('JS syntax and optional native parity — await and yield stay values (
   }
 })
 
+describe('JS syntax and optional native parity — a sequence expression keeps its parentheses (#5215)', () => {
+  const SHAPES: Record<string, string> = {
+    attribute: `export const A = () => <div><i data-s={(a, b)} /></div>`,
+    'class and style': `export const A = () => <div><i class={(a, b)} style={(a, b)} /></div>`,
+    'text child': `export const A = () => <div><i>{(a, b)}</i></div>`,
+    'reactive attribute': `const s = signal(0)\nexport const A = () => <div><i title={(log(), s())} /></div>`,
+    'component prop and child': `const s = signal(0)\nexport const A = (props) => <Comp x={(a, s())} y={(a, props.y)}>{(a, s())}</Comp>`,
+  }
+  for (const [name, src] of Object.entries(SHAPES)) {
+    test(`${name} — client`, () => compare(src))
+    test(`${name} — ssr`, () => compareSsr(src))
+    test(`${name} — ssrTemplate`, () => compareSsrTemplate(src))
+    test(`${name} — templatizeComponentChildren`, () => compareTplComponents(src))
+  }
+
+  test('no sink receives the operands as separate arguments', () => {
+    const { code } = transformJSX_JS(SHAPES.attribute!, 'test.tsx')
+    expect(code).toContain('(__e0, "data-s", (a, b))')
+    expect(code).not.toMatch(/"data-s", a, b/)
+    const tpl = transformJSX_JS(SHAPES.attribute!, 'test.tsx', { ssr: true, ssrTemplate: true }).code
+    expect(tpl).toContain('(a, b)')
+    expect(tpl).not.toMatch(/"data-s", a, b/)
+  })
+})
+
+describe('JS syntax and optional native parity — a file-local String is not the pure coercion (#5217)', () => {
+  const local = `const String = (x) => () => x\nexport const C = () => <div><i title={String(y)} /></div>`
+  const global = `export const C = () => <div><i title={String(y)} /></div>`
+
+  test('both backends agree', () => {
+    compare(local)
+    compare(global)
+    compareSsr(local)
+    compareSsrTemplate(local)
+  })
+
+  test('a rebound String is bound live; the global one is set once', () => {
+    expect(transformJSX_JS(local, 'test.tsx').code).toContain('renderEffect(() => { _setAttr(__e0, "title", String(y)) })')
+    expect(transformJSX_JS(global, 'test.tsx').code).toMatch(/^\s*_setAttr\(__e0, "title", String\(y\)\);?$/m)
+  })
+})
+
 describe('JS syntax and optional native parity — a rebound PURE_CALLS root is not the pure static call (#5244)', () => {
   const REBOUND: Record<string, string> = {
     'local parseInt': `const parseInt = (s) => () => s.length\nexport const D = () => <div><i title={parseInt('abc')} /></div>`,

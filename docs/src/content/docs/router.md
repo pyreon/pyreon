@@ -2882,7 +2882,7 @@ router.push({ name: 'user', params: { id: '42' } })
 
 <APICard name="stringifyQuery" type="function" signature={"stringifyQuery(params: Record<string, string>): string"} description="Convert a query object to a query string with a leading '?'. Returns empty string if the object is empty." />
 
-<APICard name="prefetchLoaderData" type="function" signature={"prefetchLoaderData(router: Router, url: string, request?: Request): Promise<void>"} description="Run all loaders for the matched route at the given URL (loaders only — it does not resolve lazy route components; use preloadRoute for SSR rendering). The optional request is forwarded to loaders as LoaderContext.request." />
+<APICard name="prefetchLoaderData" type="function" signature={"prefetchLoaderData(router: Router, url: string, request?: Request): Promise<void>"} description="Run all loaders for the matched route at the given URL (loaders only — it does not resolve lazy route components; use preloadRoute for SSR rendering). The optional request is forwarded to loaders as LoaderContext.request. A prefetch of another path than the one on screen does not change what the router shows: a loader's notFound() for it does not turn the page into the not-found page, and a record on screen (a sibling /items/2 shares the record of /items/1) keeps its data. Navigating there uses the cached result." />
 
 <APICard name="serializeLoaderData" type="function" signature={"serializeLoaderData(router: Router): Record<string, unknown>"} description="SSR: serialize the router's loader data for embedding in HTML." />
 

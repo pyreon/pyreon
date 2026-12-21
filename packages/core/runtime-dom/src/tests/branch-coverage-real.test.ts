@@ -222,10 +222,14 @@ describe('applyProp — boolean / null / custom-element paths', () => {
     expect(el.value).toBe('hello')
   })
 
-  it('custom element property assignment (tag contains hyphen, line 531)', () => {
+  it('custom element: an object is a property, an undeclared primitive an attribute (#5216)', () => {
     const el = document.createElement('my-element')
+    const config = { a: 1 }
+    applyProp(el, 'config', config)
     applyProp(el, 'customProp', 'val')
-    expect((el as unknown as { customProp: string }).customProp).toBe('val')
+    expect((el as unknown as { config: unknown }).config).toBe(config)
+    expect(el.getAttribute('customProp')).toBe('val')
+    expect(Object.hasOwn(el, 'customProp')).toBe(false)
   })
 
   it('SVG element always uses setAttribute', () => {

@@ -39,7 +39,7 @@ import {
   serializeLoaderData,
 } from '@pyreon/router'
 import { createStreamHead } from '@pyreon/head/ssr'
-import { renderToStream, runWithRequestContext } from '@pyreon/runtime-server'
+import { type RenderToStreamOptions, renderToStream, runWithRequestContext } from '@pyreon/runtime-server'
 import {
   _holdResponseBody,
   _onRequestCaughtError,
@@ -585,6 +585,92 @@ async function readFirstChunk(
   return { first, answerStatus: pageStatus(routerStatus) }
 }
 
+/** A component's `redirect()` the stream contained (`url`, `status`). */
+type StreamRedirect = NonNullable<ReturnType<typeof getRedirectInfo>>
+
+/**
+ * `renderToStream`'s options for a streamed page. The abort signal and the
+ * Suspense timeout are forwarded only when defined, so unconfigured deploys
+ * land on renderToStream's defaults byte-identically: the signal lets it skip
+ * post-resolve Suspense enqueues once the consumer disconnects, the timeout is
+ * the ops-controlled per-boundary limit.
+ */
+function streamRenderOptions(
+  hooks: Required<Pick<RenderToStreamOptions, 'shellPrefix' | 'interleave' | 'onFlowControl'>>,
+  signal: AbortSignal | undefined,
+  suspenseTimeoutMs: number | undefined,
+  nonce: string | undefined,
+): RenderToStreamOptions {
+  const options: RenderToStreamOptions = { ...hooks }
+  if (signal !== undefined) options.signal = signal
+  if (suspenseTimeoutMs !== undefined) options.suspenseTimeoutMs = suspenseTimeoutMs
+  if (nonce) options.nonce = nonce
+
+  return options
+}
+
+/**
+ * The first component `redirect()` a stream contained (#5209): `take` is the
+ * stream's `onFlowControl`, and `arrived` settles (with `null`) the moment a
+ * redirect is taken, so the response's read loop leaves without waiting for
+ * the next chunk.
+ */
+interface StreamRedirectWatch {
+  redirect: StreamRedirect | null
+  take: (thrown: unknown) => void
+  arrived: Promise<null>
+}
+
+function watchStreamRedirect(): StreamRedirectWatch {
+  const arrived = Promise.withResolvers<null>()
+  const watch: StreamRedirectWatch = {
+    redirect: null,
+    take: (thrown: unknown): void => {
+      if (watch.redirect !== null) return
+      watch.redirect = getRedirectInfo(thrown)
+      if (watch.redirect !== null) arrived.resolve(null)
+    },
+    arrived: arrived.promise,
+  }
+
+  return watch
+}
+
+/** A component's `redirect()` before the headers went out: its 3xx, and the render stops. */
+async function redirectBeforeHeaders(reader: ReadableStreamDefaultReader<string>, to: StreamRedirect): Promise<Response> {
+  await reader.cancel()
+
+  return new Response(null, { status: to.status, headers: { Location: safeRedirectLocation(to.url) } })
+}
+
+/**
+ * A component's `redirect()` after the headers went out: the markup that
+ * leaves the page in the browser (`clientRedirectMarkup`), and in development
+ * a warning naming the fix.
+ */
+function clientRedirectTail(to: StreamRedirect, nonce: string): string {
+  if (process.env.NODE_ENV !== 'production') {
+    console.warn(
+      `[Pyreon] A component threw redirect("${_logSafe(to.url)}") after the streamed response started, so it was answered with a client-side redirect instead of a ${to.status}. Throw it from the route's loader or a guard to answer an HTTP redirect.`,
+    )
+  }
+
+  return clientRedirectMarkup(safeRedirectLocation(to.url), nonce)
+}
+
+/**
+ * A redirect in a document that is already streaming (#5209): a script that
+ * replaces the page with `to` (no history entry, as a 3xx), and a meta refresh
+ * for a browser without scripts. `to` has passed `safeRedirectLocation`.
+ */
+function clientRedirectMarkup(to: string, nonce: string): string {
+  const attr = to.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const literal = JSON.stringify(to).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')
+  const nonceAttr = nonce ? ` nonce="${nonce}"` : ''
+
+  return `<meta http-equiv="refresh" content="0;url=${attr}"><script${nonceAttr}>location.replace(${literal})</script>`
+}
+
 /**
  * Report a render that failed to `onError`, unless a boundary already reported
  * the error (its fallback rethrew it and nothing outside caught it).
@@ -716,25 +802,15 @@ async function renderStreamResponse(
   // a chunk went out the client has it.
   let shellSent = false
 
-  // Forward the upstream request's abort signal AND the Suspense
-  // timeout config so renderToStream can (a) skip post-resolve
-  // Suspense enqueues when the consumer disconnects, (b) honor the
-  // ops-controlled per-boundary timeout. Both options are only
-  // included when defined, so unconfigured deploys land on
-  // renderToStream's defaults byte-identically.
-  const streamOptions: {
-    signal?: AbortSignal
-    suspenseTimeoutMs?: number
-    nonce?: string
-    shellPrefix: () => string
-    interleave: () => string
-  } = { shellPrefix: renderShell, interleave }
-  if (signal !== undefined) streamOptions.signal = signal
-  if (suspenseTimeoutMs !== undefined) streamOptions.suspenseTimeoutMs = suspenseTimeoutMs
-  if (nonce) streamOptions.nonce = nonce
-  const appStream = renderToStream(app, streamOptions)
-  const reader = appStream.getReader()
+  // A component's `redirect()` (#5209): the first one the stream contained.
+  // Before the headers go out it is answered with its 3xx, as in string mode;
+  // after that with a client-side redirect (`clientRedirectTail`).
+  const thrown = watchStreamRedirect()
+  const options = streamRenderOptions({ shellPrefix: renderShell, interleave, onFlowControl: thrown.take }, signal, suspenseTimeoutMs, nonce)
+  const reader = renderToStream(app, options).getReader()
   const { first, answerStatus } = await readFirstChunk(reader, status)
+  // The response has not started: the redirect is the answer.
+  if (thrown.redirect !== null) return redirectBeforeHeaders(reader, thrown.redirect)
   // Set when the CONSUMER cancels the response body (the client disconnected).
   // From then on nothing is written to it, so a disconnect is never logged or
   // reported as a render failure (an enqueue into the cancelled body threw).
@@ -754,14 +830,28 @@ async function renderStreamResponse(
         push(renderShell())
       }
 
+      // After the headers, a component's `redirect()` leaves the page in the
+      // browser: the redirect markup goes out, the render stops and the
+      // document closes without the client entry (nothing hydrates).
+      const leave = async (to: StreamRedirect): Promise<void> => {
+        ensureShell()
+        push(clientRedirectTail(to, safeNonce) + p2 + p3)
+        await reader.cancel()
+      }
+
       try {
         // Stream app content
         let done = false
         let next: typeof first | undefined = first
         while (!done) {
-          const result = await (next ?? reader.read())
+          // A redirect wakes the loop at once: it never waits for the next
+          // chunk (a slow or never-settling Suspense sibling).
+          const result = await Promise.race([next ?? reader.read(), thrown.arrived])
           next = undefined
           if (cancelled) return
+          // What rendered after the redirect stays out of the document.
+          if (thrown.redirect !== null) return await leave(thrown.redirect)
+          if (result === null) continue
           done = result.done
           if (result.value) {
             if (islandPreloads && !sawIsland) sawIsland = hasIslandToHydrate(result.value)
@@ -770,6 +860,7 @@ async function renderStreamResponse(
           }
         }
 
+        if (thrown.redirect !== null) return await leave(thrown.redirect)
         ensureShell()
         push(shellTail())
       } catch (err) {

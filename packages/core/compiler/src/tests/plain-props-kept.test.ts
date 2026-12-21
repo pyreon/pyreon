@@ -37,15 +37,19 @@ try {
   // JS-only run: the JS pre-pass is still executed.
 }
 
-/** A minimal runtime for the output: a signal is a getter with `.set` / `.peek`; `splitProps` drops keys. */
+/** A minimal runtime for the output: a signal is a getter with `.set` / `.peek`; `splitProps` drops keys; JSX renders to a string. */
 const RUNTIME = `
+const h = (t, p, ...c) => typeof t === 'function' ? t({ ...(p ?? {}), children: c }) : '<' + t + '>' + c.flat().join('');
 const signal = (v) => { const s = () => v; s.set = (n) => { v = n }; s.peek = () => v; return s };
 const __plainSplitProps = (p, keys) => { const r = { ...p }; for (const k of keys) delete r[k]; return [null, r] };
 `
 
 /** Strip types, imports and `export`, then run; the program writes its result to `__o.v`. */
 function execute(code: string): unknown {
-  const js = ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText
+  const js = ts.transpileModule(code, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.React, jsxFactory: 'h' },
+    fileName: 'c.tsx',
+  }).outputText
   const body = js.replace(/^import .*$/gm, '').replace(/^export /gm, '')
   const o: { v?: unknown } = {}
   try {
@@ -89,6 +93,26 @@ const SHAPES: Array<[string, number, string]> = [
   ['default chain reads state, body var of that name', 3, `function Comp({ a = count, b = a }) { var count = 5; return b }\n__o.v = Comp({})`],
   ['a prop read where a closure binds props', 0, `function Comp({ a }) { const f = (props) => a; return f({ a: 'inner' }) }\n__o.v = Comp({ a: 'outer' })`],
   ['a defaulted prop read where a closure binds props', 0, `function Comp({ a = 'd' }) { const f = (props) => a; return f({ a: 'inner' }) }\n__o.v = Comp({})`],
+  // a component nested in a component: each gets its own props variable
+  // (`props`, `__props`, …), so an outer prop read inside the inner one
+  // does not read the inner props
+  ['nested: a default reads an outer prop', 0, `function A({ x }) { const B = ({ y = x }) => <i>{y}</i>; return <B /> }\n__o.v = A({ x: 'outer' })`],
+  ['nested: the body reads an outer prop', 0, `function A({ x }) { const B = ({ y }) => <i>{y}{x}</i>; return <B y="in" /> }\n__o.v = A({ x: 'outer' })`],
+  ['nested: a function declaration', 0, `function A({ x }) { function B({ y }) { return y + x } return B({ y: 'in' }) }\n__o.v = A({ x: 'outer' })`],
+  ['nested: a function declaration in JSX', 0, `function A({ x }) { function B({ y }) { return <i>{y}{x}</i> } return <B y="in" /> }\n__o.v = A({ x: 'outer' })`],
+  ['nested: three levels', 0, `function A({ x }) { const B = ({ y }) => { const C = ({ z }) => <i>{z}{y}{x}</i>; return <C z="c" /> }; return <B y="b" /> }\n__o.v = A({ x: 'a' })`],
+  ['nested: the inner one reads its own prop of the same name', 0, `function A({ x }) { const B = ({ x }) => <i>{x}</i>; return <p><B x="inner" />{x}</p> }\n__o.v = A({ x: 'outer' })`],
+  ['nested: the inner one names its parameter props', 0, `function A({ x }) { const B = (props) => <i>{props.y}{x}</i>; return <B y="in" /> }\n__o.v = A({ x: 'outer' })`],
+  ['nested: the inner one declares a local props', 0, `function A({ x }) { const B = ({ y }) => { const props = 'l'; return <i>{y}{x}{props}</i> }; return <B y="in" /> }\n__o.v = A({ x: 'outer' })`],
+  ['nested: the inner one declares a local __props', 0, `function A({ x }) { const B = ({ y }) => { const __props = 'l'; return <i>{y}{x}{__props}</i> }; return <B y="in" /> }\n__o.v = A({ x: 'outer' })`],
+  ['nested: an inner closure, not a component', 0, `function A({ x }) { const f = ({ y }) => y + x; return <i>{f({ y: 'in' })}</i> }\n__o.v = A({ x: 'outer' })`],
+  ['nested: the outer one takes props whole', 0, `function A(props) { const B = ({ y }) => <i>{y}{props.x}</i>; return <B y="in" /> }\n__o.v = A({ x: 'outer' })`],
+  ['nested: the outer one destructures props in its body', 0, `function A(props) { const { x } = props; const B = ({ y }) => <i>{y}{x}</i>; return <B y="in" /> }\n__o.v = A({ x: 'outer' })`],
+  ['nested: a defaulted props parameter re-binds the body form', 0, `function A(props) { const { x } = props; const B = (props = { y: x }) => props.y; return B() }\n__o.v = A({ x: 'outer' })`],
+  // every parameter is in scope for every default
+  ['a default reads a later parameter named like the state', 5, `function f(g = () => count, count = 1) { return g() }\n__o.v = f()`],
+  ['a module-level props read in a component', 0, `const props = 'm'; function A({ x }) { return x + props }\n__o.v = A({ x: 'a' })`],
+  ['a prop read where a catch binds props', 0, `function A({ x }) { try { throw 'e' } catch (props) { return x + props } }\n__o.v = A({ x: 'a' })`],
   // controls: no collision, rewritten to props reads as before
   ['plain props', 0, `function Comp({ a, b = 'd' }) { return a + b }\n__o.v = Comp({ a: 'x' })`],
   ['default reads state', 5, `function Comp({ a = count }) { return a }\n__o.v = Comp({})`],
@@ -114,6 +138,113 @@ describe('Plain Mode props — the output computes what the source does', () => 
     })
   }
 
+  // A default that reads a binding not yet initialized where JS evaluates it
+  // (a later parameter, the pattern's own or a later key, its rest) throws a
+  // TDZ ReferenceError when the prop is missing, unless the read is in a
+  // function that runs later. A function at any depth in the callee or an
+  // argument of a call, \`new\` or tag may run now. Pasted at a read site the
+  // default would read the initialized binding, so the pattern is kept and
+  // the output throws the same error.
+  const TDZ: Array<[string, string]> = [
+    ['a later parameter', `function C({ a = b }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a later parameter, read in JSX', `function C({ a = b }, b) { return <p>{a}</p> }\n__o.v = C({}, 'B')`],
+    ['a later parameter in an expression', `function C({ a = b + 1 }, b) { return a }\n__o.v = C({}, 1)`],
+    ['a later parameter through an earlier prop', `function C({ a = b, c = a }, b) { return c }\n__o.v = C({}, 'B')`],
+    ['a later destructured parameter', `function C({ a = b }, { b }) { return a }\n__o.v = C({}, { b: 'B' })`],
+    ['a later defaulted parameter', `function C({ a = b }, b = 1) { return a }\n__o.v = C({})`],
+    ['a later rest parameter', `function C({ a = r }, ...r) { return a }\n__o.v = C({}, 1)`],
+    ['a later parameter named like the state', `function C({ a = count }, count) { return a }\n__o.v = C({}, 'P')`],
+    ['a later key of the same pattern', `function C({ a = c, c }) { return a }\n__o.v = C({ c: 'C' })`],
+    ['a later key of a nested part', `function C({ u: { a = c }, c }) { return a }\n__o.v = C({ u: {}, c: 'C' })`],
+    ['its own key', `function C({ a = a }) { return a }\n__o.v = C({})`],
+    ['the rest of the same pattern', `function C({ a = rest, ...rest }) { return a }\n__o.v = C({ z: 1 })`],
+    ['a later key, body form', `function C(props) { const { a = c, c } = props; return a }\n__o.v = C({ c: 'C' })`],
+    ['an immediately invoked arrow', `function C({ a = (() => b)() }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['an immediately invoked function', `function C({ a = (function () { return b })() }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a prop never read', `function C({ a = b }, b) { return 'x' }\n__o.v = C({}, 'B')`],
+    // a function in the callee or an argument of a call, \`new\` or tag, at any depth, may run now
+    ['a member call on an arrow', `function C({ a = (() => b).call() }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a constructed function', `function C({ a = new (function () { this.v = b })().v }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a tagged template calling its closure', `const t = (s, f) => f()\nfunction C({ a = t\`\${() => b}\` }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a tag that is a closure', `function C({ a = (() => b)\`x\` }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a closure passed to map', `function C({ a = [1].map(() => b)[0] }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a closure passed to a call', `const call = (f) => f()\nfunction C({ a = call(() => b) }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a closure passed to an optional call', `const call = (f) => f()\nfunction C({ a = call?.(() => b) }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a closure passed to a method', `function C({ a = ({ m: (f) => f() }).m(() => b) }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a closure passed in a nested call', `const call = (f) => f()\nfunction C({ a = call(() => call(() => b)) }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a closure returned by a closure passed to a call', `const call2 = (f) => f()()\nfunction C({ a = call2(() => () => b) }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a closure in an object passed to a call', `function C({ a = ((o) => o.f())({ f: () => b }) }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a closure in a spread argument', `const call = (f) => f()\nfunction C({ a = call(...[() => b]) }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a closure passed to a constructor', `class K { constructor(f) { this.v = f() } }\nfunction C({ a = new K(() => b).v }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a later key in a closure passed to map', `function C({ a = [1].map(() => c)[0], c }) { return a }\n__o.v = C({ c: 'C' })`],
+    ['the rest in a closure passed to map', `function C({ a = [1].map(() => rest)[0], ...rest }) { return a }\n__o.v = C({ z: 1 })`],
+    ['a nested component, its own later key', `function A({ x }) { const B = ({ y = z, z }) => <i>{y}{x}</i>; return <B z="Z" /> }\n__o.v = A({ x: 1 })`],
+  ]
+  for (const [label, body] of TDZ) {
+    it(`a default reading ${label} throws as JS does`, () => {
+      const expected = execute(reference(0, body))
+      expect(String(expected)).toMatch(/^threw: Cannot access '.+' before initialization/)
+      const js = transformPlain(plain(0, body), 'c.tsx')!
+      expect(execute(js.code)).toEqual(expected)
+      expect(js.warnings.map((w) => w.message).join('\n')).toMatch(/is read before it is initialized: props destructuring kept/)
+      // given the prop, the kept pattern reads it
+      const given = body.replace(/C\(\{\}/, "C({ a: 'given' }")
+      if (given !== body) expect(execute(transformPlain(plain(0, given), 'c.tsx')!.code)).toEqual(execute(reference(0, given)))
+      if (nativePlain) {
+        const rs = nativePlain(plain(0, body), 'c.tsx', null)
+        expect(rs?.code).toBe(js.code)
+        expect(rs?.warnings.map((w) => w.message)).toEqual(js.warnings.map((w) => w.message))
+      }
+    })
+  }
+  // A read inside a function that is the default value, or in an object or
+  // array literal that is, runs later, when the binding is initialized: no
+  // TDZ error in JS, so it stays live.
+  const DEFERRED: Array<[string, string, string]> = [
+    ['a closure reads a later parameter', `function C({ a = () => b }, b) { return a() }\n__o.v = C({}, 'B')`, '(props.a ?? (() => b))'],
+    ['a closure reads a later key', `function C({ a = () => c, c }) { return a() }\n__o.v = C({ c: 'C' })`, '(props.a ?? (() => props.c))'],
+    ['an IIFE inside a closure', `function C({ a = () => (() => b)() }, b) { return a() }\n__o.v = C({}, 'B')`, '(props.a ?? (() => (() => b)()))'],
+    ['an object method', `function C({ a = { m() { return b } } }, b) { return a.m() }\n__o.v = C({}, 'B')`, '(props.a ?? ({ m() { return b } }))'],
+    ['a closure in an object literal', `function C({ a = { f: () => b } }, b) { return a.f() }\n__o.v = C({}, 'B')`, '(props.a ?? ({ f: () => b }))'],
+    ['a closure in an array literal', `function C({ a = [() => b] }, b) { return a[0]() }\n__o.v = C({}, 'B')`, '(props.a ?? ([() => b]))'],
+    ['a call inside a closure', `const call = (f) => f()\nfunction C({ a = () => call(() => b) }, b) { return a() }\n__o.v = C({}, 'B')`, '(props.a ?? (() => call(() => b)))'],
+    ['a component passed to a call', `const wrap = (c) => c\nconst C = wrap(({ a = () => b }, b) => <p>{a()}</p>)\n__o.v = C({}, 'B')`, '(props.a ?? (() => b))'],
+    ['an earlier key', `function C({ c, a = c }) { return a }\n__o.v = C({ c: 'C' })`, '(props.a ?? (props.c))'],
+    ['an outer component parameter', `function A({ x }, b) { const B = ({ y = b }) => <i>{y}{x}</i>; return <B /> }\n__o.v = A({ x: 1 }, 'B')`, '(__props.y ?? (b))'],
+  ]
+  for (const [label, body, live] of DEFERRED) {
+    it(`stays live — ${label}`, () => {
+      const expected = execute(reference(0, body))
+      expect(String(expected)).not.toMatch(/^threw/)
+      const js = transformPlain(plain(0, body), 'c.tsx')!
+      expect(js.code).toContain(live)
+      expect(js.warnings).toEqual([])
+      expect(execute(js.code)).toEqual(expected)
+      if (nativePlain) expect(nativePlain(plain(0, body), 'c.tsx', null)?.code).toBe(js.code)
+    })
+  }
+
+  // A closure passed to a call may also run later: it is kept all the same
+  // (read once, with the warning), and the output computes what JS does.
+  const KEPT_NO_THROW: Array<[string, string]> = [
+    ['a closure passed to an IIFE', `function C({ a = ((f) => f)(() => b) }, b) { return a() }\n__o.v = C({}, 'B')`],
+    ['a closure passed to a call that stores it', `const computed = (f) => f\nfunction C({ a = computed(() => b) }, b) { return a() }\n__o.v = C({}, 'B')`],
+  ]
+  for (const [label, body] of KEPT_NO_THROW) {
+    it(`kept, as JS computes it — ${label}`, () => {
+      const expected = execute(reference(0, body))
+      expect(String(expected)).not.toMatch(/^threw/)
+      const js = transformPlain(plain(0, body), 'c.tsx')!
+      expect(execute(js.code)).toEqual(expected)
+      expect(js.warnings.map((w) => w.message).join('\n')).toMatch(/`b` is read before it is initialized: props destructuring kept/)
+      if (nativePlain) {
+        const rs = nativePlain(plain(0, body), 'c.tsx', null)
+        expect(rs?.code).toBe(js.code)
+        expect(rs?.warnings.map((w) => w.message)).toEqual(js.warnings.map((w) => w.message))
+      }
+    })
+  }
+
   // The names that matter are the free names of the default AS PASTED: a prop
   // a default reads contributes \`props\` and its own default's names, not its
   // local name. These stay live (second review, A1 / A16 — live on main).
@@ -132,6 +263,21 @@ describe('Plain Mode props — the output computes what the source does', () => 
       'a chain of defaults reads state through another prop',
       `export function C({ a = count, b = a }) { return <p>{b}</p> }`,
       '<p>{(props.b ?? ((props.a ?? (count()))))}</p>',
+    ],
+    [
+      'a nested component whose default reads an outer prop',
+      `export function A({ x }) { const B = ({ y = x }) => <i>{y}</i>; return <B /> }`,
+      'export function A(props) { const B = (__props) => <i>{(__props.y ?? (props.x))}</i>; return <B /> }',
+    ],
+    [
+      'three nested components',
+      `export function A({ x }) { const B = ({ y }) => { const C = ({ z }) => <i>{z}{y}{x}</i>; return <C z="c" /> }; return <B y="b" /> }`,
+      'const C = (__props2) => <i>{__props2.z}{__props.y}{props.x}</i>',
+    ],
+    [
+      'a prop read where a closure binds props',
+      `export function C({ a }) { return <ul>{[1].map((props) => <li>{a}{props}</li>)}</ul> }`,
+      'export function C(__props) { return <ul>{[1].map((props) => <li>{__props.a}{props}</li>)}</ul> }',
     ],
   ]
   for (const [label, body, live] of LIVE) {
@@ -189,7 +335,8 @@ describe('Plain Mode props — the output computes what the source does', () => 
     expect(keptWarnings(`export function Comp({ a }) { a = 2; return a }`)).toEqual([`[plain] \`a\` is written${tail}Write a local copy instead.`])
     expect(keptWarnings(`export function Comp({ a, ...rest }) { rest = {}; return a }`)).toEqual([`[plain] \`rest\` is written${tail}Write a local copy instead.`])
     expect(keptWarnings(`export function Comp({ a }) { var a; return a }`)).toEqual([`[plain] \`a\` is re-declared with \`var\`${tail}Rename the \`var\`.`])
-    expect(keptWarnings(`export function Comp({ a }) { return (props) => a }`)).toEqual([`[plain] \`props\` is re-bound where \`a\` is read${tail}Rename that inner \`props\`.`])
+    expect(keptWarnings(`export function Comp(props) { const { a } = props; return (props) => a }`)).toEqual([`[plain] \`props\` is re-bound where \`a\` is read${tail}Rename that inner \`props\`.`])
+    expect(keptWarnings(`export function Comp({ a = b }, b) { return a }`)).toEqual([`[plain] \`b\` is read before it is initialized${tail}Declare it before that default.`])
   })
 
   it('a kept pattern warns why, once', () => {

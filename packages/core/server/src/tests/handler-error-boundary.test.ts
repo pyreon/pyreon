@@ -98,10 +98,12 @@ describe('createHandler — <ErrorBoundary> during the server render', () => {
     expect(res.headers.get('location')).toBe('/login')
   })
 
-  test('stream: redirect() is never swallowed into a boundary fallback', async () => {
+  test('stream: redirect() is never swallowed into a boundary fallback, and answers the redirect (#5209)', async () => {
     const handler = createHandler({ App, routes, mode: 'stream' })
-    const html = await (await handler(new Request('http://localhost/redirect'))).text()
-    expect(html).not.toContain('caught:')
+    const res = await handler(new Request('http://localhost/redirect'))
+    expect(res.status).toBe(303)
+    expect(res.headers.get('location')).toBe('/login')
+    expect(await res.text()).not.toContain('caught:')
   })
 })
 
