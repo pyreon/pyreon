@@ -459,4 +459,40 @@ describe('solid-compat child instance identity', () => {
     await tick()
     expect(cleanups).toBe(1)
   })
+  it('a child re-shown by <Show> after its removal starts fresh: new state, onMount again', async () => {
+    // The parent renders once; <Show> mounts the same child vnode again. The
+    // instance was removed in between, so it must not keep its old state.
+    const root = container()
+    const [on, setOn] = createSignal(true)
+    const log: string[] = []
+    let bump!: () => void
+    function Child() {
+      const [n, setN] = createSignal(0)
+      bump = () => setN(n() + 1)
+      onMount(() => {
+        log.push('mount')
+      })
+      onCleanup(() => log.push('cleanup'))
+
+      return jsx('i', { children: String(n()) })
+    }
+    function Parent() {
+      return jsx(Show, { when: () => on(), children: jsx(Child, {}) })
+    }
+    mount(jsx(Parent, {}), root)
+    await tick()
+    bump()
+    await tick()
+    expect(root.textContent).toBe('1')
+    setOn(false)
+    await tick()
+    expect(log).toEqual(['mount', 'cleanup'])
+    setOn(true)
+    await tick()
+    expect(root.textContent).toBe('0')
+    expect(log).toEqual(['mount', 'cleanup', 'mount'])
+    bump()
+    await tick()
+    expect(root.textContent).toBe('1')
+  })
 })

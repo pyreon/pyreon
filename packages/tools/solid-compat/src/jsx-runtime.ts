@@ -251,7 +251,6 @@ function wrapCompatComponent(solidComponent: Function): ComponentFn {
     }
     onUnmount(() => {
       if (!existing) return remove()
-      if (existing.claims !== claimsAtMount) return
       queueMicrotask(() => {
         if (existing.claims === claimsAtMount && !ctx.unmounted) remove()
       })

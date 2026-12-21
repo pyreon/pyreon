@@ -11,6 +11,7 @@
  */
 import type { Props, VNode } from '@pyreon/core'
 import { ErrorBoundary, Show } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
 import { mount } from '@pyreon/runtime-dom'
 import { onDestroy, onMount, writable } from '../index'
 import { jsx } from '../jsx-runtime'
@@ -482,5 +483,44 @@ describe('svelte-compat child instance identity', () => {
     dispose()
     await tick()
     expect(destroyed).toBe(1)
+  })
+  it('a child re-shown by <Show> after its removal starts fresh: new state, onMount again', async () => {
+    // The parent renders once; <Show> mounts the same child vnode again. The
+    // instance was removed in between, so it must not keep its old state.
+    const root = container()
+    const on = signal(true)
+    const log: string[] = []
+    const nStore = writable(0)
+    let renders = 0
+    function Child() {
+      let n = 0
+      nStore.subscribe((v) => {
+        n = v
+      })
+      const r = renders++
+      onMount(() => {
+        log.push(`mount${r}`)
+      })
+      onDestroy(() => log.push('destroy'))
+
+      return jsx('i', { children: String(n) })
+    }
+    function Parent() {
+      return jsx(Show, { when: () => on(), children: jsx(Child, {}) })
+    }
+    mount(jsx(Parent, {}), root)
+    await tick()
+    nStore.set(1)
+    await tick()
+    expect(root.textContent).toBe('1')
+    on.set(false)
+    await tick()
+    expect(log).toEqual(['mount0', 'destroy'])
+    on.set(true)
+    await tick()
+    // a fresh instance: its onMount runs again (from a new render)
+    expect(log.length).toBe(3)
+    expect(log[2]).toMatch(/^mount/)
+    expect(root.textContent).toBe('1')
   })
 })
