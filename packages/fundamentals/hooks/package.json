@@ -36,8 +36,7 @@
     "src",
     "native/swift",
     "native/kotlin",
-    "native/kotlin-background",
-    "native/kotlin-webview"
+    "native/kotlin-background"
   ],
   "scripts": {
     "prepublish": "bun run build",
@@ -95,20 +94,6 @@
             "androidx.work:work-runtime:2.10.1"
           ],
           "proguard": "native/kotlin-background/proguard.pro"
-        },
-        {
-          "dir": "native/kotlin-webview",
-          "whenUses": [
-            "WebView",
-            "FlowWebView",
-            "CodeWebView",
-            "RichTextWebView"
-          ],
-          "gradle": [
-            "androidx.webkit:webkit:1.18.0"
-          ],
-          "proguard": "native/kotlin-webview/proguard.pro",
-          "degradable": true
         }
       ],
       "plugin": "./lib/native-plugin.js",
@@ -195,17 +180,6 @@
         "PyreonShare": [
           "PyreonShare.kt"
         ],
-        "PyreonAudioPlayer": [
-          "PyreonAudioPlayer.kt"
-        ],
-        "PyreonAudioPlayerAndroid": [
-          "PyreonAudioPlayer.kt",
-          "PyreonAudioPlayerAndroid.kt"
-        ],
-        "PyreonAudioEngineMedia3": [
-          "PyreonAudioPlayer.kt",
-          "PyreonAudioEngineMedia3.kt"
-        ],
         "PyreonAudioRecorder": [
           "PyreonAudioRecorder.kt"
         ],
@@ -227,30 +201,15 @@
         "PyreonSafeArea": [
           "PyreonSafeArea.kt"
         ],
-        "PyreonVideoPlayerAndroid": [
-          "PyreonVideoPlayerAndroid.kt"
-        ],
         "PyreonWebSocketOkHttp": [
           "PyreonWebSocket.kt",
           "PyreonWebSocketOkHttp.kt"
         ],
         "PyreonRateLimit": [
           "PyreonRateLimit.kt"
-        ],
-        "PyreonWebChromePolicy": [
-          "PyreonWebChromePolicy.kt"
-        ],
-        "PyreonWebViewDocumentStart": [
-          "PyreonWebViewDocumentStart.kt"
-        ],
-        "PyreonWebViewDocumentStartWebkit": [
-          "native/kotlin-webview/com/pyreon/runtime/PyreonWebViewDocumentStartWebkit.kt",
-          "PyreonWebViewDocumentStart.kt"
         ]
       },
       "kotlinSdkOnly": [
-        "PyreonWebView.kt",
-        "PyreonWebChromeAndroid.kt",
         "PyreonSafeAreaAndroid.kt",
         "PyreonDeviceProbesAndroid.kt",
         "PyreonBiometricsAndroid.kt",

@@ -25,7 +25,7 @@
  * blob: export under connect-src 'self' reaches the host" fails: the transfer
  * ends with the CSP error instead of the file.
  */
-import policy from '../../native/kotlin/com/pyreon/runtime/PyreonWebChromePolicy.kt?raw'
+import policy from '../../native/kotlin-webview-host/com/pyreon/runtime/PyreonWebChromePolicy.kt?raw'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 function script(name: string): string {

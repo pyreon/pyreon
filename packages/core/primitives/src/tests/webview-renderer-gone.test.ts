@@ -45,7 +45,7 @@ describe('Android WebViews survive a renderer loss', () => {
   it('finds the runtime WebView host', () => {
     // A moved file must not turn the rules below into a vacuous pass.
     expect(runtime.map((f) => f.path)).toContain(
-      'packages/fundamentals/hooks/native/kotlin/com/pyreon/runtime/PyreonWebView.kt',
+      'packages/core/primitives/native/kotlin-webview-host/com/pyreon/runtime/PyreonWebView.kt',
     )
   })
 
@@ -53,7 +53,7 @@ describe('Android WebViews survive a renderer loss', () => {
     const sites = runtime.flatMap((f) =>
       [...f.src.matchAll(/(?<![\w.])(?:android\.webkit\.)?WebView\s*\(/g)].map(() => f.path),
     )
-    expect(sites).toEqual(['packages/fundamentals/hooks/native/kotlin/com/pyreon/runtime/PyreonWebView.kt'])
+    expect(sites).toEqual(['packages/core/primitives/native/kotlin-webview-host/com/pyreon/runtime/PyreonWebView.kt'])
     const host = runtime.find((f) => f.path.endsWith('/PyreonWebView.kt'))!.src
     expect(host).toMatch(
       /fun pyreonNewWebView\(context: Context, client: PyreonWebViewClientBase\): WebView =\s*WebView\(context\)\.apply \{ webViewClient = client \}/,
@@ -64,7 +64,7 @@ describe('Android WebViews survive a renderer loss', () => {
     const direct = runtime
       .filter((f) => /:\s*(?:android\.webkit\.)?WebViewClient\s*\(\s*\)/.test(f.src))
       .map((f) => f.path)
-    expect(direct).toEqual(['packages/fundamentals/hooks/native/kotlin/com/pyreon/runtime/PyreonWebView.kt'])
+    expect(direct).toEqual(['packages/core/primitives/native/kotlin-webview-host/com/pyreon/runtime/PyreonWebView.kt'])
     const host = runtime.find((f) => f.path.endsWith('/PyreonWebView.kt'))!.src
     expect(host).toMatch(/internal abstract class PyreonWebViewClientBase : WebViewClient\(\)/)
     expect(host).toMatch(
@@ -74,7 +74,7 @@ describe('Android WebViews survive a renderer loss', () => {
     const assignments = runtime.flatMap((f) =>
       [...f.src.matchAll(/\bwebViewClient\s*=(?!=)/g)].map(() => f.path),
     )
-    expect(assignments).toEqual(['packages/fundamentals/hooks/native/kotlin/com/pyreon/runtime/PyreonWebView.kt'])
+    expect(assignments).toEqual(['packages/core/primitives/native/kotlin-webview-host/com/pyreon/runtime/PyreonWebView.kt'])
   })
 
   it('leaves no other way to build a WebView or install a client', () => {
@@ -91,7 +91,7 @@ describe('Android WebViews survive a renderer loss', () => {
 
   it('the iOS host recovers from a terminated content process', () => {
     const swift = code(
-      readFileSync(join(packages, 'fundamentals/hooks/native/swift/PyreonWebView.swift'), 'utf8'),
+      readFileSync(join(packages, 'core/primitives/native/swift-webview/PyreonWebView.swift'), 'utf8'),
     )
     expect(swift).toMatch(/func webViewWebContentProcessDidTerminate\(_ webView: WKWebView\)/)
     expect(swift).toMatch(/pyreonWebViewRendererGone\(&lossHistory/)

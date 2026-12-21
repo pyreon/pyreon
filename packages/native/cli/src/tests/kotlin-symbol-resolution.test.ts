@@ -150,7 +150,7 @@ const runtimeDecls = new Set<string>()
 
 for (const root of ['packages/native', 'packages/fundamentals', 'packages/core']) {
   for (const f of walk(join(REPO, root), '.kt')) {
-    if (!/\/(?:runtime-kotlin|router-kotlin)\/|\/native\/kotlin\//.test(f)) continue
+    if (!/\/(?:runtime-kotlin|router-kotlin)\/|\/native\/kotlin(?:-[\w-]+)?\//.test(f)) continue
     for (const n of declaredNames(readFileSync(f, 'utf8'))) runtimeDecls.add(n)
   }
 }

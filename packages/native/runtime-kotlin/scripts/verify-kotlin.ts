@@ -1045,18 +1045,19 @@ public class Handler(looper: Looper) {
 }
 `
 
-// android.webkit for the <WebView> document-start SEAM (@pyreon/hooks
-// PyreonWebViewDocumentStart.kt): the WebView type only. Deliberately NO
-// androidx.webkit beside it for the PyreonWebViewDocumentStart service: that
-// file is compiled into every app depending on @pyreon/hooks, so it must
-// compile without the artifact (#4958) — this compile is the proof.
+// android.webkit for the <WebView> document-start SEAM (@pyreon/primitives
+// native/kotlin-webview-host PyreonWebViewDocumentStart.kt): the WebView type
+// only. Deliberately NO androidx.webkit beside it for the
+// PyreonWebViewDocumentStart service: that file is compiled into every app that
+// renders a WebView, with or without the artifact, so it must compile without it
+// (#4958) — this compile is the proof.
 const ANDROID_WEBKIT_WEBVIEW_STUBS = `package android.webkit
 
 public open class WebView
 `
 
 // androidx.webkit for the use-gated PyreonWebViewDocumentStartWebkit service
-// (hooks native/kotlin-webview) — EXACTLY the three members it calls, with the
+// (primitives native/kotlin-webview) — EXACTLY the three members it calls, with the
 // real signatures (webkit 1.18.0: static Java methods, hence @JvmStatic objects).
 const ANDROIDX_WEBKIT_STUBS = `package androidx.webkit
 

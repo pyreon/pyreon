@@ -32,6 +32,7 @@ import {
 import { findTsxFiles, isWebOnlyEntry } from './build'
 import { duplicateTypeWarnings } from './duplicate-types'
 import { nearestPackageDir, resolveNativeSources } from './native-sources'
+import { usedOptInNames } from './wire'
 
 export interface CheckOptions {
   compiler?: Pick<NativeCompiler, 'transform'> | undefined
@@ -257,10 +258,15 @@ export function checkSource(
 function appRuntimeSwift(source: string): string[] | undefined {
   const appDir = nearestPackageDir(resolve(source))
   if (appDir === null) return undefined
-  const res = resolveNativeSources(appDir)
+  // What `wire` compiles: the first-party transitive walk (a native-bearing package an installed library depends on is
+  // in the app's install, so it is in the app's build), plus the use-gated dirs the app's source names
+  // (`<WebView>` → `@pyreon/primitives`' `native/swift-webview`, #5174).
+  const res = resolveNativeSources(appDir, { transitiveScope: 'first-party' })
   if (!res.swift.some((s) => s.package === '@pyreon/native-runtime-swift')) return undefined
+  const used = usedOptInNames(res, appSourceRoot(source))
+  const optIns = (res.swiftOptIn ?? []).filter((s) => s.whenUses.some((name) => used.has(name)))
 
-  return swiftSourcesIn(res.swift.map((s) => s.dir))
+  return swiftSourcesIn([...res.swift, ...optIns].map((s) => s.dir))
 }
 
 /**

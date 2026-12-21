@@ -1,5 +1,5 @@
 // Executable checks for PyreonAudioState — mirror of
-// PyreonAudioPlayerTest.kt. NOT @main: PyreonBluetoothTests owns this
+// PyreonAudioPlayerTest.kt. NOT @main: PyreonPrimitivesTests owns this
 // directory's single entry point and calls runAll().
 //
 // The engine is a fake, so these run with no AVFoundation and no device. The

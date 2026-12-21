@@ -51,7 +51,7 @@
 // that origin (see "Origin scope").
 //
 // This file never imports androidx.webkit: it is compiled into every app that
-// depends on @pyreon/hooks, `<WebView>` or not. The calls live in the use-gated
+// renders a `<WebView>`, with or without the artifact. The calls live in the use-gated
 // dir `native/kotlin-webview`, which `pyreon-native wire` adds (with the
 // artifact and an R8 keep rule) only to an app that uses `WebView`; the host
 // finds it by class name (PyreonWebViewDocumentStart.kt).
