@@ -1,5 +1,33 @@
 # @pyreon/atlas
 
+## 0.59.0
+
+### Patch Changes
+
+- Updated dependencies [[`cbd5240`](https://github.com/pyreon/pyreon/commit/cbd524097c36ef16a90f3169b0cb14301f0b6245), [`7a5bf42`](https://github.com/pyreon/pyreon/commit/7a5bf42558575a2a884c155d7ba668c271185641), [`bb72db5`](https://github.com/pyreon/pyreon/commit/bb72db5a498cb18f1ffc264c414bf6e385f97273), [`c0505f1`](https://github.com/pyreon/pyreon/commit/c0505f131864f85c30a49e9cb93c5f18a91fd0c6), [`2233d70`](https://github.com/pyreon/pyreon/commit/2233d70db0c76c3df95aa574b2b5af127b1828a8), [`06d5646`](https://github.com/pyreon/pyreon/commit/06d564695d864c1a8f345c87f04f2eeef313313b), [`1f2f768`](https://github.com/pyreon/pyreon/commit/1f2f768c5f99faaa7a4a9af4be169da23d262337), [`b4f1511`](https://github.com/pyreon/pyreon/commit/b4f1511a86bf5856fbe1d542677768b936320c66), [`6a61631`](https://github.com/pyreon/pyreon/commit/6a6163147eac7f8fc49b4896a56c87cd623bd82f), [`fbedca6`](https://github.com/pyreon/pyreon/commit/fbedca651b985065c8b83630e045728d547f66d2), [`9e86e60`](https://github.com/pyreon/pyreon/commit/9e86e60c23cc3c87457a2179b3c9ddd0a4a13beb), [`3e76168`](https://github.com/pyreon/pyreon/commit/3e7616846f2547eaa3a53b8588cd44e1621ad858), [`63c696c`](https://github.com/pyreon/pyreon/commit/63c696c3f595fdd2cb50ccf5642ce259700e5cf2), [`9eac264`](https://github.com/pyreon/pyreon/commit/9eac264d0a7d99e59089807631397b978725f878), [`5496833`](https://github.com/pyreon/pyreon/commit/54968335ab2d5a4f7ba320e08433d4fba43a3bd9), [`2b1c211`](https://github.com/pyreon/pyreon/commit/2b1c211ea861d2b604481f5c98141753d4f9c487), [`f654f9e`](https://github.com/pyreon/pyreon/commit/f654f9e08c988bd2bd09a5e18f360f6fa902108d), [`d063383`](https://github.com/pyreon/pyreon/commit/d063383f22995a1843e2e06849c72551ec0c178b), [`3b0279b`](https://github.com/pyreon/pyreon/commit/3b0279be818871f292ca144104852f076e3c456f), [`7c227d3`](https://github.com/pyreon/pyreon/commit/7c227d3887d7dab7e1f9a812633212c82227067d), [`9caa5fb`](https://github.com/pyreon/pyreon/commit/9caa5fb482811a84d211d105fef28aa99c8f8afa)]:
+  - @pyreon/compiler@0.59.0
+  - @pyreon/runtime-dom@0.59.0
+  - @pyreon/core@0.59.0
+  - @pyreon/zero@0.59.0
+  - @pyreon/server@0.59.0
+  - @pyreon/runtime-server@0.59.0
+  - @pyreon/feature@0.59.0
+  - @pyreon/validation@0.59.0
+  - @pyreon/router@0.59.0
+  - @pyreon/hooks@0.59.0
+  - @pyreon/reactivity@0.59.0
+  - @pyreon/head@0.59.0
+  - @pyreon/code@0.59.0
+  - @pyreon/permissions@0.59.0
+  - @pyreon/store@0.59.0
+  - @pyreon/vite-plugin@0.59.0
+  - @pyreon/elements@0.59.0
+  - @pyreon/styler@0.59.0
+  - @pyreon/rocketstyle@0.59.0
+  - @pyreon/ui-core@0.59.0
+  - @pyreon/unistyle@0.59.0
+  - @pyreon/config@0.59.0
+
 ## 0.58.0
 
 ### Patch Changes
