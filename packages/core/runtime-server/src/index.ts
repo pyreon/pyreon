@@ -2381,7 +2381,8 @@ function closersOf(parts: readonly unknown[], end: number): string {
     if (typeof part === 'string') html += part
   }
   const open: string[] = []
-  const re = /<!--([\s\S]*?)-->|<\/([a-zA-Z][^\s/>]*)\s*>|<([a-zA-Z][^\s/>]*)(?:"[^"]*"|'[^']*'|[^'">])*>/g
+  // A comment ends at `-->` or, as the HTML parser also accepts, `--!>`.
+  const re = /<!--([\s\S]*?)--!?>|<\/([a-zA-Z][^\s/>]*)\s*>|<([a-zA-Z][^\s/>]*)(?:"[^"]*"|'[^']*'|[^'">])*>/g
   let m: RegExpExecArray | null
   while ((m = re.exec(html)) !== null) {
     if (m[1] !== undefined) {

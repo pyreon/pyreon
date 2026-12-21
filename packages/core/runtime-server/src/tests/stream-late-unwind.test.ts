@@ -73,9 +73,9 @@ describe('a throw inside elements that went out closes them', () => {
     )
   })
 
-  it('the statics scanner skips what they closed themselves: ranges, closed elements, self-closing and void tags', async () => {
+  it('the statics scanner skips what they closed themselves: comments (either end), ranges, closed elements, self-closing and void tags', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    const before = '<div class="a>b"><!--$--><!--/$--><i>x</i><svg><path d="m"/></svg><p><!--$--><br><b title="t">'
+    const before = '<!--<p>--!><div class="a>b"><!--$--><!--/$--><i>x</i><svg><path d="m"/></svg><p><!--$--><br><b title="t">'
     const Page: ComponentFn = () =>
       _ssrDeferred(() => _ssr([before, '</b><!--/$--></p></div>'], _ssrNode(() => boom()))) as unknown as VNodeChild
     const html = await collect(renderToStream(h('main', null, h(Wait, null), h(Page, null)) as never))
