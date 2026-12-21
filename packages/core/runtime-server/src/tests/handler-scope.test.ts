@@ -13,6 +13,7 @@ import {
   _privateResponse,
   _releaseResponseBody,
   _requestPerVisitor,
+  _resetRequestRegistries,
   PER_VISITOR_HEADER,
 } from '../internal'
 
@@ -491,5 +492,32 @@ describe('request-scope helpers', () => {
     const reader = held.body!.getReader()
     _releaseResponseBody(held) // locked: left to its reader
     expect((await reader.read()).value).toEqual(new Uint8Array([7]))
+  })
+})
+
+describe('_resetRequestRegistries (#5114)', () => {
+  type DisposeHost = { __PYREON_STORE_DISPOSE_REGISTRY__?: ((m: Map<string, unknown>) => void) | undefined }
+
+  test("disposes the active request's registries as at its end, and the next access starts over", async () => {
+    const disposed: unknown[][] = []
+    const host = globalThis as DisposeHost
+    const previous = host.__PYREON_STORE_DISPOSE_REGISTRY__
+    host.__PYREON_STORE_DISPOSE_REGISTRY__ = (m) => disposed.push([...m.keys()])
+    try {
+      const scope = _openHandlerScope(new Request('http://x/'))
+      await scope.run(async () => {
+        registry('store')!.set('user', 'denier wrote this')
+        _resetRequestRegistries()
+        expect(disposed).toEqual([['user']])
+        expect(registry('store')!.size).toBe(0)
+      })
+      scope.release()
+    } finally {
+      host.__PYREON_STORE_DISPOSE_REGISTRY__ = previous
+    }
+  })
+
+  test('outside a request it does nothing', () => {
+    expect(() => _resetRequestRegistries()).not.toThrow()
   })
 })

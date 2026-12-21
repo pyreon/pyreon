@@ -8,7 +8,6 @@
  * compiler ABI and stay on the main `@pyreon/runtime-server` entry.
  */
 export { _setStreamFlushBytes } from './stream-flush'
-export { _resetRequestRegistries } from './index'
 export { _renderPosition, type RenderSlot } from './render-position'
 export {
   _carryHeldBody,
@@ -28,6 +27,7 @@ export {
   _requestFallbackStatus,
   _requestReportedError,
   _requestShowedFallback,
+  _resetRequestRegistries,
   _onRequestCaughtError,
   type HandlerScope,
   PER_VISITOR_HEADER,

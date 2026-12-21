@@ -721,21 +721,6 @@ function disposeRegistries(req: RequestCtx): void {
   }
 }
 
-/**
- * @internal Start the active request's registries over: each is disposed as
- * at the request's end, and the next access creates a fresh one, so a store
- * runs its setup again. `@pyreon/server` calls it at a guard's `notFound()`
- * that renders a not-found page (#5114): what the denying guard, or the
- * middleware before it, wrote never reaches the page or the state it sends.
- * Outside a request it does nothing.
- */
-export function _resetRequestRegistries(): void {
-  const req = _contextAls.getStore()
-  if (req === undefined) return
-  disposeRegistries(req)
-  req.registries.clear()
-}
-
 // ─── Per-request registry isolation ──────────────────────────────────────────
 // A fundamentals package whose public API is keyed by a USER-CHOSEN key
 // (`defineStore('cart')`, `useCookie('session')`, `Model.asHook('cart')`) keeps
@@ -983,6 +968,12 @@ function handlerScope(req: RequestCtx): HandlerScope {
 }
 
 _setRequestScopeImpl({
+  resetRegistries() {
+    const req = _contextAls.getStore()
+    if (req === undefined) return
+    disposeRegistries(req)
+    req.registries.clear()
+  },
   openHandler(request) {
     const active = _contextAls.getStore()
     // The same `Request` while its handler frame is open: zero's inner
