@@ -96,7 +96,7 @@ describe('the docs page runs', () => {
   })
 
   it('the reference Zero routes and presign routes on the page are the files the tests run', () => {
-    const route = readFileSync(join(import.meta.dirname, 'reference-zero-routes.ts'), 'utf8').trimEnd().replace("'./reference-chunked'", "'~/server/chunked-handler'")
+    const route = readFileSync(join(import.meta.dirname, 'reference-zero-routes.ts'), 'utf8').trimEnd().replace("'./reference-chunked'", "'~/server/chunked-handler'").replace("'./reference-session'", "'~/server/session'")
     const presign = readFileSync(join(import.meta.dirname, 'reference-presign.ts'), 'utf8').trimEnd()
     const blocks = [...readFileSync(PAGE, 'utf8').matchAll(/```ts\n([\s\S]*?)```/g)].map((m) => m[1]!.trimEnd())
 

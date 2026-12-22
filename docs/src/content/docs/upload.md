@@ -243,73 +243,134 @@ A big file over a flaky connection should not start over. The three resumable tr
 
 | Request | Body | Answer |
 | --- | --- | --- |
-| `POST BASE` | JSON `{ name, size, type, chunkSize, meta }` | `{ uploadId }` (200 or 201); may add `chunkSize` |
+| `POST BASE` | JSON `{ name, size, type, chunkSize, meta }` | `{ uploadId }` (200 or 201); may add `chunkSize`; 413 if the file is too large |
 | `GET BASE/:uploadId` | | `{ received: number[] }`: the parts it has (used to resume; the server's list wins over the saved state) |
 | `PUT BASE/:uploadId/parts/:n` | the raw bytes of part `n` (from 0); with `checksum: 'sha-256'` the header `x-part-sha256` is the part's hex digest | 2xx; putting a part twice is harmless |
 | `POST BASE/:uploadId/complete` | `{ parts }` | the result (JSON), which becomes `file.result()`; 409 `{ missing }` if parts are missing |
 | `DELETE BASE/:uploadId` | | 204; sent when the file is cancelled or removed |
 
-Retries are the queue's: 408, 429 and 5xx are retried, other 4xx (a 422 for a bad checksum, say) are not. This is a complete handler for it, written against the standard `Request` and `Response` so it runs in any server or edge runtime and as a `@pyreon/zero` server route with no other code. It keeps parts in memory to stay short: store them on disk or in object storage in a real server, and check size, type and content on `complete`. The package's tests run exactly this file as the server of the Chromium tests (a test checks that the code on this page is that file).
+Retries are the queue's: 408, 429 and 5xx are retried, other 4xx (a 422 for a bad checksum, say) are not. This is a complete handler for it, written against the standard `Request` and `Response` so it runs in any server or edge runtime and as a `@pyreon/zero` server route.
+
+It decides three things on the server, whatever the client says:
+
+- **Who.** `userIdOf` is your own check: it gets the request and returns the id of the signed-in user, or `undefined` for a 401. Only the user who started an upload can continue, finish or delete it. Everybody else gets the same 404 as for an upload that does not exist.
+- **How much.** The size is checked when the upload is created (`MAX_SIZE`), and a part can never be longer than the bytes it stands for.
+- **How long.** An upload that receives nothing for an hour is dropped (`KEEP_FOR`).
+
+It keeps parts in memory to stay short: store them on disk or in object storage in a real server, limit how much one user can have open, and check type and content on `complete`. The package's tests run exactly this file as the server of the Chromium tests (a test checks that the code on this page is that file).
 
 ```ts
 // The reference handler of the chunked contract, as shown in the docs (the docs test checks this file is the code on the page).
 // It keeps parts in memory to stay short: store them on disk or in object storage in a real server.
 
+/** Your own check: the id of the signed-in user, or `undefined`. */
+export type UserIdOf = (request: Request) => string | undefined | Promise<string | undefined>
+
 interface Upload {
+  owner: string
   name: string
   size: number
   chunkSize: number
   parts: Map<number, Uint8Array>
+  expires: number
 }
+
+const MAX_SIZE = 100 * 1024 * 1024
+const MAX_PARTS = 10_000
+const KEEP_FOR = 60 * 60 * 1000 // an upload that receives nothing for an hour is dropped
 
 const uploads = new Map<string, Upload>()
 const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+const whole = (n: unknown, min: number, max: number): n is number => Number.isInteger(n) && (n as number) >= min && (n as number) <= max
+
+/** The body, or `undefined` as soon as it is longer than `limit`: the rest of a body that is too long is never read. */
+async function readUpTo(request: Request, limit: number): Promise<Uint8Array<ArrayBuffer> | undefined> {
+  const chunks: Uint8Array<ArrayBuffer>[] = []
+  const reader = request.body?.getReader()
+  let size = 0
+
+  for (let next = await reader?.read(); next !== undefined && !next.done; next = await reader?.read()) {
+    size += next.value.length
+    if (size > limit) {
+      void reader?.cancel().catch(() => {})
+
+      return undefined
+    }
+    chunks.push(next.value)
+  }
+
+  return new Uint8Array(await new Blob(chunks).arrayBuffer())
+}
+
+async function create(request: Request, owner: string): Promise<Response> {
+  const body = await readUpTo(request, 64 * 1024)
+  const info = (body === undefined ? {} : await new Response(body).json().catch(() => ({}))) as { name?: unknown; size?: unknown; chunkSize?: unknown } | null
+
+  if (typeof info?.name !== 'string' || !whole(info.size, 0, Number.MAX_SAFE_INTEGER) || !whole(info.chunkSize, 1, Number.MAX_SAFE_INTEGER)) return json({ error: 'bad request' }, 400)
+  if (info.size > MAX_SIZE) return json({ error: 'file too large', maxSize: MAX_SIZE }, 413)
+  if (info.size / info.chunkSize > MAX_PARTS) return json({ error: 'too many parts' }, 400)
+  const uploadId = crypto.randomUUID()
+
+  uploads.set(uploadId, { owner, name: info.name, size: info.size, chunkSize: info.chunkSize, parts: new Map(), expires: Date.now() + KEEP_FOR })
+
+  return json({ uploadId }, 201)
+}
+
+async function putPart(request: Request, upload: Upload, n: string): Promise<Response> {
+  const index = /^\d+$/.test(n) ? Number(n) : -1
+
+  if (!whole(index, 0, partCount(upload) - 1)) return json({ error: 'unknown part' }, 400)
+  const bytes = await readUpTo(request, Math.min(upload.chunkSize, upload.size - index * upload.chunkSize))
+
+  if (bytes === undefined) return json({ error: 'part too large' }, 413)
+  const expected = request.headers.get('x-part-sha256')
+
+  if (expected !== null) {
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+
+    if ([...digest].map((b) => b.toString(16).padStart(2, '0')).join('') !== expected) return json({ error: 'checksum mismatch' }, 422)
+  }
+  upload.parts.set(index, bytes)
+  upload.expires = Date.now() + KEEP_FOR
+
+  return new Response(null, { status: 204 })
+}
+
+function complete(id: string, upload: Upload): Response {
+  const missing = Array.from({ length: partCount(upload) }, (_, i) => i).filter((i) => !upload.parts.has(i))
+
+  if (missing.length > 0) return json({ missing }, 409)
+  const size = [...upload.parts.values()].reduce((sum, p) => sum + p.length, 0)
+
+  if (size !== upload.size) return json({ error: 'size mismatch', size }, 422)
+  uploads.delete(id)
+
+  return json({ name: upload.name, size })
+}
+
+const partCount = (upload: Upload): number => Math.max(1, Math.ceil(upload.size / upload.chunkSize))
 
 /** Handle `POST /`, `GET /:id`, `PUT /:id/parts/:n`, `POST /:id/complete` and `DELETE /:id` under `base`. */
-export async function chunkedHandler(request: Request, base = '/api/uploads'): Promise<Response> {
-  const path = new URL(request.url).pathname.slice(base.length).split('/').filter(Boolean)
-  const [id, kind, n] = path
-  const upload = id === undefined ? undefined : uploads.get(id)
+export async function chunkedHandler(request: Request, userIdOf: UserIdOf, base = '/api/uploads'): Promise<Response> {
+  const user = await userIdOf(request)
 
-  if (id === undefined && request.method === 'POST') {
-    const info = (await request.json()) as { name: string; size: number; chunkSize: number }
-    const uploadId = crypto.randomUUID()
+  if (user === undefined) return json({ error: 'sign in first' }, 401)
+  for (const [key, u] of uploads) if (u.expires <= Date.now()) uploads.delete(key)
 
-    uploads.set(uploadId, { name: info.name, size: info.size, chunkSize: info.chunkSize, parts: new Map() })
+  const [id, kind, n] = new URL(request.url).pathname.slice(base.length).split('/').filter(Boolean)
 
-    return json({ uploadId }, 201)
-  }
-  if (upload === undefined) return json({ error: 'unknown upload' }, 404)
+  if (id === undefined) return request.method === 'POST' ? create(request, user) : json({ error: 'not found' }, 404)
+  const upload = uploads.get(id)
+
+  // An upload of another user answers exactly like one that does not exist.
+  if (upload?.owner !== user) return json({ error: 'unknown upload' }, 404)
   if (request.method === 'GET' && kind === undefined) return json({ received: [...upload.parts.keys()] })
+  if (request.method === 'PUT' && kind === 'parts') return putPart(request, upload, n ?? '')
+  if (request.method === 'POST' && kind === 'complete') return complete(id, upload)
   if (request.method === 'DELETE' && kind === undefined) {
-    uploads.delete(id!)
+    uploads.delete(id)
 
     return new Response(null, { status: 204 })
-  }
-  if (request.method === 'PUT' && kind === 'parts') {
-    const bytes = new Uint8Array(await request.arrayBuffer())
-    const expected = request.headers.get('x-part-sha256')
-
-    if (expected !== null) {
-      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
-
-      if ([...digest].map((b) => b.toString(16).padStart(2, '0')).join('') !== expected) return json({ error: 'checksum mismatch' }, 422)
-    }
-    upload.parts.set(Number(n), bytes)
-
-    return new Response(null, { status: 204 })
-  }
-  if (request.method === 'POST' && kind === 'complete') {
-    const count = Math.max(1, Math.ceil(upload.size / upload.chunkSize))
-    const missing = Array.from({ length: count }, (_, i) => i).filter((i) => !upload.parts.has(i))
-
-    if (missing.length > 0) return json({ missing }, 409)
-    const size = [...upload.parts.values()].reduce((sum, p) => sum + p.length, 0)
-
-    if (size !== upload.size) return json({ error: 'size mismatch', size }, 422)
-    uploads.delete(id!)
-
-    return json({ name: upload.name, size })
   }
 
   return json({ error: 'not found' }, 404)
@@ -319,7 +380,7 @@ export async function chunkedHandler(request: Request, base = '/api/uploads'): P
 export const openUploads = (): number => uploads.size
 ```
 
-In a `@pyreon/zero` server route, forward the request: `export const POST = (request: Request) => chunkedHandler(request)`, and likewise for `GET`, `PUT` and `DELETE`.
+For a `@pyreon/zero` app, the route file is under [Reference server routes for Zero](#reference-server-routes-for-zero).
 
 ```ts
 // @check
@@ -686,12 +747,13 @@ Reference code, not a product: starting points for your own server. In a `@pyreo
 // The Zero route for the chunked contract, as shown in the docs (the docs test checks the page shows this code).
 // In an app this file is `src/routes/api/uploads/[...path].ts` and imports the handler from your own server code.
 import { chunkedHandler } from '~/server/chunked-handler'
+import { currentUserId } from '~/server/session'
 
 interface ApiContext {
   request: Request
 }
 
-const handle = ({ request }: ApiContext): Promise<Response> => chunkedHandler(request, '/api/uploads')
+const handle = ({ request }: ApiContext): Promise<Response> => chunkedHandler(request, currentUserId, '/api/uploads')
 
 export const GET = handle
 export const POST = handle
@@ -699,7 +761,9 @@ export const PUT = handle
 export const DELETE = handle
 ```
 
-The presign routes decide the object key, validate the input and shape the answers; the AWS SDK sits behind `ops`. They are tested with a fake `ops` (key safety, answer shapes, bad input); the real calls are the commands shown earlier.
+`currentUserId(request)` is your own function: read the session from the request and return the user's id, or `undefined` when nobody is signed in.
+
+The presign routes decide the object key, check who owns the upload, validate the input and shape the answers; the AWS SDK sits behind `ops`. They are tested with a fake `ops` (key safety, two users, answer shapes, bad input); the real calls are the commands shown earlier.
 
 ```ts
 // The presign routes for `s3Transport`, as shown in the docs (the docs test checks the page shows this code).
@@ -713,6 +777,9 @@ export interface S3Ops {
   abortMultipartUpload(key: string, uploadId: string): Promise<void>
   listParts(key: string, uploadId: string): Promise<{ partNumber: number; etag: string }[]>
 }
+
+/** Your own check: the id of the signed-in user, or `undefined`. */
+export type UserIdOf = (request: Request) => string | undefined | Promise<string | undefined>
 
 interface ApiContext {
   request: Request
@@ -731,63 +798,72 @@ export function objectKey(userId: string, fileName: string): string {
   return `uploads/${userId}/${crypto.randomUUID()}${ext}`
 }
 
-/** `POST /api/s3/create?name=` and the routes that follow it. `keyOf` maps an upload id back to the key it was created with. */
-export function createPresignRoutes(ops: S3Ops, userId: () => string): Record<string, (ctx: ApiContext) => Promise<Response>> {
-  const keys = new Map<string, string>()
-  const keyFor = (uploadId: string | null): string | undefined => (uploadId === null ? undefined : keys.get(uploadId))
+/**
+ * `POST /api/s3/create?name=` and the routes that follow it. The map remembers who started an upload and the key it was
+ * created with. It lives in this process: with more than one server, or a serverless one, keep it in your database.
+ */
+export function createPresignRoutes(ops: S3Ops, userIdOf: UserIdOf): Record<string, (ctx: ApiContext) => Promise<Response>> {
+  const uploads = new Map<string, { key: string; owner: string }>()
+
+  /** 401 without a user. */
+  const signedIn = (route: (ctx: ApiContext, user: string) => Promise<Response>) => async (ctx: ApiContext): Promise<Response> => {
+    const user = await userIdOf(ctx.request)
+
+    return user === undefined ? json({ error: 'sign in first' }, 401) : route(ctx, user)
+  }
+
+  /** 404 unless the current user started the upload: another user's upload answers exactly like one that does not exist. */
+  const ownUpload = (route: (ctx: ApiContext, id: string, key: string) => Promise<Response>) =>
+    signedIn(async (ctx, user) => {
+      const id = ctx.url.searchParams.get('uploadId') ?? ''
+      const upload = uploads.get(id)
+
+      return upload?.owner === user ? route(ctx, id, upload.key) : json({ error: 'unknown upload' }, 404)
+    })
 
   return {
-    async sign({ url }) {
-      const key = objectKey(userId(), url.searchParams.get('name') ?? '')
+    sign: signedIn(async ({ url }, user) => {
+      const key = objectKey(user, url.searchParams.get('name') ?? '')
 
       return json({ url: await ops.signPutObject(key), method: 'PUT' })
-    },
-    async create({ url }) {
-      const key = objectKey(userId(), url.searchParams.get('name') ?? '')
+    }),
+    create: signedIn(async ({ url }, user) => {
+      const key = objectKey(user, url.searchParams.get('name') ?? '')
       const uploadId = await ops.createMultipartUpload(key)
 
-      keys.set(uploadId, key)
+      uploads.set(uploadId, { key, owner: user })
 
       return json({ uploadId })
-    },
-    async signPart({ url }) {
-      const key = keyFor(url.searchParams.get('uploadId'))
+    }),
+    signPart: ownUpload(async ({ url }, id, key) => {
       const partNumber = Number(url.searchParams.get('partNumber'))
 
-      if (key === undefined || !Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10_000) return json({ error: 'bad request' }, 400)
+      if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10_000) return json({ error: 'bad request' }, 400)
 
-      return json({ url: await ops.signUploadPart(key, url.searchParams.get('uploadId')!, partNumber) })
-    },
-    async complete({ request, url }) {
-      const key = keyFor(url.searchParams.get('uploadId'))
+      return json({ url: await ops.signUploadPart(key, id, partNumber) })
+    }),
+    complete: ownUpload(async ({ request }, id, key) => {
       const body = (await request.json()) as { parts?: { partNumber: number; etag: string }[] }
 
-      if (key === undefined || !Array.isArray(body.parts) || body.parts.length === 0) return json({ error: 'bad request' }, 400)
-      const result = await ops.completeMultipartUpload(key, url.searchParams.get('uploadId')!, body.parts)
+      if (!Array.isArray(body.parts) || body.parts.length === 0) return json({ error: 'bad request' }, 400)
+      const result = await ops.completeMultipartUpload(key, id, body.parts)
 
-      keys.delete(url.searchParams.get('uploadId')!)
+      uploads.delete(id)
 
       return json({ key, ...result })
-    },
-    async abort({ url }) {
-      const key = keyFor(url.searchParams.get('uploadId'))
-
-      if (key === undefined) return json({ error: 'unknown upload' }, 404)
-      await ops.abortMultipartUpload(key, url.searchParams.get('uploadId')!)
-      keys.delete(url.searchParams.get('uploadId')!)
+    }),
+    abort: ownUpload(async (_ctx, id, key) => {
+      await ops.abortMultipartUpload(key, id)
+      uploads.delete(id)
 
       return new Response(null, { status: 204 })
-    },
-    async list({ url }) {
-      const key = keyFor(url.searchParams.get('uploadId'))
-
-      return key === undefined ? json({ error: 'unknown upload' }, 404) : json(await ops.listParts(key, url.searchParams.get('uploadId')!))
-    },
+    }),
+    list: ownUpload(async (_ctx, id, key) => json(await ops.listParts(key, id))),
   }
 }
 ```
 
-Wire it in `src/routes/api/s3/[action].ts`: `const routes = createPresignRoutes(awsOps, () => currentUserId())`, then `export const POST = (ctx) => routes[ctx.params.action!]!(ctx)` and the same for `GET` and `DELETE`, with `awsOps` built from `CreateMultipartUploadCommand`, `UploadPartCommand` and the other commands through `getSignedUrl`. Check the user and the file's size and type before you sign, and add `Content-Length` limits and a short expiry to the signed command.
+Wire it in `src/routes/api/s3/[action].ts`: `const routes = createPresignRoutes(awsOps, currentUserId)`, then `export const POST = (ctx) => routes[ctx.params.action!]!(ctx)` and the same for `GET` and `DELETE`, with `awsOps` built from `CreateMultipartUploadCommand`, `UploadPartCommand` and the other commands through `getSignedUrl`. Check the user and the file's size and type before you sign, and add `Content-Length` limits and a short expiry to the signed command.
 
 ## Security notes
 

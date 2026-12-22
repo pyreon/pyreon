@@ -48,12 +48,44 @@ describe('the reference presign routes', () => {
   it('refuses unknown uploads, bad part numbers and empty completions; abort forgets the upload', async () => {
     const routes = createPresignRoutes(ops, () => 'u1')
 
-    expect((await routes.signPart!(ctx('/x?uploadId=nope&partNumber=1'))).status).toBe(400)
+    expect((await routes.signPart!(ctx('/x?uploadId=nope&partNumber=1'))).status).toBe(404)
+    expect((await routes.signPart!(ctx('/x?partNumber=1'))).status).toBe(404)
     await routes.create!(ctx('/x?name=a.mp4'))
     for (const n of ['0', '10001', '1.5', 'x', '-1']) expect((await routes.signPart!(ctx(`/x?uploadId=U1&partNumber=${n}`))).status, n).toBe(400)
     expect((await routes.complete!(ctx('/x?uploadId=U1', { method: 'POST', body: JSON.stringify({ parts: [] }) }))).status).toBe(400)
     expect((await routes.abort!(ctx('/x?uploadId=U1', { method: 'DELETE' }))).status).toBe(204)
     expect((await routes.abort!(ctx('/x?uploadId=U1', { method: 'DELETE' }))).status).toBe(404)
     expect((await routes.list!(ctx('/x?uploadId=U1'))).status).toBe(404)
+  })
+
+  it('only the user who started an upload can sign, list, complete or abort it; anybody else gets the answer of an unknown upload', async () => {
+    const seen: string[] = []
+    const spied = Object.fromEntries(Object.entries(ops).map(([name, call]) => [name, (...args: never[]) => { seen.push(name); return (call as (...a: never[]) => unknown)(...args) }])) as unknown as S3Ops
+    const routes = createPresignRoutes(spied, (request) => request.headers.get('x-user') ?? undefined)
+    const as = (user: string, path: string, init: RequestInit = {}) => ctx(path, { ...init, headers: { 'x-user': user } })
+    const complete = { method: 'POST', body: JSON.stringify({ parts: [{ partNumber: 1, etag: '"a"' }] }) }
+
+    await routes.create!(as('ada', '/x?name=a.mp4'))
+    seen.length = 0
+    const unknown = await (await routes.list!(as('ada', '/x?uploadId=nope'))).text()
+
+    for (const [name, c] of [['signPart', as('eve', '/x?uploadId=U1&partNumber=1')], ['list', as('eve', '/x?uploadId=U1')], ['complete', as('eve', '/x?uploadId=U1', complete)], ['abort', as('eve', '/x?uploadId=U1', { method: 'DELETE' })]] as const) {
+      const response = await routes[name]!(c)
+
+      expect(response.status, name).toBe(404)
+      expect(await response.text(), name).toBe(unknown)
+    }
+    expect(seen).toEqual([])
+    expect((await routes.signPart!(as('ada', '/x?uploadId=U1&partNumber=1'))).status).toBe(200)
+    expect((await routes.complete!(as('ada', '/x?uploadId=U1', complete))).status).toBe(200)
+  })
+
+  it('answers 401 on every route without a signed-in user, and asks per request', async () => {
+    let user: string | undefined = 'ada'
+    const routes = createPresignRoutes(ops, async () => user)
+
+    await routes.create!(ctx('/x?name=a.mp4'))
+    user = undefined
+    for (const name of ['sign', 'create', 'signPart', 'complete', 'abort', 'list']) expect((await routes[name]!(ctx('/x?uploadId=U1&partNumber=1&name=a'))).status, name).toBe(401)
   })
 })

@@ -10,6 +10,9 @@ export interface S3Ops {
   listParts(key: string, uploadId: string): Promise<{ partNumber: number; etag: string }[]>
 }
 
+/** Your own check: the id of the signed-in user, or `undefined`. */
+export type UserIdOf = (request: Request) => string | undefined | Promise<string | undefined>
+
 interface ApiContext {
   request: Request
   url: URL
@@ -27,57 +30,66 @@ export function objectKey(userId: string, fileName: string): string {
   return `uploads/${userId}/${crypto.randomUUID()}${ext}`
 }
 
-/** `POST /api/s3/create?name=` and the routes that follow it. `keyOf` maps an upload id back to the key it was created with. */
-export function createPresignRoutes(ops: S3Ops, userId: () => string): Record<string, (ctx: ApiContext) => Promise<Response>> {
-  const keys = new Map<string, string>()
-  const keyFor = (uploadId: string | null): string | undefined => (uploadId === null ? undefined : keys.get(uploadId))
+/**
+ * `POST /api/s3/create?name=` and the routes that follow it. The map remembers who started an upload and the key it was
+ * created with. It lives in this process: with more than one server, or a serverless one, keep it in your database.
+ */
+export function createPresignRoutes(ops: S3Ops, userIdOf: UserIdOf): Record<string, (ctx: ApiContext) => Promise<Response>> {
+  const uploads = new Map<string, { key: string; owner: string }>()
+
+  /** 401 without a user. */
+  const signedIn = (route: (ctx: ApiContext, user: string) => Promise<Response>) => async (ctx: ApiContext): Promise<Response> => {
+    const user = await userIdOf(ctx.request)
+
+    return user === undefined ? json({ error: 'sign in first' }, 401) : route(ctx, user)
+  }
+
+  /** 404 unless the current user started the upload: another user's upload answers exactly like one that does not exist. */
+  const ownUpload = (route: (ctx: ApiContext, id: string, key: string) => Promise<Response>) =>
+    signedIn(async (ctx, user) => {
+      const id = ctx.url.searchParams.get('uploadId') ?? ''
+      const upload = uploads.get(id)
+
+      return upload?.owner === user ? route(ctx, id, upload.key) : json({ error: 'unknown upload' }, 404)
+    })
 
   return {
-    async sign({ url }) {
-      const key = objectKey(userId(), url.searchParams.get('name') ?? '')
+    sign: signedIn(async ({ url }, user) => {
+      const key = objectKey(user, url.searchParams.get('name') ?? '')
 
       return json({ url: await ops.signPutObject(key), method: 'PUT' })
-    },
-    async create({ url }) {
-      const key = objectKey(userId(), url.searchParams.get('name') ?? '')
+    }),
+    create: signedIn(async ({ url }, user) => {
+      const key = objectKey(user, url.searchParams.get('name') ?? '')
       const uploadId = await ops.createMultipartUpload(key)
 
-      keys.set(uploadId, key)
+      uploads.set(uploadId, { key, owner: user })
 
       return json({ uploadId })
-    },
-    async signPart({ url }) {
-      const key = keyFor(url.searchParams.get('uploadId'))
+    }),
+    signPart: ownUpload(async ({ url }, id, key) => {
       const partNumber = Number(url.searchParams.get('partNumber'))
 
-      if (key === undefined || !Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10_000) return json({ error: 'bad request' }, 400)
+      if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10_000) return json({ error: 'bad request' }, 400)
 
-      return json({ url: await ops.signUploadPart(key, url.searchParams.get('uploadId')!, partNumber) })
-    },
-    async complete({ request, url }) {
-      const key = keyFor(url.searchParams.get('uploadId'))
+      return json({ url: await ops.signUploadPart(key, id, partNumber) })
+    }),
+    complete: ownUpload(async ({ request }, id, key) => {
       const body = (await request.json()) as { parts?: { partNumber: number; etag: string }[] }
 
-      if (key === undefined || !Array.isArray(body.parts) || body.parts.length === 0) return json({ error: 'bad request' }, 400)
-      const result = await ops.completeMultipartUpload(key, url.searchParams.get('uploadId')!, body.parts)
+      if (!Array.isArray(body.parts) || body.parts.length === 0) return json({ error: 'bad request' }, 400)
+      const result = await ops.completeMultipartUpload(key, id, body.parts)
 
-      keys.delete(url.searchParams.get('uploadId')!)
+      uploads.delete(id)
 
       return json({ key, ...result })
-    },
-    async abort({ url }) {
-      const key = keyFor(url.searchParams.get('uploadId'))
-
-      if (key === undefined) return json({ error: 'unknown upload' }, 404)
-      await ops.abortMultipartUpload(key, url.searchParams.get('uploadId')!)
-      keys.delete(url.searchParams.get('uploadId')!)
+    }),
+    abort: ownUpload(async (_ctx, id, key) => {
+      await ops.abortMultipartUpload(key, id)
+      uploads.delete(id)
 
       return new Response(null, { status: 204 })
-    },
-    async list({ url }) {
-      const key = keyFor(url.searchParams.get('uploadId'))
-
-      return key === undefined ? json({ error: 'unknown upload' }, 404) : json(await ops.listParts(key, url.searchParams.get('uploadId')!))
-    },
+    }),
+    list: ownUpload(async (_ctx, id, key) => json(await ops.listParts(key, id))),
   }
 }
