@@ -298,6 +298,10 @@ Behaviour:
 
 Bypass: `PYREON_SKIP_PRE_PUSH=1 git push` (one-off) or `git push --no-verify`. Disable with `git config --unset core.hooksPath`; re-enable with `bun scripts/install-git-hooks.ts`.
 
+## Size gates in PR mode, locally
+
+CI judges a pull request's bundle, minimal-import and route sizes in PR mode. Each entry is compared with the same entry on the base commit. It fails when it grew by more than the per-PR allowance (2% of its base size, at least 64 B), when it ends over a ceiling the change added to or lowered, or when it has no ceiling. A plain local `bun run check-bundle-budgets` runs in local mode, which only reports ceilings; that is not what CI judges. After committing and before pushing a change that can touch a size or a ceiling, run `bun run check-budgets-pr`. Such changes include a published package's source, an example, `bun.lock`, a root tsconfig, `scripts/size-budgets/**` or the size scripts. The command refuses to run with uncommitted changes in tracked directories, because it judges HEAD: commit them, or remove untracked leftovers. It runs the three `Check … Budgets` steps of `Build` in PR mode against a base measured by `scripts/size-base.ts` in a scratch worktree, which is removed on exit and on Ctrl-C. It then prints one line per gate and, on failure, each entry with the bytes it is over by. Its base is the merge-base with `origin/main`, while CI's is main's tip. When main changed the same entry after the branch point, the two verdicts can differ, so merge main into the branch first. The command takes minutes, so neither the pre-push hook nor validate-fast runs it.
+
 ## Validation checklist
 
 Always:
@@ -311,7 +315,7 @@ When the change warrants it:
 
 5. Runtime behaviour of an example × render mode: `bun run verify-modes` (~90s; asserts rendered content).
 6. `ZeroConfig`, router types or any public config-shaped surface: `bun run audit-types --all` (fields with zero non-type references are typed-but-unimplemented).
-7. Runtime growth: `bun run check-bundle-budgets --mode=main` (gzipped main entry vs its ceiling in `scripts/size-budgets/`; lazy chunks excluded). A plain local run reports sizes and fails only on a missing ceiling; CI judges the PR's own growth.
+7. Runtime growth: `bun run check-bundle-budgets --mode=main` (gzipped main entry vs its ceiling in `scripts/size-budgets/`; lazy chunks excluded). A plain local run reports sizes and fails only on a missing ceiling; CI judges the PR's own growth; `bun run check-budgets-pr` runs that judgement locally (base: the merge-base, not main's tip).
 8. A published `package.json`: `bun run check-distribution` (`sideEffects` declared, source maps shipped — checked with `npm pack --dry-run`).
 9. Signals, mount, router or fs-router behaviour: `bun run test:e2e` (needs `bunx playwright install chromium`).
 10. Docs or an API docs reference: `bun scripts/check-doc-examples.ts` typechecks doc code blocks whose first line is `// @check` (opt-in).

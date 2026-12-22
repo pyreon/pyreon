@@ -124,6 +124,7 @@
     "check-bundle-budgets": "bun scripts/check-bundle-budgets.ts",
     "check-import-budgets": "bun scripts/check-import-budgets.ts",
     "check-route-budgets": "bun scripts/check-route-budgets.ts",
+    "check-budgets-pr": "bun scripts/check-budgets-pr.ts",
     "check-site-budgets": "bun scripts/check-site-budgets.ts",
     "check-bin-liveness": "bun scripts/check-bin-liveness.ts",
     "check-changeset-required": "bun scripts/check-changeset-required.ts",
