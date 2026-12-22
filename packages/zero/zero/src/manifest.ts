@@ -844,10 +844,11 @@ export default function NewPost() {
       kind: 'hook',
       signature: 'function useSubmission<T, TInput = unknown>(action: Action<T, TInput>): Submission<T>',
       summary:
-        'Reactive state of an action\'s submissions (`@pyreon/zero/actions`): `pending()`, `input()` (the FormData in flight — render it optimistically), `result()` (return value or `fail()` data), `status()`, `error()`, plus `submit(data, { revalidate })` and `reset()`. Every call for the same action shares one state on the client. After a no-JS form post the server-rendered result is hydrated, so the page shows it with and without JavaScript. On the server the state is per request.',
+        'Reactive state of an action\'s submissions (`@pyreon/zero/actions`): `pending()`, `input()` (the FormData in flight — render it optimistically), `result()` (return value or `fail()` data), `status()`, `error()`, plus `submit(data, { revalidate })`, `reset()` and `echo(name)` — the value posted for `name` in a FAILED no-JS submission, while the page re-renders (posted values stay on the server for that request; only the names read reach the page; files are never kept, 64 KiB cap). Pass the submission to `useForm({ echo })` and mark fields `register(name, { echo: true })`; a password or sensitive field is never echoed. Every call for the same action shares one state on the client. After a no-JS form post the server-rendered result is hydrated, so the page shows it with and without JavaScript. On the server the state is per request.',
       mistakes: [
         'Reading `sub.result()` outside a reactive scope and expecting updates — read it in JSX `{() => …}` or an effect',
         'Calling `submit()` during render — it throws on the server; call it from an event handler',
+        'Reading a secret with `sub.echo(name)` by hand — whatever it returns is rendered into the page; let `useForm({ echo })` read it, which never asks for a password or sensitive field',
       ],
       example: `const sub = useSubmission(action)
 <button disabled={sub.pending()}>Save</button>

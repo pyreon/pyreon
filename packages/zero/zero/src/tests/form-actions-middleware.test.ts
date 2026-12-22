@@ -91,7 +91,7 @@ describe('createFormActionMiddleware', () => {
     const { mw, render } = middleware('', vi.fn(async () => new Response('missing', { status: 404 })))
     const res = (await mw(ctx('http://h/p?x=1&_action=action_ok', { body: new FormData() }))) as Response
     expect(res.status).toBe(404)
-    expect(res.headers.get('Cache-Control')).toBe('no-store')
+    expect(res.headers.get('Cache-Control')).toBe('private, no-store')
     const getReq = render.mock.calls[0]![0] as Request
     expect(getReq.method).toBe('GET')
     expect(new URL(getReq.url).search).toBe('?x=1')

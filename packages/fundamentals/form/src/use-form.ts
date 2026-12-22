@@ -293,7 +293,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
   options: UseFormOptions<TValues>,
 ): FormState<TValues> {
   const opts = options as UseFormOptions<Record<string, unknown>>
-  const { initialValues: rawInitialValues, onSubmit, validators, schema: schemaInput, validateOn = 'blur', debounceMs, focusOnError = true, formatIssue } = opts
+  const { initialValues: rawInitialValues, onSubmit, validators, schema: schemaInput, validateOn = 'blur', debounceMs, focusOnError = true, formatIssue, echo: echoSource } = opts
 
   // Resolve initialValues — static object or reactive accessor
   const initialValues = typeof rawInitialValues === 'function'
@@ -1446,7 +1446,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
   ): FieldRegisterProps<TValues[K]>
   function register<K extends keyof TValues & string>(
     field: K,
-    fieldOpts?: { type?: 'checkbox' | 'number' | 'file' | 'password' | undefined; sensitive?: true },
+    fieldOpts?: { type?: 'checkbox' | 'number' | 'file' | 'password' | undefined; sensitive?: true; echo?: boolean | undefined },
   ): FieldRegisterProps<TValues[K]> | FieldRegisterCheckboxProps | FieldRegisterFileProps {
     // Guard BEFORE the cache: an undeclared field must throw the actionable
     // guidance (same contract as useField/setFieldValue), never the bare
@@ -1463,7 +1463,10 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     }
     // A password is always sensitive; `sensitive: true` marks any other secret.
     const sensitive = fieldOpts?.type === 'password' || fieldOpts?.sensitive === true
-    const cacheKey = `${field}:${fieldOpts?.type ?? 'text'}${sensitive ? ':s' : ''}`
+    // Echo: text-like, non-sensitive fields only — a secret is never echoed.
+    const echo =
+      !sensitive && fieldOpts?.echo === true && fieldOpts.type !== 'checkbox' && fieldOpts.type !== 'file'
+    const cacheKey = `${field}:${fieldOpts?.type ?? 'text'}${sensitive ? ':s' : echo ? ':e' : ''}`
     const cached = registerCache.get(cacheKey)
     if (cached) {
       return cached as
@@ -1574,6 +1577,19 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
       }
       registerCache.set(cacheKey, sensitiveProps as FieldRegisterSensitiveProps<unknown>)
       return sensitiveProps
+    }
+
+    if (echo && echoSource) {
+      // The value posted in a failed no-JS submission, read once when the
+      // binding is created — on the server and again on hydration, so both
+      // render the same value.
+      const posted = echoSource.echo(field)
+      if (posted !== undefined) {
+        if (fieldOpts?.type === 'number') {
+          const num = posted.trim() === '' ? Number.NaN : Number(posted)
+          fieldState.setValue((Number.isNaN(num) ? undefined : num) as TValues[K])
+        } else fieldState.setValue(posted as TValues[K])
+      }
     }
 
     const props: FieldRegisterProps<TValues[K]> = {

@@ -314,6 +314,20 @@ Mark a password with `&#123; type: 'password' &#125;`, or any other secret (an A
 <input {...form.register('apiKey', { sensitive: true })} />
 ```
 
+#### Keeping what was typed after a failed post
+
+With `@pyreon/zero`, a form post made without JavaScript re-renders the page when it fails. Pass the action's submission as `echo` and register each field whose posted value should come back with `&#123; echo: true &#125;`:
+
+```tsx
+const sub = useSubmission(action) // @pyreon/zero/actions
+const form = useForm({ initialValues: { email: '', password: '' }, echo: sub, onSubmit: () => {} })
+
+<input {...form.register('email', { echo: true })} />
+<input {...form.register('password', { type: 'password' })} /> {/* never echoed */}
+```
+
+Nothing is echoed without `echo: true`. A password or sensitive field cannot take it (a type error, and ignored at run time), and checkboxes and files are never echoed. Any object with `echo(name): string | undefined` works as the source.
+
 Pass `&#123; type: 'file' &#125;` to `register()` for a file input. A file input **cannot be value-controlled** — `<input type="file" value=…>` is a no-op the browser rejects for security — so the returned props bag omits `value` (and `checked`). Its `onInput` writes the input's `FileList` (`target.files`) to the field, so `field.value()` is `FileList | null`. Read `files?.[0]` for a single file:
 
 ```tsx

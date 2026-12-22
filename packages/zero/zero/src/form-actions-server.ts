@@ -32,7 +32,7 @@ import {
   runActionHandler,
 } from './actions-core'
 import type { ActionSnapshot } from './form'
-import { _setActionSnapshotReader, ACTION_QUERY_PARAM } from './form'
+import { _setActionSnapshotReader, ACTION_QUERY_PARAM, postedForEcho } from './form'
 import { warmRouteModules } from './server-islands-middleware'
 import { _linkVisitorRequest } from './visitor-request'
 
@@ -190,6 +190,13 @@ export function createFormActionMiddleware(opts: FormActionMiddlewareOptions): M
       outcome.kind === 'error'
         ? { id, status: 500, error: outcome.message }
         : { id, status: outcome.status, data: outcome.data }
+    // A failed post keeps its string fields for echo — on this request's
+    // snapshot only, read field by field by the re-render and never
+    // serialized whole (see `Submission.echo`).
+    if (snapshot.status >= 400) {
+      const posted = postedForEcho(payload.formData)
+      if (posted) snapshot.posted = posted
+    }
 
     if (!opts.render) {
       // No page renderer wired (a custom embedding): the action ran, so fall
@@ -222,8 +229,9 @@ export function createFormActionMiddleware(opts: FormActionMiddlewareOptions): M
     const added = page.headers.getSetCookie().filter((cookie) => !before.has(cookie))
     outHeaders.delete('set-cookie')
     for (const cookie of added) outHeaders.append('set-cookie', cookie)
-    // A result page is per-submission: never cache it anywhere.
-    outHeaders.set('Cache-Control', 'no-store')
+    // A result page is per-submission and per-visitor (it can show what this
+    // visitor typed): never stored, and never by a shared cache.
+    outHeaders.set('Cache-Control', 'private, no-store')
 
     return _withRequestCookies(
       new Response(page.body, {

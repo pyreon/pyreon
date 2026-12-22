@@ -87,7 +87,7 @@ describe('no-JS form post', () => {
       origin: 'http://localhost',
     }))
     expect(res.status).toBe(200)
-    expect(res.headers.get('cache-control')).toBe('no-store')
+    expect(res.headers.get('cache-control')).toBe('private, no-store')
     const html = await res.text()
     expect(created).toEqual(['hello'])
     expect(html).toContain('<p id="result">created:hello</p>')

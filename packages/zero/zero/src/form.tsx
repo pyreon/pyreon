@@ -51,6 +51,59 @@ export interface ActionSnapshot {
   status: number
   data?: unknown
   error?: string
+  /**
+   * The posted values that were READ through `Submission.echo(name)` while the
+   * page re-rendered — the only posted values that reach the HTML (the
+   * hydration template), so the browser hydrates the same field values the
+   * server rendered. Null-prototype record.
+   */
+  echo?: Record<string, string>
+  /**
+   * SERVER ONLY, never serialized: the posted string fields of a failed no-JS
+   * submission (files skipped, capped at {@link ECHO_LIMIT_BYTES}). Read field
+   * by field through `Submission.echo(name)`, which records each read into
+   * `echo`.
+   */
+  posted?: ReadonlyMap<string, string>
+}
+
+/**
+ * Cap on the posted values a failed no-JS submission keeps for echo, in
+ * UTF-16 code units of names plus values (≈ bytes for ASCII). A field that
+ * would cross it is not kept — and neither is any later field — so an
+ * oversized post never inflates the re-rendered page.
+ *
+ * @internal
+ */
+export const ECHO_LIMIT_BYTES = 64 * 1024
+
+/**
+ * The string fields of a posted form, for echo: files skipped, the first value
+ * per name, at most {@link ECHO_LIMIT_BYTES} in total.
+ *
+ * @internal
+ */
+export function postedForEcho(formData: FormData | null): ReadonlyMap<string, string> | undefined {
+  if (!formData) return undefined
+  const kept = new Map<string, string>()
+  let size = 0
+  for (const [name, value] of formData) {
+    if (typeof value !== 'string' || kept.has(name)) continue
+    size += name.length + value.length
+    if (size > ECHO_LIMIT_BYTES) break
+    kept.set(name, value)
+  }
+
+  return kept.size > 0 ? kept : undefined
+}
+
+/** What the hydration template carries: never `posted`, only the read `echo`. */
+function serializeSnapshot(snapshot: ActionSnapshot): string {
+  const out: ActionSnapshot = { id: snapshot.id, status: snapshot.status }
+  if (snapshot.data !== undefined) out.data = snapshot.data
+  if (snapshot.error !== undefined) out.error = snapshot.error
+  if (snapshot.echo !== undefined && Object.keys(snapshot.echo).length > 0) out.echo = snapshot.echo
+  return JSON.stringify(out)
 }
 
 // ─── Server seam ────────────────────────────────────────────────────────────
@@ -105,6 +158,20 @@ export interface Submission<T> {
   submit: (data: FormData | Record<string, string | Blob>, options?: SubmitOptions & { url?: string }) => Promise<void>
   /** Clear `result`, `status` and `error`. */
   reset: () => void
+  /**
+   * The value the user posted for field `name` in a FAILED submission made
+   * without JavaScript, while the page re-renders with the failure — so the
+   * form can show what was typed instead of an empty field. `undefined` in
+   * every other case (no failed no-JS post, a file field, a field over the
+   * size cap, after the next submission or `reset()`).
+   *
+   * Echo is opt-in per field: `useForm({ echo: submission })` reads it only
+   * for fields registered with `register(name, { echo: true })`, and NEVER for
+   * a password or sensitive field. Only the values read here reach the page's
+   * HTML. Reading a secret through it by hand puts that secret in the page —
+   * do not.
+   */
+  echo: (name: string) => string | undefined
 }
 
 interface SubmissionCell {
@@ -113,6 +180,8 @@ interface SubmissionCell {
   result: Signal<unknown>
   status: Signal<number | undefined>
   error: Signal<string | undefined>
+  /** The snapshot this cell started from — the source of `echo` until the next submission or reset. */
+  snapshot: ActionSnapshot | undefined
   /** Version counter: a slower, older submission must not clobber a newer one. */
   version: number
 }
@@ -153,8 +222,30 @@ function makeCell(snapshot: ActionSnapshot | undefined): SubmissionCell {
     result: signal<unknown>(snapshot?.data),
     status: signal<number | undefined>(snapshot?.status),
     error: signal<string | undefined>(snapshot?.error),
+    snapshot,
     version: 0,
   }
+}
+
+/**
+ * `echo(name)` of a cell. On the server it reads the posted value and RECORDS
+ * the read into the snapshot's `echo` (the per-request ledger the hydration
+ * template serializes); in the browser it reads the hydrated `echo`.
+ */
+function echoOf(id: string, cell: SubmissionCell, name: string): string | undefined {
+  const snapshot = cell.snapshot
+  if (!snapshot || snapshot.status < 400) return undefined
+  if (!isServer) {
+    // From the server's template still in the document — so a later client
+    // navigation back to the page (no template) starts empty again.
+    const echo = readHydratedSnapshot(id)?.echo
+    const value = echo !== null && typeof echo === 'object' && Object.hasOwn(echo, name) ? echo[name] : undefined
+    return typeof value === 'string' ? value : undefined
+  }
+  const value = snapshot.posted?.get(name)
+  if (value === undefined) return undefined
+  ;(snapshot.echo ??= Object.create(null) as Record<string, string>)[name] = value
+  return value
 }
 
 function cellFor(id: string): SubmissionCell {
@@ -281,6 +372,7 @@ function submissionFor<T, TInput>(
     }
     const formData = toFormData(data)
     const version = ++cell.version
+    cell.snapshot = undefined
     batch(() => {
       cell.pending.set(true)
       cell.input.set(formData)
@@ -350,12 +442,15 @@ function submissionFor<T, TInput>(
     submit: async (data, options) => {
       await run(data, options)
     },
-    reset: () =>
+    reset: () => {
+      cell.snapshot = undefined
       batch(() => {
         cell.result.set(undefined)
         cell.status.set(undefined)
         cell.error.set(undefined)
-      }),
+      })
+    },
+    echo: (name) => echoOf(id, cell, name),
   }
 
   return { submission, run }
@@ -455,12 +550,12 @@ export function Form<T, TInput = unknown>(props: FormProps<T, TInput>): VNodeChi
   return h(
     'form',
     formProps,
+    own.children,
     // The server's result, for hydration. An ATTRIBUTE, not an inline
     // script: attribute escaping is the renderer's job, so no raw-HTML
-    // sink; and a <template> is inert and never submitted.
-    hydrated
-      ? h('template', { 'data-zero-action-result': id, 'data-value': JSON.stringify(hydrated) })
-      : null,
-    own.children,
+    // sink; and a <template> is inert and never submitted. AFTER the
+    // children and built lazily, so it serializes every `echo(name)` the
+    // fields inside the form read while they rendered (and nothing else).
+    hydrated ? () => h('template', { 'data-zero-action-result': id, 'data-value': serializeSnapshot(hydrated) }) : null,
   )
 }

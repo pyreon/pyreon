@@ -599,6 +599,82 @@ test.describe("server functions (<Form> + route action)", () => {
     });
   });
 
+  /**
+   * Echo after a failed post — `examples/fixtures/ssr-showcase/src/routes/form-echo.tsx`.
+   * Without JavaScript the re-rendered page brings back what was typed in the
+   * echo-registered fields (input, textarea, select) and never the password —
+   * neither in the field nor anywhere in the HTML; the answer is private and
+   * uncached. With JavaScript the typed values simply stay.
+   */
+  test.describe("echo after a failed post (useForm({ echo }))", () => {
+    test.describe("without JavaScript", () => {
+      test.use({ javaScriptEnabled: false });
+
+      test("typed values come back, the password never does", async ({ page }) => {
+        await page.goto("/form-echo");
+        await page.getByTestId("email").fill("not-an-email");
+        await page.getByTestId("bio").fill('Hi <b>there</b> "quoted"');
+        await page.getByTestId("plan").selectOption("pro");
+        await page.getByTestId("password").fill("hunter2-e2e-secret");
+        const [resp] = await Promise.all([
+          page.waitForResponse((r) => r.request().method() === "POST"),
+          page.getByTestId("send").click(),
+        ]);
+        expect(resp.status()).toBe(422);
+        expect(resp.headers()["cache-control"]).toBe("private, no-store");
+        expect(await resp.text()).not.toContain("hunter2-e2e-secret");
+        await expect(page.getByTestId("email-error")).toHaveText("Enter an email address");
+        await expect(page.getByTestId("email")).toHaveValue("not-an-email");
+        await expect(page.getByTestId("bio")).toHaveValue('Hi <b>there</b> "quoted"');
+        await expect(page.getByTestId("plan")).toHaveValue("pro");
+        await expect(page.getByTestId("password")).toHaveValue("");
+
+        // Fix only the email; the bio and plan are still there.
+        await page.getByTestId("email").fill("ada@example.com");
+        await page.getByTestId("password").fill("long-enough-pw");
+        await page.getByTestId("send").click();
+        await expect(page.getByTestId("welcome")).toHaveText("ada@example.com");
+      });
+    });
+
+    test("with JavaScript: the typed values stay and the page hydrates cleanly", async ({ page }) => {
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      await page.goto("/form-echo");
+      await page.waitForLoadState("networkidle");
+      await page.getByTestId("email").fill("nope");
+      await page.getByTestId("password").fill("short");
+      await page.getByTestId("send").click();
+      await expect(page.getByTestId("email-error")).toHaveText("Enter an email address");
+      await expect(page.getByTestId("email")).toHaveValue("nope");
+      await expect(page.getByTestId("password")).toHaveValue("short");
+      expect(errors).toEqual([]);
+    });
+
+    test("a no-JS failure page hydrates with the echoed values (no mismatch)", async ({ browser }) => {
+      // Post without JavaScript, then load the same answer with JavaScript on:
+      // the hydrated fields keep the values the server rendered.
+      const ctx = await browser.newContext();
+      const page = await ctx.newPage();
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      await page.goto("/form-echo");
+      await page.waitForLoadState("networkidle");
+      await page.evaluate(() => {
+        const form = document.querySelector('[data-testid="echo-form"]') as HTMLFormElement;
+        // Submit natively (bypasses the enhanced handler): the full no-JS round trip.
+        (form.querySelector('[data-testid="email"]') as HTMLInputElement).value = "bad-email";
+        HTMLFormElement.prototype.submit.call(form);
+      });
+      await page.waitForURL(/form-echo/);
+      await page.waitForLoadState("networkidle");
+      await expect(page.getByTestId("email-error")).toHaveText("Enter an email address");
+      await expect(page.getByTestId("email")).toHaveValue("bad-email");
+      expect(errors).toEqual([]);
+      await ctx.close();
+    });
+  });
+
   test("a cross-origin form post is rejected before the handler runs", async ({
     request,
   }) => {

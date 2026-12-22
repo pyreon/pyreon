@@ -141,6 +141,22 @@ export interface FieldRegisterSensitiveProps<T> extends Omit<FieldRegisterProps<
 export interface RegisterOptions {
   /** `'number'` writes `valueAsNumber` (an empty / unparsable input stores `undefined`). */
   type?: 'number' | undefined
+  /**
+   * Show what the user posted in this field after a FAILED form post made
+   * without JavaScript (read from `useForm({ echo })`). Off by default: only a
+   * field registered with `echo: true` is ever echoed. Not available for
+   * password, sensitive, checkbox or file fields — a secret is never echoed.
+   */
+  echo?: boolean | undefined
+}
+
+/**
+ * Where `useForm({ echo })` reads posted values from — zero's
+ * `useSubmission(action)` is one. `echo(name)` answers the value posted for
+ * `name` in a failed no-JS submission, or `undefined`.
+ */
+export interface FormEchoSource {
+  echo: (name: string) => string | undefined
 }
 
 /**
@@ -148,7 +164,9 @@ export interface RegisterOptions {
  * (the props carry `type: 'password'`, so the element's type and the form's
  * knowledge cannot disagree) or `{ sensitive: true }` for any other secret.
  */
-export type SensitiveRegisterOptions = { type: 'password' } | { sensitive: true; type?: 'number' | undefined }
+export type SensitiveRegisterOptions =
+  | { type: 'password'; echo?: never }
+  | { sensitive: true; type?: 'number' | undefined; echo?: never }
 
 /** Props for a field's ERROR element (`errorProps(field)`) — spread onto the
  * element that displays the field's error message. Its `id` matches the
@@ -434,6 +452,14 @@ export interface UseFormOptions<TValues extends Record<string, unknown>> {
    * to translate: `formatIssue: (i) => (i.key ? t(i.key, i.params) : i.message)`.
    */
   formatIssue?: (issue: FieldIssue) => string
+  /**
+   * Restore what the user typed after a failed form post made WITHOUT
+   * JavaScript: pass the action's submission (`useSubmission(action)` from
+   * `@pyreon/zero/actions`). Only fields registered with
+   * `register(name, { echo: true })` take a posted value; password and
+   * sensitive fields never do, whatever is configured.
+   */
+  echo?: FormEchoSource | undefined
   /**
    * On a failed `handleSubmit`, move focus to the first errored+registered
    * field (accessible error recovery — react-hook-form's `shouldFocusError`,

@@ -275,6 +275,7 @@
   },
   "devDependencies": {
     "@pyreon/ansi": "workspace:*",
+    "@pyreon/form": "workspace:*",
     "@pyreon/manifest": "workspace:*",
     "@pyreon/test-utils": "workspace:^",
     "@pyreon/tsconfig": "workspace:*",

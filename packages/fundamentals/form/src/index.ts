@@ -20,6 +20,7 @@ export type {
   FieldRegisterFileProps,
   FieldRegisterProps,
   FieldRegisterSensitiveProps,
+  FormEchoSource,
   FieldState,
   FieldValue,
   FormState,
