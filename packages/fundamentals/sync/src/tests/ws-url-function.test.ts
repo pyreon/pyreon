@@ -16,19 +16,24 @@ class ManualWS {
   onmessage: ((event: { data: unknown }) => void) | null = null
   onclose: ((event: { code: number }) => void) | null = null
   onerror: (() => void) | null = null
+
   constructor(readonly url: string) {
     if (!/^wss?:/.test(url)) throw new SyntaxError(`invalid URL: ${url}`)
     ManualWS.opened.push(this)
   }
+
   send(): void {}
+
   close(): void {
     this.readyState = 3
   }
+
   /** The server accepts the connection. */
   accept(): void {
     this.readyState = 1
     this.onopen?.()
   }
+
   /** The connection ends. */
   drop(code = 1006): void {
     this.readyState = 3

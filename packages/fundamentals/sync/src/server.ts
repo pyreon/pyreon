@@ -186,7 +186,7 @@ interface Room {
 const MIB = 1024 * 1024
 
 /** How long a socket the relay turned away may take to finish the closing handshake. */
-const REFUSED_GRACE_MS = 5000
+const REFUSED_GRACE_MS = process.versions.bun === undefined ? 5000 : 1000
 /** How much such a socket may still send: a frame it had begun, and its own close frame. */
 const REFUSED_MAX_BYTES = MIB
 /** The longest delay a timer can hold; a longer one fires at once. */
@@ -221,6 +221,7 @@ function awarenessClientIds(payload: Uint8Array): number[] {
     pos += stateBytes
     if (pos > payload.length) throw new Error('[Pyreon] sync server: truncated awareness update')
   }
+
   return ids
 }
 
@@ -456,6 +457,7 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
       rooms.set(name, room)
       r = room
     }
+
     return r
   }
 
@@ -506,8 +508,10 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
   // Turn a socket away. It is read again, but only for the closing handshake:
   // whatever else it sends has no room to go to. So not for long, and not much,
   // counted as it arrives, because `ws` keeps a frame until it is complete.
-  // Past that the socket is no longer read. The client has the close code. (Bun
-  // reports no `data` here: it ends a closed socket at once by itself.)
+  // Past that the socket is no longer read. The client has the close code. Bun
+  // reports no `data` here, so there only `maxPayload` and the timer limit it,
+  // and the timer is shorter. (Pausing at once is no way out: the client's
+  // answer would not be read, and every refused client would wait for the timer.)
   const refuse = (socket: WsSocket, req: IncomingMessage, code: number, reason: string): void => {
     socket.close(code, reason)
     let received = 0
@@ -629,6 +633,7 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
             )
           }
         }
+
         return
       }
 
@@ -651,6 +656,7 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
                   `[Pyreon] sync relay: dropped an awareness update for clientId ${id}, which belongs to another connection.`,
                 )
               }
+
               return
             }
           }
@@ -664,6 +670,7 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
             console.warn('[Pyreon] sync relay: dropped a malformed awareness frame:', err)
           }
         }
+
         return
       }
 
@@ -676,6 +683,7 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
             `[Pyreon] sync relay: dropped document updates from a read-only client in room "${room}" (authorize returned 'read').`,
           )
         }
+
         return
       }
 
@@ -688,6 +696,7 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
         if (IS_DEV) {
           console.warn('[Pyreon] sync relay: dropped a malformed update from a client:', err)
         }
+
         return
       }
       const frame = encodeSyncMessage(MSG_UPDATE, payload)
@@ -741,6 +750,7 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
         // has to see it, in production too.
         console.error('[Pyreon] sync relay: `authorize` failed, so the connection was closed with 1013 and the client tries again:', err)
         refuse(socket, req, 1013, 'authorization unavailable')
+
         return
       }
     }

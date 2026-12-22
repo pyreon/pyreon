@@ -21,6 +21,7 @@ interface Presence {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
 const names = (peers: ReadonlyArray<{ state: Presence }>): string[] =>
   peers.map((p) => p.state.name).sort()
 
@@ -32,6 +33,7 @@ async function openRaw(url: string, opts?: { autoPong?: boolean }): Promise<WsCl
     sock.once('open', () => res())
     sock.once('error', (e) => rej(e))
   })
+
   return sock
 }
 
@@ -46,11 +48,13 @@ function trackClose(sock: WsClient): { wait: (what: string) => Promise<number> }
   sock.once('close', (c) => {
     code = c
   })
+
   return {
     async wait(what) {
       await waitFor(what, () => code !== null, {
         describe: () => `readyState=${sock.readyState} code=${String(code)}`,
       })
+
       return code as unknown as number
     },
   }
@@ -68,6 +72,7 @@ function settle(p: Promise<unknown>): { state: 'pending' | 'resolved' | 'rejecte
       out.error = err
     },
   )
+
   return out
 }
 

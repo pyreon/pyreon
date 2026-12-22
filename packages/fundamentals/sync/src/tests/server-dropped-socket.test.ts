@@ -15,6 +15,7 @@ vi.mock('yjs', async (original) => {
 })
 
 let server: SyncServer | undefined
+
 afterEach(async () => {
   vi.restoreAllMocks()
   await server?.close()

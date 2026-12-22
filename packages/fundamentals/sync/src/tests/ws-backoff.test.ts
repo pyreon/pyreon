@@ -15,20 +15,26 @@ class ManualWS {
   onmessage: ((event: { data: unknown }) => void) | null = null
   onclose: ((event: { code: number }) => void) | null = null
   onerror: (() => void) | null = null
+
   constructor() {
     ManualWS.opened.push(this)
   }
+
   send(): void {}
+
   close(): void {
     this.readyState = 3
   }
+
   open(): void {
     this.readyState = 1
     this.onopen?.()
   }
+
   sync(): void {
     this.onmessage?.({ data: encodeSyncMessage(MSG_UPDATE, Y.encodeStateAsUpdate(new Y.Doc())) })
   }
+
   end(code: number): void {
     this.readyState = 3
     this.onclose?.({ code })
@@ -39,6 +45,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   ManualWS.opened = []
 })
+
 afterEach(() => {
   vi.useRealTimers()
 })

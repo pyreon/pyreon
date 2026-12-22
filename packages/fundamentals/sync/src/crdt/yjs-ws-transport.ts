@@ -177,6 +177,7 @@ export function connectViaWebSocket(
           cb()
         }
       })
+
       return unsub
     },
   }

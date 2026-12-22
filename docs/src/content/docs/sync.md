@@ -524,7 +524,7 @@ The handle (`SyncServer`) is `{ port; rooms; close() }`. The options:
 | `maxRooms` | unlimited | a connection that would open a room past it is closed with `1013` |
 | `heartbeatIntervalMs` | `30_000` | how often a silent client is checked; `0` turns it off |
 
-Set `maxPayload` above your largest document, because a client that joins a room which lacks its document sends the whole document in one frame. In a public room keep it as low as that allows: it is what one frame of one client can make the relay hold.
+Set `maxPayload` above your largest document, because a client that joins a room which lacks its document sends the whole document in one frame. In a public room keep it as low as that allows: it is what one frame of one client can make the relay hold, on Bun also a client that `authorize` refused, for about a second.
 
 The room id is parsed from the URL path (`wss://host/<room>`) and the token from the `?token=` query param. The relay also brokers **awareness** statefully — it tracks per-room presence so a new client sees existing peers instantly and a crashed client's states are purged on socket close. It is robust against malformed frames: a garbage update from one client is dropped rather than crashing the room. Each connection is handled on its own: a request target that is no URL closes that socket with `1008`, an unexpected error closes it with `1011` and is logged, and every other client stays connected.
 
