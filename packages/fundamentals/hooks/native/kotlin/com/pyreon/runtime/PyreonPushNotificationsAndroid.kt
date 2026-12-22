@@ -4,11 +4,12 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.os.Build
+import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 
 /**
  * The Android delivery edge for `usePush` — kept in its OWN file for the same
@@ -34,9 +35,10 @@ import androidx.compose.ui.platform.LocalContext
  * so the UI re-renders. An app that adds FCM forwards `onMessageReceived`
  * into the same container via `start(register)` — the first `start` of
  * either kind wins — or simply re-broadcasts [PYREON_PUSH_ACTION] internally.
- * The receiver is registered NOT_EXPORTED (API 33+): only the app itself
- * (which includes its instrumentation, same UID) can deliver — an arbitrary
- * external app cannot inject notifications.
+ * The receiver is NOT_EXPORTED on every API level: only the app itself (which
+ * includes its instrumentation, same UID) delivers to it. `ContextCompat` passes
+ * the flag from API 33 on, and below that requires the app's own signature
+ * permission, which androidx.core declares in every app's merged manifest.
  *
  * Extras contract: `title` + `body` map to the notification's fields; every
  * OTHER String extra lands in `data` (mirrors the FCM data-message shape).
@@ -77,15 +79,10 @@ public fun rememberPyreonPushNotifications(): PyreonPushNotifications {
             }
         val filter = IntentFilter(PYREON_PUSH_ACTION)
         try {
-            if (Build.VERSION.SDK_INT >= 33) {
-                context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                @Suppress("UnspecifiedRegisterReceiverFlag")
-                context.registerReceiver(receiver, filter)
-            }
-        } catch (_: Exception) {
-            // Registration failure degrades to an inert container rather than
-            // taking the screen down — the pure transitions stay drivable.
+            ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        } catch (e: Exception) {
+            // The screen stays up without push, and the log says why nothing arrives.
+            Log.w("PyreonPush", "[Pyreon] usePush: registering for push broadcasts failed, so no notification will arrive: $e")
         }
         onDispose {
             // unregister throws IllegalArgumentException if registration
