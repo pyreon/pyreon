@@ -118,7 +118,7 @@ describe('createI18n({ locale: source }) follows the source', () => {
 
   it('a read-only source refuses set with a [Pyreon] error that says what to do', () => {
     const i18n = createI18n({ locale: { locale: () => 'en' }, messages })
-    expect(() => i18n.locale.set('de')).toThrow(/\[Pyreon\] i18n: this instance follows a read-only locale source/)
+    expect(() => i18n.locale.set('de')).toThrow(/^\[Pyreon\] i18n.locale.set\("de"\): the locale source is read-only/)
   })
 
   it("d() formats in the source's zone; an explicit timeZone wins; the instance exposes the zone", () => {
