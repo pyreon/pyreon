@@ -24,6 +24,7 @@ type RedirectCode = 301 | 302 | 303 | 307 | 308
 
 const CODES: RedirectCode[] = [301, 302, 303, 307, 308]
 const SECRET = 'a-secret-of-at-least-thirty-two-characters'
+const TOKEN = 'a-preview-token-of-thirty-two-characters'
 const ACTION = 'action_save'
 
 interface Source {
@@ -109,15 +110,15 @@ const SOURCES: Source[] = [
   },
   {
     name: 'the preview handler, on',
-    middleware: [createPreviewHandler({ secret: SECRET, token: 'preview-token' })],
-    path: '/api/preview?token=preview-token&redirect=/next',
+    middleware: [createPreviewHandler({ secret: SECRET, token: TOKEN })],
+    path: `/api/preview?token=${TOKEN}&redirect=/next`,
     to: '/next',
     get: 307,
     runs: false,
   },
   {
     name: 'the preview handler, off',
-    middleware: [createPreviewHandler({ secret: SECRET, token: 'preview-token' })],
+    middleware: [createPreviewHandler({ secret: SECRET, token: TOKEN })],
     path: '/api/preview/exit?redirect=/next',
     to: '/next',
     get: 307,
