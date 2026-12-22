@@ -398,8 +398,8 @@ function plainPass(
     const frame = trackStack[trackStack.length - 1]
     if (!frame || !hoistable(frame, name)) return
     const unconditional = condDepth === 0 && awaitSeen === 0 && exitSeen === 0
-    const into = path === undefined ? (unconditional ? frame.unconditional : frame.conditional) : unconditional ? frame.unconditionalPaths : frame.conditionalPaths
-    into.add(path ?? name)
+    if (unconditional) (path === undefined ? frame.unconditional : frame.unconditionalPaths).add(path ?? name)
+    else (path === undefined ? frame.conditional : frame.conditionalPaths).add(path ?? name)
   }
 
   /**
@@ -2008,7 +2008,9 @@ function plainPass(
     if (rb?.kind === 'state' || (assign && rb?.kind === 'derived')) {
       warn(
         target.start,
-        `mutating a property of plain state \`${root.name}\` does not notify subscribers — replace the value instead${assign ? `: \`${root.name} = { …${root.name}, key: v }\`, or declare it with a literal object/array initializer to get DEEP state` : ''}.`,
+        assign
+          ? `mutating a property of plain state \`${root.name}\` does not notify subscribers — replace the value instead: \`${root.name} = { …${root.name}, key: v }\`, or declare it with a literal object/array initializer to get DEEP state.`
+          : `mutating a property of plain state \`${root.name}\` does not notify subscribers — replace the value instead.`,
       )
     } else if (rb?.kind === 'imported-state') {
       // The cross-module registry carries only NAMES — whether the owning
@@ -2016,7 +2018,9 @@ function plainPass(
       // so the guidance is conditional, never a false certainty.
       warn(
         target.start,
-        `mutating a property of imported state \`${root.name}\` notifies only if the owning module declared it DEEP (a literal object/array initializer)${assign ? '. For shallow state, export a setter from the owning module' : ''}.`,
+        assign
+          ? `mutating a property of imported state \`${root.name}\` notifies only if the owning module declared it DEEP (a literal object/array initializer). For shallow state, export a setter from the owning module.`
+          : `mutating a property of imported state \`${root.name}\` notifies only if the owning module declared it DEEP (a literal object/array initializer).`,
       )
     }
     walkExpr(target, true) // rewrites the root read: `obj().k = v`
