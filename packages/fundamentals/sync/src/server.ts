@@ -180,7 +180,7 @@ interface Room {
 const MIB = 1024 * 1024
 
 /** How long a socket the relay turned away may take to finish the closing handshake. */
-const REFUSED_GRACE_MS = 5000
+const REFUSED_GRACE_MS = process.versions.bun === undefined ? 5000 : 1000
 /** How much such a socket may still send: a frame it had begun, and its own close frame. */
 const REFUSED_MAX_BYTES = MIB
 /** The longest delay a timer can hold; a longer one fires at once. */
@@ -516,8 +516,10 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
   // Turn a socket away. It is read again, but only for the closing handshake:
   // whatever else it sends has no room to go to. So not for long, and not much,
   // counted as it arrives, because `ws` keeps a frame until it is complete.
-  // Past that the socket is no longer read. The client has the close code. (Bun
-  // reports no `data` here: it ends a closed socket at once by itself.)
+  // Past that the socket is no longer read. The client has the close code. Bun
+  // reports no `data` here, so there only `maxPayload` and the timer limit it,
+  // and the timer is shorter. (Pausing at once is no way out: the client's
+  // answer would not be read, and every refused client would wait for the timer.)
   const refuse = (socket: WsSocket, req: IncomingMessage, code: number, reason: string): void => {
     socket.close(code, reason)
     let received = 0
