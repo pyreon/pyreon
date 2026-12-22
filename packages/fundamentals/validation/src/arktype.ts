@@ -7,8 +7,7 @@ import type {
 } from './types'
 import type { StandardTypedV1 } from '@standard-schema/spec'
 import type { InferSchema } from './schema'
-import { toFieldIssues } from './issues'
-import { emptyErrors, formLevelError, issuesToRecord } from './utils'
+import { emptyErrors, formLevelError, issuesToRecord, libraryIssues } from './utils'
 
 /**
  * Minimal ArkType-compatible interfaces so we don't require arktype as a hard dep.
@@ -47,8 +46,7 @@ function isArkErrors(result: unknown): result is ArkErrors {
 }
 
 function arkIssuesToGeneric(errors: ArkErrors): FieldIssue[] {
-  // The one flattener: keeps `code` (and any `key` / primitive `params`) the library set.
-  return toFieldIssues(arkErrorList(errors))
+  return libraryIssues(arkErrorList(errors))
 }
 
 /**
