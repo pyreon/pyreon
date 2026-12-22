@@ -93,7 +93,15 @@ function attempt(name: string, args: unknown[], fn: () => unknown): void {
 }
 
 const ENTRIES = [['core', core], ['reactive', reactive]] as const
-const ITERATIONS = 1500
+
+/**
+ * Under coverage (`PYREON_COVERAGE_RUN`, set by `scripts/check-coverage.ts`) each loop runs its first 150 iterations,
+ * same seeds. V8 coverage slows these loops several times over, and on `Coverage (Full)`'s four packages at once the
+ * factory loop took 8 to 16 s and once 74 s of its 20 s timeout. The sample plus the pinned calls below cover exactly
+ * the statements, branches and functions the full loops do (measured: identical covered counts), and the full 1500
+ * iterations gate in the Test job on every pull request.
+ */
+const ITERATIONS = process.env.PYREON_COVERAGE_RUN === '1' ? 150 : 1500
 
 beforeEach(() => {
   failures = []
@@ -107,6 +115,19 @@ afterEach(() => {
 })
 
 describe.each(ENTRIES)('fuzz: only strings, fallbacks or [Pyreon] errors (%s)', (_name, f) => {
+  // Paths the seeded loops first reach late (iterations 157 to 858), pinned so every run reaches them.
+  it('pinned calls the random sequence reaches only late', () => {
+    // a raw Intl error inside a formatter builder is rewrapped as a [Pyreon] error
+    attempt('formatBytes', [1.5, 'minimumFractionDigits: Symbol'], () => f.formatBytes(1.5, { minimumFractionDigits: Symbol('s') } as never))
+    // a locale Intl rejects falls back to the default when the month names are built
+    attempt('parseDate', ['25:00', 'en_US'], () => f.parseDate('25:00', { locale: 'en_US' }))
+    // a valid zone does not hide the formatter's own error behind the zone fallback
+    attempt('dateFormatter()', ['minute: short', 'UTC'], () => f.dateFormatter({ minute: 'short', timeZone: 'UTC' } as never)('2026-11-18T14:30:00Z'))
+    // fractionalDigits keeps the native duration formatter instead of the composed text
+    attempt('durationFormatter()', [0.5, 'fractionalDigits: 1'], () => f.durationFormatter({ fractionalDigits: 1 })(0.5))
+    expect(failures).toEqual([])
+  })
+
   it('one-off formatters', () => {
     const z = new Fuzzer(mulberry32(1234))
     for (let i = 0; i < ITERATIONS; i++) {

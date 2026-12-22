@@ -186,13 +186,23 @@ const INPUTS: unknown[] = [
   Object.create(null), Symbol.for('x'),
 ]
 
+/**
+ * Under coverage (`PYREON_COVERAGE_RUN`, set by `scripts/check-coverage.ts`) the
+ * differential runs its first 1,000 cases, same seed. V8 coverage slows it several
+ * times over, and on `Coverage (Full)`'s four packages at once it took up to 11.9 s
+ * of its 20 s timeout. The sample covers exactly the statements, branches and
+ * functions the full run does (measured: identical covered counts), and the full
+ * 10,000 cases gate in the Test job on every pull request.
+ */
+const CASES = process.env.PYREON_COVERAGE_RUN === '1' ? 1_000 : 10_000
+
 describe('pure-seam differential — fast seam ≡ general seam (public API)', () => {
-  it('10,000 cases: random schema × input SEQUENCES, parse/is/~standard interleaved', () => {
+  it(`${CASES.toLocaleString('en-US')} cases: random schema × input SEQUENCES, parse/is/~standard interleaved`, () => {
     const r = rng(0x5eab5eed)
     const pick = <T,>(xs: T[]): T => xs[Math.floor(r() * xs.length)]!
     let seamCovered = 0
 
-    for (let n = 0; n < 10_000; n++) {
+    for (let n = 0; n < CASES; n++) {
       const { make, label } = schemaGrammar(r)
       const fast = make()
       const ref = forceGeneralSeam(make())
@@ -233,8 +243,8 @@ describe('pure-seam differential — fast seam ≡ general seam (public API)', (
     }
     // The fuzz is only load-bearing if the fast seam is actually exercised —
     // the grammar is built from fast-eligible shapes, so expect a high floor.
-    expect(seamCovered).toBeGreaterThan(9_000)
-    // The shared sentinel survived 10k cases un-mutated (frozen would have
+    expect(seamCovered).toBeGreaterThan(CASES * 0.9)
+    // The shared sentinel survived every case un-mutated (frozen would have
     // thrown loudly on a write; this locks the read-only contract end-to-end).
     expect(EMPTY_PATH.length).toBe(0)
   })
