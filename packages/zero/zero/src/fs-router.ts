@@ -1709,9 +1709,56 @@ export function warnIsrAuthRisk(offenders: IsrAuthRiskEntry[]): void {
         + `such responses, making the route effectively uncached SSR. A read in a LOADER makes `
         + `the page per-visitor, never cached under any cacheKey: gate in route middleware `
         + `(it runs in front of the cache) and keep the loader to params/query, or declare `
-        + `export const renderMode = 'ssr'. A read in middleware or a guard: requests that `
-        + `carry credentials are not cached under the default key; if the page itself is the `
-        + `same for every visitor, a cacheKey FUNCTION lifts that refusal.`,
+        + `export const renderMode = 'ssr'. A read in middleware: requests that carry `
+        + `credentials are not cached under the default key; if the page itself is the same `
+        + `for every visitor, a cacheKey FUNCTION lifts that refusal. A page behind a guard is `
+        + `never cached, under any cacheKey.`,
+    )
+  }
+}
+
+/**
+ * The URL patterns of `'isr'` pages that declare `revalidate` and have a
+ * `guard`, each in the page's own file or in a layout above it. The guard
+ * wins: such a page is rendered for every request (`routeRevalidate` in
+ * `entry-server.ts`). `revalidate = 0` asks for just that, so it is not listed.
+ */
+export function detectGuardedRevalidate(
+  routes: FileRoute[],
+  appMode: RenderMode,
+  rules?: import('./route-modes').RouteRules,
+): string[] {
+  const resolve = createFileRouteModeResolver(routes, appMode, rules)
+  const layouts = new Map(routes.filter((r) => r.isLayout).map((r) => [r.dirPath, r.exports]))
+  const guarded: string[] = []
+  for (const r of routes) {
+    if (r.isLayout || r.isError || r.isLoading || r.isNotFound) continue
+    const chain = [r.exports]
+    for (let dir = r.dirPath; ; dir = dir.slice(0, Math.max(dir.lastIndexOf('/'), 0))) {
+      chain.push(layouts.get(dir))
+      if (dir === '') break
+    }
+    // The deepest declaration is the one that applies, as at runtime.
+    const revalidate = chain.find((exp) => exp?.revalidateLiteral !== undefined)?.revalidateLiteral
+    if (revalidate === undefined || revalidate === '0' || !chain.some((exp) => exp?.hasGuard)) continue
+    if (resolve(r).mode === 'isr') guarded.push(r.urlPath)
+  }
+
+  return guarded
+}
+
+// Once per route pattern per process, like `_warnedIsrAuth`.
+const _warnedGuarded = new Set<string>()
+
+/** Emit the {@link detectGuardedRevalidate} warning (once per route pattern per process). */
+export function warnGuardedRevalidate(patterns: string[]): void {
+  for (const pattern of patterns) {
+    if (_warnedGuarded.has(pattern)) continue
+    _warnedGuarded.add(pattern)
+    // oxlint-disable-next-line no-console
+    console.warn(
+      `[Pyreon] Route "${pattern}" has a \`guard\` and declares \`revalidate\`: it is rendered for every request. `
+        + `To keep it cached, check access in a page or layout \`middleware\`, which runs in front of the cache.`,
     )
   }
 }

@@ -70,7 +70,9 @@ import {
 import {
 	generateMiddlewareModule,
 	applyModeInference,
+	detectGuardedRevalidate,
 	detectIsrAuthRisk,
+	warnGuardedRevalidate,
 	warnIsrAuthRisk,
 	generateRouteModuleFromRoutes,
 	resolveAutoModeSync,
@@ -374,6 +376,8 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			if (typeof config.isr?.cacheKey !== "function") {
 				warnIsrAuthRisk(detectIsrAuthRisk(routes, config.mode ?? "ssr", config.routeRules));
 			}
+			// A guard wins over `revalidate`, under any cacheKey.
+			warnGuardedRevalidate(detectGuardedRevalidate(routes, config.mode ?? "ssr", config.routeRules));
 			// SSG mode: lazy() route splitting by default (parity with
 			// SSR/SPA). Opt-out via `ssg.splitChunks: false` for tiny
 			// sites that prefer single-chunk + instant navigation.

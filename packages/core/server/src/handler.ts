@@ -33,6 +33,7 @@ import {
   isNotFoundError,
   preloadRoute,
   safeRedirectLocation,
+  type ResolvedRoute,
   type RouteRecord,
   RouterProvider,
   serializeLoaderData,
@@ -41,6 +42,7 @@ import { createStreamHead } from '@pyreon/head/ssr'
 import { type RenderToStreamOptions, renderToStream, runWithRequestContext } from '@pyreon/runtime-server'
 import {
   _holdResponseBody,
+  _markPerVisitor,
   _onRequestCaughtError,
   _renderPosition,
   _requestReportedError,
@@ -67,6 +69,7 @@ import {
 import type { Middleware, MiddlewareContext, ServerErrorHandler } from './middleware'
 import { _callOnError as callOnError, _createMiddlewareFront, _setCacheFront } from './cache-front'
 import { provideRequestLocals } from './locals'
+import { hasRouteGate } from './route-gate'
 import { createTransferWriter, routeChainApproved } from './transfer-script'
 import { _withRequestCookies } from './request-cookies'
 import { recordResponseError, withResponseHooks } from './response-hooks'
@@ -438,6 +441,9 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
             isNotFound?: boolean
             meta?: Readonly<Record<string, unknown>>
           }
+          // As in `renderPage`: a page behind a guard is for this request only.
+          const atPath = (router as unknown as { _routeAtPath: () => ResolvedRoute })._routeAtPath()
+          if (atPath.matched.some(hasRouteGate)) _markPerVisitor()
           const streamStatus = streamResolved?.isNotFound === true ? 404 : 200
 
           return renderStreamResponse(

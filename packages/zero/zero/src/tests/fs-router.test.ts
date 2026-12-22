@@ -8,6 +8,7 @@ import { matchPattern } from '../entry-server'
 import {
   applyModeInference, inferRouteMode, resolveAutoAppMode, resolveAutoModeSync,
   collectFileRouteModes,
+  detectGuardedRevalidate,
   detectIsrAuthRisk,
   detectRouteExports,
   filePathToUrlPath,
@@ -15,6 +16,7 @@ import {
   generateRouteModule,
   generateRouteModuleFromRoutes,
   parseFileRoutes,
+  warnGuardedRevalidate,
   warnIsrAuthRisk,
 } from '../fs-router'
 import { ROUTE_GATE_TAG, routeGateId } from '../route-gate'
@@ -1349,9 +1351,54 @@ describe('ISR auth-read build warning (Tier-2 G3)', () => {
       expect(hits).toHaveLength(1)
       expect(hits[0]).toContain('cacheKey')
       expect(hits[0]).toContain("renderMode = 'ssr'")
+      expect(hits[0]).toContain('A page behind a guard is never cached, under any cacheKey.')
     } finally {
       warn.mockRestore()
     }
+  })
+
+  describe('detectGuardedRevalidate', () => {
+    const every = (literal: string) => ({ revalidateLiteral: literal })
+    const guard = { hasGuard: true }
+    const layout = (filePath: string, urlPath: string, dirPath: string, exports: object) => mkRoute(filePath, urlPath, dirPath, exports, { isLayout: true })
+
+    it('lists an isr page with a guard and a revalidate, its own or from a layout above', () => {
+      const routes = [
+        layout('_layout.tsx', '/', '', every('60')),
+        layout('admin/_layout.tsx', '/admin', 'admin', guard),
+        mkRoute('team.tsx', '/team', '', { ...guard, ...every('30') }),
+        mkRoute('forever.tsx', '/forever', '', { ...guard, ...every('false') }),
+        mkRoute('inherits.tsx', '/inherits', '', guard),
+        mkRoute('admin/users/[id].tsx', '/admin/users/:id', 'admin/users', {}),
+        mkRoute('blog.tsx', '/blog', '', {}),
+      ]
+      expect(detectGuardedRevalidate(routes, 'isr')).toEqual(['/team', '/forever', '/inherits', '/admin/users/:id'])
+      expect(detectGuardedRevalidate(routes, 'ssr')).toEqual([])
+      expect(detectGuardedRevalidate(routes, 'ssr', { '/team': { renderMode: 'isr' } })).toEqual(['/team'])
+    })
+
+    it('does not list a guard without a revalidate, nor `revalidate = 0`', () => {
+      const routes = [
+        layout('_layout.tsx', '/', '', every('60')),
+        mkRoute('zero.tsx', '/zero', '', { ...guard, ...every('0') }),
+      ]
+      expect(detectGuardedRevalidate(routes, 'isr')).toEqual([])
+      expect(detectGuardedRevalidate([mkRoute('plain.tsx', '/plain', '', guard)], 'isr')).toEqual([])
+    })
+
+    it('warnGuardedRevalidate warns once per route pattern', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        warnGuardedRevalidate(['/guarded-probe', '/guarded-probe/:id'])
+        warnGuardedRevalidate(['/guarded-probe'])
+        expect(warn.mock.calls.map((c) => String(c[0]))).toEqual([
+          '[Pyreon] Route "/guarded-probe" has a `guard` and declares `revalidate`: it is rendered for every request. To keep it cached, check access in a page or layout `middleware`, which runs in front of the cache.',
+          expect.stringContaining('Route "/guarded-probe/:id" has a `guard`'),
+        ])
+      } finally {
+        warn.mockRestore()
+      }
+    })
   })
 })
 

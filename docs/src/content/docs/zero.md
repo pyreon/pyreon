@@ -520,7 +520,9 @@ The default cache key is `url.pathname + url.search` — query strings affect th
 
 **A page that reads the visitor is never cached, under any key.** A render that read the request (a loader's `ctx.request`, `currentRequest()`, `useCookie`, the session) or received visitor data through `ctx.locals` is per-visitor: ISR never stores it, so it is never served from the cache. A `cacheKey` function does not change that: the framework cannot know the key covers everything the render read, and `cacheKey: (req) => new URL(req.url).pathname` (the way to strip analytics parameters) would otherwise store one visitor's page for everyone. Per-user ISR entries are not supported. A personalised page is rendered for each request: serve it with `mode: 'ssr'`, or keep the page the same for everyone (gate in route middleware, which runs in front of the cache) and personalise a [server island](#server-islands).
 
-A `cacheKey` function takes ownership of keying, and the request-credential refusal is skipped for it: a credentialed request to a page that reads nothing of the visitor is cached too.
+**A page behind a route guard is rendered for every request.** That holds for a `guard` export on the page or on a layout above it, and for `beforeEnter` or `middleware` on a route record, under any `cacheKey` and whatever `revalidate` says. No cache stores or shares the page. To keep it cached, check access in the `middleware` export of the page or layout, which runs in front of the cache.
+
+A `cacheKey` function takes ownership of keying, and the request-credential refusal is skipped for it: a credentialed request to a page that has no guard and reads nothing of the visitor is cached too.
 
 Credentialed visitors of a page that is the same for everyone still get the cached copy on a HIT; only their own renders are not stored. A `public` header lifts the refusal only for a handler you wrap yourself with no cache front (its headers are the page's): under `createServer` the page has no header API of its own, and a header from middleware never counts.
 
