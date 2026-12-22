@@ -158,7 +158,10 @@ cross-device sync, point a doc at a relay over WebSocket:
 import { connectViaWebSocket, createYjsDoc } from '@pyreon/sync/yjs'
 
 const doc = createYjsDoc()
-// token goes in the query string — browser WebSockets can't set headers.
+// The token goes in the query string: browser WebSockets can't set headers. URLs
+// are commonly written to access logs, so never send your session token here.
+// Issue one that opens this room only and that your server can revoke, valid for
+// as long as the client may reconnect (every attempt uses this same URL).
 const transport = connectViaWebSocket(doc, 'wss://sync.example.com/my-room?token=abc')
 // reconnects with exponential backoff by default; a 4401 (authz) close is terminal.
 
@@ -197,9 +200,11 @@ const relay = await createSyncServer({
 
 `authorize` may also return `'read'` for a **read-only** client: it receives the
 document, live updates and presence, and may publish its own presence, but every
-document update it sends is dropped at the relay. Frames a client sends while an
-async `authorize` is still pending are buffered and replayed once it resolves
-(discarded on reject). `whenSynced()` **rejects** on a 4401 refusal or after
+document update it sends is dropped at the relay. The relay reads nothing from a
+client until `authorize` has answered; what the client sends meanwhile waits on
+the network, in order. A hook that throws refuses, as `false` does. One that does
+not answer within `authorizeTimeoutMs` is logged and closed with 1013, and the
+client tries again. `whenSynced()` **rejects** on a 4401 refusal or after
 `disconnect()`, so an awaiter never hangs on a transport that cannot sync.
 
 Operational limits (all optional):
@@ -209,14 +214,26 @@ await createSyncServer({
   port: 8787,
   authorize,
   heartbeatIntervalMs: 30_000, // default; ping each socket, terminate half-open ones. 0 = off
+  authorizeTimeoutMs: 10_000,  // default; no answer by then → 1013. 0 = wait forever
   maxPayload: 16 * 1024 * 1024, // largest inbound frame (bytes) → 1009 past it. Default: ws's 100 MiB
+  maxBufferedBytes: 16 * 1024 * 1024, // default; live updates kept for a client that reads slowly
   maxRooms: 10_000,             // refuse a connection that would OPEN a room past the cap (1013)
 })
 ```
 
+Set `maxPayload` lower for a public room: it is what one frame of one client can
+make the relay hold. Keep it above your largest document, because a client that
+joins a room which lacks its document sends all of it in one frame. A client past
+`maxBufferedBytes` is dropped; it reconnects and receives the current state. The
+document a client is sent when it joins does not count towards that limit.
+
 The relay also refuses an awareness (presence) update that names a clientId
 owned by another connection, so a client cannot overwrite a peer's cursor — or
 get the peer's presence purged when it disconnects.
+
+Each connection is handled on its own. A request target that is no URL closes
+that socket with 1008, and an unexpected error while handling a socket closes it
+with 1011 and is logged; every other client stays connected.
 
 **Cross-site pages are refused.** WebSockets are not subject to CORS, and a
 browser sends your relay domain's cookies with an upgrade that ANY site's page
@@ -231,6 +248,9 @@ createSyncServer({
   authorize,
 })
 ```
+
+A function lets an origin in by returning exactly `true`. It is not awaited: do
+an async check in `authorize`, which gets the `origin` too.
 
 `authorize` receives the checked `origin` too. If it reads cookies, keep that
 list tight — a cookie alone does not prove the page is yours.
@@ -254,7 +274,7 @@ the caller owns `listen`, the relay only adds upgrade handling:
 ```ts
 import { createServer } from 'node:http'
 const http = createServer((_req, res) => res.end('ok'))
-await createSyncServer({ server: http }) // shares http's port
+await createSyncServer({ server: http, authorize }) // shares http's port
 http.listen(8787)
 ```
 

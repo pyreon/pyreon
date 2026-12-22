@@ -17,6 +17,7 @@ import { createYjsDoc, connectViaWebSocket } from '@pyreon/sync/yjs'
 
 const doc = createYjsDoc()
 const title = syncedSignal({ doc, key: 'title', initial: 'Untitled' })
+// A token for this room only, never your session token: URLs end up in access logs.
 connectViaWebSocket(doc, 'wss://sync.example.com/my-room?token=abc')
 
 // <h1>{title()}</h1>
@@ -440,7 +441,11 @@ transport.disconnect() // close + stop reconnecting (idempotent)
 `WebSocketTransportOptions`: `reconnect?`, `maxBackoffMs?`, `WebSocketImpl?`, `onConnect?`, `onDisconnect?`. The transport handle is `{ disconnect(); connected; synced(); whenSynced() }`. `synced` resets to `false` across a disconnect and becomes `true` again after each reconnect's round-trip.
 
 :::warning
-**Auth rides the query string, not a header.** Browser `WebSocket`s cannot set request headers, so put the token in the URL (`?token=…`); the relay's `authorize` hook reads it.
+**Auth rides the query string, not a header.** Browser `WebSocket`s cannot set request headers, so the token goes in the URL (`?token=…`), where the relay's `authorize` hook reads it.
+
+URLs are commonly written to server and proxy access logs, so **do not send your session token there**. Issue a separate token that opens this one room only and that your server can revoke. `authorize` runs once per connection, so a revoked token is refused at the next connect; it does not close a socket that is already open.
+
+Keep the token valid for as long as the client may reconnect. The transport uses the same URL for every attempt, and a token that has expired by then is refused with `4401`, after which the transport stops.
 :::
 
 :::warning
@@ -498,13 +503,27 @@ relay.rooms // number of active rooms
 await relay.close()
 ```
 
-`SyncServerOptions`: `port?`, `host?`, `server?` (attach mode — below), `authorize?`. The handle (`SyncServer`) is `{ port; rooms; close() }`.
+The handle (`SyncServer`) is `{ port; rooms; close() }`. The options:
 
-The room id is parsed from the URL path (`wss://host/<room>`) and the token from the `?token=` query param. The relay also brokers **awareness** statefully — it tracks per-room presence so a new client sees existing peers instantly and a crashed client's states are purged on socket close. It is robust against malformed frames: a garbage update from one client is dropped rather than crashing the room.
+| Option | Default | What it does |
+| --- | --- | --- |
+| `authorize` | every client joins | who may join a room (below) |
+| `authorizeTimeoutMs` | `10_000` | no answer from `authorize` by then closes the connection with `1013`; `0` waits forever |
+| `allowedOrigins` | the relay's own origin | other origins whose pages may connect: a list, or a function that returns exactly `true` |
+| `port`, `host` | a free port, all interfaces | where to listen |
+| `server` | none | attach to an existing `http.Server` instead (below) |
+| `maxPayload` | 100 MiB | largest frame a client may send; a larger one closes its connection with `1009` |
+| `maxBufferedBytes` | 16 MiB | live updates the relay keeps for a client that reads slowly; past it the client is dropped and syncs again |
+| `maxRooms` | unlimited | a connection that would open a room past it is closed with `1013` |
+| `heartbeatIntervalMs` | `30_000` | how often a silent client is checked; `0` turns it off |
+
+Set `maxPayload` lower for a public room: it is what one frame of one client can make the relay hold, on Bun also a client that `authorize` refused, for about a second. Keep it above your largest document, because a client that joins a room which lacks its document sends the whole document in one frame.
+
+The room id is parsed from the URL path (`wss://host/<room>`) and the token from the `?token=` query param. The relay also brokers **awareness** statefully — it tracks per-room presence so a new client sees existing peers instantly and a crashed client's states are purged on socket close. It is robust against malformed frames: a garbage update from one client is dropped rather than crashing the room. Each connection is handled on its own: a request target that is no URL closes that socket with `1008`, an unexpected error closes it with `1011` and is logged, and every other client stays connected.
 
 ### Authorization is not optional
 
-The `authorize(ctx)` hook is the per-room/per-doc access gate. Return `false` (or throw) to reject the connection — the socket closes with code **4401** before any document data is sent or received.
+The `authorize(ctx)` hook is the per-room/per-doc access gate. Return `false` (or throw) to reject the connection — the socket closes with code **4401** before any document data is sent or received, and the client stops.
 
 ```ts
 authorize: ({ room, token, req }) => {
@@ -515,7 +534,9 @@ authorize: ({ room, token, req }) => {
 }
 ```
 
-`AuthorizeContext` is `{ room: string; token: string | null; req: IncomingMessage }`. The hook may be async (`Promise<boolean>`); a throw inside it is treated as a rejection.
+`AuthorizeContext` is `{ room: string; token: string | null; req: IncomingMessage }`. The hook may be async. The relay reads nothing from the client until it has answered.
+
+A hook that takes longer than `authorizeTimeoutMs` has given no answer. The relay logs that and closes the connection with **1013**, and the client tries again with its usual backoff. With `0` or `Infinity` the relay waits as long as it takes; a client that sent something before it left then stays connected until the hook answers.
 
 :::danger
 The default `authorize` **allows every connection** — suitable only for local/dev. A real deployment **must** supply this, or anyone with the room id can read and write the whole document. Whole-document CRDTs make *partial* (per-field) access genuinely hard; use per-doc rooms or permission-scoped sub-docs.
@@ -534,9 +555,14 @@ import { createServer } from 'node:http'
 import { createSyncServer } from '@pyreon/sync/server'
 
 const http = createServer(/* your HTTP app */)
-await createSyncServer({ server: http })
+await createSyncServer({
+  server: http,
+  authorize: ({ room, token }) => verifyAccess(room, token),
+})
 http.listen(3000)
 ```
+
+The relay takes only the server's WebSocket upgrades. The server's `error` event (a port that is taken) stays yours to handle.
 
 :::note
 The relay is **ephemeral** — it holds no persistence. Durability lives on the clients (`persistViaIndexedDB`) or in an external store you add. A reconnecting client re-syncs from whichever peer (or the relay's in-memory room doc) still holds the room.
@@ -686,10 +712,10 @@ The root entry also ships a pure-TypeScript engine with no `yjs`: a last-writer-
 | Export | Kind | Summary |
 | --- | --- | --- |
 | `createSyncServer(options)` | function | Node/Bun WebSocket relay with `authorize` gate. Returns `Promise<SyncServer>`. |
-| `SyncServerOptions` | type | `{ port?; host?; server?; authorize? }`. |
+| `SyncServerOptions` | type | `{ port?; host?; server?; authorize?; authorizeTimeoutMs?; allowedOrigins?; heartbeatIntervalMs?; maxPayload?; maxBufferedBytes?; maxRooms? }`. |
 | `SyncServer` | type | `{ port; rooms; close() }`. |
 | `AuthorizeContext` | type | `{ room; token; req }` passed to `authorize`. |
-| `AuthorizeResult` | type | `boolean \| 'read' \| 'write'` — `'read'` admits a read-only client (its document updates are dropped); `false` rejects (close 4401). |
+| `AuthorizeResult` | type | `boolean \| 'read' \| 'write'` — `'read'` admits a read-only client (its document updates are dropped); `false` rejects, and so does a hook that throws (close 4401). |
 
 <BenchCallout id="sync" />
 

@@ -1,5 +1,6 @@
 import type { IncomingMessage, Server as HttpServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import type { Duplex } from 'node:stream'
 import { type RawData, type ServerOptions, type WebSocket as WsSocket, WebSocketServer } from 'ws'
 import {
   Awareness,
@@ -53,6 +54,8 @@ export interface AuthorizeContext {
   req: IncomingMessage
 }
 
+type AuthorizeHook = (ctx: AuthorizeContext) => AuthorizeResult | Promise<AuthorizeResult>
+
 export interface SyncServerOptions {
   /**
    * Port to listen on. Use `0` for an OS-assigned port (handy in tests).
@@ -73,11 +76,20 @@ export interface SyncServerOptions {
   /**
    * Per-connection authorization — the per-room/per-doc access gate. Return
    * `false` (or throw) to REJECT the connection: the socket is closed with code
-   * 4401 before any document data is sent or received. Receives the room + token
-   * parsed from the URL. **Default: allow every connection** — suitable only for
-   * local/dev; a real deployment MUST supply this.
+   * 4401 before any document data is sent or received, and the client stops.
+   * Receives the room + token parsed from the URL. **Default: allow every
+   * connection** — suitable only for local/dev; a real deployment MUST supply this.
    */
-  authorize?: (ctx: AuthorizeContext) => AuthorizeResult | Promise<AuthorizeResult>
+  authorize?: AuthorizeHook
+  /**
+   * How long `authorize` may take, in ms. A hook that has not answered by then
+   * gave no answer: that is logged, the connection is closed with 1013, and the
+   * client tries again. Default `10_000`.
+   *
+   * `0` waits forever. A client that sent something before it left then stays
+   * connected until `authorize` answers, because the relay does not read it.
+   */
+  authorizeTimeoutMs?: number
   /**
    * Browser origins allowed to connect, in ADDITION to the relay's own origin.
    *
@@ -91,7 +103,9 @@ export interface SyncServerOptions {
    *   is not a browser page and is unaffected — authenticate it in `authorize`.
    * - Same-origin pages (Origin host === the upgrade's `Host`) are always allowed.
    * - An array lists exact origins (`'https://app.example.com'`); a function
-   *   decides per origin. `() => true` restores allow-all.
+   *   decides per origin and lets it in by returning exactly `true`, right away:
+   *   a promise is no answer. Look something up in `authorize`, which gets the
+   *   `origin` too. `() => true` restores allow-all.
    *
    * Behind a proxy that REWRITES `Host`, same-origin cannot be recognised —
    * list your app's origin here.
@@ -108,10 +122,18 @@ export interface SyncServerOptions {
   /**
    * Largest inbound frame accepted, in bytes (the `ws` `maxPayload` option). A
    * larger frame closes the socket with 1009. Default: `ws`'s own default
-   * (100 MiB) — lower it to bound the memory one client can make the relay
-   * allocate.
+   * (100 MiB). Set it lower for a public room: it is what one frame of one client
+   * can make the relay hold. A client that joins a room which lacks its document
+   * sends the whole document in one frame, so keep it above your largest one.
    */
   maxPayload?: number
+  /**
+   * How many bytes of live updates and presence the relay keeps for a client that
+   * reads slower than the room writes. Past it the connection is dropped; the
+   * client reconnects and receives the current state instead of the backlog. The
+   * document a client is sent when it joins does not count. Default 16 MiB.
+   */
+  maxBufferedBytes?: number
   /**
    * Maximum number of live rooms. A connection that would OPEN a new room past
    * the cap is closed with 1013 ("try again later"); joining an existing room is
@@ -155,8 +177,17 @@ interface Room {
   owners: Map<number, WsSocket>
 }
 
-/** Frames a socket may send before `authorize` resolves; past this it is closed. */
-const MAX_PENDING_FRAMES = 256
+const MIB = 1024 * 1024
+
+/** How long a socket the relay turned away may take to finish the closing handshake. */
+const REFUSED_GRACE_MS = process.versions.bun === undefined ? 5000 : 1000
+/** How much such a socket may still send: a frame it had begun, and its own close frame. */
+const REFUSED_MAX_BYTES = MIB
+/** The longest delay a timer can hold; a longer one fires at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1
+
+/** Instead of an answer, when `authorize` took too long. */
+const NO_ANSWER = Symbol('no answer')
 
 /**
  * Read the clientIds an encoded `y-protocols` awareness update touches, WITHOUT
@@ -182,7 +213,9 @@ function awarenessClientIds(payload: Uint8Array): number[] {
   for (let i = 0; i < count; i++) {
     ids.push(varUint())
     varUint() // clock
-    pos += varUint() // state string bytes
+    // Read the length first: `varUint` moves `pos` itself.
+    const stateBytes = varUint()
+    pos += stateBytes
     if (pos > payload.length) throw new Error('[Pyreon] sync server: truncated awareness update')
   }
   return ids
@@ -201,18 +234,53 @@ function rawToBytes(data: RawData): Uint8Array {
 
 const IS_DEV = process.env.NODE_ENV !== 'production'
 
+/** Sends the relay's frames. */
+interface Sender {
+  /** A live frame (an update, presence, the relay's state vector). */
+  live: (socket: WsSocket, frame: Uint8Array) => void
+  /** The document state `socket` asked for. */
+  state: (socket: WsSocket, frame: Uint8Array) => void
+}
+
 /**
- * Send a frame only on an OPEN socket, swallowing the rare race where the socket
- * transitions to CLOSING between the readyState check and the send (e.g. a client
- * disconnects DURING async `authorize`, before the post-auth handshake send). A
- * relay must never throw on a peer that vanished.
+ * A {@link Sender} that keeps at most `maxBuffered` unread bytes per socket and
+ * drops one that has more. The document a client joins with is not part of that:
+ * a large document must reach a slow client while others go on editing. Only one
+ * is exempt at a time, so asking for it again and again without reading counts.
  */
-function safeSend(socket: WsSocket, frame: Uint8Array): void {
-  if (socket.readyState !== 1 /* OPEN */) return
-  try {
-    socket.send(frame)
-  } catch {
-    // Socket raced from OPEN → CLOSING between the check and the send — ignore.
+function makeSender(maxBuffered: number): Sender {
+  // Bytes of the document state on its way to a socket. Weak: gone with the socket.
+  const joining = new WeakMap<WsSocket, number>()
+  const write = (socket: WsSocket, frame: Uint8Array, sent?: () => void): void => {
+    if (socket.readyState !== 1 /* OPEN */) return
+    if (socket.bufferedAmount - (joining.get(socket) ?? 0) > maxBuffered) {
+      if (IS_DEV) {
+        console.warn(
+          `[Pyreon] sync relay: dropped a client that reads too slowly (more than ${maxBuffered} unread bytes). It syncs again when it reconnects; raise \`maxBufferedBytes\` if this happens to healthy clients.`,
+        )
+      }
+      // Not `close()`: its frame would wait behind everything unread.
+      socket.terminate()
+      return
+    }
+    try {
+      socket.send(frame, sent)
+    } catch {
+      // The socket went from OPEN to CLOSING between the check and the send. A
+      // relay never throws on a peer that vanished.
+    }
+  }
+
+  return {
+    live: (socket, frame) => write(socket, frame),
+    state: (socket, frame) => {
+      if (joining.has(socket)) {
+        write(socket, frame)
+        return
+      }
+      joining.set(socket, frame.length)
+      write(socket, frame, () => joining.delete(socket))
+    },
   }
 }
 
@@ -222,13 +290,32 @@ function safeSend(socket: WsSocket, frame: Uint8Array): void {
  * the joiner would render a phantom presence for the relay itself) and the
  * socket's own ids (it already has them).
  */
-function sendRoster(r: Room, socket: WsSocket): void {
+function sendRoster(send: Sender, r: Room, socket: WsSocket): void {
   const own = r.socketClients.get(socket)
   const present = [...r.awareness.getStates().keys()].filter(
     (id) => id !== r.awareness.clientID && !own?.has(id),
   )
   if (present.length > 0) {
-    safeSend(socket, encodeSyncMessage(MSG_AWARENESS, encodeAwarenessUpdate(r.awareness, present)))
+    send.live(socket, encodeSyncMessage(MSG_AWARENESS, encodeAwarenessUpdate(r.awareness, present)))
+  }
+}
+
+/**
+ * The room and token an upgrade's request target names, or `null` when the
+ * target is not one a client may send. Never throws. The target only ever
+ * contributes a PATH and a QUERY: it is appended to a fixed origin, never
+ * resolved against one (`new URL('//name', base)` reads `name` as a HOST). An
+ * absolute target (`http://host/room`, what a proxy may forward) gives its path
+ * and query.
+ */
+function parseTarget(target: string | undefined): { room: string; token: string | null } | null {
+  try {
+    /* v8 ignore next — `target ?? '/'`: the `ws` upgrade always sets req.url. */
+    const t = target ?? '/'
+    const url = new URL(t.startsWith('/') ? `http://localhost${t}` : t)
+    return { room: url.pathname.replace(/^\/+/, '') || 'default', token: url.searchParams.get('token') }
+  } catch {
+    return null
   }
 }
 
@@ -263,7 +350,28 @@ function makeOriginCheck(
   return (origin, host) => {
     const oh = originHost(origin)
     if (oh !== null && host !== undefined && oh === host.toLowerCase()) return true
-    return listed ? listed(origin) : list.has(normalizeOrigin(origin))
+    if (!listed) return list.has(normalizeOrigin(origin))
+    let verdict: unknown
+    try {
+      verdict = listed(origin)
+    } catch (err) {
+      if (IS_DEV) console.warn(`[Pyreon] sync relay: \`allowedOrigins\` threw for ${JSON.stringify(origin)}, so the connection was rejected:`, err)
+      return false
+    }
+    // Only a plain `true` lets an origin in: a promise is truthy whatever it
+    // resolves to.
+    if (verdict === true) return true
+    if (verdict !== false) {
+      // Nobody else listens to a promise that rejects.
+      Promise.resolve(verdict).catch(() => {})
+      if (IS_DEV) {
+        console.warn(
+          `[Pyreon] sync relay: \`allowedOrigins\` returned ${verdict instanceof Promise ? 'a promise' : `a value of type ${typeof verdict}`} for ${JSON.stringify(origin)}, so the connection was rejected. Return \`true\` or \`false\`. For an async check, allow the origin here and decide in \`authorize\`, which gets \`origin\` too.`,
+        )
+      }
+    }
+
+    return false
   }
 }
 
@@ -303,6 +411,16 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
     )
   }
 
+  const authorizeTimeoutMs = options.authorizeTimeoutMs ?? 10_000
+  if (typeof authorizeTimeoutMs !== 'number' || !(authorizeTimeoutMs >= 0)) {
+    return Promise.reject(
+      new Error(
+        `[Pyreon] createSyncServer: \`authorizeTimeoutMs\` is ${typeof authorizeTimeoutMs === 'number' ? authorizeTimeoutMs : `a ${typeof authorizeTimeoutMs}`}. Pass a number of milliseconds, or 0 to wait forever.`,
+      ),
+    )
+  }
+
+  const send = makeSender(options.maxBufferedBytes ?? 16 * MIB)
   const rooms = new Map<string, Room>()
   const getRoom = (name: string): Room => {
     let r = rooms.get(name)
@@ -341,7 +459,7 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
         }
         const frame = encodeSyncMessage(MSG_AWARENESS, encodeAwarenessUpdate(room.awareness, changed))
         for (const c of room.clients) {
-          if (c !== origin) safeSend(c, frame)
+          if (c !== origin) send.live(c, frame)
         }
       })
       rooms.set(name, room)
@@ -350,13 +468,18 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
     return r
   }
 
-  const wssOptions: ServerOptions = options.server
-    ? { server: options.server }
-    : /* v8 ignore next — `?? 0` ephemeral-port fallback; tests pass an explicit port. */
-      { port: options.port ?? 0 }
-  if (options.host && !options.server) wssOptions.host = options.host
-  // Only forwarded when set, so the default stays `ws`'s own.
-  if (options.maxPayload !== undefined) wssOptions.maxPayload = options.maxPayload
+  const attached = options.server
+  const wssOptions: ServerOptions = {
+    // Only forwarded when set, so the default stays `ws`'s own.
+    ...(options.maxPayload === undefined ? {} : { maxPayload: options.maxPayload }),
+    // Attached: the relay only takes the upgrades (below). Given `server`, `ws`
+    // would also listen to that server's `error` event and emit it again, which
+    // hides the app's own errors (a taken port) or ends the process.
+    ...(attached
+      ? { noServer: true }
+      : /* v8 ignore next — `?? 0` ephemeral-port fallback; tests pass an explicit port. */
+        { port: options.port ?? 0, ...(options.host ? { host: options.host } : {}) }),
+  }
   const wss = new WebSocketServer(wssOptions)
   const maxRooms = options.maxRooms ?? Number.POSITIVE_INFINITY
   const originAllowed = makeOriginCheck(options.allowedOrigins)
@@ -364,13 +487,15 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
   // Heartbeat: `alive` is cleared before each ping and set again by the pong; a
   // socket still un-alive at the NEXT tick never answered and is terminated,
   // which fires its `close` handler (room leave + presence purge). WeakMap-keyed
-  // by socket, so a closed socket's entry needs no eviction.
+  // by socket, so a closed socket's entry needs no eviction. A socket gets its
+  // entry when it joins: until then the relay does not read its pongs either.
   const alive = new WeakMap<WsSocket, boolean>()
   const heartbeatMs = options.heartbeatIntervalMs ?? 30_000
   const heartbeat =
     heartbeatMs > 0
       ? setInterval(() => {
           for (const s of wss.clients) {
+            if (!alive.has(s)) continue
             if (alive.get(s) === false) {
               s.terminate()
               continue
@@ -388,39 +513,103 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
   // Never keep the process alive just to ping.
   heartbeat?.unref?.()
 
-  wss.on('connection', (socket: WsSocket, req: IncomingMessage) => {
-    alive.set(socket, true)
-    socket.on('pong', () => alive.set(socket, true))
+  // Turn a socket away. It is read again, but only for the closing handshake:
+  // whatever else it sends has no room to go to. So not for long, and not much,
+  // counted as it arrives, because `ws` keeps a frame until it is complete.
+  // Past that the socket is no longer read. The client has the close code. Bun
+  // reports no `data` here, so there only `maxPayload` and the timer limit it,
+  // and the timer is shorter. (Pausing at once is no way out: the client's
+  // answer would not be read, and every refused client would wait for the timer.)
+  const refuse = (socket: WsSocket, req: IncomingMessage, code: number, reason: string): void => {
+    socket.close(code, reason)
+    let received = 0
+    req.socket.on('data', (chunk: Buffer) => {
+      received += chunk.length
+      if (received > REFUSED_MAX_BYTES) socket.pause()
+    })
+    socket.resume()
+    const timer = setTimeout(() => socket.terminate(), REFUSED_GRACE_MS)
+    timer.unref?.()
+    socket.once('close', () => clearTimeout(timer))
+  }
+
+  // One socket is one client. Whatever fails while the relay handles it closes
+  // THAT socket (1011) and nothing else: the relay is the last caller of its own
+  // event listeners, so it catches for them.
+  const closeFailed = (socket: WsSocket, req: IncomingMessage, err: unknown): void => {
+    // Production error logging: the callers are `catch` blocks.
+    // pyreon-lint-disable-next-line pyreon/dev-guard-warnings
+    console.error('[Pyreon] sync relay: closed a connection that could not be handled:', err)
+    try {
+      refuse(socket, req, 1011, 'internal error')
+    } catch {
+      socket.terminate()
+    }
+  }
+
+  /** `listener`, for an event of `socket`, with {@link closeFailed} around it. */
+  const guarded =
+    <A extends unknown[]>(socket: WsSocket, req: IncomingMessage, listener: (...args: A) => void) =>
+    (...args: A): void => {
+      try {
+        listener(...args)
+      } catch (err) {
+        closeFailed(socket, req, err)
+      }
+    }
+
+  /** What `authorize` answers: a hook that throws or rejects says no. */
+  const askAuthorize = async (authorize: AuthorizeHook, ctx: AuthorizeContext): Promise<AuthorizeResult | typeof NO_ANSWER> => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const answer = authorize(ctx)
+      if (authorizeTimeoutMs === 0 || authorizeTimeoutMs > MAX_TIMER_MS) return await answer
+
+      return await Promise.race([
+        answer,
+        new Promise<typeof NO_ANSWER>((resolve) => {
+          timer = setTimeout(() => resolve(NO_ANSWER), authorizeTimeoutMs)
+          // Never keep the process alive just to give up.
+          timer.unref?.()
+        }),
+      ])
+    } catch {
+      return false
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  // Handles one connection: the origin check, `authorize`, then the room. An
+  // async function, so whatever it throws arrives as its rejection.
+  const accept = async (socket: WsSocket, req: IncomingMessage): Promise<void> => {
+    // Read nothing from a client nobody has let in yet. The client sends its
+    // state vector (and presence, and every edit) the instant the socket opens;
+    // all of it waits on the network until `authorize` has answered, in order and
+    // without a limit of its own, and none of it is in the relay's memory.
+    socket.pause()
     // A protocol violation on ONE socket (oversized frame past `maxPayload`, bad
     // framing, a reset) is emitted as an `error` event. With no listener Node
     // rethrows it and the whole relay dies; `ws` closes the socket right after,
     // and the `close` handler below does the cleanup.
     socket.on('error', () => {})
 
-    // Cross-site WebSocket hijacking guard — BEFORE any listener, buffer or
-    // `authorize` call, so a rejected page never gets a frame in or out.
+    // Cross-site WebSocket hijacking guard — BEFORE any listener or `authorize`
+    // call, so a rejected page never gets a frame in or out.
     const originHeader = req.headers.origin
     const origin = typeof originHeader === 'string' ? originHeader : null
     if (origin !== null && !originAllowed(origin, req.headers.host)) {
-      socket.close(4403, 'origin not allowed')
+      refuse(socket, req, 4403, 'origin not allowed')
       return
     }
 
-    /* v8 ignore next — `req.url ?? '/'`: the `ws` upgrade always sets req.url, so the
-       '/' fallback is defensive. */
-    const url = new URL(req.url ?? '/', 'http://localhost')
-    const room = url.pathname.replace(/^\/+/, '') || 'default'
-    const token = url.searchParams.get('token')
+    const target = parseTarget(req.url)
+    if (target === null) {
+      refuse(socket, req, 1008, 'invalid request target')
+      return
+    }
+    const { room, token } = target
 
-    // The client sends its state vector (and presence) the instant the socket
-    // OPENS — which, with an async `authorize`, is BEFORE the relay has decided
-    // anything. Listening only after `await authorize(...)` dropped those frames:
-    // the relay never answered the state vector, so the client's `synced` stayed
-    // false forever. So the listeners go on NOW and frames are BUFFERED until the
-    // verdict: replayed in order on allow, discarded on reject. The buffer is
-    // bounded — an unauthorized socket must not be able to make the relay hold
-    // unbounded memory while its credentials are being checked.
-    let pending: RawData[] | null = []
     let joined: Room | null = null
     let readOnly = false
     let warnedReadOnly = false
@@ -442,7 +631,7 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
       if (type === MSG_STATE_VECTOR) {
         // Reply with exactly what this client is missing.
         try {
-          safeSend(socket, encodeSyncMessage(MSG_UPDATE, Y.encodeStateAsUpdate(r.doc, payload)))
+          send.state(socket, encodeSyncMessage(MSG_UPDATE, Y.encodeStateAsUpdate(r.doc, payload)))
         } catch (err) {
           if (IS_DEV) {
             console.warn(
@@ -480,7 +669,7 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
           // A socket's FIRST presence means it just joined the presence channel —
           // possibly long after connecting (presence created lazily), in which
           // case it discarded the roster sent at connect. Send the roster now.
-          if (firstPresence) sendRoster(r, socket)
+          if (firstPresence) sendRoster(send, r, socket)
         } catch (err) {
           if (IS_DEV) {
             console.warn('[Pyreon] sync relay: dropped a malformed awareness frame:', err)
@@ -514,25 +703,17 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
       }
       const frame = encodeSyncMessage(MSG_UPDATE, payload)
       for (const c of r.clients) {
-        if (c !== socket) safeSend(c, frame)
+        if (c !== socket) send.live(c, frame)
       }
     }
 
-    socket.on('message', (data: RawData) => {
-      if (pending) {
-        if (pending.length >= MAX_PENDING_FRAMES) {
-          pending = null
-          socket.close(1008, 'too many frames before authorization')
-          return
-        }
-        pending.push(data)
-        return
-      }
-      if (joined) handleFrame(joined, data)
-    })
+    socket.on('message', guarded(socket, req, (data: RawData) => {
+      // Frames that were already read keep coming after the relay dropped the
+      // socket, and an answer can cost as much as encoding the whole document.
+      if (joined && socket.readyState === 1 /* OPEN */) handleFrame(joined, data)
+    }))
 
-    socket.on('close', () => {
-      pending = null
+    socket.on('close', guarded(socket, req, () => {
       const r = joined
       if (!r) return
       joined = null
@@ -558,65 +739,69 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
         r.awareness.destroy()
         rooms.delete(room)
       }
-    })
+    }))
 
-    void (async () => {
-      let access: AuthorizeResult = true
-      if (options.authorize) {
-        try {
-          access = await options.authorize({ room, token, origin, req })
-        } catch {
-          access = false
-        }
-      }
-      // The socket closed (or was closed for flooding) while `authorize` ran —
-      // joining now would register a dead socket whose `close` already fired,
-      // leaking the room forever.
-      if (socket.readyState !== 1 /* OPEN */) {
-        pending = null
-        return
-      }
-      if (access !== true && access !== 'write' && access !== 'read') {
-        pending = null
-        socket.close(4401, 'unauthorized')
-        return
-      }
-      if (!rooms.has(room) && rooms.size >= maxRooms) {
-        pending = null
-        socket.close(1013, 'room limit reached')
-        return
-      }
-      readOnly = access === 'read'
+    const { authorize } = options
+    const access = authorize ? await askAuthorize(authorize, { room, token, origin, req }) : true
+    // The socket closed while `authorize` ran — joining now would register a dead
+    // socket whose `close` already fired, leaking the room forever.
+    if (socket.readyState !== 1 /* OPEN */) return
+    if (access === NO_ANSWER) {
+      // No answer is not a "no": 4401 would stop the client for good because a
+      // database was slow for a moment. 1013 is "try again later". The operator
+      // has to see it, in production too.
+      // pyreon-lint-disable-next-line pyreon/dev-guard-warnings
+      console.error(
+        `[Pyreon] sync relay: \`authorize\` gave no answer within ${authorizeTimeoutMs} ms, so the connection was closed with 1013 and the client tries again. Answer sooner, or raise \`authorizeTimeoutMs\`.`,
+      )
+      refuse(socket, req, 1013, 'authorization unavailable')
+      return
+    }
+    if (access !== true && access !== 'write' && access !== 'read') {
+      refuse(socket, req, 4401, 'unauthorized')
+      return
+    }
+    if (!rooms.has(room) && rooms.size >= maxRooms) {
+      refuse(socket, req, 1013, 'room limit reached')
+      return
+    }
+    readOnly = access === 'read'
 
-      const r = getRoom(room)
-      r.clients.add(socket)
-      r.socketClients.set(socket, new Set())
-      joined = r
+    const r = getRoom(room)
+    r.clients.add(socket)
+    r.socketClients.set(socket, new Set())
+    joined = r
 
-      // Kick off the SYMMETRIC sync handshake (the standard y-protocols shape):
-      // send the room's state vector so the client replies with exactly the ops
-      // the room is MISSING. This direction is load-bearing — without it the room
-      // never receives a client's foundational ops (e.g. a `set` made while the
-      // socket was still CONNECTING, before any update could be sent), so a later
-      // incremental update from that client has a missing causal dependency on a
-      // peer and Yjs holds it PENDING forever (it never applies). The client is
-      // already symmetric: on `open` it sends ITS state vector (→ we reply with
-      // the diff below), and it replies to this one with its missing-for-room ops.
-      safeSend(socket, encodeSyncMessage(MSG_STATE_VECTOR, Y.encodeStateVector(r.doc)))
+    // Kick off the SYMMETRIC sync handshake (the standard y-protocols shape):
+    // send the room's state vector so the client replies with exactly the ops
+    // the room is MISSING. This direction is load-bearing — without it the room
+    // never receives a client's foundational ops (e.g. a `set` made while the
+    // socket was still CONNECTING, before any update could be sent), so a later
+    // incremental update from that client has a missing causal dependency on a
+    // peer and Yjs holds it PENDING forever (it never applies). The client is
+    // already symmetric: on `open` it sends ITS state vector (→ we reply with
+    // the diff below), and it replies to this one with its missing-for-room ops.
+    send.live(socket, encodeSyncMessage(MSG_STATE_VECTOR, Y.encodeStateVector(r.doc)))
 
-      // Send the room's CURRENT awareness so the joiner sees existing peers
-      // INSTANTLY.
-      sendRoster(r, socket)
+    // Send the room's CURRENT awareness so the joiner sees existing peers
+    // INSTANTLY.
+    sendRoster(send, r, socket)
 
-      // Replay what arrived during `authorize`, in order.
-      const buffered = pending
-      pending = null
-      /* v8 ignore next — `pending` is only nulled on the paths that return above. */
-      for (const data of buffered ?? []) handleFrame(r, data)
-    })()
+    // The client is in: read what it sent meanwhile, then live.
+    alive.set(socket, true)
+    socket.on('pong', () => alive.set(socket, true))
+    socket.resume()
+  }
+
+  wss.on('connection', (socket: WsSocket, req: IncomingMessage) => {
+    accept(socket, req).catch((err: unknown) => closeFailed(socket, req, err))
   })
 
-  const attached = options.server
+  const onUpgrade = (req: IncomingMessage, netSocket: Duplex, head: Buffer): void => {
+    wss.handleUpgrade(req, netSocket, head, (socket) => wss.emit('connection', socket, req))
+  }
+  attached?.on('upgrade', onUpgrade)
+
   const makeHandle = (): SyncServer => ({
     get port() {
       // Own-port mode: the WebSocketServer's bound address. Attached mode: read
@@ -638,9 +823,13 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
     close: () =>
       new Promise<void>((res) => {
         if (heartbeat) clearInterval(heartbeat)
+        attached?.off('upgrade', onUpgrade)
         // Every socket, including ones still inside `authorize` (not yet in any
-        // room) — an unclosed connection would hold the listener open.
-        for (const c of wss.clients) c.close()
+        // room, and not read) — an unclosed connection would hold the listener open.
+        for (const c of wss.clients) {
+          c.close()
+          c.resume()
+        }
         wss.close(() => res())
       }),
   })
@@ -651,8 +840,19 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
   if (attached) return Promise.resolve(makeHandle())
 
   return new Promise<SyncServer>((resolve, reject) => {
-    wss.once('error', reject)
+    let listening = false
+    wss.on('error', (err) => {
+      if (!listening) {
+        reject(err)
+        return
+      }
+      // An error of the listener itself (no file descriptor left to accept a
+      // connection): the clients that are connected stay.
+      // pyreon-lint-disable-next-line pyreon/dev-guard-warnings
+      console.error('[Pyreon] sync relay: the server reported an error and keeps running:', err)
+    })
     wss.once('listening', () => {
+      listening = true
       resolve(makeHandle())
     })
   })
