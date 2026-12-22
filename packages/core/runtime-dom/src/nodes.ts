@@ -926,16 +926,10 @@ export function mountFor<T>(
         // and the next reorder moves the DETACHED old node back into the list
         // while the live content is stranded in place. So the range is
         // delimited by nodes nothing inside it can replace: a start comment,
-        // plus an end comment when the row ends in a text node (every other
-        // boundary a reactive region leaves is its own stable trailing marker).
+        // and `rowEnd`.
         const start = document.createComment('')
         container.insertBefore(start, firstMounted)
-        let end: Node = lastMounted
-        if (lastMounted.nodeType === 3) {
-          end = document.createComment('')
-          container.insertBefore(end, before)
-        }
-        cache.set(key, { anchor: start, cleanup: cl, pos, end, seen: 0 })
+        cache.set(key, { anchor: start, cleanup: cl, pos, end: rowEnd(lastMounted), seen: 0 })
       }
     }
     cleanupCount++
@@ -1623,11 +1617,27 @@ function moveNode(parent: Node, node: Node, before: Node | null): void {
 }
 
 /**
- * Move startNode and all siblings belonging to this entry to just before `before`.
- * Stops at the next entry anchor (identified via WeakSet) or the tail marker.
+ * The end of a row whose last node is `last`: a node that nothing inside the
+ * row can replace or take away. An element stays, and so does the boundary that
+ * `mountReactive` puts behind its content, the comment named `pyreon`. Anything
+ * else gets a comment behind it: a text is swapped for an element, and a comment
+ * without a name holds a place only until there is a value.
+ */
+function rowEnd(last: ChildNode): Node {
+  if (last.nodeType === 1 || (last.nodeType === 8 && (last as Comment).data === 'pyreon')) return last
+  const end = document.createComment('')
+  last.after(end)
+
+  return end
+}
+
+/**
+ * Move an entry, all nodes from `startNode` to `endNode`, to just before `before`.
  *
- * Fast path: if the next sibling is already a boundary (another entry or tail),
- * this entry is a single node — skip the toMove array entirely.
+ * Without its last node nobody knows where the entry ends: the walk would take
+ * the rest of the parent along, or meet the nodes it has moved and go on
+ * forever. So that is an error; `rowEnd` sees to it that only other code can
+ * cause it.
  */
 function moveEntryBefore(parent: Node, startNode: Node, endNode: Node | null, before: Node): void {
   // Single-node fast path (covers all createTemplate rows). `end === null` is the
@@ -1641,11 +1651,16 @@ function moveEntryBefore(parent: Node, startNode: Node, endNode: Node | null, be
   // Multi-node slow path (fragments, components with multiple root nodes):
   // move exactly [startNode..endNode]. Capturing nextSibling before each
   // insertBefore keeps the walk valid while nodes detach — no toMove array.
-  let cur: Node | null = startNode
-  while (cur && cur !== before) {
-    const next: Node | null = cur.nextSibling
-    moveNode(parent, cur, before)
-    if (cur === endNode) return
-    cur = next
+  if (endNode.parentNode === parent) {
+    let cur: Node | null = startNode
+    do {
+      const next: Node | null = cur.nextSibling
+      moveNode(parent, cur, before)
+      if (cur === endNode) return
+      cur = next
+    } while (cur !== null && cur !== startNode)
   }
+  throw new Error(
+    '[Pyreon] A list cannot move one of its rows: other code removed or moved nodes of it. Change the data of the list instead.',
+  )
 }
