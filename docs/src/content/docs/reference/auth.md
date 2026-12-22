@@ -325,7 +325,7 @@ const session = await verifySession(cookie, {
 (opts?: AttemptLimiterOptions) => AttemptLimiter
 ```
 
-Fixed-window attempt limiter for brute-forceable checks (TOTP codes, passkey and password attempts): at most `max` attempts per `windowMs` per key, reporting `retryAfterMs` when exhausted; call `reset(key)` after a success. Per process and bounded — expired windows are dropped as they are touched and the table never exceeds `maxKeys`, so a flood of distinct keys cannot grow it without limit. Eviction never frees a blocked key: a full table drops an expired window, else the active window with the fewest attempts, never one at its limit; when every slot is at its limit the NEW key is refused (fail closed), so a key flood can delay first attempts from new keys but never buys a blocked key more guesses — size `maxKeys` above the keys legitimately active in one window. Run several instances? Keep the same counters in a shared store.
+Fixed-window attempt limiter for brute-forceable checks (TOTP codes, passkey and password attempts): at most `max` attempts per `windowMs` per key, reporting `retryAfterMs` when exhausted; call `reset(key)` after a success. Per process and bounded — expired windows are dropped as they are touched and the table never exceeds `maxKeys`, so a flood of distinct keys cannot grow it without limit (`Infinity` turns a limit off). Eviction never frees a blocked key: a full table drops an expired window, else the active window with the fewest attempts, never one at its limit; when every slot is at its limit the NEW key is refused (fail closed), so a key flood can delay first attempts from new keys but never buys a blocked key more guesses — size `maxKeys` above the keys legitimately active in one window. Run several instances? Keep the same counters in a shared store.
 
 **Example**
 
@@ -454,15 +454,15 @@ const ok = r.ok && (await claimTotpStep(user.id, r.step))
 (a: AssertionInput, e: AssertionExpectations) => Promise<AssertionResult>
 ```
 
-Server-side WebAuthn sign-in (passkey assertion) verification for ES256 and RS256 credentials on Web Crypto; the type of the STORED key picks the algorithm, never the assertion. Checks ceremony type, the single-use challenge from passkeyChallenge(), exact origin, a top-level (not cross-origin iframe) ceremony unless `allowCrossOrigin` is set, the rpId hash, user presence, user verification (required by default), a strictly increasing signCount (cloned-authenticator signal) and the ECDSA signature over authenticatorData || SHA-256(clientDataJSON), converting an ES256 DER signature to the raw form WebCrypto expects (RS256 signatures are used as-is). Returns &#123; ok: false, reason &#125; instead of throwing. Pass the JWK `verifyRegistration` returned.
+Server-side WebAuthn sign-in (passkey assertion) verification for ES256 and RS256 credentials on Web Crypto; the type of the STORED key picks the algorithm, never the assertion. Checks ceremony type, the single-use challenge from passkeyChallenge(), exact origin, a top-level (not cross-origin iframe) ceremony unless `allowCrossOrigin` is set, the rpId hash, user presence, user verification (required by default), a strictly increasing signCount (cloned-authenticator signal) and the ECDSA signature over authenticatorData || SHA-256(clientDataJSON), converting an ES256 DER signature to the raw form WebCrypto expects (RS256 signatures are used as-is). Returns &#123; ok: false, reason &#125; for a bad assertion; throws `invalid_option` for a stored `signCount` that is not a count. Pass the JWK `verifyRegistration` returned.
 
 **Example**
 
 ```tsx
 const challenge = passkeyChallenge() // store server-side, single use
 const r = await verifyAssertion(body, { challenge, origin: 'https://app.example', rpId: 'app.example', publicKey: cred.jwk, signCount: cred.signCount })
-// raiseSignCount: UPDATE passkeys SET sign_count = :next WHERE id = :id AND sign_count < :next — true when it changed a row.
-// Synced passkeys always send 0.
+// raiseSignCount: UPDATE passkeys SET sign_count = :next WHERE id = :id AND (sign_count IS NULL OR sign_count < :next)
+//   — true when it changed a row. Synced passkeys always send 0.
 const ok = r.ok && (r.signCount === 0 || (await raiseSignCount(cred.id, r.signCount)))
 ```
 
@@ -507,7 +507,7 @@ if (r.ok) await db.credentials.insert({ id: r.credentialId, jwk: r.publicKey, si
 <S>(opts: GuardOptions<S>) => (path: string) => GuardResult
 ```
 
-Framework-neutral route guard: returns `true` or `{ redirect }` to the login path carrying an open-redirect-safe `returnTo`. Adapt it to a router `beforeEnter`. The `returnTo` goes through `safeReturnTo`. Synchronous: `session` returns the session or null and `allow` returns `true` to let the user through; anything else redirects, and a Promise from either throws (`async_guard`).
+Framework-neutral route guard: returns `true` or `{ redirect }` to the login path carrying an open-redirect-safe `returnTo`. Adapt it to a router `beforeEnter`. The `returnTo` goes through `safeReturnTo`. Synchronous: `session` returns the session or null and `allow` returns `true` to let the user through; anything else redirects. A Promise from either throws (`async_guard`), and so does a function, such as a signal that was not read (`invalid_option`).
 
 **Example**
 

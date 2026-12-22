@@ -317,7 +317,8 @@ declare function currentUser(request: Request): Promise<string | null>
 /** The answer for a visitor who is not signed in, or null to continue. */
 export async function requireSignIn(request: Request): Promise<Response | null> {
   const { pathname, search } = new URL(request.url)
-  if (pathname === '/login' || pathname === '/auth/callback') return null // the sign-in itself
+  // The sign-in itself: add the routes of your passkey sign-in to these.
+  if (pathname === '/login' || pathname === '/auth/callback') return null
   const user = await currentUser(request)
   const r = createGuard({ session: () => user, loginPath: '/login' })(pathname + search)
   if (r === true) return null
@@ -400,7 +401,7 @@ GitHub and Facebook are OAuth2, not OpenID Connect, so there is no verified iden
 | `network_error` | A request to the provider could not be made (offline, DNS, TLS). | Retry when online. |
 | `timeout` | The provider did not answer a request within `timeoutMs` (default 30 s; on iOS and Android, 30 s without data). | Retry; a refresh keeps the session. Raise `timeoutMs` only for a provider that is slow by design — and for one that rotates refresh tokens, since a refresh it processed after the client gave up spends the held token (see "When a refresh fails"). |
 | `invalid_timeout` | `timeoutMs` is negative, `NaN` or not a number (web). | Pass milliseconds ≥ 0; `0` or `Infinity` for no deadline. |
-| `invalid_option` | Another numeric option (`skew`, `maxAge`, `max`, `window`, `lastUsedStep`, …) is `NaN`, not a number or out of range. `skew` goes up to 600 seconds, the TOTP `window` up to 10 steps. | The message names the option; a common cause is `Number(process.env.X)` with `X` unset. |
+| `invalid_option` | Another numeric option (`skew`, `maxAge`, `max`, `window`, `lastUsedStep`, …) is `NaN`, not a number or out of range. `skew` goes up to 600 seconds, the TOTP `window` up to 10 steps. Or `session` or `allow` of a `createGuard` returned a function. | The message names the option. Common causes are `Number(process.env.X)` with `X` unset, and a signal that was not read: `session: () => user()`, not `() => user`. |
 | `async_guard` | `session` or `allow` of a `createGuard` returned a Promise. | Await it first and return the result. |
 | `discovery_failed` | The discovery document was missing, not JSON, or lacked endpoints. | Check the `issuer` value. |
 | `issuer_mismatch` | Discovery or the redirect's `iss` named a different issuer — the IdP mix-up attack. | Check the `issuer`; if it is right, the redirect was not from your provider. |
@@ -717,7 +718,8 @@ declare function startSession(userId: string): Promise<Response>
 declare const passkeys: {
   find(credentialId: string): Promise<{ userId: string; publicKey: Jwk; signCount: number } | null>
   /**
-   * UPDATE passkeys SET sign_count = :next WHERE credential_id = :id AND sign_count < :next;
+   * UPDATE passkeys SET sign_count = :next WHERE credential_id = :id
+   *   AND (sign_count IS NULL OR sign_count < :next);
    * true when it changed a row.
    */
   raiseSignCount(credentialId: string, next: number): Promise<boolean>
@@ -895,7 +897,7 @@ The live demo at the top of this page is built exactly this way — its provider
 - **L1 — iOS Keychain items survive an uninstall.** The session is stored with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` (since 0.56; 0.55 and earlier used `AfterFirstUnlock`, which an encrypted backup moved to another device, and such sessions are re-protected in place the next time they are read): it never leaves the device and stays readable while locked after the first unlock, so a background refresh works. After a restore or transfer to a new device the user signs in again. To keep the old behaviour, pass `useOidc({ …, sessionAccessibility: 'afterFirstUnlock' })` (a string literal; any `useSecureStorage` class is accepted; Android always keeps the session on the device and the web ignores it), or in Swift `store: KeychainSecureBackend(service: "com.pyreon.auth", accessibility: .afterFirstUnlock)`. Keychain items still survive an uninstall and reinstall of the app.
 - **L2 — OAuth2-only sign-in.** A plain OAuth 2.0 sign-in (GitHub, Facebook, or a `scope` without `openid`) has no verified identity, and a refresh cannot add one; two such sessions in one app cannot be told apart, so native instances never adopt each other's refresh of one.
 - **Native request deadlines are per-read, not total.** `timeoutMs` is web-only. The default iOS and Android transports time out after 30 s without data, which catches a provider that stalls, but a response that trickles in can take longer; a custom `PyreonAuthTransport` has only the deadline it sets itself.
-- **L3 — a flow for another provider is consumed.** On native, a callback carrying a flow started for another provider is refused but the flow is consumed, so that sign-in has to be retried. (Callback parameters are read by one rule on every target — URLSearchParams': a repeated parameter means its first value, a bad `%` escape stays literal, bytes that are not UTF-8 become U+FFFD — held to the shared vectors in `native/tests/callback-vectors.json`.)
+- **L3 — native: `handleCallback` refuses a callback for another provider's sign-in**, and that sign-in stays pending. (Callback parameters are read by one rule on every target — URLSearchParams': a repeated parameter means its first value, a bad `%` escape stays literal, bytes that are not UTF-8 become U+FFFD — held to the shared vectors in `native/tests/callback-vectors.json`.)
 - **Native is unverified on a device against a real provider.** Native sign-in has never completed against a real provider. The native sources are compiled against the iOS and Android SDKs in CI and the `native-tasks` app runs on a simulator and an emulator, but only to the `network_error` path.
 - **Android custom schemes.** Another installed app can claim the scheme and receive the redirect (PKCE is then the only defence). The exported `PyreonAuthRedirectActivity` forwards only the answer to the sign-in in flight, so other apps can no longer cancel or feed one. Prefer a verified App Link (see the Android setup above).
 - **Sign-out propagation stops at the process.** Native sign-out signs out every live container over the same stored session (same client, issuer and secure store — a session is defined by where it is persisted; instances over different stores are separate sessions) in the process; another process (an app extension sharing the Keychain) keeps its in-memory session until it next reads the store. Token revocation (RFC 7009) happens only when the provider advertises a `revocation_endpoint`.
