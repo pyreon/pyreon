@@ -10,7 +10,7 @@
  * attributes rather than being dropped by a prefix test.
  */
 import { describe, expect, it } from 'vitest'
-import { isElementEventHandlerAttr, isEventHandlerAttr } from '../url-guard'
+import { isElementEventHandlerAttr, isElementReplacingProp, isEventHandlerAttr, isRefusedName } from '../url-guard'
 
 describe('isEventHandlerAttr', () => {
   it('refuses both spellings of a real handler', () => {
@@ -97,5 +97,27 @@ describe('isElementEventHandlerAttr', () => {
     for (const k of ['', 'o', 'on', 'once', 'href', 'class', 'on1', 'on-x']) {
       expect(isElementEventHandlerAttr(el, k), k).toBe(false)
     }
+  })
+})
+
+describe('isElementReplacingProp', () => {
+  it.each(['outerHTML', 'outerText'])('%s replaces the element', (key) => {
+    expect(isElementReplacingProp(key)).toBe(true)
+  })
+
+  it.each(['innerHTML', 'dangerouslySetInnerHTML', 'textContent', 'outerhtml', 'title'])('%s does not', (key) => {
+    expect(isElementReplacingProp(key)).toBe(false)
+  })
+})
+
+describe('isRefusedName', () => {
+  const el = { onclick: null, title: '' } as unknown as Element
+
+  it.each(['outerHTML', 'outerText', 'onclick', 'onClick'])('refuses %s on an element', (key) => {
+    expect(isRefusedName(el, key)).toBe(true)
+  })
+
+  it.each(['title', 'innerHTML', 'onzoom', 'one'])('lets %s through', (key) => {
+    expect(isRefusedName(el, key)).toBe(false)
   })
 })
