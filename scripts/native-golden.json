@@ -1902,14 +1902,14 @@
       "warnings": 2
     },
     "golden-fixture:dnd-14.tsx|swift": {
-      "sha": "9f9b3f99ca02616e4eb8ac70385b9a22475d5e06d3bc8b02e573b24a7682e1df",
-      "bytes": 256,
-      "warnings": 3
+      "sha": "5fb848041237268a7d5e15a502afb97eb1dda79f31c6754e56bfd41c6b94f6a0",
+      "bytes": 263,
+      "warnings": 2
     },
     "golden-fixture:dnd-14.tsx|kotlin": {
-      "sha": "8946e62a63560e1f61d8761a4d48b98d51df1fadf3b34b97bde9114d529e5aa4",
-      "bytes": 345,
-      "warnings": 3
+      "sha": "a77cbd41f9109d6a95b44d147bbf0fe5f9fa1bfa98b4ed62b66dcfaa36db57cc",
+      "bytes": 352,
+      "warnings": 2
     },
     "golden-fixture:dnd-15.tsx|swift": {
       "sha": "64a7af4163282197553ab8a563aedf39b7bc55c129eddeba5468138629efb615",
@@ -6182,13 +6182,13 @@
       "warnings": 3
     },
     "golden-fixture:table-05.tsx|swift": {
-      "sha": "6475cf8853a113b140c456136723404fc9b981ff443d759f816f4dfc5bba06d8",
-      "bytes": 414,
+      "sha": "66db73c6c5aa2c559f3ba04def98ce9dcb0f2bbf5e71ce3d1e3ca7cb28bf2a9f",
+      "bytes": 322,
       "warnings": 2
     },
     "golden-fixture:table-05.tsx|kotlin": {
-      "sha": "78b59d68cb662dda26d62ff493d68561395d9a697f587ec3a1904e2393871433",
-      "bytes": 523,
+      "sha": "934fe55c21d7dadb611b8b11fc38802abb48b9b3b4f81faab17cffcc6597ca32",
+      "bytes": 424,
       "warnings": 2
     },
     "golden-fixture:table-06.tsx|swift": {
