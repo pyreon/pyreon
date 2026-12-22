@@ -1,5 +1,21 @@
 # @pyreon/kinetic
 
+## 0.59.0
+
+### Patch Changes
+
+- [#5221](https://github.com/pyreon/pyreon/pull/5221) [`adc9884`](https://github.com/pyreon/pyreon/commit/adc9884f4e2cfb0687d0814ef02314b109f5a8bf) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A reactive `class` or `style` stays live where kinetic merges its own class or style into it: the initially-hidden render of `kinetic(tag)`, `<Transition>` and stagger/group items, the hidden fallback, the stagger variables and the `kinetic(tag).collapse()` wrapper. An accessor (`class={() => …}`) was dropped there, and a compiled getter kept its first value. The first render now uses the current value, and later changes are applied per class token and per style declaration, so kinetic's own phase classes and styles on the element are not wiped.
+
+  A DOM element that mounts shown is followed the same way, so changing its reactive class mid-leave no longer wipes the leave classes. A class token that both the user and kinetic hold stays on the element while either still holds it, and a style property kinetic has written keeps kinetic's value. The diff code loads on first use, only when a `class` or `style` is a function, so a kinetic surface with static values does not ship it.
+
+- [#5294](https://github.com/pyreon/pyreon/pull/5294) [`40fb271`](https://github.com/pyreon/pyreon/commit/40fb271a8d2be8c428dd2fbfea11db2a10322893) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A reactive `class` or `style` on a kinetic element now follows its signal from the first change. The diff that applies the change used to load as a separate chunk on first use, so a change made right after the mount was applied only once that chunk had loaded, and never if the chunk failed to load. It is now part of the main bundle (+327 B gzip).
+- Updated dependencies [[`cbd5240`](https://github.com/pyreon/pyreon/commit/cbd524097c36ef16a90f3169b0cb14301f0b6245), [`c0505f1`](https://github.com/pyreon/pyreon/commit/c0505f131864f85c30a49e9cb93c5f18a91fd0c6), [`2233d70`](https://github.com/pyreon/pyreon/commit/2233d70db0c76c3df95aa574b2b5af127b1828a8), [`fbedca6`](https://github.com/pyreon/pyreon/commit/fbedca651b985065c8b83630e045728d547f66d2), [`9e86e60`](https://github.com/pyreon/pyreon/commit/9e86e60c23cc3c87457a2179b3c9ddd0a4a13beb), [`f95cfd4`](https://github.com/pyreon/pyreon/commit/f95cfd47dc190b545ece2d929fd7849ac590b13d), [`664d884`](https://github.com/pyreon/pyreon/commit/664d8848fd716f1f544df4fffe9de4e2a64e03be), [`6878e9c`](https://github.com/pyreon/pyreon/commit/6878e9c9239a1d334e11ff5e0bc2577952121be0), [`2b1c211`](https://github.com/pyreon/pyreon/commit/2b1c211ea861d2b604481f5c98141753d4f9c487), [`d063383`](https://github.com/pyreon/pyreon/commit/d063383f22995a1843e2e06849c72551ec0c178b), [`7c227d3`](https://github.com/pyreon/pyreon/commit/7c227d3887d7dab7e1f9a812633212c82227067d), [`9caa5fb`](https://github.com/pyreon/pyreon/commit/9caa5fb482811a84d211d105fef28aa99c8f8afa)]:
+  - @pyreon/runtime-dom@0.59.0
+  - @pyreon/core@0.59.0
+  - @pyreon/native-compiler@0.59.0
+  - @pyreon/reactivity@0.59.0
+  - @pyreon/sized-map@0.59.0
+
 ## 0.58.0
 
 ### Patch Changes

@@ -1,5 +1,32 @@
 # @pyreon/rx
 
+## 0.59.0
+
+### Patch Changes
+
+- [#5247](https://github.com/pyreon/pyreon/pull/5247) [`2ef05f7`](https://github.com/pyreon/pyreon/commit/2ef05f766559bd70acc3a2773984fa5bc8d430be) Thanks [@vitbokisch](https://github.com/vitbokisch)! - dnd: `useSortable` takes `messages` to translate its screen-reader text: `roleDescription`, `instructions`, `pickedUp`, `moved`, `dropped` and `cancelled`. A key left out or set to `undefined` keeps its English default, and the defaults are exported as `defaultSortableMessages`. An accessor `roleDescription` or `instructions` follows a reactive locale; the announcement functions run when they are announced. The `SortableMessages` and `SortableAnnouncement` types are exported ([#5148](https://github.com/pyreon/pyreon/issues/5148)).
+
+  rx: `zip` called with only plain arrays is typed as the array it returns, for 2, 3 and 4 sources. Its reactive overload came first and matched that call too, so the result was typed `Computed` and calling it threw ([#5227](https://github.com/pyreon/pyreon/issues/5227)).
+
+- [#5254](https://github.com/pyreon/pyreon/pull/5254) [`9e86e60`](https://github.com/pyreon/pyreon/commit/9e86e60c23cc3c87457a2179b3c9ddd0a4a13beb) Thanks [@vitbokisch](https://github.com/vitbokisch)! - On iOS, a `computed` is no longer silently typed `Any`. `computed<Item[]>(() => q.data()?.items ?? [])` emitted `private var items: Any`, `pyreon-native check` reported nothing, and Xcode then failed wherever the value was used as an array (`.count`, `ForEach`).
+
+  - The declared type (`computed<T>(…)`, or the arrow's return annotation `computed((): T => …)`) now fills what the compiler cannot infer, where the value takes its type from context (`[]`, a literal, a nil). On Android it becomes `derivedStateOf<T>`, so a bare `listOf()` body compiles too. Every part the compiler does infer keeps its inferred type. A value the compiler cannot type for another reason (a plugin's read such as `flow.nodes()`, an untyped helper or signal) has a native type of its own, so a declaration is not used for it: `computed<N[]>(() => flow.nodes())` builds as it did before, instead of declaring a type the value is not.
+  - A read of a `useQuery<T>` result is typed: `q.data()` is `T | undefined`, `q.isPending()` / `q.isFetching()` are booleans, so a computed over a query infers without a declaration.
+  - `rx.map(xs, f)` is typed as `xs.map(f)` is, and `rx.unique` / `rx.compact` / `rx.flatten` keep, unwrap or flatten the element type, so those computeds are no longer `[Any]`.
+  - `.length` is typed as a number whatever its receiver, so `computed(() => flow.nodes().length)` is an `Int`, not `Any`.
+  - A computed whose Swift type still contains `Any` is now reported by `check` and `build`, naming the computed and a fix that works for it (it does not suggest declaring a type where the declaration would not be used).
+  - A `@pyreon/validate` (or `@pyreon/validation` adapter) result is typed through its schema: `const r = Pet.parse(x); return r.ok ? r.value.owner.city : '-'` (and `safeParse`) types the computed `String` (an `s.number()` field `Double`, `.int()` an integer), so correct code draws no warning.
+  - The value of `toast('…')` is the toast's id, a `String`, as on the web.
+  - Plugin API (`@pyreon/native-compiler/plugin-api`, additive): `ModuleItemTyping.structs(item)` declares the native types an item emits, with their field types, so a value of one is typed through its fields.
+
+- [#5223](https://github.com/pyreon/pyreon/pull/5223) [`9d9eccf`](https://github.com/pyreon/pyreon/commit/9d9eccfa4498ef3db02ed9ac41b0f0ef3fe5c527) Thanks [@vitbokisch](https://github.com/vitbokisch)! - - rx: every operator accepts `readonly T[]` and `Signal<readonly T[]>`. None of them mutates its input, and the results are still new `T[]` arrays. The API reference now documents `sortBy`'s `direction` argument (`'asc' | 'desc'`).
+  - lint: `no-window-in-ssr` no longer reports browser globals in files whose name marks them client-only (a file named `entry-client.<ext>`, any file under an `entry-client/` directory, and `*.client.<ext>`). A `*-client.ts` file such as `api-client.ts` or `query-client.ts` is still checked, because the server often runs it.
+  - loom: a `loom.ignore` entry on a finding that is already `info` (such as `unused-dep`) now marks it: the message ends with `(ignored: <reason>)` and the JSON carries `ignored`.
+  - cli: `pyreon doctor`'s `dependency-fabric` gate leaves findings suppressed by `loom.ignore` out of the score and shows their count on a `Suppressed` line.
+- Updated dependencies [[`9e86e60`](https://github.com/pyreon/pyreon/commit/9e86e60c23cc3c87457a2179b3c9ddd0a4a13beb), [`f95cfd4`](https://github.com/pyreon/pyreon/commit/f95cfd47dc190b545ece2d929fd7849ac590b13d), [`664d884`](https://github.com/pyreon/pyreon/commit/664d8848fd716f1f544df4fffe9de4e2a64e03be), [`6878e9c`](https://github.com/pyreon/pyreon/commit/6878e9c9239a1d334e11ff5e0bc2577952121be0), [`2b1c211`](https://github.com/pyreon/pyreon/commit/2b1c211ea861d2b604481f5c98141753d4f9c487), [`9caa5fb`](https://github.com/pyreon/pyreon/commit/9caa5fb482811a84d211d105fef28aa99c8f8afa)]:
+  - @pyreon/native-compiler@0.59.0
+  - @pyreon/reactivity@0.59.0
+
 ## 0.58.0
 
 ### Patch Changes
