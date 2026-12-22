@@ -262,6 +262,11 @@ export const ZERO_FEATURE_COVERAGE: Record<string, Coverage> = {
     spec: 'packages/zero/zero/src/tests/integration/runtime-targets.test.ts',
     evidence: 'per-route edge function + scheduled function; both run',
   },
+  'An answer before the request body has arrived (Node)': {
+    kind: 'e2e',
+    spec: 'packages/zero/zero/src/tests/node-runner-keep-alive.test.ts',
+    evidence: 'is there at once, and a client that never stops sending is cut off',
+  },
   'SSR/ISR build': {
     kind: 'e2e',
     spec: 'e2e/isr-node.spec.ts',

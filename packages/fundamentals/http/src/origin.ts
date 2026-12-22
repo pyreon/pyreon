@@ -35,10 +35,11 @@ function originOf(url: unknown, base?: string): string | null {
  * does for `fetch`), the location's in a worker.
  */
 function ownOrigin(): string {
-  const { document, location } = globalThis as { document?: { baseURI?: unknown }; location?: { href?: unknown } }
-
   return (
-    originOf(getAmbientRequest()?.url) ?? originOf(document?.baseURI) ?? originOf(location?.href) ?? PLACEHOLDER_ORIGIN
+    originOf(getAmbientRequest()?.url) ??
+    originOf(globalThis.document?.baseURI) ??
+    originOf(globalThis.location?.href) ??
+    PLACEHOLDER_ORIGIN
   )
 }
 
