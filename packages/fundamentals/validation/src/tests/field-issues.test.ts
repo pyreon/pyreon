@@ -11,7 +11,7 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { z } from 'zod'
 import type { FieldError, FieldIssue, ParseResult } from '../index'
-import { zodSchema } from '../index'
+import { issuesToRecord, standardSchemaToValidator, zodSchema } from '../index'
 import {
   FIELD_ISSUES,
   fieldIssuesOf,
@@ -142,6 +142,23 @@ describe('fieldIssuesOf bounds (a list that crossed the network)', () => {
 
   it('toFieldIssues (in-process schema issues) applies no bound', () => {
     expect(toFieldIssues([{ message: 'm'.repeat(MAX_ISSUE_MESSAGE + 1), path: ['a'] }])).toHaveLength(1)
+  })
+})
+
+describe('issuesToRecord: the one issues → record conversion', () => {
+  it('keys a FieldIssue by its string path and a Standard Schema issue through flattenIssuePath; first wins', () => {
+    const record = issuesToRecord([
+      { path: 'a.b', message: 'one' },
+      { path: [{ key: 'a' }, 'b'], message: 'two' },
+      { path: ['c', 0], message: 'three' },
+      { message: 'root' },
+    ])
+    expect({ ...record }).toEqual({ 'a.b': 'one', 'c.0': 'three', '': 'root' })
+  })
+
+  it('standardSchemaToValidator goes through it', () => {
+    const validate = standardSchemaToValidator<{ email: string }>(z.object({ email: z.string().email() }))
+    expect({ ...(validate({ email: 'no' }) as object) }).toEqual({ email: expect.any(String) })
   })
 })
 

@@ -123,9 +123,8 @@ export class ClientError extends HttpError {
    * or any other body carries none.
    */
   [FIELD_ISSUES](): unknown {
-    const body = this.body as { issues?: unknown } | null
-
-    return (this.status === 400 || this.status === 422) && typeof body === 'object' && body !== null ? body.issues : undefined
+    // `fieldIssuesOf` accepts only an array, so any other body answers nothing.
+    return this.status === 400 || this.status === 422 ? (this.body as { issues?: unknown } | null | undefined)?.issues : undefined
   }
 }
 
