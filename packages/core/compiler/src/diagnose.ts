@@ -2996,6 +2996,14 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
     }),
   },
   {
+    pattern: /The loaders (?:of "([^"\n]*)" )?were invalidated during each/,
+    diagnose: (m) => ({
+      cause: `${m[1] ? `The loaders of ${m[1]}` : "The route's loaders"} were invalidated every time they ran, so the router never had current data to commit. Usually a loader calls router.invalidateLoader() for its own key.`,
+      fix: 'Invalidate after the change that makes the data old (in the action, the mutation or the sign-out), not inside the loader.',
+      fixCode: 'await signOut()\nrouter.invalidateLoader()\nawait router.push("/")',
+    }),
+  },
+  {
     // `runServerLoaders` must run the guards of the path it serves, which is
     // the router's initial navigation only when the router was created there.
     pattern: /runServerLoaders\(router, "([^"\n]*)"\) was given a router created at a different URL/,

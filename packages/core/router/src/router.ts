@@ -1755,9 +1755,9 @@ export function createRouter<TNames extends string = string>(
     to: ResolvedRoute,
     gen: number,
     ac: AbortController,
-    signal: AbortSignal,
+    loaderSignal: AbortSignal,
   ): Promise<GuardOutcome> {
-    const loaderCtx = loaderContext(to, signal)
+    const loaderCtx = loaderContext(to, loaderSignal)
     const results = await Promise.allSettled(
       records.map((r) => callStep(() => executeLoader(r, loaderCtx, to), process.env.NODE_ENV !== 'production' && `loader (${r.path})`)),
     )
@@ -1839,21 +1839,23 @@ export function createRouter<TNames extends string = string>(
       } finally {
         runningSteps.delete(dropped)
       }
-      const stale =
-        outcome.action !== 'cancel' &&
-        dropped.length > 0 &&
-        to.matched.some((r) => (r.loader || r.serverLoader || r.hasServerLoader) && wasDropped(dropped, loaderKeysOf(r, to)))
-      if (!stale) return outcome
-      if (attempt === MAX_LOADER_ATTEMPTS) {
-        throw new Error(
-          process.env.NODE_ENV !== 'production'
-            ? `[Pyreon Router] The loaders of "${to.path}" were invalidated during each of ${attempt} runs, so there is no current data to show. A loader that calls router.invalidateLoader() for its own key does this: invalidate after the change (in the action or the sign-out), not inside the loader.`
-            : '[Pyreon Router] loaders kept being invalidated',
-        )
-      }
+      if (outcome.action === 'cancel' || !chainWasDropped(dropped, to)) return outcome
+      if (attempt === MAX_LOADER_ATTEMPTS) throw invalidatedTooOften(to, attempt)
       delete to._loaderNotFound
     }
   }
+
+  /** Was the data of one of `to`'s loaders invalidated? */
+  const chainWasDropped = (dropped: Dropped, to: ResolvedRoute): boolean =>
+    dropped.length > 0 &&
+    to.matched.some((r) => (r.loader || r.serverLoader || r.hasServerLoader) && wasDropped(dropped, loaderKeysOf(r, to)))
+
+  const invalidatedTooOften = (to: ResolvedRoute, runs: number): Error =>
+    new Error(
+      process.env.NODE_ENV !== 'production'
+        ? `[Pyreon Router] The loaders of "${to.path}" were invalidated during each of ${runs} runs, so there is no current data to show. A loader that calls router.invalidateLoader() for its own key does this: invalidate after the change (in the action or the sign-out), not inside the loader.`
+        : '[Pyreon Router] The loaders were invalidated during each run',
+    )
 
   async function runLoadersOnce(
     to: ResolvedRoute,

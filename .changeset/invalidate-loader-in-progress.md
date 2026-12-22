@@ -1,5 +1,6 @@
 ---
 '@pyreon/router': patch
+'@pyreon/compiler': patch
 ---
 
 `router.invalidateLoader()` now also covers loads that are still running. A loader result that started before the call is no longer cached, no longer shared with a later navigation, and never committed: a navigation that was waiting for it loads again. The predicate form reaches running loads that have no cache entry yet. A `staleWhileRevalidate` route whose data was invalidated waits for a fresh load on its next visit instead of showing the old copy first.

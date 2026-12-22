@@ -233,6 +233,7 @@ describe('invalidateLoader() and staleWhileRevalidate', () => {
       const nav = router.push('/me')
       await settle()
       await releaseAll()
+
       return nav
     }
     await visit()
