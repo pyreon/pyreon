@@ -21,10 +21,12 @@
  * POST with its body, the action runs, and its own answer comes back.
  */
 import type { MiddlewareContext } from '@pyreon/server'
-import { actionAnswerResponse, ENHANCED_ACTION_HEADER } from './action-wire'
+import { _canonicalUrl } from '@pyreon/server/internal'
+import { ACTION_PAGE_HEADER, actionAnswerResponse, ENHANCED_ACTION_HEADER } from './action-wire'
 import { _actionDeclaringRoute } from './actions-core'
 import type { InternalUrlPage } from './data-endpoint-middleware'
 import { dropEnvelopeHeaders, gateRedirectTarget, REDIRECT_STATUSES } from './data-endpoint-middleware'
+import { safeRedirectLocation } from '@pyreon/router'
 import { ACTION_QUERY_PARAM } from './form'
 
 const ACTION_ENDPOINT_PREFIX = '/_zero/actions/'
@@ -61,7 +63,7 @@ function pageOf(url: URL): URL {
   return page
 }
 
-/** The page the visitor is on: the same-origin `Referer` under `base`, or `null` when it names none. */
+/** The page the same-origin `Referer` names, under `base`, or `null` when it names none. */
 export function refererPage(ctx: MiddlewareContext, base: string): URL | null {
   const referer = ctx.req.headers.get('referer')
   if (referer === null) return null
@@ -69,7 +71,7 @@ export function refererPage(ctx: MiddlewareContext, base: string): URL | null {
     const from = new URL(referer)
     const inBase = base === '' || from.pathname === base || from.pathname.startsWith(`${base}/`)
 
-    return from.origin === ctx.url.origin && inBase && actionIdOf(from, base) === null ? pageOf(from) : null
+    return from.origin === ctx.url.origin && inBase && actionIdOf(from, base) === null ? _canonicalUrl(pageOf(from)) : null
   } catch {
     // An unparseable Referer names no page.
     return null
@@ -77,22 +79,67 @@ export function refererPage(ctx: MiddlewareContext, base: string): URL | null {
 }
 
 /**
+ * The page a direct call says it was sent from: {@link ACTION_PAGE_HEADER},
+ * read as a path of this origin under `base`, with the query the `Referer`
+ * has when it is the same page; without the header, the `Referer`'s page.
+ */
+export function callerPage(ctx: MiddlewareContext, base: string): URL | null {
+  const referer = refererPage(ctx, base)
+  const path = ctx.req.headers.get(ACTION_PAGE_HEADER)
+  if (path === null || !path.startsWith('/')) return referer
+  let page = new URL(ctx.url.origin)
+  // A path only: it cannot choose the origin, and `?` and `#` are part of it.
+  page.pathname = path
+  page = _canonicalUrl(page)
+  if (withoutBase(page.pathname, base) === page.pathname && base !== '') return referer
+  if (actionIdOf(page, base) !== null || referer?.pathname === page.pathname) return referer
+
+  return page
+}
+
+/**
  * The action request a framework caller sent, or `null`. `page` is the page
  * it was sent from: the page itself for a page post (`?_action=`); for the
- * endpoint, the same-origin `Referer` under `base`, else the page that
- * declares the action (when its pattern has no parameter), else the app root.
+ * endpoint, the page the caller says it is on ({@link callerPage}), else the
+ * page that declares the action (when its pattern has no parameter), else the
+ * app root.
  */
 export function actionGateRequest(ctx: MiddlewareContext, base: string, id: string | null): ActionGateRequest | null {
   if (id === null || id === '') return null
   if (ctx.req.headers.get(ENHANCED_ACTION_HEADER) !== '1') return null
   const url = ctx.url
   if (!withoutBase(url.pathname, base).startsWith(ACTION_ENDPOINT_PREFIX)) return { id, page: pageOf(url) }
-  const from = refererPage(ctx, base)
+  const from = callerPage(ctx, base)
   if (from !== null) return { id, page: from }
   const declaring = _actionDeclaringRoute(id)
   const path = declaring !== null && !/[:*]/.test(declaring) ? declaring : '/'
 
   return { id, page: new URL(base + path, url.origin) }
+}
+
+/** The page the gates saw (`shown`) for an action request sent from `page`, and action request URLs, stand for `page`. */
+const standingFor =
+  (page: URL, shown: URL, base: string): InternalUrlPage =>
+  (url) =>
+    actionIdOf(url, base) !== null || (url.pathname === shown.pathname && url.search === shown.search)
+      ? new URL(page.pathname + page.search, url.origin)
+      : null
+
+/**
+ * A gate's redirect of a plain form post (no JavaScript), answered for the
+ * page that declares the action: its `next=` names the page posted to, where
+ * the visitor is. Anything else is `answer` itself.
+ */
+export function formGateRedirect(answer: Response, sent: URL, base: string, shown: URL): Response {
+  const location = answer.headers.get('location')
+  if (!REDIRECT_STATUSES.has(answer.status) || location === null) return answer
+  const page = pageOf(sent)
+  const to = gateRedirectTarget(location, page, base, standingFor(page, shown, base))
+  if (to === null) return answer
+  const headers = new Headers(answer.headers)
+  headers.set('Location', to.startsWith('/') ? safeRedirectLocation(base + to) : to)
+
+  return new Response(null, { status: answer.status, headers })
 }
 
 /**
@@ -123,15 +170,9 @@ export function actionGateAnswer(
       actionIdOf(target, base) === request.id
     if (repeats) return answer
   }
-  // An action request URL, and the page the gates saw for it, stand for the
-  // page the action was sent from.
-  const internalPage: InternalUrlPage = (url) =>
-    actionIdOf(url, base) !== null || (url.pathname === shown.pathname && url.search === shown.search)
-      ? new URL(request.page.pathname + request.page.search, url.origin)
-      : null
   const to =
     REDIRECT_STATUSES.has(answer.status) && location !== null
-      ? gateRedirectTarget(location, request.page, base, internalPage)
+      ? gateRedirectTarget(location, request.page, base, standingFor(request.page, shown, base))
       : null
   const headers = dropEnvelopeHeaders(new Headers(answer.headers))
   void answer.body?.cancel().catch(() => {})

@@ -16,7 +16,6 @@
  * Server only. The marks live in a `WeakMap` keyed by the request's context,
  * so they end with the request.
  */
-import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import type { EndpointKind } from './request-pages'
 
 /** What {@link dataRequestOf} reports for a data request. */
@@ -32,11 +31,18 @@ export interface RequestContextLike {
   url: URL
 }
 
-/** What the gates see of a request that acts for a page: the URL it was sent to, the page, and the endpoint that answers. */
-export interface PageRequestMark extends DataRequestInfo {
+/** What the gates are told of the request, besides the URL `ctx` shows. */
+export interface PageRequestMark {
+  /** The endpoint that answers, `null` for the page render. */
   kind: EndpointKind | null
-  /** Whether the gates also run with another `endpointUrl` (the endpoint reached outside `base`). */
+  /** The page `ctx.url` shows, of a request that acts for one. */
+  page: URL
+  /** The URL the request was sent to; `null` when `ctx.url` is it. */
+  endpointUrl: URL | null
+  /** Whether the gates are shown the URL sent in two forms: {@link requestUrl} is not the same for each run. */
   varies: boolean
+  /** The app's `base` when the request came without it (a proxy removed it), else `''`. */
+  missingBase: string
 }
 
 const marks = new WeakMap<RequestContextLike, PageRequestMark>()
@@ -50,9 +56,9 @@ function markOf(ctx: RequestContextLike): PageRequestMark | undefined {
   return mark
 }
 
-/** @internal {@link requestUrl} for the framework: `undefined` when `ctx.url` is the URL sent. */
-export function _endpointUrlOf(ctx: RequestContextLike): URL | undefined {
-  return marks.get(ctx)?.endpointUrl
+/** @internal {@link requestUrl} for the framework: `null` when `ctx.url` is the URL sent. */
+export function _endpointUrlOf(ctx: RequestContextLike): URL | null {
+  return marks.get(ctx)?.endpointUrl ?? null
 }
 
 /** @internal The pipeline marks a request that acts for a page while its gates run (`null` clears the mark). */
@@ -76,22 +82,34 @@ export function _markPageRequest(ctx: RequestContextLike, mark: PageRequestMark 
 export function dataRequestOf(ctx: RequestContextLike): DataRequestInfo | null {
   const mark = markOf(ctx)
 
-  return mark?.kind === 'data' ? { endpointUrl: mark.endpointUrl, page: mark.page } : null
+  return mark?.kind === 'data' && mark.endpointUrl !== null ? { endpointUrl: mark.endpointUrl, page: mark.page } : null
 }
 
 /**
- * The URL the request was actually sent to: the endpoint's for a request that
- * acts for a page (a data request, a server action, an OG image, a
- * server-island fragment), whose `ctx.url` shows that page while the gates
- * run; else `ctx.url`. Match endpoint paths against this.
+ * The URL the request was sent to, in canonical form: the endpoint's for a
+ * request that acts for a page (a data request, a server action, an OG image,
+ * a server-island fragment), whose `ctx.url` shows that page while the gates
+ * run; else `ctx.url`. Match endpoint paths against this. A page whose
+ * middleware runs for two forms of its URL (outside `base`, a param with an
+ * escape) has each of them here in turn; `ctx.req.url` is the URL as sent.
  */
 export function requestUrl(ctx: RequestContextLike): URL {
   return markOf(ctx)?.endpointUrl ?? ctx.url
 }
 
-/** `pathname`, and without its trailing slash: the router serves the same page for both. */
-function slashForms(pathname: string): string[] {
-  return pathname.length > 1 && pathname.endsWith('/') ? [pathname, pathname.slice(0, -1)] : [pathname]
+/**
+ * The forms of `pathname` a path rule may be written for: also without its
+ * trailing slash (the router serves the same page for both), and, for a
+ * request sent without the app's `base` (`missingBase`), with it and without.
+ */
+function ruleForms(pathname: string, missingBase: string): string[] {
+  const forms = [pathname]
+  if (missingBase !== '') {
+    const own = pathname === missingBase || pathname.startsWith(`${missingBase}/`)
+    forms.push(own ? pathname.slice(missingBase.length) || '/' : missingBase + pathname)
+  }
+
+  return forms.flatMap((form) => (form.length > 1 && form.endsWith('/') ? [form, form.slice(0, -1)] : [form]))
 }
 
 /**
@@ -102,9 +120,9 @@ function slashForms(pathname: string): string[] {
  * slash is also given without it (`/login/` is `/login`).
  */
 export function requestPathnames(ctx: RequestContextLike): string[] {
-  const mark = marks.get(ctx)
+  const { endpointUrl = null, missingBase = '' } = marks.get(ctx) ?? {}
 
-  return [...slashForms(ctx.url.pathname), ...(mark ? slashForms(mark.endpointUrl.pathname) : [])]
+  return [ctx.url, ...(endpointUrl === null ? [] : [endpointUrl])].flatMap((url) => ruleForms(url.pathname, missingBase))
 }
 
 /**
@@ -115,27 +133,8 @@ export function requestPathnames(ctx: RequestContextLike): string[] {
  */
 export function exemptPathnames(ctx: RequestContextLike): string[] {
   const mark = markOf(ctx)
-  if (mark?.kind === 'data') return requestPathnames(ctx)
+  if (mark === undefined || mark.kind === 'data') return requestPathnames(ctx)
+  const own = mark.kind === 'page-action' ? null : mark.endpointUrl
 
-  return slashForms((mark === undefined || mark.kind === 'page-action' ? ctx.url : mark.endpointUrl).pathname)
-}
-
-/** Read by `@pyreon/server`'s middleware runner (`canonical-path.ts`). */
-const ONCE_PER_REQUEST = Symbol.for('pyreon.server.oncePerRequest')
-
-/**
- * @internal `mw` run once per request. A request's middleware can run for more
- * than one URL; one whose work does not depend on the page (a session, a
- * response hook) must not start over.
- */
-export function _oncePerRequest(mw: Middleware): Middleware {
-  const seen = new WeakSet<MiddlewareContext>()
-  const once: Middleware = (ctx) => {
-    if (seen.has(ctx)) return undefined
-    seen.add(ctx)
-
-    return mw(ctx)
-  }
-
-  return Object.assign(once, { [ONCE_PER_REQUEST]: true })
+  return ruleForms((own ?? ctx.url).pathname, mark.missingBase)
 }

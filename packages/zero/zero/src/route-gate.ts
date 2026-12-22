@@ -17,8 +17,9 @@
  * `it/admin.tsx` even when `it` is also a locale, and `/users/new` from
  * `users/new.tsx`, never `users/[id].tsx`. The request gate reads these tags
  * off the chain the router actually resolves, so a file's middleware runs
- * exactly when its page or layout is served. A symbol key survives the record
- * spreads of locale expansion and is invisible to `Object.keys` / JSON.
+ * whenever its page or layout is served, and its `action` only then. A symbol
+ * key survives the record spreads of locale expansion and is invisible to
+ * `Object.keys` / JSON.
  */
 export const ROUTE_GATE_TAG = 'pyreon.zero.routeGate'
 

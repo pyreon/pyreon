@@ -17,7 +17,8 @@
  * ```
  */
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
-import { _oncePerRequest, requestUrl } from './data-request'
+import { oncePerRequest } from '@pyreon/server/internal'
+import { requestUrl } from './data-request'
 import { trustedClientAddress, trustedProxyHops } from './client-address'
 import { onResponse } from './response-hooks'
 
@@ -198,7 +199,7 @@ export function loggerMiddleware(config?: LoggerConfig): Middleware {
   const colors = config?.colors ?? isDev
   const hops = trustedProxyHops(config?.trustProxy ?? false)
 
-  return _oncePerRequest((ctx: MiddlewareContext) => {
+  return oncePerRequest((ctx: MiddlewareContext) => {
     // Skip internal paths
     // The URL the request was sent to: a request that acts for a page (a data
     // request, an action) shows middleware that page in `ctx.url`, but it is

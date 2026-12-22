@@ -28,54 +28,16 @@
  */
 import type { RouteRecord } from '@pyreon/router'
 import { resolveRoute, safeRedirectLocation } from '@pyreon/router'
-import type { Middleware, MiddlewareContext } from './middleware'
+import { _canonicalPathname, decodeEscape, decodes, joinPath, segmentsOf } from './canonical-pathname'
+import type { Middleware, MiddlewareContext, RequestLocals } from './middleware'
 import { _middlewareName, _readMiddlewareAnswer } from './middleware-answer'
+import { ONCE_PER_REQUEST } from './once-per-request'
 
-const ESCAPE = /%[\da-f]{2}/gi
-/** `%XX` of an unreserved character: `-` `.` digits, letters, `_` and `~`. */
-const ENCODED_UNRESERVED = /^%(?:2[de]|3\d|4[1-9a-f]|5[0-9af]|6[1-9a-f]|7[0-9ae])$/i
+export { _canonicalPathname }
+
 /** `%XX` of a character URL parsing also accepts as it is: one of `!$&'()*+,:;=@[]^|`. */
 const ENCODED_EITHER_WAY = /%(?:2[146-9a-c]|3[abd]|40|5[bde]|7c)/gi
 const ENCODED_SLASH = /%2f/gi
-
-const decodeEscape = (escape: string): string => String.fromCharCode(Number.parseInt(escape.slice(1), 16))
-
-/** Whether the router decodes `segment` (it reads one that does not decode as written). */
-function decodes(segment: string): boolean {
-  try {
-    decodeURIComponent(segment)
-
-    return true
-  } catch {
-    return false
-  }
-}
-
-function canonicalSegment(segment: string): string {
-  if (!segment.includes('%') || !decodes(segment)) return segment
-
-  return segment.replace(ESCAPE, (escape) =>
-    ENCODED_UNRESERVED.test(escape) ? decodeEscape(escape) : escape.toUpperCase(),
-  )
-}
-
-const segmentsOf = (path: string): string[] => path.split('/').filter((s) => s.length > 0)
-
-/** `segments` as a path that starts with exactly one `/`, with `like`'s trailing slash. */
-function joinPath(segments: readonly string[], like: string): string {
-  return segments.length === 0 ? '/' : `/${segments.join('/')}${like.endsWith('/') ? '/' : ''}`
-}
-
-/**
- * The canonical form of a URL pathname (see the module comment).
- *
- * @internal
- */
-export function _canonicalPathname(pathname: string): string {
-  if (!pathname.includes('//') && !pathname.includes('%')) return pathname
-
-  return joinPath(segmentsOf(pathname).map(canonicalSegment), pathname)
-}
 
 function withPathname(url: URL, pathname: string): URL {
   const next = new URL(url.href)
@@ -151,13 +113,18 @@ export function _underBase(url: URL, base: string): URL {
 export function _pagePattern(path: string, routes: RouteRecord[]): string | null {
   const { matched, isNotFound } = resolveRoute(path, routes)
   if (matched.length === 0 || isNotFound === true) return null
-  let pattern: string[] = []
-  // A nested record's path is absolute, or relative to its parent's.
-  for (const { path: own } of matched) {
-    pattern = own.startsWith('/') ? segmentsOf(own) : [...pattern, ...segmentsOf(own)]
-  }
 
-  return `/${pattern.join('/')}`
+  return matched.reduce((above, record) => _joinPattern(above, record.path), '/')
+}
+
+/**
+ * The pattern of a record whose own path is `path` inside one whose pattern is
+ * `above`: a nested record's path is absolute, or relative to its parent's.
+ *
+ * @internal
+ */
+export function _joinPattern(above: string, path: string): string {
+  return `/${[...(path.startsWith('/') ? [] : segmentsOf(above)), ...segmentsOf(path)].join('/')}`
 }
 
 /**
@@ -208,6 +175,20 @@ export function _otherSpellings(url: URL, routes: RouteRecord[], base: string): 
   return [...others.values()]
 }
 
+/** `ctx.locals` at one point: the object, and what it held. */
+interface KeptLocals {
+  locals: RequestLocals
+  held: PropertyDescriptorMap
+}
+
+const keepLocals = ({ locals }: MiddlewareContext): KeptLocals => ({ locals, held: Object.getOwnPropertyDescriptors(locals) })
+
+function restoreLocals(ctx: MiddlewareContext, { locals, held }: KeptLocals): void {
+  for (const key of Reflect.ownKeys(locals)) if (!Object.hasOwn(held, key)) Reflect.deleteProperty(locals, key)
+  Object.defineProperties(locals, held)
+  ctx.locals = locals
+}
+
 /** A request whose middleware runs for more than one URL ({@link _forEachUrl}). */
 interface Passes {
   /** What `ctx.url` and `ctx.path` hold now. */
@@ -219,9 +200,21 @@ interface Passes {
   again: boolean
   /** Each middleware that ran, and whether that was before any of them read the URL. */
   ran: Map<Middleware, boolean>
+  /** `ctx.locals` as the middleware before the first one that read the URL left them. */
+  kept: KeptLocals
 }
 
 const passes = new WeakMap<MiddlewareContext, Passes>()
+
+/**
+ * Start another URL. What the middleware that can depend on the URL wrote to
+ * `ctx.locals` belongs to the URL it saw: a decision kept there ("this page is
+ * public") must not count for the next one.
+ */
+function startAgain(ctx: MiddlewareContext, pass: Passes): void {
+  pass.again = true
+  if (pass.read) restoreLocals(ctx, pass.kept)
+}
 
 /** `ctx.url` for the framework: reading it does not count as middleware reading it. @internal */
 export function _shownUrl(ctx: MiddlewareContext): URL {
@@ -230,7 +223,14 @@ export function _shownUrl(ctx: MiddlewareContext): URL {
 
 /** Make `ctx.url` / `ctx.path` note that they were read, until the returned function is called. */
 function watchUrl(ctx: MiddlewareContext): () => void {
-  const pass: Passes = { url: ctx.url, path: ctx.path, read: false, again: false, ran: new Map() }
+  const pass: Passes = {
+    url: ctx.url,
+    path: ctx.path,
+    read: false,
+    again: false,
+    ran: new Map(),
+    kept: keepLocals(ctx),
+  }
   const watch = <K extends 'url' | 'path'>(key: K): void => {
     Object.defineProperty(ctx, key, {
       configurable: true,
@@ -257,13 +257,8 @@ function watchUrl(ctx: MiddlewareContext): () => void {
   }
 }
 
-/**
- * Show `ctx` as a request for `url` while `run` runs, then put the request's
- * own URL back.
- *
- * @internal
- */
-export async function _asRequestFor<T>(ctx: MiddlewareContext, url: URL, run: () => Promise<T>): Promise<T> {
+/** Show `ctx` as a request for `url` while `run` runs, then put the request's own URL back. */
+async function showing<T>(ctx: MiddlewareContext, url: URL, run: () => Promise<T>): Promise<T> {
   const shown = passes.get(ctx) ?? ctx
   const own = { url: shown.url, path: shown.path }
   shown.url = url
@@ -277,13 +272,26 @@ export async function _asRequestFor<T>(ctx: MiddlewareContext, url: URL, run: ()
 }
 
 /**
+ * Within {@link _forEachUrl}: run the middleware (`run`) for one more URL.
+ *
+ * @internal
+ */
+export async function _alsoForUrl<T>(ctx: MiddlewareContext, url: URL, run: () => Promise<T>): Promise<T> {
+  const pass = passes.get(ctx)
+  if (pass !== undefined) startAgain(ctx, pass)
+
+  return showing(ctx, url, run)
+}
+
+/**
  * Run a request's middleware (`run`, through {@link _runMiddleware}) for each
  * of `urls`; the first answer wins. The request's own URL is `ctx` as it is:
  * a middleware may rewrite it. For any other URL, `ctx` shows that one.
  *
  * Only what can depend on the URL is run again: the first middleware that
  * reads `ctx.url` or `ctx.path`, and everything after it. What ran before it
- * (a session, a one-time token) ran for the request, once.
+ * (a session, a one-time token) ran for the request, once. `ctx.locals` start
+ * at that point again too, so afterwards they are the last URL's.
  *
  * @internal
  */
@@ -294,12 +302,13 @@ export async function _forEachUrl(
 ): Promise<Response | undefined> {
   const sent = ctx.url
   const show = (url: URL, index: number): Promise<Response | undefined> =>
-    url === sent ? run(url, index) : _asRequestFor(ctx, url, () => run(url, index))
+    url === sent ? run(url, index) : showing(ctx, url, () => run(url, index))
   if (urls.length === 1) return show(urls[0] as URL, 0)
   const unwatch = watchUrl(ctx)
+  const pass = passes.get(ctx) as Passes
   try {
     for (const [index, url] of urls.entries()) {
-      ;(passes.get(ctx) as Passes).again = index > 0
+      if (index > 0) startAgain(ctx, pass)
       const answer = await show(url, index)
       if (answer !== undefined) return answer
     }
@@ -309,13 +318,6 @@ export async function _forEachUrl(
     unwatch()
   }
 }
-
-/**
- * Set on a middleware that does its work once per request, whatever it reads
- * (a session, a logger: zero's `_oncePerRequest`), so its reading the URL does
- * not make the ones after it run again.
- */
-const ONCE_PER_REQUEST = Symbol.for('pyreon.server.oncePerRequest')
 
 /**
  * Run one app or route middleware for the URL `ctx` shows, unless it already
@@ -334,8 +336,10 @@ export async function _runMiddleware(
   const wasRead = pass?.read === true
   const result = await middleware(ctx)
   if (pass !== undefined) {
+    // It does its work once, whatever it reads.
     if (ONCE_PER_REQUEST in middleware) pass.read = wasRead
     pass.ran.set(middleware, !pass.read && pass.ran.get(middleware) !== false)
+    if (!pass.read) pass.kept = keepLocals(ctx)
   }
 
   return _readMiddlewareAnswer(result, middleware, () => _middlewareName(middleware, where))

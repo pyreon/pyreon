@@ -6,12 +6,13 @@
  * semver promise. See "What counts as public API" on the stability page.
  */
 export {
-  _asRequestFor,
+  _alsoForUrl,
   _bringsOwnPageGates,
   _canonicalPathname,
   _canonicalRequest,
   _canonicalUrl,
   _forEachUrl,
+  _joinPattern,
   _otherSpellings,
   _pagePattern,
   _runAllMiddleware,
@@ -19,6 +20,7 @@ export {
   _shownUrl,
   _underBase,
 } from './canonical-path'
+export { oncePerRequest } from './once-per-request'
 export { _logSafe } from './log-safe'
 export { _canCopyResponse, _copyResponse, _grantsSharedCache, _withRequestCookies } from './request-cookies'
 export { _isRefusedAnswer, _readMiddlewareAnswer, _resetMiddlewareAnswerLog } from './middleware-answer'

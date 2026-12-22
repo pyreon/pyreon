@@ -21,6 +21,14 @@ import { reportNavigationFailure } from './navigation-failure'
 export const ENHANCED_ACTION_HEADER = 'X-Zero-Action'
 
 /**
+ * Request header of a direct call: the path of the page it is sent from
+ * (`location.pathname`). The `Referer` says the same, but an app's
+ * `Referrer-Policy` may leave it out or cut it to the origin. Like it, it is
+ * only what the caller says.
+ */
+export const ACTION_PAGE_HEADER = 'X-Zero-Action-Page'
+
+/**
  * Response header on every {@link EnhancedActionResponse} the server sends.
  * A caller trusts a body's `kind` only under it: a JSON body from anything
  * else (a proxy, a static host's fallback page, a third-party API) is never

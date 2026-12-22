@@ -8,6 +8,7 @@ import type { CreateActionMiddlewareOptions } from './actions-core'
 import { createActionRerenderMiddleware } from './form-actions-server'
 import type { ApiRouteEntry } from './api-routes'
 import { createApp } from './app'
+import { _canonicalBase } from './route-path'
 import { _createISRHandler } from './isr'
 import type { PipelineGate } from './isr-gate'
 import { createPipelineGate } from './isr-gate'
@@ -245,10 +246,12 @@ function resolveServerTemplate(options: CreateServerOptions): {
 // TS2883 ("cannot be named without a reference to PipelineTaggedHandler").
 // The tag is read by symbol at runtime (vite-plugin.ts), never by type.
 export function createServer(options: CreateServerOptions): (req: Request) => Promise<Response> {
-  const config = mergeServerConfig(
+  const merged = mergeServerConfig(
     typeof __ZERO_SERVER_CONFIG__ !== 'undefined' ? __ZERO_SERVER_CONFIG__ : undefined,
     options.config,
   )
+  // Every request path is compared with `base` as text, in canonical form.
+  const config = merged.base === undefined ? merged : { ...merged, base: _canonicalBase(merged.base) }
 
   let renderForAction: ((req: Request) => Promise<Response>) | null = null
   // Order is a security property — see `createRequestPipeline`. Dev runs

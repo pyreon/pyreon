@@ -19,8 +19,7 @@
  */
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { useRequestLocals } from '@pyreon/server'
-import { _registerFrameworkLocal } from '@pyreon/server/internal'
-import { _oncePerRequest } from './data-request'
+import { _registerFrameworkLocal, oncePerRequest } from '@pyreon/server/internal'
 import {
   createSigner,
   markPrivate,
@@ -112,7 +111,7 @@ export function sessionMiddleware(options: SessionOptions): Middleware {
   const maxAge = options.maxAge ?? 60 * 60 * 24 * 7
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES
 
-  return _oncePerRequest(async (ctx: MiddlewareContext) => {
+  return oncePerRequest(async (ctx: MiddlewareContext) => {
     const raw = await signer.verify(readCookie(ctx.req, name))
     let data: Record<string, unknown> =
       raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...(raw as Record<string, unknown>) } : {}

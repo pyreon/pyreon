@@ -700,6 +700,13 @@ describe('a direct call under base', () => {
     expect(vi.mocked(fetch).mock.calls[0]![0]).toBe('/app/_zero/actions/action_based')
   })
 
+  it('says which page it is sent from, for an app whose Referrer-Policy leaves the path out', async () => {
+    _defineActionWithId('action_based', () => ({ ok: true }))
+    vi.stubGlobal('location', { href: `${ORIGIN}/app/dashboard?tab=1`, pathname: '/app/dashboard', assign })
+    await settle(_actionStub('action_based')({}))
+    expect(vi.mocked(fetch).mock.calls[0]![1]?.headers).toMatchObject({ 'X-Zero-Action-Page': '/app/dashboard' })
+  })
+
   it('a sign-in redirect loads <base>/login with next= naming the page', async () => {
     _defineActionWithId('action_based_gated', () => ({ ok: true }))
     gate = (ctx) =>
