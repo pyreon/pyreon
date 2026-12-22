@@ -314,6 +314,127 @@ describe('createTableState cells — every kind of value sorts and filters as on
   })
 })
 
+// A string-literal union is an enum natively and the string itself on the web. Its members are spelled so a native
+// case NAME (`low1`, `high2`) differs from the string, in order and in text: `mid` sorts last by string and first by
+// declaration, and `h-2` matches a string but no case name.
+const ENUM_ROWS = `[
+    { id: 1, level: 'low-1', tier: 'b-2' },
+    { id: 2, level: 'high-2', tier: 'a-1' },
+    { id: 3, level: 'mid', tier: 'b-2' },
+    { id: 4, level: 'high-2', tier: 'c-3' },
+  ]`
+
+const ENUM_OPTIONS = `{
+    data: () => rows(),
+    columns: [{ id: 'level' }, { id: 'tier', accessor: (r: Item) => r.tier }],
+    pageSize: PAGE,
+  }`
+
+const ENUMS: Scenario = {
+  src: `
+import { signal } from '@pyreon/reactivity'
+import { createTableState } from '@pyreon/table'
+import { Stack, Text, For } from '@pyreon/primitives'
+type Level = 'mid' | 'low-1' | 'high-2'
+type Tier = 'c-3' | 'b-2' | 'a-1'
+type Item = { id: number; level: Level; tier: Tier }
+const PAGE = 10
+export function T() {
+  const rows = signal<Item[]>(${ENUM_ROWS})
+  const t = createTableState(${ENUM_OPTIONS})
+  return (<Stack><For each={t.rows()}>{(u) => <Text>{String(u.id)}</Text>}</For></Stack>)
+}
+`,
+  rows: ENUM_ROWS,
+  options: ENUM_OPTIONS,
+  consts: { PAGE: 10 },
+  steps: [['sort', 'level'], ['sort', 'tier'], ['sort', 'tier'], ['filter', 'h-2'], ['filter', 'a-1'], ['filter', 'high2'], ['filter', '-']],
+  selection: false,
+}
+
+describe('createTableState cells — a string union is its string, not the native case name', () => {
+  const expected = web(ENUMS)
+
+  it('the web reference tells the string from a case name (the fixture is not vacuous)', () => {
+    // By string: high-2, high-2, low-1, mid. By declaration order it would start with `mid` (3).
+    expect(expected[1]).toBe('2,4,1,3|4|1')
+    // Still sorted by `tier`, descending (c-3 before a-1).
+    expect(expected[4]).toBe('4,2|2|1')
+    // `high2` is a case name on both targets and no string.
+    expect(expected[6]).toBe('|0|1')
+  })
+
+  it('nothing is warned', () => {
+    expect(transform(ENUMS.src, { target: 'swift' }).warnings).toEqual([])
+    expect(transform(ENUMS.src, { target: 'kotlin' }).warnings).toEqual([])
+  })
+
+  it.runIf(isSwiftcAvailable() && process.platform === 'darwin')('Swift', { timeout: 300_000 }, () => {
+    expect(swift(ENUMS)).toEqual(expected)
+  })
+
+  it.runIf(isKotlincAvailable() && jvmPath() !== undefined)('Kotlin', { timeout: 300_000 }, () => {
+    expect(kotlin(ENUMS)).toEqual(expected)
+  })
+})
+
+/** The warnings of a component `T(props: { category: string; items: Row[] })` holding one table, on `target`. */
+function warningsOf(options: string, target: 'swift' | 'kotlin', rowType = '{ id: number; name: string }'): string[] {
+  return transform(
+    `
+import { signal } from '@pyreon/reactivity'
+import { createTableState } from '@pyreon/table'
+import { Stack, Text, For } from '@pyreon/primitives'
+type Row = ${rowType}
+const PREFIX = 'row-'
+export function T(props: { category: string; items: Row[] }) {
+  const rows = signal<Row[]>([])
+  const query = signal('')
+  const t = createTableState(${options})
+  return (<Stack><For each={t.rows()}>{(u) => <Text>{String(u.id)}</Text>}</For></Stack>)
+}
+`,
+    { target },
+  ).warnings
+}
+
+// The engine is built once, outside the component's body (a stored property's initializer on SwiftUI, a `remember`
+// block on Compose), so a callback that reads the component's own values does not build on iOS and keeps a prop's
+// first value on Android. Until that lowers (#5304) it is named on BOTH targets.
+describe.each(['swift', 'kotlin'] as const)('createTableState — a callback that reads the component is named (%s)', (target) => {
+  const named: [string, string, RegExp][] = [
+    ['a filterFn reading a prop', `{ data: () => rows(), columns: [{ id: 'name' }], filterFn: (r: Row, q: string) => r.name === props.category && r.name.includes(q) }`, /`filterFn` reads `props` from the component.*#5304/],
+    ['a filterFn reading a signal', `{ data: () => rows(), columns: [{ id: 'name' }], filterFn: (r: Row, q: string) => r.name.includes(query()) }`, /`filterFn` reads `query` from the component/],
+    ['an accessor reading a prop', `{ data: () => rows(), columns: [{ id: 'name', accessor: (r: Row) => props.category + r.name }] }`, /the `accessor` of column `name` reads `props` from the component/],
+    ['a rowId reading a prop', `{ data: () => rows(), columns: [{ id: 'name' }], rowId: (r: Row) => props.category + String(r.id) }`, /`rowId` reads `props` from the component/],
+    ['a nested callback reading a prop', `{ data: () => rows(), columns: [{ id: 'name', accessor: (r: Row) => [r.name].map((n) => n + props.category) }] }`, /the `accessor` of column `name` reads `props`/],
+    ['data reading a prop', `{ data: () => props.items, columns: [{ id: 'name' }] }`, /`data` reads the prop `props`.*#5304/],
+  ]
+
+  it.each(named)('%s', (_label, options, message) => {
+    expect(warningsOf(options, target).join('\n')).toMatch(message)
+  })
+
+  it('a callback reading its parameters, a nested parameter and a module-scope const is not named', () => {
+    const options = `{ data: () => rows(), columns: [{ id: 'name', accessor: (r: Row) => [r.name].map((n) => PREFIX + n) }], rowId: (r: Row) => PREFIX + String(r.id), filterFn: (r: Row, q: string) => r.name.includes(q) }`
+
+    expect(warningsOf(options, target)).toEqual([])
+  })
+
+  it('a `string | number` column is named: natively it sorts as text', () => {
+    const w = warningsOf(`{ data: () => rows(), columns: [{ id: 'v' }] }`, target, '{ id: number; v: string | number }')
+
+    expect(w.join('\n')).toMatch(/the type of the row's `v` field \(column `v`\) could not be resolved/)
+  })
+
+  it('a Date column is named: the web orders it by its local-time text', () => {
+    const w = warningsOf(`{ data: () => rows(), columns: [{ id: 'at' }, { id: 'when', accessor: (r: Row) => r.at }] }`, target, '{ id: number; at: Date }')
+
+    expect(w.join('\n')).toMatch(/the row's `at` field \(column `at`\) is a Date/)
+    expect(w.join('\n')).toMatch(/what the `accessor` of column `when` returns is a Date/)
+  })
+})
+
 /** The warnings of one `createTableState(<options>)` on Swift, and whether a table was emitted. */
 function compile(options: string, prelude = ''): { warnings: string[]; lowered: boolean } {
   const r = transform(

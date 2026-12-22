@@ -236,6 +236,7 @@ import type { SpreadResolver } from './spread-lowering'
 import {
   createSwiftEmitContext,
   helperLiteralOf,
+  componentOwnNames,
   type ComponentInfo,
   type HostStateSlot,
   type MemberEmitScope,
@@ -495,6 +496,8 @@ let _moduleViewHelpersSwift: Map<string, ViewHelper> = new Map()
 let _moduleClosureNames: ReadonlySet<string> = new Set()
 let _viewHelpersSwift: Map<string, ViewHelper> = new Map()
 let _activeComponentName = ''
+/** The names the component being emitted owns: its props and props parameter, and its body-level declarations (`ComponentInfo.owns`). */
+let _componentOwnNames: ReadonlyMap<string, 'prop' | 'local'> = new Map()
 /** The top-level function being emitted, for a warning that names where it was raised (restored per function). */
 let _activeFunctionName: string | undefined
 
@@ -2368,6 +2371,7 @@ function emitSwiftComponent(c: ComponentIR): string {
   // Local binding names may repeat in unrelated components. Seed the kind,
   // bounds and reset value together, and release them with this component.
   _activeComponentName = c.name
+  _componentOwnNames = componentOwnNames(c)
   warnSwiftViewMemberCollision(c)
   // Store field types thread into the inference ctx so computeds over
   // store reads (`useApp().store.tasks().filter(...).length`) infer a
@@ -8142,6 +8146,7 @@ const swiftComponentInfo: ComponentInfo = {
     return _componentValueConstExprs
   },
   isDeclared: (tag) => _componentNames.has(tag),
+  owns: (name) => _componentOwnNames.get(name),
 }
 
 /** The file's struct registry, as a plugin reads it. */
@@ -13500,6 +13505,7 @@ function resetSwiftEmitState(): void {
   _moduleClosureNames = new Set()
   _viewHelpersSwift = new Map()
   _activeComponentName = ''
+  _componentOwnNames = new Map()
   _activeFunctionName = undefined
   _structFieldsToName = new Map()
   _structTypedKeyToName = new Map()

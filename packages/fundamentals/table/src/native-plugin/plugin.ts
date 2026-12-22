@@ -9,6 +9,7 @@
 // (`remember` runs sequentially, so the closure can name the row signal directly).
 
 import {
+  forEachExpr,
   staticPropKey,
   unwrapTypeLayers,
   type CallRecognizer,
@@ -226,15 +227,31 @@ function jsText(target: Target, type: TypeIR | undefined, value: string, ctx: Em
     }
   }
   if (type?.kind === 'object' || (type?.kind === 'typeRef' && ctx.rowFields(type).length > 0)) return { code: '"[object Object]"', known: true }
+  if (type !== undefined && isStringEnum(type, ctx)) return { code: `${/^[\w$.]+$/.test(value) ? value : `(${value})`}.rawValue`, known: true }
 
-  // A type whose JS text is not derivable here (a mixed union, an enum, an unresolved name): its native text form.
+  // A type whose JS text is not derivable here (a mixed union, an unresolved name): its native text form.
   return { code: swift ? `"\\(${value})"` : `"${'$'}{${value}}"`, known: false }
 }
+
+/**
+ * Whether `type` is a string-literal union or a string `enum`: an enum natively, but the string itself on the web. Asked
+ * of the compiler's own String-position rule (`EmitContext.asString`), so the table reads such a value exactly where
+ * every other String position does: its raw value, never the native case name.
+ */
+function isStringEnum(type: TypeIR, ctx: Emit): boolean {
+  if (type.kind !== 'typeRef') return false
+  const probe: ExprIR = { kind: 'identifier', name: '__pyreonEnumProbe' }
+
+  return ctx.withBindings([{ name: probe.name, type }], () => ctx.asString(probe) !== ctx.expr(probe))
+}
+
+/** A `Date`: epoch milliseconds natively, but the web sorts and filters it by its local-time text (`String(date)`). */
+const isDate = (type: TypeIR | undefined): boolean => type?.kind === 'number' && (type as { date?: boolean }).date === true
 
 /** A cell for a value that is present: a number as a number, anything else as its JS text. */
 function presentCell(target: Target, type: TypeIR | undefined, value: string, ctx: Emit): Built {
   const swift = target === 'swift'
-  if (type?.kind === 'number') return { code: swift ? `PyreonCell.number(Double(${value}))` : `PyreonCell.Num((${value}).toDouble())`, known: true }
+  if (type?.kind === 'number') return { code: swift ? `PyreonCell.number(Double(${value}))` : `PyreonCell.Num((${value}).toDouble())`, known: !isDate(type) }
   const text = jsText(target, type, value, ctx)
 
   return { code: swift ? `PyreonCell.string(${text.code})` : `PyreonCell.Str(${text.code})`, known: text.known }
@@ -251,7 +268,7 @@ function cell(target: Target, type: TypeIR | undefined, expr: string, ctx: Emit,
   if (!optional) {
     // The two scalar forms keep their short spelling (`.string(x)`), which is what a plain column emits.
     if (inner?.kind === 'string') return { code: swift ? `.string(${expr})` : `PyreonCell.Str(${expr})`, known: true }
-    if (inner?.kind === 'number') return { code: swift ? `.number(Double(${expr}))` : `PyreonCell.Num((${expr}).toDouble())`, known: true }
+    if (inner?.kind === 'number') return { code: swift ? `.number(Double(${expr}))` : `PyreonCell.Num((${expr}).toDouble())`, known: !isDate(inner) }
 
     return presentCell(target, inner, expr, ctx)
   }
@@ -294,6 +311,16 @@ function explicit(target: Target, code: string): string {
   return target === 'swift' && code.startsWith('.') ? `PyreonCell${code}` : code
 }
 
+/** The named report for a cell whose web value has no derivable native counterpart. */
+function unknownCellWarning(declName: string, what: string, date: boolean): string {
+  const head = `createTableState declaration \`${declName}\`: `
+  if (date) {
+    return `${head}${what} is a Date. The web sorts and filters a Date by its local-time text (\`String(date)\`), which has no native counterpart, so natively the column is ordered by time and filtered by its epoch milliseconds. Give the column an \`accessor\` that returns the number (\`(row) => row.at.getTime()\`) or the text you want.`
+  }
+
+  return `${head}the type of ${what} could not be resolved to a string, a number, a boolean, a string union, an array or an object, so natively it is sorted and filtered by its native text form, which can differ from the web's (a \`string | number\` value sorts as text, never as a number). Give the column an \`accessor\` whose return is annotated, or that returns \`String(value)\`.`
+}
+
 /** One column: the default `row[id]` accessor read from the row's own field, or the author's `accessor` body. */
 function column(target: Target, c: TableColumnPayload, element: TypeIR, decl: ExtDecl, ctx: Emit): string {
   const swift = target === 'swift'
@@ -301,7 +328,8 @@ function column(target: Target, c: TableColumnPayload, element: TypeIR, decl: Ex
   _bindingDepth = 0
   if (c.accessor === undefined) {
     const field = ctx.rowFields(element).find((x) => x.name === c.id)
-    const value = cell(target, field?.type, `${swift ? '$0' : 'it'}.${ctx.ident(c.id)}`, ctx).code
+    const { code: value, known } = cell(target, field?.type, `${swift ? '$0' : 'it'}.${ctx.ident(c.id)}`, ctx)
+    if (!known) ctx.warn(unknownCellWarning(decl.name, `the row's \`${c.id}\` field (column \`${c.id}\`)`, isDate(nullable(field?.type).inner)))
 
     // A cell that does not read the row (an object's text is the same for every row) must still name the parameter.
     const row = value.includes('$0') ? '' : '_ in '
@@ -310,11 +338,7 @@ function column(target: Target, c: TableColumnPayload, element: TypeIR, decl: Ex
   }
   const row = c.accessor.params[0]
   const { code, known } = ctx.withBindings(row === undefined ? [] : [{ name: row, type: element }], () => bodyCell(target, c.accessor!.body, ctx))
-  if (!known) {
-    ctx.warn(
-      `createTableState declaration \`${decl.name}\`: the type of what the \`accessor\` of column \`${c.id}\` returns could not be resolved to a string, a number, a boolean, an array or an object, so natively it is sorted and filtered by its native text form, which can differ from the web's. Annotate the accessor's return, or return \`String(value)\`.`,
-    )
-  }
+  if (!known) ctx.warn(unknownCellWarning(decl.name, `what the \`accessor\` of column \`${c.id}\` returns`, isDate(nullable(ctx.withBindings(row === undefined ? [] : [{ name: row, type: element }], () => ctx.inferType(c.accessor!.body))).inner)))
   const param = row === undefined ? '_' : ctx.ident(row)
 
   return swift ? `PyreonTableColumn(id: ${id}, accessor: { ${param} in ${code} })` : `PyreonTableColumn(${id}) { ${param} -> ${code} }`
@@ -357,6 +381,59 @@ function callbackArgs(target: Target, decl: ExtDecl, element: TypeIR, ctx: Emit)
   return out
 }
 
+/**
+ * The names `body` reads that the component owns, besides the callback's own `params`. A nested callback's parameters
+ * are its own too; a nested block-bodied callback cannot be read here, so it counts as reading the component (`?`).
+ */
+function ownedReads(body: ExprIR, params: readonly (string | undefined)[], ctx: Emit, only?: 'prop'): string[] {
+  const bound = new Set<string>(params.filter((p): p is string => p !== undefined))
+  const read = new Set<string>()
+  const { owns } = ctx.component()
+  forEachExpr(body, (n) => {
+    if (n.kind === 'arrow') {
+      for (const p of n.params) bound.add(p)
+      if (n.stmts !== undefined && only === undefined) read.add('?')
+    }
+  })
+  forEachExpr(body, (n) => {
+    if (n.kind !== 'identifier' || bound.has(n.name)) return
+    const owner = owns(n.name)
+    if (owner !== undefined && (only === undefined || owner === only)) read.add(n.name)
+  })
+
+  return [...read]
+}
+
+/**
+ * The engine is built ONCE, outside the component's body: a stored property's initializer on SwiftUI (which cannot
+ * name `self`, so the file does not build) and a `remember` block on Compose (which keeps the values it first saw, so
+ * a prop read there never updates). A callback that reads the component's own values is therefore named here, on both
+ * targets, instead of compiling to a table that filters by a stale value (#5304 tracks lowering it).
+ */
+function warnOwnedReads(decl: ExtDecl, ctx: Emit): void {
+  const { dataBody, columns, rowId, filterFn } = payloadOf(decl)
+  const sites: [string, TableCallback | undefined][] = [
+    ...columns.map((c): [string, TableCallback | undefined] => [`the \`accessor\` of column \`${c.id}\``, c.accessor]),
+    ['`rowId`', rowId],
+    ['`filterFn`', filterFn],
+  ]
+  for (const [what, cb] of sites) {
+    if (cb === undefined) continue
+    const names = ownedReads(cb.body, cb.params, ctx)
+    if (names.length === 0) continue
+    const read = names.includes('?') ? 'holds a block-bodied callback, which may read the component\'s own values' : `reads ${names.map((n) => `\`${n}\``).join(', ')} from the component`
+    ctx.warn(
+      `createTableState declaration \`${decl.name}\`: ${what} ${read}. The native engine is built once, outside the component's body, so this does not build on iOS, and on Android a prop read there keeps the first value it had (#5304). A table callback may read its own parameters and module-scope values only; carry the value on the row, or in the filter query.`,
+    )
+  }
+  const props = ownedReads(dataBody, [], ctx, 'prop')
+  if (props.length > 0) {
+    ctx.warn(
+      `createTableState declaration \`${decl.name}\`: \`data\` reads the prop ${props.map((n) => `\`${n}\``).join(', ')}. The native engine keeps the getter it was first given, so the table would not follow the prop when the parent changes it (#5304). Read the rows from a signal the component owns.`,
+    )
+  }
+}
+
 const tableDecl: DeclEmitter = {
   // The declaration was a closed `table-state` compiler kind before it moved here; the struct names the compiler
   // derives from a declaration's shape hash it under that name, so emitted names did not move.
@@ -371,6 +448,7 @@ const tableDecl: DeclEmitter = {
   },
   swift(decl, ctx) {
     const { dataBody, pageSize, columns } = payloadOf(decl)
+    warnOwnedReads(decl, ctx)
     const element = rowElement(ctx.inferType(dataBody))
     const cols = columns.map((c) => column('swift', c, element, decl, ctx)).join(', ')
     const pageArg = pageSize > 0 ? `, pageSize: ${pageSize}` : ''
@@ -379,6 +457,7 @@ const tableDecl: DeclEmitter = {
   },
   kotlin(decl, ctx) {
     const { dataBody, pageSize, columns } = payloadOf(decl)
+    warnOwnedReads(decl, ctx)
     const element = rowElement(ctx.inferType(dataBody))
     const cols = columns.map((c) => column('kotlin', c, element, decl, ctx)).join(', ')
     const pageArg = pageSize > 0 ? `, ${pageSize}` : ''
