@@ -6,12 +6,14 @@
 // required check reports success.
 
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import {
   classifyMacosLane,
   decideDevice,
+  deriveAppSurfaces,
   isAndroidGradleConfig,
   isDeviceTestSource,
   lockfileInertForNative,
@@ -285,7 +287,7 @@ describe('iOS lane (native-device.yml)', () => {
     const d = device([DEVICE], edited(DEVICE, deviceText, android))
     expect(d.selection.ios).toBe('none')
     expect(d.selection.android).toBe('all')
-    const changes = editJob(deviceText, 'changes', 'timeout-minutes: 30', 'timeout-minutes: 31')
+    const changes = editJob(deviceText, 'changes', 'timeout-minutes: 48', 'timeout-minutes: 49')
     const e = device([DEVICE], edited(DEVICE, deviceText, changes))
     expect(e.run).toBe(false)
     expect(e.selection.ios).toBe('none')
@@ -461,22 +463,45 @@ describe('the iOS shards and their fail-closed aggregator (native-device.yml)', 
       .map((l) => l.slice(10))
       .join('\n')
   }
+  // [shards result, SELECTED, planned matrix, run selection, exit]. A planned
+  // matrix of '' is the fallback to every shard.
   it.each([
-    ['success', 'true', 0],
-    ['success', 'false', 0],
-    ['skipped', 'false', 0],
-    ['skipped', 'true', 1],
-    ['skipped', '', 1],
-    ['failure', 'true', 1],
-    ['failure', 'false', 1],
-    ['cancelled', 'true', 1],
-    ['cancelled', 'false', 1],
-    ['', 'true', 1],
-    ['', 'false', 1],
-    ['neutral', 'false', 1],
-  ])('shards %j, selected %j → exit %i', (shards, selected, code) => {
-    const r = spawnSync('bash', ['-e', '-c', aggScript()], { env: { PATH: process.env.PATH, SHARDS: shards, SELECTED: selected }, encoding: 'utf8' })
+    ['success', 'true', '', '', 0],
+    ['success', 'false', '', '', 0],
+    ['success', 'true', '["a","b"]', '', 0],
+    ['success', 'true', '["a","b"]', 'all', 0],
+    ['success', 'true', '["a"]', 'tasks', 0],
+    ['success', 'true', '["b"]', 'counter todomvc', 0],
+    ['success', 'true', '["a"]', 'counter tasks', 1],
+    ['success', 'true', '["b"]', 'all', 1],
+    ['success', 'true', '["a","b"]', 'tasks', 1],
+    ['success', 'true', '["a"]', 'bogus', 1],
+    ['skipped', 'false', '', 'none', 0],
+    ['skipped', 'true', '', '', 1],
+    ['skipped', '', '', '', 1],
+    ['skipped', 'true', '["a"]', 'tasks', 1],
+    ['failure', 'true', '["a"]', 'tasks', 1],
+    ['failure', 'false', '', '', 1],
+    ['cancelled', 'true', '', '', 1],
+    ['cancelled', 'false', '', '', 1],
+    ['', 'true', '', '', 1],
+    ['', 'false', '', '', 1],
+    ['neutral', 'false', '', '', 1],
+  ])('shards %j, selected %j, planned %j, selection %j → exit %i', (shards, selected, planned, sel, code) => {
+    const r = spawnSync('bash', ['-e', '-c', aggScript()], {
+      cwd: REPO,
+      env: { PATH: process.env.PATH, SHARDS: shards, SELECTED: selected, PLANNED: planned, IOS_SELECTED: sel },
+      encoding: 'utf8',
+    })
     expect(r.status, r.stdout + r.stderr).toBe(code)
+  })
+
+  it('the aggregator checks out the plan script only when it has a plan to verify', () => {
+    const agg = jobBlock('ios-build')
+    expect(agg).toContain("        if: needs.ios-shard.result == 'success' && needs.changes.outputs.ios-shards != ''\n")
+    expect(agg).toContain('            scripts/ios-shards.sh\n')
+    expect(agg).toContain('          PLANNED: ${{ needs.changes.outputs.ios-shards }}\n')
+    expect(agg).toContain('          IOS_SELECTED: ${{ needs.changes.outputs.ios-apps }}\n')
   })
 
   it('every iOS app a step selects by is in exactly one shard, and there are two shards', () => {
@@ -493,11 +518,126 @@ describe('the iOS shards and their fail-closed aggregator (native-device.yml)', 
       }
     }
     expect(names).toEqual(['a', 'b'])
-    expect(jobBlock('ios-shard')).toContain('        shard: [a, b]\n')
+    // The matrix is the plan, or EVERY shard when there is none.
+    expect(jobBlock('ios-shard')).toContain(
+      `        shard: \${{ fromJSON(needs.changes.outputs.ios-shards || '${JSON.stringify(names)}') }}\n`,
+    )
     const keys = new Set([...deviceText.matchAll(/contains\(format\(' \{0\} ', env\.IOS_APPS\), ' ([\w-]+) '\)/g)].map((m) => m[1]!))
     expect(keys.size).toBeGreaterThanOrEqual(6)
     for (const key of keys) expect(owner.has(key), `${key} has a shard`).toBe(true)
     for (const app of owner.keys()) expect(keys.has(app), `${app} has steps`).toBe(true)
+  })
+
+  // Every iOS app on disk is in exactly one shard, or in this list with the
+  // reason it has no device lane. An app in neither would never be built.
+  const NOT_SHARDED: Record<string, string> = {}
+  it('every examples/native-*/ios app on disk is in exactly one shard or explicitly excluded', () => {
+    const shards = /\n {6}IOS_SHARDS: '([^']+)'\n/.exec(jobBlock('ios-shard'))![1]!
+    const listed = shards.split(';').flatMap((e) => e.split('=')[1]!.split(' ').filter(Boolean))
+    const onDisk = deriveAppSurfaces(REPO)
+      .filter((s) => s.platform === 'ios')
+      .map((s) => s.app)
+    expect(onDisk.length).toBeGreaterThanOrEqual(6)
+    for (const app of onDisk) {
+      const count = listed.filter((a) => a === app).length + (app in NOT_SHARDED ? 1 : 0)
+      expect(count, `${app}: in ${count} of (shards, NOT_SHARDED)`).toBe(1)
+    }
+    for (const app of Object.keys(NOT_SHARDED)) expect(onDisk, `${app} is excluded but not on disk`).toContain(app)
+  })
+
+  // The shard plan and selection, through the real script and the real map.
+  const shardsScript = (args: string[], selected: string | undefined) =>
+    spawnSync('bash', ['scripts/ios-shards.sh', ...args], {
+      cwd: REPO,
+      env: { PATH: process.env.PATH, ...(selected === undefined ? {} : { IOS_SELECTED: selected }) },
+      encoding: 'utf8',
+    })
+  it.each([
+    [undefined, '["a","b"]'],
+    ['', '["a","b"]'],
+    ['all', '["a","b"]'],
+    ['none', ''],
+    ['tasks', '["a"]'],
+    ['router-demo finance', '["a"]'],
+    ['counter', '["b"]'],
+    ['tasks counter', '["a","b"]'],
+  ])('plan: selection %j → %j (never an empty list)', (selected, want) => {
+    const r = shardsScript(['plan'], selected)
+    expect(r.status, r.stderr).toBe(0)
+    expect(r.stdout.trim()).toBe(want)
+    expect(r.stdout).not.toContain('[]')
+  })
+  it.each([
+    ['all', 'a', 'finance router-demo tasks', 'false'],
+    ['all', 'b', 'counter showcase todomvc', 'true'],
+    ['none', 'a', 'none', 'false'],
+    ['none', 'b', 'none', 'false'],
+    ['tasks', 'a', 'tasks', 'true'],
+    ['tasks', 'b', 'none', 'false'],
+    ['counter finance', 'a', 'finance', 'false'],
+    ['counter finance', 'b', 'counter', 'true'],
+  ])('select: selection %j, shard %s → apps %j, Swift unit %s', (selected, shard, apps, unit) => {
+    const r = shardsScript(['select', shard], selected)
+    expect(r.status, r.stderr).toBe(0)
+    expect(r.stdout).toBe(`IOS_APPS=${apps}\nIOS_SWIFT_UNIT=${unit}\n`)
+  })
+  it.each([
+    [['plan'], 'bogus', 'which no shard owns'],
+    [['select', 'a'], 'bogus', 'which no shard owns'],
+    [['select', 'c'], 'all', "unknown iOS shard 'c'"],
+    [[], 'all', 'usage'],
+  ])('%j with selection %j fails closed', (args, selected, message) => {
+    const r = shardsScript(args, selected)
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain(message)
+    expect(r.stdout).toBe('')
+  })
+  it('the map checks fail closed: an app in two shards, an app with steps but no shard', () => {
+    const tmp = resolve(mkdtempSync(resolve(tmpdir(), 'ios-shards-')), 'wf.yml')
+    const run = (text: string) => {
+      writeFileSync(tmp, text)
+      return spawnSync('bash', ['scripts/ios-shards.sh', 'plan'], { cwd: REPO, env: { PATH: process.env.PATH, WORKFLOW: tmp }, encoding: 'utf8' })
+    }
+    const map = /\n {6}IOS_SHARDS: '([^']+)'\n/.exec(deviceText)![1]!
+    const twice = run(deviceText.replace(`IOS_SHARDS: '${map}'`, `IOS_SHARDS: '${map} tasks'`))
+    expect(twice.status).toBe(1)
+    expect(twice.stderr).toContain("'tasks' is in shard a and shard b")
+    const missing = run(deviceText.replace(`IOS_SHARDS: '${map}'`, `IOS_SHARDS: '${map.replace(' finance', '')}'`))
+    expect(missing.status).toBe(1)
+    expect(missing.stderr).toContain("iOS app 'finance' has steps but no shard")
+    const none = run(deviceText.replace(`      IOS_SHARDS: '${map}'\n`, ''))
+    expect(none.status).toBe(1)
+    expect(none.stderr).toContain('exactly one IOS_SHARDS line')
+  })
+
+  it('the changes job plans the matrix from the final selection, not continue-on-error', () => {
+    const changes = jobBlock('changes')
+    expect(changes).toContain('      ios-shards: ${{ steps.plan.outputs.ios-shards }}\n')
+    const at = changes.indexOf('      - name: Plan the iOS shards\n')
+    expect(at).toBeGreaterThan(-1)
+    const step = changes.slice(at)
+    expect(step).toContain('          IOS_SELECTED: ${{ steps.compare.outputs.ios-apps || steps.detect.outputs.ios-apps }}\n')
+    expect(step).toContain('bash scripts/ios-shards.sh plan')
+    expect(step).not.toContain('continue-on-error')
+  })
+
+  it("the changes job's timeout exceeds the sum of its steps' timeouts", () => {
+    const changes = jobBlock('changes')
+    const job = Number(/\n {4}timeout-minutes: (\d+)\n/.exec(changes)?.[1])
+    const steps = changes.split('\n      - ').slice(1)
+    expect(steps.length).toBeGreaterThanOrEqual(8)
+    let sum = 0
+    for (const step of steps) {
+      const t = /\n {8}timeout-minutes: (\d+)\n/.exec('\n' + step)?.[1]
+      expect(t, `step without timeout: ${step.split('\n')[0]}`).toBeDefined()
+      sum += Number(t)
+    }
+    // Set-up and clean-up take a minute or two; keep at least 3 of room.
+    expect(job).toBeGreaterThanOrEqual(sum + 3)
+  })
+
+  it("no iOS step keeps a dead `IOS_APPS == 'all'` arm (the select step never writes all)", () => {
+    expect(jobBlock('ios-shard')).not.toMatch(/IOS_APPS\W+(==|=)\W*'?all/)
   })
 
   it('a shard with nothing to do runs no prelude step', () => {
