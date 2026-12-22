@@ -5,6 +5,7 @@
 //
 // What this covers (pure delegation — no state machine):
 //   - `openUrl` launches exactly one ACTION_VIEW Activity
+//   - The URLs it opens, and the string each one is opened with
 //   - Single-arg (Context) constructor — the shape the compiler emit
 //     depends on (`remember { PyreonLinking(linkingCtx) }`)
 //
@@ -43,20 +44,49 @@ fun testLinkingConstructorShape() {
 }
 
 // A Context whose startActivity throws the way the real one does when nothing
-// on the device resolves the scheme — a zoommtg:// link on a phone without Zoom.
+// on the device resolves the scheme.
 private class UnresolvableContext : Context() {
     override fun startActivity(intent: Intent) {
         throw ActivityNotFoundException("no activity for intent")
     }
 }
 
-fun testOpenUrlSurvivesAnUnresolvableScheme() {
-    // startActivity THROWS ActivityNotFoundException, and an unguarded call
-    // terminated the process on a URL the device simply could not open — from
-    // one shared source, on one target only, since the Swift half degraded.
-    val linking = PyreonLinking(UnresolvableContext())
-    val opened = linking.openUrl("zoommtg://join?id=1")
-    check(!opened) { "an unresolvable scheme reports false rather than crashing" }
+// The app that resolves the URL may not be started from here.
+private class NotPermittedContext : Context() {
+    override fun startActivity(intent: Intent) {
+        throw SecurityException("not allowed to start activity")
+    }
+}
+
+fun testOpenUrlReportsAUrlTheDeviceCannotOpen() {
+    // A phone without a dialler: no app resolves tel.
+    check(!PyreonLinking(UnresolvableContext()).openUrl("tel:+420123456789")) { "no app for the scheme reports false" }
+    check(!PyreonLinking(NotPermittedContext()).openUrl("https://pyreon.dev")) { "an app that may not be started reports false" }
+}
+
+fun testOpenableUrls() {
+    // The same table as PyreonLinkingTests.swift and the web hook's tests.
+    val opened = listOf(
+        "https://pyreon.dev" to "https://pyreon.dev",
+        "http://pyreon.dev/a?b=c#d" to "http://pyreon.dev/a?b=c#d",
+        "mailto:hi@pyreon.dev" to "mailto:hi@pyreon.dev",
+        "tel:+420123456789" to "tel:+420123456789",
+        "sms:+420123456789" to "sms:+420123456789",
+        "HTTPS://pyreon.dev/Path" to "https://pyreon.dev/Path",
+        "  https://pyreon.dev\n" to "https://pyreon.dev",
+        "ht\ntps://pyreon.dev" to "https://pyreon.dev",
+    )
+    for ((url, target) in opened) {
+        check(PyreonLinking.openable(url) == target) { "$url opens $target, got ${PyreonLinking.openable(url)}" }
+        val ctx = RecordingContext()
+        check(PyreonLinking(ctx).openUrl(url) && ctx.started.size == 1) { "$url is opened" }
+    }
+    val refused = listOf("", ":", "/docs", "pyreon.dev", "javascript:void(0)", " JavaScript:void(0)", "data:text/html,x", "file:///x", "intent:#Intent;end", "content://x/y", "myapp://home")
+    for (url in refused) {
+        val ctx = RecordingContext()
+        check(!PyreonLinking(ctx).openUrl(url)) { "$url reports false" }
+        check(ctx.started.isEmpty()) { "$url starts nothing" }
+    }
 }
 
 fun testOpenUrlReportsSuccess() {
@@ -70,7 +100,8 @@ fun testOpenUrlReportsSuccess() {
 fun main() {
     testOpenUrlStartsActivity()
     testLinkingConstructorShape()
-    testOpenUrlSurvivesAnUnresolvableScheme()
+    testOpenUrlReportsAUrlTheDeviceCannotOpen()
+    testOpenableUrls()
     testOpenUrlReportsSuccess()
     println("[PyreonLinkingTest] all smoke tests passed")
 }

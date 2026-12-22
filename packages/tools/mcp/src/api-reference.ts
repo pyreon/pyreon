@@ -6977,7 +6977,7 @@ onMount(() => { lock(); return unlock })`,
     signature: 'useLinking() => { openUrl: (url: string) => void }',
     example: `const { openUrl } = useLinking()
 <button onClick={() => openUrl('https://pyreon.dev')}>Docs</button>`,
-    notes: 'Imperative external-link opener. `openUrl` calls `window.open(url, "_blank", "noopener,noreferrer")` on web and lowers to native `PyreonLinking` under PMTC. SSR-safe. See also: useShare.',
+    notes: 'Imperative external-link opener. `openUrl` calls `window.open(url, "_blank", "noopener,noreferrer")` on web and lowers to native `PyreonLinking` under PMTC. It opens `http:`, `https:`, `mailto:`, `tel:` and `sms:` URLs on every platform (and, on web, relative paths); any other URL is not opened. SSR-safe. See also: useShare.',
     mistakes: '- Expecting configurable target/features — it always opens a new tab with `noopener,noreferrer` hard-coded. For in-app navigation use `@pyreon/router`, not this.',
   },
 
