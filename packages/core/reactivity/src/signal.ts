@@ -2,6 +2,7 @@ import { closeInlineBatch, enqueuePendingNotification, isBatching, openInlineBat
 import { _notifyTraceListeners, isTracing } from './debug'
 import { _captureCallerLocation, _rdDirect, _rdRecordFire, _rdRegister } from './reactive-devtools'
 import { _recordSignalWrite } from './reactive-trace'
+import { _boundListener } from './scope'
 import { addSubscriber, notifySubscribers, removeSubscriber, trackSubscriber } from './tracking'
 
 // Dev-time counter sink — see packages/internals/perf-harness for contract.
@@ -274,6 +275,7 @@ function _trigger(this: SignalFn<unknown>) {
 
 function _subscribe(this: SignalFn<unknown>, listener: () => void): () => void {
   if (process.env.NODE_ENV !== 'production' && this == null) _detached('subscribe')
+  listener = _boundListener(listener)
   addSubscriber(this, listener)
   const self = this
   // Promotion-aware disposer (mirrors `_directFn`): a 2nd subscriber may have
@@ -420,6 +422,7 @@ export function _resumeSoleSubscriber<T>(
  * ever-mounted binding — an app-lifetime leak.
  */
 function _directFn(this: SignalFn<unknown>, updater: () => void): () => void {
+  updater = _boundListener(updater)
   // Dev: store an instrumented wrapper so the updater is a reactive-graph node
   // whose notifications count as fires (see `_rdDirect`). Folds away in prod.
   if (process.env.NODE_ENV !== 'production') updater = _rdDirect(updater)

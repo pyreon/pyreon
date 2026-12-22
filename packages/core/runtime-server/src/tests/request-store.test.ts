@@ -8,6 +8,8 @@ import { expect, test } from 'vitest'
  */
 const RENDERER = [
   '_setRequestOwnerReader', // the scope, for the computeds themselves
+  '_setRequestOwnerReader', // what the callbacks of a request hold of it
+  '_setRequestOwnerReader', // and the styler bag of its render
   '_setRequestScopeImpl', // openHandler
   '_setRequestScopeImpl', // holdActive
   "if (process.env.NODE_ENV !== 'production')", // the ended-request warning
@@ -16,6 +18,8 @@ const RENDERER = [
   'openRequest',
   'withStylerSSRScope',
   // Steps of the render: held shells, buffers, error reports.
+  'asyncPart',
+  'asyncParts',
   'BoundaryAttempt',
   'createStreamOutput',
   'renderToStream',

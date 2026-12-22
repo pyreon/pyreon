@@ -260,6 +260,8 @@ createHandler({
 
 The hook runs after the `[Pyreon] …` console line and never changes the response: the client still gets the generic 500. Redirects are not errors and never reach it. A hook that throws or rejects is caught and logged, and a returned promise is not awaited, so a slow reporter does not delay the response.
 
+When several parts of a page fail, the hook can hear more than one error, each of them once. It can also hear an error that a component caught itself, if the promise was passed to that component as a child.
+
 A middleware that catches an error itself (an API route turning a database failure into a 503) can still report it with `ctx.reportError?.(error, 'reported')`.
 
 ---

@@ -1,7 +1,7 @@
 import { _enterCleanupFrame, _errorHandler, _exitCleanupFrame } from './effect'
 import type { RequestComputeds } from './request-computeds'
 import { _rdSetOwnerReader } from './reactive-devtools'
-import { _t } from './tracking'
+import { _t, runUntracked } from './tracking'
 /** Run the disposers of a stopping scope or an effect; one that throws is reported and never stops the rest. */
 export function _disposeAll(effects: ({ dispose(): void } | (() => void))[]): void {
   for (const e of effects) {
@@ -204,6 +204,8 @@ interface ScopeFrame {
   r: (() => EffectScope | undefined) | null
   /** Server only: what a computed asks of it (see ./request-computeds). */
   q: RequestComputeds | null
+  /** Server only: see `_bound`. */
+  b: CallbackBinder | null
   /**
    * The scope of the component whose setup (or onMount) is running and that
    * has NOT become a context owner yet — `provide()` claims it (see
@@ -217,6 +219,7 @@ const _sc: ScopeFrame = {
   o: null,
   r: null,
   q: null,
+  b: null,
   p: null,
 }
 
@@ -321,16 +324,57 @@ export function _setStoppedScopeAddHook(fn: ((scope: EffectScope) => void) | nul
 /** Waiting for a request-owner reader (see `_onRequestOwnerReader`). One-shot: emptied when a reader is installed. */
 const _readerWaiters: Array<() => void> = []
 
+/** @internal What the callbacks of a source ask of a server. */
+export interface CallbackBinder {
+  /** `fn`, a function made for this, bound to the request that is active now. */
+  bind<A extends unknown[]>(fn: (...args: A) => void): (...args: A) => void
+  /** The same for a function of the application: given twice, it is still one listener. */
+  listen<A extends unknown[]>(fn: (...args: A) => void): (...args: A) => void
+  /** `listen` returns `fn` itself. */
+  leave(fn: () => void): void
+  /** Run `fn` where `bound`, a result of `bind`, runs. */
+  within(bound: object, fn: () => void): void
+}
+
+/**
+ * @internal What a source calls for `fn`. On a server a callback never runs in
+ * another request: it runs in the one that created it; if there is none, or it
+ * has ended, it runs in no request. In a browser this is `fn` itself.
+ */
+export function _bound<A extends unknown[]>(fn: (...args: A) => void): (...args: A) => void {
+  return _sc.b === null ? fn : _sc.b.bind(fn)
+}
+
+/** @internal `_bound` for a listener the application gives, which it may give twice. */
+export function _boundListener<A extends unknown[]>(fn: (...args: A) => void): (...args: A) => void {
+  return _sc.b === null ? fn : _sc.b.listen(fn)
+}
+
+/** @internal `fn` runs where the write is: it only calls listeners that are bound themselves. */
+export function _unbound(fn: () => void): () => void {
+  _sc.b?.leave(fn)
+
+  return fn
+}
+
+/** @internal Run the clean-up of an effect, untracked, where `run` (see `_bound`) runs. */
+export function _tearDown(run: () => void, cleanUp: () => void): void {
+  runUntracked(_sc.b === null ? cleanUp : () => _sc.b?.within(run, cleanUp))
+}
+
 /**
  * @internal Installed once by `@pyreon/runtime-server`: `fn` reads the
- * request's scope, `computeds` answers for a computed that reads the request.
+ * request's scope, `computeds` answers for a computed that reads the request,
+ * `binder` binds a callback to its request.
  */
 export function _setRequestOwnerReader(
   fn: (() => EffectScope | undefined) | null,
   computeds: RequestComputeds | null = null,
+  binder: CallbackBinder | null = null,
 ): void {
   _sc.r = fn
   _sc.q = computeds
+  _sc.b = binder
   if (fn !== null && _readerWaiters.length > 0) {
     // Every waiter runs even if one throws (a waiter is a safety hook: one
     // package's failure must not skip another's); the first error is then

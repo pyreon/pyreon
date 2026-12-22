@@ -131,6 +131,7 @@ const STREAM_FUNCTIONS = [
   'streamComponentNode',
   'streamElementNode',
   'streamElementContent',
+  'streamOpenTree',
   'streamNode',
   'bufferComponentRow',
   'inOneString',
@@ -141,6 +142,7 @@ const STREAM_FUNCTIONS = [
 
 const RECURSION: Array<[prefix: string, reason: string]> = [
   ['streamNode(', 'recursion: the renderer flushes at the real waits below it'],
+  ['streamTree(', 'recursion: a tree that the app has just built'],
   ['streamPart(', 'recursion'],
   ['streamComponentNode(', 'recursion'],
   ['streamElementNode(', 'recursion'],

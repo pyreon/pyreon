@@ -14,7 +14,7 @@ import {
 import { _errorHandler } from './effect'
 import { _captureCallerLocation, _rdDirect, _rdRecordFire, _rdRegister } from './reactive-devtools'
 import type { RequestComputeds } from './request-computeds'
-import { _ownerScope, _requestComputeds } from './scope'
+import { _boundListener, _ownerScope, _requestComputeds } from './scope'
 import {
   removeSubscriber,
   exactDeps,
@@ -89,6 +89,8 @@ export interface ComputedFn<T> {
   _dirty: Stale
   /** @internal disposed flag */
   _disposed: boolean
+  /** @internal server only: who hears its errors, when a request created it */
+  _report?: (err: unknown) => void
   /**
    * @internal subscriber set — who depends on THIS computed. Inlined onto the
    * read fn (was a separate `host` object), so `trackSubscriber(read)` works
@@ -123,6 +125,7 @@ export interface ComputedFn<T> {
  */
 const ComputedProto = {
   direct(this: ComputedFn<unknown>, updater: () => void): () => void {
+    updater = _boundListener(updater)
     // Dev: instrumented wrapper — see `_directFn` in signal.ts.
     if (process.env.NODE_ENV !== 'production') updater = _rdDirect(updater)
     // Tier 1: empty → inline-slot the single subscriber (zero Set allocation).
@@ -390,7 +393,7 @@ export function readDisposed<T>(
 }
 
 function evalThrew<T>(read: ComputedFn<T>, err: unknown, recompute: () => void): T {
-  _errorHandler(err)
+  ;(read._report ?? _errorHandler)(err)
   if (read._disposed) cleanupLocalDeps(read._deps, recompute)
   read._dirty = 0
 
@@ -664,6 +667,7 @@ export function createComputed<T>(
       injectedLoc ?? _captureCallerLocation(2),
     )
 
+  _requestComputeds()?.created(read as ComputedFn<unknown>)
   _ownerScope()?.add({ dispose: read.dispose })
   return read as unknown as Computed<T>
 }

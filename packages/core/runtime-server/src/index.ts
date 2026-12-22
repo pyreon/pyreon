@@ -39,6 +39,7 @@ import {
 } from '@pyreon/core/internal'
 import { serverFallback } from './server-fallback'
 import { _setRenderPositionReader } from './render-position'
+import { callbackBinder, type CallbackHome, endCallbackHome } from './request-callbacks'
 import { RequestStore } from './request-store'
 import { type HandlerScope, _privateResponse, _setRequestScopeImpl } from './request-scope'
 import { STREAM_FLUSH_BYTES } from './stream-flush'
@@ -276,7 +277,7 @@ class DeferredHtml {
  * while the same page built with h() streamed its shell and fallback at once.
  *
  * While `streamNode` evaluates a `DeferredHtml` thunk it sets
- * `_streamHoleMode`; `_ssrNode` then returns this wrapper and `_ssr` returns a
+ * `_streamHoles`; `_ssrNode` then returns this wrapper and `_ssr` returns a
  * `StreamParts` list instead of a string. `streamNode` enqueues the static
  * parts and streams each hole with `streamNode` itself — the same function the
  * h() path uses for that vnode, so the bytes are identical by construction
@@ -289,9 +290,6 @@ class StreamHole {
     readonly ns?: number,
   ) {}
 }
-
-/** A rejection handler that only marks a promise handled (see `_ssr`). */
-const noop = (): void => {}
 
 /** Ordered output of an `_ssr(...)` call that contains a `StreamHole`. */
 class StreamParts {
@@ -317,13 +315,14 @@ class StreamParts {
   }
 }
 
-// True ONLY for the synchronous extent of a `DeferredHtml` thunk invoked by
-// `streamNode` (set and restored around the call — see `StreamHole`). The
-// compiler emits `_ssrNode` exclusively as a DIRECT argument of that thunk's
-// single `_ssr(...)` call, so no other consumer can observe a `StreamHole`.
-// `renderNode`'s DeferredHtml branch clears it, so a string render nested
-// inside the window (an `_escSole(vnode)` hole) keeps rendering to strings.
-let _streamHoleMode = false
+// Set ONLY for the synchronous extent of a `DeferredHtml` thunk invoked by
+// `streamNode` (set and restored around the call — see `StreamHole`): the holes
+// of the template so far. The compiler emits `_ssrNode` exclusively as a DIRECT
+// argument of that thunk's single `_ssr(...)` call, so no other consumer can
+// observe a `StreamHole`. `renderNode`'s DeferredHtml branch clears it, so a
+// string render nested inside the window (an `_escSole(vnode)` hole) keeps
+// rendering to strings.
+let _streamHoles: StreamHole[] | undefined
 
 // ─── Streaming Suspense context ───────────────────────────────────────────────
 // Tracks in-flight async Suspense boundary resolutions within a single stream.
@@ -358,6 +357,8 @@ interface StreamCtx {
   flush: () => void
   /** The `<ErrorBoundary>`s of the shell holding their children back, outermost first. */
   held: HeldBoundary[]
+  /** The trees the stream is in, of the shell and of every boundary that it waits for. */
+  trees: OpenTree[]
   /** Write `RenderToStreamOptions.interleave()` here, at the top level of the output. */
   interleave: () => void
   /** `RenderToStreamOptions.onFlowControl`. */
@@ -379,9 +380,18 @@ interface StreamCtx {
   lateSwaps: string[]
 }
 
-/** Flush the active stream's batched output before a real wait. No-op outside a stream. */
+/**
+ * Before a real wait of the active stream: hand its batched output over, and see to the
+ * promises in the rest of the trees it is in (`OpenTree`). No-op outside a stream.
+ */
 function flushStream(): void {
-  _streamCtxAls.getStore()?.flush()
+  const ctx = _streamCtxAls.getStore()
+  if (ctx === undefined) return
+  for (const tree of ctx.trees) {
+    asyncParts(tree.node)
+    tree.node = undefined
+  }
+  ctx.flush()
 }
 
 const _streamCtxAls = new AsyncLocalStorage<StreamCtx>()
@@ -501,6 +511,10 @@ interface VisitorMark {
   reported: Set<unknown> | undefined
   /** The request handler's listener for those errors (`_onRequestCaughtError`). */
   onCaught: ((err: unknown) => void) | undefined
+  /** The errors of async parts (`asyncPart`), each with whether the caller of the render got it. */
+  partErrors: Map<unknown, boolean> | undefined
+  /** The children that `asyncParts` has seen. */
+  walked: WeakSet<object> | undefined
   /**
    * Frames of this request still open (handler, render, nested renders). The
    * mark is the one object every frame of a request shares, so it is also the
@@ -519,6 +533,8 @@ function newMark(): VisitorMark {
     statuses: undefined,
     reported: undefined,
     onCaught: undefined,
+    partErrors: undefined,
+    walked: undefined,
     live: 0,
     ended: [],
   }
@@ -561,6 +577,7 @@ function groupOf(mark: VisitorMark): RequestGroup {
 /** One frame of `mark`'s request ended: the last one runs its end callbacks. */
 function frameEnded(mark: VisitorMark): void {
   if (--mark.live > 0 || mark.ended === null) return
+  for (const [err, passedOn] of mark.partErrors ?? []) if (!passedOn) reportPartError(mark, err)
   const ended = mark.ended
   mark.ended = null
   for (const fn of ended) {
@@ -622,6 +639,8 @@ interface RequestCtx {
    * Replaced while a boundary's fallback renders.
    */
   position: RenderPosition
+  /** What the effects and listeners created in it hold of it (see `./request-callbacks`). */
+  readonly callbacks: CallbackHome<RequestCtx>
 }
 
 interface RenderPosition {
@@ -649,10 +668,28 @@ function scopeInFallback(scope: PositionScope | undefined): boolean {
   return false
 }
 
-const _requests = new RequestStore<RequestCtx>()
+const _requests = new RequestStore<RequestCtx | undefined>()
+/** See "Per-request styler SSR scope". */
+const _stylerBags = new RequestStore<Record<string, unknown> | undefined>()
 /** The request each owner scope belongs to (`_computedsPerRequest` runs a request's node inside it). */
 const _requestOfScope = new WeakMap<EffectScope, RequestCtx>()
 const _fallbackStack: Map<symbol, unknown>[] = []
+
+/**
+ * Where `@pyreon/http/server` keeps the request of `runWithRequest`. It
+ * publishes the store, because neither package imports the other; asked on
+ * every use, because it may load later.
+ */
+const _httpRequests = (): AsyncLocalStorage<unknown> | undefined =>
+  (globalThis as { __PYREON_HTTP_REQUESTS__?: AsyncLocalStorage<unknown> }).__PYREON_HTTP_REQUESTS__
+
+/** Run `fn` in `req` for each store of ours that holds something of a request; without `req` in none. */
+function inRequest<T>(req: RequestCtx | undefined, fn: () => T): T {
+  const own = (): T => _requests.run(req, () => _stylerBags.run(req?.callbacks.bag, fn))
+  const http = _httpRequests()
+
+  return http === undefined ? own() : http.run(req?.callbacks.http, own)
+}
 
 // `?? _fallbackStack` only fires when the provider is called with no active ALS
 // run (a bare `provide()` at module scope, outside any render) — defensive; all
@@ -666,8 +703,22 @@ _setRequestOwnerReader(
     runIn(scope, fn) {
       const req = scope === null ? undefined : _requestOfScope.get(scope)
 
-      return req === undefined ? _requests.exit(fn) : _requests.run(req, fn)
+      return req === undefined ? _requests.exit(fn) : inRequest(req, fn)
     },
+  }),
+  callbackBinder({
+    current() {
+      const home = _requests.renderer()?.callbacks
+      // Both may open after the request: the bag of a render inside
+      // `runWithRequestContext`, and a `runWithRequest` in its handler.
+      if (home?.req !== undefined) {
+        home.bag ??= _stylerBags.renderer()
+        home.http ??= _httpRequests()?.getStore()
+      }
+
+      return home
+    },
+    enter: (home, fn) => inRequest(home?.req, fn),
   }),
 )
 
@@ -684,7 +735,9 @@ function newRequestCtx(kind: 'handler' | 'render', request: Request | undefined,
     holds: 1,
     registries: new Map(),
     position: { path: [], next: 0, scope: undefined },
+    callbacks: { req: undefined, bag: undefined, http: undefined, visitor: mark },
   }
+  req.callbacks.req = req
   _requestOfScope.set(scope, req)
 
   return req
@@ -729,6 +782,7 @@ function forkRequestCtx(req: RequestCtx, position: RenderPosition): RequestCtx {
     registries: req.registries,
     inBoundary: true,
     position,
+    callbacks: req.callbacks,
     get holds() {
       return req.holds
     },
@@ -749,9 +803,18 @@ function holdRequest(req: RequestCtx): RequestCtx {
  * ownerless effect / computed created during it is disposed) and each
  * per-request registry is handed to its package's disposer. A throwing cleanup
  * is reported, never allowed to fail a render that already produced its HTML.
+ * Its callbacks lose the request last: the clean-ups still run in it.
  */
 function releaseRequest(req: RequestCtx): void {
   if (--req.holds > 0) return
+  try {
+    endRequest(req)
+  } finally {
+    endCallbackHome(req.callbacks)
+  }
+}
+
+function endRequest(req: RequestCtx): void {
   try {
     req.scope.stop()
   } catch (err) {
@@ -1097,6 +1160,7 @@ function renderHeld(req: RequestCtx, root: VNode): MaybeAsync {
   try {
     r = renderNode(root)
   } catch (err) {
+    passOn(req.mark, err)
     releaseRequest(req)
     throw err
   }
@@ -1105,7 +1169,139 @@ function renderHeld(req: RequestCtx, root: VNode): MaybeAsync {
     return r
   }
 
-  return r.finally(() => releaseRequest(req))
+  return r
+    .catch((err: unknown) => {
+      passOn(req.mark, err)
+      throw err
+    })
+    .finally(() => releaseRequest(req))
+}
+
+/**
+ * The async parts of a page start together and are awaited in page order. A render that
+ * fails ends with the first error, and does not come to the parts behind it. So each part
+ * goes through here where it starts: its error is handled, and what the caller of the render
+ * did not get (`passOn`) is reported when the request ends.
+ */
+function asyncPart<T>(part: T): T {
+  if (part instanceof Promise) {
+    const mark = _requests.renderer()?.mark
+    part.catch((err: unknown) => {
+      if (mark === undefined) logPartError(err)
+      else if (mark.partErrors?.has(err) !== true) {
+        ;(mark.partErrors ??= new Map()).set(err, false)
+        if (mark.live <= 0) reportPartError(mark, err)
+      }
+    })
+  }
+
+  return part
+}
+
+/**
+ * The promises in `node`, a part of the page that is not rendered yet: the app started them
+ * when it built it. Only a render that waits or throws asks for them, so a page that does
+ * neither is never walked. Nothing is walked twice in a request (`walked`): what waits inside
+ * a layout makes every layout around it wait too, and each of them holds the same children.
+ */
+function asyncParts(node: unknown): void {
+  if (!holdsParts(node)) return
+  const mark = _requests.renderer()?.mark
+  walkParts(node, mark === undefined ? new WeakSet() : (mark.walked ??= new WeakSet()))
+}
+
+function walkParts(node: unknown, walked: WeakSet<object>): void {
+  const inner = _isVNode(node) ? childrenOf(node) : node instanceof StreamHole ? node.node : node
+  if (inner === node && !Array.isArray(node) && !(node instanceof Promise)) return
+  if (!isObject(inner) || (Array.isArray(inner) && !inner.some(isObject)) || walked.has(inner)) return
+  walked.add(inner)
+  if (Array.isArray(inner)) for (const child of inner) walkParts(child, walked)
+  else if (inner instanceof Promise) asyncPart(inner)
+  else walkParts(inner, walked)
+}
+
+/** Whether `walkParts` can find something, as far as a look at the children tells: most elements hold a text. */
+function holdsParts(node: unknown): boolean {
+  if (!isObject(node)) return false
+  const inner = _isVNode(node) ? childrenOf(node) : node
+
+  return Array.isArray(inner) ? inner.some(isObject) : isObject(inner)
+}
+
+const isObject = (x: unknown): x is object => typeof x === 'object' && x !== null
+
+/** JSX puts the children of a component into its props. A getter there starts nothing before it is read. */
+function childrenOf(vnode: VNode): unknown {
+  return vnode.children.length > 0 || typeof vnode.type !== 'function'
+    ? vnode.children
+    : Object.getOwnPropertyDescriptor(vnode.props, 'children')?.value
+}
+
+/** A tree that a stream has begun and not finished: the promises in it are handled when the stream waits. */
+interface OpenTree {
+  node: unknown
+  readonly all: OpenTree[]
+}
+
+/** Begin a tree that the app has just built. `undefined`: no promise is in it. */
+const openTree = (node: unknown): OpenTree | undefined => (holdsParts(node) ? addTree(node) : undefined)
+
+function addTree(node?: unknown): OpenTree {
+  const all = _streamCtxAls.getStore()?.trees ?? []
+  const tree = { node, all }
+  all.push(tree)
+
+  return tree
+}
+
+/** End a tree. One that threw still has its `node`: nothing renders the rest of it now. */
+function closeTree(tree: OpenTree | undefined): void {
+  if (tree === undefined) return
+  const { all } = tree
+  // Boundaries stream side by side, so it is not always the last one.
+  if (all[all.length - 1] === tree) all.pop()
+  else all.splice(all.lastIndexOf(tree), 1)
+  asyncParts(tree.node)
+}
+
+/** A hole that threw at once. */
+class FailedHole {
+  constructor(readonly err: unknown) {}
+}
+
+/**
+ * Render a hole of a template that is not text, under the namespace path the compiler gave
+ * it. `sole`: an accessor gives its value without markers (see `_escSole`). When it throws,
+ * the holes behind it still have to start, because what the app gave them may be running: the
+ * template throws the error on when it has them all (`_collectHoles`).
+ */
+function renderHole(node: VNodeChild, ns: string | undefined, sole = false): MaybeAsync {
+  try {
+    if (ns !== undefined) return asyncPart(inNs(nsAfterPath(ns), () => renderHoleValue(node, sole)))
+
+    return asyncPart(renderHoleValue(node, sole))
+  } catch (err) {
+    return new FailedHole(err) as unknown as string
+  }
+}
+
+const renderHoleValue = (node: VNodeChild, sole: boolean): MaybeAsync =>
+  renderNode(sole && typeof node === 'function' ? (node as () => VNodeChild)() : node)
+
+/** The caller of a render gets `err`, so it is not reported here. */
+function passOn(mark: VisitorMark | undefined, err: unknown): void {
+  if (mark !== undefined) (mark.partErrors ??= new Map()).set(err, true)
+}
+
+function reportPartError(mark: VisitorMark, err: unknown): void {
+  // `redirect()` and `notFound()` are no failures, and a boundary reports what it caught.
+  if (_isFlowControl(err) || !firstReport(mark, err)) return
+  logPartError(err)
+  reportContained(mark, err, 'Anonymous')
+}
+
+function logPartError(err: unknown): void {
+  if (process.env.NODE_ENV !== 'production') console.error('[Pyreon SSR] An async part of the page failed:', err)
 }
 
 // ─── Per-request styler SSR scope ───────────────────────────────────────────
@@ -1119,7 +1315,6 @@ function renderHeld(req: RequestCtx, root: VNode): MaybeAsync {
 // stashes its own state inside it and falls back to its instance state when no
 // scope is active (unchanged behaviour for direct callers). Additive: existing
 // paths keep working; concurrent streams now get isolated buffers.
-const _stylerBags = new RequestStore<Record<string, unknown>>()
 ;(
   globalThis as { __PYREON_STYLER_REQUEST_STATE__?: () => Record<string, unknown> | undefined }
 ).__PYREON_STYLER_REQUEST_STATE__ = () => _stylerBags.read()
@@ -1538,6 +1733,7 @@ export function renderToStream(
           flush()
         },
         held,
+        trees: [],
         interleave,
         onFlowControl: options.onFlowControl,
         swapHelper: { written: false, scope: undefined },
@@ -1559,7 +1755,7 @@ export function renderToStream(
       const streamBody = () =>
         _streamCtxAls
           .run(ctx, async () => {
-            await streamNode(root, enqueue)
+            await streamTree(root, enqueue)
             // Flush styler CSS collected during the shell render. The handler
             // pushed the shell `<head>` BEFORE the appStream started, so
             // per-render styles can't land there — emit a `<style>` inline at the
@@ -1606,6 +1802,7 @@ export function renderToStream(
             detachCaller()
             // Aborts are expected, not errors — close silently to mirror
             // a normal end-of-stream when the consumer hung up.
+            passOn(activeRender()?.mark, err)
             hold.release()
             if (signal.aborted) {
               try {
@@ -1687,11 +1884,14 @@ async function streamVNode(vnode: VNode, enqueue: (s: string) => void): Promise<
     // must agree byte for byte, or a streamed page hydrates differently.
     const leadKeys: string[] = []
     let marked = false
+    // The row that is streamed now: each is built when its turn comes.
+    const tree = addTree()
     // A row that throws still closes the list's range (see `streamElementNode`).
     try {
       for (const item of items) {
         const key = by(item)
         const row = children(item)
+        tree.node = row
         if (!marked && isElementVNode(row)) {
           leadKeys.push(safeKeyForMarker(key))
         } else if (!marked && isComponentVNode(row)) {
@@ -1711,7 +1911,9 @@ async function streamVNode(vnode: VNode, enqueue: (s: string) => void): Promise<
         }
         await streamNode(row as VNodeChild, enqueue)
       }
+      tree.node = undefined
     } finally {
+      closeTree(tree)
       closeForRange(leadKeys, enqueue)
     }
 
@@ -1771,6 +1973,7 @@ async function streamComponentNode(vnode: VNode, enqueue: (s: string) => void): 
   // An async component's range is open (`<!--$pas-->` written) until its
   // output has streamed: a failure inside it closes the range after the marker.
   let asyncOpen = false
+  let tree: OpenTree | undefined
   _count('runtime-server.component')
   // Snapshot the context stack BEFORE the component renders so we can pop frames
   // pushed via `provide()` after children stream. We do NOT run user unmount hooks
@@ -1805,9 +2008,11 @@ async function streamComponentNode(vnode: VNode, enqueue: (s: string) => void): 
       asyncOpen = true
       flushStream()
       const resolved = await output
+      tree = openTree(resolved)
       if (resolved !== null) await streamNode(resolved, enqueue)
       enqueue('<!--$pae-->')
     } else if (output !== null) {
+      tree = openTree(output)
       if (isComponentVNode(output)) {
         const inner = await streamComponentNode(output, enqueue)
         single = classify && inner
@@ -1816,7 +2021,9 @@ async function streamComponentNode(vnode: VNode, enqueue: (s: string) => void): 
         single = classify && outputIsSingleElement(output, false)
       }
     }
+    if (tree !== undefined) tree.node = undefined
   } catch (err) {
+    asyncParts(vnode)
     // Inside a late Suspense boundary's children or an `<ErrorBoundary>`'s,
     // re-throw so that boundary handles (and reports) it. Anywhere else,
     // swallow the error and emit a marker so the stream can continue.
@@ -1828,6 +2035,7 @@ async function streamComponentNode(vnode: VNode, enqueue: (s: string) => void): 
     enqueue(asyncOpen ? '<!--pyreon-error--><!--$pae-->' : '<!--pyreon-error-->')
     single = false
   } finally {
+    closeTree(tree)
     trimContextStack(stackLenBefore)
   }
 
@@ -1951,11 +2159,11 @@ async function streamElementContent(
       const streamChildren = async (): Promise<void> => {
         if (frame) {
           await _selectValueAls.run(frame, async () => {
-            if (sole) await streamNode(sole(), enqueue)
+            if (sole) await streamTree(sole(), enqueue)
             else for (const child of children) await streamNode(child, enqueue)
           })
         } else if (sole) {
-          await streamNode(sole(), enqueue)
+          await streamTree(sole(), enqueue)
         } else {
           for (const child of children) await streamNode(child, enqueue)
         }
@@ -1963,6 +2171,22 @@ async function streamElementContent(
       const code = nsCode(tag)
       await (code === undefined ? streamChildren() : inChildNamespace(code, streamChildren))
     }
+  }
+}
+
+/** Stream a tree that the app has just built: the root, a value of an accessor or a promise, what a boundary shows. */
+function streamTree(node: VNodeChild | null, enqueue: (s: string) => void): Promise<void> {
+  const tree = openTree(node)
+
+  return tree === undefined ? streamNode(node, enqueue) : streamOpenTree(tree, enqueue)
+}
+
+async function streamOpenTree(tree: OpenTree, enqueue: (s: string) => void): Promise<void> {
+  try {
+    await streamNode(tree.node as VNodeChild, enqueue)
+    tree.node = undefined
+  } finally {
+    closeTree(tree)
   }
 }
 
@@ -1977,7 +2201,7 @@ async function streamNode(
     // closes the range it opened (see `streamElementNode`).
     enqueue('<!--$-->')
     try {
-      await streamNode((node as () => VNodeChild)(), enqueue)
+      await streamTree((node as () => VNodeChild)(), enqueue)
     } finally {
       enqueue('<!--/$-->')
     }
@@ -1993,15 +2217,24 @@ async function streamNode(
   // h() path would have rendered the same vnode, so enclosing providers have
   // already pushed. See `DeferredHtml`.
   if (node instanceof DeferredHtml) {
-    const prev = _streamHoleMode
-    _streamHoleMode = true
+    const prev = _streamHoles
+    const holes: StreamHole[] = (_streamHoles = [])
     let r: unknown
     try {
       r = node.render()
+    } catch (err) {
+      asyncParts(holes)
+      throw err
     } finally {
-      _streamHoleMode = prev
+      _streamHoles = prev
     }
-    await streamPart(r, enqueue)
+    const tree = openTree(holes)
+    try {
+      await streamPart(r, enqueue)
+      if (tree !== undefined) tree.node = undefined
+    } finally {
+      closeTree(tree)
+    }
 
     return
   }
@@ -2024,7 +2257,7 @@ async function streamNode(
     // A real wait: a flush point of the shell (`shellPrefix`).
     flushStream()
     const value = await (node as unknown as Promise<VNodeChild>)
-    await streamNode(value, enqueue)
+    await streamTree(value, enqueue)
 
     return
   }
@@ -2357,7 +2590,7 @@ async function streamErrorBoundary(boundary: ErrorBoundaryRender, enqueue: (s: s
   let open: string | undefined
   try {
     await _catchAls.run(scope, () =>
-      _bufferFrameAls.run(frame, () => streamNode(boundaryChildren(boundary), (chunk) => write(chunk))),
+      _bufferFrameAls.run(frame, () => streamTree(boundaryChildren(boundary), (chunk) => write(chunk))),
     )
     unhold()
     if (late === undefined) {
@@ -2382,7 +2615,7 @@ async function streamErrorBoundary(boundary: ErrorBoundaryRender, enqueue: (s: s
   if (open === undefined) return
   try {
     enqueue(open)
-    await streamNode(boundaryFallback(boundary, attempt), enqueue)
+    await streamTree(boundaryFallback(boundary, attempt), enqueue)
     enqueue('<!--/$-->')
   } finally {
     attempt.leave()
@@ -2459,7 +2692,7 @@ async function swapLateFallback(
   const frame = openBufferFrame(_bufferFrameAls.getStore())
   let html = ''
   try {
-    await _bufferFrameAls.run(frame, () => streamNode(boundaryFallback(boundary, attempt), (chunk) => (html += chunk)))
+    await _bufferFrameAls.run(frame, () => streamTree(boundaryFallback(boundary, attempt), (chunk) => (html += chunk)))
     if (ctx === undefined) return
     const id = ctx.nextId()
     enqueue(`<!--pyreon-l:${id}-->`)
@@ -2543,7 +2776,7 @@ async function streamScopedFallback(
   const contentScope: PositionScope = { dead: false, fallback: false, parent: outer.scope }
   req.position = { path: [...slot, 0], next: 0, scope: fallbackScope }
   try {
-    await streamNode(fallback ?? null, enqueue)
+    await streamTree(fallback ?? null, enqueue)
   } finally {
     req.position = outer
   }
@@ -2693,7 +2926,7 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
         // The async children against the boundary's timeout (`raceSuspenseTimeout`).
         // shell-wait-scan: boundary-only (the boundary's own resolution, after the shell)
         const result = await raceSuspenseTimeout(
-          _bufferFrameAls.run(ownFrame, () => streamNode(children ?? null, (s) => buf.push(s))),
+          _bufferFrameAls.run(ownFrame, () => streamTree(children ?? null, (s) => buf.push(s))),
           suspenseTimeoutMs,
           ctx.signal,
         )
@@ -2804,15 +3037,22 @@ type MaybeAsync = string | Promise<string>
  * resumes the walk at the next index — strict left-to-right order.
  */
 function renderChildList(children: readonly VNodeChild[], start: number, acc: string): MaybeAsync {
-  for (let i = start; i < children.length; i++) {
-    const r = renderNode(children[i] as VNodeChild)
-    if (typeof r === 'string') {
-      acc += r
-    } else {
-      const next = i + 1
-      const soFar = acc
-      return r.then((s) => renderChildList(children, next, soFar + s))
+  try {
+    for (let i = start; i < children.length; i++) {
+      const r = renderNode(children[i] as VNodeChild)
+      if (typeof r === 'string') {
+        acc += r
+      } else {
+        const next = i + 1
+        const soFar = acc
+        if (start === 0) asyncParts(children)
+        return r.then((s) => renderChildList(children, next, soFar + s))
+      }
     }
+  } catch (err) {
+    // Nothing renders the ones behind this one now.
+    if (start === 0) asyncParts(children)
+    throw err
   }
 
   return acc
@@ -2887,14 +3127,14 @@ function renderNode(node: VNodeChild | (() => VNodeChild)): MaybeAsync {
   // every enclosing provider.
   if (node instanceof DeferredHtml) {
     // A string render never streams holes — even when it runs inside a
-    // stream's hole window (see `_streamHoleMode`).
-    const prev = _streamHoleMode
-    _streamHoleMode = false
+    // stream's hole window (see `_streamHoles`).
+    const prev = _streamHoles
+    _streamHoles = undefined
     let r: RawHtml | Promise<RawHtml>
     try {
       r = node.render()
     } finally {
-      _streamHoleMode = prev
+      _streamHoles = prev
     }
 
     return r instanceof RawHtml ? r.value : r.then((x) => x.value)
@@ -2945,8 +3185,13 @@ function renderNode(node: VNodeChild | (() => VNodeChild)): MaybeAsync {
   if (typeof vnode.type === 'function') {
     return renderComponent(vnode as VNode & { type: ComponentFn })
   }
-
-  return renderElement(vnode)
+  try {
+    return renderElement(vnode)
+  } catch (err) {
+    // An attribute can throw before the children are rendered.
+    asyncParts(vnode)
+    throw err
+  }
 }
 
 /**
@@ -3091,15 +3336,27 @@ function renderComponent(vnode: VNode & { type: ComponentFn }): MaybeAsync {
   // `useHead({ title })` removes its head entries there, which would wipe the
   // store before `renderWithHead` reads it. SSR has no real unmount phase;
   // `provide()`'s frame cleanup is the only SSR-visible side effect.
-  const props = mergeChildrenIntoProps(vnode)
-  // A still-loading `lazy()` — as the component itself, or as the direct child
-  // of a `<Suspense>` (whose own accessor would otherwise pick the fallback) —
-  // is WAITED for, the same contract as an async component: the rendered HTML
-  // carries the real content the client adopts once its chunk has loaded.
-  const pending = pendingLazy(vnode.type) ?? (vnode.type === Suspense ? suspenseChildPending(props) : null)
-  if (pending) return pending.then(() => renderComponent(vnode))
   const stackLenBefore = getContextStackLength()
-  const { vnode: output } = runWithHooks(vnode.type, props)
+  let output: ReturnType<typeof runWithHooks>['vnode']
+  let r: MaybeAsync = ''
+  try {
+    const props = mergeChildrenIntoProps(vnode)
+    // A still-loading `lazy()` — as the component itself, or as the direct child
+    // of a `<Suspense>` (whose own accessor would otherwise pick the fallback) —
+    // is WAITED for, the same contract as an async component: the rendered HTML
+    // carries the real content the client adopts once its chunk has loaded.
+    const pending = pendingLazy(vnode.type) ?? (vnode.type === Suspense ? suspenseChildPending(props) : null)
+    if (pending) {
+      asyncParts(vnode)
+      return pending.then(() => renderComponent(vnode))
+    }
+    output = runWithHooks(vnode.type, props).vnode
+    if (output !== null && !(output instanceof Promise)) r = renderNode(output)
+  } catch (err) {
+    trimContextStack(stackLenBefore)
+    asyncParts(vnode)
+    throw err
+  }
 
   // Async component — await the promise, bracketing the resolved HTML with
   // `<!--$pas-->`/`<!--$pae-->` sentinels so the client hydrate can locate the
@@ -3111,6 +3368,7 @@ function renderComponent(vnode: VNode & { type: ComponentFn }): MaybeAsync {
   // must run after the subtree completes, never before, so providers stay visible
   // to children.
   if (output instanceof Promise) {
+    asyncParts(vnode)
     return output.then(
       (resolved) => {
         const inner = resolved === null ? '' : renderNode(resolved)
@@ -3136,14 +3394,9 @@ function renderComponent(vnode: VNode & { type: ComponentFn }): MaybeAsync {
       },
     )
   }
-  if (output === null) {
-    trimContextStack(stackLenBefore)
-    return ''
-  }
-  const r = renderNode(output)
   // After `renderNode` STARTS the output's render: a nested component has
   // classified itself synchronously by now, whatever its subtree does next.
-  if (_recordSingleEl) {
+  if (_recordSingleEl && output !== null) {
     _componentSingleEl.set(
       vnode,
       outputIsSingleElement(output, _componentSingleEl.get(output as object) === true),
@@ -3153,6 +3406,7 @@ function renderComponent(vnode: VNode & { type: ComponentFn }): MaybeAsync {
     trimContextStack(stackLenBefore)
     return r
   }
+  asyncParts(vnode)
 
   return r.then(
     (s) => {
@@ -3293,9 +3547,8 @@ export function _esc(v: unknown, ns?: string): MaybeAsync {
   if (typeof v === 'string') return escapeHtml(v)
   if (typeof v === 'number') return String(v)
   if (v == null || typeof v === 'boolean') return ''
-  if (ns !== undefined) return inNs(nsAfterPath(ns), () => renderNode(v as VNodeChild))
 
-  return renderNode(v as VNodeChild)
+  return renderHole(v as VNodeChild, ns)
 }
 
 /**
@@ -3316,11 +3569,9 @@ export function _escSole(v: unknown, ns?: string): MaybeAsync {
   if (typeof v === 'string') return escapeHtml(v)
   if (typeof v === 'number') return String(v)
   if (v == null || typeof v === 'boolean') return ''
-  if (ns !== undefined) return inNs(nsAfterPath(ns), () => _escSole(v))
-  // The one divergence from `_esc`: unwrap the accessor WITHOUT markers.
-  if (typeof v === 'function') return renderNode((v as () => VNodeChild)())
 
-  return renderNode(v as VNodeChild)
+  // The one divergence from `_esc`: unwrap the accessor WITHOUT markers.
+  return renderHole(v as VNodeChild, ns, true)
 }
 
 /**
@@ -3451,13 +3702,8 @@ function streamPartsOf(statics: readonly string[], holes: readonly unknown[]): S
     }
     parts.push(html.slice(from))
     if (i === holes.length) break
-    const hole = holes[i]
-    // An async hole is already running, and is awaited only when the stream
-    // reaches it: a rejection before that (or a part before it that throws,
-    // so it is never reached) must not be an unhandled rejection. Awaiting
-    // it still rejects.
-    if (hole instanceof Promise) hole.catch(noop)
-    parts.push(hole)
+    // An async hole is already running, and is awaited when the stream reaches it.
+    parts.push(asyncPart(holes[i]))
   }
 
   return new StreamParts(template)
@@ -3487,12 +3733,12 @@ export function _ssr(
   }
   // oxlint-disable-next-line prefer-rest-params
   const holes = _collectHoles(arguments.length - 1, a, b, c, d, e, f, rest)
-  if (_streamHoleMode && holes.some((x) => x instanceof StreamHole)) {
+  if (_streamHoles !== undefined && holes.some((x) => x instanceof StreamHole)) {
     return streamPartsOf(statics, holes) as unknown as RawHtml
   }
   const r = _ssrConcat(statics, holes, 0, statics[0] ?? '')
 
-  return typeof r === 'string' ? new RawHtml(r, true) : r.then((s) => new RawHtml(s, true))
+  return typeof r === 'string' ? new RawHtml(r, true) : asyncPart(r.then((s) => new RawHtml(s, true)))
 }
 
 /**
@@ -3658,8 +3904,17 @@ function _collectHoles(
   f: unknown,
   rest: readonly unknown[],
 ): unknown[] {
-  if (rest.length > 0) return [a, b, c, d, e, f, ...rest]
-  return [a, b, c, d, e, f].slice(0, Math.max(0, n))
+  const holes = rest.length > 0 ? [a, b, c, d, e, f, ...rest] : [a, b, c, d, e, f].slice(0, Math.max(0, n))
+  let first: FailedHole | undefined
+  for (const hole of holes) {
+    if (!(hole instanceof FailedHole)) continue
+    if (first === undefined) first = hole
+    // Reported like the error of a part that fails later.
+    else asyncPart(Promise.reject(hole.err))
+  }
+  if (first !== undefined) throw first.err
+
+  return holes
 }
 
 /**
@@ -3691,7 +3946,7 @@ export function _ssrItem(
   }
   // oxlint-disable-next-line prefer-rest-params
   const holes = _collectHoles(arguments.length - 1, a, b, c, d, e, f, rest)
-  return _ssrConcat(statics, holes, 0, statics[0] ?? '')
+  return asyncPart(_ssrConcat(statics, holes, 0, statics[0] ?? ''))
 }
 
 /**
@@ -3718,11 +3973,15 @@ export function _ssrForKeyed(
   by: (item: unknown) => unknown,
   item: (item: unknown) => unknown,
 ): RawHtml | Promise<RawHtml> {
-  const items = typeof each === 'function' ? (each as () => unknown)() : each
-  const arr = Array.isArray(items) ? (items as unknown[]) : [...(items as Iterable<unknown>)]
-  const r = _ssrForKeyedFrom(arr, by, item, 0, '<!--pyreon-for-->')
+  try {
+    const items = typeof each === 'function' ? (each as () => unknown)() : each
+    const arr = Array.isArray(items) ? (items as unknown[]) : [...(items as Iterable<unknown>)]
+    const r = _ssrForKeyedFrom(arr, by, item, 0, '<!--pyreon-for-->')
 
-  return typeof r === 'string' ? new RawHtml(r) : r.then((s) => new RawHtml(s))
+    return typeof r === 'string' ? new RawHtml(r) : asyncPart(r.then((s) => new RawHtml(s)))
+  } catch (err) {
+    return new FailedHole(err) as unknown as RawHtml
+  }
 }
 
 function _ssrForKeyedFrom(
@@ -3799,7 +4058,7 @@ function _ssrConcat(
  * the dominant `RawHtml` item; promote on a `Promise` item (async subtree).
  */
 export function _ssrChildren(items: readonly unknown[]): RawHtml | Promise<RawHtml> {
-  return _ssrChildrenFrom(items, 0, '')
+  return asyncPart(_ssrChildrenFrom(items, 0, ''))
 }
 
 /**
@@ -3830,9 +4089,11 @@ export function _ssrChildren(items: readonly unknown[]): RawHtml | Promise<RawHt
  * render time. Calling it eagerly is the bug documented on `DeferredHtml`.
  */
 export function _ssrNode(node: VNodeChild, ns?: string): MaybeAsync | StreamHole {
-  if (_streamHoleMode) return new StreamHole(node, ns === undefined ? undefined : nsAfterPath(ns))
-  if (ns !== undefined) return inNs(nsAfterPath(ns), () => renderNode(node))
-  return renderNode(node)
+  if (_streamHoles === undefined) return renderHole(node, ns)
+  const hole = new StreamHole(node, ns === undefined ? undefined : nsAfterPath(ns))
+  _streamHoles.push(hole)
+
+  return hole
 }
 
 /**

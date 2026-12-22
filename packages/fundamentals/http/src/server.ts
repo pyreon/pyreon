@@ -30,6 +30,10 @@ const als = new AsyncLocalStorage<AmbientRequest>()
 // "no ambient request", which is the correct browser behaviour anyway.
 _setRequestSource(getRequest)
 
+// For `@pyreon/runtime-server`: an effect or a listener of one request runs with
+// this request too, whoever writes (see its `request-callbacks.ts`).
+;(globalThis as { __PYREON_HTTP_REQUESTS__?: AsyncLocalStorage<AmbientRequest> }).__PYREON_HTTP_REQUESTS__ = als
+
 /**
  * Run `fn` with `request` as the ambient request.
  *
