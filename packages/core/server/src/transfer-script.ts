@@ -57,9 +57,8 @@ const TRANSFER_REGISTRIES: ReadonlyArray<readonly [key: string, resolver: string
  * (the condition under which `serializeLoaderData` writes loader data). A
  * chain a guard refused rendered nothing of the page, so what its guards and
  * middleware wrote is never sent. A guard's not-found page (#5114) is an
- * approved chain of its own: the request's stores started over at the denial
- * (`guardNotFoundPages()`'s default `onDenial`) and that chain ran again, so
- * what they hold is what it wrote.
+ * approved chain: it sends the request's state as it stands at the denial
+ * (what a guard writes before it denies is part of the page it denies to).
  */
 export function routeChainApproved(router: object): boolean {
   return (router as { _initialGate?: () => boolean })._initialGate?.() !== true

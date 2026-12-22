@@ -698,12 +698,6 @@ function releaseRequest(req: RequestCtx): void {
   } catch (err) {
     console.error('[Pyreon SSR] An effect cleanup threw while a request ended:', err)
   }
-  disposeRegistries(req)
-  frameEnded(req.mark)
-}
-
-/** Hand each of the request's registries to its package's disposer (`REGISTRY_DISPOSERS`). */
-function disposeRegistries(req: RequestCtx): void {
   for (const [name, map] of req.registries) {
     const key = REGISTRY_DISPOSERS[name]
     const dispose =
@@ -719,6 +713,7 @@ function disposeRegistries(req: RequestCtx): void {
       console.error(`[Pyreon SSR] Disposing the request registry (${key}) threw:`, err)
     }
   }
+  frameEnded(req.mark)
 }
 
 // ─── Per-request registry isolation ──────────────────────────────────────────
@@ -968,12 +963,6 @@ function handlerScope(req: RequestCtx): HandlerScope {
 }
 
 _setRequestScopeImpl({
-  resetRegistries() {
-    const req = _contextAls.getStore()
-    if (req === undefined) return
-    disposeRegistries(req)
-    req.registries.clear()
-  },
   openHandler(request) {
     const active = _contextAls.getStore()
     // The same `Request` while its handler frame is open: zero's inner

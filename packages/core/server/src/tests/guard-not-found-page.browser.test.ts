@@ -213,12 +213,14 @@ describe('a client navigation into a denied route (real Chromium)', () => {
   it('no not-found page above the denier (/bare/x): cancelled, nothing moves, no document load', async () => {
     const { root, navigations, writes } = await fromHome()
     const html = host.innerHTML
+    const state: unknown = window.history.state
     expect(await appRouter!.push('/bare/x')).toBe('cancelled')
     await settle()
     expect(window.location.pathname).toBe('/home')
     expect(writes.pushes()).toBe(0)
-    // The entry on screen may be re-stamped (router state), never moved.
+    // The entry on screen is not moved, and its state is untouched.
     expect(writes.replacedPaths().every((p) => p === '/home')).toBe(true)
+    expect(window.history.state).toEqual(state)
     expect(host.querySelector('#root')).toBe(root)
     expect(host.innerHTML).toBe(html)
     expect(win[SENTINEL]).toBe(true)

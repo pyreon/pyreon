@@ -276,7 +276,7 @@ describe("a guard's notFound() in the browser (#5114)", () => {
       expect(loaders).toEqual([])
     })
 
-    it("the page's whole chain runs again: the root's beforeEnter that approved the route runs for the page too, then the global guards", async () => {
+    it("one run: the root's beforeEnter that approved the route does not run again; the global guards, not yet run, run once for the page", async () => {
       const { routes } = probe()
       let rootRuns = 0
       routes[0]!.beforeEnter = () => (rootRuns++, true)
@@ -286,9 +286,11 @@ describe("a guard's notFound() in the browser (#5114)", () => {
       router.beforeEach((to) => (globals.push(to.isNotFound), to.isNotFound === true ? '/login' : true))
       await router.push('/dash')
       expect(router.currentRoute().path).toBe('/login')
+      // The group's beforeEnter denied before the global guards: they run
+      // once, for the page (`true`); the redirect's own navigation to /login
+      // runs them again (`undefined`).
       expect(globals).toEqual([true, undefined])
-      // Once for the route, once for the page (its chain runs from the start).
-      expect(rootRuns).toBe(2)
+      expect(rootRuns).toBe(1)
     })
 
     it("another notFound() from the page's guards moves the denier up", async () => {

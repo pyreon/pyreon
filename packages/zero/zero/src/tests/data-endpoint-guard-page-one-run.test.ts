@@ -1,11 +1,10 @@
 // @vitest-environment node
 /**
- * #5114 round 4: the `/_pyreon/data` endpoint answers a guard's `notFound()`
+ * #5114 round 5: the `/_pyreon/data` endpoint answers a guard's `notFound()`
  * with the data of the not-found page above the denier, as the page render
- * does: the request's stores start over at the denial (`guardNotFoundPages()`'s
- * default `onDenial`), then the page's whole chain runs again, so a server
- * loader of the page never sees what the denying guard wrote, and does see
- * what the page's own chain (the root's `beforeEnter`) wrote.
+ * does, in one run: each guard and middleware once, and the page's server
+ * loader sees the request's state as it stands at the denial (the root's
+ * `beforeEnter` wrote, then the denier). The denied route's loader never runs.
  */
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
@@ -26,22 +25,30 @@ function ctxFor(url: string): MiddlewareContext {
   return { req, url: u, path: u.pathname + u.search, headers: new Headers(), locals: {} }
 }
 
-describe("the data endpoint: a guard's not-found page starts the request's stores over", () => {
-  it("the page's server loader sees its own chain's writes, never the denying guard's", async () => {
+describe("the data endpoint: a guard's not-found page is one run", () => {
+  it("each step once; the page's server loader sees the state at the denial; the denied route's loader never runs", async () => {
+    const runs: string[] = []
     const routes: RouteRecord[] = [
       {
         path: '/',
         component: C,
         notFoundComponent: C,
-        beforeEnter: () => (stores()?.set('layout', { state: { who: 'alice' } }), true),
-        serverLoader: async () => ({ layout: stores()?.has('layout') ?? false, leaked: stores()?.has('secret') ?? false }),
+        middleware: () => void runs.push('root.mw'),
+        beforeEnter: () => (runs.push('root.enter'), stores()?.set('layout', { state: { who: 'alice' } }), true),
+        serverLoader: async () => (
+          runs.push('root.loader'),
+          { layout: stores()?.has('layout') ?? false, denier: stores()?.has('secret') ?? false }
+        ),
         hasServerLoader: true,
         children: [
           {
             path: 'secret',
             component: C,
+            serverLoader: async () => (runs.push('secret.loader'), 'SECRET-DATA'),
+            hasServerLoader: true,
             beforeEnter: () => {
-              stores()?.set('secret', { state: { value: 'PROJECT-SECRET' } })
+              runs.push('denier')
+              stores()?.set('secret', { state: { value: 'DENIER-WROTE' } })
               return notFound()
             },
           },
@@ -50,6 +57,7 @@ describe("the data endpoint: a guard's not-found page starts the request's store
     ]
     const res = (await createDataEndpointMiddleware(routes)(ctxFor('http://x/_pyreon/data?path=%2Fsecret'))) as Response
     expect(res.status).toBe(404)
-    expect(await res.json()).toEqual({ error: 'not found', at: '/', data: { 0: { layout: true, leaked: false } } })
+    expect(await res.json()).toEqual({ error: 'not found', at: '/', data: { 0: { layout: true, denier: true } } })
+    expect(runs).toEqual(['root.mw', 'root.enter', 'denier', 'root.loader'])
   })
 })

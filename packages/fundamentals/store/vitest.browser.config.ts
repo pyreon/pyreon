@@ -30,11 +30,11 @@ export default defineBrowserConfig(playwright(), {
           }),
         // What `createHandler` answers for a guard's not-found page of
         // `guard-page-store-app.ts` (#5114), rendered by bun.
-        renderGuardStorePage: (_ctx, mode: 'stream' | 'string', path: string) =>
-          new Promise<{ status: number; body: string }>((resolve, reject) => {
-            execFile('bun', [guardPageFixture, mode, path], { maxBuffer: 1 << 20 }, (err, stdout, stderr) => {
+        renderGuardStorePage: (_ctx, mode: 'stream' | 'string', path: string, app: 'store' | 'one-run' = 'store') =>
+          new Promise<{ status: number; body: string; steps: string[] }>((resolve, reject) => {
+            execFile('bun', [guardPageFixture, mode, path, app], { maxBuffer: 1 << 20 }, (err, stdout, stderr) => {
               if (err) reject(new Error(`${err.message}\n${stderr}`))
-              else resolve(JSON.parse(stdout) as { status: number; body: string })
+              else resolve(JSON.parse(stdout) as { status: number; body: string; steps: string[] })
             })
           }),
         // A real page load over a slow real HTTP stream, under a strict CSP: a

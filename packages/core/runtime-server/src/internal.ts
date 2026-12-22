@@ -27,7 +27,6 @@ export {
   _requestFallbackStatus,
   _requestReportedError,
   _requestShowedFallback,
-  _resetRequestRegistries,
   _onRequestCaughtError,
   type HandlerScope,
   PER_VISITOR_HEADER,

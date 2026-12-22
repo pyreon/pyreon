@@ -1,10 +1,9 @@
 // @vitest-environment node
 /**
  * #5114 round 2: store state on a guard's not-found page, through the real
- * `createHandler`, in string and stream mode. The request's stores start over
- * at the denial (`guardNotFoundPages()`'s default `onDenial`), before the
- * page's chain (run again from the start), loaders and render:
- *  - A: what the denying guard wrote never reaches the page;
+ * `createHandler`, in string and stream mode. A denied navigation is one
+ * run: the page renders and sends the state as it stands at the denial:
+ *  - A: what the denying guard wrote is part of the page it denies to;
  *  - B: what the page's own approved chain wrote (the root layout's loader)
  *    renders AND goes to the browser, so a hydrating client shows the same
  *    (`guard-page-store.browser.test.ts`). Before, the page sent no state and
@@ -49,13 +48,12 @@ async function render(path: string, mode: 'string' | 'stream', app: RouteRecord[
 
 describe("store state on a guard's not-found page (#5114)", () => {
   for (const mode of ['string', 'stream'] as const) {
-    it(`${mode} A: the denying guard's write never reaches the page or the browser`, async () => {
+    it(`${mode} A: the denying guard's write is part of the page: rendered and sent`, async () => {
       const { status, html } = await render('/g', mode)
       expect(status).toBe(404)
       expect(html).toContain('id="nf"')
-      expect(html).not.toContain('from-denying-guard')
-      expect(html).toContain('who=alice')
-      expect(storeStateOf(html)).toEqual({ 'guard-page-user': { name: 'alice', note: '' } })
+      expect(html).toContain('who=alice from-denying-guard<')
+      expect(storeStateOf(html)).toEqual({ 'guard-page-user': { name: 'alice', note: ' from-denying-guard' } })
     })
 
     it(`${mode} B: the root loader's write renders and is sent, as on an approved page`, async () => {
@@ -69,11 +67,10 @@ describe("store state on a guard's not-found page (#5114)", () => {
   }
 })
 
-// #5114 round 4: the page's WHOLE chain runs again after the stores start
-// over (its middleware, every `beforeEnter`, the global guards), so the state
-// its own steps wrote before the denial is written again, renders and goes
-// out; only the denied route's steps are gone.
-describe("a guard's not-found page: its own chain runs again from clean stores (#5114)", () => {
+// #5114 round 5: one run. The steps before the denial ran once, the
+// denier's write stays, and a step of the page's chain that had not run yet
+// (V4: the root's beforeEnter, after the leaf middleware denied) runs once.
+describe("a guard's not-found page: one run, the state at the denial (#5114)", () => {
   const Root: ComponentFn = () =>
     h('section', null, h('span', { id: 'who' }, () => `who=${useUser().store.name()}${useUser().store.note()}`), h(RouterView, null))
   const writeAlice = (): true => (useUser().store.name.set('alice'), true)
@@ -110,13 +107,12 @@ describe("a guard's not-found page: its own chain runs again from clean stores (
 
   for (const [name, chain] of Object.entries(cases)) {
     for (const mode of ['string', 'stream'] as const) {
-      it(`${mode} ${name}: the page shows alice and sends alice, never the leaf's write`, async () => {
+      it(`${mode} ${name}: the page shows and sends alice and the leaf's write`, async () => {
         const { status, html } = await render('/x', mode, chain)
         expect(status).toBe(404)
         expect(html).toContain('id="nf"')
-        expect(html).toContain('who=alice<')
-        expect(html).not.toContain('LEAF-WROTE')
-        expect(storeStateOf(html)).toEqual({ 'guard-page-user': { name: 'alice', note: '' } })
+        expect(html).toContain('who=alice LEAF-WROTE<')
+        expect(storeStateOf(html)).toEqual({ 'guard-page-user': { name: 'alice', note: ' LEAF-WROTE' } })
       })
     }
   }

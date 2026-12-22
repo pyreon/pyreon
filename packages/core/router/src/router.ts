@@ -2140,6 +2140,9 @@ export function createRouter<TNames extends string = string>(
     gen: number,
   ): Promise<GuardOutcome> {
     const ctx: RouteMiddlewareContext = { to, from, data: {} }
+    // The route's middleware data, as it stands at every step: a guard's
+    // not-found page (#5114) renders with what was written before the denial.
+    to._middlewareData = ctx.data
 
     for (const [i, record] of to.matched.entries()) {
       if (!record.middleware) continue
@@ -2156,9 +2159,6 @@ export function createRouter<TNames extends string = string>(
         if (typeof result === 'string') return { action: 'redirect', target: result }
       }
     }
-
-    // Store middleware data on the resolved route for component access
-    to._middlewareData = ctx.data
 
     return { action: 'continue' }
   }
@@ -2539,7 +2539,6 @@ export function createRouter<TNames extends string = string>(
     return {
       guards,
       page: (to, guard) => resolveLoaderNotFound(to, routes, guard),
-      middleware: (page, from) => runMiddleware(page, from, gen),
       run: (guard, to, from) => evaluateGuard(guard, to, from, gen),
     }
   }
@@ -2557,7 +2556,6 @@ export function createRouter<TNames extends string = string>(
     threw: GuardThrew,
     gen: number,
   ): Promise<InitialNavigationOutcome> {
-    if (router._guardNotFound?.path === to.path) return { kind: 'continue' }
     if (!opts.guardNotFound) return initialThrow(what, threw.error)
     const page = await opts.guardNotFound(pageHost(gen), to, from, threw.error, threw.pos)
     if (gen !== _navGen) return { kind: 'superseded' }
@@ -2615,18 +2613,26 @@ export function createRouter<TNames extends string = string>(
     const redirectTarget = resolveRedirect(to)
     if (redirectTarget !== null) return { kind: 'redirect', target: redirectTarget }
 
+    // A hydrating browser on a guard's not-found page (#5114): the server
+    // ran the denied navigation once, so the browser runs none of its steps
+    // and no guard. Middleware data is never sent (it may hold server-only
+    // values); as on every hydrated page, the browser's comes from running
+    // the route middleware, here only the page's own layouts' (#5350).
+    const served = router._guardNotFound
+    const route = served?.path === to.path ? resolveLoaderNotFound(to, routes, served) : to
+
     // The navigation's own steps, without `beforeLeave` (nothing is left).
     let what = 'Route middleware'
-    let gate = await runMiddleware(to, from, gen)
-    if (gate.action === 'continue') {
+    let gate = await runMiddleware(route, from, gen)
+    if (gate.action === 'continue' && route === to) {
       what = 'Navigation guard'
       gate = await runAllGuards(to, from, gen, [])
     }
-    if (gate.action === 'threw') return initialDenied(what, to, from, gate, gen)
+    if (gate.action === 'threw') return route === to ? initialDenied(what, to, from, gate, gen) : initialThrow(what, gate.error)
     if (gen !== _navGen) return { kind: 'superseded' }
     if (gate.action === 'cancel') return { kind: 'cancel', by: gate.by ?? what }
     if (gate.action === 'redirect') return { kind: 'redirect', target: gate.target }
-    router._committedMiddlewareData = to._middlewareData ?? {}
+    router._committedMiddlewareData = route._middlewareData ?? {}
 
     return { kind: 'continue' }
   }

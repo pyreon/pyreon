@@ -404,11 +404,9 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
     // so the router rendered a route whose guards `preloadRoute` never ran).
     // `guardNotFound`: a guard's `notFound()` renders the app's not-found page
     // above the record that denied (#5114). A guard decided that page for
-    // this visitor, so, like the bare 404, no shared cache stores it. At the
-    // denial the request's stores start over (`guardNotFoundPages()`'s default
-    // `onDenial`) and the page's own chain runs again, so what the denied
-    // route's steps wrote never reaches the page, and the page sends the state
-    // its own chain wrote, as any page does.
+    // this visitor, so, like the bare 404, no shared cache stores it. The
+    // denied navigation is one run: the page renders and sends the request's
+    // state as it stands at the denial.
     let made: object | undefined
     const newRouter = () =>
       (made = createRouter({

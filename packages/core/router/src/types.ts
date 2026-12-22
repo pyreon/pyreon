@@ -154,11 +154,6 @@ export interface GuardNotFoundHost {
   readonly guards: readonly NavigationGuard[]
   /** The not-found page for `to`, looked up for `guard.at` (`resolveLoaderNotFound`). */
   page(to: ResolvedRoute, guard: GuardNotFoundState): ResolvedRoute
-  /**
-   * Run `page`'s route middleware (setting its `_middlewareData` when they
-   * continue). `threw.pos` is in `page`'s numbering.
-   */
-  middleware(page: ResolvedRoute, from: ResolvedRoute): Promise<GuardStepOutcome>
   /** Run one guard for this navigation (a superseded navigation answers `cancel`). */
   run(guard: NavigationGuard, to: ResolvedRoute, from: ResolvedRoute): Promise<GuardStepOutcome>
 }
@@ -175,20 +170,6 @@ export type GuardNotFoundPages = (
   error: unknown,
   pos: number | undefined,
 ) => Promise<ResolvedRoute | Exclude<GuardStepOutcome, { action: 'continue' }>>
-
-/** `guardNotFoundPages(options)`. */
-export interface GuardNotFoundPagesOptions {
-  /**
-   * Runs at a guard's `notFound()` that has a not-found page, before that
-   * page's chain (its middleware, guards and loaders, run again from the
-   * start) and its render. Default: start the active server request's store
-   * registries over (`@pyreon/runtime-server`; nothing in a browser or
-   * outside a request), so the page and the state it sends to the browser
-   * hold only what the page's own chain wrote, never what the denied route's
-   * steps did. Pass your own to reset other per-request state as well.
-   */
-  readonly onDenial?: (() => void) | undefined
-}
 
 /** See `RouterInstance._guardNotFound`. */
 export interface GuardNotFoundState {
@@ -745,17 +726,14 @@ export interface RouterOptions {
   loaderKeys?: LoaderKeys
   /**
    * `guardNotFoundPages()`: a guard's or route middleware's `notFound()`
-   * renders the app's not-found page above the record that denied (#5114),
-   * once that page's own guards approve it. Without it the navigation keeps
-   * the bare outcome (the server's bare 404, a cancelled client navigation),
-   * and the bundle does not carry the selection. Before the page's chain
-   * (its middleware and guards, run again from the start) the server
-   * request's stores start over, so the state sent with the page is what
-   * that chain wrote; a server host answers the page `private, no-store`.
-   * The step that denied is not run again and its writes are discarded on
-   * the server, so a guard that loads a session and denies leaves the page
-   * without it (load it in an earlier step). A browser's stores do not start
-   * over: the denier's writes stay there.
+   * renders the app's not-found page above the record that denied (#5114).
+   * Without it the navigation keeps the bare outcome (the server's bare 404,
+   * a cancelled client navigation), and the bundle does not carry the
+   * selection. A denied navigation is one run: no guard or middleware runs
+   * twice, and the page renders in the state as it stands at the denial, so
+   * what a guard writes before it denies is part of the page it denies to
+   * (decide before you write protected data). A server host answers the
+   * page `private, no-store`.
    * `@pyreon/server` and zero pass it to their server and browser routers;
    * a hand-built setup passes it on both sides. A browser router without it
    * still hydrates a page the server sent. SSG does not pass it (a

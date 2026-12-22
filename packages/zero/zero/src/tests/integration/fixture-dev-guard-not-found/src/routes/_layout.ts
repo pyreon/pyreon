@@ -6,7 +6,7 @@ export function layout() {
   return h('div', { 'data-layout': 'root' }, h(RouterView, null))
 }
 
-/** The layout's own guard writes the request's state: the page's chain runs it again. */
+/** The layout's own guard writes the request's state, once: it goes out with the page. */
 export function guard() {
   put('layout', { shown: 'LAYOUT-STATE' })
   return true

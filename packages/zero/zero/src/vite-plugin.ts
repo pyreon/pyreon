@@ -2078,8 +2078,7 @@ async function renderSsr(
 		url: routerPath,
 		...(routeBase !== "/" ? { base: routeBase } : {}),
 		// As the production handler: a guard's `notFound()` renders the app's
-		// not-found page (#5114), and the request's stores start over at the
-		// denial.
+		// not-found page (#5114), in one run of the navigation's steps.
 		guardNotFound: guardNotFoundPages(),
 	});
 

@@ -409,8 +409,7 @@ async function answerDataRequest(routes: RouteRecord[], ctx: MiddlewareContext):
   return runWithRequestContext(async () => {
     // Created inside the render frame, never the handler's (#5012).
     // `guardNotFound`: as the page render, a guard's `notFound()` answers the
-    // data of the not-found page above it (#5114), with the request's stores
-    // started over at the denial.
+    // data of the not-found page above it (#5114), in one run of the steps.
     const router = createRouter({
       routes,
       mode: 'history',

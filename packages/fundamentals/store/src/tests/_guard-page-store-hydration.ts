@@ -13,12 +13,16 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 declare module 'vitest/browser' {
   interface BrowserCommands {
-    renderGuardStorePage: (mode: 'stream' | 'string', path: string) => Promise<{ status: number; body: string }>
+    renderGuardStorePage: (
+      mode: 'stream' | 'string',
+      path: string,
+      app?: 'store' | 'one-run',
+    ) => Promise<{ status: number; body: string; steps: string[] }>
   }
 }
 
 /** Put the page's `#app` into this document and run its inline scripts in order (as a page load does). */
-async function load(body: string): Promise<HTMLElement> {
+export async function load(body: string): Promise<HTMLElement> {
   const parsed = new DOMParser().parseFromString(body, 'text/html')
   const app = document.importNode(parsed.getElementById('app')!, true)
   const inApp = Array.from(app.querySelectorAll('script'))

@@ -1,10 +1,8 @@
 /**
- * #5114 round 4: a guard's `notFound()` page under zero's DEV server (the
- * `renderSsr` router). As the production handler: the request's stores start
- * over at the denial (`guardNotFoundPages()`'s default `onDenial`), then the
- * page's whole chain runs again, so what the denying guard wrote never
- * reaches the page and what the page's own chain (the layout's guard) wrote
- * goes out with it.
+ * #5114 round 5: a guard's `notFound()` page under zero's DEV server (the
+ * `renderSsr` router). As the production handler, the denied navigation is
+ * one run: the page renders and sends the request's state as it stands at
+ * the denial, the layout guard's write and the denier's alike.
  */
 import { resolve } from "node:path";
 import pyreon from "@pyreon/vite-plugin";
@@ -60,15 +58,15 @@ afterAll(async () => {
 	await server?.close();
 });
 
-describe("dev: a guard's not-found page starts the request's stores over", { timeout: DEV_SERVER_TEST_TIMEOUT_MS }, () => {
-	it("the denying guard's write is gone; the layout guard's (run again for the page) goes out", async () => {
+describe("dev: a guard's not-found page is one run, in the state at the denial", { timeout: DEV_SERVER_TEST_TIMEOUT_MS }, () => {
+	it("the layout guard's write and the denying guard's go out with the page", async () => {
 		const res = await devFetch(`${baseUrl}/secret`, "a guard-denied page in dev", { observe: state });
 		expect(res.status).toBe(404);
 		expect(res.headers.get("cache-control")).toBe("private, no-store");
 		const html = await res.text();
 		expect(html).toContain("Guard page not found");
 		expect(html).not.toContain("SECRET-PAGE");
-		expect(html).not.toContain("PROJECT-SECRET");
+		expect(html).toContain("PROJECT-SECRET");
 		expect(html).toContain("__PYREON_TRANSFER__");
 		expect(html).toContain("LAYOUT-STATE");
 	});

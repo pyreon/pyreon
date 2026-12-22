@@ -1,14 +1,13 @@
 // @vitest-environment node
 /**
- * #5114 round 4: the guard that denied contributes nothing to the not-found
- * page. It is not run again for the page, and what it wrote before throwing
- * is discarded (the request's stores start over at the denial); every other
- * step of the page's chain runs again and its writes render and go out. One
- * rule, pinned by the same assertions for a route `beforeEnter`, a route
- * middleware and a global guard that write the store and then throw
- * `notFound()`. Real stores, through `@pyreon/server`'s `renderPage` (the
- * one place a global guard reaches a server render: `createRouter`'s
- * `beforeEach`).
+ * #5114 round 5: a denied navigation is ONE run. Every step runs once, the
+ * denier included and never again, and the not-found page renders and sends
+ * the store state as it stands at the denial: what a guard writes before it
+ * denies is part of the page it denies to. One rule, pinned by the same
+ * assertions for a route `beforeEnter`, a route middleware and a global guard
+ * that write the store and then throw `notFound()`. Real stores, through
+ * `@pyreon/server`'s `renderPage` (the one place a global guard reaches a
+ * server render: `createRouter`'s `beforeEach`).
  */
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
@@ -47,8 +46,8 @@ function storeStateOf(script: string): Record<string, Record<string, unknown>> {
 interface Case {
   routes: RouteRecord[]
   beforeEach?: NavigationGuard[]
-  /** What the page's own chain writes (run again after the reset). */
-  kept: string[]
+  /** Every step's write, in the order the steps ran: each once. */
+  marks: string[]
 }
 
 const writesThenDenies = (name: string) => (): never => {
@@ -71,7 +70,7 @@ const cases: Record<string, Case> = {
       },
     ],
     beforeEach: [() => (mark('g0'), true)],
-    kept: ['root.mw', 'root.enter', 'g0'],
+    marks: ['root.mw', 'root.enter', 'DENIER', 'g0'],
   },
   // The same, the leaf's middleware writes, then denies (before any beforeEnter).
   "a route's middleware": {
@@ -86,7 +85,8 @@ const cases: Record<string, Case> = {
       },
     ],
     beforeEach: [() => (mark('g0'), true)],
-    kept: ['root.mw', 'root.enter', 'g0'],
+    // The root's beforeEnter had not run: it runs once, for the page.
+    marks: ['root.mw', 'DENIER', 'root.enter', 'g0'],
   },
   // A global guard writes, then denies; the ones before and after it approve.
   // (A layout-less not-found page: a global guard has no layout above it.)
@@ -100,21 +100,20 @@ const cases: Record<string, Case> = {
       (to) => (to.path === '/x' && to.isNotFound !== true ? writesThenDenies('DENIER')() : true),
       () => (mark('g2'), true),
     ],
-    kept: ['g0', 'g2'],
+    marks: ['g0', 'DENIER', 'g2'],
   },
 }
 
-describe('the guard that denied contributes nothing to the not-found page (server, real stores)', () => {
+describe('a denied navigation is one run: each step once, the page in the state at the denial (server, real stores)', () => {
   for (const [denier, c] of Object.entries(cases)) {
-    it(`${denier}: its write is neither rendered nor sent; every other step's is`, async () => {
+    it(`${denier}: every step ran once; its write and the others' are rendered and sent`, async () => {
       const router = () =>
         createRouter({ routes: c.routes, url: '/x', mode: 'history', guardNotFound: guardNotFoundPages(), ...(c.beforeEach ? { beforeEach: c.beforeEach } : {}) })
       const result = await renderPage(App, router, '/x')
       if (result.kind !== 'html') throw new Error(`expected a page, got ${result.kind}`)
       expect(result.status).toBe(404)
-      expect(result.appHtml).toContain(`marks=${c.kept.join(',')}<`)
-      expect(result.appHtml).not.toContain('DENIER')
-      expect(storeStateOf(result.loaderScript)).toEqual({ 'guard-page-trail': { marks: c.kept } })
+      expect(result.appHtml).toContain(`marks=${c.marks.join(',')}<`)
+      expect(storeStateOf(result.loaderScript)).toEqual({ 'guard-page-trail': { marks: c.marks } })
     })
   }
 })

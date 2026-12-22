@@ -237,13 +237,14 @@ describe("the not-found page's own guards refuse it", () => {
   })
 })
 
-describe('guardNotFoundPages({ onDenial })', () => {
-  it("runs at each denial that has a page, before the page's guards", async () => {
+describe('guardNotFoundPages(): one run per denied navigation', () => {
+  it('a global guard runs once per denied push, not again for the page', async () => {
     const order: string[] = []
-    const router = await at(guardNotFoundPages({ onDenial: () => void order.push('denial') }))
-    router.beforeEach((to) => (to.isNotFound === true && order.push('page-guard'), true))
+    const router = await at(guardNotFoundPages())
+    router.beforeEach((to) => (order.push(to.isNotFound === true ? 'page' : 'route'), true))
     order.length = 0
     expect(await router.push('/dash')).toBe('committed')
-    expect(order).toEqual(['denial', 'page-guard'])
+    // `/dash`'s beforeEnter denies before the global guards: they run once, for the page.
+    expect(order).toEqual(['page'])
   })
 })

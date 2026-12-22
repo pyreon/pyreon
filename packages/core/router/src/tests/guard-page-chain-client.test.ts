@@ -1,5 +1,5 @@
 /**
- * #5114 round 4, the browser half of `_guard-page-chain-cases.ts`: a `push`
+ * #5114 round 5, the browser half of `_guard-page-chain-cases.ts`: a `push`
  * from `/home`. The server half (`guard-page-chain-server.test.ts`) expects
  * the same of a request's initial navigation.
  */
@@ -13,17 +13,13 @@ afterEach(() => {
   window.history.replaceState(null, '', '/')
 })
 
-describe("a guard's not-found page runs its whole chain from a clean state (browser)", () => {
+describe("a guard's not-found page is one run: no step twice, the state as it stands at the denial (browser)", () => {
   for (const c of CASES) {
     it(c.name, async () => {
       vi.spyOn(console, 'warn').mockImplementation(() => {})
       const run: Run = { session: {}, steps: [] }
-      const onDenial = (): void => {
-        run.steps.push('reset')
-        run.session = {}
-      }
       window.history.replaceState(null, '', '/home')
-      const router = createRouter({ routes: c.routes(run), mode: 'history', guardNotFound: guardNotFoundPages({ onDenial }) }) as unknown as RouterInstance
+      const router = createRouter({ routes: c.routes(run), mode: 'history', guardNotFound: guardNotFoundPages() }) as unknown as RouterInstance
       for (const g of c.globals?.(run) ?? []) router.beforeEach(g)
       await router.preloadComponents('/home')
       run.steps.length = 0

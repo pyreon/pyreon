@@ -1,6 +1,8 @@
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
-import { notFound, RouterView } from '@pyreon/router'
+import { createRouter, notFound, RouterView } from '@pyreon/router'
+import { guardNotFoundPages } from '@pyreon/router/guard-not-found'
+import { renderPage } from '../render-page'
 import { createHandler } from '../handler'
 import { App, denyOnlyInBrowser, ran, routes, SERVER } from './guard-not-found-page.fixture'
 
@@ -76,14 +78,13 @@ describe("createHandler: a guard's notFound() page (#5114)", () => {
   }
 })
 
-// What the denying guard (or the middleware before it) wrote to a store must
-// not reach the page. The request's stores start over at the denial
-// (`guardNotFoundPages()`'s default `onDenial`), before the page's chain
-// (run again), loaders and render, so the page
-// sends the state its own approved chain wrote, as any page does. FAKE
+// A denied navigation is ONE run (#5114): every step runs at most once, and
+// the page renders and sends the request's state as it stands at the denial,
+// the denier's writes included ("what a guard writes before it denies is part
+// of the page it denies to"). The denied route's LOADERS never run. FAKE
 // registry entries, as `stream-transfer.test.ts`; real stores, and the
 // hydration in Chromium, are `@pyreon/store`'s `guard-page-store` tests.
-describe("a guard's not-found page: the request's stores start over at the denial", () => {
+describe("a guard's not-found page: one run, the state as it stands at the denial", () => {
   const SSR = Symbol.for('pyreon.ssr')
   const put = (id: string, state: Record<string, unknown>): void => {
     const resolve = (globalThis as { __PYREON_REQUEST_REGISTRY__?: (n: string) => Map<string, unknown> | undefined })
@@ -91,17 +92,25 @@ describe("a guard's not-found page: the request's stores start over at the denia
     resolve!('store')!.set(id, { state, [SSR]: true })
   }
   const Layout: ComponentFn = () => (put('layout', { shown: 'LAYOUT-STATE' }), h('div', null, h(RouterView, null)))
+  let runs: Record<string, number> = {}
+  const count = (name: string): void => {
+    runs[name] = (runs[name] ?? 0) + 1
+  }
   const routes = [
     {
       path: '/',
       component: Layout,
       notFoundComponent: () => h('p', null, 'NF'),
+      middleware: () => count('root.mw'),
+      beforeEnter: () => (count('root.enter'), true),
       children: [
         {
           path: 'p/:id',
           component: () => h('p', null, 'project'),
+          loader: async () => (count('project.loader'), 'PROJECT-LOADER-DATA'),
           beforeEnter: (to: { params: Record<string, string> }) => {
-            put('project', { id: to.params.id, secret: 'PROJECT-SECRET' })
+            count('denier')
+            put('project', { id: to.params.id, wrote: 'DENIER-WROTE' })
             return notFound()
           },
         },
@@ -112,14 +121,48 @@ describe("a guard's not-found page: the request's stores start over at the denia
   const App: ComponentFn = () => h(RouterView, null)
 
   for (const mode of ['string', 'stream'] as const) {
-    test(`${mode}: the denying guard's writes are gone; the layout's go out with the page`, async () => {
-      const html = await (await createHandler({ App, routes, mode })(new Request('http://localhost/p/7'))).text()
+    test(`${mode}: each step once, the denier's writes go out with the page, no loader of the denied route`, async () => {
+      runs = {}
+      const handler = createHandler({ App, routes, mode })
+      const res = await handler(new Request('http://localhost/p/7'))
+      const html = await res.text()
+      expect(res.status).toBe(404)
+      expect(res.headers.get('Cache-Control')).toBe('private, no-store')
+      expect(runs).toEqual({ 'root.mw': 1, 'root.enter': 1, denier: 1 })
       expect(html).toContain('NF')
-      expect(html).not.toContain('PROJECT-SECRET')
       expect(html).toContain('__PYREON_TRANSFER__')
       expect(html).toContain('LAYOUT-STATE')
+      expect(html).toContain('DENIER-WROTE')
+      expect(html).not.toContain('PROJECT-LOADER-DATA')
     })
   }
+})
+
+// renderPage (zero's dev server and SSG path, a custom host): a global guard
+// that denies runs once, the guards before it once, the ones after it once
+// for the page (the reviewer's MF2: g0 ran twice).
+test("renderPage: a global guard's denial runs each global guard once", async () => {
+  const runs: string[] = []
+  const router = createRouter({
+    routes: [
+      // A layout-less not-found page: a global guard has no layout above it.
+      { path: '/x', component: () => h('p', null, 'x') },
+      { path: '/', component: () => h('p', null, 'home'), notFoundComponent: () => h('p', null, 'NF') },
+    ],
+    url: '/x',
+    mode: 'history',
+    guardNotFound: guardNotFoundPages(),
+  })
+  router.beforeEach((to) => (runs.push(`g0${to.isNotFound === true ? '*' : ''}`), true))
+  router.beforeEach((to) => {
+    runs.push(`g1${to.isNotFound === true ? '*' : ''}`)
+    if (to.isNotFound !== true) notFound()
+    return true
+  })
+  router.beforeEach((to) => (runs.push(`g2${to.isNotFound === true ? '*' : ''}`), true))
+  const result = await renderPage(() => h(RouterView, null), router, '/x')
+  expect(result.kind).toBe('html')
+  expect(runs).toEqual(['g0', 'g1', 'g2*'])
 })
 
 // The not-found page's OWN guards refuse it with a cancel (sync or async;

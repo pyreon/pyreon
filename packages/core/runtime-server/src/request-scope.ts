@@ -78,8 +78,6 @@ export interface RequestScopeImpl {
   currentRequest(): Request | undefined
   /** Run `fn` outside every request: no handler or render frame, no styler bag. */
   outside<T>(fn: () => T): T
-  /** Start the active request's registries over (see {@link _resetRequestRegistries}). */
-  resetRegistries(): void
 }
 
 /**
@@ -145,18 +143,6 @@ export function _withHandlerScope(handler: (req: Request) => Promise<Response>):
  */
 export function _markPerVisitor(): void {
   getImpl()?.markPerVisitor()
-}
-
-/**
- * Start the active request's registries over: each is disposed as at the
- * request's end, and the next access creates a fresh one, so a store runs its
- * setup again. `@pyreon/server` and `@pyreon/zero` call it at a guard's
- * `notFound()` that renders a not-found page (#5114): what the denying guard,
- * or the middleware before it, wrote never reaches the page or the state it
- * sends. Outside a request it does nothing.
- */
-export function _resetRequestRegistries(): void {
-  getImpl()?.resetRegistries()
 }
 
 /** Whether the active request is per-visitor (see {@link _markPerVisitor}). */
