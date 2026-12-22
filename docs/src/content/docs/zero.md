@@ -1784,7 +1784,7 @@ export default createServer({
 3. the framework endpoints: API routes, island fragments, the server-loader data endpoint (`/_pyreon/data`) and server actions (`/_zero/actions/*`);
 4. the page render.
 
-Because app-wide and route middleware run first, an auth check protects API routes, actions and loader data as well as pages, also when it decides by the page's path: for a request that acts for a page, middleware runs for that page too (see [the path middleware sees](#the-path-middleware-sees)). A route file's middleware runs when the router serves that file: the page or layout the router picks for the URL decides, not a comparison of URL patterns, so `users/new.tsx` never runs the middleware of `users/[id].tsx`, and `it/admin.tsx` keeps its own when `it` is also a locale. For the data endpoint that is the page the data belongs to, so `/_pyreon/data?path=/admin` runs `/admin`'s middleware (a server-island fragment likewise runs the middleware of the page that signed its marker); the target is normalised once (doubled slashes collapsed, encoded letters and digits decoded; `\` and `.`/`..` segments, also as `%2e`, refused with a 400; a control character or a trailing space anywhere in the target, query included, refused too, because URL parsing would drop it) and parsed once as the page URL: the gate, the router (guards, `useRoute`, the loader context) and the serverLoader's `request` all read that one URL, the one a full page load of it reads. The endpoint serves exactly the page that was gated. The OG image endpoint is gated the same way: `/_zero/og/admin.png` runs `/admin`'s middleware. A `_layout` middleware also runs for a URL under its folder that matches no page: that URL renders the folder's not-found page inside the layout (running the layout's loader), so `/admin/nope` and `/_pyreon/data?path=/admin/nope` run `admin/_layout`'s middleware first.
+Because app-wide and route middleware run first, an auth check protects API routes, actions and loader data as well as pages, also when it decides by the page's path: for a request that acts for a page, middleware runs for that page too (see [the path middleware sees](#the-path-middleware-sees)). A route file's middleware runs when the router serves that file, so `it/admin.tsx` keeps its own when `it` is also a locale, and also when its URL pattern matches the path: `admin/[...rest].tsx` guards `admin/users.tsx` too. A route file's `action` runs only when the router serves that file. For the data endpoint that is the page the data belongs to, so `/_pyreon/data?path=/admin` runs `/admin`'s middleware (a server-island fragment likewise runs the middleware of the page that signed its marker); the target is normalised once (doubled slashes collapsed, encoded letters and digits decoded; `\` and `.`/`..` segments, also as `%2e`, refused with a 400; a control character or a trailing space anywhere in the target, query included, refused too, because URL parsing would drop it) and parsed once as the page URL: the gate, the router (guards, `useRoute`, the loader context) and the serverLoader's `request` all read that one URL, the one a full page load of it reads. The endpoint serves exactly the page that was gated. The OG image endpoint is gated the same way: `/_zero/og/admin.png` runs `/admin`'s middleware. A `_layout` middleware also runs for a URL under its folder that matches no page: that URL renders the folder's not-found page inside the layout (running the layout's loader), so `/admin/nope` and `/_pyreon/data?path=/admin/nope` run `admin/_layout`'s middleware first.
 
 With `mode: 'isr'`, only HTML page renders are cached. API routes and the framework endpoints always run live, and responses keep their own content type. The cache sits **after** the middleware: app-wide and route middleware run for every request, including a cache HIT, so a page rendered for a request your middleware admitted is never served to one it would refuse. Middleware runs once per request (not again inside the render), and the headers it sets apply to cached responses too.
 
@@ -1820,31 +1820,52 @@ Middleware and the router read the same path. The path is made canonical before 
 | A client navigation's data (`/_pyreon/data?path=<page>`) | the page |
 | An OG image (`/_zero/og/<page>.png`) | its own URL, then the page |
 | A server-island fragment | its own URL, then the page that rendered its marker |
-| An action (`/_zero/actions/<id>`) | its own URL, then the page that declares it: as the visitor has it open (the same-origin `Referer`), else its route pattern (`/users/:id`) |
-| A form posted to a page with `?_action=<id>` | the page posted to; then, when another page declares the action, that page |
+| An action (`/_zero/actions/<id>`) | its own URL, then the page that declares it: as the visitor has it open (the path the call sends, or the same-origin `Referer`), else its route pattern, with the params it shares with the page the visitor is on (`/en/contact`, `/users/:id`) |
+| A form posted to a page with `?_action=<id>` | when another page declares the action, that page; then the page posted to |
 | An action no page declares | its own URL |
 
-**What runs for a second URL.** Only the first middleware that reads `ctx.url` or `ctx.path`, and those after it. So put middleware with a one-time effect (consuming a token, refreshing a session) before path rules. `requestUrl(ctx)` from `@pyreon/zero/server` is always the URL the request was sent to, and reading it does not count. `loggerMiddleware`, `rateLimitMiddleware`, `sessionMiddleware` and `compressionMiddleware` do their work once per request.
+**What runs for a second URL.** Only the first middleware that reads `ctx.url` or `ctx.path`, and those after it. `requestUrl(ctx)` from `@pyreon/zero/server` is the URL the request was sent to, in canonical form; in a run for a second form of that URL (without `base`, a param with an escape) it is that form. `loggerMiddleware`, `rateLimitMiddleware`, `sessionMiddleware` and `compressionMiddleware` do their work once per request.
+
+**Middleware that must run once.** Wrap middleware that uses something up (a one-time token, a refresh token) in `oncePerRequest`. It runs for the first URL, and what it puts in `ctx.locals` is there for the others:
+
+```ts
+// src/routes/verify/[token].tsx
+import { oncePerRequest } from '@pyreon/zero/middleware'
+
+// `/verify/YWJj%3D%3D` runs middleware for that path and for `/verify/YWJj==`.
+export const middleware = oncePerRequest(async (ctx) => {
+  const token = decodeURIComponent(ctx.url.pathname.split('/').pop() ?? '')
+  if (!(await redeem(token))) return new Response('This link was already used', { status: 410 })
+})
+```
+
+Do not wrap a rule that admits or refuses by path: it has to see every URL.
+
+**`ctx.locals` belong to the URL the middleware saw.** For each URL they start as the middleware before the first path reader left them, so a flag such as `locals.isPublic` set for one URL does not count for the next. The locals of the last URL reach the page, the action or the image. To set something for an endpoint, compare `requestUrl(ctx).pathname`, which is the endpoint in every run.
 
 An action always runs the gates of the page that declares it, but which params that page shows is the caller's claim: a rule on one value (`/teams/7`) does not decide who may act on team 7. Check that in the action, on its input.
 
-`rateLimitMiddleware` applies an `include` rule that matches either URL. A redirect that a gate answers to a fragment request becomes a `403`, because the `fetch` behind the island would follow it.
+`rateLimitMiddleware` applies an `include` rule that matches either URL, and counts the request once. `exclude` on a page exempts that page and its data, not its actions, images or fragments. A form posted to a page (`?_action=<id>`) is counted by a rule on that page or on the page that declares the action, not by one on `/_zero/actions/*`. A redirect that a gate answers to a fragment request becomes a `403`, because the `fetch` behind the island would follow it.
+
+Middleware that answers a page's HTML itself (its own page cache) is also asked for that page's OG image and fragments. Let it answer only when `requestUrl(ctx).pathname === ctx.url.pathname`.
+
+The `308` to the canonical path is answered before any middleware, so a logger or a security-headers middleware does not see that one response. A proxy in front of the app must pass the path on as it came: one that rewrites the path of every request (adds a slash, encodes `~`) makes the browser redirect again and again.
 
 How each way to write a path is read:
 
 | Path | Router | Middleware |
 | --- | --- | --- |
-| `//about`, `/docs//intro` | runs of `/` are one | never sees it: a `GET`/`HEAD` of a page is redirected (`308`) to the canonical path, any other request has `ctx.url` rewritten |
+| `//about`, `/docs//intro` | runs of `/` are one | never sees it: a `GET`/`HEAD` of a page is redirected (`308`) to the canonical path, any other request has `ctx.url` rewritten (an API route handler's `url` and `path` too; its `request.url` is as sent) |
 | `/%61bout` (an encoded letter, digit, `-`, `.`, `_` or `~`) | the decoded character | the same |
 | `/./about`, `/x/../about`, `/\about` | resolved when the URL is parsed | the resolved path |
-| `/users/%40me`, `users/[id].tsx` | `id` is `@me` | runs twice: `/users/%40me`, then `/users/@me`. The same for `! $ & ' ( ) * + , : ; = [ ]` and the vertical bar, which a URL may carry encoded or not: write a path rule with the character itself |
+| `/users/%40me`, `users/[id].tsx` | `id` is `@me` | runs twice: `/users/%40me`, then `/users/@me`. The same for `! $ & ' ( ) * + , : ; = [ ]` and the vertical bar, which a URL may carry encoded or not. Write a path rule with the character itself: a visitor can always send that form, and a rule in the escaped form alone does not cover it |
 | `/docs/a%2Fb`, `docs/[...slug].tsx` | `slug` is `a/b` | runs twice: `/docs/a%2Fb`, then `/docs/a/b`. In any other segment `%2F` is data and is not split |
 | `/caf%C3%A9`, `/a%20b` (a character a URL has to encode) | decoded in a param | encoded, with upper-case digits |
 | `/about/` | the same page as `/about` | as sent, so middleware can add or remove the slash: compare a prefix, or both forms. `rateLimitMiddleware` rules cover both |
 | `/About` | another path: matching is case-sensitive | as sent |
-| `/about` in an app with `base: '/app'` | the page `/app/about` | runs twice: `/about`, then `/app/about` |
+| `/about` in an app with `base: '/app'` | the page `/app/about` | runs twice: `/about`, then `/app/about`. An action sent that way runs it three times: the endpoint in both forms, then the page |
 
-"Runs twice" follows the rule above: from the first middleware that reads the path.
+"Runs twice" follows the rule above: from the first middleware that reads the path. The router compares a route's own path as text, so write it with the character itself (`/u/~x`, not `/u/%7Ex`).
 
 To compare without `base` and the locale prefix, use `routingPathname(ctx.url, config)` from `@pyreon/zero/pipeline`.
 

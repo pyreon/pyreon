@@ -9,8 +9,10 @@ import type { RouteRecord } from '@pyreon/router'
 import { RouterView, useRoute } from '@pyreon/router'
 import { describe, expect, it } from 'vitest'
 import { _canonicalPathname, _canonicalUrl, _otherSpellings, _underBase } from '../canonical-path'
+import { _canonicalBase } from '../canonical-pathname'
 import { createHandler } from '../handler'
 import type { Middleware } from '../middleware'
+import { oncePerRequest } from '../once-per-request'
 
 const ORIGIN = 'http://localhost'
 
@@ -66,6 +68,22 @@ describe('_canonicalPathname', () => {
     const own = new URL('/admin?next=//x', ORIGIN)
     expect(_canonicalUrl(own)).toBe(own)
     expect(_canonicalUrl(new URL(`${ORIGIN}//example.com//a?next=//x`)).href).toBe(`${ORIGIN}/example.com/a?next=//x`)
+  })
+})
+
+describe('_canonicalBase', () => {
+  it.each([
+    ['/app', '/app'],
+    ['/app/', '/app/'],
+    ['/caf%c3%a9/', '/caf%C3%A9/'],
+    ['/café/', '/caf%C3%A9/'],
+    ['/a//b', '/a/b'],
+    // Not a path on this origin: a base for assets only.
+    ['./', './'],
+    ['', ''],
+    ['https://cdn.example.com//x/', 'https://cdn.example.com//x/'],
+  ])('%s → %s', (from, to) => {
+    expect(_canonicalBase(from)).toBe(to)
   })
 })
 
@@ -172,6 +190,43 @@ describe('createHandler: the path middleware sees is the path the router routes'
     const outside = await run('/admin?x=1', { base: '/app' })
     expect(outside.seen).toEqual(['/admin?x=1', '/app/admin?x=1'])
     expect(outside.renders).toEqual(['admin {}'])
+  })
+
+  it('a base with escapes is read in its canonical form', async () => {
+    for (const base of ['/caf%c3%a9', '/café/']) {
+      const { res, seen, renders: rendered } = await run('/caf%C3%A9/admin', { base })
+      expect([res.status, seen, rendered]).toEqual([200, ['/caf%C3%A9/admin'], ['admin {}']])
+    }
+  })
+
+  it('ctx.locals start over for each spelling; the ones of the last stay', async () => {
+    const seen: unknown[] = []
+    const middleware: Middleware[] = [
+      (ctx) => {
+        if (ctx.path === '/users/%40me') ctx.locals.sent = true
+        ctx.locals.path = ctx.path
+      },
+      oncePerRequest((ctx) => {
+        ctx.locals.once = ctx.path
+      }),
+      (ctx) => void seen.push({ ...ctx.locals }),
+    ]
+    await run('/users/%40me', { middleware })
+    expect(seen).toEqual([
+      { sent: true, path: '/users/%40me', once: '/users/%40me' },
+      { path: '/users/@me', once: '/users/%40me' },
+    ])
+  })
+
+  it('oncePerRequest(middleware) answers for the first spelling, once', async () => {
+    let calls = 0
+    const once = oncePerRequest(() => {
+      calls++
+    })
+    expect((await run('/users/%40me', { middleware: [once] })).res.status).toBe(200)
+    expect(calls).toBe(1)
+    const refuses = oncePerRequest(async () => new Response('no', { status: 410 }))
+    expect((await run('/users/%40me', { middleware: [refuses] })).res.status).toBe(410)
   })
 
   it('a middleware that rewrites the path still decides what renders', async () => {

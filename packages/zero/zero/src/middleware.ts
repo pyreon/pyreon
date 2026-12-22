@@ -1,5 +1,8 @@
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 
+// Middleware can run for more than one URL of a request; this one runs once.
+export { oncePerRequest } from '@pyreon/server'
+
 // ─── Middleware composition ─────────────────────────────────────────────────
 //
 // Chains multiple middleware functions into a single middleware.

@@ -220,7 +220,7 @@ createHandler({
 
 Each middleware receives `ctx: MiddlewareContext` (`{ request, path, method, headers, locals, ... }`) and may return a `Response` (short-circuit), `void` (continue), or `Promise` of either. The first `Response` wins; otherwise the SSR render runs.
 
-`ctx.url` and `ctx.path` are the path the router routes: runs of `/` and encoded letters or digits are reduced before the first middleware runs (a `GET` or `HEAD` is redirected to that path with a `308`). A trailing slash and letter case stay as sent.
+`ctx.url` and `ctx.path` are the path the router routes: runs of `/` and encoded letters or digits are reduced before the first middleware runs (a `GET` or `HEAD` is redirected to that path with a `308`). A trailing slash and letter case stay as sent. Middleware that reads them runs again for a page with a second URL (a param with an escape, a request without `base`); `oncePerRequest(middleware)` runs one that uses something up once.
 
 ## The current request
 

@@ -89,7 +89,7 @@ export { render404Page } from "./not-found";
 
 // ─── Middleware ──────────────────────────────────────────────────────────────
 
-export { compose, getContext } from "./middleware";
+export { compose, getContext, oncePerRequest } from "./middleware";
 
 // ─── Vite plugins ───────────────────────────────────────────────────────────
 

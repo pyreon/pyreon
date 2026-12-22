@@ -1364,13 +1364,12 @@ export function generateMiddlewareModule(
     // `<form method="post">` works with no JavaScript and no `<Form>`. The
     // marker only POINTS at the action (via ctx.locals); zero's form-action
     // middleware runs it later, after every other middleware — including
-    // this page's own — so a route auth gate also gates its action. Placed
-    // after the page's middleware entry for the same reason.
+    // this page's own — so a route auth gate also gates its action.
     if (exp.hasAction) {
       const name = `_act${counter++}`
       imports.push(`import { action as ${name} } from ${jsStringLiteral(fullPath)}`)
       pageEntries.push(
-        `  { pattern: ${JSON.stringify(route.urlPath)}, ${gate}, middleware: (ctx) => { if (ctx.req.method === "POST") ctx.locals["zero:routeAction"] = ${name} } }`,
+        `  { pattern: ${JSON.stringify(route.urlPath)}, ${gate}, action: true, middleware: (ctx) => { if (ctx.req.method === "POST") ctx.locals["zero:routeAction"] = ${name} } }`,
       )
     }
   }

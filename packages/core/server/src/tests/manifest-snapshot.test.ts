@@ -29,6 +29,7 @@ describe('gen-docs — server snapshot', () => {
       'server/island',
       'server/islandsOnlyPages',
       'server/keepCacheFront',
+      'server/oncePerRequest',
       'server/prerender',
       'server/remoteAddress',
       'server/renderPage',

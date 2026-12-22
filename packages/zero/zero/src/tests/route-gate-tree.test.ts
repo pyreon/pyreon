@@ -2,13 +2,15 @@
 /**
  * The generated modules agree on which middleware guards which page.
  *
- * Route middleware is decided by gate ids on the records the router resolves,
- * so the two generated modules (the routes, the middleware entries) have to
- * put the same id on the same file. This writes a routes tree, generates both
- * modules as the server build does, evaluates them, and compares, for every
- * page URL in every locale strategy, the middleware that runs with the files
- * the directory convention names: each `_layout` from the root down to the
- * page's directory, then the page itself.
+ * A route file's middleware runs when the router serves its page (by gate ids
+ * on the records) and when its pattern matches the page's path; its `action`
+ * only when the router serves its page. So the two generated modules (the
+ * routes, the middleware entries) have to put the same id on the same file.
+ * This writes a routes tree, generates both modules as the server build does,
+ * evaluates them, sends every page URL in every locale strategy through the
+ * request pipeline, and compares the middleware that runs with the files the
+ * directory convention names: each `_layout` from the root down to the page's
+ * directory, then the page itself.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -19,12 +21,14 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { generateMiddlewareModule, generateRouteModuleFromRoutes, scanRouteFilesWithExports } from '../fs-router'
 import type { I18nRoutingConfig } from '../i18n-routing'
 import { expandRoutesForLocales } from '../i18n-routing'
-import { createRouteMiddlewareDispatcher } from '../pipeline'
+import { _defineActionWithId, _registerActionRoutes, _resetActions } from '../internal'
+import { createRequestPipeline, runRequestPipeline } from '../pipeline'
 import type { RouteMiddlewareEntry } from '../types'
 
 const LAYOUT = 'export const middleware = 1\nexport const layout = 1\n'
 const GUARDED = 'export const middleware = 1\nexport default 1\n'
 const ACTION = 'export const action = 1\nexport default 1\n'
+const GUARDED_ACTION = 'export const middleware = 1\nexport const action = 1\nexport default 1\n'
 const PLAIN = 'export default 1\n'
 
 const FILES: Record<string, string> = {
@@ -42,8 +46,19 @@ const FILES: Record<string, string> = {
   'admin/users/new.tsx': ACTION,
   '(app)/_layout.tsx': LAYOUT,
   '(app)/dashboard.tsx': GUARDED,
-  'docs/[...slug].tsx': GUARDED,
+  'docs/[...slug].tsx': GUARDED_ACTION,
+  // `/docs/a%2Fb` is the page above, `/docs/a/b` this one.
+  'docs/a/b.tsx': ACTION,
+  // A page without middleware beside a guarded catch-all.
+  'team/[...rest].tsx': GUARDED_ACTION,
+  'team/users.tsx': PLAIN,
+  // The router takes the pattern of the second one, as a path, to the first.
+  'files/[id].tsx': PLAIN,
+  'files/[...path].tsx': GUARDED,
 }
+
+/** The action a page module declares, by its id. */
+const DECLARED = { tree_action: 'files/[...path].tsx', area_action: 'admin/users/[id].tsx' }
 
 /** Page URL (no locale) → the files whose middleware guards it. */
 const PAGES: Record<string, string[]> = {
@@ -55,7 +70,21 @@ const PAGES: Record<string, string[]> = {
   '/admin/users/7': ['_layout.tsx', 'admin/_layout.tsx', 'admin/users/[id].tsx'],
   '/admin/users/new': ['_layout.tsx', 'admin/_layout.tsx', 'admin/users/new.tsx'],
   '/dashboard': ['_layout.tsx', '(app)/_layout.tsx', '(app)/dashboard.tsx'],
-  '/docs/a/b': ['_layout.tsx', 'docs/[...slug].tsx'],
+  '/docs/x/y': ['_layout.tsx', 'docs/[...slug].tsx'],
+  '/docs/a/b': ['_layout.tsx', 'docs/a/b.tsx'],
+  '/docs/a%2Fb': ['_layout.tsx', 'docs/[...slug].tsx'],
+  '/team/users': ['_layout.tsx', 'team/users.tsx'],
+  '/files/one': ['_layout.tsx', 'files/[id].tsx'],
+  '/files/one/two': ['_layout.tsx', 'files/[...path].tsx'],
+}
+
+/** Page URL → the files whose pattern matches it too: their middleware also runs. */
+const ALSO: Record<string, string[]> = {
+  '/admin/unknown': [],
+  '/admin/users/new': ['admin/users/[id].tsx'],
+  '/docs/a/b': ['docs/[...slug].tsx'],
+  '/team/users': ['team/[...rest].tsx'],
+  '/files/one': ['files/[...path].tsx'],
 }
 
 let dir = ''
@@ -68,14 +97,20 @@ beforeAll(() => {
   }
 })
 
+beforeAll(() => {
+  for (const id of Object.keys(DECLARED)) _defineActionWithId(id, async () => 'ran')
+})
+
 afterAll(() => {
   rmSync(dir, { recursive: true, force: true })
+  _resetActions()
 })
 
 /**
  * Evaluate a generated module: its imports become stubs. A `middleware` or
- * `action` import becomes a function that records its file; everything else is
- * inert (nothing renders here).
+ * `action` import becomes a function that records its file, the registration
+ * of the actions' pages is the real one; everything else is inert (nothing
+ * renders here).
  */
 function evaluate<T>(code: string, name: string, ran: string[]): T {
   const stubs: string[] = []
@@ -85,6 +120,7 @@ function evaluate<T>(code: string, name: string, ran: string[]): T {
       for (const part of clause.replace(/[{}]/g, '').split(',')) {
         const words = part.trim().split(/\s+/)
         const binding = words.at(-1) as string
+        if (binding === '_registerActionRoutes') continue
         const guards = words[0] === 'middleware'
         stubs.push(`const ${binding} = ${guards ? `() => { ran.push(${JSON.stringify(file)}) }` : `inert(${JSON.stringify(file)})`}`)
       }
@@ -94,10 +130,11 @@ function evaluate<T>(code: string, name: string, ran: string[]): T {
     .replace(/import\(/g, 'lazyImport(')
     .replace(/^export const /gm, 'const ')
 
-  return new Function('ran', 'inert', 'lazyImport', `${stubs.join('\n')}\n${body}\nreturn ${name}`)(
+  return new Function('ran', 'inert', 'lazyImport', '_registerActionRoutes', `${stubs.join('\n')}\n${body}\nreturn ${name}`)(
     ran,
     (file: string) => Object.assign(() => file, { file }),
     async () => ({}),
+    _registerActionRoutes,
   ) as T
 }
 
@@ -106,22 +143,27 @@ async function guardsOf(i18n?: I18nRoutingConfig) {
   const scanned = await scanRouteFilesWithExports(dir, 'ssr')
   const files = i18n ? expandRoutesForLocales(scanned, i18n) : scanned
   const routes = evaluate<RouteRecord[]>(generateRouteModuleFromRoutes(files, dir, { serverLoaders: true }), 'routes', ran)
-  const entries = evaluate<RouteMiddlewareEntry[]>(generateMiddlewareModule(Object.keys(FILES), dir), 'routeMiddleware', ran)
-  const dispatch = createRouteMiddlewareDispatcher(entries, i18n ? { i18n } : {}, routes)
+  const actions = new Map(Object.entries(DECLARED).map(([id, file]) => [id, join(dir, file)]))
+  const code = generateMiddlewareModule(Object.keys(FILES), dir, actions)
+  const routeMiddleware = evaluate<RouteMiddlewareEntry[]>(code, 'routeMiddleware', ran)
+  const config = i18n ? { i18n: { ...i18n, detectLocale: false } } : {}
+  // Without the action endpoints a post falls through, and what the gates left can be read.
+  const pipeline = createRequestPipeline({ routes, routeMiddleware, config, actions: false })
 
   return async (path: string, method = 'GET') => {
     ran.length = 0
     const req = new Request(`http://localhost${path}`, { method })
     const locals: Record<string, unknown> = {}
-    await dispatch({ req, url: new URL(req.url), path, locals, headers: new Headers() } as unknown as MiddlewareContext)
+    const ctx = { req, url: new URL(req.url), path, locals, islandLocals: {}, headers: new Headers() }
+    expect(await runRequestPipeline(pipeline, ctx as MiddlewareContext), path).toBeUndefined()
     const action = locals['zero:routeAction'] as { file: string } | undefined
 
     return { files: [...ran].sort(), action: action?.file }
   }
 }
 
-const guards = (page: string): string[] =>
-  (PAGES[page] as string[]).filter((file) => FILES[file]?.includes('middleware')).sort()
+const guards = (page: string, also = ALSO[page] ?? []): string[] =>
+  [...new Set([...(PAGES[page] as string[]), ...also])].filter((file) => FILES[file]?.includes('middleware')).sort()
 
 const at = (locale: string, page: string): string => (page === '/' ? `/${locale}` : `/${locale}${page}`)
 const LOCALES = { locales: ['en', 'it'], defaultLocale: 'en' }
@@ -134,10 +176,11 @@ describe('the middleware of a page is what its directories name', () => {
 
   it('locales, the default one unprefixed', async () => {
     const guardOf = await guardsOf({ ...LOCALES, strategy: 'prefix-except-default' })
+    // `/it/admin` is two files here: `it/admin.tsx`, and `admin/index.tsx` in
+    // Italian. The router serves the first, and the guards of both run.
+    const both = ['admin/_layout.tsx', 'admin/index.tsx']
     for (const page of Object.keys(PAGES)) {
-      expect((await guardOf(page)).files, page).toEqual(guards(page))
-      // `/it/admin` is two files here: `it/admin.tsx`, and `admin/index.tsx`
-      // in Italian. The router serves the first; its guards are asserted above.
+      expect((await guardOf(page)).files, page).toEqual(guards(page, page === '/it/admin' ? both : undefined))
       if (page === '/admin') continue
       // The router nests every Italian page under the folder `it`, so
       // `it/_layout.tsx` renders around it, and guards it.
@@ -155,10 +198,29 @@ describe('the middleware of a page is what its directories name', () => {
     }
   })
 
-  it("a post runs the served page's own action", async () => {
-    const guardOf = await guardsOf()
-    expect((await guardOf('/admin/users/new', 'POST')).action).toBe('admin/users/new.tsx')
-    expect((await guardOf('/admin/users/7', 'POST')).action).toBeUndefined()
+  it.each([
+    ['/admin/users/new', 'admin/users/new.tsx'],
+    ['/admin/users/7', undefined],
+    ['/docs/x/y', 'docs/[...slug].tsx'],
+    ['/docs/a/b', 'docs/a/b.tsx'],
+    ['/docs/a%2Fb', 'docs/[...slug].tsx'],
+    ['/team/users', undefined],
+  ])("a post to %s runs the served page's own action: %s", async (path, action) => {
+    for (const i18n of [undefined, { ...LOCALES, strategy: 'prefix-except-default' as const }]) {
+      const guardOf = await guardsOf(i18n)
+      expect((await guardOf(path, 'POST')).action).toBe(action)
+      if (i18n) expect((await guardOf(at('it', path), 'POST')).action).toBe(action)
+    }
+  })
+
+  it.each(Object.entries(DECLARED))('the action %s is guarded as its page, %s', async (id, file) => {
+    const own = ['_layout.tsx', ...(file.startsWith('admin/') ? ['admin/_layout.tsx'] : []), file]
+    for (const i18n of [undefined, { ...LOCALES, strategy: 'prefix-except-default' as const }, { ...LOCALES, strategy: 'prefix' as const }]) {
+      const guardOf = await guardsOf(i18n)
+      for (const path of [`/_zero/actions/${id}`, `/about?_action=${id}`]) {
+        expect((await guardOf(path, 'POST')).files, path).toEqual(expect.arrayContaining(own))
+      }
+    }
   })
 })
 
@@ -168,7 +230,7 @@ describe('the client routes module', () => {
     const tags = (serverLoaders: boolean) =>
       generateRouteModuleFromRoutes(files, dir, { serverLoaders }).match(/\]: "g[0-9a-z]+"/g)?.length
     const layouts = Object.keys(FILES).filter((file) => file.endsWith('_layout.tsx')).length
-    const pages = Object.entries(FILES).filter(([, source]) => source === GUARDED || source === ACTION).length
+    const pages = Object.entries(FILES).filter(([file, source]) => !file.endsWith('_layout.tsx') && source !== PLAIN).length
     expect([tags(false), tags(true)]).toEqual([layouts, layouts + pages])
   })
 })

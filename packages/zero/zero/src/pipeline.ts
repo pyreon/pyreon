@@ -17,11 +17,12 @@ import type { RouteRecord } from '@pyreon/router'
 import { resolveRoute } from '@pyreon/router'
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import {
-  _asRequestFor,
+  _alsoForUrl,
   _canonicalPathname,
   _canonicalRequest,
   _forEachUrl,
   _otherSpellings,
+  _pagePattern,
   _runAllMiddleware,
   _shownUrl,
   _underBase,
@@ -32,9 +33,8 @@ import { _actionDeclaringRoute, _isKnownAction, createActionMiddleware, resolveA
 import { ACTION_QUERY_PARAM } from './form'
 import type { PageRequestMark } from './data-request'
 import { _endpointUrlOf, _markPageRequest } from './data-request'
-import { ROUTE_GATE_TAG } from './route-gate'
 import type { ActionGateRequest } from './action-gate'
-import { actionGateAnswer, actionGateRequest } from './action-gate'
+import { actionGateAnswer, actionGateRequest, formGateRedirect } from './action-gate'
 import { ACTION_ANSWER_HEADER } from './action-wire'
 import { createFormActionMiddleware } from './form-actions-server'
 import type { ApiRouteEntry } from './api-routes'
@@ -52,7 +52,7 @@ import { createOgImageMiddleware } from './og-route'
 import { _markRouteMiddlewareRan } from './shared-cache-gate'
 import { pagePathFromOgEndpoint } from './og-route-shared'
 import type { ActionPages, EndpointKind, PipelineEndpoint } from './request-pages'
-import { actionPage, otherActionPage, pageUrl, pathOfPattern } from './request-pages'
+import { actionPage, gateIdOf, gateIdsByPattern, gateIdsOfPage, otherActionPage, pageUrl } from './request-pages'
 import { createServerIslandMiddleware, FRAGMENT_PREFIX, fragmentPage } from './server-islands-middleware'
 import type { IslandSigner, ServerIslandSignatureOptions } from './server-island-token'
 import {
@@ -136,9 +136,8 @@ export function createRequestPipeline(options: RequestPipelineOptions): RequestP
   // not negotiated.
   const locale = createLocaleMiddleware(config.i18n, base)
   if (locale) pageGates.push(locale)
-  if (options.routeMiddleware?.length) {
-    pageGates.push(createRouteMiddlewareDispatcher(options.routeMiddleware, config, options.routes))
-  }
+  const routeMiddleware = options.routeMiddleware ?? []
+  if (routeMiddleware.length > 0) pageGates.push(createRouteMiddlewareDispatcher(routeMiddleware, config, options.routes))
   const apiPatterns = (options.apiRoutes ?? []).map((r) => r.pattern)
   const isEndpoint = (rawPathname: string): boolean => {
     const pathname = stripBase(_canonicalPathname(rawPathname), config)
@@ -157,6 +156,7 @@ export function createRequestPipeline(options: RequestPipelineOptions): RequestP
       mint: createIslandMintMiddleware(islandSigner, hasSharedIslandSecret(options.serverIslands)),
       appGates: [...(config.middleware ?? []), ...(options.middleware ?? [])],
       pageGates,
+      routeAction: createRouteActionStep(routeMiddleware, config, options.routes),
       endpoints,
       routes: options.routes,
       config,
@@ -309,6 +309,8 @@ interface GatePhase {
   appGates: readonly Middleware[]
   /** The locale step and the route-middleware dispatcher. */
   pageGates: readonly Middleware[]
+  /** Points a form post at the `action` of the page it was posted to, once the gates admitted it. */
+  routeAction: Middleware
   endpoints: readonly PipelineEndpoint[]
   routes: RouteRecord[]
   config: ZeroConfig
@@ -318,8 +320,8 @@ interface GatePhase {
 interface Showing {
   url: URL
   page: URL | null
-  /** What `requestUrl(ctx)` / `dataRequestOf(ctx)` report meanwhile; `null`: `ctx.url` is the URL sent. */
-  mark: PageRequestMark | null
+  /** What `requestUrl(ctx)` / `dataRequestOf(ctx)` report meanwhile. */
+  mark: PageRequestMark
 }
 
 /**
@@ -343,19 +345,21 @@ interface Showing {
  *   to FIRST, so a rule on the endpoint (`/_zero/actions/*`) holds as well as
  *   one on the page. A data request shows only its page (#5084).
  * - A form posted to one page with an action another page declares acts for
- *   both: the page posted to, then the declaring one.
+ *   both: the declaring one, then the page posted to, which is rendered again
+ *   with the result.
  * - The gates also run for a URL's other spellings, when it has any
  *   (`_otherSpellings`: outside `base`, a param with an escape the router
  *   decodes).
  * - Only the first middleware that reads `ctx.url` / `ctx.path`, and those
- *   after it, run for more than one URL (`_forEachUrl`).
+ *   after it, run for more than one URL, each time with the `ctx.locals` the
+ *   ones before it left (`_forEachUrl`). The last URL's locals stay.
  * - What a gate answers is translated for the caller that `fetch`es the
  *   endpoint ({@link endpointGateAnswer}).
  *
  * Every other request runs the gates unchanged: a full page load still gets
  * the gate's own 302 / 401.
  */
-function createGatePhase({ mint, appGates, pageGates, endpoints, routes, config }: GatePhase): Middleware {
+function createGatePhase({ mint, appGates, pageGates, routeAction, endpoints, routes, config }: GatePhase): Middleware {
   const base = normalizedBase(config)
 
   /** Every gate, for the URL `ctx` shows. */
@@ -385,28 +389,25 @@ function createGatePhase({ mint, appGates, pageGates, endpoints, routes, config 
     const data = kind === 'data' && pages.length > 0
     // Read before the gates run: it names the page the visitor is on.
     const action = actionGateRequest(ctx, base, requestedActionId(sent, ctx, config))
-    const underBase = _underBase(sent, base)
-    const asPage = (page: URL, endpointUrl = sent): Showing[] =>
-      [page, ..._otherSpellings(page, routes, base)].map((url) => ({
-        url,
-        page: url,
-        mark: { endpointUrl, page, kind, varies: data && underBase !== sent },
-      }))
-    const showings: Showing[] = []
-    if (!data) {
-      // An endpoint's own path has no params the router reads.
-      const others = _otherSpellings(sent, kind === null || kind === 'page-action' ? routes : [], base)
-      // With one spelling, the URL sent is the same for every page shown.
-      const mark = others.length === 0 && pages.length > 0 ? { endpointUrl: sent, page: sent, kind, varies: false } : null
-      showings.push(...[sent, ...others].map((url) => ({ url, page: null, mark })))
-    }
-    for (const page of pages) showings.push(...asPage(page))
-    // The data endpoint, like a page, also answers outside the base.
-    if (data && underBase !== sent) showings.push(...asPage(pages[0] as URL, underBase))
+    // An endpoint's own path has no params the router reads. A data request
+    // shows only its page: its own URL is `requestUrl(ctx)`.
+    const sentAs = data ? [] : [sent, ..._otherSpellings(sent, kind === null || kind === 'page-action' ? routes : [], base)]
+    const varies = sentAs.length > 1
+    const about = { kind, varies, missingBase: _underBase(sent, base) === sent ? '' : base }
+    const own = sentAs.map((url): Showing => {
+      // With one form, the URL sent is the same for every page shown.
+      return { url, page: null, mark: { ...about, page: url, endpointUrl: varies || pages.length === 0 ? null : sent } }
+    })
+    const acting = pages.flatMap((page) =>
+      [page, ..._otherSpellings(page, routes, base)].map(
+        (url): Showing => ({ url, page: url, mark: { ...about, page, endpointUrl: sent } }),
+      ),
+    )
+    const showings = kind === 'page-action' ? [...acting, ...own] : [...own, ...acting]
 
     await mint(ctx)
     try {
-      return await _forEachUrl(ctx, showings.map(({ url }) => url), async (_url, index) => {
+      const refused = await _forEachUrl(ctx, showings.map(({ url }) => url), async (_url, index) => {
         const { url, page, mark } = showings[index] as Showing
         _markPageRequest(ctx, mark)
         let shown = page
@@ -417,16 +418,19 @@ function createGatePhase({ mint, appGates, pageGates, endpoints, routes, config 
           // page's other URL is the one to ask about.
           void answer?.body?.cancel().catch(() => {})
           shown = again
-          answer = await _asRequestFor(ctx, again, () => runGates(ctx))
+          answer = await _alsoForUrl(ctx, again, () => runGates(ctx))
         }
 
         return answer === undefined
           ? undefined
           : endpointGateAnswer(answer, { kind, sent, shown: shown ?? url, isPage: page !== null, action, base, ctx })
       })
+      if (refused !== undefined) return refused
     } finally {
-      _markPageRequest(ctx, data ? { endpointUrl: sent, page: pages[0] as URL, kind, varies: false } : null)
+      _markPageRequest(ctx, data ? (showings[0] as Showing).mark : null)
     }
+
+    return kind === null ? routeAction(ctx) : undefined
   }
 }
 
@@ -488,6 +492,8 @@ interface GateAnswerContext {
  *   host) sends the request itself there: its own URL on that origin.
  * - A fragment has no page to show, and its `fetch` would put the target of
  *   any other redirect into the page: 403, so the island keeps its fallback.
+ * - A plain form post with another page's action: the `next=` of a redirect
+ *   names the page posted to (`formGateRedirect`).
  * - Every other caller gets the answer as it is.
  */
 function endpointGateAnswer(
@@ -505,6 +511,8 @@ function endpointGateAnswer(
     res = new Response(null, { status: answer.status, headers })
   } else if (kind === 'fragment' && target !== null && !samePage(target, shown)) {
     res = new Response('Forbidden', { status: 403, headers: { 'Cache-Control': 'no-store' } })
+  } else if (kind === 'page-action' && isPage && action === null) {
+    res = formGateRedirect(answer, sent, base, shown)
   }
 
   return action === null ? res : withAnswerHeaders(actionGateAnswer(res, action, sent, base, shown), ctx)
@@ -679,23 +687,56 @@ function requestedActionId(url: URL, ctx: MiddlewareContext, config: ZeroConfig)
   return url.searchParams.get(ACTION_QUERY_PARAM)
 }
 
-/** Every route gate id tagged on a record of `routes` (see `ROUTE_GATE_TAG`). */
-function gateIdsOf(routes: readonly RouteRecord[], ids = new Set<string>()): Set<string> {
-  for (const record of routes) {
-    const id = gateIdOf(record)
-    if (id !== undefined) ids.add(id)
-    if (record.children) gateIdsOf(record.children, ids)
-  }
-
-  return ids
+/** Which route files an entry is one of: the ids on the records that serve a page, and any path its patterns match. */
+interface RouteFilesOf {
+  ids: ReadonlySet<string | undefined>
+  matches: (pattern: string) => boolean
 }
 
-const GATE_TAG = Symbol.for(ROUTE_GATE_TAG)
+/** Decides which generated (or hand-written) entries belong to a page. */
+function routeEntries(entries: readonly RouteMiddlewareEntry[], config: ZeroConfig, routes: RouteRecord[]) {
+  const byPattern = gateIdsByPattern(routes)
+  const known = new Set([...byPattern.values()].flatMap((ids) => [...ids]))
+  const isKnown = (entry: RouteMiddlewareEntry): boolean => entry.gate !== undefined && known.has(entry.gate)
+  const patternsOf = (entry: RouteMiddlewareEntry): string[] => entry.patterns ?? [entry.pattern]
+  const idsServing = (path: string) => new Set(resolveRoute(path, routes).matched.map(gateIdOf))
 
-function gateIdOf(record: RouteRecord): string | undefined {
-  const id = (record as unknown as Record<symbol, unknown>)[GATE_TAG]
+  return {
+    /** The entries of the files the router serves `path` (its locale prefix kept) with, and of those whose pattern matches it. */
+    guarding(path: string): RouteMiddlewareEntry[] {
+      const ids = idsServing(path)
+      const own = stripLocale(path, config)
+      const served = own === path ? null : _pagePattern(path, routes)
+      const hits = (entry: RouteMiddlewareEntry): boolean =>
+        (isKnown(entry) && ids.has(entry.gate)) ||
+        patternsOf(entry).some(
+          (pattern) =>
+            matchPattern(pattern, own) ||
+            // No record says whose it is, and `/it/admin` can be a page of its
+            // own where `it` is also a locale. A pattern that starts with a
+            // param (`/:slug`) is not about the locale.
+            (!isKnown(entry) && (pattern === served || (!pattern.startsWith('/:') && matchPattern(pattern, path)))),
+        )
 
-  return typeof id === 'string' ? id : undefined
+      return entries.filter(hits)
+    },
+    /** The entries of the page `pattern` itself, wherever the router would take a path that looks like it, and of those whose pattern matches it. */
+    ofPage(pattern: string): RouteMiddlewareEntry[] {
+      const ids = gateIdsOfPage(pattern, byPattern, config)
+
+      return entries.filter(
+        (entry) => (entry.gate !== undefined && ids.has(entry.gate)) || patternsOf(entry).some((p) => matchPattern(p, pattern)),
+      )
+    },
+    /** The entries of the file the router serves `path` with, and no other: by pattern only when no record tells. */
+    serving(path: string): RouteMiddlewareEntry[] {
+      const ids = idsServing(path)
+
+      return entries.filter((entry) =>
+        isKnown(entry) ? ids.has(entry.gate) : patternsOf(entry).some((p) => matchPattern(p, stripLocale(path, config))),
+      )
+    },
+  }
 }
 
 /**
@@ -704,19 +745,16 @@ function gateIdOf(record: RouteRecord): string | undefined {
  *
  * 1. every entry tagged on a record of the chain the ROUTER resolves for the
  *    page (`ctx.url`: the page itself, or the page the gate phase shows for a
- *    data / OG / fragment / action request). The router is the only judge of
- *    which page a URL is, so the gated page and the served page cannot
- *    differ: not when a page's first segment is also a locale (`/it/admin`),
- *    and not for a URL that matches no page but renders a guarded layout's
- *    not-found chain (`/admin/<unknown>` with `admin/_404.tsx`);
- * 2. for a server action, the entries of the page that DECLARES it, whatever
- *    URL it was posted to. A known action no page declares has no
- *    determinable gate: 403, never run ungated. An unknown id falls through
- *    to the endpoint's own not-found answer.
- *
- * An entry no record is tagged with (`createServer({ routeMiddleware })`
- * written by hand) is matched by its page patterns instead, against the path
- * with and without its locale prefix.
+ *    data / OG / fragment / action request). So a file's middleware runs
+ *    whenever its page is served: when a page's first segment is also a locale
+ *    (`/it/admin`), and for a URL that matches no page but renders a guarded
+ *    layout's not-found chain (`/admin/<unknown>` with `admin/_404.tsx`);
+ * 2. every entry whose pattern matches the page's path, too: the middleware of
+ *    `admin/[...rest].tsx` also guards `admin/users.tsx`, which has none;
+ * 3. for a server action, the entries of the page that DECLARES it, by that
+ *    page's own records, whatever URL it was posted to. A known action no page
+ *    declares has no determinable gate: 403, never run ungated. An unknown id
+ *    falls through to the endpoint's own not-found answer.
  *
  * Each entry runs at most once for a URL the gate phase shows. The first
  * Response wins.
@@ -726,64 +764,62 @@ export function createRouteMiddlewareDispatcher(
   config: ZeroConfig,
   routes: RouteRecord[] = [],
 ): Middleware {
-  const tags = gateIdsOf(routes)
+  const guards = routeEntries(entries.filter((entry) => entry.action !== true), config, routes)
 
   return async (ctx: MiddlewareContext) => {
     const ran = new Set<RouteMiddlewareEntry>()
-    const run = async (entry: RouteMiddlewareEntry): Promise<Response | undefined> => {
-      if (ran.has(entry)) return undefined
-      ran.add(entry)
-      // Endpoints that answer with a shared-cacheable response (the OG
-      // image) must not let a CDN replay what this request was allowed to
-      // see: they read this flag and answer `private` instead.
-      _markRouteMiddlewareRan(ctx)
-      const mw = Array.isArray(entry.middleware) ? entry.middleware : [entry.middleware]
-
-      return _runAllMiddleware(ctx, mw)
-    }
-    /** Gate as the page the router serves at `path` (its locale prefix kept). */
-    const gate = async (path: string): Promise<Response | undefined> => {
-      // The records whose loaders will run.
-      const chain = new Set(resolveRoute(path, routes).matched.map(gateIdOf))
-      const paths = [path, stripLocale(path, config)]
-      for (const entry of entries) {
-        const hit =
-          entry.gate !== undefined && tags.has(entry.gate)
-            ? chain.has(entry.gate)
-            : (entry.patterns ?? [entry.pattern]).some((p) => paths.some((own) => matchPattern(p, own)))
-        const res = hit ? await run(entry) : undefined
-        if (res) return res
+    const gate = async (own: readonly RouteMiddlewareEntry[]): Promise<Response | undefined> => {
+      for (const entry of own) {
+        if (ran.has(entry)) continue
+        ran.add(entry)
+        // Endpoints that answer with a shared-cacheable response (the OG
+        // image) must not let a CDN replay what this request was allowed to
+        // see: they read this flag and answer `private` instead.
+        _markRouteMiddlewareRan(ctx)
+        const answer = await _runAllMiddleware(ctx, Array.isArray(entry.middleware) ? entry.middleware : [entry.middleware])
+        if (answer !== undefined) return answer
       }
 
       return undefined
     }
 
     const shown = _shownUrl(ctx)
-    const own = await gate(routeTargetPath(shown, config))
-    if (own) return own
+    const answer = await gate(guards.guarding(routeTargetPath(shown, config)))
+    if (answer !== undefined) return answer
 
     const sent = _endpointUrlOf(ctx) ?? shown
     const actionId = requestedActionId(sent, ctx, config)
-    if (actionId !== null && actionId !== '' && _isKnownAction(actionId)) {
-      const declaring = _actionDeclaringRoute(actionId)
-      if (declaring === null) {
-        if (process.env.NODE_ENV !== 'production') {
-          console.error(
-            `[Pyreon] Server action ${actionId} refused (403): it is not declared in a page module, so the ` +
-              'route middleware that guards it cannot be determined. Define it in the page (or the page\'s ' +
-              '`.server.ts` sibling) whose middleware should gate it.',
-          )
-        }
-
-        return stripBase(sent.pathname, config).startsWith(ACTION_ENDPOINT_PREFIX)
-          ? Response.json({ error: 'Forbidden' }, { status: 403 })
-          : new Response('Forbidden', { status: 403, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
-      }
-
-      return gate(pathOfPattern(declaring, routes, config))
+    if (actionId === null || actionId === '' || !_isKnownAction(actionId)) return undefined
+    const declaring = _actionDeclaringRoute(actionId)
+    if (declaring !== null) return gate(guards.ofPage(declaring))
+    if (process.env.NODE_ENV !== 'production') {
+      console.error(
+        `[Pyreon] Server action ${actionId} refused (403): it is not declared in a page module, so the ` +
+          'route middleware that guards it cannot be determined. Define it in the page (or the page\'s ' +
+          '`.server.ts` sibling) whose middleware should gate it.',
+      )
     }
 
-    return undefined
+    return stripBase(sent.pathname, config).startsWith(ACTION_ENDPOINT_PREFIX)
+      ? Response.json({ error: 'Forbidden' }, { status: 403 })
+      : new Response('Forbidden', { status: 403, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
+  }
+}
+
+/**
+ * For a form posted to a page: the generated entry that names the `action`
+ * export of the file the router serves the posted path with. Not a gate, and
+ * not decided by pattern: it runs once, after the gates, for the URL as sent
+ * (`/docs/a%2Fb` is the page `docs/[...slug].tsx`, never `docs/a/b.tsx`).
+ */
+function createRouteActionStep(entries: readonly RouteMiddlewareEntry[], config: ZeroConfig, routes: RouteRecord[]): Middleware {
+  const actions = routeEntries(entries.filter((entry) => entry.action === true), config, routes)
+
+  return async (ctx) => {
+    if (ctx.req.method !== 'POST') return
+    for (const { middleware } of actions.serving(stripBase(ctx.url.pathname, config))) {
+      for (const mw of Array.isArray(middleware) ? middleware : [middleware]) await mw(ctx)
+    }
   }
 }
 

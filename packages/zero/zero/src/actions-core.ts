@@ -7,7 +7,14 @@ import { getActiveRouter, getRedirectInfo, redirect, safeRedirectLocation } from
 import type { MiddlewareContext } from '@pyreon/server'
 import type { StandardSchemaV1 } from '@pyreon/validation'
 import type { ActionRouter, EnhancedActionResponse } from './action-wire'
-import { actionAnswerResponse, actionBase, ENHANCED_ACTION_HEADER, followActionRedirect, readActionAnswer } from './action-wire'
+import {
+  ACTION_PAGE_HEADER,
+  actionAnswerResponse,
+  actionBase,
+  ENHANCED_ACTION_HEADER,
+  followActionRedirect,
+  readActionAnswer,
+} from './action-wire'
 import { _resetSubmissions } from './form'
 import { loadOutsideRequest } from './load-outside-request'
 import { isStandardSchema } from './standard-schema'
@@ -259,7 +266,12 @@ async function sendAction<T>(id: string, data: unknown, redirecting: () => void)
   const answer = await readActionAnswer(
     await fetch(`${actionBase(router)}/_zero/actions/${id}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', [ENHANCED_ACTION_HEADER]: '1' },
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        [ENHANCED_ACTION_HEADER]: '1',
+        ...(typeof location === 'undefined' ? {} : { [ACTION_PAGE_HEADER]: location.pathname }),
+      },
       body,
     }),
   )

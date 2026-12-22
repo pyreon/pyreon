@@ -67,6 +67,7 @@ import {
 import type { Middleware, MiddlewareContext, ServerErrorHandler } from './middleware'
 import { _callOnError as callOnError, _createMiddlewareFront, _setCacheFront } from './cache-front'
 import { _pageMiddleware } from './canonical-path'
+import { _canonicalBase } from './canonical-pathname'
 import { provideRequestLocals } from './locals'
 import { createTransferWriter, routeChainApproved } from './transfer-script'
 import { _withRequestCookies } from './request-cookies'
@@ -205,13 +206,13 @@ function pagePreloads(preload: PagePreloads, islandsOnly: boolean, appHtml: stri
   return hasIslandToHydrate(appHtml) ? preload.islands : ''
 }
 
-/** `base` as `/app` (leading slash, no trailing slashes), or `''` for root. */
+/** `base` as `/app` (canonical, leading slash, no trailing slashes), or `''` for root. */
 function normalizeHandlerBase(base: string | undefined): string {
   if (!base || base === '/') return ''
   let b = base.startsWith('/') ? base : `/${base}`
   while (b.length > 1 && b.endsWith('/')) b = b.slice(0, -1)
 
-  return b === '/' ? '' : b
+  return b === '/' ? '' : _canonicalBase(b)
 }
 
 /** `path` (pathname + search) with `base` removed when it is under it. */
