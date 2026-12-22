@@ -91,7 +91,7 @@ public enum PyreonJose {
               let header = object(hd), let claims = object(pd)
         else { throw bad("bad_token", "token header and payload must be JSON objects") }
         if header["crit"] != nil { throw bad("bad_token", "token declares critical header extensions") }
-        if !isIdTokenType(header["typ"]) { throw bad("bad_token", "not an ID token (typ)") }
+        if !isIdTokenType(header["typ"]) || hasByteOrderMark(hd) { throw bad("bad_token", "not an ID token (typ)") }
         guard let alg = header["alg"] as? String, alg == "RS256" || alg == "ES256" else {
             throw bad("bad_alg", "unsupported alg")
         }
@@ -149,6 +149,13 @@ public enum PyreonJose {
         // Compared byte by byte: Unicode case folding and equality also match other characters.
         let lower = typ.utf8.map { (0x41...0x5a).contains($0) ? $0 + 0x20 : $0 }
         return ["jwt", "application/jwt", "id_token+jwt", "application/id_token+jwt"].contains { lower.elementsEqual($0.utf8) }
+    }
+
+    /// Foundation's JSON parser drops a byte-order mark at the start of a string, so the parsed `typ`
+    /// does not show one. A token header has no use for the character, so one anywhere in it counts.
+    static func hasByteOrderMark(_ json: Data) -> Bool {
+        json.range(of: Data([0xef, 0xbb, 0xbf])) != nil
+            || String(decoding: json, as: UTF8.self).range(of: "\\ufeff", options: .caseInsensitive) != nil
     }
 
     /// A key field (`alg`, `use`) matches when unset or equal to the expected string.

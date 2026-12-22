@@ -107,6 +107,10 @@ struct PyreonOidcTests {
         for _ in 0..<(PyreonAuthCore.maxPendingFlows + 5) { _ = try begin(sweep) }
         expect(store.count == PyreonAuthCore.maxPendingFlows + 1, "live flows are capped (got \(store.count))")
         PyreonOidcVectorChecks.run(expect)
+        // Raw and escaped; the shared vector has the raw one only.
+        for (header, has) in [("{\"typ\":\"\u{feff}JWT\"}", true), ("{\"typ\":\"\\uFEFFJWT\"}", true), ("{\"typ\":\"JWT\"}", false)] {
+            expect(PyreonJose.hasByteOrderMark(Data(header.utf8)) == has, "byte-order mark in \(header)")
+        }
         try await PyreonOidcFlowTests.run(expect)
         try await PyreonOidcTransportTests.run(expect)
         print("[PyreonOidcTests] all smoke tests passed")
