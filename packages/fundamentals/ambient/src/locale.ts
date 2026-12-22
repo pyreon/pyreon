@@ -7,7 +7,7 @@
  * Resolution order for the locale: explicit `options.locale` → the nearest locale source (`provideLocaleSource` in
  * `@pyreon/core`, which `provideLocale` here, an `<I18nProvider>` and zero's i18n routing all provide; owner-based
  * context on the client, request-scoped on the server) → the app default set by `setLocale` → the page's `<html lang>`
- * (`documentLocale()`, client only) → `navigator.language` on the client / the runtime default on the server. The time
+ * (client only) → `navigator.language` on the client / the runtime default on the server. The time
  * zone follows the same order with `setTimeZone` / `provideTimeZone`, ending at the runtime zone.
  *
  * The app default is a signal, so a formatter read inside an effect, computed or JSX accessor re-runs when it changes.
@@ -17,7 +17,7 @@
  * warned no-op on the server) and the provided source lives in the request-scoped context stack, so one request's
  * locale is never visible to another.
  */
-import { documentLocale, provideLocaleSource, useLocaleSource } from '@pyreon/core'
+import { provideLocaleSource, useLocaleSource } from '@pyreon/core'
 import { getContextOwner, isServer, signal } from '@pyreon/reactivity'
 import { _resetWarnings, programmerError, quote, warnOnce } from './warn'
 
@@ -59,6 +59,33 @@ export function resetLocaleState(): void {
   runtimeZone = undefined
   appLocale.set(undefined)
   appZone.set(undefined)
+}
+
+let lastLang = ''
+let lastCanonical: string | undefined
+
+/**
+ * The page's declared language: `<html lang>` as a canonical BCP 47 tag, or
+ * `undefined` on the server, when it is absent, or when it is not a valid tag
+ * (never an exception). The default for a reader with no provided source (an
+ * island root): the server wrote that attribute, so the server and the
+ * hydrating client agree on it, where `navigator.language` would not.
+ * Memoised on the attribute's value, so a later change is seen.
+ */
+export function documentLocale(): string | undefined {
+  if (isServer) return undefined
+  const lang = document.documentElement.lang
+  if (lang === '') return undefined
+  if (lang !== lastLang) {
+    lastLang = lang
+    try {
+      lastCanonical = Intl.getCanonicalLocales(lang)[0]
+    } catch {
+      lastCanonical = undefined
+    }
+  }
+
+  return lastCanonical
 }
 
 /**

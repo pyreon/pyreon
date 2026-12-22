@@ -21,7 +21,6 @@
  * request-scoped context stack, so one request's locale is never visible to
  * another. Nothing here is written per request outside that stack.
  */
-import { isClient } from '@pyreon/reactivity'
 import { createContext, provide, useContext } from './context'
 
 /** Writing direction of a locale. */
@@ -74,13 +73,14 @@ let provided = false
  */
 export function provideLocaleSource(source: LocaleSource): LocaleSource {
   const outer = useLocaleSource()
-  const inheritsLocale = source.locale === undefined
+  // What may be inherited: everything when the locale is, else only the zone.
+  const base: LocaleSource | undefined = source.locale === undefined ? outer : { timeZone: outer?.timeZone }
   const merged: LocaleSource = {
-    locale: source.locale ?? outer?.locale,
-    timeZone: source.timeZone ?? outer?.timeZone,
-    dir: source.dir ?? (inheritsLocale ? outer?.dir : undefined),
-    switchTo: source.switchTo ?? (inheritsLocale ? outer?.switchTo : undefined),
-    translate: source.translate ?? (inheritsLocale ? outer?.translate : undefined),
+    locale: source.locale ?? base?.locale,
+    timeZone: source.timeZone ?? base?.timeZone,
+    dir: source.dir ?? base?.dir,
+    switchTo: source.switchTo ?? base?.switchTo,
+    translate: source.translate ?? base?.translate,
   }
   provided = true
   provide(LocaleSourceContext, merged)
@@ -98,37 +98,4 @@ export function provideLocaleSource(source: LocaleSource): LocaleSource {
  */
 export function useLocaleSource(): LocaleSource | undefined {
   return provided ? useContext(LocaleSourceContext) : undefined
-}
-
-let lastLang = ''
-let lastCanonical: string | undefined
-
-/**
- * The page's declared language: the `<html lang>` attribute as a canonical
- * BCP 47 tag, or `undefined` when it is absent or not a valid tag. Always
- * `undefined` on the server, which has no document.
- *
- * The default for a reader with no provided source (an island root, a
- * component outside the provider): the server wrote that attribute, so the
- * server and the hydrating client agree on it, where `navigator.language`
- * would not.
- *
- * @example
- * // <html lang="de-at">
- * documentLocale() // => 'de-AT'
- */
-export function documentLocale(): string | undefined {
-  if (!isClient) return undefined
-  const lang = document.documentElement.lang
-  if (lang === '') return undefined
-  if (lang !== lastLang) {
-    lastLang = lang
-    try {
-      lastCanonical = Intl.getCanonicalLocales(lang)[0]
-    } catch {
-      lastCanonical = undefined
-    }
-  }
-
-  return lastCanonical
 }
