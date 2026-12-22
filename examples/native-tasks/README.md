@@ -223,7 +223,7 @@ bash ../scripts/build-android.sh           # PMTC emit: TasksApp.tsx → TasksAp
 landed, and the Kotlin synth-data-class emit gap (`data class
 TasksListPageTask` for `tasks: { id, title, done }[]` prop shapes) has
 closed — kotlinc compiles the emit cleanly. CI wiring has landed too:
-`.github/workflows/native-device.yml`'s `android-build` job runs this
+`.github/workflows/native-device.yml`'s `android-shard` job runs this
 directory's emit + `gradle assembleDebug` + `gradle connectedCheck`
 (Espresso on an emulator), same 3-step pattern as `native-counter-android`.
 

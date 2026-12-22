@@ -220,7 +220,7 @@ Counter source doesn't carry `data-testid` (predates the canonical-primitives mi
 
 ### CI wiring
 
-`.github/workflows/native-device.yml`'s `android-build` job runs `gradle assembleDebug` + `gradle connectedCheck` against the labelled-PR / nightly schedule. Same advisory-only opt-in shape as the iOS `xcodebuild test` runs and the TodoMVC Android sibling.
+`.github/workflows/native-device.yml`'s `android-shard` job runs `gradle assembleDebug` + `gradle connectedCheck` against the labelled-PR / nightly schedule. Same advisory-only opt-in shape as the iOS `xcodebuild test` runs and the TodoMVC Android sibling.
 
 ### Limitations
 
