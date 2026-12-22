@@ -1,8 +1,8 @@
-// The reference handler of the chunked contract, as shown in the docs (the docs test checks this file is the code on the page).
+// src/server/chunked-handler.ts
 // It keeps parts in memory to stay short: store them on disk or in object storage in a real server.
 
-/** Your own check: the id of the signed-in user, or `undefined`. */
-export type UserIdOf = (request: Request) => string | undefined | Promise<string | undefined>
+/** Your own check: the id of the signed-in user, or nothing. */
+export type UserIdOf = (request: Request) => string | null | undefined | Promise<string | null | undefined>
 
 interface Upload {
   owner: string
@@ -15,6 +15,7 @@ interface Upload {
 
 const MAX_SIZE = 100 * 1024 * 1024
 const MAX_PARTS = 10_000
+const MAX_OPEN = 10 // unfinished uploads of one user
 const KEEP_FOR = 60 * 60 * 1000 // an upload that receives nothing for an hour is dropped
 
 const uploads = new Map<string, Upload>()
@@ -47,6 +48,7 @@ async function create(request: Request, owner: string): Promise<Response> {
   if (typeof info?.name !== 'string' || !whole(info.size, 0, Number.MAX_SAFE_INTEGER) || !whole(info.chunkSize, 1, Number.MAX_SAFE_INTEGER)) return json({ error: 'bad request' }, 400)
   if (info.size > MAX_SIZE) return json({ error: 'file too large', maxSize: MAX_SIZE }, 413)
   if (info.size / info.chunkSize > MAX_PARTS) return json({ error: 'too many parts' }, 400)
+  if ([...uploads.values()].filter((u) => u.owner === owner).length >= MAX_OPEN) return json({ error: 'too many open uploads' }, 429)
   const uploadId = crypto.randomUUID()
 
   uploads.set(uploadId, { owner, name: info.name, size: info.size, chunkSize: info.chunkSize, parts: new Map(), expires: Date.now() + KEEP_FOR })
@@ -58,9 +60,11 @@ async function putPart(request: Request, upload: Upload, n: string): Promise<Res
   const index = /^\d+$/.test(n) ? Number(n) : -1
 
   if (!whole(index, 0, partCount(upload) - 1)) return json({ error: 'unknown part' }, 400)
-  const bytes = await readUpTo(request, Math.min(upload.chunkSize, upload.size - index * upload.chunkSize))
+  const length = Math.min(upload.chunkSize, upload.size - index * upload.chunkSize)
+  const bytes = await readUpTo(request, length)
 
   if (bytes === undefined) return json({ error: 'part too large' }, 413)
+  if (bytes.length < length) return json({ error: 'part too short' }, 400)
   const expected = request.headers.get('x-part-sha256')
 
   if (expected !== null) {
@@ -78,12 +82,10 @@ function complete(id: string, upload: Upload): Response {
   const missing = Array.from({ length: partCount(upload) }, (_, i) => i).filter((i) => !upload.parts.has(i))
 
   if (missing.length > 0) return json({ missing }, 409)
-  const size = [...upload.parts.values()].reduce((sum, p) => sum + p.length, 0)
-
-  if (size !== upload.size) return json({ error: 'size mismatch', size }, 422)
+  // Check the content here and save the parts under a key of your own: the next line drops the only copy.
   uploads.delete(id)
 
-  return json({ name: upload.name, size })
+  return json({ name: upload.name, size: upload.size })
 }
 
 const partCount = (upload: Upload): number => Math.max(1, Math.ceil(upload.size / upload.chunkSize))
@@ -92,7 +94,7 @@ const partCount = (upload: Upload): number => Math.max(1, Math.ceil(upload.size 
 export async function chunkedHandler(request: Request, userIdOf: UserIdOf, base = '/api/uploads'): Promise<Response> {
   const user = await userIdOf(request)
 
-  if (user === undefined) return json({ error: 'sign in first' }, 401)
+  if (!user) return json({ error: 'sign in first' }, 401)
   for (const [key, u] of uploads) if (u.expires <= Date.now()) uploads.delete(key)
 
   const [id, kind, n] = new URL(request.url).pathname.slice(base.length).split('/').filter(Boolean)

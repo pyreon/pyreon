@@ -5,7 +5,7 @@ import { chunkedHandler, openUploads } from './reference-chunked'
 
 const MB = 1024 * 1024
 
-const call = (user: string | undefined, method: string, path: string, body?: BodyInit, headers: Record<string, string> = {}): Promise<Response> =>
+const call = (user: string | null | undefined, method: string, path: string, body?: BodyInit, headers: Record<string, string> = {}): Promise<Response> =>
   chunkedHandler(new Request(`http://up.test/api/uploads${path}`, { method, headers, ...(body === undefined ? {} : { body }), ...(body instanceof ReadableStream ? { duplex: 'half' } : {}) } as RequestInit), async () => user)
 
 const start = async (user: string, size: number, chunkSize: number): Promise<string> => {
@@ -39,7 +39,9 @@ describe('the reference chunked handler', () => {
   it('answers 401 without a signed-in user, on every route', async () => {
     const id = await start('ada', 4, 2)
 
-    for (const [method, path] of [['POST', ''], ['GET', `/${id}`], ['PUT', `/${id}/parts/0`], ['POST', `/${id}/complete`], ['DELETE', `/${id}`]] as const) expect((await call(undefined, method, path)).status, `${method} ${path}`).toBe(401)
+    for (const nobody of [undefined, null, '']) {
+      for (const [method, path] of [['POST', ''], ['GET', `/${id}`], ['PUT', `/${id}/parts/0`], ['POST', `/${id}/complete`], ['DELETE', `/${id}`]] as const) expect((await call(nobody, method, path)).status, `${nobody} ${method} ${path}`).toBe(401)
+    }
     expect((await call('ada', 'DELETE', `/${id}`)).status).toBe(204)
   })
 
@@ -58,12 +60,26 @@ describe('the reference chunked handler', () => {
     await call('ada', 'DELETE', `/${id}`)
   })
 
-  it('takes a part only with a whole number of this upload, and never more bytes than that part has', async () => {
+  it('one user has at most ten unfinished uploads; a finished or deleted one makes room, and other users are not affected', async () => {
+    const ids: string[] = []
+
+    for (let i = 0; i < 10; i++) ids.push(await start('zoe', 2, 2))
+    expect((await call('zoe', 'POST', '', JSON.stringify({ name: 'a', size: 2, chunkSize: 2 }))).status).toBe(429)
+    await call('ada', 'DELETE', `/${await start('ada', 2, 2)}`)
+    await call('zoe', 'PUT', `/${ids[0]}/parts/0`, 'xx')
+    expect((await call('zoe', 'POST', `/${ids[0]}/complete`)).status).toBe(200)
+    ids[0] = await start('zoe', 2, 2)
+    for (const id of ids) expect((await call('zoe', 'DELETE', `/${id}`)).status).toBe(204)
+  })
+
+  it('takes a part only with a whole number of this upload, and exactly the bytes that part has', async () => {
     const id = await start('ada', 5, 2)
 
     for (const n of ['3', '-1', '1.5', '1e0', '0x1', 'x', '%20', '']) expect((await call('ada', 'PUT', `/${id}/parts/${n}`, 'x')).status, `part ${n}`).toBe(400)
     expect((await call('ada', 'PUT', `/${id}/parts/0`, 'xxx')).status).toBe(413)
     expect((await call('ada', 'PUT', `/${id}/parts/2`, 'xx')).status).toBe(413)
+    expect((await call('ada', 'PUT', `/${id}/parts/0`, 'x')).status).toBe(400)
+    expect((await call('ada', 'PUT', `/${id}/parts/2`)).status).toBe(400)
     expect(await (await call('ada', 'GET', `/${id}`)).json()).toEqual({ received: [] })
     for (const [n, body] of [[0, 'xx'], [1, 'xx'], [2, 'x']] as const) expect((await call('ada', 'PUT', `/${id}/parts/${n}`, body)).status).toBe(204)
     expect(await (await call('ada', 'POST', `/${id}/complete`, '{}')).json()).toEqual({ name: 'a.bin', size: 5 })

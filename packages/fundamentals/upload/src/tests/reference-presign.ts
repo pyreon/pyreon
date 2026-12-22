@@ -1,95 +1,126 @@
-// The presign routes for `s3Transport`, as shown in the docs (the docs test checks the page shows this code).
-// `ops` is where the AWS SDK goes (see the docs); the routes only decide the object key, validate the input and shape the answers.
+// src/server/presign-routes.ts
 
+export interface S3Part {
+  partNumber: number
+  etag: string
+  size: number
+}
+
+/** The calls to S3. A signed URL is good for one key, one method and exactly `size` bytes. */
 export interface S3Ops {
-  createMultipartUpload(key: string): Promise<string>
-  signPutObject(key: string): Promise<string>
-  signUploadPart(key: string, uploadId: string, partNumber: number): Promise<string>
-  completeMultipartUpload(key: string, uploadId: string, parts: { partNumber: number; etag: string }[]): Promise<{ size: number }>
+  signPutObject(key: string, type: string, size: number): Promise<string>
+  createMultipartUpload(key: string, type: string): Promise<string>
+  signUploadPart(key: string, uploadId: string, partNumber: number, size: number): Promise<string>
+  listParts(key: string, uploadId: string): Promise<S3Part[]>
+  completeMultipartUpload(key: string, uploadId: string, parts: S3Part[]): Promise<void>
   abortMultipartUpload(key: string, uploadId: string): Promise<void>
-  listParts(key: string, uploadId: string): Promise<{ partNumber: number; etag: string }[]>
 }
 
-/** Your own check: the id of the signed-in user, or `undefined`. */
-export type UserIdOf = (request: Request) => string | undefined | Promise<string | undefined>
+/** Your own check: the id of the signed-in user, or nothing. */
+export type UserIdOf = (request: Request) => string | null | undefined | Promise<string | null | undefined>
 
-interface ApiContext {
-  request: Request
-  url: URL
+interface Upload {
+  owner: string
+  key: string
+  uploadId: string
+  size: number
+  partSize: number
+  expires: number
 }
+
+/** The types you are ready to serve, and the extension a file of that type gets. */
+const TYPES = new Map([['image/jpeg', '.jpg'], ['image/png', '.png'], ['image/webp', '.webp'], ['video/mp4', '.mp4'], ['video/quicktime', '.mov']])
+const MAX_SIZE = 500 * 1024 * 1024
+const MIN_PART = 5 * 1024 * 1024 // S3 takes no smaller part, except the last one
+const MAX_PARTS = 10_000
+const MAX_OPEN = 10 // unfinished uploads of one user
+const KEEP_FOR = 24 * 60 * 60 * 1000
 
 const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 
-/**
- * The server chooses the key: never the file name from the client (it may hold `../`, control characters or a name that
- * overwrites another user's file). Keep the extension only when it is plain.
- */
-export function objectKey(userId: string, fileName: string): string {
-  const ext = /\.[a-z0-9]{1,8}$/i.exec(fileName)?.[0]?.toLowerCase() ?? ''
-
-  return `uploads/${userId}/${crypto.randomUUID()}${ext}`
-}
+/** Your server chooses the key. Nothing in it comes from the client, so nobody can overwrite another user's file. */
+export const objectKey = (userId: string, extension: string): string => `uploads/${userId}/${crypto.randomUUID()}${extension}`
 
 /**
- * `POST /api/s3/create?name=` and the routes that follow it. The map remembers who started an upload and the key it was
- * created with. It lives in this process: with more than one server, or a serverless one, keep it in your database.
+ * `POST sign` for a small file; `POST create`, `POST sign-part`, `GET list`, `POST complete` and `DELETE abort` for a big one.
+ * The map lives in this process: with more than one server, or a serverless one, keep it in your database.
  */
-export function createPresignRoutes(ops: S3Ops, userIdOf: UserIdOf): Record<string, (ctx: ApiContext) => Promise<Response>> {
-  const uploads = new Map<string, { key: string; owner: string }>()
+export function createPresignRoutes(ops: S3Ops, userIdOf: UserIdOf): (request: Request, action: string) => Promise<Response> {
+  const uploads = new Map<string, Upload>()
 
-  /** 401 without a user. */
-  const signedIn = (route: (ctx: ApiContext, user: string) => Promise<Response>) => async (ctx: ApiContext): Promise<Response> => {
-    const user = await userIdOf(ctx.request)
+  async function create(user: string, type: string, extension: string, size: number, partSize: number): Promise<Response> {
+    if (partSize < MIN_PART || size / partSize > MAX_PARTS) return json({ error: 'bad part size' }, 400)
+    if ([...uploads.values()].filter((u) => u.owner === user).length >= MAX_OPEN) return json({ error: 'too many open uploads' }, 429)
+    const id = crypto.randomUUID()
+    const upload: Upload = { owner: user, key: objectKey(user, extension), uploadId: '', size, partSize, expires: Date.now() + KEEP_FOR }
 
-    return user === undefined ? json({ error: 'sign in first' }, 401) : route(ctx, user)
+    uploads.set(id, upload) // before the first await, so requests that arrive together are all counted
+    try {
+      upload.uploadId = await ops.createMultipartUpload(upload.key, type)
+    } catch (error) {
+      uploads.delete(id)
+      throw error
+    }
+
+    return json({ uploadId: id }, 201)
   }
 
-  /** 404 unless the current user started the upload: another user's upload answers exactly like one that does not exist. */
-  const ownUpload = (route: (ctx: ApiContext, id: string, key: string) => Promise<Response>) =>
-    signedIn(async (ctx, user) => {
-      const id = ctx.url.searchParams.get('uploadId') ?? ''
-      const upload = uploads.get(id)
+  /** The length is part of the signature: S3 refuses a part that is longer or shorter. */
+  async function signPart({ key, uploadId, size, partSize }: Upload, partNumber: number): Promise<Response> {
+    if (partNumber < 1 || partNumber > Math.ceil(size / partSize)) return json({ error: 'unknown part' }, 400)
 
-      return upload?.owner === user ? route(ctx, id, upload.key) : json({ error: 'unknown upload' }, 404)
-    })
+    return json({ url: await ops.signUploadPart(key, uploadId, partNumber, Math.min(partSize, size - (partNumber - 1) * partSize)) })
+  }
 
-  return {
-    sign: signedIn(async ({ url }, user) => {
-      const key = objectKey(user, url.searchParams.get('name') ?? '')
+  /** Joins what S3 really has. The list of parts the client sends is not needed. */
+  async function complete(id: string, { key, uploadId, size }: Upload): Promise<Response> {
+    const parts = await ops.listParts(key, uploadId)
 
-      return json({ url: await ops.signPutObject(key), method: 'PUT' })
-    }),
-    create: signedIn(async ({ url }, user) => {
-      const key = objectKey(user, url.searchParams.get('name') ?? '')
-      const uploadId = await ops.createMultipartUpload(key)
+    if (parts.reduce((sum, part) => sum + part.size, 0) !== size) return json({ error: 'parts are missing' }, 409)
+    await ops.completeMultipartUpload(key, uploadId, parts)
+    uploads.delete(id)
 
-      uploads.set(uploadId, { key, owner: user })
+    return json({ key, size })
+  }
 
-      return json({ uploadId })
-    }),
-    signPart: ownUpload(async ({ url }, id, key) => {
-      const partNumber = Number(url.searchParams.get('partNumber'))
+  return async (request, action) => {
+    const user = await userIdOf(request)
 
-      if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10_000) return json({ error: 'bad request' }, 400)
+    if (!user) return json({ error: 'sign in first' }, 401)
+    for (const [id, u] of uploads) if (u.expires <= Date.now()) uploads.delete(id)
 
-      return json({ url: await ops.signUploadPart(key, id, partNumber) })
-    }),
-    complete: ownUpload(async ({ request }, id, key) => {
-      const body = (await request.json()) as { parts?: { partNumber: number; etag: string }[] }
+    const query = new URL(request.url).searchParams
+    const text = (name: string): string => query.get(name) ?? ''
+    const number = (name: string): number => (/^\d{1,15}$/.test(text(name)) ? Number(text(name)) : -1)
+    const route = `${request.method} ${action}`
 
-      if (!Array.isArray(body.parts) || body.parts.length === 0) return json({ error: 'bad request' }, 400)
-      const result = await ops.completeMultipartUpload(key, id, body.parts)
+    if (route === 'POST sign' || route === 'POST create') {
+      const type = text('type')
+      const extension = TYPES.get(type)
+      const size = number('size')
 
-      uploads.delete(id)
+      if (extension === undefined) return json({ error: 'this type is not allowed' }, 415)
+      if (size < 0) return json({ error: 'bad request' }, 400)
+      if (size > MAX_SIZE) return json({ error: 'file too large', maxSize: MAX_SIZE }, 413)
+      if (route === 'POST create') return create(user, type, extension, size, number('partSize'))
 
-      return json({ key, ...result })
-    }),
-    abort: ownUpload(async (_ctx, id, key) => {
-      await ops.abortMultipartUpload(key, id)
+      return json({ url: await ops.signPutObject(objectKey(user, extension), type, size), headers: { 'content-type': type } })
+    }
+    const id = text('uploadId')
+    const upload = uploads.get(id)
+
+    // An upload of another user answers exactly like one that does not exist.
+    if (upload?.owner !== user) return json({ error: 'unknown upload' }, 404)
+    if (route === 'POST sign-part') return signPart(upload, number('partNumber'))
+    if (route === 'GET list') return json(await ops.listParts(upload.key, upload.uploadId))
+    if (route === 'POST complete') return complete(id, upload)
+    if (route === 'DELETE abort') {
+      await ops.abortMultipartUpload(upload.key, upload.uploadId)
       uploads.delete(id)
 
       return new Response(null, { status: 204 })
-    }),
-    list: ownUpload(async (_ctx, id, key) => json(await ops.listParts(key, id))),
+    }
+
+    return json({ error: 'not found' }, 404)
   }
 }
