@@ -44,7 +44,11 @@ function persistError(dbName: string, what: string, cause?: unknown): Error {
 }
 
 function openDatabase(dbName: string): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (typeof indexedDB === 'undefined') {
+    return Promise.reject(persistError(dbName, 'IndexedDB is not available in this environment'))
+  }
+
+  return new Promise<IDBDatabase>((resolve, reject) => {
     // No version: an existing database opens at its own version (1), a new
     // one is created at version 1 by the upgrade below.
     const request = indexedDB.open(dbName)
@@ -55,6 +59,8 @@ function openDatabase(dbName: string): Promise<IDBDatabase> {
     }
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error)
+  }).catch((error: unknown) => {
+    throw persistError(dbName, 'could not open IndexedDB', error)
   })
 }
 
@@ -86,6 +92,185 @@ function readInto(
   }
 }
 
+/** One doc bound to one database, from the first open to `destroy()`. */
+class IndexedDbPersistence implements YjsPersistence {
+  readonly whenSynced: Promise<void>
+  readonly #yDoc: Y.Doc
+  readonly #dbName: string
+  /** Null while opening, and after another tab or the browser closed it. */
+  #db: IDBDatabase | null = null
+  #reconnecting: Promise<void> | null = null
+  /** The stored state is in the doc, and the doc's state is stored. */
+  #loaded = false
+  #destroyed = false
+  /** Entries in the store, as far as this connection knows. */
+  #stored = 0
+  #compactTimer: ReturnType<typeof setTimeout> | null = null
+
+  constructor(yDoc: Y.Doc, dbName: string) {
+    this.#yDoc = yDoc
+    this.#dbName = dbName
+    yDoc.on('update', this.#onUpdate)
+    yDoc.on('destroy', this.destroy)
+    this.whenSynced = this.#connect().catch((error: unknown) => {
+      // Not persisting: release the doc listeners now.
+      this.#stop()
+      throw error
+    })
+    // A caller that never awaits `whenSynced` must not get an unhandled
+    // rejection; one that does still sees it reject.
+    this.whenSynced.catch(() => undefined)
+  }
+
+  /** Bound, so it can be handed over on its own: `onCleanup(persist.destroy)`. */
+  readonly destroy = (): Promise<void> => {
+    this.#destroyed = true
+    this.#stop()
+
+    return Promise.resolve()
+  }
+
+  readonly #onUpdate = (update: Uint8Array, origin: unknown): void => {
+    // Applied from storage by this instance (`readInto`): already stored.
+    if (origin === this) {
+      return
+    }
+    if (this.#db !== null) {
+      this.#append(this.#db, update)
+    } else if (this.#loaded) {
+      // The connection is gone: reconnecting stores the whole doc, this update
+      // included. (Before the first load lands, its state write covers it.)
+      this.#reconnect()
+    }
+  }
+
+  /** Listeners off, timer cleared, connection closed once its pending writes finish. */
+  #stop(): void {
+    this.#yDoc.off('update', this.#onUpdate)
+    this.#yDoc.off('destroy', this.destroy)
+    if (this.#compactTimer !== null) {
+      clearTimeout(this.#compactTimer)
+      this.#compactTimer = null
+    }
+    if (this.#db !== null) {
+      this.#release(this.#db)
+    }
+  }
+
+  /** Close `conn`; when it was the live one, the next edit reconnects. */
+  #release(conn: IDBDatabase): void {
+    conn.close()
+    if (this.#db === conn) {
+      this.#db = null
+    }
+  }
+
+  async #connect(): Promise<void> {
+    const conn = await openDatabase(this.#dbName)
+    let closed = this.#destroyed
+    // Another tab deleting or upgrading the database (`versionchange`): step
+    // aside so it is not blocked. The browser closing the connection itself
+    // (`close`, for example when site data is cleared): it is unusable. Either
+    // way the next edit reconnects (`#onUpdate`).
+    conn.onversionchange = conn.onclose = () => {
+      closed = true
+      this.#release(conn)
+    }
+    try {
+      if (!closed) {
+        await this.#load(conn, () => {
+          this.#loaded = true
+          this.#db = closed || this.#destroyed ? null : conn
+        })
+      }
+    } catch (error) {
+      this.#release(conn)
+      throw persistError(this.#dbName, 'could not load the stored state', error)
+    }
+    if (this.#destroyed) {
+      conn.close()
+      throw persistError(this.#dbName, 'destroyed before the stored state was loaded')
+    }
+  }
+
+  /**
+   * Apply what is stored, then store the merged state, in one transaction. The
+   * state write also covers every edit made before it, and `onStored` runs in
+   * the same callback, so an edit made after it is appended: no edit falls
+   * between the two.
+   */
+  #load(conn: IDBDatabase, onStored: () => void): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const tx = conn.transaction(UPDATES, 'readwrite')
+      const store = tx.objectStore(UPDATES)
+      readInto(store, this.#yDoc, this, (count) => {
+        const merge = count > COMPACT_AFTER
+        if (merge) {
+          store.clear()
+        }
+        store.add(Y.encodeStateAsUpdate(this.#yDoc))
+        this.#stored = merge ? 1 : count + 1
+        onStored()
+      })
+      tx.oncomplete = () => resolve()
+      tx.onabort = () => reject(tx.error)
+    })
+  }
+
+  #reconnect(): void {
+    this.#reconnecting ??= this.#connect()
+      .catch((error: unknown) => {
+        if (!this.#destroyed) {
+          this.#report('could not reopen IndexedDB', error)
+        }
+        this.#stop()
+      })
+      .finally(() => {
+        this.#reconnecting = null
+      })
+  }
+
+  #append(conn: IDBDatabase, update: Uint8Array): void {
+    const tx = conn.transaction(UPDATES, 'readwrite')
+    tx.objectStore(UPDATES).add(update)
+    // `abort`, not `error`: a write that exceeds the quota only aborts. The
+    // stored updates now miss this one, so drop the connection: the next edit
+    // reconnects, which stores the whole doc.
+    tx.onabort = () => {
+      this.#report('could not store an update', tx.error)
+      this.#release(conn)
+    }
+    this.#stored++
+    if (this.#stored > COMPACT_AFTER && this.#compactTimer === null) {
+      this.#compactTimer = setTimeout(this.#compact, COMPACT_DELAY_MS)
+    }
+  }
+
+  readonly #compact = (): void => {
+    this.#compactTimer = null
+    if (this.#db === null) {
+      return
+    }
+    const tx = this.#db.transaction(UPDATES, 'readwrite')
+    const store = tx.objectStore(UPDATES)
+    // Merge what is stored now (another tab's appends included) into the doc,
+    // then replace it with the merged state. No other write can fall in
+    // between: IndexedDB runs one readwrite transaction on a store at a time.
+    readInto(store, this.#yDoc, this, () => {
+      store.clear()
+      store.add(Y.encodeStateAsUpdate(this.#yDoc))
+      this.#stored = 1
+    })
+    tx.onabort = () => this.#report('compaction failed', tx.error)
+  }
+
+  #report(what: string, cause: unknown): void {
+    if (process.env.NODE_ENV !== 'production') {
+      console.error(persistError(this.#dbName, what, cause))
+    }
+  }
+}
+
 /**
  * Persist a {@link YjsCrdtDoc} to IndexedDB so edits survive a reload (and the
  * app works offline).
@@ -112,188 +297,5 @@ function readInto(
  * const title = syncedSignal({ doc, key: 'title', initial: 'Untitled' })
  */
 export function persistViaIndexedDB(doc: YjsCrdtDoc, dbName: string): YjsPersistence {
-  const yDoc = doc.yDoc
-  // Updates this module applies from storage carry this origin and are not
-  // written back.
-  const origin = {}
-  let db: IDBDatabase | null = null
-  let reconnecting: Promise<void> | null = null
-  let loaded = false
-  let destroyed = false
-  let stored = 0
-  let compactTimer: ReturnType<typeof setTimeout> | null = null
-
-  const reportWriteError = (what: string, cause: unknown): void => {
-    if (process.env.NODE_ENV !== 'production') {
-      console.error(persistError(dbName, what, cause))
-    }
-  }
-
-  const compact = (): void => {
-    compactTimer = null
-    const conn = db
-    if (conn === null) {
-      return
-    }
-    const tx = conn.transaction(UPDATES, 'readwrite')
-    const store = tx.objectStore(UPDATES)
-    // Merge what is stored now (another tab's appends included) into the doc,
-    // then replace it with the merged state. No other write can fall in
-    // between: IndexedDB runs one readwrite transaction on a store at a time.
-    readInto(store, yDoc, origin, () => {
-      store.clear()
-      store.add(Y.encodeStateAsUpdate(yDoc))
-      stored = 1
-    })
-    tx.onabort = () => reportWriteError('compaction failed', tx.error)
-  }
-
-  /** Close `conn`; when it was the live one, the next edit reconnects. */
-  const release = (conn: IDBDatabase): void => {
-    conn.close()
-    if (db === conn) {
-      db = null
-    }
-  }
-
-  const append = (conn: IDBDatabase, update: Uint8Array): void => {
-    const tx = conn.transaction(UPDATES, 'readwrite')
-    tx.objectStore(UPDATES).add(update)
-    // `abort`, not `error`: a write that exceeds the quota only aborts. The
-    // stored updates now miss this one, so drop the connection: the next edit
-    // reconnects, which stores the whole doc.
-    tx.onabort = () => {
-      reportWriteError('could not store an update', tx.error)
-      release(conn)
-    }
-    stored++
-    if (stored > COMPACT_AFTER && compactTimer === null) {
-      compactTimer = setTimeout(compact, COMPACT_DELAY_MS)
-    }
-  }
-
-  // Load: apply what is stored, then store the merged state, in one
-  // transaction. The state write also covers every edit made before it, and
-  // `onStored` runs in the same callback, so an edit made after it is appended:
-  // no edit falls between the two.
-  const load = (conn: IDBDatabase, onStored: () => void): Promise<void> =>
-    new Promise((resolve, reject) => {
-      const tx = conn.transaction(UPDATES, 'readwrite')
-      const store = tx.objectStore(UPDATES)
-      readInto(store, yDoc, origin, (count) => {
-        const merge = count > COMPACT_AFTER
-        if (merge) {
-          store.clear()
-        }
-        store.add(Y.encodeStateAsUpdate(yDoc))
-        stored = merge ? 1 : count + 1
-        onStored()
-      })
-      tx.oncomplete = () => resolve()
-      tx.onabort = () => reject(tx.error)
-    })
-
-  const connect = async (): Promise<void> => {
-    let conn: IDBDatabase
-    try {
-      conn = await openDatabase(dbName)
-    } catch (error) {
-      throw persistError(dbName, 'could not open IndexedDB', error)
-    }
-    let closed = destroyed
-    // Another tab deleting or upgrading the database (`versionchange`): step
-    // aside so it is not blocked. The browser closing the connection itself
-    // (`close`, for example when site data is cleared): it is unusable. Either
-    // way the next edit reconnects (`onUpdate`).
-    conn.onversionchange = conn.onclose = () => {
-      closed = true
-      release(conn)
-    }
-    try {
-      if (!closed) {
-        await load(conn, () => {
-          loaded = true
-          db = closed || destroyed ? null : conn
-        })
-      }
-    } catch (error) {
-      release(conn)
-      throw persistError(dbName, 'could not load the stored state', error)
-    }
-    if (destroyed) {
-      conn.close()
-      throw persistError(dbName, 'destroyed before the stored state was loaded')
-    }
-  }
-
-  // Stop persisting: listeners off, timer cleared, connection closed (pending
-  // writes finish first; IndexedDB closes after them).
-  const stop = (): void => {
-    yDoc.off('update', onUpdate)
-    yDoc.off('destroy', onDocDestroy)
-    if (compactTimer !== null) {
-      clearTimeout(compactTimer)
-      compactTimer = null
-    }
-    db?.close()
-    db = null
-  }
-
-  const reconnect = (): void => {
-    reconnecting ??= connect()
-      .catch((error: unknown) => {
-        if (!destroyed) {
-          reportWriteError('could not reopen IndexedDB', error)
-        }
-        stop()
-      })
-      .finally(() => {
-        reconnecting = null
-      })
-  }
-
-  const onUpdate = (update: Uint8Array, updateOrigin: unknown): void => {
-    if (updateOrigin === origin || destroyed) {
-      return
-    }
-    if (db !== null) {
-      append(db, update)
-    } else if (loaded) {
-      // Closed by another tab's versionchange: reconnecting stores the whole
-      // doc, this update included. (Before the first load lands, the load's
-      // merged-state write covers it the same way.)
-      reconnect()
-    }
-  }
-
-  const destroy = (): Promise<void> => {
-    if (!destroyed) {
-      destroyed = true
-      stop()
-    }
-
-    return Promise.resolve()
-  }
-
-  const onDocDestroy = (): void => {
-    void destroy()
-  }
-
-  yDoc.on('update', onUpdate)
-  yDoc.on('destroy', onDocDestroy)
-
-  const whenSynced = (
-    typeof indexedDB === 'undefined'
-      ? Promise.reject(persistError(dbName, 'IndexedDB is not available in this environment'))
-      : connect()
-  ).catch((error: unknown) => {
-    // Not persisting: release the doc listeners now.
-    stop()
-    throw error
-  })
-  // A caller that never awaits `whenSynced` must not get an unhandled
-  // rejection; one that does still sees it reject.
-  whenSynced.catch(() => undefined)
-
-  return { whenSynced, destroy }
+  return new IndexedDbPersistence(doc.yDoc, dbName)
 }

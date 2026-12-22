@@ -279,8 +279,10 @@ describe('persistViaIndexedDB: destroy', () => {
     await a.persist.whenSynced
     map(a.doc).set('kept', 1)
     await settle()
-    await a.persist.destroy()
-    await a.persist.destroy()
+    // Detached, as `onCleanup(persist.destroy)` calls it; twice is harmless.
+    const { destroy } = a.persist
+    await destroy()
+    await destroy()
 
     const b = persisted(name)
     await b.persist.whenSynced
