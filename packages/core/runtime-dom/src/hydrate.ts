@@ -2033,19 +2033,31 @@ function setHydrating(v: boolean): boolean {
 }
 
 /**
- * The settle promise of a lazy component whose content is not available yet,
- * or `null`. Keyed on the lazy PROTOCOL (`__load` plus `__pending`, defaulting
+ * The settle promise of a lazy component whose content is not available yet
+ * (and this place's own view of that load, where the lazy offers one), or
+ * `null`. Keyed on the lazy PROTOCOL (`__load` plus `__pending`, defaulting
  * to `__loading`) rather than on `lazy`'s identity, so the compat lazies and
  * `defineAsyncComponent` are covered by the same code path the SSR renderers
  * use to wait for them.
  */
-function pendingLazyContent(type: unknown): Promise<void> | null {
+function pendingLazyContent(type: unknown): PendingLazy | null {
   if (typeof type !== 'function') return null
   const lazy = type as Partial<LazyComponent>
   if (typeof lazy.__load !== 'function') return null
   const pending = lazy.__pending ?? lazy.__loading
 
-  return typeof pending === 'function' && pending() ? lazy.__load() : null
+  if (typeof pending !== 'function' || !pending()) return null
+  const settled = lazy.__load()
+  const view = lazy.__view?.()
+  // Asked now, so that it is this load whose failure it shows.
+  view?.()
+
+  return { settled, view }
+}
+
+interface PendingLazy {
+  settled: Promise<void>
+  view: ReturnType<NonNullable<LazyComponent['__view']>> | undefined
 }
 
 /** The `<!--/$-->` closing the range opened by `open`, depth-aware (accessors nest). */
@@ -2092,7 +2104,7 @@ function hydrateDeferredLazy(
   vnode: VNode,
   open: Comment,
   close: Comment,
-  settled: Promise<void>,
+  { settled, view }: PendingLazy,
   anchor: Node | null,
   path: string,
 ): [Cleanup, ChildNode | null] {
@@ -2105,7 +2117,11 @@ function hydrateDeferredLazy(
     const prev = setHydrating(true)
     try {
       runWithContextOwner(owner, () => {
-        ;[inner] = hydrateComponent(vnode, open, parent, anchor, `${path}:lazy`)
+        // The load failed: show that failure, also where another place on the
+        // page got it first. Rendering the lazy again would load it again.
+        const failed = view?.()
+        const shown = typeof failed === 'object' && failed !== null ? failed : vnode
+        ;[inner] = hydrateComponent(shown, open, parent, anchor, `${path}:lazy`)
       })
     } finally {
       setHydrating(prev)
@@ -2231,10 +2247,10 @@ function hydrateComponent(
 ): [Cleanup, ChildNode | null] {
   // A lazy whose content has not loaded, over a server range for it: keep the
   // range and hydrate it when the chunk lands (see `hydrateDeferredLazy`).
-  const settled = pendingLazyContent(vnode.type)
-  if (settled !== null && domNode?.nodeType === Node.COMMENT_NODE && (domNode as Comment).data === '$') {
+  const loading = pendingLazyContent(vnode.type)
+  if (loading !== null && domNode?.nodeType === Node.COMMENT_NODE && (domNode as Comment).data === '$') {
     const close = findRangeClose(domNode as Comment)
-    if (close !== null) return hydrateDeferredLazy(vnode, domNode as Comment, close, settled, anchor, path)
+    if (close !== null) return hydrateDeferredLazy(vnode, domNode as Comment, close, loading, anchor, path)
   }
 
   // Owner chain — mirrors mount.ts so `useContext()` resolves up the tree

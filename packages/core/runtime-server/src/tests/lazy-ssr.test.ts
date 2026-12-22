@@ -8,7 +8,7 @@
  * The contract now matches async components: both renderers wait for the lazy
  * chunk (the stream does so inside the boundary, after flushing the fallback).
  */
-import { type ComponentFn, Suspense, h, lazy } from '@pyreon/core'
+import { type ComponentFn, ErrorBoundary, Suspense, h, lazy } from '@pyreon/core'
 import { renderToStream, renderToString } from '../index'
 
 async function read(s: ReadableStream<string>): Promise<string> {
@@ -180,3 +180,54 @@ describe('lazy() — a failed load is retried by the next request (#5194)', () =
   })
 })
 
+describe('lazy(): one page holds a lazy that fails several times (#5458)', () => {
+  const failing = (ms: number) => {
+    const calls = { n: 0 }
+    const Broken = lazy<Record<string, never>>(async () => {
+      if (++calls.n > 50) return new Promise(() => {})
+      if (ms > 0) await new Promise((r) => setTimeout(r, ms))
+      throw new Error('chunk 404')
+    })
+
+    return { calls, Broken }
+  }
+  const page = (places: number, place: () => ReturnType<typeof h>) => h('main', null, ...Array.from({ length: places }, place))
+  const count = (html: string, part: string) => html.split(part).length - 1
+
+  describe.each([
+    [2, 0],
+    [3, 0],
+    [2, 10],
+    [3, 10],
+  ])('%i places, %i ms', (places, ms) => {
+    let err: { mockRestore: () => void }
+    beforeEach(() => {
+      err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    })
+    afterEach(() => err.mockRestore())
+
+    it('a stream ends, and every <Suspense> keeps its fallback', async () => {
+      const { calls, Broken } = failing(ms)
+      const html = await read(
+        renderToStream(page(places, () => h(Suspense, { fallback: h('i', null, 'fb') }, h(Broken, {})))),
+      )
+      expect(count(html, '<i>fb</i>')).toBe(places)
+      expect(html).not.toContain('<template')
+      expect(calls.n).toBeLessThanOrEqual(places)
+    })
+
+    it('a string ends, and every <ErrorBoundary> shows its error', async () => {
+      const { calls, Broken } = failing(ms)
+      const html = await renderToString(
+        page(places, () =>
+          h(ErrorBoundary, {
+            fallback: (e: unknown) => h('b', null, (e as Error).message),
+            children: () => h(Suspense, { fallback: h('i', null, 'fb') }, h(Broken, {})),
+          }),
+        ),
+      )
+      expect(count(html, '<b>chunk 404</b>')).toBe(places)
+      expect(calls.n).toBeLessThanOrEqual(places)
+    })
+  })
+})

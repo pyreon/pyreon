@@ -22,6 +22,15 @@ export type LazyComponent<P extends object = Props> = ((props: P) => VNodeChild)
    */
   __load?: () => Promise<void>
   /**
+   * One boundary's own view of the load, for a `<Suspense>` whose direct child
+   * this is. Each call says what to render now: `true` (still loading: the
+   * fallback), a VNode that shows the failure, or `null` (the child itself).
+   * Every view that waited for a load gets its failure, whoever got it first;
+   * a call after that may load again. Optional: without it the boundary asks
+   * `__loading`, which cannot tell one boundary from another.
+   */
+  __view?: () => () => VNode | true | null
+  /**
    * True while the component's real content is not available yet. Optional;
    * defaults to `__loading`. It exists for a lazy whose `__loading` is
    * deliberately false while loading (vue-compat's `suspensible: false`, which
@@ -101,6 +110,10 @@ function Suspense(props: { fallback: VNodeChild; children?: VNodeChild }): VNode
   // `SuspenseBoundary`); the DOM renderer shows the fallback while any is pending.
   provide(SuspenseBoundaryContext, createSuspenseBoundary(fallback))
 
+  // This boundary's view of the lazy it holds, for as long as it holds it.
+  let held: Partial<LazyComponent> | null = null
+  let view: ReturnType<NonNullable<LazyComponent['__view']>> | undefined
+
   return h(Fragment, null, () => {
     const ch = props.children
     const childNode = typeof ch === 'function' ? ch() : ch
@@ -122,11 +135,17 @@ function Suspense(props: { fallback: VNodeChild; children?: VNodeChild }): VNode
     // lands and REMOUNT the child over the nodes it just adopted.
     if (_hydrating && typeof lazyType?.__load === 'function') return childNode
 
-    if (lazyType?.__loading?.()) {
+    if (lazyType !== held) {
+      held = lazyType
+      view = lazyType?.__view?.()
+    }
+    const answer = view ? view() : lazyType?.__loading?.()
+    if (answer === true) {
       const fb = props.fallback
       return typeof fb === 'function' ? fb() : fb
     }
-    return childNode
+
+    return answer || childNode
   })
 }
 
@@ -152,4 +171,5 @@ function withSuspenseAttach<T extends object>(component: T): T {
   ;(component as Record<symbol, unknown>)[SUSPENSE_ATTACH] = attachSuspenseBoundary
   return component
 }
+
 export { _Suspense as Suspense }
