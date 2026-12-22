@@ -86,7 +86,7 @@ The build log line `[zero:ssr] Built dist/server/entry-server.js` reports where 
 
 ## The synthetic-vs-user-entry contract
 
-The framework looks for `src/entry-server.ts` and uses **that file** as the SSR bundle entry when present, in `zero dev` and in the build (`.tsx` and `.js` work too, with a default export; `.ts` comes first, and an app with both of the others does not build). Author it when you need to:
+The framework looks for `src/entry-server.ts` and uses **that file** as the SSR bundle entry when present, in `zero dev` and in the build (or a `.tsx` or `.js` file of that name that is a server: it has a default export and imports from `@pyreon/zero` or `@pyreon/server`; the build says when it does not use one). Author it when you need to:
 
 - pass the ISR options that are functions (`cacheKey`, `responseFilter`, `store`, `tagsForRequest`, `revalidateRequest`) in `config.isr`
 - ship request middleware (`securityHeaders()`, `varyEncoding()`, per-path `cacheMiddleware({ rules })` overrides from `@pyreon/zero/cache`; every page is otherwise `private, no-cache`, and letting a CDN keep ISR pages is the opt-in `isr.sharedCache`, see [Zero → ISR](/docs/zero#isr-incremental-static-regeneration-runtime))

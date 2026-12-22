@@ -7,10 +7,11 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { createHandler } from '@pyreon/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { securityHeaders, varyEncoding } from '../cache'
 import { compressionMiddleware } from '../compression'
-import { type ConfigCode, configCode, configCodeProblem, CREATE_SERVER_ONLY, type EntryCode, GENERATED_ENTRY, judgeConfigCode } from '../config-code'
+import { type ConfigCode, configCode, configCodeProblem, CREATE_SERVER_ONLY, type EntryCode, GENERATED_ENTRY, ISR_HANDLER_ONLY, judgeConfigCode } from '../config-code'
 import { corsMiddleware } from '../cors'
 import { cspMiddleware } from '../csp'
 import { createServer, PIPELINE_OPTIONS, type PipelineTaggedHandler } from '../entry-server'
@@ -68,7 +69,8 @@ describe('judgeConfigCode', () => {
   const headers: ConfigCode = { options: ['middleware'], middleware: 'headers' }
   const logger: ConfigCode = { options: ['middleware'], middleware: 'harmless' }
   const isr = (...names: string[]): ConfigCode => ({ options: names.map((name) => `isr.${name}`), middleware: 'none' })
-  const nothing = { refuse: [], warn: [], elsewhere: false, unknown: false }
+  const nothing = { refuse: [], warn: [], elsewhere: false, unknown: [] }
+  const open = { ...nothing, unknown: ['middleware'] }
 
   it.each<[string, ConfigCode, EntryCode, object]>([
     ['the generated entry has no middleware', guard, GENERATED_ENTRY, { ...nothing, refuse: ['middleware'] }],
@@ -76,15 +78,15 @@ describe('judgeConfigCode', () => {
     ['nor in the config', guard, entry({ configMiddleware: 'headers' }), { ...nothing, refuse: ['middleware'] }],
     ['the shared config has it', guard, entry({ configMiddleware: 'decides', middleware: 'headers' }), nothing],
     ['the entry has middleware of its own', guard, entry({ middleware: 'decides' }), { ...nothing, elsewhere: true }],
-    ['the source does not say', guard, entry({ middleware: 'unknown', configMiddleware: 'unknown' }), { ...nothing, unknown: true }],
-    ['the source does not say what one of them is', guard, entry({ middleware: 'unknown' }), { ...nothing, unknown: true }],
-    ['the config may have it, and the entry has its own', guard, entry({ middleware: 'decides', configMiddleware: 'unknown' }), { ...nothing, unknown: true }],
+    ['the source does not say', guard, entry({ middleware: 'unknown', configMiddleware: 'unknown' }), open],
+    ['the source does not say what one of them is', guard, entry({ middleware: 'unknown' }), open],
+    ['the config may have it, and the entry has its own', guard, entry({ middleware: 'decides', configMiddleware: 'unknown' }), open],
     ['security headers are missing', headers, GENERATED_ENTRY, { ...nothing, refuse: ['middleware'] }],
     ['a logger does not set them', headers, entry({ configMiddleware: 'harmless', middleware: 'harmless' }), { ...nothing, refuse: ['middleware'] }],
     ['the entry sets some of its own', headers, entry({ middleware: 'headers' }), { ...nothing, elsewhere: true }],
     ['the shared config sets them', headers, entry({ configMiddleware: 'headers' }), nothing],
     ['a logger is missing', logger, GENERATED_ENTRY, { ...nothing, warn: ['middleware'] }],
-    ['a logger, and the source does not say', logger, entry({ middleware: 'unknown' }), { ...nothing, unknown: true }],
+    ['a logger, and the source does not say', logger, entry({ middleware: 'unknown' }), nothing],
     ['the shared config has the logger', logger, entry({ configMiddleware: 'harmless' }), nothing],
     ['cache rules', isr('cacheKey', 'responseFilter'), entry({ isr: ['cacheKey'] }), { ...nothing, refuse: ['isr.responseFilter'] }],
     ['cache rules in the entry', isr('cacheKey', 'responseFilter'), entry({ isr: ['cacheKey', 'responseFilter'] }), nothing],
@@ -94,7 +96,7 @@ describe('judgeConfigCode', () => {
       entry({ isr: ['store'] }),
       { ...nothing, warn: ['isr.revalidateRequest', 'isr.tagsForRequest'] },
     ],
-    ['cache options the source does not say', isr('cacheKey', 'store'), entry({ isr: 'unknown' }), nothing],
+    ['cache options the source does not say', isr('cacheKey', 'store'), entry({ isr: 'unknown' }), { ...nothing, unknown: ['isr.cacheKey'] }],
   ])('%s', (_name, code, own, expected) => {
     expect(judgeConfigCode(code, own)).toEqual(expected)
   })
@@ -134,17 +136,29 @@ describe('the server compares when it starts', () => {
 
   it('compares the options of every ISR cache, and only of a cache', () => {
     const ssr: ZeroConfig = { ...keyed, mode: 'ssr' }
-    const render = async () => new Response('page')
     // No cache in this server: nothing to key.
     expect(start(ssr, {})).not.toThrow()
     // A route with a cache of its own in an SSR app.
     const routes = [{ path: '/a', component: () => null, meta: { renderMode: 'isr' as const } }]
     expect(() => createServer({ routes })).toThrow('Pass it to createServer')
-    // A cache around the server.
-    expect(() => createISRHandler(render, { revalidate: 60 })).toThrow(
+    // A cache around the server, zero's or the one below it.
+    const plain = createHandler({ App: () => null, routes: [] })
+    expect(() => createISRHandler(plain, { revalidate: 60 })).toThrow('Pass it to createISRHandler')
+    const server = createServer({ routes: [] })
+    expect(() => createISRHandler(server, { revalidate: 60 })).toThrow(
       /createISRHandler\(handler, \{ …, responseFilter: …, cacheKey: … \}\)[^]*If your server already does this in another way/,
     )
-    expect(() => createISRHandler(render, { revalidate: 60, cacheKey, responseFilter: () => true })).not.toThrow()
+    expect(() => createISRHandler(server, { revalidate: 60, cacheKey, responseFilter: () => true })).not.toThrow()
+    expect(warnings().filter((text) => text.includes('vite.config'))).toEqual([])
+  })
+
+  it('a cache around anything else goes on without a rule, with the same text as a warning', () => {
+    start({ ...keyed, mode: 'ssr' }, {})
+    const render = async () => new Response('widget')
+    expect(() => createISRHandler(render, { revalidate: 5 })).not.toThrow()
+    expect(warnings().filter((text) => text.includes('vite.config'))).toEqual([
+      expect.stringMatching(/createISRHandler\(handler, \{ …, responseFilter: …, cacheKey: … \}\)[^]*in another way[^]*The server starts without it/),
+    ])
   })
 
   it('says nothing when both files use one config object, or when there is nothing to compare', () => {
@@ -185,6 +199,10 @@ describe('readEntrySource', () => {
       "{ config: { middleware: [guard], isr: { cacheKey, 'store': s } } }",
       { ...GENERATED_ENTRY, configMiddleware: 'decides', isr: ['cacheKey', 'store'] },
     ],
+    // It may hold anything: the server compares.
+    ['a list from elsewhere in the config', '{ config: { middleware } }', { ...GENERATED_ENTRY, configMiddleware: 'unknown' }],
+    ['a list with a condition in the config', '{ config: { middleware: [on && guard] } }', { ...GENERATED_ENTRY, configMiddleware: 'unknown' }],
+    ['a spread list in the config', '{ config: { middleware: [guard, ...shared] } }', { ...GENERATED_ENTRY, configMiddleware: 'unknown' }],
     ['a shared config', '{ routes, config }', { ...unknown, middleware: 'none' }],
     ['shared cache options', '{ config: { isr } }', { ...GENERATED_ENTRY, isr: 'unknown' }],
     ['a spread config', '{ config: { ...shared } }', { ...unknown, middleware: 'none' }],
@@ -268,40 +286,76 @@ describe('the server entry of an app', () => {
   afterEach(() => rmSync(root, { recursive: true, force: true }))
 
   /** What `findServerEntry` answers, and what it says. */
-  const find = () => {
+  const find = (config: ZeroConfig = { mode: 'ssr' }) => {
     const said: string[] = []
 
-    return [findServerEntry(root, (text) => said.push(text)), said]
+    return [findServerEntry(root, config, (text) => said.push(text)), said]
   }
+  const SERVER = `${FROM_ZERO}\nexport default createServer({ routes })`
 
-  it('is src/entry-server.ts, or a .tsx or .js file with a default export', () => {
+  it('is src/entry-server.ts, whatever is in it', () => {
     expect(find()).toEqual([undefined, []])
-    const sources = ['export default handler', 'const a = 1\nexport { a as default }', "export { default } from './server'", 'export default {']
-    for (const name of ['entry-server.ts', 'entry-server.tsx', 'entry-server.js']) {
-      for (const source of sources) expect([write(name, source), find()]).toEqual([`src/${name}`, [`src/${name}`, []]])
-      rmSync(join(root, 'src', name))
+    for (const source of [SERVER, "export { default } from './server'", 'export function render() {}', 'export default {']) {
+      expect([write('entry-server.ts', source), find()]).toEqual(['src/entry-server.ts', ['src/entry-server.ts', []]])
     }
-    write('entry-server.ts', 'export function render() {}')
-    expect(find()).toEqual(['src/entry-server.ts', []])
   })
 
-  it('is not a .tsx or .js file that exports something else, and says so', () => {
-    write('entry-server.tsx', "import App from './App'\nexport const render = () => renderToString(<App />)")
-    expect(find()).toEqual([undefined, [expect.stringMatching(/src\/entry-server\.tsx has no default export.*zero generates one/)]])
+  it('is a .tsx or .js file with a default export and an import from zero or @pyreon/server', () => {
+    const sources = [
+      SERVER,
+      "import * as zero from '@pyreon/zero/server'\nconst server = zero.createServer({})\nexport { server as default }",
+      "import { createHandler } from '@pyreon/server'\nexport default createHandler({ App, routes })",
+      "import zero from '@pyreon/zero'\nexport { default } from './server'\nzero()",
+    ]
+    for (const file of ['src/entry-server.tsx', 'src/entry-server.js']) {
+      for (const source of sources) {
+        writeFileSync(join(root, file), source)
+        expect(find(), source).toEqual([file, []])
+      }
+      rmSync(join(root, file))
+    }
+  })
+
+  it('is no other .tsx or .js file: zero generates the server, and says so', () => {
+    const others: [name: string, source: string, reason: string][] = [
+      ['entry-server.tsx', "import { renderToString } from '@pyreon/runtime-server'\nexport default () => renderToString(<App />)", 'does not look like'],
+      ['entry-server.tsx', "import { createServer } from '@pyreon/zero/server'\nexport const render = () => createServer({})", 'does not look like'],
+      ['entry-server.tsx', "import type { Middleware } from '@pyreon/server'\nimport { type ZeroConfig } from '@pyreon/zero'\nexport default () => null", 'does not look like'],
+      ['entry-server.tsx', `${FROM_ZERO}\nexport default interface A {}`, 'does not look like'],
+      ['entry-server.tsx', "import { a } from '@pyreon/zero-auth'\nimport { b } from '@pyreon/server-tools'\nexport default a(b)", 'does not look like'],
+      ['entry-server.js', "export { default } from './server'", 'does not look like'],
+      ['entry-server.js', 'export default {}', 'does not look like'],
+      // Vite does not build JSX or types in a .js file, and no file with a syntax error.
+      ['entry-server.js', `${FROM_ZERO}\nconst Page = () => <p />\nexport default createServer({ notFoundComponent: Page })`, 'does not parse'],
+      ['entry-server.js', `${FROM_ZERO}\nconst options: object = {}\nexport default createServer(options)`, 'does not parse'],
+      ['entry-server.tsx', `${FROM_ZERO}\n// the default server\nexport default createServer({`, 'does not parse'],
+    ]
+    for (const [name, source, reason] of others) {
+      const file = write(name, source)
+      expect(find(), source).toEqual([undefined, [expect.stringMatching(new RegExp(`${file} is not used, because it ${reason}.*zero generates the server.*move the file to src/entry-server\\.ts`))]])
+      rmSync(join(root, file))
+    }
     // The other one is the server.
-    expect([write('entry-server.js', 'export default 1'), ...find()]).toEqual(['src/entry-server.js', 'src/entry-server.js', []])
-    // JSX in a .js file does not parse.
-    write('entry-server.js', "export * from './server'\nexport const Page = () => <p />")
-    expect(find()).toEqual([undefined, [expect.stringContaining('src/entry-server.tsx and src/entry-server.js has no default export')]])
+    write('entry-server.tsx', 'export const render = () => null')
+    write('entry-server.js', SERVER)
+    expect(find()).toEqual(['src/entry-server.js', []])
+    write('entry-server.js', 'export const render = () => null')
+    expect(find()).toEqual([undefined, [expect.stringContaining('.tsx is not used'), expect.stringContaining('.js is not used')]])
   })
 
-  it('is one file: .ts comes first with a warning, and .tsx beside .js is an error', () => {
-    write('entry-server.js', 'export default 1')
+  it('is one file: .ts comes first with a warning, and .tsx beside .js is an error in an app with a server', () => {
+    write('entry-server.js', SERVER)
     write('entry-server.ts', TEMPLATE)
     expect(find()).toEqual(['src/entry-server.ts', [expect.stringMatching(/uses src\/entry-server\.ts and not src\/entry-server\.js.*an error in 0\.60/)]])
+    write('entry-server.js', 'export const render = () => null')
+    expect(find()).toEqual(['src/entry-server.ts', []])
+
     rmSync(join(root, 'src/entry-server.ts'))
-    write('entry-server.tsx', 'export default 1')
-    expect(find).toThrow('2 server entries: src/entry-server.tsx and src/entry-server.js')
+    write('entry-server.js', SERVER)
+    write('entry-server.tsx', SERVER)
+    const both = '2 server entries: src/entry-server.tsx and src/entry-server.js'
+    for (const mode of ['ssr', 'isr'] as const) expect(() => find({ mode })).toThrow(both)
+    for (const mode of ['ssg', 'spa'] as const) expect(find({ mode })).toEqual(['src/entry-server.tsx', [expect.stringContaining(both)]])
   })
 
   it('stops the build when there is none, with the whole file to create', () => {
@@ -319,7 +373,8 @@ describe('the server entry of an app', () => {
     for (const source of [`${FROM_ZERO}\nexport default createServer({ routes, config })`, "export { default } from './server'"]) {
       expect(checkEntry(guarded, root, write('entry-server.js', source), false)).toEqual({
         code: { options: ['middleware'], middleware: 'decides', entry: 'src/entry-server.js' },
-        unknown: true,
+        unknown: ['middleware'],
+        cached: false,
       })
     }
     expect(warnings()).toEqual([])
@@ -328,7 +383,7 @@ describe('the server entry of an app', () => {
   it('warns about middleware of its own, and says when the list depends on something else', () => {
     const own = (list: string) => {
       warn.mockClear()
-      expect(checkEntry(guarded, root, write('entry-server.ts', `${FROM_ZERO}\nexport default createServer({ middleware: ${list} })`), false)?.unknown).toBe(false)
+      expect(checkEntry(guarded, root, write('entry-server.ts', `${FROM_ZERO}\nexport default createServer({ middleware: ${list} })`), false)?.unknown).toEqual([])
 
       return warnings()
     }
@@ -336,24 +391,41 @@ describe('the server entry of an app', () => {
     expect(own('on ? [guard] : []')).toEqual([expect.stringContaining('The server does not start when this list is weaker than the one in zero({ … }).')])
   })
 
-  it('says after the bundle what the source did not say', async () => {
-    const check = { code: { options: ['middleware'], middleware: 'decides', entry: 'src/entry-server.ts' }, unknown: true } as const
-    const said: string[] = []
-    const report = (more: object) => reportBundle({ ...check, code: { ...check.code, options: ['middleware'] }, ...more }, join(root, 'src'), (text) => said.push(text))
-    // A handler of its own: nothing compares.
-    write('entry-server.js', 'export default 1')
-    await report({})
-    expect([said, warnings()]).toEqual([[], [expect.stringContaining('src/entry-server.ts does not use createServer')]])
-    // createServer compares when it starts, and refuses to start without a rule.
-    write('chunk.js', `const text = ${JSON.stringify(CREATE_SERVER_ONLY)}`)
-    await report({})
-    await report({ unknown: false })
-    await report({ code: { options: ['middleware'], middleware: 'harmless' } })
-    expect(said).toEqual([
-      '[Pyreon] The build cannot tell from src/entry-server.ts whether createServer gets the middleware of zero({ … }). ' +
-        'The server compares when it starts, and does not start without it.',
-    ])
-    expect(warnings()).toHaveLength(1)
+  describe('says after the bundle what the source did not say', () => {
+    const all = ['middleware', 'isr.cacheKey', 'isr.responseFilter']
+    /** What the build says about a bundle with these texts in a chunk. */
+    const report = async (texts: string[], more: { options?: string[]; unknown?: string[]; cached?: boolean } = {}) => {
+      const said: string[] = []
+      write('entry-server.js', 'export default 1')
+      write('chunk.js', `const text = ${JSON.stringify(texts)}`)
+      const { options = all, unknown = options, cached = false } = more
+      await reportBundle({ code: { options, middleware: 'decides', entry: 'src/entry-server.ts' }, unknown, cached }, join(root, 'src'), (text) => said.push(text))
+
+      return said
+    }
+    const line = (what: string) =>
+      `[Pyreon] The build cannot tell from src/entry-server.ts whether ${what} of zero({ … }). The server compares when it starts, and does not start without it.`
+    const middleware = line('createServer gets the middleware')
+    const rules = line('the ISR cache gets the `cacheKey` and `responseFilter`')
+
+    it('createServer compares its middleware, and the options of its cache when it has one', async () => {
+      expect(await report([CREATE_SERVER_ONLY])).toEqual([middleware])
+      expect(await report([CREATE_SERVER_ONLY], { cached: true })).toEqual([middleware, rules])
+      expect(await report([CREATE_SERVER_ONLY], { cached: true, unknown: ['isr.cacheKey'] })).toEqual([line('the ISR cache gets the `cacheKey`')])
+      expect(await report([CREATE_SERVER_ONLY], { cached: true, unknown: [] })).toEqual([])
+      expect(warnings()).toEqual([])
+    })
+
+    it('createISRHandler compares its options', async () => {
+      expect(await report([CREATE_SERVER_ONLY, ISR_HANDLER_ONLY], { unknown: ['isr.cacheKey', 'isr.responseFilter'] })).toEqual([rules])
+      expect(await report([ISR_HANDLER_ONLY], { options: ['isr.cacheKey'] })).toEqual([line('the ISR cache gets the `cacheKey`')])
+      expect(warnings()).toEqual([])
+    })
+
+    it('a handler of its own compares nothing', async () => {
+      expect(await report([], { cached: true })).toEqual([])
+      expect(warnings()).toEqual([expect.stringContaining('src/entry-server.ts does not use createServer')])
+    })
   })
 
   it('needs the cache options when createServer has a cache', () => {
@@ -362,7 +434,7 @@ describe('the server entry of an app', () => {
     expect(checkEntry(keyed, root, undefined, false)?.code).toEqual({ options: ['isr.cacheKey'], middleware: 'none' })
     // An entry may have a cache around its server.
     checkEntry(keyed, root, write('entry-server.ts', TEMPLATE), false)
-    expect(warnings()).toEqual([expect.stringMatching(/isr\.cacheKey in zero\(\{ … \}\) does nothing.*no ISR cache/)])
+    expect(warnings()).toEqual([expect.stringMatching(/isr: \{ cacheKey \} in zero\(\{ … \}\) does nothing.*no ISR cache/)])
   })
 
   it('`zero dev` prints what stops the build, and goes on', async () => {

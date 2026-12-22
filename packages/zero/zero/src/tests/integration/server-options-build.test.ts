@@ -36,11 +36,14 @@ const byHost = (req: Request) => new URL(req.url).host + new URL(req.url).pathna
 const made: string[] = []
 
 let warn: ReturnType<typeof vi.spyOn>
+/** What the builds of a test left to the server's start. */
+let leftOpen: string[] = []
 /** The warnings about functions in vite.config.ts, or those with another text. */
 const warnings = (about = 'vite.config') => warn.mock.calls.map((call: unknown[]) => String(call[0])).filter((text: string) => text.includes(about))
 
 beforeEach(() => {
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  leftOpen = []
 })
 
 afterEach(() => warn.mockRestore())
@@ -62,11 +65,15 @@ function makeApp(files: Record<string, string>): string {
 /** Build the app; `load` starts the built server. */
 async function buildApp(config: ZeroConfig, files: Record<string, string> = {}): Promise<{ load: () => Promise<Handler> }> {
   const root = makeApp(files)
+  const logger = createLogger('error')
+  logger.info = (text) => {
+    if (text.includes('The build cannot tell')) leftOpen.push(/whether (.*) of zero/.exec(text)![1]!)
+  }
   await build({
     cacheDir: testCacheDir(),
     root,
     configFile: false,
-    logLevel: 'error',
+    customLogger: logger,
     plugins: [pyreon(), ...zeroPlugin(config)],
     resolve: { conditions: ['bun'] },
     build: { outDir: 'dist-options', emptyOutDir: true },
@@ -147,6 +154,7 @@ export default createServer({ routes, routeMiddleware, apiRoutes, config })
       401,
     ])
     expect(warnings()).toEqual([])
+    expect(leftOpen).toEqual(['createServer gets the middleware', 'the ISR cache gets the `cacheKey`'])
   }, BUILD_MS)
 
   it('a file the build does not read: the server does not start', async () => {
@@ -155,6 +163,7 @@ ${IMPORTS}export default createServer({ routes, routeMiddleware, apiRoutes })
 `
     const app = await buildApp({ mode: 'ssr', middleware: [deny] }, { 'entry-server.ts': reExport, 'server.ts': server })
     expect(warnings()).toEqual([])
+    expect(leftOpen).toEqual(['createServer gets the middleware'])
     await expect(app.load()).rejects.toThrow('zero({ middleware }) in vite.config.ts does not reach the server')
   }, BUILD_MS)
 
@@ -164,6 +173,7 @@ ${IMPORTS}export default createServer({ routes, routeMiddleware, apiRoutes, midd
 `
     const app = await buildApp({ mode: 'ssr', middleware: [deny] }, { 'entry-server.ts': entry })
     expect(warnings()).toHaveLength(1)
+    expect(leftOpen).toEqual([])
     expect(await status(await app.load())).toBe(403)
     expect(warnings()).toHaveLength(2)
   }, BUILD_MS)
@@ -178,6 +188,7 @@ ${IMPORTS}export default createISRHandler(createServer({ routes, routeMiddleware
     })
     expect(await status(await keyed.load())).toBe(200)
     expect(warnings()).toEqual([])
+    expect(leftOpen).toEqual(['the ISR cache gets the `cacheKey`'])
     const without = await buildApp(config, { 'entry-server.ts': entry('{ revalidate: 60 }') })
     await expect(without.load()).rejects.toThrow('Pass it to createISRHandler in src/entry-server.ts')
     // `mode: 'isr'`, and a server that turns its own cache off.
@@ -185,6 +196,19 @@ ${IMPORTS}export default createISRHandler(createServer({ routes, routeMiddleware
     const one = await buildApp({ ...config, mode: 'isr' }, { 'entry-server.ts': inner })
     expect(await status(await one.load())).toBe(200)
     expect(warnings()).toEqual([])
+  }, BUILD_MS)
+
+  it('a second cache around something else starts without the rules of the pages, with a warning', async () => {
+    const entry = `import { createISRHandler, createServer } from '@pyreon/zero/server'
+${IMPORTS}const widget = createISRHandler(async () => new Response('widget'), { revalidate: 5 })
+const pages = createISRHandler(createServer({ routes, routeMiddleware, apiRoutes }), { revalidate: 60, cacheKey: (req) => req.url })
+export default (req) => (new URL(req.url).pathname === '/widget' ? widget(req) : pages(req))
+`
+    const app = await buildApp({ mode: 'ssr', isr: { revalidate: 60, cacheKey: byHost } }, { 'entry-server.ts': entry })
+    const handler = await app.load()
+    expect(await status(handler)).toBe(200)
+    expect(await (await handler(new Request('https://site.test/widget'))).text()).toBe('widget')
+    expect(warnings()).toEqual([expect.stringContaining('The server starts without it')])
   }, BUILD_MS)
 
   it("the app's own createServer, around the one of zero", async () => {
@@ -216,15 +240,18 @@ export default createServer({
   const both = await buildApp({ mode: 'ssr' }, { 'entry-server.tsx': entry, 'entry-server.ts': TEMPLATE })
   expect(warnings('server entries')).toHaveLength(1)
   expect(await status(await both.load())).toBe(200)
+  // TEMPLATE has no types, so it is a .js file too.
   await expect(buildApp({ mode: 'ssr' }, { 'entry-server.tsx': entry, 'entry-server.js': TEMPLATE })).rejects.toThrow(
     'src/entry-server.tsx and src/entry-server.js',
   )
 }, BUILD_MS)
 
-it('a file that exports only render() is not the server: zero generates one, with a warning', async () => {
-  const render = "import { renderToString } from '@pyreon/runtime-server'\nexport const render = () => renderToString(<p>hi</p>)\n"
-  const app = await buildApp({ mode: 'ssr' }, { 'entry-server.tsx': render })
-  expect(warnings('no default export')).toHaveLength(1)
+it('another .tsx or .js file of that name is not the server: zero generates one, with a warning', async () => {
+  const render = "import { renderToString } from '@pyreon/runtime-server'\nexport default () => renderToString(<p>hi</p>)\n"
+  // Vite does not build JSX in a .js file, so taking it would stop the build.
+  const jsx = `import { createServer } from '@pyreon/zero/server'\nexport default createServer({ notFoundComponent: () => <p>no</p> })\n`
+  const app = await buildApp({ mode: 'ssr' }, { 'entry-server.tsx': render, 'entry-server.js': jsx })
+  expect(warnings('is not used')).toHaveLength(2)
   expect(await status(await app.load())).toBe(200)
 }, BUILD_MS)
 
@@ -234,6 +261,7 @@ describe('`zero dev`', () => {
     const lines: string[] = []
     const logger = createLogger('silent')
     logger.warn = logger.error = (text) => void lines.push(text)
+    logger.warnOnce = (text) => void (lines.includes(text) || lines.push(text))
     const server = await createViteServer({
       cacheDir: testCacheDir(),
       root: makeApp(files),
@@ -260,8 +288,10 @@ describe('`zero dev`', () => {
     expect(await startDev({ mode: 'ssr', middleware: [deny] }, {})).toEqual([200, [expect.stringContaining('The build stops until this is done.')]])
   }, BUILD_MS)
 
-  it('does not start with two entries', async () => {
-    await expect(startDev({ mode: 'ssr' }, { 'entry-server.tsx': TEMPLATE, 'entry-server.js': TEMPLATE })).rejects.toThrow('2 server entries')
+  it('does not start with two entries in an app with a server', async () => {
+    const two = { 'entry-server.tsx': TEMPLATE, 'entry-server.js': TEMPLATE }
+    await expect(startDev({ mode: 'ssr' }, two)).rejects.toThrow('2 server entries')
+    expect(await startDev({ mode: 'spa' }, two)).toEqual([200, [expect.stringContaining('2 server entries')]])
   }, BUILD_MS)
 })
 
