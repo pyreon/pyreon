@@ -19,7 +19,8 @@
  *   served at the root itself: the default locale under
  *   `prefix-except-default`, which therefore cannot loop. Under `prefix` every
  *   locale is prefixed, so the root always redirects;
- * - redirects a prefetch too (`<Link>` prefetches documents): the browser
+ * - redirects a prefetch too (speculation rules, `<link rel="prefetch">`; zero's
+ *   own `<Link>` fetches no document): the browser
  *   follows the redirect with the same cookie and `Accept-Language`, and an
  *   un-redirected prefetch would be reused by the navigation.
  *

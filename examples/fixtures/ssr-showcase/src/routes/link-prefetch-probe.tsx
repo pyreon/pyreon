@@ -7,8 +7,8 @@
  *
  * Used by `e2e/ssr-node.spec.ts` ("zero <Link> prefetch"): real Chromium hovers
  * the link against the built SSR server (route paths return `text/html`) and
- * asserts NO such console error, NO `modulepreload` hint pointing at a route
- * path, and that the valid `rel="prefetch" as="document"` hint IS present.
+ * asserts NO such console error, and that the hover warms code only: no
+ * `modulepreload` or document-prefetch hint points at a route path.
  *
  * `<Link>` forwards only a fixed prop set (no arbitrary `data-*`), so the probe
  * wrapper carries the testid and the spec selects the inner `a[href="/about"]`.

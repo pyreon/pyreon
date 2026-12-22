@@ -3007,13 +3007,21 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
     }),
   },
   {
-    // `runServerLoaders` must run the guards of the path it serves, which is
-    // the router's initial navigation only when the router was created there.
-    pattern: /runServerLoaders\(router, "([^"\n]*)"\) was given a router created at a different URL/,
+    // Both run the guards of the path they serve, which are the router's own
+    // only when it was created there.
+    pattern: /([^\s(]*)\(router, "([^"\n]*)"\) was given a router created at a different URL/,
     diagnose: (m) => ({
-      cause: `runServerLoaders was asked for ${m[1] ?? "a path"} with a router created at another URL, so that path's guards would not have run before its server loaders.`,
-      fix: 'Create a router per request at the path whose data it serves, then call runServerLoaders with the same path.',
-      fixCode: 'const router = createRouter({ routes, url: path })\nconst result = await runServerLoaders(router, path, request)',
+      cause: `${m[1]} was asked for ${m[2] ?? "a path"} with a router created at another URL, so that path's guards would not have run before its loaders.`,
+      fix: `Create a router per request at the path whose data it serves, then call ${m[1]} with the same path. To warm another route, load its code only: router.preloadComponents(path).`,
+      fixCode: `const router = createRouter({ routes, url: path })\nawait ${m[1]}(router, path, request)`,
+    }),
+  },
+  {
+    pattern: /prefetchLoaderData\(router, "([^"\n]*)"\) skipped \d+ loader/,
+    diagnose: (m) => ({
+      cause: `On a server, prefetchLoaderData was asked for ${m[1]} with a router that is at another URL (the query counts). That URL's guards have not run, so only loaders with \`prefetchLoader: true\` ran and the render has no data from the others.`,
+      fix: 'Create the router at the URL you render, query included, and prepare the render with preloadRoute: it runs the guards, loads the lazy components and runs the loaders.',
+      fixCode: 'const path = url.pathname + url.search\nconst router = createRouter({ routes, url: path })\nawait preloadRoute(router, path, request)',
     }),
   },
   {

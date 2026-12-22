@@ -1029,7 +1029,8 @@ describe('route loaders — prefetchLoaderData', () => {
       { path: '/', component: Home },
       { path: '/data', component: About, loader: async () => ({ title: 'hello' }) },
     ]
-    const router = createRouter(loaderRoutes) as RouterInstance
+    // Created AT /data: the server loading the page it renders.
+    const router = createRouter({ routes: loaderRoutes, url: '/data' }) as RouterInstance
     await prefetchLoaderData(router, '/data')
 
     const values = Array.from(router._loaderData.values())
@@ -1049,7 +1050,10 @@ describe('route loaders — prefetchLoaderData', () => {
         },
       },
     ]
-    const router = createRouter(loaderRoutes) as RouterInstance
+    const router = createRouter({
+      routes: loaderRoutes,
+      url: '/user/42?tab=profile',
+    }) as RouterInstance
     await prefetchLoaderData(router, '/user/42?tab=profile')
 
     if (!captured) throw new Error('expected captured')
@@ -1079,7 +1083,7 @@ describe('route loaders — prefetchLoaderData', () => {
         ],
       },
     ]
-    const router = createRouter(parentRoutes) as RouterInstance
+    const router = createRouter({ routes: parentRoutes, url: '/admin/users' }) as RouterInstance
     await prefetchLoaderData(router, '/admin/users')
 
     expect(order).toContain('parent')
@@ -1615,6 +1619,7 @@ describe('RouterLink', () => {
       {
         path: '/data',
         component: About,
+        prefetchLoader: true,
         loader: async () => {
           loaderCalled = true
           return 'data'
@@ -1665,6 +1670,7 @@ describe('RouterLink', () => {
       {
         path: '/data',
         component: About,
+        prefetchLoader: true,
         loader: async () => {
           loaderCallCount++
           return 'data'
@@ -2187,6 +2193,7 @@ describe('prefetch error handling', () => {
       {
         path: '/fail',
         component: About,
+        prefetchLoader: true,
         loader: async () => {
           loaderCallCount++
           throw new Error('prefetch error')
@@ -2555,6 +2562,7 @@ describe('RouterLink viewport prefetch', () => {
       {
         path: '/visible',
         component: About,
+        prefetchLoader: true,
         loader: async () => {
           loaderCalled = true
           return 'data'
@@ -2694,6 +2702,7 @@ describe('RouterLink viewport prefetch', () => {
       {
         path: '/idle',
         component: About,
+        prefetchLoader: true,
         loader: async () => {
           loaderCalled = true
           return 'data'
@@ -3320,6 +3329,7 @@ describe('RouterLink prefetch deduplication', () => {
       {
         path: '/dedup',
         component: About,
+        prefetchLoader: true,
         loader: async () => {
           loaderCallCount++
           return 'data'
@@ -5266,7 +5276,7 @@ describe('RouterLink prefetch="intent"', () => {
     const loaderCalled = vi.fn().mockResolvedValue({ data: 'prefetched' })
     const intRoutes: RouteRecord[] = [
       { path: '/', component: Home },
-      { path: '/target', component: Home, loader: loaderCalled },
+      { path: '/target', component: Home, loader: loaderCalled, prefetchLoader: true },
     ]
     const router = createRouter({ routes: intRoutes, url: '/' })
     const ctr = document.createElement('div')
@@ -5940,7 +5950,9 @@ describe('redirect() from loader', () => {
       },
     ]
 
-    const router = createRouter({ routes, url: '/' })
+    // The SSR contract: the server renders `/app` for its own request URL,
+    // so the page on screen is the one being loaded.
+    const router = createRouter({ routes, url: '/app' })
 
     let caught: unknown
     try {

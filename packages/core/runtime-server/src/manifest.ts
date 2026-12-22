@@ -69,11 +69,14 @@ return new Response(renderToStream(<App />, {
       signature: 'runWithRequestContext<T>(fn: () => Promise<T>, options?: { request?: Request }): Promise<T>',
       summary:
         'Run an async function inside a fresh, isolated ALS context stack (and its own store registry). Use this when you need to call Pyreon context-aware APIs — `useHead`, `preloadRoute`, router resolution — OUTSIDE a `renderToString` / `renderToStream` call but still want per-request isolation. Without it those calls land on a process-global fallback stack shared by every concurrent request. `options.request` is the incoming `Request` the context serves, for a custom server that renders without `createHandler` / zero: `currentRequest()` (`@pyreon/server`) and `useCookie` inside then read THIS request. Omitted, the context serves the request of the frame it opens in (a `createHandler` / zero request), or none.',
-      example: `import { runWithRequestContext } from "@pyreon/runtime-server"
+      example: `import { createRouter, preloadRoute } from "@pyreon/router"
+import { renderToString, runWithRequestContext } from "@pyreon/runtime-server"
 
-const data = await runWithRequestContext(async () => {
-  await preloadRoute(router, url.pathname, request)
-  return renderToString(<App />)
+const html = await runWithRequestContext(async () => {
+  const path = url.pathname + url.search
+  const router = createRouter({ routes, url: path })
+  await preloadRoute(router, path, request)
+  return renderToString(<App router={router} />)
 }, { request })`,
       mistakes: [
         'Calling `preloadRoute` / `useHead` before `renderToString` WITHOUT wrapping the whole sequence in one `runWithRequestContext` — the prefetch lands in a different (or the shared fallback) context than the render, so the render sees no loader data',

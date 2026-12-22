@@ -953,7 +953,7 @@ const ButtonLink = createLink((props) => (
       kind: 'function',
       signature: 'function prefetchRoute(href: string): void',
       summary:
-        'Imperatively prefetch a route\'s JS chunk by injecting `<link rel="prefetch">` + `<link rel="modulepreload">` into `document.head`. Deduplicates — calling twice with the same `href` is a no-op. Backed by an LRU cache (MAX 200 entries) that evicts oldest entries AND removes their DOM nodes to prevent head-bloat across long SPA sessions.',
+        'Imperatively warm a route\'s CODE (its lazy components and lazy `validateSearch`) through the active router\'s `preloadComponents`. Code only: no loader, no guard, no request to the server but the JS chunks, and nothing injected into `document.head`. No-op on the server and with no active router; a repeat is a component-cache hit.',
       example: `import { prefetchRoute } from '@pyreon/zero/link'
 
 // On user hovering a card, prefetch the linked route's chunk

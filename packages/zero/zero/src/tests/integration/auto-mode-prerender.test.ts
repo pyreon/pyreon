@@ -122,7 +122,14 @@ afterAll(async () => {
 
 describe('hybrid prerender follows the resolved per-route mode', () => {
   it("mode 'auto': inferred-ssg routes prerender, inferred-ssr routes do not, routeRules beat inference", async () => {
-    await buildFixture({ mode: 'auto', routeRules: { '/ruled': { renderMode: 'ssg' } } })
+    await buildFixture({ mode: 'auto', routeRules: { '/ruled': { renderMode: 'ssg' } }, ssg: { speculationRules: 'prefetch' } })
+
+    // `ssg.speculationRules` lists the page's links to PRERENDERED pages only:
+    // `/posts` is server-rendered, so speculating it would make the server
+    // run its loader for a page nobody opened.
+    expect(prerendered('/')).toContain(
+      '<script type="speculationrules">{"prefetch":[{"source":"list","urls":["/blog/hello","/ruled"],"eagerness":"moderate"}]}</script>',
+    )
 
     // A loader exists, so the app pipeline is the server one.
     expect(existsSync(join(DIST, 'server', 'entry-server.js'))).toBe(true)

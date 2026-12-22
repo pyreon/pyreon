@@ -126,7 +126,7 @@ export default function PostPage() { /* component body */ }
 | [`Link`](#link-component) | component | Default navigation link built on an `<a>` tag. |
 | [`useLink`](#uselink-hook) | hook | Composable that returns all link behavior —… |
 | [`createLink`](#createlink-function) | function | HOC that wraps any component with link behavior. |
-| [`prefetchRoute`](#prefetchroute-function) | function | Imperatively prefetch a route's JS chunk by injecting `<link rel="prefetch">` + `<link rel="modulepreload">` into… |
+| [`prefetchRoute`](#prefetchroute-function) | function | Imperatively warm a route's CODE (its lazy components and lazy `validateSearch`) through the active router's… |
 | [`Icon`](#icon-component) | component | Renders a FULL loaded SVG — it does NOT synthesize its own `<svg>` around hand-authored `<path>` children. |
 | [`createIcon`](#createicon-function) | function | Builds a reusable icon component from a LOADED svg — a raw `<svg>…</svg>` markup string (`?raw`) OR an imported SVG… |
 | [`iconsPlugin`](#iconsplugin-function) | function | Vite plugin (from `@pyreon/zero/server`): point it at a folder of `*.svg` files and it writes a strictly-typed generated… |
@@ -1371,7 +1371,7 @@ const ButtonLink = createLink((props) => (
 function prefetchRoute(href: string): void
 ```
 
-Imperatively prefetch a route's JS chunk by injecting `<link rel="prefetch">` + `<link rel="modulepreload">` into `document.head`. Deduplicates — calling twice with the same `href` is a no-op. Backed by an LRU cache (MAX 200 entries) that evicts oldest entries AND removes their DOM nodes to prevent head-bloat across long SPA sessions.
+Imperatively warm a route's CODE (its lazy components and lazy `validateSearch`) through the active router's `preloadComponents`. Code only: no loader, no guard, no request to the server but the JS chunks, and nothing injected into `document.head`. No-op on the server and with no active router; a repeat is a component-cache hit.
 
 **Example**
 
