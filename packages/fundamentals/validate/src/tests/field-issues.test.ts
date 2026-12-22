@@ -19,7 +19,7 @@ describe('validate × FieldIssue', () => {
     expect(thrown).toBeInstanceOf(ValidationError)
     const issues = fieldIssuesOf(thrown)!
     expect(issues).toHaveLength(1)
-    expect(issues[0]).toMatchObject({ path: 'title', code: 'too_small', key: 'validate.string.min', params: { min: 3 } })
+    expect(issues[0]).toMatchObject({ path: 'title', code: 'too_small', key: 'validate.string.too-short', params: { min: 3 } })
   })
 
   it('nested paths flatten the same way in the class message, formatErrorsByPath and toFieldIssues', () => {

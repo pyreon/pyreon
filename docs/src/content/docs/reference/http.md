@@ -531,6 +531,8 @@ await api.get('/users/1').json()
 
 ## Package-level notes
 
+> **A 4xx body `{ issues }` carries field issues:** A `ClientError` implements `@pyreon/validation`'s field-issue protocol (the global `Symbol.for('pyreon.fieldIssues')` key — the core imports nothing for it): when the decoded 4xx body is `{ issues: [...] }` (zero's action 422 is), `fieldIssuesOf(err)` from `@pyreon/validation` returns them as validated `FieldIssue`s (`path` / `message` / `code` / `key` / primitive `params`, nothing else). A 5xx `ServerError` carries none.
+
 > **Retry is OFF by default:** Deliberate. @pyreon/query already retries 3×, so a client-side default of 3 turns one logical query into NINE requests with nothing in devtools to explain it. Opt in with `use: [retry()]` and keep the total visible in one place.
 
 > **Schema objects need a resolver:** The core never imports a validation library. Pass `schema: standardSchema` from `@pyreon/http/schema` to enable `.json(mySchema)`. Without it, only plain `(raw) => T` parse functions work — which is what keeps the core at zero dependencies.

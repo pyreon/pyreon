@@ -410,7 +410,7 @@ const issue: StandardSchemaV1.Issue = { message: 'Required', path: ['email'] }`,
 
 const issues: FieldIssue[] = [
   { path: 'address.city', message: 'Required' },
-  { path: 'title', message: 'Too short', code: 'too_small', key: 'validate.string.min', params: { min: 3 } },
+  { path: 'title', message: 'Too short', code: 'too_small', key: 'validate.string.too-short', params: { min: 3 } },
 ]`,
       mistakes: [
         'Hand-flattening a Standard Schema path into one — build it with `toFieldIssues`, the one flattener',
