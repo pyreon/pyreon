@@ -2072,7 +2072,7 @@ async function routeExportsBehind(
 async function describeStarExport(file: string, specifier: string, own: RouteFileExports): Promise<string | undefined> {
   const behind = await routeExportsBehind(file, specifier)
   if (behind === undefined) {
-    return `a middleware, guard, loader or other route export of '${specifier}' has no effect. Name each one: export { middleware } from '${specifier}'`
+    return `If '${specifier}' exports a middleware, guard, loader or another route export, it has no effect here. Then name it, for example: export { middleware } from '${specifier}'`
   }
   const declared = declaredRouteExports(own)
   const names = behind.filter((name) => !declared.includes(name))
@@ -2096,7 +2096,7 @@ async function warnStarExports(routesDir: string, filePath: string, own: RouteFi
     _starExportWarnings.delete(file)
     return
   }
-  const text = `[Pyreon] Route file "${filePath}": zero reads route exports by name and does not follow \`export *\`, so:${lines.join('')}`
+  const text = `[Pyreon] Route file "${filePath}": zero reads route exports by name and does not follow \`export *\`:${lines.join('')}`
   if (_starExportWarnings.get(file) === text) return
   _starExportWarnings.set(file, text)
   // oxlint-disable-next-line no-console

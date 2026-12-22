@@ -7,3 +7,5 @@
 Declarations (`renderMode`, `routeRules`) still win. After prerendering, in every mode, the build prints one warning when it wrote pages that have middleware or a guard: on the page, on a layout, or app-wide in `src/entry-server.ts`. It names the pages, the files and what to change. Middleware runs per request, so it does not run for a prerendered page, and a guard runs once, during the build.
 
 A route file with `export * from '…'` now gets a warning with the line to write when a `middleware`, `guard`, `loader` or other route export is behind it: zero reads route exports by name.
+
+The build-time `_pyreon-revalidate.json` takes a path's `revalidate` from the page the router serves it with, also when two dynamic patterns match the path.

@@ -290,7 +290,7 @@ describe('`export *` in a route file', () => {
 
   it('names a module only Vite can find with what it may hide', async () => {
     const warnings = await warningsOf({ 'index.tsx': `${PAGE}export * from '~/auth'\n` })
-    expect(warnings).toEqual([expect.stringContaining("export { middleware } from '~/auth'")])
+    expect(warnings).toEqual([expect.stringMatching(/If '~\/auth' exports a middleware.*export { middleware } from '~\/auth'/)])
   })
 
   it('is fine for a module without route exports, or when the file names them itself', async () => {

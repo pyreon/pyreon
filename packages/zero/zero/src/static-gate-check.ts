@@ -42,7 +42,7 @@ export function findStaticGates(routes: readonly FileRoute[], written: WrittenPa
   const layoutsAbove = createLayoutChain(routes)
   const gates = new Map<string, StaticGate>()
   const add = (path: string, isShell: boolean): void => {
-    const page = pageOf(path !== '/' && path.endsWith('/') ? path.slice(0, -1) : path)
+    const page = pageOf(path)
     if (!page) return
     // One line per file: its locales and enumerated paths have the same layouts.
     const key = `${page.filePath}\0${isShell}`

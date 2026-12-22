@@ -1256,8 +1256,8 @@ function manifestRevalidate(literal: string | undefined): number | false | null 
 
 /**
  * The build-time ISR manifest: for every written path, the literal `revalidate`
- * of the page that serves it (`createPageFinder`: the most specific one, so a
- * static page without the export does not get the value of a catch-all beside
+ * of the page that serves it (`createPageFinder`: the router's answer, so an
+ * index page without the export does not get the value of a catch-all beside
  * it). `{}` when no page has one; the caller then writes no manifest.
  *
  * Exposed via `_internal.buildRevalidateManifest` for unit tests.
