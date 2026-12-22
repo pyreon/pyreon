@@ -1299,8 +1299,16 @@ export function _createISRHandler(
 
   isrHandler.revalidateNow = async (key: string) => {
     const { dropped, failed } = await purge(new Set([key]))
-    // A page of an earlier purge that fails again stays remembered. That purge
-    // told its caller; this caller asked for one page.
+    // This caller asked for one page. A page an earlier purge left behind stays
+    // remembered when it fails again, and only the log says so.
+    const others = [...failed].filter(([other]) => other !== key)
+    if (others.length > 0) {
+      // oxlint-disable-next-line no-console
+      console.error(
+        `[Pyreon ISR] The store still cannot delete ${others.length} page(s) of earlier purges; the next purge tries again. First error:`,
+        others[0]?.[1],
+      )
+    }
     if (failed.has(key)) throw failed.get(key)
 
     // `true` only when the entry existed AND the store could delete it.

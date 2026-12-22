@@ -456,9 +456,14 @@ describe('a store that fails', () => {
     await expect(page.handler.revalidateTag('posts')).rejects.toThrow('locked')
     expect([...entries.keys()]).toEqual(['/locked'])
 
+    // The log says that the locked page is still there, not the caller's result.
     entries.set('/first', page0)
+    expect(vi.mocked(console.error)).not.toHaveBeenCalled()
     expect(await page.handler.revalidateNow('/first')).toEqual({ dropped: true })
+    const logged = [[expect.stringContaining('cannot delete 1 page(s) of earlier purges'), new Error('locked')]]
+    expect(vi.mocked(console.error).mock.calls).toEqual(logged)
     await expect(page.handler.revalidateNow('/locked')).rejects.toThrow('locked')
+    expect(vi.mocked(console.error).mock.calls).toEqual(logged)
     // No page of the tag is left, but the locked one may have had it.
     withTag = []
     await expect(page.handler.revalidateTag('posts')).rejects.toThrow('locked')
