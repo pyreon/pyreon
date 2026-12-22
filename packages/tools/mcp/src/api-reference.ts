@@ -5616,16 +5616,16 @@ const issues: FieldIssue[] = [
 
   'validation/toFieldIssues': {
     signature: '(issues: ReadonlyArray<StandardSchemaV1.Issue>) => FieldIssue[]',
-    example: `import { toFieldIssues } from '@pyreon/validation'
+    example: `import { toFieldIssues } from '@pyreon/validation/issues'
 
 const result = await schema['~standard'].validate(input)
 if (result.issues) return { issues: toFieldIssues(result.issues) }`,
-    notes: `The ONE flattener from Standard Schema issues (zod, valibot, arktype, \`@pyreon/validate\`, …) to \`FieldIssue\`s: paths through \`flattenIssuePath\`, \`code\` / \`key\` kept when they are strings, \`params\` kept with primitive values only. Order is preserved and nothing is merged; entries that are not issues (no string \`message\`, an unreadable path) are dropped. zero's \`defineAction(schema, handler)\` builds its 422 \`issues\` with it. The \`zodSchema\` / \`valibotSchema\` / \`arktypeSchema\` adapters use a leaner mapping (path through \`flattenIssuePath\`, message, string \`code\`) so an adapter import stays small. See also: FieldIssue, fieldIssuesOf, flattenIssuePath.`,
+    notes: `From the \`@pyreon/validation/issues\` subpath (not in the main entry, so an adapter-only app pays nothing for it). The ONE flattener from Standard Schema issues (zod, valibot, arktype, \`@pyreon/validate\`, …) to \`FieldIssue\`s: paths through \`flattenIssuePath\`, \`code\` / \`key\` kept when they are strings, \`params\` kept with primitive values only. Order is preserved and nothing is merged; entries that are not issues (no string \`message\`, an unreadable path) are dropped. zero's \`defineAction(schema, handler)\` builds its 422 \`issues\` with it. The \`zodSchema\` / \`valibotSchema\` / \`arktypeSchema\` adapters use a leaner mapping (path through \`flattenIssuePath\`, message, string \`code\`) so an adapter import stays small. See also: FieldIssue, fieldIssuesOf, flattenIssuePath.`,
   },
 
   'validation/fieldIssuesOf': {
     signature: '(value: unknown) => FieldIssue[] | undefined',
-    example: `import { fieldIssuesOf } from '@pyreon/validation'
+    example: `import { fieldIssuesOf } from '@pyreon/validation/issues'
 
 try {
   await api.posts.create(values)
@@ -5634,8 +5634,8 @@ try {
   if (!issues) throw err
   showOnFields(issues)
 }`,
-    notes: `The field issues a value carries, or \`undefined\` when it carries none. Structural, so the carriers import nothing: a value implementing \`FIELD_ISSUES\` (\`@pyreon/http\`'s \`ClientError\`, whose 4xx body is \`{ issues }\`), else a value with an \`issues\` array (\`@pyreon/validate\`'s thrown \`ValidationError\`, a zod / valibot error, zero's \`ActionInputError\`, a plain \`{ issues }\` body). Every entry is validated like \`toFieldIssues\` — only \`path\` / \`message\` / \`code\` / \`key\` / primitive \`params\` are read, so an untrusted body carries nothing else into a form. See also: FieldIssue, FIELD_ISSUES, toFieldIssues.`,
-    mistakes: '- Expecting a 5xx `ServerError` to carry issues — only a 4xx `ClientError` implements the protocol',
+    notes: `From the \`@pyreon/validation/issues\` subpath (not in the main entry, so an adapter-only app pays nothing for it). The field issues a value carries, or \`undefined\` when it carries none. Structural, so the carriers import nothing: a value implementing \`FIELD_ISSUES\` (zero's \`ActionFailure\`), else a value with an \`issues\` array (\`@pyreon/validate\`'s thrown \`ValidationError\`, a zod / valibot error, zero's \`ActionInputError\`, a plain \`{ issues }\` body), else an HTTP client error with a 4xx \`status\` and a \`body\` with an \`issues\` array (\`@pyreon/http\`'s \`ClientError\` for a 422 \`{ issues }\`). Every entry is validated like \`toFieldIssues\` — only \`path\` / \`message\` / \`code\` / \`key\` / primitive \`params\` are read, so an untrusted body carries nothing else into a form. See also: FieldIssue, FIELD_ISSUES, toFieldIssues.`,
+    mistakes: `- Expecting a 5xx \`ServerError\` to carry issues — only a 4xx error's body is read`,
   },
 
   'validation/FIELD_ISSUES': {
@@ -5644,7 +5644,7 @@ try {
   constructor(readonly body: { issues?: unknown }) { super('[Pyreon] API error') }
   [Symbol.for('pyreon.fieldIssues')]() { return this.body.issues }
 }`,
-    notes: `The protocol key of a value that carries field issues without an \`issues\` property of its own. The value under it is a method returning the RAW candidate list; \`fieldIssuesOf\` validates it. A global \`Symbol.for\` key, so a package implements the protocol without importing \`@pyreon/validation\` — no runtime edge between fundamentals, no bytes for apps that do not use forms. \`@pyreon/http\`'s \`ClientError\` implements it. See also: fieldIssuesOf.`,
+    notes: `From the \`@pyreon/validation/issues\` subpath (not in the main entry, so an adapter-only app pays nothing for it). The protocol key of a value that carries field issues without an \`issues\` property of its own. The value under it is a method returning the RAW candidate list; \`fieldIssuesOf\` validates it. A global \`Symbol.for\` key, so a package implements the protocol without importing \`@pyreon/validation\` — no runtime edge between fundamentals, no bytes for apps that do not use forms. zero's \`ActionFailure\` implements it; \`@pyreon/http\`'s \`ClientError\` needs nothing, its 4xx body is read structurally. See also: fieldIssuesOf.`,
   },
   // <gen-docs:api-reference:end @pyreon/validation>
   // ═══════════════════════════════════════════════════════════════════════════
