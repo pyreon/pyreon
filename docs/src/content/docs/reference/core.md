@@ -146,6 +146,7 @@ const Card = () => {
 | [`useControllableState`](#usecontrollablestate-function) | function | The controlled/uncontrolled state pattern, as one primitive. |
 | [`lockScroll`](#lockscroll-function) | function | The ONE scroll lock every package shares. |
 | [`useColorMode`](#usecolormode-function) | function | The framework-wide light/dark mode, as an accessor — the ONE source every package reads, so `<PyreonUI>`, charts, flow… |
+| [`useLocaleSource`](#uselocalesource-function) | function | The framework-wide locale, the ONE source every package reads, so translations, formatted numbers and dates, calendars… |
 | [`splitProps`](#splitprops-function) | function | Split a props object into two parts: the picked keys and the rest. |
 | [`mergeProps`](#mergeprops-function) | function | Merge multiple props objects with last-source-wins semantics. |
 | [`removeUndefinedProps`](#removeundefinedprops-function) | function | Copy a props object, dropping keys whose DATA value is exactly `undefined` while preserving every getter-shaped… |
@@ -827,6 +828,40 @@ const Badge = () => {
 - Calling it outside component setup — it reads context, so outside a component it returns the system mode, not a provider's
 
 **See also:** `createReactiveContext` · `provide`
+
+---
+
+### `useLocaleSource` `function`
+
+```ts
+useLocaleSource(): LocaleSource | undefined  // + provideLocaleSource(source)
+```
+
+The framework-wide locale, the ONE source every package reads, so translations, formatted numbers and dates, calendars and `<html lang dir>` agree. A `LocaleSource` is a set of optional accessors: `locale`, `timeZone`, `dir`, `switchTo(tag)` and `translate(key, params)`. Whoever owns the locale provides it with `provideLocaleSource(source)` (`@pyreon/ambient`'s `provideLocale` / `provideTimeZone` do); readers treat every field as optional and keep their own default when it is absent, so each package still works alone and none depends on another. A nested provider merges over the outer one: `timeZone` is inherited; `dir`, `switchTo` and `translate` are inherited only when `locale` is, because they describe the outer locale. Owner-based on the client and request-scoped on a server. With no source, `@pyreon/ambient` reads the page's `<html lang>` before the browser language, so an unprovided client root (an island) agrees with the server that wrote the attribute. Web-only: native apps use the host locale.
+
+**Example**
+
+```tsx
+import { provideLocaleSource, useLocaleSource } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+
+const lang = signal('de')
+// in the component that owns the locale
+provideLocaleSource({ locale: lang, switchTo: (tag) => lang.set(tag) })
+
+// anywhere below
+const LocaleSwitch = () => {
+  const source = useLocaleSource()
+  return <button onClick={() => source?.switchTo?.('cs')}>Čeština</button>
+}
+```
+
+**Common mistakes**
+
+- Calling `useLocaleSource()` in an event handler — it reads context; capture it in the component setup and call its accessors later
+- Reading `navigator.language` for a value the server also renders — the server cannot see it, so hydration mismatches; read the provided source (`@pyreon/ambient`'s `locale()` falls back to the page's `<html lang>`)
+
+**See also:** `useColorMode` · `provide`
 
 ---
 

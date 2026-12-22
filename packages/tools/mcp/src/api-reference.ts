@@ -1094,6 +1094,25 @@ const Badge = () => {
 - Calling it outside component setup — it reads context, so outside a component it returns the system mode, not a provider's`,
   },
 
+  'core/useLocaleSource': {
+    signature: 'useLocaleSource(): LocaleSource | undefined  // + provideLocaleSource(source)',
+    example: `import { provideLocaleSource, useLocaleSource } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+
+const lang = signal('de')
+// in the component that owns the locale
+provideLocaleSource({ locale: lang, switchTo: (tag) => lang.set(tag) })
+
+// anywhere below
+const LocaleSwitch = () => {
+  const source = useLocaleSource()
+  return <button onClick={() => source?.switchTo?.('cs')}>Čeština</button>
+}`,
+    notes: `The framework-wide locale, the ONE source every package reads, so translations, formatted numbers and dates, calendars and \`<html lang dir>\` agree. A \`LocaleSource\` is a set of optional accessors: \`locale\`, \`timeZone\`, \`dir\`, \`switchTo(tag)\` and \`translate(key, params)\`. Whoever owns the locale provides it with \`provideLocaleSource(source)\` (\`@pyreon/ambient\`'s \`provideLocale\` / \`provideTimeZone\` do); readers treat every field as optional and keep their own default when it is absent, so each package still works alone and none depends on another. A nested provider merges over the outer one: \`timeZone\` is inherited; \`dir\`, \`switchTo\` and \`translate\` are inherited only when \`locale\` is, because they describe the outer locale. Owner-based on the client and request-scoped on a server. With no source, \`@pyreon/ambient\` reads the page's \`<html lang>\` before the browser language, so an unprovided client root (an island) agrees with the server that wrote the attribute. Web-only: native apps use the host locale. See also: useColorMode, provide.`,
+    mistakes: `- Calling \`useLocaleSource()\` in an event handler — it reads context; capture it in the component setup and call its accessors later
+- Reading \`navigator.language\` for a value the server also renders — the server cannot see it, so hydration mismatches; read the provided source (\`@pyreon/ambient\`'s \`locale()\` falls back to the page's \`<html lang>\`)`,
+  },
+
   'core/splitProps': {
     signature: 'splitProps<T, K extends keyof T>(props: T, keys: K[]): [Pick<T, K>, Omit<T, K>]',
     example: `const Button = (props: { class?: string; onClick: () => void; children: VNodeChild }) => {
@@ -11916,21 +11935,21 @@ effect(() => { void throttled() })
     signature: '() => string',
     example: `setLocale('cs-cz')
 locale()                                      // => 'cs-CZ'`,
-    notes: '[EXPERIMENTAL] The active locale as a reactive read: the nearest `provideLocale`, then the app default from `setLocale`, then `navigator.language` on the client or the runtime default on the server. Read it inside an effect, a computed or a JSX accessor and it re-runs when the locale changes. See also: setLocale, provideLocale. Added in v0.53.0.',
+    notes: `[EXPERIMENTAL] The active locale as a reactive read: the nearest locale source (\`provideLocaleSource\` in \`@pyreon/core\`: \`provideLocale\` here, an \`<I18nProvider>\` or zero's i18n routing), then the app default from \`setLocale\`, then the page's \`<html lang>\` on the client (\`documentLocale()\`), then \`navigator.language\` on the client or the runtime default on the server. Read it inside an effect, a computed or a JSX accessor and it re-runs when the locale changes. With no provider, a static \`<html lang>\` keeps the server and the hydrating client on one locale. See also: setLocale, provideLocale. Added in v0.53.0.`,
   },
 
   'ambient/setLocale': {
     signature: '(tag: string) => void',
     example: `setLocale('de')
 locale()                                      // => 'de'`,
-    notes: '[EXPERIMENTAL] Set the app-level default locale (client). A malformed tag throws a `[Pyreon]` error. On a server it is a no-op with a development warning, because one process serves many requests: use `provideLocale` there. Added in v0.53.0.',
+    notes: `[EXPERIMENTAL] Set the app-level default locale (client). A malformed tag throws a \`[Pyreon]\` error. On a server it is a no-op with a development warning, because one process serves many requests: use \`provideLocale\` there. A provided locale source wins over it: under an \`<I18nProvider>\` or zero's i18n routing, switch with \`useLocaleSource()?.switchTo?.(tag)\` from \`@pyreon/core\`. Added in v0.53.0.`,
   },
 
   'ambient/provideLocale': {
     signature: '(tag: string | (() => string)) => void',
     example: `// in a root component
 provideLocale(() => 'cs')`,
-    notes: `[EXPERIMENTAL] Scope a subtree to a locale: a tag, or an accessor (\`() => i18n.locale()\`) that is tracked. Call it in a component's setup. Owner-based on the client and request-scoped on a server, so two requests never see each other's locale. Added in v0.53.0.`,
+    notes: `[EXPERIMENTAL] Scope a subtree to a locale: a tag, or an accessor that is tracked. Call it in a component's setup. It provides a locale source (\`provideLocaleSource\` in \`@pyreon/core\`) holding the locale only: the outer time zone is kept; the outer direction, switcher and messages are not. Owner-based on the client and request-scoped on a server, so two requests never see each other's locale. Added in v0.53.0.`,
     mistakes: '- Calling it outside a component: it then applies to the whole page for good (a development warning says so). Use `setLocale` for the app default',
   },
 
@@ -11938,7 +11957,7 @@ provideLocale(() => 'cs')`,
     signature: '() => string',
     example: `setTimeZone('Asia/Tokyo')
 timeZone()                                    // => 'Asia/Tokyo'`,
-    notes: `[EXPERIMENTAL] The active IANA time zone as a reactive read: the nearest \`provideTimeZone\`, then the app default from \`setTimeZone\`, then the runtime's zone. See also: setTimeZone, provideTimeZone. Added in v0.53.0.`,
+    notes: `[EXPERIMENTAL] The active IANA time zone as a reactive read: the nearest locale source's \`timeZone\` (\`provideTimeZone\` provides one), then the app default from \`setTimeZone\`, then the runtime's zone. See also: setTimeZone, provideTimeZone. Added in v0.53.0.`,
   },
 
   'ambient/setTimeZone': {
