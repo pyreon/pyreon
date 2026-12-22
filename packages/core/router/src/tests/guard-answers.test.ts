@@ -235,8 +235,8 @@ describe('leaving a page is no access decision', () => {
   })
 
   it('onBeforeRouteUpdate is no leave guard: an unknown answer cancels, under the name of the guard', async () => {
-    const keepDraft = answer(null)
-    Object.defineProperty(keepDraft, 'name', { value: 'keepDraft' })
+    // Registered before the first navigation, so it is asked about `/form/1` too.
+    const keepDraft: NavigationGuard = (to, from) => (to.path === '/form/2' ? answer(null)(to, from) : true)
     const t = await page('/form/1', () => onBeforeRouteUpdate(keepDraft))
     expect(await t.router.push('/form/2')).toBe('cancelled')
     expect(printed()).toEqual([expect.stringContaining('[Pyreon Router] keepDraft (/form/:id) returned null, so the navigation was cancelled')])
