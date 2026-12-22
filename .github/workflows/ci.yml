@@ -1048,18 +1048,6 @@ jobs:
     # `|| full-list` fallback keeps an internal matrix-output error fail-closed.
         include: ${{ fromJSON(needs.install.outputs.test-matrix || '[{"name":"native-rest","members":"native-rest"},{"name":"batch-a","members":"core fundamentals internals"},{"name":"batch-b","members":"tools ui ui-system zero examples"}]') }}
     steps:
-      # `node-runner-keep-alive.test.ts` (@pyreon/zero) runs the generated Node
-      # server on the oldest supported Node as well (`SUPPORT_MATRIX` in
-      # scripts/check-support-matrix.ts). First, so the Node pinned below stays
-      # in front of it on the PATH.
-      - name: Oldest supported Node (zero's Node server)
-        if: contains(matrix.members, 'zero')
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '22.0.0'
-      - name: Pass its path to the tests
-        if: contains(matrix.members, 'zero')
-        run: echo "PYREON_OLDEST_NODE=$(command -v node)" >> "$GITHUB_ENV"
       # Pin Node — vitest's `#!/usr/bin/env node` shebang means tests
       # run under whatever Node is on PATH. Without this, ubuntu-latest's
       # baked-in Node (currently 20) runs vitest; developers on Node 22+

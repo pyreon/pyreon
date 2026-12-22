@@ -1872,6 +1872,10 @@ When `mode: 'ssr'` or `mode: 'isr'` is set, the build pipeline also produces a s
 
 After the bundle lands the configured adapter's `build({ kind: 'ssr', … })` is invoked so platform adapters (vercel/cloudflare/netlify) can wrap it into a deployable serverless function. The recursive SSR sub-build uses `PYREON_ZERO_SSR_INNER_BUILD` as its env-flag gate (distinct from SSG's `PYREON_ZERO_SSG_INNER_BUILD`) so the two modes can never collide.
 
+### An answer before the request body has arrived (Node)
+
+When the Node server answers while the request body is still arriving (a refusal, a `413`, a `202`), the client gets the answer at once. A body your handler still reads is left to it, however long that takes. One nobody has read for a second is received and dropped, so the next request on the connection is answered; a client that then goes on sending for 2 more seconds is cut off. Work that goes on after the answer should start reading the body before it answers.
+
 ### Edge runtimes and per-route `runtime`
 
 A route (page or API) can ask to run on an edge runtime:

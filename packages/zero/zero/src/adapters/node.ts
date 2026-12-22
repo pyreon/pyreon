@@ -159,9 +159,9 @@ ${REQUEST_RUNTIME}
 // (RFC 9112, section 9.6). A client that finishes keeps its connection; one
 // that does not is cut off.
 const DISCARD_MS = 2000
-// How often to look whether the body still has a reader: nothing reports that
-// one was released. Also how long a handler has after its answer to take one.
-const READER_CHECK_MS = 250
+// How long a handler has after its answer to start reading. Also how often to
+// look whether the body still has a reader: nothing reports a released one.
+const READER_CHECK_MS = 1000
 function __pyreonFinishBody(req, upload, body) {
   const socket = req.socket
   let timer
@@ -169,20 +169,23 @@ function __pyreonFinishBody(req, upload, body) {
   // On a connection that ends with this answer (\`Connection: close\`,
   // HTTP/1.0) only our side ends until the body is in. node has no option for
   // it: it always calls this method once the last answer is written.
-  socket.destroySoon = () => {
+  const endOurSide = () => {
     ended = true
     socket.end()
   }
+  socket.destroySoon = endOurSide
   const done = () => {
     clearTimeout(timer)
     req.off("close", done)
     socket.off("close", lost)
-    delete socket.destroySoon
+    // By now the next request on the connection can have put its own there.
+    if (socket.destroySoon === endOurSide) delete socket.destroySoon
     if (ended) socket.destroySoon()
   }
-  // node reports a client that leaves now to nobody: tell the reader.
+  // node reports a client that leaves now to nobody: tell the reader, unless
+  // the body is in and only waits to be read.
   const lost = () => {
-    upload.destroy(new Error("[Pyreon] Client disconnected before the request body was complete."))
+    if (!req.complete) upload.destroy(new Error("[Pyreon] Client disconnected before the request body was complete."))
     done()
   }
   const check = () => {
@@ -197,6 +200,7 @@ function __pyreonFinishBody(req, upload, body) {
   }
   req.on("close", done)
   socket.on("close", lost)
+  // A body given up (over its limit) is dropped at once.
   if (upload.destroyed) check()
   else timer = setTimeout(check, READER_CHECK_MS).unref()
 }

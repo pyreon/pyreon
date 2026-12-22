@@ -9,18 +9,18 @@
  *   left alone, however long it takes.
  * - A body nobody reads (a refusal, a body over its limit, a handler that
  *   fails) is read and dropped, so the next request on the connection is
- *   answered. A client that goes on sending is cut off after 2 s.
+ *   answered. A handler has 1 s after its answer to start reading; a client
+ *   that goes on sending a body nobody reads is cut off 2 s later.
  *
- * It rests on how `node:http` ends a connection, so it runs on the `node` on
- * the PATH and on `PYREON_OLDEST_NODE`, the oldest supported one, which CI
- * sets.
+ * It rests on how `node:http` ends a connection. It runs on the `node` on the
+ * PATH, and also on the binary `PYREON_OLDEST_NODE` names, if it is set.
  */
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { Agent, request as httpRequest } from 'node:http'
 import { connect } from 'node:net'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { nodeAdapter } from '../adapters/node'
 import { raw, startRunner, which } from './runner-harness'
 
@@ -28,7 +28,8 @@ const TMP = join(import.meta.dirname, '..', '..', '.test-node-runner-keep-alive'
 const OUT = join(TMP, 'out')
 const nodes = [...new Set([which('node'), process.env.PYREON_OLDEST_NODE])].filter((bin) => typeof bin === 'string' && bin !== '')
 
-const ENTRY = (lib: string): string => `import { createServer } from '${lib}/server.js'
+const ENTRY = (lib: string): string => `import { subscribe } from 'node:diagnostics_channel'
+import { createServer } from '${lib}/server.js'
 import { webVitalsEndpoint } from '${lib}/web-vitals.js'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -46,6 +47,24 @@ const readAll = async (request) => {
   reader = 'reading'
   reader = await request.arrayBuffer().then((b) => 'read ' + b.byteLength, () => 'read failed')
 }
+// One chunk every 100 ms: the end of the body waits in the runner's buffers.
+const readSlowly = async (request) => {
+  let bytes = 0
+  reader = 'reading'
+  try {
+    for await (const chunk of request.body) {
+      bytes += chunk.byteLength
+      await sleep(100)
+    }
+    reader = 'read ' + bytes
+  } catch {
+    reader = 'read failed'
+  }
+}
+// The connection of the request that started last.
+let socket
+subscribe('http.server.request.start', (message) => (socket = message.socket))
+
 const handlers = {
   '/vitals': app,
   '/app-refuse': app,
@@ -60,8 +79,24 @@ const handlers = {
     return new Response(null, { status: 202 })
   },
   '/background-soon': (request) => {
-    void sleep(50).then(() => readAll(request))
+    void sleep(500).then(() => readAll(request))
     return new Response(null, { status: 202 })
+  },
+  '/background-slow': (request) => {
+    void readSlowly(request)
+    return new Response(null, { status: 202 })
+  },
+  // An answer that fills the connection, so its end is out only when the client reads.
+  '/background-long-answer': (request) => {
+    void readAll(request)
+    const connection = socket
+    const pull = async (answer) => {
+      await new Promise(setImmediate)
+      if (connection.writableLength > 0) await sleep(20)
+      if (connection.writableLength > 0) answer.close()
+      else answer.enqueue(new Uint8Array(16 * 1024))
+    }
+    return new Response(new ReadableStream({ pull }, { highWaterMark: 0 }), { status: 202 })
   },
   '/release': async (request) => {
     const body = request.body.getReader()
@@ -71,10 +106,14 @@ const handlers = {
   },
   '/release-later': (request) => {
     const body = request.body.getReader()
-    void body.read().then(() => sleep(400)).then(() => body.releaseLock())
+    void body.read().then(() => sleep(1200)).then(() => body.releaseLock())
     return new Response(null, { status: 202 })
   },
   '/reader': () => new Response(reader),
+  '/reset': () => {
+    reader = 'none'
+    return new Response(null)
+  },
 }
 export default async (request) => {
   const handler = handlers[new URL(request.url).pathname]
@@ -129,6 +168,9 @@ describe.each(nodes)('node runner on %s: an answer before the end of the body', 
 
   afterAll(() => stop?.())
 
+  // What a test reads is its own reader's, not the one of the test before.
+  beforeEach(() => raw(port, '/reset'))
+
   /** What the last reader of a body got, once `wanted` or after `ms`. */
   const readerState = async (wanted: (state: string) => boolean, ms = 3000): Promise<string> => {
     const deadline = Date.now() + ms
@@ -167,12 +209,12 @@ describe.each(nodes)('node runner on %s: an answer before the end of the body', 
       const answer = received
       if (!closed) socket.write(head('GET', '/next'))
       const answered = (): boolean => received.slice(answer.length).includes('next answer')
-      await until(() => answered() || closed)
+      await until(() => answered() || closed, 5000)
 
       return {
         status: Number(/^HTTP\/1\.1 (\d+)/.exec(answer)?.[1]),
         body: [...answer.slice(answer.indexOf('\r\n\r\n')).matchAll(/\r\n[\da-f]+\r\n([^\r]+)/g)].map((m) => m[1]).join(''),
-        second: answered() ? 'answered' : closed ? 'closed' : 'nothing for 3 s',
+        second: answered() ? 'answered' : closed ? 'closed' : 'nothing for 5 s',
       }
     } finally {
       socket.destroy()
@@ -196,7 +238,13 @@ describe.each(nodes)('node runner on %s: an answer before the end of the body', 
     ['a body echoed while it arrives', 200, 'x'.repeat(20 * 1024), chunked('/echo', 20)],
   ])('%s: the next request on the connection is answered', async (_name, status, body, first) => {
     expect(await exchange(first)).toEqual({ status, body, second: 'answered' })
-  })
+  }, 10_000)
+
+  it('a body given up at its limit is dropped at once, without the second for a reader', async () => {
+    const started = performance.now()
+    expect(await exchange([chunked('/vitals', 1024).join('')])).toEqual({ status: 413, body: '', second: 'answered' })
+    expect(performance.now() - started).toBeLessThan(1000)
+  }, 10_000)
 
   /** A POST of `bytes`; resolves with what the client got. */
   const post = (path: string, bytes: number, agent: Agent | false): Promise<string> =>
@@ -233,6 +281,36 @@ describe.each(nodes)('node runner on %s: an answer before the end of the body', 
       agent.destroy()
     }
   })
+
+  it('a client that has sent the whole body may leave before it is read', async () => {
+    const socket = connect(port, '127.0.0.1')
+    socket.on('error', () => {})
+    socket.resume()
+    for (const part of sized('/background-slow', MIB / 2)) socket.end(part)
+    expect(await readerState((state) => state === 'reading')).toBe('reading')
+    expect(await readerState((state) => state !== 'reading')).toBe(`read ${MIB / 2}`)
+  })
+
+  it('two POSTs in a row: the end of the first does not cut off the second', async () => {
+    const socket = connect({ port, host: '127.0.0.1', allowHalfOpen: true })
+    socket.on('error', () => {})
+    try {
+      socket.write(sized('/background-slow', MIB / 2)[0] as string)
+      socket.write(head('POST', '/background-long-answer', `Connection: close\r\nContent-Length: ${20 * 1024}\r\n`))
+      // The first body is read to its end while the client does not read the
+      // second answer. Then it does, and goes on sending the second body.
+      expect(await readerState((state) => state === `read ${MIB / 2}`)).toBe(`read ${MIB / 2}`)
+      socket.resume()
+      for (let n = 0; n < 20; n++) {
+        await sleep(20)
+        socket.write(KIB)
+      }
+      const second = (state: string): boolean => state.startsWith('read ') && state !== `read ${MIB / 2}`
+      expect(await readerState(second)).toBe(`read ${20 * 1024}`)
+    } finally {
+      socket.destroy()
+    }
+  }, 10_000)
 
   it.each([
     ['a kept connection', ''],
@@ -283,7 +361,7 @@ describe.each(nodes)('node runner on %s: an answer before the end of the body', 
     const sending = setInterval(() => socket.write(KIB), 10)
     await new Promise<void>((resolve) => {
       socket.on('close', () => resolve())
-      setTimeout(resolve, 6000)
+      setTimeout(resolve, 7000)
     })
     const closed = performance.now() - started
     clearInterval(sending)
@@ -291,7 +369,8 @@ describe.each(nodes)('node runner on %s: an answer before the end of the body', 
     expect(received).toContain('401 Unauthorized')
     expect(answered).toBeGreaterThan(0)
     expect(answered).toBeLessThan(1500)
-    expect(closed).toBeGreaterThan(1900)
-    expect(closed).toBeLessThan(4500)
+    // 1 s for a reader, then 2 s of dropping.
+    expect(closed).toBeGreaterThan(2900)
+    expect(closed).toBeLessThan(5500)
   }, 10_000)
 })

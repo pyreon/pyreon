@@ -403,7 +403,7 @@ import { createFetchTransport, createHttp } from '@pyreon/http'
 const api = createHttp({
   baseUrl: '/api',
   use: [forwardHeaders(['x-api-key'])],
-  // A redirect is now an `HttpError` with status 302.
+  // A redirect is now an `HttpError`: status 302 on the server, 0 in a browser.
   transport: createFetchTransport((url, init) => fetch(url, { ...init, redirect: 'manual' })),
 })
 ```
