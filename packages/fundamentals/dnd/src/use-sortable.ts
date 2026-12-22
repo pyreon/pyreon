@@ -1,11 +1,7 @@
 import { combine } from '@atlaskit/pragmatic-drag-and-drop/utils/combine'
 import { draggable, dropTargetForElements } from '@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter'
 import { autoScrollForElements } from '@atlaskit/pragmatic-drag-and-drop-auto-scroll/element'
-import {
-  attachClosestEdge,
-  type Edge,
-  extractClosestEdge,
-} from '@atlaskit/pragmatic-drag-and-drop-hitbox/closest-edge'
+import { attachClosestEdge, extractClosestEdge } from './closest-edge'
 import { announce } from '@pyreon/a11y'
 import { batch, createSelector, effect, isServer, onCleanup, signal } from '@pyreon/reactivity'
 import type { DropEdge, SortableMessages, UseSortableOptions, UseSortableResult } from './types'
@@ -601,7 +597,7 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
       el.setAttribute('aria-describedby', instructionsId)
     }
 
-    const allowedEdges: Edge[] = axis === 'vertical' ? ['top', 'bottom'] : ['left', 'right']
+    const allowedEdges: DropEdge[] = axis === 'vertical' ? ['top', 'bottom'] : ['left', 'right']
     const handle = itemHandles.get(key)
 
     const cleanup = combine(
@@ -662,11 +658,11 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
           // shape as every other multi-signal write in this hook).
           batch(() => {
             overId.set(key)
-            overEdge.set(extractClosestEdge(self.data) as DropEdge | null)
+            overEdge.set(extractClosestEdge(self.data))
           })
         },
         onDrag: ({ self }) => {
-          overEdge.set(extractClosestEdge(self.data) as DropEdge | null)
+          overEdge.set(extractClosestEdge(self.data))
         },
         onDragLeave: () => {
           if (overId.peek() === key) {
@@ -686,7 +682,7 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
             return
           }
           const item = source.data[SORT_PAYLOAD] as T
-          const edge = extractClosestEdge(self.data) as DropEdge | null
+          const edge = extractClosestEdge(self.data)
           const currentItems = options.items()
           const targetIndex = currentItems.findIndex((i) => options.by(i) === key)
           /* v8 ignore next — defensive findIndex guard */

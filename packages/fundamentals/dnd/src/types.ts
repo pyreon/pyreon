@@ -117,8 +117,8 @@ export interface UseDroppableOptions<
    */
   onDrop?: (sourceData: TSource, location: DropLocation) => void
   /**
-   * Opt into closest-edge detection (pdnd hitbox `attachClosestEdge` /
-   * `extractClosestEdge`). Pass the edges you care about (e.g.
+   * Opt into closest-edge detection: the allowed edge nearest the pointer,
+   * measured on each edge's own axis, the first listed winning a tie. Pass the edges you care about (e.g.
    * `['top', 'bottom']` for a vertical list) and read the live edge from
    * the result's `overEdge` signal accessor while a drag hovers this
    * target.

@@ -35,10 +35,10 @@ yarn add @pyreon/dnd
 
 `@pyreon/dnd` declares `@pyreon/core` and `@pyreon/reactivity` as **peer dependencies** — install them alongside (they're already present in any Pyreon app).
 
-The `@atlaskit/pragmatic-drag-and-drop` engine (and its `-auto-scroll` and `-hitbox` companion packages) are regular **dependencies** of `@pyreon/dnd`, so your package manager installs them automatically. You never import them directly — you only touch the Pyreon hooks.
+The `@atlaskit/pragmatic-drag-and-drop` engine (and its `-auto-scroll` companion package) are regular **dependencies** of `@pyreon/dnd`, so your package manager installs them automatically. You never import them directly — you only touch the Pyreon hooks.
 
 :::note
-The three `@atlaskit/*` packages are runtime dependencies, not bundled into `@pyreon/dnd`'s output, so they tree-shake at your app's bundler the same way the hooks themselves do. Importing only `useDraggable` pulls in only the element adapter; `useFileDrop` pulls in only the external/file adapter; `useSortable` pulls in the auto-scroll + hitbox packages on top of the element adapter.
+The two `@atlaskit/*` packages are runtime dependencies, not bundled into `@pyreon/dnd`'s output, so they tree-shake at your app's bundler the same way the hooks themselves do. Importing only `useDraggable` pulls in only the element adapter; `useFileDrop` pulls in only the external/file adapter; `useSortable` pulls in the auto-scroll package on top of the element adapter. Closest-edge detection (`edges`) is @pyreon/dnd's own code, with no extra package.
 :::
 
 <Example file="./examples/dnd/drag-to-reorder-usesortable-distilled" title="Drag-to-reorder — useSortable distilled" />
