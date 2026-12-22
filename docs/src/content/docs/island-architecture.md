@@ -282,6 +282,7 @@ Island props are JSON-serialized into the `<pyreon-island data-props="…">` att
 | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | Strings, finite numbers, booleans, `null`, arrays, plain objects | Yes — JSON-native, byte-identical.                                                                              |
 | `Date`, `Map`, `Set`, `RegExp`, `BigInt`                  | Yes — tagged with an internal `__pyreon_t` marker on the wire; the client decoder restores the real type, not an ISO string or empty object. |
+| Elements and fragments in a prop other than `children`, built with `h()` | Yes for an `island()`, without their functions (event handlers, accessors). A component becomes `null` with a dev-mode error, and so does any JSX in the props of a `serverIsland()`: those travel in a URL and carry data only. |
 | Functions, symbols, `undefined`                           | Dropped silently on plain objects (mirrors `JSON.stringify`); replaced with `null` in arrays / `Map` values / `Set` items. |
 | `children`                                                | Dropped (with a dev-mode warning — it's the most common surprise).                                                     |
 | Instances of custom classes                               | Fail loud — a dev-mode error naming the prop path + constructor; props fall back to `{}`.                              |

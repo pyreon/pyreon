@@ -25,6 +25,8 @@ import {
   _childText,
   _isStructuralChild,
   _isVNodeLike,
+  NATIVE_MARK,
+  VNODE_MARK,
   _devMarkOwnerAlias,
   _runHooked,
   _takeHooks,
@@ -208,8 +210,12 @@ export function mountChild(
     return () => detachNode(tn)
   }
 
+  // One read of the mark tells the three kinds of object apart: a NativeItem, a
+  // VNode, and everything else, which is TEXT (see `vnode-mark.ts` in core).
+  const mark = (child as VNode | NativeItem).$$pyreon
+
   // NativeItem — pre-built DOM element from _tpl() or createTemplate().
-  if ((child as unknown as NativeItem).__isNative) {
+  if (mark === NATIVE_MARK) {
     const native = child as unknown as NativeItem
     // Read ONCE, before any cleanup: a re-mountable item whose bindings an
     // earlier unmount disposed rebuilds itself on this read, and a read after
@@ -228,6 +234,10 @@ export function mountChild(
       detachNode(el)
     }
   }
+
+  // A `Date`, a plain object: its text, by the shared child-text rule, as SSR
+  // and the compiled path render it.
+  if (mark !== VNODE_MARK) return mountChild(_childText(child), parent, anchor)
 
   // VNode — element, component, fragment, For, Portal
   const vnode = child as VNode
@@ -316,13 +326,23 @@ export function mountChild(
     return mountComponent(vnode as VNode & { type: ComponentFn }, parent, anchor)
   }
 
-  // One `typeof` per element mount; the helper is off the element path.
-  if (typeof vnode.type !== 'string') {
-    const untyped = mountUntypedChild(vnode, parent, anchor)
-    if (untyped !== null) return untyped
+  // A VNode whose type is not mountable warns in dev and renders nothing; in
+  // production it falls through to `mountElement`.
+  if (process.env.NODE_ENV !== 'production' && typeof vnode.type !== 'string') {
+    console.warn(invalidTypeMessage(vnode.type))
+
+    return noop
   }
 
   return mountElement(vnode, parent, anchor)
+}
+
+function invalidTypeMessage(type: unknown): string {
+  return (
+    `[Pyreon] Invalid VNode type: expected a string tag or component function, ` +
+    `received ${typeof type} (${String(type)}). ` +
+    `This usually means you passed an object or class instead of a component function.`
+  )
 }
 
 // ─── Element ─────────────────────────────────────────────────────────────────
@@ -436,36 +456,6 @@ function nsUriOf(ns: number, tag: string): string | null {
   if (tag === 'svg') return SVG_NS
   if (ns === NS_MATHML || tag === 'math') return MATHML_NS
 
-
-  return null
-}
-
-/**
- * A child object whose `type` is not a tag string (and not a component).
- * Not a VNode at all (a `Date`, a plain object): TEXT, by the shared child-text
- * rule (`_childText` in @pyreon/core), as SSR and the compiled path render it;
- * this used to render nothing in dev and an `<undefined>` element in
- * production. A VNode with an invalid type warns in dev and renders nothing;
- * in production it returns `null` and falls through to `mountElement`, as
- * before.
- */
-function mountUntypedChild(vnode: VNode, parent: Node, anchor: Node | null): Cleanup | null {
-  if (!_isVNodeLike(vnode)) {
-    const tn = document.createTextNode(_childText(vnode))
-    parent.insertBefore(tn, anchor)
-    if (_elementDepth > 0) return noop
-
-    return () => detachNode(tn)
-  }
-  if (process.env.NODE_ENV !== 'production') {
-    console.warn(
-      `[Pyreon] Invalid VNode type: expected a string tag or component function, ` +
-        `received ${typeof vnode.type} (${String(vnode.type)}). ` +
-        `This usually means you passed an object or class instead of a component function.`,
-    )
-
-    return noop
-  }
 
   return null
 }
@@ -756,10 +746,9 @@ function mountComponent(
   if (process.env.NODE_ENV !== 'production') _devOwner!.late = true
 
   if (process.env.NODE_ENV !== 'production' && output != null && typeof output === 'object') {
-    if (!(output instanceof Promise) && !('type' in output) && !Array.isArray(output) && !(output as any).__isNative) {
-      // Objects without `type` that are NOT arrays (valid VNodeChild[] from
-      // Fragment returns), NOT NativeItems (from _tpl) and NOT Promises are
-      // invalid.
+    if (!(output instanceof Promise) && !Array.isArray(output) && !_isVNodeLike(output)) {
+      // An object that is not a VNode, a NativeItem (from `_tpl`), an array
+      // (from a fragment) or a Promise.
       console.warn(
         `[Pyreon] Component <${componentName}> returned an invalid value. Components must return a VNode, string, null, function, Promise, or array.`,
       )
@@ -1616,15 +1605,8 @@ function mountChildren(children: VNodeChild[], parent: Node, anchor: Node | null
 
 // ─── Keyed array detection ────────────────────────────────────────────────────
 
-/** Returns true if value is a non-empty array of VNodes that all carry keys. */
+/** Returns true if value is a non-empty array of VNodes / NativeItems that all carry keys. */
 function isKeyedArray(value: unknown): value is VNode[] {
   if (!Array.isArray(value) || value.length === 0) return false
-  return value.every(
-    (v) =>
-      v !== null &&
-      typeof v === 'object' &&
-      !Array.isArray(v) &&
-      (v as VNode).key !== null &&
-      (v as VNode).key !== undefined,
-  )
+  return value.every((v) => _isVNodeLike(v) && v.key != null)
 }

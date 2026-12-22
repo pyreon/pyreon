@@ -136,6 +136,7 @@ describe('flexRender — comprehensive', () => {
   it('returns null for plain object (non-VNode)', () => {
     expect(flexRender({} as unknown, {})).toBeNull()
     expect(flexRender({ foo: 'bar' } as unknown, {})).toBeNull()
+    expect(flexRender(JSON.parse('{"type":"b","props":{},"children":["x"],"key":null}'), {})).toBeNull()
   })
 
   it('returns null for array', () => {

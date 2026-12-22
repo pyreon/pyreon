@@ -62,13 +62,13 @@ import {
 } from '@pyreon/reactivity'
 import {
   _closeBatch,
+  _isPlainRecord,
   _openBatch,
   _resumeSoleSubscriber,
   _resumeSubscriber,
   _suspendSoleSubscriber,
   _suspendSubscriber,
 } from '@pyreon/reactivity/internal'
-import { isPlainObject } from './plain-object'
 
 // Singleton sentinel — fail-loud detection of duplicate @pyreon/store
 // instances in the same heap. See @pyreon/reactivity/singleton-sentinel for
@@ -440,7 +440,7 @@ const RESERVED_STORE_KEYS = new Set([
  * Returns a NEW object — never mutates inputs. Used by `deepPatch`.
  *
  * - Plain object × plain object → recurse
- * - Anything else (array, class instance, primitive, null, undefined) →
+ * - Anything else (array, class instance, JSX, primitive, null, undefined) →
  *   `source` value wins (replace semantics). Matches Vue 3 `reactive` /
  *   Lodash `_.merge` (without array-index merging) — the convention
  *   schema-store users expect for "deep-update this nested thing."
@@ -450,15 +450,15 @@ function deepMerge(target: unknown, source: unknown): unknown {
   // (the top-level call always passes two plain objects, and the recursion
   // below only descends when BOTH sides are plain).
   /* v8 ignore next */
-  if (!isPlainObject(target) || !isPlainObject(source)) return source
+  if (!_isPlainRecord(target) || !_isPlainRecord(source)) return source
   const out: Record<string, unknown> = { ...target }
   for (const key of Object.keys(source)) {
     // Keys come from DATA (`deepPatch(await res.json())`), so read the
     // target's OWN value only — `target['__proto__']` would return
-    // `Object.prototype`, which `isPlainObject` accepts.
+    // `Object.prototype`, which `_isPlainRecord` accepts.
     const current = Object.hasOwn(target, key) ? target[key] : undefined
     const next = source[key]
-    const value = isPlainObject(current) && isPlainObject(next) ? deepMerge(current, next) : next
+    const value = _isPlainRecord(current) && _isPlainRecord(next) ? deepMerge(current, next) : next
     if (key === '__proto__') {
       // `JSON.parse` makes `__proto__` an ordinary OWN key; `out[key] = value`
       // would run the accessor and turn `value` into `out`'s PROTOTYPE, so a

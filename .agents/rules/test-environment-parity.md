@@ -34,10 +34,10 @@ Exception — a code path that branches on the environment needs a test in each 
 
 ### Mock-vnode tests as the only coverage for a contract
 
-A hand-built vnode skips the real pipeline (for example, the rocketstyle attrs HOC that moves props). Keep the fast mock test if you like, but always add a real-`h()` test:
+A hand-built vnode skips the real pipeline (for example, the rocketstyle attrs HOC that moves props), and it is not a VNode at all: only JSX and `h()` create one, so the renderers show it as text and the `VNode` type rejects it. Build test VNodes with `h()` (`{ ...h('div', null), props: null }` for an unusual one):
 
 ```ts
-// Mock (not sufficient on its own)
+// Mock: a plain object, which is data
 const vnode = { type: 'div', props: { _documentProps: {...} }, children: [] }
 expect(extractDocumentTree(vnode).props).toEqual({...})
 

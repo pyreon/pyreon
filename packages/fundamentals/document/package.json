@@ -45,7 +45,7 @@
     "lint": "oxlint ."
   },
   "peerDependencies": {
-    "@pyreon/core": "workspace:^",
+    "@pyreon/core": "workspace:*",
     "@pyreon/reactivity": "workspace:^",
     "docx": "^9.7.1",
     "exceljs": "^4.4.0",

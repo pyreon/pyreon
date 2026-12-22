@@ -52,6 +52,7 @@ export {
   _setStoppedScopeAddHook,
   _swapPendingOwner,
 } from './scope'
+export { _isPlainRecord } from './mergeable'
 // `batch(fn)` as an open/close pair (see `_openBatch` in ./batch).
 export { _closeBatch, _openBatch } from './batch'
 export {

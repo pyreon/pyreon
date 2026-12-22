@@ -274,6 +274,9 @@ export function island<P extends Props = Props>(
  *   arrays / `Map` values / `Set` items (also matches `JSON.stringify`).
  *   A dev-mode warning fires when `children` is dropped — it's the most
  *   common surprise.
+ * - ✅ **JSX in another prop** (`icon={<b>!</b>}` built with `h()`): elements
+ *   and fragments, without their functions (handlers, accessors). A component
+ *   cannot be serialized: it becomes `null`, with a dev error.
  * - 🚨 **Fail-loud (was silently `{}`)**: instances of custom classes
  *   (anything whose prototype is not `Object.prototype` and isn't one
  *   of the tagged types above) emit a dev-mode error naming the offending
@@ -315,7 +318,7 @@ function serializeIslandProps(
   // The SSR renderer's renderProp() already applies escapeHtml() to attribute
   // values, so the JSON is safe to embed in HTML attributes without double-escaping.
   try {
-    const encoded = encodeIslandProps(clean, islandName)
+    const encoded = encodeIslandProps(clean, islandName, true)
     return JSON.stringify(encoded)
   } catch (err) {
     // Encoder threw on a class instance, depth overflow, or circular

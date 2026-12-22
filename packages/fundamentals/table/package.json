@@ -48,7 +48,7 @@
     "bench:table:wall": "NODE_ENV=production bun bench/table-bench.ts"
   },
   "peerDependencies": {
-    "@pyreon/core": "workspace:^",
+    "@pyreon/core": "workspace:*",
     "@pyreon/reactivity": "workspace:^",
     "@pyreon/native-compiler": "workspace:^"
   },

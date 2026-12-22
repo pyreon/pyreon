@@ -146,8 +146,14 @@ describe('VNode (h / JSX) document trees', () => {
     expect(isDocNode(Text({ children: 'x' }))).toBe(true)
   })
 
-  it('a VNode with null props (hand-built) is still resolved', async () => {
-    const vnode = { type: Page, props: null, children: [], key: null }
+  it('a parsed document tree is a DocNode, whatever its keys are', async () => {
+    const parsed = JSON.parse('{"type":"text","props":{},"children":["x"],"key":"a"}')
+    expect(isDocNode(parsed)).toBe(true)
+    expect((await render(Document({ children: parsed }), 'html')) as string).toContain('<p>x</p>')
+  })
+
+  it('a VNode with null props is still resolved', async () => {
+    const vnode = { ...h(Page, null), props: null }
     expect((await render(h(Document, null, vnode as never), 'json')) as string).toContain('"page"')
   })
 

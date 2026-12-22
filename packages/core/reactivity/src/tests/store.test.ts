@@ -278,6 +278,24 @@ describe('reconcile', () => {
     expect(state.items.length).toBe(2)
   })
 
+  test('replaces JSX as one value: no effect sees data inside a VNode', () => {
+    // What `h()` writes; this package sits below core, so the test spells it out.
+    const vnode = { type: 'b', props: { id: 'a' }, children: ['x'], key: null, $$pyreon: Symbol.for('pyreon.vnode') }
+    const data = JSON.parse('{"type":"i","props":{"id":"data"},"children":["y"],"key":null}')
+    const state = createStore({ icon: vnode, icons: [vnode] } as Record<string, any>)
+    const seen: string[] = []
+    effect(() => {
+      for (const v of [state.icon, state.icons[0]]) {
+        seen.push(`${'$$pyreon' in v ? 'VNode' : 'data'} ${v.type} ${v.props.id}`)
+      }
+    })
+    reconcile({ icon: data, icons: [data] }, state)
+    expect(new Set(seen)).toEqual(new Set(['VNode b a', 'data i data']))
+    expect(vnode.props).toEqual({ id: 'a' })
+    reconcile({ icon: vnode, icons: [vnode] }, state)
+    expect(new Set(seen)).toEqual(new Set(['VNode b a', 'data i data']))
+  })
+
   test('removes deleted keys', () => {
     const state = createStore({ a: 1, b: 2, c: 3 } as Record<string, number>)
     reconcile({ a: 1, b: 2 }, state)

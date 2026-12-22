@@ -1297,7 +1297,7 @@
         "rolldown": "^1.3.2",
       },
       "peerDependencies": {
-        "@pyreon/core": "workspace:^",
+        "@pyreon/core": "workspace:*",
         "@pyreon/native-compiler": "workspace:^",
         "@pyreon/reactivity": "workspace:^",
       },
@@ -1730,7 +1730,7 @@
         "pptxgenjs": "^4.0.1",
       },
       "peerDependencies": {
-        "@pyreon/core": "workspace:^",
+        "@pyreon/core": "workspace:*",
         "@pyreon/reactivity": "workspace:^",
         "docx": "^9.7.1",
         "exceljs": "^4.4.0",
@@ -2173,7 +2173,7 @@
       },
       "peerDependencies": {
         "@pyreon/native-compiler": "workspace:^",
-        "@pyreon/reactivity": "workspace:^",
+        "@pyreon/reactivity": "workspace:*",
       },
       "optionalPeers": [
         "@pyreon/native-compiler",
@@ -2298,7 +2298,7 @@
         "react-dom": "^19.3.1",
       },
       "peerDependencies": {
-        "@pyreon/core": "workspace:^",
+        "@pyreon/core": "workspace:*",
         "@pyreon/native-compiler": "workspace:^",
         "@pyreon/reactivity": "workspace:^",
       },
@@ -3145,7 +3145,7 @@
         "@vitus-labs/tools-rolldown": "^2.8.0",
       },
       "peerDependencies": {
-        "@pyreon/core": "workspace:^",
+        "@pyreon/core": "workspace:*",
       },
     },
     "packages/ui-system/coolgrid": {
@@ -3257,7 +3257,7 @@
         "motion": "^15.0.1",
       },
       "peerDependencies": {
-        "@pyreon/core": "workspace:^",
+        "@pyreon/core": "workspace:*",
         "@pyreon/native-compiler": "workspace:^",
         "@pyreon/reactivity": "workspace:^",
         "@pyreon/runtime-dom": "workspace:*",

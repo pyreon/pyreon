@@ -1,4 +1,5 @@
 import type { ComponentFn, Props, VNode, VNodeChild } from './types'
+import { VNODE_MARK } from './vnode-mark'
 
 /**
  * Marker for fragment nodes — renders children without a wrapper element.
@@ -50,12 +51,29 @@ export function h<P extends object>(
   ...children: VNodeChild[]
 ): VNode {
   const p = (props ?? EMPTY_PROPS) as Props
+  // The literal of `_createVNode`, written out: `h()` is the hot path, and a
+  // literal with the same keys in the same order has the same hidden class.
   return {
     type: type as string | ComponentFn | symbol,
     props: p,
     children: normalizeChildren(children),
     key: (p.key as string | number | null | undefined) ?? null,
+    $$pyreon: VNODE_MARK,
   }
+}
+
+/**
+ * A VNode from its parts, for framework code that has them already: `<For>` and
+ * `<Portal>` nodes, a clone of a child it was handed. Every VNode the framework
+ * makes comes from here or from `h()`, so all of them have one hidden class.
+ */
+export function _createVNode(
+  type: VNode['type'],
+  props: Props,
+  children: VNodeChild[],
+  key: VNode['key'],
+): VNode {
+  return { type, props, children, key, $$pyreon: VNODE_MARK }
 }
 
 function normalizeChildren(children: VNodeChild[]): VNodeChild[] {

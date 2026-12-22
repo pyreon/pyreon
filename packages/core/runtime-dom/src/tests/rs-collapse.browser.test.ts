@@ -206,7 +206,7 @@ describe('_rsCollapse (real browser)', () => {
     // The SSR→hydrate seam for the ELEMENT-CHILD shape. The P0 design
     // diverges the graphs: SSR keeps the real 5-layer mount; the CLIENT
     // graph collapses to `_rsCollapse`, which returns a `_tpl` NativeItem
-    // → under hydrateRoot it hits hydrate.ts's `__isNative` branch and
+    // → under hydrateRoot it hits hydrate.ts's NativeItem branch and
     // SWAPS the SSR subtree for the freshly-built collapsed node (same
     // final DOM, no mismatch). Not collapse-specific — inherited from
     // `_tpl` — but proven here for a BAKED CHILD SUBTREE specifically:
@@ -239,7 +239,7 @@ describe('_rsCollapse (real browser)', () => {
     } finally {
       console.error = origError
     }
-    // No hydration-mismatch reported — the __isNative swap is intentional.
+    // No hydration-mismatch reported — the NativeItem swap is intentional.
     expect(errors.filter((e) => /hydrat|mismatch/i.test(e))).toEqual([])
     const btn = query<HTMLElement>(app, 'button')
     // The swap happened: in-DOM node is the freshly-built collapsed clone.

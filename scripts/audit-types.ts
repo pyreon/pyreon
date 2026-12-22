@@ -63,7 +63,7 @@ const EXEMPT_FIELDS: Exemption[] = [
     field: 'requiresAuth',
     reason: 'user-side convention — read by user-defined NavigationGuards, not the router runtime',
   },
-  // `NativeItem.__isNative` is a brand marker read by `@pyreon/runtime-dom`
+  // `NativeItem.$$pyreon` is a brand marker read by `@pyreon/runtime-dom`
   // (mount.ts, nodes.ts, hydrate.ts, template.ts). The audit's heuristic
   // only scans within the defining package (`@pyreon/core`), so a
   // cross-package brand is structurally invisible to it. Dual-package
@@ -71,7 +71,7 @@ const EXEMPT_FIELDS: Exemption[] = [
   {
     package: '@pyreon/core',
     interface: 'NativeItem',
-    field: '__isNative',
+    field: '$$pyreon',
     reason: 'brand marker consumed cross-package by @pyreon/runtime-dom (mount/nodes/hydrate/template)',
   },
   // `LazyComponent.__pending` is the same shape: an OPTIONAL protocol member

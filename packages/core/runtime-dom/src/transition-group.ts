@@ -1,5 +1,6 @@
-import type { Props, VNode, VNodeChild } from '@pyreon/core'
+import type { VNode, VNodeChild } from '@pyreon/core'
 import { createRef, h, nativeCompat, onMount, onUnmount } from '@pyreon/core'
+import { _createVNode, _isVNode } from '@pyreon/core/internal'
 import { effect, runUntracked, signal } from '@pyreon/reactivity'
 import { mountOwned } from './mount'
 
@@ -251,9 +252,9 @@ function TransitionGroup<T = unknown>(props: TransitionGroupProps<T>): VNodeChil
       // Same shape as the mountFor / mountKeyedList fix in nodes.ts.
       const cleanup = runUntracked(() => {
         const rawVNode = render(item, i)
-        const vnode: VNode =
-          typeof rawVNode.type === 'string'
-            ? { ...rawVNode, props: { ...rawVNode.props, ref: itemRef } as Props }
+        const vnode =
+          _isVNode(rawVNode) && typeof rawVNode.type === 'string'
+            ? _createVNode(rawVNode.type, { ...rawVNode.props, ref: itemRef }, rawVNode.children, rawVNode.key)
             : rawVNode
         return mountOwned(vnode, container, null)
       })

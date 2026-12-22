@@ -1,28 +1,11 @@
-import type { Ref, VNode } from '@pyreon/core'
+import type { NativeItem, Ref, VNode } from '@pyreon/core'
 import { Fragment, h, onMount } from '@pyreon/core'
+import { _isVNode } from '@pyreon/core/internal'
 import { _declareRootDecoration } from '@pyreon/runtime-dom/internal'
 
 type RefLike<T> = ((node: T | null) => void) | Ref<T>
 
 // ─── Child shapes ───────────────────────────────────────────
-
-/**
- * A pre-built DOM item: what the compiler emits (`_tpl(...)`) for a static
- * child such as `<li>Install</li>`. It carries a real element, not props, so
- * it cannot be cloned with a new `ref` / `style` — see `cloneVNode`.
- */
-type NativeChildItem = { __isNative: true; readonly el: HTMLElement }
-
-export const isNativeItem = (value: unknown): value is NativeChildItem =>
-  value != null &&
-  typeof value === 'object' &&
-  (value as { __isNative?: unknown }).__isNative === true
-
-export const isVNodeLike = (value: unknown): value is VNode =>
-  value != null &&
-  typeof value === 'object' &&
-  'type' in (value as object) &&
-  'props' in (value as object)
 
 /**
  * Every child the per-item renderers (stagger, group) animate, flattened.
@@ -51,7 +34,7 @@ export const flattenChildren = (children: unknown): unknown[] => {
       return
     }
     if (child == null || typeof child !== 'object') return
-    if (isVNodeLike(child) && child.type === Fragment) {
+    if (_isVNode(child) && child.type === Fragment) {
       const fragmentChildren = (child.props as { children?: unknown } | null)?.children
       walk(child.children?.length ? child.children : fragmentChildren)
       return
@@ -70,7 +53,7 @@ export const flattenChildren = (children: unknown): unknown[] => {
  * so each mount decorates the element it actually inserted.
  */
 const NativeChild = (props: Record<string, unknown>): VNode => {
-  const item = props.item as NativeChildItem
+  const item = props.item as NativeItem
   onMount(() => {
     const el = item.el
     const cls = props.class
@@ -102,17 +85,19 @@ const setRef = (ref: RefLike<HTMLElement> | undefined, el: HTMLElement | null): 
 }
 
 /**
- * Wraps a compiled pre-built item so it can take the `ref` / `style` / `class`
- * a renderer needs: they are set on its element at mount, ADDED to the
- * element's own class and style. `cloneVNode` routes such items here.
+ * Wraps a compiled pre-built item (`_tpl(...)`, what a static child such as
+ * `<li>Install</li>` compiles to) so it can take the `ref` / `style` / `class`
+ * a renderer needs. It carries a real element, not props, so they are set on
+ * that element at mount, ADDED to its own class and style. `cloneVNode` routes
+ * such items here.
  */
-export const wrapNativeItem = (item: NativeChildItem, extra: Record<string, unknown>): VNode => {
+export const wrapNativeItem = (item: NativeItem, extra: Record<string, unknown>): VNode => {
   // The server added the same class/style to this element's root tag
   // (`withRootAttrs`), so hydration must adopt a root that carries them.
-  if (extra.class !== undefined || extra.style !== undefined) _declareRootDecoration(item as never)
+  if (extra.class !== undefined || extra.style !== undefined) _declareRootDecoration(item)
   return h(NativeChild, { ...extra, item })
 }
 
 /** The child's own `ref` / `style` / `class`, whatever its shape. */
 export const childProps = (child: unknown): Record<string, unknown> =>
-  isVNodeLike(child) ? child.props : {}
+  _isVNode(child) ? child.props : {}

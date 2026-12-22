@@ -13,6 +13,7 @@
  */
 
 import { shallowEqualProps as shallowEqual } from '@pyreon/core/compat'
+import { _isVNode } from '@pyreon/core/internal'
 
 export type { Props, VNode, VNodeChild } from '@pyreon/core'
 export { Fragment, createRef } from '@pyreon/core'
@@ -585,12 +586,7 @@ export const Children = {
       if (child == null || child === true || child === false) continue
       const mapped = fn(child, validIndex)
       // Assign key to mapped VNode children if they don't already have one
-      if (mapped && typeof mapped === 'object' && 'type' in mapped && 'props' in mapped) {
-        const vnode = mapped as unknown as VNode
-        if (vnode.key == null) {
-          vnode.key = `.${validIndex}`
-        }
-      }
+      if (_isVNode(mapped) && mapped.key == null) mapped.key = `.${validIndex}`
       result.push(mapped)
       validIndex++
     }
@@ -869,7 +865,7 @@ export function startTransition(fn: () => void): void {
  * React-compatible `isValidElement` — checks if a value is a VNode.
  */
 export function isValidElement(value: unknown): value is VNode {
-  return value != null && typeof value === 'object' && 'type' in value && 'props' in value
+  return _isVNode(value)
 }
 
 // ─── useDebugValue ──────────────────────────────────────────────────────────

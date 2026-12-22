@@ -1,3 +1,4 @@
+import { _isVNode, REACTIVE_PROP } from '@pyreon/core/internal'
 import type {
   ButtonProps,
   CodeProps,
@@ -47,20 +48,14 @@ function createNode(type: NodeType, props: object, children: unknown): DocNode {
 // check, no renderer recognised a function `type`, and every format emitted
 // the children's concatenated text with no structure at all.
 //
-// Symbols come from the GLOBAL registry so no runtime import of
-// `@pyreon/core` is needed (and a dual-instance split can't break matching).
+// The fragment symbol comes from the GLOBAL registry, so core's main entry is
+// not imported (and a dual-instance split can't break matching).
 const FRAGMENT = Symbol.for('Pyreon.Fragment')
-const REACTIVE_PROP = Symbol.for('pyreon.reactiveProp')
 
 interface VNodeLike {
   type: unknown
   props: Record<string, unknown> | null
   children?: unknown
-}
-
-/** A Pyreon VNode (from `h()` / the JSX runtime). DocNodes never carry `key`. */
-function isVNodeLike(value: object): value is VNodeLike {
-  return 'type' in value && 'props' in value && 'children' in value && 'key' in value
 }
 
 /**
@@ -116,7 +111,7 @@ function normalizeChildren(children: unknown): DocChild[] {
   if (typeof children === 'function') return normalizeChildren((children as () => unknown)())
   if (isDocNode(children)) return [children]
   if (typeof children === 'object') {
-    if (isVNodeLike(children)) return resolveVNode(children)
+    if (_isVNode(children)) return resolveVNode(children)
     throw new Error(
       '[@pyreon/document] Invalid child: plain objects are not valid document children. Use a document node (Text, Heading, etc.) instead.',
     )
@@ -136,7 +131,7 @@ export function resolveDocNode(input: unknown): DocNode {
     typeof input === 'object' &&
     input !== null &&
     typeof (input as { type?: unknown }).type === 'string' &&
-    !('key' in input)
+    !_isVNode(input)
   ) {
     return input as DocNode
   }
@@ -260,9 +255,10 @@ export function _resetUnknownTypeWarnings(): void {
 
 /**
  * Type guard — checks if a value is a DocNode: an object with a STRING
- * `type`, `props` and `children`. A Pyreon VNode (JSX / `h()` output) is NOT a
- * DocNode — its `type` is the primitive function and it carries a `key` —
- * even though it has the same three keys; `render()` resolves those.
+ * `type`, `props` and `children`. A document tree is plain data, so one that
+ * came out of `JSON.parse` is a DocNode too. A Pyreon VNode (JSX / `h()`
+ * output) is NOT, even though it has the same three keys; `render()` resolves
+ * those.
  */
 export function isDocNode(value: unknown): value is DocNode {
   return (
@@ -272,7 +268,7 @@ export function isDocNode(value: unknown): value is DocNode {
     typeof (value as { type: unknown }).type === 'string' &&
     'props' in value &&
     'children' in value &&
-    !('key' in value)
+    !_isVNode(value)
   )
 }
 

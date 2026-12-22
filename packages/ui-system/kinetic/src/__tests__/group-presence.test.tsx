@@ -173,7 +173,7 @@ describe('kinetic(tag).group() — keyed presence', () => {
   // A keyed root element compiles to a `_tpl` item carrying `key` (the
   // compiler's fourth `_tpl` argument), not a VNode. The group reads the key
   // from either shape. Bisect-verified: with the key read gated on a VNode
-  // again (`isVNodeLike(element) ? element.key : null`), the rows are tracked by
+  // again (`_isVNode(element) ? element.key : null`), the rows are tracked by
   // position and removing `b` animates `c` out instead (`expected false to be
   // true` on b's leave class); the unkeyed spec then sees no warning.
   // What the compiler emits for `<li key={k}>…</li>`: a re-mountable `_tpl`

@@ -23,12 +23,13 @@ describe('isLinkable', () => {
     expect(isLinkable([1, () => 1])).toBe(false)
   })
 
-  it('rejects a vnode — `{ type, props, children[] }` as h() builds it, tag string included', () => {
+  it('rejects a vnode as h() builds it, tag string included', () => {
     expect(isLinkable(h('div', {}, 'x'))).toBe(false)
     expect(isLinkable(h(() => 'c', {}))).toBe(false)
     expect(isLinkable({ data: [h('li', {}, 'x')] })).toBe(false)
-    // An object that merely HAS a `type` string is data, not a vnode.
+    // A plain object is data, whatever its keys are.
     expect(isLinkable({ type: 'button', props: {} })).toBe(true)
+    expect(isLinkable(JSON.parse('{"type":"b","props":{},"children":["x"],"key":null}'))).toBe(true)
   })
 })
 

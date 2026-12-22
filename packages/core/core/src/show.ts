@@ -1,4 +1,5 @@
 import type { Props, VNode, VNodeChild, VNodeChildAtom } from './types'
+import { _isVNode } from './vnode-mark'
 
 // ─── Show ─────────────────────────────────────────────────────────────────────
 
@@ -80,12 +81,7 @@ export interface SwitchProps extends Props {
  * )
  */
 function isMatchVNode(branch: VNodeChild): branch is VNode {
-  return (
-    branch !== null &&
-    typeof branch === 'object' &&
-    !Array.isArray(branch) &&
-    (branch as VNode).type === Match
-  )
+  return _isVNode(branch) && branch.type === Match
 }
 
 function resolveMatchChildren(matchVNode: VNode): VNodeChildAtom {

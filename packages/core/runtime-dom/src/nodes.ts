@@ -1,4 +1,5 @@
 import type { VNode, VNodeChild } from '@pyreon/core'
+import { _isNativeItem } from '@pyreon/core/internal'
 import {
   _abortOwnerFrame,
   _closeOwnerFrame,
@@ -213,7 +214,7 @@ export function mountReactive(
   // accessor result that must not read as "same as last time" on the first run.
   let lastValue: unknown = NEVER_RAN
   // A copy of the array mounted last time, kept ONLY when it holds a compiled
-  // template (`__isNative`). `value === lastValue` cannot tell "the same array,
+  // template (a NativeItem). `value === lastValue` cannot tell "the same array,
   // unchanged" from "the same array, mutated in place" (`signal.trigger()`), so
   // the skip below also compares the elements against this snapshot.
   let lastItems: unknown[] | null = null
@@ -272,7 +273,7 @@ export function mountReactive(
     // same object as when it was mounted — a mutated array re-mounts as always.
     if (
       value === lastValue &&
-      ((value as { __isNative?: boolean } | null)?.__isNative === true ||
+      (_isNativeItem(value) ||
         (lastItems !== null && sameItems(value as unknown[], lastItems)))
     ) {
       if (process.env.NODE_ENV !== 'production') {
@@ -294,9 +295,7 @@ export function mountReactive(
     // `accessor()` above leaves the previous mount and its record intact.
     lastValue = value
     lastItems =
-      Array.isArray(value) && value.some((v) => (v as { __isNative?: boolean } | null)?.__isNative === true)
-        ? value.slice()
-        : null
+      Array.isArray(value) && value.some(_isNativeItem) ? value.slice() : null
     // NOTE: `typeof value === 'function'` is a VALID accessor return — a nested
     // `() => VNodeChild` (the `{() => show() ? <A /> : null}` pattern), which
     // mountChild handles reactively. Do NOT warn on function returns.
@@ -878,7 +877,7 @@ export function mountFor<T>(
     let mounted = null as Cleanup | null
     const { scope: rowScope } = runRowCallback(() => {
       const r = renderItem(item)
-      // Optional-chained: `renderItem` may legitimately return null/undefined —
+      // `_isNativeItem` takes null: `renderItem` may legitimately return null/undefined —
       // `{(r) => r.visible ? <Row/> : null}` is how a row is conditionally
       // hidden, and the empty-entry branch below exists precisely to give such
       // a row a placeholder anchor. A bare property read on that null THREW
@@ -887,15 +886,15 @@ export function mountFor<T>(
       // rendered as its two markers and nothing else, and the throw surfaced
       // only as an unhandled effect error in the console. SSR renders the same
       // source correctly, so it was also a guaranteed hydration divergence.
-      if ((r as import('@pyreon/core').NativeItem | null | undefined)?.__isNative === true) {
+      if (_isNativeItem(r)) {
         // A keyed row's item may be one an earlier run of this list (or an
         // earlier mount of the same memoised rows) disposed; its `el` read
         // rebuilds it, so no dead check here (see `RemountableItem`).
-        native = r as import('@pyreon/core').NativeItem
+        native = r
         container.insertBefore(native.el, before)
       } else {
         priorLast = before ? before.previousSibling : container.lastChild
-        mounted = mountChild(r as import('@pyreon/core').VNode, container, before)
+        mounted = mountChild(r, container, before)
       }
     })
     if (native !== null) {

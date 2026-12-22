@@ -12,6 +12,8 @@
  * link degrades — are testable without a DOM or a history stack.
  */
 
+import { _isVNodeLike } from '@pyreon/core/internal'
+
 /** The slice of workbench state a link carries. */
 export interface UrlState {
   /** selected component id */
@@ -66,17 +68,7 @@ export function isLinkable(value: unknown): boolean {
   if (typeof value === 'function' || typeof value === 'symbol') return false
   if (typeof value !== 'object' || value === null) return true
   if (Array.isArray(value)) return value.every(isLinkable)
-  // A vnode as `h()` builds it — `{ type, props, children[] }`, the type may
-  // be a tag string. Kept local rather than imported from core: the UI bundle
-  // is served to the browser and pulls nothing from the node-side core.
-  const v = value as { type?: unknown; props?: unknown; children?: unknown }
-  if (
-    (typeof v.type === 'string' || typeof v.type === 'function' || typeof v.type === 'symbol') &&
-    typeof v.props === 'object' &&
-    Array.isArray(v.children)
-  ) {
-    return false
-  }
+  if (_isVNodeLike(value)) return false
   return Object.values(value).every(isLinkable)
 }
 

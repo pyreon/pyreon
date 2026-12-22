@@ -16,7 +16,7 @@
 import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import { createRouter, RouterView } from '@pyreon/router'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { renderPage } from '../render-page'
 
 function makeRouter(routes: import('@pyreon/router').RouteRecord[], url: string) {
@@ -123,6 +123,27 @@ describe('renderPage — the transfer script (server → browser state)', () => 
       expect(String((errors[0] as unknown[])[0])).toContain('Store "broken"')
     } finally {
       console.error = original
+    }
+  })
+
+  test('a field that holds JSX is left out with a dev warning; plain data is sent, whatever its keys are', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const parsed = JSON.parse('{"type":"b","props":{},"children":["x"],"key":null}')
+      const Page: ComponentFn = () => {
+        putStores({ ui: { icon: h('b', null, 'x'), rows: [{ icon: h('i', null) }], parsed, n: 1 } })
+        return h('main', null, 'hi')
+      }
+      const router = makeRouter([{ path: '/', component: Page }], '/')
+      const result = await renderPage(() => h(RouterView, null), router as never, '/')
+      if (result.kind !== 'html') throw new Error('expected html')
+      expect(queueOf(result.loaderScript)).toEqual([{ k: 'store', v: { ui: { parsed, n: 1 } } }])
+      expect(warn.mock.calls.map((c) => String(c[0]).slice(0, 40))).toEqual([
+        '[Pyreon] Store "ui": "icon" holds JSX, w',
+        '[Pyreon] Store "ui": "rows" holds JSX, w',
+      ])
+    } finally {
+      warn.mockRestore()
     }
   })
 
