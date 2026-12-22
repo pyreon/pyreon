@@ -18,6 +18,7 @@ function render(vnode: VNodeChild) {
   const root = document.createElement('div')
   document.body.appendChild(root)
   const unmount = mount(vnode as never, root)
+
   return {
     root,
     done() {
@@ -82,6 +83,7 @@ describe('createI18n({ locale: source }) follows the source', () => {
     const lang = signal(initial)
     const switchTo = vi.fn((tag: string) => lang.set(tag))
     const source: I18nLocaleSource = { locale: lang, switchTo, timeZone: () => 'Asia/Tokyo' }
+
     return { lang, switchTo, source }
   }
 
