@@ -61,17 +61,21 @@ export function formLevelError<TValues>(err: unknown): Partial<Record<keyof TVal
 }
 
 /**
- * Convert an array of validation issues into a flat field → error record.
- * For nested paths like ["address", "city"], produces "address.city".
- * When multiple issues exist for the same path, the first message wins.
- * The record has a null prototype (see {@link emptyErrors}).
+ * Convert issues into a flat field → error record: a `FieldIssue`'s string
+ * path is the key as it is, a Standard Schema path goes through
+ * {@link flattenIssuePath} (`["address", "city"]` → `"address.city"`). When
+ * several issues share a path, the first message wins. The record has a null
+ * prototype (see {@link emptyErrors}).
  */
 export function issuesToRecord<TValues extends Record<string, unknown>>(
-  issues: FieldIssue[],
+  issues: ReadonlyArray<{
+    readonly path?: string | ReadonlyArray<PropertyKey | { key: PropertyKey }> | undefined
+    readonly message: string
+  }>,
 ): Partial<Record<keyof TValues, FieldError>> {
   const errors = emptyErrors<TValues>()
   for (const issue of issues) {
-    const key = issue.path as keyof TValues
+    const key = (typeof issue.path === 'string' ? issue.path : flattenIssuePath(issue.path)) as keyof TValues
     // First error per field wins
     if (errors[key] === undefined) {
       errors[key] = issue.message

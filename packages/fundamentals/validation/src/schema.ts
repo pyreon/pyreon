@@ -41,8 +41,8 @@ export function standardSchemaToValidator<TValues extends Record<string, unknown
 ): SchemaValidateFn<TValues> {
   type Errors = Partial<Record<keyof TValues, FieldError>>
   const toErrors = (result: StandardSchemaV1.Result<unknown>): Errors =>
-    // One mapping for every in-process schema result: `libraryIssues`.
-    (result.issues ? issuesToRecord(libraryIssues(result.issues)) : emptyErrors()) as Errors
+    // The one issues → record conversion (`issuesToRecord`, paths through `flattenIssuePath`).
+    (result.issues ? issuesToRecord(result.issues) : emptyErrors()) as Errors
   return (values: TValues) => {
     // SYNC FAST-PATH: `SchemaValidateFn` permits a plain record return, and
     // most schemas validate synchronously (zod/valibot/arktype sync trees,
