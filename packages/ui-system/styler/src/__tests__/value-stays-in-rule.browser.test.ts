@@ -61,9 +61,11 @@ const clientRules = (client as unknown as { sheet: CSSStyleSheet }).sheet.cssRul
 const style = document.createElement('style')
 document.head.append(style)
 let warn: ReturnType<typeof vi.spyOn>
+
 beforeAll(() => {
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
+
 afterAll(() => {
   style.remove()
   client.clearAll()
