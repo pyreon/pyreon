@@ -1,6 +1,7 @@
 ---
 '@pyreon/core': patch
 '@pyreon/reactivity': patch
+'@pyreon/router': patch
 '@pyreon/compiler': patch
 '@pyreon/runtime-dom': patch
 '@pyreon/runtime-server': patch
@@ -9,6 +10,7 @@
 '@pyreon/table': patch
 '@pyreon/document': patch
 '@pyreon/elements': patch
+'@pyreon/ui-core': patch
 '@pyreon/kinetic': patch
 '@pyreon/connector-document': patch
 '@pyreon/store': patch
@@ -23,12 +25,15 @@ A plain object is text, whatever its keys are. Only JSX and `h()` create a VNode
 
 What they create carries a mark (`$$pyreon`), which `{ ...vnode }` keeps. Every other object renders as text on the client, on the server and in hydration. In development, the first one with the keys of a VNode logs a warning that says how to build a VNode.
 
+**Update all `@pyreon/*` packages together:** a 0.59.0 renderer or compat package next to a 0.59.1 core shows some JSX as text.
+
 What to change in your code:
 
 - **A VNode built by hand is a type error now.** The `VNode` type requires the mark, so `const v: VNode = { type: 'b', props: {}, children: [], key: null }` does not compile. Write `<b />` or `h('b', null)`.
-- **JSX does not survive `JSON.stringify`.** Send data and create the JSX where you render it. That includes JSX returned from a route loader, which reaches the browser as JSON.
+- **JSX does not survive `JSON.stringify`.** Send data and create the JSX where you render it. That includes JSX returned from a route loader, which reaches the browser as JSON; a development warning on the server names the route and the field.
+- **`structuredClone` of a VNode throws.** Clone the data instead.
 - **Island props:** elements and fragments in a prop of an `island()` still work, and now have their own encoding. A component element there, and any JSX in the props of a `serverIsland()`, becomes `null` with a development error.
-- **Store state:** a field that holds JSX is not written into the page, with a development warning. The browser keeps the value that the store's own setup gives it.
-- **JSX in state is one value.** `reconcile()`, `deepPatch()` and Solid's `setStore()` replace it as a whole instead of merging into it.
-- `isValidElement` of `@pyreon/react-compat` and `@pyreon/preact-compat` returns `false` for a plain object, as in React and Preact.
+- **Store state:** JSX inside a field arrives in the browser as `null`, and the rest of the field arrives. A field that is JSX itself is left out, so the browser keeps the value that the store's own setup gives it. Both log a development warning that names the store and the field.
+- **JSX in state is one value.** `reconcile()`, `deepPatch()`, `merge()` of `@pyreon/ui-core` and Solid's `setStore()` replace it as a whole instead of merging into it.
+- `isValidElement` of `@pyreon/react-compat` and `@pyreon/preact-compat` returns `false` for a plain object, as in React and Preact, and their `cloneElement` returns anything that is not an element as it is.
 - `isDocNode` of `@pyreon/document` accepts a parsed document tree whose nodes have a `key`.

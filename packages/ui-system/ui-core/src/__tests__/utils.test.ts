@@ -1,3 +1,5 @@
+import { h } from '@pyreon/core'
+import { _isVNode } from '@pyreon/core/internal'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { get, merge, omit, pick, set, throttle } from '../utils'
 
@@ -483,6 +485,16 @@ describe('merge', () => {
     expect(merge({ ...target }, source)).toEqual({
       a: { b: { c: 1, d: 2 } },
     })
+  })
+
+  it('should replace JSX as one value', () => {
+    const icon = h('b', { id: 'a' }, 'x')
+    const data = JSON.parse('{"icon":{"type":"i","props":{"id":"data"},"children":["y"],"key":null}}')
+    const merged = merge({}, { icon }, data)
+    expect(_isVNode(merged.icon)).toBe(false)
+    expect(merged).toEqual(data)
+    expect(merge({}, data, { icon })).toEqual({ icon })
+    expect(icon.props).toEqual({ id: 'a' })
   })
 
   // Security: prototype pollution protection

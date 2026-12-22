@@ -17,7 +17,7 @@
  * The values go through `stringifyLoaderDataForScript`, the serializer for
  * loader data: `</script>`, `<!--`, U+2028/9 and `__proto__` keys are neutral.
  */
-import { _isVNode } from '@pyreon/core/internal'
+import { _isJsx, _jsxPath, _withoutJsx } from '@pyreon/core/internal'
 import { stringifyLoaderDataForScript } from '@pyreon/router'
 import { TRANSFER_GLOBAL } from '@pyreon/reactivity/internal'
 
@@ -94,6 +94,10 @@ interface Row {
  * record once the script is written go into `rows`. An entry whose state
  * cannot be serialized (a BigInt, a cycle, a throwing `toJSON`) is reported
  * with its id and left out; every other entry is still sent.
+ *
+ * JSON cannot carry JSX. A field that IS JSX is left out, so the browser keeps
+ * what the store's own setup gives it; JSX inside a field is sent as `null`,
+ * as in the props of an island, and the rest of the field is sent.
  */
 function changes(registry: Map<string, unknown>, written: Written, rows: Row[]): Record<string, Record<string, unknown>> | undefined {
   let out: Record<string, Record<string, unknown>> | undefined
@@ -113,16 +117,16 @@ function changes(registry: Map<string, unknown>, written: Written, rows: Row[]):
         // value mutated in place (`items().push(x); items.trigger()`) keeps
         // its identity but not its content.
         if (last !== undefined && (typeof value !== 'object' || value === null) && Object.is(last.value, value)) continue
-        const json = JSON.stringify(value)
-        // `undefined` / a function: not JSON, never sent.
-        if (json === undefined || last?.json === json) continue
-        // A VNode always writes this key, so other state pays one scan.
-        if (json.includes('"children":') && holdsJsx(value)) {
-          if (process.env.NODE_ENV !== 'production') warnJsxState(id, field)
+        if (_isJsx(value)) {
+          if (process.env.NODE_ENV !== 'production') warnJsxState(id, field, value)
           continue
         }
+        const [json, sent] = _withoutJsx(value)
+        // `undefined` / a function: not JSON, never sent.
+        if (json === undefined || last?.json === json) continue
+        if (process.env.NODE_ENV !== 'production') warnJsxState(id, field, value)
         delta ??= Object.create(null) as Record<string, unknown>
-        delta[field] = value
+        delta[field] = sent
         own.push({ id, field, value, json })
       }
     } catch (err) {
@@ -142,23 +146,17 @@ function changes(registry: Map<string, unknown>, written: Written, rows: Row[]):
   return out
 }
 
-/** Whether JSX is anywhere in `value`: JSON would turn it into a plain object, which is text. */
-function holdsJsx(value: unknown): boolean {
-  let found = false
-  JSON.stringify(value, (_key, v: unknown) => {
-    found ||= _isVNode(v)
-
-    return v
-  })
-
-  return found
-}
-
-function warnJsxState(id: string, field: string): void {
+/** Development: report the first JSX in a field the page is about to carry, or that is JSX itself. */
+function warnJsxState(id: string, field: string, value: unknown): void {
+  const at = _jsxPath({ [field]: value })
+  if (at === undefined) return
   // oxlint-disable-next-line no-console
   console.warn(
-    `[Pyreon] Store "${id}": "${field}" holds JSX, which JSON cannot carry, so it was left out of the page and the ` +
-      "browser keeps the value the store's own setup gives it. Keep data in the store and create the JSX where it is rendered.",
+    `[Pyreon] Store "${id}": "${at}" is JSX, which JSON cannot carry, so ` +
+      (at === field
+        ? "it was left out of the page and the browser keeps the value the store's own setup gives it."
+        : 'the browser gets `null` there.') +
+      ' Keep data in the store and create the JSX where it is rendered.',
   )
 }
 

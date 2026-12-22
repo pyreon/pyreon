@@ -6,10 +6,15 @@
 // SHAPE (`'type' in v && 'props' in v`) disagrees with the renderers, and with the next copy of the test.
 //
 // So this gate fails on a new copy in shipped source:
-//   - an object tested for both `type` and `props` (with `in`, or with `typeof v.type` and `typeof v.props`);
-//   - a `'type' in …` test on a value cast to `VNode`;
+//   - an object tested for both `type` and `props`, with `in`, `hasOwn`, `typeof` or a comparison with `undefined`, in
+//     any mix, or for both `type` and `children` with `in` or `hasOwn`;
+//   - a `'type' in …` test on a value cast to `VNode`, or a comparison of the `type` of such a cast;
+//   - an object literal with a `type` cast to `VNode` (a VNode comes from JSX, `h()` or `_createVNode`);
+//   - `Symbol.for('pyreon.vnode')` or `Symbol.for('pyreon.native')` outside the file that defines the mark;
 //   - the mark (`$$pyreon`) read or written outside the files that own it;
 //   - `__isNative`, the flag the mark replaced.
+//
+// It cannot see a lone `typeof v.type === 'string'`, which is also how code reads an AST node, a file or a schema.
 //
 // Static and line-based, with comments removed: it runs in `validate-fast` in milliseconds.
 
@@ -41,11 +46,22 @@ export interface Finding {
   readonly text: string
 }
 
-const TYPE_IN = /['"]type['"]\s+in\b/
-const PROPS_IN = /['"]props['"]\s+in\b/
-const TYPEOF_TYPE = /\btypeof\s+\(?\w+(?:\s+as\b[^)]*\))?\??\.type\b/
-const TYPEOF_PROPS = /\btypeof\s+\(?\w+(?:\s+as\b[^)]*\))?\??\.props\b/
+/** `'key' in v`, `hasOwn(v, 'key')`, `v.hasOwnProperty('key')`. */
+const hasKey = (key: string): string => `['"]${key}['"]\\s+in\\b|\\bhasOwn(?:Property)?(?:\\.call)?\\([^()]*['"]${key}['"]`
+/** The above, and `typeof v.key`, `v.key !== undefined`, `v.key != null`. */
+const testsKey = (key: string): string =>
+  `${hasKey(key)}|\\btypeof\\s+\\(?\\w+(?:\\s+as\\b[^)]*\\))?\\??\\.${key}\\b|\\.${key}\\s*[!=]==?\\s*(?:undefined|null)\\b`
+const TYPE_IN = new RegExp(hasKey('type'))
+const CHILDREN_IN = new RegExp(hasKey('children'))
+const TYPE_TEST = new RegExp(testsKey('type'))
+const PROPS_TEST = new RegExp(testsKey('props'))
 const AS_VNODE = /\bas\s+VNode\b/
+/** `(v as VNode).type === Fragment`: after `_isVNode(v)` the cast is not needed. */
+const CAST_TYPE_COMPARED = /(?<!\btypeof\s*)\(\w+\s+as\s+VNode\)\??\.type\s*[!=]==/
+/** The end of a literal that is cast: `} as VNode`, `} as unknown as VNode`. */
+const LITERAL_AS_VNODE = /\}\s*as\s+(?:unknown\s+as\s+|any\s+as\s+)?VNode\b/g
+const MARK_SYMBOL = /\bSymbol\.for\(\s*['"]pyreon\.(?:vnode|native)['"]/
+const MARK_FILE = 'packages/core/core/src/vnode-mark.ts'
 /** The mark as code: read, tested with `in`, or written as a key. A message may name it. */
 const MARK = /\.\$\$pyreon\b|['"]\$\$pyreon['"]|\$\$pyreon\??\s*:/
 const OLD_FLAG = /\.__isNative\b|\b__isNative\??:/
@@ -60,10 +76,37 @@ function withoutComments(text: string): string {
     .replace(/(^|\s)\/\/.*$/gm, '$1')
 }
 
+/** The lines (0-based) that open an object literal with a `type` of its own and cast it to `VNode`. */
+function literalsAsVNode(text: string): Set<number> {
+  const out = new Set<number>()
+  for (const match of text.matchAll(LITERAL_AS_VNODE)) {
+    let open = match.index
+    for (let depth = 1; depth > 0 && open > 0; ) {
+      open--
+      if (text[open] === '}') depth++
+      else if (text[open] === '{') depth--
+    }
+    // Only its own keys: what is nested in a value is not the VNode's.
+    let own = text.slice(open + 1, match.index)
+    for (let next = own.replace(/\{[^{}]*\}|\([^()]*\)|\[[^[\]]*\]/g, ''); next !== own; ) {
+      own = next
+      next = own.replace(/\{[^{}]*\}|\([^()]*\)|\[[^[\]]*\]/g, '')
+    }
+    // `{ ...vnode, type }` keeps the mark of what it copies.
+    if (/(?:^|[,\s])type\s*(?:[:,]|$)/.test(own) && !own.includes('...')) {
+      out.add(text.slice(0, open).split('\n').length - 1)
+    }
+  }
+
+  return out
+}
+
 /** Copies of the shape test in one file's text. Pure: unit-tested. */
 export function findShapeTests(file: string, text: string): Finding[] {
   const raw = text.split('\n')
-  const lines = withoutComments(text).split('\n')
+  const code = withoutComments(text)
+  const lines = code.split('\n')
+  const literals = literalsAsVNode(code)
   const out: Finding[] = []
   const near = (i: number, re: RegExp): boolean =>
     lines.slice(Math.max(0, i - WINDOW), i + WINDOW + 1).some((l) => re.test(l))
@@ -71,9 +114,11 @@ export function findShapeTests(file: string, text: string): Finding[] {
     const line = lines[i]!
     const shape =
       !(file in SHAPE_EXEMPT) &&
-      ((TYPE_IN.test(line) && (near(i, PROPS_IN) || AS_VNODE.test(line))) ||
-        (TYPEOF_TYPE.test(line) && near(i, TYPEOF_PROPS)))
-    if (shape || OLD_FLAG.test(line) || (MARK.test(line) && !MARK_OWNERS.has(file))) {
+      ((TYPE_TEST.test(line) && near(i, PROPS_TEST)) ||
+        (TYPE_IN.test(line) && (near(i, CHILDREN_IN) || AS_VNODE.test(line))) ||
+        CAST_TYPE_COMPARED.test(line))
+    const mark = (MARK.test(line) && !MARK_OWNERS.has(file)) || (MARK_SYMBOL.test(line) && file !== MARK_FILE)
+    if (shape || mark || literals.has(i) || OLD_FLAG.test(line)) {
       out.push({ file, line: i + 1, text: raw[i]!.trim() })
     }
   }
@@ -135,11 +180,12 @@ function main(): void {
     return
   }
   if (findings.length > 0) {
-    console.error('[check-vnode-shape-tests] these decide by shape whether an object is a VNode:')
+    console.error('[check-vnode-shape-tests] these decide by shape whether an object is a VNode, or make one by hand:')
     for (const f of findings) console.error(`  ${f.file}:${f.line}  ${f.text}`)
     console.error(
       'Fix: a plain object is data whatever its keys are. Call `_isVNode`, `_isNativeItem` or `_isVNodeLike` from ' +
-        '`@pyreon/core/internal`. If the test is not about VNodes, add the file to SHAPE_EXEMPT with the reason.',
+        '`@pyreon/core/internal`; make a VNode with `h()` or `_createVNode`. If the test is not about VNodes, add the ' +
+        'file to SHAPE_EXEMPT with the reason.',
     )
   }
   for (const file of stale) {

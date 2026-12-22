@@ -15,6 +15,7 @@
  */
 export { _resetAsyncWarning } from './async'
 export { _childText, _isStructuralChild, _resetUnmarkedVNodeWarning } from './child-text'
+export { _isJsx, _jsxPath, _withoutJsx } from './jsx-in-data'
 export { _isNativeItem, _isVNode, _isVNodeLike, NATIVE_MARK, VNODE_MARK } from './vnode-mark'
 export { _runHooked, _takeHooks, dispatchToErrorBoundary, propagateError, runWithHooks } from './component'
 export {

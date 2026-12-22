@@ -2,12 +2,13 @@
  * Whether a merge may go INTO `v`, key by key. Not when `v` is a VNode, which
  * carries the `$$pyreon` mark (`vnode-mark.ts` in `@pyreon/core`): a VNode is
  * one value, so a merge replaces it as a whole. Merging would keep the mark and
- * put data inside it, and a plain object is text, whatever its keys are.
+ * put data inside it, and a plain object is text, whatever its keys are. The
+ * mark is the symbol: data may have a key of that name, and it merges.
  *
  * In this package because every merge in the framework sits above it.
  */
 export function _isMergeable(v: object): boolean {
-  return !('$$pyreon' in v)
+  return typeof (v as { $$pyreon?: unknown }).$$pyreon !== 'symbol'
 }
 
 /**

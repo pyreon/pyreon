@@ -19,3 +19,10 @@ it('deepPatch replaces JSX as one value', () => {
   m.deepPatch({ icon })
   expect(getSnapshot(m)).toEqual({ icon, n: 1 })
 })
+
+it('deepPatch merges data that has a `$$pyreon` key', () => {
+  const M = model({ schema: zodSchema(z.object({ user: z.any() })), initial: { user: { name: 'a', age: 1 } } })
+  const m = M.create() as ReturnType<typeof M.create> & { deepPatch: (p: unknown) => void }
+  m.deepPatch(JSON.parse('{"user":{"name":"b","$$pyreon":1}}'))
+  expect(getSnapshot(m)).toEqual({ user: { name: 'b', age: 1, $$pyreon: 1 } })
+})

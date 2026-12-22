@@ -11,7 +11,8 @@ import type { NativeItem, VNode } from './types'
  * - The symbols are REGISTERED (`Symbol.for`), so two copies of `@pyreon/core`
  *   on one page (and core's own separately bundled entries) agree on them.
  * - It is an own, enumerable property and not a prototype, so
- *   `{ ...vnode, props }` is still a VNode.
+ *   `{ ...vnode, props }` is still a VNode. (`structuredClone` cannot copy a
+ *   symbol value, so it throws on a VNode.)
  * - Both kinds use the one key with two values, so a renderer classifies a
  *   child object with one property read.
  *

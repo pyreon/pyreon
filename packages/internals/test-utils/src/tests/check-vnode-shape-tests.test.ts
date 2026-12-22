@@ -20,6 +20,15 @@ describe('findShapeTests reports a copy of the shape test', () => {
     ['of the mark itself', 'return v.$$pyreon === mark'],
     ['of the mark with `in`', "return '$$pyreon' in v"],
     ['that writes the mark', 'return { type, props, children, key, $$pyreon: mark }'],
+    ['with `type` and `children`', "return 'type' in v && 'children' in v"],
+    ['with Object.hasOwn', "return Object.hasOwn(v, 'type') && Object.hasOwn(v, 'props')"],
+    ['with hasOwnProperty', "return v.hasOwnProperty('type') && v.hasOwnProperty('props')"],
+    ['against undefined', 'return v.type !== undefined && v.props !== undefined'],
+    ['against null, in a mix', "return (v as any).type != null && 'props' in v"],
+    ['by the type of a cast', 'if ((v as VNode).type === Fragment) return v'],
+    ['that makes a VNode by hand', "return { type: 'b', props: {}, children: [], key: null } as VNode"],
+    ['that makes one through `unknown`', 'const v = { type, props: { a: { b: 1 } }, children } as unknown as VNode'],
+    ['of the symbol by its name', "const mark = Symbol.for('pyreon.vnode')"],
   ])('%s', (_label, text) => {
     expect(lines(text)).toEqual([1])
   })
@@ -28,6 +37,17 @@ describe('findShapeTests reports a copy of the shape test', () => {
     const text = ['return (', '  value !== null &&', "  'type' in value &&", "  'props' in value &&", "  'children' in value", ')']
     expect(lines(text.join('\n'))).toEqual([3])
   })
+
+  it('a literal over several lines, where it opens', () => {
+    const text = ['const props = { a: 1 }', 'return {', "  type: 'b',", '  props,', '  children: [],', '} as VNode']
+    expect(lines(text.join('\n'))).toEqual([2])
+  })
+
+  it('the symbol outside the file that defines it, in an owner of the mark too', () => {
+    const text = "const mark = Symbol.for('pyreon.vnode')"
+    expect(lines(text, 'packages/core/runtime-dom/src/mount.ts')).toEqual([1])
+    expect(lines(text, 'packages/core/core/src/vnode-mark.ts')).toEqual([])
+  })
 })
 
 describe('findShapeTests does not report', () => {
@@ -35,6 +55,12 @@ describe('findShapeTests does not report', () => {
     ['the shared test', "import { _isVNode } from '@pyreon/core/internal'\nif (_isVNode(v)) mount(v)"],
     ['a type on its own', "if ('type' in payload && payload.type === 'move') run(payload)"],
     ['a component check on a known VNode', "if (typeof vnode.type === 'function') call(vnode.type)"],
+    ['a copy that keeps the mark', 'return { ...vnode, type } as VNode'],
+    ['an accessor cast to VNode', "return (() => {\n  const el = { type: 'x' }\n  return el\n}) as unknown as VNode"],
+    ['a cast literal whose value has a type', "return { el: { type: 'x' } } as unknown as VNode"],
+    ['a loading check on the type of a cast', "if (typeof (child as VNode).type === 'function') load(child)"],
+    ['a type compared with undefined on its own', 'if (options.type !== undefined) use(options.type)'],
+    ['another registered symbol', "const SSR = Symbol.for('pyreon.ssr')"],
     ['a line comment', "// 'type' in v && 'props' in v used to decide this"],
     ['a message that names the mark', "why: 'h() gives it a mark (`$$pyreon`, a symbol).'"],
     ['a block comment', "/**\n * 'type' in v && 'props' in v\n */\nconst x = 1"],

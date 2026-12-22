@@ -323,7 +323,7 @@ class Form extends Component<{}, { name: string; email: string; submitted: boole
 function cloneElement(vnode: VNode, props?: Props, ...children: VNodeChild[]): VNode
 ```
 
-Clones a VNode with merged props. If new children are provided, they replace the original children. The key can be overridden via props.
+Clones a VNode with merged props. If new children are provided, they replace the original children. The key can be overridden via props. Anything that is not a VNode (text, a plain object) is returned as it is.
 
 ```tsx
 const original = (

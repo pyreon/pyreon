@@ -24,3 +24,13 @@ it('deepPatch replaces JSX as one value', () => {
   s.deepPatch({ icon })
   expect(s.state.icon).toEqual(icon)
 })
+
+it('deepPatch merges data that has a `$$pyreon` key', () => {
+  const useS = defineSchemaStore('deep-patch-mark-key', {
+    schema: zodSchema(z.object({ user: z.any() })),
+    initial: { user: { name: 'a', age: 1 } },
+  })
+  const s = useS()
+  s.deepPatch(JSON.parse('{"user":{"name":"b","$$pyreon":1}}'))
+  expect(s.state.user).toEqual({ name: 'b', age: 1, $$pyreon: 1 })
+})

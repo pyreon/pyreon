@@ -3,7 +3,7 @@ import { mount } from '@pyreon/runtime-dom'
 import { renderToString } from '@pyreon/runtime-server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useState } from '../hooks'
-import { cloneElement, isValidElement } from '../index'
+import { cloneElement, isValidElement, toChildArray } from '../index'
 import { jsx } from '../jsx-runtime'
 
 /** What a JSON API may answer: an object with the keys of a VNode. */
@@ -55,5 +55,22 @@ describe('@pyreon/preact-compat: a plain object in state is text, whatever its k
     expect(isValidElement(parsed())).toBe(false)
     expect(isValidElement(jsx('b', { children: 'x' }))).toBe(true)
     expect(isValidElement(cloneElement(jsx('b', { id: 'a' }), { class: 'c' }))).toBe(true)
+  })
+  it('cloneElement returns what is not an element as it is', async () => {
+    for (const value of [parsed(), 'text', 1, null]) expect(cloneElement(value as never, { class: 'c' })).toBe(value)
+    const clone = () => jsx('p', { children: cloneElement(parsed() as never, { class: 'c' }, 'child') }) as never
+    const dispose = mount(clone(), host)
+    expect(strip(host.innerHTML)).toBe('<p>[object Object]</p>')
+    expect(strip(await renderToString(clone()))).toBe('<p>[object Object]</p>')
+    dispose()
+  })
+
+  it('toChildArray with cloneElement', () => {
+    const [first, second] = toChildArray([parsed(), jsx('b', {})] as never).map((child) =>
+      cloneElement(child as never, { class: 'c' }),
+    )
+    expect(isValidElement(first)).toBe(false)
+    expect(first).toEqual(parsed())
+    expect(isValidElement(second)).toBe(true)
   })
 })

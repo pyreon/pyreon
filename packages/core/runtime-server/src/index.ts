@@ -121,6 +121,11 @@ class RawHtml {
   withRootAttrs(extra: Record<string, unknown>): RawHtml {
     return this.el ? new RawHtml(decorateRootTag(this.value, extra), true) : this
   }
+
+  /** JSX is not data: in JSON (state or loader data that holds some) it is `null`. */
+  toJSON(): null {
+    return null
+  }
 }
 
 /**
@@ -245,6 +250,11 @@ class DeferredHtml {
       if (r instanceof Promise) return r.then((x) => x.withRootAttrs(extra))
       return r.withRootAttrs(extra) as RawHtml
     })
+  }
+
+  /** See `RawHtml.toJSON`. */
+  toJSON(): null {
+    return null
   }
 }
 

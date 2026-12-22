@@ -527,12 +527,14 @@ export function forwardRef<P extends Record<string, unknown>>(
 
 /**
  * React-compatible `cloneElement` — creates a new VNode with merged props.
+ * Anything that is not an element (text, data) is returned as it is.
  */
 export function cloneElement(
   element: VNode,
   props?: Record<string, unknown>,
   ...children: VNodeChild[]
 ): VNode {
+  if (!_isVNode(element)) return element
   const mergedProps = { ...element.props, ...props }
   const mergedChildren = children.length > 0 ? children : element.children
   return h(element.type, mergedProps, ...mergedChildren)

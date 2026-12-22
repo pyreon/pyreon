@@ -160,8 +160,10 @@ export class PureComponent<
 
 /**
  * Clone a VNode with merged props (like Preact's cloneElement).
+ * Anything that is not an element (text, data) is returned as it is.
  */
 export function cloneElement(vnode: VNode, props?: Props, ...children: VNodeChild[]): VNode {
+  if (!_isVNode(vnode)) return vnode
   const mergedProps = props ? { ...vnode.props, ...props } : { ...vnode.props }
   const mergedChildren = children.length > 0 ? children : vnode.children
   const key = (props?.key as string | number | null) ?? vnode.key

@@ -35,8 +35,8 @@ export function setOwn(out: Record<string, unknown>, key: string, value: unknown
  * rather than crashing.
  *
  * The JSX tag is one of those unless the caller passes {@link decodeIslandJsx}.
- * Only the browser does, for the props the page's own HTML carries: on the
- * server, what a request sends stays data.
+ * Only the browser does, for the props the page's own HTML carries; a server
+ * island's props are data only.
  */
 export function decodeIslandProps(value: unknown, jsx?: typeof decodeIslandJsx): unknown {
   if (value === null || typeof value !== 'object') return value

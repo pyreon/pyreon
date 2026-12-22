@@ -149,6 +149,8 @@ export default function PostPage() {
 
 `useLoaderData()` returns a reactive accessor, not the data: read `data()` inside JSX, an `effect` or a `computed`. The page stays mounted when its loader data changes under the same loader key (a `router.revalidate()`, a `staleWhileRevalidate` refresh), so a `data()` read once in the component body, or a destructured result, would never see the new value.
 
+Loader data reaches the browser as JSON, so return data, not JSX: JSX returned from a loader does not render after hydration. In development the server logs a warning that names the route and the field.
+
 :::warning{title="useLoaderData takes the DATA type, not typeof loader"}
 `useLoaderData<T>()` is generic over the loader's *return* type (`useLoaderData<PostData>()`), not the loader function (`useLoaderData<typeof loader>()` does not infer correctly). Declare the loader's return shape as a named type and pass it to both `loader(): Promise<T>` and `useLoaderData<T>()`.
 :::
