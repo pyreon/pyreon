@@ -37,6 +37,7 @@ function tagEnd(html: string, from: number): number {
       return i
     }
   }
+
   return -1
 }
 
@@ -58,6 +59,7 @@ function anchorHrefs(html: string): string[] {
       at = lower.indexOf('<a', at + 2)
     }
   }
+
   return hrefs
 }
 
@@ -154,5 +156,6 @@ export function hashCss(css: string): string {
     hash ^= css.charCodeAt(i)
     hash = (hash * 0x01000193) >>> 0
   }
+
   return hash.toString(16).padStart(8, '0')
 }
