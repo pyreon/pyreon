@@ -61,7 +61,7 @@ yarn add @pyreon/sync
 
 :::
 
-Peer dependency: `@pyreon/reactivity`. The Yjs engine (`yjs`, `y-indexeddb`, `y-protocols`) and the relay (`ws`) ship as dependencies but are only pulled in when you import the `/yjs` or `/server` subpaths — the core entry stays engine-free.
+Peer dependency: `@pyreon/reactivity`. The Yjs engine (`yjs`, `y-protocols`) and the relay (`ws`) ship as dependencies but are only pulled in when you import the `/yjs` or `/server` subpaths — the core entry stays engine-free.
 
 ### Three entry points
 
@@ -70,7 +70,7 @@ The package is split so you only pay for what you import. **Structure your impor
 | Import | Runs where | Pulls in | Use for |
 | --- | --- | --- | --- |
 | `@pyreon/sync` | anywhere (universal) | only `@pyreon/reactivity` | the reactive bridge — `syncedSignal`, `syncedStore`, the `CrdtAdapter` seam, the in-memory test adapter |
-| `@pyreon/sync/yjs` | browser / Node 22+ / Bun / Deno | `yjs`, `y-indexeddb`, `y-protocols` | the real engine, transports, persistence, collaborative text/lists, presence |
+| `@pyreon/sync/yjs` | browser / Node 22+ / Bun / Deno | `yjs`, `y-protocols` | the real engine, transports, persistence, collaborative text/lists, presence |
 | `@pyreon/sync/server` | Node / Bun only | `ws`, `node:http` | the relay server — **never import this into client code** |
 
 :::tip
@@ -85,7 +85,7 @@ Three layers, bottom to top:
 2. **The reactive bridge** (`syncedSignal` / `syncedStore`). Wraps a base signal (via `wrapSignal`) so reads/writes/tracking are indistinguishable from a plain signal, with a single CRDT-driven update loop underneath.
 3. **The Yjs engine + infrastructure** (`@pyreon/sync/yjs`, `@pyreon/sync/server`). The concrete CRDT, the collaborative text/list/presence types, persistence, transports, and the relay.
 
-The seam is what keeps the bridge engine-free. Note its boundary, though: it ports the **client bridge**, not the wire format. Persistence (`y-indexeddb`), the transports, and the relay are all coupled to the Yjs binary format, so swapping engines later re-platforms the *infrastructure*, not the bridge.
+The seam is what keeps the bridge engine-free. Note its boundary, though: it ports the **client bridge**, not the wire format. Persistence (`persistViaIndexedDB`), the transports, and the relay are all coupled to the Yjs binary format, so swapping engines later re-platforms the *infrastructure*, not the bridge.
 
 ## Quick start — no engine (tests / learning)
 
@@ -367,7 +367,7 @@ Quantified (`scripts/bench/core/sync.ts`, R1 on an M3 Max): a raw `y-protocols` 
 
 ## Offline persistence — IndexedDB
 
-`persistViaIndexedDB` makes edits survive a reload and lets the app work offline (a thin wrapper over `y-indexeddb`). It is **browser-only** — it opens the IndexedDB connection eagerly (importing the module under Node/SSR is safe; only calling it touches IndexedDB).
+`persistViaIndexedDB` makes edits survive a reload and lets the app work offline (it uses the same database layout as `y-indexeddb`, so data stored by either is read by the other). It is **browser-only** — it opens the IndexedDB connection eagerly (importing the module under Node/SSR is safe; only calling it touches IndexedDB).
 
 ```ts
 import { createYjsDoc, persistViaIndexedDB } from '@pyreon/sync/yjs'
@@ -384,6 +384,12 @@ await persist.destroy()
 ```
 
 `YjsPersistence` is `{ whenSynced: Promise<void>; destroy(): Promise<void> }`.
+
+`whenSynced` rejects with a `[Pyreon]` error when IndexedDB cannot be opened (not available, blocked in private browsing, quota exhausted) or when `destroy()` runs before the load finished. The doc keeps working in memory, so an app that should still start can catch it:
+
+```ts
+await persist.whenSynced.catch((error) => console.warn(error))
+```
 
 :::danger
 Always `await persist.whenSynced` **before** creating any `syncedSignal`. Otherwise the fresh `initial` seed races the async load and can clobber the persisted value — create-if-missing only adopts the persisted value if it's already loaded.
@@ -619,7 +625,7 @@ test('two peers converge', () => {
 Sync is a powerful capability, but be precise about what it does and doesn't guarantee:
 
 - **CRDTs prevent lost *updates*, not semantic conflicts.** Never market this as "never lose data." Scalar `syncedSignal` is last-writer-wins — the loser's value is silently dropped. `syncedText` / `syncedList` keep both peers' operations, but the merged result can be semantically nonsensical (two sentences interleaved). Real apps still need conflict UX: presence, change indicators, optional field locking.
-- **It is not free weight.** A synced app ships `yjs` (~40KB min+gz) + `y-indexeddb` + `y-protocols` + the WebSocket client on top of the runtime — realistically **~60KB+ gzipped**. It is off the core hot path (an opt-in `/yjs` import) and justified by the capability, but a synced Pyreon app is not a "smaller than Solid" app.
+- **It is not free weight.** A synced app ships `yjs` (~40KB min+gz) + `y-protocols` + the WebSocket client on top of the runtime — realistically **~60KB+ gzipped**. It is off the core hot path (an opt-in `/yjs` import) and justified by the capability, but a synced Pyreon app is not a "smaller than Solid" app.
 - **Presence is O(N) in peer count.** Every awareness change rebuilds the full peers snapshot and re-runs each `others()` consumer — fine for dozens of collaborators, but throttle cursor publishes for large swarms (a v1 limit).
 - **Authorization is table-stakes.** The relay's default allows everything; production must gate per room/doc. Whole-document CRDTs make partial access hard — use per-doc rooms or permission-scoped sub-docs.
 - **Native (PMTC) sync covers scalars.** On iOS and Android, `syncedSignal({ doc, key, initial })` over a `PyreonCrdtDoc` lowers to the native `PyreonSyncedSignal` (String / Double / Bool, create-if-missing, remote-op reactivity). `syncedText` / `syncedList` / awareness and the Yjs transports stay web; native cross-device transport is tracked.

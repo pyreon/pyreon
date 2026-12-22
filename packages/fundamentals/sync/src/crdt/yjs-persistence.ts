@@ -155,13 +155,27 @@ export function persistViaIndexedDB(doc: YjsCrdtDoc, dbName: string): YjsPersist
         stored = 1
       }
     })
-    tx.onerror = () => reportWriteError('compaction failed', tx.error)
+    tx.onabort = () => reportWriteError('compaction failed', tx.error)
+  }
+
+  /** Close `conn`; when it was the live one, the next edit reconnects. */
+  const release = (conn: IDBDatabase): void => {
+    conn.close()
+    if (db === conn) {
+      db = null
+    }
   }
 
   const append = (conn: IDBDatabase, update: Uint8Array): void => {
     const tx = conn.transaction(UPDATES, 'readwrite')
     tx.objectStore(UPDATES).add(update)
-    tx.onerror = () => reportWriteError('could not store an update', tx.error)
+    // `abort`, not `error`: a write that exceeds the quota only aborts. The
+    // stored updates now miss this one, so drop the connection: the next edit
+    // reconnects, which stores the whole doc.
+    tx.onabort = () => {
+      reportWriteError('could not store an update', tx.error)
+      release(conn)
+    }
     stored++
     if (stored > COMPACT_AFTER && compactTimer === null) {
       compactTimer = setTimeout(compact, COMPACT_DELAY_MS)
@@ -170,9 +184,9 @@ export function persistViaIndexedDB(doc: YjsCrdtDoc, dbName: string): YjsPersist
 
   // Load: apply what is stored, then store the merged state, in one
   // transaction. The state write also covers every edit made before it, and
-  // `db` is set in the same callback, so the next edit is appended: no edit
-  // falls between the two.
-  const load = (conn: IDBDatabase): Promise<void> =>
+  // `onStored` runs in the same callback, so an edit made after it is appended:
+  // no edit falls between the two.
+  const load = (conn: IDBDatabase, onStored: () => void): Promise<void> =>
     new Promise((resolve, reject) => {
       const tx = conn.transaction(UPDATES, 'readwrite')
       const store = tx.objectStore(UPDATES)
@@ -183,12 +197,9 @@ export function persistViaIndexedDB(doc: YjsCrdtDoc, dbName: string): YjsPersist
         }
         store.add(Y.encodeStateAsUpdate(yDoc))
         stored = merge ? 1 : count + 1
-        if (!destroyed) {
-          db = conn
-        }
+        onStored()
       })
       tx.oncomplete = () => resolve()
-      tx.onerror = () => reject(tx.error)
       tx.onabort = () => reject(tx.error)
     })
 
@@ -199,26 +210,29 @@ export function persistViaIndexedDB(doc: YjsCrdtDoc, dbName: string): YjsPersist
     } catch (error) {
       throw persistError(dbName, 'could not open IndexedDB', error)
     }
+    let closed = destroyed
+    // Another tab deleting or upgrading the database (`versionchange`): step
+    // aside so it is not blocked. The browser closing the connection itself
+    // (`close`, for example when site data is cleared): it is unusable. Either
+    // way the next edit reconnects (`onUpdate`).
+    conn.onversionchange = conn.onclose = () => {
+      closed = true
+      release(conn)
+    }
+    try {
+      if (!closed) {
+        await load(conn, () => {
+          loaded = true
+          db = closed || destroyed ? null : conn
+        })
+      }
+    } catch (error) {
+      release(conn)
+      throw persistError(dbName, 'could not load the stored state', error)
+    }
     if (destroyed) {
       conn.close()
       throw persistError(dbName, 'destroyed before the stored state was loaded')
-    }
-    // Another tab deleting or upgrading the database: step aside so it is
-    // not blocked; the next edit reconnects (`onUpdate`).
-    conn.onversionchange = () => {
-      conn.close()
-      if (db === conn) {
-        db = null
-      }
-    }
-    try {
-      await load(conn)
-    } catch (error) {
-      if (db === conn) {
-        db = null
-      }
-      conn.close()
-      throw persistError(dbName, 'could not read the stored state', error)
     }
   }
 
@@ -238,7 +252,9 @@ export function persistViaIndexedDB(doc: YjsCrdtDoc, dbName: string): YjsPersist
   const reconnect = (): void => {
     reconnecting ??= connect()
       .catch((error: unknown) => {
-        reportWriteError('could not reopen IndexedDB', error)
+        if (!destroyed) {
+          reportWriteError('could not reopen IndexedDB', error)
+        }
         stop()
       })
       .finally(() => {
@@ -280,16 +296,11 @@ export function persistViaIndexedDB(doc: YjsCrdtDoc, dbName: string): YjsPersist
     typeof indexedDB === 'undefined'
       ? Promise.reject(persistError(dbName, 'IndexedDB is not available in this environment'))
       : connect()
-  ).then(
-    () => {
-      loaded = true
-    },
-    (error: unknown) => {
-      // Not persisting: release the doc listeners now.
-      stop()
-      throw error
-    },
-  )
+  ).catch((error: unknown) => {
+    // Not persisting: release the doc listeners now.
+    stop()
+    throw error
+  })
   // A caller that never awaits `whenSynced` must not get an unhandled
   // rejection; one that does still sees it reject.
   whenSynced.catch(() => undefined)

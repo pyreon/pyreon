@@ -137,7 +137,10 @@ export function createBoardDoc(
   // The seed is the board's name from the list (an unknown room seeds '').
   let ready = state(false)
   let titleStore: SyncedStore<{ title: string }> | null = null
-  void Promise.all([persist.whenSynced, initialTitle.catch(() => '')]).then(([, title]) => {
+  // Without IndexedDB (or when the route moved on mid-load) `whenSynced`
+  // rejects; the board then opens in memory only.
+  const loaded = persist.whenSynced.catch(() => undefined)
+  void Promise.all([loaded, initialTitle.catch(() => '')]).then(([, title]) => {
     if (disposed) return // the route moved on before the load finished
     titleStore = syncedStore({ title }, { doc })
     ready = true

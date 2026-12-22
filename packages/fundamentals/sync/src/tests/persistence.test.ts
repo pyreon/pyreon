@@ -304,6 +304,157 @@ describe('persistViaIndexedDB: destroy', () => {
   })
 })
 
+describe('persistViaIndexedDB: connection lost mid-flight', () => {
+  /** Run `action` once, right after the next readwrite transaction starts. */
+  function onNextTransaction(action: () => void): () => void {
+    const real = IDBDatabase.prototype.transaction
+    const spy = vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(function (
+      this: IDBDatabase,
+      ...args: Parameters<IDBDatabase['transaction']>
+    ) {
+      spy.mockRestore()
+      const tx = real.apply(this, args)
+      action()
+
+      return tx
+    })
+
+    return () => spy.mockRestore()
+  }
+
+  /** Abort the transaction of the next `add`, as a write past the quota does. */
+  function abortNextAdd(): () => void {
+    const real = IDBObjectStore.prototype.add
+    const spy = vi.spyOn(IDBObjectStore.prototype, 'add').mockImplementation(function (
+      this: IDBObjectStore,
+      ...args: Parameters<IDBObjectStore['add']>
+    ) {
+      spy.mockRestore()
+      const request = real.apply(this, args)
+      this.transaction.abort()
+
+      return request
+    })
+
+    return () => spy.mockRestore()
+  }
+
+  it('destroy while the stored state is being read rejects whenSynced and closes the connection', async () => {
+    const { persist } = persisted(freshName())
+    const close = vi.spyOn(IDBDatabase.prototype, 'close')
+    const restore = onNextTransaction(() => void persist.destroy())
+    try {
+      await expect(persist.whenSynced).rejects.toThrow('destroyed before the stored state was loaded')
+      expect(close).toHaveBeenCalled()
+    } finally {
+      restore()
+      close.mockRestore()
+    }
+  })
+
+  it('a database deleted while it is being read does not strand later edits', async () => {
+    const name = freshName()
+    const a = persisted(name)
+    const deleted = new Promise<void>((resolve, reject) => {
+      const restore = onNextTransaction(() => {
+        restore()
+        const request = indexedDB.deleteDatabase(name)
+        request.onsuccess = () => resolve()
+        request.onerror = () => reject(request.error)
+      })
+    })
+    await a.persist.whenSynced
+    await deleted
+    map(a.doc).set('after', 1)
+    await settle(60)
+
+    const b = persisted(name)
+    await b.persist.whenSynced
+    expect(map(b.doc).get('after')).toBe(1)
+  })
+
+  it('an update that could not be stored is reported and stored with the next edit', async () => {
+    const name = freshName()
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const a = persisted(name)
+    await a.persist.whenSynced
+    const restore = abortNextAdd()
+    try {
+      map(a.doc).set('lost', 1)
+      await settle()
+      expect(error).toHaveBeenCalledTimes(1)
+      expect(String(error.mock.calls[0]?.[0])).toContain('[Pyreon] persistViaIndexedDB')
+      map(a.doc).set('next', 2)
+      await settle(60)
+    } finally {
+      restore()
+      error.mockRestore()
+    }
+
+    const b = persisted(name)
+    await b.persist.whenSynced
+    expect(map(b.doc).toJSON()).toEqual({ lost: 1, next: 2 })
+  })
+
+  it('a failed first write rejects whenSynced', async () => {
+    const restore = abortNextAdd()
+    try {
+      await expect(persisted(freshName()).persist.whenSynced).rejects.toThrow('could not load the stored state')
+    } finally {
+      restore()
+    }
+  })
+
+  it('a failed merge is reported and keeps every entry', async () => {
+    const name = freshName()
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const a = persisted(name)
+    await a.persist.whenSynced
+    for (let i = 0; i < 500; i++) {
+      map(a.doc).set(`k${i}`, i)
+    }
+    await settle()
+    const restore = abortNextAdd()
+    try {
+      await settle(1200)
+      expect(String(error.mock.calls[0]?.[0])).toContain('compaction failed')
+      expect(await entries(name)).toBe(501)
+    } finally {
+      restore()
+      error.mockRestore()
+    }
+  })
+
+  it('a failed reconnect is reported once and stops persisting', async () => {
+    const name = freshName()
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const a = persisted(name)
+    await a.persist.whenSynced
+    // The replacement database lacks the stores, so the reconnect cannot read it.
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.open(name, 2)
+      request.onupgradeneeded = () => {
+        request.result.deleteObjectStore('updates')
+      }
+      request.onsuccess = () => {
+        request.result.close()
+        resolve()
+      }
+      request.onerror = () => reject(request.error)
+    })
+    try {
+      map(a.doc).set('x', 1)
+      await settle()
+      map(a.doc).set('y', 2)
+      await settle()
+      expect(error).toHaveBeenCalledTimes(1)
+      expect(String(error.mock.calls[0]?.[0])).toContain('could not reopen IndexedDB')
+    } finally {
+      error.mockRestore()
+    }
+  })
+})
+
 describe('persistViaIndexedDB: IndexedDB unavailable', () => {
   it('a failed open rejects whenSynced with a [Pyreon] error and releases the doc', async () => {
     // A real failing open: the database exists at version 2, and the open is

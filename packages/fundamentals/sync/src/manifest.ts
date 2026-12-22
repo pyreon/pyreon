@@ -429,7 +429,7 @@ t.disconnect()            // close + stop reconnecting`,
       kind: 'function',
       signature: '(doc: YjsCrdtDoc, dbName: string) => YjsPersistence',
       summary:
-        'Persist a YjsCrdtDoc to IndexedDB so edits survive a reload and the app works offline (thin wrapper over y-indexeddb). Browser-only — it opens the IndexedDB connection eagerly. AWAIT `.whenSynced` BEFORE creating syncedSignals so create-if-missing adopts the persisted value instead of racing the async load against a fresh seed.',
+        'Persist a YjsCrdtDoc to IndexedDB so edits survive a reload and the app works offline. The database layout is the one y-indexeddb uses, so data stored by either is read by the other. Browser-only — it opens the IndexedDB connection eagerly. AWAIT `.whenSynced` BEFORE creating syncedSignals so create-if-missing adopts the persisted value instead of racing the async load against a fresh seed. `whenSynced` rejects when IndexedDB cannot be opened or when `destroy()` runs before the load finished; the doc then keeps working in memory.',
       example: `const doc = createYjsDoc()
 const persist = persistViaIndexedDB(doc, "my-app-doc")
 await persist.whenSynced  // load persisted state FIRST
@@ -482,7 +482,7 @@ const relay = await createSyncServer({
     },
     {
       label: 'Bundle weight',
-      note: "A synced app ships `yjs` (~40KB min+gz) + `y-indexeddb` + the WebSocket client on TOP of the core runtime — realistically ~60KB+ gz. It is off the core hot path (opt-in `/yjs` import) and justified by the capability, but a synced Pyreon app is NOT a 'smaller than Solid' app.",
+      note: "A synced app ships `yjs` (~40KB min+gz) + `y-protocols` + the WebSocket client on TOP of the core runtime — realistically ~60KB+ gz. It is off the core hot path (opt-in `/yjs` import) and justified by the capability, but a synced Pyreon app is NOT a 'smaller than Solid' app.",
     },
     {
       label: 'Awareness is ephemeral + the relay is stateful for it',
