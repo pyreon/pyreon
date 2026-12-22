@@ -91,7 +91,7 @@ export interface SyncServerOptions {
    *   is not a browser page and is unaffected — authenticate it in `authorize`.
    * - Same-origin pages (Origin host === the upgrade's `Host`) are always allowed.
    * - An array lists exact origins (`'https://app.example.com'`); a function
-   *   decides per origin. `() => true` restores allow-all.
+   *   decides per origin (throwing rejects it). `() => true` restores allow-all.
    *
    * Behind a proxy that REWRITES `Host`, same-origin cannot be recognised —
    * list your app's origin here.
@@ -232,6 +232,25 @@ function sendRoster(r: Room, socket: WsSocket): void {
   }
 }
 
+/**
+ * The room and token an upgrade's request target names, or `null` when the
+ * target is not one a client may send. Never throws. The target only ever
+ * contributes a PATH and a QUERY: it is appended to a fixed origin, never
+ * resolved against one (`new URL('//name', base)` reads `name` as a HOST). An
+ * absolute target (`http://host/room`, what a proxy may forward) gives its path
+ * and query.
+ */
+function parseTarget(target: string | undefined): { room: string; token: string | null } | null {
+  try {
+    /* v8 ignore next — `target ?? '/'`: the `ws` upgrade always sets req.url. */
+    const t = target ?? '/'
+    const url = new URL(t.startsWith('/') ? `http://localhost${t}` : t)
+    return { room: url.pathname.replace(/^\/+/, '') || 'default', token: url.searchParams.get('token') }
+  } catch {
+    return null
+  }
+}
+
 /** Serialized origin of an `Origin` value (`'null'` for an opaque or unparsable one). */
 function normalizeOrigin(origin: string): string {
   try {
@@ -263,7 +282,14 @@ function makeOriginCheck(
   return (origin, host) => {
     const oh = originHost(origin)
     if (oh !== null && host !== undefined && oh === host.toLowerCase()) return true
-    return listed ? listed(origin) : list.has(normalizeOrigin(origin))
+    if (!listed) return list.has(normalizeOrigin(origin))
+    try {
+      return listed(origin)
+    } catch (err) {
+      // No verdict is a rejection, as a throwing `authorize` is.
+      if (IS_DEV) console.warn(`[Pyreon] sync relay: \`allowedOrigins\` threw for ${JSON.stringify(origin)}, so the connection was rejected:`, err)
+      return false
+    }
   }
 }
 
@@ -388,7 +414,34 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
   // Never keep the process alive just to ping.
   heartbeat?.unref?.()
 
-  wss.on('connection', (socket: WsSocket, req: IncomingMessage) => {
+  // One socket is one client. Whatever fails while the relay handles it closes
+  // THAT socket (1011) and nothing else: the relay is the last caller of its own
+  // event listeners, so it catches for them.
+  const closeFailed = (socket: WsSocket, err: unknown): void => {
+    // Production error logging: the callers are `catch` blocks.
+    // pyreon-lint-disable-next-line pyreon/dev-guard-warnings
+    console.error('[Pyreon] sync relay: closed a connection that could not be handled:', err)
+    try {
+      socket.close(1011, 'internal error')
+    } catch {
+      socket.terminate()
+    }
+  }
+
+  /** `listener`, for an event of `socket`, with {@link closeFailed} around it. */
+  const guarded =
+    <A extends unknown[]>(socket: WsSocket, listener: (...args: A) => void) =>
+    (...args: A): void => {
+      try {
+        listener(...args)
+      } catch (err) {
+        closeFailed(socket, err)
+      }
+    }
+
+  // Handles one connection: the origin check, `authorize`, then the room. An
+  // async function, so whatever it throws arrives as its rejection.
+  const accept = async (socket: WsSocket, req: IncomingMessage): Promise<void> => {
     alive.set(socket, true)
     socket.on('pong', () => alive.set(socket, true))
     // A protocol violation on ONE socket (oversized frame past `maxPayload`, bad
@@ -406,11 +459,12 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
       return
     }
 
-    /* v8 ignore next — `req.url ?? '/'`: the `ws` upgrade always sets req.url, so the
-       '/' fallback is defensive. */
-    const url = new URL(req.url ?? '/', 'http://localhost')
-    const room = url.pathname.replace(/^\/+/, '') || 'default'
-    const token = url.searchParams.get('token')
+    const target = parseTarget(req.url)
+    if (target === null) {
+      socket.close(1008, 'invalid request target')
+      return
+    }
+    const { room, token } = target
 
     // The client sends its state vector (and presence) the instant the socket
     // OPENS — which, with an async `authorize`, is BEFORE the relay has decided
@@ -518,7 +572,7 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
       }
     }
 
-    socket.on('message', (data: RawData) => {
+    socket.on('message', guarded(socket, (data: RawData) => {
       if (pending) {
         if (pending.length >= MAX_PENDING_FRAMES) {
           pending = null
@@ -529,9 +583,9 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
         return
       }
       if (joined) handleFrame(joined, data)
-    })
+    }))
 
-    socket.on('close', () => {
+    socket.on('close', guarded(socket, () => {
       pending = null
       const r = joined
       if (!r) return
@@ -558,62 +612,64 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
         r.awareness.destroy()
         rooms.delete(room)
       }
-    })
+    }))
 
-    void (async () => {
-      let access: AuthorizeResult = true
-      if (options.authorize) {
-        try {
-          access = await options.authorize({ room, token, origin, req })
-        } catch {
-          access = false
-        }
+    let access: AuthorizeResult = true
+    if (options.authorize) {
+      try {
+        access = await options.authorize({ room, token, origin, req })
+      } catch {
+        access = false
       }
-      // The socket closed (or was closed for flooding) while `authorize` ran —
-      // joining now would register a dead socket whose `close` already fired,
-      // leaking the room forever.
-      if (socket.readyState !== 1 /* OPEN */) {
-        pending = null
-        return
-      }
-      if (access !== true && access !== 'write' && access !== 'read') {
-        pending = null
-        socket.close(4401, 'unauthorized')
-        return
-      }
-      if (!rooms.has(room) && rooms.size >= maxRooms) {
-        pending = null
-        socket.close(1013, 'room limit reached')
-        return
-      }
-      readOnly = access === 'read'
-
-      const r = getRoom(room)
-      r.clients.add(socket)
-      r.socketClients.set(socket, new Set())
-      joined = r
-
-      // Kick off the SYMMETRIC sync handshake (the standard y-protocols shape):
-      // send the room's state vector so the client replies with exactly the ops
-      // the room is MISSING. This direction is load-bearing — without it the room
-      // never receives a client's foundational ops (e.g. a `set` made while the
-      // socket was still CONNECTING, before any update could be sent), so a later
-      // incremental update from that client has a missing causal dependency on a
-      // peer and Yjs holds it PENDING forever (it never applies). The client is
-      // already symmetric: on `open` it sends ITS state vector (→ we reply with
-      // the diff below), and it replies to this one with its missing-for-room ops.
-      safeSend(socket, encodeSyncMessage(MSG_STATE_VECTOR, Y.encodeStateVector(r.doc)))
-
-      // Send the room's CURRENT awareness so the joiner sees existing peers
-      // INSTANTLY.
-      sendRoster(r, socket)
-
-      // Replay what arrived during `authorize`, in order.
-      const buffered = pending
+    }
+    // The socket closed (or was closed for flooding) while `authorize` ran —
+    // joining now would register a dead socket whose `close` already fired,
+    // leaking the room forever.
+    if (socket.readyState !== 1 /* OPEN */) {
       pending = null
-      /* v8 ignore next — `pending` is only nulled on the paths that return above. */
-      for (const data of buffered ?? []) handleFrame(r, data)
-    })()
+      return
+    }
+    if (access !== true && access !== 'write' && access !== 'read') {
+      pending = null
+      socket.close(4401, 'unauthorized')
+      return
+    }
+    if (!rooms.has(room) && rooms.size >= maxRooms) {
+      pending = null
+      socket.close(1013, 'room limit reached')
+      return
+    }
+    readOnly = access === 'read'
+
+    const r = getRoom(room)
+    r.clients.add(socket)
+    r.socketClients.set(socket, new Set())
+    joined = r
+
+    // Kick off the SYMMETRIC sync handshake (the standard y-protocols shape):
+    // send the room's state vector so the client replies with exactly the ops
+    // the room is MISSING. This direction is load-bearing — without it the room
+    // never receives a client's foundational ops (e.g. a `set` made while the
+    // socket was still CONNECTING, before any update could be sent), so a later
+    // incremental update from that client has a missing causal dependency on a
+    // peer and Yjs holds it PENDING forever (it never applies). The client is
+    // already symmetric: on `open` it sends ITS state vector (→ we reply with
+    // the diff below), and it replies to this one with its missing-for-room ops.
+    safeSend(socket, encodeSyncMessage(MSG_STATE_VECTOR, Y.encodeStateVector(r.doc)))
+
+    // Send the room's CURRENT awareness so the joiner sees existing peers
+    // INSTANTLY.
+    sendRoster(r, socket)
+
+    // Replay what arrived during `authorize`, in order.
+    const buffered = pending
+    pending = null
+    /* v8 ignore next — `pending` is only nulled on the paths that return above. */
+    for (const data of buffered ?? []) handleFrame(r, data)
+  }
+
+  wss.on('connection', (socket: WsSocket, req: IncomingMessage) => {
+    accept(socket, req).catch((err: unknown) => closeFailed(socket, err))
   })
 
   const attached = options.server

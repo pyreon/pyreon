@@ -158,7 +158,10 @@ cross-device sync, point a doc at a relay over WebSocket:
 import { connectViaWebSocket, createYjsDoc } from '@pyreon/sync/yjs'
 
 const doc = createYjsDoc()
-// token goes in the query string — browser WebSockets can't set headers.
+// The token goes in the query string: browser WebSockets can't set headers. URLs
+// are commonly written to access logs, so never send your session token here.
+// Issue one that opens this room only and that your server can revoke, valid for
+// as long as the client may reconnect (every attempt uses this same URL).
 const transport = connectViaWebSocket(doc, 'wss://sync.example.com/my-room?token=abc')
 // reconnects with exponential backoff by default; a 4401 (authz) close is terminal.
 
@@ -217,6 +220,10 @@ await createSyncServer({
 The relay also refuses an awareness (presence) update that names a clientId
 owned by another connection, so a client cannot overwrite a peer's cursor — or
 get the peer's presence purged when it disconnects.
+
+Each connection is handled on its own. A request target that is no URL closes
+that socket with 1008, and an unexpected error while handling a socket closes it
+with 1011 and is logged; every other client stays connected.
 
 **Cross-site pages are refused.** WebSockets are not subject to CORS, and a
 browser sends your relay domain's cookies with an upgrade that ANY site's page
