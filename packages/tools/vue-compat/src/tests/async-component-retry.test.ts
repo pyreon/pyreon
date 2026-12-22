@@ -28,6 +28,7 @@ function mountIn(vnode: VNodeChild) {
   const c = document.createElement('div')
   document.body.appendChild(c)
   const dispose = mount(vnode, c)
+
   return {
     c,
     dispose: () => {
@@ -46,6 +47,7 @@ function flaky(failures: number) {
       setTimeout(() => (n <= failures ? rej(new Error(`fail ${n}`)) : res({ default: Loaded })), 5),
     )
   }
+
   return { state, loader }
 }
 
@@ -143,6 +145,47 @@ describe('defineAsyncComponent — a failed load is retried by the next mount (V
     await tick(20)
     expect(state.calls).toBe(2)
     expect(second.c.querySelector('.loaded')).not.toBeNull()
+    first.dispose()
+    second.dispose()
+  })
+})
+
+// #5458: several boundaries wait for one load. The first to show its failure
+// used to make the next one load again, without end.
+describe('defineAsyncComponent: one failed load is one failure for every <Suspense> that waited', () => {
+  const places = (count: number, A: ComponentFn) => h('div', null, ...Array.from({ length: count }, () => inSuspense(h(A, {}))))
+  /** Fails for good; a load without end stops at 50. */
+  const broken = () => {
+    const state = { calls: 0 }
+    const loader = () => (++state.calls > 50 ? new Promise<never>(() => {}) : Promise.reject(new Error(`fail ${state.calls}`)))
+
+    return { state, loader }
+  }
+
+  it.each([
+    [2, true],
+    [3, true],
+    [2, false],
+  ])('%i places, suspensible %s', async (count, suspensible) => {
+    const { state, loader } = broken()
+    const { c, dispose } = mountIn(places(count, defineAsyncComponent({ loader, errorComponent: Failed, suspensible, delay: 0 })))
+    await tick(30)
+    expect(state.calls).toBe(1)
+    expect(Array.from(c.querySelectorAll('.error'), (el) => el.textContent)).toEqual(Array.from({ length: count }, () => 'fail 1'))
+    expect(c.querySelector('.fb')).toBeNull()
+    dispose()
+  })
+
+  it('the next mount loads again, and its failure loads nothing more', async () => {
+    const { state, loader } = broken()
+    const A = defineAsyncComponent({ loader, errorComponent: Failed })
+    const first = mountIn(places(2, A))
+    await tick(10)
+    const second = mountIn(places(2, A))
+    await tick(30)
+    expect(state.calls).toBe(2)
+    expect(Array.from(second.c.querySelectorAll('.error'), (el) => el.textContent)).toEqual(['fail 2', 'fail 2'])
+    expect(first.c.querySelectorAll('.error')).toHaveLength(2)
     first.dispose()
     second.dispose()
   })

@@ -41,6 +41,9 @@ function LazyLoadError(props: { error: Error }): VNodeChild {
  * dropped request does not leave the component broken until a full reload. A
  * chunk a deploy removed keeps failing: its hashed URL needs a page reload.
  *
+ * In the browser one failed load is one failure for every place on the page
+ * that waited for it: each throws it, and none of those renders loads again.
+ *
  * Loading on first use means a lazy first rendered inside another lazy's chunk
  * starts loading only after that chunk renders; `preload()` it to load both
  * at once.
@@ -154,6 +157,27 @@ export function lazy<P extends object>(
   wrapper.__loading = () => {
     start()
     return loaded() === null && currentFailure() === null
+  }
+  // Several boundaries can hold this lazy. The first to render its failure
+  // reports it, and to the others a reported failure would look like one to
+  // retry: they would load again because the load failed, without end. So each
+  // remembers which failure it was told, and only a render that follows its own
+  // one is a new use.
+  wrapper.__view = () => {
+    let told: { readonly error: Error } | null | undefined
+
+    return () => {
+      const last = failure.peek()
+      const isNews = told !== undefined && last !== told && last !== null && !inFlight
+      if (!isNews) start()
+      told ??= null
+      if (loaded() !== null) return null
+      const failed = currentFailure()
+      if (failed === null) return true
+      told = reported = failed
+
+      return h(LazyLoadError, { error: failed.error })
+    }
   }
   wrapper.__load = start
   wrapper.preload = start

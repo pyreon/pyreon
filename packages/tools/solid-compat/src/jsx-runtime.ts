@@ -289,7 +289,7 @@ function wrapCompatComponent(solidComponent: Function): ComponentFn {
   // and never gets here): `__loading` lets `<Suspense>` pick its fallback,
   // `__load` lets the SSR renderers WAIT for the chunk instead of rendering
   // nothing. Forwarding one without the other half-breaks the protocol.
-  for (const key of ['__loading', '__load'] as const) {
+  for (const key of ['__loading', '__load', '__view'] as const) {
     if (key in solidComponent) {
       ;(wrapped as unknown as Record<string, unknown>)[key] = (
         solidComponent as unknown as Record<string, unknown>
