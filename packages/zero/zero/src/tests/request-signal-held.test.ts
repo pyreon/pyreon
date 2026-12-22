@@ -16,6 +16,7 @@ import type { LoaderContext, RouteRecord } from '@pyreon/router'
 import type { Middleware } from '@pyreon/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createServer } from '../entry-server'
+import { compose } from '../middleware'
 import { _defineActionWithId, _resetActions } from '../internal'
 
 setFlagsFromString('--expose-gc')
@@ -39,7 +40,7 @@ const replaceRequest: Middleware = (ctx) => {
   ctx.req = new Request(ctx.req, { headers: { ...Object.fromEntries(ctx.req.headers), 'x-user': 'u1' } })
 }
 
-const app = () => {
+const app = (middleware: Middleware[]) => {
   // pyreon-lint-disable-next-line pyreon/no-missing-fallback -- a test fixture: only the page under test exists
   const routes: RouteRecord[] = [
     { path: '/wait', component: Page, serverLoader: ({ request }: LoaderContext) => wait(request) },
@@ -48,7 +49,7 @@ const app = () => {
   return createServer({
     routes,
     config: { mode: 'ssr', ssr: { mode: 'string' } },
-    middleware: [replaceRequest],
+    middleware,
     apiRoutes: [{ pattern: '/api/wait', module: { GET: ({ request }) => wait(request).then((body) => Response.json(body)) } }],
   })
 }
@@ -56,12 +57,16 @@ const app = () => {
 // Held here, as a running server holds its app.
 let server: ReturnType<typeof app>
 
-describe('a wait for the visitor to leave survives a collection', () => {
+describe.each([
+  ['one middleware replaces the request', [replaceRequest]],
+  ['two replace it', [replaceRequest, replaceRequest]],
+  ['two composed into one replace it', [compose(replaceRequest, replaceRequest)]],
+] as [string, Middleware[]][])('a wait for the visitor to leave survives a collection: %s', (_name, middleware) => {
   beforeEach(() => {
     state = 'none'
     _resetActions()
     _defineActionWithId('action_signal_save', async () => ({ saved: true }))
-    server = app()
+    server = app(middleware)
   })
 
   const form: RequestInit = {
@@ -74,7 +79,7 @@ describe('a wait for the visitor to leave survives a collection', () => {
     ['a loader on a page load', '/wait', {}],
     ['a loader on a client navigation', '/_pyreon/data?path=/wait', {}],
     ['a loader of the page rendered after a form action', '/wait?_action=action_signal_save', form],
-    ['an API route behind middleware that replaced the request', '/api/wait', {}],
+    ['an API route', '/api/wait', {}],
   ] as [string, string, RequestInit][])('%s', async (_name, path, init) => {
     const leave = new AbortController()
     const visitor = new Request(ORIGIN + path, { ...init, signal: leave.signal })

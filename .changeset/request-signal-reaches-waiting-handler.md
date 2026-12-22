@@ -3,4 +3,4 @@
 '@pyreon/server': patch
 ---
 
-`request.signal` reaches a handler that only waits for it.
+On the Node adapter, `request.signal` reaches a handler that only waits for it.

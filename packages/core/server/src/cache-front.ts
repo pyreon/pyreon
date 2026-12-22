@@ -161,9 +161,10 @@ export function _noteFrontlessRender(req: Request): void {
 export function _createMiddlewareFront(middleware: readonly Middleware[], onError: ServerErrorHandler | undefined): MiddlewareFront {
   const carried = new WeakMap<Request, { ctx: MiddlewareContext; rendered: boolean }>()
   const names = new WeakMap<Request, ReadonlySet<string>>()
-  // A Request middleware puts in `ctx.req` lives as long as the visitor's: on
-  // Node its signal reports a client that left only while it is alive.
-  const contexts = new WeakMap<Request, MiddlewareContext>()
+  // Every Request middleware puts in `ctx.req` lives as long as the visitor's:
+  // on Node each one's signal follows the one before it only while both are
+  // alive, so a client that left is reported through all of them.
+  const replacements = new WeakMap<Request, Request[]>()
   let warnedHidden = false
 
   /**
@@ -173,8 +174,17 @@ export function _createMiddlewareFront(middleware: readonly Middleware[], onErro
    */
   async function run(req: Request, inFront: boolean): Promise<MiddlewareContext | Response> {
     const url = new URL(req.url)
+    let current = req
     const ctx: MiddlewareContext = {
-      req,
+      get req() {
+        return current
+      },
+      set req(next) {
+        const all = replacements.get(req)
+        if (all === undefined) replacements.set(req, [next])
+        else all.push(next)
+        current = next
+      },
       url,
       path: url.pathname + url.search,
       headers: new Headers({ 'Content-Type': 'text/html; charset=utf-8' }),
@@ -187,7 +197,6 @@ export function _createMiddlewareFront(middleware: readonly Middleware[], onErro
         _callOnError(onError, err, req, phase)
       },
     }
-    contexts.set(req, ctx)
     // A throwing middleware (an API route calling `req.json()` on a bad body)
     // must cost ONE request a 500, not take the process down.
     try {
