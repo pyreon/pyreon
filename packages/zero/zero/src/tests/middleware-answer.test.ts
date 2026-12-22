@@ -15,6 +15,7 @@ import { createServer, type CreateServerOptions } from '../entry-server'
 import { _defineActionWithId, _resetActions } from '../internal'
 import { compose } from '../middleware'
 import { createRequestPipeline, runRequestPipeline } from '../pipeline'
+import { rateLimitMiddleware } from '../rate-limit'
 import { createTestApiServer, createTestContext, testMiddleware } from '../testing'
 
 const returning = (value: unknown, name = 'gate'): Middleware =>
@@ -54,10 +55,15 @@ const paths: [what: string, url: string, init?: RequestInit][] = [
   ['an action', '/_zero/actions/action_orders', { method: 'POST', body: 'null', headers: { 'content-type': 'application/json' } }],
   ['a page form post', '/orders?_action=action_orders', { method: 'POST', body: new URLSearchParams() }],
 ]
+/** Refused. */
 const wrong: [type: string, value: unknown][] = [
+  ['an object with a `redirect`', { redirect: '/private-value' }],
+  ['a Response that is not the global one', { [Symbol.toStringTag]: 'Response', status: 401 }],
+]
+/** Continues, with one line in the log per middleware. */
+const noAnswer: [type: string, value: unknown][] = [
   ['false', false],
   ['a string', '/login?private-value'],
-  ['an object with a `redirect` key', { redirect: '/private-value' }],
 ]
 const send = (options: Partial<CreateServerOptions>, url: string, init?: RequestInit): Promise<Response> =>
   createServer({ routes, apiRoutes, ...options })(new Request(`http://a.test${url}`, init))
@@ -72,6 +78,17 @@ describe.each(paths)('in front of %s', (_what, url, init) => {
     const line = error.mock.calls[0]!.join(' ')
     expect(line).toContain(`[Pyreon] Middleware "gate" returned ${type}, so the request was refused`)
     expect(line).not.toMatch(/private-value|orders|none/)
+  })
+
+  it.each(noAnswer)('app middleware returning %s continues, with one line for all requests', async (type, value) => {
+    const plain = await send({ middleware: [] }, url, init)
+    const server = createServer({ routes, apiRoutes, middleware: [returning(value)] })
+    for (let i = 0; i < 2; i++) expect((await server(new Request(`http://a.test${url}`, init))).status).toBe(plain.status)
+    expect(error).not.toHaveBeenCalled()
+    expect(warn.mock.calls.map((c) => c.join(' '))).toEqual([
+      expect.stringContaining(`[Pyreon] Middleware "gate" returned ${type}, which is not an answer`),
+    ])
+    expect(warn.mock.calls.flat().join(' ')).not.toMatch(/private-value|orders|none/)
   })
 })
 
@@ -90,10 +107,10 @@ describe('route middleware', () => {
     }
   })
 
-  it('returning any other value continues with the NEXT route middleware', async () => {
-    const res = await send(guarded(returning({ id: 1 }), returning(new Response('next', { status: 401 }))), '/orders')
+  it.each([...noAnswer, ['an object', { id: 1 }]])('returning %s continues with the NEXT route middleware', async (type, value) => {
+    const res = await send(guarded(returning(value), returning(new Response('next', { status: 401 }))), '/orders')
     expect([res.status, await res.text()]).toEqual([401, 'next'])
-    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn.mock.calls.map((c) => c.join(' '))).toEqual([expect.stringContaining(`"gate" of route "/orders" returned ${type}, which`)])
   })
 })
 
@@ -106,13 +123,13 @@ describe('the ISR cache', () => {
   }
 
   it('never stores a refused request, and never answers one from the cache', async () => {
-    let value: unknown = false
+    let value: unknown = { redirect: '/login' }
     const server = isr([(() => value) as unknown as Middleware])
     expect(await get(server)).toEqual([500, null, undefined])
     value = undefined
     expect(await get(server)).toEqual([200, 'MISS', 'render 1'])
     expect(await get(server)).toEqual([200, 'HIT', 'render 1'])
-    value = '/login'
+    value = { redirect: '/login' }
     expect(await get(server)).toEqual([500, null, undefined])
   })
 
@@ -120,12 +137,12 @@ describe('the ISR cache', () => {
     // The visitor's own run passes; the background render's run does not.
     let runs = 0
     let refuseAfter = Number.POSITIVE_INFINITY
-    const server = isr([(() => (++runs > refuseAfter ? false : undefined)) as unknown as Middleware], 0.05)
+    const server = isr([(() => (++runs > refuseAfter ? { redirect: '/login' } : undefined)) as unknown as Middleware], 0.05)
     expect(await get(server)).toEqual([200, 'MISS', 'render 1'])
     await new Promise((r) => setTimeout(r, 80))
     refuseAfter = runs + 1
     expect(await get(server)).toEqual([200, 'STALE', 'render 1'])
-    await vi.waitFor(() => expect(error.mock.calls.flat().join(' ')).toContain('returned false, so the request was refused'))
+    await vi.waitFor(() => expect(error.mock.calls.flat().join(' ')).toContain('returned an object with a `redirect`, so the request was refused'))
     refuseAfter = Number.POSITIVE_INFINITY
     expect((await get(server))[2]).toBe('render 1')
     expect(renders).toBeLessThanOrEqual(2)
@@ -144,17 +161,36 @@ describe('an API route handler', () => {
   })
 })
 
+describe('onLimit of rateLimitMiddleware', () => {
+  const over = async (onLimit: () => unknown): Promise<Response> => {
+    const server = createServer({ routes, middleware: [rateLimitMiddleware({ max: 1, keyFn: () => 'k', onLimit: onLimit as () => Response })] })
+    await server(new Request('http://a.test/orders'))
+    return server(new Request('http://a.test/orders'))
+  }
+
+  it.each([['sync', (v: unknown) => v], ['async', async (v: unknown) => v]] as const)('is read as a middleware is, and named (%s)', async (_kind, give) => {
+    expect(await (await over(() => give(new Response('slow down', { status: 429 })))).text()).toBe('slow down')
+    expect([error.mock.calls, warn.mock.calls]).toEqual([[], []])
+    expect((await over(() => give('Too many'))).status).toBe(200)
+    expect(warn.mock.calls.map((c) => c.join(' '))).toEqual([expect.stringMatching(/^\[Pyreon\] The `onLimit` of a rateLimitMiddleware returned a string, which/)])
+    expect((await over(() => give({ redirect: '/slow' }))).status).toBe(500)
+    expect(error.mock.calls[0]!.join(' ')).toMatch(/^\[Pyreon\] The `onLimit` of a rateLimitMiddleware returned an object with a `redirect`, so/)
+  })
+})
+
 describe('helpers that run a middleware', () => {
   it('compose stops at a refusal and continues past any other value', async () => {
     const last = vi.fn(() => new Response('last'))
-    await expect(compose(returning('/login', 'inner'), last)(createTestContext('/'))).rejects.toThrow('Middleware "inner" returned a string')
+    await expect(compose(returning({ redirect: '/login' }, 'inner'), last)(createTestContext('/'))).rejects.toThrow('Middleware "inner" returned an object with a `redirect`')
     expect(last).not.toHaveBeenCalled()
-    expect(await compose(returning({ id: 1 }), last)(createTestContext('/'))).toBeInstanceOf(Response)
+    for (const value of [{ id: 1 }, false, '/login']) {
+      expect(await compose(returning(value), last)(createTestContext('/'))).toBeInstanceOf(Response)
+    }
   })
 
   it('testMiddleware rejects as the server refuses', async () => {
-    await expect(testMiddleware(returning(false), '/')).rejects.toThrow('Middleware "gate" returned false')
-    expect((await testMiddleware(returning(undefined), '/')).response).toBeUndefined()
+    await expect(testMiddleware(returning({ redirect: '/login' }), '/')).rejects.toThrow('Middleware "gate" returned an object with a `redirect`')
+    for (const value of [undefined, false, '/login']) expect((await testMiddleware(returning(value), '/')).response).toBeUndefined()
   })
 
   it.each(wrong)("the dev server's pipeline rejects for %s, which dev answers with its error page", async (_type, value) => {

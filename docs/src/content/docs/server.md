@@ -325,7 +325,8 @@ const authMiddleware: Middleware = async (ctx) => {
 | --- | --- |
 | a `Response` | it answers the request |
 | nothing (`undefined`) | the next middleware runs, then the page |
-| `false`, a string, an object with a `redirect` key | the request is refused with a 500, and a `[Pyreon]` line in the server log names the middleware |
+| an object with its own `redirect` (a string or a `URL`), a `Response` from a package such as undici | the request is refused with a 500, and a `[Pyreon]` line in the server log names the middleware |
+| `false` or a string | the request continues, and the server log says so once per middleware, in production too. **From 0.60 on, the request is refused** |
 | any other value | the request continues, with one development warning per middleware |
 
 `false` and a path are answers in the **router's** middleware and guards, not here. A server middleware always answers with a `Response`:
@@ -340,9 +341,28 @@ const requireAdmin: Middleware = (ctx) => {
 }
 ```
 
-An arrow function without braces returns its expression. Write `(ctx) => { ctx.locals.user = … }`, not `(ctx) => (ctx.locals.user = …)`.
+An arrow function without braces returns its expression, also when it is no answer:
 
-`prerender()` stops with the same message when a middleware returns one of the refused values.
+```ts
+// Returns `false` for every other path, and the language as a string.
+const gate = (ctx) => isAdminPath(ctx) && new Response('Sign in', { status: 401 })
+const language = (ctx) => (ctx.locals.lang = ctx.req.headers.get('accept-language') ?? 'en')
+```
+
+Return nothing instead:
+
+```ts
+const gate: Middleware = (ctx) => {
+  if (isAdminPath(ctx)) return new Response('Sign in', { status: 401 })
+}
+const language: Middleware = (ctx) => {
+  ctx.locals.lang = ctx.req.headers.get('accept-language') ?? 'en'
+}
+```
+
+With a `base`, a redirect names it: `new URL('/app/login', ctx.url)`.
+
+`prerender()` stops with the message of a refused request when its `handler` gets the `Request` that `prerender()` made. A handler that builds a new `Request` first gets the refusal as one error per path.
 
 ### Setting headers
 

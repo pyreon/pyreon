@@ -407,6 +407,8 @@ describe("zero dev runs the production request pipeline", { timeout: DEV_SERVER_
 
 	it("a middleware that returns no answer refuses the request in dev as in production", async () => {
 		const logged = vi.spyOn(server.config.logger, "error");
+		// Vite logs its own failures here too.
+		const lines = () => logged.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("[Pyreon]"));
 		const get = async (returns: string) => {
 			const res = await devFetch(`${baseUrl}/answers?visitor-query`, `page whose middleware returns ${returns}`, {
 				observe: state,
@@ -416,15 +418,13 @@ describe("zero dev runs the production request pipeline", { timeout: DEV_SERVER_
 		};
 		try {
 			expect(await get("nothing")).toEqual([200, true]);
-			expect(await get("user")).toEqual([200, true]);
-			expect(logged).not.toHaveBeenCalled();
-			for (const returns of ["false", "path", "redirect"]) {
-				logged.mockClear();
-				expect([returns, ...(await get(returns))]).toEqual([returns, 500, false]);
-				const line = String(logged.mock.calls[0]?.[0]);
-				expect(line).toContain('[Pyreon] Middleware "middleware" of route "/answers" returned ');
-				expect(line).not.toContain("visitor-query");
-			}
+			for (const returns of ["user", "false", "path"]) expect([returns, ...(await get(returns))]).toEqual([returns, 200, true]);
+			expect(lines()).toEqual([]);
+			expect(await get("redirect")).toEqual([500, false]);
+			expect(lines()).toEqual([
+				expect.stringContaining('[Pyreon] Middleware "middleware" of route "/answers" returned an object with a `redirect`, so'),
+			]);
+			expect(lines()[0]).not.toContain("visitor-query");
 		} finally {
 			logged.mockRestore();
 		}

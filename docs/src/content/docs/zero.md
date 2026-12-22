@@ -1042,7 +1042,7 @@ The constant is drift-locked by a test (any edit to `themeScript` fails CI until
 
 Built-in server middleware. Wire them into `createServer({ middleware: [...] })`.
 
-Your own middleware, app-wide or exported from a route file, answers with a `Response` and continues by returning nothing. `false`, a string or an object with a `redirect` key refuses the request with a 500 and a `[Pyreon]` line in the server log: to redirect, return `Response.redirect(new URL('/login', ctx.url), 302)`. The full rule: [What a middleware returns](/docs/server#what-a-middleware-returns). An API route handler follows it too.
+Your own middleware, app-wide or exported from a route file, answers with a `Response` and continues by returning nothing. To redirect, return `Response.redirect(new URL('/login', ctx.url), 302)`, with your `base` in the path if you set one. Other values are no answer: an object with its own `redirect` refuses the request with a 500, and `false` or a string continues with a line in the server log (from 0.60 on they refuse too). The full rule: [What a middleware returns](/docs/server#what-a-middleware-returns). An API route handler and `onLimit` of `rateLimitMiddleware` follow it too.
 
 | Middleware                | Import path                  | Purpose                                            |
 | ------------------------- | ---------------------------- | -------------------------------------------------- |

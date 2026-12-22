@@ -129,9 +129,9 @@ export type ServerErrorHandler = (error: unknown, info: ServerErrorInfo) => void
 
 /**
  * Middleware function. Return a Response to short-circuit, or void to continue.
- * Only a Response answers: `false`, a string or an object with a `redirect` key
- * (what the ROUTER's middleware returns) refuses the request with a 500. To
- * redirect: `return Response.redirect(new URL('/login', ctx.url), 302)`.
+ * Only a Response answers: `false` and a path (what the ROUTER's middleware
+ * returns) do not refuse or redirect here. To redirect:
+ * `return Response.redirect(new URL('/login', ctx.url), 302)`.
  */
 export type Middleware = (ctx: MiddlewareContext) => Response | void | Promise<Response | void>
 
