@@ -5,7 +5,7 @@
  */
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { build } from 'vite'
+import { build, createLogger } from 'vite'
 import { afterAll, afterEach, expect, it, vi } from 'vitest'
 import { zeroPlugin, type ZeroUserConfig } from '../../vite-plugin'
 import { startRunner } from '../runner-harness'
@@ -55,11 +55,14 @@ async function buildApp(config: ZeroUserConfig, files: Record<string, string>) {
   } finally {
     cwd.mockRestore()
   }
+  const infos: string[] = []
+  const logger = createLogger('error')
+  logger.info = (text) => void infos.push(text)
   await build({
     cacheDir: testCacheDir(),
     root,
     configFile: false,
-    logLevel: 'error',
+    customLogger: logger,
     plugins,
     resolve: { conditions: ['bun'] },
     build: { outDir: 'dist', emptyOutDir: true },
@@ -75,6 +78,8 @@ async function buildApp(config: ZeroUserConfig, files: Record<string, string>) {
         .filter((file) => existsSync(file))
         .map((file) => readFileSync(file, 'utf-8'))[0],
     warnings,
+    /** Whether the build said that it cannot tell which middleware the app has. */
+    cannotTell: infos.filter((text) => text.includes('The build cannot tell from src/entry-server.ts which middleware')).length,
     /** The lines of the warning that name pages. */
     gates: warnings
       .filter((text) => text.includes('Code that decides per request'))
@@ -145,6 +150,7 @@ export default createServer({ routes, routeMiddleware, middleware: [gate] })
   expect(app.html('/de/team')).toContain('TEAM')
   expect(app.html('/live')).toBeUndefined()
   expect(app.gates).toHaveLength(2)
+  expect(app.cannotTell).toBe(0)
   const [team, every] = app.gates.map((line) => line.split(/[ ,():]+/))
   expect(team?.slice(0, 2).sort()).toEqual(['/de/team', '/team'])
   expect(every?.filter((word) => word.startsWith('/')).sort()).toEqual(['/', '/de', '/de/team', '/team'])
@@ -159,17 +165,16 @@ import { cspMiddleware } from '@pyreon/zero/csp'
 import { createServer } from '@pyreon/zero/server'
 import { routeMiddleware } from 'virtual:zero/route-middleware'
 import { routes } from 'virtual:zero/routes'
-export default createServer({
-  routes,
-  routeMiddleware,
-  middleware: [securityHeaders(), cspMiddleware({ directives: { defaultSrc: ["'self'"] } })],
-})
+const middleware = [securityHeaders(), cspMiddleware({ directives: { defaultSrc: ["'self'"] } })]
+export default createServer({ routes, routeMiddleware, middleware })
 `,
       'routes/index.tsx': page('HOME'),
       'routes/live.tsx': page('LIVE') + LOADER,
     },
   )
   expect(app.gates).toEqual([])
+  // The list has a name, so it may have been changed.
+  expect(app.cannotTell).toBe(1)
   expect(app.warnings.filter((text) => text.includes('`cspMiddleware` in src/entry-server.ts does not run'))).toHaveLength(1)
 
   const runner = await startRunner('node', [join(app.root, 'dist/index.js')])

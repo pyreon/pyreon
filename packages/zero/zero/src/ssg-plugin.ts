@@ -2088,11 +2088,12 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
         }
       }
 
-      await warnStaticGates(root, config, {
+      const written = {
         // A guard's redirect was written as one, for every visitor.
         rendered: [...writtenPaths.filter((p) => !spaShellPaths.includes(p)), ...redirects.map((r) => r.from)],
         shells: spaShellPaths,
-      })
+      }
+      await warnStaticGates(root, config, written, logInfo)
 
       // Clean up the Vite build manifest — it's an internal artifact this
       // plugin enabled (via `config()`) only to drive per-route modulepreload;

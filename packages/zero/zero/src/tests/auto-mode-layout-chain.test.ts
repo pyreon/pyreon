@@ -177,10 +177,13 @@ describe("mode: 'auto' infers from the page and every layout above it", () => {
 })
 
 describe('build warning: written pages that middleware or a guard covers', () => {
+  /** The info lines of the last build. */
+  let infos: string[] = []
   /** What a build prints that wrote these paths. */
   const warningsFor = async (rendered: string[], config: ZeroConfig = { mode: 'ssr' }, shells: string[] = []): Promise<string[]> => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    await warnStaticGates(join(dir, '../..'), config, { rendered, shells })
+    infos = []
+    await warnStaticGates(join(dir, '../..'), config, { rendered, shells }, (text) => infos.push(text))
     const calls = warn.mock.calls.map(String)
     warn.mockRestore()
 
@@ -278,15 +281,59 @@ import { createServer } from '@pyreon/zero/server'
       "middleware: [cacheMiddleware({ rules: [{ match: '/a', maxAge: 60 }] })]",
       'config: { middleware: [log({})] }',
       '/* middleware: [gate] */',
-      // The build does not follow an object from elsewhere.
-      '...shared',
     ]) {
       routes({ '../entry-server.ts': entry(options) })
-      expect(await warningFor(paths), options).toBe('')
+      expect([await warningFor(paths), infos], options).toEqual(['', []])
     }
-    for (const options of ['middleware: list', 'middleware: [...list]', 'middleware: [on && gate]', 'middleware: [log({}), gate()]', 'middleware: [rateLimitMiddleware()]', 'config: { middleware: [gate] }']) {
-      routes({ '../entry-server.ts': entry(options) })
-      expect(await warningFor(['/']), options).toContain('every prerendered page (/): middleware in src/entry-server.ts')
+  })
+
+  /** A server entry with other statements and the arguments of `createServer`. */
+  const server = (args: string, statements = '') => `${FROM_ZERO}${statements}\nexport default createServer(${args})\n`
+
+  it('a middleware that may refuse a request, in a list of the entry or behind a const of it', async () => {
+    const lists = ['[on && gate]', '[log({}), gate()]', '[rateLimitMiddleware()]', '[...shared, gate]']
+    for (const source of [
+      ...lists.map((list) => server(`{ routes, middleware: ${list} }`)),
+      server('{ routes, config: { middleware: [gate] } }'),
+      server('options', 'const options = { routes, middleware: [gate] }'),
+      server('options', 'export const options: Options = { routes, config: { middleware: [gate] } }'),
+      server('{ routes, config }', 'const config = { middleware: [gate] }'),
+      server('{ routes, middleware }', 'const middleware = [securityHeaders(), gate]'),
+      `${server('{ routes }')}export const admin = createServer({ routes, middleware: [gate] })\n`,
+    ]) {
+      routes({ 'index.tsx': PAGE, '../entry-server.ts': source })
+      expect(await warningFor(['/']), source).toContain('every prerendered page (/): middleware in src/entry-server.ts')
+      expect(infos, source).toEqual([])
+    }
+  })
+
+  it('says that it cannot tell when the entry does not spell its middleware out', async () => {
+    const line =
+      '[Pyreon] The build cannot tell from src/entry-server.ts which middleware the app has. ' +
+      'If it decides who may see a page: it does not run when a prerendered page is served as a file.'
+    for (const source of [
+      server('options', "import { options } from './options'"),
+      server('makeOptions()'),
+      server('{ routes, ...shared }'),
+      server('{ middleware: [gate], ...shared }'),
+      server('{ routes, middleware }', "import { middleware } from './middleware'"),
+      server('{ routes, middleware: makeList() }'),
+      server('{ routes, middleware: [securityHeaders(), ...shared] }'),
+      server('{ routes, config }', "import { config } from './config'"),
+      server('{ routes, config: { ...shared } }'),
+      // Changed after its declaration, or not a constant.
+      server('options', 'const options = { routes }\noptions.middleware = [gate]'),
+      server('{ routes, middleware }', 'let middleware = [gate]\nmiddleware = [other]'),
+      `${server('{ routes }')}export const second = createServer({ routes })\n`,
+    ]) {
+      routes({ 'index.tsx': PAGE, '../entry-server.ts': source })
+      expect([await warningFor(['/']), infos], source).toEqual(['', [line]])
+      expect([await warningFor([]), infos], source).toEqual(['', []])
+    }
+    // No createServer of zero in it.
+    for (const source of ["export { default } from './server'\n", "import { createServer } from './create-server'\nexport default createServer(options)\n"]) {
+      routes({ '../entry-server.ts': source })
+      expect([await warningFor(['/']), infos], source).toEqual(['', []])
     }
   })
 
@@ -294,7 +341,7 @@ import { createServer } from '@pyreon/zero/server'
     routes({ 'index.tsx': PAGE, '../entry-server.tsx': `${entry('middleware: [gate], notFoundComponent: Page')}const Page = () => <p />\n` })
     expect(await warningFor(['/'])).toContain('middleware in src/entry-server.tsx')
     // `render()` only: zero generates the server.
-    routes({ '../entry-server.tsx': 'export const render = (middleware) => [middleware]\n' })
+    routes({ '../entry-server.tsx': 'export default (middleware) => [middleware]\n' })
     expect(await warningFor(['/'])).toBe('')
     // The app's own function of that name.
     routes({ '../entry-server.ts': "import { createServer } from '@pyreon/zero/server'\nimport { log } from './log'\nexport default createServer({ middleware: [log()] })\n" })
@@ -307,6 +354,10 @@ import { createServer } from '@pyreon/zero/server'
     routes({ 'index.tsx': PAGE, 'open.tsx': PAGE, '../entry-server.ts': entry(`middleware: [securityHeaders(), ${policy}]`) })
     expect(await warningsFor(['/', '/open'])).toEqual([expect.stringMatching(csp)])
     expect(await warningsFor([])).toEqual([])
+
+    // Beside the line of an entry that is not spelled out.
+    routes({ '../entry-server.ts': server('{ routes, middleware }', `const middleware = [${policy}]`) })
+    expect([await warningsFor(['/']), infos]).toEqual([[expect.stringMatching(csp)], [expect.stringContaining('cannot tell')]])
 
     routes({ '../entry-server.ts': entry(`middleware: [gate], config: { middleware: [${policy}] }`) })
     expect(await warningsFor(['/'])).toEqual([expect.stringContaining('middleware in src/entry-server.ts'), expect.stringMatching(csp)])

@@ -120,15 +120,15 @@ export function formatStaticGateWarning(gates: readonly StaticGate[], isStaticAp
   ].join('\n')
 }
 
-/** Print the warning for what this build wrote. */
-export async function warnStaticGates(root: string, config: ZeroConfig, written: WrittenPaths): Promise<void> {
+/** Print the warning for what this build wrote. `logInfo` hears what the build cannot tell. */
+export async function warnStaticGates(root: string, config: ZeroConfig, written: WrittenPaths, logInfo: (text: string) => void): Promise<void> {
   const paths = [...written.rendered, ...written.shells]
   if (paths.length === 0) return
   const routesDir = join(root, 'src', 'routes')
   // An app without file routes has no route middleware and no guards.
   const scanned = existsSync(routesDir) ? await scanRouteFilesWithExports(routesDir, config.mode) : []
   const routes = config.i18n ? expandRoutesForLocales(scanned, config.i18n) : scanned
-  const entry = findServerEntry(root)
+  const entry = findServerEntry(root, config)
   const app = entry === undefined ? undefined : readEntryMiddleware(readFileSync(join(root, entry), 'utf-8'), entry)
   const text = formatStaticGateWarning(
     findStaticGates(routes, written),
@@ -138,6 +138,12 @@ export async function warnStaticGates(root: string, config: ZeroConfig, written:
   )
   // oxlint-disable-next-line no-console
   if (text !== undefined) console.warn(text)
+  if (app?.open && !app.mayRefuse) {
+    logInfo(
+      `[Pyreon] The build cannot tell from ${entry} which middleware the app has. ` +
+        'If it decides who may see a page: it does not run when a prerendered page is served as a file.',
+    )
+  }
   if (app?.setsCsp) {
     // oxlint-disable-next-line no-console
     console.warn(
