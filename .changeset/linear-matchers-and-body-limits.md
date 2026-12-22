@@ -5,7 +5,7 @@
 
 `webVitalsEndpoint` stops reading a body once it passes 4 KiB and answers `413`. It uses the same reader as server actions, so the limit counts bytes and also holds for a body without a `Content-Length`. The answer no longer waits for the rest of the body to be given up.
 
-`cacheMiddleware` rules, `routeRules` and the route of a prerendered page are matched by one wildcard matcher that compares the pattern directly instead of building a regular expression, so matching a path takes time proportional to its length however many wildcards a pattern has. What a cache rule and a route rule match is unchanged.
+`cacheMiddleware` rules and `routeRules` are matched by one wildcard matcher that compares the pattern directly instead of building a regular expression, so matching a path takes time proportional to its length however many wildcards a pattern has. What a cache rule and a route rule match is unchanged.
 
 In the `revalidate` values a build records, a page with its own static route always has that route's value: `/` next to `[...rest].tsx` used to get the catch-all's. A parameter is a whole path segment, as in the router, so a route such as `[2fa].tsx` gets its value too.
 
