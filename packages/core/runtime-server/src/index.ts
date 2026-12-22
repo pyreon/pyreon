@@ -2431,10 +2431,13 @@ function closersOf(parts: readonly unknown[], end: number): string {
   return open.reverse().join('')
 }
 
-// Inline swap helper emitted once per stream, before the first <template>
+// Inline swap helper emitted once per stream, before the first <template>. The
+// script removes itself: it sits right before the first late boundary, where
+// hydration would otherwise find it in place of the boundary's content.
 const SUSPENSE_SWAP_BODY =
   'function __NS(s,t){var e=document.getElementById(s),l=document.getElementById(t);' +
-  'if(e&&l){e.replaceWith(l.content.cloneNode(!0));l.remove()}}'
+  'if(e&&l){e.replaceWith(l.content.cloneNode(!0));l.remove()}}' +
+  'document.currentScript&&document.currentScript.remove()'
 
 /**
  * A boundary's slot, taken where it sits in the tree: its fallback renders

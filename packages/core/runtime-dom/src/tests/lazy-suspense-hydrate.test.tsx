@@ -11,12 +11,14 @@
  * after `__NS` swapped the fallback out the DOM no longer matched a string
  * render and the client REBUILT the boundary — for an async child it even
  * mounted a second copy beside the server's. The template now carries the
- * same `<!--$-->…<!--/$-->` the string renderer emits.
+ * same `<!--$-->…<!--/$-->` the string renderer emits. And the `<script>` with
+ * the helper stayed where the first boundary starts, so hydration found a
+ * script in place of that boundary's content. It now removes itself.
  */
 import type { ComponentFn } from '@pyreon/core'
 import { h, lazy, Suspense } from '@pyreon/core'
 import { renderToStream, renderToString } from '@pyreon/runtime-server'
-import { disableHydrationWarnings, hydrateRoot } from '../index'
+import { disableHydrationWarnings, hydrateRoot, onHydrationMismatch } from '../index'
 
 const Quote: ComponentFn<{ who: string }> = (p) => h('p', { class: 'q' }, `quote:${p.who}`)
 
@@ -63,17 +65,20 @@ describe('lazy() inside Suspense — SSR → hydrate', () => {
   }
 
   // Parse the streamed document, then run its OWN inline scripts (the `__NS`
-  // helper and each swap call) in order — `innerHTML` never executes scripts,
-  // and re-implementing the swap here would test the copy, not the shipped one.
+  // helper and each swap call) in order, each as the document's current script —
+  // `innerHTML` never executes scripts, and re-implementing the swap here would
+  // test the copy, not the shipped one. A script stays where it is unless it
+  // removes itself: hydration meets it in a browser too.
   function loadStreamed(html: string): HTMLElement {
     const c = document.createElement('div')
     document.body.appendChild(c)
     c.innerHTML = html
-    const scripts = [...c.querySelectorAll('script')]
-    const code = scripts.map((s) => s.textContent).join(';\n')
-    for (const s of scripts) s.remove()
-    // oxlint-disable-next-line no-new-func
-    new Function(code)()
+    for (const script of [...c.querySelectorAll('script')]) {
+      Object.defineProperty(document, 'currentScript', { value: script, configurable: true })
+      // oxlint-disable-next-line no-eval
+      ;(0, eval)(script.textContent!)
+    }
+    delete (document as { currentScript?: unknown }).currentScript
     return c
   }
 
@@ -106,4 +111,29 @@ describe('lazy() inside Suspense — SSR → hydrate', () => {
       c.remove()
     })
   }
+
+  it('the script with the swap helper is gone before hydration, so the first late boundary does not mismatch', async () => {
+    const tree = () =>
+      h(
+        'main',
+        null,
+        h(Suspense, { fallback: h('i', null, 'first') }, h(slowAsync as unknown as ComponentFn, null)),
+        h(Suspense, { fallback: h('i', null, 'second') }, h(slowAsync as unknown as ComponentFn, null)),
+      )
+
+    const html = await read(renderToStream(tree()))
+    // The helper is really in the page: without it this test proves nothing.
+    expect(html.match(/<script>function __NS\(/g)).toHaveLength(1)
+    const c = loadStreamed(html)
+    const helper = [...c.querySelectorAll('script')].filter((s) => s.textContent!.includes('function __NS('))
+    expect(helper).toEqual([])
+
+    const mismatches: unknown[] = []
+    const stop = onHydrationMismatch((ctx) => void mismatches.push(ctx))
+    const dispose = hydrateRoot(c, tree())
+    stop()
+    expect(mismatches).toEqual([])
+    dispose()
+    c.remove()
+  })
 })

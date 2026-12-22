@@ -349,6 +349,7 @@ The first time a Suspense boundary is encountered, a small inline `<script>` is 
       l.remove()
     }
   }
+  document.currentScript && document.currentScript.remove()
 </script>
 ```
 
