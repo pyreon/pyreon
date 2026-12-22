@@ -15,7 +15,7 @@
  */
 
 import { emptyErrors, flattenIssuePath } from './utils'
-import type { StandardSchemaV1 } from '@standard-schema/spec'
+import type { StandardSchemaV1 } from './standard-schema'
 import type { ParseResult, SchemaValidateFn, ValidationError, ValidationIssue } from './types'
 
 /**

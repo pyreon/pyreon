@@ -67,7 +67,6 @@
     "prepublishOnly": "bun run build"
   },
   "dependencies": {
-    "@oxc-project/types": "^0.159.0",
     "@pyreon/compiler": "workspace:*",
     "@pyreon/sized-map": "workspace:*",
     "oxc-parser": "^0.159.0"

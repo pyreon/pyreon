@@ -49,6 +49,7 @@
     "!lib/analysis",
     "src",
     "README.md",
+    "THIRD-PARTY-NOTICES.md",
     "LICENSE"
   ],
   "scripts": {
@@ -58,9 +59,6 @@
     "typecheck": "tsc --noEmit",
     "lint": "oxlint .",
     "bench:validation": "NODE_ENV=production bun bench/validation-bench.ts"
-  },
-  "dependencies": {
-    "@standard-schema/spec": "^1.1.0"
   },
   "peerDependencies": {
     "@pyreon/native-compiler": "workspace:^"
@@ -81,6 +79,7 @@
     "@pyreon/store": "workspace:^",
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
+    "@standard-schema/spec": "^1.1.0",
     "arktype": "^3.0.4",
     "valibot": "^1.6.0",
     "zod": "^4.6.7"
