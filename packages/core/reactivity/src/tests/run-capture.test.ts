@@ -2,11 +2,13 @@ import {
   effect,
   onCleanup,
   type RunCapture,
+  setErrorHandler,
   signal,
   type SubscriberHost,
 } from '../index'
 import {
   _captureRun,
+  _disposeRun,
   _frameReads,
   _releaseRun,
   _replayReads,
@@ -52,6 +54,40 @@ describe('_captureRun / _releaseRun', () => {
     expect(log).toEqual(['inner 0', 'inner 1', 'cleanup'])
     s.set(2)
     expect(log).toEqual(['inner 0', 'inner 1', 'cleanup'])
+  })
+
+  test('_disposeRun ends what was captured: effects first, then every cleanup, untracked', () => {
+    const log: string[] = []
+    const errors: unknown[] = []
+    const s = signal(0)
+    const read = signal(0)
+    const run = fresh()
+    _captureRun(() => {
+      effect(() => {
+        log.push(`inner ${s()}`)
+        onCleanup(() => log.push('inner cleanup'))
+      })
+      onCleanup(() => {
+        read()
+        throw new Error('first')
+      })
+      onCleanup(() => log.push('second'))
+    }, run)
+    log.length = 0
+    let runs = 0
+    setErrorHandler((err) => errors.push(err))
+    const e = effect(() => {
+      runs++
+      if (runs === 1) _disposeRun(run)
+    })
+    setErrorHandler((err) => console.error('[pyreon] Unhandled effect error:', err))
+    expect(log).toEqual(['inner cleanup', 'second'])
+    expect(errors.map((err) => (err as Error).message)).toEqual(['first'])
+    s.set(1)
+    read.set(1)
+    expect(log).toEqual(['inner cleanup', 'second'])
+    expect(runs).toBe(1)
+    e.dispose()
   })
 
   test('a run that registers nothing captures nothing', () => {

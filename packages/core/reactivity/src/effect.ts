@@ -539,6 +539,26 @@ export function _releaseRun(cap: RunCapture): void {
 }
 
 /**
+ * Dispose what `_captureRun` recorded, for a caller that owns the work itself:
+ * its effects, then its cleanups, as an effect disposes its previous run's.
+ * Untracked; a cleanup that throws is reported and does not stop the rest.
+ * @internal
+ */
+export function _disposeRun(cap: RunCapture): void {
+  runUntracked(() => {
+    if (cap.inner !== null) for (const e of cap.inner) e.dispose()
+    if (cap.cleanups !== null)
+      for (const c of cap.cleanups) {
+        try {
+          c()
+        } catch (err) {
+          _errorHandler(err)
+        }
+      }
+  })
+}
+
+/**
  * The disposer `renderEffect` and `_bind` return for a DEAD binding: one whose
  * first run tracked no dependency. Nothing can re-run such a binding (a re-run
  * is only ever scheduled by a tracked source), so it owns no subscription to
