@@ -10,6 +10,7 @@ import {
   installedIn,
   markerOf,
   planActions,
+  registryUrl,
   renderBody,
   type SemverOps,
   setKey,
@@ -170,3 +171,16 @@ describe('planActions', () => {
     expect(planActions(null, [], ctx)).toEqual([])
   })
 })
+
+describe('registryUrl', () => {
+  it('encodes the whole name, scope separator included', () => {
+    expect(registryUrl('parse5')).toBe('https://registry.npmjs.org/parse5')
+    expect(registryUrl('@babel/core')).toBe('https://registry.npmjs.org/%40babel%2Fcore')
+  })
+
+  it('refuses anything that is not an npm package name', () => {
+    for (const bad of ['../../evil', 'a/b/c', '@scope/a/b', 'UPPER', 'x?y=1', '', ' parse5', 'a#b'])
+      {expect(registryUrl(bad)).toBeNull()}
+  })
+})
+

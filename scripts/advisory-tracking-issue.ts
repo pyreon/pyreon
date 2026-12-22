@@ -210,11 +210,27 @@ export function planActions(existing: ExistingIssue | null, list: TrackedAdvisor
   return actions
 }
 
+/** A valid npm package name, scoped or not (lowercase, URL-safe characters). */
+const NPM_NAME = /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/
+
+/**
+ * The registry document URL for `pkg`, or null for anything that is not a
+ * valid npm package name: the name comes from `bun audit` output, and only a
+ * real package name may reach the request.
+ */
+export function registryUrl(pkg: string): string | null {
+  if (pkg.length > 214 || !NPM_NAME.test(pkg)) return null
+
+  return `https://registry.npmjs.org/${encodeURIComponent(pkg)}`
+}
+
 // ─── IO ─────────────────────────────────────────────────────────────────────
 
 async function publishedVersions(pkg: string): Promise<string[] | undefined> {
+  const url = registryUrl(pkg)
+  if (url === null) return undefined
   try {
-    const res = await fetch(`https://registry.npmjs.org/${pkg.replace('/', '%2F')}`, {
+    const res = await fetch(url, {
       headers: { accept: 'application/vnd.npm.install-v1+json' },
       signal: AbortSignal.timeout(15_000),
     })
