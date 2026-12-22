@@ -1847,10 +1847,22 @@ export function createRouter<TNames extends string = string>(
       })
       if (outcome.action !== 'continue') return outcome
     }
-    // A revalidate runs no guard. On a URL the guards have not approved only
-    // the server may be asked (above: it runs its own guards, and its data
-    // lifts a refusal it caused); a local loader waits for the navigation.
-    if (revalidate && !loadersApproved(currentPath.peek())) return { action: 'continue' }
+
+    return !revalidate || loadersApproved(currentPath.peek()) ? runLocalLoaders(blocking, swr, to, gen, ac) : { action: 'continue' }
+  }
+
+  /**
+   * The chain's local loaders. Not for a `revalidate()` of a URL the guards
+   * have not approved: it runs no guard, so only the server may be asked (it
+   * runs its own, and its data lifts a refusal it caused).
+   */
+  async function runLocalLoaders(
+    blocking: RouteRecord[],
+    swr: RouteRecord[],
+    to: ResolvedRoute,
+    gen: number,
+    ac: AbortController,
+  ): Promise<GuardOutcome> {
     if (blocking.length > 0) {
       const outcome = await runBlockingLoaders(blocking, to, gen, ac)
       if (outcome.action !== 'continue') return outcome

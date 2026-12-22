@@ -2998,7 +2998,7 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
   {
     // Both run the guards of the path they serve, which are the router's own
     // only when it was created there.
-    pattern: /(runServerLoaders|preloadRoute)\(router, "([^"\n]*)"\) was given a router created at a different URL/,
+    pattern: /([^\s(]*)\(router, "([^"\n]*)"\) was given a router created at a different URL/,
     diagnose: (m) => ({
       cause: `${m[1]} was asked for ${m[2] ?? "a path"} with a router created at another URL, so that path's guards would not have run before its loaders.`,
       fix: `Create a router per request at the path whose data it serves, then call ${m[1]} with the same path. To warm another route, load its code only: router.preloadComponents(path).`,

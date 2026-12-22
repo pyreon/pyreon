@@ -20,8 +20,28 @@
 export type SpeculationMode = 'prefetch' | 'prerender'
 
 /** The characters HTML separates attributes with. */
-const isSpace = (ch: string | undefined): boolean =>
+const isSpace = (ch: string): boolean =>
   ch === ' ' || ch === '\n' || ch === '\t' || ch === '\r' || ch === '\f'
+
+/** The first position from `i` where `stop` holds (or the end). */
+function scan(html: string, i: number, stop: (ch: string) => boolean): number {
+  while (i < html.length && !stop(html[i] as string)) i++
+
+  return i
+}
+
+/** The attribute value that starts at `i` (after `=`), and where it ends; -1: a quote that is never closed. */
+function readValue(html: string, i: number): { value: string; end: number } {
+  const quote = html[i]
+  if (quote === '"' || quote === "'") {
+    const close = html.indexOf(quote, i + 1)
+
+    return close === -1 ? { value: '', end: -1 } : { value: html.slice(i + 1, close), end: close + 1 }
+  }
+  const end = scan(html, i, (ch) => isSpace(ch) || ch === '>')
+
+  return { value: html.slice(i, end), end }
+}
 
 /**
  * Read a start tag's attributes from `from` (just after the tag name) the way
@@ -32,36 +52,22 @@ const isSpace = (ch: string | undefined): boolean =>
  * js/polynomial-redos).
  */
 function readHref(html: string, from: number): { href: string | undefined; end: number } {
+  const skipSpace = (i: number): number => scan(html, i, (ch) => !isSpace(ch))
   let href: string | undefined
   let i = from
-  const skipSpace = (): void => {
-    while (isSpace(html[i])) i++
-  }
-  while (i < html.length) {
-    while (isSpace(html[i]) || html[i] === '/') i++
-    if (i >= html.length || html[i] === '>') break
-    const nameStart = i++
-    while (i < html.length && !isSpace(html[i]) && html[i] !== '/' && html[i] !== '>' && html[i] !== '=') i++
-    const name = html.slice(nameStart, i)
-    skipSpace()
+  for (;;) {
+    i = scan(html, i, (ch) => !isSpace(ch) && ch !== '/')
+    if (i >= html.length || html[i] === '>') return { href, end: i }
+    const nameEnd = scan(html, i + 1, (ch) => isSpace(ch) || ch === '/' || ch === '>' || ch === '=')
+    const name = html.slice(i, nameEnd).toLowerCase()
+    i = skipSpace(nameEnd)
     if (html[i] !== '=') continue
-    i++
-    skipSpace()
-    const quote = html[i]
-    const quoted = quote === '"' || quote === "'"
-    const start = quoted ? i + 1 : i
-    if (quoted) {
-      i = html.indexOf(quote, start)
-      // Never closed: the page ends inside this tag, so there is no link.
-      if (i === -1) return { href: undefined, end: html.length }
-    } else {
-      while (i < html.length && !isSpace(html[i]) && html[i] !== '>') i++
-    }
-    if (href === undefined && name.toLowerCase() === 'href') href = html.slice(start, i)
-    if (quoted) i++
+    const { value, end } = readValue(html, skipSpace(i + 1))
+    // Never closed: the page ends inside this tag, so there is no link.
+    if (end === -1) return { href: undefined, end: html.length }
+    if (name === 'href') href ??= value
+    i = end
   }
-
-  return { href, end: i }
 }
 
 /** The `href` values of the page's `<a>` tags. */

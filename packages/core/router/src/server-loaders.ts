@@ -3,7 +3,7 @@ import { mayStorePrefetched, setLoaderData } from './loader-data-store'
 import { markLoaderError } from './loader-error'
 import { isNotFoundError } from './not-found'
 import { getRedirectInfo } from './redirect'
-import type { ResolvedRoute, RouteRecord, Router, RouterInstance } from './types'
+import type { RouteRecord, Router, RouterInstance } from './types'
 import { _pendingSearchValidators } from './types'
 
 // Server-side loader passes. They are free functions, not router methods, so a
