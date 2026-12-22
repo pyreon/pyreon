@@ -1544,6 +1544,7 @@ describe('SSR compile-to-string fast path (ssrTemplate) syntax and optional nati
     const values = [
       '"javascript:void 0"', '"VBScript:x"', '" data:text/html,x"', '"data:image/png;base64,AAAA"', '"/ok?a=1&amp;b=javascript:"',
       '"java&#115;cript:x"', '"/a&amp;b"', '"&amp;x"', '"mailto:a@a.test"', '""',
+      '"data:image/svg+xml,&lt;svg/&gt;"', '" DATA:x&amp;y"', "{'data:image/svg+xml,&lt;svg/&gt;'}", '{10n}', '{/x/}',
       "{'javascript:void 0'}", "{'java\\tscript:x'}", '{`vbscript:x`}', '{`/ok`}', '{5}', '{true}', '{null}', '{undefined}',
       '{(\'javascript:void 0\')}', '{c ? "/a" : "vbscript:x"}', '{`v${x}`}', '{x + "/y"}',
     ]
@@ -1551,7 +1552,9 @@ describe('SSR compile-to-string fast path (ssrTemplate) syntax and optional nati
       ['<a href=', '>x</a>'], ['<iframe src=', ' />'], ['<img src=', ' />'], ['<button formAction=', '>x</button>'],
       ['<object data=', ' />'], ['<svg><a xlink:href=', '>x</a></svg>'], ['<a title=', '>x</a>'],
       ['<button onclick=', '>x</button>'], ['<body ONLOAD=', '>x</body>'], ['<a once=', '>x</a>'],
+      ['<button onclic\u212A=', '>x</button>'], ['<svg><a xlin\u212A:href=', '>x</a></svg>'], ['<button onClick=', '>x</button>'],
     ] as const) {
+      compare(`const N = ${open.slice(0, -1)}${close}`)
       for (const value of values) {
         const el = `${open}${value}${close}`
         for (const source of [`const N = ${el}`, `const N = <div><p>a</p>${el}</div>`]) {

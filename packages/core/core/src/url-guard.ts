@@ -10,9 +10,9 @@
  * URL-bearing attributes guarded against `javascript:` / `vbscript:` / `data:` injection.
  * `xlink:href` is SVG's URL attribute — its qualified name is not `href`, so a
  * plain `href` check misses `<a xlink:href="javascript:…">` inside inline SVG
- * (clickable in every browser). The DOMParser sanitizer already guards it by
- * `localName`; listing it here gives the h(), compiled-template and SSR
- * renderers the same verdict from the same set.
+ * (clickable in every browser). Listing it here gives the h(),
+ * compiled-template and SSR renderers and the sanitizer the same verdict from
+ * the same set.
  */
 export const URL_ATTRS = new Set([
   'href',
@@ -404,7 +404,8 @@ export function isSafeImageDataUri(tagName: string, key: string, value: string):
  * again, because an object may answer differently the second time.
  *
  * `null`, `undefined`, `true` and `false` are not text: presence rules, which
- * each renderer applies before it asks for a value's text.
+ * each renderer applies before it asks for a value's text. A sink that writes
+ * to an ELEMENT asks `safeDomValue`, which knows them.
  *
  * Names that are not URL-bearing just get their text, so a sink can route all
  * of its attributes through here.
@@ -416,11 +417,41 @@ export function safeAttrText(tagName: string, name: string, value: unknown): str
   return isUrlAttr(name) && isUnsafeUrl(text) && !isSafeImageDataUri(tagName, name, text) ? null : text
 }
 
+/**
+ * `safeAttrText` for a write to an element: what may be written, or `null` when
+ * the attribute must be absent (a refused URL, or a `null` value). An attribute
+ * that is not URL-bearing, `undefined` and booleans come back as they are.
+ *
+ * Two values are not turned into their text:
+ *  - a `TrustedScriptURL`, which a page that enforces Trusted Types requires on
+ *    `<script src>`. Its text is judged, and it cannot change;
+ *  - an OBJECT under `data` on a custom element: `data` is a URL on `<object>`,
+ *    while there it is the element's data set, assigned as a property and never
+ *    written as text (and too large to convert on every update).
+ *
+ * @internal
+ */
+export function safeDomValue(el: Element, name: string, value: unknown): unknown {
+  if (
+    value == null ||
+    typeof value === 'boolean' ||
+    !isUrlAttr(name) ||
+    (name === 'data' && typeof value === 'object' && el.localName.includes('-'))
+  )
+    return value
+  const text = safeAttrText(el.tagName, name, value)
+  const { trustedTypes } = globalThis as { trustedTypes?: { isScriptURL(value: unknown): boolean } }
+
+  return text !== null && trustedTypes?.isScriptURL(value) ? value : text
+}
+
 /** Decode an `image/svg+xml` data URI payload and test for executable content. */
-function svgDataUriHasScript(value: string): boolean {
+function svgDataUriHasScript(uri: string): boolean {
+  // The URL parser takes tabs and newlines out of a URL before anything reads it.
+  const value = uri.replace(/[\t\n\r]/g, '')
   const comma = value.indexOf(',')
   if (comma === -1) return true // malformed — treat as unsafe
-  const isBase64 = /;base64/i.test(value.slice(0, comma))
+  const isBase64 = /; *base64/i.test(value.slice(0, comma))
   let payload = value.slice(comma + 1)
   if (isBase64) {
     try {

@@ -7574,31 +7574,33 @@ fn ssr_unsafe_url(value: &str) -> bool {
     ["javascript:", "vbscript:", "data:"].iter().any(|scheme| starts_with_ci(&stripped, scheme))
 }
 
-/// An attribute the runtime guards: a URL, or an event handler, in any case.
-/// Mirrors JS `isGuardedAttr`.
-fn is_guarded_attr(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    ssr_is_url_attr(&lower) || ssr_is_lowercase_event_handler(&lower)
+/// A URL attribute, in any (ASCII) case. Mirrors JS `isUrlAttr`.
+fn is_url_attr(name: &str) -> bool {
+    ssr_is_url_attr(&name.to_ascii_lowercase())
 }
 
 /// Must the runtime's guard decide about this literal attribute value? Then
 /// neither emit may bake it. Mirrors JS `literalNeedsGuard`.
 fn literal_needs_guard(name: &str, value: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    ssr_is_lowercase_event_handler(&lower) || (ssr_is_url_attr(&lower) && ssr_unsafe_url(value))
+    is_url_attr(name) && ssr_unsafe_url(value)
 }
 
-/// Does a JSX string (`href="…"`) spell part of a URL's SCHEME with an HTML
-/// entity (`/^[^/?#:]*&/`)? oxc keeps entities literal, so the element keeps
-/// the h() path, where the JSX transform decodes the value before the guard
-/// sees it. Mirrors JS `urlSchemeHasEntity`.
-fn url_scheme_has_entity(attr: &JSXAttribute, name: &str) -> bool {
+/// An attribute that keeps its element on the h() path: an event-handler name
+/// that is not the `onClick` spelling, or a JSX string URL with an HTML entity
+/// the guard has to read (`/^(?:[^/?#:]*|\s*data:[^]*)&/i`). oxc keeps entities
+/// literal, while the JSX transform decodes them before h() sees the value.
+/// Mirrors JS `runtimeOnlyAttr`.
+fn runtime_only_attr(attr: &JSXAttribute, name: &str) -> bool {
+    if ssr_is_lowercase_event_handler(&name.to_ascii_lowercase()) {
+        return !is_event_handler(name);
+    }
     let Some(JSXAttributeValue::StringLiteral(s)) = &attr.value else { return false };
-    if !ssr_is_url_attr(&name.to_ascii_lowercase()) {
+    if !is_url_attr(name) {
         return false;
     }
     let value = js_text(s.value);
     value.find(['/', '?', '#', ':', '&']).is_some_and(|i| value.as_bytes()[i] == b'&')
+        || (starts_with_ci(value.trim_start_matches(is_js_regex_space), "data:") && value.contains('&'))
 }
 
 /// A generic attribute (`_ssrAttrGen` fast path is byte-identical): lowercase
@@ -9534,7 +9536,7 @@ fn has_bail_attr(el: &JSXElement, is_root: bool) -> bool {
                 if is_tpl_property_only_attr(&name) {
                     return true;
                 }
-                if url_scheme_has_entity(a, &name) {
+                if runtime_only_attr(a, &name) {
                     return true;
                 }
                 // A non-handler, non-ref attribute value that BUILDS JSX: the
@@ -10331,20 +10333,11 @@ fn attr_is_dynamic(attr: &JSXAttributeItem, tag: &str) -> bool {
                                 // ref. Only `<select value>` affects the
                                 // Some/None classification by name, so the
                                 // real attr name + tag are threaded through.
-                                if static_attr_to_html(e, attr_name, tag).is_some() {
-                                    return false;
-                                }
-                                // `<select value={…}>` (PZ-09): every
-                                // non-omitted shape emits a (deferred)
-                                // property bind line — the element needs a
-                                // ref even when the expression is static.
-                                // So does a literal left to the runtime guard.
-                                if ((tag == "select" || tag == "textarea") && attr_name == "value")
-                                    || is_guarded_attr(attr_name)
-                                {
-                                    return true;
-                                }
-                                !is_static(e)
+                                // Every other shape is a bind line, a static
+                                // one too (`<select value={…}>` (PZ-09), a
+                                // literal left to the runtime guard), so the
+                                // element needs one.
+                                static_attr_to_html(e, attr_name, tag).is_none()
                             })
                         }
                     }

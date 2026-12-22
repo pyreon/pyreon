@@ -47,6 +47,13 @@ describe('prefetchRoute — warms the chunk via router.preloadComponents, never 
     expect(preloadComponents).toHaveBeenCalledTimes(1)
   })
 
+  it('asks the URL guard: a refused URL is not prefetched', async () => {
+    const { prefetchRoute } = await import('../link')
+    prefetchRoute('javascript:void 0')
+    expect(document.head.querySelector('link')).toBeNull()
+    expect(preloadComponents).not.toHaveBeenCalled()
+  })
+
   it('swallows a rejected preload (best-effort — never surfaces to the user)', async () => {
     preloadComponents.mockRejectedValueOnce(new Error('chunk import failed'))
     const { prefetchRoute } = await import('../link')

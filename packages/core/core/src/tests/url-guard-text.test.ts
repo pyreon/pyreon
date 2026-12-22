@@ -2,9 +2,10 @@
  * `safeAttrText` is the one decision about URL-bearing attributes: it converts
  * the value, judges that string and returns it. Every sink writes what it
  * returns; the table they all run is in runtime-dom's `url-guard.test.ts`.
+ * `safeDomValue` is the same decision for a write to an element.
  */
 import { describe, expect, it } from 'vitest'
-import { safeAttrText } from '../internal'
+import { safeAttrText, safeDomValue } from '../internal'
 
 describe('safeAttrText', () => {
   it('returns the text of the value, converted once', () => {
@@ -38,5 +39,27 @@ describe('safeAttrText', () => {
     expect(safeAttrText('IMG', 'src', image)).toBe(image)
     expect(safeAttrText('img', 'src', [image])).toBe(image)
     expect(safeAttrText('iframe', 'src', image)).toBeNull()
+  })
+})
+
+describe('safeDomValue', () => {
+  const element = (localName: string): Element => ({ localName, tagName: localName.toUpperCase() }) as unknown as Element
+
+  it('is the text of a URL attribute, or null for a refused one', () => {
+    expect(safeDomValue(element('a'), 'href', ['/a', '/b'])).toBe('/a,/b')
+    expect(safeDomValue(element('a'), 'href', ['javascript:void 0'])).toBeNull()
+  })
+
+  it('gives presence values and other attributes back as they are', () => {
+    const list = ['javascript:void 0']
+    for (const value of [null, undefined, true, false]) expect(safeDomValue(element('a'), 'href', value)).toBe(value)
+    expect(safeDomValue(element('a'), 'title', list)).toBe(list)
+  })
+
+  it("a custom element's `data` object is its data set, not a URL", () => {
+    const rows = [{ toString: () => { throw new Error('converted') } }]
+    expect(safeDomValue(element('my-chart'), 'data', rows)).toBe(rows)
+    expect(safeDomValue(element('my-chart'), 'data', 'javascript:void 0')).toBeNull()
+    expect(safeDomValue(element('object'), 'data', ['javascript:void 0'])).toBeNull()
   })
 })

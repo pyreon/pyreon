@@ -8,10 +8,10 @@
 import { h } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
-import { HANDLER_NAME_CASES, IMAGE_VALUE_CASES, URL_SITES, URL_VALUE_CASES } from '@pyreon/test-utils/url-guard-cases'
+import { HANDLER_NAME_CASES, IMAGE_VALUE_CASES, LINK_URL_PARTS, URL_SITES, URL_VALUE_CASES } from '@pyreon/test-utils/url-guard-cases'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { _setAttr, mount } from '../index'
-import { COMPILED_SITES, Literals, LITERALS_WRITTEN } from './fixtures/url-attrs.fixture'
+import { _applyProps, _setAttr, hydrateRoot, mount } from '../index'
+import { COMPILED_SITES, LITERALS, LITERALS_WRITTEN } from './fixtures/url-attrs.fixture'
 import { ELEMENT_REPLACING_PROPS, REPLACING_PROP_WRITES } from './replacing-prop-writes'
 
 beforeEach(() => {
@@ -64,25 +64,21 @@ describe('the URL guard in Chromium', () => {
         const initial = mountDetached(h(component as never, { v: () => first.value } as never))
         expect((initial.querySelector(tag) as Element).getAttribute(attr), name).toBe(written)
 
-        // An update that is refused leaves the last value; a nullish or false one removes it.
+        // An update gives what a first write gives: a refused value removes the attribute.
         const { value, conversions } = make()
         const v = signal<{ value: unknown }>({ value: '/before' })
         const updated = mountDetached(h(component as never, { v: () => v().value } as never))
         v.set({ value })
-        const refused = written === null && value != null && value !== false
-        expect((updated.querySelector(tag) as Element).getAttribute(attr), `${name}, update`).toBe(
-          refused ? '/before' : written,
-        )
+        expect((updated.querySelector(tag) as Element).getAttribute(attr), `${name}, update`).toBe(written)
         if (conversions !== null) expect(conversions(), `${name}, conversions`).toBe(1)
       }
     })
   }
 
   it('compiled constants', () => {
-    const container = mountDetached(h(Literals, null))
     const got: Record<string, string | null> = {}
-    for (const id of Object.keys(LITERALS_WRITTEN)) {
-      const el = container.querySelector(`#${id}`) as Element
+    for (const [id, component] of Object.entries(LITERALS)) {
+      const el = mountDetached(h(component as never, null)).firstElementChild?.firstElementChild as Element
       got[id] = el.getAttribute('onclick') ?? el.getAttribute('href') ?? el.getAttribute('src')
     }
     expect(got).toEqual(LITERALS_WRITTEN)
@@ -101,6 +97,57 @@ describe('the URL guard in Chromium', () => {
   it('a link the guard let through points where the text says', () => {
     const container = mountDetached(h('a', { href: ['/a', '/b'] } as never))
     expect((container.querySelector('a') as HTMLAnchorElement).href).toBe(`${location.origin}/a,/b`)
+  })
+})
+
+describe("the parts of a link's URL in Chromium", () => {
+  it.each(['a', 'area'])('<%s>: each is an attribute, and href stays what the guard allowed', (tag) => {
+    for (const part of LINK_URL_PARTS) {
+      const props = { href: 'x:1', [part]: '80' }
+      const spread = document.createElement(tag)
+      _applyProps(spread, props as never)
+      const hydrated = document.createElement('div')
+      hydrated.innerHTML = `<${tag} href="x:1" ${part}="80"></${tag}>`
+      hydrateRoot(hydrated, h(tag, props as never))
+      for (const el of [mountDetached(h(tag, props as never)).firstElementChild, spread, hydrated.firstElementChild]) {
+        expect(el?.getAttribute('href'), part).toBe('x:1')
+        expect(el?.getAttribute(part), part).toBe('80')
+      }
+    }
+  })
+})
+
+// A page that enforces Trusted Types, in a frame: the rule follows the document an element belongs to.
+describe.runIf('trustedTypes' in globalThis)('a TrustedScriptURL where Trusted Types are enforced', () => {
+  let frame: HTMLIFrameElement
+  let trusted: (url: string) => unknown
+  beforeEach(async () => {
+    frame = document.createElement('iframe')
+    frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'">`
+    await new Promise((loaded) => {
+      frame.addEventListener('load', loaded, { once: true })
+      document.body.append(frame)
+    })
+    const { trustedTypes } = frame.contentWindow as unknown as {
+      trustedTypes: { createPolicy(name: string, rules: object): { createScriptURL(url: string): unknown } }
+    }
+    const policy = trustedTypes.createPolicy('test', { createScriptURL: (url: string) => url })
+    trusted = (url) => policy.createScriptURL(url)
+  })
+  afterEach(() => frame.remove())
+
+  it.each([
+    ['a prop', _applyProps],
+    ['_setAttr', (el: Element, { src }: { src: unknown }) => _setAttr(el, 'src', src)],
+  ] as const)('%s sets it on a script, and a string is the browser’s to refuse', (_path, write) => {
+    const script = (): HTMLScriptElement => (frame.contentDocument as Document).createElement('script')
+    expect(() => write(script(), { src: '/ok.js' } as never)).toThrow(/TrustedScriptURL/)
+    const allowed = script()
+    write(allowed, { src: trusted('/ok.js') } as never)
+    expect(allowed.getAttribute('src')).toBe('/ok.js')
+    const refused = script()
+    write(refused, { src: trusted('javascript:void 0') } as never)
+    expect(refused.hasAttribute('src')).toBe(false)
   })
 })
 
@@ -128,12 +175,12 @@ describe('custom elements in Chromium', () => {
   it.each([
     ['h()', viaH],
     ['_setAttr', viaSetAttr],
-  ])('%s: a property gets the value itself, unless its text is refused', (_path, write) => {
+  ])('%s: a property gets the value itself, or null when its text is refused', (_path, write) => {
     const url = new URL('https://a.test/x')
     expect(write(url).received).toBe(url)
     expect(write(5).received).toBe(5)
-    expect(write(['javascript:void 0']).received).toBe('none')
-    expect(write('javascript:void 0').received).toBe('none')
+    expect(write(['javascript:void 0']).received).toBeNull()
+    expect(write('javascript:void 0').received).toBeNull()
   })
 })
 

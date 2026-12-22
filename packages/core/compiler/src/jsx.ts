@@ -6252,7 +6252,7 @@ export function transformJSX_JS(
         continue
       }
       if (TPL_PROPERTY_ONLY_ATTRS.has(attrName)) return true
-      if (urlSchemeHasEntity(attr, attrName)) return true
+      if (runtimeOnlyAttr(attr, attrName)) return true
       if (buildsDeclarativeJsx(attr, attrName)) return true
     }
     // A spread may carry its own `key`, and the JSX runtime's precedence
@@ -6912,11 +6912,20 @@ export function transformJSX_JS(
       // Shape-matching directly keeps the backends byte-identical by
       // construction: recognized static shape → bake; anything else →
       // `null` → the dynamic path emits a one-time setAttribute.
-      // String literal
-      if (isStringLiteral(exprNode))
-        return isSelectValue || literalNeedsGuard(htmlAttrName, exprNode.value)
+      // String literal, or a no-substitution template literal (`id={\`x\`}`):
+      // bake the text the runtime would see, for a template its COOKED text
+      // (`\`a\\tb\`` is a tab, not a backslash and a `t`). A quasi whose cooked
+      // value is absent carries an invalid escape — leave it to the runtime
+      // path, as `literalChildText` does.
+      const text = isStringLiteral(exprNode)
+        ? exprNode.value
+        : exprNode.type === 'TemplateLiteral' && (exprNode.expressions?.length ?? 0) === 0
+          ? exprNode.quasis?.[0]?.value?.cooked
+          : null
+      if (typeof text === 'string')
+        return isSelectValue || literalNeedsGuard(htmlAttrName, text)
           ? null
-          : ` ${htmlAttrName}="${escapeLiteralAttr(exprNode.value)}"`
+          : ` ${htmlAttrName}="${escapeLiteralAttr(text)}"`
       // Numeric literal
       if (
         (exprNode.type === 'Literal' || exprNode.type === 'NumericLiteral') &&
@@ -6929,19 +6938,6 @@ export function transformJSX_JS(
         exprNode.value === true
       )
         return isSelectValue ? null : ` ${htmlAttrName}`
-      // No-substitution template literal: `id={\`x\`}` — bake the COOKED text
-      // (the value the runtime would see: `\`a\\tb\`` is a tab, not a backslash
-      // and a `t`; the raw text used to be baked, so escapes rendered as
-      // source). A quasi whose cooked value is absent carries an invalid
-      // escape — leave it to the runtime path, as `literalChildText` does.
-      if (exprNode.type === 'TemplateLiteral' && (exprNode.expressions?.length ?? 0) === 0) {
-        if (isSelectValue) return null
-        const cooked = exprNode.quasis?.[0]?.value?.cooked
-        if (typeof cooked === 'string' && !literalNeedsGuard(htmlAttrName, cooked))
-          return ` ${htmlAttrName}="${escapeLiteralAttr(cooked)}"`
-
-        return null
-      }
       // Signed numeric literal: `tabIndex={-1}` — trivially foldable, bake it.
       // (The Rust backend used to DROP these; JS paid a runtime setAttribute.)
       if (
@@ -7982,15 +7978,9 @@ export function transformJSX_JS(
       // template HTML (or semantically omits) needs NO element ref. A
       // misaligned prescan allocated vestigial `__eN` refs for shapes the
       // emitter then baked (`id={(231)}`), shifting sibling ref-chains.
-      if (staticAttrToHtml(expr, name, tag) !== null) return false
-      // `<select value={…}>` (PZ-09): every non-omitted shape — including
-      // static ones staticAttrToHtml routed to null above — emits a deferred
-      // property bind line, so the element needs a ref.
-      // So does a literal left to the runtime guard.
-      if (((tag === 'select' || tag === 'textarea') && name === 'value') || isGuardedAttr(name))
-        return true
-
-      return !isStatic(expr)
+      // Every other shape is a bind line, a static one too (`<select value={…}>`
+      // (PZ-09), a literal left to the runtime guard), so the element needs one.
+      return staticAttrToHtml(expr, name, tag) === null
     }
 
     /**
@@ -9972,21 +9962,17 @@ function isStringLiteral(node: N): boolean {
   return node?.type === 'StringLiteral' || (node?.type === 'Literal' && typeof node.value === 'string')
 }
 
-/** An attribute the runtime guards: a URL, or an event handler, in any case. */
-function isGuardedAttr(name: string): boolean {
-  const lower = name.toLowerCase()
-  return SSR_URL_ATTRS.has(lower) || SSR_EVENT_HANDLER_ATTRS.has(lower)
+/** Lower case the way HTML does it for a name: ASCII letters only. */
+function asciiLower(name: string): string {
+  return name.replace(/[A-Z]/g, (c) => c.toLowerCase())
 }
 
 /**
  * Must the runtime's guard decide about this literal attribute value? Then
- * neither emit may bake it, so the server and the client give one answer.
- *
- * A URL: SSR writes it with `_ssrAttrUrl`, the client with `_setAttr`, and both
- * ask `@pyreon/core`'s `safeAttrText`. The compiler only recognises the schemes
- * (a safe image `data:` URI is one of them, and the runtime then keeps it).
- * An event-handler name (`onclick="…"`): SSR leaves it out, and `_setAttr`
- * refuses it with a warning that names `onClick`.
+ * neither emit may bake it, so the server and the client give one answer: SSR
+ * writes it with `_ssrAttrUrl`, the client with `_setAttr`, and both ask
+ * `@pyreon/core`'s `safeAttrText`. The compiler only recognises the schemes (a
+ * safe image `data:` URI is one of them, and the runtime then keeps it).
  *
  * Literals are not only hand-written: markdown links (`@pyreon/zero-content`)
  * and OpenAPI specs (`@pyreon/lathe`) become JSX literals. The scheme is tested
@@ -9996,27 +9982,30 @@ function isGuardedAttr(name: string): boolean {
  * Mirrors `literal_needs_guard` in lib.rs.
  */
 function literalNeedsGuard(name: string, value: string): boolean {
-  const lower = name.toLowerCase()
-  return (
-    SSR_EVENT_HANDLER_ATTRS.has(lower) ||
-    (SSR_URL_ATTRS.has(lower) && SSR_UNSAFE_URL_RE.test(value.replace(SSR_URL_SCHEME_NOISE_RE, '')))
-  )
+  return SSR_URL_ATTRS.has(asciiLower(name)) && SSR_UNSAFE_URL_RE.test(value.replace(SSR_URL_SCHEME_NOISE_RE, ''))
 }
 
 /**
- * Does a JSX string (`href="…"`) spell part of a URL's SCHEME with an HTML
- * entity? oxc keeps entities literal, so `literalNeedsGuard` cannot read the
- * scheme, while the template parser would decode it. The element keeps the h()
- * path, where the JSX transform decodes the value before the guard sees it (the
- * SSR emit bails on any `&` for the same reason). An `&` after the scheme part
- * (`/search?a=1&amp;b=2`) is an ordinary URL and still bakes. Mirrors
- * `url_scheme_has_entity` in lib.rs.
+ * An attribute that keeps its element on the h() path:
+ *
+ * - An event-handler name that is not the `onClick` spelling (`onclick`,
+ *   `ONCLICK`), whatever its value: h() refuses the name, as the server does,
+ *   and does not call a function value.
+ * - A JSX string (`href="…"`) with an HTML entity the guard has to read: in the
+ *   part that can be the SCHEME, or anywhere in a `data:` URL. oxc keeps
+ *   entities literal, while the JSX transform decodes them before h() sees the
+ *   value (the SSR emit bails on any `&` for the same reason). An `&` later in
+ *   another URL (`/search?a=1&amp;b=2`) still bakes, and an expression
+ *   (`href={'…'}`) has no entities.
+ *
+ * Mirrors `runtime_only_attr` in lib.rs.
  */
-function urlSchemeHasEntity(attr: N, name: string): boolean {
+function runtimeOnlyAttr(attr: N, name: string): boolean {
+  const lower = asciiLower(name)
+  if (SSR_EVENT_HANDLER_ATTRS.has(lower)) return !EVENT_RE.test(name)
+
   return (
-    isStringLiteral(attr.value) &&
-    SSR_URL_ATTRS.has(name.toLowerCase()) &&
-    /^[^/?#:]*&/.test(attr.value.value)
+    SSR_URL_ATTRS.has(lower) && isStringLiteral(attr.value) && /^(?:[^/?#:]*|\s*data:[^]*)&/i.test(attr.value.value)
   )
 }
 

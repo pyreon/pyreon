@@ -1,4 +1,5 @@
 import { createRef, isServer } from '@pyreon/core'
+import { safeAttrText } from '@pyreon/core/internal'
 import type { CheckHref, LinkConfig } from '@pyreon/router'
 import { classifyHref, getActiveRouter, toRouterPath, useRouter } from '@pyreon/router'
 import { reportNavigationFailure } from './navigation-failure'
@@ -124,6 +125,10 @@ function doPrefetch(href: string, router: ReturnType<typeof useRouter> | null) {
   // click intent). Explicit guard documents the SSR-safety contract.
   if (isServer) return
   if (prefetched.has(href)) return
+  // `href` is a ROUTER path; the document URL carries the router's base. Written
+  // past the renderer, so it asks the renderer's URL guard.
+  const url = safeAttrText('link', 'href', href[0] === '/' && href[1] !== '/' ? `${routerBaseOf(router)}${href}` : href)
+  if (url === null) return
   // Evict oldest entries when cache is full — AND remove their DOM nodes.
   if (prefetched.size >= MAX_PREFETCH_CACHE) {
     const firstEntry = prefetched.entries().next().value
@@ -140,8 +145,7 @@ function doPrefetch(href: string, router: ReturnType<typeof useRouter> | null) {
   // navigable route path.
   const docLink = document.createElement('link')
   docLink.rel = 'prefetch'
-  // `href` is a ROUTER path; the document URL carries the router's base.
-  docLink.href = href[0] === '/' && href[1] !== '/' ? `${routerBaseOf(router)}${href}` : href
+  docLink.href = url
   docLink.as = 'document'
   document.head.appendChild(docLink)
   injected.push(docLink)

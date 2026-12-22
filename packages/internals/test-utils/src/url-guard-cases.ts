@@ -109,7 +109,15 @@ export const IMAGE_VALUE_CASES: readonly UrlValueCase[] = [
   plain('an array holding a script URL', () => [SCRIPT], null),
   plain('a data document', () => 'data:text/html,x', null),
   plain('an array holding a data document', () => ['data:text/html,x'], null),
+  plain('a plain SVG', () => 'data:image/svg+xml,<svg></svg>', 'data:image/svg+xml,<svg></svg>'),
+  plain('an SVG with a script, a newline in the tag name', () => 'data:image/svg+xml,<svg><scr\nipt></svg>', null),
+  plain('an SVG with a script, base64 after a space', () => `data:image/svg+xml; base64,${btoa('<svg><script></svg>')}`, null),
 ]
+
+/** Properties of `<a>` and `<area>` that rewrite `href`. They are ordinary attribute names, on every renderer. */
+export const LINK_URL_PARTS = [
+  'protocol', 'username', 'password', 'host', 'hostname', 'port', 'pathname', 'search', 'hash',
+] as const
 
 /** `on*` attribute names: `written` says whether the name is ordinary data. */
 export const HANDLER_NAME_CASES: readonly { name: string; written: boolean }[] = [

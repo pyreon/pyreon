@@ -194,7 +194,7 @@ describe('_setAttr URL guard — compiled ≡ h() ≡ SSR', () => {
     const a = container.querySelector('a')!
     expect(a.getAttribute('href')).toBe('/ok')
     src.set('javascript:alert(1)')
-    expect(a.getAttribute('href')).toBe('/ok') // blocked write leaves the last safe value
+    expect(a.hasAttribute('href')).toBe(false) // a refused URL is no attribute, as on the server
     src.set('/next')
     expect(a.getAttribute('href')).toBe('/next')
     cleanup()

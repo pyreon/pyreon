@@ -91,7 +91,7 @@ sanitizeHtml('<script>…</script>') // your sanitizer, or the built-in one
 | `dangerouslySetInnerHTML` | **No.** `__html` is written as it is, in the browser and on the server, and `setSanitizer` does not apply. Sanitize it yourself: `{ __html: sanitizeHtml(html) }` |
 | `<iframe srcdoc>`, `createTemplate(html)`, a write through a `ref` | **No.** |
 
-The built-in sanitizer is a conservative allowlist of tags and attributes. `@pyreon/vite-plugin` adds it to a module that uses the `innerHTML` prop. For `sanitizeHtml()` on its own, or without the plugin, add `import '@pyreon/runtime-dom/sanitizer'` once; `sanitizeHtml()` throws when there is no sanitizer.
+The built-in sanitizer keeps an allowlist of tags. Attributes go through a denylist: `on*` handlers and URLs the URL guard refuses are removed, every other attribute stays. `@pyreon/vite-plugin` adds the built-in sanitizer to a module that uses the `innerHTML` prop. For `sanitizeHtml()` on its own, or without the plugin, add `import '@pyreon/runtime-dom/sanitizer'` once; `sanitizeHtml()` throws when there is no sanitizer.
 
 ## SVG / MathML / custom elements
 
