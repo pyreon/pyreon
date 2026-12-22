@@ -49,6 +49,7 @@
     "!lib/analysis",
     "src",
     "README.md",
+    "THIRD-PARTY-NOTICES.md",
     "LICENSE"
   ],
   "scripts": {
