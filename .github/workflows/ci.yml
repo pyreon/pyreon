@@ -1907,7 +1907,10 @@ jobs:
   release-build:
     name: Release Build
     needs: [install, fast-gates]
-    if: ${{ needs.install.result == 'success' && needs.fast-gates.result == 'success' && needs.install.outputs.code == 'true' && needs.install.outputs.pr-light != 'true' }}
+    # The Version PR (`changeset-release/main`) always runs this job: its
+    # advisory step is the release's strict check, so neither the code filter
+    # nor light PR CI may skip it there (a skipped required check passes).
+    if: ${{ needs.install.result == 'success' && needs.fast-gates.result == 'success' && (github.head_ref == 'changeset-release/main' || (needs.install.outputs.code == 'true' && needs.install.outputs.pr-light != 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -1927,18 +1930,26 @@ jobs:
       # could fetch a NEWER merge commit than the one checked out); in a
       # merge-queue group `merge_group.base_sha`, the commit it was built on,
       # so the queue does not freeze on an advisory main already carries.
+      # The Version PR is the exception (`auditMode` in the script): its merge
+      # publishes, so it gets the exact strict invocation release.yml runs
+      # before publishing (locked by audit-new-advisories.test.ts). The head
+      # branch reaches the script through env, never interpolated into the
+      # script; a fork naming its branch the same only gets the stricter check.
       - name: Reject high-severity dependency advisories
         env:
           EVENT: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
           MG_BASE: ${{ github.event.merge_group.base_sha }}
         run: |
-          if [ "$EVENT" = "pull_request" ] || [ "$EVENT" = "merge_group" ]; then
+          MODE=$(bun scripts/audit-new-advisories.ts --print-mode --event "$EVENT" --head-ref "$HEAD_REF")
+          if [ "$MODE" = "introduced" ]; then
             if [ "$EVENT" = "merge_group" ]; then
               git fetch --no-tags --quiet --depth=1 origin "$MG_BASE"
             fi
             BASE=$(bun scripts/diff-base.ts)
             bun scripts/audit-new-advisories.ts --level high --base "$BASE"
           else
+            echo "Strict advisory check ($EVENT${HEAD_REF:+, head branch $HEAD_REF}): the full set, as release.yml checks it before publishing."
             bun scripts/audit-new-advisories.ts --level high
           fi
       - name: Clean full build of every published package (release path)

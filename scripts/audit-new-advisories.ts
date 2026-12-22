@@ -25,6 +25,24 @@
 // Off a pull request (push to main, release), there is no base to compare
 // against and the full set is enforced: main must not ship a known high.
 //
+// ## The version PR is judged like the release
+//
+// The changesets Version PR (head branch `changeset-release/main`) is the one
+// pull request whose merge publishes. Judged introduced-only, it went green on
+// 0.59 with parse5 GHSA-wp8c-jm64-5g84 already on main, was merged, and the
+// release then stopped at this script's strict step in `release.yml` with
+// nothing published. So `auditMode` gives that PR the strict, full-set check
+// the release runs: `Release Build` (required) goes red BEFORE the merge.
+// The head branch name is the only input, and a fork can name its branch the
+// same; that is harmless, because strict mode is a superset of introduced-only
+// (every introduced advisory is also in the full set) and the check is
+// read-only with no secret or write token. Every other PR keeps the
+// introduced-only rule above.
+//
+// `--json-out <file>` (strict runs only) writes the blocking set after a
+// successful audit, for `scripts/advisory-tracking-issue.ts`, which keeps one
+// tracking issue in step with main's strict set from `dependency-audit.yml`.
+//
 // `bun audit` reads only `bun.lock` (verified: a lockfile beside a stub
 // `package.json` yields the byte-identical advisory set to a full checkout), so
 // the base is audited from `git show <base>:bun.lock` in a scratch directory —
@@ -50,7 +68,8 @@
 //
 // An accepted advisory is still printed as a `::warning::` on every run.
 //
-// Usage: bun scripts/audit-new-advisories.ts [--base <git-ref>] [--level high]
+// Usage: bun scripts/audit-new-advisories.ts [--base <git-ref>] [--level high] [--json-out <file>]
+//        bun scripts/audit-new-advisories.ts --print-mode --event <event> --head-ref <branch>
 
 import { execFileSync, spawnSync } from 'node:child_process'
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -69,6 +88,27 @@ export interface Advisory {
   url: string
   /** The advisory's vulnerable range, as `bun audit` reports it. */
   vulnerableVersions: string
+}
+
+/** The head branch changesets/action opens the Version PR from. */
+export const RELEASE_PR_BRANCH = 'changeset-release/main'
+
+/**
+ * `strict`: every advisory at the level blocks (what `release.yml` enforces
+ * before publishing). `introduced`: only advisories absent from the base block.
+ */
+export type AuditMode = 'strict' | 'introduced'
+
+/**
+ * Which check a CI run gets, from the event name and the pull request's head
+ * branch (`github.head_ref`, empty off a pull request). Only an ordinary pull
+ * request or a merge group is judged on its diff; the Version PR, pushes, the
+ * schedule and any event this does not know get the full set (fail closed).
+ */
+export function auditMode(event: string, headRef: string): AuditMode {
+  if (event === 'pull_request') return headRef === RELEASE_PR_BRANCH ? 'strict' : 'introduced'
+  if (event === 'merge_group') return 'introduced'
+  return 'strict'
 }
 
 /** One reviewed advisory that has no fixed release yet. */
@@ -112,6 +152,7 @@ export function acceptanceProblems(list: Acceptance[]): string[] {
       problems.push(`${where}: expires must be 1-${MAX_ACCEPTANCE_DAYS} days after accepted (is ${days})`)
     }
   }
+
   return problems
 }
 
@@ -150,6 +191,7 @@ export function applyAcceptances(
       accepted.push(a)
     }
   }
+
   return { blocking, accepted, lapsed }
 }
 
@@ -159,6 +201,7 @@ function loadAcceptances(): Acceptance[] {
   if (problems.length) {
     throw new Error(`[audit-new-advisories] ${ACCEPTANCES_FILE} is malformed:\n  ${problems.join('\n  ')}`)
   }
+
   return list
 }
 
@@ -184,6 +227,7 @@ export function parseAudit(json: string): Advisory[] {
       })
     }
   }
+
   return out
 }
 
@@ -209,26 +253,37 @@ export function diffAdvisories(
   const introduced: Advisory[] = []
   const preexisting: Advisory[] = []
   for (const a of head) (baseKeys.has(keyOf(a)) ? preexisting : introduced).push(a)
+
   return { introduced, preexisting }
 }
 
 /**
- * Run `bun audit --json` in `cwd`. `bun audit` exits non-zero whenever ANY
- * advisory exists, so the exit code is not the verdict — the JSON is. Output
- * that is not JSON means the audit itself failed (registry unreachable,
- * malformed lockfile): that throws, so the gate fails closed rather than
- * reading "could not check" as "clean".
+ * Read one `bun audit --json` result. `bun audit` exits non-zero whenever ANY
+ * advisory exists, so the exit code is not the verdict: the JSON is. A clean
+ * tree prints `{}`. When the audit itself fails (registry unreachable, missing
+ * or malformed lockfile) bun 1.4 prints NOTHING to stdout and exits 1, so empty
+ * output is a failure, never "clean" (it read as clean until 2026-12-22: with
+ * the registry unreachable the release's strict step passed a lockfile that
+ * carried parse5 GHSA-wp8c-jm64-5g84). Non-JSON output is a failure too.
+ * Either throws, so the gate fails closed.
  */
+export function readAuditOutput(stdout: string, stderr: string, status: number | null, where: string): Advisory[] {
+  const fail = (what: string) =>
+    new Error(
+      `[audit-new-advisories] \`bun audit\` ${what} in ${where} (exit ${status}), so the audit did not run.\n` +
+        `stderr:\n${stderr.slice(0, 2000)}`,
+    )
+  if (stdout.trim() === '') throw fail('printed nothing')
+  try {
+    return parseAudit(stdout)
+  } catch {
+    throw fail('produced no JSON')
+  }
+}
+
 function runAudit(cwd: string): Advisory[] {
   const r = spawnSync('bun', ['audit', '--json'], { cwd, encoding: 'utf8' })
-  try {
-    return parseAudit(r.stdout ?? '')
-  } catch {
-    throw new Error(
-      `[audit-new-advisories] \`bun audit\` produced no JSON in ${cwd} (exit ${r.status}).\n` +
-        `stderr:\n${(r.stderr ?? '').slice(0, 2000)}`,
-    )
-  }
+  return readAuditOutput(r.stdout ?? '', r.stderr ?? '', r.status, cwd)
 }
 
 function auditLockAt(ref: string): Advisory[] {
@@ -258,12 +313,27 @@ function main(argv: string[]): number {
     const i = argv.indexOf(name)
     return i >= 0 ? argv[i + 1] : undefined
   }
+  if (argv.includes('--print-mode')) {
+    const event = arg('--event')
+    if (!event) {
+      console.error('[audit-new-advisories] --print-mode needs --event <github.event_name>')
+      return 2
+    }
+    console.log(auditMode(event, arg('--head-ref') ?? ''))
+
+    return 0
+  }
   const level = (arg('--level') ?? 'high') as Severity
   if (!(level in RANK)) {
     console.error(`[audit-new-advisories] unknown --level ${level}`)
     return 2
   }
   const base = arg('--base')
+  const jsonOut = arg('--json-out')
+  if (jsonOut && base) {
+    console.error('[audit-new-advisories] --json-out reports the strict set; it cannot be combined with --base')
+    return 2
+  }
 
   const today = new Date().toISOString().slice(0, 10)
   const { blocking: head, accepted, lapsed } = applyAcceptances(
@@ -280,12 +350,16 @@ function main(argv: string[]): number {
     )}
 
   if (!base) {
+    // Written only here, after `runAudit` parsed real JSON: a missing file
+    // means the audit itself failed, never "clean".
+    if (jsonOut) writeFileSync(jsonOut, `${JSON.stringify({ level, blocking: head }, null, 2)}\n`)
     if (head.length === 0) {
       console.log(`No ${level}+ advisories.`)
       return 0
     }
     for (const a of head) console.log(`::error::${line(a)}`)
     summary(`## Dependency advisories (${level}+)\n\n${head.map((a) => `- ${line(a)}`).join('\n')}`)
+
     return 1
   }
 
@@ -312,6 +386,7 @@ function main(argv: string[]): number {
   console.log(
     `No ${level}+ advisories introduced (${preexisting.length} pre-existing on ${base}, reported above).`,
   )
+
   return 0
 }
 
