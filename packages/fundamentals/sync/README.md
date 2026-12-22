@@ -215,14 +215,15 @@ await createSyncServer({
   authorize,
   heartbeatIntervalMs: 30_000, // default; ping each socket, terminate half-open ones. 0 = off
   authorizeTimeoutMs: 10_000,  // default; no answer by then → 1013. 0 = wait forever
-  maxPayload: 16 * 1024 * 1024, // default; largest inbound frame (bytes) → 1009 past it
+  maxPayload: 16 * 1024 * 1024, // largest inbound frame (bytes) → 1009 past it. Default: ws's 100 MiB
   maxBufferedBytes: 16 * 1024 * 1024, // default; live updates kept for a client that reads slowly
   maxRooms: 10_000,             // refuse a connection that would OPEN a room past the cap (1013)
 })
 ```
 
-A client that joins a room which lacks its document sends the whole document in
-one frame, so raise `maxPayload` for documents over 16 MiB. A client past
+Set `maxPayload` lower for a public room: it is what one frame of one client can
+make the relay hold. Keep it above your largest document, because a client that
+joins a room which lacks its document sends all of it in one frame. A client past
 `maxBufferedBytes` is dropped; it reconnects and receives the current state. The
 document a client is sent when it joins does not count towards that limit.
 

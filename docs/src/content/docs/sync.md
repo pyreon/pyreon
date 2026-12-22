@@ -512,12 +512,12 @@ The handle (`SyncServer`) is `{ port; rooms; close() }`. The options:
 | `allowedOrigins` | the relay's own origin | other origins whose pages may connect: a list, or a function that returns exactly `true` |
 | `port`, `host` | a free port, all interfaces | where to listen |
 | `server` | none | attach to an existing `http.Server` instead (below) |
-| `maxPayload` | 16 MiB | largest frame a client may send; a larger one closes its connection with `1009` |
+| `maxPayload` | 100 MiB | largest frame a client may send; a larger one closes its connection with `1009` |
 | `maxBufferedBytes` | 16 MiB | live updates the relay keeps for a client that reads slowly; past it the client is dropped and syncs again |
 | `maxRooms` | unlimited | a connection that would open a room past it is closed with `1013` |
 | `heartbeatIntervalMs` | `30_000` | how often a silent client is checked; `0` turns it off |
 
-A client that joins a room which lacks its document sends the whole document in one frame. Raise `maxPayload` for documents over 16 MiB.
+Set `maxPayload` lower for a public room: it is what one frame of one client can make the relay hold. Keep it above your largest document, because a client that joins a room which lacks its document sends the whole document in one frame.
 
 The room id is parsed from the URL path (`wss://host/<room>`) and the token from the `?token=` query param. The relay also brokers **awareness** statefully — it tracks per-room presence so a new client sees existing peers instantly and a crashed client's states are purged on socket close. It is robust against malformed frames: a garbage update from one client is dropped rather than crashing the room. Each connection is handled on its own: a request target that is no URL closes that socket with `1008`, an unexpected error closes it with `1011` and is logged, and every other client stays connected.
 

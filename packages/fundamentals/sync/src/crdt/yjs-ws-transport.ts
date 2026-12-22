@@ -308,12 +308,6 @@ export function connectViaWebSocket(
           ),
         )
       }
-      // Trying again sends the same frame, so say why it never syncs.
-      if (event.code === 1009 && process.env.NODE_ENV !== 'production') {
-        console.warn(
-          "[Pyreon] connectViaWebSocket: the relay closed the connection because a frame was too large (1009). A document larger than the relay's `maxPayload` cannot be sent: raise it in createSyncServer.",
-        )
-      }
       if (!closed && reconnect) scheduleReconnect()
     }
     ws.onerror = () => {

@@ -190,21 +190,12 @@ describe('sync relay — limits', { timeout: TEST_TIMEOUT_MS }, () => {
     await waitFor('the loading client to have everything', () => doc.getText('t').length === 12 * MIB + 2000)
   })
 
-  it('refuses a frame over 16 MiB unless `maxPayload` allows it, and the client says why', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const connected = (port: number) => {
-      const doc = createYjsDoc()
-      doc.yDoc.getText('t').insert(0, 'x'.repeat(17 * MIB))
-      const transport = connectViaWebSocket(doc, `ws://127.0.0.1:${port}/notes`, { reconnect: false, WebSocketImpl: WSImpl })
-      cleanups.push(() => transport.disconnect())
-    }
-    connected(await start())
-    await waitFor('the warning', () => warn.mock.calls.some(([message]) => String(message).includes('frame was too large (1009)')))
-    expect(warn.mock.calls[0]![0]).toMatch(/^\[Pyreon\] connectViaWebSocket: .*`maxPayload`/)
-    await server!.close()
-
-    const port = await start({ maxPayload: 32 * MIB })
-    connected(port)
+  it('takes a large document in one frame by default', async () => {
+    const port = await start()
+    const doc = createYjsDoc()
+    doc.yDoc.getText('t').insert(0, 'x'.repeat(17 * MIB))
+    const transport = connectViaWebSocket(doc, `ws://127.0.0.1:${port}/notes`, { reconnect: false, WebSocketImpl: WSImpl })
+    cleanups.push(() => transport.disconnect())
     const reader = await join(port)
     await waitFor('the document', () => reader.text().length === 17 * MIB)
   })

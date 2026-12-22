@@ -116,9 +116,10 @@ export interface SyncServerOptions {
   heartbeatIntervalMs?: number
   /**
    * Largest inbound frame accepted, in bytes (the `ws` `maxPayload` option). A
-   * larger frame closes the socket with 1009. Default 16 MiB. A client that joins
-   * a room which lacks its document sends the whole document in one frame, so
-   * raise this for documents larger than that.
+   * larger frame closes the socket with 1009. Default: `ws`'s own default
+   * (100 MiB). Set it lower for a public room: it is what one frame of one client
+   * can make the relay hold. A client that joins a room which lacks its document
+   * sends the whole document in one frame, so keep it above your largest one.
    */
   maxPayload?: number
   /**
@@ -448,7 +449,8 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
 
   const attached = options.server
   const wssOptions: ServerOptions = {
-    maxPayload: options.maxPayload ?? 16 * MIB,
+    // Only forwarded when set, so the default stays `ws`'s own.
+    ...(options.maxPayload === undefined ? {} : { maxPayload: options.maxPayload }),
     // Attached: the relay only takes the upgrades (below). Given `server`, `ws`
     // would also listen to that server's `error` event and emit it again, which
     // hides the app's own errors (a taken port) or ends the process.
