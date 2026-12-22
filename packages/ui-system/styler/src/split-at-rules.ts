@@ -7,24 +7,28 @@
 /**
  * What a browser reads as one piece (CSS Syntax 3, "Tokenization"), so that a
  * bracket in it is not structure. In order:
- * - a run of plain words, numbers and `name(…)` with nothing special in it: most
- *   of a text, taken in one step;
- * - a comment;
- * - a string. A quote without its pair is left for the last case;
- * - a raw `url(…)`, which before a quote is an ordinary function (group 2: what
+ * - a raw `url(…)`, which before a quote is an ordinary function (group 1: what
  *   follows a space inside it; no file name has that);
+ * - a run of plain words, numbers and brackets with nothing special in them
+ *   (group 2): most of a text, taken in one step. It starts between two words
+ *   and ends before a `url(` or a `u+`;
+ * - a comment;
+ * - a string without its closing quote: `scan` looks whether that follows;
  * - `<!--`;
  * - a name with its `#` or `@`;
- * - parentheses with nothing special in them;
+ * - brackets with nothing special in them;
  * - any other character.
  *
  * One space ends a hex escape and belongs to it.
+ *
+ * Nothing that can fail follows a repeated part, so a long text is not read
+ * again from every place in it.
  */
 const TOKEN =
-  /(?:[^-\w"'(){}[\];@#\\/<\0\x80-\uffff]+|#?[-\w]+(?:\([^"'(){}[\]\\*]*\))?(?![-\w(\\+\0\x80-\uffff]))+|\/\*[^]*?(?:\*\/|$)|(["'])(?:\\[\da-f]{1,6}\n|\\[^]|(?!\1)[^\\\n])*\1|url\((?![ \t\n]*["'])[ \t\n]*(?:\\(?:[\da-f]{1,6}[ \t\n]?|[^\n])|[^\\) \t\n])*[ \t\n]*((?:\\[^]|[^\\)])*)\)?|<!--|(?:u\+|[#@])?(?:\\(?:[\da-f]{1,6}[ \t\n]?|[^\n])|[-\w\0\x80-\uffff])+|\([^"'(){}[\]\\*]*\)|[^]/gi
+  /url\((?:[^"'(){}[\]\\*]*\)(?![-\w(\\+\0\x80-\uffff])|(?![ \t\n]*["'])[ \t\n]*(?:\\(?:[\da-f]{1,6}[ \t\n]?|[^\n])|[^\\) \t\n])*[ \t\n]*((?:\\[^]|[^\\)])*)\)?)|(?![-\w#])((?:[-\w#]|(?:[^-\w"'(){}[\];@#\\/<\0\x80-\uffff]|\([^"'(){}[\]\\*]*\))(?!u(?:rl\(|\+)))+)|\/\*[^]*?(?:\*\/|$)|"(?:\\(?:[\da-f]{1,6}\n|[^])|[^\\\n"])*|'(?:\\(?:[\da-f]{1,6}\n|[^])|[^\\\n'])*|<!--|(?:u\+|[#@])?(?:\\(?:[\da-f]{1,6}[ \t\n]?|[^\n])|[-\w\0\x80-\uffff])+|\([^"'(){}[\]\\*]*\)|[^]/gi
 
-/** A name that is `url` in some browsers only: written with an escape, or after a character not all of them allow in a name. */
-const UNCLEAR_NAME = /^[^/]*(?:\\|[+\0\x80-\uffff][-\w]*url$)/i
+/** A name that is `url` in some browsers only: written with an escape, after `u+`, or after a character not all of them allow in a name. */
+const UNCLEAR_NAME = /^[^/]*\\|(?:^u\+|[\0\x80-\uffff])[-\w]*url$/i
 
 /**
  * Read `css` the way a browser does. Calls `visit(token, index)` for what stands
@@ -49,13 +53,26 @@ export function scan(css: string, visit?: (token: string, index: number) => void
     TOKEN.lastIndex = i
     const match = TOKEN.exec(source) as RegExpExecArray
     let token = match[0]
-    const end = i + token.length
-    let written = token
+    let end = i + token.length
+    let written: string | undefined
+    const first = token[0] as string
+    const next = source[end] as string
+    if (first === '"' || first === "'") {
+      if (next === first) end++
+      else {
+        // A quote without its pair stands alone. Two of them, so that `url("` stays a function.
+        end = i + 1
+        written = `${first + first}!!`
+      }
+      token = source.slice(i, end)
+    } else if (match[2] && (next === '\\' || next > '~' || next < ' ')) {
+      // The last word of the run goes on (`red\64`, `é`): read it as one name.
+      while (/[-\w#]/.test(source[end - 1] as string)) end--
+      token = source.slice(i, end)
+    }
     // A comment without an end is only a comment.
-    if (end > css.length) written = token[0] === '/' ? '' : '!!'
-    else if (match[2]) written = '!!'
-    // Two quotes, so that `url("` stays a function.
-    else if (token === '"' || token === "'") written = `${token + token}!!`
+    if (end > css.length) written = first === '/' ? '' : '!!'
+    else if (match[1]) written = '!!'
     else if (token === '(' && UNCLEAR_NAME.test(before)) written = '!!('
     else if (token === '}' && !open.length) {
       token = ';'
@@ -65,7 +82,7 @@ export function scan(css: string, visit?: (token: string, index: number) => void
     if (!open.length) visit?.(token, i)
     const kind = '({['.indexOf(token)
     if (kind >= 0) open.push(')}]'[kind] as string)
-    if (written !== match[0]) {
+    if (written !== undefined) {
       text += css.slice(copied, i) + written
       copied = end
     }

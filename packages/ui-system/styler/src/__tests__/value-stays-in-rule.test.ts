@@ -71,6 +71,11 @@ describe('a value that does not fit into its declaration', () => {
     expect(serverCss('red\\', end)).toBe('.c{top: 0; color: !!}')
     sheet.reset()
     expect(serverCss('url(a.png', end)).toBe('.c{top: 0; color: !!}')
+    // The whole name in front of the escape goes with it.
+    expect(closeCSS('color: a-b\\')).toBe('color: !!')
+    expect(closeCSS('color: ab\u00e9\\')).toBe('color: !!')
+    expect(closeCSS('color: a#b\\')).toBe('color: a!!')
+    expect(closeCSS('<!--\\')).toBe('<!--!!')
     expect(closeCSS('color: red /* note')).toBe('color: red ')
   })
 
@@ -112,6 +117,8 @@ describe('text is read as a browser reads it', () => {
     ['color: \0url(x"); top: 0;', 'color: \0url!!(x""!!); top: 0;'],
     ['color: u+aurl(x"); top: 0;', 'color: u+aurl!!(x""!!); top: 0;'],
     // Browsers disagree on where this url ends. Only its own declaration goes.
+    ['color: u+u+url(x"); top: 0;', 'color: u+u+url(x"); top: 0;'],
+    ['background: url( a b), url(x"); top: 0;', 'background: url( a b), url(x"); top: 0;'],
     ['left: 0; background: url(a \\)b.png) 0 0; top: 0;', 'left: 0; background: !! 0 0; top: 0;'],
     ['left: 0; &:hover { background: url(a \\)b); top: 0; }', 'left: 0; &:hover { background: !!; top: 0; }'],
     // Line ends: one of any kind ends a string and an escape.
@@ -262,6 +269,7 @@ describe('long and deep texts', () => {
     ['comments', '/*'],
     ['spaces', ' '],
     ['names', 'é-a'],
+    ['dashes', '-'],
   ])('%s: 100,000 characters', (_, piece) => {
     const text = piece.repeat(Math.ceil(100_000 / piece.length))
     const started = performance.now()
