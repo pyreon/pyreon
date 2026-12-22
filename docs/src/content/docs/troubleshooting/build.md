@@ -428,6 +428,12 @@ PMTC dispatches on tag names, so an emit test with a bare tag proves the lowerin
 
 ---
 
+### Keep the half of an operator that changes its value.
+
+The parser kept `++` / `--` and dropped ESTree's `prefix` flag, so `++i` was emitted as `i++`: it compiled on both targets and `const b = ++i` read the old value (#5287). When an AST node carries a flag that changes the value (prefix, optional, computed, delegate), the IR either carries it or the construct is refused. The Swift value form is a closure call and is always parenthesized, because a leading brace in a statement condition (`while { … }() < n {`) is read as the body. Lock: `native/compiler/src/tests/native-update-prefix.test.ts` (executed on both targets).
+
+---
+
 ### A type annotation must not override evidence in the initializer.
 
 A TS `number` has no Int/Double distinction; default to Int only when nothing else is known. `signal<{ id: number; price: number }[]>([{ id: 1, price: 2.5 }])` must yield `price: Double`. An inline object type has no `StructIR` at parse time, so every pass that resolves element types must handle both named and anonymous shapes (`parse.ts`: `refineStructFloatsFromInitializers`, `refineInlineObjectFloats`, `refineReduceSeedFloats`). Swift `reduce(0, …)` coerces the literal to Double while Kotlin `fold(0, …)` binds Int, so only a both-toolchain gate sees ordering mistakes. Lock: `native/compiler/src/tests/native-inline-object-float-fields.test.ts` (annotated and bare spellings emit identically).
