@@ -679,7 +679,16 @@ export { _ref } from './compiled-ref'
 // class's re-insert and LRU branches were dead weight — ~0.2 KB gz in every
 // app bundle for one line of eviction.)
 const TPL_CACHE_MAX = 1024
-const _tplCache = new Map<string, HTMLTemplateElement>()
+// One cache per namespace the string is parsed in: HTML, SVG (`TPL_SVG_ROOT`)
+// and MathML (`TPL_MATHML_ROOT`). The same string can be parsed in more than
+// one: a shared-tag root (`<a href="#">x</a>`) is HTML in one place and SVG in
+// another (#5285), and keying by the string alone would hand one parse to the
+// other. Indexed by `(flags >> 1) & 3` (0 HTML, 1 SVG, 2 MathML).
+const _tplCaches = [
+  new Map<string, HTMLTemplateElement>(),
+  new Map<string, HTMLTemplateElement>(),
+  new Map<string, HTMLTemplateElement>(),
+] as const
 /** A cached template carrying its parsed root element (see `_tpl`). */
 export type CachedTemplate = HTMLTemplateElement & { _root?: Element | null }
 
@@ -735,6 +744,13 @@ const TPL_REMOUNTABLE = 1
 const TPL_SVG_ROOT = 2
 /** `_tpl` flag: the template is rooted at a bare MathML element — parse it as MathML. */
 const TPL_MATHML_ROOT = 4
+/**
+ * `_tpl` flag: the template is rooted at a tag HTML shares with SVG (`<a>`,
+ * `<title>`, …) whose namespace the compiler cannot know (#5285): the root of
+ * a component, or a child passed to one. The item is built on first use, in
+ * the namespace of the parent it is inserted into (`PlacedItem`).
+ */
+const TPL_PLACED = 8
 let _tplAdoptConsumed = false
 let _tplAdoptAllowPlan = false
 
@@ -746,7 +762,7 @@ let _tplAdoptAllowPlan = false
  * sound when the caller guarantees successive targets are structurally
  * IDENTICAL — true for `<For>` rows (one `renderItem`, rows 2..N by
  * construction), false for anything else. It defaults OFF: the plan cache is
- * keyed by the TEMPLATE, and `_tplCache` is keyed by the HTML string and is
+ * keyed by the TEMPLATE, and `_tplCaches` are keyed by the HTML string and is
  * process-global, so two unrelated components that compile to the same
  * template share a plan. With replay unconditional, the second one skipped the
  * static-skeleton gate entirely and could adopt a byte-DIFFERENT server node —
@@ -868,7 +884,7 @@ export function _holdTplDeferral(): () => void {
 // can never attribute a hole to the wrong element.
 const HOLE_ATTR = 'data-pyreon-hole'
 // Module-level registry, so the three questions, answered:
-//  (1) EVICTION — weak keys, held only by `_tplCache`'s template content, which
+//  (1) EVICTION — weak keys, held only by `_tplCaches`' template content, which
 //      is itself a Map capped at 1024 with FIFO eviction.
 //  (2) CLEANUP CONTRACT — none needed; nothing here is a strong reference.
 //  (3) EXERCISED — every hole-adoption spec goes through add + lookup.
@@ -911,7 +927,7 @@ function stripMarkers(content: DocumentFragment, attr: string, into: WeakSet<Ele
 // rule is rejected above for holes and rejected here for the same reason.
 // The attribute is stripped at parse time, before any clone or signature walk,
 // and elements are remembered by IDENTITY. Registry lifecycle mirrors
-// `_tplHoleEls` (weak keys held by `_tplCache`'s capped Map).
+// `_tplHoleEls` (weak keys held by `_tplCaches`' capped Maps).
 const HTML_ATTR = 'data-pyreon-html'
 const _tplHtmlEls = new WeakSet<Element>()
 
@@ -1051,9 +1067,10 @@ function sweepHoles(holes: Map<Element, ChildNode | null>): void {
  */
 function warnForeignSpill(content: DocumentFragment, html: string): void {
   // `localName` is enough: the wrapper and a literal root are `svg` / `math`.
+  // Elements only: a space or a comment after a literal `</svg>` is no spill.
   const tag = (content.firstChild as Element | null)?.localName
   const ns = tag === 'svg' ? 'SVG' : tag === 'math' ? 'MathML' : ''
-  if (process.env.NODE_ENV !== 'production' && ns !== '' && content.childNodes.length > 1) {
+  if (process.env.NODE_ENV !== 'production' && ns !== '' && content.childElementCount > 1) {
     console.warn(
       `[Pyreon] _tpl: an HTML element in this ${ns} template ends foreign content, so the parser moved it out and it is dropped: ${html}. Put HTML inside <foreignObject> (SVG) or <mtext> / <annotation-xml encoding="text/html"> (MathML), or build the element with h().`,
     )
@@ -1081,9 +1098,13 @@ export function _tpl(
   flags = 0,
   key: string | number | null = null,
 ): NativeItem {
-  if ((flags & TPL_REMOUNTABLE) !== 0) return new RemountableItem(html, bind, flags & ~TPL_REMOUNTABLE, key)
+  if ((flags & (TPL_REMOUNTABLE | TPL_PLACED)) !== 0) {
+    const rest = flags & ~(TPL_REMOUNTABLE | TPL_PLACED)
+    return (flags & TPL_PLACED) !== 0 ? new PlacedItem(html, bind, rest, key) : new RemountableItem(html, bind, rest, key)
+  }
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('runtime.tpl')
-  let tpl = _tplCache.get(html)
+  const cache = _tplCaches[(flags >> 1) & 3] as Map<string, HTMLTemplateElement>
+  let tpl = cache.get(html)
   if (!tpl) {
     tpl = document.createElement('template')
     if ((flags & (TPL_SVG_ROOT | TPL_MATHML_ROOT)) !== 0) {
@@ -1129,8 +1150,8 @@ export function _tpl(
     ;(tpl as CachedTemplate)._root = parsed === null ? null : (document.importNode(parsed, true) as Element)
     // FIFO eviction — drop the oldest entry once we hit the cap. Map iteration
     // order is insertion order, so `keys().next()` is the oldest.
-    if (_tplCache.size >= TPL_CACHE_MAX) _tplCache.delete(_tplCache.keys().next().value as string)
-    _tplCache.set(html, tpl)
+    if (cache.size >= TPL_CACHE_MAX) cache.delete(cache.keys().next().value as string)
+    cache.set(html, tpl)
   }
   // Cache-HIT is a no-op — no LRU touch. The previous `delete + set` re-insert
   // cost 2 Map ops per call and dominated the hot path (a 10,000-row create paid
@@ -1211,9 +1232,9 @@ class RemountableItem {
   // One-letter fields: property names survive minification, and this class
   // ships in every bundle that compiles a component child.
   /** The current build, null until first use. */
-  private c: NativeItem | null = null
+  protected c: NativeItem | null = null
   /** Dead: the cleanup ran, so the next use rebuilds (see `built`). */
-  private d = false
+  protected d = false
   /** The stable disposer handed out by `cleanup`, made on first read. */
   private x: (() => void) | null = null
 
@@ -1221,7 +1242,7 @@ class RemountableItem {
     /** `_tpl`'s arguments, kept to (re)build. */
     private h: string,
     private b: (el: HTMLElement) => (() => void) | null,
-    private f: number,
+    protected f: number,
     /** The element's JSX `key` (see `_tpl`), null when it has none. */
     readonly key: string | number | null,
   ) {}
@@ -1269,6 +1290,31 @@ class RemountableItem {
     // A declaration made on this (outer) item belongs to the build it adopts.
     if ((this as unknown as DecoratedItem)[ROOT_DECORATED] === true) (inner as DecoratedItem)[ROOT_DECORATED] = true
     return (inner as Partial<DeferredNativeItem>).__adoptAt?.(domNode) ?? false
+  }
+}
+
+/**
+ * A template rooted at a tag HTML shares with SVG whose namespace the compiler
+ * cannot know (`TPL_PLACED`, #5285): `<a>` returned by a component, or
+ * `<title>` passed as a child to one. The same component is HTML under a
+ * `<div>` and SVG under an `<svg>`, so the item is built where it is used:
+ * every boundary that inserts a native item (`mountChild`, the keyed list,
+ * hydration) first calls `ns` with the namespace its parent gives children
+ * (`childNsOf`: 0 HTML, 1 SVG, 2 MathML), and the build parses the string in
+ * that namespace, as the HTML parser does for the server's markup. A
+ * re-mountable item is re-placed on each mount, so a `<Show>` re-showing it
+ * under another parent builds it there.
+ *
+ * Only these items carry `ns`; every other native item answers `undefined`
+ * to the optional call, so inserting one costs a property miss and nothing is
+ * computed. An `el` read with no `ns` call first (code inspecting the item
+ * before it is mounted) builds it as HTML.
+ */
+class PlacedItem extends RemountableItem {
+  /** Place the next build: `n` is the parent's child namespace (`childNsOf`). */
+  ns(n: number): void {
+    // A live build keeps its namespace; a new or dead one is (re)built in `n`.
+    if (this.c === null || this.d) this.f = (this.f & ~(TPL_SVG_ROOT | TPL_MATHML_ROOT)) | (n << 1)
   }
 }
 
@@ -1735,7 +1781,7 @@ export function _rsCollapseDynH(
  * package's public index.
  */
 export function _clearTplCache(): void {
-  _tplCache.clear()
+  for (const cache of _tplCaches) cache.clear()
 }
 
 /**
@@ -1743,7 +1789,7 @@ export function _clearTplCache(): void {
  * eviction. Not exported from the package's public index.
  */
 export function _tplCacheSize(): number {
-  return _tplCache.size
+  return _tplCaches[0].size + _tplCaches[1].size + _tplCaches[2].size
 }
 
 /**

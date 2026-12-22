@@ -211,6 +211,8 @@ export function mountChild(
   // NativeItem — pre-built DOM element from _tpl() or createTemplate().
   if ((child as unknown as NativeItem).__isNative) {
     const native = child as unknown as NativeItem
+    // A template whose root namespace is decided here (#5285) is placed first.
+    native.ns?.(childNsOf(parent))
     // Read ONCE, before any cleanup: a re-mountable item whose bindings an
     // earlier unmount disposed rebuilds itself on this read, and a read after
     // its cleanup would build it again (see `RemountableItem` in template.ts).
@@ -403,7 +405,7 @@ function childNsOfForeign(el: Element, ns: string | null, localName: string): nu
   return NS_HTML
 }
 
-function childNsOf(parent: Node): number {
+export function childNsOf(parent: Node): number {
   if (parent === _nsParent) return _nsChildren
   // `namespaceURI` is an Element member: a DocumentFragment, ShadowRoot or
   // Document parent reads `undefined` and is HTML content.

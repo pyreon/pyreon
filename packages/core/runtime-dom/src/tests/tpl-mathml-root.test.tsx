@@ -65,8 +65,9 @@ describe('MathML-rooted fixture (#5279)', () => {
     // The keyed row, the `<For>` row and the bound `<mrow>`: each bind closes with its flag.
     expect(code.match(/\n\}, 5, n\)\)\)/g)).toHaveLength(1)
     expect(code.match(/\n\}, 4\)/g)).toHaveLength(2)
-    // A tag HTML shares with SVG is placed by its SVG content (#5285).
-    expect(code).toContain('_tpl("<a href=\\"#x\\" data-testid=\\"svg-a\\"><text>link</text></a>", () => null, 2)')
+    // A component rooted at a tag HTML shares with SVG is placed where it is
+    // mounted (flag 8), not guessed from its content (#5285).
+    expect(code).toContain('_tpl("<a href=\\"#x\\" data-testid=\\"svg-a\\"><text>link</text></a>", () => null, 8)')
   })
 
   it('the server HTML the browser test hydrates is what renderToString renders', async () => {

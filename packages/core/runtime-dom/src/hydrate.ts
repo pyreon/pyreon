@@ -77,6 +77,7 @@ import {
   devSetupOwner,
   exitPendingOwner,
   bindPolymorphicText,
+  childNsOf,
   componentProps,
   mountChild,
   mountOwned,
@@ -1723,7 +1724,12 @@ function hydrateChild(
       __isNative: true
       el: Node
       cleanup?: () => void
+      ns?: (n: number) => void
     } & Partial<Pick<DeferredNativeItem, '__deferred' | '__adoptAt'>>
+    // Placed by the same rule as a fresh mount (#5285): the namespace this
+    // parent gives children is the one the parser gave the server's node.
+    // Before `__deferred`, whose read builds the item.
+    native.ns?.(childNsOf(parent))
     if (native.__deferred === true && domNode !== null && domNode.nodeType === 1) {
       // Deferred `_tpl` meeting its real cursor: adopt HERE. On success
       // `native.el` IS `domNode` and the adopted arm below keeps it in place;

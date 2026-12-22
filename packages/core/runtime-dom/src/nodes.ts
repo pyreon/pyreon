@@ -887,7 +887,10 @@ export function mountFor<T>(
       // rendered as its two markers and nothing else, and the throw surfaced
       // only as an unhandled effect error in the console. SSR renders the same
       // source correctly, so it was also a guaranteed hydration divergence.
-      if ((r as import('@pyreon/core').NativeItem | null | undefined)?.__isNative === true) {
+      const rowItem = r as import('@pyreon/core').NativeItem | null | undefined
+      // A row whose root namespace is decided where it is inserted (`ns`,
+      // #5285) goes through `mountChild`, which places it in `container`.
+      if (rowItem?.__isNative === true && rowItem.ns === undefined) {
         // A keyed row's item may be one an earlier run of this list (or an
         // earlier mount of the same memoised rows) disposed; its `el` read
         // rebuilds it, so no dead check here (see `RemountableItem`).

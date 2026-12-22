@@ -251,10 +251,7 @@ describe('template-bail census over examples/', () => {
     // `examples/stacks-bench/apps`), which had been compiled here as if it were Pyreon.
     // 74 → 52: keyed roots are templated (the key rides on the `_tpl` item), so
     // the keyed `.map` item roots and their children left this bucket.
-    // 52 → 55: a root at a tag HTML shares with SVG (`<a>`, `<title>`) that neither
-    // its JSX ancestry nor its content places keeps the h() path, which follows the
-    // parent it is mounted in (#5285); the examples' text-only links are such roots.
-    expect(r.buckets['in-template'] ?? 0).toBeLessThanOrEqual(55)
+    expect(r.buckets['in-template'] ?? 0).toBeLessThanOrEqual(52)
   })
 
   it('element jsx() calls in total stay at or below the walked level', () => {
@@ -266,7 +263,6 @@ describe('template-bail census over examples/', () => {
     // real-bench catalogue app's Pyreon arm (`examples/real-bench/app/arms/pyreon`), all
     // `child-of-h`: idiomatic arm code, not reshaped for the compiler (its contract forbids it).
     // 331 → 309: keyed roots are templated (see the in-template ceiling above).
-    // 309 → 313: unplaced shared-tag roots keep the h() path (#5285, see above).
-    expect(r.total).toBeLessThanOrEqual(313)
+    expect(r.total).toBeLessThanOrEqual(309)
   })
 })

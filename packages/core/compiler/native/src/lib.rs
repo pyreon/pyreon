@@ -289,46 +289,46 @@ fn foreign_children_break_out(el: &JSXElement, tag: &str, foreign: bool) -> bool
     any_child_tag(&el.children, &|t| is_breakout_tag(t) || (dynamic && t != "svg"))
 }
 
-/// What a template rooted at a shared tag is, read from its content: 2 (SVG),
-/// 0 (HTML) or -1 (nothing or both decide; h() path). Mirrors JS
-/// `sharedRootFlag`.
-fn shared_root_flag(el: &JSXElement) -> i32 {
-    fn visit(children: &[JSXChild], svg: &mut bool, html: &mut bool) {
+/// `_tpl` flag for a shared-tag root with no deciding JSX ancestor (#5285):
+/// built in the namespace of the parent it is inserted into. Mirrors JS
+/// `TPL_PLACED`.
+const TPL_PLACED: i32 = 8;
+
+/// Would the parser move part of this element's subtree out of SVG/MathML
+/// content, were the element parsed there? Mirrors JS `breaksOutOfForeign`.
+fn breaks_out_of_foreign(el: &JSXElement, foreign: bool) -> bool {
+    let tag = jsx_tag_name(el);
+    let inner = children_foreign(el, tag, foreign);
+    if foreign_children_break_out(el, tag, inner) {
+        return true;
+    }
+    fn visit(children: &[JSXChild], inner: bool) -> bool {
         for child in children {
             match child {
-                JSXChild::Fragment(f) => visit(&f.children, svg, html),
+                JSXChild::Fragment(f) => {
+                    if visit(&f.children, inner) {
+                        return true;
+                    }
+                }
                 JSXChild::Element(c) => {
                     let t = jsx_tag_name(c);
-                    if t.is_empty() || !is_lower_case(t) || t == "svg" || t == "math" {
-                        continue;
-                    }
-                    if is_shared_tag(t) {
-                        visit(&c.children, svg, html);
-                    } else if is_svg_root_tag(t) {
-                        *svg = true;
-                    } else {
-                        *html = true;
+                    if !t.is_empty() && is_lower_case(t) && breaks_out_of_foreign(c, inner) {
+                        return true;
                     }
                 }
                 _ => {}
             }
         }
+        false
     }
-    let (mut svg, mut html) = (false, false);
-    visit(&el.children, &mut svg, &mut html);
-    if svg == html {
-        -1
-    } else if svg {
-        2
-    } else {
-        0
-    }
+    visit(&el.children, inner)
 }
 
-/// The foreign-root bit of a template rooted at `el`, or -1 when it keeps the
+/// The namespace bits of a template rooted at `el`, or -1 when it keeps the
 /// h() path. A shared tag takes its JSX ancestry's context
-/// (`collect_shared_contexts`): HTML gives 0, SVG/MathML content -1, none its
-/// content (`shared_root_flag`). Mirrors JS `rootFlag`.
+/// (`collect_shared_contexts`): HTML gives 0, SVG content 2, MathML 4; with no
+/// deciding ancestor it is placed (`TPL_PLACED`) unless its content breaks out
+/// of foreign content, which makes it HTML. Mirrors JS `rootFlag`.
 fn root_flag(el: &JSXElement, ctx: &Ctx) -> i32 {
     let tag = jsx_tag_name(el);
     if !is_shared_tag(tag) {
@@ -336,13 +336,23 @@ fn root_flag(el: &JSXElement, ctx: &Ctx) -> i32 {
     }
     match ctx.shared_contexts.get(&el.span().start) {
         Some(1) => 0,
-        Some(_) => -1,
-        None => shared_root_flag(el),
+        Some(2) => 2,
+        Some(_) => 4,
+        None => {
+            if breaks_out_of_foreign(el, true) {
+                0
+            } else {
+                TPL_PLACED
+            }
+        }
     }
 }
 
 /// The JSX ancestry context of every shared-tag element (#5285), by span
-/// start: 1 = HTML, 2 = SVG/MathML content; absent when no ancestor decides.
+/// start: 1 = HTML, 2 = SVG content, 3 = MathML content; absent when no
+/// ancestor decides (a dynamic `<annotation-xml>` encoding decides nothing).
+/// A component decides nothing and stops the inheritance: its children land
+/// wherever it renders them.
 /// A pre-pass because the template walk has no parent links. Mirrors JS
 /// `ancestryContext`.
 fn collect_shared_contexts(program: &Program) -> FxHashMap<u32, u8> {
@@ -372,14 +382,22 @@ fn collect_shared_contexts(program: &Program) -> FxHashMap<u32, u8> {
             if is_shared_tag(tag) && inherited != 0 {
                 self.out.insert(el.span().start, inherited);
             }
-            let state = if tag.is_empty() || !is_lower_case(tag) || is_shared_tag(tag) {
+            let state = if tag.is_empty() || !is_lower_case(tag) {
+                0
+            } else if is_shared_tag(tag) {
                 inherited
             } else if tag == "foreignObject" || matches!(tag, "mi" | "mo" | "mn" | "ms" | "mtext") {
                 1
             } else if tag == "annotation-xml" {
-                if annotation_encoding(el) == AnnotationEncoding::Html { 1 } else { 2 }
-            } else if tag == "svg" || tag == "math" || is_svg_root_tag(tag) || is_mathml_root_tag(tag) {
+                match annotation_encoding(el) {
+                    AnnotationEncoding::Html => 1,
+                    AnnotationEncoding::Dynamic => 0,
+                    AnnotationEncoding::Foreign => 3,
+                }
+            } else if tag == "svg" || is_svg_root_tag(tag) {
                 2
+            } else if tag == "math" || is_mathml_root_tag(tag) {
+                3
             } else {
                 1
             };

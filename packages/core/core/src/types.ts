@@ -121,6 +121,13 @@ export interface NativeItem {
    * that read their children's keys. Absent or null when the element has none.
    */
   readonly key?: string | number | null
+  /**
+   * Present only on a compiled template whose root namespace is decided where
+   * it is inserted (a tag HTML shares with SVG, rooted in a component, #5285).
+   * Whatever inserts the item calls it first with the namespace its parent
+   * gives children: 0 HTML, 1 SVG, 2 MathML.
+   */
+  ns?(n: number): void
 }
 
 export interface LifecycleHooks {
