@@ -2306,7 +2306,9 @@ const limiter = createAttemptLimiter({ max: 5, windowMs: 15 * 60_000 })
 const gate = limiter.attempt(userId)
 if (!gate.allowed) return tooManyRequests(gate.retryAfterMs)
 const r = await verifyTotp(secret, code, { lastUsedStep })
-if (r.ok) limiter.reset(userId)
+// claimTotpStep: one conditional UPDATE, see verifyTotp
+if (!r.ok || !(await claimTotpStep(userId, r.step))) return wrongCode()
+limiter.reset(userId)
 
 const auth = createAuth({ metadata: github, client, flows, redirect })
 
@@ -2318,11 +2320,15 @@ const out = await runStrategy(new LocalStrategy(verify), { method: 'POST', url: 
 if (out.type === 'success') startSession(out.user)
 
 const r = await verifyTotp(user.totpSecret, input, { lastUsedStep: user.lastTotpStep })
-if (r.ok) await save({ lastTotpStep: r.step })
+// claimTotpStep: UPDATE users SET last_totp_step = :step
+//   WHERE id = :id AND (last_totp_step IS NULL OR last_totp_step < :step) — true when it changed a row
+const ok = r.ok && (await claimTotpStep(user.id, r.step))
 
 const challenge = passkeyChallenge() // store server-side, single use
 const r = await verifyAssertion(body, { challenge, origin: 'https://app.example', rpId: 'app.example', publicKey: cred.jwk, signCount: cred.signCount })
-if (r.ok) await save({ signCount: r.signCount })
+// raiseSignCount: UPDATE passkeys SET sign_count = :next WHERE id = :id AND sign_count < :next — true when it changed a row.
+// Synced passkeys always send 0.
+const ok = r.ok && (r.signCount === 0 || (await raiseSignCount(cred.id, r.signCount)))
 
 const r = await verifyRegistration(body, { challenge, origin: 'https://app.example', rpId: 'app.example' })
 if (r.ok) await db.credentials.insert({ id: r.credentialId, jwk: r.publicKey, signCount: r.signCount })
@@ -2379,7 +2385,9 @@ const auth = createAuth({ metadata: facebook('v20.0'), client, flows, binding, r
 const meta = oauth2('https://git.example', 'https://git.example/oauth/authorize', 'https://git.example/oauth/token')
 
 const r = await verifyTotpWithMigration(user.totpSecret, input, { lastUsedStep: user.lastTotpStep })
-if (r.ok && r.reEnrol) await offerReEnrolment(r.reEnrol) // swap the secret only after the user proves it
+// claimTotpStep: one conditional UPDATE, see verifyTotp
+const ok = r.ok && (await claimTotpStep(user.id, r.step))
+if (ok && r.reEnrol) await offerReEnrolment(r.reEnrol) // swap the secret only after the user proves it
 
 const code = await totp(secret)
 

@@ -334,7 +334,9 @@ const limiter = createAttemptLimiter({ max: 5, windowMs: 15 * 60_000 })
 const gate = limiter.attempt(userId)
 if (!gate.allowed) return tooManyRequests(gate.retryAfterMs)
 const r = await verifyTotp(secret, code, { lastUsedStep })
-if (r.ok) limiter.reset(userId)
+// claimTotpStep: one conditional UPDATE, see verifyTotp
+if (!r.ok || !(await claimTotpStep(userId, r.step))) return wrongCode()
+limiter.reset(userId)
 ```
 
 **Common mistakes**
@@ -425,18 +427,21 @@ if (out.type === 'success') startSession(out.user)
 (secret: string, code: string, opts?: { period?: number; digits?: number; allowShortSecret?: boolean; now?: number; window?: number; lastUsedStep?: number }) => Promise<{ ok: true; step: number } | { ok: false }>
 ```
 
-RFC 6238 TOTP second factor (HMAC-SHA1, default 6 digits and 30 s, both configurable and shared with totp()) on Web Crypto, verified against the RFC test vectors and compatible with Google Authenticator. A secret under 128 bits throws (RFC 4226; `allowShortSecret: true` admits existing 80-bit secrets) — a setup error, not a wrong code. Accepts +/-1 step by default and returns the matched step so you can persist it and pass it back as lastUsedStep, which is what rejects replay of a code inside its window. generateTotpSecret() makes a 160-bit base32 setup key; totp() generates a code.
+RFC 6238 TOTP second factor (HMAC-SHA1, default 6 digits and 30 s, both configurable and shared with totp()) on Web Crypto, verified against the RFC test vectors and compatible with Google Authenticator. A secret under 128 bits throws (RFC 4226; `allowShortSecret: true` admits existing 80-bit secrets) — a setup error, not a wrong code. Accepts +/-1 step by default and returns the matched step so you can claim it with one conditional write and pass it back as lastUsedStep, which is what makes a code single-use. generateTotpSecret() makes a 160-bit base32 setup key; totp() generates a code.
 
 **Example**
 
 ```tsx
 const r = await verifyTotp(user.totpSecret, input, { lastUsedStep: user.lastTotpStep })
-if (r.ok) await save({ lastTotpStep: r.step })
+// claimTotpStep: UPDATE users SET last_totp_step = :step
+//   WHERE id = :id AND (last_totp_step IS NULL OR last_totp_step < :step) — true when it changed a row
+const ok = r.ok && (await claimTotpStep(user.id, r.step))
 ```
 
 **Common mistakes**
 
 - Not storing the returned step: without lastUsedStep a captured code can be replayed for up to 90 s
+- Reading the last step and saving the new one in two statements: claim it with one conditional write, so two requests with the same code cannot both pass
 - Rate-limiting nothing: six digits is brute-forceable, so limit attempts per account before calling this
 
 **See also:** `createAttemptLimiter` · `signSession`
@@ -456,13 +461,15 @@ Server-side WebAuthn sign-in (passkey assertion) verification for ES256 and RS25
 ```tsx
 const challenge = passkeyChallenge() // store server-side, single use
 const r = await verifyAssertion(body, { challenge, origin: 'https://app.example', rpId: 'app.example', publicKey: cred.jwk, signCount: cred.signCount })
-if (r.ok) await save({ signCount: r.signCount })
+// raiseSignCount: UPDATE passkeys SET sign_count = :next WHERE id = :id AND sign_count < :next — true when it changed a row.
+// Synced passkeys always send 0.
+const ok = r.ok && (r.signCount === 0 || (await raiseSignCount(cred.id, r.signCount)))
 ```
 
 **Common mistakes**
 
-- Reusing a challenge: it must be generated per attempt and deleted after verification
-- Skipping the stored signCount update: it is what detects a cloned authenticator
+- Reusing a challenge: generate one per attempt, and take it from the store (read and delete in one step) before verifying
+- Skipping the stored signCount update, or writing it without a condition: it detects a cloned authenticator only while it never goes down
 - Verifying against a wrong or wildcard origin: it must equal your exact origin
 
 **See also:** `verifyRegistration` · `createAttemptLimiter`
@@ -500,7 +507,7 @@ if (r.ok) await db.credentials.insert({ id: r.credentialId, jwk: r.publicKey, si
 <S>(opts: GuardOptions<S>) => (path: string) => GuardResult
 ```
 
-Framework-neutral route guard: returns `true` or `{ redirect }` to the login path carrying an open-redirect-safe `returnTo`. Adapt it to a router `beforeEnter`. The `returnTo` goes through `safeReturnTo`.
+Framework-neutral route guard: returns `true` or `{ redirect }` to the login path carrying an open-redirect-safe `returnTo`. Adapt it to a router `beforeEnter`. The `returnTo` goes through `safeReturnTo`. Synchronous: `session` returns the session or null and `allow` returns `true` to let the user through; anything else redirects, and a Promise from either throws (`async_guard`).
 
 **Example**
 
@@ -511,6 +518,7 @@ guard('/account') // true | { redirect: '/login?returnTo=%2Faccount' }
 
 **Common mistakes**
 
+- Passing an async session check (`session: () => verifySession(…)`) — await it first and return the result: `const user = await currentUser(req)`, then `createGuard({ session: () => user, … })`
 - Trusting a `returnTo` query param directly — run it through `safeReturnTo`
 
 **See also:** `safeReturnTo`
@@ -841,7 +849,9 @@ The way off legacy 80-bit TOTP enrolments: `verifyTotp` with 80-bit secrets allo
 
 ```tsx
 const r = await verifyTotpWithMigration(user.totpSecret, input, { lastUsedStep: user.lastTotpStep })
-if (r.ok && r.reEnrol) await offerReEnrolment(r.reEnrol) // swap the secret only after the user proves it
+// claimTotpStep: one conditional UPDATE, see verifyTotp
+const ok = r.ok && (await claimTotpStep(user.id, r.step))
+if (ok && r.reEnrol) await offerReEnrolment(r.reEnrol) // swap the secret only after the user proves it
 ```
 
 **Common mistakes**
