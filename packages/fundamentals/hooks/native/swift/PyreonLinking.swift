@@ -11,6 +11,9 @@
 // current app. No presenting view controller and no permission needed —
 // simpler than PyreonShare's UIActivityViewController.
 //
+// The schemes are the web hook's (`useLinking.ts`): http, https, mailto and
+// tel. One shared source opens the same URLs on every platform.
+//
 // UIKit-only: the SPM package targets iOS 17 AND macOS 14, so the UIKit
 // call is guarded (`#if canImport(UIKit)`); macOS/Linux builds compile to a
 // no-op (matching how PyreonShare / PyreonClipboard branch). No third-party
@@ -26,12 +29,35 @@ import UIKit
 public final class PyreonLinking {
     public init() {}
 
-    /// Open `url` in the platform browser / the app registered for its
-    /// scheme. An unparseable string is ignored.
+    /// The schemes `openUrl` opens. The same list as the web hook and the
+    /// Kotlin `PyreonLinking` (locked by `linking-schemes-parity.test.ts`).
+    static let schemes: Set<String> = ["http", "https", "mailto", "tel"]
+
+    /// The URL `openUrl` hands to the system, or `nil` when its scheme is not
+    /// one of `schemes`. Read as the web's URL parser reads it: surrounding
+    /// spaces and control characters and any tab or newline are ignored, and
+    /// the scheme's case does not matter. A URL without a scheme has no page
+    /// to resolve against here, so it is not opened.
+    static func openable(_ url: String) -> URL? {
+        let ignored = CharacterSet(charactersIn: "\u{0}"..."\u{20}")
+        let cleaned = String(url.trimmingCharacters(in: ignored).unicodeScalars.filter { !["\t", "\n", "\r"].contains($0) })
+        guard let parsed = URL(string: cleaned), let scheme = parsed.scheme?.lowercased(), schemes.contains(scheme) else { return nil }
+        return parsed
+    }
+
+    /// Open an http, https, mailto or tel `url` in the platform browser / the
+    /// app registered for its scheme. Any other URL is not opened.
     public func openUrl(_ url: String) {
+        guard let target = Self.openable(url) else {
+            #if DEBUG
+            print("[Pyreon] useLinking: this URL was not opened. Pass an http, https, mailto or tel URL.")
+            #endif
+            return
+        }
         #if canImport(UIKit)
-        guard let parsed = URL(string: url) else { return }
-        UIApplication.shared.open(parsed, options: [:], completionHandler: nil)
+        UIApplication.shared.open(target, options: [:], completionHandler: nil)
+        #else
+        _ = target
         #endif
     }
 }

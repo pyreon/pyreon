@@ -1941,7 +1941,7 @@ const share = useShare()
 
 #### `useLinking`
 
-Imperative external-link opener. `openUrl` calls `window.open(url, "_blank", "noopener,noreferrer")` on web and lowers to native `PyreonLinking` under PMTC. SSR-safe.
+Imperative external-link opener. `openUrl` calls `window.open(url, "_blank", "noopener,noreferrer")` on web and lowers to native `PyreonLinking` under PMTC. It opens `http:`, `https:`, `mailto:` and `tel:` URLs on every platform (and, on web, relative paths); any other URL is not opened. SSR-safe.
 
 ```ts
 useLinking() => { openUrl: (url: string) => void }
@@ -2477,7 +2477,7 @@ A native release stack is unreadable by design (R8 renames classes; an iOS relea
 | `useWakeLock` | `() => UseWakeLockResult` | Keep the screen awake (Screen Wake Lock API) |
 | `useClipboard` | `(options?) => UseClipboardResult` | Copy to / read from the clipboard, reactive `copied` flag |
 | `useShare` | `() => UseShareResult` | Web Share API with clipboard fallback |
-| `useLinking` | `() => { openUrl }` | Open external URLs / deep links |
+| `useLinking` | `() => { openUrl }` | Open external http(s), mailto and tel URLs |
 | `useNotifications` | `() => UseNotificationsResult` | Web Notification permission + display |
 | `useBiometrics` | `() => UseBiometricsResult` | Biometric auth availability + prompt (native-backed) |
 | `useDialog` | `(options?) => UseDialogResult` | Native `<dialog>` open/close state + focus handling |

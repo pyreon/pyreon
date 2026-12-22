@@ -1459,7 +1459,7 @@ const share = useShare()
 useLinking() => { openUrl: (url: string) => void }
 ```
 
-Imperative external-link opener. `openUrl` calls `window.open(url, "_blank", "noopener,noreferrer")` on web and lowers to native `PyreonLinking` under PMTC. SSR-safe.
+Imperative external-link opener. `openUrl` calls `window.open(url, "_blank", "noopener,noreferrer")` on web and lowers to native `PyreonLinking` under PMTC. It opens `http:`, `https:`, `mailto:` and `tel:` URLs on every platform (and, on web, relative paths); any other URL is not opened. SSR-safe.
 
 **Example**
 
