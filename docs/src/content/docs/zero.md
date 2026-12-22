@@ -1647,7 +1647,7 @@ registerServiceWorker({
 - **Runtime strategy** — navigations are **network-first** (fresh HTML online; an explicitly public last-seen page or a precached SSG page offline); same-origin requests under the hashed-asset prefix are **cache-first**; everything else is left to the browser.
 - **Private pages** — navigation responses are retained only with `Cache-Control: public`, no `private`/`no-store`/`no-cache`, and no user-dependent `Vary`. Session and preview responses stay online-only. Updating the worker deletes the older runtime cache that did not enforce this policy.
 - **Updates** — safe by default: a new worker **waits** until the old version's tabs close, so a running page never has its asset set swapped underneath it. `onUpdate(activate)` lets you ask the user; `activate()` activates the waiting worker and reloads once it takes control. `pwa.skipWaiting: true` opts into immediate activation.
-- **Caching of the worker itself** — never immutable: the node/bun adapters serve `sw.js` and `*.webmanifest` with `max-age=0, must-revalidate`, the platform adapters only mark `<base><assetsDir>/*` immutable, and registration uses `updateViaCache: 'none'`.
+- **Caching of the worker itself** — never immutable: the node/bun/deno adapters serve `sw.js` and `*.webmanifest` with `max-age=0, must-revalidate`, the platform adapters only mark `<base><assetsDir>/*` immutable, and registration uses `updateViaCache: 'none'`.
 - **Offline navigation** — a visited public page wins, then a precached prerendered page (`mode: 'ssg'`). Beyond that it depends on the mode: **SPA** precaches the app shell and answers every failed navigation with it (any route loads, the client router takes over); **SSG** can set `pwa.offlineFallback: '/'` (a prerendered page used as the shell for routes never prerendered or visited; the router then renders the route matching the address); **SSR/ISR** HTML is per-request, so an unvisited route shows the browser's offline error.
 - **Install and update UI** — `useInstallPrompt()` and `useServiceWorkerUpdate()` (from `@pyreon/zero/client`) turn the install prompt and the "new version" banner into a few lines; `unregisterServiceWorkers()` clears a stale worker left on a dev origin. See [Offline and installable apps](/docs/patterns/offline-and-installable-apps) for the recipes and the limits.
 - `registerServiceWorker()` resolves `null` and registers nothing during SSR, outside production builds (a caching worker in dev fights HMR), and where service workers are unsupported.
@@ -1871,12 +1871,14 @@ deno run --allow-net --allow-env --allow-read=dist/client dist/main.js
 
 The three runners serve static files by the same rules:
 
-- A path is percent-decoded once and must name a file inside the client folder (`dist/client`). Names that need encoding (`/my%20file.pdf`) work.
+- A path is percent-decoded once and must name a file inside the client folder (`dist/client`). Names that need encoding (`/my%20file.pdf`) and names without an extension (`/.well-known/apple-app-site-association`) work. A path with a malformed escape (`/%`) gets a `400`.
 - A symlink is served when it leads to a public file inside the client folder. One that leads out of it is not: copy the file into `public/` instead.
 - Files and folders whose name starts with a dot are not served, except `/.well-known/`.
-- Everything else goes to your app, which answers with a page or a 404.
+- Files under `assets/` (`build.assetsDir`) are cached for good, HTML, `sw.js` and `*.webmanifest` are checked on every use, and other files are cached for an hour. The case of an extension does not matter (`/logo.PNG`).
+- `HEAD` gets the headers of `GET`.
+- Everything else goes to your app, which answers with a page or a 404. A file wins over a route with the same path.
 
-A request whose method the web `Request` does not allow (`TRACE`, `CONNECT`) gets a `501`. A handler that fails, or a response with a header HTTP cannot carry, gets a `500` for that request, and the server keeps running.
+A `TRACE` request gets a `501`, because the web `Request` does not allow the method. `CONNECT` gets no page either: Node closes the connection, Bun and Deno answer with an error. A handler that fails gets a `500` for that request, and so does a response with a header value HTTP cannot carry on Node and Deno; Bun sends such a value as it is. The server keeps running in every case.
 
 `vercel`/`cloudflare`/`netlify` also implement `Adapter.revalidate(path)` for build-time ISR — see [SSG → Build-time ISR](/docs/ssg#build-time-isr-per-route-revalidate). `static`/`node`/`bun` implement `revalidate` as a no-op.
 

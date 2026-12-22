@@ -29,6 +29,7 @@ import {
   VERCEL_ADAPTER_OUTPUT,
 } from '../../adapters/contract'
 import { cloudflareAdapter, denoAdapter, netlifyAdapter, nodeAdapter, vercelAdapter } from '../../adapters'
+import { EDGE_INIT_FILE } from '../../adapters/edge-wrapper'
 import type { ZeroConfig } from '../../types'
 import { zeroPlugin } from '../../vite-plugin'
 
@@ -242,9 +243,11 @@ describe('deno', () => {
       console.warn('[runtime-targets] deno is not installed — the Deno runner was NOT executed.')
       return
     }
+    // As the runner does: the init file, then the bundle.
+    const load = (file: string): string => `await import(${JSON.stringify(pathToFileURL(join(DIST, DENO_ADAPTER_OUTPUT.serverDir, file)).href)})`
     const out = execFileSync(
       'deno',
-      ['eval', `const m = await import(${JSON.stringify(pathToFileURL(join(DIST, DENO_ADAPTER_OUTPUT.serverDir, 'entry-server.js')).href)}); console.log(await (await m.default(new Request("http://x/edge"))).text())`],
+      ['eval', `${load(EDGE_INIT_FILE)}; const m = ${load('entry-server.js')}; console.log(await (await m.default(new Request("http://x/edge"))).text())`],
       { encoding: 'utf-8' },
     )
     expect(out).toContain('edge page')

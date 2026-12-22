@@ -59,6 +59,12 @@ async function build(root: string, kind: 'node' | 'bun' | 'deno', base?: string)
     'žluť.txt': 'file žluť.txt',
     '100%25.txt': 'file 100%25.txt',
     '.well-known/security.txt': 'file security.txt',
+    '.well-known/apple-app-site-association': 'file apple-app-site-association',
+    CNAME: 'file CNAME',
+    'logo.PNG': 'file logo.PNG',
+    'page.HTML': 'file page.HTML',
+    'sw.js': 'file sw.js',
+    'app.webmanifest': 'file app.webmanifest',
     'docs/index.html': 'file docs/index.html',
   }
   for (const [name, text] of Object.entries(files)) await writeFile(join(client, name), text)
@@ -182,10 +188,52 @@ describe.each(runners)('$name runner', { timeout: 40_000 }, ({ kind, missing, st
     expect([plain.body, plain.headers.get('content-encoding')]).toEqual(['file plain.js', undefined])
   })
 
-  it.skipIf(missing)('leaves a malformed escape to the app or answers 400', async () => {
-    const answer = await get('/%zz.txt')
-    if (kind === 'node') expect(answer.body).toBe('app GET /%zz.txt')
-    else expect(answer.status).toBe('400 Bad Request')
+  it.skipIf(missing)('serves a file without an extension, and leaves every path that names no file to the app', async () => {
+    expect((await get('/CNAME')).body).toBe('file CNAME')
+    expect((await get('/.well-known/apple-app-site-association')).body).toBe('file apple-app-site-association')
+    // A route, a folder, a path below a file, and names no file system can hold.
+    const long = `/${'a'.repeat(9000)}`
+    for (const target of ['/', '/about', '/assets', '/assets/', '/CNAME/x', long, `${long}.js`, '/ab'.repeat(3000)]) {
+      const answer = await get(target)
+      expect([answer.status, answer.body]).toEqual(['200 OK', `app GET ${target}`])
+    }
+  })
+
+  it.skipIf(missing)('answers HEAD for a file with the headers of GET and no body', async () => {
+    for (const target of ['/assets/app.js', '/CNAME', ...(kind === 'deno' ? [] : ['/docs'])]) {
+      const [got, head] = [await get(target), await send(runner!.port, `HEAD ${target}`)]
+      // Bun names a file of unknown type in a header of its own (1.4: not for HEAD).
+      for (const name of ['date', 'content-disposition']) {
+        got.headers.delete(name)
+        head.headers.delete(name)
+      }
+      expect(got.headers.get('content-length')).toBe(String(got.body.length))
+      expect([target, head.status, head.body, head.headers]).toEqual([target, '200 OK', '', got.headers])
+    }
+    expect((await send(runner!.port, 'HEAD /about')).status).toBe('200 OK')
+  })
+
+  it.skipIf(missing)('names the type and the lifetime of a file by its name, in any case', async () => {
+    const hour = 'public, max-age=3600'
+    const revalidate = 'public, max-age=0, must-revalidate'
+    const files: [target: string, type: RegExp, cacheControl: string][] = [
+      ['/logo.PNG', /^image\/png$/, hour],
+      ['/page.HTML', /^text\/html\b/, revalidate],
+      ['/sw.js', /^(?:application|text)\/javascript\b/, revalidate],
+      ['/app.webmanifest', /^application\/manifest\+json$/, revalidate],
+      ['/CNAME', /^application\/octet-stream$/, hour],
+    ]
+    for (const [target, type, cacheControl] of files) {
+      const { headers } = await get(target)
+      expect(headers.get('content-type'), target).toMatch(type)
+      expect([target, headers.get('cache-control')]).toEqual([target, cacheControl])
+    }
+  })
+
+  it.skipIf(missing)('answers 400 for a malformed escape', async () => {
+    for (const target of ['/%', '/%zz.txt', '/caf%E9']) {
+      expect([target, (await get(target)).status]).toEqual([target, '400 Bad Request'])
+    }
   })
 
   it.skipIf(missing)('answers a method no web Request can carry with 501', async () => {

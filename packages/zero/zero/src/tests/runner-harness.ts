@@ -140,7 +140,7 @@ async function spawnRunner(
  * `e2e/edge-runtimes.spec.ts`, and in `static-path.test.ts` when it is on
  * PATH. As in Deno: a file argument is a path or a file `URL`, the callback's
  * `Request` may carry any method, and the response is written after the
- * callback returned it.
+ * callback returned it, with its length.
  */
 const DENO_HOST = `import { createServer } from 'node:http'
 import { readFile, realpath } from 'node:fs/promises'
@@ -160,8 +160,9 @@ globalThis.Deno = {
       })
       if (bodyless) Object.defineProperty(request, 'method', { value: req.method })
       const response = await callback(request)
-      res.writeHead(response.status, Object.fromEntries(response.headers))
-      res.end(Buffer.from(await response.arrayBuffer()))
+      const body = Buffer.from(await response.arrayBuffer())
+      res.writeHead(response.status, { 'content-length': body.length, ...Object.fromEntries(response.headers) })
+      res.end(body)
     })
     server.listen(port, () => console.log('running on http://localhost:' + server.address().port))
   },

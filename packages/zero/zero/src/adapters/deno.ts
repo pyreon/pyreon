@@ -2,7 +2,7 @@ import type { Adapter, AdapterBuildOptions, AdapterRevalidateResult } from '../t
 import { DENO_ADAPTER_OUTPUT, ADAPTER_RESERVED_OUTPUTS } from './contract'
 import { EDGE_INIT_FILE, renderEdgeInit, SENDABLE_RESPONSE_RUNTIME } from './edge-wrapper'
 import { stageClientThenServer } from './stage'
-import { STATIC_MIME_TYPES } from './mime'
+import { cacheControlRuntime, STATIC_MIME_TYPES } from './mime'
 import { REQUEST_RUNTIME } from './request-runtime'
 import { STATIC_PATH_RUNTIME, staticBasePrefix } from './static-path'
 import { validateBuildInputs } from './validate'
@@ -77,11 +77,11 @@ export function denoAdapter(): Adapter {
       const runner = `
 import "./${DENO_ADAPTER_OUTPUT.serverDir}/${EDGE_INIT_FILE}"
 import handler from "./${DENO_ADAPTER_OUTPUT.serverDir}/entry-server.js"
-import { join, sep } from "node:path"
+import { extname, join, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const MIME_TYPES = ${JSON.stringify(STATIC_MIME_TYPES)}
-
+${cacheControlRuntime(assetPrefix)}
 ${REQUEST_RUNTIME}
 ${STATIC_PATH_RUNTIME}
 const clientFiles = await __pyreonClientFiles(
@@ -103,26 +103,19 @@ async function serveStatic(pathname) {
     return new Response("Bad Request", { status: 400 })
   }
   if (path === null) return undefined
-  const dot = path.lastIndexOf(".")
-  if (dot <= path.lastIndexOf("/")) return undefined
   const file = await clientFiles.file(path)
   if (file === null) return undefined
   let body
   try {
     body = await Deno.readFile(file)
   } catch {
+    // A directory, or a file that vanished since: not a static answer.
     return undefined
   }
-  const ext = path.slice(dot)
   return new Response(body, {
     headers: {
-      "content-type": MIME_TYPES[ext] ?? "application/octet-stream",
-      // Immutable ONLY for content-hashed assets; HTML always revalidates.
-      "cache-control": path.startsWith(${JSON.stringify(assetPrefix)})
-        ? "public, max-age=31536000, immutable"
-        : ext === ".html"
-          ? "public, max-age=0, must-revalidate"
-          : "public, max-age=3600",
+      "content-type": MIME_TYPES[extname(path).toLowerCase()] ?? "application/octet-stream",
+      "cache-control": __pyreonCacheControl(path),
     },
   })
 }

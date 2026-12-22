@@ -2,7 +2,7 @@ import type { Adapter, AdapterBuildOptions, AdapterRevalidateResult } from '../t
 import { NODE_ADAPTER_OUTPUT, ADAPTER_RESERVED_OUTPUTS } from './contract'
 import { SCHEDULER_RUNTIME, serializeJobs } from './cron'
 import { stageClientThenServer } from './stage'
-import { STATIC_MIME_TYPES } from './mime'
+import { cacheControlRuntime, STATIC_MIME_TYPES } from './mime'
 import { REQUEST_RUNTIME } from './request-runtime'
 import { nodeStaticReadRuntime, precompressStaticFiles } from './precompress'
 import { STATIC_PATH_RUNTIME, staticBasePrefix } from './static-path'
@@ -113,7 +113,7 @@ try {
 } catch {}
 
 const MIME_TYPES = ${JSON.stringify(STATIC_MIME_TYPES)}
-
+${cacheControlRuntime(assetPrefix)}
 ${STATIC_PATH_RUNTIME}
 const clientFiles = await __pyreonClientFiles(join(__dirname, "${NODE_ADAPTER_OUTPUT.clientDir}"), realpath)
 ${nodeStaticReadRuntime(adapterOptions.precompress === true)}
@@ -139,22 +139,15 @@ function requestOrigin(req) {
 // full URL — the SSR handler strips base itself.
 const BASE = ${JSON.stringify(basePrefix)}
 
-// The static answer for a request path (js / css / images / fonts /
-// prerendered .html / public assets), or \`null\` when the SSR handler owns it.
-// The root "/" deliberately has NO index.html mapping, so with no file
-// extension it falls through to the SSR handler — that's the fix for "/"
-// shipping the unfilled <!--pyreon-app--> shell. Any other path serves its
-// file if present (incl. legit public/*.html); a missing file falls through to
-// SSR. (An explicit "/index.html" request serves the template shell — a
-// harmless non-canonical edge the client still hydrates.)
+// The static answer for a request path, or \`null\` when the SSR handler owns
+// it. Serves any existing public file, with or without an extension. The root
+// "/" deliberately has NO index.html mapping and names a folder, so it falls
+// through to the SSR handler — that's the fix for "/" shipping the unfilled
+// <!--pyreon-app--> shell. So does every path that names no file. (An explicit
+// "/index.html" request serves the template shell — a harmless non-canonical
+// edge the client still hydrates.) Throws URIError on a malformed escape.
 async function serveStatic(pathname, acceptEncoding) {
-  let path
-  try {
-    path = __pyreonStaticPath(pathname, BASE)
-  } catch {
-    // A malformed escape names no file; the router decodes it leniently.
-    return null
-  }
+  const path = __pyreonStaticPath(pathname, BASE)
   if (path === null) return null
   const read = async (name) => {
     const file = await clientFiles.file(name)
@@ -162,44 +155,24 @@ async function serveStatic(pathname, acceptEncoding) {
     // A directory, or a file that vanished since: not a static answer.
     return readStatic(file, acceptEncoding).catch(() => null)
   }
+  const answer = (file, contentType, cacheControl) => ({
+    data: file.data,
+    headers: {
+      "content-type": contentType,
+      "cache-control": cacheControl,
+      "content-length": file.data.byteLength,
+      ...file.headers,
+    },
+  })
   // Hybrid static-first: prerendered route → serve its index.html. File
   // missing → the lookups below, then SSR.
   if (prerenderedPaths.has(path)) {
     const page = await read(path + "/index.html")
-    if (page !== null) {
-      return {
-        data: page.data,
-        headers: {
-          "content-type": "text/html",
-          "cache-control": "public, max-age=0, must-revalidate",
-          ...page.headers,
-        },
-      }
-    }
+    if (page !== null) return answer(page, "text/html", __pyreonCacheControl("/index.html"))
   }
-  const ext = extname(path)
-  if (!ext) return null
   const file = await read(path)
   if (file === null) return null
-  return {
-    data: file.data,
-    headers: {
-      "content-type": MIME_TYPES[ext] || "application/octet-stream",
-      // Immutable cache ONLY for content-hashed assets under /assets/ (Vite's
-      // hashed output dir — the same scope vercel/netlify use). Keying on the
-      // EXTENSION would 1-year-immutable-cache a non-hashed root file like
-      // public/sw.js or public/config.js — a deploy-poisoning bug (a stale
-      // service worker becomes unevictable). HTML must always revalidate
-      // (prerendered pages change on every content edit), and so must a
-      // service worker + web manifest: the SW script is the update channel.
-      "cache-control": path.startsWith(${JSON.stringify(assetPrefix)})
-        ? "public, max-age=31536000, immutable"
-        : ext === ".html" || /(^|\\/)sw\\.js$|\\.webmanifest$/.test(path)
-          ? "public, max-age=0, must-revalidate"
-          : "public, max-age=3600",
-      ...file.headers,
-    },
-  }
+  return answer(file, MIME_TYPES[extname(path).toLowerCase()] ?? "application/octet-stream", __pyreonCacheControl(path))
 }
 
 // The request URL: origin from the transport + Host, the request-target only
@@ -247,9 +220,17 @@ async function respond(req, res) {
     return
   }
 
-  if (req.method === "GET") {
-    const hit = await serveStatic(url.pathname, req.headers["accept-encoding"])
+  if (req.method === "GET" || req.method === "HEAD") {
+    let hit
+    try {
+      hit = await serveStatic(url.pathname, req.headers["accept-encoding"])
+    } catch (err) {
+      if (!(err instanceof URIError)) throw err
+      answerText(res, 400, "Bad Request")
+      return
+    }
     if (hit !== null) {
+      // Node sends no body for HEAD.
       res.writeHead(200, hit.headers)
       res.end(hit.data)
       return

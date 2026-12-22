@@ -1,6 +1,7 @@
 import type { Adapter, AdapterBuildOptions, AdapterRevalidateResult } from '../types'
 import { BUN_ADAPTER_OUTPUT, ADAPTER_RESERVED_OUTPUTS } from './contract'
 import { SCHEDULER_RUNTIME, serializeJobs } from './cron'
+import { cacheControlRuntime } from './mime'
 import { REQUEST_RUNTIME } from './request-runtime'
 import { bunStaticResponseRuntime, precompressStaticFiles } from './precompress'
 import { stageClientThenServer } from './stage'
@@ -105,49 +106,39 @@ ${REQUEST_RUNTIME}
 ${STATIC_PATH_RUNTIME}
 const clientFiles = await __pyreonClientFiles(join(__dirname, "${BUN_ADAPTER_OUTPUT.clientDir}"), realpath)
 ${bunStaticResponseRuntime(adapterOptions.precompress === true)}
+${cacheControlRuntime(assetPrefix)}
 // \`base\` (e.g. "/app"), removed before any static lookup; a path outside it
 // is never a static file. Routing gets the full URL (the handler strips base).
 const BASE = ${JSON.stringify(basePrefix)}
 
 // The static answer for a request path, or \`null\` when the SSR handler owns
-// it. Serves any existing public file (incl. prerendered / public *.html).
-// Only "/" falls through to the SSR handler (no index.html mapping) — the fix
-// for "/" shipping the unfilled <!--pyreon-app--> shell; a missing file also
-// falls through. (Explicit "/index.html" serves the template shell, a harmless
-// non-canonical edge the client hydrates.) Throws URIError on a malformed
-// escape.
+// it. Serves any existing public file, with or without an extension. The root
+// "/" deliberately has NO index.html mapping and names a folder, so it falls
+// through to the SSR handler — that's the fix for "/" shipping the unfilled
+// <!--pyreon-app--> shell. So does every path that names no file. (An explicit
+// "/index.html" request serves the template shell — a harmless non-canonical
+// edge the client still hydrates.) Throws URIError on a malformed escape.
 async function serveStatic(pathname, acceptEncoding) {
   const path = __pyreonStaticPath(pathname, BASE)
   if (path === null) return null
+  // \`exists()\` is false for a directory. A lookup that fails found no file.
+  const find = async (name) => {
+    const file = await clientFiles.file(name)
+    return file !== null && (await Bun.file(file).exists().catch(() => false)) ? file : null
+  }
   // Hybrid static-first: prerendered route → serve its index.html.
   if (prerenderedPaths.has(path)) {
-    const page = await clientFiles.file(path + "/index.html")
-    if (page !== null && (await Bun.file(page).exists())) {
+    const page = await find(path + "/index.html")
+    if (page !== null) {
       return staticResponse(page, acceptEncoding, {
         "content-type": "text/html",
-        "cache-control": "public, max-age=0, must-revalidate",
+        "cache-control": __pyreonCacheControl("/index.html"),
       })
     }
   }
-  if (path === "/") return null
-  const file = await clientFiles.file(path)
-  // \`exists()\` is false for a directory.
-  if (file === null || !(await Bun.file(file).exists())) return null
-  // Immutable cache ONLY for content-hashed assets under /assets/ (Vite's
-  // hashed output dir — the same scope vercel/netlify use). Keying on the
-  // EXTENSION would 1-year-immutable-cache a non-hashed root file like
-  // public/sw.js or public/config.js — a deploy-poisoning bug (a stale service
-  // worker becomes unevictable). HTML must always revalidate (prerendered
-  // pages change on every content edit), and so must a service worker + web
-  // manifest: the SW script is the update channel — an hour of HTTP caching
-  // delays every PWA update.
-  return staticResponse(file, acceptEncoding, {
-    "cache-control": path.startsWith(${JSON.stringify(assetPrefix)})
-      ? "public, max-age=31536000, immutable"
-      : path.endsWith(".html") || /(^|\\/)sw\\.js$|\\.webmanifest$/.test(path)
-        ? "public, max-age=0, must-revalidate"
-        : "public, max-age=3600",
-  })
+  const file = await find(path)
+  if (file === null) return null
+  return staticResponse(file, acceptEncoding, { "cache-control": __pyreonCacheControl(path) })
 }
 
 // \`ORIGIN\` (e.g. "https://example.com") fixes the request URL's origin:
@@ -191,8 +182,8 @@ async function respond(req, server) {
     }
   }
 
-  // Try static files first (GET only).
-  if (req.method === "GET") {
+  // Try static files first. Bun sends no body for HEAD.
+  if (req.method === "GET" || req.method === "HEAD") {
     let hit
     try {
       hit = await serveStatic(url.pathname, req.headers.get("accept-encoding"))
