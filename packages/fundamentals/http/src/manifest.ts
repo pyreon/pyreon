@@ -192,7 +192,7 @@ const api = createHttp({ schema: standardSchema })`,
       kind: 'function',
       signature: '() => void',
       summary:
-        'From `@pyreon/http/schema`. Makes `ClientError` a field-issue carrier (`@pyreon/validation`\'s `Symbol.for(\'pyreon.fieldIssues\')` protocol): from this call on, a 400 or 422 whose body is `{ issues: [...] }` carries those issues and `fieldIssuesOf(err)` returns them checked and bounded; a 401 / 403 / 404 / 409 / 5xx or any other body carries none. Opt-in so the main entry does not ship it; call it once at startup (calling it again changes nothing). `useForm({ issues: fieldIssues() })` then routes a thrown 422 onto the fields.',
+        'From `@pyreon/http/schema`. Makes `ClientError` a field-issue carrier (`@pyreon/validation`\'s `Symbol.for(\'pyreon.fieldIssues\')` protocol): from this call on, a 400 or 422 whose body is `{ issues: [...] }` carries those issues and `fieldIssuesOf(err)` returns them checked and bounded; a 401 / 403 / 404 / 409 / 5xx or any other body carries none. Opt-in so the main entry does not ship it; call it once at startup (calling it again changes nothing).',
       example: `import { createHttp } from '@pyreon/http'
 import { carryFieldIssues } from '@pyreon/http/schema'
 
