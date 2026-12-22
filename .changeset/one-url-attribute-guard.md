@@ -22,3 +22,6 @@ A camelCase handler behind a getter (`get onClick()`) is attached as a listener 
 A sanitizer registered with `setSanitizer()` is used by the `innerHTML` prop in every browser.
 
 `@pyreon/head` writes the same attributes in the browser as on the server: `true` is an empty attribute, and `false`, `null`, `undefined` and a refused URL mean no attribute, also on a tag that already has it.
+
+`@pyreon/primitives` and `@pyreon/zero` need the exact `@pyreon/core` version they are released with, as `@pyreon/runtime-dom` does. Update the `@pyreon/*` packages together.
+

@@ -776,7 +776,7 @@ Pyreon blocks `javascript:` and `vbscript:` URIs (and `data:text/html`, script-b
 
 Two more details:
 
-- **`TrustedScriptURL`.** On a page that enforces Trusted Types, pass the trusted object to `<script src>`. Its text is checked like any other, and the object itself is what is written.
+- **`TrustedScriptURL`.** On a page that enforces Trusted Types, pass the trusted object to `<script src>`. Its text is checked like any other, and the object itself is what is written. Mounting parses markup, so such a page also needs a `default` policy with `createHTML`.
 - **SVG animation values are not URL attributes.** The guard does not read `values`, `from`, `to` and `by` of `<animate>` and `<set>`, also when `attributeName` is `href`. Do not build an animation from untrusted text. (The built-in sanitizer removes both elements.)
 
 ### innerHTML and dangerouslySetInnerHTML

@@ -121,6 +121,7 @@ export function useScript(props: ScriptProps): UseScriptReturn {
         props.onError?.(
           new Error(`[Pyreon] <Script> did not load "${props.src}": not a URL a script may load. Use an http(s) or relative URL.`),
         )
+
         return
       }
       script.src = src as string
@@ -193,6 +194,7 @@ export function useScript(props: ScriptProps): UseScriptReturn {
         // Handled below via useIntersectionObserver on the sentinel ref.
         break
     }
+
     return undefined
   })
 
