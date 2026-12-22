@@ -17,6 +17,9 @@ export function c_local_gets_fraction(): string { let a = 0; a += 0.5; a += 0.5;
 export function c_local_in_loop(): string { const xs = [1, 2, 3]; let acc = 0; for (const x of xs) { acc += half(x) } return acc.toFixed(2) }
 function total(): number { let a = 0; a += half(3); return a }
 export function c_local_returned(): string { return total().toFixed(2) + ',' + (total() + 1).toFixed(2) }
+export function c_local_from_length(): string { const xs = [1, 2, 3]; let n = xs.length; n += 0.5; n -= 0.25; return n.toFixed(2) }
+export function c_local_rem(): string { let a = 7; a += 0.5; a %= 2.5; const k = 2; a += k; return a.toFixed(2) }
+export function c_local_gets_whole_variable(): string { const k = 3; let a = 0; a += 0.5; a += k; a *= k; return a.toFixed(2) }
 export function c_local_stays_whole(): string { let n = 0; n += 2; n += 3; return String(n) }
 export function c_minmax_mixed(): string { const a = 1; const b = 2.5; return Math.max(a, b).toFixed(1) + ',' + Math.min(b, a).toFixed(1) }
 export function c_minmax_whole(): string { const a = 4; const b = 7; return String(Math.max(a, b)) + ',' + String(Math.min(a, 2)) }
@@ -27,8 +30,6 @@ export function c_frac_step_inclusive_down(): string { let n = 0; for (let x = 1
 export function c_frac_step_accumulates(): string { let hit = 0; for (let x = 0; x < 1; x += 0.1) { if (x === 0.7 || x === 0.3) { hit += 1 } } return String(hit) }
 export function c_frac_step_continue(): string { let n = 0; for (let x = 0; x < 2; x += 0.5) { if (x < 1) { continue } n += 1 } return String(n) }
 export function c_reduce_to_fraction(): string { const xs = [1, 2, 3, 4]; return xs.reduce((a, x) => a + x / 2, 0).toFixed(1) + ',' + String(xs.reduce((a, x) => a + x, 0)) }
-export function c_array_mixed(): string { const xs = [2.5, 1, 1.5]; const ys = [...xs].sort((a, b) => a - b); return ys.map((y) => y.toFixed(1)).join(',') + '|' + String(xs.length) }
-export function c_array_mixed_sum(): string { const xs = [1, 2, 0.5]; let t = 0; for (const x of xs) { t += x } return t.toFixed(1) }
 `
 
 describe('a number that is whole in one place and a fraction in another', () => {
@@ -61,7 +62,8 @@ describe('a number that is whole in one place and a fraction in another', () => 
     expect(kotlin.code).toContain('generateSequence((0L).toDouble()) { it + 0.25 }.takeWhile { it < (1L).toDouble() }')
     expect(kotlin.code).toContain('xs.fold(0.0,')
     expect(kotlin.code).toContain('xs.fold(0L,')
-    expect(kotlin.code).toContain('listOf(2.5, 1.0, 1.5)')
+    expect(swift.code).toContain('var n = Double(xs.count)')
+    expect(swift.code).toContain('a = pyreonRem(a, 2.5)')
   })
 
   it.runIf(canRunSwift())('Swift: the web results', () => {

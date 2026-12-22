@@ -1381,7 +1381,13 @@ export function widenFloatLocals(stmts: StatementIR[], outer: InferenceCtx): voi
     for (const s of list) {
       for (const e of statementExprs(s)) forEachExpr(e, (n) => widenReduceSeed(n, ctx))
       if (s.kind === 'let') {
-        ctx.locals.set(s.name, inferType(s.expr, ctx))
+        const t = inferType(s.expr, ctx)
+        ctx.locals.set(s.name, t)
+        // A whole-number seed that is not a literal (`let n = xs.length`) is a candidate too: it cannot be respelled,
+        // so it is widened by a Double annotation and converted where it is bound.
+        if (s.expr.kind !== 'literal' && s.declaredType === undefined && t.kind === 'number' && t.float !== true && t.date !== true) {
+          candidates.set(s.name, s)
+        }
         continue
       }
       if (s.kind === 'assign' && s.target.kind === 'identifier') {
@@ -1391,8 +1397,9 @@ export function widenFloatLocals(stmts: StatementIR[], outer: InferenceCtx): voi
           // Re-narrow: `candidates` holds the `let` STATEMENT, whose `expr` is
           // the wide ExprIR union, and `float` lives only on the literal
           // variant. (Only literal seeds are collected, so this always holds.)
-          if (written.kind === 'number' && written.float === true && seed.expr.kind === 'literal') {
-            seed.expr = { ...seed.expr, float: true }
+          if (written.kind === 'number' && written.float === true) {
+            if (seed.expr.kind === 'literal') seed.expr = { ...seed.expr, float: true }
+            else seed.declaredType = { kind: 'number', float: true }
             ctx.locals.set(s.target.name, { kind: 'number', float: true })
             candidates.delete(s.target.name)
           }
@@ -1439,6 +1446,14 @@ function widenReduceSeed(e: ExprIR, ctx: InferenceCtx): void {
   inner.locals.set(reducer.params[1]!, source.element)
   const result = inferType(reducer.body, inner)
   if (result.kind === 'number' && result.float === true) seed.float = true
+}
+
+/** Is `t` a Double annotation: a resolved fractional number, or the `Double` / `Float` alias as written? */
+export function isDoubleAnnotation(t: TypeIR | undefined): boolean {
+  if (t === undefined) return false
+  if (t.kind === 'number') return t.float === true
+
+  return t.kind === 'typeRef' && (t.name === 'Double' || t.name === 'Float')
 }
 
 /** Is this count-loop stepped by a fraction (`x += 0.25`)? Its counter is then a Double, not the Int of a range. */
@@ -3117,10 +3132,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
         }
         if (t.kind === 'unknown') return { kind: 'unknown' }
         if (elemType === undefined) elemType = t
-        // `[1, 2, 0.5]` is a list of Doubles: a whole number beside a fraction is the same `number`.
-        else if (elemType.kind === 'number' && t.kind === 'number' && elemType.date !== true && t.date !== true) {
-          if (t.float === true) elemType = t
-        } else if (JSON.stringify(elemType) !== JSON.stringify(t)) return { kind: 'unknown' }
+        else if (JSON.stringify(elemType) !== JSON.stringify(t)) return { kind: 'unknown' }
       }
 
       return elemType !== undefined ? { kind: 'array', element: elemType } : { kind: 'unknown' }

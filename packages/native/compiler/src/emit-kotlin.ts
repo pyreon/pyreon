@@ -174,6 +174,7 @@ import {
   isInlineObjectAnnotation,
   registerComponentFnReturns,
   hasFractionalStep,
+  isDoubleAnnotation,
   rangeTestOperator,
   widenFloatLocals,
   rootedAtExtDecl,
@@ -3498,6 +3499,10 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       ) {
         const kw = s.mutable ? 'var' : 'val'
         return `${kw} ${kotlinIdent(s.name)} = ${wholeDoubleLiteral(s.expr.value)}`
+      }
+      // A whole-number VALUE that is not a literal under the same annotation is converted where it is bound (Swift twin).
+      if (s.expr.kind !== 'literal' && isDoubleAnnotation(s.declaredType) && kotlinFloatness(s.expr) === 'int') {
+        return `${s.mutable ? 'var' : 'val'} ${kotlinIdent(s.name)} = (${emitKotlinExpr(s.expr, indent)}).toDouble()`
       }
       const emptyLiteral =
         (s.expr.kind === 'array' && s.expr.elements.length === 0) ||

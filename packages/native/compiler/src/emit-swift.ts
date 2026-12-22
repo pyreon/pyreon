@@ -185,6 +185,7 @@ import {
   isInlineObjectAnnotation,
   registerComponentFnReturns,
   hasFractionalStep,
+  isDoubleAnnotation,
   rangeTestOperator,
   widenFloatLocals,
   rootedAtExtDecl,
@@ -4449,6 +4450,11 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
         const kw = s.mutable ? 'var' : 'let'
         return `${kw} ${swiftIdent(s.name)} = ${wholeDoubleLiteral(s.expr.value)}`
       }
+      // The same annotation over a whole-number VALUE that is not a literal (`const n: Double = xs.length`, or a local
+      // widened because it is later written a fraction): the value is converted where it is bound.
+      if (s.expr.kind !== 'literal' && isDoubleAnnotation(s.declaredType) && numericFloatness(s.expr) === 'int') {
+        return `${s.mutable ? 'var' : 'let'} ${swiftIdent(s.name)} = Double(${emitSwiftExpr(s.expr, indent)})`
+      }
       const emptyLiteral =
         (s.expr.kind === 'array' && s.expr.elements.length === 0) ||
         (s.expr.kind === 'object' && s.expr.fields.length === 0)
@@ -4508,6 +4514,15 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
           const helper = integerOpHelper(op, s.target, s.value)
           if (helper !== undefined) return `${target} = ${helper}(${target}, ${value})`
         }
+      }
+
+      // A Double target: `%=` has no Double form in Swift (the web's remainder is `pyreonRem`), and a whole-number
+      // operand that is not a literal has to be converted (a literal adapts by itself).
+      if (spelled === undefined && s.op.length === 2 && numericFloatness(s.target) === 'double') {
+        const operand = numericFloatness(s.value) === 'int' && s.value.kind !== 'literal' ? `Double(${value})` : value
+        if (s.op === '%=') return `${target} = pyreonRem(${target}, ${operand})`
+
+        return `${target} ${s.op} ${operand}`
       }
 
       return `${target} ${s.op} ${spelled ?? value}`

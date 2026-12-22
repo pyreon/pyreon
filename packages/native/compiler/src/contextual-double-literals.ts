@@ -69,10 +69,6 @@ function expectDouble(e: ExprIR): void {
   }
 }
 
-function isFractionLiteral(e: ExprIR): boolean {
-  return e.kind === 'literal' && typeof e.value === 'number' && !Number.isInteger(e.value)
-}
-
 function expectDoubleArray(e: ExprIR): void {
   if (e.kind === 'array') for (const el of e.elements) expectDouble(el)
 }
@@ -134,10 +130,6 @@ export function widenLiteralsInDoubleContexts(input: ContextualDoubleInput): voi
               expectType(e.args[i] as ExprIR, sig.params[i]!.type)
             }
           }
-        } else if (e.kind === 'array' && e.elements.some(isFractionLiteral)) {
-          // `[1.5, 2, 2.5]` is a list of Doubles: one written fraction types the whole literal. Left as written,
-          // Kotlin builds a `List<Any>` out of a Double and a Long, and nothing numeric works on it.
-          expectDoubleArray(e)
         } else if (e.kind === 'logical' && e.op === '??') {
           // The other side decides: `geo.latitude ?? 0` is a Double expression when the
           // left infers Double, whatever the enclosing context says.
