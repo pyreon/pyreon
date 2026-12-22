@@ -4,8 +4,8 @@
 
 An interpolated value stays in the CSS rule of its component, on the server and on the client. This holds for `styled()`, `css`, `useCSS`, `keyframes` and `sheet.insert`: the sheet writes their CSS as a text that ends where its rule ends.
 
-- A declaration that would end the rule is not used: a `}` that closes nothing (`red}`), a quote without its pair (`it's`), an unfinished escape. The sheet writes `!!` in that place, browsers skip the declaration and read on, so the other declarations stay.
-- A bracket that is still open at the end (`rgb(1, 2, 3`) holds what follows it, as in a browser, and is closed at the end of the component's CSS. An unquoted `url(` without its `)` takes what follows it too, and is not used.
+- A declaration that would end the rule is not used: a `}` that closes nothing (`red}`), a quote without its pair (`it's`), a `\` at the very end of the CSS. The sheet writes `!!` in that place, browsers skip the declaration and read on, so the other declarations stay.
+- A bracket that is still open at the end (`rgb(1, 2, 3`) holds what follows it, as in a browser, and is closed at the end of the component's CSS. An unquoted `url(` without its `)` takes what follows it too, and is not used. A `\` in front of a `;` makes that `;` part of the value, so the next declaration goes with it, as in a browser.
 - Two spellings that browsers read in different ways are not used either: an unquoted `url()` with a space in the middle (`url(a \)b.png)`; quote it, or escape the space), and a function whose name is `url` only after decoding escapes or in some browsers (`\75rl(…)`), when quotes, brackets, escapes or `*` are in its parentheses.
 
 A development build warns and shows the text before and after. The check runs once per distinct CSS text; a text the sheet already knows costs nothing extra. CSS that is well formed is written as before.
