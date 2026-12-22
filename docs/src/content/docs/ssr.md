@@ -232,6 +232,7 @@ During a server render (`createServer`, `createHandler`, `renderPage`, `renderTo
 | `QueryClient` from `@pyreon/query` (0.56) | every method runs on that request's own client, which starts empty and is dropped when the request ends, so a module-level client is safe in renders and loaders (see [one client per request on the server](/docs/query#one-client-per-request-on-the-server)) |
 | `@pyreon/storage` hooks (`useStorage`, `useCookie`, …) and `@pyreon/state-tree` `asHook()` instances | per-request registries, installed the same way as the store's (the cookie source is not: see below) |
 | `effect()` / `computed()` created during the render | owned by the request and stopped when it ends |
+| A module-level `computed()` that reads something of the current request (context, a store, the request, the query cache) | one value per request |
 | `useHead()` | collected per render |
 | `createUniqueId()` | counts from 1 in every request |
 | styler CSS | one style collection per request inside `runWithRequestContext` or `renderToStream`, so under `createHandler`, `createServer` and Zero; a bare `renderToString` with no surrounding request context writes to the shared style buffer, which you read right after it returns |
@@ -240,7 +241,7 @@ During a server render (`createServer`, `createHandler`, `renderPage`, `renderTo
 
 ### What is not scoped
 
-- **Your own module state.** A `signal`, `Map`, array, class instance or `let` at module scope, and anything a module-level object holds, is shared. That includes a client from another library (a TanStack `QueryClient` imported from `@tanstack/query-core`, an Apollo or urql client) created at module scope.
+- **Your own module state.** A `signal`, the override a module-level `linked()` gets from `.set()`, a `Map`, array, class instance or `let` at module scope, and anything a module-level object holds, is shared. That includes a client from another library (a TanStack `QueryClient` imported from `@tanstack/query-core`, an Apollo or urql client) created at module scope.
 - **Data from middleware to the page through anything but `ctx.locals`.** Middleware, API routes and server actions run in the request's own handler scope (their stores and query client are per request), but the page renders in a fresh scope and never sees that state. Pass what the page needs in `ctx.locals`, which makes the request per-visitor.
 - **A per-request value you put in a module slot yourself** (a `let currentUser`, a module-level `createI18n()` whose `locale.set()` you call per request). Read per-request data from the request instead: `currentRequest()` from `@pyreon/server`, `useCookie` (it reads the current request's `Cookie` header; see [`useCookie` SSR support](/docs/storage#ssr-support)), or `ctx.locals`.
 - **Module top-level code a request loads through your own `import()`.** Pyreon loads route modules (zero's generated routes, `lazy()` components, server islands, OG images, actions) outside the request, so a module's top-level `registerErrorHandler` or `setSSRThemeDefault` is startup code. A hand-written `beforeEnter: () => import('./x')` or an `await import()` inside a component or loader cannot be intercepted: that module's top-level code runs in the request that first loads it, so keep startup registrations in modules your server entry imports statically.

@@ -1,0 +1,57 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { expect, test } from 'vitest'
+
+/**
+ * `RequestStore.read()` answers "the current request" for everything outside
+ * the renderer. `renderer()` does not note the read, so its callers are listed:
+ * none of them hands the result to application code.
+ */
+const RENDERER = [
+  '_setRequestOwnerReader', // the scope, for the computeds themselves
+  '_setRequestScopeImpl', // openHandler
+  '_setRequestScopeImpl', // holdActive
+  "if (process.env.NODE_ENV !== 'production')", // the ended-request warning
+  'activeRender',
+  'attachLoaderRequest', // the frame a loader belongs to; `ctx.request` reads
+  'openRequest',
+  'withStylerSSRScope',
+  // Steps of the render: held shells, buffers, error reports.
+  'BoundaryAttempt',
+  'createStreamOutput',
+  'renderToStream',
+  'reportStreamContained',
+  'streamErrorBoundary',
+  'streamSuspenseBoundary',
+]
+
+const dir = new URL('../', import.meta.url)
+const source = readFileSync(new URL('index.ts', dir), 'utf8')
+
+test('only the listed renderer code gets the request without noting it', () => {
+  const callers: string[] = []
+  let owner = ''
+  for (const line of source.split('\n')) {
+    const top = /^(?:export )?(?:async )?(?:function|class|const) (\w+)|^(_set\w+)\(|^(if \(.*\)) \{/.exec(line)
+    if (top !== null) owner = (top[1] ?? top[2] ?? top[3])!
+    for (const _ of line.matchAll(/_(?:requests|stylerBags)\.renderer\(\)/g)) callers.push(owner)
+  }
+  expect(callers.sort()).toEqual([...RENDERER].sort())
+})
+
+test('no other storage holds a request', () => {
+  const stores: string[] = []
+  for (const file of readdirSync(dir).filter((f) => f.endsWith('.ts'))) {
+    for (const m of readFileSync(new URL(file, dir), 'utf8').matchAll(/(\w+) = new AsyncLocalStorage<([^>]*)>/g)) {
+      stores.push(`${file} ${m[1]}`)
+    }
+  }
+  // Each holds where the renderer is in its own work, nothing of a visitor.
+  expect(stores.sort()).toEqual([
+    'index.ts _bufferFrameAls',
+    'index.ts _catchAls',
+    'index.ts _nsAls',
+    'index.ts _selectValueAls',
+    'index.ts _streamCtxAls',
+    'request-store.ts als',
+  ])
+})

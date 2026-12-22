@@ -1,4 +1,4 @@
-import { type Computed, computed } from './computed'
+import { type Computed, computed, type StatefulFn } from './computed'
 import { type Signal, signal } from './signal'
 import { runUntracked } from './tracking'
 
@@ -96,31 +96,36 @@ export function linked<S, T>(
   const compute = typeof computeOrOptions === 'function' ? computeOrOptions : undefined
   const options = compute ? maybeOptions : (computeOrOptions as LinkedOptions<T> | undefined)
   const manual = signal<{ v: T } | undefined>(undefined)
-  let started = false
-  let prevSource: S
-  let prevValue: T
-  // The override already applied or superseded by a source change.
-  let consumed: { v: T } | undefined
+  let state: { source: S; value: T; consumed: { v: T } | undefined } | undefined
+
+  const evaluate: StatefulFn<T> = () => {
+    const s = source()
+    const m = manual()
+    if (state === undefined || !Object.is(s, state.source)) {
+      // An override written since the last evaluation is the previous value:
+      // `set` settles the source before writing, so it belongs to the previous
+      // source.
+      if (state !== undefined && m !== state.consumed) state.value = m!.v
+      const prev = state && { source: state.source, value: state.value }
+      const value = compute ? runUntracked(() => compute(s, prev)) : (s as unknown as T)
+      // `consumed`: the override already applied or superseded by a source change.
+      state = { source: s, value, consumed: m }
+    } else if (m !== state.consumed) {
+      state.value = m!.v
+      state.consumed = m
+    }
+
+    return state.value
+  }
+  evaluate._swap = (next) => {
+    const held = state
+    state = next as typeof state
+
+    return held
+  }
 
   const c = computed<T>(
-    () => {
-      const s = source()
-      const m = manual()
-      if (!started || !Object.is(s, prevSource)) {
-        // An override written since the last evaluation is the previous value:
-        // `set` settles the source before writing, so it belongs to `prevSource`.
-        if (m !== consumed) prevValue = m!.v
-        const prev = started ? { source: prevSource, value: prevValue } : undefined
-        prevValue = compute ? runUntracked(() => compute(s, prev)) : (s as unknown as T)
-        prevSource = s
-        started = true
-        consumed = m
-      } else if (m !== consumed) {
-        prevValue = m!.v
-        consumed = m
-      }
-      return prevValue
-    },
+    evaluate,
     options?.equals ? { equals: options.equals } : undefined,
   )
 

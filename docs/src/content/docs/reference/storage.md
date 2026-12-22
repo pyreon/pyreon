@@ -202,7 +202,7 @@ draft.set('typing...')
 setCookieSource(source: (() => string | null | undefined) | null) => void
 ```
 
-For a CUSTOM server only: an accessor `() => string` that returns the CURRENT request's `Cookie` header (evaluated at each cookie read), or `null` to clear. Call it once at startup. Under `createHandler`, `@pyreon/zero` or `runWithRequestContext(fn, { request })` no setup is needed: `useCookie` reads the request being rendered, and an accessor set here takes precedence. A string throws: one module-wide string is shared by every request in flight, so a server handling concurrent requests rendered one visitor's cookies for another (the recipe documented before 0.57 did exactly that).
+For a CUSTOM server only: an accessor `() => string` that returns the CURRENT request's `Cookie` header (evaluated at each cookie read), or `null` to clear. Call it once at startup. Under `createHandler`, `@pyreon/zero` or `runWithRequestContext(fn, { request })` no setup is needed: `useCookie` reads the request being rendered, and an accessor set here takes precedence. Outside a render of `@pyreon/runtime-server`, a module-level `computed` over it is evaluated on every read; inside one it has one value per request. A string throws: one module-wide string is shared by every request in flight, so a server handling concurrent requests rendered one visitor's cookies for another (the recipe documented before 0.57 did exactly that).
 
 **Example**
 

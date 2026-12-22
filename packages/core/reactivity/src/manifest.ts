@@ -165,7 +165,7 @@ const initial = isClient ? navigator.onLine : true`,
         description: 'A read-only callable — call to read the cached value; recomputes lazily only when a dependency changes, and notifies downstream only when the result changes (`Object.is`, or your `equals`).',
       },
       summary:
-        'Create a derived value that caches its result and recomputes lazily. Dependencies auto-tracked on each evaluation — no dependency array needed (unlike React `useMemo`). Only recomputes when a tracked signal actually changes. By DEFAULT a computed gates on `Object.is`, like a signal write and like Solid `createMemo` / Vue + Preact `computed`: when a dependency changes and the recomputed result is identical, downstream effects do not re-run. While nothing subscribes it stays lazy (a dependency change only marks it dirty). Pass `equals` when the result is a fresh array/object each time, which identity can never gate; that also makes the computed eager.',
+        'Create a derived value that caches its result and recomputes lazily. Dependencies auto-tracked on each evaluation — no dependency array needed (unlike React `useMemo`). Only recomputes when a tracked signal actually changes. By DEFAULT a computed gates on `Object.is`, like a signal write and like Solid `createMemo` / Vue + Preact `computed`: when a dependency changes and the recomputed result is identical, downstream effects do not re-run. While nothing subscribes it stays lazy (a dependency change only marks it dirty). Pass `equals` when the result is a fresh array/object each time, which identity can never gate; that also makes the computed eager. On a server, a module-level computed that reads something of the current request (context, a store, the request, the query cache) has one value per request.',
       example: `const count = signal(0)
 const doubled = computed(() => count() * 2)
 doubled()  // 0
@@ -205,6 +205,7 @@ const kept = linked(options, (opts, prev): string =>
         'Expecting a source that recomputes to an EQUAL value to reset the override — the source is compared with `Object.is`; return a new identity (or a different value) to force a reset',
         'Leaving the two-argument `compute` unannotated while its body reads `prev.value` — TypeScript cannot infer `T` from a body that depends on it and falls back to `unknown`; annotate the return type (`(opts, prev): string => …`)',
         'Destructuring `const { set } = sel` — the methods are shared and use `this`, as with `signal`; call `sel.set(v)`',
+        'Calling `.set()` during a server request on a `linked` created at module level — the override is one value for the whole process, as with a module-level `signal`. Create it in a component or a store for state of one visitor',
       ],
       seeAlso: ['computed', 'signal', 'watch'],
     },

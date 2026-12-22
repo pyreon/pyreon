@@ -53,7 +53,7 @@
     "bench:storage": "bun ../../../scripts/bench/folded.ts bench/storage-bench.ts"
   },
   "peerDependencies": {
-    "@pyreon/reactivity": "workspace:^",
+    "@pyreon/reactivity": "workspace:*",
     "@pyreon/native-compiler": "workspace:^"
   },
   "peerDependenciesMeta": {

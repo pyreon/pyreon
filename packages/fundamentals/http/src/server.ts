@@ -28,7 +28,7 @@ const als = new AsyncLocalStorage<AmbientRequest>()
 // Registered at module load. Import order does not matter: the client-safe
 // half holds `null` until this runs, and every consumer treats `null` as
 // "no ambient request", which is the correct browser behaviour anyway.
-_setRequestSource(() => als.getStore())
+_setRequestSource(getRequest)
 
 /**
  * Run `fn` with `request` as the ambient request.
@@ -52,7 +52,13 @@ export function runWithRequest<T>(
  * this only when you need the inbound request directly.
  */
 export function getRequest(): AmbientRequest | undefined {
-  return als.getStore()
+  // Published by `@pyreon/runtime-server`, asked on every read because it may
+  // load later. It notes the read, so a module-level `computed` over it has one
+  // value per request.
+  const own: unknown = (globalThis as { __PYREON_OWN_REQUEST_SOURCE__?: unknown }).__PYREON_OWN_REQUEST_SOURCE__
+  const read = (): AmbientRequest | undefined => als.getStore()
+
+  return typeof own === 'function' ? (own as (fn: typeof read) => typeof read)(read)() : read()
 }
 
 export type { AmbientRequest }

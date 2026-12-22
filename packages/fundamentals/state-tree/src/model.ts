@@ -1,3 +1,4 @@
+import { _ownRequestSource } from '@pyreon/reactivity/internal'
 import type { SchemaIssue, SchemaParseResult } from '@pyreon/validation'
 import { extractParseFn, formatIssues } from '@pyreon/validation'
 import { createInstance } from './instance'
@@ -48,13 +49,17 @@ let _registryProvider: () => Map<string, unknown> | undefined = () => {
  * registry). Not needed with @pyreon/runtime-server, which isolates the
  * registry per request by itself.
  *
+ * Outside a render of @pyreon/runtime-server, a module-level `computed` over
+ * such a registry is evaluated on every read; inside one it has one value per
+ * request.
+ *
  * A provider returns `undefined` to mean "no request scope here — use the
  * process default". That is load-bearing: the obvious spelling
  * (`() => als.getStore() ?? new Map()`) fabricates a THROWAWAY map outside a
  * request, so a hook instantiated there would be re-created on every read.
  */
 export function setHookRegistryProvider(fn: () => Map<string, unknown> | undefined): void {
-  _registryProvider = fn
+  _registryProvider = _ownRequestSource(fn)
 }
 
 function getHookRegistry(): Map<string, unknown> {

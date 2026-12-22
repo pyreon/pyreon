@@ -289,7 +289,7 @@ addStorePlugin((api) => {
       kind: 'function',
       signature: '(provider: () => Map<string, unknown> | undefined) => void',
       summary:
-        'Install a store registry of your own. Not needed for SSR isolation: with `@pyreon/runtime-server` (and so `@pyreon/server` / `@pyreon/zero`) every request already gets its own registry, disposed when the request ends. Use it to scope stores to a context the renderer does not know about (a test harness, another renderer, a worker). The map the provider returns wins, also during a `@pyreon/runtime-server` render; where it returns `undefined` the store uses the active request\'s registry, else the process default.',
+        'Install a store registry of your own. Not needed for SSR isolation: with `@pyreon/runtime-server` (and so `@pyreon/server` / `@pyreon/zero`) every request already gets its own registry, disposed when the request ends. Use it to scope stores to a context the renderer does not know about (a test harness, another renderer, a worker). The map the provider returns wins, also during a `@pyreon/runtime-server` render; where it returns `undefined` the store uses the active request\'s registry, else the process default. Outside a render of `@pyreon/runtime-server`, a module-level `computed` over a store in such a registry is evaluated on every read; inside one it has one value per request.',
       example: `import { setStoreRegistryProvider } from '@pyreon/store'
 import { AsyncLocalStorage } from 'node:async_hooks'
 
