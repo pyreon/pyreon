@@ -26,6 +26,8 @@ final class FakeProvider: PyreonAuthTransport, @unchecked Sendable {
     var refreshDelayNanos: UInt64 = 0
     var jwksStatus = 200
     var discoveryStatus = 200
+    /// Runs while a discovery request is in flight; the request answers with the status from before.
+    var duringDiscovery: (@MainActor () async -> Void)?
     var refreshExpiresIn = 3600
     var presentedRefreshTokens: [String] = []
     private var codeCount = 0
@@ -48,7 +50,12 @@ final class FakeProvider: PyreonAuthTransport, @unchecked Sendable {
             PyreonAuthResponse(status: 200, body: try! JSONSerialization.data(withJSONObject: o))
         }
         if r.url.hasSuffix("/.well-known/openid-configuration") {
-            if discoveryStatus != 200 { return PyreonAuthResponse(status: discoveryStatus) }
+            let status = discoveryStatus
+            if let during = duringDiscovery {
+                duringDiscovery = nil
+                await during()
+            }
+            if status != 200 { return PyreonAuthResponse(status: status) }
             var m: [String: Any] = ["issuer": issuer, "authorization_endpoint": "\(issuer)/auth",
                                     "token_endpoint": "\(issuer)/token"]
             if advertiseJwks { m["jwks_uri"] = "\(issuer)/jwks" }
@@ -785,6 +792,50 @@ enum PyreonOidcFlowTests {
         rtP.discoveryStatus = 200
         await rtAuth.handleCallbackNow(rtBack)
         expect(rtAuth.status == PyreonOidcStatus.signedIn && rtAuth.accessToken == "at-0", "the second delivery signs in (\(rtAuth.error ?? "nil"))")
+
+        // While discovery runs for a callback and then fails: the URL again changes nothing, and the sign-in is pending afterwards.
+        func flows(_ s: CountingStore) -> Int { s.entries.keys.filter { $0.hasPrefix("pyreon.auth.flow.") }.count }
+        let ovP = FakeProvider(), ovS = CountingStore()
+        let ovBack = try pending(ovP, ovS)
+        let ovAuth = make(ovP, ovS, FakeBrowser(ovP))
+        ovP.discoveryStatus = 503
+        var ovDuring = ""
+        ovP.duringDiscovery = {
+            await ovAuth.handleCallbackNow(ovBack)
+            ovDuring = "\(ovAuth.status) \(ovAuth.error ?? "nil")"
+        }
+        await ovAuth.handleCallbackNow(ovBack)
+        expect(ovDuring == "signingIn nil", "still signing in (\(ovDuring))")
+        expect(ovAuth.status == PyreonOidcStatus.error && ovAuth.error != "unknown_flow" && flows(ovS) == 1, "the provider's error, still pending (\(ovAuth.error ?? "nil"))")
+        ovP.discoveryStatus = 200
+        await ovAuth.handleCallbackNow(ovBack)
+        expect(ovAuth.status == PyreonOidcStatus.signedIn, "the next delivery signs in (\(ovAuth.error ?? "nil"))")
+
+        // A sign-out ends the sign-in: its callback does not sign the user in afterwards.
+        let soP = FakeProvider(), soS = CountingStore()
+        let soBack = try pending(soP, soS)
+        let soAuth = make(soP, soS, FakeBrowser(soP))
+        soP.discoveryStatus = 503
+        soP.duringDiscovery = { soAuth.signOut() }
+        await soAuth.handleCallbackNow(soBack)
+        expect(soAuth.status == PyreonOidcStatus.signedOut && soAuth.error == nil && flows(soS) == 0, "signed out, nothing pending (\(soAuth.error ?? "nil"))")
+        soP.discoveryStatus = 200
+        await soAuth.handleCallbackNow(soBack)
+        expect(soAuth.error == "unknown_flow" && soAuth.accessToken == nil, "the callback is refused (\(soAuth.error ?? "nil"))")
+
+        // A new sign-in stays, and the one it replaced is not pending again.
+        let nwP = FakeProvider(), nwS = CountingStore()
+        let nwBack = try pending(nwP, nwS)
+        let nwAuth = make(nwP, nwS, FakeBrowser(nwP))
+        nwP.discoveryStatus = 503
+        nwP.duringDiscovery = {
+            nwP.discoveryStatus = 200
+            await nwAuth.signInNow()
+        }
+        await nwAuth.handleCallbackNow(nwBack)
+        expect(nwAuth.status == PyreonOidcStatus.signedIn && nwAuth.error == nil && flows(nwS) == 0, "the new sign-in stays (\(nwAuth.error ?? "nil"))")
+        await nwAuth.handleCallbackNow(nwBack)
+        expect(nwAuth.status == PyreonOidcStatus.signedIn && nwAuth.error == nil, "the replaced callback changes nothing (\(nwAuth.error ?? "nil"))")
 
         // An expired session with no refresh token is dropped on relaunch, not restored.
         let es = CountingStore()

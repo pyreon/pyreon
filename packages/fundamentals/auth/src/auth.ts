@@ -429,9 +429,10 @@ export function createAuth(opts: AuthOptions): Auth {
         // The first request to the provider: only a callback that belongs to a pending flow gets here.
         const m = await meta().catch(async (e: unknown) => {
           // The provider was unreachable before the code was used: keep the flow, so the callback can be
-          // retried. The provider's error is the one to report, also when the store fails now.
+          // retried, unless a sign-out or a newer attempt replaced it. The provider's error is the one
+          // to report, also when the store fails now.
           try {
-            await opts.flows.save(key, flow)
+            if (my === epoch) await opts.flows.save(key, flow)
           } catch {}
           throw e
         })

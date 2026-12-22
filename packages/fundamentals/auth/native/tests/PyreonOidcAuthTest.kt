@@ -66,6 +66,8 @@ class FakeProvider : PyreonAuthTransport {
     @Volatile var refreshDelayMs = 0L
     var jwksStatus = 200
     var discoveryStatus = 200
+    /** Runs while a discovery request is in flight; the request answers with the status from before. */
+    var duringDiscovery: (() -> Unit)? = null
     /** Advertise an RFC 7009 revocation_endpoint answering with this status. */
     var revocationStatus: Int? = null
     val revoked = ArrayList<Map<String, String>>()
@@ -87,7 +89,9 @@ class FakeProvider : PyreonAuthTransport {
         requests.add(request.url)
         val url = request.url
         if (url.endsWith("/.well-known/openid-configuration")) {
-            if (discoveryStatus != 200) return PyreonAuthResponse(discoveryStatus)
+            val status = discoveryStatus
+            duringDiscovery?.let { duringDiscovery = null; it() }
+            if (status != 200) return PyreonAuthResponse(status)
             val m = linkedMapOf<String, Any?>("issuer" to ISS, "authorization_endpoint" to "$ISS/auth", "token_endpoint" to "$ISS/token",
                 "end_session_endpoint" to "$ISS/logout")
             if (advertiseJwks) m["jwks_uri"] = "$ISS/jwks"
@@ -1101,6 +1105,53 @@ fun testCallbackCanBeRetried() {
     check(fresh.error.value == code) { "not the store's error: ${fresh.error.value}" }
 }
 
+/** What else happens while discovery runs for a callback, and then fails: the URL again, a sign-out, a new sign-in. */
+fun testCallbackOvertakenDuringDiscovery() {
+    fun flows(s: MemStore) = s.entries.keys.count { it.startsWith("pyreon.auth.flow.") }
+    fun begin(p: FakeProvider, s: MemStore) = p.authorize(PyreonAuthCore(s).begin("$ISS/auth", ISS, "app", "com.example.app:/oauth"))
+
+    // The URL again changes nothing, and the sign-in is pending afterwards.
+    val p = FakeProvider().apply { discoveryStatus = 503 }
+    val s = MemStore()
+    val back = begin(p, s)
+    val auth = make(p, s, FakeBrowser(p))
+    p.duringDiscovery = {
+        auth.handleCallback(back)
+        check(auth.status.value == PyreonOidcStatus.SIGNING_IN && auth.error.value == null) { "still signing in: ${auth.error.value}" }
+    }
+    auth.handleCallback(back)
+    check(auth.status.value == PyreonOidcStatus.ERROR && auth.error.value != "unknown_flow" && flows(s) == 1) { "the provider's error, still pending: ${auth.error.value}" }
+    p.discoveryStatus = 200
+    auth.handleCallback(back)
+    check(auth.status.value == PyreonOidcStatus.SIGNED_IN) { "the next delivery signs in: ${auth.error.value}" }
+
+    // A sign-out ends the sign-in: its callback does not sign the user in afterwards.
+    val op = FakeProvider().apply { discoveryStatus = 503 }
+    val os = MemStore()
+    val oBack = begin(op, os)
+    val out = make(op, os, FakeBrowser(op))
+    op.duringDiscovery = { out.signOut() }
+    out.handleCallback(oBack)
+    check(out.status.value == PyreonOidcStatus.SIGNED_OUT && out.error.value == null && flows(os) == 0) { "signed out, nothing pending: ${out.error.value}" }
+    op.discoveryStatus = 200
+    out.handleCallback(oBack)
+    check(out.error.value == "unknown_flow" && out.accessToken.value == null) { "the callback is refused: ${out.error.value}" }
+
+    // A new sign-in stays, and the one it replaced is not pending again.
+    val np = FakeProvider().apply { discoveryStatus = 503 }
+    val ns = MemStore()
+    val nBack = begin(np, ns)
+    val renewed = make(np, ns, FakeBrowser(np))
+    np.duringDiscovery = {
+        np.discoveryStatus = 200
+        renewed.signIn()
+    }
+    renewed.handleCallback(nBack)
+    check(renewed.status.value == PyreonOidcStatus.SIGNED_IN && renewed.error.value == null && flows(ns) == 0) { "the new sign-in stays: ${renewed.error.value}" }
+    renewed.handleCallback(nBack)
+    check(renewed.status.value == PyreonOidcStatus.SIGNED_IN && renewed.error.value == null) { "the replaced callback changes nothing: ${renewed.error.value}" }
+}
+
 /** A store that throws while the flow is looked up is a refused callback, not a crash of the caller. */
 fun testCallbackWithThrowingStore() {
     val p = FakeProvider()
@@ -1156,6 +1207,7 @@ fun main() {
     testPendingCallbackCompletes()
     testCallbackDeliveredTwice()
     testCallbackCanBeRetried()
+    testCallbackOvertakenDuringDiscovery()
     testCallbackWithThrowingStore()
     println("[PyreonOidcAuthTest] all smoke tests passed")
 }

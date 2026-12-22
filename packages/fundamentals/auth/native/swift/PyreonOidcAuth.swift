@@ -235,8 +235,9 @@ public final class PyreonOidcAuth {
         let core = PyreonAuthCore(backend: store)
         let m: PyreonOidcMetadata
         do { m = try await metadata() } catch {
-            // The provider was unreachable before the code was used: the sign-in stays pending.
-            if let taken { core.restore(taken) }
+            // The provider was unreachable before the code was used: the sign-in stays pending, unless a
+            // sign-out or a newer attempt replaced it.
+            if let taken, my == epoch { core.restore(taken) }
             throw error
         }
         redirectClaim.reclaimIfReleased()

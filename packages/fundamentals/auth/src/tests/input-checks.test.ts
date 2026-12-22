@@ -221,6 +221,21 @@ describe('a callback is matched to its flow before any request to the provider',
     expect(back.auth.error()?.code).toBe('token_exchange_failed')
   })
 
+  it('a sign-out while the provider is unreachable ends that sign-in', async () => {
+    const { make, offline } = setup()
+    const start = make('b1')
+    await start.auth.signIn()
+    const back = make('b1')
+    offline(true)
+    const pending = back.auth.handleCallback(`/cb?code=c&state=${start.state()}`)
+    await back.auth.signOut()
+    await pending
+    expect([back.auth.status(), back.auth.error()]).toEqual(['signedOut', null])
+    offline(false)
+    await back.auth.handleCallback(`/cb?code=c&state=${start.state()}`)
+    expect(back.auth.error()?.code).toBe('unknown_flow')
+  })
+
   it('reports the provider error also when the flow cannot be stored again', async () => {
     const m = memoryFlowStore()
     let full = false

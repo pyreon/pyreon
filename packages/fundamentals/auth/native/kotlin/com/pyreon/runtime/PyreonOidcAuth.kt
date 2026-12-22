@@ -230,8 +230,9 @@ public class PyreonOidcAuth(
         val m = try {
             metadata()
         } catch (e: Throwable) {
-            // The provider was unreachable before the code was used: the sign-in stays pending.
-            if (taken != null) runCatching { core.restore(taken) }
+            // The provider was unreachable before the code was used: the sign-in stays pending, unless a
+            // sign-out or a newer attempt replaced it.
+            if (taken != null) synchronized(sessionLock) { if (my == epoch.get()) runCatching { core.restore(taken) } }
             throw e
         }
         redirectClaim.reclaimIfReleased()

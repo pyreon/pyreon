@@ -281,7 +281,10 @@ public class PyreonAuthCore(private val backend: PyreonSecureBackend) {
         /** Upper bound on pending flows kept in the backend at once. */
         public const val MAX_PENDING_FLOWS: Int = 16
         private const val INDEX_KEY = "pyreon.auth.flows"
-        /** Held around every read and write of the flows and their index: containers over one store run on several threads. */
+        /**
+         * Held around every read and write of the flows and their index: containers over one store run on
+         * several threads. Taken inside a session lock, never around one: only the store is called under it.
+         */
         private val FLOWS = Any()
         private fun key(state: String) = "pyreon.auth.flow.$state"
         private fun enc(s: String) = PyreonPKCE.base64url(s.toByteArray(Charsets.UTF_8))
