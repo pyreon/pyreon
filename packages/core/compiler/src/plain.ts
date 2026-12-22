@@ -103,13 +103,11 @@ const REACTIVITY_SOURCE = '@pyreon/reactivity'
 const TARGET_WRAPPERS = new Set(['TSAsExpression', 'TSSatisfiesExpression', 'TSNonNullExpression', 'TSTypeAssertion', 'ParenthesizedExpression'])
 
 /**
- * A class stored as a value: its methods and instance fields run later, unless
- * a decorator, static block or static field initializer may run them now.
- */
-/**
  * Expressions that hand a stored value through without running, reading,
  * coercing or iterating it (\`?:\` and \`&&\` / \`||\` only test truthiness, which
- * runs no code), and the stored values themselves (see \`asValue\`).
+ * runs no code), and the stored values themselves (see \`asValue\`). A
+ * component element's attribute values are stored too (see \`walkExpr\`); a
+ * class expression is not, since its static parts may run its methods now.
  */
 const VALUE_PATH = new Set([
   ...TARGET_WRAPPERS,
@@ -1510,7 +1508,9 @@ function plainPass(
 
   function walkExpr(node: N, valueUsed: boolean, now?: boolean): void {
     const saved = asValue
-    if (now || !VALUE_PATH.has(node?.type)) asValue = false
+    // A component element stores its attribute values in props: the component runs at mount, not here.
+    const tag = node?.type === 'JSXElement' && node.openingElement.name
+    if (now || !(VALUE_PATH.has(node?.type) || (tag && (tag.type === 'JSXMemberExpression' || /^[A-Z]/.test(tag.name))))) asValue = false
     walkNode(node, valueUsed)
     asValue = saved
   }
@@ -1738,18 +1738,18 @@ function plainPass(
     if (!opening) return
     for (const attr of opening.attributes ?? []) {
       if (attr.type === 'JSXSpreadAttribute') {
-        walkExpr(attr.argument, true)
+        walkExpr(attr.argument, true, true)
       } else if (attr.type === 'JSXAttribute' && attr.value) {
         if (attr.value.type === 'JSXExpressionContainer') walkExpr(attr.value.expression, true)
         else if (attr.value.type === 'JSXElement' || attr.value.type === 'JSXFragment')
-          walkExpr(attr.value, true)
+          walkExpr(attr.value, true, true)
       }
     }
   }
 
   function walkJsxChild(child: N): void {
     if (!child || typeof child.type !== 'string') return
-    if (child.type === 'JSXExpressionContainer') walkExpr(child.expression, true)
+    if (child.type === 'JSXExpressionContainer') walkExpr(child.expression, true, true)
     else if (child.type === 'JSXElement' || child.type === 'JSXFragment') walkExpr(child, true)
     else if (child.type === 'JSXSpreadChild') walkExpr(child.expression, true)
   }

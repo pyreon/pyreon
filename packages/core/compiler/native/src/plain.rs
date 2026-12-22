@@ -958,6 +958,18 @@ fn stmt_contains_return(s: &Statement) -> bool {
     v.found
 }
 
+/// Mirror of the JS `walkExpr` tag test: `<X …>` / `<NS.X …>` stores its
+/// attribute values in props (the component runs at mount, not here). Only an
+/// ASCII uppercase first letter counts, as in the JS `/^[A-Z]/`.
+fn jsx_component(el: &JSXElement) -> bool {
+    match &el.opening_element.name {
+        JSXElementName::Identifier(id) => id.name.as_bytes().first().is_some_and(u8::is_ascii_uppercase),
+        JSXElementName::IdentifierReference(id) => id.name.as_bytes().first().is_some_and(u8::is_ascii_uppercase),
+        JSXElementName::MemberExpression(_) => true,
+        _ => false,
+    }
+}
+
 /// Mirrors `containsJsxReturn`: JSX anywhere in the function body, stopping
 /// at FunctionDeclaration/FunctionExpression but NOT at arrows (the JS walk
 /// descends into arrow bodies — deliberate parity).
@@ -2338,7 +2350,8 @@ impl<'a> P<'a> {
         }
     }
 
-    /// Mirror of JS `walkExpr`: only a `VALUE_PATH` node keeps `as_value`.
+    /// Mirror of JS `walkExpr`: only a `VALUE_PATH` node, or a component
+    /// element (`jsx_component`), keeps `as_value`.
     fn walk_expr(&mut self, node: &Expression<'a>, value_used: bool) {
         let keeps = matches!(
             node,
@@ -2356,7 +2369,7 @@ impl<'a> P<'a> {
                 | Expression::ArrayExpression(_)
                 | Expression::ArrowFunctionExpression(_)
                 | Expression::FunctionExpression(_)
-        );
+        ) || matches!(node, Expression::JSXElement(el) if jsx_component(el));
         let saved = self.as_value;
         self.as_value &= keeps;
         self.walk_node(node, value_used);
@@ -2661,7 +2674,7 @@ impl<'a> P<'a> {
     fn walk_jsx_opening(&mut self, opening: &JSXOpeningElement<'a>) {
         for attr in &opening.attributes {
             match attr {
-                JSXAttributeItem::SpreadAttribute(s) => self.walk_expr(&s.argument, true),
+                JSXAttributeItem::SpreadAttribute(s) => self.walk_now(&s.argument),
                 JSXAttributeItem::Attribute(a) => {
                     if let Some(value) = &a.value {
                         match value {
@@ -2671,15 +2684,19 @@ impl<'a> P<'a> {
                                 }
                             }
                             JSXAttributeValue::Element(el) => {
+                                let saved = std::mem::replace(&mut self.as_value, false);
                                 self.walk_jsx_opening(&el.opening_element);
                                 for c in &el.children {
                                     self.walk_jsx_child(c);
                                 }
+                                self.as_value = saved;
                             }
                             JSXAttributeValue::Fragment(f) => {
+                                let saved = std::mem::replace(&mut self.as_value, false);
                                 for c in &f.children {
                                     self.walk_jsx_child(c);
                                 }
+                                self.as_value = saved;
                             }
                             JSXAttributeValue::StringLiteral(_) => {}
                         }
@@ -2693,19 +2710,24 @@ impl<'a> P<'a> {
         match child {
             JSXChild::ExpressionContainer(c) => {
                 if let Some(e) = c.expression.as_expression() {
-                    self.walk_expr(e, true);
+                    self.walk_now(e);
                 }
             }
             JSXChild::Element(el) => {
+                let saved = self.as_value;
+                self.as_value &= jsx_component(el);
                 self.walk_jsx_opening(&el.opening_element);
                 for c in &el.children {
                     self.walk_jsx_child(c);
                 }
+                self.as_value = saved;
             }
             JSXChild::Fragment(f) => {
+                let saved = std::mem::replace(&mut self.as_value, false);
                 for c in &f.children {
                     self.walk_jsx_child(c);
                 }
+                self.as_value = saved;
             }
             JSXChild::Spread(s) => self.walk_expr(&s.expression, true),
             JSXChild::Text(_) => {}

@@ -123,6 +123,14 @@ const SHAPES: Array<[string, number, string]> = [
 ]
 
 describe('Plain Mode props — the output computes what the source does', () => {
+  // Every JS-vs-Rust comparison below runs only when the binary loads. A
+  // skipped native backend must not masquerade as coverage, but only a job
+  // that BUILDS the binary can be held to it: the Build job's
+  // "Test (Rust binary)" step sets PYREON_REQUIRE_NATIVE_COMPILER.
+  it('the native binary is present wherever the job says it builds one', () => {
+    if (process.env.PYREON_REQUIRE_NATIVE_COMPILER) expect(nativePlain).not.toBeNull()
+  })
+
   for (const [label, n, body] of SHAPES) {
     it(label, () => {
       const expected = execute(reference(n, body))
@@ -256,6 +264,10 @@ describe('Plain Mode props — the output computes what the source does', () => 
     ['another default\'s closure reading an earlier key, called', `function C({ c, f = () => c, a = f() }) { return a }\n__o.v = C({ c: 'C' })`, '(props.a ?? ((props.f ?? (() => props.c))()))'],
     ['another default\'s closure reading a key initialized by then, called', `function C({ f = () => c, c, a = f() }) { return a }\n__o.v = C({ c: 'C' })`, '(props.a ?? ((props.f ?? (() => props.c))()))'],
     ['a parameter of an IIFE named like a later one', `function C({ a = ((b) => b)(1) }, b) { return a }\n__o.v = C({}, 'B')`, '(props.a ?? (((b) => b)(1)))'],
+    // a component element stores its attribute values in props; the component runs at mount
+    ['a closure in a component attribute', `function X(p) { return 'x' }\nfunction C({ a = <X r={() => b} /> }, b) { return a }\n__o.v = C({}, 'B')`, '(props.a ?? (<X r={() => b} />))'],
+    ['a closure in a member-tag component attribute', `const NS = { X: (p) => 'x' }\nfunction C({ a = <NS.X r={() => b} /> }, b) { return a }\n__o.v = C({}, 'B')`, '(props.a ?? (<NS.X r={() => b} />))'],
+    ['a closure in a nested component attribute', `function X(p) { return 'x' }\nfunction C({ a = <X r={<X r={() => b} />} /> }, b) { return a }\n__o.v = C({}, 'B')`, '(props.a ?? (<X r={<X r={() => b} />} />))'],
   ]
   for (const [label, body, live] of DEFERRED) {
     it(`stays live — ${label}`, () => {
@@ -269,25 +281,56 @@ describe('Plain Mode props — the output computes what the source does', () => 
     })
   }
 
-  // A function anywhere but a stored value may also run later (passed to a
-  // call that stores it, a JSX attribute, a method or field of a class): it is
-  // kept all the same (read once, with the warning), and the output computes
-  // what JS does.
+  // ACCEPTED IMPRECISION, not a contract: each function here runs later, so JS
+  // does not throw, but the rule cannot prove it and keeps the pattern (read
+  // once, with the warning); the output still computes what JS does. A later
+  // rule that keeps one of these live is a precision GAIN: move the case to
+  // \`DEFERRED\` above, do not read it as a regression.
   const KEPT_NO_THROW: Array<[string, string]> = [
     ['a closure passed to an IIFE', `function C({ a = ((f) => f)(() => b) }, b) { return a() }\n__o.v = C({}, 'B')`],
     ['a closure passed to a call that stores it', `const computed = (f) => f\nfunction C({ a = computed(() => b) }, b) { return a() }\n__o.v = C({}, 'B')`],
-    ['a closure in a JSX attribute', `function X(p) { return 'x' }\nfunction C({ a = <X r={() => b} /> }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a DOM event handler', `function C({ a = <u onClick={() => b} /> }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a closure as a component child', `function X(p) { return 'x' }\nfunction C({ a = <X>{() => b}</X> }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a closure in a component spread', `function X(p) { return 'x' }\nfunction C({ a = <X {...{ r: () => b }} /> }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a closure deleted from a literal', `function C({ a = delete ({ f: () => b }).f }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['another default\'s closure with a defaulted parameter, called with an argument', `function C({ f = (x = b) => x, a = f(1) }, b) { return a }\n__o.v = C({}, 'B')`],
     ['a class method', `function C({ a = class { m() { return b } } }, b) { return new a().m() }\n__o.v = C({}, 'B')`],
     ['a class instance field', `function C({ a = class { v = b } }, b) { return new a().v }\n__o.v = C({}, 'B')`],
     ['a class static method', `function C({ a = class { static m() { return b } } }, b) { return a.m() }\n__o.v = C({}, 'B')`],
     ['another default\'s closure, read by an operator', `function C({ f = () => b, a = typeof f }, b) { return a }\n__o.v = C({}, 'B')`],
   ]
   for (const [label, body] of KEPT_NO_THROW) {
-    it(`kept, as JS computes it — ${label}`, () => {
+    it(`kept (accepted imprecision), as JS computes it — ${label}`, () => {
       const expected = execute(reference(0, body))
       expect(String(expected)).not.toMatch(/^threw/)
       const js = transformPlain(plain(0, body), 'c.tsx')!
       expect(execute(js.code)).toEqual(expected)
+      expect(js.warnings.map((w) => w.message).join('\n')).toMatch(/`b` is read before it is initialized: props destructuring kept/)
+      if (nativePlain) {
+        const rs = nativePlain(plain(0, body), 'c.tsx', null)
+        expect(rs?.code).toBe(js.code)
+        expect(rs?.warnings.map((w) => w.message)).toEqual(js.warnings.map((w) => w.message))
+      }
+    })
+  }
+
+  // A DOM element's template runs its bindings when it is built, so a closure
+  // in its attribute, child or \`ref\`, or in a DOM element passed to a
+  // component, runs as the default is evaluated: kept, and the output throws
+  // as JS does. The stand-in \`h\` above builds no template and cannot see
+  // that run; \`runtime-dom/src/tests/compiled-plain-props-tdz.test.ts\`
+  // executes these through the real pipeline. Here: kept, on both backends.
+  const JSX_KEPT: Array<[string, string]> = [
+    ['a closure in a DOM attribute', `export function C({ a = <u title={() => b} /> }, b) { return <p>{a}</p> }`],
+    ['a closure as a DOM child', `export function C({ a = <u>{() => b}</u> }, b) { return <p>{a}</p> }`],
+    ['a DOM ref', `export function C({ a = <u ref={(el) => b} /> }, b) { return <p>{a}</p> }`],
+    ['a DOM element passed as a component prop', `export function C({ a = <X r={<u title={() => b} />} /> }, b) { return <p>{a}</p> }`],
+    ['a component inside a DOM element', `export function C({ a = <u><X r={() => b} /></u> }, b) { return <p>{a}</p> }`],
+  ]
+  for (const [label, body] of JSX_KEPT) {
+    it(`kept, JSX that runs its closure when built — ${label}`, () => {
+      const js = transformPlain(plain(0, body), 'c.tsx')!
+      expect(js.code).toContain('export function C({ a = <')
       expect(js.warnings.map((w) => w.message).join('\n')).toMatch(/`b` is read before it is initialized: props destructuring kept/)
       if (nativePlain) {
         const rs = nativePlain(plain(0, body), 'c.tsx', null)
