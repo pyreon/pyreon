@@ -61,8 +61,8 @@ export interface CodeVerdict {
   warn: string[]
   /** The entry has middleware that may be the same; only its author knows. */
   elsewhere: boolean
-  /** The source does not say whether the entry has the middleware; the server compares when it starts. */
-  unknown: boolean
+  /** Rules the source does not say anything about; the server compares when it starts. */
+  unknown: string[]
 }
 
 /** Without one of these, a cache would share pages the app meant to keep apart. */
@@ -90,17 +90,19 @@ export function configCode(config: ZeroConfig): ConfigCode | undefined {
 function judgeMiddleware(code: ConfigCode, entry: EntryCode, verdict: CodeVerdict): void {
   const enough = (kind: MiddlewareKind): boolean => kind !== 'unknown' && STRENGTH.indexOf(kind) >= STRENGTH.indexOf(code.middleware as 'none')
   if (enough(entry.configMiddleware)) return
-  if (entry.configMiddleware === 'unknown') verdict.unknown = true
-  else if (enough(entry.middleware)) verdict.elsewhere = true
-  else if (entry.middleware === 'unknown') verdict.unknown = true
-  else verdict[code.middleware === 'harmless' ? 'warn' : 'refuse'].push('middleware')
+  const isRule = code.middleware !== 'harmless'
+  if (entry.configMiddleware !== 'unknown' && enough(entry.middleware)) verdict.elsewhere = true
+  else if (entry.configMiddleware !== 'unknown' && entry.middleware !== 'unknown') verdict[isRule ? 'refuse' : 'warn'].push('middleware')
+  else if (isRule) verdict.unknown.push('middleware')
 }
 
 export function judgeConfigCode(code: ConfigCode, entry: EntryCode): CodeVerdict {
-  const verdict: CodeVerdict = { refuse: [], warn: [], elsewhere: false, unknown: false }
+  const verdict: CodeVerdict = { refuse: [], warn: [], elsewhere: false, unknown: [] }
   for (const option of code.options) {
     if (option === 'middleware') judgeMiddleware(code, entry, verdict)
-    else if (entry.isr !== 'unknown' && !entry.isr.includes(option.slice('isr.'.length))) {
+    else if (entry.isr === 'unknown') {
+      if (CACHE_RULES.includes(option)) verdict.unknown.push(option)
+    } else if (!entry.isr.includes(option.slice('isr.'.length))) {
       verdict[CACHE_RULES.includes(option) ? 'refuse' : 'warn'].push(option)
     }
   }
@@ -109,7 +111,7 @@ export function judgeConfigCode(code: ConfigCode, entry: EntryCode): CodeVerdict
 }
 
 /** The names of `options` under `isr`. */
-const isrNames = (options: readonly string[]): string[] =>
+export const isrNames = (options: readonly string[]): string[] =>
   options.filter((option) => option.startsWith('isr.')).map((option) => option.slice('isr.'.length))
 
 /** `middleware, isr: { cacheKey, store }` */
@@ -169,14 +171,20 @@ export type Warn = (text: string) => void
 // oxlint-disable-next-line no-console
 export const consoleWarn: Warn = (text) => console.warn(text)
 
-/** Throw for a missing rule, and print what has no effect. `dev`: `zero dev` prints both. */
-export function reportConfigCode(verdict: CodeVerdict, place: Place, entry?: string, dev?: Warn): void {
+/** Where a missing rule is printed and does not stop anything: how, and what else to say. */
+export interface GoesOn {
+  warn: Warn
+  more: string
+}
+
+/** Throw for a missing rule (or print it, when it `goesOn`), and print what has no effect. */
+export function reportConfigCode(verdict: CodeVerdict, place: Place, entry?: string, goesOn?: GoesOn): void {
   if (verdict.refuse.length > 0) {
     const text = `${configCodeProblem(verdict.refuse, place, entry)}\nIf your server already does this in another way, only remove it from zero({ … }).`
-    if (!dev) throw new Error(text)
-    dev(`${text}\nThe build stops until this is done.`)
+    if (!goesOn) throw new Error(text)
+    goesOn.warn(`${text}\n${goesOn.more}`)
   }
-  if (verdict.warn.length > 0) (dev ?? consoleWarn)(`${configCodeProblem(verdict.warn, place, entry)}\nThis will be an error in 0.60.`)
+  if (verdict.warn.length > 0) (goesOn?.warn ?? consoleWarn)(`${configCodeProblem(verdict.warn, place, entry)}\nThis will be an error in 0.60.`)
 }
 
 /** Only `createServer` has this text in a server bundle; `entry-source.ts` looks for it there. */
@@ -198,8 +206,11 @@ export function checkMiddleware(code: ConfigCode, own: { config?: ZeroConfig | u
   if (verdict.elsewhere) warnMiddlewareElsewhere(code.entry)
 }
 
+/** Only `createISRHandler` has this text in a server bundle; `entry-source.ts` looks for it there. */
+export const ISR_HANDLER_ONLY = 'The server starts without it, because zero cannot see whether this cache holds pages of the app.'
+
 /** An ISR cache's check: does it have the functions of `zero({ isr })`? */
-export function checkCacheOptions(code: ConfigCode, own: ZeroConfig['isr'], place: 'createServer' | 'createISRHandler'): void {
+export function checkCacheOptions(code: ConfigCode, own: ZeroConfig['isr'], place: 'createServer' | 'createISRHandler', goesOn?: GoesOn): void {
   const isr = Object.entries(own ?? {}).flatMap(([name, value]) => (value === undefined ? [] : [name]))
-  reportConfigCode(judgeConfigCode(code, { middleware: 'unknown', configMiddleware: 'unknown', isr }), place, code.entry)
+  reportConfigCode(judgeConfigCode(code, { middleware: 'unknown', configMiddleware: 'unknown', isr }), place, code.entry, goesOn)
 }

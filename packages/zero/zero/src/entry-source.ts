@@ -18,6 +18,8 @@ import {
   DEFAULT_ENTRY,
   type EntryCode,
   GENERATED_ENTRY,
+  ISR_HANDLER_ONLY,
+  isrNames,
   judgeConfigCode,
   type MiddlewareKind,
   reportConfigCode,
@@ -28,25 +30,37 @@ import {
 import { collectFileRouteModes } from './fs-router'
 import type { ZeroConfig } from './types'
 
-/** Whether `file` exports a server. One that does not parse counts when it mentions a default, so the build shows the syntax error. */
-function exportsServer(root: string, file: string): boolean {
-  const source = readFileSync(join(root, file), 'utf-8')
-  const { errors, module } = parseSync(file, source, { sourceType: 'module' })
-  if (errors.length > 0) return /\bdefault\b/.test(source)
+/** A server is made by zero, or by the package below it. */
+const FROM_SERVER_PACKAGE = /^@pyreon\/(?:zero|server)(?:\/|$)/
 
-  return module.staticExports.some(({ entries }) => entries.some(({ exportName }) => exportName.kind === 'Default' || exportName.name === 'default'))
+/** Why the `.tsx` or `.js` file is not the server, or `undefined` when it is one: it has a default export, and imports from a server package. */
+function whyNotServer(root: string, file: string): string | undefined {
+  const { errors, module } = parseSync(file, readFileSync(join(root, file), 'utf-8'), { sourceType: 'module' })
+  // Vite cannot build it either: a syntax error, or JSX or types in a .js file.
+  if (errors.length > 0) return 'it does not parse'
+  const hasDefault = module.staticExports.some(({ entries }) =>
+    entries.some(({ exportName, isType }) => !isType && (exportName.kind === 'Default' || exportName.name === 'default')),
+  )
+  const importsServer = module.staticImports.some(({ entries, moduleRequest }) => FROM_SERVER_PACKAGE.test(moduleRequest.value) && entries.some(({ isType }) => !isType))
+
+  return hasDefault && importsServer ? undefined : 'it does not look like a server entry'
 }
+
+const isStatic = (config: ZeroConfig): boolean => config.mode === 'ssg' || config.mode === 'spa'
 
 /**
  * The app's own server entry, relative to `root`, for `zero dev` and the build
  * alike. `undefined`: zero generates it. `src/entry-server.ts` comes first. A
- * `.tsx` or `.js` file is an entry when it has a default export: a file that
- * exports only `render()` belongs to another setup. Two of those are an error,
- * because only one can be the server. `warn` hears about a file that is not used.
+ * `.tsx` or `.js` file is the entry only when it certainly is a server: the
+ * build ignored these names up to 0.59.0, and such a file may belong to another
+ * setup. Two of them are an error in an app with a server, because only one can
+ * be it. `warn` hears about a file that is not used.
  */
-export function findServerEntry(root: string, warn?: Warn): string | undefined {
-  const others = ['src/entry-server.tsx', 'src/entry-server.js'].filter((file) => existsSync(join(root, file)))
-  const servers = others.filter((file) => exportsServer(root, file))
+export function findServerEntry(root: string, config: ZeroConfig, warn?: Warn): string | undefined {
+  const others = ['src/entry-server.tsx', 'src/entry-server.js']
+    .filter((file) => existsSync(join(root, file)))
+    .map((file) => ({ file, reason: whyNotServer(root, file) }))
+  const servers = others.filter(({ reason }) => reason === undefined).map(({ file }) => file)
   if (existsSync(join(root, DEFAULT_ENTRY))) {
     if (servers.length > 0) {
       warn?.(
@@ -58,13 +72,17 @@ export function findServerEntry(root: string, warn?: Warn): string | undefined {
     return DEFAULT_ENTRY
   }
   if (servers.length > 1) {
-    throw new Error(`[Pyreon] This app has 2 server entries: ${servers.join(' and ')}. Only one can be the server: keep one and remove the other.`)
+    const text = `[Pyreon] This app has 2 server entries: ${servers.join(' and ')}. Only one can be the server: keep one and remove the other.`
+    if (!isStatic(config)) throw new Error(text)
+    warn?.(text)
   }
-  if (servers.length === 0 && others.length > 0) {
-    warn?.(
-      `[Pyreon] ${others.join(' and ')} has no default export, so it is not the server and zero generates one. ` +
-        'For a server of your own, use `export default createServer({ … })`. Otherwise give the file another name.',
-    )
+  if (servers.length === 0) {
+    for (const { file, reason } of others) {
+      warn?.(
+        `[Pyreon] ${file} is not used, because ${reason}: zero generates the server. For a server of your own, write ` +
+          `\`export default createServer({ … })\` with createServer from '@pyreon/zero/server', or move the file to ${DEFAULT_ENTRY}.`,
+      )
+    }
   }
 
   return servers[0]
@@ -183,7 +201,7 @@ export function readEntrySource(source: string, file = DEFAULT_ENTRY): EntryCode
 
   return {
     middleware: kindOf(middleware, options.open, imports),
-    configMiddleware: config ? kindOf(config.props.get('middleware'), config.open, imports) : 'unknown',
+    configMiddleware: config && !isConditional(config.props.get('middleware')) ? kindOf(config.props.get('middleware'), config.open, imports) : 'unknown',
     isr: cacheOptionsIn(config),
     ...(isConditional(middleware) ? { conditional: true } : {}),
   }
@@ -193,8 +211,10 @@ export function readEntrySource(source: string, file = DEFAULT_ENTRY): EntryCode
 export interface EntryCheck {
   /** For `__ZERO_CONFIG_CODE__`. */
   code: ConfigCode
-  /** Whether the entry has the middleware is for the server to compare. */
-  unknown: boolean
+  /** The rules that the server has to compare when it starts, by option. */
+  unknown: readonly string[]
+  /** `createServer` has an ISR cache in this app. */
+  cached: boolean
 }
 
 /**
@@ -208,36 +228,40 @@ export function checkEntry(config: ZeroConfig, root: string, file: string | unde
   if (!code) return undefined
   const entry = file === undefined ? GENERATED_ENTRY : readEntrySource(readFileSync(join(root, file), 'utf-8'), file)
   const verdict = judgeConfigCode(code, cached ? entry : { ...entry, isr: 'unknown' })
-  reportConfigCode(verdict, file === undefined ? 'new file' : 'createServer', file, dev)
+  reportConfigCode(verdict, file === undefined ? 'new file' : 'createServer', file, dev && { warn: dev, more: 'The build stops until this is done.' })
   if (verdict.elsewhere) {
     warnMiddlewareElsewhere(file, dev, entry.conditional ? ' The server does not start when this list is weaker than the one in zero({ … }).' : '')
   }
-  const unused = code.options.filter((option) => option.startsWith('isr.'))
+  const unused = isrNames(code.options)
   if (file === undefined && !cached && unused.length > 0) {
     const warn = dev ?? consoleWarn
-    warn(`[Pyreon] ${unused.join(', ')} in zero({ … }) does nothing, because this app has no ISR cache. Remove it, or use \`mode: 'isr'\`.`)
+    warn(`[Pyreon] isr: { ${unused.join(', ')} } in zero({ … }) does nothing, because this app has no ISR cache. Remove it, or use \`mode: 'isr'\`.`)
   }
 
-  return { code: { ...code, ...(file === undefined ? {} : { entry: file }) }, unknown: verdict.unknown }
+  return { code: { ...code, ...(file === undefined ? {} : { entry: file }) }, unknown: verdict.unknown, cached }
+}
+
+/** Which of `texts` the scripts of a bundle contain. */
+async function textsIn(serverDir: string, texts: readonly string[]): Promise<boolean[]> {
+  const scripts = (await readdir(serverDir, { recursive: true })).filter((file) => /\.m?js$/.test(file))
+  const sources = await Promise.all(scripts.map((file) => readFile(join(serverDir, file), 'utf-8')))
+
+  return texts.map((text) => sources.some((source) => source.includes(text)))
 }
 
 /**
  * What only the server bundle in `serverDir` shows: whether the entry uses
- * `createServer`, which compares when it starts. A handler of its own does not.
+ * `createServer` and `createISRHandler`, which compare when the server starts.
+ * A handler of its own does not.
  */
-export async function reportBundle({ code, unknown }: EntryCheck, serverDir: string, logInfo: (text: string) => void): Promise<void> {
-  if (!code.options.includes('middleware')) return
-  for (const file of await readdir(serverDir, { recursive: true })) {
-    if (!/\.m?js$/.test(file) || !(await readFile(join(serverDir, file), 'utf-8')).includes(CREATE_SERVER_ONLY)) continue
-    if (unknown && code.middleware !== 'harmless') {
-      logInfo(
-        `[Pyreon] The build cannot tell from ${code.entry} whether createServer gets the middleware of zero({ … }). ` +
-          'The server compares when it starts, and does not start without it.',
-      )
-    }
-
-    return
-  }
+export async function reportBundle({ code, unknown, cached }: EntryCheck, serverDir: string, logInfo: (text: string) => void): Promise<void> {
+  const [hasServer, hasIsrHandler] = await textsIn(serverDir, [CREATE_SERVER_ONLY, ISR_HANDLER_ONLY])
+  const leftOpen = (what: string): void =>
+    logInfo(`[Pyreon] The build cannot tell from ${code.entry} whether ${what} of zero({ … }). The server compares when it starts, and does not start without it.`)
+  if (hasServer && unknown.includes('middleware')) leftOpen('createServer gets the middleware')
+  const rules = isrNames(unknown).map((name) => `\`${name}\``)
+  if (rules.length > 0 && ((hasServer && cached) || hasIsrHandler)) leftOpen(`the ISR cache gets the ${rules.join(' and ')}`)
+  if (hasServer || !code.options.includes('middleware')) return
   consoleWarn(
     `[Pyreon] zero({ middleware }) in vite.config.ts does not reach the server, and ${code.entry} does not use createServer from ` +
       '@pyreon/zero/server, so zero cannot tell whether your handler runs it. Check that it does, then remove it from zero({ … }).',
@@ -253,8 +277,6 @@ function warnStaticFiles(config: ZeroConfig, warn: Warn): void {
       'or set the rule where the files are hosted. Then remove it from zero({ … }).',
   )
 }
-
-const isStatic = (config: ZeroConfig): boolean => config.mode === 'ssg' || config.mode === 'spa'
 
 /** `zero dev` says once, when it starts, what the build will say about the functions in `zero({ … })`. */
 export async function warnInDev(config: ZeroConfig, root: string, file: string | undefined, warn: Warn): Promise<void> {

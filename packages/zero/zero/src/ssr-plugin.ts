@@ -311,14 +311,14 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
       const ssrOutDir = join(distDir, SSR_OUT_SUBDIR)
       const serverEntry = join(ssrOutDir, SSR_OUTPUT_FILENAME)
 
-      // User-authored `src/entry-server.ts` (or a `.tsx`, `.js` with a default
-      // export; the same lookup as `zero dev`). When the user ships their own SSR entry (with custom middleware,
+      // User-authored `src/entry-server.ts` (or a `.tsx`, `.js` that is a
+      // server; the same lookup as `zero dev`). When the user ships their own SSR entry (with custom middleware,
       // `ssr.mode: 'stream'` overrides, action `corsOrigins` config),
       // the plugin uses THAT file as the build entry. The synthetic
       // version only fires when no user file exists — keeping the
       // zero-config path frictionless without overwriting consumer
       // intent.
-      const userEntry = findServerEntry(root, consoleWarn)
+      const userEntry = findServerEntry(root, config, consoleWarn)
       const entryPath = userEntry ? join(root, userEntry) : syntheticEntryPath(cacheDir, SSR_ENTRY_FILENAME)
 
       const tableMode = config._autoMode ? ('auto' as const) : mode
