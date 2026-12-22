@@ -176,6 +176,7 @@ describe('renderPage — the transfer script (server → browser state)', () => 
         // Back to the setup's value: the browser holds the last one sent, not the setup's.
         state.rows = setup.rows
         next()
+
         return h('main', null, 'hi')
       }
       await renderPage(() => h(RouterView, null), makeRouter([{ path: '/', component: Page }], '/') as never, '/')
@@ -246,6 +247,7 @@ describe('renderPage — the transfer script (server → browser state)', () => 
         written.push(queueOf(write()), queueOf(write()))
         rows[0]!.name = 'b'
         written.push(queueOf(write()))
+
         return h('main', null, 'hi')
       }
       const router = makeRouter([{ path: '/', component: Page }], '/')

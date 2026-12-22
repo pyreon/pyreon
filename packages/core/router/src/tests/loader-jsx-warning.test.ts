@@ -12,6 +12,7 @@ import type { RouteRecord, RouterInstance } from '../types'
 
 const Page = () => null
 const parsed: unknown = JSON.parse('{"type":"b","props":{},"children":["x"],"key":null}')
+
 const routes = (data: unknown): RouteRecord[] => [
   { path: '/posts/:id', component: Page, serverLoader: async () => data } as RouteRecord,
 ]

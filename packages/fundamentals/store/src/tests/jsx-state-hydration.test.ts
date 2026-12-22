@@ -80,6 +80,7 @@ async function visit(server: Case, compiled: boolean): Promise<{ painted: string
 }
 
 beforeEach(() => void vi.spyOn(console, 'warn').mockImplementation(() => {}))
+
 afterEach(() => {
   document.body.innerHTML = ''
   delete g.__PYREON_TRANSFER__

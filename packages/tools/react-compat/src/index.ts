@@ -537,6 +537,7 @@ export function cloneElement(
   if (!_isVNode(element)) return element
   const mergedProps = { ...element.props, ...props }
   const mergedChildren = children.length > 0 ? children : element.children
+
   return h(element.type, mergedProps, ...mergedChildren)
 }
 

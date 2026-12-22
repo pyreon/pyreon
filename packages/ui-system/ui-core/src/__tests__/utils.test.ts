@@ -490,7 +490,7 @@ describe('merge', () => {
   it('should replace JSX as one value', () => {
     const icon = h('b', { id: 'a' }, 'x')
     const data = JSON.parse('{"icon":{"type":"i","props":{"id":"data"},"children":["y"],"key":null}}')
-    const merged = merge({}, { icon }, data)
+    const merged = merge<Record<string, unknown>>({}, { icon }, data)
     expect(_isVNode(merged.icon)).toBe(false)
     expect(merged).toEqual(data)
     expect(merge({}, data, { icon })).toEqual({ icon })

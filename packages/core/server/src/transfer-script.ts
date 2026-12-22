@@ -119,13 +119,15 @@ function changes(registry: Map<string, unknown>, written: Written, rows: Row[]):
         // written. An object or array is always compared by its JSON — a
         // value mutated in place (`items().push(x); items.trigger()`) keeps
         // its identity but not its content.
-        if (last !== undefined && (typeof value !== 'object' || value === null) && Object.is(last.value, value)) continue
+        if (last !== undefined && Object(value) !== value && Object.is(last.value, value)) continue
         const [json, sent, jsx] = _withoutJsx(value)
         // `undefined` / a function: not JSON, never sent.
         if (json === undefined || last?.json === json) continue
-        const fromSetup = jsx && last === undefined && entry._initial?.()[field] === value
-        if (process.env.NODE_ENV !== 'production' && jsx) warnJsxState(id, field, value as object, fromSetup)
-        if (fromSetup) continue
+        if (jsx) {
+          const fromSetup = last === undefined && entry._initial?.()[field] === value
+          if (process.env.NODE_ENV !== 'production') warnJsxState(id, field, value as object, fromSetup)
+          if (fromSetup) continue
+        }
         delta ??= Object.create(null) as Record<string, unknown>
         delta[field] = sent
         own.push({ id, field, value, json })
