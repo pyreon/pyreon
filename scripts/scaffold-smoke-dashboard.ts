@@ -8,7 +8,7 @@
  * the token each request carries.
  */
 
-import { spawn } from 'node:child_process'
+import { type ChildProcess, spawn } from 'node:child_process'
 import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -242,13 +242,20 @@ async function checkDevelopment(
   await new Promise((resolve) => probe.close(resolve))
   const child = spawn('bun', ['run', 'dev', '--port', String(port)], {
     cwd: projectDir,
-    stdio: 'ignore',
+    stdio: ['ignore', 'pipe', 'pipe'],
     detached: true,
   })
+  let output = ''
+  const keep = (chunk: unknown): void => {
+    output += String(chunk)
+  }
+  child.stdout.on('data', keep)
+  child.stderr.on('data', keep)
+  child.once('error', keep)
   const origin = `http://localhost:${port}`
 
   try {
-    await untilAnswering(`${origin}/login`)
+    await untilAnswering(`${origin}/login`, child)
     await signIn(origin, 'alice')
     const res = await fetch(`${origin}/api/email/welcome?to=me@example.com`)
     const sent = JSON.stringify(emails)
@@ -257,14 +264,31 @@ async function checkDevelopment(
         `welcome email in development: ${res.status} ${await res.text()}, sent ${sent.slice(0, 300)}`,
       )
     }
+  } catch (error) {
+    throw new Error(`${(error as Error).message}\ndev server output:\n${output.slice(-3000)}`, {
+      cause: error,
+    })
   } finally {
-    if (child.pid) process.kill(-child.pid)
-    rmSync(file)
+    rmSync(file, { force: true })
+    stopGroup(child)
   }
 }
 
-async function untilAnswering(url: string): Promise<void> {
+/** Ends a detached child and everything it started. */
+function stopGroup(child: ChildProcess): void {
+  if (!child.pid) return
+  try {
+    process.kill(-child.pid)
+  } catch {
+    // Already gone. Throwing here would hide the error that ended the check.
+  }
+}
+
+async function untilAnswering(url: string, server: ChildProcess): Promise<void> {
   for (let attempt = 0; attempt < 150; attempt++) {
+    if (server.exitCode !== null) {
+      throw new Error(`the dev server exited with code ${server.exitCode} before it answered`)
+    }
     const answered = await fetch(url).then(
       (res) => res.ok,
       () => false,

@@ -41,7 +41,7 @@ With the Supabase integration:
 4. For a page of your own that reads from `lib/db.ts`, move the call into a `.server.ts` loader next to the page and read it with `useLoaderData()`, as `users.tsx` does.
 5. Set up row-level security on `users` and `invoices`, in this order.
 
-   First, give each invoice an owner. `on delete cascade` removes a visitor's invoices together with their account; leave it out if you want to keep them.
+   First, give each invoice an owner. `on delete cascade` removes a visitor's invoices together with their account. Without it, an account that has invoices cannot be deleted.
 
    ```sql
    alter table public.invoices
@@ -54,9 +54,11 @@ With the Supabase integration:
    Next, list the policies you already have, and drop the ones on these two tables that allow more than you want. Postgres allows a row if any one policy allows it, so a new policy does not narrow an old one.
 
    ```sql
-   select tablename, policyname, roles, cmd, qual
+   select tablename, policyname, roles, cmd, qual, with_check
    from pg_policies where schemaname = 'public';
    ```
+
+   `qual` is the rule for reading and changing rows, `with_check` the rule for new values.
 
    Then run the statements from the comment in `src/lib/db.ts`, from the first `alter table … enable row level security` to the end. Skip the `create table` statements above them, because your tables exist.
 
@@ -68,7 +70,7 @@ With the email integration:
 2. Set `APP_URL` in production to the public address of the app.
 3. If your production app called `/api/email/welcome`, call `sendEmail()` from your server code instead.
 
-With either integration, copy the `loadEnv` import and the block below the imports from `vite.config.ts`. The dev server then gives server code the values in `.env.local`.
+With either integration, copy the `loadEnv` import and the block below the imports from `vite.config.ts`. The dev server then gives server code the values in `.env.local`. Only the dev server loads that file.
 
 In every project, add these lines to `.gitignore`. If a file with keys is already in git, run `git rm --cached` on it and replace the keys it holds.
 

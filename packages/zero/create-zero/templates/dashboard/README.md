@@ -16,16 +16,15 @@ A [Pyreon Zero](https://pyreon.dev/docs/zero) SaaS dashboard starter — marketi
 - **`src/routes/_layout.tsx`** — marketing chrome (`MarketingHeader`)
 - **`src/routes/index.tsx`** — landing page
 - **`src/routes/login.tsx`** + **`src/routes/signup.tsx`** — auth pages
-- **`src/routes/pricing.tsx`** — pricing tiers
 
 ### Auth-gated dashboard
 
 - **`src/routes/app/_layout.tsx`** — sidebar shell (overview + users + invoices + settings)
-- **`src/routes/app/index.tsx`** — overview dashboard
-- **`src/routes/app/users/`** — user management (list + detail + edit)
+- **`src/routes/app/dashboard.tsx`** — overview dashboard
+- **`src/routes/app/users.tsx`** — user list
 - **`src/routes/app/invoices/`** — invoice list
 - **`src/routes/app/invoices/[id].tsx`** — invoice detail with **PDF + email export** via `@pyreon/document-primitives` (the same component tree renders in browser AND exports to many formats — Pyreon's headline angle)
-- **`src/routes/app/settings.tsx`** — workspace settings
+- **`src/routes/app/settings/`** — workspace, account and billing settings
 
 ### Data + auth layer
 
@@ -66,7 +65,7 @@ cp .env.example .env.local
 # then fill in the real values
 ```
 
-`{{run}} dev` reads them (`vite.config.ts` loads the file); restart it after a change. A deployed app does not read `.env.local`: set the same variables on your host.
+Only `{{run}} dev` loads this file (through `vite.config.ts`); restart it after a change. `build` does not load it, and `preview` needs the variables in your shell. For a deployed app, set them on your host.
 
 ## Deploying
 
