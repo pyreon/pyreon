@@ -12,8 +12,15 @@
  * +0`; the onUpdate and inner-effect specs stay green, because they pin what
  * it must KEEP doing.
  */
-import { effect, effectScope, getCurrentScope, setCurrentScope, signal } from '../index'
-import { _abortOwnerFrame, _closeOwnerFrame, _effectOwned, _openOwnerFrame } from '../internal'
+import { effect, effectScope, getCurrentScope, onCleanup, setCurrentScope, setErrorHandler, signal } from '../index'
+import {
+  _abortOwnerFrame,
+  _closeOwnerFrame,
+  _effectKeeping,
+  _effectOwned,
+  _endContent,
+  _openOwnerFrame,
+} from '../internal'
 
 const subs = (s: { debug(): { subscriberCount: number } }) => s.debug().subscriberCount
 
@@ -101,4 +108,134 @@ describe('_effectOwned', () => {
     e.dispose()
     expect(subs(x)).toBe(0)
   })
+})
+
+describe('_effectKeeping / _endContent', () => {
+  /** A boundary that builds content when its answer changes and keeps it otherwise. */
+  function boundary() {
+    const answer = signal(0)
+    const inside = signal(0)
+    const log: string[] = []
+    let built = -1
+    let fail = false
+    const e = _effectKeeping(() => {
+      const now = Math.floor(answer() / 10)
+      if (now === built) return
+      if (built !== -1) log.push(`held ${_endContent(e)}`)
+      built = now
+      effect(() => {
+        log.push(`${now} saw ${inside()}`)
+      })
+      onCleanup(() => log.push(`${now} closed`))
+      if (fail) throw new Error('boom')
+    })
+    const step = (write: () => void) => {
+      log.length = 0
+      write()
+
+      return log.slice()
+    }
+
+    return { answer, inside, e, step, failNext: (v: boolean) => (fail = v) }
+  }
+
+  test('a run that keeps the content does not end what it registered; _endContent does, dispose() does', () => {
+    const { answer, inside, e, step } = boundary()
+    expect(step(() => answer.set(1)), 'kept').toEqual([])
+    expect(step(() => inside.set(1))).toEqual(['0 saw 1'])
+    expect(step(() => answer.set(10)), 'new content').toEqual(['0 closed', 'held true', '1 saw 1'])
+    expect(step(() => inside.set(2))).toEqual(['1 saw 2'])
+    expect(step(() => answer.set(11)), 'still subscribed').toEqual([])
+    expect(step(() => e.dispose())).toEqual(['1 closed'])
+    expect(step(() => inside.set(3))).toEqual([])
+    expect([subs(answer), subs(inside)]).toEqual([0, 0])
+  })
+
+  test('_endContent says whether there was anything, and leaves the effect alive', () => {
+    const s = signal(0)
+    let runs = 0
+    const e = _effectKeeping(() => {
+      s()
+      runs++
+    })
+    expect(_endContent(e)).toBe(false)
+    s.set(1)
+    expect(runs).toBe(2)
+    e.dispose()
+    s.set(2)
+    expect(runs).toBe(2)
+  })
+
+  test('a run that throws ends what it had registered', () => {
+    const errors: unknown[] = []
+    setErrorHandler((err) => errors.push(err))
+    try {
+      const { answer, inside, e, step, failNext } = boundary()
+      failNext(true)
+      expect(step(() => answer.set(10))).toEqual(['0 closed', 'held true', '1 saw 0', '1 closed'])
+      expect(errors).toHaveLength(1)
+      expect(step(() => inside.set(1))).toEqual([])
+      failNext(false)
+      expect(step(() => answer.set(20)), 'it goes on').toEqual(['held false', '2 saw 1'])
+      e.dispose()
+      expect([subs(answer), subs(inside)]).toEqual([0, 0])
+    } finally {
+      setErrorHandler((err) => console.error('[pyreon] Unhandled effect error:', err))
+    }
+  })
+
+  test('disposed while it runs: what the rest of the run registers ends too', () => {
+    const s = signal(0)
+    const inside = signal(0)
+    const e = _effectKeeping(() => {
+      if (s() === 0) return
+      e.dispose()
+      effect(() => {
+        inside()
+      })
+    })
+    s.set(1)
+    expect([subs(s), subs(inside)]).toEqual([0, 0])
+  })
+
+  test('it does not register with the ambient scope', () => {
+    const scope = effectScope()
+    const prev = getCurrentScope()
+    setCurrentScope(scope)
+    try {
+      _effectKeeping(() => {}).dispose()
+    } finally {
+      setCurrentScope(prev)
+    }
+    expect(scope._isEmpty()).toBe(true)
+  })
+})
+
+describe('a cleanup that disposes its own effect', () => {
+  for (const kind of ['onCleanup', 'a returned cleanup', 'an inner effect'] as const) {
+    test(`${kind}: runs once, and nothing is reported`, () => {
+      const errors: unknown[] = []
+      setErrorHandler((err) => errors.push(err))
+      const s = signal(0)
+      let closed = 0
+      try {
+        const close = () => {
+          closed++
+          e.dispose()
+        }
+        const e = effect(() => {
+          s()
+          if (kind === 'a returned cleanup') return close
+          if (kind === 'onCleanup') onCleanup(close)
+          else effect(() => onCleanup(close))
+        })
+        e.dispose()
+      } finally {
+        setErrorHandler((err) => console.error('[pyreon] Unhandled effect error:', err))
+      }
+      expect(closed).toBe(1)
+      expect(errors).toEqual([])
+      expect(subs(s)).toBe(0)
+    })
+  }
 })

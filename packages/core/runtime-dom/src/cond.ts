@@ -1,15 +1,14 @@
 /* oxlint-disable max-params, max-lines-per-function -- `_cond` is compiler ABI: the emit passes the slot's parent, placeholder, sole flag and receiver positionally, as `_bindText` takes its receiver, so a call site allocates nothing; and its hydration and client halves share one closure state (key, nodes, anchor), which splitting into functions cost bytes in every bundle that imports it (the runtime-dom size budget) */
 import type { VNodeChild } from '@pyreon/core'
 import { batch, runUntracked } from '@pyreon/reactivity'
+import type { Effect } from '@pyreon/reactivity'
 import {
-  _captureRun,
-  _disposeRun,
-  _effectOwned,
+  _effectKeeping,
+  _endContent,
   _frameReads,
   _rdDropBinding,
   _rdLabelBinding,
   _rdLabelDirect,
-  type RunCapture,
 } from '@pyreon/reactivity/internal'
 import { mountOwned } from './mount'
 import { _detachAsUnit } from './nodes'
@@ -85,7 +84,7 @@ function falsyText(v: unknown): VNodeChild {
  * - `test` with `.direct` (a signal or computed: the compiler passes
  *   `row.done` for `{row.done() ? …}`, with the receiver rule `_bindText`
  *   uses) and branches that run no user code subscribe directly: no effect.
- *   Otherwise one effect-grade boundary (`_effectOwned`) owns the reads.
+ *   Otherwise one effect-grade boundary (`_effectKeeping`) owns the reads.
  *
  * Teardown disposes the branch's bindings and leaves its nodes: `_cond` is only
  * emitted inside a template's bind, so its anchor and branch are inside the
@@ -131,10 +130,10 @@ export function _cond(
   if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('runtime.cond')
   let key: unknown = COND_UNSET
   let cl: (() => void) | null | undefined = null
-  // OWNERSHIP: what an arm registers while it is built (a nested `_cond`, an
-  // `effect()` or `onCleanup()` in a ref) belongs to the ARM, not to the run
-  // that built it: the next run would end it even when it keeps the arm.
-  let own: RunCapture | null = null
+  // OWNERSHIP: what an arm registers while it is built (the effect of a nested
+  // `_cond`, an `effect()` or `onCleanup()` in a ref of a plain element) belongs
+  // to the ARM, not to the run that built it: the next run may keep the arm.
+  let e: Effect | undefined
   // HYDRATION: an adopted slot (`serverSlot`) is adopted by the boundary's
   // FIRST run, after that run has read the test: the boundary subscribes before
   // any binding of the adopted branch, so on a flip it tears the branch down
@@ -186,26 +185,15 @@ export function _cond(
       return
     }
     const br = v ? a : b
-    if (own !== null) {
-      _disposeRun(own)
-      own = null
-      // The current arm is not whole any more: if building throws, the next run
-      // must not keep it.
-      key = COND_UNSET
-    }
-    // A throw while BUILDING leaves the key and the current arm as they are,
-    // so the next run retries (as `_mountSlot` does).
-    let value: VNodeChild
-    if (typeof br === 'function') {
-      const cap: RunCapture = { inner: null, cleanups: null }
-      try {
-        value = _captureRun(br, cap)
-      } catch (err) {
-        _disposeRun(cap)
-        throw err
-      }
-      if (cap.inner !== null || cap.cleanups !== null) own = cap
-    } else value = typeof br === 'string' ? (_tpl(br, NULL_BIND) as unknown as VNodeChild) : br === 0 ? falsyText(v) : br
+    // What the current arm registered ends before the next arm is built, so a
+    // ref of the old arm lets go of a shared key before the new one takes it.
+    // That arm is not whole any more: were building to throw, the next run must
+    // build it again.
+    if (e && _endContent(e)) key = COND_UNSET
+    // Otherwise a throw while BUILDING leaves the key and the current arm as they
+    // are, so the next run retries (as `_mountSlot` does).
+    const value: VNodeChild =
+      typeof br === 'string' ? (_tpl(br, NULL_BIND) as unknown as VNodeChild) : br === 0 ? falsyText(v) : br && br()
     // Recorded before obtaining. (After obtaining is equivalent: no run nests
     // inside this one under the batch contract, and the mount and the slot
     // hydrator report a user-code throw instead of letting it escape.)
@@ -238,18 +226,16 @@ export function _cond(
   // or onMount, a binding) is delivered after this run, in subscription order
   // — this boundary first, so it disposes the arm before the arm's own
   // bindings see the new value — instead of re-running this effect nested.
-  let e!: ReturnType<typeof _effectOwned>
   batch(() => {
-    e = _effectOwned(update)
+    e = _effectKeeping(update)
   })
   if (process.env.NODE_ENV !== 'production') {
-    if (_condDead.get(placeholder) === true) _rdDropBinding(e)
-    else _rdLabelBinding(e, 'child', parent, undefined, 1)
+    if (_condDead.get(placeholder) === true) _rdDropBinding(e as Effect)
+    else _rdLabelBinding(e as Effect, 'child', parent, undefined, 1)
   }
 
   return () => {
-    e.dispose()
-    if (own !== null) _disposeRun(own)
+    ;(e as Effect).dispose()
     // Disposes the arm's bindings and LEAVES its nodes, which leave with the
     // template (see the teardown note above): the same for an arm a client
     // mount built and one hydration adopted, whose removers otherwise detach.

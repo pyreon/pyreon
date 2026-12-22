@@ -102,6 +102,18 @@ function readers(source: unknown): number {
   return (s._s1 ? 1 : 0) + (typeof s._s === 'function' ? 1 : (s._s?.size ?? 0))
 }
 
+/** Run something that is meant to throw or report, without the console output. */
+function quiet<T>(fn: () => T): T {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    return fn()
+  } finally {
+    error.mockRestore()
+    warn.mockRestore()
+  }
+}
+
 const INNER = "{x() % 2 ? <b>odd</b> : <s>even</s>}"
 
 // [label, the page's markup]; `n` drives the outer condition, `x` the inner one
@@ -199,7 +211,7 @@ for (const [name, compile] of backends) {
       expect(live.size).toBe(0)
     })
 
-    it('a ref inside an arm: its effect and its cleanup live exactly as long as the arm', () => {
+    it('a ref of a plain element in a mounted arm: its effect and its cleanup live as long as the arm', () => {
       const n = signal(1)
       const x = signal(0)
       const log: string[] = []
@@ -271,6 +283,197 @@ for (const [name, compile] of backends) {
       expect(page(app.host)).toBe('<div><p><b>odd</b></p></div>')
       app.dispose()
       expect(_hasSubscribers(x)).toBe(false)
+    })
+
+    describe('what an arm registered ends on every path that ends its condition', () => {
+      const boom = (): string => {
+        throw new Error('boom')
+      }
+      const mounted = (markup: string, scope: Record<string, unknown>) =>
+        quiet(() => mountApp(evalApp(compile(`const App = () => ${markup}`, false), { boom, ...scope })))
+
+      it('a sibling binding of the template throws', () => {
+        const [n, x] = [signal(1), signal(0)]
+        mounted(`<div>{n() > 0 ? <p>${INNER}</p> : null}<i title={boom()}>i</i></div>`, { n, x })
+        expect([readers(n), readers(x)]).toEqual([0, 0])
+      })
+
+      it('an arm throws after a condition with a condition inside', () => {
+        const [n, x] = [signal(0), signal(0)]
+        const app = mounted(
+          `<div>{n() > 0 ? <p>{n() > -1 ? <em>${INNER}</em> : null}<i title={boom()}>i</i></p> : <u>off</u>}</div>`,
+          { n, x },
+        )
+        for (const v of [1, 0, 2, 0, 3]) {
+          quiet(() => n.set(v))
+          expect([readers(n), readers(x)], `n = ${v}`).toEqual([1, 0])
+        }
+        app.dispose()
+        expect([readers(n), readers(x)]).toEqual([0, 0])
+      })
+
+      it('rows of a list throw', () => {
+        const [n, x, rows] = [signal(1), signal(0), signal([1])]
+        const app = mounted(
+          `<ul><For each={rows} by={(v) => v}>{(v) => <li>{n() > 0 ? <p>${INNER}</p> : null}<i title={v > 1 ? boom() : 'ok'}>i</i></li>}</For></ul>`,
+          { n, x, rows },
+        )
+        for (let k = 2; k < 12; k++) quiet(() => rows.set([1, k]))
+        expect([readers(n), readers(x)]).toEqual([1, 1])
+        app.dispose()
+        expect([readers(n), readers(x)]).toEqual([0, 0])
+      })
+
+      it('an element built by an accessor that does not show it', () => {
+        const [n, x, y] = [signal(1), signal(0), signal(0)]
+        const app = mounted(
+          `<div>{() => { const el = <p>{n() > 0 ? <b>${INNER}</b> : null}</p>; return y() % 2 ? el : null }}</div>`,
+          { n, x, y },
+        )
+        for (let k = 0; k < 20; k++) y.set(k)
+        const early = readers(x)
+        for (let k = 0; k < 200; k++) y.set(k)
+        expect(readers(x)).toBe(early)
+        app.dispose()
+      })
+
+      it('a ref in the new arm unmounts the page', () => {
+        const [n, x] = [signal(1), signal(0)]
+        let app: { dispose(): void } | undefined
+        const leave = (el: Element | null) => {
+          if (!el) return
+          reactivity.effect(() => {
+            x()
+          })
+          app?.dispose()
+        }
+        app = mounted('<div>{n() > 0 ? <b>a</b> : <i ref={leave}>b</i>}</div>', { n, leave })
+        quiet(() => n.set(0))
+        expect([readers(n), readers(x)]).toEqual([0, 0])
+      })
+
+      it('a cleanup of the old arm unmounts the page: it runs once', () => {
+        const [n, x] = [signal(1), signal(0)]
+        let app: { dispose(): void } | undefined
+        let closed = 0
+        const leave = (el: Element | null) => {
+          if (!el) return
+          reactivity.onCleanup(() => {
+            closed++
+            app?.dispose()
+          })
+        }
+        const watch = (el: Element | null) => {
+          if (!el) return
+          reactivity.effect(() => {
+            x()
+          })
+        }
+        app = mounted('<div>{n() > 0 ? <b ref={leave}>a</b> : <i ref={watch}>b</i>}</div>', { n, leave, watch })
+        quiet(() => n.set(0))
+        expect(closed).toBe(1)
+        expect([readers(n), readers(x)]).toEqual([0, 0])
+      })
+
+      it('a failed build ends every level of the old arm: none of them reads what is gone', () => {
+        const user = signal<{ admin: boolean; name: string } | null>({ admin: true, name: 'a' })
+        const errors: string[] = []
+        reactivity.setErrorHandler((err) => errors.push((err as Error).message))
+        try {
+          const read = (part: string) => `user().name.${part}`
+          const app = mounted(
+            `<div>{user() ? <p>{user().admin ? <em>{${read('length')} ? <b>on</b> : null}</em> : null}</p> : <i title={boom()}>x</i>}</div>`,
+            { user },
+          )
+          quiet(() => user.set(null))
+          expect(errors).toEqual(['boom'])
+          app.dispose()
+        } finally {
+          reactivity.setErrorHandler((err) => console.error('[pyreon] Unhandled effect error:', err))
+        }
+        expect(readers(user)).toBe(0)
+      })
+    })
+
+    it('a nested arm lets go before the next arm is built, so a shared key stays registered', () => {
+      const [n, x] = [signal(1), signal(0)]
+      const log: string[] = []
+      const registry = new Map<string, string>()
+      const claim = (id: string) => (el: Element | null) => {
+        if (!el) return
+        registry.set('key', id)
+        log.push(`open ${id}`)
+        reactivity.onCleanup(() => {
+          log.push(`close ${id}`)
+          registry.delete('key')
+        })
+      }
+      const src = 'const App = () => <div>{n() > 0 ? <p>{x() < 5 ? <b ref={a}>a</b> : null}</p> : <i ref={b}>b</i>}</div>'
+      mountApp(evalApp(compile(src, false), { n, x, a: claim('A'), b: claim('B') }))
+      n.set(0)
+      expect(log).toEqual(['open A', 'close A', 'open B'])
+      expect(registry.get('key')).toBe('B')
+    })
+
+    // A plain element runs its ref while the arm is BUILT; these run it while the
+    // arm is mounted or adopted, outside the arm's window. The cleanup is the
+    // arm's; an `effect()` made there is not ended by a flip yet (#5432).
+    for (const mode of ['mount', 'hydrate'] as const) {
+      for (const [label, arm] of [
+        ['a plain element', '<b ref={w}>on</b>'],
+        ['a keyed element', '<b key="k" ref={w}>on</b>'],
+        ['a fragment', '<><b ref={w}>on</b><i>2</i></>'],
+        ["a component's child", '<Box><b ref={w}>on</b></Box>'],
+      ] as const) {
+        const own = mode === 'mount' && label === 'a plain element'
+        it(`${mode} · a ref in ${label}: the cleanup lives as long as the arm${own ? ', the effect too' : ''}`, async () => {
+          const [n, x] = [signal(1), signal(0)]
+          const log: string[] = []
+          const w = (el: Element | null) => {
+            if (!el) return
+            reactivity.effect(() => {
+              log.push(`saw ${x()}`)
+            })
+            reactivity.onCleanup(() => log.push('closed'))
+          }
+          const src = `const App = () => <div>{n() > 0 ? ${arm} : null}</div>`
+          const scope = { n, x, w, Box }
+          const client = compile(src, false)
+          expect(client).toContain('_cond(')
+          const App = evalApp(client, scope)
+          const html = await server.renderToString(core.h(evalApp(compile(src, true), scope) as never, null) as never)
+          log.length = 0
+          const app = mode === 'mount' ? mountApp(App) : hydrateApp(App, html)
+          const step = (write: () => void) => {
+            log.length = 0
+            write()
+
+            return log.slice()
+          }
+          expect(log).toEqual(['saw 0'])
+          expect(step(() => n.set(2)), 'kept').toEqual([])
+          expect(step(() => x.set(1)), 'still alive').toEqual(['saw 1'])
+          expect(step(() => n.set(0)), 'flipped').toEqual(['closed'])
+          expect(step(() => x.set(2)), 'after the flip').toEqual(own ? [] : ['saw 2'])
+          app.dispose()
+          expect(readers(x), 'after unmount').toBe(0)
+        })
+      }
+    }
+
+    it('after a failed build, an arm that registered nothing is kept: its element stays the same one', () => {
+      const [n, t] = [signal(1), signal('a')]
+      const boom = (): string => {
+        throw new Error('boom')
+      }
+      const src = 'const App = () => <div>{n() > 0 ? <input title={t()} /> : <i title={boom()}>off</i>}</div>'
+      const app = mountApp(evalApp(compile(src, false), { n, t, boom }))
+      const input = app.host.querySelector('input')
+      quiet(() => n.set(0))
+      n.set(2)
+      t.set('b')
+      expect(app.host.querySelector('input')).toBe(input)
+      expect(input!.title).toBe('b')
     })
 
     it('random pages of nested conditions show the page of a fresh mount after every write', () => {
