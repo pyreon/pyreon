@@ -252,6 +252,11 @@ export const ZERO_FEATURE_COVERAGE: Record<string, Coverage> = {
     mode: 'ssr',
     evidence: "assertSsrFunctionRenders(dist, '_worker.js', 'cloudflare')",
   },
+  'Running the `node`, `bun` and `deno` builds': {
+    kind: 'e2e',
+    spec: 'packages/zero/zero/src/tests/static-path.test.ts',
+    evidence: "describe.each(runners)('$name runner'",
+  },
   'Edge runtimes and per-route `runtime`': {
     kind: 'e2e',
     spec: 'packages/zero/zero/src/tests/integration/runtime-targets.test.ts',

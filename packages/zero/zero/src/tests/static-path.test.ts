@@ -348,6 +348,7 @@ describe.each(runners)('$name runner, client built into the output folder', ({ k
 })
 
 type RealPath = (path: string) => Promise<string>
+
 interface ClientFiles {
   file: (path: string) => Promise<string | null>
   beside: (file: string, suffix: string) => Promise<string | null>

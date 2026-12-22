@@ -15,7 +15,7 @@ import { _localsCarryVisitorData, _newLocals } from "@pyreon/server/internal";
 import { collectBuildStats, formatBuildSummary } from './build-summary'
 import { pipeline as pipeStreams, Readable } from 'node:stream'
 import type { ConfigEnv, Plugin, ViteDevServer } from 'vite'
-import type { IncomingMessage, ServerResponse } from 'node:http'
+import { type IncomingMessage, type ServerResponse, STATUS_CODES } from 'node:http'
 import type { ApiRouteEntry } from './api-routes'
 import { generateApiRouteModule } from './api-routes'
 import { adoptRouteBase } from './adopt-route-base'
@@ -1548,14 +1548,16 @@ async function loadEntryPipelineOptions(
 
 /**
  * Node `IncomingMessage` → Web `Request` (body streamed, not buffered).
- * `null` for a request whose Host cannot form a URL (answered 400).
+ * For a request no web `Request` can carry, the status to answer, as the
+ * standalone runners do: 501 for its method, 400 when its Host forms no URL.
  */
-function toWebRequest(req: IncomingMessage): Request | null {
+function toWebRequest(req: IncomingMessage): Request | 400 | 501 {
+	if (isUnsupportedMethod(req.method)) return 501;
 	// Origin from Host, the request-target only as a PATH: resolving the
 	// target against a base let `//other.host/x` choose the URL's origin,
 	// which the server-action CSRF check compares against.
 	const url = requestUrlFromTarget(req.url, `http://${req.headers.host ?? "localhost"}`);
-	if (url === null) return null;
+	if (url === null) return 400;
 	const method = (req.method ?? "GET").toUpperCase();
 	const headers = new Headers();
 	for (const [key, value] of Object.entries(req.headers)) {
@@ -1662,16 +1664,10 @@ async function dispatchDevPipeline(
 		...(entryOptions?.serverIslands ? { serverIslands: entryOptions.serverIslands } : {}),
 	});
 
-	// As the standalone runners answer it: no web `Request` can carry it.
-	if (isUnsupportedMethod(req.method)) {
-		res.statusCode = 501;
-		res.end("Not Implemented");
-		return true;
-	}
 	const webReq = toWebRequest(req);
-	if (webReq === null) {
-		res.statusCode = 400;
-		res.end("Bad Request");
+	if (typeof webReq === "number") {
+		res.statusCode = webReq;
+		res.end(STATUS_CODES[webReq]);
 		return true;
 	}
 	const url = new URL(webReq.url);
