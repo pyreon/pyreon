@@ -945,7 +945,7 @@ export function _createISRHandler(
       // render can replace the entry, so it goes, instead of being served stale
       // forever.
       if (page === 'per-visitor') {
-        if (ticket.current) await store.delete?.(key)
+        if (ticket.current) await deletePage(key)
       } else if (page !== null) await savePage(ticket, { ...page, timestamp: Date.now() })
     } catch (err) {
       // An operator must be able to see a page that can no longer be

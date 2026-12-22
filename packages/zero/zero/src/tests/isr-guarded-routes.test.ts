@@ -238,6 +238,24 @@ describe('a stored page that is per-visitor when it is rendered again', () => {
     expect(await store.get('/team')).toEqual(newer)
   })
 
+  it('is dropped by the next purge, of any page, when the store failed to delete it', async () => {
+    const failed = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const store = await stored()
+    const drop = store.delete!.bind(store)
+    let failures = 1
+    store.delete = (key) => {
+      if (failures-- > 0) throw new Error('store is down')
+
+      return drop(key)
+    }
+    const handler = createISRHandler(createHandler({ App: Layout, routes: [layout({}, [page({ beforeEnter: ask })])] }), { ...isr, store })
+    expect((await get(handler, '/team')).cache).toBe('STALE')
+    await eventually(async () => failed.mock.calls.length > 0)
+    expect(await store.get('/team')).toBeDefined()
+    await handler.revalidateNow('/other')
+    expect(await store.get('/team')).toBeUndefined()
+  })
+
   it('is replaced when it is still the same for everyone', async () => {
     const { first, kept, second } = await twice([layout({}, [page()])], 'string')
     expect([first.cache, second.cache]).toEqual(['STALE', 'HIT'])
