@@ -48,6 +48,11 @@ function staysOnOrigin(url: string, ambientUrl: string): boolean {
  * ```ts
  * createHttp({ baseUrl: '/api', use: [forwardHeaders(['cookie'])] })
  * ```
+ *
+ * On a redirect to another origin `fetch` drops `authorization` and `cookie`,
+ * but not a header of your own. Forward such a credential only to an API you
+ * trust, or give the client a transport whose `fetch` sets
+ * `redirect: 'manual'`.
  */
 export function forwardHeaders(
   names: readonly string[],

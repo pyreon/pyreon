@@ -55,6 +55,9 @@ export interface BearerOptions {
  * `bearer(() => session().token)`. Return a nullish value to send no header
  * (an anonymous request), rather than an empty `Bearer `.
  *
+ * Goes after every middleware that changes `request.url`: the URL is compared
+ * with `baseUrl` here, and a later rewrite takes the token along.
+ *
  * If you call the client from inside a TRACKED scope, wrap the body in
  * `untrack` — a request is imperative and must not subscribe the
  * surrounding effect to your token signal.

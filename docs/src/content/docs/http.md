@@ -281,6 +281,8 @@ const api = createHttp({
 })
 ```
 
+Put `bearer()` after every middleware that changes `request.url`, in most clients last: it compares the URL it is given with `baseUrl`, so the token goes along when a later middleware rewrites the URL.
+
 ## Defaults, and why
 
 | Concern | Default | Why |
@@ -392,6 +394,19 @@ Backed by `AsyncLocalStorage`, not a module-level variable — concurrent render
 A relative URL resolves against the **inbound request's origin**. On a self-hosted server that origin comes from the client's `Host` header unless you pin it: set `ORIGIN=https://example.com` for zero's node, bun and deno runners (or pass `runWithRequest` a request whose URL you built from your own configured origin). Otherwise a request with `Host: 127.0.0.1:6379` turns `api.get('/users')` into a request to that internal address, rendered back to the caller.
 
 `forwardHeaders` requires an **explicit allowlist** and **stops at the origin boundary by default**, so pointing `baseUrl` at a third party cannot leak cookies there. Pass `{ crossOrigin: true }` only when the other origin is yours.
+
+On a redirect to another origin `fetch` drops `authorization` and `cookie`, but not a header of your own such as `x-api-key`. Forward one only to an API you trust, or do not follow redirects:
+
+```ts
+import { createFetchTransport, createHttp } from '@pyreon/http'
+
+const api = createHttp({
+  baseUrl: '/api',
+  use: [forwardHeaders(['x-api-key'])],
+  // A redirect is now an `HttpError` with status 302.
+  transport: createFetchTransport((url, init) => fetch(url, { ...init, redirect: 'manual' })),
+})
+```
 
 ## Testing
 

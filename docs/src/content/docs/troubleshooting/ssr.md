@@ -73,13 +73,13 @@ Zero's `createServer` mounted API routes, actions, island fragments and the `/_p
 
 ### An origin check compares resolved origins, never URL text.
 
-Resolve both URLs the way `fetch` will (`new URL(url, base).origin`, the base being the inbound request's or the document's) and compare the results: a URL that starts like a path can name another host. In `@pyreon/http` that is `isSameOrigin` (`src/origin.ts`), used by `bearer()` and `forwardHeaders()`; its table runs in Node and in Chromium (`src/tests/origin-cases.ts`).
+Resolve both URLs the way `fetch` will (`new URL(url, base).origin`, the base being the inbound request's or the document's) and compare the results: a URL that starts like a path can name another host. In `@pyreon/http` that is `isSameOrigin` (`src/origin.ts`), used by `bearer()` and `forwardHeaders()`; its table runs in Node and in Chromium (`src/tests/origin-cases.ts`). `URL.origin` is the text `null` for every custom scheme (`app://local`), so there scheme and host are compared, and two URLs without a host never match.
 
 ---
 
 ### A request body is read under a limit, counted while it is read.
 
-`await req.text()` followed by a length check has already buffered the whole body, and `Content-Length` is optional. In zero every body goes through `readBodyWithin(req, limit)` (`packages/zero/zero/src/read-body.ts`), which cancels the stream at the chunk that passes the limit.
+`await req.text()` followed by a length check has already buffered the whole body, and `Content-Length` is optional. In zero every body goes through `readBodyWithin(req, limit)` (`packages/zero/zero/src/read-body.ts`), which cancels the stream at the chunk that passes the limit, without waiting for the cancel. On `node:http`, an answer whose head goes out before the body has arrived in full (`!req.complete`) needs `connection: close`: the socket stays paused, and the next request on it is never seen (`zero/src/tests/node-runner-keep-alive.test.ts`).
 
 ---
 
