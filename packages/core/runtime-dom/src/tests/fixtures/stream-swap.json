@@ -1,0 +1,3 @@
+{
+  "stream": "<main><script>function __NS(s,t){var e=document.getElementById(s),l=document.getElementById(t);if(e&&l){e.replaceWith(l.content.cloneNode(!0));l.remove()}}document.currentScript&&document.currentScript.remove()</script><div id=\"pyreon-s-0\"><i>loading first</i></div><div id=\"pyreon-s-1\"><i>loading second</i></div></main><template id=\"pyreon-t-0\"><!--$--><!--$pas--><label>first: <input name=\"first\" /></label><!--$pae--><!--/$--></template><script>__NS(\"pyreon-s-0\",\"pyreon-t-0\")</script><template id=\"pyreon-t-1\"><!--$--><!--$pas--><label>second: <input name=\"second\" /></label><!--$pae--><!--/$--></template><script>__NS(\"pyreon-s-1\",\"pyreon-t-1\")</script>"
+}
