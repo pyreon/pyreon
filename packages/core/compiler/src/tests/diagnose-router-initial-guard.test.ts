@@ -46,7 +46,10 @@ describe('diagnoseError — guards and the data endpoint', () => {
     expect(d?.fixCode).toContain("'/login'")
     const object = diagnoseError('[Pyreon Router] guard (/admin) returned an object with redirect, so the navigation was cancelled.')
     expect(object?.cause).toContain('returned an object with redirect')
-    expect(diagnoseError('[Pyreon Router] %s returned %s, so the navigation was cancelled.')?.cause).toContain('A guard (or route middleware) returned a value')
+    const leave = diagnoseError('[Pyreon Router] beforeLeave (/docs/(.*)) returned a number, which is not an answer, so the navigation continued.')
+    expect(leave?.cause).toContain('`beforeLeave` on /docs/(.*) returned a number')
+    const production = diagnoseError('[Pyreon Router] a guard or middleware returned an unknown value: https://pyreon.dev/docs/router#what-a-guard-returns')
+    expect(production?.cause).toContain('A guard (or route middleware) returned a value')
   })
 
   it('explains runServerLoaders with a router created elsewhere', () => {

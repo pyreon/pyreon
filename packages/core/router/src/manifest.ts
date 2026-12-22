@@ -484,7 +484,7 @@ blocker.remove()`,
       mistakes: [
         'Return-value inversion vs `useBlocker` — a GUARD returns `false` to CANCEL (and `undefined` to allow), while a BLOCKER returns `true` to BLOCK. They are opposite; mixing them up either lets navigations through or blocks them all.',
         'Calling it in an event handler or `effect` — the guard DOES register (it goes through `router.beforeEach` unconditionally), but only the `onUnmount` auto-removal is setup-bound: outside component setup the cleanup never attaches, so the guard LEAKS (keeps firing after the component unmounts). Call it during setup, or hold the returned remover and call it yourself.',
-        'Returning a truthy non-string (e.g. an object) expecting a redirect — only a STRING return redirects (to that path); `false` cancels, `undefined` allows.',
+        'Returning a truthy non-string (e.g. an object) expecting a redirect — only a STRING return redirects (to that path); `false` cancels, and any other value lets the navigation continue, with a development warning.',
       ],
       seeAlso: ['onBeforeRouteUpdate', 'useBlocker'],
     },
@@ -493,7 +493,7 @@ blocker.remove()`,
       kind: 'function',
       signature: 'onBeforeRouteUpdate(guard: NavigationGuard): () => void',
       summary:
-        'Register a per-component navigation guard that fires when the route updates but the same component stays mounted (e.g., param change `/user/1` to `/user/2`). Same return semantics as `onBeforeRouteLeave` — return `false` to cancel, a string path to redirect, or `undefined` to allow.',
+        'Register a per-component navigation guard that fires when the route updates but the same component stays mounted (e.g., param change `/user/1` to `/user/2`). Return `false` to cancel, a string path to redirect, or `undefined` to allow. Unlike in `onBeforeRouteLeave`, any other value cancels and is reported through `onError`.',
       example: `onBeforeRouteUpdate((to, from) => {
   if (to.params.id === from.params.id) return  // no change — allow
   if (hasUnsavedChanges()) return false        // cancel: the param change would lose unsaved edits

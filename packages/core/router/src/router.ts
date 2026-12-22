@@ -103,37 +103,69 @@ function stepName(fn: { name: string }, kind: string, path: string): string {
 
 type StepAnswer = { action: 'continue' } | { action: 'cancel' } | { action: 'redirect'; target: string }
 
-/** Development: a guard's return value for a warning. Keys only, an object can hold a session. */
-function describeAnswer(answer: unknown): string {
-  if (typeof answer === 'function') return 'a function'
-  if (typeof answer !== 'object' || answer === null) return String(answer)
-  const keys = Object.keys(answer).slice(0, 5).join(', ')
+/**
+ * What a guard or route middleware may answer: `true` and nothing continue,
+ * `false` cancels, a string redirects. Null for any other value (`null` from
+ * `() => session()`, an object, the number `dataLayer.push()` returns).
+ */
+function readAnswer(value: unknown): StepAnswer | null {
+  if (value === undefined || value === true) return { action: 'continue' }
+  if (value === false) return { action: 'cancel' }
 
-  return keys ? `an object with ${keys}` : 'an object'
+  return typeof value === 'string' ? { action: 'redirect', target: value } : null
+}
+
+/** Development: the unknown answers already warned about, by route record. Weak: a server builds its routes and routers anew. */
+const _warnedAnswers = new WeakMap<object, Set<string>>()
+const NO_RECORD = {}
+
+/** Development: the TYPE of an unknown answer. Never its text or its keys: they can be a visitor's data. */
+function describeAnswer(value: unknown): string {
+  if (value === null) return 'null'
+  if (typeof value !== 'object') return `a ${typeof value}`
+
+  return 'redirect' in value ? 'an object with redirect' : 'an object'
 }
 
 /**
- * What the value a guard or route middleware returned means, on every pipeline
- * (a navigation, the initial navigation, a data request): `true` and nothing
- * continue, a string redirects, `false` cancels. Anything else is not an
- * answer (`null` from `() => session()`, an object), so it cancels too: a
- * guard opens a route only by saying so. `fn`, `path` and `kind` name the step
- * in the warning.
+ * Development: warn about an unknown answer, once per guard and route, and
+ * return the message. The route is named by its pattern (`/user/:id`), never
+ * by the path: that is what the visitor asked for.
  */
-function readAnswer(answer: unknown, fn: { name: string }, path: string, kind = 'guard'): StepAnswer {
-  if (answer === undefined || answer === true) return { action: 'continue' }
-  if (typeof answer === 'string') return { action: 'redirect', target: answer }
-  if (process.env.NODE_ENV !== 'production' && answer !== false) {
-    // A constant format string: the step name holds the path, which a request can choose.
+function warnAnswer(value: unknown, fn: { name: string }, kind: string, route: ResolvedRoute, result: string): string {
+  const pattern = route.matched.reduce((at, r) => (r.path.startsWith('/') ? r.path : `${at}/${r.path}`.replace(/\/+/g, '/')), '')
+  const message = `[Pyreon Router] ${stepName(fn, kind, pattern || 'no route')} returned ${describeAnswer(value)}, ${result} See https://pyreon.dev/docs/router#what-a-guard-returns`
+  const record = route.matched.at(-1) ?? NO_RECORD
+  let warned = _warnedAnswers.get(record)
+  if (warned === undefined) _warnedAnswers.set(record, (warned = new Set()))
+  // The source tells two unnamed guards apart, and is the same for a guard created again on every mount or request.
+  const key = `${kind} ${fn.name} ${String(fn)}`
+  if (process.env.NODE_ENV !== 'production' && !warned.has(key)) {
+    warned.add(key)
     // oxlint-disable-next-line no-console
-    console.warn(
-      '[Pyreon Router] %s returned %s, so the navigation was cancelled. Return true (or nothing) to continue, false to cancel, or a path to redirect. For a session check: `(await session()) ? true : "/login"`. See https://pyreon.dev/docs/router#what-a-guard-returns',
-      // oxlint-disable-next-line no-control-regex -- control characters are what the strip removes
-      ...[stepName(fn, kind, path), describeAnswer(answer)].map((v) => v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '?')),
-    )
+    console.warn(message)
   }
 
-  return { action: 'cancel' }
+  return message
+}
+
+/**
+ * What a leave guard returned, with an unknown answer read as no objection:
+ * leaving a page is no access decision, and a guard that only reports the
+ * visit (`() => dataLayer.push(e)`) must not lock the visitor in.
+ */
+function leaveAnswer(value: unknown, fn: { name: string }, kind: string, from: ResolvedRoute): NavigationGuardResult {
+  if (readAnswer(value) !== null) return value as NavigationGuardResult
+  if (process.env.NODE_ENV !== 'production') {
+    warnAnswer(value, fn, kind, from, 'which is not an answer, so the navigation continued. Return false to stay on the page, a path to redirect, or nothing.')
+  }
+
+  return undefined
+}
+
+/** Development: `wrapper` appears under the name of the guard it wraps, or of the hook that wrapped it. */
+function nameAfter(wrapper: NavigationGuard, guard: NavigationGuard, hook: string): void {
+  Object.defineProperty(wrapper, 'name', { value: guard.name || hook })
 }
 
 /** A router path without its fragment: what a data request and a document load send. */
@@ -396,6 +428,7 @@ export function useParams<T extends Record<string, string> = Record<string, stri
 /**
  * In-component guard: called before the component's route is left.
  * Return `false` to cancel, a string to redirect, or `undefined`/`true` to proceed.
+ * Any other value proceeds too, with a warning in development.
  * Automatically removed on component unmount.
  *
  * @example
@@ -411,12 +444,13 @@ export function onBeforeRouteLeave(guard: NavigationGuard): () => void {
     )
   // Register as a global guard that only fires when leaving the current route
   const currentMatched = router.currentRoute().matched
-  const wrappedGuard: NavigationGuard = (to, from) => {
+  const wrappedGuard: NavigationGuard = async (to, from) => {
     // Only fire if we're actually leaving one of the matched routes
     const isLeaving = from.matched.some((r) => currentMatched.includes(r))
     if (!isLeaving) return undefined
-    return guard(to, from)
+    return leaveAnswer(await guard(to, from), guard, 'onBeforeRouteLeave', from)
   }
+  if (process.env.NODE_ENV !== 'production') nameAfter(wrappedGuard, guard, 'onBeforeRouteLeave')
   const remove = router.beforeEach(wrappedGuard)
   onUnmount(() => remove())
 
@@ -446,6 +480,7 @@ export function onBeforeRouteUpdate(guard: NavigationGuard): () => void {
     if (!isReused) return undefined
     return guard(to, from)
   }
+  if (process.env.NODE_ENV !== 'production') nameAfter(wrappedGuard, guard, 'onBeforeRouteUpdate')
   const remove = router.beforeEach(wrappedGuard)
   onUnmount(() => remove())
 
@@ -1457,11 +1492,35 @@ export function createRouter<TNames extends string = string>(
     // A guard or route middleware threw on a navigation (#5103).
     | { action: 'threw'; error: unknown }
 
+  /**
+   * What the value a guard or route middleware returned means, on every
+   * pipeline (a navigation, the initial navigation, a data request). A value
+   * that is not an answer cancels: a guard opens a route only by saying so.
+   * It is reported like a guard that threw, in production too, or the page
+   * would stay away without a trace. A leave guard is the exception (see
+   * `leaveAnswer`).
+   */
+  function judge(value: unknown, fn: { name: string }, to: ResolvedRoute, kind = 'guard'): StepAnswer {
+    const answer = readAnswer(value)
+    if (answer !== null) return answer
+    let message = '[Pyreon Router] a guard or middleware returned an unknown value: https://pyreon.dev/docs/router#what-a-guard-returns'
+    if (process.env.NODE_ENV !== 'production') {
+      message = warnAnswer(value, fn, kind, to, 'so the navigation was cancelled. Return true (or nothing) to continue, false to cancel, or a path to redirect. For a session check: `(await session()) ? true : "/login"`.')
+    } else if (!onError) {
+      // oxlint-disable-next-line no-console
+      console.error(message)
+    }
+    if (onError) onError(new Error(message), to)
+
+    return { action: 'cancel' }
+  }
+
   async function evaluateGuard(
     guard: NavigationGuard,
     to: ResolvedRoute,
     from: ResolvedRoute,
     gen: number,
+    leaving = false,
   ): Promise<GuardOutcome> {
     let result: NavigationGuardResult
     try {
@@ -1473,7 +1532,7 @@ export function createRouter<TNames extends string = string>(
     }
     if (gen !== _navGen) return { action: 'cancel' }
 
-    return readAnswer(result, guard, to.path)
+    return judge(leaving ? leaveAnswer(result, guard, 'beforeLeave', from) : result, guard, to)
   }
 
   async function runRouteGuards(
@@ -1488,7 +1547,7 @@ export function createRouter<TNames extends string = string>(
       if (!raw) continue
       const routeGuards = Array.isArray(raw) ? raw : [raw]
       for (const guard of routeGuards) {
-        const outcome = await evaluateGuard(guard, to, from, gen)
+        const outcome = await evaluateGuard(guard, to, from, gen, guardKey === 'beforeLeave')
         if (outcome.action !== 'continue') return outcome
       }
     }
@@ -2162,7 +2221,8 @@ export function createRouter<TNames extends string = string>(
       for (const mw of mws) {
         if (gen !== _navGen) return { action: 'cancel' }
         const result = await callStep(() => mw(ctx), process.env.NODE_ENV !== 'production' && stepName(mw, 'middleware', to.path))
-        const answer = readAnswer(result, mw, to.path, 'middleware')
+        if (gen !== _navGen) return { action: 'cancel' }
+        const answer = judge(result, mw, to, 'middleware')
         if (answer.action !== 'continue') return answer
       }
     }
@@ -2608,7 +2668,7 @@ export function createRouter<TNames extends string = string>(
         return initialThrow('Navigation guard', err)
       }
       if (gen !== _navGen) return { kind: 'superseded' }
-      const answer = readAnswer(result, guard, to.path)
+      const answer = judge(result, guard, to)
       if (answer.action === 'cancel') return { kind: 'cancel', by: guard.name ? `Navigation guard "${guard.name}"` : 'A navigation guard' }
       if (answer.action === 'redirect') return { kind: 'redirect', target: answer.target }
     }

@@ -2931,9 +2931,10 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
   },
   {
     // A guard or route middleware returned something the router does not know.
-    pattern: /\[Pyreon Router\] (?:(\S+) \(([^)\n]*)\)|%s) returned (?:%s|(.+?)), so the navigation was cancelled/,
+    // The production message names neither.
+    pattern: /\[Pyreon Router\] (?:(\S+) \((.+)\) returned (.+?), (?:so the navigation was cancelled|which is not an answer)|a guard or middleware returned an unknown value)/,
     diagnose: (m) => ({
-      cause: `${m[1] ? `\`${m[1]}\` on ${m[2]}` : 'A guard (or route middleware)'} returned ${m[3] ?? 'a value'}, which is not an answer the router knows: \`true\` or nothing continues, \`false\` cancels, a string is the path to redirect to. An unknown value cancels, so a check that returns \`null\` for a signed-out visitor never opens the route.`,
+      cause: `${m[1] ? `\`${m[1]}\` on ${m[2]}` : 'A guard (or route middleware)'} returned ${m[3] ?? 'a value'}, which is not an answer the router knows: \`true\` or nothing continues, \`false\` cancels, a string is the path to redirect to. Any other value cancels, so a check that returns \`null\` for a signed-out visitor never opens the route. A leave guard is the exception: there the navigation continues.`,
       fix: 'Turn the check into an answer: return `true` to continue, or the path to go to instead. For a guard from `createGuard` (@pyreon/auth), return `true` or its `redirect` path, not the whole object.',
       fixCode: "beforeEnter: async () => ((await session()) ? true : '/login')",
       related: 'What a guard returns: https://pyreon.dev/docs/router#what-a-guard-returns',

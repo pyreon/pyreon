@@ -1429,12 +1429,14 @@ Each group runs in order. If any guard cancels or redirects, subsequent guards d
 
 #### What a guard returns
 
-| Returned value | Result |
-| --- | --- |
-| `true`, or nothing (`undefined`) | The navigation continues |
-| `false` | It is cancelled |
-| A string | It redirects to that path |
-| Anything else (`null`, `0`, an object) | It is cancelled, with a warning in development |
+| Returned value | `beforeEnter`, `beforeEach`, `onBeforeRouteUpdate`, `middleware` | `beforeLeave`, `onBeforeRouteLeave` |
+| --- | --- | --- |
+| `true`, or nothing (`undefined`) | The navigation continues | The navigation continues |
+| `false` | It is cancelled | It is cancelled |
+| A string | It redirects to that path | It redirects to that path |
+| Anything else (`null`, `0`, an object) | It is cancelled, and `onError` receives an `Error` (without an `onError`, the console) | It continues |
+
+In development the last row also prints a warning, once per guard and route. It names the route's pattern and the type of the value, never the path or the value itself.
 
 A guard opens a route only by saying so. `beforeEnter: () => session()` therefore does not let anyone in: a session object is not an answer, and neither is `null`. Say what the check means:
 
@@ -1442,7 +1444,9 @@ A guard opens a route only by saying so. `beforeEnter: () => session()` therefor
 beforeEnter: async () => ((await session()) ? true : '/login')
 ```
 
-Route `middleware` follows the same table, and so do the first navigation, the server render and the data request.
+Leaving a page is no access decision, so there an unknown value does not hold the visitor back: `beforeLeave: () => dataLayer.push(event)` returns a number, and the navigation continues.
+
+The table is the same for the first navigation, the server render and the data request.
 
 #### The initial navigation
 
@@ -1564,15 +1568,6 @@ const routes = [
   ],
 }
 ```
-
-#### Guard Return Values
-
-| Return      | Effect                |
-| ----------- | --------------------- |
-| `undefined` | Allow navigation      |
-| `true`      | Allow navigation      |
-| `false`     | Cancel navigation     |
-| `string`    | Redirect to that path |
 
 #### Redirect loops
 

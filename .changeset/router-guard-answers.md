@@ -3,4 +3,9 @@
 '@pyreon/compiler': patch
 ---
 
-A navigation guard or route `middleware` lets a navigation continue only when it returns `true` or nothing. A string redirects and `false` cancels, as before. Any other value (`null`, a number, an object) cancels too, with a development warning that names the route and the value. A guard gives an answer, not a value: `beforeEnter: async () => ((await session()) ? true : '/login')`. The rule is the same on a navigation, on the first navigation, in a server render and on a data request. `pyreon doctor diagnose` explains the new warning.
+A navigation guard or route `middleware` answers with `true` or nothing to continue, `false` to cancel, or a string to redirect. From this version on, a guard that returns another value, for example `null` from `() => session()`, cancels the navigation. Write the answer instead: `beforeEnter: async () => ((await session()) ? true : '/login')`.
+
+- `onError` receives an `Error` for such a value, in production too (without an `onError`, the console). Development also prints a warning, once per guard and route, with the route's pattern and the type of the value.
+- A leave guard (`beforeLeave`, `onBeforeRouteLeave`) decides nothing about access: there another value lets the navigation continue, with the warning.
+- The rule is the same on a navigation, on the first navigation, in a server render and on a data request.
+- `pyreon doctor diagnose` explains the messages, and warnings name guards from `onBeforeRouteLeave` and `onBeforeRouteUpdate` by their own name.
