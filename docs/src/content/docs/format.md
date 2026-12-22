@@ -374,7 +374,7 @@ These are the functions of [`@pyreon/ambient`](/docs/ambient), re-exported: the 
 | `setTimeZone(zone)` | The app-level default zone (client). |
 | `provideTimeZone(zone \| () => zone)` | Scope a subtree to a zone. |
 
-Resolution order for the locale: an explicit `options.locale`, then the nearest `provideLocale`, then `setLocale`, then `navigator.language` on the client or the runtime default on the server. The zone follows the same order and ends at the runtime's zone.
+Resolution order for the locale: an explicit `options.locale`, then the nearest locale source (`provideLocale`, or any provider of `@pyreon/core`'s `provideLocaleSource`), then `setLocale`, then the page's `<html lang>` on the client, then `navigator.language` on the client or the runtime default on the server. The zone follows the same order and ends at the runtime's zone.
 
 A formatter reads the active values, so it updates inside an effect, a computed or a JSX accessor. An explicit `locale` or `timeZone` option does not subscribe.
 

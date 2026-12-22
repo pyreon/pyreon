@@ -35,7 +35,9 @@ Peer dependencies: `@pyreon/core` and `@pyreon/reactivity`, both required (the e
 
 ## Locale and time zone
 
-Resolution order, for both: the nearest `provide*` in the component tree, then the app default from `set*`, then the runtime's (`navigator.language` in the browser, the runtime default on a server). Every read is reactive, so a format in JSX or an effect updates when the value changes.
+Resolution order, for both: the nearest **locale source** in the component tree, then the app default from `set*`, then (locale only, in the browser) the page's `<html lang>`, then the runtime's (`navigator.language` in the browser, the runtime default on a server). Every read is reactive, so a format in JSX or an effect updates when the value changes.
+
+The locale source is one slot in `@pyreon/core` (`provideLocaleSource` / `useLocaleSource`), the same pattern as the colour mode: whichever package owns the locale provides it, and every reader follows it without depending on that package. `provideLocale` and `provideTimeZone` here are two of its providers. With no provider, a static `<html lang="de">` is the locale on the client; the server wrote that attribute, so the server render and the hydrating client agree (`navigator.language` would not).
 
 ```ts
 // @check
@@ -47,13 +49,16 @@ setTimeZone('Europe/Prague')
 timeZone() // 'Europe/Prague'
 ```
 
-`provideLocale` and `provideTimeZone` scope a subtree (owner-based on the client) or, on a server, one request. They take a value or an accessor, which is tracked: this is the seam `@pyreon/i18n` calls with `provideLocale(() => i18n.locale())`.
+`provideLocale` and `provideTimeZone` scope a subtree (owner-based on the client) or, on a server, one request. They take a value or an accessor, which is tracked. A nested `provideLocale` keeps the outer time zone; it drops the outer direction, switcher and messages, which belong to the outer locale.
 
 ```tsx
 import { provideLocale, provideTimeZone } from '@pyreon/ambient'
+import { signal } from '@pyreon/reactivity'
+
+const lang = signal('cs')
 
 function Root(props: { children?: unknown }) {
-  provideLocale(() => i18n.locale())
+  provideLocale(() => lang())
   provideTimeZone('Europe/Prague')
 
   return props.children

@@ -36,6 +36,7 @@ On an older version than 0.54? The same command also runs the codemods of the re
 | [`useForm` has one option shape](#useform-has-one-option-shape) | form | codemod `form-use-form-fields` |
 | [`toast.list()` replaces `_toasts`](#toastlist-replaces-_toasts) | toast | by hand |
 | [Ambient test hooks lose the underscore](#ambient-test-hooks-lose-the-underscore) | ambient | by hand |
+| [Ambient reads `<html lang>` before the browser language](#ambient-reads-html-lang-before-the-browser-language) | ambient, format, time, calendar | by hand, rarely needed |
 | [`useLoaderData()` returns an accessor](#useloaderdata-returns-an-accessor) | router, zero | by hand |
 | [A query-only navigation keeps the page mounted](#a-query-only-navigation-keeps-the-page-mounted) | router | by hand |
 | [`provide()` after a child was built is not visible to it](#provide-after-a-child-was-built-is-not-visible-to-it) | core, runtime-dom | by hand (dev warning) |
@@ -244,6 +245,23 @@ import { resetClockState, resetLocaleState } from '@pyreon/ambient/testing'
 ```
 
 `_fireAll` and `_tickerStats` moved to `@pyreon/ambient/internal` (codemod `internal-exports-subpath`).
+
+### Ambient reads `<html lang>` before the browser language
+
+The active locale now has one source for every package (`provideLocaleSource` / `useLocaleSource` in `@pyreon/core`, see [ambient](/docs/ambient#locale-and-time-zone)). With no provided source and no `setLocale`, `locale()` in `@pyreon/ambient` (and so every formatter of `@pyreon/format`, `@pyreon/time` and `@pyreon/calendar`) reads the page's `<html lang>` on the client before `navigator.language`. The server wrote that attribute, so an unprovided client root (an island) now hydrates the locale the server rendered instead of the browser's.
+
+An app whose `index.html` declares `lang="en"` (every create-zero scaffold does) therefore formats with `en` on the client, where it used to use the browser's language. By hand, only if you relied on that:
+
+```ts
+// before: no provider, <html lang="en">, a German browser formatted in German
+formatNumber(1234.5) // '1.234,5'
+// after: the page's language
+formatNumber(1234.5) // '1,234.5'
+// to keep the browser's language, once at client startup
+setLocale(navigator.language)
+```
+
+Better: provide the locale the server rendered (`provideLocale(tag)` in the root component), or let `@pyreon/i18n` or zero's i18n routing provide it.
 
 ### Money uses ISO 4217 digits and codes
 

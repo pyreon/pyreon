@@ -546,6 +546,31 @@ const Badge = () => {
       seeAlso: ['createReactiveContext', 'provide'],
     },
     {
+      name: 'useLocaleSource',
+      kind: 'function',
+      signature:
+        'useLocaleSource(): LocaleSource | undefined  // + provideLocaleSource(source), documentLocale()',
+      summary:
+        "The framework-wide locale, the ONE source every package reads, so translations, formatted numbers and dates, calendars and `<html lang dir>` agree. A `LocaleSource` is a set of optional accessors: `locale`, `timeZone`, `dir`, `switchTo(tag)` and `translate(key, params)`. Whoever owns the locale provides it with `provideLocaleSource(source)` (`@pyreon/ambient`'s `provideLocale` / `provideTimeZone` do); readers treat every field as optional and keep their own default when it is absent, so each package still works alone and none depends on another. A nested provider merges over the outer one: `timeZone` is inherited; `dir`, `switchTo` and `translate` are inherited only when `locale` is, because they describe the outer locale. Owner-based on the client and request-scoped on a server. `documentLocale()` is the page's `<html lang>` as a canonical tag (`undefined` on a server, when absent, or when malformed): the default for an unprovided client root such as an island, which then agrees with the server that wrote the attribute. Web-only: native apps use the host locale.",
+      example: `import { provideLocaleSource, useLocaleSource } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+
+const lang = signal('de')
+// in the component that owns the locale
+provideLocaleSource({ locale: lang, switchTo: (tag) => lang.set(tag) })
+
+// anywhere below
+const LocaleSwitch = () => {
+  const source = useLocaleSource()
+  return <button onClick={() => source?.switchTo?.('cs')}>Čeština</button>
+}`,
+      mistakes: [
+        'Calling `useLocaleSource()` in an event handler — it reads context; capture it in the component setup and call its accessors later',
+        'Reading `navigator.language` for a value the server also renders — the server cannot see it, so hydration mismatches; read the provided source, else `documentLocale()`',
+      ],
+      seeAlso: ['useColorMode', 'provide'],
+    },
+    {
       name: 'splitProps',
       kind: 'function',
       signature: 'splitProps<T, K extends keyof T>(props: T, keys: K[]): [Pick<T, K>, Omit<T, K>]',

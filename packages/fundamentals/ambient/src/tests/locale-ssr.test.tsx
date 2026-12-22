@@ -4,7 +4,7 @@
  * context stack (never to module state), and `setLocale` is a warned no-op there, so two interleaved renders can never see
  * each other's locale, zone or clock. NODE environment deliberately: under happy-dom `isServer` is false.
  */
-import { h } from '@pyreon/core'
+import { h, provideLocaleSource } from '@pyreon/core'
 import { effectScope } from '@pyreon/reactivity'
 import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
 import { resetClockState } from '../clock'
@@ -60,6 +60,25 @@ describe('request isolation (server)', () => {
     })
     await runWithRequestContext(async () => {
       expect(locale()).not.toBe('de')
+    })
+  })
+
+  it("a locale source another package provides (core's provideLocaleSource) is per request too", async () => {
+    const request = (tag: string, zone: string, delay: number) =>
+      runWithRequestContext(async () => {
+        provideLocaleSource({ locale: () => tag, timeZone: () => zone })
+        await tick(delay)
+        const mid = `${locale()}|${timeZone()}`
+        await tick(delay)
+
+        return [mid, `${locale()}|${timeZone()}`]
+      })
+    const [a, b] = await Promise.all([request('de', 'Europe/Berlin', 5), request('ar', 'Asia/Dubai', 1)])
+
+    expect(a).toEqual(['de|Europe/Berlin', 'de|Europe/Berlin'])
+    expect(b).toEqual(['ar|Asia/Dubai', 'ar|Asia/Dubai'])
+    await runWithRequestContext(async () => {
+      expect(locale(), 'a later request that provides nothing must not see the last one').not.toBe('ar')
     })
   })
 
