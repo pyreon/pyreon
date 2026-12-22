@@ -209,28 +209,32 @@ function jsText(target: Target, type: TypeIR | undefined, value: string, ctx: Em
   if (type?.kind === 'string') return { code: value, known: true }
   if (type?.kind === 'number') return { code: `pyreonNumberString(${value})`, known: true }
   if (type?.kind === 'boolean') return { code: swift ? `String(${value})` : `(${value}).toString()`, known: true }
-  if (type?.kind === 'array') {
-    const item = fresh()
-    const { inner, optional } = nullable(type.element)
-    let text: Built
-    if (optional) {
-      const present = fresh()
-      const some = jsText(target, inner, present, ctx)
-      text = { code: swift ? `${item}.map { ${present} in ${some.code} } ?? ""` : `${item}?.let { ${present} -> ${some.code} } ?: ""`, known: some.known }
-    } else {
-      text = jsText(target, inner, item, ctx)
-    }
-
-    return {
-      code: swift ? `(${value}).map { ${item} in ${text.code} }.joined(separator: ",")` : `(${value}).joinToString(",") { ${item} -> ${text.code} }`,
-      known: text.known,
-    }
-  }
+  if (type?.kind === 'array') return arrayText(target, type.element, value, ctx)
   if (type?.kind === 'object' || (type?.kind === 'typeRef' && ctx.rowFields(type).length > 0)) return { code: '"[object Object]"', known: true }
   if (type !== undefined && isStringEnum(type, ctx)) return { code: `${/^[\w$.]+$/.test(value) ? value : `(${value})`}.rawValue`, known: true }
 
   // A type whose JS text is not derivable here (a mixed union, an unresolved name): its native text form.
   return { code: swift ? `"\\(${value})"` : `"${'$'}{${value}}"`, known: false }
+}
+
+/** The JS text of an array: its elements' texts joined by `,`, an absent element empty. */
+function arrayText(target: Target, element: TypeIR, value: string, ctx: Emit): Built {
+  const swift = target === 'swift'
+  const item = fresh()
+  const { inner, optional } = nullable(element)
+  let text: Built
+  if (optional) {
+    const present = fresh()
+    const some = jsText(target, inner, present, ctx)
+    text = { code: swift ? `${item}.map { ${present} in ${some.code} } ?? ""` : `${item}?.let { ${present} -> ${some.code} } ?: ""`, known: some.known }
+  } else {
+    text = jsText(target, inner, item, ctx)
+  }
+
+  return {
+    code: swift ? `(${value}).map { ${item} in ${text.code} }.joined(separator: ",")` : `(${value}).joinToString(",") { ${item} -> ${text.code} }`,
+    known: text.known,
+  }
 }
 
 /**
