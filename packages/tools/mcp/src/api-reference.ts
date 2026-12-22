@@ -2083,7 +2083,7 @@ const Admin = () => (
     signature: '<RouterLink to={path} activeClass={cls} exactActiveClass={cls}>{children}</RouterLink>',
     example: `<RouterLink to="/" activeClass="nav-active">Home</RouterLink>
 <RouterLink to="https://github.com/pyreon">GitHub</RouterLink>{/* auto target=_blank + secure rel */}`,
-    notes: `Declarative navigation link that renders an \`<a>\` element. Applies \`activeClass\` when the current route matches the link path (prefix), and \`exactActiveClass\` for exact matches. Only INTERNAL navigations are intercepted (\`router.push()\` + \`preventDefault\`); external URLs, \`mailto:\`/\`tel:\`, and \`#hash\` are detected from \`to\` at runtime and left to the browser — external links auto-get \`target="_blank" rel="noopener noreferrer"\`. Resolves its router like every hook does (context ?? active router), so links outside the provider subtree still client-navigate; with NO router resolvable it degrades to a plain anchor (plain-path \`href\`, no click interception → full-load navigation) and warns once per \`to\` in dev. \`to\` is generic (\`CheckHref<T>\`): with routes registered via the \`RegisteredRoutes\` augmentation, a mistyped internal path is a compile error, while dynamic \`string\`s and external URLs are always accepted. \`prefetch\` (\`"intent"\` default: hover and focus; \`"hover"\`, \`"viewport"\`, \`"none"\`) loads the route's CODE (lazy components, lazy \`validateSearch\`) and runs only the loaders whose record set \`prefetchLoader: true\`; a prefetch never runs a guard, never asks the data endpoint, and never runs a loader on its own authority (up to 0.59.0 it ran every loader of the target chain with no guard). See also: useRouter, useIsActive, createRouter.`,
+    notes: `Declarative navigation link that renders an \`<a>\` element. Applies \`activeClass\` when the current route matches the link path (prefix), and \`exactActiveClass\` for exact matches. Only INTERNAL navigations are intercepted (\`router.push()\` + \`preventDefault\`); external URLs, \`mailto:\`/\`tel:\`, and \`#hash\` are detected from \`to\` at runtime and left to the browser — external links auto-get \`target="_blank" rel="noopener noreferrer"\`. Resolves its router like every hook does (context ?? active router), so links outside the provider subtree still client-navigate; with NO router resolvable it degrades to a plain anchor (plain-path \`href\`, no click interception → full-load navigation) and warns once per \`to\` in dev. \`to\` is generic (\`CheckHref<T>\`): with routes registered via the \`RegisteredRoutes\` augmentation, a mistyped internal path is a compile error, while dynamic \`string\`s and external URLs are always accepted. \`prefetch\` (\`"intent"\` default: hover and focus; \`"hover"\`, \`"viewport"\`, \`"none"\`) loads the route's CODE (lazy components, lazy \`validateSearch\`) and runs only the loaders whose record set \`prefetchLoader: true\`; a prefetch never runs a guard, never asks the data endpoint, and never runs a loader on its own authority. See also: useRouter, useIsActive, createRouter.`,
     mistakes: `- \`<a href="/about" onClick={() => router.push("/about")}>\` — use \`<RouterLink to="/about">\` instead; it handles the anchor element, active class, and click interception
 - Plain internal \`<a href="/about">\` in a router app — triggers a FULL page reload (dev warns at the document level with the RouterLink replacement). Deliberate full-load links opt out via \`target\`, \`download\`, or \`data-allow-reload\` (on the anchor, or on an ancestor to opt out a whole region — embedded content, a component preview).
 - Rendering \`<RouterLink>\` with no \`<RouterProvider>\` ancestor (and no \`setActiveRouter\`) — the link degrades to a plain anchor: plain-path \`href\`, full page load on click (dev warns once per \`to\`). Wrap the tree in \`<RouterProvider router={…}>\` for client-side navigation.
@@ -3802,11 +3802,14 @@ return new Response(renderToStream(<App />, {
 
   'runtime-server/runWithRequestContext': {
     signature: 'runWithRequestContext<T>(fn: () => Promise<T>, options?: { request?: Request }): Promise<T>',
-    example: `import { runWithRequestContext } from "@pyreon/runtime-server"
+    example: `import { createRouter, preloadRoute } from "@pyreon/router"
+import { renderToString, runWithRequestContext } from "@pyreon/runtime-server"
 
-const data = await runWithRequestContext(async () => {
-  await preloadRoute(router, url.pathname, request)
-  return renderToString(<App />)
+const html = await runWithRequestContext(async () => {
+  const path = url.pathname + url.search
+  const router = createRouter({ routes, url: path })
+  await preloadRoute(router, path, request)
+  return renderToString(<App router={router} />)
 }, { request })`,
     notes: 'Run an async function inside a fresh, isolated ALS context stack (and its own store registry). Use this when you need to call Pyreon context-aware APIs — `useHead`, `preloadRoute`, router resolution — OUTSIDE a `renderToString` / `renderToStream` call but still want per-request isolation. Without it those calls land on a process-global fallback stack shared by every concurrent request. `options.request` is the incoming `Request` the context serves, for a custom server that renders without `createHandler` / zero: `currentRequest()` (`@pyreon/server`) and `useCookie` inside then read THIS request. Omitted, the context serves the request of the frame it opens in (a `createHandler` / zero request), or none. See also: renderToString, configureStoreIsolation.',
     mistakes: `- Calling \`preloadRoute\` / \`useHead\` before \`renderToString\` WITHOUT wrapping the whole sequence in one \`runWithRequestContext\` — the prefetch lands in a different (or the shared fallback) context than the render, so the render sees no loader data
@@ -13943,7 +13946,7 @@ const ButtonLink = createLink((props) => (
 
 // On user hovering a card, prefetch the linked route's chunk
 <Card onMouseEnter={() => prefetchRoute('/posts/' + post.id)}>...</Card>`,
-    notes: `Imperatively warm a route's CODE (its lazy components and lazy \`validateSearch\`) through the active router's \`preloadComponents\`. Code only: no loader, no guard, no request to the server but the JS chunks, and nothing injected into \`document.head\`. Up to 0.59.0 it also injected \`<link rel="prefetch" as="document">\`, a credentialed GET of the page that made the server run the route's middleware, guards and loaders for a page the visitor may never open. No-op on the server and with no active router; a repeat is a component-cache hit. See also: Link, useLink.`,
+    notes: `Imperatively warm a route's CODE (its lazy components and lazy \`validateSearch\`) through the active router's \`preloadComponents\`. Code only: no loader, no guard, no request to the server but the JS chunks, and nothing injected into \`document.head\`. No-op on the server and with no active router; a repeat is a component-cache hit. See also: Link, useLink.`,
   },
 
   'zero/Icon': {
