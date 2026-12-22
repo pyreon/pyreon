@@ -292,7 +292,7 @@ fn foreign_children_break_out(el: &JSXElement, tag: &str, foreign: bool) -> bool
 /// `_tpl` flag for a shared-tag root with no deciding JSX ancestor (#5285):
 /// built in the namespace of the parent it is inserted into. Mirrors JS
 /// `TPL_PLACED`.
-const TPL_PLACED: i32 = 8;
+const TPL_PLACED: u32 = 8;
 
 /// Would the parser move part of this element's subtree out of SVG/MathML
 /// content, were the element parsed there? Mirrors JS `breaksOutOfForeign`.
@@ -324,15 +324,14 @@ fn breaks_out_of_foreign(el: &JSXElement, foreign: bool) -> bool {
     visit(&el.children, inner)
 }
 
-/// The namespace bits of a template rooted at `el`, or -1 when it keeps the
-/// h() path. A shared tag takes its JSX ancestry's context
+/// The namespace bits of a template rooted at `el`. A shared tag takes its JSX ancestry's context
 /// (`collect_shared_contexts`): HTML gives 0, SVG content 2, MathML 4; with no
 /// deciding ancestor it is placed (`TPL_PLACED`) unless its content breaks out
 /// of foreign content, which makes it HTML. Mirrors JS `rootFlag`.
-fn root_flag(el: &JSXElement, ctx: &Ctx) -> i32 {
+fn root_flag(el: &JSXElement, ctx: &Ctx) -> u32 {
     let tag = jsx_tag_name(el);
     if !is_shared_tag(tag) {
-        return foreign_root_flag(tag) as i32;
+        return foreign_root_flag(tag);
     }
     match ctx.shared_contexts.get(&el.span().start) {
         Some(1) => 0,
@@ -354,7 +353,7 @@ fn root_flag(el: &JSXElement, ctx: &Ctx) -> i32 {
 /// A component decides nothing and stops the inheritance: its children land
 /// wherever it renders them.
 /// A pre-pass because the template walk has no parent links. Mirrors JS
-/// `ancestryContext`.
+/// `ancestryFlag`.
 fn collect_shared_contexts(program: &Program) -> FxHashMap<u32, u8> {
     struct F {
         inherited: u8,
@@ -9849,7 +9848,7 @@ fn absorbs_component_children(children: &[JSXChild]) -> bool {
 
 /// `root` is the root's `root_flag` (read when `is_root`); `foreign` is the
 /// context a nested element's parent gives its children.
-fn template_element_count(el: &JSXElement, is_root: bool, tpl_components: bool, foreign: bool, root: i32) -> i32 {
+fn template_element_count(el: &JSXElement, is_root: bool, tpl_components: bool, foreign: bool, root: u32) -> i32 {
     let tag = jsx_tag_name(el);
     if tag.is_empty() || !is_lower_case(tag) {
         return -1;
@@ -9857,15 +9856,8 @@ fn template_element_count(el: &JSXElement, is_root: bool, tpl_components: bool, 
     if has_bail_attr(el, is_root) {
         return -1;
     }
-    let mut foreign = foreign;
-    if is_root {
-        // A root's context is the wrapper `_tpl` parses it in (its flag). A
-        // shared-tag root that cannot be placed keeps the h() path.
-        if root < 0 {
-            return -1;
-        }
-        foreign = root != 0;
-    }
+    // A root's context is the wrapper `_tpl` parses it in (its flag).
+    let foreign = if is_root { root != 0 } else { foreign };
     // The bind callback is a plain arrow: an `await`/`yield` anywhere in the
     // tree keeps the h() path. Root only: its walk covers every descendant.
     if is_root && element_contains_suspension(el, true) {
@@ -10335,7 +10327,7 @@ fn build_template_call(
     // its mount — the re-mountable item builds on first use. Mirrors jsx.ts.
     let key_text = template_root_key_text(el, ctx);
     let tpl_flags = (if remountable || key_text.is_some() { 1 } else { 0 })
-        | root_flag(el, ctx).max(0) as u32;
+        | root_flag(el, ctx);
     let mut flags_arg = if tpl_flags != 0 { format!(", {}", tpl_flags) } else { String::new() };
     if let Some(k) = key_text {
         flags_arg.push_str(", ");

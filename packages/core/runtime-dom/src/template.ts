@@ -35,6 +35,7 @@ import {
 } from './hydration-debug'
 import { bindPolymorphicText, createPolyTextCore, mountChild, mountChildAsUnit, type PolyTextCore } from './mount'
 import { _bindEvent } from './props'
+import { parseForeign, warnForeignSpill } from './template-foreign'
 
 // Dev-mode gates in this file use the bare bundler-agnostic
 // `process.env.NODE_ENV !== 'production'` form — see the
@@ -1044,11 +1045,15 @@ function sweepHoles(holes: Map<Element, ChildNode | null>): void {
  *   and an HTML-encoded `<annotation-xml>` keep HTML children HTML, as the
  *   browser does for the server's markup under the document's `<math>`.
  *
+ * - `TPL_PLACED` (8): the template is rooted at a tag HTML shares with SVG
+ *   (`<a>`, `<title>`, `<script>`, `<style>`, `<font>`) whose parent the
+ *   compiler cannot see (a component's root, a child passed to a component).
+ *   The returned {@link PlacedItem} is built where it is inserted, in its
+ *   parent's namespace.
+ *
  * The compiler decides the foreign root at build time from the tag (its tables
- * are every SVG and MathML element name that is not also an HTML one), so the
- * runtime carries no tag list. A tag HTML shares (`<a>`, `<title>`, `<script>`,
- * `<style>`) gets no flag: its namespace depends on where the component is
- * mounted, which a template parsed once per string cannot know.
+ * are every SVG and MathML element name that is not also an HTML one) or, for a
+ * shared tag, from the JSX ancestry, so the runtime carries no tag list.
  *
  * `key` is the JSX `key` of a KEYED root (`<tr key={row.id}>`). The compiler
  * passes it with `TPL_REMOUNTABLE` set, and the item carries it as `key`, the
@@ -1058,40 +1063,6 @@ function sweepHoles(holes: Map<Element, ChildNode | null>): void {
  * keyed `.map()` that re-runs for every row and mounts only the new keys
  * clones nothing for the rows it keeps.
  */
-/**
- * Dev-only: an HTML element that ends foreign content (`<mrow><div>`,
- * `<g><p>`, `<svg><a><span>`) is put after the `<svg>` / `<math>` wrapper, or
- * after a literal `<svg>` / `<math>` root, by the parser, so it is not part of
- * the template. @pyreon/compiler keeps such an element on the h() path; this
- * catches a template string written or compiled elsewhere.
- */
-function warnForeignSpill(content: DocumentFragment, html: string): void {
-  // `localName` is enough: the wrapper and a literal root are `svg` / `math`.
-  // Elements only: a space or a comment after a literal `</svg>` is no spill.
-  const tag = (content.firstChild as Element | null)?.localName
-  const ns = tag === 'svg' ? 'SVG' : tag === 'math' ? 'MathML' : ''
-  if (process.env.NODE_ENV !== 'production' && ns !== '' && content.childElementCount > 1) {
-    console.warn(
-      `[Pyreon] _tpl: an HTML element in this ${ns} template ends foreign content, so the parser moved it out and it is dropped: ${html}. Put HTML inside <foreignObject> (SVG) or <mtext> / <annotation-xml encoding="text/html"> (MathML), or build the element with h().`,
-    )
-  }
-}
-
-function parseForeign(tpl: HTMLTemplateElement, html: string, flags: number): void {
-  const ns = (flags & TPL_SVG_ROOT) !== 0 ? 'svg' : 'math'
-  const wrapper = document.createElement('template')
-  wrapper.innerHTML = `<${ns}>${html}</${ns}>`
-  if (process.env.NODE_ENV !== 'production') {
-    warnForeignSpill(wrapper.content, html)
-  }
-  const root = wrapper.content.firstElementChild
-  if (root) {
-    while (root.firstChild) tpl.content.appendChild(root.firstChild)
-  } else {
-    tpl.innerHTML = html
-  }
-}
-
 export function _tpl(
   html: string,
   bind: (el: HTMLElement) => (() => void) | null,
@@ -1113,7 +1084,7 @@ export function _tpl(
       // integration points included), then MOVE the parsed children into the
       // cache template's content — moving preserves `namespaceURI`, and the
       // cloned root inherits it.
-      parseForeign(tpl, html, flags)
+      parseForeign(tpl, html, (flags & TPL_SVG_ROOT) !== 0)
     } else {
       tpl.innerHTML = html
       // A literal `<svg>` / `<math>` root spills the same way (`<svg><a><span>`).

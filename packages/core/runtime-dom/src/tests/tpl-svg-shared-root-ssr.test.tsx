@@ -42,6 +42,7 @@ function load(code: string): Record<string, core.ComponentFn> {
     return MODULES[id]
   }
   new Function('require', 'exports', 'module', cjs)(require, module.exports, module)
+
   return module.exports
 }
 
