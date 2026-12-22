@@ -726,7 +726,7 @@ export function _createISRHandler(
       // Its own handler scope (the inner handler joins it), so the render's
       // per-visitor mark is read here: a marked render is never stored,
       // whatever its headers or `responseFilter` say (#5012).
-      const { response: res, unstorable, unstorableNow } = await Promise.race([
+      const { response: res, unstorable, unstorableNow, perVisitorNow } = await Promise.race([
         renderInScope(req),
         new Promise<never>((_, reject) => {
           timeoutId = setTimeout(() => {
@@ -749,11 +749,16 @@ export function _createISRHandler(
       if (finalRes !== null && isCacheable(finalRes, originalReq) && _ticketCurrent(ticket)) {
         const html = await finalRes.text()
         // Marked while its body streamed: never stored either.
-        if (unstorableNow()) return
-        const headers = storedHeaders(finalRes, req, front)
-        await store.set(key, { html, headers, timestamp: Date.now() })
-        await recordTags(key, originalReq)
+        if (!unstorableNow()) {
+          const headers = storedHeaders(finalRes, req, front)
+          await store.set(key, { html, headers, timestamp: Date.now() })
+          await recordTags(key, originalReq)
+        }
       }
+      // The page became per-visitor after it was stored (a guard was added):
+      // no re-render can replace the entry, so it goes, instead of being
+      // served stale forever.
+      if (perVisitorNow() && _ticketCurrent(ticket)) await store.delete?.(key)
     } catch (err) {
       // An operator must be able to see a page that can no longer be
       // re-rendered: it keeps serving stale content indefinitely otherwise.
@@ -965,7 +970,7 @@ export function _createISRHandler(
    */
   async function renderInScope(
     req: Request,
-  ): Promise<{ response: Response; unstorable: boolean; unstorableNow: () => boolean }> {
+  ): Promise<{ response: Response; unstorable: boolean; unstorableNow: () => boolean; perVisitorNow: () => boolean }> {
     // Dev: a handler that turns out to run middleware here had its front
     // hidden by a wrapper; its front warns (`keepCacheFront`).
     if (process.env.NODE_ENV !== 'production' && front === undefined) _noteFrontlessRender(req)
@@ -980,9 +985,10 @@ export function _createISRHandler(
       // while its body is read, so a component that reads the visitor's
       // request (`useCookie`, `currentRequest()`) or a boundary that fails
       // late marks it only then (#5068).
-      const unstorableNow = (): boolean => scope.perVisitor || scope.showedFallback
+      const perVisitorNow = (): boolean => scope.perVisitor
+      const unstorableNow = (): boolean => perVisitorNow() || scope.showedFallback
 
-      return { response, unstorable: unstorableNow(), unstorableNow }
+      return { response, unstorable: unstorableNow(), unstorableNow, perVisitorNow }
     } finally {
       scope.release()
     }

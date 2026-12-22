@@ -48,9 +48,9 @@ import {
   stringifyLoaderDataForScript,
 } from '@pyreon/router'
 import { runWithRequestContext } from '@pyreon/runtime-server'
-import { _markPerVisitor, _requestFallbackStatus, _requestShowedFallback } from '@pyreon/runtime-server/internal'
+import { _requestFallbackStatus, _requestShowedFallback } from '@pyreon/runtime-server/internal'
 import { provideRequestLocals } from './locals'
-import { hasRouteGate } from './route-gate'
+import { markGatedPage } from './route-gate'
 import { createTransferWriter, routeChainApproved } from './transfer-script'
 
 /**
@@ -247,6 +247,7 @@ export async function renderPage(
     if (options.locals) provideRequestLocals(options.locals)
 
     try {
+      markGatedPage(router)
       if (options.skipLoaders === true) await router.preloadComponents(path)
       else await preloadRoute(router, path, options.request)
       options.onPreloaded?.()
@@ -273,8 +274,6 @@ export async function renderPage(
     ) {
       return { kind: 'unmatched' as const }
     }
-    // Whatever the guards answered, this page is for this request only: no cache stores it.
-    if (atPath?.matched?.some(hasRouteGate)) _markPerVisitor()
     const status: 200 | 404 = resolved?.isNotFound === true ? 404 : 200
 
     const app = h(

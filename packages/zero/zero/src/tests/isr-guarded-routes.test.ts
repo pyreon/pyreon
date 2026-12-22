@@ -7,7 +7,7 @@
 import { h } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
 import { RouterView } from '@pyreon/router'
-import { createHandler } from '@pyreon/server'
+import { createHandler, currentRequest } from '@pyreon/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createGuard } from '../../../../fundamentals/auth/src/guard'
 import { createServer } from '../entry-server'
@@ -53,6 +53,8 @@ const BARE: Array<[string, Make]> = (['string', 'stream'] as const).map((mode) =
   `createISRHandler(createHandler()), ${mode}`,
   (routes) => createISRHandler(createHandler({ App: Layout, routes, mode }), isr),
 ])
+
+const later = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5))
 
 /** One request: what the cache said, what the page was, how it may be stored. */
 async function get(handler: Handler, url: string) {
@@ -104,6 +106,8 @@ const GUARDED_IN_ZERO: typeof GUARDED = [
 ]
 
 async function expectPerRequest(handler: Handler, url: string) {
+  // `createServer` starts the app's router at `/`, which asks that route's guard once.
+  await later()
   const seen = []
   for (const now of [true, false, true]) {
     allowed = now
@@ -141,6 +145,50 @@ describe.each(BARE)('%s', (_name, make) => {
     const handler = make([layout({ beforeEnter: [] }, [page(), { path: '/other', component: Page, beforeEnter: ask }])])
     expect((await get(handler, '/team')).cache).toBe('MISS')
     expect((await get(handler, '/team')).cache).toBe('HIT')
+  })
+})
+
+describe('a stored page that is per-visitor when it is rendered again', () => {
+  const stored = async () => {
+    const store = createMemoryStore({ maxEntries: 10 })
+    await store.set('/team', { html: '<h1>TEAM PAGE</h1>', headers: { 'content-type': 'text/html' }, timestamp: Date.now() - 3_600_000 })
+
+    return store
+  }
+  const twice = async (routes: RouteRecord[], mode: 'string' | 'stream') => {
+    const store = await stored()
+    const handler = createISRHandler(createHandler({ App: Layout, routes, mode }), { ...isr, store })
+    const first = await get(handler, '/team')
+    await later()
+
+    return { first, kept: await store.get('/team'), second: await get(handler, '/team') }
+  }
+
+  it.each(['string', 'stream'] as const)('is dropped behind createHandler (%s) once it has a guard', async (mode) => {
+    allowed = false
+    for (const beforeEnter of [ask, () => (ask() ? true : '/login')]) {
+      const { first, kept, second } = await twice([layout({ beforeEnter }, [page()]), login], mode)
+      expect(first.cache).toBe('STALE')
+      expect(kept).toBeUndefined()
+      expect(second).toMatchObject({ cache: 'BYPASS', shown: false })
+    }
+  })
+
+  it.each(['string', 'stream'] as const)('is dropped once a component reads the request (%s)', async (mode) => {
+    const reads = () => {
+      currentRequest()
+
+      return h('h1', null, 'TEAM PAGE')
+    }
+    const { kept, second } = await twice([layout({}, [page({ component: reads })])], mode)
+    expect(kept).toBeUndefined()
+    expect(second.cache).toBe('BYPASS')
+  })
+
+  it('is replaced when it is still the same for everyone', async () => {
+    const { first, kept, second } = await twice([layout({}, [page()])], 'string')
+    expect([first.cache, second.cache]).toEqual(['STALE', 'HIT'])
+    expect(kept!.html).toContain('<section>')
   })
 })
 

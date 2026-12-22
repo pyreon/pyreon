@@ -1718,12 +1718,12 @@ export function warnIsrAuthRisk(offenders: IsrAuthRiskEntry[]): void {
 }
 
 /**
- * The URL patterns of `'isr'` pages that declare `revalidate` and have a
- * `guard`, each in the page's own file or in a layout above it. The guard
- * wins: such a page is rendered for every request (`routeRevalidate` in
- * `entry-server.ts`). `revalidate = 0` asks for just that, so it is not listed.
+ * The URL patterns of `'isr'` pages with a `guard`, in the page's own file or
+ * in a layout above it: each is rendered for every request (`routeRevalidate`
+ * in `entry-server.ts`). `revalidate = 0` asks for just that, so such a page
+ * is not listed.
  */
-export function detectGuardedRevalidate(
+export function detectGuardedIsr(
   routes: FileRoute[],
   appMode: RenderMode,
   rules?: import('./route-modes').RouteRules,
@@ -1740,7 +1740,7 @@ export function detectGuardedRevalidate(
     }
     // The deepest declaration is the one that applies, as at runtime.
     const revalidate = chain.find((exp) => exp?.revalidateLiteral !== undefined)?.revalidateLiteral
-    if (revalidate === undefined || revalidate === '0' || !chain.some((exp) => exp?.hasGuard)) continue
+    if (revalidate === '0' || !chain.some((exp) => exp?.hasGuard)) continue
     if (resolve(r).mode === 'isr') guarded.push(r.urlPath)
   }
 
@@ -1750,17 +1750,16 @@ export function detectGuardedRevalidate(
 // Once per route pattern per process, like `_warnedIsrAuth`.
 const _warnedGuarded = new Set<string>()
 
-/** Emit the {@link detectGuardedRevalidate} warning (once per route pattern per process). */
-export function warnGuardedRevalidate(patterns: string[]): void {
-  for (const pattern of patterns) {
-    if (_warnedGuarded.has(pattern)) continue
-    _warnedGuarded.add(pattern)
-    // oxlint-disable-next-line no-console
-    console.warn(
-      `[Pyreon] Route "${pattern}" has a \`guard\` and declares \`revalidate\`: it is rendered for every request. `
-        + `To keep it cached, check access in a page or layout \`middleware\`, which runs in front of the cache.`,
-    )
-  }
+/** Name the {@link detectGuardedIsr} routes in one line (each pattern once per process). */
+export function warnGuardedIsr(patterns: string[]): void {
+  const fresh = patterns.filter((pattern) => !_warnedGuarded.has(pattern))
+  if (fresh.length === 0) return
+  for (const pattern of fresh) _warnedGuarded.add(pattern)
+  // oxlint-disable-next-line no-console
+  console.warn(
+    `[Pyreon] These "isr" routes have a guard and are rendered for every request: ${fresh.join(', ')}. `
+      + `To keep one cached, check access in its page or layout middleware, which runs in front of the cache.`,
+  )
 }
 
 /**
