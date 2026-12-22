@@ -511,32 +511,26 @@ const handler = createHandler({
 
 ### Static file middleware example
 
-```ts
-import { existsSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+Serve files from a folder before the page renders. The file handling comes from [Hono](https://hono.dev), so there is no path code to write yourself (`npm install hono @hono/node-server`):
 
-const MIME_TYPES: Record<string, string> = {
-  '.js': 'application/javascript',
-  '.css': 'text/css',
-  '.html': 'text/html',
-  '.json': 'application/json',
-  '.png': 'image/png',
-  '.svg': 'image/svg+xml',
-}
+```ts
+import { serveStatic } from '@hono/node-server/serve-static'
+import { createHandler, type Middleware } from '@pyreon/server'
+import { Hono } from 'hono'
+
+const files = new Hono().get('*', serveStatic({ root: './public' }))
 
 const staticMiddleware: Middleware = async (ctx) => {
-  const filePath = join('public', ctx.path)
-  if (existsSync(filePath)) {
-    const ext = ctx.path.slice(ctx.path.lastIndexOf('.'))
-    const contentType = MIME_TYPES[ext] ?? 'application/octet-stream'
-    const body = await readFile(filePath)
-    return new Response(body, {
-      headers: { 'Content-Type': contentType },
-    })
-  }
+  const response = await files.fetch(ctx.req)
+
+  // Not a file: continue with the next middleware, then the page.
+  return response.status === 404 ? undefined : response
 }
+
+const handler = createHandler({ App, routes, middleware: [staticMiddleware] })
 ```
+
+Point `root` at a folder that holds nothing but public files.
 
 ---
 
@@ -1171,23 +1165,18 @@ Deno.serve({ port: 3000 }, handler)
 export default { fetch: handler }
 ```
 
-### Node.js (with adapter)
+### Node.js
+
+`getRequestListener` turns Node's request into the standard `Request`, body included (`npm install @hono/node-server`):
 
 ```ts
 import { createServer } from 'node:http'
+import { getRequestListener } from '@hono/node-server'
 
-createServer(async (req, res) => {
-  const url = new URL(req.url!, `http://${req.headers.host}`)
-  const request = new Request(url.href, {
-    method: req.method,
-    headers: req.headers as HeadersInit,
-  })
-
-  const response = await handler(request)
-  res.writeHead(response.status, Object.fromEntries(response.headers))
-  res.end(await response.text())
-}).listen(3000)
+createServer(getRequestListener(handler)).listen(3000)
 ```
+
+This server renders pages and nothing else. To serve your client build as well, copy [the complete Node server](/docs/vite-plugin#production-with-node).
 
 ### Express
 

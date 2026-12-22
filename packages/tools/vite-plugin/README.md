@@ -43,14 +43,15 @@ export default defineConfig({
 import pyreon from '@pyreon/vite-plugin'
 
 export default {
-  plugins: [pyreon({ ssr: { entry: './src/entry-server.ts' } })],
+  appType: 'custom', // your server renders the pages, not Vite's index.html fallback
+  plugins: [pyreon({ ssr: { entry: './src/entry-server.tsx' } })],
 }
 ```
 
 The entry must export a `handler` (or default export) of shape `(req: Request) => Promise<Response>`:
 
 ```tsx
-// src/entry-server.ts
+// src/entry-server.tsx
 import { renderToString } from '@pyreon/runtime-server'
 import App from './App'
 
@@ -63,9 +64,11 @@ export async function handler(req: Request): Promise<Response> {
 Production builds:
 
 ```bash
-vite build                                                  # client bundle
-vite build --ssr src/entry-server.ts --outDir dist/server   # server bundle
+vite build --outDir dist/client                              # client bundle
+vite build --ssr src/entry-server.tsx --outDir dist/server   # server bundle
 ```
+
+Serve files from `dist/client` only. Ready-made servers for Hono, Node and Express are in the [docs](https://pyreon.dev/docs/vite-plugin#production-server).
 
 ## Drop-in compat mode
 
