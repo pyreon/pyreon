@@ -173,7 +173,7 @@ The argument every loader receives is `LoaderContext` (re-exported from `@pyreon
 import { redirect } from '@pyreon/router'
 
 export async function serverLoader({ request }: { request?: Request }) {
-  const session = request?.headers.get('cookie')?.match(/session=([^;]+)/)?.[1]
+  const session = request?.headers.get('cookie')?.match(/(?:^|; ?)session=([^;]+)/)?.[1]
   if (!session) redirect('/login') // throws — nothing after this runs
   return { user: await fetchUser(session) }
 }
@@ -254,7 +254,7 @@ During a server render (`createServer`, `createHandler`, `renderPage`, `renderTo
 ```ts
 // src/routes/account.server.ts: runs only on the server, never ships to the browser
 export async function serverLoader({ request }: { request?: Request }) {
-  const session = request?.headers.get('cookie')?.match(/session=([^;]+)/)?.[1]
+  const session = request?.headers.get('cookie')?.match(/(?:^|; ?)session=([^;]+)/)?.[1]
   return { user: session ? await fetchUser(session) : null }
 }
 ```

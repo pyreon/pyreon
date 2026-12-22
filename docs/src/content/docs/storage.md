@@ -212,6 +212,12 @@ locale.remove() // deletes the cookie, resets to 'en'
 | `secure`   | `boolean`                     | `false` | Send only over HTTPS.                                        |
 | `sameSite` | `'strict' \| 'lax' \| 'none'` | `'lax'` | SameSite policy (emitted lowercased).                        |
 
+#### Which cookie a key reads
+
+`useCookie(key)` reads the cookie whose name is `key`, exactly as the browser has it: the letter case counts, and only spaces and tabs around a name are ignored. A key with characters a cookie name cannot hold (a space, `;`, `=`, non-ASCII) is stored percent-encoded and read back under the same key. A start like `__Host-` or `__Secure-` counts only when the cookie was written with it, unencoded.
+
+If several cookies have the name (set for different paths or domains), the first one is used. Browsers send the one with the longest path first.
+
 :::warning[`maxAge` is in SECONDS, not milliseconds]
 This matches the HTTP cookie spec. `maxAge: 86400` is **one day**, not one minute. A common bug is passing `Date.now()`-style millisecond values, which yield absurd expiry far in the future.
 :::

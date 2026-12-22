@@ -12,6 +12,7 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
+import { cookieNameCases } from '@pyreon/test-utils/cookie-names'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { scaffold } from '../scaffold'
 import type { ProjectConfig } from '../templates'
@@ -163,6 +164,14 @@ describe('dashboard template: generated auth', () => {
       body: 'email=demo%40example.com&password=demo1234',
     })
     expect((await api.signin({ request: form })).status).toBe(415)
+  })
+
+  it.each(cookieNameCases('sid'))('reads its session cookie by its exact name: $title', async ({ header, expected }) => {
+    const { readSessionId } = (await import(/* @vite-ignore */ join(dir, 'src/lib/session-cookie.ts'))) as {
+      readSessionId: (request: Request) => string | undefined
+    }
+
+    expect(readSessionId(new Request('https://app.test/', { headers: { cookie: header } }))).toBe(expected)
   })
 
   it('never imports the server-side auth module into a page, nor touches document.cookie', () => {

@@ -1660,7 +1660,7 @@ The `signal` is crucial for cancellation: if the user navigates away before the 
 ```ts
 loader: ({ request }) => {
   const cookie = request?.headers.get('cookie') ?? ''
-  const sid = cookie.match(/sid=([^;]+)/)?.[1]
+  const sid = cookie.match(/(?:^|; ?)sid=([^;]+)/)?.[1]
   if (!sid) throw redirect('/login')
   return loadSession(sid)
 }

@@ -43,6 +43,7 @@ import { matchLocale } from './i18n-locale-guards'
 import type { I18nRoutingConfig } from './i18n-routing'
 import { detectLocaleFromHeader } from './i18n-routing'
 import { _markLocaleNegotiated, LOCALE_VARY } from './page-cache-control'
+import { cookiePairs } from './utils/cookie-pairs'
 
 export { LOCALE_VARY } from './page-cache-control'
 
@@ -107,20 +108,16 @@ export function createLocaleMiddleware(i18n: I18nRoutingConfig | undefined, pref
 /**
  * Cookie header → name/value record. Null-prototype: cookie NAMES are
  * client-controlled, so `__proto__` / `constructor` must be plain own
- * properties. Splits on the FIRST `=` (base64 values end in `=`); an
- * undecodable value is skipped rather than failing the request.
+ * properties. Splits on the FIRST `=` (base64 values end in `=`); an empty or
+ * undecodable value is skipped rather than failing the request. The first
+ * cookie of a name wins, as in every other reader of a `Cookie` header.
  */
 export function parseCookies(header: string | null | undefined): Record<string, string> {
   const result: Record<string, string> = Object.create(null)
-  if (!header) return result
-  for (const pair of header.split(';')) {
-    const trimmed = pair.trim()
-    const idx = trimmed.indexOf('=')
-    if (idx <= 0) continue
-    const value = trimmed.slice(idx + 1)
-    if (!value) continue
+  for (const [name, value] of cookiePairs(header)) {
+    if (!name || !value || name in result) continue
     try {
-      result[trimmed.slice(0, idx)] = decodeURIComponent(value)
+      result[name] = decodeURIComponent(value)
     } catch {
       // A malformed escape (`%E0%A4%A`) is not a preference.
     }
