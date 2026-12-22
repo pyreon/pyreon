@@ -1,4 +1,5 @@
 import { locale as ambientLocale, timeZone as ambientZone, useNow } from '@pyreon/ambient'
+import { useLocaleSource } from '@pyreon/core'
 import { computed, signal } from '@pyreon/reactivity'
 import type { Computed, Signal } from '@pyreon/reactivity'
 import { eachDay, toPlainDate, weekendOf, weekStartOf } from '@pyreon/time/core'
@@ -69,8 +70,11 @@ function warnAllDay(locale: string, warned: Set<string>): void {
 }
 
 export function createState<Meta>(options: CalendarOptions<Meta>): CalState<Meta> {
-  const zone = options.timeZone ?? ambientZone
-  const locale = options.locale ?? ambientLocale
+  // The locale source is captured here, at setup, like any context: a computed of this calendar re-evaluated from an event
+  // handler (outside every component scope) still reads the source the calendar was created under.
+  const source = useLocaleSource()
+  const zone = options.timeZone ?? source?.timeZone ?? ambientZone
+  const locale = options.locale ?? source?.locale ?? ambientLocale
   const minute = useNow({ every: 'minute' })
   const now = options.now ?? minute
   const today = computed(() => toPlainDate(now(), zone()))
