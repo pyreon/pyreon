@@ -139,7 +139,7 @@ describe('ISR (stream) does not store a page whose fallback showed after its hea
     expect(await second.text()).toContain('late ok')
   })
 
-  it('a component that fails after its boundary released a flush batch leaves a hole: answered, not stored', async () => {
+  it('a component that fails after its boundary released a flush batch: the error page is swapped in, answered, not stored', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     let fail = true
     const Late: ComponentFn = () => {
@@ -154,7 +154,7 @@ describe('ISR (stream) does not store a page whose fallback showed after its hea
     })
     const first = await handler(get())
     expect(first.status).toBe(200)
-    expect(await first.text()).toContain('<!--pyreon-error-->')
+    expect(await first.text()).toContain(',document.currentScript)</script>')
     fail = false
     const second = await handler(get())
     expect(second.headers.get('x-isr-cache')).not.toBe('HIT')

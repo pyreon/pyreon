@@ -1,5 +1,27 @@
 # @pyreon/reactivity
 
+## 0.59.0
+
+### Minor Changes
+
+- [#5230](https://github.com/pyreon/pyreon/pull/5230) [`2b1c211`](https://github.com/pyreon/pyreon/commit/2b1c211ea861d2b604481f5c98141753d4f9c487) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Teardowns and error handlers no longer attach to the run that happens to be active, and a binding whose first run fails no longer stays subscribed:
+
+  - **Behaviour change in hydration.** If a compiled text or attribute binding throws while hydrating and no `ErrorBoundary` catches it, the server's HTML now stays as it is. Before, the failed binding stayed subscribed and overwrote that HTML when the data arrived later, and it stayed subscribed after unmount. The `h()` path already behaved this way. The same applies to any `renderEffect`, `_renderBind` or `_bind` whose first run throws: it is unsubscribed. `effect()` is unchanged: it reports its own error and stays live.
+  - **Unmounting or stopping inside an effect no longer subscribes that effect.** When an effect disposes a root, stops an effect scope or disposes another effect, the cleanups that run (`onUnmount`, `onMount` cleanups, refs receiving `null`, `onScopeDispose`, `onCleanup`, a scope's disposers) no longer make the signals they read dependencies of that effect. Before, a later change to such a signal re-ran the effect for no reason.
+  - **The error handler runs on its own.** Signals it reads no longer become dependencies of the failing effect or of whoever read the failing computed. If the handler throws and your code catches it inside an effect or computed, that run keeps tracking. An `onCleanup` called inside an error handler is dropped. Effects created in a handler or in a teardown callback are not disposed with the run that was active; create them inside a scope you stop.
+  - **Reading a computed's `_v` is untracked**, as documented: refreshing a stale computed through `_v` inside an effect no longer subscribes the effect to it.
+
+  A throw in a flush still ends that flush, as before.
+
+### Patch Changes
+
+- [#5204](https://github.com/pyreon/pyreon/pull/5204) [`9caa5fb`](https://github.com/pyreon/pyreon/commit/9caa5fb482811a84d211d105fef28aa99c8f8afa) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `watch()` runs its callback untracked, as documented. Signals read inside the callback no longer subscribe the watcher, so changing one of them no longer calls the callback again with an unchanged source. Only `source` is tracked. This also applies to `useUpdateEffect` from `@pyreon/hooks`, which is built on `watch`.
+
+  Effects created in the callback and `onCleanup` calls made there still belong to that run: they are disposed before the next change and when the watcher stops. If the callback throws, the next call now receives the value from the failed call as its previous value.
+
+- Updated dependencies [[`9e86e60`](https://github.com/pyreon/pyreon/commit/9e86e60c23cc3c87457a2179b3c9ddd0a4a13beb), [`f95cfd4`](https://github.com/pyreon/pyreon/commit/f95cfd47dc190b545ece2d929fd7849ac590b13d), [`664d884`](https://github.com/pyreon/pyreon/commit/664d8848fd716f1f544df4fffe9de4e2a64e03be), [`6878e9c`](https://github.com/pyreon/pyreon/commit/6878e9c9239a1d334e11ff5e0bc2577952121be0)]:
+  - @pyreon/native-compiler@0.59.0
+
 ## 0.58.0
 
 ### Patch Changes

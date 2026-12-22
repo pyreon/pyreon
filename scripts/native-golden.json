@@ -2792,8 +2792,8 @@
       "warnings": 0
     },
     "golden-fixture:flow-46.tsx|swift": {
-      "sha": "227f2d49edd5ea15fe70b04cadf95591faeda2b24e31f742454b3bde57a9057c",
-      "bytes": 162415,
+      "sha": "6d750d9dbd15c72476a9f455cb15a3a436d79d24486e7d3309e7dfac65eac7b2",
+      "bytes": 162417,
       "warnings": 3
     },
     "golden-fixture:flow-46.tsx|kotlin": {
@@ -3252,8 +3252,8 @@
       "warnings": 1
     },
     "golden-fixture:http-01.tsx|swift": {
-      "sha": "5f5863b293af5d2f6fa893fd0d8976af803d9a775be0dec129f4bf4301cc7ae5",
-      "bytes": 13612,
+      "sha": "77dc69e209f129cde8d52973242339e66013e45983d6bfd0b9549c2a2998d911",
+      "bytes": 13614,
       "warnings": 1
     },
     "golden-fixture:http-01.tsx|kotlin": {
@@ -7502,8 +7502,8 @@
       "warnings": 0
     },
     "example:native-finance/FinanceApp.tsx|swift": {
-      "sha": "1ce7fbc126c5d8825c0e5307d0140659118bc460045f42b3863a69177f01c7fb",
-      "bytes": 8346,
+      "sha": "3e84b86c2b0f311eafa8ff05d4d8da18a79506edcfa37faa59a60cbad43269f4",
+      "bytes": 8348,
       "warnings": 1
     },
     "example:native-finance/FinanceApp.tsx|kotlin": {
@@ -7692,8 +7692,8 @@
       "warnings": 0
     },
     "example:native-tasks/TasksApp.tsx|swift": {
-      "sha": "7779b395fddd1c06aa4e24dceb79c53d53ee6b83f2bc72ad521859717d7d711f",
-      "bytes": 192744,
+      "sha": "2e83d2f8764c0f0d3296e2e127f7ba4c8987d737809f6f5b37cc06dcb1a649dd",
+      "bytes": 192746,
       "warnings": 3
     },
     "example:native-tasks/TasksApp.tsx|kotlin": {
