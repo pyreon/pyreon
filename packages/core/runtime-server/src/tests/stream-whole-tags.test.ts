@@ -9,18 +9,10 @@
  * microtasks, which is while the elements beside it are written. The number of
  * awaits decides where, so every distance from 1 to 40 is rendered.
  */
-import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { transformJSX_JS } from '@pyreon/compiler'
-import * as core from '@pyreon/core'
 import { type ComponentFn, h, type VNode } from '@pyreon/core'
-import * as reactivity from '@pyreon/reactivity'
-import { transformSync } from 'esbuild'
-import { type DefaultTreeAdapterTypes, parseFragment } from 'parse5'
-import * as server from '../index'
-import { _ssr, _ssrAttr, _ssrAttrGen, _ssrDeferred, _ssrNode, renderToStream, renderToString } from '../index'
+import { _ssr, _ssrAttr, _ssrAttrGen, _ssrDeferred, _ssrNode, renderToString } from '../index'
 import { _setStreamFlushBytes } from '../internal'
+import { backends, chunks, dataAfter, elementsOf, endsBetweenTags, pageOf, read } from './stream-page'
 
 const elements = Array.from(
   { length: 6 },
@@ -36,70 +28,6 @@ export const Page = (props) => (
   </main>
 )`
 
-type Compile = (code: string, filename: string) => string
-
-const backends: [string, Compile][] = [
-  ['JS', (code, filename) => transformJSX_JS(code, filename, { ssr: true, ssrTemplate: true }).code],
-]
-
-try {
-  // The in-tree addon, skipped when it is not built (as in `native-equivalence.test.ts`).
-  const here = dirname(fileURLToPath(import.meta.url))
-  const addon = join(here, '..', '..', '..', 'compiler', 'native', 'pyreon-compiler.node')
-  const { transformJsx } = createRequire(import.meta.url)(addon) as {
-    transformJsx: (...args: unknown[]) => { code: string }
-  }
-  // ssr, no known signals, no lens, no collapse, ssrTemplate
-  backends.push(['Rust', (code, filename) => transformJsx(code, filename, true, null, false, null, true).code])
-} catch {
-  // Not built.
-}
-
-/** `source` as the compiler emits it for a server, evaluated. */
-function compiledPage(compile: Compile): ComponentFn<Record<string, unknown>> {
-  const code = compile(source, 'page.tsx')
-  expect(code).toMatch(/\b_ssr\(/)
-  const js = transformSync(code, { loader: 'jsx', jsxFactory: 'h', format: 'cjs' }).code
-  const modules: Record<string, unknown> = {
-    '@pyreon/core': core,
-    '@pyreon/reactivity': reactivity,
-    '@pyreon/runtime-server': server,
-  }
-  const module = { exports: {} as { Page: ComponentFn<Record<string, unknown>> } }
-  new Function('require', 'module', 'exports', 'h', js)((id: string) => modules[id], module, module.exports, h)
-
-  return module.exports.Page
-}
-
-async function chunks(node: VNode): Promise<string[]> {
-  const reader = renderToStream(node).getReader()
-  const out: string[] = []
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) return out
-    out.push(value)
-  }
-}
-
-const read = async (node: VNode): Promise<string> => (await chunks(node)).join('')
-
-type Element = DefaultTreeAdapterTypes.Element
-
-/** Every element a browser finds in `html`, in document order. */
-function elementsOf(html: string): Element[] {
-  const found: Element[] = []
-  const walk = (node: DefaultTreeAdapterTypes.ParentNode): void => {
-    for (const child of node.childNodes) {
-      if (!('tagName' in child)) continue
-      found.push(child)
-      walk(child)
-    }
-  }
-  walk(parseFragment(html))
-
-  return found
-}
-
 const articles = (html: string): string[][] =>
   elementsOf(html)
     .filter((el) => el.tagName === 'article')
@@ -109,30 +37,12 @@ const articles = (html: string): string[][] =>
 const withoutSwap = (html: string): string =>
   html.replace(/<template id="pyreon-t-0">.*?<\/template><script[^>]*>__NS\([^)]*\)<\/script>/s, '')
 
-/** Whether every chunk ends where a tag that follows it is an element of the page. */
-function endsBetweenTags(parts: string[]): void {
-  let html = ''
-  for (const part of parts) {
-    html += part
-    expect(elementsOf(`${html}<hr>`).at(-1)?.tagName, `…${html.slice(-60)}`).toBe('hr')
-  }
-}
-
-const cached = Promise.resolve('data')
-
-const dataAfter = (awaits: number): ComponentFn =>
-  (async () => {
-    for (let i = 0; i < awaits; i++) await cached
-
-    return h('b', null, 'data')
-  }) as unknown as ComponentFn
-
 afterEach(() => {
   _setStreamFlushBytes(4096)
 })
 
 describe.each(backends)('a compiled page (%s backend)', (_name, compile) => {
-  const Page = compiledPage(compile)
+  const Page = pageOf(source, compile)
   const Mark: ComponentFn = () => h('i', null, 'mark')
   const page = (awaits: number) =>
     h(Page, { Data: dataAfter(awaits), Mark, id: 'a', title: 'T', lang: 'en', dir: 'ltr' })

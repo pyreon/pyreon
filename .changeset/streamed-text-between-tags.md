@@ -2,4 +2,4 @@
 '@pyreon/runtime-server': patch
 ---
 
-A streamed page hands over an opening tag, and a `<title>`, `<textarea>`, `<script>` or `<style>` with its text, in one piece. A streamed Suspense boundary no longer lands inside an opening tag, and a `redirect()` in a component takes effect also when it follows a full 4 KB batch.
+While a page streams, a late Suspense boundary, its styles and a component's `redirect()` are written only between elements: never inside a tag, an element that holds text (such as `<title>`, `<textarea>`, `<script>` or `<style>`), or an `<svg>`, `<math>`, `<select>`, `<colgroup>` or `<template>`. Such an element goes out in one piece, as soon as everything in it is ready.

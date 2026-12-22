@@ -295,7 +295,11 @@ const noop = (): void => {}
 
 /** Ordered output of an `_ssr(...)` call that contains a `StreamHole`. */
 class StreamParts {
-  constructor(readonly parts: readonly unknown[]) {}
+  /** `whole`: the parts are one element of `WHOLE_ELEMENTS`. */
+  constructor(
+    readonly parts: readonly unknown[],
+    readonly whole = false,
+  ) {}
 
   /**
    * See `decorateRootTag`. The root's opening tag is in the leading STRING
@@ -303,11 +307,13 @@ class StreamParts {
    * hole cannot sit inside a tag, so the join below always reaches the `>`.
    */
   withRootAttrs(extra: Record<string, unknown>): StreamParts {
-    let head = this.parts[0] as string
+    const [root, ...rest] = this.parts
+    if (root instanceof StreamParts) return new StreamParts([root.withRootAttrs(extra), ...rest])
+    let head = root as string
     let i = 1
     while (!head.includes('>')) head += this.parts[i++] as string
 
-    return new StreamParts([decorateRootTag(head, extra), ...this.parts.slice(i)])
+    return new StreamParts([decorateRootTag(head, extra), ...this.parts.slice(i)], this.whole)
   }
 }
 
@@ -1717,7 +1723,9 @@ async function streamVNode(vnode: VNode, enqueue: (s: string) => void): Promise<
     return
   }
 
-  await streamElementNode(vnode, enqueue)
+  await (isWhole(vnode.type as string)
+    ? inOneString(enqueue, (write) => streamElementNode(vnode, write))
+    : streamElementNode(vnode, enqueue))
 }
 
 /**
@@ -1827,11 +1835,40 @@ async function streamComponentNode(vnode: VNode, enqueue: (s: string) => void): 
   return single
 }
 
-// The parser reads the content of these as text, so nothing else can be written
-// in there: they go out as one string, tags included (see `streamPart`).
-const TEXT_ELEMENTS = new Set(
-  ['iframe', 'noembed', 'noframes', 'noscript', 'plaintext', 'script', 'style', 'textarea', 'title', 'xmp'],
-)
+/**
+ * The elements that go out as one string, tags included. Whatever the shell does not
+ * place itself (a late boundary with its styles, a redirect) has to be read as elements
+ * of the page. In these it is not: their content is text, or SVG or MathML, the parser
+ * drops some tags or ends the element (`<select>`, `<colgroup>`), or the content is no
+ * part of the document (`<template>`). HTML has a closed list of such elements, and
+ * `stream-whole-elements.test.ts` compares this one with a parser.
+ */
+const WHOLE_ELEMENTS = [
+  'colgroup', 'iframe', 'math', 'noembed', 'noframes', 'noscript', 'plaintext', 'script', 'select', 'style', 'svg',
+  'template', 'textarea', 'title', 'xmp',
+]
+const _wholeElements = new Set(WHOLE_ELEMENTS)
+const isWhole = (tag: string): boolean => _wholeElements.has(tag.toLowerCase())
+
+/** Render into one string, and write it when it is complete, or when the render threw. */
+async function inOneString(
+  enqueue: (s: string) => void,
+  render: (write: (s: string) => void) => Promise<void>,
+): Promise<void> {
+  let html = ''
+  // A `<Suspense>` in there has its target in the document only then.
+  const frame = openBufferFrame(_bufferFrameAls.getStore())
+  try {
+    await _bufferFrameAls.run(frame, () =>
+      render((s) => {
+        html += s
+      }),
+    )
+  } finally {
+    if (html !== '') enqueue(html)
+    frame.release()
+  }
+}
 
 async function streamElementNode(vnode: VNode, enqueue: (s: string) => void): Promise<void> {
   const tag = vnode.type as string
@@ -1849,21 +1886,14 @@ async function streamElementNode(vnode: VNode, enqueue: (s: string) => void): Pr
     enqueue(`${open} />`)
     return
   }
-  let text = ''
-  const write = TEXT_ELEMENTS.has(tag)
-    ? (s: string): void => {
-        text += s
-      }
-    : enqueue
-  write(`${open}>`)
+  enqueue(`${open}>`)
   try {
-    await streamElementContent(tag, props, vnode.children, write)
+    await streamElementContent(tag, props, vnode.children, enqueue)
   } finally {
     // Closed on a throw too, so what it leaves behind is balanced markup (a
     // released boundary's range, the shell around a component left out). Where
     // nothing went out it is thrown away anyway.
-    write(`</${tag}>`)
-    if (text !== '') enqueue(text)
+    enqueue(`</${tag}>`)
   }
   // Back in HTML content after an `<svg>`/`<math>` root: late swaps written
   // inside it can run now.
@@ -2026,6 +2056,7 @@ async function streamPart(p: unknown, enqueue: (s: string) => void): Promise<voi
     return
   }
   if (p instanceof StreamParts) {
+    if (p.whole) return inOneString(enqueue, (write) => streamPart(new StreamParts(p.parts), write))
     let i = 0
     let text = ''
     try {
@@ -3372,6 +3403,64 @@ function holeToString(h: unknown): string {
   return String(h)
 }
 
+const WHOLE_TAG = new RegExp(`<(/?)(${WHOLE_ELEMENTS.join('|')})(?![\\w-])`, 'gi')
+
+/**
+ * Interleave statics and holes as-is: `streamPart` resolves each hole exactly as
+ * `_ssrConcat` would, streaming `StreamHole`s in place. An element of
+ * `WHOLE_ELEMENTS` that has a hole becomes a list of its own. Only the statics
+ * are read for that: they hold every tag of the template, with `<` escaped in
+ * text and attributes, and a hole is balanced on its own.
+ */
+function streamPartsOf(statics: readonly string[], holes: readonly unknown[]): StreamParts {
+  const template: unknown[] = []
+  let parts = template
+  // The outermost such element that is open, and how many of that name are.
+  let open = ''
+  let depth = 0
+  for (let i = 0; i <= holes.length; i++) {
+    const html = statics[i] ?? ''
+    let from = 0
+    let start = 0
+    let m: RegExpExecArray | null
+    while ((m = WHOLE_TAG.exec(html)) !== null) {
+      const close = m[1] !== ''
+      const tag = m[2]!.toLowerCase()
+      if (open === '' && !close) {
+        open = tag
+        start = m.index
+      }
+      if (tag !== open) continue
+      depth += close ? -1 : 1
+      if (depth > 0) continue
+      open = ''
+      if (parts === template) continue
+      // The end of one that has a hole.
+      const end = html.indexOf('>', m.index) + 1
+      parts.push(html.slice(from, end))
+      from = end
+      parts = template
+    }
+    if (open !== '' && parts === template) {
+      if (start > from) parts.push(html.slice(from, start))
+      from = start
+      parts = []
+      template.push(new StreamParts(parts, true))
+    }
+    parts.push(html.slice(from))
+    if (i === holes.length) break
+    const hole = holes[i]
+    // An async hole is already running, and is awaited only when the stream
+    // reaches it: a rejection before that (or a part before it that throws,
+    // so it is never reached) must not be an unhandled rejection. Awaiting
+    // it still rejects.
+    if (hole instanceof Promise) hole.catch(noop)
+    parts.push(hole)
+  }
+
+  return new StreamParts(template)
+}
+
 /**
  * Concatenate `statics` interleaved with PRE-STRINGIFIED `holes` into a
  * `RawHtml` fragment (`statics.length === holes.length + 1`). A hole is a plain
@@ -3397,19 +3486,7 @@ export function _ssr(
   // oxlint-disable-next-line prefer-rest-params
   const holes = _collectHoles(arguments.length - 1, a, b, c, d, e, f, rest)
   if (_streamHoleMode && holes.some((x) => x instanceof StreamHole)) {
-    // Interleave statics and holes as-is; `streamParts` resolves each hole
-    // exactly as `_ssrConcat` would, streaming `StreamHole`s in place.
-    const parts: unknown[] = [statics[0] ?? '']
-    for (let i = 0; i < holes.length; i++) {
-      const hole = holes[i]
-      // An async hole is already running, and is awaited only when the stream
-      // reaches it: a rejection before that (or a part before it that throws,
-      // so it is never reached) must not be an unhandled rejection. Awaiting
-      // it still rejects.
-      if (hole instanceof Promise) hole.catch(noop)
-      parts.push(hole, statics[i + 1] ?? '')
-    }
-    return new StreamParts(parts) as unknown as RawHtml
+    return streamPartsOf(statics, holes) as unknown as RawHtml
   }
   const r = _ssrConcat(statics, holes, 0, statics[0] ?? '')
 

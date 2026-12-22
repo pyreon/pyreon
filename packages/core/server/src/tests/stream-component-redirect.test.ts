@@ -196,6 +196,22 @@ describe('createHandler stream mode — a component redirect()', () => {
       expect(sent).toBeGreaterThan(0)
     })
 
+    // The component is in an element that takes no other elements, or not all of them.
+    const inside: [string, string, string][] = [
+      ['colgroup', '<table><colgroup>', '</colgroup></table>'],
+      ...['math', 'noscript', 'select', 'svg', 'template', 'textarea', 'title'].map(
+        (tag) => [tag, `<${tag}>`, `</${tag}>`] as [string, string, string],
+      ),
+    ]
+    test.each(inside)('a component in a <%s>', async (tag, open, close) => {
+      const parts = () => [h(Rest, null), h(later(to('/next')), null)]
+      const ways: (() => VNodeChild)[] = [
+        () => (tag === 'colgroup' ? h('table', null, h(tag, null, ...parts())) : h(tag, null, ...parts())),
+        () => _ssrDeferred(() => _ssr([open, '', close], ...parts().map((part) => _ssrNode(part))) as never) as unknown as VNodeChild,
+      ]
+      for (const content of ways) expect(redirectsIn(await answer(content))).toEqual(leaves)
+    })
+
     // The closing marker of a list names the key of every row, in one comment.
     // The rows move the end of the batch over it.
     test.each([
