@@ -244,7 +244,8 @@ function compile(re: RegExp): Compiled {
   }
 
   function quantified(body: Emit): Emit {
-    const quantifier = /^(?:([*+?])|\{(\d+)(,?)(\d*)\})(\??)/.exec(source.slice(at))
+    // The digits of `high` need the comma in front of them, so each digit is read once.
+    const quantifier = /^(?:([*+?])|\{(\d+)(?:(,)(\d*))?\})(\??)/.exec(source.slice(at))
 
     if (quantifier === null) return body
 

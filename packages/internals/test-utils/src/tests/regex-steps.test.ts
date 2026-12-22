@@ -9,7 +9,7 @@ const PATTERNS = [
   /a{2}b{1,2}c{2,}/,
   /a+?b*?c??/,
   /(a*)*b/,
-  /(?:a|b*){1,3}$/,
+  /(?:a|b+){1,3}$/,
   /^(?!ab)(?=.b)../,
   /\ba.\B/,
   /[^a\]\\-]\x20\u0062/,
@@ -91,6 +91,8 @@ describe('superLinearInput', () => {
   })
 
   it('accepts linear patterns', () => {
+    // The quantifier pattern of the matcher itself.
+    expect(find(/^(?:([*+?])|\{(\d+)(?:(,)(\d*))?\})(\??)/, '{10,20}?', '{1}')).toBeNull()
     expect(find(/^[\s,]+y$/, ', y')).toBeNull()
     expect(find(/^(?:[a-z]{4})*(?:[a-z]{2}==)?$/, 'abcdab==')).toBeNull()
     expect(find(/[^a-z]/g, 'a1')).toBeNull()
