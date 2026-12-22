@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { chunkedHandler, openUploads } from './reference-chunked'
 
 const MB = 1024 * 1024
+
 const call = (user: string | undefined, method: string, path: string, body?: BodyInit, headers: Record<string, string> = {}): Promise<Response> =>
   chunkedHandler(new Request(`http://up.test/api/uploads${path}`, { method, headers, ...(body === undefined ? {} : { body }), ...(body instanceof ReadableStream ? { duplex: 'half' } : {}) } as RequestInit), async () => user)
 
