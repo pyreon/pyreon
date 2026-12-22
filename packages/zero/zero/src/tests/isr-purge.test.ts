@@ -597,12 +597,16 @@ describe('a custom store without `delete`', () => {
 describe('the revalidation timeout', () => {
   beforeEach(() => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
+    // Only the timeout's own timer: a render that is meant to finish in time
+    // must not run into it on a busy machine. `settle` needs `setImmediate`.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   })
 
   it('covers the response body, and a body that ends later is not stored', async () => {
     const page = await staleWithRevalidation({ revalidateTimeoutMs: 20 })
     page.renders[1]?.head()
-    await new Promise((resolve) => setTimeout(resolve, 40))
+    vi.advanceTimersByTime(40)
+    await settle()
 
     // The key is free again: the next stale hit starts another render.
     page.state.version = 1
@@ -618,7 +622,9 @@ describe('the revalidation timeout', () => {
   it('a first render that outlives it does not replace a later page', async () => {
     const page = site({ revalidateTimeoutMs: 20 })
     const slow = page.visit()
-    await new Promise((resolve) => setTimeout(resolve, 40))
+    await settle()
+    vi.advanceTimersByTime(40)
+    await settle()
 
     page.state.version = 1
     const later = page.visit()
@@ -639,7 +645,8 @@ describe('the revalidation timeout', () => {
     await page.finish(2)
     expect(await next).toBe('v1 MISS')
 
-    await new Promise((resolve) => setTimeout(resolve, 80))
+    vi.advanceTimersByTime(80)
+    await settle()
     expect(await page.visit()).toBe('v1 HIT')
   })
 })
