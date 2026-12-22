@@ -9,7 +9,7 @@ description: Interactive scaffolder for Pyreon Zero projects — four templates 
 
 ## Installation
 
-You don't install it — you invoke it through your package manager's `create` command. It ships under two bin aliases (`create-pyreon-app` is canonical, `create-zero` is the back-compat alias) but both run the same scaffolder.
+You don't install it — you invoke it through your package manager's `create` command. Use the scoped name, as below: the package is `@pyreon/create-zero`.
 
 :::code-group
 

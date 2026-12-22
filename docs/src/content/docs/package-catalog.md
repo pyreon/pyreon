@@ -119,8 +119,8 @@ Explore the [live examples](/docs/examples) and the [UI component workbench](/at
 
 | Package | Description |
 | --- | --- |
-| [@pyreon/create-multiplatform](/docs/create-multiplatform) | Scaffold a multiplatform Pyreon app — one src/App.tsx → web + iOS (SwiftUI) + Android (Compose). Invoke as `create-multiplatform`. |
-| [@pyreon/create-zero](/docs/create-zero) | Create a new Pyreon project — invoke as `create-pyreon-app` (canonical) or `create-zero` (alias) |
+| [@pyreon/create-multiplatform](/docs/create-multiplatform) | Scaffold a multiplatform Pyreon app — one src/App.tsx → web + iOS (SwiftUI) + Android (Compose). Run `bun create @pyreon/multiplatform`. |
+| [@pyreon/create-zero](/docs/create-zero) | Create a new Pyreon project: `bun create @pyreon/zero` |
 | [@pyreon/meta](/docs/meta) | Pyreon Meta — barrel package re-exporting the full Pyreon fundamentals ecosystem |
 | [@pyreon/zero](/docs/zero) | Pyreon Zero — zero-config full-stack framework powered by Pyreon and Vite |
 | [@pyreon/zero-cli](/docs/zero-cli) | CLI for Pyreon Zero — dev, build, preview |

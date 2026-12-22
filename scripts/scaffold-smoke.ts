@@ -156,7 +156,7 @@ function assertPackageDep(projectDir: string, depName: string): void {
 
 const MATRIX: Cell[] = [
   // app + vercel — the canonical default scaffold. Catches breakage in the
-  // hot path (most users will land here on `bunx create-pyreon-app my-app`).
+  // hot path (most users will land here on `bun create @pyreon/zero my-app`).
   // ALSO exercises `bun run preview` against the built SSR output —
   // guards against the dist/client outDir regression in `zero preview`.
   {

@@ -8,9 +8,9 @@ import type { Invoice, User } from './models'
  * The functions (`listUsers`, `listInvoices`, `invoiceById`) are the contract
  * the loaders consume. Each takes the visitor's request, because a real backend
  * decides from it which rows the visitor may see; this stub shows the same demo
- * rows to every signed-in visitor. Run
- * `create-pyreon-app --integrations supabase` to overwrite this file with a
- * Supabase-backed implementation that returns the same row shapes: the loaders
+ * rows to every signed-in visitor. Scaffold with
+ * `bun create @pyreon/zero --template dashboard --integrations supabase` to get
+ * a Supabase-backed implementation that returns the same row shapes: the loaders
  * and pages don't need to change.
  */
 
