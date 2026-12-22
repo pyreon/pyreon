@@ -1259,17 +1259,16 @@ function manifestRevalidate(literal: string | undefined): number | false | null 
  *
  * For each FileRoute with a `revalidateLiteral` (captured at scan time
  * via `detectRouteExports`), parse the literal as JSON (numbers and
- * `false` are valid JSON tokens), build a regex from the route's
- * urlPath pattern, and match against `writtenPaths`. Each matching
- * concrete path goes into the manifest under the route's revalidate
- * value.
+ * `false` are valid JSON tokens) and match the route's urlPath pattern
+ * against `writtenPaths`. Each matching concrete path goes into the
+ * manifest under the route's revalidate value.
  *
  * Returns `{}` when no routes have a revalidate literal — the caller
  * checks `Object.keys(...).length > 0` before writing the manifest.
  *
- * Static routes match exactly (urlPath === concretePath). Dynamic
- * routes (`/posts/:id`) compile to `^\/posts\/[^/]+$`. Catch-alls
- * (`/blog/:slug*`) compile to `^\/blog\/.*$`. Layout / error / loading
+ * A static route owns its exact path, whatever else matches it. Dynamic
+ * routes (`/posts/:id`) match one non-empty segment per param, catch-alls
+ * (`/blog/:slug*`) everything below `/blog/`. Layout / error / loading
  * / not-found routes are skipped — they don't appear in writtenPaths
  * anyway, but the explicit guard keeps the helper stand-alone-testable.
  *
@@ -1297,17 +1296,19 @@ export function buildRevalidateManifest(
   // wrong because the static route is structurally more specific and
   // should claim the path.
   //
-  // The fix inverts the loop: iterate writtenPaths outer, find ALL
-  // matching candidate routes, sort by specificity (more-static-segments
-  // wins, then more-total-segments wins), take the top one. Only the
-  // most-specific route's revalidateLiteral lands in the manifest.
+  // The fix inverts the loop: iterate writtenPaths outer. A static route
+  // for exactly that path claims it (counting segments cannot decide it for
+  // `/`, which has none). Otherwise find ALL matching dynamic routes, sort by
+  // specificity (more-static-segments wins, then more-total-segments wins),
+  // take the top one. Only the most-specific route's revalidateLiteral lands
+  // in the manifest.
   // Routes with no revalidate literal still WIN if they're the most
   // specific — that's the correct semantic: a static `/blog/special`
   // with NO revalidate export should keep `/blog/special` OUT of the
   // revalidate manifest entirely (the catch-all's revalidate doesn't
   // claim a path the catch-all doesn't actually own at runtime).
 
-  // Pre-compile each route's matcher + specificity once.
+  // Pre-compile each dynamic route's matcher + specificity once.
   interface Candidate {
     matcher: (concrete: string) => boolean
     revalidate: number | false | null
@@ -1315,11 +1316,16 @@ export function buildRevalidateManifest(
     totalSegments: number
   }
   const candidates: Candidate[] = []
+  const staticRoutes = new Map<string, number | false | null>()
   for (const route of fileRoutes) {
     if (route.isLayout || route.isError || route.isLoading || route.isNotFound) continue
     const revalidate = manifestRevalidate(route.exports?.revalidateLiteral)
     const segs = pathSegmentsOf(route.urlPath)
-    const staticSegs = segs.filter((s) => !s.includes(':') && !s.includes('*')).length
+    const staticSegs = segs.filter((s) => !isParamSegment(s)).length
+    if (staticSegs === segs.length) {
+      if (!staticRoutes.has(route.urlPath)) staticRoutes.set(route.urlPath, revalidate)
+      continue
+    }
     candidates.push({
       matcher: compileUrlPatternMatcher(route.urlPath),
       revalidate,
@@ -1329,6 +1335,11 @@ export function buildRevalidateManifest(
   }
 
   for (const concretePath of writtenPaths) {
+    const own = staticRoutes.get(concretePath)
+    if (own !== undefined) {
+      if (own !== null) manifest[concretePath] = own
+      continue
+    }
     let best: Candidate | null = null
     for (const c of candidates) {
       if (!c.matcher(concretePath)) continue
@@ -1356,26 +1367,29 @@ function pathSegmentsOf(urlPath: string): string[] {
   return urlPath.split('/').filter((s) => s.length > 0)
 }
 
+/** In a compiled pattern: any number of further segments. No segment holds a slash. */
+const MORE_SEGMENTS = '/'
+
+const isParamSegment = (segment: string): boolean => segment.startsWith(':')
+
 /**
- * Compile a route's urlPath pattern (`/posts/:id`, `/blog/:slug*`,
- * `/about`) into a predicate that returns `true` for any concrete
- * path that matches. Static patterns return a `===` comparator; the
- * others go segment by segment through `matchWildcards`.
+ * Compile a dynamic route's urlPath pattern (`/posts/:id`, `/blog/:slug*`)
+ * into a predicate that returns `true` for any concrete path that matches.
  *
- * Internal helper to `buildRevalidateManifest`. `:param` is a single
- * segment and `:param*` the rest of the path after its slash. Doesn't
- * need to handle every router edge case — the writtenPaths it matches
- * against are already concrete (no params, no wildcards).
+ * Internal helper to `buildRevalidateManifest`. `:param` is one segment that
+ * is not empty (so `/:slug` is not `/`), and `:param*` the rest of the path
+ * after its slash. Doesn't need to handle every router edge case — the
+ * writtenPaths it matches against are already concrete (no params, no
+ * wildcards).
  */
 function compileUrlPatternMatcher(urlPath: string): (concrete: string) => boolean {
-  if (!urlPath.includes(':') && !urlPath.includes('*')) {
-    return (concrete) => concrete === urlPath
-  }
   const pattern = urlPath
     .split('/')
-    .flatMap((segment) => (!segment.startsWith(':') ? [segment] : segment.endsWith('*') ? ['*', '**'] : ['*']))
+    .flatMap((segment) => (isParamSegment(segment) && segment.endsWith('*') ? [segment, MORE_SEGMENTS] : [segment]))
+  const accepts = (wanted: string, segment: string): boolean =>
+    isParamSegment(wanted) ? segment !== '' || wanted.endsWith('*') : wanted === segment
 
-  return (concrete) => matchWildcards(pattern, concrete.split('/'), '**', '*')
+  return (concrete) => matchWildcards(pattern, concrete.split('/'), MORE_SEGMENTS, accepts)
 }
 
 function renderErrorArtifact(entries: { path: string; error: unknown }[]): string {

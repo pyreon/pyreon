@@ -11,11 +11,19 @@ import { getAmbientRequest } from './request-context'
 /** Stands in for "our own origin" where there is none, so two paths still compare equal. */
 const PLACEHOLDER_ORIGIN = 'http://pyreon.invalid'
 
+/**
+ * The origin of `url`, or `null` when it has none. The URL parser calls every
+ * custom scheme's origin `null` (`app://local/api`, `http+unix://socket/v1`);
+ * there the scheme and host name the server, so they stand in for it. Without
+ * a host (`data:`, `file:///`) nothing does, and it matches nothing.
+ */
 function originOf(url: unknown, base?: string): string | null {
+  if (url === undefined) return null
   try {
-    const { origin } = new URL(String(url), base)
+    const { origin, protocol, host } = new URL(String(url), base)
+    if (origin !== 'null') return origin
 
-    return origin === 'null' ? null : origin
+    return host === '' ? null : `${protocol}//${host}`
   } catch {
     return null
   }

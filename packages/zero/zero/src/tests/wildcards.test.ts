@@ -71,7 +71,7 @@ describe('wildcard matching', () => {
         },
       })
       const pattern = `${'*a'.repeat(wildcards)}*z`
-      expect(matchWildcards(pattern, path, '*', '?')).toBe(false)
+      expect(matchWildcards(pattern, path, '*', (wanted, char) => wanted === char)).toBe(false)
       // The bound the module promises.
       expect(count).toBeLessThanOrEqual(pattern.length * length)
 

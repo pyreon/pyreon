@@ -8,7 +8,7 @@ import { createHttp } from '../client'
 import { bearer } from '../middleware'
 import { toHttpResponse } from '../transport'
 import type { HttpRequest } from '../types'
-import { originCases } from './origin-cases'
+import { customSchemeCases, originCases } from './origin-cases'
 
 async function sentRequest(baseUrl: string, path: string): Promise<HttpRequest> {
   let sent: HttpRequest | undefined
@@ -36,6 +36,13 @@ describe('bearer in a page', () => {
       expect(headers.get('authorization')).toBe(sent ? 'Bearer t' : null)
       const origin = url.includes('@') ? new URL(url).origin : target(url)
       expect(origin === target(baseUrl)).toBe(sent)
+    })
+  }
+
+  for (const { baseUrl, path, sent } of customSchemeCases) {
+    it(`custom scheme: ${JSON.stringify(path)} under ${baseUrl} ${sent ? 'carries the token' : 'goes without the token'}`, async () => {
+      const { headers } = await sentRequest(baseUrl, path)
+      expect(headers.get('authorization')).toBe(sent ? 'Bearer t' : null)
     })
   }
 

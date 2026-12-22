@@ -73,7 +73,12 @@ export interface RouteRule {
 export function matchesRouteGlob(glob: string, path: string): boolean {
   // A route-pattern param segment (`:slug`) in `path` is a concrete segment
   // here: only wildcards match it.
-  return matchWildcards(glob.split('/').filter(Boolean), path.split('/').filter(Boolean), '**', '*')
+  return matchWildcards(
+    glob.split('/').filter(Boolean),
+    path.split('/').filter(Boolean),
+    '**',
+    (wanted, segment) => wanted === '*' || wanted === segment,
+  )
 }
 
 /** Specificity sort: exact > more segments > `*` over `**`. Pure. */

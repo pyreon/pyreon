@@ -48,3 +48,25 @@ export function originCases(own: string): OriginCase[] {
     { baseUrl: 'https://api.test', path: `${own}/users`, sent: false },
   ]
 }
+
+/**
+ * Custom schemes: the URL parser reports the origin of each of these as the
+ * text `null`, so the scheme and host decide. Independent of where it runs.
+ */
+export const customSchemeCases: OriginCase[] = [
+  { baseUrl: 'app://local/api', path: 'users', sent: true },
+  { baseUrl: 'app://local/api', path: 'app://local/elsewhere', sent: true },
+  { baseUrl: 'app://local/api', path: '//other.test/users', sent: true },
+  { baseUrl: 'capacitor://localhost/api', path: '/users', sent: true },
+  { baseUrl: 'http+unix://%2Frun%2Fapi.sock/v1', path: 'users', sent: true },
+  { baseUrl: 'app://local/api', path: 'app://other/users', sent: false },
+  { baseUrl: 'app://local/api', path: 'app://local:81/users', sent: false },
+  { baseUrl: 'app://local/api', path: 'app://local@other/users', sent: false },
+  { baseUrl: 'app://local/api', path: 'capacitor://local/users', sent: false },
+  { baseUrl: 'app://local/api', path: 'https://local/users', sent: false },
+  { baseUrl: 'http+unix://%2Frun%2Fapi.sock/v1', path: 'http+unix://%2Frun%2Fother.sock/v1', sent: false },
+  { baseUrl: '/', path: 'app://local/users', sent: false },
+  // Without a host there is nothing to compare: two of them never match.
+  { baseUrl: 'app:///api', path: 'users', sent: false },
+  { baseUrl: 'app:///api', path: 'file:///api/users', sent: false },
+]

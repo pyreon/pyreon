@@ -9,8 +9,9 @@
 
 /**
  * Match `input` against `pattern`, item by item: `many` stands for any number
- * of items (zero included), `one` for exactly one, everything else for itself.
- * Works on the characters of a string and on a list of path segments alike.
+ * of items (zero included), every other pattern item for exactly one, the one
+ * `accepts` says it takes. Works on the characters of a string and on a list
+ * of path segments alike.
  *
  * Only the LAST `many` is ever reconsidered: an earlier one took the shortest
  * run that let the pattern go on, and a longer run could only leave less input
@@ -19,7 +20,12 @@
  *
  * @internal
  */
-export function matchWildcards(pattern: ArrayLike<string>, input: ArrayLike<string>, many: string, one: string): boolean {
+export function matchWildcards(
+  pattern: ArrayLike<string>,
+  input: ArrayLike<string>,
+  many: string,
+  accepts: (wanted: string, item: string) => boolean,
+): boolean {
   let p = 0
   let i = 0
   let resumePattern = -1
@@ -29,7 +35,7 @@ export function matchWildcards(pattern: ArrayLike<string>, input: ArrayLike<stri
     if (wanted === many) {
       resumePattern = ++p
       resumeInput = i
-    } else if (wanted !== undefined && (wanted === one || wanted === input[i])) {
+    } else if (wanted !== undefined && accepts(wanted, input[i] as string)) {
       p++
       i++
     } else if (resumePattern !== -1) {
@@ -51,5 +57,5 @@ export function matchWildcards(pattern: ArrayLike<string>, input: ArrayLike<stri
  * @internal Exported for testing
  */
 export function matchGlob(pattern: string, path: string): boolean {
-  return matchWildcards(pattern, path, '*', '?')
+  return matchWildcards(pattern, path, '*', (wanted, char) => wanted === '?' || wanted === char)
 }

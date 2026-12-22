@@ -231,6 +231,16 @@ const server = createServer(async (req, res) => {
     if (value) headers[key] = Array.isArray(value) ? value.join(", ") : value
   }
 
+  // A body the handler did not read to its end is still arriving. The socket
+  // is paused while nobody reads, so the next request on it would never be
+  // seen: such a connection is not reused. One whose body has arrived in full
+  // is, read or not, and node itself drops a body \`Request\` never got (GET).
+  const hasBody = req.method !== "GET" && req.method !== "HEAD"
+  const sendHead = (status, headers) => {
+    if (hasBody && !req.complete) headers.connection = "close"
+    res.writeHead(status, headers)
+  }
+
   // Client disconnect (closed tab, aborted fetch), tracked BEFORE the handler
   // runs: \`close\` can fire during the render, and a runner that subscribes
   // after awaiting the handler waits for an event that already happened (a
@@ -258,7 +268,6 @@ const server = createServer(async (req, res) => {
 
   // Forward the body. Without it every POST/PUT reached API routes and
   // actions EMPTY, and a handler calling \`req.json()\` threw.
-  const hasBody = req.method !== "GET" && req.method !== "HEAD"
   const request = new Request(url.href, {
     method: req.method,
     headers,
@@ -286,7 +295,7 @@ const server = createServer(async (req, res) => {
       const ownAbort = disconnect.signal.aborted && (err === reason || (err != null && err.cause === reason))
       if (!ownAbort) console.error("[Pyreon] Request failed:", req.method, url.pathname, err)
       if (disconnect.signal.aborted) return
-      if (!res.headersSent) res.writeHead(500, { "content-type": "text/plain" })
+      if (!res.headersSent) sendHead(500, { "content-type": "text/plain" })
       res.end("Internal Server Error")
       return
     }
@@ -300,7 +309,7 @@ const server = createServer(async (req, res) => {
     } catch (err) {
       console.error("[Pyreon] Response body unreadable:", req.method, url.pathname, err)
       if (disconnect.signal.aborted) return
-      res.writeHead(500, { "content-type": "text/plain" })
+      sendHead(500, { "content-type": "text/plain" })
       res.end("Internal Server Error")
       return
     }
@@ -317,7 +326,7 @@ const server = createServer(async (req, res) => {
     response.headers.forEach((v, k) => { if (k !== "set-cookie") responseHeaders[k] = v })
     const cookies = response.headers.getSetCookie()
     if (cookies.length > 0) responseHeaders["set-cookie"] = cookies
-    res.writeHead(response.status, responseHeaders)
+    sendHead(response.status, responseHeaders)
 
     // Pipe the Response body stream directly to res instead of buffering
     // the whole body via response.text(). For mode: 'stream' SSR (Suspense

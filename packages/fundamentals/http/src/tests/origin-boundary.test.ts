@@ -5,13 +5,13 @@
  * where a server runs: with an inbound request in scope, and without one. The
  * browser half is `origin-boundary.browser.test.ts`.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createHttp } from '../client'
 import { bearer, forwardHeaders, refresh } from '../middleware'
 import { runWithRequest } from '../server'
 import { toHttpResponse } from '../transport'
 import type { HttpMiddleware, HttpRequest, Transport } from '../types'
-import { originCases } from './origin-cases'
+import { customSchemeCases, originCases } from './origin-cases'
 import { startTwoOrigins, type TwoOrigins } from './two-origins'
 
 const INBOUND = 'https://app.test'
@@ -51,6 +51,15 @@ describe('bearer keeps the token on the baseUrl origin', () => {
     })
   }
 
+  for (const { baseUrl, path, sent } of customSchemeCases) {
+    it(`custom scheme: ${JSON.stringify(path)} under ${baseUrl} ${sent ? 'carries it' : 'goes without'}`, async () => {
+      const send = () => sentRequest(baseUrl, path, [bearer(() => 't')])
+      for (const request of [await send(), await runWithRequest(inbound, send)]) {
+        expect(request.headers.get('authorization')).toBe(sent ? 'Bearer t' : null)
+      }
+    })
+  }
+
   it('refresh does not add the token to a request bearer left without one', async () => {
     const seen: (string | null)[] = []
     const api = createHttp({
@@ -66,6 +75,44 @@ describe('bearer keeps the token on the baseUrl origin', () => {
     await runWithRequest(inbound, () => api.get('//other.test/users'))
     expect(seen).toEqual([null, null])
   })
+})
+
+describe('bearer in an app served from a custom scheme', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each([
+    ['/users', 'Bearer t'],
+    ['capacitor://localhost/users', 'Bearer t'],
+    ['capacitor://other/users', null],
+    ['//other/users', null],
+    ['https://localhost/users', null],
+  ])('%j under a root base', async (path, authorization) => {
+    vi.stubGlobal('document', { baseURI: 'capacitor://localhost/index.html' })
+    const request = await sentRequest('/', path, [bearer(() => 't')])
+    expect(request.headers.get('authorization')).toBe(authorization)
+  })
+})
+
+it('only URLs that exist are parsed', async () => {
+  const failed: unknown[] = []
+  class CountingURL extends URL {
+    constructor(url: string | URL, base?: string | URL) {
+      try {
+        super(url, base)
+      } catch (error) {
+        failed.push(url)
+        throw error
+      }
+    }
+  }
+  vi.stubGlobal('URL', CountingURL)
+  try {
+    // No inbound request, no document, no location.
+    await sentRequest('/', '/users', [bearer(() => 't')])
+  } finally {
+    vi.unstubAllGlobals()
+  }
+  expect(failed).toEqual([])
 })
 
 describe('forwardHeaders keeps inbound headers on the inbound origin', () => {
