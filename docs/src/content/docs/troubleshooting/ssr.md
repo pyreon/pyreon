@@ -448,6 +448,12 @@ Setting `input.value`/`textarea.value` as a property never creates the content a
 
 ---
 
+### An app's registered policy goes before a browser default.
+
+The `innerHTML` prop asks `setSanitizer`'s function first, then `el.setHTML`, then the built-in allowlist (`applyStaticProp` in `runtime-dom/src/props.ts`), so an app's rules hold in every browser. Feature-detect only between defaults. Lock: `runtime-dom/src/tests/custom-sanitizer.browser.test.ts`.
+
+---
+
 ### Sanitized `innerHTML` prop must not be emitted raw by SSR
 
 `innerHTML` is the sanitized prop (client `applyStaticProp` runs a `DOMParser` allowlist), while `dangerouslySetInnerHTML` is raw by design. The sanitizer cannot run in Node, and a string sanitizer is mXSS-prone on the SVG surface, so the SSR/SSG/stream renderers throw a `[Pyreon]` error naming the remedy (client-only island/SPA route, or `dangerouslySetInnerHTML` with a server-safe sanitizer). Escaping as text is wrong. A client-side security guard needs an SSR twin, because the browser parses the initial HTML before any JS runs; if the guard cannot run on the server, fail loudly. Code: `packages/core/runtime-server/src/index.ts:throwSsrInnerHtmlUnsupported`. Tests: `runtime-server/src/tests/ssr-innerhtml-xss.test.ts`, `runtime-dom/src/tests/ssr-innerhtml-xss-parity.test.ts`.

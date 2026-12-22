@@ -14,6 +14,7 @@
 // an iframe boundary is wanted.
 
 import { h } from '@pyreon/core'
+import { safeAttrText } from '@pyreon/core/internal'
 import type { VNode } from '@pyreon/core'
 import { effect, runUntracked } from '@pyreon/reactivity'
 import { collectPassthroughAttrs } from './passthrough'
@@ -243,7 +244,11 @@ export function WebView(props: WebViewProps): VNode {
           if (frame === null) return
           loaded = false
           if (props.html !== undefined) frame.setAttribute('srcdoc', webViewSrcdoc(props.html))
-          else if (props.src !== undefined) frame.setAttribute('src', props.src)
+          else if (props.src !== undefined) {
+            // Written past the renderer, so it asks the renderer's URL guard.
+            const src = safeAttrText('iframe', 'src', props.src)
+            if (src !== null) frame.setAttribute('src', src)
+          }
         })
       })
     }

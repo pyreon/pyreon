@@ -2747,6 +2747,24 @@ const geometry = () => props.shape
     }),
   },
   {
+    // The dev warning for `outerHTML` / `outerText` as a prop.
+    pattern: /Refused to write "(\w+)": it replaces the element/,
+    diagnose: (m) => ({
+      cause: `\`${m[1]}\` replaces the element itself, not its content, so it is not a prop.`,
+      fix: 'Use `textContent`, the sanitized `innerHTML` prop, or `dangerouslySetInnerHTML`.',
+      fixCode: '<p textContent={text} />',
+    }),
+  },
+  {
+    // zero's `<Script>`: the URL guard refused `src`, reported through `onError`.
+    pattern: /<Script> did not load/,
+    diagnose: () => ({
+      cause: 'The URL guard refused the `src`: a script loads from an http(s) or relative URL, not from a `data:` or `javascript:` one.',
+      fix: 'Point `src` at a real URL, or put inline code into the `children` of `<Script>`.',
+      fixCode: '<Script src="/widget.js" />\n<Script>{`window.dataLayer = []`}</Script>',
+    }),
+  },
+  {
     // Appended at the END on purpose: the catalog is matched in ORDER and a
     // broad `/(\w+) is not defined/` entry already sits above, so the V8
     // spelling of this error can never reach a rule added here. The JSC /

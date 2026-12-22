@@ -176,20 +176,32 @@ function childSrc(n: Node): string {
 }
 
 // ── spec → h() oracle (applies the h()-path wrap rules) ──────────────────────
-// `inTpl`: the CLIENT lowers this element into a `_tpl` (a recursed element
-// reached from the root through element children: every generated element
-// qualifies). Inside one, every non-sole, non-literal child is a `<!>`
-// placeholder, and a FIXED one is bracketed in one range on the server
-// (#4385 D). A conditional's branch elements and `.map` items under such an
-// element are template holes the client PRESERVES and walks, so each is a
-// template root of its own (`clientWalksHole`); under an h() element they are
-// sliced as raw source and never are.
+// `client`: what the CLIENT makes of this element, as the compiler tracks it
+// (`ssrClient`):
+//   'in':   part of a client `_tpl`. Every non-sole, non-literal child is a
+//           `<!>` placeholder, and a FIXED one is bracketed in one range on the
+//           server (#4385 D). A conditional's branch elements and `.map` items
+//           are template holes the client PRESERVES and walks, so each is
+//           'walk' again (`clientWalksHole`).
+//   'walk': walked outside a template. The element is a template root, unless
+//           something in it keeps it on the h() path (`clientTemplates`); then
+//           there are no placeholders and so no ranges, and its element
+//           children are walked in turn.
+//   'raw':  sliced as raw source (a wrapped expression of an h() element, a
+//           `.map` item under one): never a template.
+type Client = 'in' | 'walk' | 'raw'
+
+/** A lowercase handler name keeps the element, and every template around it, on the h() path. */
+function clientTemplates(el: ElNode): boolean {
+  return !el.attrs.some((a) => a.name === 'onclick') && el.children.every((n) => n.k !== 'el' || clientTemplates(n))
+}
+
 function elOracle(
   el: ElNode,
   ctx: FuzzCtx,
   mode: 'recursed' | 'mapitem',
+  client: Client,
   it?: Record<string, string>,
-  inTpl = false,
 ): VNode {
   const props: Record<string, unknown> = {}
   // A dynamic attr is a dep member access (`data.fN`) — NOT wrapped (deps
@@ -232,8 +244,8 @@ function elOracle(
       return h(el.tag, Object.keys(props).length ? props : null, fused as never)
     }
   }
-  const tpl = inTpl && mode === 'recursed'
-  const pos = { inTpl: tpl, placeholder: tpl && !staticallyFused(el.children) && el.children.length !== 1 }
+  const own: Client = client === 'walk' && clientTemplates(el) ? 'in' : client
+  const pos = { client: own, placeholder: own === 'in' && !staticallyFused(el.children) && el.children.length !== 1 }
   const kids = el.children.map((n) => childOracle(n, ctx, mode, it, pos))
 
   return h(el.tag, Object.keys(props).length ? props : null, ...kids)
@@ -287,7 +299,7 @@ function childOracle(
   ctx: FuzzCtx,
   mode: 'recursed' | 'mapitem',
   it: Record<string, string> | undefined,
-  { inTpl, placeholder }: { inTpl: boolean; placeholder: boolean },
+  { client, placeholder }: { client: Client; placeholder: boolean },
 ): VNodeChild {
   switch (n.k) {
     case 'text':
@@ -313,8 +325,8 @@ function childOracle(
       // recursed .map is wrapped (markers). Under a templated element the
       // callback is walked, so each item is a template root with recursed
       // children; under an h() element it is a slice whose children are values.
-      if (inTpl) return () => arr.map((item) => elOracle(n.item, ctx, 'recursed', item, true))
-      return () => arr.map((item) => elOracle(n.item, ctx, 'mapitem', item))
+      if (client === 'in') return () => arr.map((item) => elOracle(n.item, ctx, 'recursed', 'walk', item))
+      return () => arr.map((item) => elOracle(n.item, ctx, 'mapitem', 'raw', item))
     }
     case 'cond': {
       // The branch VALUE the h() path produces: the taken element (an eager
@@ -333,10 +345,12 @@ function childOracle(
       // one). So wrap unconditionally; `sigCond` only chose the src condition.
       const cval: string = n.sigCond ? ctx.sigs[n.cref]!() : ctx.data[n.cref]!
       // A branch under a templated element is walked: a template root itself.
+      // Under an h() element it is walked only when the child is not wrapped.
+      const walked = client === 'in' || (client === 'walk' && !nodeIsDynamic(n))
       const branch = (): VNode | string | null => {
-        const a = elOracle(n.a, ctx, 'recursed', it, inTpl)
+        const a = elOracle(n.a, ctx, 'recursed', walked ? 'walk' : 'raw', it)
         if (n.shape === 'and') return cval && a
-        const b = n.shape === 'ternNull' ? null : elOracle(n.b!, ctx, 'recursed', it, inTpl)
+        const b = n.shape === 'ternNull' ? null : elOracle(n.b!, ctx, 'recursed', walked ? 'walk' : 'raw', it)
 
         return cval ? a : b
       }
@@ -346,7 +360,7 @@ function childOracle(
       return nodeIsDynamic(n) || placeholder ? () => branch() : branch()
     }
     case 'el':
-      return elOracle(n, ctx, mode, it, inTpl)
+      return elOracle(n, ctx, mode, client, it)
   }
 }
 
@@ -408,7 +422,7 @@ describe('SSR fast path — render-fuzz byte-identity', () => {
       let slow: string
       try {
         fast = await renderToString(evalFast(src, fastCtx))
-        slow = await renderToString(elOracle(spec, slowCtx, 'recursed', undefined, true))
+        slow = await renderToString(elOracle(spec, slowCtx, 'recursed', 'walk'))
       } catch (err) {
         failures.push(`seed=${seed} threw: ${(err as Error).message}\n  src=${src}`)
         continue

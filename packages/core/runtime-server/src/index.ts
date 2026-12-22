@@ -24,7 +24,8 @@ import {
   _isFlowControl,
   ERROR_BOUNDARY_RENDER,
   type ErrorBoundaryRender,
-  isSafeImageDataUri,
+  isElementReplacingProp,
+  safeAttrText,
   getContextStackLength,
   runWithHooks,
   setContextStackProvider,
@@ -53,13 +54,11 @@ import {
   cx,
   ForSymbol,
   Fragment,
-  isUnsafeUrl,
   makeReactiveProps,
   normalizeStyleValue,
   popContext,
   reportError,
   Suspense,
-  isUrlAttr,
   isEventHandlerAttr,
   UNSAFE_ATTR_NAME_RE,
 } from '@pyreon/core'
@@ -3298,24 +3297,20 @@ export function _ssrAttrGen(name: string, value: unknown): string {
 /**
  * Lean fast-path for a LOWERCASE URL-bearing attribute (`href`/`src`/`action`/
  * `formaction`/`poster`/`cite`/`data`). BYTE-IDENTICAL to `renderProp` for
- * those names — it runs the SAME url-guard (`UNSAFE_URL_RE` /
- * `isSafeImageDataUri`) then the generic branch — but skips the class/style/
+ * those names — the SAME `safeAttrText` converts the value, decides on the
+ * string and returns what may be written — but skips the class/style/
  * aria/name-map branches. Emitted by the compiler only for the lowercase URL
  * names (camelCase / other names still take `_ssrAttr`).
  */
 export function _ssrAttrUrl(tag: string, name: string, value: unknown): string {
-  // See `_ssrAttrGen` — same missing branch, same reason. Resolving BEFORE the
-  // url-guard is load-bearing: the guard only inspects strings, so an accessor
-  // returning `javascript:…` would otherwise sail past it as a function and be
-  // stringified into an href.
+  // See `_ssrAttrGen` — same missing branch, same reason. Resolved BEFORE the
+  // guard: what is written is the accessor's result, so that is what it judges.
   if (typeof value === 'function') return _ssrAttrUrl(tag, name, (value as () => unknown)())
   if (value == null || value === false) return ''
   if (value === true) return ` ${name}`
-  if (typeof value === 'string' && isUnsafeUrl(value) && !isSafeImageDataUri(tag, name, value)) {
-    return ''
-  }
+  const text = safeAttrText(tag, name, value)
 
-  return ` ${name}="${escapeHtml(String(value))}"`
+  return text === null ? '' : ` ${name}="${escapeHtml(text)}"`
 }
 
 /** Normalize a resolved hole (string / RawHtml / else) to a raw HTML string. */
@@ -3745,7 +3740,7 @@ function _ssrChildrenFrom(
 }
 
 // The URL-attribute injection guard is single-sourced in `@pyreon/core/url-guard`
-// and shared with runtime-dom's client `setStaticProp`. Deliberate: the
+// (`safeAttrText`) and shared with runtime-dom's client sinks. Deliberate: the
 // placeholder-stripping bug (`data:image/*` allowed on the client but stripped
 // from SSG HTML) came from the two renderers carrying copies that drifted.
 
@@ -3757,6 +3752,8 @@ function renderPropSkipped(key: string): boolean {
   if (key === 'innerHTML' || key === 'dangerouslySetInnerHTML') return true
   // Content too, emitted by `contentFromProps` (see there).
   if (key === 'textContent' || key === 'innerText') return true
+  // Not a prop on either renderer (see there).
+  if (isElementReplacingProp(key)) return true
   // `on*` event props — charCode probe (no regex machinery per prop).
   //
   // BOTH cases, deliberately. The camelCase form is the one Pyreon documents,
@@ -3789,7 +3786,7 @@ function renderPropSkipped(key: string): boolean {
   return isEventHandlerAttr(key)
 }
 
-function renderPropValue(key: string, value: unknown): string | null {
+function renderPropValue(tag: string, key: string, value: unknown): string | null {
   // ARIA state/property attributes are STRING enums ("true"/"false"/"mixed"), not
   // presence-based, so a boolean must serialize to its literal string or
   // assistive tech won't read the state. Mirrors runtime-dom's client
@@ -3820,10 +3817,11 @@ function renderPropValue(key: string, value: unknown): string | null {
     return style ? `style="${escapeHtml(style)}"` : null
   }
 
-  {
-    const name = toAttrName(key)
-    return name === null ? null : `${name}="${escapeHtml(String(value))}"`
-  }
+  const text = safeAttrText(tag, key, value)
+  if (text === null) return null
+  const name = toAttrName(key)
+
+  return name === null ? null : `${name}="${escapeHtml(text)}"`
 }
 
 /**
@@ -3898,16 +3896,7 @@ function renderProp(tag: string, key: string, value: unknown): string | null {
     return renderProp(tag, key, (value as () => unknown)())
   }
 
-  if (
-    isUrlAttr(key) &&
-    typeof value === 'string' &&
-    isUnsafeUrl(value) &&
-    !isSafeImageDataUri(tag, key, value)
-  ) {
-    return null
-  }
-
-  return renderPropValue(key, value)
+  return renderPropValue(tag, key, value)
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────

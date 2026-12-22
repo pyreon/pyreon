@@ -981,6 +981,14 @@ describe('props.ts — uncovered branches', () => {
     applyProp(div, 'innerHTML', '<b>via setHTML</b>')
     expect(setHTMLCalled).toBe(true)
     expect(div.innerHTML).toBe('<b>via setHTML</b>')
+
+    // A registered sanitizer is the app's policy, so it is used instead.
+    setHTMLCalled = false
+    setSanitizer((html) => html.replace(/<[^>]*>/g, ''))
+    applyProp(div, 'innerHTML', '<b>via setSanitizer</b>')
+    setSanitizer(null)
+    expect(setHTMLCalled).toBe(false)
+    expect(div.innerHTML).toBe('via setSanitizer')
   })
 
   test('multiple chained prop cleanups (3+ reactive props)', () => {

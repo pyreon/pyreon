@@ -27,6 +27,11 @@
       "import": "./src/happy-dom-hashchange-guard.ts",
       "types": "./src/happy-dom-hashchange-guard.ts"
     },
+    "./url-guard-cases": {
+      "bun": "./src/url-guard-cases.ts",
+      "import": "./src/url-guard-cases.ts",
+      "types": "./src/url-guard-cases.ts"
+    },
     "./built-lib": {
       "bun": "./src/built-lib.ts",
       "import": "./src/built-lib.ts",

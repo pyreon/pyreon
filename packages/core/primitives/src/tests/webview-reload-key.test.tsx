@@ -78,6 +78,16 @@ describe('<WebView> reloadKey (web host)', () => {
     expect(writes).toEqual([['src', 'https://example.test/page']])
   })
 
+  it('a reload asks the same URL guard as the first load', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const attempt = signal(0)
+    const { frame, writes } = mountView({ src: 'data:text/html,x' }, () => attempt())
+    expect(frame.hasAttribute('src')).toBe(false)
+    attempt.set(1)
+    expect(writes).toEqual([])
+    expect(frame.hasAttribute('src')).toBe(false)
+  })
+
   it('html wins over src on a reload, as it does on the first load', () => {
     const attempt = signal(0)
     const { writes } = mountView({ html: '<p>h</p>', src: 'https://example.test/page' }, () => attempt())

@@ -1,5 +1,6 @@
 import type { Ref, VNodeChild } from '@pyreon/core'
 import { createRef, onMount, onUnmount } from '@pyreon/core'
+import { safeDomValue } from '@pyreon/core/internal'
 import { isServer, signal } from '@pyreon/reactivity'
 import { useIntersectionObserver } from './utils/use-intersection-observer'
 
@@ -111,7 +112,20 @@ export function useScript(props: ScriptProps): UseScriptReturn {
     }
 
     const script = document.createElement('script')
-    if (props.src) script.src = props.src
+    if (props.src) {
+      // Written past the renderer, so it asks the renderer's URL guard.
+      const src = safeDomValue(script, 'src', props.src)
+      if (src === null) {
+        errored.set(true)
+        pending.set(false)
+        props.onError?.(
+          new Error(`[Pyreon] <Script> did not load "${props.src}": not a URL a script may load. Use an http(s) or relative URL.`),
+        )
+
+        return
+      }
+      script.src = src as string
+    }
     if (props.id) script.id = props.id
     script.async = props.async !== false
 
@@ -180,6 +194,7 @@ export function useScript(props: ScriptProps): UseScriptReturn {
         // Handled below via useIntersectionObserver on the sentinel ref.
         break
     }
+
     return undefined
   })
 

@@ -858,8 +858,7 @@ function detectCollapsibleShape(
     if (!nm) return null
     const v = attr.value
     if (!v) return null // boolean attr → bail
-    const isStr =
-      v.type === 'StringLiteral' || (v.type === 'Literal' && typeof v.value === 'string')
+    const isStr = isStringLiteral(v)
     if (!isStr) return null // `{expr}` / dynamic → bail
     props[nm] = String(v.value)
   }
@@ -923,8 +922,7 @@ export function detectStaticElementChild(node: N): StaticChildNode | null {
     if (EVENT_RE.test(nm)) return null
     const v = attr.value
     if (!v) return null // boolean attr → bail
-    const isStr =
-      v.type === 'StringLiteral' || (v.type === 'Literal' && typeof v.value === 'string')
+    const isStr = isStringLiteral(v)
     if (!isStr) return null // `{expr}` / dynamic → bail
     props[nm] = String(v.value)
   }
@@ -1025,8 +1023,7 @@ export function detectElementChildCollapsibleShape(
     if (!nm) return null
     const v = attr.value
     if (!v) return null // boolean attr → bail
-    const isStr =
-      v.type === 'StringLiteral' || (v.type === 'Literal' && typeof v.value === 'string')
+    const isStr = isStringLiteral(v)
     if (!isStr) return null // `{expr}` / handler / dynamic → bail
     props[nm] = String(v.value)
   }
@@ -1091,8 +1088,7 @@ export function detectPartialCollapsibleShape(
     if (!nm) return null
     const v = attr.value
     if (!v) return null // boolean attr → bail
-    const isStr =
-      v.type === 'StringLiteral' || (v.type === 'Literal' && typeof v.value === 'string')
+    const isStr = isStringLiteral(v)
     if (isStr) {
       props[nm] = String(v.value)
       continue
@@ -1212,8 +1208,7 @@ export function detectDynamicCollapsibleShape(
     if (!nm) return null
     const v = attr.value
     if (!v) return null // boolean attr → bail
-    const isStr =
-      v.type === 'StringLiteral' || (v.type === 'Literal' && typeof v.value === 'string')
+    const isStr = isStringLiteral(v)
     if (isStr) {
       props[nm] = String(v.value)
       continue
@@ -1245,13 +1240,7 @@ export function detectDynamicCollapsibleShape(
         // Both branches must be StringLiteral. We deliberately do NOT
         // accept TemplateLiteral / `as`-casted literals / any other
         // shape — keep the static-resolvable set narrow + provable.
-        const isLitStr = (n: unknown): n is { type: 'StringLiteral'; value: string } => {
-          const x = n as { type?: string; value?: unknown }
-          return (
-            x?.type === 'StringLiteral' || (x?.type === 'Literal' && typeof x.value === 'string')
-          )
-        }
-        if (isLitStr(expr.consequent) && isLitStr(expr.alternate)) {
+        if (isStringLiteral(expr.consequent) && isStringLiteral(expr.alternate)) {
           dynamicProps.push({
             name: nm,
             condStart: expr.test.start,
@@ -2490,13 +2479,7 @@ export function transformJSX_JS(
   /** The expression provably evaluates to a STRING (never null/bool). */
   function ssrProvablyString(node: N): boolean {
     node = unwrapTypeLayers(node)
-    if (
-      node.type === 'StringLiteral' ||
-      (node.type === 'Literal' && typeof node.value === 'string') ||
-      node.type === 'TemplateLiteral'
-    ) {
-      return true
-    }
+    if (isStringLiteral(node) || node.type === 'TemplateLiteral') return true
     if (node.type === 'CallExpression') {
       const callee = node.callee
       // `String(x)` global coercion → always a string — when `String` IS the
@@ -2551,28 +2534,16 @@ export function transformJSX_JS(
     return false
   }
 
-  /** A URL char-code that `isUnsafeUrl`'s fast path proves SAFE (no leading ws,
-   * not the start of `javascript:`/`data:`): printable ASCII 33–126, ≠ j/J/d/D. */
-  function ssrUrlCharSafe(c: number): boolean {
-    return c > 32 && c < 127 && (c | 32) !== 106 && (c | 32) !== 100
-  }
-
   /** The URL value provably starts with a safe char (so `isUnsafeUrl` is always
    * false → the guard branch of `renderProp`/`_ssrAttrUrl` is dead). */
   function ssrProvablySafeUrl(node: N): boolean {
     node = unwrapTypeLayers(node)
-    if (
-      (node.type === 'StringLiteral' || node.type === 'Literal') &&
-      typeof node.value === 'string'
-    ) {
-      const s = node.value as string
-      return s.length > 0 && ssrUrlCharSafe(s.charCodeAt(0))
-    }
+    if (isStringLiteral(node)) return SSR_SAFE_URL_START_RE.test(node.value)
     // Template literal: the first quasi's first char determines the start.
     if (node.type === 'TemplateLiteral') {
       const first = node.quasis?.[0]
       const raw = (first?.value?.cooked ?? first?.value?.raw ?? '') as string
-      return raw.length > 0 && ssrUrlCharSafe(raw.charCodeAt(0))
+      return SSR_SAFE_URL_START_RE.test(raw)
     }
     // `left + right`: the start is `left`'s start.
     if (node.type === 'BinaryExpression' && node.operator === '+') {
@@ -2692,10 +2663,7 @@ export function transformJSX_JS(
     // `&amp;` LITERAL here but the h() path (esbuild) may decode it — a raw JSX
     // string carrying `&` can't be reproduced from the compiler → bail. (A JS
     // string, `title={'a & b'}`, is unaffected — JS literals never HTML-decode.)
-    if (
-      attr.value.type === 'StringLiteral' ||
-      (attr.value.type === 'Literal' && typeof attr.value.value === 'string')
-    ) {
+    if (isStringLiteral(attr.value)) {
       const v = attr.value.value as string
       if (v.includes('&')) return false
       // Bake the lowercase-safe case; URL-unsafe / uppercase → _ssrAttr (which
@@ -2733,10 +2701,7 @@ export function transformJSX_JS(
       }
       // Provable static literals bake (lowercase-safe); else fall to _ssrAttr.
       if (!hasUpper) {
-        if (
-          (expr.type === 'StringLiteral' || expr.type === 'Literal') &&
-          typeof expr.value === 'string'
-        ) {
+        if (isStringLiteral(expr)) {
           if (ssrBakeStringAttr(buf, name, expr.value)) return true
         } else if (
           (expr.type === 'NumericLiteral' || expr.type === 'Literal') &&
@@ -2786,8 +2751,7 @@ export function transformJSX_JS(
   /** The value of a string literal (through type layers), else `null`. */
   function ssrStaticStringValue(node: N): string | null {
     const n = unwrapTypeLayers(node)
-    if ((n.type === 'StringLiteral' || n.type === 'Literal') && typeof n.value === 'string') return n.value
-    return null
+    return isStringLiteral(n) ? n.value : null
   }
 
   /** Bake a static string-valued attribute, mirroring `renderPropValue`. */
@@ -2814,20 +2778,7 @@ export function transformJSX_JS(
       if (value === '') return ''
       return ` style="${escapeHtmlSsr(value)}"`
     }
-    if (SSR_URL_ATTRS.has(name)) {
-      // Unsafe (`javascript:`/`data:`) → renderProp drops it (or keeps it only
-      // for safe image data URIs) — too subtle to bake; bail to h().
-      // Normalized as well as raw: the browser strips ASCII controls and
-      // spaces from ANYWHERE in a URL before resolving its scheme, so
-      // `java\tscript:alert(1)` is live and the bare regex reads it as safe.
-      // Mirrors `@pyreon/core`'s `isUnsafeUrl`; see its comment for why the
-      // static lint rule was stronger than the runtime guard. Reachable with a
-      // static literal because `@pyreon/lathe` generates JSX from OpenAPI specs.
-      if (SSR_UNSAFE_URL_RE.test(value) || SSR_UNSAFE_URL_RE.test(stripUrlSchemeNoise(value)))
-        return null
-
-      return ` ${name}="${escapeHtmlSsr(value)}"`
-    }
+    if (literalNeedsGuard(name, value)) return null
 
     return ` ${name}="${escapeHtmlSsr(value)}"`
   }
@@ -6301,6 +6252,7 @@ export function transformJSX_JS(
         continue
       }
       if (TPL_PROPERTY_ONLY_ATTRS.has(attrName)) return true
+      if (runtimeOnlyAttr(attr, attrName)) return true
       if (buildsDeclarativeJsx(attr, attrName)) return true
     }
     // A spread may carry its own `key`, and the JSX runtime's precedence
@@ -6326,7 +6278,7 @@ export function transformJSX_JS(
   function templateKeyText(attr: N): string | null {
     const v = attr.value
     if (!v) return null
-    if (v.type === 'StringLiteral' || (v.type === 'Literal' && typeof v.value === 'string')) {
+    if (isStringLiteral(v)) {
       const s = v.value as string
       return s.includes('&') ? null : escapeJsString(s)
     }
@@ -6960,12 +6912,20 @@ export function transformJSX_JS(
       // Shape-matching directly keeps the backends byte-identical by
       // construction: recognized static shape → bake; anything else →
       // `null` → the dynamic path emits a one-time setAttribute.
-      // String literal
-      if (
-        (exprNode.type === 'Literal' || exprNode.type === 'StringLiteral') &&
-        typeof exprNode.value === 'string'
-      )
-        return isSelectValue ? null : ` ${htmlAttrName}="${escapeLiteralAttr(exprNode.value)}"`
+      // String literal, or a no-substitution template literal (`id={\`x\`}`):
+      // bake the text the runtime would see, for a template its COOKED text
+      // (`\`a\\tb\`` is a tab, not a backslash and a `t`). A quasi whose cooked
+      // value is absent carries an invalid escape — leave it to the runtime
+      // path, as `literalChildText` does.
+      const text = isStringLiteral(exprNode)
+        ? exprNode.value
+        : exprNode.type === 'TemplateLiteral' && (exprNode.expressions?.length ?? 0) === 0
+          ? exprNode.quasis?.[0]?.value?.cooked
+          : null
+      if (typeof text === 'string')
+        return isSelectValue || literalNeedsGuard(htmlAttrName, text)
+          ? null
+          : ` ${htmlAttrName}="${escapeLiteralAttr(text)}"`
       // Numeric literal
       if (
         (exprNode.type === 'Literal' || exprNode.type === 'NumericLiteral') &&
@@ -6978,18 +6938,6 @@ export function transformJSX_JS(
         exprNode.value === true
       )
         return isSelectValue ? null : ` ${htmlAttrName}`
-      // No-substitution template literal: `id={\`x\`}` — bake the COOKED text
-      // (the value the runtime would see: `\`a\\tb\`` is a tab, not a backslash
-      // and a `t`; the raw text used to be baked, so escapes rendered as
-      // source). A quasi whose cooked value is absent carries an invalid
-      // escape — leave it to the runtime path, as `literalChildText` does.
-      if (exprNode.type === 'TemplateLiteral' && (exprNode.expressions?.length ?? 0) === 0) {
-        if (isSelectValue) return null
-        const cooked = exprNode.quasis?.[0]?.value?.cooked
-        if (typeof cooked === 'string') return ` ${htmlAttrName}="${escapeLiteralAttr(cooked)}"`
-
-        return null
-      }
       // Signed numeric literal: `tabIndex={-1}` — trivially foldable, bake it.
       // (The Rust backend used to DROP these; JS paid a runtime setAttribute.)
       if (
@@ -7580,10 +7528,7 @@ export function transformJSX_JS(
         return ` ${htmlAttrName}`
       }
       // JSX string attribute: class="foo"
-      if (
-        attr.value.type === 'StringLiteral' ||
-        (attr.value.type === 'Literal' && typeof attr.value.value === 'string')
-      ) {
+      if (isStringLiteral(attr.value)) {
         // `<select value="b">` (plain string form, PZ-09): never baked — the
         // value CONTENT attribute is dead on <select> (see staticAttrToHtml).
         // Emit a one-time property set instead; processAttrs defers it past
@@ -7593,8 +7538,10 @@ export function transformJSX_JS(
         // `.value` the bake path reads.
         // `<textarea value="0">` is the same dead-attribute class (its value is
         // its text content): a baked attribute mounted an EMPTY textarea.
+        // What the runtime guard may refuse is set through it, not baked.
         if (((tag === 'select' || tag === 'textarea') && htmlAttrName === 'value') ||
-          (tag === 'input' && htmlAttrName === 'indeterminate')) {
+          (tag === 'input' && htmlAttrName === 'indeterminate') ||
+          literalNeedsGuard(htmlAttrName, attr.value.value)) {
           bindLines.push(attrSetter(htmlAttrName, varName, escapeJsString(attr.value.value), tag, false))
           return ''
         }
@@ -8017,12 +7964,11 @@ export function transformJSX_JS(
       // deferred property bind line (never baked) — the element needs a
       // phase-1 ref so the deferred line doesn't re-walk a mutated sibling
       // chain.
+      // A string the runtime guard decides on is a bind line too.
       if (
-        (tag === 'select' || tag === 'textarea') &&
-        name === 'value' &&
-        attr.value &&
-        (attr.value.type === 'StringLiteral' ||
-          (attr.value.type === 'Literal' && typeof attr.value.value === 'string'))
+        isStringLiteral(attr.value) &&
+        (((tag === 'select' || tag === 'textarea') && name === 'value') ||
+          literalNeedsGuard(name, attr.value.value))
       )
         return true
       if (!attr.value || attr.value.type !== 'JSXExpressionContainer') return false
@@ -8032,13 +7978,9 @@ export function transformJSX_JS(
       // template HTML (or semantically omits) needs NO element ref. A
       // misaligned prescan allocated vestigial `__eN` refs for shapes the
       // emitter then baked (`id={(231)}`), shifting sibling ref-chains.
-      if (staticAttrToHtml(expr, name, tag) !== null) return false
-      // `<select value={…}>` (PZ-09): every non-omitted shape — including
-      // static ones staticAttrToHtml routed to null above — emits a deferred
-      // property bind line, so the element needs a ref.
-      if ((tag === 'select' || tag === 'textarea') && name === 'value') return true
-
-      return !isStatic(expr)
+      // Every other shape is a bind line, a static one too (`<select value={…}>`
+      // (PZ-09), a literal left to the runtime guard), so the element needs one.
+      return staticAttrToHtml(expr, name, tag) === null
     }
 
     /**
@@ -9213,9 +9155,10 @@ const VOID_ELEMENTS = new Set([
 /**
  * Props the h() path writes as a DOM PROPERTY that has no content attribute
  * under the prop's own (lowercased) name: inner content (`innerHTML`, which the
- * h() path sanitizes, `textContent`, `innerText`), the `default*` reset values
- * (`defaultValue` IS the `value` attribute), media state with no attribute at
- * all, and the two whose attribute is dashed. The template path can only bake a
+ * h() path sanitizes, `textContent`, `innerText`), the two that replace the
+ * element itself (`outerHTML`, `outerText`, which every renderer refuses), the
+ * `default*` reset values (`defaultValue` IS the `value` attribute), media state
+ * with no attribute at all, and the two whose attribute is dashed. The template path can only bake a
  * name or hand it to `_setAttr`, and both produce an attribute under the JSX
  * spelling: `innerHTML={html()}` wrote an `innerhtml` attribute instead of
  * (sanitized) content (#4473). An element carrying one BAILS to h(), which owns
@@ -9317,7 +9260,7 @@ function annotationEncoding(node: N): 'html' | 'foreign' | 'dynamic' {
     if (attr.type !== 'JSXAttribute' || jsxAttrName(attr) !== 'encoding') continue
     const v = attr.value
     if (!v) kind = 'foreign'
-    else if (v.type === 'StringLiteral' || (v.type === 'Literal' && typeof v.value === 'string')) {
+    else if (isStringLiteral(v)) {
       const enc = (v.value as string).toLowerCase()
       kind = enc === 'text/html' || enc === 'application/xhtml+xml' ? 'html' : 'foreign'
     } else kind = 'dynamic'
@@ -9363,6 +9306,8 @@ const TPL_PROPERTY_ONLY_ATTRS = new Set([
   'innerHTML',
   'textContent',
   'innerText',
+  'outerHTML',
+  'outerText',
   'defaultValue',
   'defaultChecked',
   'defaultSelected',
@@ -10003,11 +9948,66 @@ export const SSR_URL_ATTRS = new Set([
 // a dynamic attr value is non-null-non-boolean (so its attr name+quotes can bake).
 // `Number#toFixed`/`Array#join`/`String#*` all return string; `slice`/`concat`/
 // `replace` are excluded (ambiguous receiver / can return an array).
-const SSR_UNSAFE_URL_RE = /^\s*(?:javascript|data):/i
+const SSR_UNSAFE_URL_RE = /^(?:javascript|vbscript|data):/i
+/** Every character core's `isUnsafeUrl` looks past to find the scheme. */
 // oxlint-disable-next-line no-control-regex
-const SSR_URL_SCHEME_NOISE_RE = /[\u0000-\u0020]/g
-/** Strip what the URL parser strips before resolving a scheme. Mirrors core's `isUnsafeUrl`. */
-const stripUrlSchemeNoise = (v: string): string => v.replace(SSR_URL_SCHEME_NOISE_RE, '')
+const SSR_URL_SCHEME_NOISE_RE = /[\s\u0000-\u0020]/g
+
+/** A URL whose first character `isUnsafeUrl`'s fast path proves SAFE: printable
+ * ASCII, so no leading whitespace, and not the `j`, `v` or `d` of a refused scheme. */
+const SSR_SAFE_URL_START_RE = /^(?![jvd])[!-~]/i
+
+/** A string literal node, in either AST spelling (`StringLiteral`, `Literal`). */
+function isStringLiteral(node: N): boolean {
+  return node?.type === 'StringLiteral' || (node?.type === 'Literal' && typeof node.value === 'string')
+}
+
+/** Lower case the way HTML does it for a name: ASCII letters only. */
+function asciiLower(name: string): string {
+  return name.replace(/[A-Z]/g, (c) => c.toLowerCase())
+}
+
+/**
+ * Must the runtime's guard decide about this literal attribute value? Then
+ * neither emit may bake it, so the server and the client give one answer: SSR
+ * writes it with `_ssrAttrUrl`, the client with `_setAttr`, and both ask
+ * `@pyreon/core`'s `safeAttrText`. The compiler only recognises the schemes (a
+ * safe image `data:` URI is one of them, and the runtime then keeps it).
+ *
+ * Literals are not only hand-written: markdown links (`@pyreon/zero-content`)
+ * and OpenAPI specs (`@pyreon/lathe`) become JSX literals. The scheme is tested
+ * without whitespace and controls, because the browser strips those from
+ * ANYWHERE in a URL. That covers at least what core's `isUnsafeUrl` refuses, and
+ * a literal it covers in excess is only written by the runtime instead of baked.
+ * Mirrors `literal_needs_guard` in lib.rs.
+ */
+function literalNeedsGuard(name: string, value: string): boolean {
+  return SSR_URL_ATTRS.has(asciiLower(name)) && SSR_UNSAFE_URL_RE.test(value.replace(SSR_URL_SCHEME_NOISE_RE, ''))
+}
+
+/**
+ * An attribute that keeps its element on the h() path:
+ *
+ * - An event-handler name that is not the `onClick` spelling (`onclick`,
+ *   `ONCLICK`), whatever its value: h() refuses the name, as the server does,
+ *   and does not call a function value.
+ * - A JSX string (`href="…"`) with an HTML entity the guard has to read: in the
+ *   part that can be the SCHEME, or anywhere in a `data:` URL. oxc keeps
+ *   entities literal, while the JSX transform decodes them before h() sees the
+ *   value (the SSR emit bails on any `&` for the same reason). An `&` later in
+ *   another URL (`/search?a=1&amp;b=2`) still bakes, and an expression
+ *   (`href={'…'}`) has no entities.
+ *
+ * Mirrors `runtime_only_attr` in lib.rs.
+ */
+function runtimeOnlyAttr(attr: N, name: string): boolean {
+  const lower = asciiLower(name)
+  if (SSR_EVENT_HANDLER_ATTRS.has(lower)) return !EVENT_RE.test(name)
+
+  return (
+    SSR_URL_ATTRS.has(lower) && isStringLiteral(attr.value) && /^(?:[^/?#:]*|\s*data:[^]*)&/i.test(attr.value.value)
+  )
+}
 
 // React/Babel JSX whitespace algorithm (cleanJSXElementLiteralChild).
 // Same-line text is preserved verbatim so adjacent expressions keep their
@@ -10058,11 +10058,7 @@ function isStaticAttrs(attrs: N[]): boolean {
   return attrs.every((prop: N) => {
     if (prop.type !== 'JSXAttribute') return false
     if (!prop.value) return true
-    if (
-      prop.value.type === 'StringLiteral' ||
-      (prop.value.type === 'Literal' && typeof prop.value.value === 'string')
-    )
-      return true
+    if (isStringLiteral(prop.value)) return true
     if (prop.value.type === 'JSXExpressionContainer') {
       const expr = prop.value.expression
       if (!expr || expr.type === 'JSXEmptyExpression') return true

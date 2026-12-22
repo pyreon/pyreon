@@ -754,16 +754,17 @@ Some important qualifications to "sets the property directly":
 - **`value` on `<input>`/`<textarea>` also reflects `defaultValue` on the first write.** A property assignment alone (`el.value = x`) never updates the element's content attribute, but `form.reset()` restores from that attribute — so without this, a client-mounted page's `form.reset()` would clear a field that a *hydrated* page's `form.reset()` correctly restored, purely because SSR could only ever have emitted an attribute. Pyreon establishes `defaultValue` once (not on every keystroke of a controlled input, which would drag the reset target along with typing) so `form.reset()` behaves identically whether the page was hydrated or client-mounted.
 - **`<select value>` is a special case (works correctly, but the mechanics are worth knowing).** `<select>` has no `value` CONTENT attribute at all — the HTML parser ignores one if you write it — and the `.value` PROPERTY setter selects the matching `<option>`, so it can only work correctly once the `<option>` children exist. The compiler defers a select's `value` binding until AFTER its children are mounted (both statically and reactively), and SSR marks the matching `<option selected>` instead of emitting a dead `value=` attribute. The value is applied at mount and, if its option is not there yet (a `<For>` over a list that loads after mount, options swapped in by `<Show>`, inside an `<optgroup>` too), again as soon as a matching option arrives. After it has been applied, the select is uncontrolled: a user's pick, an `onChange` that declines the change, or a removed option is not undone on later option updates, and a value with no matching option leaves the browser's default selection. To select something else from code, set the signal. A nullish `value` leaves the selection to the options' own `selected`, and a `multiple` select is left to the browser. The late-option handling ships only with apps that use it: the compiler emits a `_selectWait()` call (from `@pyreon/runtime-dom`) in each module that renders `<select value>` or a `<select {...spread}>` (a spread may carry `value`); an app that builds selects with `h()` and no compiler calls `_selectWait()` once itself. You don't need to do anything differently — `<select value={choice()}>...</select>` just works — but if you're debugging a select that shows the wrong initial option, this ordering is usually why.
 - **A property that turns out to be read-only never crashes the mount.** A handful of DOM properties that look assignable are actually getter-only IDL accessors (`input.list`, `input.form`, `select.options`, `table.rows`, `video.buffered`, …). Pyreon tries the property assignment and falls back to `setAttribute` if it throws — so `<input list="my-datalist">` (an ordinary, documented prop) works correctly instead of crashing strict-mode code with "Cannot set property list which has only a getter".
+- **The parts of a link's URL are attributes.** `protocol`, `username`, `password`, `host`, `hostname`, `port`, `pathname`, `search` and `hash` are properties of `<a>` and `<area>` that rewrite `href`. As props they are written as plain attributes, as on the server; build the whole URL in `href`.
 - **SVG and MathML elements always use `setAttribute`**, never property assignment — many of their properties (`SVGRectElement.x`, `SVGMarkerElement.refX`, …) are read-only `SVGAnimated*` accessors, so property assignment would throw for those elements categorically. This matches React, Vue, and Solid.
 
 #### URL Attribute Security
 
-Pyreon blocks `javascript:` URIs (and `data:text/html`, script-bearing `data:image/svg+xml`, and similar executable `data:` payloads) in URL-bearing attributes — `href`, `src`, `action`, `formaction`, `poster`, `cite`, `data`, and SVG's `xlink:href` (checked under either the `xlink:href` or plain `href` spelling, and both `formaction`/`formAction` casings). This logic is shared verbatim between the client `h()` path, the compiled-template path, and SSR — one guard, so a URL that's blocked client-side can never sneak through as raw SSR HTML. In development mode, a warning is logged:
+Pyreon blocks `javascript:` and `vbscript:` URIs (and `data:text/html`, script-bearing `data:image/svg+xml`, and similar executable `data:` payloads) in URL-bearing attributes — `href`, `src`, `action`, `formaction`, `poster`, `cite`, `data`, and SVG's `xlink:href` (checked under either the `xlink:href` or plain `href` spelling, and both `formaction`/`formAction` casings). This logic is shared verbatim between the client `h()` path, the compiled-template path, and SSR — one guard, so a URL that's blocked client-side can never sneak through as raw SSR HTML. The value is converted to a string once, the guard decides on that string, and that string is what is written, so an array or an object is judged by the text it becomes. A blocked URL means no attribute, on the first render and on an update alike. In development mode, a warning is logged:
 
 ```tsx
 // This will be blocked:
 <a href="javascript:alert('xss')">Click me</a>
-// [pyreon] Blocked unsafe href value: "javascript:alert('xss')"
+// [Pyreon] Blocked unsafe URL in "href" attribute: javascript:alert('xss')
 
 // These are safe:
 <a href="https://example.com">Safe link</a>
@@ -772,6 +773,11 @@ Pyreon blocks `javascript:` URIs (and `data:text/html`, script-bearing `data:ima
 ```
 
 `data:image/...` is a narrower, deliberate exception: on `src`/`poster` of an image-context tag (`<img>`, `<picture>`'s `<source>`, `<video poster>`, …) a raster `data:` URI, or an `image/svg+xml` one decoded and scanned for embedded `<script>`/event-handler content, is allowed through — this is what lets `@pyreon/zero`'s own `<Image>` blur/color placeholders (`data:image/webp;base64,…`) render at all. `data:text/html` and any other non-image `data:` scheme stay blocked everywhere.
+
+Two more details:
+
+- **`TrustedScriptURL`.** On a page that enforces Trusted Types, pass the trusted object to `<script src>`. Its text is checked like any other, and the object itself is what is written. Mounting parses markup, so such a page also needs a `default` policy with `createHTML`.
+- **SVG animation values are not URL attributes.** The guard does not read `values`, `from`, `to` and `by` of `<animate>` and `<set>`, also when `attributeName` is `href`. Do not build an animation from untrusted text. (The built-in sanitizer removes both elements.)
 
 ### innerHTML and dangerouslySetInnerHTML
 
@@ -783,6 +789,12 @@ The `innerHTML` prop is automatically sanitized **in the browser**:
 // Automatically sanitized -- safe (client-side)
 <div innerHTML={userContent} />
 ```
+
+It uses the first of these that is there:
+
+1. **Your sanitizer**, when one is registered with `setSanitizer`.
+2. **The browser's Sanitizer API** (`el.setHTML()`).
+3. **The built-in allowlist sanitizer** (below).
 
 **Server-side (SSR / SSG / streaming): `innerHTML` FAILS LOUD.** Its sanitizer is
 DOM-based (`DOMParser`) and cannot run in Node, so the server renderers throw a
@@ -798,22 +810,30 @@ stored/reflected XSS). If you need `innerHTML` on a server-rendered page:
 
 #### dangerouslySetInnerHTML (Raw)
 
-For trusted HTML content, use `dangerouslySetInnerHTML` with an `__html` property. In development mode, a warning is logged:
+For trusted HTML content, use `dangerouslySetInnerHTML` with an `__html` property:
 
 ```tsx
 // Raw HTML -- you own sanitization
 <div dangerouslySetInnerHTML={{ __html: trustedHtml }} />
 ```
 
+#### outerHTML and outerText are not props
+
+Both replace the element itself, and a prop describes the element it is on. No renderer writes them, whether they come from JSX or from a spread object; in development mode the browser logs a warning. Use one of the content props above.
+
 ### HTML Sanitization
+
+| HTML goes through | Sanitized? |
+| --- | --- |
+| the `innerHTML` prop, in the browser | Yes, by the first sanitizer in the list above |
+| the `innerHTML` prop, on the server | Not rendered: the server renderers throw |
+| `sanitizeHtml(html)` | Yes, by your sanitizer or the built-in one |
+| `dangerouslySetInnerHTML` | **No**, in the browser and on the server. `setSanitizer` does not apply to it |
+| `<iframe srcdoc>`, `createTemplate(html)`, a write through a `ref` | **No** |
 
 #### sanitizeHtml
 
-The `sanitizeHtml` function sanitizes HTML strings using a three-tier strategy:
-
-1. **Custom sanitizer** (if set via `setSanitizer`) -- highest priority.
-2. **Browser Sanitizer API** (Chrome 105+) -- native, fast.
-3. **Built-in fallback** -- DOM-based allowlist sanitizer.
+The `sanitizeHtml` function returns a sanitized HTML string. It uses your sanitizer when one is registered with `setSanitizer`, and the built-in allowlist sanitizer otherwise. `@pyreon/vite-plugin` adds the built-in one to a module that uses the `innerHTML` prop; to call `sanitizeHtml` on its own, add `import '@pyreon/runtime-dom/sanitizer'` once, or it throws.
 
 `sanitizeHtml` is DOM-based, so it runs in the browser only. In a no-DOM
 environment (Node/SSR) with no custom sanitizer registered it **throws** with an
@@ -851,7 +871,7 @@ Safe tags include: `a`, `abbr`, `address`, `article`, `aside`, `b`, `blockquote`
 
 #### setSanitizer
 
-Override the built-in sanitizer with a custom one:
+Register your own sanitizer. The `innerHTML` prop and `sanitizeHtml` then use it in every browser, instead of the browser's Sanitizer API and the built-in one:
 
 ```ts
 import { setSanitizer } from '@pyreon/runtime-dom'
@@ -881,7 +901,7 @@ setSanitizer(null)
 import DOMPurify from "dompurify"
 setSanitizer((html) => DOMPurify.sanitize(html))
 
-// Now all innerHTML props go through DOMPurify
+// Now all innerHTML props go through DOMPurify (dangerouslySetInnerHTML does not)
 <div innerHTML={untrustedHtml} />
 ```
 
