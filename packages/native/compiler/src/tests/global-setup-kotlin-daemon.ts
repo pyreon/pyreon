@@ -12,13 +12,15 @@
 // - One Swift module cache for the run (`SWIFT_MODULE_CACHE_ENV`, see
 //   `swiftModuleCache` in validate.ts): Foundation's and SwiftUI's Clang
 //   modules are built once per run instead of once per check. Removed when
-//   the run ends, so no run reads another's.
+//   the run ends, however it ends (teardown, exit or a signal), so no run
+//   reads another's and an interrupted run leaves nothing behind.
 
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import type { TestProject } from 'vitest/node'
 import { JAVA_ENV, resolveJava } from '../../../runtime-kotlin/scripts/java-runtime'
+import { onProcessEnd } from '../exit-cleanup'
 import { SHARED_SPOOL_ENV, startSharedKotlinDaemons } from '../kotlin-daemon'
 import { kotlinLibDir } from '../kotlin-home'
 import { KOTLIN_COMPOSE_STUBS } from '../kotlin-stubs'
@@ -37,9 +39,21 @@ export default function setup(project: TestProject): () => void {
   if (process.env[SWIFT_MODULE_CACHE_ENV] === undefined) {
     const moduleCache = mkdtempSync(join(tmpdir(), 'pyreon-swift-module-cache-'))
     process.env[SWIFT_MODULE_CACHE_ENV] = moduleCache
-    teardown.push(() => {
+    let removed = false
+    const remove = (): void => {
+      if (removed) return
+      removed = true
       delete process.env[SWIFT_MODULE_CACHE_ENV]
       rmSync(moduleCache, { recursive: true, force: true })
+    }
+    // Vitest answers SIGINT / SIGTERM with process.exit(), so the teardown
+    // below never runs on Ctrl-C or the pre-push time cap; without this the
+    // cache (66 MB for Foundation + SwiftUI) stayed behind. Same contract as
+    // the daemon spools (spawnDaemon). Both paths remove it at most once.
+    const release = onProcessEnd(remove)
+    teardown.push(() => {
+      release()
+      remove()
     })
   }
 

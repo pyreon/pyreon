@@ -280,7 +280,11 @@ export function cacheKey(
     // (`SILENT_MISCOMPILE_WARNINGS` in validate.ts) — an old `ok` would
     // otherwise keep passing the output that warning now fails. v4 (Swift
     // kinds) does the same for the function-value interpolation warning.
-    .update(kind.startsWith('swift') ? 'v4' : 'v2')
+    // v3 (Kotlin kinds) invalidates Kotlin verdicts written before the
+    // per-check kotlinc compiled against the stubs JAR: with the stubs as
+    // source it rejected an input that redeclares a stub (Conflicting
+    // overloads) which the daemon, and now both paths, accept.
+    .update(kind.startsWith('swift') ? 'v4' : 'v3')
     .update('\0')
     .update(kind)
     .update('\0')

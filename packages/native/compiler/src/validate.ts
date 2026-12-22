@@ -19,7 +19,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { compileKotlinFilesViaDaemon, compileKotlinViaDaemon } from './kotlin-daemon'
+import { compileKotlinFilesViaDaemon, compileKotlinViaDaemon, kotlinStubsJarViaCli } from './kotlin-daemon'
 import { KOTLIN_COMPOSE_STUBS } from './kotlin-stubs'
 import { SWIFT_UI_STUBS } from './swift-stubs'
 import { execSwiftToolSync, spawnSwiftToolSync } from './swift-tool'
@@ -1176,36 +1176,7 @@ function validateKotlinUncached(
       : { ok: false, error: warm.output.trim() || 'kotlinc failed with no output' }
   }
 
-  // Set up a temp directory containing the stubs + the input. kotlinc
-  // accepts multiple .kt files and compiles them together; the stubs
-  // satisfy Compose API references in the input source.
-  const tempDir = mkdtempSync(join(tmpdir(), 'pyreon-native-validate-kotlin-'))
-  const stubsPath = join(tempDir, 'PyreonStubs.kt')
-  const inputPath = join(tempDir, 'Input.kt')
-  const outDir = join(tempDir, 'out')
-  writeFileSync(stubsPath, KOTLIN_COMPOSE_STUBS + kotlinAugmentation(options, source), 'utf8')
-  writeFileSync(inputPath, source, 'utf8')
-
-  try {
-    execFileSync(
-      'kotlinc',
-      // -nowarn drops style/dep warnings (the emit may use idioms
-      // kotlinc considers improvable but is still valid); -d produces
-      // .class files in the temp dir which we discard via rmSync.
-      ['-nowarn', '-d', outDir, stubsPath, inputPath],
-      { stdio: 'pipe', encoding: 'utf8', timeout: COMPILE_TIMEOUT_MS },
-    )
-
-    return { ok: true }
-  } catch (err) {
-    return processFailure(err, 'kotlinc failed with no output')
-  } finally {
-    try {
-      rmSync(tempDir, { recursive: true, force: true })
-    } catch {
-      // Cleanup best-effort.
-    }
-  }
+  return compileKotlinCli([['Input.kt', source]], augmentation, 'pyreon-native-validate-kotlin-', 'kotlinc failed with no output')
 }
 
 /**
@@ -1257,22 +1228,53 @@ export function validateKotlinFiles(
           : { ok: false, error: warm.output.trim() || 'kotlinc (multi-file) failed with no output' }
       }
 
-      return compileKotlinFiles(stubs, sources)
+      return compileKotlinCli(
+        sources.map((text, i) => [`Input${i}.kt`, text] as const),
+        augmentation,
+        'pyreon-native-kotlin-module-',
+        'kotlinc (multi-file) failed with no output',
+      )
     },
   )
 }
 
-function compileKotlinFiles(stubs: string, sources: readonly string[]): ValidationResult {
-  const tempDir = mkdtempSync(join(tmpdir(), 'pyreon-native-kotlin-module-'))
-  const stubsPath = join(tempDir, 'PyreonStubs.kt')
-  writeFileSync(stubsPath, stubs, 'utf8')
-  const paths = sources.map((text, i) => {
-    const p = join(tempDir, `Input${i}.kt`)
+/**
+ * One `kotlinc` for a check: the inputs (and any per-input stub augmentation,
+ * as source beside them) against the stubs JAR — the same jar the daemon
+ * compiles against, so both paths give one verdict (see
+ * `kotlinStubsJarViaCli`). When there is no jar the stubs are compiled as
+ * source beside the inputs, as before, and kotlinc reports a stub error.
+ */
+function compileKotlinCli(
+  inputs: ReadonlyArray<readonly [name: string, text: string]>,
+  augmentation: string,
+  prefix: string,
+  fallback: string,
+): ValidationResult {
+  const tempDir = mkdtempSync(join(tmpdir(), prefix))
+  const files = inputs.map(([name, text]) => {
+    const p = join(tempDir, name)
     writeFileSync(p, text, 'utf8')
     return p
   })
+  const jar = kotlinStubsJarViaCli(KOTLIN_COMPOSE_STUBS, kotlincVersion(), COMPILE_TIMEOUT_MS)
+  const args = ['-nowarn', '-d', join(tempDir, 'out')]
+  if (jar) {
+    if (augmentation) {
+      const aug = join(tempDir, 'PyreonStubsAugmentation.kt')
+      writeFileSync(aug, augmentation, 'utf8')
+      files.unshift(aug)
+    }
+    args.push('-cp', jar)
+  } else {
+    const stubsPath = join(tempDir, 'PyreonStubs.kt')
+    writeFileSync(stubsPath, KOTLIN_COMPOSE_STUBS + augmentation, 'utf8')
+    files.unshift(stubsPath)
+  }
   try {
-    execFileSync('kotlinc', ['-nowarn', '-d', join(tempDir, 'out'), stubsPath, ...paths], {
+    // -nowarn drops style/dep warnings (the emit may use idioms kotlinc
+    // considers improvable but is still valid); -d output is discarded.
+    execFileSync('kotlinc', [...args, ...files], {
       stdio: 'pipe',
       encoding: 'utf8',
       timeout: COMPILE_TIMEOUT_MS,
@@ -1280,7 +1282,7 @@ function compileKotlinFiles(stubs: string, sources: readonly string[]): Validati
 
     return { ok: true }
   } catch (err) {
-    return processFailure(err, 'kotlinc (multi-file) failed with no output')
+    return processFailure(err, fallback)
   } finally {
     try {
       rmSync(tempDir, { recursive: true, force: true })

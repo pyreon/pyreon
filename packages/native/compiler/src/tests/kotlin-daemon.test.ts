@@ -8,18 +8,22 @@
 // Gated on a real kotlinc like every other validate spec — a parity claim
 // made against a stub would be the exact hole this file exists to close.
 
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { transform } from '../index'
 import {
   _kotlinDaemonActive,
   _resetKotlinDaemon,
+  compileKotlinFilesViaDaemon,
   compileKotlinViaDaemon,
   kotlinDaemonDisabledReason,
   kotlinDaemonUnavailableLine,
   kotlinLibDir,
 } from '../kotlin-daemon'
 import { KOTLIN_COMPOSE_STUBS } from '../kotlin-stubs'
-import { isKotlincAvailable, validateKotlin, validateKotlinFiles } from '../validate'
+import { isKotlincAvailable, kotlincVersionForDaemon, validateKotlin, validateKotlinFiles } from '../validate'
 import { _resetValidateCache } from '../validate-cache'
 
 const app = (body: string) =>
@@ -75,6 +79,7 @@ describe.runIf(isKotlincAvailable())('kotlin daemon — parity with per-check ko
     if (prevNoCache === undefined) delete process.env.PYREON_VALIDATE_NO_CACHE
     else process.env.PYREON_VALIDATE_NO_CACHE = prevNoCache
     _resetValidateCache()
+
     return { viaDaemon, viaCli, daemonActive, daemonDisabled }
   }
 
@@ -145,36 +150,22 @@ describe.runIf(isKotlincAvailable())('kotlin daemon — parity with per-check ko
     }
   })
 
-  it('several emitted files compile together through the daemon with the per-check verdict', () => {
-    // `validateKotlinFiles` takes the daemon first. Two files that each declare
-    // the same top-level class are a Redeclaration only a multi-file compile
-    // sees; a pair that does not clash compiles. Same outcome both ways.
-    const a = 'class PyreonDaemonModuleProbe(val n: Int)\n'
-    const clash = 'class PyreonDaemonModuleProbe(val s: String)\n'
-    const fine = 'fun pyreonDaemonModuleProbeUse(): Int = PyreonDaemonModuleProbe(1).n\n'
+  // The CLI verdict for `sources` (one kotlinc, stubs as SOURCE) next to the
+  // verdict of THIS call through the daemon (stubs as a JAR). The daemon call
+  // must be answered (non-null): a stubs jar that failed to build would
+  // otherwise fall back to kotlinc and compare kotlinc with itself.
+  const filesBothWays = (sources: string[]) => {
     const prevNoCache = process.env.PYREON_VALIDATE_NO_CACHE
     process.env.PYREON_VALIDATE_NO_CACHE = '1'
     try {
       _resetKotlinDaemon()
       delete process.env.PYREON_KOTLIN_DAEMON
-      const okWarm = validateKotlinFiles([a, fine])
-      const badWarm = validateKotlinFiles([a, clash])
-      expect(_kotlinDaemonActive()).toBe(true)
+      const warm = compileKotlinFilesViaDaemon(sources, KOTLIN_COMPOSE_STUBS, '', kotlincVersionForDaemon(), 120_000)
       _resetKotlinDaemon()
       process.env.PYREON_KOTLIN_DAEMON = '0'
-      const okCli = validateKotlinFiles([a, fine])
-      const badCli = validateKotlinFiles([a, clash])
-      expect(okWarm).toEqual({ ok: true })
-      expect(okCli).toEqual({ ok: true })
-      expect(badWarm.ok).toBe(false)
-      expect(badCli.ok).toBe(false)
-      const redeclared = (e: string | undefined) =>
-        (e ?? '')
-          .split('\n')
-          .filter((l) => l.includes('error:'))
-          .map((l) => l.replace(/^.*(Input\d\.kt:)/, '$1').trim())
-      expect(redeclared(badWarm.error).length).toBeGreaterThan(0)
-      expect(redeclared(badWarm.error)).toEqual(redeclared(badCli.error))
+      const cli = validateKotlinFiles(sources)
+
+      return { warm, cli }
     } finally {
       delete process.env.PYREON_KOTLIN_DAEMON
       if (prevNoCache === undefined) delete process.env.PYREON_VALIDATE_NO_CACHE
@@ -182,5 +173,77 @@ describe.runIf(isKotlincAvailable())('kotlin daemon — parity with per-check ko
       _resetValidateCache()
       _resetKotlinDaemon()
     }
+  }
+  const errors = (e: string | undefined) =>
+    (e ?? '')
+      .split('\n')
+      .filter((l) => l.includes('error:'))
+      .map((l) => l.replace(/^.*?((?:Input\d*|PyreonStubs)\.kt:)/, '$1').trim())
+
+  it('jars from a Kotlin other than kotlinc -version are not used, with one line naming both', () => {
+    const fake = mkdtempSync(join(tmpdir(), 'pyreon-kotlin-mismatch-'))
+    const home = process.env.KOTLIN_HOME
+    mkdirSync(join(fake, 'lib'))
+    writeFileSync(join(fake, 'lib', 'kotlin-compiler.jar'), '')
+    writeFileSync(join(fake, 'lib', 'kotlin-stdlib.jar'), '')
+    writeFileSync(join(fake, 'build.txt'), '0.0.1-release-1')
+    process.env.KOTLIN_HOME = fake
+    const printed: string[] = []
+    const write = vi.spyOn(process.stderr, 'write').mockImplementation((chunk: unknown) => {
+      printed.push(String(chunk))
+      return true
+    })
+    try {
+      _resetKotlinDaemon()
+      // Neither the run-wide daemon (attach) nor a new one may use these jars.
+      expect(compileKotlinViaDaemon(VALID, KOTLIN_COMPOSE_STUBS, '', kotlincVersionForDaemon(), 10_000)).toBeNull()
+      const reason = kotlinDaemonDisabledReason() ?? ''
+      expect(reason).toContain('Kotlin 0.0.1')
+      expect(reason).toContain(/\b(\d+\.\d+\.\d+)\b/.exec(kotlincVersionForDaemon())![1])
+      expect(printed).toEqual([`${kotlinDaemonUnavailableLine(reason)}\n`])
+    } finally {
+      write.mockRestore()
+      if (home === undefined) delete process.env.KOTLIN_HOME
+      else process.env.KOTLIN_HOME = home
+      _resetKotlinDaemon()
+      rmSync(fake, { recursive: true, force: true })
+    }
   })
+
+  it('several emitted files compile together through the daemon with the per-check verdict', () => {
+    // Two files that each declare the same top-level class are a
+    // Redeclaration only a multi-file compile sees; a pair that does not
+    // clash compiles. Same outcome both ways.
+    const a = 'class PyreonDaemonModuleProbe(val n: Int)\n'
+    const clash = 'class PyreonDaemonModuleProbe(val s: String)\n'
+    const fine = 'fun pyreonDaemonModuleProbeUse(): Int = PyreonDaemonModuleProbe(1).n\n'
+    const ok = filesBothWays([a, fine])
+    expect(ok.warm).not.toBeNull()
+    expect(ok.warm!.code).toBe(0)
+    expect(ok.cli).toEqual({ ok: true })
+    const bad = filesBothWays([a, clash])
+    expect(bad.warm).not.toBeNull()
+    expect(bad.warm!.code).toBe(1)
+    expect(bad.cli.ok).toBe(false)
+    expect(errors(bad.warm!.output).length).toBeGreaterThan(0)
+    expect(errors(bad.warm!.output)).toEqual(errors(bad.cli.error))
+  })
+
+  it('an input that redeclares a stub declaration gets one verdict both ways (the module boundary)', () => {
+    // Both paths compile against the stubs JAR, so a declaration in the input
+    // shadows the stub's as a real build's shadows the real library's. With
+    // the stubs as source beside the input, kotlinc called these clashes
+    // (Redeclaration, Conflicting overloads) while the daemon accepted them.
+    for (const input of [
+      'class MutableState<T>(val v: T)\n',
+      'fun pyreonNumberString(value: Number): String = value.toString()\n',
+      'fun <T> mutableStateOf(initial: T): Int = 1\nval pyreonBoundaryProbe: Int = mutableStateOf("x")\n',
+    ]) {
+      const { warm, cli } = filesBothWays([input])
+      expect(warm, input).not.toBeNull()
+      expect(warm!.code === 0, input).toBe(cli.ok)
+      expect(errors(warm!.output)).toEqual(errors(cli.error))
+    }
+  })
+
 })

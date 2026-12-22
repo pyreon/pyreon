@@ -52,7 +52,7 @@ import {
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { onProcessEnd } from './exit-cleanup'
-import { findKotlinLib, kotlinLibDir, kotlinLibNotFound } from './kotlin-home'
+import { findKotlinLib, kotlinLibDir, kotlinLibNotFound, kotlinVersionMismatch } from './kotlin-home'
 import { cacheDir } from './validate-cache'
 
 export { kotlinLibDir } from './kotlin-home'
@@ -387,6 +387,8 @@ function spawnDaemon(kotlincVersion: string): Daemon | string {
   const search = findKotlinLib()
   const libDir = search.lib
   if (!libDir) return kotlinLibNotFound(search)
+  const mismatch = kotlinVersionMismatch(libDir, kotlincVersion)
+  if (mismatch) return mismatch
   const java = javaCommand()
   if (!java) return 'no runnable java (set JAVACMD or JAVA_HOME)'
 
@@ -460,11 +462,14 @@ function spawnDaemon(kotlincVersion: string): Daemon | string {
  * hands its spool down through `SHARED_SPOOL_ENV`). Null when there is none
  * or it is no longer alive — the caller then spawns its own.
  */
-function attachShared(): Daemon | null {
+function attachShared(kotlincVersion: string): Daemon | null {
   const spool = sharedSpoolFor(process.env[SHARED_SPOOL_ENV], process.env.VITEST_POOL_ID)
   if (!spool || !existsSync(join(spool, 'ready'))) return null
   const libDir = kotlinLibDir()
-  if (!libDir) return null
+  // This process's jars name the stdlib on every request's classpath; jars
+  // from another Kotlin than the verdict key's are not used (spawnDaemon then
+  // says why).
+  if (!libDir || kotlinVersionMismatch(libDir, kotlincVersion)) return null
   let pid = -1
   try {
     pid = Number(readFileSync(join(spool, 'pid'), 'utf8').trim())
@@ -481,7 +486,7 @@ function daemon(kotlincVersion: string): Daemon | null {
   if (s.disabled) return null
   if (s.daemon && alive(s.daemon)) return s.daemon
   if (process.env.PYREON_KOTLIN_DAEMON === '0') return disable('PYREON_KOTLIN_DAEMON=0')
-  const shared = attachShared()
+  const shared = attachShared(kotlincVersion)
   if (shared) {
     s.daemon = shared
     return shared
@@ -681,6 +686,45 @@ function compileNamed(
       files.unshift(aug)
     }
     return request(d, join(work, 'out'), jar, files, timeoutMs)
+  } finally {
+    rmSync(work, { recursive: true, force: true })
+  }
+}
+
+/**
+ * The stubs jar for the per-check `kotlinc` path, or null when it cannot be
+ * had (no cache directory, or the stubs do not compile — the caller then
+ * compiles the stubs as source and kotlinc reports why).
+ *
+ * The per-check path compiles against the SAME jar the daemon uses (the same
+ * file when the daemon built it first), so both paths see the stubs as a
+ * library and give one verdict for one input. With the stubs as SOURCE in the
+ * input's compilation instead, an input that declares what a stub declares
+ * was a Redeclaration / Conflicting overloads error there and compiled
+ * through the daemon, where the input's declaration shadows the library's —
+ * as a real build's declaration shadows the real library's. Measured: the
+ * chart-engine spec (runtime helpers pasted beside their stubs) and
+ * `class MutableState<T>(val v: T)` were accepted warm and rejected cold.
+ */
+export function kotlinStubsJarViaCli(
+  stubs: string,
+  kotlincVersion: string,
+  timeoutMs: number,
+): string | null {
+  const dir = cacheDir()
+  if (!dir) return null
+  const jar = join(dir, `kotlin-stubs-${sha(stubs, kotlincVersion)}.jar`)
+  if (existsSync(jar)) return jar
+  const work = mkdtempSync(join(tmpdir(), 'pyreon-kotlin-stubs-cli-'))
+  try {
+    const src = join(work, 'PyreonStubs.kt')
+    writeFileSync(src, stubs, 'utf8')
+    const tmpJar = join(work, 'stubs.jar')
+    execFileSync('kotlinc', ['-nowarn', '-d', tmpJar, src], { stdio: 'pipe', timeout: timeoutMs })
+    installArtefact(tmpJar, jar)
+    return jar
+  } catch {
+    return null
   } finally {
     rmSync(work, { recursive: true, force: true })
   }

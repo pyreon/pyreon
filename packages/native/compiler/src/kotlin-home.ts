@@ -127,3 +127,38 @@ export function kotlinLibNotFound(search: KotlinLibSearch): string {
 
   return `${REQUIRED_JARS.join(' + ')} not found in ${where} (${from}); set ${KOTLIN_HOME_ENV} to the kotlinc install directory whose lib/ holds kotlin-compiler.jar`
 }
+
+/** The first `x.y.z` in a version string, or null. */
+function semver(text: string): string | null {
+  return /\b(\d+\.\d+\.\d+)\b/.exec(text)?.[1] ?? null
+}
+
+/**
+ * The Kotlin version of the install that holds `lib`, from its `build.txt`
+ * (`2.3.21-release-298`; the distribution zip and Homebrew's `libexec` both
+ * ship it beside `lib/`). Null when there is no readable `build.txt`.
+ */
+export function kotlinInstallVersion(lib: string): string | null {
+  try {
+    return semver(readFileSync(join(dirname(lib), 'build.txt'), 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Why the jars in `lib` must not serve the daemon, or null when they may.
+ *
+ * `KOTLIN_HOME` wins over the `kotlinc` on PATH, so the jars can belong to a
+ * different Kotlin than the `kotlinc -version` that keys the verdict cache: a
+ * verdict compiled by one compiler would be stored under another's version.
+ * A mismatch is refused; an install or a version string without a readable
+ * version cannot be compared and is allowed.
+ */
+export function kotlinVersionMismatch(lib: string, kotlincVersion: string): string | null {
+  const install = kotlinInstallVersion(lib)
+  const onPath = semver(kotlincVersion)
+  if (install === null || onPath === null || install === onPath) return null
+
+  return `the jars in ${lib} are Kotlin ${install} but kotlinc reports ${onPath}; set ${KOTLIN_HOME_ENV} to the install kotlinc runs from (or unset it)`
+}

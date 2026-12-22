@@ -9,7 +9,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, w
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { findKotlinLib, kotlinLibNotFound } from '../kotlin-home'
+import { findKotlinLib, kotlinInstallVersion, kotlinLibNotFound, kotlinVersionMismatch } from '../kotlin-home'
 
 let root = ''
 
@@ -126,5 +126,34 @@ describe('kotlinLibNotFound — the one line printed when the daemon cannot star
     expect(message).toContain('(no candidate directory)')
     expect(message).toContain('KOTLIN_HOME=(unset)')
     expect(message).toContain('kotlinc on PATH: (none)')
+  })
+})
+
+describe('kotlinVersionMismatch — jars from another Kotlin than the verdict key', () => {
+  // KOTLIN_HOME wins over PATH, so the daemon's jars can come from a Kotlin
+  // other than the `kotlinc -version` that keys the verdict cache.
+  const install = (name: string, build: string | null): string => {
+    const lib = jars(join(root, 'versions', name, 'lib'))
+    if (build !== null) file(join(root, 'versions', name, 'build.txt'), build)
+    return lib
+  }
+
+  it('reads the install version from build.txt beside lib/ (zip and Homebrew libexec layout)', () => {
+    expect(kotlinInstallVersion(install('zip', '2.3.21-release-298'))).toBe('2.3.21')
+  })
+
+  it('refuses jars whose version differs from kotlinc, naming both versions and the fix', () => {
+    const lib = install('old', '2.1.0-release-1')
+    const why = kotlinVersionMismatch(lib, 'info: kotlinc-jvm 2.3.21 (JRE 27)')
+    expect(why).toContain('2.1.0')
+    expect(why).toContain('2.3.21')
+    expect(why).toContain(lib)
+    expect(why).toContain('KOTLIN_HOME')
+  })
+
+  it('accepts the same version, and cannot compare without a build.txt or a version', () => {
+    expect(kotlinVersionMismatch(install('same', '2.3.21-release-298'), 'info: kotlinc-jvm 2.3.21 (JRE 27)')).toBeNull()
+    expect(kotlinVersionMismatch(install('nobuild', null), 'info: kotlinc-jvm 2.3.21 (JRE 27)')).toBeNull()
+    expect(kotlinVersionMismatch(install('same', '2.3.21-release-298'), 'v')).toBeNull()
   })
 })
