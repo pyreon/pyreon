@@ -880,7 +880,8 @@ export interface Router<TNames extends string = string> {
    * Invalidate cached loader data. Forces loaders to re-run on next navigation.
    * - No args: invalidate ALL cached loader data
    * - String: invalidate by cache key (as returned by `loaderKey`), for every loader that uses it
-   * - Function: invalidate entries where the predicate returns true
+   * - Function: invalidate entries where the predicate returns true. It also
+   *   sees the keys of loaders that are running, and may see a key twice
    *
    * To refresh the CURRENT route's data in place (mutation-then-refresh
    * flows), use {@link revalidate} instead — `invalidateLoader` only takes

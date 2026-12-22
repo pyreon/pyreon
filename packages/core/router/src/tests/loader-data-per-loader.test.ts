@@ -31,12 +31,15 @@ function counted(name: string) {
   return vi.fn(async () => `${name} ${++runs}`)
 }
 
+/** Lets a prefetch run the loader, where the router asks for that. */
+const PREFETCH = { prefetchLoader: true }
+
 /** `/team` as three records at ONE path: a layout, a nested layout and the index page. */
 function team(extra: Partial<RouteRecord> = {}) {
   const loaders = { layout: counted('layout'), nested: counted('nested'), index: counted('index') }
-  const index: RouteRecord = { path: '/team', component: C, loader: loaders.index, ...extra }
-  const nested: RouteRecord = { path: '/team', component: C, loader: loaders.nested, children: [index], ...extra }
-  const layout: RouteRecord = { path: '/team', component: C, loader: loaders.layout, children: [nested], ...extra }
+  const index: RouteRecord = { path: '/team', component: C, loader: loaders.index, ...PREFETCH, ...extra }
+  const nested: RouteRecord = { path: '/team', component: C, loader: loaders.nested, children: [index], ...PREFETCH, ...extra }
+  const layout: RouteRecord = { path: '/team', component: C, loader: loaders.layout, children: [nested], ...PREFETCH, ...extra }
   const routes: RouteRecord[] = [{ path: '/', component: C }, layout, { path: '/other', component: C }]
   const shown = (router: RouterInstance) => [layout, nested, index].map((r) => router._loaderData.get(r))
   return { routes, loaders, shown }
@@ -79,6 +82,9 @@ describe('a layout, a nested layout and the index page at one path', () => {
     const { routes, loaders, shown } = team()
     const router = make(routes)
     await prefetchLoaderData(router, '/team')
+    // Before the click: the prefetch alone ran each loader and kept each answer.
+    for (const loader of Object.values(loaders)) expect(loader).toHaveBeenCalledTimes(1)
+    expect(shown(router)).toEqual(['layout 1', 'nested 1', 'index 1'])
     await router.push('/team')
     expect(shown(router)).toEqual(['layout 1', 'nested 1', 'index 1'])
     for (const loader of Object.values(loaders)) expect(loader).toHaveBeenCalledTimes(1)
@@ -88,6 +94,9 @@ describe('a layout, a nested layout and the index page at one path', () => {
     const { routes, loaders, shown } = team()
     const router = make(routes)
     const prefetch = prefetchLoaderData(router, '/team')
+    await vi.waitFor(() => expect(loaders.layout).toHaveBeenCalled())
+    // All three run because of the prefetch: nothing was clicked yet.
+    for (const loader of Object.values(loaders)) expect(loader).toHaveBeenCalledTimes(1)
     await Promise.all([prefetch, router.push('/team')])
     expect(shown(router)).toEqual(['layout 1', 'nested 1', 'index 1'])
     for (const loader of Object.values(loaders)) expect(loader).toHaveBeenCalledTimes(1)
