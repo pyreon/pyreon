@@ -91,6 +91,24 @@ describe("zero dev runs route form actions", { timeout: DEV_SERVER_TEST_TIMEOUT_
 		expect(await res.text()).toContain('<p id="result">error:name required</p>');
 	});
 
+	it("no-JS: a loader's redirect() after the post is a 303, on a GET it keeps its status", async () => {
+		const posted = await devFetch(`${baseUrl}/moved`, "redirect after a form post", {
+			observe: state,
+			method: "POST",
+			redirect: "manual",
+			headers: { ...form, accept: "text/html" },
+			body: "name=",
+		});
+		expect(posted.status).toBe(303);
+		expect(posted.headers.get("location")).toBe("/guest");
+		const opened = await devFetch(`${baseUrl}/moved`, "redirect of a page", {
+			observe: state,
+			redirect: "manual",
+			headers: { accept: "text/html" },
+		});
+		expect(opened.status).toBe(307);
+	});
+
 	it("enhanced: a fetch submission answers JSON", async () => {
 		const res = await devFetch(`${baseUrl}/guest?_action=${ID}`, "enhanced submit", {
 			observe: state,
