@@ -8,7 +8,7 @@
 import { hash } from './hash'
 import { clearNormCache } from './resolve'
 import { replaceLiveRules } from './replace-live-rules'
-import { isUrlOpen, type LayeredRule, skipQuoted, splitAtRules } from './split-at-rules'
+import { type LayeredRule, scan, splitAtRules } from './split-at-rules'
 
 /**
  * The framework's cascade-layer order, lowest first:
@@ -97,11 +97,9 @@ export function unwrapLayers(cssText: string, split: (s: string) => string[]): s
  * Split CSS text into individual top-level rules.
  * `CSSStyleSheet.insertRule()` only accepts one rule at a time.
  *
- * String/comment/url-aware: braces inside `"…"`/`'…'` strings (incl.
- * backslash escapes), inside block comments, and inside unquoted
- * `url(…)` tokens do NOT count toward nesting depth — a naive counter
- * split `.a{background:url("a}b.png")}` mid-string and silently lost both
- * halves. Also emits semicolon-terminated at-STATEMENTS (`@layer a, b;`,
+ * Reads the text with `scan`, so a brace in a string, a comment, a `url(…)`
+ * token, parentheses or an escape does not split a rule. Also emits
+ * semicolon-terminated at-STATEMENTS (`@layer a, b;`,
  * `@import …;`, `@namespace …;`, `@charset …;`) as their own slices — a
  * brace-only splitter swallowed them everywhere, silently corrupting the
  * user's cascade order even on modern @layer-supporting browsers.
@@ -111,70 +109,22 @@ export function unwrapLayers(cssText: string, split: (s: string) => string[]): s
  */
 export function splitTopLevelRules(cssText: string): string[] {
   const rules: string[] = []
-  const len = cssText.length
-  let depth = 0
   let start = 0
-  let i = 0
 
-  // `charCodeAt(i)` returns a primitive int; `cssText[i]` allocates a
-  // fresh 1-char string per iteration. Ported from vitus-labs `c483cabc`.
-  while (i < len) {
-    const ch = cssText.charCodeAt(i)
-    if (ch === 47 /* / */ && cssText.charCodeAt(i + 1) === 42 /* * */) {
-      const close = cssText.indexOf('*/', i + 2)
-      i = close === -1 ? len : close + 2
-      continue
-    }
-    if (ch === 34 /* " */ || ch === 39 /* ' */) {
-      i = skipQuoted(cssText, i)
-      continue
-    }
-    if ((ch === 117 || ch === 85) /* u/U */ && isUrlOpen(cssText, i)) {
-      let j = i + 4
-      while (j < len && cssText.charCodeAt(j) <= 32 /* ws */) j++
-      const q = cssText.charCodeAt(j)
-      if (q === 34 /* " */ || q === 39 /* ' */) {
-        // Quoted url — the generic string handler above covers the body.
-        i += 4
-      } else {
-        // Unquoted url TOKEN — may legally contain `{`/`}`; skip to `)`.
-        const close = cssText.indexOf(')', j)
-        i = close === -1 ? len : close + 1
-      }
-      continue
-    }
-    if (ch === 123 /* { */) {
-      depth++
-    } else if (ch === 125 /* } */) {
-      if (depth > 0) {
-        depth--
-        if (depth === 0) {
-          const rule = cssText.slice(start, i + 1).trim()
-          // The slice ends at this depth-0 `}` (index i), so it always
-          // contains at least one `}` and the trim can never be empty —
-          // the false arm is unreachable. Kept as a defensive guard.
-          /* v8 ignore next */
-          if (rule) rules.push(rule)
-          start = i + 1
-        }
-      } else {
-        // Stray close brace at the top level — CSS error recovery drops
-        // it (a naive counter went to depth -1 and silently dropped
-        // EVERYTHING after it).
-        start = i + 1
-      }
-    } else if (ch === 59 /* ; */ && depth === 0) {
+  scan(cssText, (char, i) => {
+    if (char === '}') rules.push(cssText.slice(start, i + 1).trim())
+    else if (char === ';') {
       // Semicolon-terminated at-STATEMENT — a real rule with no braces.
-      const stmt = cssText.slice(start, i + 1).trim()
-      if (stmt.charCodeAt(0) === 64 /* @ */) rules.push(stmt)
       // Non-@ content before a top-level `;` is invalid CSS (a stray
       // declaration outside any block) — dropped, matching browser error
       // recovery; without the reset it would prefix (and break) the NEXT
       // rule's insertRule.
-      start = i + 1
-    }
-    i++
-  }
+      const stmt = cssText.slice(start, i + 1).trim()
+      if (stmt[0] === '@') rules.push(stmt)
+    } else if (char !== '') return
+    // A stray `}` ('') at the top level is dropped, as in CSS error recovery.
+    start = i + 1
+  })
 
   if (process.env.NODE_ENV !== 'production') {
     // Unbalanced input (`.x{` missing its close brace) leaves a non-empty
@@ -961,7 +911,8 @@ export class StyleSheet {
     // nothing re-inserts it — so it must never be evicted (see `held`).
     this.held.set(name, 1)
 
-    const rule = `@keyframes ${name}{${body}}`
+    // `splitAtRules` closes the text; keyframes hold no at-rule it would extract.
+    const rule = `@keyframes ${name}{${splitAtRules(body, '').base}}`
 
     if (this.isSSR) {
       this.ssrRules.set(name, [rule])

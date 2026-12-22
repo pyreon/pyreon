@@ -337,6 +337,7 @@ browser-uniform and engine-dominated).
 - **Theme swaps re-resolve CSS but do NOT remount.** A whole-theme swap (`<PyreonUI theme={B}>` → `<PyreonUI theme={C}>`) updates the className in place. Identity preservation: pass a STABLE theme object via signal/computed if you want maximum cache reuse.
 - **`useTheme()` returns a snapshot.** Inside effects/computeds, use `useThemeAccessor()` to subscribe to live updates.
 - **A component that calls `provide(ThemeContext, …)` in a compat-layer app needs `nativeCompat`.** Mark it with `nativeCompat(Component)` so the compat runtime does not wrap it and swallow the `provide()`. `<PyreonUI>` is already marked.
+- **An interpolated value is CSS source.** The sheet keeps a value inside the rule of its component (a `}` that closes nothing is dropped, with a warning in development), but a balanced value can still add declarations. Pass a value the app does not control through the `style` prop or a CSS variable.
 - **`@layer` is opt-in**, not the default. The singleton `sheet` does not wrap in `@layer`.
 - **Failed `insertRule` in production used to be silently swallowed.** Current code uses bare `process.env.NODE_ENV !== 'production'` — bundler-agnostic; do not regress to `import.meta.env.DEV` or `typeof process` guards.
 
