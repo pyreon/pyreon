@@ -189,6 +189,11 @@ describe('onLimit of rateLimitMiddleware', () => {
     expect((await over(() => give(packageResponse))).status).toBe(500)
     expect(error.mock.calls[0]!.join(' ')).toMatch(/^\[Pyreon\] The `onLimit` of a rateLimitMiddleware returned a Response that is not the global one, so/)
   })
+
+  it('gives its Response at once, for an app that calls the middleware itself', () => {
+    const answer = new Response('slow down', { status: 429 })
+    expect(rateLimitMiddleware({ max: 0, keyFn: () => 'k', onLimit: () => answer })(createTestContext('/orders'))).toBe(answer)
+  })
 })
 
 describe('helpers that run a middleware', () => {
