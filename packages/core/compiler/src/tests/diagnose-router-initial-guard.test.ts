@@ -41,6 +41,15 @@ describe('diagnoseError — guards and the data endpoint', () => {
     expect(d?.cause).toContain('/admin')
     expect(d?.fixCode).toContain('createRouter({ routes, url: path })')
   })
+
+  it('explains preloadRoute with a router created elsewhere', () => {
+    const d = diagnoseError(
+      '[Pyreon Router] preloadRoute(router, "/admin") was given a router created at a different URL, so that path\'s guards would not run before its loaders.',
+    )
+    expect(d?.cause).toContain('preloadRoute was asked for /admin')
+    expect(d?.fix).toContain('router.preloadComponents(path)')
+    expect(d?.fixCode).toContain('await preloadRoute(router, path, request)')
+  })
 })
 
 describe('diagnoseError — a late `from`', () => {

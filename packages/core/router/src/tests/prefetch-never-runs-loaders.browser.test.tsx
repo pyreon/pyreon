@@ -126,6 +126,40 @@ describe('a link prefetch runs no loader the route did not opt in', () => {
     unmount()
   })
 
+  it('another query of the page on screen: hover runs no loader, and the navigation is refused', async () => {
+    const log: Log = []
+    const router = createRouter({
+      mode: 'hash',
+      routes: [
+        { path: '/', component: () => h('div', null, 'home') },
+        {
+          path: '/q',
+          component: () => h('div', null, 'q'),
+          beforeEnter: (to) => {
+            log.push(`guard ${to.query.tab}`)
+            return to.query.tab !== 'secret'
+          },
+          loaderKey: ({ query }) => `/q?tab=${query.tab}`,
+          loader: async ({ query }) => {
+            log.push(`loader ${query.tab}`)
+            return query.tab
+          },
+        },
+      ],
+    })
+    const link = h(RouterLink, { id: 'go', to: '/q?tab=secret' }, 'secret')
+    const { container, unmount } = mountInBrowser(h(RouterProvider, { router }, link))
+    await router.push('/q?tab=public')
+    expect(log).toEqual(['guard public', 'loader public'])
+    const anchor = container.querySelector<HTMLAnchorElement>('#go')!
+    anchor.dispatchEvent(new MouseEvent('mouseenter'))
+    await settle()
+    expect(log).toEqual(['guard public', 'loader public'])
+    await router.push('/q?tab=secret')
+    expect(log).toEqual(['guard public', 'loader public', 'guard secret'])
+    unmount()
+  })
+
   it('the navigation itself still runs the guard first: a refused route runs no loader', async () => {
     const log: Log = []
     const { router, unmount } = setup(log, { prefetch: 'none' })

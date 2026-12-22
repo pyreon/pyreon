@@ -69,12 +69,33 @@ describe('injectSpeculationRules', () => {
     expect(out).toContain('"urls":["/docs/"]')
   })
 
+  it.each([
+    ['double-quoted', '<a href="/docs/about">x</a>'],
+    ['single-quoted', "<a href='/docs/about'>x</a>"],
+    ['unquoted', '<a href=/docs/about>x</a>'],
+    ['unquoted, then another attribute', '<a href=/docs/about class=b>x</a>'],
+    ['no space after the previous attribute', '<a class="b"href="/docs/about">x</a>'],
+    ['a slash as the separator', '<a/href=/docs/about>x</a>'],
+    ['after a valueless attribute', '<a download href="/docs/about">x</a>'],
+    ['after a quoted `>` and a quoted `href=`', `<a title='> href="/docs/"' href="/docs/about">x</a>`],
+    ['the first of two hrefs', '<a href="/docs/about" href="/docs/">x</a>'],
+    // `İ` lower-cases to two code units: positions taken from a lower-cased copy drift.
+    ['after text that changes length when lower-cased', `<p>${'İ'.repeat(40)}</p><a href="/docs/about">x</a>`],
+  ])('finds the link as a browser does: %s', (_name, body) => {
+    const page = `<html><head></head><body>${body}</body></html>`
+    expect(injectSpeculationRules(page, 'prefetch', PRERENDERED)).toContain('"urls":["/docs/about"]')
+  })
+
   it('runs in linear time on adversarial markup (no polynomial backtracking)', () => {
     const hostile = `<html><head></head><body>${'<a '.repeat(50_000)}</body></html>`
     const started = performance.now()
     expect(injectSpeculationRules(hostile, 'prefetch', PRERENDERED)).toBe(hostile)
     const unclosed = `<html><head></head><body>${'<a x'.repeat(50_000)}`
     expect(injectSpeculationRules(`${unclosed}</head>`, 'prefetch', PRERENDERED)).toBe(`${unclosed}</head>`)
+    for (const part of ['<a href="', "<a href='", '<a/', '<a href= ', '<a b=\'<a b="', '<a' + ' '.repeat(50)]) {
+      const page = `<html><head></head>${part.repeat(20_000)}`
+      expect(injectSpeculationRules(page, 'prefetch', PRERENDERED)).toBe(page)
+    }
     expect(performance.now() - started).toBeLessThan(1000)
   })
 

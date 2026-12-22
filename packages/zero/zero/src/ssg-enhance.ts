@@ -19,45 +19,60 @@
 
 export type SpeculationMode = 'prefetch' | 'prerender'
 
-// Applied to ONE bounded `<a …>` tag at a time, never to the whole page: a
-// page-wide `<a\s[^>]*?\bhref…` pattern backtracks polynomially on input
-// such as `<a <a <a …` (CodeQL js/polynomial-redos). Nothing here can overlap.
-const HREF_ATTR_RE = /\shref\s*=\s*"([^"]*)"/i
+/** The characters HTML separates attributes with. */
+const isSpace = (ch: string | undefined): boolean =>
+  ch === ' ' || ch === '\n' || ch === '\t' || ch === '\r' || ch === '\f'
 
-/** The `>` that closes a tag, scanning from `from`; a `>` inside a quoted value does not. -1 if none. */
-function tagEnd(html: string, from: number): number {
-  let quote = ''
-  for (let i = from; i < html.length; i++) {
-    const ch = html[i] as string
-    if (quote) {
-      if (ch === quote) quote = ''
-    } else if (ch === '"' || ch === "'") {
-      quote = ch
-    } else if (ch === '>') {
-      return i
+/**
+ * Read a start tag's attributes from `from` (just after the tag name) the way
+ * the HTML tokenizer does: quoted (either quote), unquoted and valueless
+ * attributes, with or without space between them. Returns the first `href`
+ * (as written) and where the tag ends. Every step moves forward, so a page is
+ * read in linear time whatever it holds (a page-wide regex is not: CodeQL
+ * js/polynomial-redos).
+ */
+function readHref(html: string, from: number): { href: string | undefined; end: number } {
+  let href: string | undefined
+  let i = from
+  const skipSpace = (): void => {
+    while (isSpace(html[i])) i++
+  }
+  while (i < html.length) {
+    while (isSpace(html[i]) || html[i] === '/') i++
+    if (i >= html.length || html[i] === '>') break
+    const nameStart = i++
+    while (i < html.length && !isSpace(html[i]) && html[i] !== '/' && html[i] !== '>' && html[i] !== '=') i++
+    const name = html.slice(nameStart, i)
+    skipSpace()
+    if (html[i] !== '=') continue
+    i++
+    skipSpace()
+    const quote = html[i]
+    const quoted = quote === '"' || quote === "'"
+    const start = quoted ? i + 1 : i
+    if (quoted) {
+      i = html.indexOf(quote, start)
+      // Never closed: the page ends inside this tag, so there is no link.
+      if (i === -1) return { href: undefined, end: html.length }
+    } else {
+      while (i < html.length && !isSpace(html[i]) && html[i] !== '>') i++
     }
+    if (href === undefined && name.toLowerCase() === 'href') href = html.slice(start, i)
+    if (quoted) i++
   }
 
-  return -1
+  return { href, end: i }
 }
 
-/** The `href="…"` values of the page's `<a>` tags, in one linear pass. */
+/** The `href` values of the page's `<a>` tags. */
 function anchorHrefs(html: string): string[] {
   const hrefs: string[] = []
-  const lower = html.toLowerCase()
-  let at = lower.indexOf('<a')
-  while (at !== -1) {
-    const after = lower.charCodeAt(at + 2)
-    // `<a` followed by whitespace: not `<abbr>`, `<area>`, `<audio>`.
-    if (after === 32 || (after >= 9 && after <= 13)) {
-      const end = tagEnd(html, at + 2)
-      const href = HREF_ATTR_RE.exec(html.slice(at + 2, end === -1 ? html.length : end))
-      if (href) hrefs.push(href[1] as string)
-      if (end === -1) break
-      at = lower.indexOf('<a', end)
-    } else {
-      at = lower.indexOf('<a', at + 2)
-    }
+  // `<a` then a separator: not `<abbr>`, `<area>`, `<audio>`.
+  const open = /<a[\s/]/gi
+  while (open.exec(html) !== null) {
+    const { href, end } = readHref(html, open.lastIndex)
+    if (href !== undefined) hrefs.push(href)
+    open.lastIndex = end
   }
 
   return hrefs

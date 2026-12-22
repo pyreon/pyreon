@@ -80,8 +80,8 @@ export function useLoaderData<T = unknown>(): () => T {
  *   approve, every loader of the chain runs. Prefer
  *   `preloadRoute(router, path, request)`, which also resolves lazy components
  *   (this function does not, and an unresolved `lazy()` renders blank).
- * - Anywhere else (any other path, and every call in a browser) it is a
- *   PREFETCH: no guard runs, and a prefetch never runs a loader on its own
+ * - For any other URL than the one the router is at (another query of the same
+ *   path included) it is a PREFETCH: no guard runs, and a prefetch never runs a loader on its own
  *   authority. Only the loaders whose route set `prefetchLoader: true` run;
  *   the others run at the navigation, after its guards.
  *
@@ -128,19 +128,13 @@ export async function prefetchChain(
   // navigation. Previously, hovering a link during a navigation replaced
   // the nav's controller, destroying its abort capability.
   const ac = new AbortController()
-  // The not-found state holds the page on screen's path only (#5261). The
-  // server recipe prefetches the router's own URL, so it is written there.
-  // pyreon-lint-disable-next-line pyreon/prefer-use-is-active -- the router's own state: exact path identity, not route matching
-  const onScreen = (): boolean => route.path === router.currentRoute().path
-  // Whose authority runs the loaders. The page ON SCREEN was approved by its
-  // guards (the navigation that committed it, or on a server the initial
-  // navigation of the URL it renders, awaited just above). Any other path is
-  // a PREFETCH: no guard approved it, and none can run for it (guards have
-  // side effects and redirect). A prefetch never runs a loader on its own
-  // authority, so only the loaders whose route opted in
-  // (`prefetchLoader: true`) run; the rest wait for the navigation and its
-  // guards.
-  const approved = onScreen()
+  // Whose authority runs the loaders: the router's own URL was approved by
+  // its guards (`_loadersApproved`). Any other URL, another query of the page
+  // on screen included, is a PREFETCH: no guard approved it, and none can run
+  // for it (guards have side effects and redirect). A prefetch never runs a
+  // loader on its own authority, so only the loaders whose route opted in
+  // (`prefetchLoader: true`) run; the rest wait for the navigation.
+  const approved = router._loadersApproved(path)
   await Promise.all(
     route.matched
       .filter((r) => r.loader && (approved || r.prefetchLoader === true))
@@ -162,11 +156,11 @@ export async function prefetchChain(
             route,
           )
         } catch (err) {
-          // `notFound()` → the path's not-found state (see `preloadRoute`),
-          // not a rejection. Another path's does not replace the page on
-          // screen's: navigating there runs the loader and commits its own.
+          // `notFound()` → the page's not-found state (see `preloadRoute`),
+          // not a rejection. Another URL's does not replace the page on
+          // screen (#5261): navigating there runs the loader and commits it.
           if (!isNotFoundError(err)) throw err
-          if (onScreen()) router._loaderNotFound?.set(route.path)
+          if (router._loadersApproved(path)) router._loaderNotFound?.set(route.path)
           return
         }
         if (mayStorePrefetched(router, r, route)) setLoaderData(router, r, route, data)

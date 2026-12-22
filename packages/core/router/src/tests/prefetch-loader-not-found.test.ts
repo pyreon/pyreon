@@ -92,15 +92,15 @@ describe("a prefetch of another path keeps the page on screen's not-found state 
 })
 
 describe("preloadRoute of another path keeps the page on screen's not-found state (#5261)", () => {
-  it('the not-found state of the router URL is neither replaced nor cleared', async () => {
+  it('another path throws, and the not-found state of the router URL is neither replaced nor cleared', async () => {
     const router = createRouter({ routes: routes(), url: '/items/x1', mode: 'history' }) as unknown as RouterInstance
     await preloadRoute(router, '/items/x1')
     expect(router.currentRoute().isNotFound).toBe(true)
     // Another missing path: not replaced.
-    await preloadRoute(router, '/items/x2')
+    await expect(preloadRoute(router, '/items/x2')).rejects.toThrow('created at a different URL')
     expect(router._loaderNotFound.peek()).toBe('/items/x1')
     // A path that exists: not cleared.
-    await preloadRoute(router, '/items/2')
+    await expect(preloadRoute(router, '/items/2')).rejects.toThrow('created at a different URL')
     expect(router._loaderNotFound.peek()).toBe('/items/x1')
     expect(router.currentRoute().isNotFound).toBe(true)
     expect(leaf(router)).toBe('not-found')
@@ -134,7 +134,7 @@ describe("a prefetch of another path keeps the page on screen's loader data (#52
     const router = createRouter({ routes: routes(), url: '/items/1', mode: 'history' }) as unknown as RouterInstance
     await preloadRoute(router, '/items/1')
     expect(serializeLoaderData(router)).toEqual({ 'items/:id': { id: '1' } })
-    await preloadRoute(router, '/items/2')
+    await expect(preloadRoute(router, '/items/2')).rejects.toThrow('created at a different URL')
     await prefetchLoaderData(router, '/items/3')
     expect(serializeLoaderData(router)).toEqual({ 'items/:id': { id: '1' } })
     const fresh = createRouter({ routes: routes(), url: '/items/4', mode: 'history' }) as unknown as RouterInstance
@@ -142,7 +142,7 @@ describe("a prefetch of another path keeps the page on screen's loader data (#52
     expect(serializeLoaderData(fresh)).toEqual({ 'items/:id': { id: '4' } })
   })
 
-  it('a record not on screen is still stored (a host that preloads a path renders it)', async () => {
+  it('a record not on screen is still stored when its route opted in', async () => {
     const tree: RouteRecord[] = [
       { path: '/', component: Layout },
       {
@@ -153,7 +153,7 @@ describe("a prefetch of another path keeps the page on screen's loader data (#52
       },
     ]
     const router = createRouter({ routes: tree, url: '/', mode: 'history' }) as unknown as RouterInstance
-    await preloadRoute(router, '/users/7')
+    await prefetchLoaderData(router, '/users/7')
     expect(router._loaderData.get(tree[1]!)).toEqual({ id: '7' })
     await prefetchLoaderData(router, '/users/8')
     expect(router._loaderData.get(tree[1]!)).toEqual({ id: '8' })

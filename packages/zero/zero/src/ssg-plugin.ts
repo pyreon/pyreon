@@ -236,7 +236,10 @@ export default async function renderPath(path, options) {
   const { App, router } = createApp({
     routes,
     routerMode: "history",
-    url: path,
+    // The router strips its base from \`url\`: hand it the base-ful path (as the
+    // server handler does), so a route whose path starts with the base
+    // (\`/docs/x\` under \`/docs\`) is the one whose guards run and that renders.
+    url: (__ssgBase ?? "").replace(/\\/$/, "") + path,
     ...(__ssgBase ? { base: __ssgBase } : {}),
   })
 

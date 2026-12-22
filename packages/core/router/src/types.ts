@@ -1047,8 +1047,14 @@ export interface RouterInstance extends Router {
    * redirect to that navigation's target.
    */
   _approveInitial: (path: string, fromPath?: string) => Promise<boolean>
-  /** Whether `path` is the router's initial path (the `url` it was created at), compared canonically. */
-  _isInitialPath: (path: string) => boolean
+  /** Whether `path` is the URL the router is at: path and query, compared canonically; the hash aside. */
+  _isOwnUrl: (path: string) => boolean
+  /**
+   * Did the guards approve exactly this URL (path and query)? The one rule for
+   * running a loader outside a navigation; `prefetchLoader` is the only other
+   * way. Ask at the moment the loader starts: a navigation may have moved on.
+   */
+  _loadersApproved: (path: string) => boolean
   /**
    * `true` while the initial navigation's guards are pending, or after they
    * cancelled / redirected it on the server. `RouterView` renders nothing

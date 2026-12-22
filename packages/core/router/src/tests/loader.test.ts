@@ -900,7 +900,7 @@ describe('preloadRoute / router.preloadComponents', () => {
         },
       },
     ]
-    const router = createRouter({ routes, url: '/' }) as RouterInstance
+    const router = createRouter({ routes, url: '/u/7' }) as RouterInstance
 
     await preloadRoute(router, '/u/7')
 
@@ -909,8 +909,8 @@ describe('preloadRoute / router.preloadComponents', () => {
       id: '7',
       name: 'User 7',
     })
-    // currentRoute is unchanged — preload prepares data, doesn't navigate
-    expect(router.currentRoute().path).toBe('/')
+    // preload prepares data, doesn't navigate
+    expect(router.currentRoute().path).toBe('/u/7')
   })
 
   test('loads lazy components into the cache so render is synchronous', async () => {
@@ -926,7 +926,7 @@ describe('preloadRoute / router.preloadComponents', () => {
         }),
       },
     ]
-    const router = createRouter({ routes, url: '/' }) as RouterInstance
+    const router = createRouter({ routes, url: '/lazy' }) as RouterInstance
 
     await preloadRoute(router, '/lazy')
 
@@ -976,7 +976,7 @@ describe('preloadRoute / router.preloadComponents', () => {
         },
       },
     ]
-    const router = createRouter({ routes, url: '/' }) as RouterInstance
+    const router = createRouter({ routes, url: '/u/7' }) as RouterInstance
 
     await preloadRoute(router, '/u/7')
     expect(calls).toBe(1)

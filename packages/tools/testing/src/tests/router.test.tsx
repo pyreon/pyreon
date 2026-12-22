@@ -89,6 +89,14 @@ describe('renderWithRouter', () => {
     unmount()
   })
 
+  it('a pre-built router settles at its own URL when no `route` is given; another one throws', async () => {
+    const { container, unmount } = await renderWithRouter(null, { router: createRouter({ routes, url: '/posts/3' }) })
+    expect(container.textContent).toContain('Post 3: Title 3')
+    unmount()
+    const elsewhere = createRouter({ routes, url: '/about' })
+    await expect(renderWithRouter(null, { router: elsewhere, route: '/posts/3' })).rejects.toThrow('created at a different URL')
+  })
+
   it('composes an outer wrapper around the provider tree', async () => {
     const { container, unmount } = await renderWithRouter(null, {
       routes,
