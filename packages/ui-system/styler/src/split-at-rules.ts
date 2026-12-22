@@ -9,9 +9,10 @@
  * bracket in it is not structure. In order:
  * - a raw `url(…)`, which before a quote is an ordinary function (group 1: what
  *   follows a space inside it; no file name has that);
- * - a run of plain words, numbers and brackets with nothing special in them
- *   (group 2): most of a text, taken in one step. It starts between two words
- *   and ends before a `url(` or a `u+`;
+ * - a run of plain words, numbers and brackets with nothing special in them:
+ *   most of a text, taken in one step. It starts between two words and ends
+ *   before a `url(` or a `u+` (group 2: a character after it that its last word
+ *   goes on with);
  * - a comment;
  * - a string without its closing quote: `scan` looks whether that follows;
  * - `<!--`;
@@ -22,10 +23,11 @@
  * One space ends a hex escape and belongs to it.
  *
  * Nothing that can fail follows a repeated part, so a long text is not read
- * again from every place in it.
+ * again from every place in it. A string repeats per escape and not per
+ * character: Safari and Bun limit the repeats, and an embedded font is long.
  */
 const TOKEN =
-  /url\((?:[^"'(){}[\]\\*]*\)(?![-\w(\\+\0\x80-\uffff])|(?![ \t\n]*["'])[ \t\n]*(?:\\(?:[\da-f]{1,6}[ \t\n]?|[^\n])|[^\\) \t\n])*[ \t\n]*((?:\\[^]|[^\\)])*)\)?)|(?![-\w#])((?:[-\w#]|(?:[^-\w"'(){}[\];@#\\/<\0\x80-\uffff]|\([^"'(){}[\]\\*]*\))(?!u(?:rl\(|\+)))+)|\/\*[^]*?(?:\*\/|$)|"(?:\\(?:[\da-f]{1,6}\n|[^])|[^\\\n"])*|'(?:\\(?:[\da-f]{1,6}\n|[^])|[^\\\n'])*|<!--|(?:u\+|[#@])?(?:\\(?:[\da-f]{1,6}[ \t\n]?|[^\n])|[-\w\0\x80-\uffff])+|\([^"'(){}[\]\\*]*\)|[^]/gi
+  /url\((?:[^"'(){}[\]\\*]*\)(?![-\w(\\+\0\x80-\uffff])|(?![ \t\n]*["'])[ \t\n]*(?:\\(?:[\da-f]{1,6}[ \t\n]?|[^\n])|[^\\) \t\n])*[ \t\n]*((?:\\[^]|[^\\)])*)\)?)|(?![-\w#])(?:[-\w#]|(?:[^-\w"'(){}[\];@#\\/<\0\x80-\uffff]|\([^"'(){}[\]\\*]*\))(?!u(?:rl\(|\+)))+([\\\0\x80-\uffff])?|\/\*[^]*?(?:\*\/|$)|"[^\\\n"]*(?:\\(?:[\da-f]{1,6}\n|[^])[^\\\n"]*)*|'[^\\\n']*(?:\\(?:[\da-f]{1,6}\n|[^])[^\\\n']*)*|<!--|(?:u\+|[#@])?(?:\\(?:[\da-f]{1,6}[ \t\n]?|[^\n])|[-\w\0\x80-\uffff])+|\([^"'(){}[\]\\*]*\)|[^]/gi
 
 /** A name that is `url` in some browsers only: written with an escape, after `u+`, or after a character not all of them allow in a name. */
 const UNCLEAR_NAME = /^[^/]*\\|(?:^u\+|[\0\x80-\uffff])[-\w]*url$/i
@@ -65,9 +67,9 @@ export function scan(css: string, visit?: (token: string, index: number) => void
         written = `${first + first}!!`
       }
       token = source.slice(i, end)
-    } else if (match[2] && (next === '\\' || next > '~' || next < ' ')) {
-      // The last word of the run goes on (`red\64`, `é`): read it as one name.
-      while (/[-\w#]/.test(source[end - 1] as string)) end--
+    } else if (match[2]) {
+      // Read the last word (`red\64`, `é`) as one name.
+      while (/[-\w#]/.test(source[--end - 1] as string)) continue
       token = source.slice(i, end)
     }
     // A comment without an end is only a comment.
