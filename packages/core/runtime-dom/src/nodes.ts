@@ -1636,8 +1636,7 @@ function rowEnd(last: ChildNode): Node {
  *
  * Without its last node nobody knows where the entry ends: the walk would take
  * the rest of the parent along, or meet the nodes it has moved and go on
- * forever. So that is an error; `rowEnd` sees to it that only other code can
- * cause it.
+ * forever. So that is an error.
  */
 function moveEntryBefore(parent: Node, startNode: Node, endNode: Node | null, before: Node): void {
   // Single-node fast path (covers all createTemplate rows). `end === null` is the
