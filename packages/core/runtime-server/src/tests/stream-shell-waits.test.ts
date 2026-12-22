@@ -88,6 +88,23 @@ describe('every real wait on the shell path is a flush point', () => {
     expect(await rest(reader)).toContain('<p>slow</p>')
   })
 
+  it.each([
+    ['h()', (...holes: VNodeChild[]) => h('main', null, holes[0], h('svg', null, holes[1]))],
+    ['compiled', (...holes: VNodeChild[]) => _ssrDeferred(() => _ssr(['<main>', '<svg>', '</svg></main>'], ...holes.map((hole) => _ssrNode(hole))) as never) as never],
+  ])('an async component in an element that goes out as one string (%s)', async (_name, page) => {
+    const gate = deferred()
+    const Slow = (async () => {
+      await gate.promise
+      return h('path', null)
+    }) as unknown as ComponentFn
+    const { Registers, shellPrefix } = withHead()
+    const reader = renderToStream(page(h(Registers, null), h(Slow, null)), { shellPrefix }).getReader()
+    const first = (await reader.read()).value as string
+    expect(first).toBe('<head>title</head><main><header>top</header>')
+    gate.resolve()
+    expect(await rest(reader)).toBe('<svg><!--$pas--><path></path><!--$pae--></svg></main>')
+  })
+
   it('an async hole of a compiled template', async () => {
     const hole = deferred<string>()
     const { Registers, shellPrefix } = withHead()
@@ -116,6 +133,7 @@ const STREAM_FUNCTIONS = [
   'streamElementContent',
   'streamNode',
   'bufferComponentRow',
+  'inOneString',
   'streamPart',
   'streamSuspenseBoundary',
   'streamScopedFallback',
@@ -129,9 +147,10 @@ const RECURSION: Array<[prefix: string, reason: string]> = [
   ['streamElementContent(', 'recursion: an element\'s content, closed by its caller on a throw'],
   ['streamVNode(', 'recursion'],
   ['bufferComponentRow(', 'recursion: a <For> component row, into its buffer frame'],
+  ['inOneString(', 'recursion: an element that goes out as one string, into its buffer frame'],
   ['streamSuspenseBoundary(', 'recursion: only the fallback is awaited on the shell path'],
   ['streamScopedFallback(', 'recursion: the boundary\'s fallback, in its own position scope'],
-  ['_bufferFrameAls.run(', 'recursion inside an ALS frame (a <For> row buffer, a boundary\'s own children)'],
+  ['_bufferFrameAls.run(', 'recursion inside an ALS frame (a <For> row buffer, an element in one string, a boundary\'s own children)'],
   ['_selectValueAls.run(', 'recursion inside the <select value> frame'],
   ['(code === undefined ? streamChildren()', 'recursion, optionally inside a namespace frame'],
   ['(p.ns === undefined ? streamNode(', 'recursion, optionally inside a namespace frame'],

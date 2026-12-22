@@ -1723,9 +1723,8 @@ async function streamVNode(vnode: VNode, enqueue: (s: string) => void): Promise<
     return
   }
 
-  await (isWhole(vnode.type as string)
-    ? inOneString(enqueue, (write) => streamElementNode(vnode, write))
-    : streamElementNode(vnode, enqueue))
+  if (isWhole(vnode.type as string)) await inOneString(enqueue, (write) => streamElementNode(vnode, write))
+  else await streamElementNode(vnode, enqueue)
 }
 
 /**
@@ -2056,7 +2055,10 @@ async function streamPart(p: unknown, enqueue: (s: string) => void): Promise<voi
     return
   }
   if (p instanceof StreamParts) {
-    if (p.whole) return inOneString(enqueue, (write) => streamPart(new StreamParts(p.parts), write))
+    if (p.whole) {
+      await inOneString(enqueue, (write) => streamPart(new StreamParts(p.parts), write))
+      return
+    }
     let i = 0
     let text = ''
     try {
