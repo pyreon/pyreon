@@ -8,6 +8,7 @@ import type { CreateActionMiddlewareOptions } from './actions-core'
 import { createActionRerenderMiddleware } from './form-actions-server'
 import type { ApiRouteEntry } from './api-routes'
 import { createApp } from './app'
+import { checkCacheOptions, checkMiddleware, type ConfigCode } from './config-code'
 import { _createISRHandler } from './isr'
 import type { PipelineGate } from './isr-gate'
 import { createPipelineGate } from './isr-gate'
@@ -22,7 +23,7 @@ import { render404Page } from './not-found'
 import { withResponseHooks } from './response-hooks'
 import { _withHandlerScope } from '@pyreon/runtime-server/internal'
 import type { CacheFront } from '@pyreon/server/internal'
-import { _setCacheFront } from '@pyreon/server/internal'
+import { _canonicalBase, _setCacheFront, hasRouteGate } from '@pyreon/server/internal'
 import type { RenderMode, RouteMiddlewareEntry, ZeroConfig } from './types'
 
 // PR-S5: drift gate. Every value in `RenderMode` must have an
@@ -132,6 +133,12 @@ declare const __ZERO_SERVER_CONFIG__: ZeroConfig | undefined
  * outside a zero build.
  */
 declare const __ZERO_CLIENT_PRELOAD__: ClientStartPreload | undefined
+
+/**
+ * The functions of the app's `zero({...})`, by name, when it holds any (see
+ * `config-code.ts`). Undefined otherwise and outside a zero build.
+ */
+declare const __ZERO_CONFIG_CODE__: ConfigCode | undefined
 
 /** Built config first, then the entry's own `config` wins key by key. */
 export function mergeServerConfig(
@@ -245,10 +252,13 @@ function resolveServerTemplate(options: CreateServerOptions): {
 // TS2883 ("cannot be named without a reference to PipelineTaggedHandler").
 // The tag is read by symbol at runtime (vite-plugin.ts), never by type.
 export function createServer(options: CreateServerOptions): (req: Request) => Promise<Response> {
-  const config = mergeServerConfig(
+  if (typeof __ZERO_CONFIG_CODE__ !== 'undefined') checkMiddleware(__ZERO_CONFIG_CODE__, options)
+  const merged = mergeServerConfig(
     typeof __ZERO_SERVER_CONFIG__ !== 'undefined' ? __ZERO_SERVER_CONFIG__ : undefined,
     options.config,
   )
+  // Every request path is compared with `base` as text, in canonical form.
+  const config = merged.base === undefined ? merged : { ...merged, base: _canonicalBase(merged.base) }
 
   let renderForAction: ((req: Request) => Promise<Response>) | null = null
   // Order is a security property — see `createRequestPipeline`. Dev runs
@@ -477,8 +487,9 @@ function withPipelineOptions(
   options: CreateServerOptions,
 ): PipelineTaggedHandler {
   const tagged = handler as PipelineTaggedHandler
+  const middleware = [...(options.config?.middleware ?? []), ...(options.middleware ?? [])]
   tagged[PIPELINE_OPTIONS] = {
-    ...(options.middleware ? { middleware: options.middleware } : {}),
+    ...(middleware.length > 0 ? { middleware } : {}),
     ...(options.actions !== undefined ? { actions: options.actions } : {}),
     ...(options.serverIslands ? { serverIslands: options.serverIslands } : {}),
   }
@@ -554,9 +565,7 @@ export function wirePerRouteModes(
   // The middleware chain runs in FRONT of the cache (a HIT must pass the same
   // gates as a render); without a gate (tests, custom embeddings) the cache
   // wraps a handler that runs its own middleware, as before.
-  const isrHandler = needsIsr
-    ? gateCache((front) => _createISRHandler(isrBase, config.isr ?? { revalidate: 60 }, front, routeRevalidate(routes, config)), gate)
-    : null
+  const isrHandler = needsIsr ? serverCache(isrBase, config, routes, gate) : null
   // CSR shell for 'spa' routes: the built template with the injection
   // placeholders blanked. `startClient` sees no SSR content and takes the
   // mount + run-loaders cold-start path (the documented SPA contract).
@@ -615,14 +624,7 @@ export function wireRenderMode(
   const { gate, routes } = wiring
   switch (mode) {
     case 'isr': {
-      // PR-S5: default `revalidate: 60` if the user enabled ISR but
-      // didn't provide config.isr — beats silently falling back to
-      // SSR (which is what the pre-PR-S5 code did).
-      const isrConfig = config.isr ?? { revalidate: 60 }
-      const isr = gateCache(
-        (front) => _createISRHandler(baseHandler, isrConfig, front, routes && routeRevalidate(routes, config)),
-        gate,
-      )
+      const isr = serverCache(baseHandler, config, routes, gate)
       if (!isEndpoint) return isr
 
       return (req) => (isEndpoint(new URL(req.url).pathname) ? baseHandler(req) : isr(req))
@@ -647,13 +649,15 @@ export function wireRenderMode(
  * matched record that declares one (`meta.revalidate`, inlined by the route
  * generator from `export const revalidate = N`), else `undefined` (the app's
  * `isr.revalidate` applies). Resolved on the base-stripped path, like the
- * render mode.
+ * render mode. A path behind a route guard gets `0`: rendered for every
+ * request, whatever a store still holds for it.
  */
 function routeRevalidate(routes: RouteRecord[], config: ZeroConfig): ((url: URL) => number | false | undefined) | undefined {
-  // No record declares one (most apps): no per-request route resolution.
+  // No record declares one or has a guard: no per-request route resolution.
   const declares = (records: RouteRecord[]): boolean =>
     records.some(
       (r) =>
+        hasRouteGate(r) ||
         isRouteRevalidate((r as { meta?: { revalidate?: unknown } }).meta?.revalidate) ||
         declares(((r as { children?: RouteRecord[] }).children ?? []) as RouteRecord[]),
     )
@@ -667,6 +671,7 @@ function routeRevalidate(routes: RouteRecord[], config: ZeroConfig): ((url: URL)
       else if (path.startsWith(`${basePrefix}/`)) path = path.slice(basePrefix.length)
     }
     const matched = resolveRoute(path, routes)?.matched ?? []
+    if (matched.some(hasRouteGate)) return 0
     for (let i = matched.length - 1; i >= 0; i--) {
       const value = (matched[i] as { meta?: { revalidate?: unknown } }).meta?.revalidate
       if (isRouteRevalidate(value)) return value
@@ -682,11 +687,20 @@ function isRouteRevalidate(value: unknown): value is number | false {
 }
 
 /**
- * The cache behind the middleware chain when a gate is supplied
- * (`isr-gate.ts`). `makeCache(front)` is given the gate when it is in front.
+ * `createServer`'s own ISR cache, for `mode: 'isr'` and per-route ISR: the
+ * middleware chain runs in FRONT of it when a gate is supplied (`isr-gate.ts`).
+ * Without `config.isr` a page is cached for 60 seconds.
  */
-function gateCache(makeCache: (front: CacheFront | undefined) => RequestHandler, gate: PipelineGate | undefined): RequestHandler {
-  return gate ? gate.wrap(makeCache(gate)) : makeCache(undefined)
+function serverCache(
+  render: RequestHandler,
+  config: ZeroConfig,
+  routes: RouteRecord[] | undefined,
+  gate: PipelineGate | undefined,
+): RequestHandler {
+  if (typeof __ZERO_CONFIG_CODE__ !== 'undefined') checkCacheOptions(__ZERO_CONFIG_CODE__, config.isr, 'createServer')
+  const cache = _createISRHandler(render, config.isr ?? { revalidate: 60 }, gate, routes && routeRevalidate(routes, config))
+
+  return gate ? gate.wrap(cache) : cache
 }
 
 /** Walk the route tree looking for any record with a `notFoundComponent`. */

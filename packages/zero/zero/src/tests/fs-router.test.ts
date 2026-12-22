@@ -8,6 +8,7 @@ import { matchPattern } from '../entry-server'
 import {
   applyModeInference, inferRouteMode, resolveAutoAppMode, resolveAutoModeSync,
   collectFileRouteModes,
+  detectGuardedIsr,
   detectIsrAuthRisk,
   detectRouteExports,
   filePathToUrlPath,
@@ -15,6 +16,7 @@ import {
   generateRouteModule,
   generateRouteModuleFromRoutes,
   parseFileRoutes,
+  warnGuardedIsr,
   warnIsrAuthRisk,
 } from '../fs-router'
 import { ROUTE_GATE_TAG, routeGateId } from '../route-gate'
@@ -1349,9 +1351,61 @@ describe('ISR auth-read build warning (Tier-2 G3)', () => {
       expect(hits).toHaveLength(1)
       expect(hits[0]).toContain('cacheKey')
       expect(hits[0]).toContain("renderMode = 'ssr'")
+      expect(hits[0]).toContain('A page behind a guard is never cached, under any cacheKey.')
     } finally {
       warn.mockRestore()
     }
+  })
+
+  describe('detectGuardedIsr', () => {
+    const every = (literal: string) => ({ revalidateLiteral: literal })
+    const guard = { hasGuard: true }
+    const layout = (filePath: string, urlPath: string, dirPath: string, exports: object) => mkRoute(filePath, urlPath, dirPath, exports, { isLayout: true })
+
+    it('lists every isr page with a guard, its own or from a layout above', () => {
+      const routes = [
+        layout('admin/_layout.tsx', '/admin', 'admin', guard),
+        mkRoute('team.tsx', '/team', '', { ...guard, ...every('30') }),
+        mkRoute('forever.tsx', '/forever', '', { ...guard, ...every('false') }),
+        mkRoute('plain.tsx', '/plain', '', guard),
+        mkRoute('admin/users/[id].tsx', '/admin/users/:id', 'admin/users', {}),
+        mkRoute('blog.tsx', '/blog', '', every('60')),
+      ]
+      expect(detectGuardedIsr(routes, 'isr')).toEqual(['/team', '/forever', '/plain', '/admin/users/:id'])
+      expect(detectGuardedIsr(routes, 'ssr')).toEqual([])
+      expect(detectGuardedIsr(routes, 'ssr', { '/team': { renderMode: 'isr' } })).toEqual(['/team'])
+    })
+
+    it('does not list a page whose revalidate is 0, its own or inherited', () => {
+      const routes = [
+        layout('_layout.tsx', '/', '', every('0')),
+        mkRoute('zero.tsx', '/zero', '', { ...guard, ...every('0') }),
+        mkRoute('inherits.tsx', '/inherits', '', guard),
+        mkRoute('own.tsx', '/own', '', { ...guard, ...every('60') }),
+      ]
+      expect(detectGuardedIsr(routes, 'isr')).toEqual(['/own'])
+    })
+
+    it("takes the app's revalidate for a page that declares none", () => {
+      const routes = [mkRoute('plain.tsx', '/plain', '', guard), mkRoute('own.tsx', '/own', '', { ...guard, ...every('60') })]
+      expect(detectGuardedIsr(routes, 'isr', undefined, 0)).toEqual(['/own'])
+      for (const app of [60, false, undefined] as const) expect(detectGuardedIsr(routes, 'isr', undefined, app)).toEqual(['/plain', '/own'])
+    })
+
+    it('warnGuardedIsr names them in one line, each once', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        warnGuardedIsr([])
+        warnGuardedIsr(['/guarded-probe', '/guarded-probe/:id'])
+        warnGuardedIsr(['/guarded-probe'])
+        warnGuardedIsr(['/guarded-probe', '/guarded-later'])
+        const line = (names: string) =>
+          `[Pyreon] These "isr" routes have a guard and are rendered for every request: ${names}. To keep one cached, check access in its page or layout middleware, which runs in front of the cache.`
+        expect(warn.mock.calls.flat()).toEqual([line('/guarded-probe, /guarded-probe/:id'), line('/guarded-later')])
+      } finally {
+        warn.mockRestore()
+      }
+    })
   })
 })
 
@@ -1427,7 +1481,7 @@ describe("mode: 'auto' inference (EXPERIMENTAL)", () => {
       },
     ]
     const out = applyModeInference(routes)
-    expect(out[0]!.exports?.renderModeLiteral).toBe('"ssg"') // inferred
+    expect(out[0]!.exports?.renderModeLiteral).toBe('"ssr"') // inferred, the layout above it has a loader
     expect(out[1]!.exports?.renderModeLiteral).toBe("'spa'") // declared untouched
     expect(out[2]!.exports?.renderModeLiteral).toBeUndefined() // layout untouched
   })

@@ -2,6 +2,7 @@ import { SizedMap } from '@pyreon/sized-map'
 import { PREVIEW_COOKIE } from './preview'
 import { readCookie } from './utils/signed-cookie'
 import type { ISRConfig } from './types'
+import { checkCacheOptions, type ConfigCode, consoleWarn, ISR_HANDLER_ONLY } from './config-code'
 import { ISLAND_EXPIRES_HEADER, islandSignaturesExpiring } from './server-island-token'
 import { _grantSharedCache, sharedWindow } from './page-cache-control'
 import { DEFAULT_REVALIDATE, NEVER_STALE_SHARED_WINDOW, validateIsrConfig } from './isr-config'
@@ -106,10 +107,9 @@ export interface ISRCacheEntry {
  * this.map.get(key)` directly; the in-memory store does a
  * delete + re-insert to keep the Map's insertion-order LRU correct.
  *
- * `delete` is optional. It's only used when a future on-demand
- * revalidation pathway needs to evict a specific key (the current
- * stale-while-revalidate flow does not call it). External stores that
- * don't support per-key invalidation can omit it.
+ * `delete` is optional, but a store that outlives a deploy should have it: a
+ * stored page that has become per-visitor is removed with it. Without it, such
+ * a page is served until you clear the store.
  */
 export interface ISRStore<E = ISRCacheEntry> {
   get(key: string): Promise<E | undefined> | E | undefined
@@ -322,6 +322,9 @@ export interface ISRHandler {
   revalidateTag(tag: string): Promise<{ dropped: number }>
 }
 
+/** The functions of the app's `zero({...})`, by name (see `config-code.ts`). */
+declare const __ZERO_CONFIG_CODE__: ConfigCode | undefined
+
 export function createISRHandler(
   handler: (req: Request) => Promise<Response>,
   config: ISRConfig,
@@ -332,6 +335,11 @@ export function createISRHandler(
   // the middleware headers hold here exactly as in `mode: 'isr'` (#5072).
   // The response hooks are claimed outside it, so they run on a HIT too.
   const front = _cacheFront(handler)
+  if (typeof __ZERO_CONFIG_CODE__ !== 'undefined') {
+    // A cache around anything else (a widget, a feed) may well do without the rules of the app's pages.
+    const goesOn = front === undefined ? { warn: consoleWarn, more: ISR_HANDLER_ONLY } : undefined
+    checkCacheOptions(__ZERO_CONFIG_CODE__, config, 'createISRHandler', goesOn)
+  }
   // Sharing with a CDN here, around an entry with app-wide middleware it
   // cannot see into, is warned about exactly as on createServer's own config.
   warnSharedCacheWithAppMiddleware(config.sharedCache !== undefined, _appMiddlewareOf(front))
@@ -942,7 +950,12 @@ export function _createISRHandler(
           }, REVALIDATE_TIMEOUT_MS)
         }),
       ])
-      if (page !== null) await savePage(ticket, { ...page, timestamp: Date.now() })
+      // The page became per-visitor after it was stored (a guard was added): no
+      // render can replace the entry, so it goes, instead of being served stale
+      // forever.
+      if (page === 'per-visitor') {
+        if (ticket.current) await deletePage(key)
+      } else if (page !== null) await savePage(ticket, { ...page, timestamp: Date.now() })
     } catch (err) {
       // An operator must be able to see a page that can no longer be
       // re-rendered: it keeps serving stale content indefinitely otherwise.
@@ -980,12 +993,19 @@ export function _createISRHandler(
     }
   }
 
-  /** The page a background render of `req` gives the cache; `null` keeps the current entry. */
-  async function rerender(req: Request, originalReq: Request): Promise<Omit<CacheEntry, 'timestamp'> | null> {
+  /**
+   * The page a background render of `req` gives the cache. `null` keeps the
+   * current entry; `'per-visitor'` removes it: no render can replace it.
+   */
+  async function rerender(
+    req: Request,
+    originalReq: Request,
+  ): Promise<Omit<CacheEntry, 'timestamp'> | 'per-visitor' | null> {
     // Its own handler scope (the inner handler joins it), so the render's
     // per-visitor mark is read here: a marked render is never stored,
     // whatever its headers or `responseFilter` say (#5012).
-    const { response, unstorable, unstorableNow } = await renderInScope(req)
+    const { response, unstorable, unstorableNow, perVisitorNow } = await renderInScope(req)
+    if (perVisitorNow()) return 'per-visitor'
     // Never overwrite a good stale entry with a bad re-render
     // (5xx/3xx) or poison it with a Set-Cookie response.
     // PR-S4: also disqualify per RFC 7234 cache directives + apply
@@ -996,6 +1016,8 @@ export function _createISRHandler(
     const html = await res.text()
 
     // Marked while its body streamed: never stored either.
+    if (perVisitorNow()) return 'per-visitor'
+
     return unstorableNow() ? null : { html, headers: storedHeaders(res, req, front) }
   }
 
@@ -1173,7 +1195,7 @@ export function _createISRHandler(
    */
   async function renderInScope(
     req: Request,
-  ): Promise<{ response: Response; unstorable: boolean; unstorableNow: () => boolean }> {
+  ): Promise<{ response: Response; unstorable: boolean; unstorableNow: () => boolean; perVisitorNow: () => boolean }> {
     // Dev: a handler that turns out to run middleware here had its front
     // hidden by a wrapper; its front warns (`keepCacheFront`).
     if (process.env.NODE_ENV !== 'production' && front === undefined) _noteFrontlessRender(req)
@@ -1188,9 +1210,10 @@ export function _createISRHandler(
       // while its body is read, so a component that reads the visitor's
       // request (`useCookie`, `currentRequest()`) or a boundary that fails
       // late marks it only then (#5068).
-      const unstorableNow = (): boolean => scope.perVisitor || scope.showedFallback
+      const perVisitorNow = (): boolean => scope.perVisitor
+      const unstorableNow = (): boolean => perVisitorNow() || scope.showedFallback
 
-      return { response, unstorable: unstorableNow(), unstorableNow }
+      return { response, unstorable: unstorableNow(), unstorableNow, perVisitorNow }
     } finally {
       scope.release()
     }

@@ -755,10 +755,15 @@ export interface ZeroConfig {
   i18n?: I18nRoutingConfig
 
   /**
-   * NOT applied by the `zero()` plugin. Middleware is code, and the plugin's
-   * config reaches the production server only as serialized data, so a
-   * non-empty array here is dropped with a build warning. Pass middleware to
-   * `createServer({ middleware })` in `src/entry-server.ts` instead.
+   * Middleware for `createServer({ config })`, in front of its `middleware`.
+   *
+   * Not for `zero({ … })` in vite.config.ts: that file is not part of the
+   * server, so a function there does not run, in `zero dev` or in production.
+   * Put it in the `config.middleware` that `src/entry-server.ts` passes to
+   * `createServer`. Without it there, the build stops and names the lines to
+   * add. A list of only `loggerMiddleware()`, `corsMiddleware()`,
+   * `compressionMiddleware()` or `varyEncoding()`, without which an app is no
+   * less protected, gives a build warning instead.
    */
   middleware?: Middleware[]
 
@@ -889,6 +894,8 @@ export interface RouteFileExports {
   hasDefault?: boolean
   /** Has a named `layout` export (the `_layout` convention). */
   hasLayoutExport?: boolean
+  /** The specifiers of `export * from '…'`: the scan does not see what they export. */
+  starExports?: string[]
   /** `export const loader = <literal>` — not callable. */
   loaderIsLiteral?: boolean
   /** Pure-literal `gcTime` initializer, inlined so it needs no static import. */
@@ -1081,12 +1088,18 @@ export interface RouteMiddlewareEntry {
    */
   patterns?: string[]
   /**
-   * Generated for a `_layout` middleware: the id the routes module tags on
-   * that layout's RECORD. The request gate also runs this entry when the
-   * router's resolved chain contains the record — a URL under the layout
-   * that matches no page still renders the layout (its not-found chain).
+   * Generated: the id of the route file, which the routes module tags on that
+   * page's or layout's RECORD. The request gate also runs the entry when the
+   * chain the router resolves contains the record: for a page whose first
+   * segment is also a locale, and for a URL under a layout that matches no
+   * page (its not-found chain).
    */
   gate?: string
+  /**
+   * Generated: `middleware` guards nothing, it names the page's `action`
+   * export for a form post. Only the page the router serves decides it.
+   */
+  action?: boolean
   middleware: Middleware | Middleware[]
 }
 

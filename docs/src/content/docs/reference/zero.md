@@ -188,6 +188,7 @@ plugins: [pyreon(), zero({ base: '/blog/', mode: 'ssg' })]
 
 **Common mistakes**
 
+- Putting functions in `zero({ … })` (`middleware`, `isr.cacheKey`, `isr.responseFilter`, `isr.store`, `isr.tagsForRequest`, `isr.revalidateRequest`) — vite.config.ts is not part of the server, so they do not run, in `zero dev` or in production. Pass them to `createServer({ config: { middleware, isr } })` in `src/entry-server.ts`. The build stops when the entry does not have the first three, and warns about the others and about middleware the app is no less protected without (`loggerMiddleware()`, `corsMiddleware()`)
 - Setting `base` in BOTH `vite.config.base` (or `vite build --base`) AND `zero({ base })` and expecting them to merge — an explicit `zero({ base })` wins; without it Vite's base (CLI flag, inline `build({ base })`, `vite.config.base`) is the ASSET base, and the ROUTE base (router links, `__ZERO_BASE__`, server routing) only when it is a path — a CDN URL or `./` leaves routes at `/`. `./` is rejected for every mode but `spa`, and `zero({ base })` itself must be a root-relative path (a CDN URL or `./` belongs in `vite.config.base`). Set base ONCE, in either place
 - Passing `layout` to `createApp` / `startClient` when fs-router already emits `_layout.tsx` as a parent route — double-mounts the layout. Drop the explicit option; `_layout.tsx` is the canonical layout registration
 - Mixing `mode: 'ssg'` with a runtime adapter that has no SSG branch (e.g. expecting `nodeAdapter` to write platform routing config under SSG) — node/bun/static adapters no-op for SSG; use vercel/cloudflare/netlify if you need platform routing emission
@@ -1107,16 +1108,18 @@ CSP (Content Security Policy) middleware — emits `Content-Security-Policy` hea
 **Example**
 
 ```tsx
+// src/entry-server.ts
 import { cspMiddleware } from '@pyreon/zero/csp'
 
-plugins: [pyreon(), zero({
+export default createServer({
+  routes,
   middleware: [cspMiddleware({
     directives: {
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", "'nonce-{{nonce}}'"],
+      scriptSrc: ["'self'", "'nonce'"],
     },
   })],
-})]
+})
 ```
 
 **See also:** `useRequestLocals`

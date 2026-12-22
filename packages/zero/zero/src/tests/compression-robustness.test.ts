@@ -137,10 +137,10 @@ describe('backpressure and cancel', () => {
     expect(idle).toBeLessThan(40)
     await new Promise((r) => setTimeout(r, 200))
     expect(src.pulls()).toBe(idle)
-    // Reading resumes the flow.
+    // Reading resumes the flow, once the output that was waiting is read.
     const reader = out.getReader()
-    for (let i = 0; i < 5; i++) await reader.read()
-    await new Promise((r) => setTimeout(r, 50))
+    let ended = false
+    while (src.pulls() === idle && !ended) ended = (await reader.read()).done
     expect(src.pulls()).toBeGreaterThan(idle)
     await reader.cancel()
   })

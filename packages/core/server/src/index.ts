@@ -90,6 +90,7 @@ export type {
   ServerErrorPhase,
 } from './middleware'
 export { useIslandLocals, useRequestLocals } from './middleware'
+export { oncePerRequest } from './once-per-request'
 export { keepCacheFront } from './cache-front'
 export { provideRequestLocals } from './locals'
 // Shared string-mode page renderer (handler + zero SSG + zero dev SSR)

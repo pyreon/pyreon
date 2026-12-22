@@ -9,7 +9,7 @@ import { resolve } from "node:path";
 import pyreon from "@pyreon/vite-plugin";
 import { createServer, type ViteDevServer } from "vite";
 import { testCacheDir } from "../vite-test-cache";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { actionId } from "../../actions-transform";
 import { createSigner } from "../../utils/signed-cookie";
 import { zeroPlugin } from "../../vite-plugin";
@@ -260,6 +260,54 @@ describe("zero dev runs the production request pipeline", { timeout: DEV_SERVER_
 		}
 	});
 
+	// The dev server runs in this process: a failure nothing handled would also
+	// fail this file as an unhandled error.
+	const servesHome = async (after: string) => {
+		const res = await devFetch(`${baseUrl}/`, `home after ${after}`, { observe: state, headers: { accept: "text/html" } });
+		expect(res.status).toBe(200);
+		await res.text();
+	};
+
+	it("a method no web Request can carry is answered with 501, as the runners answer it", async () => {
+		await servesHome("the start");
+		const port = Number(new URL(baseUrl).port);
+		const trace = await new Promise<string>((done, fail) => {
+			const sock = connect(port, new URL(baseUrl).hostname, () =>
+				sock.write(`TRACE / HTTP/1.1\r\nHost: localhost:${port}\r\nConnection: close\r\n\r\n`),
+			);
+			let out = "";
+			sock.on("data", (d) => (out += String(d)));
+			sock.on("end", () => done(out));
+			sock.on("error", fail);
+		});
+		expect(trace.split("\r\n")[0]).toBe("HTTP/1.1 501 Not Implemented");
+		await servesHome("TRACE");
+	});
+
+	it("a response header that cannot be sent is that request's 500", async () => {
+		const sendable = await devFetch(`${baseUrl}/api/answer?header=x`, "API answer", { observe: state });
+		expect([sendable.status, await sendable.text()]).toEqual([200, "ok"]);
+		const refused = await devFetch(`${baseUrl}/api/answer?header=a%01b`, "API answer with a refused header", { observe: state });
+		expect(refused.status).toBe(500);
+		await refused.text();
+		await servesHome("a refused header");
+	});
+
+	it("a response whose body breaks is aborted, never completed", async () => {
+		const broken = devFetch(`${baseUrl}/api/answer`, "API answer whose body breaks", { observe: state });
+		await expect(broken.then((res) => res.text())).rejects.toThrow();
+		await servesHome("a broken body");
+	});
+
+	it("a loader redirect carries a Location that names the target, as production's does", async () => {
+		const res = await devFetch(`${baseUrl}/moved?to=${encodeURIComponent("/a\u0001b \u017e")}`, "loader redirect", {
+			observe: state,
+			redirect: "manual",
+			headers: { accept: "text/html" },
+		});
+		expect([res.status, res.headers.get("location")]).toEqual([307, "/a%01b%20%C5%BE"]);
+	});
+
 	// An action is gated as the page that DECLARES it — on its own endpoint
 	// and when posted to another page through ?_action=.
 	it("an action declared on a guarded page runs only after that page's middleware", async () => {
@@ -403,5 +451,31 @@ describe("zero dev runs the production request pipeline", { timeout: DEV_SERVER_
 		expect(res.status).toBe(200);
 		expect(JSON.stringify(await res.json())).toContain('"user":"u1"');
 		expect(await sessionSent(res)).toEqual({ userId: "u1", visits: 1 });
+	});
+
+	it("a middleware that returns no answer refuses the request in dev as in production", async () => {
+		const logged = vi.spyOn(server.config.logger, "error");
+		// Vite logs its own failures here too.
+		const lines = () => logged.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("[Pyreon]"));
+		const get = async (returns: string) => {
+			const res = await devFetch(`${baseUrl}/answers?visitor-query`, `page whose middleware returns ${returns}`, {
+				observe: state,
+				headers: { accept: "text/html", "x-returns": returns },
+			});
+
+			return [res.status, (await res.text()).includes("the answers page")];
+		};
+		try {
+			expect(await get("nothing")).toEqual([200, true]);
+			for (const returns of ["user", "false", "path", "redirect"]) expect([returns, ...(await get(returns))]).toEqual([returns, 200, true]);
+			expect(lines()).toEqual([]);
+			expect(await get("package")).toEqual([500, false]);
+			expect(lines()).toEqual([
+				expect.stringContaining('[Pyreon] Middleware "middleware" of route "/answers" returned a Response that is not the global one, so'),
+			]);
+			expect(lines()[0]).not.toContain("visitor-query");
+		} finally {
+			logged.mockRestore();
+		}
 	});
 });

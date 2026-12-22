@@ -16,6 +16,17 @@ const requireAuthForActions = (ctx: { url: URL; req: Request }): Response | unde
 }
 
 /**
+ * A rule on a PAGE's path, switched on by a header (production e2e probe):
+ * it holds for the page and for the action that page declares.
+ */
+const pageRule = (ctx: { url: URL; req: Request }): Response | undefined => {
+  if (ctx.req.headers.get('x-page-rule') === 'deny' && ctx.url.pathname.startsWith('/action-probe')) {
+    return new Response('Refused by the page rule', { status: 403 })
+  }
+  return undefined
+}
+
+/**
  * Two cookies on one answer (#5176 review): a session and a locale cookie,
  * as a session store and a locale negotiator set them. The node server must
  * send both, on a rendered page and on a middleware's own answer.
@@ -28,4 +39,4 @@ const twoCookies = (ctx: { req: Request; headers: Headers; url: URL }): Response
   return undefined
 }
 
-export default createServer({ routes, routeMiddleware, apiRoutes, middleware: [requireAuthForActions, twoCookies] })
+export default createServer({ routes, routeMiddleware, apiRoutes, middleware: [requireAuthForActions, pageRule, twoCookies] })

@@ -1,8 +1,8 @@
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
-import { _grantsSharedCache } from '@pyreon/server/internal'
+import { _grantsSharedCache, _isPromiseLike, _readMiddlewareAnswer } from '@pyreon/server/internal'
 import { _onEveryAnswer } from './answer-headers'
 import { sharedBucketWarning } from './rate-limit-state'
-import { requestPathnames } from './data-request'
+import { exemptPathnames, requestPathnames } from './data-request'
 import { trustedClientAddress, trustedProxyHops } from './client-address'
 
 // ─── Rate limiting middleware ───────────────────────────────────────────────
@@ -46,7 +46,10 @@ export interface RateLimitConfig {
    * Default: `false`
    */
   trustProxy?: boolean | number
-  /** Custom response when rate limited. */
+  /**
+   * Custom response when rate limited. Return the global `Response`: one of
+   * another class is a 500, and any other value lets the request through.
+   */
   onLimit?: (ctx: MiddlewareContext) => Response
   /** URL patterns to rate limit (glob-style). Default: all paths. */
   include?: string[]
@@ -97,6 +100,7 @@ export function rateLimitMiddleware(config: RateLimitConfig = {}): Middleware {
   const store = new Map<string, RateLimitEntry>()
   const MAX_STORE_SIZE = 10000
   let lastCleanup = Date.now()
+  const counted = new WeakSet<MiddlewareContext>()
 
   // Inline cleanup — runs during request processing, no setInterval needed.
   // Evicts expired entries when store exceeds half capacity or on window boundary.
@@ -128,12 +132,16 @@ export function rateLimitMiddleware(config: RateLimitConfig = {}): Middleware {
     // Check include/exclude patterns
     // Pathname only: `ctx.path` carries the query string, so an exact rule
     // like `include: ['/login']` was dodged by requesting `/login?a=1`.
-    // A client navigation's data request is a request for its page AND for
-    // the data endpoint: a rule on either path applies (#5084).
-    const pathnames = requestPathnames(ctx)
-    const hits = (patterns: string[]): boolean => patterns.some((p) => pathnames.some((n) => matchSimpleGlob(p, n)))
-    if (include && !hits(include)) return
-    if (exclude && hits(exclude)) return
+    // A request that acts for a page (a client navigation's data request, an
+    // action) is a request for that page AND for its endpoint: an `include`
+    // rule on either path applies (#5084).
+    const hits = (patterns: string[], pathnames: string[]): boolean =>
+      patterns.some((p) => pathnames.some((n) => matchSimpleGlob(p, n)))
+    // One request counts once, however many pages it acts for.
+    if (counted.has(ctx)) return
+    if (include && !hits(include, requestPathnames(ctx))) return
+    if (exclude && hits(exclude, exemptPathnames(ctx))) return
+    counted.add(ctx)
 
     const key = keyFn(ctx)
     const now = Date.now()
@@ -164,7 +172,13 @@ export function rateLimitMiddleware(config: RateLimitConfig = {}): Middleware {
     _onEveryAnswer(ctx, limits, _grantsSharedCache)
 
     if (entry.count > max) {
-      if (onLimit) return onLimit(ctx)
+      if (onLimit) {
+        const read = (answer: unknown) => _readMiddlewareAnswer(answer, onLimit, () => 'The `onLimit` of a rateLimitMiddleware')
+        const answer: unknown = onLimit(ctx)
+
+        // An app may call this middleware itself and look at the result: what answers at once still does.
+        return _isPromiseLike(answer) ? Promise.resolve(answer).then(read) : read(answer)
+      }
 
       return new Response(JSON.stringify({ error: 'Too many requests' }), {
         status: 429,

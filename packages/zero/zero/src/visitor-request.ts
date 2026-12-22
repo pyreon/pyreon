@@ -31,6 +31,15 @@ const links = (): WeakMap<Request, Request> => {
   return (g[Symbol.for('pyreon.zero.visitorRequest')] ??= new WeakMap())
 }
 
+/**
+ * The other direction, strong: the visitor's request holds the ones built from
+ * it. On Node the signal of a Request made with another's follows it only
+ * while the new Request is alive, and a loader that waits for nothing but that
+ * signal keeps nothing alive. The server holds the visitor's request until its
+ * answer is out; an entry goes with it.
+ */
+const built = new WeakMap<Request, Request[]>()
+
 /** The client's socket address, set on the Request by the node and bun adapters and `zero dev` (`remoteAddress()` in `@pyreon/server`). */
 const REMOTE_ADDRESS: unique symbol = Symbol.for('pyreon.remoteAddress') as never
 
@@ -71,6 +80,9 @@ export function _linkVisitorRequest(derived: Request, from: Request): void {
   const root = map.get(from) ?? from
   if (derived === root || map.has(derived)) return
   map.set(derived, root)
+  const others = built.get(root)
+  if (others === undefined) built.set(root, [derived])
+  else others.push(derived)
 }
 
 /**

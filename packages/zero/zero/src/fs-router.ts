@@ -8,7 +8,7 @@ import {
 } from '@pyreon/compiler/fs-route-convention'
 import { readFileSync } from 'node:fs'
 import { parseSync } from 'oxc-parser'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { FileRoute, RenderMode, RouteFileExports } from './types'
 import { jsStringLiteral } from './codegen-literal'
 import { ROUTE_GATE_TAG, routeGateId } from './route-gate'
@@ -138,6 +138,18 @@ const ROUTE_EXPORT_NAMES = [
 
 type RouteExportName = (typeof ROUTE_EXPORT_NAMES)[number]
 
+type StaticExports = ReturnType<typeof parseSync>['module']['staticExports']
+
+/** The specifiers of `export * from '…'` (not of `export type *` and `export * as name`). */
+function starExportFields(staticExports: StaticExports): Pick<RouteFileExports, 'starExports'> {
+  const starExports = staticExports
+    .flatMap((stmt) => stmt.entries)
+    .filter((entry) => !entry.isType && entry.importName.kind === 'AllButDefault')
+    .flatMap((entry) => entry.moduleRequest?.value ?? [])
+
+  return starExports.length > 0 ? { starExports } : {}
+}
+
 /**
  * Detect which optional metadata exports a route file source declares.
  *
@@ -156,6 +168,9 @@ type RouteExportName = (typeof ROUTE_EXPORT_NAMES)[number]
  *   • `export class NAME`
  *   • `export { NAME }`, `export { local as NAME }`, `export { NAME } from '…'`
  *   • `export * as NAME from '…'`
+ * `export * from '…'` names nothing: its specifier is recorded for
+ * `warnStarExports`.
+ *
  * Type-only exports (`export type`, `export { type X }`, `export declare`)
  * are ignored — they have no runtime value.
  *
@@ -169,7 +184,7 @@ export function detectRouteExports(source: string, filename = 'route.tsx'): Rout
   const declaringStatement = new Map<RouteExportName, string>()
   const lang = routeLang(filename)
 
-  let staticExports: ReturnType<typeof parseSync>['module']['staticExports']
+  let staticExports: StaticExports
   try {
     // Read the parser's ESM MODULE RECORD rather than the AST: the record
     // is a flat list of export entries (type-only ones flagged `isType`),
@@ -235,6 +250,7 @@ export function detectRouteExports(source: string, filename = 'route.tsx'): Rout
   return {
     hasDefault,
     hasLayoutExport,
+    ...starExportFields(staticExports),
     ...(loaderIsLiteral ? { loaderIsLiteral: true } : {}),
     ...(gcTimeLiteral !== undefined ? { gcTimeLiteral } : {}),
     ...prefetchLoaderExport(found.has('prefetchLoader'), () => literalOf('prefetchLoader')),
@@ -645,16 +661,40 @@ function resolveNode(root: RouteNode, dirPath: string): RouteNode {
   return node
 }
 
+/** The directory of a route's file. (`dirPath` also has the locale an expanded route is for.) */
+const directoryOf = ({ filePath }: FileRoute): string => filePath.slice(0, filePath.lastIndexOf('/') + 1)
+
+/** The lines {@link warnSecondFile} printed for the current scan. */
+const _secondFiles = new Set<string>()
+
+/**
+ * Two special files of one kind in one directory (`_layout.ts` and
+ * `_layout.tsx`). Printed in production too, where a build runs, and once: a
+ * build generates the routes module for the client and for the server.
+ */
+function warnSecondFile(kind: string, used: FileRoute, other: FileRoute): void {
+  // The server runs the middleware of every layout file (`generateMiddlewareModule`).
+  const runs = other.isLayout && other.exports?.hasMiddleware
+  const line =
+    `[Pyreon] Two ${kind} files in one directory: "${used.filePath}" is used instead of "${other.filePath}". `
+    + (runs ? `Of "${other.filePath}" only its \`middleware\` runs.` : `Nothing in "${other.filePath}" runs.`)
+  if (_secondFiles.has(line)) return
+  _secondFiles.add(line)
+  // oxlint-disable-next-line no-console
+  console.warn(line)
+}
+
 function placeRoute(node: RouteNode, route: FileRoute) {
   // Loud-clobber guard: each special slot is single-occupancy per tree node.
   // A second file landing in the SAME slot means two files are competing for
   // one position (the historical group-layout bug was exactly this — group
   // stripping in dirPath sent `(app)/_layout` onto the root node, silently
-  // replacing the root `_layout`). A filesystem can't produce two `_layout`
-  // files in one directory, so any overwrite here is a route-expansion bug —
+  // replacing the root `_layout`). Two files of ONE directory differ in their
+  // extension only; any other overwrite here is a route-expansion bug —
   // surface it instead of letting one layout vanish without a trace.
   const warnClobber = (slot: string, prev: FileRoute) => {
-    if (process.env.NODE_ENV !== 'production') {
+    if (directoryOf(route) === directoryOf(prev)) warnSecondFile(slot, route, prev)
+    else if (process.env.NODE_ENV !== 'production') {
       // oxlint-disable-next-line no-console
       console.warn(
         `[Pyreon] fs-router: two ${slot} files resolved to the same route-tree node — ` +
@@ -771,9 +811,14 @@ export function generateRouteModuleFromRoutes(
   const tree = buildRouteTree(routes)
   const imports: string[] = []
   let importCounter = 0
-  // Set when a layout record carries the route-gate tag: `clean()` below
-  // copies with `for…in`, which skips symbol keys, so it must copy the tag.
+  // Set when a record carries the route-gate tag: `clean()` below copies with
+  // `for…in`, which skips symbol keys, so it must copy the tag.
   let gateTagged = false
+  const gateTag = (filePath: string): string => {
+    gateTagged = true
+
+    return `[Symbol.for(${JSON.stringify(ROUTE_GATE_TAG)})]: ${JSON.stringify(routeGateId(filePath))}`
+  }
   const useStaticOnly = options?.staticImports ?? false
   // Phase 5 — server loaders. SSR builds import the `.server.ts` sibling
   // and put the FUNCTION on the record; client builds emit only the
@@ -1177,6 +1222,11 @@ export function generateRouteModuleFromRoutes(
       }
     }
 
+    // The page's route-middleware entries (`generateMiddlewareModule`) are
+    // decided by the record the router resolves, as a layout's are. Read only
+    // by the server's request gate, so the client's module does not carry it.
+    if ((exp.hasMiddleware || exp.hasAction) && emitServerLoaders) props.push(`${indent}  ${gateTag(page.filePath)}`)
+
     return `${indent}{\n${props.join(',\n')}\n${indent}}`
   }
 
@@ -1211,10 +1261,7 @@ export function generateRouteModuleFromRoutes(
       `${indent}path: ${JSON.stringify(layout.urlPath)}`,
       `${indent}component: ${layoutComp}`,
     ]
-    if (exp.hasMiddleware) {
-      gateTagged = true
-      props.push(`${indent}[Symbol.for(${JSON.stringify(ROUTE_GATE_TAG)})]: ${JSON.stringify(routeGateId(layout.filePath))}`)
-    }
+    if (exp.hasMiddleware) props.push(`${indent}${gateTag(layout.filePath)}`)
 
     emitPrefetchLoader(exp, layout.filePath, props, indent)
     if (layoutMod !== undefined) {
@@ -1389,22 +1436,22 @@ export function generateMiddlewareModule(
   for (const route of pages) {
     const exp = readExports(route.filePath)
     const fullPath = `${routesDir}/${route.filePath}`
+    const gate = `gate: ${JSON.stringify(routeGateId(route.filePath))}`
     if (exp.hasMiddleware) {
       const name = `_mw${counter++}`
       imports.push(`import { middleware as ${name} } from ${jsStringLiteral(fullPath)}`)
-      pageEntries.push(`  { pattern: ${JSON.stringify(route.urlPath)}, middleware: ${name} }`)
+      pageEntries.push(`  { pattern: ${JSON.stringify(route.urlPath)}, ${gate}, middleware: ${name} }`)
     }
     // A route-level `action` export handles POSTs to the page — a plain
     // `<form method="post">` works with no JavaScript and no `<Form>`. The
     // marker only POINTS at the action (via ctx.locals); zero's form-action
     // middleware runs it later, after every other middleware — including
-    // this page's own — so a route auth gate also gates its action. Placed
-    // after the page's middleware entry for the same reason.
+    // this page's own — so a route auth gate also gates its action.
     if (exp.hasAction) {
       const name = `_act${counter++}`
       imports.push(`import { action as ${name} } from ${jsStringLiteral(fullPath)}`)
       pageEntries.push(
-        `  { pattern: ${JSON.stringify(route.urlPath)}, middleware: (ctx) => { if (ctx.req.method === "POST") ctx.locals["zero:routeAction"] = ${name} } }`,
+        `  { pattern: ${JSON.stringify(route.urlPath)}, ${gate}, action: true, middleware: (ctx) => { if (ctx.req.method === "POST") ctx.locals["zero:routeAction"] = ${name} } }`,
       )
     }
   }
@@ -1477,6 +1524,7 @@ function remember<T>(cache: Map<string, Promise<T>>, key: string, make: () => Pr
  * @internal
  */
 export function invalidateRouteScanCache(routesDir?: string): void {
+  _secondFiles.clear()
   if (routesDir === undefined) {
     _walkCache.clear()
     _exportsCache.clear()
@@ -1556,28 +1604,64 @@ async function walkRoutesDir(routesDir: string): Promise<RouteScan> {
 // ─── mode: 'auto' — inference (EXPERIMENTAL) ─────────────────────────────────
 
 /**
- * Infer a page route's render mode from its exports — the conservative
- * "static unless the code says otherwise" model:
+ * Infer a page route's render mode from its own exports and those of every
+ * `_layout` above it — the conservative "static unless the code says
+ * otherwise" model. First match wins:
  *
- *   revalidate export        → 'isr'  (the route asked for staleness control)
- *   getStaticPaths export    → 'ssg'  (an enumerator is a static-intent signal,
- *                                      even alongside a loader — SSG runs loaders
- *                                      at build)
- *   loader / serverLoader /
- *   guard / middleware       → 'ssr'  (request-coupled work; a loader COULD be
- *                                      build-safe, but inference can't prove it —
- *                                      declare `renderMode = 'ssg'` to opt in)
- *   otherwise                → 'ssg'
+ *   revalidate (page)          → 'isr'  (the route asked for staleness control;
+ *                                        middleware runs in front of the cache)
+ *   guard / middleware (chain) → 'ssr'  (runs per request; a prerendered file is
+ *                                        served without it, so an enumerator does
+ *                                        not make such a page static)
+ *   getStaticPaths (page)      → 'ssg'  (an enumerator is a static-intent signal,
+ *                                        even alongside a loader — SSG runs
+ *                                        loaders at build)
+ *   loader (chain) /
+ *   serverLoader (page)        → 'ssr'  (a loader COULD be build-safe, but
+ *                                        inference can't prove it — declare
+ *                                        `renderMode = 'ssg'` to opt in; a
+ *                                        layout has no server loader)
+ *   otherwise                  → 'ssg'
+ *
+ * A layout renders with every page under it and its middleware runs for each
+ * of them, so its exports count exactly like the page's own.
  *
  * Explicit declarations (file export or routeRules) always win — inference
  * only fills the undeclared gaps.
  */
-export function inferRouteMode(exp: RouteFileExports): RenderMode {
-  if (exp.hasRevalidate) return 'isr'
-  if (exp.hasGetStaticPaths) return 'ssg'
-  if (exp.hasLoader || exp.serverLoaderFile !== undefined || exp.hasGuard || exp.hasMiddleware) return 'ssr'
+export function inferRouteMode(
+  page: RouteFileExports,
+  layouts: readonly RouteFileExports[] = [],
+): RenderMode {
+  if (page.hasRevalidate) return 'isr'
+  const chain = [page, ...layouts]
+  if (chain.some((exp) => exp.hasGuard || exp.hasMiddleware)) return 'ssr'
+  if (page.hasGetStaticPaths) return 'ssg'
+  if (page.serverLoaderFile !== undefined || chain.some((exp) => exp.hasLoader)) return 'ssr'
 
   return 'ssg'
+}
+
+/**
+ * The `_layout` routes above a route, nearest first. Scope is the DIRECTORY,
+ * as in the route tree and `generateMiddlewareModule`: a route group's layout
+ * (`(app)/_layout.tsx`) covers its own directory only. Two layout files in one
+ * directory (`_layout.ts` and `_layout.tsx`) both count, because the server
+ * runs the middleware of both; the one the route tree renders comes first.
+ */
+export function createLayoutChain(routes: readonly FileRoute[]): (route: FileRoute) => FileRoute[] {
+  const layouts = new Map<string, FileRoute[]>()
+  for (const r of routes) if (r.isLayout) layouts.set(r.dirPath, [r, ...(layouts.get(r.dirPath) ?? [])])
+
+  return ({ dirPath }) => {
+    const chain: FileRoute[] = []
+    let dir = dirPath
+    for (;;) {
+      chain.push(...(layouts.get(dir) ?? []))
+      if (dir === '') return chain
+      dir = dir.slice(0, Math.max(dir.lastIndexOf('/'), 0))
+    }
+  }
 }
 
 /**
@@ -1586,10 +1670,19 @@ export function inferRouteMode(exp: RouteFileExports): RenderMode {
  * - `computed`: the page or nearest declaring layout exports a NON-literal
  *   `renderMode` — only the runtime knows its value (`mode` is undefined);
  * - `rule`: a `routeRules` glob;
- * - `inferred`: `mode: 'auto'` inference from the page's exports;
+ * - `inferred`: `mode: 'auto'` inference from the exports of the page and its layouts;
  * - `app`: nothing declared, the app mode applies.
  */
 export type FileRouteModeSource = 'file' | 'layout' | 'computed' | 'rule' | 'inferred' | 'app'
+
+/** What {@link createFileRouteModeResolver} answers for one page. */
+export interface ResolvedFileRouteMode {
+  /** The effective mode; `undefined` when it is `computed`. */
+  mode: RenderMode | undefined
+  source: FileRouteModeSource
+  /** The mode the page gets when nothing declares one (inference or app mode). */
+  undeclared: RenderMode
+}
 
 type DeclaredMode = RenderMode | 'computed'
 
@@ -1615,39 +1708,29 @@ export function createFileRouteModeResolver(
   routes: readonly FileRoute[],
   appMode: RenderMode | 'auto',
   rules?: import('./route-modes').RouteRules,
-): (route: FileRoute) => { mode: RenderMode | undefined; source: FileRouteModeSource } {
-  // Layout declarations cascade to everything under their directory.
-  const layoutModes = new Map<string, DeclaredMode>()
-  for (const r of routes) {
-    if (!r.isLayout) continue
-    const m = declaredModeOf(r)
-    if (m) layoutModes.set(r.dirPath, m)
-  }
-  const nearestLayoutMode = (dirPath: string): DeclaredMode | undefined => {
-    let dir = dirPath
-    for (;;) {
-      const m = layoutModes.get(dir)
-      if (m) return m
-      if (dir === '') return undefined
-      const i = dir.lastIndexOf('/')
-      dir = i === -1 ? '' : dir.slice(0, i)
-    }
-  }
+): (route: FileRoute) => ResolvedFileRouteMode {
+  const layoutsAbove = createLayoutChain(routes)
 
   return (r) => {
+    const layouts = layoutsAbove(r)
+    const undeclared =
+      appMode === 'auto'
+        ? inferRouteMode(
+            r.exports ?? EMPTY_EXPORTS,
+            layouts.map((layout) => layout.exports ?? EMPTY_EXPORTS),
+          )
+        : appMode
     const own = declaredModeOf(r)
-    if (own === 'computed') return { mode: undefined, source: 'computed' }
-    if (own) return { mode: own, source: 'file' }
-    const layout = nearestLayoutMode(r.dirPath)
-    if (layout === 'computed') return { mode: undefined, source: 'computed' }
-    if (layout) return { mode: layout, source: 'layout' }
+    if (own === 'computed') return { mode: undefined, source: 'computed', undeclared }
+    if (own) return { mode: own, source: 'file', undeclared }
+    // The nearest layout that declares a mode covers everything under it.
+    const layout = layouts.map(declaredModeOf).find((mode) => mode !== undefined)
+    if (layout === 'computed') return { mode: undefined, source: 'computed', undeclared }
+    if (layout) return { mode: layout, source: 'layout', undeclared }
     const rule = matchRouteRules(rules, r.urlPath)
-    if (rule) return { mode: rule, source: 'rule' }
-    if (appMode === 'auto') {
-      return { mode: inferRouteMode(r.exports ?? ({} as RouteFileExports)), source: 'inferred' }
-    }
+    if (rule) return { mode: rule, source: 'rule', undeclared }
 
-    return { mode: appMode, source: 'app' }
+    return { mode: undeclared, source: appMode === 'auto' ? 'inferred' : 'app', undeclared }
   }
 }
 
@@ -1751,11 +1834,61 @@ export function warnIsrAuthRisk(offenders: IsrAuthRiskEntry[]): void {
         + `such responses, making the route effectively uncached SSR. A read in a LOADER makes `
         + `the page per-visitor, never cached under any cacheKey: gate in route middleware `
         + `(it runs in front of the cache) and keep the loader to params/query, or declare `
-        + `export const renderMode = 'ssr'. A read in middleware or a guard: requests that `
-        + `carry credentials are not cached under the default key; if the page itself is the `
-        + `same for every visitor, a cacheKey FUNCTION lifts that refusal.`,
+        + `export const renderMode = 'ssr'. A read in middleware: requests that carry `
+        + `credentials are not cached under the default key; if the page itself is the same `
+        + `for every visitor, a cacheKey FUNCTION lifts that refusal. A page behind a guard is `
+        + `never cached, under any cacheKey.`,
     )
   }
+}
+
+/**
+ * The URL patterns of `'isr'` pages with a `guard`, in the page's own file or
+ * in a layout above it: each is rendered for every request (`routeRevalidate`
+ * in `entry-server.ts`). A page whose `revalidate` is 0, its own or the app's
+ * (`appRevalidate`), asks for just that and is not listed. The locale variants
+ * of a page are one page, named by the shortest pattern.
+ */
+export function detectGuardedIsr(
+  routes: FileRoute[],
+  appMode: RenderMode,
+  rules?: import('./route-modes').RouteRules,
+  appRevalidate?: number | false,
+): string[] {
+  const resolve = createFileRouteModeResolver(routes, appMode, rules)
+  const layouts = new Map(routes.filter((r) => r.isLayout).map((r) => [r.dirPath, r.exports]))
+  const guarded = new Map<string, string>()
+  for (const r of routes) {
+    if (r.isLayout || r.isError || r.isLoading || r.isNotFound) continue
+    const chain = [r.exports]
+    for (let dir = r.dirPath; ; dir = dir.slice(0, Math.max(dir.lastIndexOf('/'), 0))) {
+      chain.push(layouts.get(dir))
+      if (dir === '') break
+    }
+    // The deepest declaration is the one that applies, as at runtime.
+    const declared = chain.find((exp) => exp?.revalidateLiteral !== undefined)?.revalidateLiteral
+    if ((declared ?? String(appRevalidate)) === '0' || !chain.some((exp) => exp?.hasGuard)) continue
+    if (resolve(r).mode !== 'isr') continue
+    const named = guarded.get(r.filePath)
+    if (named === undefined || r.urlPath.length < named.length) guarded.set(r.filePath, r.urlPath)
+  }
+
+  return [...guarded.values()]
+}
+
+/** The patterns of the last call: the ones named already. */
+let _warnedGuarded: string[] = []
+
+/** Name the {@link detectGuardedIsr} routes in one line: those that the call before did not have. */
+export function warnGuardedIsr(patterns: string[]): void {
+  const fresh = patterns.filter((pattern) => !_warnedGuarded.includes(pattern))
+  _warnedGuarded = patterns
+  if (fresh.length === 0) return
+  // oxlint-disable-next-line no-console
+  console.warn(
+    `[Pyreon] These "isr" routes have a guard and are rendered for every request: ${fresh.join(', ')}. `
+      + `To keep one cached, check access in its page or layout middleware, which runs in front of the cache.`,
+  )
 }
 
 /**
@@ -1789,6 +1922,15 @@ type SyncRouteFs = Pick<
 >
 
 const SERVER_LOADER_FILE = /\.server\.[jt]sx?$/
+
+/** The `.server.*` sibling of a route file (its server loader), if there is one. */
+function serverLoaderSibling(filePath: string, serverFiles: ReadonlySet<string>): string | undefined {
+  const base = filePath.replace(/\.[jt]sx?$/, '')
+
+  return ['.server.ts', '.server.tsx', '.server.js', '.server.jsx']
+    .map((ext) => `${base}${ext}`)
+    .find((candidate) => serverFiles.has(candidate))
+}
 
 /**
  * Every route-extension file under `routesDir` (relative paths, `.server.*`
@@ -1859,12 +2001,14 @@ export function resolveAutoModeSync(
 ): { mode: 'ssr' | 'ssg'; pages: number } {
   const all = walkRouteFilesSync(routesDir, fs)
   if (!all) return { mode: 'ssg', pages: 0 }
-  const files = all.filter((f) => !SERVER_LOADER_FILE.test(f))
-  const routes = parseFileRoutes(files)
+  const serverFiles = new Set(all.filter((f) => SERVER_LOADER_FILE.test(f)))
+  const routes = parseFileRoutes(all.filter((f) => !serverFiles.has(f)))
   const withExports = routes.map((r) => {
     try {
-      const source = fs.readFileSync(`${routesDir}/${r.filePath}`, 'utf-8')
-      return { ...r, exports: detectRouteExports(source, r.filePath) }
+      const detected = detectRouteExports(fs.readFileSync(`${routesDir}/${r.filePath}`, 'utf-8'), r.filePath)
+      const serverLoaderFile = serverLoaderSibling(r.filePath, serverFiles)
+
+      return { ...r, exports: serverLoaderFile ? { ...detected, serverLoaderFile } : detected }
     } catch {
       return r
     }
@@ -1915,16 +2059,12 @@ export async function collectFileRouteModes(
     if (r.isLayout || r.isError || r.isLoading || r.isNotFound) continue
     if (isApiRoute(r.filePath)) continue
     if (!r.urlPath) continue
-    const { mode, source } = resolve(r)
+    const { mode, source, undeclared } = resolve(r)
     out.push({
       pattern: r.urlPath,
       // A computed declaration's value is runtime-only; show the mode the
       // route would otherwise get (the build already warns about it).
-      mode:
-        mode
-        ?? (appMode === 'auto'
-          ? inferRouteMode(r.exports ?? ({} as RouteFileExports))
-          : appMode),
+      mode: mode ?? undeclared,
       declared: source !== 'app' && source !== 'inferred',
       source,
       filePath: r.filePath,
@@ -1969,6 +2109,7 @@ async function scanRouteFilesWithExportsUncached(
       try {
         const source = await readFile(join(routesDir, filePath), 'utf-8')
         const detected = detectRouteExports(source, filePath)
+        await warnStarExports(routesDir, filePath, detected)
         // Phase 5 — `.server.ts` sibling = server loader module. Detected
         // here (the scan already touches the fs) so the generator can emit
         // the dual shape: `serverLoader: mod.serverLoader` in the SSR
@@ -1983,10 +2124,7 @@ async function scanRouteFilesWithExportsUncached(
         // siblings are NOT picked up (layouts can't carry server loaders;
         // put per-request layout data in a page serverLoader or middleware
         // locals). Documented limitation, not an oversight.
-        const base = filePath.replace(/\.[jt]sx?$/, '')
-        const serverLoaderFile = ['.server.ts', '.server.tsx', '.server.js', '.server.jsx']
-          .map((ext) => `${base}${ext}`)
-          .find((candidate) => scan.serverFiles.has(candidate))
+        const serverLoaderFile = serverLoaderSibling(filePath, scan.serverFiles)
         if (serverLoaderFile && detected.hasLoader) {
           throw new Error(
             `[Pyreon] Route "${filePath}" exports a \`loader\` AND has a server-loader sibling ("${serverLoaderFile}"). ` +
@@ -2007,6 +2145,86 @@ async function scanRouteFilesWithExportsUncached(
   )
 
   return parseFileRoutes(files, defaultMode, exportsMap)
+}
+
+/** The warning last printed for a file, so a rescan in dev stays quiet until it changes. */
+const _starExportWarnings = new Map<string, string>()
+
+/** The route exports a file declares by name. */
+const declaredRouteExports = (exp: RouteFileExports): RouteExportName[] =>
+  ROUTE_EXPORT_NAMES.filter((name) => exp[`has${name.charAt(0).toUpperCase()}${name.slice(1)}` as keyof RouteFileExports] === true)
+
+/** The files a relative specifier can mean, in the order Vite tries them (`./auth.js` can be `auth.ts`). */
+function starTargets(fromFile: string, specifier: string): string[] {
+  const target = join(dirname(fromFile), specifier)
+  const extensions = ['.ts', '.tsx', '.js', '.jsx']
+  const stem = target.replace(/\.jsx?$/, '')
+
+  return [target, ...extensions.map((ext) => stem + ext), ...extensions.map((ext) => join(target, `index${ext}`))]
+}
+
+/** The first of these files that can be read. */
+async function readFirst(files: readonly string[]): Promise<{ file: string; source: string } | undefined> {
+  const { readFile } = await import('node:fs/promises')
+  for (const file of files) {
+    const source = await readFile(file, 'utf-8').catch(() => undefined)
+    if (source !== undefined) return { file, source }
+  }
+
+  return undefined
+}
+
+/** The route exports of the module behind `export * from '…'`; `undefined` when this scan cannot tell. */
+async function routeExportsBehind(
+  fromFile: string,
+  specifier: string,
+  seen: Set<string> = new Set(),
+): Promise<RouteExportName[] | undefined> {
+  if (!/^\.{1,2}(?:\/|$)/.test(specifier)) return undefined
+  const target = await readFirst(starTargets(fromFile, specifier))
+  if (!target) return undefined
+  if (seen.has(target.file)) return []
+  seen.add(target.file)
+  const exp = detectRouteExports(target.source, target.file)
+  const nested = await Promise.all((exp.starExports ?? []).map((next) => routeExportsBehind(target.file, next, seen)))
+  const names = [...new Set([...declaredRouteExports(exp), ...nested.flatMap((behind) => behind ?? [])])]
+
+  return names.length > 0 || !nested.includes(undefined) ? names : undefined
+}
+
+/** What to say about one `export * from '…'` of a route file; `undefined` when it hides nothing. */
+async function describeStarExport(file: string, specifier: string, own: RouteFileExports): Promise<string | undefined> {
+  const behind = await routeExportsBehind(file, specifier)
+  if (behind === undefined) {
+    return `If '${specifier}' exports a middleware, guard, loader or another route export, it has no effect here. Then name it, for example: export { middleware } from '${specifier}'`
+  }
+  const declared = declaredRouteExports(own)
+  const names = behind.filter((name) => !declared.includes(name))
+  if (names.length === 0) return undefined
+  const [verb, them] = names.length === 1 ? ['has', 'it'] : ['have', 'them']
+
+  return `${names.map((name) => `\`${name}\``).join(', ')} from '${specifier}' ${verb} no effect. Name ${them}: export { ${names.join(', ')} } from '${specifier}'`
+}
+
+/**
+ * Warn about route exports a file has only through `export * from '…'`: the
+ * scan reads names, so such a `middleware` or `guard` has no effect in any
+ * mode. A module without route exports is fine; one this scan cannot find (an
+ * alias, a package) is named with the exports it may have.
+ */
+async function warnStarExports(routesDir: string, filePath: string, own: RouteFileExports): Promise<void> {
+  const file = join(routesDir, filePath)
+  const found = await Promise.all((own.starExports ?? []).map((specifier) => describeStarExport(file, specifier, own)))
+  const lines = found.filter((line) => line !== undefined).map((line) => `\n    • ${line}`)
+  if (lines.length === 0) {
+    _starExportWarnings.delete(file)
+    return
+  }
+  const text = `[Pyreon] Route file "${filePath}": zero reads route exports by name and does not follow \`export *\`:${lines.join('')}`
+  if (_starExportWarnings.get(file) === text) return
+  _starExportWarnings.set(file, text)
+  // oxlint-disable-next-line no-console
+  console.warn(text)
 }
 
 /**
@@ -2273,7 +2491,7 @@ export function readLiteralExports(
 ): Map<string, { literal: string | undefined }> {
   const lang = routeLang(filename)
   const out = new Map<string, { literal: string | undefined }>()
-  let staticExports: ReturnType<typeof parseSync>['module']['staticExports']
+  let staticExports: StaticExports
   try {
     staticExports = parseSync(filename, source, { sourceType: 'module', lang }).module.staticExports
   } catch {

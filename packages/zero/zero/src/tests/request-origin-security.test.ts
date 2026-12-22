@@ -2,8 +2,8 @@
  * The class "the request URL / origin is derived from attacker-controlled
  * request parts": a request-target resolved as a URL relative to a base (the
  * node runner, the dev server), a host-derived absolute URL stored in the
- * shared ISR cache, and build internals (`.vite/manifest.json`) served as
- * static files.
+ * shared ISR cache, and build internals (`.vite/manifest.json`) in the
+ * deployed client. Which files the runners serve: `static-path.test.ts`.
  */
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -13,7 +13,7 @@ import type { RouteRecord } from '@pyreon/router'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   fixedOriginFromEnv,
-  isHiddenStaticPath,
+  isUnsupportedMethod,
   REQUEST_RUNTIME,
   requestUrlFromTarget,
 } from '../adapters/request-runtime'
@@ -22,8 +22,8 @@ import { createServer } from '../entry-server'
 import { ssgPlugin } from '../ssg-plugin'
 
 const emitted = new Function(
-  `${REQUEST_RUNTIME}\nreturn [__pyreonRequestUrl, __pyreonIsHiddenPath, __pyreonFixedOrigin]`,
-)() as [typeof requestUrlFromTarget, typeof isHiddenStaticPath, typeof fixedOriginFromEnv]
+  `${REQUEST_RUNTIME}\nreturn [__pyreonRequestUrl, __pyreonUnsupportedMethod, __pyreonFixedOrigin]`,
+)() as [typeof requestUrlFromTarget, typeof isUnsupportedMethod, typeof fixedOriginFromEnv]
 
 const TARGETS: Array<[string | undefined, string | null]> = [
   ['/a/b?c=1', 'http://victim.example/a/b?c=1'],
@@ -94,24 +94,18 @@ describe('fixedOriginFromEnv — ORIGIN pins the origin, never Host', () => {
   })
 })
 
-describe('isHiddenStaticPath', () => {
-  const CASES: Array<[string, boolean]> = [
-    ['/.vite/manifest.json', true],
-    ['/%2evite/manifest.json', true],
-    ['/%2Evite/manifest.json', true],
-    ['/.env', true],
-    ['/a/.git/config', true],
-    ['/a\\.git\\config', true],
-    ['/.well-known/security.txt', false],
-    ['/a/.well-known/x', true],
-    ['/assets/index-abc.js', false],
-    ['/robots.txt', false],
-    ['/file.with.dots.txt', false],
-    ['/%E0%A4%A', false],
-  ]
-  it.each(CASES)('%s → %s', (path, hidden) => {
-    expect(isHiddenStaticPath(path)).toBe(hidden)
-    expect(emitted[1](path)).toBe(hidden)
+describe('isUnsupportedMethod', () => {
+  it('is true for exactly the methods the Request constructor refuses', () => {
+    for (const method of ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'QUERY', 'CONNECT', 'TRACE', 'TRACK', 'trace']) {
+      let refused = false
+      try {
+        new Request('http://app.example/', { method })
+      } catch {
+        refused = true
+      }
+      expect([method, isUnsupportedMethod(method), emitted[1](method)]).toEqual([method, refused, refused])
+    }
+    expect([isUnsupportedMethod(undefined), emitted[1](undefined)]).toEqual([false, false])
   })
 })
 

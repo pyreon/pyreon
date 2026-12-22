@@ -1,4 +1,8 @@
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
+import { _readMiddlewareAnswer } from '@pyreon/server/internal'
+
+// Middleware can run for more than one URL of a request; this one runs once.
+export { oncePerRequest } from '@pyreon/server'
 
 // ─── Middleware composition ─────────────────────────────────────────────────
 //
@@ -25,8 +29,8 @@ import type { Middleware, MiddlewareContext } from '@pyreon/server'
 export function compose(...middlewares: Middleware[]): Middleware {
   return async (ctx: MiddlewareContext) => {
     for (const mw of middlewares) {
-      const result = await mw(ctx)
-      if (result instanceof Response) return result
+      const result = _readMiddlewareAnswer(await mw(ctx), mw)
+      if (result !== undefined) return result
     }
   }
 }
@@ -63,5 +67,6 @@ export function getContext(ctx: MiddlewareContext): Record<string, unknown> {
     zctx = {}
     _zeroCtx.set(ctx.req, zctx)
   }
+
   return zctx
 }

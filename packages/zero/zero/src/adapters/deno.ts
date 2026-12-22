@@ -1,9 +1,10 @@
 import type { Adapter, AdapterBuildOptions, AdapterRevalidateResult } from '../types'
 import { DENO_ADAPTER_OUTPUT, ADAPTER_RESERVED_OUTPUTS } from './contract'
-import { EDGE_INIT_FILE, renderEdgeInit } from './edge-wrapper'
+import { EDGE_INIT_FILE, renderEdgeInit, SENDABLE_RESPONSE_RUNTIME } from './edge-wrapper'
 import { stageClientThenServer } from './stage'
-import { STATIC_MIME_TYPES } from './mime'
+import { cacheControlRuntime, STATIC_MIME_TYPES } from './mime'
 import { REQUEST_RUNTIME } from './request-runtime'
+import { STATIC_PATH_RUNTIME, staticBasePrefix } from './static-path'
 import { validateBuildInputs } from './validate'
 
 /**
@@ -21,7 +22,11 @@ import { validateBuildInputs } from './validate'
  * Deno Deploy; locally it needs `--unstable-cron`, and the runner says so
  * rather than skipping silently).
  *
- * Run with: `deno run --allow-net --allow-read --allow-env dist/main.js`
+ * Run with:
+ * `deno run --allow-net --allow-env --allow-read=dist/client dist/main.js`
+ *
+ * `dist/client` is the one folder the runner reads. Add a folder to
+ * `--allow-read` only when your own server code reads files from it.
  *
  * @example
  * ```ts
@@ -66,48 +71,46 @@ export function denoAdapter(): Adapter {
       await writeFile(join(serverDir, EDGE_INIT_FILE), renderEdgeInit(template, 'deno'))
 
       const assetPrefix = `/${options.assetsDir ?? 'assets'}/`
+      const basePrefix = staticBasePrefix(options.config.base)
       const port = options.config.port ?? 8000
       const jobs = options.deploy?.schedules ?? []
       const runner = `
 import "./${DENO_ADAPTER_OUTPUT.serverDir}/${EDGE_INIT_FILE}"
 import handler from "./${DENO_ADAPTER_OUTPUT.serverDir}/entry-server.js"
-
-const clientDir = new URL("./${DENO_ADAPTER_OUTPUT.clientDir}/", import.meta.url)
+import { extname, join, sep } from "node:path"
+import { fileURLToPath } from "node:url"
 
 const MIME_TYPES = ${JSON.stringify(STATIC_MIME_TYPES)}
-
+${cacheControlRuntime(assetPrefix)}
 ${REQUEST_RUNTIME}
-async function serveStatic(url) {
-  // Hidden files (\`/.vite/manifest.json\`, \`/.env\`) are never served;
-  // only \`/.well-known/\` is public.
-  if (__pyreonIsHiddenPath(url.pathname)) return undefined
-  let path
-  try {
-    path = decodeURIComponent(url.pathname)
-  } catch {
-    return new Response("Bad Request", { status: 400 })
-  }
-  const dot = path.lastIndexOf(".")
-  if (dot <= path.lastIndexOf("/")) return undefined
-  // Resolve against the client dir and refuse anything that escapes it.
-  const file = new URL("." + path, clientDir)
-  if (!file.href.startsWith(clientDir.href)) return new Response("Forbidden", { status: 403 })
+${STATIC_PATH_RUNTIME}
+const clientFiles = await __pyreonClientFiles(
+  fileURLToPath(new URL("./${DENO_ADAPTER_OUTPUT.clientDir}", import.meta.url)),
+  Deno.realPath,
+)
+
+// \`base\` (e.g. "/app"), removed before any static lookup. Routing gets the
+// full URL — the SSR handler strips base itself.
+const BASE = ${JSON.stringify(basePrefix)}
+
+// The static answer for a request path, or \`undefined\` when the SSR handler
+// owns it.
+async function serveStatic(pathname) {
+  const path = __pyreonStaticPath(pathname, BASE)
+  if (path === null) return undefined
+  const file = await clientFiles.file(path)
+  if (file === null) return undefined
   let body
   try {
     body = await Deno.readFile(file)
   } catch {
+    // A directory, or a file that vanished since: not a static answer.
     return undefined
   }
-  const ext = path.slice(dot)
   return new Response(body, {
     headers: {
-      "content-type": MIME_TYPES[ext] ?? "application/octet-stream",
-      // Immutable ONLY for content-hashed assets; HTML always revalidates.
-      "cache-control": path.startsWith(${JSON.stringify(assetPrefix)})
-        ? "public, max-age=31536000, immutable"
-        : ext === ".html"
-          ? "public, max-age=0, must-revalidate"
-          : "public, max-age=3600",
+      "content-type": MIME_TYPES[extname(path).toLowerCase()] ?? "application/octet-stream",
+      "cache-control": __pyreonCacheControl(path),
     },
   })
 }
@@ -120,7 +123,16 @@ const PORT = Number(Deno.env.get("PORT") || ${port})
 // \`new URL(p, ctx.url)\`) follows the client to any host it names.
 const FIXED_ORIGIN = __pyreonFixedOrigin(Deno.env.get("ORIGIN"))
 
-Deno.serve({ port: PORT }, async (request) => {
+// One failing request answers 500 and is logged, whatever failed.
+Deno.serve({ port: PORT }, (request) => respond(request).catch((err) => {
+  console.error("[Pyreon SSR] request failed:", err)
+  return new Response("Internal Server Error", { status: 500 })
+}))
+
+async function respond(request) {
+  if (__pyreonUnsupportedMethod(request.method)) {
+    return new Response("Not Implemented", { status: 501 })
+  }
   let url
   try {
     url = new URL(request.url)
@@ -136,17 +148,13 @@ Deno.serve({ port: PORT }, async (request) => {
     }
   }
   if (request.method === "GET" || request.method === "HEAD") {
-    const hit = await serveStatic(url)
+    const hit = await serveStatic(url.pathname)
     if (hit) return hit
   }
-  try {
-    return await handler(request)
-  } catch (err) {
-    console.error("[Pyreon SSR] handler failed:", err)
-    return new Response("Internal Server Error", { status: 500 })
-  }
-})
-${
+  return __pyreonSendable(await handler(request))
+}
+
+${SENDABLE_RESPONSE_RUNTIME}${
   jobs.length === 0
     ? ''
     : `

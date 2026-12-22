@@ -1,5 +1,6 @@
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { _onEveryAnswer } from './answer-headers'
+import { _doesNotProtect } from './shared-cache-gate'
 
 // ─── CORS middleware ────────────────────────────────────────────────────────
 
@@ -61,7 +62,7 @@ export function corsMiddleware(config: CorsConfig = {}): Middleware {
     )
   }
 
-  return (ctx: MiddlewareContext) => {
+  return _doesNotProtect((ctx: MiddlewareContext) => {
     const requestOrigin = ctx.req.headers.get('origin') ?? ''
     const allowOrigin = resolveOrigin(origin, requestOrigin)
     // Every answer whose CORS headers depend on the caller's Origin (allowed
@@ -98,7 +99,7 @@ export function corsMiddleware(config: CorsConfig = {}): Middleware {
         },
       })
     }
-  }
+  })
 }
 
 /** An answer that sets its own `Access-Control-Allow-Origin` handles CORS itself. */

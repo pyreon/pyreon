@@ -7,9 +7,17 @@ import { getActiveRouter, getRedirectInfo, redirect, safeRedirectLocation } from
 import type { MiddlewareContext } from '@pyreon/server'
 import type { StandardSchemaV1 } from '@pyreon/validation'
 import type { ActionRouter, EnhancedActionResponse } from './action-wire'
-import { actionAnswerResponse, actionBase, ENHANCED_ACTION_HEADER, followActionRedirect, readActionAnswer } from './action-wire'
+import {
+  ACTION_PAGE_HEADER,
+  actionAnswerResponse,
+  actionBase,
+  ENHANCED_ACTION_HEADER,
+  followActionRedirect,
+  readActionAnswer,
+} from './action-wire'
 import { _resetSubmissions } from './form'
 import { loadOutsideRequest } from './load-outside-request'
+import { readBodyWithin } from './read-body'
 import { isStandardSchema } from './standard-schema'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -240,6 +248,17 @@ function postAction<T>(id: string, data: unknown): Promise<T> {
   return call
 }
 
+/**
+ * The header that says which page a call to `url` is sent from. Not for a call
+ * to another origin (a `<base href>` there): that one's CORS list would have
+ * to name it, and a page of this origin is no page of that app.
+ */
+function callerPageHeader(url: string): Record<string, string> {
+  if (isServer || new URL(url, document.baseURI).origin !== new URL(document.URL).origin) return {}
+
+  return { [ACTION_PAGE_HEADER]: location.pathname }
+}
+
 async function sendAction<T>(id: string, data: unknown, redirecting: () => void): Promise<T> {
   // A File, Blob or FormData anywhere in `data` would reach the handler as
   // `{}`: refuse it before sending, from the serialisation itself.
@@ -256,10 +275,16 @@ async function sendAction<T>(id: string, data: unknown, redirecting: () => void)
     return value
   })
   const router = getActiveRouter() as ActionRouter | null
+  const url = `${actionBase(router)}/_zero/actions/${id}`
   const answer = await readActionAnswer(
-    await fetch(`${actionBase(router)}/_zero/actions/${id}`, {
+    await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', [ENHANCED_ACTION_HEADER]: '1' },
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        [ENHANCED_ACTION_HEADER]: '1',
+        ...callerPageHeader(url),
+      },
       body,
     }),
   )
@@ -547,9 +572,8 @@ export interface ActionPayload {
  * Read the request body under `limit` bytes and parse it. Returns an error
  * `Response` (413 / 400) instead of a payload when the body is refused.
  *
- * The limit is enforced twice: `Content-Length` rejects early without
- * reading, and the stream is counted while reading, because the header is
- * optional (chunked uploads) and client-controlled.
+ * The limit covers a missing or wrong `Content-Length` too
+ * (see `readBodyWithin`).
  *
  * @internal
  */
@@ -558,37 +582,11 @@ export async function readActionPayload(
   limit: number,
   asJsonError = true,
 ): Promise<ActionPayload | Response> {
-  const tooLarge = (): Response =>
-    asJsonError
+  const bytes = await readBodyWithin(req, limit)
+  if (bytes === null) {
+    return asJsonError
       ? Response.json({ error: 'Request body too large' }, { status: 413 })
       : new Response('Payload Too Large', { status: 413, headers: { 'Content-Type': 'text/plain' } })
-
-  const declared = req.headers.get('content-length')
-  if (declared !== null && Number(declared) > limit) return tooLarge()
-
-  let bytes: Uint8Array<ArrayBuffer>
-  if (!req.body) {
-    bytes = new Uint8Array(0)
-  } else {
-    const reader = req.body.getReader()
-    const chunks: Uint8Array[] = []
-    let total = 0
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      total += value.byteLength
-      if (total > limit) {
-        await reader.cancel().catch(() => {})
-        return tooLarge()
-      }
-      chunks.push(value)
-    }
-    bytes = new Uint8Array(total)
-    let offset = 0
-    for (const c of chunks) {
-      bytes.set(c, offset)
-      offset += c.byteLength
-    }
   }
 
   // Parse separately so a malformed body is a 400 (client problem), not a

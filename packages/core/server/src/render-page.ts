@@ -50,6 +50,7 @@ import {
 import { runWithRequestContext } from '@pyreon/runtime-server'
 import { _requestFallbackStatus, _requestShowedFallback } from '@pyreon/runtime-server/internal'
 import { provideRequestLocals } from './locals'
+import { markGatedPage } from './route-gate'
 import { createTransferWriter, routeChainApproved } from './transfer-script'
 
 /**
@@ -246,6 +247,7 @@ export async function renderPage(
     if (options.locals) provideRequestLocals(options.locals)
 
     try {
+      markGatedPage(router)
       if (options.skipLoaders === true) await router.preloadComponents(path)
       else await preloadRoute(router, path, options.request)
       options.onPreloaded?.()

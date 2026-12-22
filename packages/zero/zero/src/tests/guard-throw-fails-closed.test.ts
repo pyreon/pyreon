@@ -96,7 +96,7 @@ describe('zero createServer — a throwing guard fails closed', () => {
         expect(res.status).toBe(500)
         expect(body).not.toContain('TOP-SECRET')
         expect(body).not.toContain('LOADER-DATA-42')
-        expect(res.headers.get('Cache-Control')).toBe('no-store')
+        expect(res.headers.get('Cache-Control')).toBe('private, no-store')
         // ISR stores nothing: the second request renders (and fails) again.
         expect(res.headers.get('x-isr-cache')).not.toBe('HIT')
       }

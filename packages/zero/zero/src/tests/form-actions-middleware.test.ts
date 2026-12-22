@@ -86,6 +86,15 @@ describe('createFormActionMiddleware', () => {
     expect(r2.headers.get('Location')).toBe('/app/done')
   })
 
+  it('answers a 303 whose Location can be sent, whatever the target holds', async () => {
+    _defineActionWithId('action_r3', async () => {
+      throw redirect('/done?q=a\u0001 \u017e')
+    })
+    const { mw } = middleware()
+    const res = (await mw(ctx('http://h/p?_action=action_r3', { body: new FormData() }))) as Response
+    expect([res.status, res.headers.get('Location')]).toEqual([303, '/done?q=a%01%20%C5%BE'])
+  })
+
   it('a page that does not render 200 keeps its own status on the re-render', async () => {
     _defineActionWithId('action_ok', async () => ({ ok: true }))
     const { mw, render } = middleware('', vi.fn(async () => new Response('missing', { status: 404 })))
@@ -95,5 +104,13 @@ describe('createFormActionMiddleware', () => {
     const getReq = render.mock.calls[0]![0] as Request
     expect(getReq.method).toBe('GET')
     expect(new URL(getReq.url).search).toBe('?x=1')
+  })
+
+  it('without a page renderer, goes back to the page posted to, at its canonical path on this origin', async () => {
+    _defineActionWithId('action_ok', async () => ({ ok: true }))
+    const mw = createFormActionMiddleware({ routes: [], options: resolveActionOptions(), base: '' })
+    const res = (await mw(ctx('http://h//p//q?x=1&_action=action_ok', { body: new FormData() }))) as Response
+    expect(res.status).toBe(303)
+    expect(res.headers.get('Location')).toBe('/p/q?x=1')
   })
 })

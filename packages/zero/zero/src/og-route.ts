@@ -42,7 +42,7 @@ import { h } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
 import { createRouter, getRedirectInfo, isNotFoundError, preloadRoute, resolveRoute } from '@pyreon/router'
 import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
-import { _registerFrameworkLocal } from '@pyreon/server/internal'
+import { _registerFrameworkLocal, hasRouteGate } from '@pyreon/server/internal'
 import type { Middleware } from '@pyreon/server'
 import {
   absoluteOgUrl,
@@ -227,7 +227,9 @@ export function createOgImageMiddleware(
     // A shared cache sits AFTER the origin's gates: a `public` image rendered
     // for a request the page's middleware admitted (or from a loader that read
     // the caller's credentials) would be replayed by the CDN to everyone.
-    const personal = gateOrCredentialsDecided(ctx.req, ctx.locals)
+    // The page's own guard is such a gate.
+    const personal =
+      gateOrCredentialsDecided(ctx.req, ctx.locals) || resolveRoute(pagePath, routes).matched.some(hasRouteGate)
 
     return new Response(ctx.req.method === 'HEAD' ? null : new Uint8Array(png), {
       status: 200,

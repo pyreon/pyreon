@@ -70,6 +70,8 @@ import {
   renderModulePreloadLinks,
 } from './ssg-modulepreload'
 import { ensureNoindexMeta } from './not-found'
+import { createPageFinder } from './page-paths'
+import { warnStaticGates } from './static-gate-check'
 import { createSsgWorkerPool, type SsgWorkerPool } from './ssg-worker-pool'
 import {
   absoluteOgUrl,
@@ -1256,27 +1258,12 @@ function manifestRevalidate(literal: string | undefined): number | false | null 
 }
 
 /**
- * PR I — build the revalidate manifest from scanned FileRoutes + the
- * list of paths that successfully rendered.
+ * The build-time ISR manifest: for every written path, the literal `revalidate`
+ * of the page that serves it (`createPageFinder`: the router's answer, so an
+ * index page without the export does not get the value of a catch-all beside
+ * it). `{}` when no page has one; the caller then writes no manifest.
  *
- * For each FileRoute with a `revalidateLiteral` (captured at scan time
- * via `detectRouteExports`), parse the literal as JSON (numbers and
- * `false` are valid JSON tokens), build a regex from the route's
- * urlPath pattern, and match against `writtenPaths`. Each matching
- * concrete path goes into the manifest under the route's revalidate
- * value.
- *
- * Returns `{}` when no routes have a revalidate literal — the caller
- * checks `Object.keys(...).length > 0` before writing the manifest.
- *
- * Static routes match exactly (urlPath === concretePath). Dynamic
- * routes (`/posts/:id`) compile to `^\/posts\/[^/]+$`. Catch-alls
- * (`/blog/:slug*`) compile to `^\/blog\/.*$`. Layout / error / loading
- * / not-found routes are skipped — they don't appear in writtenPaths
- * anyway, but the explicit guard keeps the helper stand-alone-testable.
- *
- * Exposed via `_internal.buildRevalidateManifest` so it can be unit-
- * tested without a full SSG round-trip.
+ * Exposed via `_internal.buildRevalidateManifest` for unit tests.
  */
 export function buildRevalidateManifest(
   fileRoutes: ReadonlyArray<{
@@ -1289,101 +1276,14 @@ export function buildRevalidateManifest(
   }>,
   writtenPaths: readonly string[],
 ): Record<string, number | false> {
+  const pageOf = createPageFinder(fileRoutes)
   const manifest: Record<string, number | false> = {}
-
-  // PR-S11: per-path most-specific-route resolution. Pre-fix the loop
-  // was routes-outer × paths-inner, with `manifest[concretePath] = value`
-  // overwriting on every match. If a concrete path like `/blog/special`
-  // matched BOTH a static route (`/blog/special`) AND a catch-all
-  // (`/blog/:slug*`), whichever route was iterated LAST won — silently
-  // wrong because the static route is structurally more specific and
-  // should claim the path.
-  //
-  // The fix inverts the loop: iterate writtenPaths outer, find ALL
-  // matching candidate routes, sort by specificity (more-static-segments
-  // wins, then more-total-segments wins), take the top one. Only the
-  // most-specific route's revalidateLiteral lands in the manifest.
-  // Routes with no revalidate literal still WIN if they're the most
-  // specific — that's the correct semantic: a static `/blog/special`
-  // with NO revalidate export should keep `/blog/special` OUT of the
-  // revalidate manifest entirely (the catch-all's revalidate doesn't
-  // claim a path the catch-all doesn't actually own at runtime).
-
-  // Pre-compile each route's matcher + specificity once.
-  interface Candidate {
-    matcher: (concrete: string) => boolean
-    revalidate: number | false | null
-    specificity: number
-    totalSegments: number
-  }
-  const candidates: Candidate[] = []
-  for (const route of fileRoutes) {
-    if (route.isLayout || route.isError || route.isLoading || route.isNotFound) continue
-    const revalidate = manifestRevalidate(route.exports?.revalidateLiteral)
-    const segs = pathSegmentsOf(route.urlPath)
-    const staticSegs = segs.filter((s) => !s.includes(':') && !s.includes('*')).length
-    candidates.push({
-      matcher: compileUrlPatternMatcher(route.urlPath),
-      revalidate,
-      specificity: staticSegs,
-      totalSegments: segs.length,
-    })
-  }
-
-  for (const concretePath of writtenPaths) {
-    let best: Candidate | null = null
-    for (const c of candidates) {
-      if (!c.matcher(concretePath)) continue
-      if (
-        !best ||
-        c.specificity > best.specificity ||
-        (c.specificity === best.specificity && c.totalSegments > best.totalSegments)
-      ) {
-        best = c
-      }
-    }
-    // Only emit when the most-specific route HAS a revalidate literal.
-    // If the deepest match has none, the catch-all's value doesn't
-    // claim a path it doesn't structurally own.
-    if (best && best.revalidate !== null) {
-      manifest[concretePath] = best.revalidate
-    }
+  for (const path of writtenPaths) {
+    const revalidate = manifestRevalidate(pageOf(path)?.exports?.revalidateLiteral)
+    if (revalidate !== null) manifest[path] = revalidate
   }
 
   return manifest
-}
-
-/** Split a urlPath into segments (filter blanks). */
-function pathSegmentsOf(urlPath: string): string[] {
-  return urlPath.split('/').filter((s) => s.length > 0)
-}
-
-/**
- * Compile a route's urlPath pattern (`/posts/:id`, `/blog/:slug*`,
- * `/about`) into a predicate that returns `true` for any concrete
- * path that matches. Static patterns return a `===` comparator.
- * Dynamic / catch-all patterns return a regex predicate.
- *
- * Internal helper to `buildRevalidateManifest`. Mirrors the routing
- * matcher's behaviour for `:param` (single segment) and `:param*`
- * (catch-all, zero-or-more segments). Doesn't need to handle every
- * router edge case — the writtenPaths it matches against are already
- * concrete (no params, no wildcards).
- */
-function compileUrlPatternMatcher(urlPath: string): (concrete: string) => boolean {
-  if (!urlPath.includes(':') && !urlPath.includes('*')) {
-    return (concrete) => concrete === urlPath
-  }
-  // Escape regex metachars (except `:` and `*` which we handle
-  // explicitly), then substitute `:name*` → `.*` and `:name` → `[^/]+`.
-  // Order matters — `:name*` MUST be replaced before `:name`.
-  const regex = urlPath
-    .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
-    .replace(/:([A-Za-z_$][\w$-]*)\*/g, '.*')
-    .replace(/:([A-Za-z_$][\w$-]*)/g, '[^/]+')
-  const re = new RegExp(`^${regex}$`)
-
-  return (concrete) => re.test(concrete)
 }
 
 function renderErrorArtifact(entries: { path: string; error: unknown }[]): string {
@@ -2201,6 +2101,13 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
           errors.push({ path: p, error })
         }
       }
+
+      const written = {
+        // A guard's redirect was written as one, for every visitor.
+        rendered: [...writtenPaths.filter((p) => !spaShellPaths.includes(p)), ...redirects.map((r) => r.from)],
+        shells: spaShellPaths,
+      }
+      await warnStaticGates(root, config, written, logInfo)
 
       // Clean up the Vite build manifest — it's an internal artifact this
       // plugin enabled (via `config()`) only to drive per-route modulepreload;

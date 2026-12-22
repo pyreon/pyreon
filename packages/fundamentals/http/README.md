@@ -220,7 +220,7 @@ useQuery(() => {
 | timeout | **on**, 30s — covers the body read too (`.json()` / `.text()`) | `fetch` has none — a hung request otherwise hangs forever |
 | retry | **off** | query already retries 3×; a client default of 3 makes one logical query **nine** requests |
 | dedupe | off | query already dedupes by key. When on, method, URL, all normalized headers and credentials mode form the private in-flight key; bodies require an explicit custom key |
-| `bearer` scope | the `baseUrl` origin | a path that is an absolute URL leaves `baseUrl`; the token does not follow it (`bearer(token, { crossOrigin: true })` opts in) |
+| `bearer` scope | the `baseUrl` origin | a path that names another origin (an absolute URL, or `//host` under a root `baseUrl`) leaves `baseUrl`; the token does not follow it, and `fetch` drops it on a redirect to another origin (`bearer(token, { crossOrigin: true })` opts in). Put it after every middleware that changes `request.url`: the token goes along when a later one rewrites the URL |
 | throw on non-2xx | on | query needs a *rejected* promise to enter its error state |
 | credentials | `same-origin` | — |
 
@@ -319,6 +319,19 @@ A relative URL resolves against the **inbound request's origin**. On a self-host
 `forwardHeaders` requires an explicit allowlist and **stops at the origin
 boundary by default**, so pointing `baseUrl` at a third party cannot leak
 cookies there.
+
+On a redirect to another origin `fetch` drops `authorization` and `cookie`, but not a header of your own such as `x-api-key`. Forward one only to an API you trust, or do not follow redirects:
+
+```ts
+import { createFetchTransport, createHttp } from '@pyreon/http'
+
+const api = createHttp({
+  baseUrl: '/api',
+  use: [forwardHeaders(['x-api-key'])],
+  // A redirect is now an `HttpError`: status 302 on the server, 0 in a browser.
+  transport: createFetchTransport((url, init) => fetch(url, { ...init, redirect: 'manual' })),
+})
+```
 
 ## Testing
 

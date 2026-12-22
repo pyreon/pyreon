@@ -2452,7 +2452,7 @@ toRouterPath('https://example.com/about?tab=1')  // '/about?tab=1'`,
 safeRedirectLocation('https://good.com/x')   // 'https://good.com/x' (external)
 safeRedirectLocation('//evil.com')           // '/' — blocked, dev-warns why
 safeRedirectLocation('javascript:alert(1)')  // '/' — blocked`,
-    notes: `The open-redirect guard \`redirect()\` runs its target through. \`classifyRedirectTarget\` returns a \`{ kind: 'internal' | 'external' | 'block', url }\` verdict: a root-relative path or a genuine \`http(s)://\` URL passes as \`'internal'\`/\`'external'\`; anything that could trick the URL parser into resolving to an attacker-controlled host — a protocol-relative/authority-delimiter prefix (\`//host\`, \`\\\\host\`, \`/\\host\`, \`\\/host\`, all of which the parser reads as introducing a HOST exactly like \`//host\` does), or an explicit non-http(s) scheme (\`javascript:\`, \`data:\`, …) — is \`'block'\`ed to \`/\` (with a dev warning naming why; \`outcome\` replaces its closing sentence (the router redirects to \`/\`) when the caller does something else with a blocked target). \`safeRedirectLocation\` is the convenience wrapper: \`'block'\` collapses to \`/\`, everything else passes through as a plain string. Exported for anyone building their OWN redirect helper outside \`redirect()\`/loaders (a webhook handler validating a \`returnTo\` query param, for instance). See also: redirect, isRedirectError, getRedirectInfo.`,
+    notes: `The open-redirect guard \`redirect()\` runs its target through. \`classifyRedirectTarget\` returns a \`{ kind: 'internal' | 'external' | 'block', url }\` verdict: a root-relative path or a genuine \`http(s)://\` URL passes as \`'internal'\`/\`'external'\`; anything that could trick the URL parser into resolving to an attacker-controlled host — a protocol-relative/authority-delimiter prefix (\`//host\`, \`\\\\host\`, \`/\\host\`, \`\\/host\`, all of which the parser reads as introducing a HOST exactly like \`//host\` does), or an explicit non-http(s) scheme (\`javascript:\`, \`data:\`, …) — is \`'block'\`ed to \`/\` (with a dev warning naming why; \`outcome\` replaces its closing sentence (the router redirects to \`/\`) when the caller does something else with a blocked target). \`safeRedirectLocation\` is the convenience wrapper: \`'block'\` collapses to \`/\`, everything else passes through as a plain string that is always a valid \`Location\` header: a control character, a space or a non-ASCII character is percent-encoded, as the browser's URL parser encodes it. Exported for anyone building their OWN redirect helper outside \`redirect()\`/loaders (a webhook handler validating a \`returnTo\` query param, for instance). See also: redirect, isRedirectError, getRedirectInfo.`,
     mistakes: `- Validating a redirect target with \`target.startsWith('http')\` or \`!target.startsWith('//')\` by hand instead of this — the authority-delimiter class (\`\\\\host\`, \`/\\host\`, \`\\/host\`) resolves to a host exactly like \`//host\` and is easy to miss when hand-rolling the check
 - Using \`classifyRedirectTarget\` result's \`.url\` directly for a \`'block'\` verdict — it is undefined for that kind; use \`safeRedirectLocation\` (which always returns a safe string) unless you specifically need to branch on WHY something was blocked`,
   },
@@ -3497,6 +3497,22 @@ export default () => <span>Cart ({useIslandLocals().cartCount ?? 0})</span>`,
     mistakes: `- Reading it in the page around the island — the page never receives island locals; it gets \`{}\`. Data the page renders goes in \`ctx.locals\` (which makes the page per-visitor)
 - Putting per-visitor data an island alone needs in \`ctx.locals\` — that marks the page per-visitor, so the shell is never cached or shared; use \`ctx.islandLocals\`
 - Expecting zero's session to keep the shell shared — a session with data is page data (the page can read it), so it marks the page; run \`sessionMiddleware\` only for the fragment endpoint and API routes to keep signed-in shells shared`,
+  },
+
+  'server/oncePerRequest': {
+    signature: 'oncePerRequest(middleware: Middleware): Middleware',
+    example: `import { createHandler, oncePerRequest } from '@pyreon/server'
+
+const redeemLink = oncePerRequest(async (ctx) => {
+  const token = /^\\/verify\\/([^/]+)/.exec(ctx.url.pathname)?.[1]
+  if (token === undefined) return
+  if (!(await redeem(decodeURIComponent(token)))) return new Response('This link was already used', { status: 410 })
+})
+
+const handler = createHandler({ App, routes, middleware: [redeemLink] })`,
+    notes: 'Run `middleware` once for a request that has more than one URL. Middleware that reads `ctx.url` or `ctx.path` runs for each URL a request stands for: a page whose param has an escape (`/verify/YWJj%3D%3D`, then `/verify/YWJj==`), a request outside `base`, and in zero a server action, an OG image or a server-island fragment and then the page it acts for. Wrap middleware that uses something up (a one-time token, a refresh token). It runs for the first URL; what it puts in `ctx.locals` is there for the others. Also exported from `@pyreon/zero/middleware`. See also: createHandler, useRequestLocals.',
+    mistakes: `- Wrapping a rule that admits or refuses by path — it has to see every URL the request stands for; wrapped, it sees only the first. The same goes for middleware that copies such a decision to another key of \`ctx.locals\`
+- Leaving a middleware that redeems a token from the path unwrapped — a token with an escape (\`%3D\`) is redeemed twice, and the second time is refused`,
   },
 
   'server/keepCacheFront': {
@@ -6297,7 +6313,8 @@ body.toString() // "amount=2000&metadata%5Border%5D=A1"`,
     notes: 'Onion middleware, chosen over axios-style interceptor arrays because it is the only shape that expresses what people actually need: retry calls `next()` in a LOOP (an interceptor pair cannot re-enter the chain, which is why axios users end up hanging `config.__isRetry` flags off the request), refresh inspects the response and re-issues, and a mock or cache returns WITHOUT calling `next`. Order is lexical — the `use: [...]` array — so there is no registration registry and no eject handle to leak.',
     mistakes: `- Forgetting to return the response from \`next()\`. The chain resolves to whatever each middleware returns.
 - Assuming \`next()\` may only be called once. Calling it repeatedly is exactly what makes retry possible.
-- Mutating \`request.headers\` expecting it to affect an already-issued attempt — mutate before calling \`next()\`.`,
+- Mutating \`request.headers\` expecting it to affect an already-issued attempt — mutate before calling \`next()\`.
+- Changing \`request.url\` in a middleware that comes after \`bearer()\`. \`bearer()\` compares the URL it is given with \`baseUrl\`, so the token goes along to the new one. Put \`bearer()\` after every middleware that changes the URL, in most clients last.`,
   },
 
   'http/retry': {
@@ -6329,7 +6346,8 @@ export const middleware = (ctx: { req: Request }) =>
     notes: 'Establish the per-request SSR context, from `@pyreon/http/server`. Inside it a relative URL resolves against the inbound origin (on the server it otherwise has no origin and fetch rejects) and `forwardHeaders` can copy cookies through. Backed by AsyncLocalStorage rather than a module-level variable, so concurrent renders never see each other’s request — the naive shared slot forwards one user’s session cookie into another user’s render. This is the only entry that imports node:async_hooks, keeping it out of every browser bundle. Outside a render of `@pyreon/runtime-server`, a module-level `computed` over the ambient request is evaluated on every read; inside one it has one value per request.',
     mistakes: `- Importing it from \`@pyreon/http\` instead of \`@pyreon/http/server\` — the split is what keeps node:async_hooks out of the client bundle.
 - Expecting relative URLs to resolve on the server WITHOUT it. There is no ambient origin until you wire it.
-- Assuming headers forward automatically. \`forwardHeaders\` requires an explicit allowlist and stops at the origin boundary by default.`,
+- Assuming headers forward automatically. \`forwardHeaders\` requires an explicit allowlist and stops at the origin boundary by default.
+- Forwarding a credential header of your own (\`x-api-key\`) to an API that may redirect. On a redirect to another origin \`fetch\` drops \`authorization\` and \`cookie\`, but not your header. Forward it only to an API you trust, or pass \`transport: createFetchTransport((url, init) => fetch(url, { ...init, redirect: "manual" }))\`.`,
   },
 
   'http/openEventStream': {
@@ -13324,7 +13342,8 @@ plugins: [pyreon(), zero({
 // Subpath deploy (e.g. served at /blog/)
 plugins: [pyreon(), zero({ base: '/blog/', mode: 'ssg' })]`,
     notes: `Top-level Vite plugin chain for @pyreon/zero. Single config object selects rendering mode (\`'ssr' | 'ssg' | 'isr' | 'spa'\`), subpath base (\`base: '/blog/'\`), SSG settings (paths, concurrency, workers — opt-in worker-thread prerender, onProgress, emit404, emitRedirects), i18n config (locales / defaultLocale / strategy), and deployment adapter. Returns \`Plugin[]\` because the SSG mode adds a companion \`ssgPlugin()\` automatically — Vite's plugins array natively flattens nested arrays so \`plugins: [pyreon(), zero()]\` works without spread. See also: I18nRoutingConfig, GetStaticPaths, Adapter, createISRHandler.`,
-    mistakes: `- Setting \`base\` in BOTH \`vite.config.base\` (or \`vite build --base\`) AND \`zero({ base })\` and expecting them to merge — an explicit \`zero({ base })\` wins; without it Vite's base (CLI flag, inline \`build({ base })\`, \`vite.config.base\`) is the ASSET base, and the ROUTE base (router links, \`__ZERO_BASE__\`, server routing) only when it is a path — a CDN URL or \`./\` leaves routes at \`/\`. \`./\` is rejected for every mode but \`spa\`, and \`zero({ base })\` itself must be a root-relative path (a CDN URL or \`./\` belongs in \`vite.config.base\`). Set base ONCE, in either place
+    mistakes: `- Putting functions in \`zero({ … })\` (\`middleware\`, \`isr.cacheKey\`, \`isr.responseFilter\`, \`isr.store\`, \`isr.tagsForRequest\`, \`isr.revalidateRequest\`) — vite.config.ts is not part of the server, so they do not run, in \`zero dev\` or in production. Pass them to \`createServer({ config: { middleware, isr } })\` in \`src/entry-server.ts\`. The build stops when the entry does not have the first three, and warns about the others and about middleware the app is no less protected without (\`loggerMiddleware()\`, \`corsMiddleware()\`)
+- Setting \`base\` in BOTH \`vite.config.base\` (or \`vite build --base\`) AND \`zero({ base })\` and expecting them to merge — an explicit \`zero({ base })\` wins; without it Vite's base (CLI flag, inline \`build({ base })\`, \`vite.config.base\`) is the ASSET base, and the ROUTE base (router links, \`__ZERO_BASE__\`, server routing) only when it is a path — a CDN URL or \`./\` leaves routes at \`/\`. \`./\` is rejected for every mode but \`spa\`, and \`zero({ base })\` itself must be a root-relative path (a CDN URL or \`./\` belongs in \`vite.config.base\`). Set base ONCE, in either place
 - Passing \`layout\` to \`createApp\` / \`startClient\` when fs-router already emits \`_layout.tsx\` as a parent route — double-mounts the layout. Drop the explicit option; \`_layout.tsx\` is the canonical layout registration
 - Mixing \`mode: 'ssg'\` with a runtime adapter that has no SSG branch (e.g. expecting \`nodeAdapter\` to write platform routing config under SSG) — node/bun/static adapters no-op for SSG; use vercel/cloudflare/netlify if you need platform routing emission
 - Configuring \`ssg.paths\` AND per-route \`getStaticPaths\` together for the same dynamic route — both produce the same path list and the SSG plugin renders each path TWICE (the second pass overwrites). Pick one: \`ssg.paths\` for top-down explicit lists, \`getStaticPaths\` for per-route enumerators
@@ -13800,16 +13819,18 @@ const pub = publicEnv()  // client-safe ZERO_PUBLIC_* subset (secrets excluded b
 
   'zero/cspMiddleware': {
     signature: 'function cspMiddleware(config: { directives: CspDirectives }): Middleware // server-only',
-    example: `import { cspMiddleware } from '@pyreon/zero/csp'
+    example: `// src/entry-server.ts
+import { cspMiddleware } from '@pyreon/zero/csp'
 
-plugins: [pyreon(), zero({
+export default createServer({
+  routes,
   middleware: [cspMiddleware({
     directives: {
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", "'nonce-{{nonce}}'"],
+      scriptSrc: ["'self'", "'nonce'"],
     },
   })],
-})]`,
+})`,
     notes: `CSP (Content Security Policy) middleware — emits \`Content-Security-Policy\` header per request with configurable directives. Pair with \`useNonce()\` for inline scripts (nonce is generated per-request and embedded in CSP \`script-src 'nonce-XXX'\`). Server-only; SPA mode without a request handler can't emit per-request nonces. See also: useRequestLocals.`,
   },
 

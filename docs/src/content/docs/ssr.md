@@ -22,13 +22,20 @@ export default {
 
 ## Where configuration lives
 
-There are two distinct config surfaces, and the distinction is load-bearing for SSR:
+There are two config surfaces:
 
-1. **`zero({ ... })` in `vite.config.ts`** — controls the *build* (which mode, which adapter, base path, SSG paths, image/font wiring). This is where `mode: 'ssr' | 'isr'` is selected.
-2. **`createServer({ config: { ... } })` in `src/entry-server.ts`** — controls *runtime rendering* (streaming vs buffered, the live `ISRConfig`, request middleware).
+1. **`zero({ ... })` in `vite.config.ts`** controls the *build* (which mode, which adapter, SSG paths, image/font wiring) and holds the server's settings that are data. The build hands `mode`, `base`, `ssr`, `isr`, `routeRules` and `i18n` to `createServer`, with or without a server entry of your own.
+2. **`createServer({ config, middleware })` in `src/entry-server.ts`** holds everything that is code: request middleware, a `cacheKey` function, a cache `store`. A `config` you pass here wins over `zero({ ... })` key by key.
 
-:::warning{title="Runtime config does NOT flow into the synthetic entry"}
-The auto-generated synthetic entry calls `createServer({ routes, routeMiddleware, apiRoutes })` with **no `config`**. So options that only the runtime handler reads — `ssr: { mode: 'stream' }` and the entire `isr: { ... }` block — are **ignored unless you author your own `src/entry-server.ts` and pass them via `config`**. `zero({ mode: 'isr' })` in `vite.config.ts` enables the ISR *wrapper* (with `{ revalidate: 60 }` defaults), but `cacheKey`, `store`, `tagsForRequest`, etc. only take effect when passed to `createServer`. The "synthetic-vs-user-entry contract" section below shows the shape.
+:::warning{title="Functions belong in src/entry-server.ts"}
+`vite.config.ts` is not part of the server, so a function in `zero({ ... })` does not run, in `zero dev` or in production. The build compares the functions it finds there with what the server entry passes to `createServer`, and `zero dev` prints the same when it starts:
+
+- **`middleware`**: put it in `config.middleware` of the entry. When the entry does not have it, the build stops and the error shows the lines to add. A list of only `loggerMiddleware()`, `corsMiddleware()`, `compressionMiddleware()` or `varyEncoding()` gives a warning, because the app is no less protected without them.
+- **`isr.cacheKey` and `isr.responseFilter`**, in an app with an ISR cache: the build stops when the entry does not have them in `config.isr`. A `createISRHandler` of your own takes them in its options.
+- **`isr.store`, `isr.tagsForRequest` and `isr.revalidateRequest`** give a warning at build and at start. In 0.60 they become errors too.
+- **An entry with its own `createServer({ middleware })`** gives a warning: check that your function is in it, then remove it from `zero({ ... })`.
+
+When the build cannot tell from the entry's source, the built server compares again, and does not start without what stops the build.
 :::
 
 ## When to use SSR vs SSG / SPA / ISR
@@ -79,9 +86,9 @@ The build log line `[zero:ssr] Built dist/server/entry-server.js` reports where 
 
 ## The synthetic-vs-user-entry contract
 
-The framework looks for `src/entry-server.ts` and uses **that file** as the SSR bundle entry when present. Author it when you need to:
+The framework looks for `src/entry-server.ts` and uses **that file** as the SSR bundle entry when present, in `zero dev` and in the build (or a `.tsx` or `.js` file of that name that is a server: it has a default export and imports from `@pyreon/zero` or `@pyreon/server`; the build says when it does not use one). Author it when you need to:
 
-- pass runtime `config` — `ssr: { mode: 'stream' }` for streaming, or the full `isr: { ... }` block
+- pass the ISR options that are functions (`cacheKey`, `responseFilter`, `store`, `tagsForRequest`, `revalidateRequest`) in `config.isr`
 - ship request middleware (`securityHeaders()`, `varyEncoding()`, per-path `cacheMiddleware({ rules })` overrides from `@pyreon/zero/cache`; every page is otherwise `private, no-cache`, and letting a CDN keep ISR pages is the opt-in `isr.sharedCache`, see [Zero → ISR](/docs/zero#isr-incremental-static-regeneration-runtime))
 - configure `actions: { corsOrigins }`
 - construct the ISR handler yourself with `createISRHandler` to expose its imperative invalidation methods
@@ -97,12 +104,11 @@ export default createServer({
   routes,
   routeMiddleware,
   apiRoutes,
-  config: { ssr: { mode: 'stream' } },
   middleware: [securityHeaders(), varyEncoding()],
 })
 ```
 
-If no `src/entry-server.ts` exists, the framework materializes the canonical shape automatically — **note it passes no `config`**:
+If no `src/entry-server.ts` exists, the framework materializes the canonical shape automatically. The data settings of `zero({ ... })` reach it through the build:
 
 ```ts
 // synthetic entry — created by ssrPlugin, removed after build
@@ -314,7 +320,28 @@ A quick check for a server-rendered app: search for `signal(`, `new Map(`, `new 
 
 `mode: 'isr'` wraps the SSR handler with a stale-while-revalidate in-memory cache. The first request for a key MISSes and renders fresh; subsequent requests within the revalidation window serve the cached HTML as a HIT; once stale, the cached HTML is still served immediately while a fresh render runs in the background (the next request gets the updated entry).
 
-Because the runtime cache config lives on `createServer`, configuring anything beyond the defaults requires a `src/entry-server.ts`:
+The settings that are data go in `zero({ ... })`:
+
+```ts title="vite.config.ts"
+import pyreon from '@pyreon/vite-plugin'
+import zero from '@pyreon/zero/server'
+
+export default {
+  plugins: [
+    pyreon(),
+    zero({
+      mode: 'isr',
+      isr: {
+        revalidate: 60, // seconds before a cached entry is considered stale
+        maxEntries: 1000, // LRU cap on the in-memory cache (default 1000)
+        // the key defaults to `url.pathname + url.search`
+      },
+    }),
+  ],
+}
+```
+
+The options that are functions (`cacheKey`, `responseFilter`, `store`, `tagsForRequest`, `revalidateRequest`) need the server entry; see [where configuration lives](#where-configuration-lives):
 
 ```ts title="src/entry-server.ts"
 import { routes } from 'virtual:zero/routes'
@@ -327,30 +354,17 @@ export default createServer({
   routeMiddleware,
   apiRoutes,
   config: {
-    mode: 'isr',
     isr: {
-      revalidate: 60, // seconds before a cached entry is considered stale
-      maxEntries: 1000, // LRU cap on the in-memory cache (default 1000)
-      // cacheKey defaults to `url.pathname + url.search`
+      revalidate: 60,
+      cacheKey: (req) => new URL(req.url).pathname,
     },
   },
 })
 ```
 
-```ts title="vite.config.ts"
-import pyreon from '@pyreon/vite-plugin'
-import zero from '@pyreon/zero/server'
-
-export default {
-  plugins: [pyreon(), zero({ mode: 'isr' })],
-}
-```
-
-With the synthetic entry (no `src/entry-server.ts`) the ISR layer still activates with `{ revalidate: 60 }` defaults, but `cacheKey` / `store` / `tagsForRequest` etc. cannot be supplied.
-
 ### ISRConfig reference
 
-Pass these inside `isr: { ... }` on `createServer({ config })`. `revalidate` is the only required field.
+`isr: { ... }` takes the same fields in `zero({ ... })` and in `createServer({ config })`; the functions among them work only in `createServer`. `revalidate` is the only required field.
 
 | Field                 | Type                                            | Default               | Purpose                                                                              |
 | --------------------- | ----------------------------------------------- | --------------------- | ------------------------------------------------------------------------------------ |
@@ -515,7 +529,7 @@ Build-time ISR (per-route `export const revalidate = 60` + platform-driven rebui
 ## Streaming
 
 :::warning{title="Buffered is the default — streaming is opt-in"}
-SSR renders in **buffered (`'string'`) mode by default** — the full HTML is produced, then sent in one response. Streaming is **not** automatic: the synthetic entry passes no config, and `createServer` only streams when `config.ssr.mode === 'stream'` (or `config.mode === 'ssr'` reaches the handler). To stream, author `src/entry-server.ts` and pass `config: { ssr: { mode: 'stream' } }`.
+SSR renders in **buffered (`'string'`) mode by default** — the full HTML is produced, then sent in one response. Streaming is **not** automatic. To stream, set `ssr: { mode: 'stream' }` in `zero({ ... })`, or in the `config` of your own `src/entry-server.ts`, which wins over it.
 :::
 
 ```ts title="src/entry-server.ts"
@@ -758,7 +772,7 @@ Per-route opt-in is the gentler path: keep `mode: 'ssg'` and add `export const r
 When you outgrow the per-request render cost but the content can tolerate brief staleness:
 
 1. Change `mode: 'ssr'` → `mode: 'isr'` in `vite.config.ts`
-2. Author `src/entry-server.ts` (if you don't already have one) and pass `config: { mode: 'isr', isr: { revalidate: 60 } }` — the synthetic entry can't carry `isr` config
+2. Add `isr: { revalidate: 60 }` there. An option that is a function (`cacheKey`, `store`, …) goes in `config.isr` of `createServer` in `src/entry-server.ts` instead
 3. **If your loaders read the request** (cookies, `Authorization`, even its URL), those pages are per-visitor and ISR will not cache them under any key: move the visitor check to route middleware and read `params` / `query` instead, or keep those routes on `mode: 'ssr'`
 4. **If your URLs have high-cardinality query params** (`utm_*`, `fbclid`), supply `cacheKey: (req) => new URL(req.url).pathname` to strip them
 5. Consider a shared `store` (Redis / KV) for multi-instance deploys, or `createFsStore` for a single box

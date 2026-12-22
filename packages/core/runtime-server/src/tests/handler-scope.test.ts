@@ -264,7 +264,8 @@ describe('the per-visitor mark', () => {
 
 describe('the header rule (F3 A–E, G5)', () => {
   test.each([
-    [null, 'private'],
+    [null, 'private, no-cache'],
+    ['private', 'private'],
     ['public, max-age=60', 'private, max-age=60'],
     ['PUBLIC, S-MAXAGE=600, max-age=0', 'private, max-age=0'],
     ['private="set-cookie", public', 'private'],
@@ -280,7 +281,7 @@ describe('the header rule (F3 A–E, G5)', () => {
     expect(out).not.toBe(res)
     expect(out.status).toBe(302)
     expect(out.headers.get('location')).toBe('http://x/login')
-    expect(out.headers.get('cache-control')).toBe('private')
+    expect(out.headers.get('cache-control')).toBe('private, no-cache')
   })
 })
 

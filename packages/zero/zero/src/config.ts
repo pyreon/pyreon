@@ -1,3 +1,4 @@
+import { _canonicalBase } from '@pyreon/server/internal'
 import type { ZeroConfig } from './types'
 import { isRoutePath } from './route-path'
 
@@ -75,10 +76,13 @@ function defaultAdapter(): NonNullable<ZeroConfig['adapter']> {
  * set it is BOTH bases. Without it, Vite's base (CLI `--base`, inline
  * `build({ base })`, `vite.config.base`) is the asset base, and also the route
  * base when it is a path; a `./` or CDN asset base leaves the route base `/`.
+ *
+ * The route base is in canonical form (`/caf%c3%a9/` is `/caf%C3%A9/`), as the
+ * request paths it is compared with are.
  */
 export function routeBaseOf(zeroBase: string | undefined, assetBase: string | undefined): string {
-  if (zeroBase !== undefined) return withTrailingSlash(zeroBase)
-  return assetBase !== undefined && isRoutePath(assetBase) ? withTrailingSlash(assetBase) : '/'
+  if (zeroBase !== undefined) return _canonicalBase(withTrailingSlash(zeroBase))
+  return assetBase !== undefined && isRoutePath(assetBase) ? _canonicalBase(withTrailingSlash(assetBase)) : '/'
 }
 
 /**
@@ -104,7 +108,7 @@ export function resolveConfig(
     port: 3000,
     entryClient: '/src/entry-client.ts',
     ...userConfig,
-    base: userConfig.base !== undefined ? withTrailingSlash(userConfig.base) : '/',
+    base: routeBaseOf(userConfig.base, undefined),
     adapter: userConfig.adapter ?? defaultAdapter(),
     ssr: {
       mode: 'string',
