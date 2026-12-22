@@ -44,19 +44,19 @@ const _warnedDefaultCacheKeyHandlers = new WeakSet<(req: Request, url: URL) => s
 const _warnedCredentialRefusalHandlers = new WeakSet<(req: Request, url: URL) => string>()
 
 // Test-only size probes (leak locks): the memory store's tag index and the
-// handler's epoch map. WeakMaps keyed by the store / handler, so a probe never
-// keeps either alive.
+// renders a handler tracks. WeakMaps keyed by the store / handler, so a probe
+// never keeps either alive.
 const _tagIndexProbes = new WeakMap<object, () => number>()
-const _epochProbes = new WeakMap<object, () => number>()
+const _renderProbes = new WeakMap<object, () => number>()
 
 /** @internal Test-only: number of tags a `createMemoryStore` store indexes. */
 export function _isrTagIndexSize(store: ISRStore<unknown>): number {
   return _tagIndexProbes.get(store)?.() ?? -1
 }
 
-/** @internal Test-only: number of per-key epoch entries a handler holds. */
-export function _isrEpochEntryCount(handler: ISRHandler): number {
-  return _epochProbes.get(handler)?.() ?? -1
+/** @internal Test-only: number of renders in progress a handler tracks. */
+export function _isrRendersInProgress(handler: ISRHandler): number {
+  return _renderProbes.get(handler)?.() ?? -1
 }
 
 // ─── ISR Cache ───────────────────────────────────────────────────────────────
@@ -260,13 +260,20 @@ export interface ISRHandler {
    * was updated, the webhook handler calls `isrHandler.revalidateNow('/posts/123')`,
    * and the very next visitor gets the fresh content — no stale window.
    *
+   * Covers a render of the key that is in progress too: once the promise
+   * resolves, its page is not in the store, and a new request renders its own
+   * page instead of waiting for that one. This holds for the instance the
+   * method is called on; another instance that shares the store can still
+   * finish a render it started earlier.
+   *
    * Idempotent. Safe to call against keys that don't exist (returns
    * `dropped: false` cleanly).
    */
   revalidateNow(key: string): Promise<{ dropped: boolean }>
   /**
-   * Drop ALL cached entries. Useful for "purge cache" admin actions or
-   * deploy-completion hooks that want a clean slate.
+   * Drop ALL cached entries, every render in progress included (as
+   * `revalidateNow` does for one key). Useful for "purge cache" admin actions
+   * or deploy-completion hooks that want a clean slate.
    *
    * The default in-memory store supports this via repeated `delete`
    * calls under the hood; custom stores that omit `delete` (Redis with
@@ -278,7 +285,9 @@ export interface ISRHandler {
    * Phase 6 — drop every cached entry carrying `tag` (recorded via
    * `config.tagsForRequest` at cache-set time). The webhook-ergonomic
    * unit: "the posts collection changed" → `revalidateTag('posts')`
-   * drops every page that rendered posts, without enumerating paths.
+   * drops every page that rendered posts, without enumerating paths. A page
+   * whose render is in progress counts when `tagsForRequest` gives its request
+   * the tag.
    * Returns the number of entries dropped. Throws a clear error when the
    * configured store doesn't implement `keysByTag`/`setTags`.
    */
@@ -306,7 +315,7 @@ export function createISRHandler(
   // (nesting) still runs the middleware in front of the outer cache; the
   // front's re-entry guard lets the inner one through without running it again.
   const fronted = _setCacheFront(Object.assign(_withHandlerScope(withResponseHooks(front.wrap(isr))), isr), front)
-  _epochProbes.set(fronted, () => _isrEpochEntryCount(isr))
+  _renderProbes.set(fronted, () => _isrRendersInProgress(isr))
 
   return fronted
 }
@@ -363,49 +372,107 @@ export function _createISRHandler(
       ?? createMemoryStore<CacheEntry>(
         config.maxEntries !== undefined ? { maxEntries: config.maxEntries } : {},
       )
-  const revalidating = new Set<string>()
   // Background revalidation runs in the async context of THIS call (server
   // start), never in the triggering visitor's: a revalidation started from a
   // request otherwise inherits every AsyncLocalStorage store of it (its
   // request scope, a tracing span, a foreign per-request store) (#5012).
   const runDetached = _detachedRunner()
 
-  // PR-S5: invalidation epochs for the revalidateNow / in-flight render
-  // race. A render (cold miss or background revalidation) takes a TICKET
-  // when it starts; `revalidateNow(key)` bumps that key's epoch and
-  // `revalidateAll()` the global one, and a render whose ticket is stale
-  // skips its store.set(). Without this, a render that started before the
-  // invalidation re-populated the cache AFTER the delete.
-  //
-  // An epoch only matters while a render for its key is in flight, so the
-  // per-key entry exists exactly that long (refcounted by renders, dropped by
-  // the last one). It used to be a map with one entry per key EVER
-  // invalidated, kept for the process lifetime, and `revalidateAll` bumped
-  // only keys found there or in `revalidating`, missing a cold render in
-  // flight — which then stored its pre-purge result.
-  type EpochSlot = { epoch: number; renders: number }
-  type RenderTicket = { key: string; slot: EpochSlot; epoch: number; all: number }
-  const _keyEpoch = new Map<string, EpochSlot>()
-  let _allEpoch = 0
-  const _beginRender = (key: string): RenderTicket => {
-    let slot = _keyEpoch.get(key)
-    if (!slot) {
-      slot = { epoch: 0, renders: 0 }
-      _keyEpoch.set(key, slot)
-    }
-    slot.renders++
+  // Every render, a cold miss or a background revalidation, holds a ticket for
+  // exactly as long as it runs. A purge covers the renders in progress by
+  // making their tickets obsolete, and an obsolete ticket leaves nothing in the
+  // store: `savePage` is the only place that writes a page.
+  interface RenderTicket {
+    readonly key: string
+    /** The request whose tags (`tagsForRequest`) the page gets. */
+    readonly request: Request
+    /** False once a purge, or the page of a later render, replaced this one. */
+    current: boolean
+    /** The store write of this render's page, once it started. */
+    write: Promise<void> | undefined
+  }
+  /** Renders in progress, in the order they started. */
+  const renders = new Set<RenderTicket>()
+  /** The background revalidation in progress per key: at most one starts at a time. */
+  const revalidating = new Map<string, RenderTicket>()
 
-    return { key, slot, epoch: slot.epoch, all: _allEpoch }
+  const beginRender = (key: string, request: Request): RenderTicket => {
+    const ticket: RenderTicket = { key, request, current: true, write: undefined }
+    renders.add(ticket)
+
+    return ticket
   }
-  const _ticketCurrent = (t: RenderTicket): boolean =>
-    t.slot.epoch === t.epoch && t.all === _allEpoch
-  const _endRender = (t: RenderTicket): void => {
-    t.slot.renders--
-    if (t.slot.renders === 0 && _keyEpoch.get(t.key) === t.slot) _keyEpoch.delete(t.key)
+
+  /**
+   * Make the renders in progress (of `key`, or all) obsolete, and stop new
+   * requests from waiting for them. Synchronous, so nothing can start between
+   * the two. Returns the store writes that already started.
+   */
+  const overtakeRenders = (key?: string): Promise<void>[] => {
+    const writes: Promise<void>[] = []
+    for (const ticket of renders) {
+      if (key !== undefined && ticket.key !== key) continue
+      ticket.current = false
+      if (ticket.write) writes.push(ticket.write)
+    }
+    if (key === undefined) {
+      inflight.clear()
+      revalidating.clear()
+    } else {
+      inflight.delete(key)
+      revalidating.delete(key)
+    }
+
+    return writes
   }
-  const _bumpEpoch = (key: string): void => {
-    const slot = _keyEpoch.get(key)
-    if (slot) slot.epoch++
+
+  /**
+   * Store a rendered page, unless its ticket is obsolete. `true` when the page
+   * is in the store: a purge can arrive during any of these steps.
+   */
+  async function savePage(ticket: RenderTicket, page: CacheEntry): Promise<boolean> {
+    if (!ticket.current) return false
+    // A render that started earlier and finishes later (it outlived its
+    // timeout) has older data: it must not replace this page. One that is
+    // already writing is left alone, or overlapping renders of one page would
+    // keep taking each other's result out of a slow store.
+    for (const earlier of renders) {
+      if (earlier === ticket) break
+      if (earlier.key === ticket.key && !earlier.write) earlier.current = false
+    }
+    ticket.write = writePage(ticket, page)
+    await ticket.write
+
+    return ticket.current
+  }
+
+  async function writePage(ticket: RenderTicket, page: CacheEntry): Promise<void> {
+    try {
+      await store.set(ticket.key, page)
+      await recordTags(ticket)
+    } finally {
+      // Purged while the store was writing: take the page out again.
+      if (!ticket.current) await store.delete?.(ticket.key)
+    }
+  }
+
+  /**
+   * Wait for store writes a purge overtook, at most `revalidateTimeoutMs`: one
+   * write a store never answers must not block every later purge.
+   */
+  async function writesSettled(writes: Promise<void>[]): Promise<void> {
+    if (writes.length === 0) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        Promise.allSettled(writes),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, REVALIDATE_TIMEOUT_MS)
+        }),
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
   }
   // Bounded background-revalidation timeout. Without it, a handler that
   // hangs forever leaves its key permanently in `revalidating` (the
@@ -627,23 +694,34 @@ export function _createISRHandler(
   }
 
   /**
-   * Phase 6 — record the entry's tags at cache-set time (both the miss
-   * path and background revalidations). A throwing user callback is
-   * swallowed with a dev warning — tagging must never take down caching.
+   * Phase 6 — run a tagging step (the user's `tagsForRequest`, the store's
+   * `setTags`). A failure is swallowed with a dev warning — tagging must never
+   * take down caching.
    */
-  async function recordTags(key: string, request: Request): Promise<void> {
-    if (!config.tagsForRequest || !store.setTags) return
+  async function tagging<T>(step: () => T | Promise<T>): Promise<T | undefined> {
     try {
-      const tags = await config.tagsForRequest(request)
-      if (Array.isArray(tags) && tags.length > 0) {
-        await store.setTags(key, tags)
-      }
+      return await step()
     } catch (err) {
       if (process.env.NODE_ENV !== 'production') {
         // oxlint-disable-next-line no-console
         console.warn('[Pyreon] isr.tagsForRequest threw — entry cached untagged:', err)
       }
+
+      return undefined
     }
+  }
+
+  async function tagsOf(request: Request): Promise<string[]> {
+    const tags = await tagging(() => config.tagsForRequest?.(request))
+
+    return Array.isArray(tags) ? tags : []
+  }
+
+  /** Record the stored page's tags (both the miss path and revalidations). */
+  async function recordTags(ticket: RenderTicket): Promise<void> {
+    if (!config.tagsForRequest || !store.setTags) return
+    const tags = await tagsOf(ticket.request)
+    if (tags.length > 0 && ticket.current) await tagging(() => store.setTags?.(ticket.key, tags))
   }
 
   async function revalidate(url: URL, originalReq: Request) {
@@ -654,7 +732,8 @@ export function _createISRHandler(
     // with the wrong-user content.
     const key = deriveKey(originalReq, url)
     if (revalidating.has(key)) return
-    revalidating.add(key)
+    const ticket = beginRender(key, originalReq)
+    revalidating.set(key, ticket)
 
     // Hold the timer id outside try/Promise.race so the finally block
     // can `clearTimeout` it on the SUCCESS path. Pre-fix the rejection
@@ -669,11 +748,6 @@ export function _createISRHandler(
     // this, a hung handler kept running after the race rejected, holding
     // request resources + memory indefinitely.
     const controller = new AbortController()
-    // PR-S5: snapshot the key's epoch at start. If revalidateNow /
-    // revalidateAll bumps the epoch mid-revalidation, our store.set() is
-    // skipped — the invalidator's intent (this key MUST miss next time)
-    // wins over a re-populating revalidation that started before the bump.
-    const ticket = _beginRender(key)
     try {
       // Default: forward the original request shape (headers + method)
       // so the re-render sees the same auth context as the user's read.
@@ -693,7 +767,6 @@ export function _createISRHandler(
           // request triggered revalidate → null → bail → stale served
           // again, an infinite-stale loop.
           await store.delete?.(key)
-          revalidating.delete(key)
           return
         }
         // PR-S5: re-construct with the abort signal — the user's custom
@@ -720,14 +793,12 @@ export function _createISRHandler(
       // cache, never to a client, so no handler runs its response hooks (a
       // compressing hook would cache an encoded body).
       claimResponseHooks(req)
-      // Bound the revalidation so a hung handler can't pin `key` in
-      // `revalidating` forever. PR-S5: abort the inner handler via the
-      // AbortController so its loaders / DB queries actually stop.
-      // Its own handler scope (the inner handler joins it), so the render's
-      // per-visitor mark is read here: a marked render is never stored,
-      // whatever its headers or `responseFilter` say (#5012).
-      const { response: res, unstorable, unstorableNow } = await Promise.race([
-        renderInScope(req),
+      // Bound the revalidation, its response body included, so a hung render
+      // can't pin `key` in `revalidating` forever. PR-S5: abort the inner
+      // handler via the AbortController so its loaders / DB queries actually
+      // stop. A render that finishes after the timeout is not stored.
+      const page = await Promise.race([
+        rerender(req, originalReq),
         new Promise<never>((_, reject) => {
           timeoutId = setTimeout(() => {
             controller.abort()
@@ -735,25 +806,7 @@ export function _createISRHandler(
           }, REVALIDATE_TIMEOUT_MS)
         }),
       ])
-      // Never overwrite a good stale entry with a bad re-render
-      // (5xx/3xx) or poison it with a Set-Cookie response.
-      // PR-S4: also disqualify per RFC 7234 cache directives + apply
-      // responseFilter as the final-say override. Filter runs BEFORE
-      // body consumption so the user can re-construct a Response.
-      // PR-S5: epoch guard — skip store.set() if revalidateNow /
-      // revalidateAll bumped the epoch while we were running. Without
-      // this, an in-flight revalidation started before the invalidator
-      // would re-populate the cache AFTER the delete, defeating the
-      // invalidation's intent.
-      const finalRes = unstorable ? null : filtered(res)
-      if (finalRes !== null && isCacheable(finalRes, originalReq) && _ticketCurrent(ticket)) {
-        const html = await finalRes.text()
-        // Marked while its body streamed: never stored either.
-        if (unstorableNow()) return
-        const headers = storedHeaders(finalRes, req, front)
-        await store.set(key, { html, headers, timestamp: Date.now() })
-        await recordTags(key, originalReq)
-      }
+      if (page !== null) await savePage(ticket, { ...page, timestamp: Date.now() })
     } catch (err) {
       // An operator must be able to see a page that can no longer be
       // re-rendered: it keeps serving stale content indefinitely otherwise.
@@ -763,8 +816,10 @@ export function _createISRHandler(
       // UNLESS the user opted into expire-on-timeout: then a TIMED-OUT
       // entry is dropped so the next request is a fresh miss instead of
       // serving stale forever (see ISRConfig.expireOnTimeout trade-off).
+      // After a purge the entry, if any, is a later render's: not ours to drop.
       if (
         config.expireOnTimeout === true
+        && ticket.current
         && err instanceof Error
         && err.message.includes('revalidation timeout')
       ) {
@@ -783,9 +838,29 @@ export function _createISRHandler(
         // clearTimeout failed to fire — the orphan-timer leak is back.
         if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('isr.revalidate.timerClear')
       }
-      _endRender(ticket)
-      revalidating.delete(key)
+      renders.delete(ticket)
+      // By identity: after a purge a newer revalidation may hold the key.
+      if (revalidating.get(key) === ticket) revalidating.delete(key)
     }
+  }
+
+  /** The page a background render of `req` gives the cache; `null` keeps the current entry. */
+  async function rerender(req: Request, originalReq: Request): Promise<Omit<CacheEntry, 'timestamp'> | null> {
+    // Its own handler scope (the inner handler joins it), so the render's
+    // per-visitor mark is read here: a marked render is never stored,
+    // whatever its headers or `responseFilter` say (#5012).
+    const { response, unstorable, unstorableNow } = await renderInScope(req)
+    // Never overwrite a good stale entry with a bad re-render
+    // (5xx/3xx) or poison it with a Set-Cookie response.
+    // PR-S4: also disqualify per RFC 7234 cache directives + apply
+    // responseFilter as the final-say override. Filter runs BEFORE
+    // body consumption so the user can re-construct a Response.
+    const res = unstorable ? null : filtered(response)
+    if (res === null || !isCacheable(res, originalReq)) return null
+    const html = await res.text()
+
+    // Marked while its body streamed: never stored either.
+    return unstorableNow() ? null : { html, headers: storedHeaders(res, req, front) }
   }
 
   const fetch = async (req: Request): Promise<Response> => {
@@ -945,16 +1020,13 @@ export function _createISRHandler(
     key: string,
     onCached?: (snap: MissSnapshot) => void,
   ): Promise<Response> {
-    // Ticket BEFORE rendering, as the revalidation path does: a
-    // `revalidateNow`/`revalidateAll` landing while this render runs must
-    // win, instead of the slow render re-populating the entry it cleared.
-    // Released on both settle paths so the epoch entry never outlives it.
-    const ticket = _beginRender(key)
-    void url
+    // Ticket BEFORE rendering, as the revalidation path does. Released on
+    // both settle paths.
+    const ticket = beginRender(key, req)
     try {
-      return await renderMissWith(req, key, ticket, onCached)
+      return await renderMissWith(req, url, ticket, onCached)
     } finally {
-      _endRender(ticket)
+      renders.delete(ticket)
     }
   }
 
@@ -995,7 +1067,7 @@ export function _createISRHandler(
 
   async function renderMissWith(
     req: Request,
-    key: string,
+    url: URL,
     ticket: RenderTicket,
     onCached?: (snap: MissSnapshot) => void,
   ): Promise<Response> {
@@ -1036,13 +1108,9 @@ export function _createISRHandler(
     // applies each later request's own on top of a cached response (#5012).
     const stored = storedHeaders(res, req, front)
     const storedAt = Date.now()
-    const current = _ticketCurrent(ticket)
-    if (current) {
-      await store.set(key, { html, headers: stored, timestamp: storedAt })
-      await recordTags(key, req)
-      grant(req, ttlOf(new URL(req.url)), storedAt, stored)
-    }
-    onCached?.({ html, headers: stored, storedAt, stored: current })
+    const saved = await savePage(ticket, { html, headers: stored, timestamp: storedAt })
+    if (saved) grant(req, ttlOf(url), storedAt, stored)
+    onCached?.({ html, headers: stored, storedAt, stored: saved })
 
     return new Response(html, {
       status: 200,
@@ -1055,7 +1123,7 @@ export function _createISRHandler(
   // `.revalidateNow(key)` and `.revalidateAll()` for webhook-driven
   // cache busting.
   const isrHandler = fetch as ISRHandler
-  _epochProbes.set(isrHandler, () => _keyEpoch.size)
+  _renderProbes.set(isrHandler, () => renders.size)
 
   isrHandler.revalidateTag = async (tag: string) => {
     if (!store.keysByTag || !store.setTags) {
@@ -1063,7 +1131,13 @@ export function _createISRHandler(
         '[Pyreon] revalidateTag requires a store with setTags/keysByTag — the shipped createMemoryStore and createFsStore implement them; your custom store does not.',
       )
     }
-    const keys = await store.keysByTag(tag)
+    // Taken before the first await: a render that starts later has the new data.
+    const inProgress = [...renders]
+    const keys = new Set(await store.keysByTag(tag))
+    // The store learns a page's tags only once the page is stored.
+    for (const { key, request } of inProgress) {
+      if (!keys.has(key) && (await tagsOf(request)).includes(tag)) keys.add(key)
+    }
     let dropped = 0
     for (const key of keys) {
       const result = await isrHandler.revalidateNow(key)
@@ -1074,17 +1148,10 @@ export function _createISRHandler(
   }
 
   isrHandler.revalidateNow = async (key: string) => {
-    // PR-S5: bump the epoch BEFORE touching the store so any
-    // in-flight revalidation that started before this call AND lands
-    // its store.set() AFTER it skips the write (epoch-guard fires in
-    // revalidate()). Pre-fix shape: revalidateNow read existed → store
-    // delete; meanwhile a parallel revalidate's handler(req) completed
-    // and called store.set(key, ...) AFTER our delete. Cache returned
-    // to populated with the SAME data we tried to invalidate — the
-    // CMS-webhook caller saw `dropped: true` but the next request
-    // served stale-thought-fresh content. Epoch bump first means the
-    // racing revalidation's snapshot is now stale and the guard skips.
-    _bumpEpoch(key)
+    // Before touching the store: a render that is still running then finds its
+    // ticket obsolete whenever it finishes, and a request arriving from here on
+    // starts its own render.
+    const writes = overtakeRenders(key)
     // Get-then-delete so we can return an accurate `dropped` flag. The
     // store's `delete` doesn't return whether anything existed, so the
     // precheck is the only way to distinguish "actually dropped" from
@@ -1105,11 +1172,8 @@ export function _createISRHandler(
       await store.delete(key)
       dropped = true
     }
-    // Always clear the in-flight revalidation flag so the next request
-    // re-renders fresh rather than short-circuiting on the
-    // `revalidating.has(key)` guard — regardless of whether we
-    // physically dropped the entry.
-    revalidating.delete(key)
+    // A write that was already on its way to the store removes its own page.
+    await writesSettled(writes)
 
     return { dropped }
   }
@@ -1120,15 +1184,14 @@ export function _createISRHandler(
         '[Pyreon ISR] revalidateAll() called against a store that does not implement `clear()`. The default in-memory store supports this; external stores (Redis/KV/etc.) must opt in by implementing `ISRStore.clear()`.',
       )
     }
-    // PR-S5: one global bump invalidates the ticket of EVERY render in
-    // flight (cold misses and background revalidations alike), so none of
-    // them stores its pre-purge result after the clear.
-    _allEpoch++
+    const writes = overtakeRenders()
     await store.clear()
-    // Drop every in-flight revalidation flag — fresh requests should
-    // re-render rather than waiting on stale resolve callbacks pointing
-    // at entries we just purged.
-    revalidating.clear()
+    if (writes.length > 0) {
+      // A write that was already on its way may have landed after the clear, in
+      // a store without `delete` for good.
+      await writesSettled(writes)
+      await store.clear()
+    }
   }
 
   return isrHandler

@@ -356,7 +356,7 @@ Pass these inside `isr: { ... }` on `createServer({ config })`. `revalidate` is 
 | `cacheKey`            | `(req) => string \| 'path-only'`                | `pathname + search`   | Cache-key derivation (see [Cache key](#cache-key-two-trade-offs)). `'path-only'` keys by pathname and ignores the query string; it does not count as a custom key for the credential checks below |
 | `store`               | `ISRStore`                                       | in-memory `Map`       | Pluggable backing store (Redis / KV / filesystem)                                    |
 | `tagsForRequest`      | `(req) => string[] \| Promise<string[]>`        | none                  | Tags recorded at cache-set time for `revalidateTag` group invalidation               |
-| `revalidateTimeoutMs` | `number`                                        | `30000`               | Max wall-time for one background revalidation before it's abandoned + aborted        |
+| `revalidateTimeoutMs` | `number`                                        | `30000`               | Max wall-time for one background revalidation, its body included, before it's abandoned + aborted; also how long a purge waits for a store write in progress |
 | `revalidateRequest`   | `(req) => Request \| null`                      | the original request  | Construct the request used for background revalidation; `null` skips revalidation    |
 | `responseFilter`      | `(res) => Response \| null`                     | none                  | Final say on cacheability; `null` bypasses cache for that render                     |
 | `expireOnTimeout`     | `boolean`                                       | `false`               | On a background-revalidation timeout, drop the stale entry so the next request renders fresh (default keeps serving stale) |
@@ -470,6 +470,8 @@ When you construct the ISR handler yourself with `createISRHandler(handler, conf
 | `revalidateNow(key)`    | `{ dropped: boolean }`        | A single key (the next request for it MISSes and re-renders fresh)               |
 | `revalidateAll()`       | `void`                        | Every entry (requires a store implementing `clear()`)                            |
 | `revalidateTag(tag)`    | `{ dropped: number }`         | Every entry carrying `tag` (requires a store implementing `setTags`/`keysByTag`) |
+
+A purge also covers the renders in progress. Once its promise resolves, the page of a render that started before the purge is not in the store, whether it was still rendering, streaming its body or being written, and a visitor who arrives after the purge gets a render of their own instead of waiting for that one. `revalidateTag` asks `tagsForRequest` about the requests being rendered, so a page counts before it was ever stored. This holds for the process you call: another instance that shares the store can still finish a render it started earlier, so notify every instance.
 
 Tag-based invalidation is the webhook-ergonomic unit — "a post changed → drop every page that rendered posts" — without enumerating concrete paths. Record tags at cache-set time with `tagsForRequest`, then drop by tag:
 
