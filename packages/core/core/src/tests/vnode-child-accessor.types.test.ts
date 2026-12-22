@@ -20,10 +20,11 @@
 // These are TYPE assertions: the file failing to compile IS the failure.
 
 import { describe, expect, it } from 'vitest'
+import { h } from '../h'
 import type { VNodeChild, VNodeChildAccessor } from '../types'
 
 const accessor: () => number = () => 1
-const node = { type: 'div', props: {}, children: [] } as unknown as VNodeChild
+const node: VNodeChild = h('div', null)
 
 describe('VNodeChild accepts accessors among multiple children', () => {
   it('accepts an accessor as a SOLE child (unchanged)', () => {

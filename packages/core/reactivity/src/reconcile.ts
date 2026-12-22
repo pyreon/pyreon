@@ -17,8 +17,11 @@
  *
  * Arrays are reconciled by index — elements at the same index are recursively
  * diffed rather than replaced wholesale. Excess old elements are removed.
+ *
+ * JSX in either side is one value: it is replaced, never diffed into.
  */
 
+import { _isMergeable } from './mergeable'
 import { isStore } from './store'
 
 type AnyObject = Record<PropertyKey, unknown>
@@ -55,6 +58,18 @@ function _reconcileInner(source: object, target: object, seen: WeakSet<object>):
   }
 }
 
+/** Whether both are objects to walk in parallel. */
+function canDiff(sv: unknown, tv: unknown): boolean {
+  return (
+    sv !== null &&
+    typeof sv === 'object' &&
+    tv !== null &&
+    typeof tv === 'object' &&
+    _isMergeable(sv) &&
+    _isMergeable(tv)
+  )
+}
+
 function _reconcileArray(source: unknown[], target: unknown[], seen: WeakSet<object>): void {
   const targetLen = target.length
   const sourceLen = source.length
@@ -64,13 +79,7 @@ function _reconcileArray(source: unknown[], target: unknown[], seen: WeakSet<obj
     const sv = source[i]
     const tv = (target as unknown[])[i]
 
-    if (
-      i < targetLen &&
-      sv !== null &&
-      typeof sv === 'object' &&
-      tv !== null &&
-      typeof tv === 'object'
-    ) {
+    if (i < targetLen && canDiff(sv, tv)) {
       // Both sides are objects — recurse
       _reconcileInner(sv as object, tv as object, seen)
     } else {
@@ -94,16 +103,12 @@ function _reconcileObject(source: AnyObject, target: AnyObject, seen: WeakSet<ob
     const sv = source[key]
     const tv = target[key]
 
-    if (sv !== null && typeof sv === 'object' && tv !== null && typeof tv === 'object') {
-      if (isStore(tv)) {
-        // Both objects — recurse into the store node
-        _reconcileInner(sv as object, tv as object, seen)
-      } else {
-        // Target is a raw object (not yet proxied) — just assign
-        target[key] = sv
-      }
+    if (canDiff(sv, tv) && isStore(tv)) {
+      // Both objects — recurse into the store node
+      _reconcileInner(sv as object, tv as object, seen)
     } else {
-      // Scalar: assign (store proxy's set trap skips if Object.is equal)
+      // Scalar, JSX, or a raw object that is not proxied yet: assign (store
+      // proxy's set trap skips if Object.is equal)
       target[key] = sv
     }
 

@@ -24,7 +24,7 @@ import { _rsCollapseH } from '../template'
 //     `onXxx`→lowercase normalization) + composed cleanup — the
 //     load-bearing addition vs `_rsCollapse`.
 //
-// `_rsCollapseH` returns a NativeItem (`{ __isNative, el, cleanup }`);
+// `_rsCollapseH` returns a NativeItem (`{ el, cleanup, $$pyreon }`);
 // `_tpl` runs the bind synchronously at call time, so class + handlers
 // are live on `.el` immediately (same direct-NativeItem shape
 // `template.test.ts` uses for `_tpl`). Signal writes propagate

@@ -265,12 +265,7 @@ describe('Switch', () => {
   })
 
   test('Match with zero vnode.children falls back to props.children', () => {
-    const matchVNode = {
-      type: Match,
-      props: { when: () => true, children: 'from-props' },
-      children: [],
-      key: null,
-    } as unknown as VNodeChild
+    const matchVNode = h(Match, { when: () => true, children: 'from-props' })
     const result = Switch({ children: [matchVNode] })
     const getter = result as unknown as () => VNodeChild
     expect(getter()).toBe('from-props')
@@ -280,12 +275,7 @@ describe('Switch', () => {
     // Covers the `?? null` fallback when there is nothing to fall back TO —
     // a Match branch with no vnode children (`h(Match, { when: ... })`, no
     // further args) and no `children` prop set at all.
-    const matchVNode = {
-      type: Match,
-      props: { when: () => true },
-      children: [],
-      key: null,
-    } as unknown as VNodeChild
+    const matchVNode = h(Match, { when: () => true } as never)
     const result = Switch({ children: [matchVNode] })
     const getter = result as unknown as () => VNodeChild
     expect(getter()).toBeNull()

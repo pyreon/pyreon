@@ -1,9 +1,10 @@
 import type { Ref, VNode } from '@pyreon/core'
 import { normalizeStyleValue, toKebabCase } from '@pyreon/core'
+import { _createVNode, _isNativeItem, _isVNode } from '@pyreon/core/internal'
 import { runUntracked } from '@pyreon/reactivity'
 import { SizedMap } from '@pyreon/sized-map'
 import type { CSSProperties } from './types'
-import { isNativeItem, isVNodeLike, wrapNativeItem } from './child-shape'
+import { wrapNativeItem } from './child-shape'
 
 // FIFO-bounded class-string split cache. Class C leak prevention: the
 // pre-#PR shape was an unbounded Map keyed by className strings — every
@@ -268,11 +269,11 @@ export const cloneVNode = (vnode: VNode, extraProps: Record<string, unknown>): V
   // HTML (`_ssr`); its root tag takes the extras (`withRootAttrs`, #4382), so an
   // initially-hidden item is prerendered hidden. Anything else that is not a
   // VNode is returned so it still renders.
-  if (isNativeItem(vnode)) return wrapNativeItem(vnode, extraProps)
+  if (_isNativeItem(vnode)) return wrapNativeItem(vnode, extraProps)
   if (isServerElementHtml(vnode)) return vnode.withRootAttrs(extraProps) as unknown as VNode
-  if (!isVNodeLike(vnode)) return vnode
+  if (!_isVNode(vnode)) return vnode
 
-  return { ...vnode, props: { ...vnode.props, ...extraProps } }
+  return _createVNode(vnode.type, { ...vnode.props, ...extraProps }, vnode.children, vnode.key)
 }
 
 /**

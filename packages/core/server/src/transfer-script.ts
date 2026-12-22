@@ -17,6 +17,7 @@
  * The values go through `stringifyLoaderDataForScript`, the serializer for
  * loader data: `</script>`, `<!--`, U+2028/9 and `__proto__` keys are neutral.
  */
+import { _jsxPath, _withoutJsx } from '@pyreon/core/internal'
 import { stringifyLoaderDataForScript } from '@pyreon/router'
 import { TRANSFER_GLOBAL } from '@pyreon/reactivity/internal'
 
@@ -33,13 +34,15 @@ const SSR = Symbol.for('pyreon.ssr')
 
 /**
  * What the writer needs from an entry of a request registry it sends: its
- * `state`, a fresh plain snapshot of its top-level fields, and `[SSR]`,
- * whether that state may go into the page (`false`: never sent). An entry
- * without `[SSR]` predates this contract (see the legacy store path below).
+ * `state`, a fresh plain snapshot of its top-level fields, `[SSR]`, whether
+ * that state may go into the page (`false`: never sent), and `_initial()`, the
+ * value its setup gave each field. An entry without `[SSR]` predates this
+ * contract (see the legacy store path below).
  */
 interface TransferableEntry {
   readonly state: Record<string, unknown>
   readonly [SSR]?: boolean
+  _initial?(): Record<string, unknown>
 }
 
 /**
@@ -88,11 +91,25 @@ interface Row {
 }
 
 /**
+ * Cheap dirty check, for primitives only: the same primitive as last written.
+ * An object or array is always compared by its JSON: a value mutated in place
+ * (`items().push(x); items.trigger()`) keeps its identity but not its content.
+ */
+function samePrimitive(last: { value: unknown } | undefined, value: unknown): boolean {
+  return last !== undefined && (typeof value !== 'object' || value === null) && Object.is(last.value, value)
+}
+
+/**
  * The fields of `registry`'s entries that the page does not carry yet, as
  * `{ [id]: { [field]: value } }`, or `undefined` for nothing new. The rows to
  * record once the script is written go into `rows`. An entry whose state
  * cannot be serialized (a BigInt, a cycle, a throwing `toJSON`) is reported
  * with its id and left out; every other entry is still sent.
+ *
+ * JSON cannot carry JSX. A field with JSX that still holds the value its setup
+ * gave it is left out: the same setup creates that JSX in the browser. Once the
+ * field was written it is sent, with `null` for the JSX, as in the props of an
+ * island.
  */
 function changes(registry: Map<string, unknown>, written: Written, rows: Row[]): Record<string, Record<string, unknown>> | undefined {
   let out: Record<string, Record<string, unknown>> | undefined
@@ -107,16 +124,15 @@ function changes(registry: Map<string, unknown>, written: Written, rows: Row[]):
       for (const field of Object.keys(state)) {
         const value = state[field]
         const last = known?.get(field)
-        // Cheap dirty check, for primitives only: the same primitive as last
-        // written. An object or array is always compared by its JSON — a
-        // value mutated in place (`items().push(x); items.trigger()`) keeps
-        // its identity but not its content.
-        if (last !== undefined && (typeof value !== 'object' || value === null) && Object.is(last.value, value)) continue
-        const json = JSON.stringify(value)
+        if (samePrimitive(last, value)) continue
+        const [json, sent, jsx] = _withoutJsx(value)
         // `undefined` / a function: not JSON, never sent.
         if (json === undefined || last?.json === json) continue
+        const fromSetup = jsx && last === undefined && entry._initial?.()[field] === value
+        if (process.env.NODE_ENV !== 'production' && jsx) warnJsxState(id, field, value as object, fromSetup)
+        if (fromSetup) continue
         delta ??= Object.create(null) as Record<string, unknown>
-        delta[field] = value
+        delta[field] = sent
         own.push({ id, field, value, json })
       }
     } catch (err) {
@@ -134,6 +150,28 @@ function changes(registry: Map<string, unknown>, written: Written, rows: Row[]):
   }
 
   return out
+}
+
+/** Development: the fields already reported, by the value they held, so a stream reports each once. */
+const reported = /* @__PURE__ */ new WeakMap<object, Set<string>>()
+
+/** Development: report the JSX in a field, and what the browser has there instead. */
+function warnJsxState(id: string, field: string, value: object, fromSetup: boolean): void {
+  const name = `${id}.${field}`
+  const names = reported.get(value) ?? new Set()
+  if (names.has(name)) return
+  reported.set(value, names.add(name))
+  const at = _jsxPath({ [field]: value })
+  const what =
+    at === undefined ? `"${field}" holds JSX` : at === field ? `"${at}" is JSX` : `"${at}" (and possibly other places) is JSX`
+  // oxlint-disable-next-line no-console
+  console.warn(
+    `[Pyreon] Store "${id}": ${what}, which JSON cannot carry, so ` +
+      (fromSetup
+        ? `"${field}" was left out of the page and the browser keeps the value the store's own setup gives it.`
+        : 'the browser gets `null` there.') +
+      ' Keep data in the store and create the JSX where it is rendered.',
+  )
 }
 
 /** Whether `entry` follows the contract (an `@pyreon/store` from before it does not). */

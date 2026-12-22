@@ -270,6 +270,17 @@ The path returns `text/html`, so every hover logs a strict-MIME error and wastes
 
 ---
 
+### Recognising a VNode by its keys (`'type' in v && 'props' in v`)
+
+A plain object is data, and data is text, whatever its keys are. What JSX, `h()` and the compiled templates create carries a mark, `$$pyreon`, whose value is a registered symbol: JSON cannot express it, `{ ...vnode }` keeps it, and it matches across two copies of `@pyreon/core`.
+  - One test in `@pyreon/core/internal` (`vnode-mark.ts`): `_isVNode`, `_isNativeItem` (a compiled template), `_isVNodeLike` (either). Every renderer, compat layer and helper calls it. Code that builds a VNode by hand uses `h()`, or `_createVNode` when it has the children array already: one object literal shape, so one hidden class.
+  - A VNode in state is one value: a merge (`reconcile`, `deepPatch`, Solid's `setStore`, ui-core's `merge`) replaces it and never writes keys into it, or the mark would stay on what is now data. New merge code asks `_isPlainRecord` from `@pyreon/reactivity/internal`.
+  - Code that clones or wraps a VNode asks `_isVNode` first and returns anything else as it is.
+  - A VNode does not survive `JSON.stringify` and makes `structuredClone` throw. A channel that must carry JSX tags it itself (the island props codec); any other sends `null` in its place, never drops the data around it, and warns with the path (`_withoutJsx`, `_jsxPath` from `@pyreon/core/internal`; loader data only warns). Never send that `null` over JSX the browser creates itself: a store field with JSX that still holds its setup value is not in the page. JSX compiled for the server (`_ssr`) is not a VNode: `_isJsx` knows it, and its `toJSON` gives `null`. In dev, rendering an unmarked object that has the VNode keys warns once.
+  - Tests: `runtime-dom/src/tests/plain-object-is-text.test.ts`, the `parsed JSON` rows of `child-text-parity.test.tsx`, `plain-object-child.test.ts` in each compat package, `jsx-state-hydration.test.ts` in the store. Gate: `scripts/check-vnode-shape-tests.ts` fails on a new copy of the shape test and on a VNode made by hand.
+
+---
+
 ### SSR↔hydration parity bugs are cursor/extent errors; fuzz them
 
 `packages/core/runtime-dom/src/tests/hydration-parity-fuzz.test.tsx` (and `hydration-parity-fuzz-compiled.test.tsx`) hydrate each seeded tree and compare against a fresh client mount: zero mismatches, identical normalized DOM, identical DOM after identical flips, root identity reused, plus a ground-truth fresh mount with flipped values. `PYREON_FUZZ_SEEDS` raises the seed count; CI's count is not a proof.

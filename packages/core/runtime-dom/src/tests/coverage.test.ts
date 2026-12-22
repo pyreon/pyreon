@@ -18,6 +18,7 @@ import {
   onUpdate,
   Portal,
 } from '@pyreon/core'
+import { NATIVE_MARK } from '@pyreon/core/internal'
 import { signal } from '@pyreon/reactivity'
 import { query } from '@pyreon/test-utils'
 import { installDevTools, registerComponent, unregisterComponent } from '../devtools'
@@ -51,7 +52,7 @@ describe('_tpl — compiler-facing template API', () => {
       span.textContent = 'hello'
       return null
     })
-    expect(native.__isNative).toBe(true)
+    expect(native.$$pyreon).toBe(NATIVE_MARK)
     expect(native.el).toBeInstanceOf(HTMLElement)
     el.appendChild(native.el)
     expect(el.querySelector('.box span')?.textContent).toBe('hello')

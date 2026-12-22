@@ -24,9 +24,11 @@ import {
 } from '@pyreon/reactivity/internal'
 import {
   _childText,
+  _isVNode,
   _isVNodeLike,
   _requestIdFrame,
   _isFlowControl,
+  _jsxToJson,
   ERROR_BOUNDARY_RENDER,
   type ErrorBoundaryRender,
   isElementReplacingProp,
@@ -114,7 +116,7 @@ class RawHtml {
   /**
    * `el` — the HTML is exactly ONE element. Set only by `_ssr`, which the
    * compiler emits for a single JSX element; `<For>` uses it to leave a
-   * component row's per-row marker out (see `isSingleElementRow`).
+   * component row's per-row marker out (see `isElementVNode`).
    */
   constructor(
     readonly value: string,
@@ -124,6 +126,11 @@ class RawHtml {
   /** See `decorateRootTag`. A multi-node value is returned unchanged. */
   withRootAttrs(extra: Record<string, unknown>): RawHtml {
     return this.el ? new RawHtml(decorateRootTag(this.value, extra), true) : this
+  }
+
+  /** JSX is not data: in JSON (state or loader data that holds some) it is `null`. */
+  toJSON(): null {
+    return _jsxToJson()
   }
 }
 
@@ -249,6 +256,11 @@ class DeferredHtml {
       if (r instanceof Promise) return r.then((x) => x.withRootAttrs(extra))
       return r.withRootAttrs(extra) as RawHtml
     })
+  }
+
+  /** See `RawHtml.toJSON`. */
+  toJSON(): null {
+    return _jsxToJson()
   }
 }
 
@@ -1665,7 +1677,7 @@ async function streamVNode(vnode: VNode, enqueue: (s: string) => void): Promise<
     // when the For COMPONENT runs, which flips `props.each` to the resolved
     // array on the re-emitted ForSymbol vnode. Accept both forms.
     const items = typeof each === 'function' ? each() : (each as Iterable<unknown>)
-    // Same block shape as `renderForItems` (see `isSingleElementRow`) — the two
+    // Same block shape as `renderForItems` (see `isElementVNode`) — the two
     // must agree byte for byte, or a streamed page hydrates differently.
     // Kept as a list (not one concatenated string) so the closing marker can
     // be enqueued key by key — a single multi-KB write would blow through the
@@ -1677,10 +1689,10 @@ async function streamVNode(vnode: VNode, enqueue: (s: string) => void): Promise<
       for (const item of items) {
         const key = by(item)
         const row = children(item)
-        if (!marked && isSingleElementRow(row)) {
+        if (!marked && isElementVNode(row)) {
           leadKeys.push(safeKeyForMarker(key))
-        } else if (!marked && isComponentRow(row)) {
-          const { single, html } = await bufferComponentRow(row as VNode)
+        } else if (!marked && isComponentVNode(row)) {
+          const { single, html } = await bufferComponentRow(row)
           if (single) leadKeys.push(safeKeyForMarker(key))
           else {
             marked = true
@@ -1794,9 +1806,8 @@ async function streamComponentNode(vnode: VNode, enqueue: (s: string) => void): 
       if (resolved !== null) await streamNode(resolved, enqueue)
       enqueue('<!--$pae-->')
     } else if (output !== null) {
-      const t = typeof output === 'object' ? (output as VNode).type : undefined
-      if (typeof t === 'function' && t !== Suspense) {
-        const inner = await streamComponentNode(output as VNode, enqueue)
+      if (isComponentVNode(output)) {
+        const inner = await streamComponentNode(output, enqueue)
         single = classify && inner
       } else {
         await streamNode(output, enqueue)
@@ -1984,7 +1995,7 @@ async function streamNode(
   }
   // Any other non-VNode value is TEXT by the shared child-text rule — see the
   // same branch in `renderNode`.
-  if (typeof node !== 'object' || !_isVNodeLike(node)) {
+  if (!_isVNodeLike(node)) {
     enqueue(escapeHtml(_childText(node)))
     return
   }
@@ -2857,7 +2868,7 @@ function renderNode(node: VNodeChild | (() => VNodeChild)): MaybeAsync {
   // (`_childText` in @pyreon/core): a bigint, or an object such as a `Date`
   // renders its `String()`, as the client does. These used to fall through to
   // `renderElement` and throw a TypeError from inside it.
-  if (typeof node !== 'object' || !_isVNodeLike(node)) return escapeHtml(_childText(node))
+  if (!_isVNodeLike(node)) return escapeHtml(_childText(node))
 
   const vnode = node as VNode
 
@@ -2897,10 +2908,9 @@ function outputIsSingleElement(output: unknown, inner: boolean): boolean {
   if (typeof output !== 'object' || output === null) return false
   if (output instanceof RawHtml) return output.el
   if (output instanceof DeferredHtml || output instanceof StreamParts) return true
-  const t = (output as VNode).type
-  if (typeof t === 'string') return true
+  if (isElementVNode(output)) return true
 
-  return typeof t === 'function' && t !== Suspense ? inner : false
+  return isComponentVNode(output) ? inner : false
 }
 
 /**
@@ -2940,14 +2950,12 @@ let _recordSingleEl = false
  * walk and ~10% less HTML. Keys are `safeKeyForMarker`-encoded (`[\w.:]` or
  * percent-escaped), so the space separator can never occur inside one.
  */
-function isComponentRow(row: unknown): boolean {
-  if (row === null || typeof row !== 'object') return false
-  const t = (row as VNode).type
-  return typeof t === 'function' && t !== Suspense
+function isComponentVNode(row: unknown): row is VNode {
+  return _isVNode(row) && typeof row.type === 'function' && row.type !== Suspense
 }
 
-function isSingleElementRow(row: unknown): boolean {
-  return row !== null && typeof row === 'object' && typeof (row as VNode).type === 'string'
+function isElementVNode(row: unknown): row is VNode {
+  return _isVNode(row) && typeof row.type === 'string'
 }
 
 function forCloseMarker(leadKeys: string | null): string {
@@ -2971,11 +2979,11 @@ function renderForItems(
     const key = by(item)
     const row = children(item)
     let r: MaybeAsync
-    if (!marked && isSingleElementRow(row)) {
+    if (!marked && isElementVNode(row)) {
       const k = safeKeyForMarker(key)
       leadKeys = leadKeys === null ? k : `${leadKeys} ${k}`
       r = renderNode(row as VNodeChild)
-    } else if (!marked && isComponentRow(row)) {
+    } else if (!marked && isComponentVNode(row)) {
       // A component row is classified by what it RENDERED, so start the render
       // first. A single-element result joins the bare run; anything else
       // starts the marked region, with the marker placed before it.

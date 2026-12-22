@@ -1503,6 +1503,23 @@ function Body({ html }) {
     }),
   },
   {
+    // Core's dev warning for an unmarked object with the keys of a VNode, and
+    // TypeScript's error (TS2741 / TS2739) for the same object literal.
+    pattern:
+      /A plain object with `type`, `props` and `children` was rendered as text|'?\$\$pyreon'? is missing in type|missing the following properties from type 'VNode'[^\n]*\$\$pyreon/,
+    diagnose: () => ({
+      cause:
+        'The object is not a VNode. Only JSX and h() create one: they give it a mark (`$$pyreon`, a symbol) that the renderers look for. Every other object is data and renders as text, whatever its keys are. That includes a `{ type, props, children }` literal, and a VNode that went through JSON (a route loader, storage, a fetch): JSON has no symbols, so what comes back is a plain object.',
+      fix: 'Create the element with JSX or h(). Send and store DATA, and create the JSX from it where it is rendered. A copy of a VNode keeps the mark: `{ ...vnode, props }`.',
+      fixCode: `// ✗ data: renders as text
+const badge = { type: 'b', props: {}, children: ['new'], key: null }
+
+// ✓ a VNode
+const badge = <b>new</b>
+const badge = h('b', null, 'new')`,
+    }),
+  },
+  {
     // PZ-02 — a VNode String()-coerced into a text binding renders the
     // literal "[object Object]". Historical shapes: a JSX-returning helper
     // called inline in a text position (`<td>{cell(row.status)}</td>`), a

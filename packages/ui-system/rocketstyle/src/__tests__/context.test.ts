@@ -187,7 +187,7 @@ describe('Provider (context)', () => {
   })
 
   it('passes children through to the provider', () => {
-    const children = { type: 'span', props: {}, children: ['Hello World'], key: null }
+    const children = h('span', null, 'Hello World')
     Provider({ children })
 
     const callArgs = mockedCoreProvider.mock.calls[0]?.[0] as Record<string, unknown>

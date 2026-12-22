@@ -1,5 +1,5 @@
 import type { NativeItem, VNodeChild } from '@pyreon/core'
-import { _isStructuralChild } from '@pyreon/core/internal'
+import { _isStructuralChild, NATIVE_MARK } from '@pyreon/core/internal'
 import { getContextOwner } from '@pyreon/reactivity'
 import {
   _noopDispose,
@@ -79,7 +79,7 @@ export function createTemplate<T>(
   return (item: T): NativeItem => {
     const el = proto.cloneNode(true) as HTMLElement
     const cleanup = bind(el, item)
-    return { __isNative: true, el, cleanup }
+    return { $$pyreon: NATIVE_MARK, el, cleanup }
   }
 }
 
@@ -1195,7 +1195,7 @@ export function _tpl(
  * made only when a mount first reads `cleanup`.
  */
 class RemountableItem {
-  readonly __isNative = true as const
+  readonly $$pyreon = NATIVE_MARK
   // One-letter fields: property names survive minification, and this class
   // ships in every bundle that compiles a component child.
   /** The current build, null until first use. */
@@ -1322,7 +1322,7 @@ function buildTpl(
 
         // Nothing bound (every static setter returned `_noopDispose`): no
         // cleanup at all, so the mount registers nothing for this item.
-        return { __isNative: true, el: target as HTMLElement, cleanup: cleanup === _noopDispose ? null : cleanup }
+        return { $$pyreon: NATIVE_MARK, el: target as HTMLElement, cleanup: cleanup === _noopDispose ? null : cleanup }
       }
     }
     // Not adopted: release what a failed verify parked; nothing is bound.
@@ -1350,7 +1350,7 @@ function buildTpl(
   if (_tplAdoptVerifier !== null) _tplAdoptConsumed = false
 
   // Nothing bound: no cleanup, as for a template that returned `null`.
-  return { __isNative: true, el, cleanup: cleanup === _noopDispose ? null : cleanup }
+  return { $$pyreon: NATIVE_MARK, el, cleanup: cleanup === _noopDispose ? null : cleanup }
 }
 
 /**
@@ -1369,7 +1369,7 @@ function buildTpl(
  *    so there is nothing to tear down.
  */
 export interface DeferredNativeItem {
-  readonly __isNative: true
+  readonly $$pyreon: symbol
   readonly __deferred: true
   readonly el: HTMLElement
   cleanup: () => void
@@ -1384,7 +1384,7 @@ function deferTpl(
   let built: NativeItem | null = null
   const ensureBuilt = (): NativeItem => (built ??= buildTpl(tpl, html, bind))
   const item: DeferredNativeItem = {
-    __isNative: true,
+    $$pyreon: NATIVE_MARK,
     __deferred: true,
     get el() {
       return ensureBuilt().el

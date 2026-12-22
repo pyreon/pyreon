@@ -357,8 +357,12 @@ interface VNode {
   children: VNodeChild[]
   /** Key for list reconciliation (extracted from props.key) */
   key: string | number | null
+  /** The mark of a VNode, written by JSX and `h()` */
+  readonly $$pyreon: symbol
 }
 ```
+
+Create a VNode with JSX or `h()`, never by hand: the renderer mounts an object only when it carries the mark. `{ ...vnode, props }` keeps it, JSON does not.
 
 Children can be:
 
@@ -367,7 +371,7 @@ Children can be:
 - **VNodes** -- nested elements or components
 - **Arrays** -- automatically flattened; an array of text renders its items concatenated (`['a', 'b']` → `ab`)
 - **Accessor functions** `() => VNodeChild` -- evaluated reactively by the renderer
-- **Any other object** (a `Date`, an object with `toString`) -- rendered as its `String()` text
+- **Any other object** (a `Date`, an object with `toString`, a plain object whatever its keys are) -- rendered as its `String()` text
 
 The same rule applies on every path -- `h()`, compiled JSX, server rendering and hydration -- so a value renders the same characters on the server and in the browser.
 

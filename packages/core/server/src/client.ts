@@ -36,7 +36,7 @@ import {
   RouterProvider,
   stringifyQuery,
 } from '@pyreon/router'
-import { decodeIslandProps } from './island-decode'
+import { decodeIslandJsx, decodeIslandProps } from './island-decode'
 import { hydrateRoot, mount } from '@pyreon/runtime-dom'
 import { isServer, runWithContextOwner, type EffectScope } from '@pyreon/reactivity'
 import type { HydrationStrategy, PrefetchStrategy } from './island'
@@ -901,9 +901,9 @@ async function hydrateIsland(
         throw new TypeError('Expected object')
       }
       // Inverse of `encodeIslandProps` — restores Date / Map / Set /
-      // RegExp / BigInt the SSR codec tagged with `__pyreon_t`. Plain
+      // RegExp / BigInt and JSX the SSR codec tagged with `__pyreon_t`. Plain
       // objects without markers round-trip unchanged.
-      const decoded = decodeIslandProps(raw) as Record<string, unknown>
+      const decoded = decodeIslandProps(raw, decodeIslandJsx) as Record<string, unknown>
       props = decoded
     } catch (parseErr) {
       console.error(`Invalid island props JSON for "${name}"`, parseErr)

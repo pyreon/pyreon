@@ -56,6 +56,7 @@ export {
 } from './scope'
 // Server only: one value per request (see ./request-computeds).
 export { _computedsPerRequest, _noteRequestRead, type RequestHost } from './request-computeds'
+export { _isPlainRecord } from './mergeable'
 // `batch(fn)` as an open/close pair (see `_openBatch` in ./batch).
 export { _closeBatch, _openBatch } from './batch'
 export {

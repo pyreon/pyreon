@@ -3,7 +3,7 @@ import { createContext, useContext } from '@pyreon/core'
 import { type Computed, computed, isClient } from '@pyreon/reactivity'
 import type { RouterInstance } from './types'
 import { loaderContext, withRequest } from './loader-context'
-import { mayStorePrefetched, setLoaderData } from './loader-data-store'
+import { mayStorePrefetched, setLoaderData, warnJsxLoaderData } from './loader-data-store'
 import { isNotFoundError } from './not-found'
 
 // Dev-mode gate + counter sink. See packages/internals/perf-harness for contract.
@@ -223,7 +223,9 @@ export function serializeLoaderData(router: RouterInstance): Record<string, unkn
     if (!router._loaderData.has(record)) continue
     const n = seen.get(record.path) ?? 0
     seen.set(record.path, n + 1)
-    result[n === 0 ? record.path : `${record.path}#${n}`] = router._loaderData.get(record)
+    const data = router._loaderData.get(record)
+    if (process.env.NODE_ENV !== 'production') warnJsxLoaderData(record.path, data)
+    result[n === 0 ? record.path : `${record.path}#${n}`] = data
   }
   // Records carrying data but NOT in the current chain (a prefetch of another
   // path, a loader of a route whose guards did not approve it) are never

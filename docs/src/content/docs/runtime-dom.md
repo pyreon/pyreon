@@ -406,11 +406,13 @@ The `NativeItem` type is a lightweight container for pre-built DOM elements:
 
 ```ts
 interface NativeItem {
-  __isNative: true
   el: HTMLElement
   cleanup: (() => void) | null
+  // plus the mark that tells the renderer this is a NativeItem
 }
 ```
+
+Only `createTemplate` and compiled JSX create one. A plain object with the same keys is text, like any other object.
 
 When `mountChild` encounters a `NativeItem`, it inserts the element directly without VNode processing -- zero allocation overhead.
 

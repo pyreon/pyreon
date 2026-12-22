@@ -323,7 +323,7 @@ class Form extends Component<{}, { name: string; email: string; submitted: boole
 function cloneElement(vnode: VNode, props?: Props, ...children: VNodeChild[]): VNode
 ```
 
-Clones a VNode with merged props. If new children are provided, they replace the original children. The key can be overridden via props.
+Clones a VNode with merged props. If new children are provided, they replace the original children. The key can be overridden via props. Anything that is not a VNode (text, a plain object) is returned as it is.
 
 ```tsx
 const original = (
@@ -378,14 +378,14 @@ function FilteredList(props: { children: VNodeChild }) {
 function isValidElement(x: unknown): x is VNode
 ```
 
-Returns `true` if the value is a VNode (has `type`, `props`, and `children` properties).
+Returns `true` if JSX, `h()` or `cloneElement()` created the value. A plain object is not an element, whatever its keys are.
 
 ```tsx
 const vnode = <div>Hello</div>
 isValidElement(vnode) // true
 isValidElement('string') // false
 isValidElement(null) // false
-isValidElement({ type: 'div', props: {}, children: [] }) // true
+isValidElement({ type: 'div', props: {}, children: [] }) // false: a plain object
 ```
 
 ### `createContext` / `useContext`
@@ -1076,5 +1076,5 @@ export default defineConfig({
 6. Check `toChildArray` usage -- should work identically.
 7. Test `cloneElement` usage -- props merging behavior is the same.
 8. Replace `preact-router` or other Preact-specific router with `@pyreon/router`.
-9. Test `isValidElement` -- checks for `type`, `props`, and `children` properties.
+9. Test `isValidElement` -- `true` for what JSX, `h()` and `cloneElement()` create, `false` for a plain object (as in Preact).
 10. Review any code that depends on re-render behavior -- Pyreon components run once; derive state reactively instead.

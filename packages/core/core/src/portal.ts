@@ -1,3 +1,4 @@
+import { _createVNode } from './h'
 import type { Props, VNode, VNodeChild } from './types'
 
 /**
@@ -30,10 +31,5 @@ export interface PortalProps {
  * </Portal>
  */
 export function Portal(props: PortalProps): VNode {
-  return {
-    type: PortalSymbol as unknown as string,
-    props: props as unknown as Props,
-    children: [],
-    key: null,
-  }
+  return _createVNode(PortalSymbol, props as unknown as Props, [], null)
 }

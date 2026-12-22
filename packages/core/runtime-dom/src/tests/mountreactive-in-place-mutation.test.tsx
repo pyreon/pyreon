@@ -1,6 +1,6 @@
 import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
-import { mount } from '@pyreon/runtime-dom'
+import { _tpl, mount } from '@pyreon/runtime-dom'
 import { describe, expect, it } from 'vitest'
 
 /**
@@ -24,7 +24,7 @@ import { describe, expect, it } from 'vitest'
  * those silently do nothing.
  *
  * The skip is therefore gated on the value carrying construction-time DOM
- * (`__isNative`), which is exactly the destructive case. Everything else is
+ * (a NativeItem), which is exactly the destructive case. Everything else is
  * rebuilt correctly by a remount, which is the pre-#3082 behaviour.
  */
 const mountList = (child: unknown): HTMLElement => {
@@ -63,8 +63,7 @@ describe('mountReactive honours in-place mutation', () => {
   // this fix has silently reverted #3082. `show-child-retrack.test.tsx` is the
   // behavioural half; this is the direct one.
   it('still skips a re-emitted NativeItem (the #3082 shape)', () => {
-    const native = { __isNative: true, el: document.createElement('span') }
-    native.el.textContent = 'once'
+    const native = _tpl('<span>once</span>', () => null)
     const tick = signal(0)
     const host = document.createElement('div')
     document.body.appendChild(host)

@@ -1,5 +1,5 @@
 import { loaderContext, withRequest } from './loader-context'
-import { mayStorePrefetched, setLoaderData } from './loader-data-store'
+import { mayStorePrefetched, setLoaderData, warnJsxLoaderData } from './loader-data-store'
 import { markLoaderError } from './loader-error'
 import { isNotFoundError } from './not-found'
 import { getRedirectInfo } from './redirect'
@@ -218,6 +218,7 @@ export async function runServerLoaders(
         // Same sync-throw-to-rejection wrap as preloadRoute.
         try {
           data[i] = await Promise.resolve().then(() => rec.serverLoader!(loaderCtx))
+          if (process.env.NODE_ENV !== 'production') warnJsxLoaderData(rec.path, data[i])
         } catch (err) {
           if (!isNotFoundError(err)) throw err
           notFoundThrown = true

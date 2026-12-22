@@ -28,7 +28,7 @@ describe('raw-text elements in real Chromium', () => {
     const container = document.createElement('div')
     document.body.appendChild(container)
     // A NativeItem is what a compiled template evaluates to; `mountChild` takes
-    // the VNodeChild union at the type level and dispatches on `__isNative` at
+    // the VNodeChild union at the type level and dispatches on the item's mark at
     // runtime (the same shape-normalisation cast the compiled-path specs use).
     const cleanup = mountChild(
       _tpl('<style>.a { color: red }&#10;.b &gt; i { top: 0 }</style>', () => null) as unknown as VNodeChild,

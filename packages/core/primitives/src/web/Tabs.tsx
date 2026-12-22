@@ -2,6 +2,7 @@
 
 import { createUniqueId, Fragment, h } from '@pyreon/core'
 import type { VNode, VNodeChild } from '@pyreon/core'
+import { _isVNode } from '@pyreon/core/internal'
 import { computed } from '@pyreon/reactivity'
 import type { TabProps, TabsProps } from '../types/navigation'
 import { Icon } from './Icon'
@@ -41,9 +42,6 @@ interface TabEntry {
   content: VNodeChild[]
 }
 
-const isVNode = (v: unknown): v is VNode =>
-  typeof v === 'object' && v !== null && 'type' in v && 'props' in v
-
 /** A label/icon prop the compiler may have emitted as a reactive thunk. */
 const readProp = (v: unknown): unknown => (typeof v === 'function' ? (v as () => unknown)() : v)
 
@@ -59,7 +57,7 @@ function collectTabs(children: unknown, out: TabEntry[]): TabEntry[] {
     for (const c of children) collectTabs(c, out)
     return out
   }
-  if (isVNode(children)) {
+  if (_isVNode(children)) {
     if (children.type === Fragment) {
       return collectTabs(
         children.children.length > 0 ? children.children : children.props.children,

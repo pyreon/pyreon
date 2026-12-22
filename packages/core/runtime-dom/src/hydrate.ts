@@ -16,7 +16,7 @@
  * Falls back to mountChild() whenever DOM structure doesn't match the VNode.
  */
 
-import type { ComponentFn, LazyComponent, LifecycleHooks, RefProp, VNode, VNodeChild } from '@pyreon/core'
+import type { ComponentFn, LazyComponent, LifecycleHooks, NativeItem, RefProp, VNode, VNodeChild } from '@pyreon/core'
 import {
   ForSymbol,
   Fragment,
@@ -29,6 +29,7 @@ import {
   dispatchToErrorBoundary,
   type ErrorBoundaryRender,
   propagateError,
+  _isNativeItem,
   _isVNodeLike,
   _setSuspenseHydrating,
   _runHooked,
@@ -547,7 +548,7 @@ function mountOverEmpty(child: () => VNodeChild, parent: Node, anchor: Node | nu
 function needsKeyedReconcile(value: unknown): boolean {
   if (!Array.isArray(value)) return false
   for (const v of value) {
-    if (v !== null && typeof v === 'object' && (v as { key?: unknown }).key != null) return true
+    if (_isVNodeLike(v) && v.key != null) return true
   }
 
   return false
@@ -1138,7 +1139,7 @@ function hydrateVNode(
       let parseOk = true
       // Row tables, parallel arrays. Rows [0, leadCount) are the block's
       // LEADING BARE rows (one element each, no per-row marker — their keys
-      // travel on the closing marker, see runtime-server `isSingleElementRow`);
+      // travel on the closing marker, see runtime-server `isElementVNode`);
       // their raw key has no `k:` prefix and their "marker" is the row element
       // itself. Rows from leadCount on are marker-delimited exactly as before.
       const rowKeysRaw: string[] = []
@@ -1630,7 +1631,7 @@ function hydrateChild(
   // included; this branch used to admit only strings and numbers, so a `true`
   // fell through to the VNode walk, claimed nothing, and its server text was
   // swept) and any object that is not a VNode/NativeItem (a `Date`).
-  if (typeof child !== 'object' || !_isVNodeLike(child)) {
+  if (!_isVNodeLike(child)) {
     const expected = typeof child === 'string' ? child : domText(textValue(child))
     // Empty static text: SSR emitted NOTHING for it, so there is no node to
     // adopt. Insert the empty text node the client renderer would have
@@ -1718,12 +1719,8 @@ function hydrateChild(
   // `_tpl` in the evaluation window consuming the component root's one-shot
   // arm. A build that cannot adopt (verify bail, non-element cursor, multi-root
   // template) produces a clone, and the swap below keeps the final DOM correct.
-  if ((child as unknown as { __isNative?: boolean })?.__isNative === true) {
-    const native = child as unknown as {
-      __isNative: true
-      el: Node
-      cleanup?: () => void
-    } & Partial<Pick<DeferredNativeItem, '__deferred' | '__adoptAt'>>
+  if (_isNativeItem(child)) {
+    const native = child as NativeItem & Partial<Pick<DeferredNativeItem, '__deferred' | '__adoptAt'>>
     if (native.__deferred === true && domNode !== null && domNode.nodeType === 1) {
       // Deferred `_tpl` meeting its real cursor: adopt HERE. On success
       // `native.el` IS `domNode` and the adopted arm below keeps it in place;
@@ -1758,7 +1755,7 @@ function hydrateChild(
     return [cleanup, next]
   }
 
-  return hydrateVNode(child as VNode, domNode, parent, anchor, path)
+  return hydrateVNode(child, domNode, parent, anchor, path)
 }
 
 // ─── Boundary sweep ───────────────────────────────────────────────────────────
