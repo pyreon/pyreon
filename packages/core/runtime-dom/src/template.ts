@@ -1060,6 +1060,21 @@ function warnForeignSpill(content: DocumentFragment, html: string): void {
   }
 }
 
+function parseForeign(tpl: HTMLTemplateElement, html: string, flags: number): void {
+  const ns = (flags & TPL_SVG_ROOT) !== 0 ? 'svg' : 'math'
+  const wrapper = document.createElement('template')
+  wrapper.innerHTML = `<${ns}>${html}</${ns}>`
+  if (process.env.NODE_ENV !== 'production') {
+    warnForeignSpill(wrapper.content, html)
+  }
+  const root = wrapper.content.firstElementChild
+  if (root) {
+    while (root.firstChild) tpl.content.appendChild(root.firstChild)
+  } else {
+    tpl.innerHTML = html
+  }
+}
+
 export function _tpl(
   html: string,
   bind: (el: HTMLElement) => (() => void) | null,
@@ -1077,18 +1092,7 @@ export function _tpl(
       // integration points included), then MOVE the parsed children into the
       // cache template's content — moving preserves `namespaceURI`, and the
       // cloned root inherits it.
-      const ns = (flags & TPL_SVG_ROOT) !== 0 ? 'svg' : 'math'
-      const wrapper = document.createElement('template')
-      wrapper.innerHTML = `<${ns}>${html}</${ns}>`
-      if (process.env.NODE_ENV !== 'production') {
-        warnForeignSpill(wrapper.content, html)
-      }
-      const root = wrapper.content.firstElementChild
-      if (root) {
-        while (root.firstChild) tpl.content.appendChild(root.firstChild)
-      } else {
-        tpl.innerHTML = html
-      }
+      parseForeign(tpl, html, flags)
     } else {
       tpl.innerHTML = html
       // A literal `<svg>` / `<math>` root spills the same way (`<svg><a><span>`).
