@@ -160,9 +160,14 @@ import { connectViaWebSocket, createYjsDoc } from '@pyreon/sync/yjs'
 const doc = createYjsDoc()
 // The token goes in the query string: browser WebSockets can't set headers. URLs
 // are commonly written to access logs, so never send your session token here.
-// Issue one that opens this room only and that your server can revoke, valid for
-// as long as the client may reconnect (every attempt uses this same URL).
-const transport = connectViaWebSocket(doc, 'wss://sync.example.com/my-room?token=abc')
+// The function is called for every attempt: fetch a token that opens this room
+// only and is valid for about a minute. A plain string works too; every attempt
+// then uses that same URL. A function that throws or rejects is retried.
+const transport = connectViaWebSocket(doc, async () => {
+  const res = await fetch('/api/sync-token?room=my-room', { method: 'POST' })
+  if (!res.ok) throw new Error(`no sync token: ${res.status}`)
+  return `wss://sync.example.com/my-room?token=${encodeURIComponent(await res.text())}`
+})
 // reconnects with exponential backoff by default; a 4401 (authz) close is terminal.
 
 // Attach the transport BEFORE creating synced signals — `syncedSignal`'s
@@ -192,7 +197,7 @@ import { createSyncServer } from '@pyreon/sync/server'
 
 const relay = await createSyncServer({
   port: 8787,
-  // The per-room/per-doc access gate — REQUIRED for any real deployment.
+  // Required: who may join a room. Pass `'everyone'` for an open relay.
   // Reject → the socket is closed (code 4401) before any doc data flows.
   authorize: async ({ room, token, req }) => isMember(room, token),
 })
@@ -202,8 +207,9 @@ const relay = await createSyncServer({
 document, live updates and presence, and may publish its own presence, but every
 document update it sends is dropped at the relay. Frames a client sends while an
 async `authorize` is still pending are buffered and replayed once it resolves
-(discarded on reject). `whenSynced()` **rejects** on a 4401 refusal or after
-`disconnect()`, so an awaiter never hangs on a transport that cannot sync.
+(discarded on reject). `whenSynced()` **rejects** on a 4401 refusal, after
+`disconnect()`, and when the connection ends with `reconnect: false`, so an
+awaiter never hangs on a transport that cannot sync.
 
 Operational limits (all optional):
 
@@ -242,12 +248,10 @@ createSyncServer({
 `authorize` receives the checked `origin` too. If it reads cookies, keep that
 list tight — a cookie alone does not prove the page is yours.
 
-> **Omitting `authorize` makes an open relay.** Every connection is accepted, so
-> anyone who can reach the port joins any room and reads and rewrites its
-> document. That default exists for local development only, and
-> `createSyncServer` now says so at startup — once per server, **in production
-> too**, because it is a live misconfiguration rather than a developer-time
-> nicety.
+> **An open relay has to be asked for.** `createSyncServer` does not start
+> without `authorize`. `authorize: 'everyone'` lets every client that can reach
+> the port join any room and read and rewrite its document: use it for local
+> development, or for a relay that is meant to be public.
 
 One authoritative `Y.Doc` per room: a late-joiner catches up via the
 state-vector handshake, each inbound update is applied + fanned out to the

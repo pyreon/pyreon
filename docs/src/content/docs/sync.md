@@ -17,8 +17,8 @@ import { createYjsDoc, connectViaWebSocket } from '@pyreon/sync/yjs'
 
 const doc = createYjsDoc()
 const title = syncedSignal({ doc, key: 'title', initial: 'Untitled' })
-// A token for this room only, never your session token: URLs end up in access logs.
-connectViaWebSocket(doc, 'wss://sync.example.com/my-room?token=abc')
+// Called for every attempt. `roomToken` fetches a short-lived token for one room from your server.
+connectViaWebSocket(doc, async () => `wss://sync.example.com/my-room?token=${await roomToken('my-room')}`)
 
 // <h1>{title()}</h1>
 // A peer edits the title → this exact <h1> text node patches in place.
@@ -318,7 +318,7 @@ const presence = syncedAwareness<{ name: string; color: string; cursor?: { x: nu
   doc,
   { name: 'Vít', color: '#e8590c' },
 )
-connectViaWebSocket(doc, 'wss://sync.example.com/room?token=abc')
+connectViaWebSocket(doc, async () => `wss://sync.example.com/room?token=${await roomToken('room')}`)
 
 // Publish a live cursor (throttle the high-frequency write):
 window.addEventListener('mousemove', (e) =>
@@ -423,7 +423,12 @@ import { connectViaWebSocket, createYjsDoc } from '@pyreon/sync/yjs'
 const doc = createYjsDoc()
 const transport = connectViaWebSocket(
   doc,
-  'wss://sync.example.com/my-room?token=abc',
+  // One URL for every attempt, or a function that is called for each one:
+  async () => {
+    const res = await fetch('/api/sync-token?room=my-room', { method: 'POST' })
+    if (!res.ok) throw new Error(`no sync token: ${res.status}`)
+    return `wss://sync.example.com/my-room?token=${encodeURIComponent(await res.text())}`
+  },
   {
     reconnect: true,        // default
     maxBackoffMs: 10_000,   // default cap on backoff
@@ -434,7 +439,7 @@ const transport = connectViaWebSocket(
 
 transport.connected    // boolean — whether the socket is currently open
 transport.synced()     // reactive — true once the first sync round-trip completed
-await transport.whenSynced() // rejects on a 4401 refusal or after disconnect()
+await transport.whenSynced() // rejects when it can never sync (4401, disconnect(), no reconnect)
 transport.disconnect() // close + stop reconnecting (idempotent)
 ```
 
@@ -443,9 +448,11 @@ transport.disconnect() // close + stop reconnecting (idempotent)
 :::warning
 **Auth rides the query string, not a header.** Browser `WebSocket`s cannot set request headers, so the token goes in the URL (`?token=…`), where the relay's `authorize` hook reads it.
 
-URLs are commonly written to server and proxy access logs, so **do not send your session token there**. Issue a separate token that opens this one room only and that your server can revoke. `authorize` runs once per connection, so a revoked token is refused at the next connect; it does not close a socket that is already open.
+URLs are commonly written to server and proxy access logs, so **do not send your session token there**. Pass a function that fetches a separate token for this one room, valid for about a minute: it is called for the first attempt and for every reconnect. `authorize` runs once per connection, so an expired token does not close a socket that is already open.
 
-Keep the token valid for as long as the client may reconnect. The transport uses the same URL for every attempt, and a token that has expired by then is refused with `4401`, after which the transport stops.
+A function that throws or rejects is a failed attempt: `onDisconnect` runs, and the next attempt follows with the same backoff. `disconnect()` while it is pending opens no socket.
+
+With a plain string every attempt uses the same URL, so its token has to stay valid for as long as the client may reconnect. A token that has expired by then is refused with `4401`, after which the transport stops.
 :::
 
 :::warning
@@ -495,7 +502,7 @@ import { createSyncServer } from '@pyreon/sync/server'
 
 const relay = await createSyncServer({
   port: 1234,
-  authorize: ({ room, token }) => token === secretFor(room), // REQUIRED in prod
+  authorize: ({ room, token }) => opensRoom(token, room), // required: who may join
 })
 
 relay.port  // resolved port (even when you pass port: 0)
@@ -503,13 +510,15 @@ relay.rooms // number of active rooms
 await relay.close()
 ```
 
-`SyncServerOptions`: `port?`, `host?`, `server?` (attach mode — below), `authorize?`. The handle (`SyncServer`) is `{ port; rooms; close() }`.
+`SyncServerOptions`: `authorize`, `port?`, `host?`, `server?` (attach mode — below), `allowedOrigins?`, `heartbeatIntervalMs?`, `maxPayload?`, `maxRooms?`. The handle (`SyncServer`) is `{ port; rooms; close() }`.
 
 The room id is parsed from the URL path (`wss://host/<room>`) and the token from the `?token=` query param. The relay also brokers **awareness** statefully — it tracks per-room presence so a new client sees existing peers instantly and a crashed client's states are purged on socket close. It is robust against malformed frames: a garbage update from one client is dropped rather than crashing the room. Each connection is handled on its own: a request target that is no URL closes that socket with `1008`, an unexpected error closes it with `1011` and is logged, and every other client stays connected.
 
 ### Authorization is not optional
 
-The `authorize(ctx)` hook is the per-room/per-doc access gate. Return `false` (or throw) to reject the connection — the socket closes with code **4401** before any document data is sent or received.
+`authorize` says who may join a room, and the relay does not start without it. Pass a function, or `'everyone'`.
+
+A function is the per-room/per-doc access gate. Return `false` (or throw) to reject the connection — the socket closes with code **4401** before any document data is sent or received.
 
 ```ts
 authorize: ({ room, token, req }) => {
@@ -523,7 +532,7 @@ authorize: ({ room, token, req }) => {
 `AuthorizeContext` is `{ room: string; token: string | null; req: IncomingMessage }`. The hook may be async (`Promise<boolean>`); a throw inside it is treated as a rejection.
 
 :::danger
-The default `authorize` **allows every connection** — suitable only for local/dev. A real deployment **must** supply this, or anyone with the room id can read and write the whole document. Whole-document CRDTs make *partial* (per-field) access genuinely hard; use per-doc rooms or permission-scoped sub-docs.
+`authorize: 'everyone'` lets every client that can reach the relay join every room and read and change its document. Use it for local development, or for a relay that is meant to be public. Whole-document CRDTs make *partial* (per-field) access genuinely hard; use per-doc rooms or permission-scoped sub-docs.
 :::
 
 :::warning
@@ -539,7 +548,7 @@ import { createServer } from 'node:http'
 import { createSyncServer } from '@pyreon/sync/server'
 
 const http = createServer(/* your HTTP app */)
-await createSyncServer({ server: http })
+await createSyncServer({ server: http, authorize: ({ room, token }) => opensRoom(token, room) })
 http.listen(3000)
 ```
 
@@ -574,7 +583,7 @@ async function CollabDoc() {
   const presence = syncedAwareness<{ name: string }>(doc, { name: 'Vít' })
 
   // 4. Go live across devices.
-  connectViaWebSocket(doc, 'wss://sync.example.com/doc-42?token=abc')
+  connectViaWebSocket(doc, async () => `wss://sync.example.com/doc-42?token=${await roomToken('doc-42')}`)
 
   return (
     <article>
@@ -691,7 +700,8 @@ The root entry also ships a pure-TypeScript engine with no `yjs`: a last-writer-
 | Export | Kind | Summary |
 | --- | --- | --- |
 | `createSyncServer(options)` | function | Node/Bun WebSocket relay with `authorize` gate. Returns `Promise<SyncServer>`. |
-| `SyncServerOptions` | type | `{ port?; host?; server?; authorize? }`. |
+| `SyncServerOptions` | type | `{ authorize; port?; host?; server?; allowedOrigins?; heartbeatIntervalMs?; maxPayload?; maxRooms? }`. |
+| `AuthorizeHook` | type | `(ctx: AuthorizeContext) => AuthorizeResult \| Promise<AuthorizeResult>`; `authorize` takes one, or `'everyone'`. |
 | `SyncServer` | type | `{ port; rooms; close() }`. |
 | `AuthorizeContext` | type | `{ room; token; req }` passed to `authorize`. |
 | `AuthorizeResult` | type | `boolean \| 'read' \| 'write'` — `'read'` admits a read-only client (its document updates are dropped); `false` rejects (close 4401). |

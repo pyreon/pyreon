@@ -28,7 +28,7 @@ describe('WebSocket relay — cross-device sync', { timeout: TEST_TIMEOUT_MS }, 
   })
 
   it('two clients converge over the relay', async () => {
-    server = await createSyncServer({ port: 0 })
+    server = await createSyncServer({ port: 0, authorize: 'everyone' })
     const url = `ws://127.0.0.1:${server.port}/room1`
     const a = createYjsDoc()
     const b = createYjsDoc()
@@ -55,7 +55,7 @@ describe('WebSocket relay — cross-device sync', { timeout: TEST_TIMEOUT_MS }, 
   })
 
   it('exposes a `synced` signal + `whenSynced()` that resolve after the round-trip (#2380)', async () => {
-    server = await createSyncServer({ port: 0 })
+    server = await createSyncServer({ port: 0, authorize: 'everyone' })
     const url = `ws://127.0.0.1:${server.port}/synced`
     const a = createYjsDoc()
     const ta = connectViaWebSocket(a, url, { reconnect: false, WebSocketImpl: WSImpl })
@@ -71,7 +71,7 @@ describe('WebSocket relay — cross-device sync', { timeout: TEST_TIMEOUT_MS }, 
   })
 
   it('a fresh peer default does NOT clobber an existing value (the real-world #2380 bug)', async () => {
-    server = await createSyncServer({ port: 0 })
+    server = await createSyncServer({ port: 0, authorize: 'everyone' })
     const url = `ws://127.0.0.1:${server.port}/no-clobber`
     // Peer A types a real value first.
     const a = createYjsDoc()
@@ -183,7 +183,7 @@ describe('WebSocket relay — cross-device sync', { timeout: TEST_TIMEOUT_MS }, 
   })
 
   it('a LATE-joiner catches up from the relay room state', async () => {
-    server = await createSyncServer({ port: 0 })
+    server = await createSyncServer({ port: 0, authorize: 'everyone' })
     const url = `ws://127.0.0.1:${server.port}/late`
     const a = createYjsDoc()
     const ta = connectViaWebSocket(a, url, { reconnect: false, WebSocketImpl: WSImpl })
@@ -216,7 +216,7 @@ describe('WebSocket relay — cross-device sync', { timeout: TEST_TIMEOUT_MS }, 
     })
     await new Promise<void>((res) => http.listen(0, '127.0.0.1', () => res()))
     const port = (http.address() as { port: number }).port
-    const relay = await createSyncServer({ server: http })
+    const relay = await createSyncServer({ server: http, authorize: 'everyone' })
     disposers.push(() => http.close())
     server = relay // afterEach also calls relay.close() (drops the WS layer)
 
@@ -260,7 +260,7 @@ describe('WebSocket relay — cross-device sync', { timeout: TEST_TIMEOUT_MS }, 
     const http1 = createHttpServer()
     await new Promise<void>((res) => http1.listen(0, '127.0.0.1', () => res()))
     const port = (http1.address() as { port: number }).port
-    const relay1 = await createSyncServer({ server: http1 })
+    const relay1 = await createSyncServer({ server: http1, authorize: 'everyone' })
 
     const a = createYjsDoc()
     const ta = connectViaWebSocket(a, `ws://127.0.0.1:${port}/r`, {
@@ -279,7 +279,7 @@ describe('WebSocket relay — cross-device sync', { timeout: TEST_TIMEOUT_MS }, 
     // Bring a NEW relay up on the same port → the backoff timer reconnects.
     const http2 = createHttpServer()
     await new Promise<void>((res) => http2.listen(port, '127.0.0.1', () => res()))
-    server = await createSyncServer({ server: http2 })
+    server = await createSyncServer({ server: http2, authorize: 'everyone' })
     disposers.push(() => http2.close())
 
     await waitFor('the transport to connect', () => ta.connected, { describe: () => `ta.connected=${ta.connected}` }) // reconnected
@@ -290,7 +290,7 @@ describe('WebSocket relay — cross-device sync', { timeout: TEST_TIMEOUT_MS }, 
     const http = createHttpServer()
     await new Promise<void>((res) => http.listen(0, '127.0.0.1', () => res()))
     const port = (http.address() as { port: number }).port
-    const relay = await createSyncServer({ server: http })
+    const relay = await createSyncServer({ server: http, authorize: 'everyone' })
     disposers.push(() => http.close())
 
     const a = createYjsDoc()
@@ -313,7 +313,7 @@ describe('WebSocket relay — cross-device sync', { timeout: TEST_TIMEOUT_MS }, 
   })
 
   it('SURVIVES a malformed frame from a client — no crash, peers keep syncing', async () => {
-    server = await createSyncServer({ port: 0 })
+    server = await createSyncServer({ port: 0, authorize: 'everyone' })
     const url = `ws://127.0.0.1:${server.port}/garbage`
     const a = createYjsDoc()
     const b = createYjsDoc()

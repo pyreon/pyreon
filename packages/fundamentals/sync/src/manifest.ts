@@ -280,7 +280,7 @@ host.destroy() // tears down the transport + document`,
       example: `import { createYjsDoc, connectViaWebSocket } from "@pyreon/sync/yjs"
 const doc = createYjsDoc()
 const title = syncedSignal({ doc, key: "title", initial: "Untitled" })
-connectViaWebSocket(doc, "wss://sync.example.com/my-room?token=abc")`,
+connectViaWebSocket(doc, "wss://sync.example.com/my-room")`,
       seeAlso: ['persistViaIndexedDB', 'connectViaWebSocket', 'syncedText'],
     },
     {
@@ -328,7 +328,7 @@ const doc = createYjsDoc()
 const presence = syncedAwareness<{ name: string; cursor?: { x: number; y: number } }>(
   doc, { name: "Vít" },
 )
-connectViaWebSocket(doc, "wss://sync.example.com/room?token=abc")
+connectViaWebSocket(doc, "wss://sync.example.com/room")
 // live cursors: window.addEventListener("mousemove", e =>
 //   presence.setLocalField("cursor", { x: e.clientX, y: e.clientY }))
 // <For each={() => presence.others()} by={p => p.clientId}>
@@ -406,19 +406,24 @@ link.disconnect()`,
       name: 'connectViaWebSocket',
       kind: 'function',
       signature:
-        '(doc: YjsCrdtDoc, url: string, options?: WebSocketTransportOptions) => WebSocketTransport',
+        '(doc: YjsCrdtDoc, url: string | (() => string | Promise<string>), options?: WebSocketTransportOptions) => WebSocketTransport',
       summary:
-        "Sync a YjsCrdtDoc to a relay over WebSocket — the CROSS-DEVICE transport. Sends our state vector on open (relay replies with the diff), then live updates; a REMOTE-origin update is never re-sent (no loop). Reconnects with exponential backoff by default. Uses the global WebSocket (browsers / Node 22+ / Bun / Deno); pass `WebSocketImpl` on older Node. Auth: put a token in the `url` query string — browser WebSockets can't set headers — which the relay's `authorize` hook reads. Exposes a REACTIVE `synced` signal + `whenSynced()` promise (the y-websocket convention) — `synced` becomes true once the initial sync round-trip completes; `syncedSignal` defers its create-if-missing seed on this internally so a fresh peer's default can't clobber a peer's real value (issue #2380). Attach the transport BEFORE creating synced signals.",
+        "Sync a YjsCrdtDoc to a relay over WebSocket — the CROSS-DEVICE transport. Sends our state vector on open (relay replies with the diff), then live updates; a REMOTE-origin update is never re-sent (no loop). Reconnects with exponential backoff by default. Uses the global WebSocket (browsers / Node 22+ / Bun / Deno); pass `WebSocketImpl` on older Node. Auth: put a token in the `url` query string — browser WebSockets can't set headers — which the relay's `authorize` hook reads. `url` may be a function: it is called for the first attempt and every reconnect, so each one can carry a fresh short-lived token; one that throws or rejects is a failed attempt, retried with the same backoff. Exposes a REACTIVE `synced` signal + `whenSynced()` promise (the y-websocket convention) — `synced` becomes true once the initial sync round-trip completes; `syncedSignal` defers its create-if-missing seed on this internally so a fresh peer's default can't clobber a peer's real value (issue #2380). Attach the transport BEFORE creating synced signals.",
       example: `import { connectViaWebSocket, createYjsDoc } from "@pyreon/sync/yjs"
 const doc = createYjsDoc()
-const t = connectViaWebSocket(doc, "wss://sync.example.com/my-room?token=abc")
+// called for every attempt, so the token can be short-lived
+const t = connectViaWebSocket(doc, async () => {
+  const res = await fetch("/api/sync-token?room=my-room", { method: "POST" })
+  if (!res.ok) throw new Error(\`no sync token: \${res.status}\`)
+  return \`wss://sync.example.com/my-room?token=\${encodeURIComponent(await res.text())}\`
+})
 // t.synced() // reactive: false until the first sync round-trip completes
 await t.whenSynced()      // gate your OWN default writes on this
 t.disconnect()            // close + stop reconnecting`,
       mistakes: [
         "Trying to set an Authorization header — browser WebSockets can't; pass the token in the URL query string and read it in the relay's `authorize`",
         "Using it on old Node without a global WebSocket and not passing `WebSocketImpl` — it throws; pass the `ws` package's WebSocket",
-        "Sending the user's session token in the URL — URLs are commonly written to server and proxy access logs. Issue a separate token that opens one room only and that your server can revoke, valid for as long as the client may reconnect: every attempt uses the same URL, and an expired token is refused with 4401, which is terminal",
+        "Sending the user's session token in the URL — URLs are commonly written to server and proxy access logs. Pass a function that fetches a separate token for one room, valid for about a minute. With a plain string every attempt uses the same URL, and an expired token is refused with 4401, which is terminal",
         "Treating a 4401 close as retryable — that is the relay's authz rejection and is terminal; reconnect won't help",
         "Writing an app-level DEFAULT for a key before `synced` — it can race a peer's real value on a random-clientId tie-break and clobber it. Gate default writes on `await transport.whenSynced()` / `transport.synced()`. (`syncedSignal`'s OWN seed already defers internally; this is for your explicit writes.)",
         "Creating synced signals BEFORE attaching the transport — the seed-deferral guarantee needs the transport registered on the doc first, else the seed fires immediately (as if alone)",
@@ -446,15 +451,15 @@ const title = syncedSignal({ doc, key: "title", initial: "Untitled" })`,
       kind: 'function',
       signature: '(options: SyncServerOptions) => Promise<SyncServer>',
       summary:
-        "Start a Node/Bun WebSocket relay that brokers Yjs sync between clients sharing a room. Keeps one authoritative Y.Doc per room (so a late-joiner catches up), applies each inbound update, and broadcasts to the room's OTHER clients. Server-only (`@pyreon/sync/server` — imports `ws` + `node:http`, never enters a client bundle). The `authorize(ctx)` hook is the per-room/per-doc access gate: return false (or throw) to reject with close code 4401 before any data flows. Omitting it accepts EVERY connection (an open relay) and warns once at startup, in production too. Rooms are GC'd when the last client leaves — the relay is ephemeral (no persistence); clients keep their own copy. Pass `server` to attach to an existing http.Server instead of opening a port. A browser upgrade whose `Origin` is neither same-origin with the upgrade's `Host` nor listed in `allowedOrigins` (array of origins, or a predicate) is closed with 4403 before `authorize` runs — the cross-site WebSocket hijacking guard; an upgrade without `Origin` (Node, Bun, native) is unaffected. Each connection is handled on its own: a request target that is no URL closes that socket with 1008, an unexpected error with 1011, and every other client stays connected.",
+        "Start a Node/Bun WebSocket relay that brokers Yjs sync between clients sharing a room. Keeps one authoritative Y.Doc per room (so a late-joiner catches up), applies each inbound update, and broadcasts to the room's OTHER clients. Server-only (`@pyreon/sync/server` — imports `ws` + `node:http`, never enters a client bundle). `authorize` is required, and the relay does not start without it: pass the per-room/per-doc access gate `(ctx) => …`, which returns false (or throws) to reject with close code 4401 before any data flows, or `'everyone'` for a relay anybody may use. Rooms are GC'd when the last client leaves — the relay is ephemeral (no persistence); clients keep their own copy. Pass `server` to attach to an existing http.Server instead of opening a port. A browser upgrade whose `Origin` is neither same-origin with the upgrade's `Host` nor listed in `allowedOrigins` (array of origins, or a predicate) is closed with 4403 before `authorize` runs — the cross-site WebSocket hijacking guard; an upgrade without `Origin` (Node, Bun, native) is unaffected. Each connection is handled on its own: a request target that is no URL closes that socket with 1008, an unexpected error with 1011, and every other client stays connected.",
       example: `import { createSyncServer } from "@pyreon/sync/server"
 const relay = await createSyncServer({
   port: 1234,
-  authorize: ({ room, token }) => token === secretFor(room), // REQUIRED in prod
+  authorize: ({ room, token }) => opensRoom(token, room), // required: who may join
 })
 // later: await relay.close()`,
       mistakes: [
-        'Deploying without an `authorize` hook — the default allows EVERY connection (dev-only); a real deployment MUST supply it or anyone with the room id can read/write. `createSyncServer` warns once at startup when the hook is absent, in production as well as development, because an open relay is a live misconfiguration rather than a developer-time nicety.',
+        "Deploying with `authorize: 'everyone'` — every client that can reach the relay may join every room and read and change its document. Use it for local development or a relay that is meant to be public; otherwise pass a function that checks the token for the room. Leaving `authorize` out rejects with an error.",
         'Importing `@pyreon/sync/server` into client code — it pulls `ws` + `node:http`; it is the server-only subpath by design',
         'Expecting the relay to persist data — it is ephemeral; durability lives on the clients (persistViaIndexedDB) or an external store',
         'Serving the app from a different origin than the relay (or behind a proxy that rewrites `Host`) without `allowedOrigins: [\'https://app.example.com\']` — browser upgrades from that origin are closed with 4403. Keep the list tight when `authorize` reads cookies.',
@@ -491,7 +496,7 @@ const relay = await createSyncServer({
     },
     {
       label: 'Authorization is table-stakes',
-      note: "The relay's `authorize` default ALLOWS everything (dev only). Production MUST gate reads + writes per room/doc. Whole-doc CRDTs make partial (per-field) access genuinely hard — use per-doc rooms or permission-scoped sub-docs.",
+      note: "`createSyncServer` does not start without `authorize`: pass a function that gates reads + writes per room/doc, or `'everyone'` for an open relay. Whole-doc CRDTs make partial (per-field) access genuinely hard — use per-doc rooms or permission-scoped sub-docs.",
     },
     {
       label: 'Native / PMTC sync is out of near-term scope',

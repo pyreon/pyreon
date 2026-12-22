@@ -41,7 +41,9 @@ const allowedOrigins = (origin: string): boolean => {
   }
 }
 
-await createSyncServer({ server: http, allowedOrigins })
+// `authorize: 'everyone'`: this demo has no accounts, so anybody who can reach
+// the port may join any room. A production relay checks a token per room.
+await createSyncServer({ server: http, allowedOrigins, authorize: 'everyone' })
 
 http.listen(port, () => {
   // eslint-disable-next-line no-console

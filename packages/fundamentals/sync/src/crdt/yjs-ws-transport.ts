@@ -29,6 +29,13 @@ interface AwarenessChange {
 
 type WebSocketCtor = new (url: string) => WebSocket
 
+/**
+ * Where {@link connectViaWebSocket} connects: one URL for every attempt, or a
+ * function called anew for each attempt (the first one and every reconnect),
+ * so the token in the URL can be short-lived.
+ */
+export type WebSocketTransportUrl = string | (() => string | Promise<string>)
+
 export interface WebSocketTransportOptions {
   /** Reconnect with exponential backoff after an unexpected close. Default `true`. */
   reconnect?: boolean
@@ -42,7 +49,7 @@ export interface WebSocketTransportOptions {
   WebSocketImpl?: WebSocketCtor
   /** Fired after the socket opens and the sync handshake is sent. */
   onConnect?: () => void
-  /** Fired on close / error. */
+  /** Fired on close / error, and when the `url` function of an attempt fails. */
   onDisconnect?: () => void
 }
 
@@ -69,9 +76,9 @@ export interface WebSocketTransport {
    * Resolves once {@link synced} first becomes `true` (or immediately if it
    * already is). Handy to `await transport.whenSynced()` before writing app-level
    * defaults. REJECTS if the transport can never sync: the relay refused the
-   * connection (close code 4401 — `authorize` returned false), or
-   * {@link disconnect} was called first. A caller arriving after either is
-   * rejected immediately.
+   * connection (close code 4401 — `authorize` returned false), the only attempt
+   * failed and `reconnect` is `false`, or {@link disconnect} was called first. A
+   * caller arriving after any of them is rejected immediately.
    */
   whenSynced(): Promise<void>
 }
@@ -93,12 +100,22 @@ export interface WebSocketTransport {
  * called); pass `WebSocketImpl` where there is no global `WebSocket`.
  *
  * Point it at a {@link createSyncServer} relay (`@pyreon/sync/server`), or any
- * server speaking this protocol. Auth: put a token in the `url` query (browser
- * WebSockets can't set headers); the relay's `authorize` hook reads it.
+ * server speaking this protocol. Auth: browser WebSockets can't set headers, so
+ * the token goes into the URL's query, where the relay's `authorize` hook reads
+ * it. URLs end up in access logs: pass a function that fetches a short-lived
+ * token for the room, and it is called for every attempt. A function that throws
+ * or rejects is a failed attempt, retried with the same backoff.
+ *
+ * @example
+ * connectViaWebSocket(doc, async () => {
+ *   const res = await fetch('/api/sync-token?room=my-room', { method: 'POST' })
+ *   if (!res.ok) throw new Error(`no sync token: ${res.status}`)
+ *   return `wss://sync.example.com/my-room?token=${encodeURIComponent(await res.text())}`
+ * })
  */
 export function connectViaWebSocket(
   doc: YjsCrdtDoc,
-  url: string,
+  url: WebSocketTransportUrl,
   options: WebSocketTransportOptions = {},
 ): WebSocketTransport {
   // Resolve the WebSocket constructor: an explicit impl, else the global one
@@ -221,11 +238,57 @@ export function connectViaWebSocket(
     }, delay)
   }
 
+  // One attempt is over without a connection to keep: try again, or say that
+  // this transport will never sync.
+  const attemptOver = () => {
+    if (closed) return
+    if (reconnect) scheduleReconnect()
+    else {
+      failSyncWaiters(
+        new Error(
+          '[Pyreon] connectViaWebSocket: the connection ended and `reconnect` is off, so this transport will never sync. Remove `reconnect: false`, or call connectViaWebSocket again.',
+        ),
+      )
+    }
+  }
+
+  // Consecutive attempts whose `url` function failed say so once.
+  let urlFailing = false
+
   function open(): void {
     /* v8 ignore next — defensive: open() is only scheduled while not closed; a closed-state
        call would need a reconnect timer to outrace disconnect() — integration-only (e2e). */
     if (closed) return
-    ws = new WS(url)
+    if (typeof url === 'string') {
+      connect(url)
+      return
+    }
+    // Inside the promise a function that throws is a rejection, and so is a
+    // value `WebSocket` refuses as a URL.
+    void Promise.resolve()
+      .then(url)
+      .then((target) => {
+        // `disconnect()` ran while the function was pending: open nothing.
+        if (closed) return
+        connect(target)
+        urlFailing = false
+      })
+      .catch((err: unknown) => {
+        if (closed) return
+        if (process.env.NODE_ENV !== 'production' && !urlFailing) {
+          console.warn(
+            `[Pyreon] connectViaWebSocket: the \`url\` function gave no URL to connect to, so this attempt failed${reconnect ? ' and is retried' : ''}. Return the relay's ws:// or wss:// URL:`,
+            err,
+          )
+        }
+        urlFailing = true
+        options.onDisconnect?.()
+        attemptOver()
+      })
+  }
+
+  function connect(target: string): void {
+    ws = new WS(target)
     ws.binaryType = 'arraybuffer'
     ws.onopen = () => {
       attempt = 0
@@ -306,7 +369,7 @@ export function connectViaWebSocket(
           ),
         )
       }
-      if (!closed && reconnect) scheduleReconnect()
+      attemptOver()
     }
     ws.onerror = () => {
       // `onclose` always follows an error — reconnect is handled there.

@@ -27,7 +27,7 @@ interface AwarenessChange {
 // Server-only (imports `ws` + `node:http`); kept at this subpath so it never
 // enters a client bundle.
 
-/** Context passed to the {@link SyncServerOptions.authorize} hook. */
+/** Context passed to an {@link AuthorizeHook}. */
 export interface AuthorizeContext {
   /** Room id parsed from the URL path (e.g. `wss://host/my-room` → `my-room`). */
   room: string
@@ -53,6 +53,9 @@ export interface AuthorizeContext {
   req: IncomingMessage
 }
 
+/** Decides about one connection. See {@link SyncServerOptions.authorize}. */
+export type AuthorizeHook = (ctx: AuthorizeContext) => AuthorizeResult | Promise<AuthorizeResult>
+
 export interface SyncServerOptions {
   /**
    * Port to listen on. Use `0` for an OS-assigned port (handy in tests).
@@ -71,13 +74,16 @@ export interface SyncServerOptions {
    */
   server?: HttpServer
   /**
-   * Per-connection authorization — the per-room/per-doc access gate. Return
-   * `false` (or throw) to REJECT the connection: the socket is closed with code
-   * 4401 before any document data is sent or received. Receives the room + token
-   * parsed from the URL. **Default: allow every connection** — suitable only for
-   * local/dev; a real deployment MUST supply this.
+   * Who may join a room. Required: the relay does not start without it.
+   *
+   * - A function decides per connection, from the room and token in the URL.
+   *   Return `false` (or throw) to REJECT it: the socket is closed with code 4401
+   *   before any document data is sent or received.
+   * - `'everyone'` lets every client that can reach the relay join every room and
+   *   change its document. For local development, or a relay that is meant to be
+   *   public.
    */
-  authorize?: (ctx: AuthorizeContext) => AuthorizeResult | Promise<AuthorizeResult>
+  authorize: AuthorizeHook | 'everyone'
   /**
    * Browser origins allowed to connect, in ADDITION to the relay's own origin.
    *
@@ -122,7 +128,7 @@ export interface SyncServerOptions {
 }
 
 /**
- * What {@link SyncServerOptions.authorize} may return. `true` / `'write'` = full
+ * What an {@link AuthorizeHook} may return. `true` / `'write'` = full
  * access; `'read'` = a READ-ONLY client — it receives the document and live
  * updates and may publish presence, but every document update it sends is
  * dropped; `false` = reject (close 4401).
@@ -303,29 +309,17 @@ function makeOriginCheck(
  * a reconnecting client re-syncs from whichever peer still holds the room.
  */
 export function createSyncServer(options: SyncServerOptions): Promise<SyncServer> {
-  // No `authorize` hook means every connection is accepted, so ANY client that
-  // can reach the port can join ANY room and read + mutate its document — an
-  // open relay. The default is documented as local/dev-only, but a default that
-  // is only ever stated in a doc comment is the one that ships: nothing at
-  // runtime distinguished `localhost` from a public deploy.
-  //
-  // Fires in PRODUCTION too (this is a LIVE misconfiguration the operator must
-  // see, not a developer-time nicety — the same call the ISR `cacheKey`
-  // auth-refusal warning makes), and once per server instance rather than once
-  // per connection, so a busy relay does not spam its logs.
-  if (!options.authorize) {
-    // Deliberately NOT wrapped in a `process.env.NODE_ENV !== 'production'`
-    // gate: the whole point is that the operator of a PRODUCTION relay hears
-    // it. `dev-guard-warnings` is right for a warning that teaches an API and
-    // wrong for one that reports an unsafe running system — the same call the
-    // ISR `cacheKey` auth-refusal warning makes.
-    // pyreon-lint-disable-next-line pyreon/dev-guard-warnings
-    console.warn(
-      '[Pyreon sync] createSyncServer() was called without an `authorize` hook, '
-      + 'so EVERY connection is accepted: any client that can reach this port can '
-      + 'join any room and read and modify its document. That default is for local '
-      + 'development only. To fix: pass `authorize: ({ room, token, req }) => ...` '
-      + 'returning false (or throwing) for a caller that may not access `room`.',
+  // A relay without a rule about who may join is open to everybody who can reach
+  // the port. That is a choice, so it has to be written down: untyped code that
+  // leaves it out (or passes `undefined` from a missing import) does not start.
+  const { authorize } = options
+  if (typeof authorize !== 'function' && authorize !== 'everyone') {
+    return Promise.reject(
+      new Error(
+        '[Pyreon] createSyncServer: `authorize` is missing, so the relay did not start. '
+        + 'Pass `authorize: ({ room, token, req }) => …` and return false for a caller that may not open `room`, '
+        + "or pass `authorize: 'everyone'` when every client that can reach the relay may join every room and change its document.",
+      ),
     )
   }
 
@@ -615,9 +609,9 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
     }))
 
     let access: AuthorizeResult = true
-    if (options.authorize) {
+    if (authorize !== 'everyone') {
       try {
-        access = await options.authorize({ room, token, origin, req })
+        access = await authorize({ room, token, origin, req })
       } catch {
         access = false
       }
