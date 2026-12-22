@@ -1208,7 +1208,7 @@ jobs:
               if [ -n "${PLANNED}" ]; then
                 want=$(bash scripts/ios-shards.sh plan)
                 if [ "${want}" != "${PLANNED}" ]; then
-                  echo "::error::[Pyreon] the iOS matrix ran shards ${PLANNED}, but the selection '${IOS_SELECTED:-all}' needs ${want:-<none>}; a shard with work was left out. Check the 'Plan the iOS shards' step of the changes job."
+                  echo "::error::[Pyreon] the iOS matrix ran shards ${PLANNED}, but the selection '${IOS_SELECTED:-all}' needs ${want:-<none>}. The planned matrix must equal the plan, or a shard with work may not have run; check the 'Plan the iOS shards' step of the changes job."
                   exit 1
                 fi
               fi
