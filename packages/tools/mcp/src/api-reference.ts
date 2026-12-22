@@ -5521,7 +5521,7 @@ issuesToRecord([
   { path: 'email', message: 'Invalid' }, // dropped — first wins
 ])
 // => { email: 'Required' }`,
-    notes: `Collapse issues into a flat field→error record — the shape \`@pyreon/form\` consumes. A \`FieldIssue\`'s string path (\`address.city\`) is the key verbatim; a Standard Schema issue's array path goes through \`flattenIssuePath\`. First message per path wins. The one issues → record conversion (\`standardSchemaToValidator\` and the adapters use it); the building block every custom adapter ends with. See also: formatIssues, zodSchema, flattenIssuePath.`,
+    notes: `Collapse issues into a flat field→error record — the shape \`@pyreon/form\` consumes. A \`FieldIssue\`'s string path (\`address.city\`) is the key verbatim; a Standard Schema issue's array path goes through \`flattenIssuePath\`. First message per path wins. \`standardSchemaToValidator\` and the adapters use it; the building block every custom adapter ends with. See also: formatIssues, zodSchema, flattenIssuePath.`,
     mistakes: '- Expecting the LAST message to win for a repeated path — the FIRST wins; order your issues most-important-first',
   },
 
@@ -5627,7 +5627,7 @@ const issues: FieldIssue[] = [
 
 const result = await schema['~standard'].validate(input)
 if (result.issues) return { issues: toFieldIssues(result.issues) }`,
-    notes: `From the \`@pyreon/validation/issues\` subpath (not in the main entry, so an adapter-only app pays nothing for it). Standard Schema issues (zod, valibot, arktype, \`@pyreon/validate\`, …) that your own process produced, as \`FieldIssue\`s: paths through \`flattenIssuePath\`, \`code\` / \`key\` kept when they are strings, \`params\` kept with primitive values only. Order is preserved and nothing is merged; entries that are not issues (no string \`message\`, an unreadable path) are dropped, and no size limit applies (a list from a carrier goes through \`fieldIssuesOf\`, which bounds it). zero's \`defineAction(schema, handler)\` builds its 422 \`issues\` with it. The \`zodSchema\` / \`valibotSchema\` / \`arktypeSchema\` adapters use a leaner mapping (path through \`flattenIssuePath\`, message, string \`code\`) so an adapter import stays small. See also: FieldIssue, fieldIssuesOf, flattenIssuePath.`,
+    notes: `From the \`@pyreon/validation/issues\` subpath (not in the main entry, so an adapter-only app pays nothing for it). Standard Schema issues (zod, valibot, arktype, \`@pyreon/validate\`, …) that your own process produced, as \`FieldIssue\`s: paths through \`flattenIssuePath\`, \`code\` / \`key\` kept when they are strings, \`params\` kept with primitive values only. Order is preserved and nothing is merged; entries that are not issues (no string \`message\`, an unreadable path) are dropped, and no size limit applies (a list from a carrier goes through \`fieldIssuesOf\`, which bounds it). zero's \`defineAction(schema, handler)\` builds its 422 \`issues\` with it. The \`zodSchema\` / \`valibotSchema\` / \`arktypeSchema\` adapters use a second, leaner mapping (path through \`flattenIssuePath\`, message, string \`code\`) so an adapter import stays small; a test checks both give the same \`path\` / \`message\` / \`code\` on the same issue. See also: FieldIssue, fieldIssuesOf, flattenIssuePath.`,
   },
 
   'validation/fieldIssuesOf': {
@@ -5637,11 +5637,11 @@ if (result.issues) return { issues: toFieldIssues(result.issues) }`,
 try {
   await api.posts.create(values)
 } catch (err) {
-  const issues = fieldIssuesOf(err) // a ClientError for a 422 { issues }
+  const issues = fieldIssuesOf(err) // a ClientError for a 422 { issues }, after carryFieldIssues()
   if (!issues) throw err
   showOnFields(issues)
 }`,
-    notes: `From the \`@pyreon/validation/issues\` subpath (not in the main entry, so an adapter-only app pays nothing for it). The field issues a CARRIER holds, or \`undefined\`. A carrier implements \`FIELD_ISSUES\`, nothing else counts (a plain \`{ issues }\` object is data, and a thrown \`@pyreon/validate\` \`ValidationError\` or zod error is not a carrier): zero's \`ActionFailure\` (\`fail(422, { issues })\`, on the server and as the browser's direct-call result), and \`@pyreon/http\`'s \`ClientError\` for a 400 / 422 whose body is \`{ issues: [...] }\` (401 / 403 / 404 / 409 never carry issues). The list is checked as a whole: every entry must be an issue (only \`path\` / \`message\` / \`code\` / \`key\` / primitive \`params\` are read), at most \`MAX_FIELD_ISSUES\` (1000) entries, path depth \`MAX_ISSUE_PATH_DEPTH\` (32), segment length \`MAX_ISSUE_PATH_SEGMENT\` (256), message length \`MAX_ISSUE_MESSAGE\` (2000). One entry that fails rejects the whole list (never truncated), so the value is handled as an ordinary error. See also: FieldIssue, FIELD_ISSUES, toFieldIssues.`,
+    notes: `From the \`@pyreon/validation/issues\` subpath (not in the main entry, so an adapter-only app pays nothing for it). The field issues a CARRIER holds, or \`undefined\`. A carrier implements \`FIELD_ISSUES\`, nothing else counts (a plain \`{ issues }\` object is data, and a thrown \`@pyreon/validate\` \`ValidationError\` or zod error is not a carrier): zero's \`ActionFailure\` (\`fail(422, { issues })\`, on the server and as the browser's direct-call result), and \`@pyreon/http\`'s \`ClientError\` for a 400 / 422 whose body is \`{ issues: [...] }\`, once the app called \`carryFieldIssues()\` from \`@pyreon/http/schema\` (401 / 403 / 404 / 409 never carry issues). The list is checked as a whole: every entry must be an issue (only \`path\` / \`message\` / \`code\` / \`key\` / primitive \`params\` are read), at most \`MAX_FIELD_ISSUES\` (1000) entries, path depth \`MAX_ISSUE_PATH_DEPTH\` (32), segment length \`MAX_ISSUE_PATH_SEGMENT\` (256), message length \`MAX_ISSUE_MESSAGE\` (2000). One entry that fails rejects the whole list (never truncated), so the value is handled as an ordinary error. See also: FieldIssue, FIELD_ISSUES, toFieldIssues.`,
     mistakes: `- Expecting any \`{ issues }\` object to count — only a carrier (\`FIELD_ISSUES\`) does; a zod error is not one (use \`toFieldIssues(err.issues)\`)
 - Expecting a 401 / 403 / 404 / 409 or a 5xx to carry issues — only a 400 / 422 \`{ issues }\` body does`,
   },
@@ -5661,7 +5661,7 @@ const issues = fieldIssuesOf(err) ?? []`,
   constructor(readonly body: { issues?: unknown }) { super('[Pyreon] API error') }
   [Symbol.for('pyreon.fieldIssues')]() { return this.body.issues }
 }`,
-    notes: `From the \`@pyreon/validation/issues\` subpath (not in the main entry, so an adapter-only app pays nothing for it). The protocol key of a field-issue carrier: a method returning the RAW list, which \`fieldIssuesOf\` checks. A global \`Symbol.for\` key, so a package implements it without importing \`@pyreon/validation\` (no runtime edge between fundamentals). Implemented by zero's \`ActionFailure\` and \`@pyreon/http\`'s \`ClientError\` (400 / 422 \`{ issues }\` body only). See also: fieldIssuesOf.`,
+    notes: `From the \`@pyreon/validation/issues\` subpath (not in the main entry, so an adapter-only app pays nothing for it). The protocol key of a field-issue carrier: a method returning the RAW list, which \`fieldIssuesOf\` checks. A global \`Symbol.for\` key, so a package implements it without importing \`@pyreon/validation\` (no runtime edge between fundamentals). Implemented by zero's \`ActionFailure\` and \`@pyreon/http\`'s \`ClientError\` (400 / 422 \`{ issues }\` body only, after the opt-in \`carryFieldIssues()\`). See also: fieldIssuesOf.`,
   },
   // <gen-docs:api-reference:end @pyreon/validation>
   // ═══════════════════════════════════════════════════════════════════════════
@@ -6360,6 +6360,17 @@ const api = createHttp({ schema: standardSchema })`,
     mistakes: `- Passing a schema object without configuring the resolver. The error explains the fix, but the plain parse-function form (\`.json(MySchema.parse)\`) needs no resolver at all.
 - Passing an async schema. Response validation is synchronous, and an async one is rejected loudly rather than resolving a Promise as data.
 - Assuming \`validate: "off"\` is a free performance win. It is only safe for non-transforming schemas.`,
+  },
+
+  'http/carryFieldIssues': {
+    signature: '() => void',
+    example: `import { createHttp } from '@pyreon/http'
+import { carryFieldIssues } from '@pyreon/http/schema'
+
+carryFieldIssues()
+const api = createHttp({ baseUrl: '/api' })`,
+    notes: `From \`@pyreon/http/schema\`. Makes \`ClientError\` a field-issue carrier (\`@pyreon/validation\`'s \`Symbol.for('pyreon.fieldIssues')\` protocol): from this call on, a 400 or 422 whose body is \`{ issues: [...] }\` carries those issues and \`fieldIssuesOf(err)\` returns them checked and bounded; a 401 / 403 / 404 / 409 / 5xx or any other body carries none. Opt-in so the main entry does not ship it; call it once at startup (calling it again changes nothing). \`useForm({ issues: fieldIssues() })\` then routes a thrown 422 onto the fields. See also: standardSchema.`,
+    mistakes: '- Expecting a 422 `{ issues }` to reach the form without calling it: before the call a `ClientError` is not a carrier and `fieldIssuesOf(err)` is `undefined`',
   },
 
   'http/runWithRequest': {

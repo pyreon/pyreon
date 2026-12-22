@@ -181,11 +181,12 @@ import { fieldIssuesOf, toFieldIssues } from '@pyreon/validation/issues'
 const issues = toFieldIssues(result.issues)
 
 // From a CARRIER — zero's ActionFailure (fail(422, { issues })), or an
-// @pyreon/http ClientError for a 400 / 422 whose body is { issues }:
+// @pyreon/http ClientError for a 400 / 422 whose body is { issues }
+// (after carryFieldIssues() from @pyreon/http/schema, called once at startup):
 const fromServer = fieldIssuesOf(err) // FieldIssue[] | undefined
 ```
 
-Only a carrier counts: a value implementing the global `Symbol.for('pyreon.fieldIssues')` method (exported as `FIELD_ISSUES`), which a package implements without importing this one. A plain `{ issues }` object is data, and a thrown `@pyreon/validate` `ValidationError` or a zod error is not a carrier: a schema that failed on RESPONSE data must not land on the user's fields. Convert those explicitly with `toFieldIssues(err.issues)`. An `@pyreon/http` `ClientError` carries issues only for a 400 or 422 whose body is `{ issues: [...] }`; a 401, 403, 404, 409 or 5xx never does.
+Only a carrier counts: a value implementing the global `Symbol.for('pyreon.fieldIssues')` method (exported as `FIELD_ISSUES`), which a package implements without importing this one. A plain `{ issues }` object is data, and a thrown `@pyreon/validate` `ValidationError` or a zod error is not a carrier: a schema that failed on RESPONSE data must not land on the user's fields. Convert those explicitly with `toFieldIssues(err.issues)`. An `@pyreon/http` `ClientError` is a carrier only after the app called `carryFieldIssues()` (`@pyreon/http/schema`, opt-in so http's main entry does not ship the protocol), and then only for a 400 or 422 whose body is `{ issues: [...] }`; a 401, 403, 404, 409 or 5xx never is.
 
 A carrier's list may have crossed the network, so `fieldIssuesOf` checks it as a whole: it reads only `path` / `message` / `code` / `key` / primitive `params`, and accepts at most `MAX_FIELD_ISSUES` (1000) issues, paths of at most `MAX_ISSUE_PATH_DEPTH` (32) segments of `MAX_ISSUE_PATH_SEGMENT` (256) characters, and messages of `MAX_ISSUE_MESSAGE` (2000) characters. One entry out of shape or over a bound rejects the whole list (it is not truncated), and the value is then an ordinary error.
 

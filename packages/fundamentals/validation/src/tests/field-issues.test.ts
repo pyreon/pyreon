@@ -12,6 +12,7 @@ import { describe, expect, expectTypeOf, it } from 'vitest'
 import { z } from 'zod'
 import type { FieldError, FieldIssue, ParseResult } from '../index'
 import { issuesToRecord, standardSchemaToValidator, zodSchema } from '../index'
+import { libraryIssues } from '../utils'
 import {
   FIELD_ISSUES,
   fieldIssuesOf,
@@ -145,7 +146,7 @@ describe('fieldIssuesOf bounds (a list that crossed the network)', () => {
   })
 })
 
-describe('issuesToRecord: the one issues → record conversion', () => {
+describe('issuesToRecord: issues → record', () => {
   it('keys a FieldIssue by its string path and a Standard Schema issue through flattenIssuePath; first wins', () => {
     const record = issuesToRecord([
       { path: 'a.b', message: 'one' },
@@ -159,6 +160,32 @@ describe('issuesToRecord: the one issues → record conversion', () => {
   it('standardSchemaToValidator goes through it', () => {
     const validate = standardSchemaToValidator<{ email: string }>(z.object({ email: z.string().email() }))
     expect({ ...(validate({ email: 'no' }) as object) }).toEqual({ email: expect.any(String) })
+  })
+})
+
+describe('the two issue mappings agree', () => {
+  // `libraryIssues` (lean, in every adapter) and `toFieldIssues` (the
+  // `/issues` subpath) are separate on purpose; on the same issue they must
+  // give the same path, message and code.
+  it('same path, message and code for every path form, symbol keys included', () => {
+    const sym = Symbol('meta')
+    const input = [
+      { message: 'whole form' },
+      { message: 'empty path', path: [] },
+      { message: 'keys', path: ['address', 'city'], code: 'too_small' },
+      { message: 'segments', path: [{ key: 'items' }, { key: 0 }, 'qty'] },
+      { message: 'symbol', path: ['tags', sym, { key: sym }] },
+      { message: 'non-string code', path: ['a'], code: 7 },
+    ]
+    const lean = libraryIssues(input)
+    const full = toFieldIssues(input).map(({ path, message, code }) => (code === undefined ? { path, message } : { path, message, code }))
+    expect(full).toEqual(lean)
+    expect(lean.map((i) => i.path)).toEqual(['', '', 'address.city', 'items.0.qty', 'tags.Symbol(meta).Symbol(meta)', 'a'])
+  })
+
+  it('a symbol key cannot arrive through a carrier', () => {
+    const carrier = { [FIELD_ISSUES]: () => [{ path: [Symbol('x')], message: 'm' }] }
+    expect(fieldIssuesOf(carrier)).toBeUndefined()
   })
 })
 

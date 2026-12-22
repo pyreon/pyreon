@@ -2572,7 +2572,7 @@ console.log(user.name)
 
 > **Peer dep**: @pyreon/validation
 >
-> **A 400 / 422 body `{ issues }` carries field issues**: A `ClientError` implements `@pyreon/validation`'s field-issue protocol (the global `Symbol.for('pyreon.fieldIssues')` key, so http imports nothing): for a 400 or 422 whose body is `{ issues: [...] }` (zero's action 422 is), `fieldIssuesOf(err)` from `@pyreon/validation/issues` returns them as checked, bounded `FieldIssue`s (`path` / `message` / `code` / `key` / primitive `params`, nothing else). A 401 / 403 / 404 / 409, any other body and a 5xx `ServerError` carry none.
+> **After `carryFieldIssues()`, a 400 / 422 body `{ issues }` carries field issues**: Opt-in, so an app that never routes server issues onto fields ships none of it in the main entry: call `carryFieldIssues()` from `@pyreon/http/schema` once at startup. From then on a `ClientError` implements `@pyreon/validation`'s field-issue protocol (the global `Symbol.for('pyreon.fieldIssues')` key): for a 400 or 422 whose body is `{ issues: [...] }` (zero's action 422 is), `fieldIssuesOf(err)` from `@pyreon/validation/issues` returns them as checked, bounded `FieldIssue`s (`path` / `message` / `code` / `key` / primitive `params`, nothing else). A 401 / 403 / 404 / 409, any other body and a 5xx `ServerError` carry none.
 >
 > **Retry is OFF by default**: Deliberate. @pyreon/query already retries 3×, so a client-side default of 3 turns one logical query into NINE requests with nothing in devtools to explain it. Opt in with `use: [retry()]` and keep the total visible in one place.
 >

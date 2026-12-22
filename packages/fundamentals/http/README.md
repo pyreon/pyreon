@@ -289,6 +289,21 @@ client's `validate` mode. A body that fails its schema is still the same
 what the caller needs to see. Network failures and timeouts have no `matched`,
 so the union narrows cleanly.
 
+### Field issues (opt-in)
+
+A server that answers a 400 or 422 with `{ issues: [...] }` (zero's actions do)
+can have those issues land on a form's fields. Call `carryFieldIssues()` once at
+startup: from then on such a `ClientError` is a carrier, and
+`fieldIssuesOf(err)` from `@pyreon/validation/issues` returns the issues checked
+and bounded. A 401 / 403 / 404 / 409, a 5xx or any other body carries none.
+Without the call the protocol is not in your bundle.
+
+```ts
+import { carryFieldIssues } from '@pyreon/http/schema'
+
+carryFieldIssues()
+```
+
 Error **messages** carry the URL without its query string, fragment or
 userinfo — they end up in reporters and logs, and a query string is where
 signed-URL signatures and tokens live. The full URL is still on

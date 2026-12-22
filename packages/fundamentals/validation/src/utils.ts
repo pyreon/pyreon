@@ -26,11 +26,16 @@ export function flattenIssuePath(
 /**
  * A schema's issues as {@link FieldIssue}s: the path through
  * {@link flattenIssuePath}, the message, and the library's `code` when it is a
- * string. THE in-process mapping of this entry (the adapters, `wrapStandardSchema`
- * and `standardSchemaToValidator` all use it). Deliberately lean — it is in
- * every adapter import. The `@pyreon/validation/issues` subpath holds the two
- * mappings that read more: `toFieldIssues` (also `key` / `params`) and
- * `fieldIssuesOf` (a carrier's list, checked and bounded as untrusted input).
+ * string. Used by the adapters and `wrapStandardSchema`.
+ *
+ * There are two issue → `FieldIssue` paths, on purpose. This one is lean
+ * because it ships in every adapter import (folding it into the other costs
+ * ~220 B gzip per adapter). The other is `toFieldIssue` in
+ * `@pyreon/validation/issues`, behind `toFieldIssues` (lenient, also `key` /
+ * primitive `params`) and `fieldIssuesOf` (a carrier's list, checked whole and
+ * bounded). On the same well-formed issue both give the same `path`, `message`
+ * and `code` (symbol path keys included): `field-issues.test.ts` checks it, so
+ * they cannot drift.
  */
 export function libraryIssues(
   issues: ReadonlyArray<{ readonly path?: ReadonlyArray<PropertyKey | { key: PropertyKey }> | undefined; readonly message: string; readonly code?: unknown }>,

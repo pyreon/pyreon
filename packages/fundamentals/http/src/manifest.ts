@@ -28,8 +28,8 @@ export default defineManifest({
   peerDeps: ['@pyreon/validation'],
   gotchas: [
     {
-      label: 'A 400 / 422 body `{ issues }` carries field issues',
-      note: 'A `ClientError` implements `@pyreon/validation`\'s field-issue protocol (the global `Symbol.for(\'pyreon.fieldIssues\')` key, so http imports nothing): for a 400 or 422 whose body is `{ issues: [...] }` (zero\'s action 422 is), `fieldIssuesOf(err)` from `@pyreon/validation/issues` returns them as checked, bounded `FieldIssue`s (`path` / `message` / `code` / `key` / primitive `params`, nothing else). A 401 / 403 / 404 / 409, any other body and a 5xx `ServerError` carry none.',
+      label: 'After `carryFieldIssues()`, a 400 / 422 body `{ issues }` carries field issues',
+      note: 'Opt-in, so an app that never routes server issues onto fields ships none of it in the main entry: call `carryFieldIssues()` from `@pyreon/http/schema` once at startup. From then on a `ClientError` implements `@pyreon/validation`\'s field-issue protocol (the global `Symbol.for(\'pyreon.fieldIssues\')` key): for a 400 or 422 whose body is `{ issues: [...] }` (zero\'s action 422 is), `fieldIssuesOf(err)` from `@pyreon/validation/issues` returns them as checked, bounded `FieldIssue`s (`path` / `message` / `code` / `key` / primitive `params`, nothing else). A 401 / 403 / 404 / 409, any other body and a 5xx `ServerError` carry none.',
     },
     {
       label: 'Retry is OFF by default',
@@ -186,6 +186,22 @@ const api = createHttp({ schema: standardSchema })`,
         'Passing an async schema. Response validation is synchronous, and an async one is rejected loudly rather than resolving a Promise as data.',
         'Assuming `validate: "off"` is a free performance win. It is only safe for non-transforming schemas.',
       ],
+    },
+    {
+      name: 'carryFieldIssues',
+      kind: 'function',
+      signature: '() => void',
+      summary:
+        'From `@pyreon/http/schema`. Makes `ClientError` a field-issue carrier (`@pyreon/validation`\'s `Symbol.for(\'pyreon.fieldIssues\')` protocol): from this call on, a 400 or 422 whose body is `{ issues: [...] }` carries those issues and `fieldIssuesOf(err)` returns them checked and bounded; a 401 / 403 / 404 / 409 / 5xx or any other body carries none. Opt-in so the main entry does not ship it; call it once at startup (calling it again changes nothing). `useForm({ issues: fieldIssues() })` then routes a thrown 422 onto the fields.',
+      example: `import { createHttp } from '@pyreon/http'
+import { carryFieldIssues } from '@pyreon/http/schema'
+
+carryFieldIssues()
+const api = createHttp({ baseUrl: '/api' })`,
+      mistakes: [
+        'Expecting a 422 `{ issues }` to reach the form without calling it: before the call a `ClientError` is not a carrier and `fieldIssuesOf(err)` is `undefined`',
+      ],
+      seeAlso: ['standardSchema'],
     },
     {
       name: 'runWithRequest',
