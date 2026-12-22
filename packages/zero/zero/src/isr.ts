@@ -17,6 +17,12 @@ import { _carryPlatformProperties } from './visitor-request'
 // Zero cost in prod (gate folds to `false`, optional-chain short-circuits).
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
 
+/**
+ * How many keys of failed deletes a handler remembers, oldest out first. Past
+ * it, only `revalidateNow(key)` and `revalidateAll()` reach the forgotten page.
+ */
+const UNDELETED_MAX = 10_000
+
 // Module-level dedup for the default-cacheKey dev warning. Keyed on the
 // per-handler `deriveKey` function reference (one per `createISRHandler`
 // call) so each handler instance warns AT MOST once, even under heavy
@@ -266,8 +272,10 @@ export interface ISRHandler {
    * longer than `revalidateTimeoutMs` is removed when it lands, not before the
    * promise resolves, and a store without `delete` keeps what it has. This
    * holds for the instance the method is called on; another instance that
-   * shares the store can still finish a render it started earlier. Rejects when
-   * the store cannot delete the page.
+   * shares the store can still finish a render it started earlier.
+   *
+   * Rejects when the store cannot delete a page. The handler remembers its key
+   * (up to 10,000 of them), and the next purge of any kind tries it again.
    *
    * Idempotent. Safe to call against keys that don't exist (returns
    * `dropped: false` cleanly).
@@ -398,6 +406,12 @@ export function _createISRHandler(
   }
   /** Renders in progress, in the order they started. */
   const renders = new Set<RenderTicket>()
+  /**
+   * Keys of old pages that are still in the store because the store failed a
+   * purge. Every later purge tries them again: a page stored without its tags
+   * is found by nothing else. Each failure has a symbol of its own.
+   */
+  const undeleted = new SizedMap<string, symbol>({ maxEntries: UNDELETED_MAX })
   /** The background revalidation in progress per key: at most one starts at a time. */
   const revalidating = new Map<string, RenderTicket>()
 
@@ -457,14 +471,32 @@ export function _createISRHandler(
   }
 
   async function writePage(ticket: RenderTicket, page: CacheEntry): Promise<void> {
+    const { key } = ticket
     try {
-      await store.set(ticket.key, page)
+      await replacing(key, () => store.set(key, page))
       await recordTags(ticket)
     } finally {
       // Purged while the store was writing: take the page out again. The key
       // may hold the page of a later render by now. Deleting that one costs a
       // render and never brings older data back.
-      if (!ticket.current) await store.delete?.(ticket.key)
+      if (!ticket.current) await deletePage(key)
+    }
+  }
+
+  /** Run `operation`, after which the store does not have the old page of `key`, and forget the key. */
+  async function replacing(key: string, operation: () => Promise<void> | void): Promise<void> {
+    const failure = undeleted.get(key)
+    await operation()
+    // A delete that failed in the meantime may be about a page that landed later.
+    if (undeleted.get(key) === failure) undeleted.delete(key)
+  }
+
+  async function deletePage(key: string): Promise<void> {
+    try {
+      await replacing(key, () => store.delete?.(key))
+    } catch (err) {
+      undeleted.set(key, Symbol())
+      throw err
     }
   }
 
@@ -493,29 +525,48 @@ export function _createISRHandler(
   const writesOver = (writing: RenderTicket[]): Promise<unknown> =>
     Promise.all(writing.map((ticket) => (ticket.landed ??= bounded(ticket.write as Promise<void>))))
 
-  /** Purge `keys` and the renders of them in progress. Returns how many were in the store. */
-  async function purge(keys: ReadonlySet<string>): Promise<number> {
+  /**
+   * Purge `keys`, the renders of them in progress, and what an earlier purge
+   * could not delete. Returns the keys of the pages it took out of the store.
+   */
+  async function purge(keys: ReadonlySet<string>): Promise<ReadonlySet<string>> {
+    const left = new Set([...keys, ...undeleted.keys()])
     // Before touching the store: a render that is still running then finds its
     // ticket obsolete whenever it finishes, and a request arriving from here on
     // starts its own render.
-    const writing = overtakeRenders(keys)
-    let dropped = 0
-    for (const key of keys) {
-      // The store's `delete` does not say whether anything existed, so ask
-      // first. A store without `delete` drops nothing: the entry stays until a
-      // revalidation replaces it or the store evicts it.
-      if ((await store.get(key)) === undefined || !store.delete) continue
-      await store.delete(key)
-      dropped++
+    const writing = overtakeRenders(left)
+    const dropped = new Set<string>()
+    try {
+      for (const key of left) {
+        await replacing(key, async () => {
+          // The store's `delete` does not say whether anything existed, so ask
+          // first. A store without `delete` drops nothing: the entry stays until
+          // a revalidation replaces it or the store evicts it.
+          if ((await store.get(key)) === undefined || !store.delete) return
+          await store.delete(key)
+          dropped.add(key)
+        })
+        left.delete(key)
+      }
+    } catch (err) {
+      for (const key of left) undeleted.set(key, Symbol())
+      throw err
     }
     if (writing.length > 0) {
       // Such a write may have landed after the delete. It takes its own page
       // out, but only this delete can tell the caller that the store failed.
       await writesOver(writing)
-      for (const key of new Set(writing.map((ticket) => ticket.key))) await store.delete?.(key)
+      for (const key of new Set(writing.map((ticket) => ticket.key))) await deletePage(key)
     }
 
     return dropped
+  }
+
+  /** Empty the store; what earlier purges could not delete is gone with the rest. */
+  async function clearStore(clear: NonNullable<ISRStore['clear']>): Promise<void> {
+    const failures = [...undeleted]
+    await clear.call(store)
+    for (const [key, failure] of failures) if (undeleted.get(key) === failure) undeleted.delete(key)
   }
 
   // Bounded background-revalidation timeout. Without it, a handler that
@@ -1173,7 +1224,7 @@ export function _createISRHandler(
     // Taken before the first await: a render that starts later has the new data.
     const inProgress = [...renders]
     const stored = new Set(await store.keysByTag(tag))
-    let dropped = await purge(stored)
+    const storedPages = purge(stored)
     // The store learns a page's tags only once the page is stored. A request
     // whose tags cannot be read, or not in time, counts as tagged: that costs a
     // render, the opposite would keep an old page.
@@ -1182,19 +1233,25 @@ export function _createISRHandler(
 
       return Array.isArray(tags) && tags.includes(tag)
     }
-    const tagged = new Set<string>()
-    await Promise.all(
-      inProgress.map(async ({ key, request }) => {
-        if (!stored.has(key) && ((await bounded(hasTag(request))) ?? true)) tagged.add(key)
-      }),
-    )
-    dropped += await purge(tagged)
+    const purgeInProgress = async (): Promise<ReadonlySet<string>> => {
+      const tagged = new Set<string>()
+      await Promise.all(
+        inProgress.map(async ({ key, request }) => {
+          if (!stored.has(key) && ((await bounded(hasTag(request))) ?? true)) tagged.add(key)
+        }),
+      )
 
-    return { dropped }
+      return purge(tagged)
+    }
+    const rendered = purgeInProgress()
+    // Both run to their end, so a store that fails one of them costs only that one.
+    await Promise.allSettled([storedPages, rendered])
+
+    return { dropped: new Set([...(await storedPages), ...(await rendered)]).size }
   }
 
   // `dropped: true` only when the entry existed AND the store could delete it.
-  isrHandler.revalidateNow = async (key: string) => ({ dropped: (await purge(new Set([key]))) > 0 })
+  isrHandler.revalidateNow = async (key: string) => ({ dropped: (await purge(new Set([key]))).has(key) })
 
   isrHandler.revalidateAll = async () => {
     if (!store.clear) {
@@ -1203,12 +1260,12 @@ export function _createISRHandler(
       )
     }
     const writing = overtakeRenders()
-    await store.clear()
+    await clearStore(store.clear)
     if (writing.length > 0) {
       // A write that was already on its way may have landed after the clear, in
       // a store without `delete` for good.
       await writesOver(writing)
-      await store.clear()
+      await clearStore(store.clear)
     }
   }
 

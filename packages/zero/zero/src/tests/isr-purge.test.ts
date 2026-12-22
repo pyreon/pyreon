@@ -375,6 +375,118 @@ describe('a store that fails', () => {
     expect(await visitor).toBe('v0 MISS')
   })
 
+  /** A purge by tag failed to delete `/p`, which was being written and has no tags in the store. */
+  async function undeletedPage() {
+    const { store, entries, landing } = remoteStore()
+    const state = { down: true, deletes: 0 }
+    Object.assign(store, {
+      setTags: () => {},
+      keysByTag: () => [],
+      delete: async (key: string) => {
+        if (state.down) throw new Error('store is down')
+        state.deletes++
+        entries.delete(key)
+      },
+    } satisfies Partial<ISRStore>)
+    const page = site({ store, ...tagged })
+    void page.visit()
+    await settle()
+    await page.finish(0)
+    page.state.version = 1
+    const purging = page.handler.revalidateTag('posts')
+    landing.shift()?.()
+    await expect(purging).rejects.toThrow('store is down')
+    expect(entries.get('/p')?.html).toBe('v0')
+    state.down = false
+
+    return { page, entries, landing, state }
+  }
+
+  it.each(Object.entries(PURGES))('a page a purge could not delete is gone after the next one: %s', async (_name, purge) => {
+    const { page, entries } = await undeletedPage()
+    await purge(page.handler)
+    expect([...entries.keys()]).toEqual([])
+    void page.visit()
+    await settle()
+    expect(page.renders).toHaveLength(2)
+  })
+
+  it('the next purge counts it, whatever its own key is, and the one after that does not try again', async () => {
+    const byTag = await undeletedPage()
+    expect(await byTag.page.handler.revalidateTag('posts')).toEqual({ dropped: 1 })
+    expect(await byTag.page.handler.revalidateTag('posts')).toEqual({ dropped: 0 })
+
+    const { page, entries, state } = await undeletedPage()
+    expect(await page.handler.revalidateNow('/other')).toEqual({ dropped: false })
+    expect([...entries.keys()]).toEqual([])
+    entries.set('/p', { html: 'written by another instance', headers: {}, timestamp: Date.now() })
+    await page.handler.revalidateNow('/other')
+    expect(state.deletes).toBe(1)
+    expect([...entries.keys()]).toEqual(['/p'])
+  })
+
+  it('a purge that fails again keeps it', async () => {
+    const { page, entries, state } = await undeletedPage()
+    state.down = true
+    await expect(page.handler.revalidateNow('/other')).rejects.toThrow('store is down')
+    state.down = false
+    await page.handler.revalidateNow('/other')
+    expect([...entries.keys()]).toEqual([])
+  })
+
+  it('a later render that replaces it is not purged', async () => {
+    const { page, landing } = await undeletedPage()
+    const now = Date.now()
+    vi.spyOn(Date, 'now').mockReturnValue(now + 61_000)
+    expect(await page.visit()).toBe('v0 STALE')
+    await page.finish(1)
+    landing.shift()?.()
+    await settle()
+    await page.handler.revalidateNow('/other')
+    expect(await page.visit()).toBe('v1 HIT')
+  })
+
+  it('a failed purge by tag still covers the renders in progress', async () => {
+    const entries = new Map<string, ISRCacheEntry>([['/old', { html: 'v0', headers: {}, timestamp: Date.now() }]])
+    const store: ISRStore = {
+      get: (key) => entries.get(key),
+      set: (key, entry) => void entries.set(key, entry),
+      delete: async () => {
+        throw new Error('store is down')
+      },
+      setTags: () => {},
+      keysByTag: () => ['/old'],
+    }
+    const page = site({ store, ...tagged })
+    void page.visit()
+    await settle()
+    await expect(page.handler.revalidateTag('posts')).rejects.toThrow('store is down')
+    await page.finish(0)
+    expect([...entries.keys()]).toEqual(['/old'])
+  })
+
+  it('remembers 10,000 pages, and forgets the oldest first', async () => {
+    const keys = Array.from({ length: 10_001 }, (_, index) => `/${index}`)
+    const tried: string[] = []
+    const state = { down: true }
+    const page = site({
+      store: {
+        get: () => ({ html: 'v0', headers: {}, timestamp: 0 }),
+        set: () => {},
+        delete: async (key) => {
+          if (state.down) throw new Error('store is down')
+          tried.push(key)
+        },
+        setTags: () => {},
+        keysByTag: () => keys,
+      },
+    })
+    await expect(page.handler.revalidateTag('posts')).rejects.toThrow('store is down')
+    state.down = false
+    await page.handler.revalidateNow('/other')
+    expect(tried).toEqual(['/other', ...keys.slice(1)])
+  })
+
   it('a page it cannot save is served, to every visitor who waited for it, and the failure is logged', async () => {
     const store = {
       ...createMemoryStore(),
