@@ -271,7 +271,10 @@ export type NavigationGuardResult = boolean | string | undefined
 
 /**
  * A route guard (`beforeEnter`, `beforeEach`). Returns `true` / `undefined`
- * to allow, `false` to cancel, or a path to redirect.
+ * to allow, `false` to cancel, or a path to redirect. Any other value (`null`,
+ * an object) cancels and is reported through `onError`, with a warning in
+ * development. A leave guard (`beforeLeave`, `onBeforeRouteLeave`) decides
+ * nothing about access: there any other value allows, with the warning.
  *
  * It runs on the SERVER too: for a deep link's render and for the data
  * request of every client navigation to a route with a `serverLoader`. Its
@@ -352,6 +355,7 @@ export interface RouteMiddlewareContext {
  * - Return nothing/undefined to continue
  * - Return `false` to cancel navigation
  * - Return a string to redirect
+ * - Any other value cancels and is reported through `onError` (`true` continues)
  */
 export type RouteMiddleware = (
   ctx: RouteMiddlewareContext,
@@ -471,7 +475,7 @@ export interface RouteRecord<TPath extends string = string> {
   redirect?: string | ((to: ResolvedRoute) => string)
   /** Guard(s) run only for this route, before global beforeEach guards */
   beforeEnter?: NavigationGuard | NavigationGuard[]
-  /** Guard(s) run before leaving this route. Return false to cancel. */
+  /** Guard(s) run before leaving this route. Return false to cancel, a path to redirect. */
   beforeLeave?: NavigationGuard | NavigationGuard[]
   /**
    * Alternative path(s) for this route. Alias paths render the same component
@@ -712,6 +716,9 @@ export interface RouterOptions {
    * Called when a route loader throws. If not provided, errors are logged
    * and the navigation continues with `undefined` data for the failed loader.
    * Return `false` to cancel the navigation.
+   *
+   * Also called when a guard or route middleware throws or returns a value
+   * that is not an answer; that navigation is cancelled either way.
    */
   onError?: (err: unknown, route: ResolvedRoute) => undefined | false
   /**

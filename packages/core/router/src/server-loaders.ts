@@ -228,7 +228,7 @@ export async function runServerLoaders(
 }
 
 /**
- * Dev: a guard returned `false` on a data request. The usual cause is a guard
+ * Dev: a guard cancelled a data request. The usual cause is a guard
  * that denies on the server (`!isServer && …`), which makes the route's
  * server loader unreachable by client navigation. Once per route.
  */
@@ -242,7 +242,7 @@ async function warnDataDenial(r: RouterInstance, leaf: RouteRecord | undefined, 
     // or a newline in it must not shape the log line).
     // oxlint-disable-next-line no-console
     console.warn(
-      '[Pyreon Router] %s returned false for "%s" on a data request (/_pyreon/data): the server answered 403 and the route\'s server loader did not run. A guard runs on the server for data requests too, so a guard that cannot decide there must PASS on the server (`isServer || …`) and leave the access check to the server loader or route middleware, which receive the request. See https://pyreon.dev/docs/router#the-initial-navigation',
+      '[Pyreon Router] %s cancelled "%s" on a data request (/_pyreon/data): the server answered 403 and the route\'s server loader did not run. A guard runs on the server for data requests too, so a guard that cannot decide there must PASS on the server (`isServer || …`) and leave the access check to the server loader or route middleware, which receive the request. See https://pyreon.dev/docs/router#the-initial-navigation',
       by,
       // C0, DEL, C1 and the Unicode line/paragraph separators. The router has
       // its own copy of @pyreon/server's `_logSafe`: it cannot depend on it.
