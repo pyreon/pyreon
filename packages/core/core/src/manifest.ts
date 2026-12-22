@@ -566,7 +566,7 @@ const LocaleSwitch = () => {
 }`,
       mistakes: [
         'Calling `useLocaleSource()` in an event handler — it reads context; capture it in the component setup and call its accessors later',
-        'Reading `navigator.language` for a value the server also renders — the server cannot see it, so hydration mismatches; read the provided source (`@pyreon/ambient`'s `locale()` falls back to the page's `<html lang>`)',
+        "Reading `navigator.language` for a value the server also renders — the server cannot see it, so hydration mismatches; read the provided source (`@pyreon/ambient`'s `locale()` falls back to the page's `<html lang>`)",
       ],
       seeAlso: ['useColorMode', 'provide'],
     },
