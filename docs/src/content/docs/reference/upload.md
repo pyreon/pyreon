@@ -82,7 +82,7 @@ uploader.status()   // => 'idle'
 | [`fingerprint`](#fingerprint-function-experimental) | function | What identifies a file across page loads: name, size, type and last-modified time. |
 | [`FileDrop`](#filedrop-function-experimental) | function | A headless drop zone: a `role="button"` element (focusable, `aria-label`, `aria-busy`, `aria-disabled`, out of the tab… |
 | [`FilePicker`](#filepicker-function-experimental) | function | A headless picker button: a native `<button type="button">` (so Enter and Space work as on any button) that opens the… |
-| [`bindFileField`](#bindfilefield-function-experimental) | function | Make an uploader's files the value of an `@pyreon/form` field (`form.fields.avatar`): the value is the list of accepted… |
+| [`bindFileField`](#bindfilefield-function-experimental) | function | Make an uploader's files the value of an `@pyreon/form` field (`bindFileField(uploader, form, 'avatar')`): the value is… |
 | [`fileValidator`](#filevalidator-function-experimental) | function | A validator for `useForm({ validators: { avatar: fileValidator({ required: "Choose a photo", rules }) } })`: the… |
 | [`uploadMutation`](#uploadmutation-function-experimental) | function | An upload as an `@pyreon/query` mutation: `useMutation(uploadMutation(uploader))`. |
 | [`UploadFile`](#uploadfile-type-experimental) | type | One item of a queue: plain data and functions that read signals. |
@@ -763,10 +763,10 @@ typeof FilePicker   // => 'function'
 ### `bindFileField` `function` — **experimental**
 
 ```ts
-(uploader, field, options?) => () => void
+(uploader, form, name, options?) => () => void
 ```
 
-Make an uploader's files the value of an `@pyreon/form` field (`form.fields.avatar`): the value is the list of accepted `File`s; adding touches the field; the reason a file was rejected is the field's error; and resetting the form (the value goes back to empty) clears the queue. Structural: neither package imports the other. From `@pyreon/upload/form`.
+Make an uploader's files the value of an `@pyreon/form` field (`bindFileField(uploader, form, 'avatar')`): the value is the list of accepted `File`s; adding touches the field; the reason a file was rejected is the field's error; and resetting the form (the value goes back to empty) clears the queue. Structural: neither package imports the other. From `@pyreon/upload/form`.
 
 **Example**
 

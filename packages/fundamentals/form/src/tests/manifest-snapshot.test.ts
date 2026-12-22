@@ -100,6 +100,13 @@ describe('gen-docs — form snapshot', () => {
       //    failed submit. Does NOT touch touched state, so the error shows
       //    regardless of blur status.
       form.setErrors({ email: 'Already registered' })
+      // Or route FieldIssues (from validation, validate, http, a zero action) by path:
+      form.setIssues([{ path: 'email', message: 'Already registered', code: 'taken' }])
+      // onSubmit may also return or throw any issue carrier — it is routed the same way.
+
+      // 8b. Passwords and secrets — typed marker, never value-rendered on the server.
+      <input {...form.register('password', { type: 'password' })} />
+      <input {...form.register('apiKey', { sensitive: true })} />
 
       // 9. Raw Standard Schema — pass zod/valibot/arktype straight to \`schema\`,
       //    no zodSchema() adapter and no \`as never\` cast.
@@ -129,17 +136,19 @@ describe('gen-docs — form snapshot', () => {
 
       > **validateOn default is \`blur\`, not \`change\`**: Fields validate on blur by default so users aren't scolded mid-keystroke. Use \`validateOn: "change"\` for instant feedback (often paired with \`debounceMs: 300\` to avoid thrashing async validators), or \`validateOn: "submit"\` for zero-feedback-until-submit forms. \`showError\` (from \`useField\`) gates on \`touched\`, so even with \`validateOn: "change"\` errors won't appear until the user has blurred at least once — this is intentional.
       >
-      > **Field signals are independent**: Every \`FieldState<T>\` field (\`value\`, \`error\`, \`touched\`, \`dirty\`) is its own \`Signal<T>\` — reading \`field.value()\` does not subscribe to \`field.error()\`. Pair with \`useField\` so \`hasError\` / \`showError\` are computed once per field instead of recomputed at every call site.
+      > **Field signals are independent**: Every \`FieldState<T>\` field (\`value\`, \`error\`, \`touched\`, \`dirty\`) is independently reactive (\`error\` is a read-only \`Computed\`) — reading \`field.value()\` does not subscribe to \`field.error()\`. Pair with \`useField\` so \`hasError\` / \`showError\` are computed once per field instead of recomputed at every call site.
       >
       > **Stable keys in \`useFieldArray\`**: \`FieldArrayItem<T>.key\` is a monotonically increasing number assigned at insert time — NOT the array index. Use \`<For each={items()} by={(item) => item.key}>\` so move / insert / remove preserve component identity and input focus. Index-based keys defeat the stable-key design and cause children to remount on every reorder.
       >
       > **Async validators + stale results**: Async validators are version-tracked: if the user types faster than the validator resolves, the stale result is discarded when it finally returns. Combine with \`debounceMs\` to also cut down the number of in-flight requests. The \`isValidating\` signal is true while any field has a pending async validation — use it to gate the submit button.
       >
-      > **Server errors via \`setFieldError\` / \`setErrors\`**: After a failed submit, attach server-side errors with \`form.setFieldError(name, msg)\` or \`form.setErrors({ email: "Taken" })\`. These do NOT touch \`touched\` state, so errors display immediately regardless of blur status. \`clearErrors()\` wipes them on the next keystroke if \`validateOn: "change"\` is set, or on next submit otherwise.
+      > **Server errors via \`setIssues\` / \`setFieldError\` / \`setErrors\`**: \`FieldState.error\` is read-only (a \`Computed\`, no \`.set\`): the form owns what a field's error is. After a failed submit, route \`FieldIssue\`s with \`form.setIssues(issues)\` — or simply return/throw the server's issue carrier from \`onSubmit\` — or attach one message with \`form.setFieldError(name, msg)\` / \`form.setErrors({ email: "Taken" })\`. These do NOT touch \`touched\` state, so errors display immediately regardless of blur status. \`clearErrors()\` wipes them on the next keystroke if \`validateOn: "change"\` is set, or on next submit otherwise.
       >
       > **Raw Standard Schema — no adapter, no cast**: \`schema\` accepts a raw Standard Schema (zod ≥ 3.24 / valibot ≥ 1 / arktype ≥ 2 / \`@pyreon/validate\`'s \`s\`) DIRECTLY — pass \`z.object({...})\` with no \`zodSchema()\` wrapper and no \`as never\` cast. It also still accepts a plain \`SchemaValidateFn\` and a \`@pyreon/validation\` typed adapter (reach for the adapter when you want the schema's field names checked against \`TValues\` at compile time). The \`~standard\` contract + bridge live in \`@pyreon/validation\`; form re-exports \`FieldError\` / \`ValidateFn\` / \`SchemaValidateFn\`, so \`import { FieldError } from "@pyreon/form"\` works without importing \`@pyreon/validation\`.
       >
       > **Dot-path leaf fields + nested schema-error routing**: A field key containing a dot (\`"address.city"\`) declares a FIRST-CLASS leaf field, addressable exactly like a top-level one — \`register("address.city")\`, \`useField("address.city")\`, \`setFieldValue\`, \`validators: { "address.city": … }\`, and a schema/validator error keyed \`"address.city"\` route to it. The value model is FLAT: \`values()\` / \`getValues()\` / \`onSubmit\` return the flat keys (\`{ "address.city": … }\`) so field-name types stay honest; convert to a nested API payload with \`nestValues(form.values())\` and back with \`flattenValues(serverData)\`. Two error-routing modes: (1) per-field validators or a FLAT-keyed schema (\`s.object({ "address.city": … })\`) route to the exact LEAF field; (2) a NESTED schema whose value is a single OBJECT field (\`{ address: { city } }\` → field \`address\`) routes its dot-path error to that ANCESTOR object field. A schema-error key matching NO field (a shape mismatch, or the path-less \`""\` whole-form key) marks the form invalid, sets \`submitError\`, and dev-warns — never silently dropped. Declaring BOTH an object field \`address\` AND a leaf \`address.city\` dev-warns (the error would show on both). Field-level errors win over schema errors on the same field.
+      >
+      > **Mark passwords and secrets on \`register()\`**: \`register(field, { type: "password" })\` or \`register(field, { sensitive: true })\` returns a bag whose \`value\` is omitted on the server, so a server render (including a no-JS re-render after a failed post) never writes the secret into HTML. The marker is typed, not a string convention. In dev, a non-sensitive text binding attached to an \`<input type="password">\` warns once per field.
       >
       > **File inputs are value-less**: \`register(field, { type: "file" })\` returns a bag WITHOUT \`value\` or \`checked\` — a file input can't be value-controlled (\`<input type="file" value=…>\` is rejected). Its \`onInput\` writes the input's \`FileList\` (\`target.files\`) to the field, so \`field.value()\` is \`FileList | null\` — read \`files?.[0]\` for a single file, or iterate for a \`multiple\` input. The value flows into \`values()\` / \`onSubmit\` like any field.
       >
