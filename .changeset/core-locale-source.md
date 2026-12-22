@@ -1,6 +1,7 @@
 ---
 '@pyreon/core': minor
 '@pyreon/ambient': minor
+'@pyreon/calendar': patch
 ---
 
 One locale source for every package: `provideLocaleSource`, `useLocaleSource` and `documentLocale` in `@pyreon/core`.
@@ -10,6 +11,8 @@ The active locale used to be modelled separately by zero's routing, `@pyreon/i18
 - `provideLocaleSource(source)` merges over the nearest outer source. `timeZone` is inherited; `dir`, `switchTo` and `translate` are inherited only when `locale` is, because they describe the outer locale.
 - `documentLocale()` returns the page's `<html lang>` as a canonical BCP 47 tag, or `undefined` on a server, when the attribute is absent, or when it is not a valid tag.
 - `@pyreon/ambient` reads the source first and provides it: `provideLocale(tag)` and `provideTimeZone(zone)` are now providers of the core source, so `locale()` and `timeZone()` (and through them format, time and calendar) follow whichever package provides it. Its own contexts are gone; no public type changed.
+
+`@pyreon/calendar` captures the locale source when a calendar is created, so its range, week start and title follow the source even when read from an event handler, outside any component scope.
 
 Behaviour change: with no provided source and no `setLocale`, ambient's `locale()` on the client now reads the page's `<html lang>` before `navigator.language`. An app whose `index.html` declares `lang="en"` (every create-zero scaffold does) now formats with `en` on the client where it used to format with the browser's language. That matches what the server rendered, so an unprovided client root (an island) no longer hydrates a different locale. To keep the old behaviour, remove `lang` from `<html>` or call `setLocale(navigator.language)` at startup.
 
