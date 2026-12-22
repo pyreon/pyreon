@@ -27,10 +27,12 @@ const REFUSALS = Symbol.for('pyreon.server.refusedAnswers')
 
 const TO_REDIRECT = "To redirect, return Response.redirect(new URL('/login', ctx.url), 302). "
 const TO_REFUSE = "To refuse the request, return new Response('Forbidden', { status: 403 }). "
+
 const TO_CONTINUE =
   'Return a Response to answer the request, and nothing to continue: ' +
   'write `(ctx) => { if (isAdminPath(ctx)) return new Response(…) }` for `(ctx) => isAdminPath(ctx) && new Response(…)`, ' +
   'and `(ctx) => { ctx.locals.lang = … }` for `(ctx) => (ctx.locals.lang = …)`. '
+
 const SEE = 'See https://pyreon.dev/docs/server#what-a-middleware-returns'
 
 /**

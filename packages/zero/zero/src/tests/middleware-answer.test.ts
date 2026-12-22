@@ -23,6 +23,7 @@ const returning = (value: unknown, name = 'gate'): Middleware =>
   Object.defineProperty((async () => value) as unknown as Middleware, 'name', { value: name })
 
 let renders = 0
+
 const routes: RouteRecord[] = [
   {
     path: '/orders',
@@ -30,12 +31,14 @@ const routes: RouteRecord[] = [
     serverLoader: async () => ({ total: 'the data' }),
   },
 ]
+
 const api = vi.fn(() => new Response('the api'))
 const apiRoutes: ApiRouteEntry[] = [{ pattern: '/api/orders', module: { GET: api } }]
 const action = vi.fn(async () => 'the action')
 
 const error = vi.spyOn(console, 'error')
 const warn = vi.spyOn(console, 'warn')
+
 beforeEach(() => {
   _resetMiddlewareAnswerLog()
   renders = 0
@@ -45,6 +48,7 @@ beforeEach(() => {
   warn.mockReset().mockImplementation(() => {})
   _defineActionWithId('action_orders', action)
 })
+
 afterEach(() => {
   _resetActions()
 })
@@ -57,15 +61,18 @@ const paths: [what: string, url: string, init?: RequestInit][] = [
   ['an action', '/_zero/actions/action_orders', { method: 'POST', body: 'null', headers: { 'content-type': 'application/json' } }],
   ['a page form post', '/orders?_action=action_orders', { method: 'POST', body: new URLSearchParams() }],
 ]
+
 /** Refused: what a package such as undici exports has the standard's tag. */
 const packageResponse = { [Symbol.toStringTag]: 'Response', status: 401 }
 const wrong: [type: string, value: unknown][] = [['a Response that is not the global one', packageResponse]]
+
 /** Continues, with one line in the log per middleware. */
 const noAnswer: [type: string, value: unknown][] = [
   ['false', false],
   ['a string', '/login?private-value'],
   ['an object with a `redirect`', { redirect: '/private-value' }],
 ]
+
 const send = (options: Partial<CreateServerOptions>, url: string, init?: RequestInit): Promise<Response> =>
   createServer({ routes, apiRoutes, ...options })(new Request(`http://a.test${url}`, init))
 

@@ -17,29 +17,36 @@ import { oncePerRequest } from '../once-per-request'
 import { prerender } from '../ssg'
 
 const App = () => h('p', null, 'the page')
+
 /** What undici and node-fetch export: a class of its own, with the standard's tag. */
 class PackageResponse {
   readonly body: string
+
   constructor(body: string) {
     this.body = body
   }
+
   get [Symbol.toStringTag](): string {
     return 'Response'
   }
 }
+
 /** A middleware as untyped code writes it. */
 const returning = (value: unknown, name = 'gate'): Middleware =>
   Object.defineProperty((async () => value) as unknown as Middleware, 'name', { value: name })
+
 const get = (middleware: Middleware[], mode: 'string' | 'stream' = 'string'): Promise<Response> =>
   createHandler({ App, routes: [{ path: '/orders', component: App }], middleware, mode })(new Request('http://a.test/orders?id=visitor-query'))
 
 const error = vi.spyOn(console, 'error')
 const warn = vi.spyOn(console, 'warn')
+
 beforeEach(() => {
   _resetMiddlewareAnswerLog()
   error.mockReset().mockImplementation(() => {})
   warn.mockReset().mockImplementation(() => {})
 })
+
 afterEach(() => {
   vi.unstubAllEnvs()
 })
