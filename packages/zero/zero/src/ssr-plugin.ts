@@ -566,23 +566,7 @@ export function sharedCacheMiddlewareRisk(config: ZeroConfig, entrySource: strin
   const sharing = config.isr?.sharedCache !== undefined || (code !== undefined && /\bsharedCache\b/.test(code))
   if (!sharing) return false
   if (listMiddleware(config.middleware).some((mw) => !isHeaderOnlyMiddleware(mw))) return true
-
-  return code !== undefined && listsOther(code, /^(?:securityHeaders|varyEncoding)\(\s*\)$/)
-}
-
-/**
- * Whether the server entry has app-wide middleware that may decide about a
- * request: anything but zero's own factories that only add headers, log or
- * compress. Read like `sharedCacheMiddlewareRisk`, erring towards `true`.
- */
-export const entryMiddlewareDecides = (entrySource: string): boolean =>
-  listsOther(
-    stripComments(entrySource),
-    /^(?:securityHeaders|varyEncoding|loggerMiddleware|corsMiddleware|compressionMiddleware)\(\s*\)$/,
-  )
-
-/** Whether a `middleware` option in `code` (without comments) has an entry that is not one of `known`. */
-function listsOther(code: string, known: RegExp): boolean {
+  if (code === undefined) return false
   // EVERY `middleware: [...]` list (a commented-out one is gone with the comments).
   const lists = [...code.matchAll(/\bmiddleware\s*:\s*\[([^\]]*)\]/g)]
   if (lists.length === 0) return /\bmiddleware\s*[:,}]/.test(code)
@@ -592,7 +576,7 @@ function listsOther(code: string, known: RegExp): boolean {
       .split(',')
       .map((entry) => entry.trim())
       .filter((entry) => entry !== '')
-      .some((entry) => !known.test(entry)),
+      .some((entry) => !/^(?:securityHeaders|varyEncoding)\(\s*\)$/.test(entry)),
   )
 }
 

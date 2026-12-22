@@ -177,12 +177,18 @@ describe("mode: 'auto' infers from the page and every layout above it", () => {
 })
 
 describe('build warning: written pages that middleware or a guard covers', () => {
-  /** The warning for a build that wrote these paths. */
-  const warningFor = async (rendered: string[], config: ZeroConfig = { mode: 'ssr' }, shells: string[] = []): Promise<string> => {
+  /** What a build prints that wrote these paths. */
+  const warningsFor = async (rendered: string[], config: ZeroConfig = { mode: 'ssr' }, shells: string[] = []): Promise<string[]> => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     await warnStaticGates(join(dir, '../..'), config, { rendered, shells })
     const calls = warn.mock.calls.map(String)
     warn.mockRestore()
+
+    return calls
+  }
+  /** The one warning of such a build, or ''. */
+  const warningFor = async (...args: Parameters<typeof warningsFor>): Promise<string> => {
+    const calls = await warningsFor(...args)
     expect(calls.length).toBeLessThanOrEqual(1)
 
     return calls.join('\n')
@@ -207,7 +213,7 @@ describe('build warning: written pages that middleware or a guard covers', () =>
       '/own/a, /own/b (own/[id].tsx): middleware in own/[id].tsx, own/_layout.tsx; guard in own/_layout.tsx',
       '/staff (staff/index.tsx): guard in staff/_layout.tsx',
     ])
-    expect(text).toContain('Middleware does not run for a prerendered page')
+    expect(text).toContain('Middleware does not run when a prerendered page is served as a file.')
     expect(text).toContain('A guard ran once, during the build')
     expect(text).toContain("export const renderMode = 'ssr'")
   })
@@ -246,18 +252,64 @@ describe('build warning: written pages that middleware or a guard covers', () =>
     expect(text).not.toContain('export const renderMode')
   })
 
+  const FROM_ZERO = `import { cacheMiddleware, securityHeaders, varyEncoding } from '@pyreon/zero/cache'
+import { compressionMiddleware } from '@pyreon/zero/compression'
+import { corsMiddleware } from '@pyreon/zero/cors'
+import { cspMiddleware } from '@pyreon/zero/csp'
+import { loggerMiddleware as log } from '@pyreon/zero/logger'
+import { rateLimitMiddleware } from '@pyreon/zero/rate-limit'
+import { createServer } from '@pyreon/zero/server'
+`
+  const entry = (options: string) => `${FROM_ZERO}export default createServer({ routes, ${options} })\n`
+
   it('app-wide middleware of the server entry covers every written page', async () => {
-    const entry = (middleware: string) => `const routes = []\nexport default createServer({ routes, ${middleware} })\n`
     routes({ 'index.tsx': PAGE, '../entry-server.ts': entry('middleware: [securityHeaders(), gate]') })
     const paths = ['/', ...Array.from({ length: 11 }, (_, index) => `/p${index}`)]
     expect(lines(await warningFor(paths))).toEqual([
       'every prerendered page (/, /p0, /p1, /p2, /p3, /p4, /p5, /p6, /p7, /p8 and 2 more): middleware in src/entry-server.ts',
     ])
 
-    for (const middleware of ['', 'middleware: [securityHeaders(), varyEncoding(), loggerMiddleware()]', '/* middleware: [gate] */']) {
-      routes({ '../entry-server.ts': entry(middleware) })
-      expect(await warningFor(paths), middleware).toBe('')
+    // zero's own middleware lets every request through, whatever its options and its local name.
+    for (const options of [
+      '',
+      'middleware: []',
+      'middleware: [securityHeaders(), varyEncoding(), log()]',
+      "middleware: [securityHeaders(), log({ level: 'info' }), corsMiddleware({ origin: 'https://a.test' }), compressionMiddleware({ threshold: 1 })]",
+      "middleware: [cacheMiddleware({ rules: [{ match: '/a', maxAge: 60 }] })]",
+      'config: { middleware: [log({})] }',
+      '/* middleware: [gate] */',
+      // The build does not follow an object from elsewhere.
+      '...shared',
+    ]) {
+      routes({ '../entry-server.ts': entry(options) })
+      expect(await warningFor(paths), options).toBe('')
     }
+    for (const options of ['middleware: list', 'middleware: [...list]', 'middleware: [on && gate]', 'middleware: [log({}), gate()]', 'middleware: [rateLimitMiddleware()]', 'config: { middleware: [gate] }']) {
+      routes({ '../entry-server.ts': entry(options) })
+      expect(await warningFor(['/']), options).toContain('every prerendered page (/): middleware in src/entry-server.ts')
+    }
+  })
+
+  it('reads the entry the build uses, and a function by its import', async () => {
+    routes({ 'index.tsx': PAGE, '../entry-server.tsx': `${entry('middleware: [gate], notFoundComponent: Page')}const Page = () => <p />\n` })
+    expect(await warningFor(['/'])).toContain('middleware in src/entry-server.tsx')
+    // `render()` only: zero generates the server.
+    routes({ '../entry-server.tsx': 'export const render = (middleware) => [middleware]\n' })
+    expect(await warningFor(['/'])).toBe('')
+    // The app's own function of that name.
+    routes({ '../entry-server.ts': "import { createServer } from '@pyreon/zero/server'\nimport { log } from './log'\nexport default createServer({ middleware: [log()] })\n" })
+    expect(await warningFor(['/'])).toContain('middleware in src/entry-server.ts')
+  })
+
+  it('a content security policy gets a line of its own, once, and only for written pages', async () => {
+    const csp = /^\[Pyreon\] `cspMiddleware` in src\/entry-server\.ts does not run when a prerendered page is served as a file.*Set the header at your host or CDN\.$/
+    const policy = "cspMiddleware({ directives: { defaultSrc: [\"'self'\"] } })"
+    routes({ 'index.tsx': PAGE, 'open.tsx': PAGE, '../entry-server.ts': entry(`middleware: [securityHeaders(), ${policy}]`) })
+    expect(await warningsFor(['/', '/open'])).toEqual([expect.stringMatching(csp)])
+    expect(await warningsFor([])).toEqual([])
+
+    routes({ '../entry-server.ts': entry(`middleware: [gate], config: { middleware: [${policy}] }`) })
+    expect(await warningsFor(['/'])).toEqual([expect.stringContaining('middleware in src/entry-server.ts'), expect.stringMatching(csp)])
   })
 
   it('is silent without a gate, without a written page, and without a routes directory', async () => {

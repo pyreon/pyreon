@@ -84,6 +84,13 @@ const KIND_OF_FACTORY: ReadonlyMap<string, 'harmless' | 'headers'> = new Map([
   ['compressionMiddleware', 'harmless'],
 ])
 
+/**
+ * zero's factories whose middleware lets every request through. Not the same
+ * question as `KIND_OF_FACTORY`: an app without its CSP is less protected, but
+ * a page that is served as a file was not meant to be refused by one.
+ */
+const PASSES_ON: ReadonlySet<string> = new Set([...KIND_OF_FACTORY.keys(), 'cspMiddleware', 'cacheMiddleware'])
+
 /** The names a module imports from zero, by local name. Another function of the same name says nothing. */
 type ZeroImports = ReadonlyMap<string, string>
 
@@ -138,13 +145,19 @@ function literal(node: unknown): { props: Map<string, AstNode>; open: boolean } 
   return { props, open }
 }
 
+/**
+ * The function of zero that each element of a list calls, whatever its
+ * arguments; `undefined` for any other element, and for a value that is not
+ * spelled out as a list.
+ */
+const calledIn = (list: AstNode, imports: ZeroImports): (string | undefined)[] =>
+  list.type === 'ArrayExpression' ? (list.elements as (AstNode | null)[]).map((element) => calledFromZero(element, imports)) : [undefined]
+
 /** Anything but a call of one of those factories may decide about a request. */
 function kindOf(node: AstNode | undefined, open: boolean, imports: ZeroImports): MiddlewareKind {
   if (!node) return open ? 'unknown' : 'none'
-  if (node.type !== 'ArrayExpression') return 'decides'
-  const elements = node.elements as (AstNode | null)[]
 
-  return strongest(elements.map((element) => KIND_OF_FACTORY.get(calledFromZero(element, imports) ?? '') ?? 'decides'))
+  return strongest(calledIn(node, imports).map((name) => KIND_OF_FACTORY.get(name ?? '') ?? 'decides'))
 }
 
 /** Whether what is in the list depends on something its source does not say. */
@@ -169,16 +182,27 @@ function cacheOptionsIn(config: ReturnType<typeof literal>): readonly string[] |
   return config.open ? 'unknown' : []
 }
 
-/** `file` names the language: `.ts`, `.tsx` or `.js`. */
-export function readEntrySource(source: string, file = DEFAULT_ENTRY): EntryCode {
+/**
+ * The options of the module's one `createServer(…)`, and those of `config` in
+ * them. `undefined`: the module does not spell them out. `file` names the
+ * language: `.ts`, `.tsx` or `.js`.
+ */
+function readServerOptions(source: string, file: string) {
   const { program, errors } = parseSync(file, source, { sourceType: 'module' })
   const imports = importsFromZero(program.body as unknown as AstNode[])
   const [server, second] = errors.length > 0 ? [] : serverCalls(program.body, imports)
   const options = server && !second ? literal((server.arguments as AstNode[])[0]) : undefined
-  if (!options) return { middleware: 'unknown', configMiddleware: 'unknown', isr: 'unknown' }
-
+  if (!options) return undefined
   const configNode = options.props.get('config')
   const config = configNode ? literal(configNode) : { props: new Map<string, AstNode>(), open: options.open }
+
+  return { options, config, imports }
+}
+
+export function readEntrySource(source: string, file = DEFAULT_ENTRY): EntryCode {
+  const server = readServerOptions(source, file)
+  if (!server) return { middleware: 'unknown', configMiddleware: 'unknown', isr: 'unknown' }
+  const { options, config, imports } = server
   const middleware = options.props.get('middleware')
 
   return {
@@ -187,6 +211,22 @@ export function readEntrySource(source: string, file = DEFAULT_ENTRY): EntryCode
     isr: cacheOptionsIn(config),
     ...(isConditional(middleware) ? { conditional: true } : {}),
   }
+}
+
+/** What the app-wide middleware of a server entry does for a request, as far as its source spells it out. */
+export interface EntryMiddleware {
+  /** Something in it may refuse or redirect a request: anything but zero's own middleware that lets every request through. */
+  mayRefuse: boolean
+  /** `cspMiddleware()` is in it. */
+  setsCsp: boolean
+}
+
+export function readEntryMiddleware(source: string, file: string): EntryMiddleware {
+  const server = readServerOptions(source, file)
+  const lists = [server?.options.props.get('middleware'), server?.config?.props.get('middleware')]
+  const called = lists.flatMap((list) => (server && list ? calledIn(list, server.imports) : []))
+
+  return { mayRefuse: called.some((name) => !PASSES_ON.has(name ?? '')), setsCsp: called.includes('cspMiddleware') }
 }
 
 /** What the build found out about the functions in `zero({ … })`. */

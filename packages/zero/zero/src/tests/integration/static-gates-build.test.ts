@@ -8,6 +8,7 @@ import { dirname, join, resolve } from 'node:path'
 import { build } from 'vite'
 import { afterAll, afterEach, expect, it, vi } from 'vitest'
 import { zeroPlugin, type ZeroUserConfig } from '../../vite-plugin'
+import { startRunner } from '../runner-harness'
 import { testCacheDir } from '../vite-test-cache'
 
 const BUILD_MS = 180_000
@@ -66,6 +67,7 @@ async function buildApp(config: ZeroUserConfig, files: Record<string, string>) {
   const warnings = warn.mock.calls.map(String)
 
   return {
+    root,
     /** The prerendered page, or `undefined`. */
     html: (path: string) =>
       [join(root, 'dist/client'), join(root, 'dist')]
@@ -146,6 +148,46 @@ export default createServer({ routes, routeMiddleware, middleware: [gate] })
   const [team, every] = app.gates.map((line) => line.split(/[ ,():]+/))
   expect(team?.slice(0, 2).sort()).toEqual(['/de/team', '/team'])
   expect(every?.filter((word) => word.startsWith('/')).sort()).toEqual(['/', '/de', '/de/team', '/team'])
+}, BUILD_MS)
+
+it('a prerendered page is a file: the built server sends it without the policy of cspMiddleware, and the build says so', async () => {
+  const app = await buildApp(
+    { mode: 'auto', adapter: 'node' },
+    {
+      'entry-server.ts': `import { securityHeaders } from '@pyreon/zero/cache'
+import { cspMiddleware } from '@pyreon/zero/csp'
+import { createServer } from '@pyreon/zero/server'
+import { routeMiddleware } from 'virtual:zero/route-middleware'
+import { routes } from 'virtual:zero/routes'
+export default createServer({
+  routes,
+  routeMiddleware,
+  middleware: [securityHeaders(), cspMiddleware({ directives: { defaultSrc: ["'self'"] } })],
+})
+`,
+      'routes/index.tsx': page('HOME'),
+      'routes/live.tsx': page('LIVE') + LOADER,
+    },
+  )
+  expect(app.gates).toEqual([])
+  expect(app.warnings.filter((text) => text.includes('`cspMiddleware` in src/entry-server.ts does not run'))).toHaveLength(1)
+
+  const runner = await startRunner('node', [join(app.root, 'dist/index.js')])
+  try {
+    const answers = await Promise.all(
+      ['/', '/live'].map(async (path) => {
+        const res = await fetch(`http://127.0.0.1:${runner.port}${path}`)
+
+        return [res.status, /HOME|LIVE/.exec(await res.text())?.[0], res.headers.get('content-security-policy'), res.headers.get('x-frame-options')]
+      }),
+    )
+    expect(answers).toEqual([
+      [200, 'HOME', null, null],
+      [200, 'LIVE', "default-src 'self'", 'DENY'],
+    ])
+  } finally {
+    await runner.stop()
+  }
 }, BUILD_MS)
 
 it("mode 'ssg' with ssg.paths: only the listed pages", async () => {

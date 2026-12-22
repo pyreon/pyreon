@@ -11,10 +11,10 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { findServerEntry, readEntryMiddleware } from './entry-source'
 import { createLayoutChain, scanRouteFilesWithExports } from './fs-router'
 import { expandRoutesForLocales } from './i18n-routing'
 import { createPageFinder } from './page-paths'
-import { entryMiddlewareDecides } from './ssr-plugin'
 import type { FileRoute, ZeroConfig } from './types'
 
 /** The URL paths a prerender wrote. */
@@ -108,7 +108,7 @@ export function formatStaticGateWarning(gates: readonly StaticGate[], isStaticAp
     '[Pyreon] SSG: the build wrote the pages below as files, the same for every visitor. Code that decides per request does not decide about them:',
     ...gates.map(describeGate),
     ...(app ? [`    • every prerendered page (${listPaths(app.paths)}): middleware in ${app.entry}`] : []),
-    ...(hasMiddleware ? ['  Middleware does not run for a prerendered page: the file is served without it.'] : []),
+    ...(hasMiddleware ? ['  Middleware does not run when a prerendered page is served as a file.'] : []),
     ...(hasGuard
       ? [
           '  A guard ran once, during the build: `false` wrote an empty page, a path wrote a redirect, and `true` wrote the page with its loader data, for everybody.',
@@ -120,8 +120,6 @@ export function formatStaticGateWarning(gates: readonly StaticGate[], isStaticAp
   ].join('\n')
 }
 
-const ENTRY = 'src/entry-server.ts'
-
 /** Print the warning for what this build wrote. */
 export async function warnStaticGates(root: string, config: ZeroConfig, written: WrittenPaths): Promise<void> {
   const paths = [...written.rendered, ...written.shells]
@@ -130,14 +128,21 @@ export async function warnStaticGates(root: string, config: ZeroConfig, written:
   // An app without file routes has no route middleware and no guards.
   const scanned = existsSync(routesDir) ? await scanRouteFilesWithExports(routesDir, config.mode) : []
   const routes = config.i18n ? expandRoutesForLocales(scanned, config.i18n) : scanned
-  const entry = join(root, ENTRY)
-  const decides = existsSync(entry) && entryMiddlewareDecides(readFileSync(entry, 'utf-8'))
+  const entry = findServerEntry(root)
+  const app = entry === undefined ? undefined : readEntryMiddleware(readFileSync(join(root, entry), 'utf-8'), entry)
   const text = formatStaticGateWarning(
     findStaticGates(routes, written),
     // In `mode: 'auto'` a page's own mode decides whether there is a server.
     config.mode === 'ssg' && !config._autoMode,
-    decides ? { entry: ENTRY, paths } : undefined,
+    entry !== undefined && app?.mayRefuse ? { entry, paths } : undefined,
   )
   // oxlint-disable-next-line no-console
   if (text !== undefined) console.warn(text)
+  if (app?.setsCsp) {
+    // oxlint-disable-next-line no-console
+    console.warn(
+      `[Pyreon] \`cspMiddleware\` in ${entry} does not run when a prerendered page is served as a file, so the page goes out without its header. ` +
+        'Set the header at your host or CDN.',
+    )
+  }
 }
