@@ -1819,6 +1819,7 @@
         "@pyreon/validate": "workspace:*",
         "@pyreon/vitest-config": "workspace:*",
         "@tanstack/form-core": "^1.33.6",
+        "@vitest/browser-playwright": "^5.1.0",
         "arktype": "^3.0.4",
         "formik": "^2.4.9",
         "react": "^19.3.1",

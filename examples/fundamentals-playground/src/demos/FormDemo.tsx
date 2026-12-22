@@ -61,7 +61,7 @@ export function FormDemo() {
 
           <div class="field">
             <label>Password</label>
-            <input type="password" placeholder="Min 8 characters" {...registerSensitive(form, 'password')} />
+            <input placeholder="Min 8 characters" {...registerSensitive(form, 'password')} />
             {() => (password.showError() ? <div class="error">{password.error()}</div> : null)}
           </div>
 
