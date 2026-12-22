@@ -172,20 +172,24 @@ interface FieldIssue {
 }
 ```
 
-`FieldIssue` is the ONE issue shape of the stack (named `ValidationIssue` / `SchemaIssue` before 0.60 — `pyreon upgrade` renames it with the `validation-field-issue-names` codemod): `@pyreon/validate` issues flatten to it, `@pyreon/form` consumes it, zero's server actions answer a 422 with it and an `@pyreon/http` 4xx body `{ issues }` carries it. Two helpers build it:
+`FieldIssue` is the ONE issue shape of the stack (named `ValidationIssue` / `SchemaIssue` before 0.60 — `pyreon upgrade` renames it with the `validation-field-issue-names` codemod): `@pyreon/validate` issues convert to it, zero's server actions answer a 422 with it, and an `@pyreon/http` 400 / 422 body `{ issues }` carries it. Its fields are read-only. Two helpers build it:
 
 ```ts
 import { fieldIssuesOf, toFieldIssues } from '@pyreon/validation/issues'
 
-// From Standard Schema issues (zod, valibot, arktype, @pyreon/validate) — the one flattener:
+// From Standard Schema issues your own code produced (zod, valibot, arktype, @pyreon/validate):
 const issues = toFieldIssues(result.issues)
 
-// From a value that CARRIES issues — a thrown @pyreon/validate ValidationError,
-// a zod error, an @pyreon/http ClientError whose 422 body is { issues }:
+// From a CARRIER — zero's ActionFailure (fail(422, { issues })), or an
+// @pyreon/http ClientError for a 400 / 422 whose body is { issues }:
 const fromServer = fieldIssuesOf(err) // FieldIssue[] | undefined
 ```
 
-`fieldIssuesOf` reads only `path` / `message` / `code` / `key` / primitive `params` from each entry, so an untrusted response body carries nothing else in. An HTTP client error is read through its `body`: a numeric 4xx `status` and a `body` with an `issues` array (`@pyreon/http`'s `ClientError`, which carries no code for it); a 5xx carries none. Any other carrier without an `issues` property implements the global `Symbol.for('pyreon.fieldIssues')` method (exported as `FIELD_ISSUES`), as zero's `ActionFailure` does, without importing this package.
+Only a carrier counts: a value implementing the global `Symbol.for('pyreon.fieldIssues')` method (exported as `FIELD_ISSUES`), which a package implements without importing this one. A plain `{ issues }` object is data, and a thrown `@pyreon/validate` `ValidationError` or a zod error is not a carrier: a schema that failed on RESPONSE data must not land on the user's fields. Convert those explicitly with `toFieldIssues(err.issues)`. An `@pyreon/http` `ClientError` carries issues only for a 400 or 422 whose body is `{ issues: [...] }`; a 401, 403, 404, 409 or 5xx never does.
+
+A carrier's list may have crossed the network, so `fieldIssuesOf` checks it as a whole: it reads only `path` / `message` / `code` / `key` / primitive `params`, and accepts at most `MAX_FIELD_ISSUES` (1000) issues, paths of at most `MAX_ISSUE_PATH_DEPTH` (32) segments of `MAX_ISSUE_PATH_SEGMENT` (256) characters, and messages of `MAX_ISSUE_MESSAGE` (2000) characters. One entry out of shape or over a bound rejects the whole list (it is not truncated), and the value is then an ordinary error.
+
+Everything in a `FieldIssue` that a server sends is visible to the client. zero's actions send only the `params` a schema declared itself (`min`, `max`, `length`, `expected`, …), never the submitted value or anything computed from it; a custom `@pyreon/validate` check sends its `params` only when marked `publicParams: true`.
 
 This normalization allows `issuesToRecord` to convert any library's errors into the flat record that `@pyreon/form` expects.
 

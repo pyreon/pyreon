@@ -79,8 +79,8 @@ export function projectFiles(root: string): string[] {
 
 export interface CodemodResult {
   id: string
-  /** Files the codemod changed (or would change, in a dry run). */
-  files: { path: string; next: string }[]
+  /** Files the codemod changed (or would change, in a dry run), with its notes for each. */
+  files: { path: string; next: string; notes: readonly string[] }[]
 }
 
 /** Run `codemods` over the project at `root`. Pure w.r.t. the filesystem: returns new contents. */
@@ -89,14 +89,14 @@ export function runCodemods(root: string, codemods: readonly Codemod[]): Codemod
   const current = new Map<string, string>()
   const results: CodemodResult[] = []
   for (const cm of codemods) {
-    const changed: { path: string; next: string }[] = []
+    const changed: CodemodResult['files'] = []
     for (const path of files) {
       if (!cm.matches(path)) continue
       const source = current.get(path) ?? readFileSync(join(root, path), 'utf-8')
       const next = cm.transform(source, path)
       if (next !== null && next !== source) {
         current.set(path, next)
-        changed.push({ path, next })
+        changed.push({ path, next, notes: cm.notes?.(source, path) ?? [] })
       }
     }
     results.push({ id: cm.id, files: changed })

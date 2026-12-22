@@ -11,7 +11,7 @@
  *
  * const form = useForm({
  *   initialValues: { email: '', password: '' },
- *   issues: fieldIssues(),          // a thrown 422 / ValidationError → the fields
+ *   issues: fieldIssues(),          // a thrown 422 ClientError → the fields
  *   onSubmit: (values) => api.post('/login', { json: values }).json(),
  * })
  * // <p>{() => formError(form)}</p>  — "Wrong email or password"
@@ -19,7 +19,7 @@
 import type { Signal } from '@pyreon/reactivity'
 import { batch, signal } from '@pyreon/reactivity'
 import type { FieldError, FieldIssue } from '@pyreon/validation'
-import { FIELD_ISSUES, fieldIssuesOf } from '@pyreon/validation/issues'
+import { fieldIssuesOf } from '@pyreon/validation/issues'
 import type { FormState } from './types'
 import { matchSchemaErrorForField, orphanSchemaErrorKeys } from './use-form'
 
@@ -97,32 +97,21 @@ export function formError<TValues extends Record<string, unknown>>(form: FormSta
   return current !== undefined && current.submit === form.submitCount() ? current.text : undefined
 }
 
-/** Does `value` implement the field-issue protocol (an explicit carrier)? */
-function isIssueCarrier(value: unknown): boolean {
-  return (
-    (typeof value === 'object' || typeof value === 'function') &&
-    value !== null &&
-    typeof (value as Record<symbol, unknown>)[FIELD_ISSUES] === 'function'
-  )
-}
-
 /**
  * The `issues` option of `useForm`: what `onSubmit` THROWS or RETURNS goes to
- * the fields when it carries field issues, and the submit fails without a
- * `submitError`.
- *
- *  - Thrown: anything `fieldIssuesOf` recognises — a `@pyreon/http`
- *    `ClientError` with a 4xx `{ issues }` body, a `@pyreon/validate`
- *    `ValidationError`, a zod error, a plain `{ issues }`.
- *  - Returned: only a value implementing the field-issue protocol (zero's
- *    `fail(422, …)` result), so a successful result that merely has an
- *    `issues` field (a list of tickets) is never mistaken for a failure.
+ * the fields when it is a field-issue CARRIER (`fieldIssuesOf` reads it), and
+ * the submit fails without a `submitError`: a `@pyreon/http` `ClientError` for a
+ * 400 / 422 `{ issues }` body, zero's `fail(422, …)` result. Nothing else
+ * counts — a plain `{ issues }` object, a zod error or a thrown
+ * `@pyreon/validate` `ValidationError` (which may come from parsing RESPONSE
+ * data) stays a normal result or a `submitError`. A carrier whose list is out
+ * of shape or over a bound is a normal error too.
  */
 export function fieldIssues(
   options?: FieldIssuesOptions,
 ): <TValues extends Record<string, unknown>>(outcome: unknown, thrown: boolean, form: FormState<TValues>) => boolean {
-  return (outcome, thrown, form) => {
-    const issues = thrown || isIssueCarrier(outcome) ? fieldIssuesOf(outcome) : undefined
+  return (outcome, _thrown, form) => {
+    const issues = fieldIssuesOf(outcome)
     if (issues === undefined) return false
     setIssues(form, issues, options)
 

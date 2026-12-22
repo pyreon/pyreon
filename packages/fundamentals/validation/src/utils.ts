@@ -5,12 +5,10 @@ import type { FieldError, FieldIssue } from './types'
  * (`["address","city"]` / `[{key:"address"},{key:"city"}]` → `"address.city"`;
  * absent/empty → `""`, the whole-form key).
  *
- * THE single flattening implementation — the same logic previously existed as
- * three inline copies (standardSchemaToValidator, wrapStandardSchema, and the
- * per-adapter `map(String)` variants), identical by luck rather than by
- * construction. Every consumer (form's schema-error routing, store/state-tree
- * parse errors) keys on this exact format, so a drifted copy would silently
- * mis-route errors.
+ * The definition of the path format: every consumer (form's schema-error
+ * routing, store/state-tree parse errors, zero's action issues) keys on it, so
+ * a drifted copy would silently mis-route errors. `@pyreon/validate` keeps its
+ * own join (no runtime import of this package) and a test locks it to this one.
  */
 export function flattenIssuePath(
   path: ReadonlyArray<PropertyKey | { key: PropertyKey }> | undefined,
@@ -26,12 +24,13 @@ export function flattenIssuePath(
 }
 
 /**
- * The library adapters' issues (zod, valibot, arktype) as {@link FieldIssue}s:
- * the path through {@link flattenIssuePath}, the message, and the library's
- * `code` when it is a string. Deliberately lean — it is in every adapter
- * import. Untrusted input (a network body, a thrown value) goes through
- * `fieldIssuesOf`, and a Standard Schema's full issue (with `key` / `params`)
- * through `toFieldIssues`.
+ * A schema's issues as {@link FieldIssue}s: the path through
+ * {@link flattenIssuePath}, the message, and the library's `code` when it is a
+ * string. THE in-process mapping of this entry (the adapters, `wrapStandardSchema`
+ * and `standardSchemaToValidator` all use it). Deliberately lean — it is in
+ * every adapter import. The `@pyreon/validation/issues` subpath holds the two
+ * mappings that read more: `toFieldIssues` (also `key` / `params`) and
+ * `fieldIssuesOf` (a carrier's list, checked and bounded as untrusted input).
  */
 export function libraryIssues(
   issues: ReadonlyArray<{ readonly path?: ReadonlyArray<PropertyKey | { key: PropertyKey }> | undefined; readonly message: string; readonly code?: unknown }>,

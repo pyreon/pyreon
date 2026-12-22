@@ -1,8 +1,8 @@
 /**
  * `FieldIssue` — the one issue shape of the stack, owned here — and its two
- * builders: `toFieldIssues` (the one flattener of Standard Schema issues) and
- * `fieldIssuesOf` (the structural reader of a value that carries issues: a
- * thrown `@pyreon/validate` `ValidationError`, a zod error, an HTTP 4xx body).
+ * builders: `toFieldIssues` (in-process Standard Schema issues) and
+ * `fieldIssuesOf` (the list of an explicit CARRIER — a `FIELD_ISSUES` method —
+ * checked whole and bounded, since it may have crossed the network).
  *
  * `@pyreon/validation` ALONE: nothing here imports another Pyreon package
  * (`@pyreon/validate`'s carrier is covered in validate's own suite, which
@@ -12,7 +12,15 @@ import { describe, expect, expectTypeOf, it } from 'vitest'
 import { z } from 'zod'
 import type { FieldError, FieldIssue, ParseResult } from '../index'
 import { zodSchema } from '../index'
-import { FIELD_ISSUES, fieldIssuesOf, toFieldIssues } from '../issues'
+import {
+  FIELD_ISSUES,
+  fieldIssuesOf,
+  MAX_FIELD_ISSUES,
+  MAX_ISSUE_MESSAGE,
+  MAX_ISSUE_PATH_DEPTH,
+  MAX_ISSUE_PATH_SEGMENT,
+  toFieldIssues,
+} from '../issues'
 
 describe('toFieldIssues', () => {
   it('flattens every path form to one dot-string and keeps code / key / primitive params', () => {
@@ -53,15 +61,12 @@ describe('toFieldIssues', () => {
   })
 })
 
-describe('fieldIssuesOf', () => {
-  it('reads a zod error and a plain `{ issues }` body (a server 422)', () => {
-    const zr = z.object({ email: z.string().email() }).safeParse({ email: 'no' })
-    expect(fieldIssuesOf(zr.error)?.[0]).toMatchObject({ path: 'email', code: 'invalid_format' })
-    expect(fieldIssuesOf({ issues: [{ path: 'title', message: 'Taken' }] })).toEqual([{ path: 'title', message: 'Taken' }])
-  })
+const KEY = Symbol.for('pyreon.fieldIssues')
+const carrier = (list: unknown) => ({ [KEY]: () => list })
 
+describe('fieldIssuesOf', () => {
   it('reads a FIELD_ISSUES carrier — the global symbol, so the carrier needs no import of this package', () => {
-    expect(FIELD_ISSUES).toBe(Symbol.for('pyreon.fieldIssues'))
+    expect(FIELD_ISSUES).toBe(KEY)
     class Carrier {
       [Symbol.for('pyreon.fieldIssues')](): unknown {
         return this.body.issues
@@ -72,29 +77,71 @@ describe('fieldIssuesOf', () => {
     expect(fieldIssuesOf(new Carrier())).toEqual([{ path: 'title', message: 'Taken' }])
   })
 
-  it('reads the body of a 4xx HTTP error structurally; a 5xx or a non-numeric status carries none', () => {
+  // Bisect: reading a value's own `issues` (the structural rule of the first
+  // push) makes every line below answer the issues instead of undefined.
+  it('only a carrier counts: a zod error, a plain `{ issues }` object and an HTTP-shaped error are data', () => {
     const issues = [{ path: 'title', message: 'Taken' }]
-    expect(fieldIssuesOf({ status: 422, body: { issues } })).toEqual(issues)
-    expect(fieldIssuesOf({ status: 400, body: { issues } })).toEqual(issues)
-    expect(fieldIssuesOf({ status: 500, body: { issues } })).toBeUndefined()
-    expect(fieldIssuesOf({ status: '422', body: { issues } })).toBeUndefined()
-    expect(fieldIssuesOf({ status: 422, body: 'Unprocessable' })).toBeUndefined()
+    const zr = z.object({ email: z.string().email() }).safeParse({ email: 'no' })
+    expect(fieldIssuesOf(zr.error)).toBeUndefined()
+    expect(fieldIssuesOf({ issues })).toBeUndefined()
+    expect(fieldIssuesOf({ status: 422, body: { issues } })).toBeUndefined()
+    expect(fieldIssuesOf({ status: 404, body: { issues } })).toBeUndefined()
   })
 
-  it('answers undefined for anything that carries no valid issue', () => {
-    for (const value of [undefined, null, 'x', 42, new Error('boom'), {}, { issues: 'no' }, { issues: [] }, { issues: [{ nope: 1 }] }]) {
+  it('answers undefined for anything that carries no valid list', () => {
+    for (const value of [undefined, null, 'x', 42, new Error('boom'), {}, carrier('no'), carrier([]), carrier(undefined), { [KEY]: 'not a method' }]) {
       expect(fieldIssuesOf(value)).toBeUndefined()
     }
   })
 
+  it('one entry that is not an issue rejects the whole list (never a partial list)', () => {
+    expect(fieldIssuesOf(carrier([{ path: 'a', message: 'ok' }, { nope: 1 }]))).toBeUndefined()
+    expect(fieldIssuesOf(carrier([{ path: 'a', message: { injected: true } }]))).toBeUndefined()
+  })
+
   it('carries nothing but the five primitive fields out of an untrusted body', () => {
     const body = JSON.parse(
-      '{"issues":[{"path":"__proto__","message":"m","code":{"x":1},"params":{"__proto__":{"polluted":true},"ok":"y"},"extra":"z"}]}',
+      '[{"path":"__proto__","message":"m","code":{"x":1},"params":{"__proto__":{"polluted":true},"ok":"y"},"extra":"z"}]',
     ) as unknown
-    const [issue] = fieldIssuesOf(body)!
+    const [issue] = fieldIssuesOf(carrier(body))!
     expect(issue).toEqual({ path: '__proto__', message: 'm', params: { ok: 'y' } })
     expect(Object.keys(issue!)).toEqual(['path', 'message', 'params'])
     expect(({} as { polluted?: boolean }).polluted).toBeUndefined()
+  })
+})
+
+// Each bound has its own test: at the limit the list is accepted, one past it
+// the whole list is rejected. Bisect: remove a bound's check and its test fails.
+describe('fieldIssuesOf bounds (a list that crossed the network)', () => {
+  const ok = (path: unknown = 'a', message = 'm') => ({ path, message })
+
+  it(`MAX_FIELD_ISSUES (${MAX_FIELD_ISSUES}) issues`, () => {
+    expect(fieldIssuesOf(carrier(Array.from({ length: MAX_FIELD_ISSUES }, () => ok())))).toHaveLength(MAX_FIELD_ISSUES)
+    expect(fieldIssuesOf(carrier(Array.from({ length: MAX_FIELD_ISSUES + 1 }, () => ok())))).toBeUndefined()
+  })
+
+  it(`MAX_ISSUE_PATH_DEPTH (${MAX_ISSUE_PATH_DEPTH}) segments, as a string path and as an array path`, () => {
+    const segs = (n: number) => Array.from({ length: n }, (_, i) => `s${i}`)
+    expect(fieldIssuesOf(carrier([ok(segs(MAX_ISSUE_PATH_DEPTH).join('.'))]))).toHaveLength(1)
+    expect(fieldIssuesOf(carrier([ok(segs(MAX_ISSUE_PATH_DEPTH + 1).join('.'))]))).toBeUndefined()
+    expect(fieldIssuesOf(carrier([ok(segs(MAX_ISSUE_PATH_DEPTH))]))).toHaveLength(1)
+    expect(fieldIssuesOf(carrier([ok(segs(MAX_ISSUE_PATH_DEPTH + 1))]))).toBeUndefined()
+  })
+
+  it(`MAX_ISSUE_PATH_SEGMENT (${MAX_ISSUE_PATH_SEGMENT}) characters per segment`, () => {
+    const seg = (n: number) => 'x'.repeat(n)
+    expect(fieldIssuesOf(carrier([ok(`a.${seg(MAX_ISSUE_PATH_SEGMENT)}`)]))).toHaveLength(1)
+    expect(fieldIssuesOf(carrier([ok(`a.${seg(MAX_ISSUE_PATH_SEGMENT + 1)}`)]))).toBeUndefined()
+    expect(fieldIssuesOf(carrier([ok(['a', seg(MAX_ISSUE_PATH_SEGMENT + 1)])]))).toBeUndefined()
+  })
+
+  it(`MAX_ISSUE_MESSAGE (${MAX_ISSUE_MESSAGE}) characters`, () => {
+    expect(fieldIssuesOf(carrier([ok('a', 'm'.repeat(MAX_ISSUE_MESSAGE))]))).toHaveLength(1)
+    expect(fieldIssuesOf(carrier([ok('a', 'm'.repeat(MAX_ISSUE_MESSAGE + 1))]))).toBeUndefined()
+  })
+
+  it('toFieldIssues (in-process schema issues) applies no bound', () => {
+    expect(toFieldIssues([{ message: 'm'.repeat(MAX_ISSUE_MESSAGE + 1), path: ['a'] }])).toHaveLength(1)
   })
 })
 

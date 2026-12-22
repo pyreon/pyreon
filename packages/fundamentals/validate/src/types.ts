@@ -42,6 +42,12 @@ export interface PyreonIssue extends StandardSchemaV1.Issue {
   readonly key?: string
   /** Interpolation params for the i18n key (e.g. `{ min: 2 }`). */
   readonly params?: Readonly<Record<string, unknown>>
+  /**
+   * Set by `.refine(fn, { publicParams: true })` / `.serverCheck(…)`: a server
+   * action (zero) may send ALL of `params` to the client. Without it, an action
+   * sends only schema-declared bounds (`min`, `max`, `length`, …).
+   */
+  readonly publicParams?: true
   /** Fallback string used when no `t` is provided or the key misses. */
   readonly fallback?: string
 }

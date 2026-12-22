@@ -411,7 +411,7 @@ export interface UseFormOptions<TValues extends Record<string, unknown>> {
   debounceMs?: number
   /**
    * Routes what `onSubmit` returned or threw onto the fields when it carries
-   * field issues (a server's 422, a thrown `ValidationError`): the submit then
+   * field issues (a field-issue carrier: an http 400 / 422, a zero `fail(422)`): the submit then
    * fails without a `submitError`. Build it with `fieldIssues()` from
    * `@pyreon/form/issues`; the core carries no code for it.
    */

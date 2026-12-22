@@ -314,9 +314,11 @@ export interface ActionInputError {
    * What went wrong with which field, as `@pyreon/validation`'s {@link FieldIssue}
    * (the one issue shape of the stack): a dotted `path` (`''` at the root), the
    * schema's `message`, and its `code` / `key` / `params` when the schema set
-   * them, so a form can route them (`setIssues` from `@pyreon/form/issues`) and translate them.
-   * A param holding the submitted value itself is left out: the answer never
-   * echoes input through an issue.
+   * them, so a client can translate them (`setIssues` from `@pyreon/form/issues` routes them). Everything in these issues is
+   * visible to the client: `params` carries only what the schema declared
+   * itself (`min`, `max`, `length`, `expected`, a pattern, …), never the
+   * submitted value or anything computed from it; a custom check's params are
+   * sent only when it is marked `publicParams: true`.
    */
   issues: FieldIssue[]
 }
@@ -347,7 +349,7 @@ function resolveHandler<T>(
   return async (ctx) => {
     const raw = ctx.formData ? formDataToObject(ctx.formData) : ctx.json
     const result = await schema['~standard'].validate(raw)
-    if (result.issues) return fail(422, toInputError(result.issues, raw))
+    if (result.issues) return fail(422, toInputError(result.issues))
 
     return inputHandler(result.value, ctx)
   }
@@ -364,54 +366,50 @@ function formDataToObject(formData: FormData): Record<string, FormDataEntryValue
   return out
 }
 
-function toInputError(issues: ReadonlyArray<StandardSchemaV1.Issue>, input: unknown): ActionInputError {
-  return { error: 'Invalid input', issues: toFieldIssues(issues).map((issue) => withoutEchoedParams(issue, input)) }
-}
-
 /**
- * The value at a dotted `path` of the raw input — a form post is flat (a
- * field NAME may contain dots), a JSON body may nest, so the flat key is
- * tried first.
+ * Param names a schema declares itself — bounds, expected literals and types,
+ * patterns. None is computed from the submitted value, so an action's 422
+ * sends them. Every other param (`actual`, `received`, `input`, `value`, a
+ * length of the input, a custom check's data) stays on the server unless the
+ * issue is marked `publicParams: true`.
  */
-function inputAt(input: unknown, path: string): unknown {
-  if (path === '') return input
-  if (typeof input !== 'object' || input === null) return undefined
-  if (Object.hasOwn(input, path)) return (input as Record<string, unknown>)[path]
-  let at: unknown = input
-  for (const seg of path.split('.')) {
-    if (typeof at !== 'object' || at === null || !Object.hasOwn(at, seg)) return undefined
-    at = (at as Record<string, unknown>)[seg]
+const DECLARED_PARAMS: ReadonlySet<string> = new Set([
+  'min',
+  'max',
+  'length',
+  'expected',
+  'divisor',
+  'pattern',
+  'prefix',
+  'suffix',
+  'substring',
+  'protocol',
+  'discriminant',
+  'class',
+])
+
+function toInputError(issues: ReadonlyArray<StandardSchemaV1.Issue>): ActionInputError {
+  const flat: FieldIssue[] = []
+  for (const raw of issues) {
+    const issue = toFieldIssues([raw])[0]
+    if (issue === undefined) continue
+    flat.push((raw as { publicParams?: unknown }).publicParams === true ? issue : withDeclaredParams(issue))
   }
 
-  return at
+  return { error: 'Invalid input', issues: flat }
 }
 
-/**
- * An issue's `params` may carry the rejected value itself (`@pyreon/validate`'s
- * literal and enum checks set `params.actual` to the input). A failed answer
- * must not echo a submitted value through an issue — the field may be a
- * password — so a param equal to the field's submitted value is dropped.
- */
-function withoutEchoedParams(issue: FieldIssue, input: unknown): FieldIssue {
-  const params = issue.params
-  if (params === undefined) return issue
-  const submitted = inputAt(input, issue.path)
-  const submittedValues = Array.isArray(submitted) ? submitted : [submitted]
-  let kept: Record<string, string | number | boolean | null> | undefined
-  let dropped = false
-  for (const name of Object.keys(params)) {
-    const value = params[name]!
-    if (value !== null && submittedValues.some((v) => v === value || (typeof v === 'string' && v === String(value)))) {
-      dropped = true
-      continue
-    }
-    kept ??= Object.create(null) as Record<string, string | number | boolean | null>
-    kept[name] = value
-  }
-  if (!dropped) return issue
+/** The issue with only its {@link DECLARED_PARAMS} (no `params` when none is left). */
+function withDeclaredParams(issue: FieldIssue): FieldIssue {
   const next: { -readonly [K in keyof FieldIssue]: FieldIssue[K] } = { path: issue.path, message: issue.message }
   if (issue.code !== undefined) next.code = issue.code
   if (issue.key !== undefined) next.key = issue.key
+  let kept: Record<string, string | number | boolean | null> | undefined
+  for (const name of Object.keys(issue.params ?? {})) {
+    if (!DECLARED_PARAMS.has(name)) continue
+    kept ??= Object.create(null) as Record<string, string | number | boolean | null>
+    kept[name] = issue.params![name]!
+  }
   if (kept !== undefined) next.params = kept
 
   return next
@@ -465,11 +463,11 @@ export function fail<D>(status: number, data: D): ActionFailure<D> {
 }
 
 /**
- * Build an {@link ActionFailure}. It implements `@pyreon/validation`'s
- * field-issue protocol (the global `Symbol.for('pyreon.fieldIssues')` key —
- * zero's client imports nothing for it): when `data` is `{ issues }` (the
- * schema's 422 is), `fieldIssuesOf(failure)` returns them, so a form whose
- * `onSubmit` returns a direct action call routes the issues onto its fields.
+ * Build an {@link ActionFailure}. It is a field-issue carrier
+ * (`@pyreon/validation`'s protocol, the global `Symbol.for('pyreon.fieldIssues')`
+ * key, so zero's client imports nothing for it): when `data` is `{ issues }`
+ * (the schema's 422 is), `fieldIssuesOf(failure)` returns them — on the server
+ * and for the browser's direct-call result alike.
  */
 function failure<D>(status: number, data: D): ActionFailure<D> {
   return {

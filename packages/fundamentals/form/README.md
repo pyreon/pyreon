@@ -260,9 +260,9 @@ import { fieldIssues, formError, setIssues } from '@pyreon/form/issues'
 
 const form = useForm({
   initialValues: { email: '', password: '' },
-  // What onSubmit THROWS (a @pyreon/validate ValidationError, an @pyreon/http
-  // ClientError with a 4xx { issues } body) or RETURNS (zero's fail(422, …))
-  // goes to the fields; the submit fails without a submitError.
+  // A field-issue carrier onSubmit THROWS (an @pyreon/http ClientError for a
+  // 400 / 422 { issues } body) or RETURNS (zero's fail(422, …)) goes to the
+  // fields; the submit fails without a submitError.
   issues: fieldIssues({ formatIssue: (i) => (i.key ? t(i.key, i.params) : i.message) }),
   onSubmit: (values) => api.post('/login', { json: values }).json(),
 })
@@ -271,7 +271,7 @@ setIssues(form, [{ path: 'email', message: 'Already registered' }]) // by hand
 formError(form) // the first issue no field took ("Wrong email or password")
 ```
 
-A returned value counts only when it implements the field-issue protocol, so a result that merely has an `issues` field (a list of tickets) is data, not a failure. `formError(form)` is cleared by the next submit and by `setIssues(form, [])`.
+Only a carrier counts (it implements the field-issue protocol): a result that merely has an `issues` field (a list of tickets) is data, and a thrown `@pyreon/validate` `ValidationError` is a `submitError`, since it may come from parsing a response. `formError(form)` is cleared by the next submit and by `setIssues(form, [])`.
 
 ## Passwords and secrets (`@pyreon/form/sensitive`)
 

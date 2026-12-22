@@ -1,20 +1,15 @@
 /**
- * `@pyreon/http` and the stack's one issue shape (`FieldIssue`, owned by
- * `@pyreon/validation`).
- *
- *  - ALONE: a 4xx `ClientError` exposes the numeric `status` and the decoded
- *    `body` that `fieldIssuesOf` reads structurally — http carries no code
- *    for issues (its peer `@pyreon/validation` stays optional).
- *  - WITH validation: `fieldIssuesOf(err)` turns a 422 body `{ issues }` into
- *    validated `FieldIssue`s; a 5xx or an issue-less body carries none.
- *  - The response-schema formatter reads an adapter's dot-string issue path.
+ * `@pyreon/http` × `@pyreon/validation`: a `ClientError` is a field-issue
+ * carrier only for a 400 / 422 whose body is `{ issues: [...] }`, and
+ * `fieldIssuesOf(err)` checks and bounds that list. (`field-issues-alone.test.ts`
+ * shows http answers the protocol with `@pyreon/validation` unresolvable.)
+ * Also: the response-schema formatter reads an adapter's dot-string issue path.
  */
 import { zodSchema } from '@pyreon/validation'
 import { fieldIssuesOf } from '@pyreon/validation/issues'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { createHttp } from '../client'
-import { ClientError } from '../errors'
 import { mock } from '../mock'
 import { standardSchema } from '../schema'
 
@@ -24,36 +19,24 @@ const failing = (status: number, json: unknown) =>
     .json()
     .catch((err: unknown) => err)
 
-describe('http alone: ClientError has the shape fieldIssuesOf reads', () => {
-  it('a 422 keeps its numeric status and the decoded body with its issues', async () => {
-    const err = await failing(422, { issues: [{ path: 'title', message: 'Too short' }] })
-    expect(err).toBeInstanceOf(ClientError)
-    expect((err as ClientError).status).toBe(422)
-    expect((err as ClientError).body).toEqual({ issues: [{ path: 'title', message: 'Too short' }] })
-  })
-})
+const issue = { path: 'title', message: 'Too short', code: 'too_small', key: 'validate.string.min', params: { min: 3 } }
 
 describe('http × validation: fieldIssuesOf(err)', () => {
-  it('reads a 422 body `{ issues }` as FieldIssues, validating every entry', async () => {
-    const err = await failing(422, {
-      error: 'Invalid input',
-      issues: [
-        { path: 'title', message: 'Too short', code: 'too_small', key: 'validate.string.min', params: { min: 3 } },
-        { path: 'body', message: { injected: true } },
-      ],
-    })
-    expect(fieldIssuesOf(err)).toEqual([
-      { path: 'title', message: 'Too short', code: 'too_small', key: 'validate.string.min', params: { min: 3 } },
-    ])
+  it('reads a 422 or 400 body `{ issues }` as FieldIssues', async () => {
+    expect(fieldIssuesOf(await failing(422, { error: 'Invalid input', issues: [issue] }))).toEqual([issue])
+    expect(fieldIssuesOf(await failing(400, { issues: [issue] }))).toEqual([issue])
   })
 
-  it('a 4xx whose body is not an object carries none', async () => {
-    expect(fieldIssuesOf(await failing(400, 'Bad Request'))).toBeUndefined()
+  it('401, 403, 404, 409 and a 5xx never carry field issues, whatever the body', async () => {
+    for (const status of [401, 403, 404, 409, 500, 503]) {
+      expect(fieldIssuesOf(await failing(status, { issues: [issue] }))).toBeUndefined()
+    }
   })
 
-  it('a 5xx carries no field issues, even with an `issues` body', async () => {
-    const err = await failing(500, { issues: [{ path: 'title', message: 'x' }] })
-    expect(fieldIssuesOf(err)).toBeUndefined()
+  it('a body that is not `{ issues: [...] }`, or holds one malformed entry, carries none', async () => {
+    expect(fieldIssuesOf(await failing(422, 'Bad Request'))).toBeUndefined()
+    expect(fieldIssuesOf(await failing(422, [issue]))).toBeUndefined()
+    expect(fieldIssuesOf(await failing(422, { issues: [issue, { path: 'body', message: { injected: true } }] }))).toBeUndefined()
   })
 })
 
