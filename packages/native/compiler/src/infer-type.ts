@@ -2423,6 +2423,13 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
             case 'push':
             case 'unshift':
               return { kind: 'number' }
+            // The removed elements (`splice`), or an array of the receiver's own kind.
+            case 'splice':
+            case 'toSpliced':
+            case 'with':
+            case 'copyWithin':
+            case 'fill':
+              return objType
             case 'filter':
             case 'concat':
             case 'slice':
@@ -2516,6 +2523,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
               }
 
               return { kind: 'unknown' }
+            case 'reduceRight':
             case 'reduce': {
               // `arr.reduce((acc, x) => body, seed)` → the accumulator type.
               // Infer the reducer body with `acc` bound to the seed's type
@@ -2573,7 +2581,16 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
             case 'charAt': // 1-char string
             case 'padStart':
             case 'padEnd':
+            case 'substr':
+            case 'normalize':
+            case 'toLocaleLowerCase':
+            case 'toLocaleUpperCase':
               return { kind: 'string' }
+            // `undefined` out of range.
+            case 'at':
+              return { kind: 'union', branches: [{ kind: 'string' }, { kind: 'undefined' }] }
+            case 'codePointAt':
+              return { kind: 'union', branches: [{ kind: 'number' }, { kind: 'undefined' }] }
             case 'split':
               return { kind: 'array', element: { kind: 'string' } }
             case 'includes':

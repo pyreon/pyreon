@@ -101,10 +101,7 @@ const IN_PLACE: readonly Cell[] = [
     warnedOn: ['swift', 'kotlin'],
     warned: 'The write to `xa`',
   }),
-  cell('c_ip_splice', "export function CASE(): string { const xs = [1, 2, 3, 4]; xs.splice(1, 2); return xs.join(',') }", {
-    warnedOn: ['swift', 'kotlin'],
-    warned: '`.splice()` on an array has no lowering',
-  }),
+  cell('c_ip_splice', "export function CASE(): string { const xs = [1, 2, 3, 4]; xs.splice(1, 2); return xs.join(',') }"),
 ]
 
 const NARROWING: readonly Cell[] = [

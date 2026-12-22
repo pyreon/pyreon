@@ -1353,9 +1353,10 @@ function emitSwiftInPlace(c: InPlaceCall): string | undefined {
   if (gate !== 'go') return undefined
   if (!isInPlaceReceiver(receiver, (x) => inferType(x.object, _activeInferCtx).kind === 'array')) return undefined
   let args = c.argExprs
-  if (prop === 'push' || prop === 'unshift') {
+  const added = prop === 'push' || prop === 'unshift' ? e.args : prop === 'splice' ? e.args.slice(2) : prop === 'fill' ? e.args.slice(0, 1) : []
+  if (added.length > 0 && !e.args.some((a) => a.kind === 'spread')) {
     // Each added value must fit the element (`fits`); the check may widen an integer literal into a `Double` array.
-    warnPushFit(receiver, e.args, _exprInferCtx)
+    warnPushFit(receiver, added, _exprInferCtx)
     args = e.args.map((a) => emitSwiftExpr(a, c.indent))
   }
   const lowered = swiftInPlaceForm(c, args)
@@ -1364,8 +1365,27 @@ function emitSwiftInPlace(c: InPlaceCall): string | undefined {
   // `pop` / `shift` give the removed element, or `nil` on an empty array, as the web's `undefined`.
   if (prop === 'pop') return `${obj}.popLast()`
   if (prop === 'shift') return `(${obj}.isEmpty ? nil : ${obj}.removeFirst())`
+  // `splice` gives the removed elements: the helper's own result.
+  if (prop === 'splice') return lowered.stmt
 
   return `{ ${lowered.stmt}; return ${lowered.value!} }()`
+}
+
+/** A JS index argument as a Swift `Int`: a fractional one truncates as the web does (`pyreonSliceIndex`). */
+function swiftIndexArg(a: ExprIR, emitted: string): string {
+  const t = inferType(a, _activeInferCtx)
+
+  return t.kind === 'number' && t.float === true ? `pyreonSliceIndex(${emitted})` : emitted
+}
+
+/** The `start, deleteCount?, [items]` arguments of the runtime's `pyreonSplice` / `pyreonToSpliced`. */
+function swiftSpliceArgs(e: Extract<ExprIR, { kind: 'call' }>, args: readonly string[]): string {
+  if (args.length === 0) return '0, 0'
+  const start = swiftIndexArg(e.args[0]!, args[0]!)
+  if (args.length === 1) return start
+  const count = swiftIndexArg(e.args[1]!, args[1]!)
+
+  return args.length === 2 ? `${start}, ${count}` : `${start}, ${count}, [${args.slice(2).join(', ')}]`
 }
 
 /**
@@ -1408,8 +1428,22 @@ function swiftInPlaceForm(c: InPlaceCall, args: readonly string[]): InPlaceForm 
       return args.length === 0 ? { stmt: `if !${obj}.isEmpty { ${obj}.removeFirst() }`, value: undefined } : undefined
     case 'reverse':
       return args.length === 0 ? { stmt: `${obj}.reverse()`, value: obj } : undefined
-    case 'fill':
-      return args.length === 1 ? { stmt: `${obj} = Array(repeating: ${args[0]!}, count: ${obj}.count)`, value: obj } : undefined
+    case 'fill': {
+      if (args.length === 1) return { stmt: `${obj} = Array(repeating: ${args[0]!}, count: ${obj}.count)`, value: obj }
+      if (args.length !== 2 && args.length !== 3) return undefined
+      const bounds = c.e.args.slice(1).map((a, i) => swiftIndexArg(a, args[i + 1]!))
+
+      return { stmt: `pyreonFill(&${obj}, ${[args[0]!, ...bounds].join(', ')})`, value: obj }
+    }
+    case 'splice':
+      return c.e.args.some((a) => a.kind === 'spread') ? undefined : { stmt: `pyreonSplice(&${obj}, ${swiftSpliceArgs(c.e, args)})`, value: undefined }
+    case 'copyWithin': {
+      if (args.length < 1 || args.length > 3) return undefined
+      const idx = c.e.args.map((a, i) => swiftIndexArg(a, args[i]!))
+      if (idx.length === 1) idx.push('0')
+
+      return { stmt: `pyreonCopyWithin(&${obj}, ${idx.join(', ')})`, value: obj }
+    }
     case 'sort': {
       const cmp = sortComparator(c.e)
       if (cmp === undefined) return undefined
@@ -6462,6 +6496,8 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
               if (liT.kind === 'array') {
                 return `(${obj}${objDot}lastIndex(of: ${argExprs[0]!}) ?? -1)`
               }
+              // A STRING offset counts UTF-16 units, searched backwards (`pyreonLastIndexOf`).
+              if (liT.kind === 'string') return `pyreonLastIndexOf(${obj}, ${argExprs[0]!})`
               _emitWarnings.push(
                 `.lastIndexOf on a non-array receiver has no Swift lowering yet — emitting the raw call, which fails to compile. Use a supported shape or compute the index differently.`,
               )
@@ -6584,6 +6620,64 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
               if (lowered !== null) return lowered
             }
             break
+          case 'substr':
+          case 'codePointAt': {
+            // The runtime's `pyreonSubstr` / `pyreonCodePointAt` count UTF-16 units and are out-of-range safe, as the
+            // web is (`codePointAt` past the end is `undefined`, so nil).
+            const max = prop === 'substr' ? 2 : 1
+            if (e.args.length >= 1 && e.args.length <= max) {
+              const fn = prop === 'substr' ? 'pyreonSubstr' : 'pyreonCodePointAt'
+              const idx = e.args.map((a, i) => swiftIndexArg(a, argExprs[i]!)).join(', ')
+              if (objDot === '?.') return `${obj}.${prop === 'substr' ? 'map' : 'flatMap'} { ${fn}($0, ${idx}) }`
+
+              return `${fn}(${obj}, ${idx})`
+            }
+            break
+          }
+          case 'normalize':
+            // The runtime's `pyreonNormalize` maps the form's name to Foundation's four mappings; no argument is NFC.
+            if (e.args.length <= 1) {
+              const rest = argExprs.map((a) => `, ${a}`).join('')
+
+              return objDot === '?.' ? `${obj}.map { pyreonNormalize($0${rest}) }` : `pyreonNormalize(${obj}${rest})`
+            }
+            break
+          case 'toLocaleLowerCase':
+          case 'toLocaleUpperCase': {
+            // The locale-aware case mapping: the device's locale with no argument, as the web uses the host's.
+            const fn = prop === 'toLocaleLowerCase' ? 'lowercased' : 'uppercased'
+            if (e.args.length === 0) return `${obj}${objDot}${fn}(with: Locale.current)`
+            if (e.args.length === 1 && inferType(e.args[0]!, _activeInferCtx).kind === 'string') {
+              return `${obj}${objDot}${fn}(with: Locale(identifier: ${argExprs[0]!}))`
+            }
+            break
+          }
+          case 'toSpliced': {
+            // `splice` on a copy, which is the result (`pyreonToSpliced`).
+            if (e.args.some((a) => a.kind === 'spread')) break
+            if (e.args.length > 2) warnPushFit(e.callee.object, e.args.slice(2), _exprInferCtx)
+            const rest = swiftSpliceArgs(e, e.args.map((a) => emitSwiftExpr(a, indent)))
+            if (objDot === '?.') return `${obj}.map { pyreonToSpliced($0, ${rest}) }`
+
+            return `pyreonToSpliced(${obj}, ${rest})`
+          }
+          case 'with': {
+            // A copy with one element replaced (`pyreonWith`). Arrays only: `with` is an ordinary method name.
+            if (e.args.length !== 2 || recvKind !== 'array') break
+            warnPushFit(e.callee.object, e.args.slice(1), _exprInferCtx)
+            const rest = `${swiftIndexArg(e.args[0]!, argExprs[0]!)}, ${emitSwiftExpr(e.args[1]!, indent)}`
+            if (objDot === '?.') return `${obj}.map { pyreonWith($0, ${rest}) }`
+
+            return `pyreonWith(${obj}, ${rest})`
+          }
+          case 'reduceRight':
+            // `reduce` over the elements last to first; Swift takes the seed first.
+            if (e.args.length === 2) return `${obj}${objDot}reversed().reduce(${argExprs[1]!}, ${argExprs[0]!})`
+            // Seedless: the LAST element seeds the fold over the rest (the receiver is named twice, so re-readable).
+            if (e.args.length === 1 && e.callee.kind === 'member' && isReReadableExpr(e.callee.object)) {
+              return `${obj}${objDot}dropLast().reversed().reduce(${obj}[${obj}.count - 1], ${argExprs[0]!})`
+            }
+            break
           case 'substring': {
             // JS `str.substring(start, end?)` — Swift String has NO
             // `.substring`. Lower like the String branch of `.slice` (clamp
@@ -6682,11 +6776,12 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
               // the same lowering on a string emitted uncompilable garbage
               // (a SILENT fail). String `.at` warns NAMED.
               const atT = inferType(e.callee.object, _activeInferCtx)
-              if (atT.kind === 'string') {
-                _emitWarnings.push(
-                  `${obj}${objDot}at(...): String.at has no Swift lowering yet (String indices are not integers) — emitting the raw call, which fails to compile. Use string slicing or restructure.`,
-                )
-                break
+              const atBase = atT.kind === 'union' ? atT.branches.find((b) => b.kind !== 'null' && b.kind !== 'undefined') : atT
+              // A STRING: the UTF-16 unit at the index as a one-unit string, or nil out of range (`pyreonStringAt`).
+              if (atBase?.kind === 'string') {
+                const at = swiftIndexArg(e.args[0]!, argExprs[0]!)
+
+                return objDot === '?.' ? `${obj}.flatMap { pyreonStringAt($0, ${at}) }` : `pyreonStringAt(${obj}, ${at})`
               }
               const i = argExprs[0]!
               const resolved = `(${i} < 0 ? ${obj}${objDot}count + (${i}) : (${i}))`

@@ -93,12 +93,13 @@ describe('Kotlin expr: array/String method lowerings', () => {
     expect(kt(`  const a = computed(() => xs().includes(2))`).code).toContain('xs.contains(2L)')
   })
 
-  it('at: an ARRAY receiver resolves a negative index; a STRING receiver warns NAMED (Char-vs-String)', () => {
+  it('at: an ARRAY receiver resolves a negative index; a STRING receiver reads the UTF-16 unit through the runtime', () => {
     const arr = kt(`  const a = computed(() => xs().at(0))`)
     expect(arr.code).toContain('xs.getOrNull(if ((0) < 0) xs.size + (0) else (0))')
     expect(arr.warnings.join('\n')).not.toContain('String.at')
     const str = kt(`  const a = computed(() => name().at(0))`)
-    expect(str.warnings.join('\n')).toContain('String.at has no Kotlin lowering')
+    expect(str.code).toContain('pyreonStringAt(name, 0L)')
+    expect(str.warnings.join('\n')).not.toContain('String.at')
   })
 
   it('padStart/padEnd: a SINGLE-char literal pad becomes a Char; a multi-char pad falls through', () => {

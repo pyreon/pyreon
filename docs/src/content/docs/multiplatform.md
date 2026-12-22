@@ -1606,7 +1606,9 @@ keeps the copying form: its result is the web's, but the receiver itself is not
 changed, so `reverse` / `sort` / `fill` there are named (as a statement they do
 nothing; a `sort` statement sorts in place, as before). A `push` / `unshift`
 whose result is used there is named, and on Kotlin an array inside a list of
-lists is named. `splice` and `copyWithin` stay named. A
+lists is named. `splice`, a ranged `fill(v, start, end)` and `copyWithin`
+change a local array or an array field of one the same way (`splice` gives the
+removed elements); on any other receiver `splice` and `copyWithin` are named. A
 `beforeEach` guard that returns nothing (a bare
 `return`, `return undefined`, or falling off the end) allows the navigation, as
 on the web; one that can return anything other than a boolean, including

@@ -96,12 +96,12 @@ describe('Swift member-call lowering — arity and receiver-type guards', () => 
     expect(out).toContain('append(contentsOf: [2, 3])')
   })
 
-  it('lastIndexOf: array → lastIndex(of:) ?? -1; a STRING receiver warns NAMED', () => {
+  it('lastIndexOf: array → lastIndex(of:) ?? -1; a STRING receiver searches UTF-16 units through the runtime', () => {
     const arr = sw(`  const a = computed(() => nums().lastIndexOf(2))`)
     expect(arr).toContain('(nums.lastIndex(of: 2) ?? -1)')
 
-    const w = warnings(`  const a = computed(() => s().lastIndexOf('l'))`)
-    expect(w.some((x) => x.includes('.lastIndexOf on a non-array receiver'))).toBe(true)
+    expect(sw(`  const a = computed(() => s().lastIndexOf('l'))`)).toContain('pyreonLastIndexOf(s, "l")')
+    expect(warnings(`  const a = computed(() => s().lastIndexOf('l'))`).some((x) => x.includes('lastIndexOf'))).toBe(false)
   })
 
   it('indexOf: string receiver → the UTF-16 runtime offset; array → firstIndex(of:) ?? -1', () => {
@@ -209,12 +209,12 @@ describe('Swift member-call lowering — arity and receiver-type guards', () => 
     expect(bad).toContain('nums.concat()')
   })
 
-  it('at: on an ARRAY resolves the index; on a STRING it warns NAMED and does not lower', () => {
+  it('at: on an ARRAY resolves the index; on a STRING it reads the UTF-16 unit through the runtime', () => {
     const arr = sw(`  const a = computed(() => nums().at(-1))`)
     expect(arr).toContain('indices.contains(')
 
-    const w = warnings(`  const a = computed(() => s().at(0))`)
-    expect(w.some((x) => x.includes('String.at has no Swift lowering'))).toBe(true)
+    expect(warnings(`  const a = computed(() => s().at(0))`).some((x) => x.includes('String.at'))).toBe(false)
+    expect(sw(`  const a = computed(() => s().at(0))`)).toContain('pyreonStringAt(s, 0)')
     expect(sw(`  const a = computed(() => s().at(0))`)).not.toContain('indices.contains(')
   })
 

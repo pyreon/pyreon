@@ -69,3 +69,122 @@ public fun pyreonCodePoints(s: String): List<String> {
     }
     return out
 }
+
+/**
+ * JavaScript's `str.at(i)`: the UTF-16 unit at `i` (a negative index counts from the end) as a one-unit string, or
+ * `null` out of range, as the web's `undefined`.
+ */
+public fun pyreonStringAt(s: String, i: Long): String? {
+    val k = if (i < 0) s.length + i else i
+    return if (k >= 0 && k < s.length) s[k.toInt()].toString() else null
+}
+
+/**
+ * JavaScript's `str.codePointAt(i)`: the code point that starts at UTF-16 offset `i`, or `null` out of range.
+ * `java.lang.String.codePointAt` throws there.
+ */
+public fun pyreonCodePointAt(s: String, i: Long): Long? =
+    if (i >= 0 && i < s.length) s.codePointAt(i.toInt()).toLong() else null
+
+/**
+ * JavaScript's `str.substr(start, length?)`: `length` UTF-16 units from `start` (a negative start counts from the
+ * end), clamped to the string.
+ */
+public fun pyreonSubstr(s: String, start: Long, length: Long? = null): String {
+    val size = s.length.toLong()
+    val lo = if (start < 0) maxOf(size + start, 0L) else minOf(start, size)
+    val n = minOf(maxOf(length ?: size, 0L), size - lo)
+    return if (n > 0) s.substring(lo.toInt(), (lo + n).toInt()) else ""
+}
+
+/**
+ * The `(start, deleteCount)` JavaScript's `splice` / `toSpliced` act on: a negative start counts from the end, a
+ * missing count removes to the end, and both are clamped to the list.
+ */
+internal fun pyreonSpliceBounds(size: Int, start: Long, deleteCount: Long?): Pair<Int, Int> {
+    val lo = if (start < 0) maxOf(size + start, 0L) else minOf(start, size.toLong())
+    return lo.toInt() to minOf(maxOf(deleteCount ?: size.toLong(), 0L), size - lo).toInt()
+}
+
+/**
+ * JavaScript's `xs.splice(start, deleteCount?, ...items)`: removes and inserts in place, and gives the removed
+ * elements.
+ */
+public fun <T> pyreonSplice(xs: MutableList<T>, start: Long, deleteCount: Long? = null, items: List<T> = emptyList()): List<T> {
+    val (lo, n) = pyreonSpliceBounds(xs.size, start, deleteCount)
+    val range = xs.subList(lo, lo + n)
+    val removed = range.toList()
+    range.clear()
+    xs.addAll(lo, items)
+    return removed
+}
+
+/** The elements `xs.splice(start, deleteCount?)` removes, without changing `xs` (a field's list is assigned anew). */
+public fun <T> pyreonSpliceRemoved(xs: List<T>, start: Long, deleteCount: Long? = null): List<T> {
+    val (lo, n) = pyreonSpliceBounds(xs.size, start, deleteCount)
+    return xs.subList(lo, lo + n).toList()
+}
+
+/** JavaScript's `xs.toSpliced(start, deleteCount?, ...items)`: `splice` on a copy, which is the result. */
+public fun <T> pyreonToSpliced(xs: List<T>, start: Long, deleteCount: Long? = null, items: List<T> = emptyList()): List<T> {
+    val copy = xs.toMutableList()
+    pyreonSplice(copy, start, deleteCount, items)
+    return copy
+}
+
+/**
+ * JavaScript's `xs.with(i, value)`: a copy with the element at `i` (a negative index counts from the end) replaced.
+ * The web throws a `RangeError` for an index out of range; here the copy is returned unchanged.
+ */
+public fun <T> pyreonWith(xs: List<T>, i: Long, value: T): List<T> {
+    val k = if (i < 0) xs.size + i else i
+    if (k < 0 || k >= xs.size) return xs.toList()
+    val copy = xs.toMutableList()
+    copy[k.toInt()] = value
+    return copy
+}
+
+/** JavaScript's `xs.fill(value, start?, end?)` on a copy: the bounds are read as `slice` reads them. */
+public fun <T> pyreonFilled(xs: List<T>, value: T, start: Long = 0, end: Long? = null): List<T> {
+    val (lo, hi) = pyreonSliceBounds(xs.size, start, end)
+    val copy = xs.toMutableList()
+    for (k in lo until hi) copy[k] = value
+    return copy
+}
+
+/**
+ * JavaScript's `xs.copyWithin(target, start, end?)` on a copy: the elements of `start..<end` written from `target`
+ * on, never past the end (the length does not change). The bounds are read as `slice` reads them.
+ */
+public fun <T> pyreonCopiedWithin(xs: List<T>, target: Long, start: Long, end: Long? = null): List<T> {
+    val (to, _) = pyreonSliceBounds(xs.size, target, null)
+    val (from, stop) = pyreonSliceBounds(xs.size, start, end)
+    val n = minOf(stop - from, xs.size - to)
+    val copy = xs.toMutableList()
+    for (k in 0 until n) copy[to + k] = xs[from + k]
+    return copy
+}
+
+/** `xs.fill(…)` / `xs.copyWithin(…)` on a `MutableList`: its contents become `next`'s (same length). */
+public fun <T> pyreonAssignAll(xs: MutableList<T>, next: List<T>) {
+    for (k in next.indices) xs[k] = next[k]
+}
+
+/**
+ * JavaScript's `str.normalize(form?)`: the Unicode normalization form named (`NFC` when omitted). The web throws a
+ * `RangeError` for any other name; here the string is returned as it is.
+ */
+public fun pyreonNormalize(s: String, form: String = "NFC"): String = when (form) {
+    "NFC" -> java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFC)
+    "NFD" -> java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD)
+    "NFKC" -> java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFKC)
+    "NFKD" -> java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFKD)
+    else -> s
+}
+
+/**
+ * JavaScript's `str.lastIndexOf(search)`: the offset of the last match, or -1. An empty search matches at the
+ * string's length, where Kotlin's own `lastIndexOf("")` answers `length - 1`.
+ */
+public fun pyreonLastIndexOf(s: String, search: String): Long =
+    if (search.isEmpty()) s.length.toLong() else s.lastIndexOf(search).toLong()

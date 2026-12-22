@@ -1999,6 +1999,17 @@ public func pyreonSlice(_ s: String, _ start: Int, _ end: Int? = nil) -> String 
 public func pyreonSliceIndex(_ d: Double) -> Int { 0 }
 public func pyreonSubstring(_ s: String, _ start: Int, _ end: Int? = nil) -> String { s }
 public func pyreonCharAt(_ s: String, _ i: Int) -> String { s }
+public func pyreonStringAt(_ s: String, _ i: Int) -> String? { nil }
+public func pyreonCodePointAt(_ s: String, _ i: Int) -> Int? { nil }
+public func pyreonSubstr(_ s: String, _ start: Int, _ length: Int? = nil) -> String { s }
+public func pyreonLastIndexOf(_ s: String, _ search: String, _ from: Int? = nil) -> Int { 0 }
+public func pyreonNormalize(_ s: String, _ form: String = "NFC") -> String { s }
+@discardableResult
+public func pyreonSplice<T>(_ xs: inout [T], _ start: Int, _ deleteCount: Int? = nil, _ items: [T] = []) -> [T] { xs }
+public func pyreonToSpliced<T>(_ xs: [T], _ start: Int, _ deleteCount: Int? = nil, _ items: [T] = []) -> [T] { xs }
+public func pyreonWith<T>(_ xs: [T], _ i: Int, _ value: T) -> [T] { xs }
+public func pyreonFill<T>(_ xs: inout [T], _ value: T, _ start: Int = 0, _ end: Int? = nil) {}
+public func pyreonCopyWithin<T>(_ xs: inout [T], _ target: Int, _ start: Int, _ end: Int? = nil) {}
 public func pyreonAt<T>(_ xs: [T], _ i: Int) -> T? { nil }
 public func pyreonAt<T>(_ xs: [T?], _ i: Int) -> T? { nil }
 public func pyreonAt<T>(_ xs: [T], _ i: Double) -> T? { nil }

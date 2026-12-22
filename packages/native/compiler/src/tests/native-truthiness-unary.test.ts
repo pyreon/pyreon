@@ -73,10 +73,10 @@ describe('P1 — truthiness unary + isNaN + loud guards (sweep batch 2)', () => 
     const k = transform(A(`  const out = computed(() => isNaN(nums()[0] / 2))`), { target: 'kotlin' })
     expect(k.code).toContain('.isNaN()')
   })
-  it('String .at warns NAMED on both targets (was uncompilable garbage); array .at unchanged', () => {
+  it('String .at reads the UTF-16 unit through the runtime on both targets; array .at unchanged', () => {
     const src = A(`  const out = computed(() => s().at(-1) ?? "")`, 'out()')
-    expect(transform(src, { target: 'swift' }).warnings.some((w) => w.includes('String.at'))).toBe(true)
-    expect(transform(src, { target: 'kotlin' }).warnings.some((w) => w.includes('String.at'))).toBe(true)
+    expect(transform(src, { target: 'swift' }).code).toContain('pyreonStringAt(s, -1)')
+    expect(transform(src, { target: 'kotlin' }).code).toContain('pyreonStringAt(s, -1L)')
     const arr = transform(A(`  const out = computed(() => nums().at(0) ?? 0)`), { target: 'swift' })
     expect(arr.warnings).toHaveLength(0)
     expect(arr.code).toContain('indices.contains')

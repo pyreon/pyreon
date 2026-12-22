@@ -1,3 +1,5 @@
+import Foundation
+
 /// JavaScript's `Array.prototype.slice` / `String.prototype.slice`.
 ///
 /// The compiler lowers `slice` with LITERAL bounds to Swift's own operations
@@ -140,4 +142,107 @@ public func pyreonSplit(_ s: String, _ separator: String, _ limit: Int? = nil) -
  */
 public func pyreonCodePoints(_ s: String) -> [String] {
     s.unicodeScalars.map { String($0) }
+}
+
+/// JavaScript's `str.at(i)`: the UTF-16 unit at `i` (a negative index counts from the end) as a one-unit string, or
+/// `nil` out of range, as the web's `undefined`.
+public func pyreonStringAt(_ s: String, _ i: Int) -> String? {
+    let units = Array(s.utf16)
+    let k = i < 0 ? units.count + i : i
+    return k >= 0 && k < units.count ? String(decoding: [units[k]], as: UTF16.self) : nil
+}
+
+/// JavaScript's `str.codePointAt(i)`: the code point that starts at UTF-16 offset `i` (a surrogate pair read whole, a
+/// lone or trailing surrogate as its own unit), or `nil` out of range.
+public func pyreonCodePointAt(_ s: String, _ i: Int) -> Int? {
+    let units = Array(s.utf16)
+    guard i >= 0 && i < units.count else { return nil }
+    let first = Int(units[i])
+    guard first >= 0xD800 && first <= 0xDBFF && i + 1 < units.count else { return first }
+    let second = Int(units[i + 1])
+    guard second >= 0xDC00 && second <= 0xDFFF else { return first }
+    return (first - 0xD800) * 0x400 + (second - 0xDC00) + 0x10000
+}
+
+/// JavaScript's `str.substr(start, length?)`: `length` UTF-16 units from `start` (a negative start counts from the
+/// end), clamped to the string.
+public func pyreonSubstr(_ s: String, _ start: Int, _ length: Int? = nil) -> String {
+    let units = Array(s.utf16)
+    let lo = start < 0 ? max(units.count + start, 0) : min(start, units.count)
+    let n = min(max(length ?? units.count, 0), units.count - lo)
+    return n > 0 ? String(decoding: units[lo..<(lo + n)], as: UTF16.self) : ""
+}
+
+/// JavaScript's `str.lastIndexOf(search, from?)`: the UTF-16 offset of the last exact (code-unit) match that starts
+/// at or before `from`, or -1. An empty search matches at `min(from, length)`.
+public func pyreonLastIndexOf(_ s: String, _ search: String, _ from: Int? = nil) -> Int {
+    let h = Array(s.utf16), n = Array(search.utf16)
+    if n.count > h.count { return -1 }
+    var i = max(0, min(from ?? h.count, h.count - n.count))
+    while i >= 0 {
+        if h[i..<(i + n.count)].elementsEqual(n) { return i }
+        i -= 1
+    }
+    return -1
+}
+
+/// The `(start, deleteCount)` JavaScript's `splice` / `toSpliced` act on: a negative start counts from the end, a
+/// missing count removes to the end, and both are clamped to the array.
+func pyreonSpliceBounds(_ count: Int, _ start: Int, _ deleteCount: Int?) -> (Int, Int) {
+    let lo = start < 0 ? max(count + start, 0) : min(start, count)
+    return (lo, min(max(deleteCount ?? count, 0), count - lo))
+}
+
+/// JavaScript's `xs.splice(start, deleteCount?, ...items)`: removes and inserts in place, and gives the removed
+/// elements.
+@discardableResult
+public func pyreonSplice<T>(_ xs: inout [T], _ start: Int, _ deleteCount: Int? = nil, _ items: [T] = []) -> [T] {
+    let (lo, n) = pyreonSpliceBounds(xs.count, start, deleteCount)
+    let removed = Array(xs[lo..<(lo + n)])
+    xs.replaceSubrange(lo..<(lo + n), with: items)
+    return removed
+}
+
+/// JavaScript's `xs.toSpliced(start, deleteCount?, ...items)`: `splice` on a copy, which is the result.
+public func pyreonToSpliced<T>(_ xs: [T], _ start: Int, _ deleteCount: Int? = nil, _ items: [T] = []) -> [T] {
+    var copy = xs
+    pyreonSplice(&copy, start, deleteCount, items)
+    return copy
+}
+
+/// JavaScript's `xs.with(i, value)`: a copy with the element at `i` (a negative index counts from the end) replaced.
+/// The web throws a `RangeError` for an index out of range; here the copy is returned unchanged.
+public func pyreonWith<T>(_ xs: [T], _ i: Int, _ value: T) -> [T] {
+    let k = i < 0 ? xs.count + i : i
+    guard k >= 0 && k < xs.count else { return xs }
+    var copy = xs
+    copy[k] = value
+    return copy
+}
+
+/// JavaScript's `xs.fill(value, start?, end?)` in place: the bounds are read as `slice` reads them.
+public func pyreonFill<T>(_ xs: inout [T], _ value: T, _ start: Int = 0, _ end: Int? = nil) {
+    let (lo, hi) = pyreonSliceBounds(xs.count, start, end)
+    if lo < hi { xs.replaceSubrange(lo..<hi, with: repeatElement(value, count: hi - lo)) }
+}
+
+/// JavaScript's `xs.copyWithin(target, start, end?)` in place: the elements of `start..<end` written from `target`
+/// on, never past the end (the length does not change). The bounds are read as `slice` reads them.
+public func pyreonCopyWithin<T>(_ xs: inout [T], _ target: Int, _ start: Int, _ end: Int? = nil) {
+    let (to, _) = pyreonSliceBounds(xs.count, target, nil)
+    let (from, stop) = pyreonSliceBounds(xs.count, start, end)
+    let n = min(stop - from, xs.count - to)
+    if n > 0 { xs.replaceSubrange(to..<(to + n), with: Array(xs[from..<(from + n)])) }
+}
+
+/// JavaScript's `str.normalize(form?)`: the Unicode normalization form named (`NFC` when omitted). The web throws a
+/// `RangeError` for any other name; here the string is returned as it is.
+public func pyreonNormalize(_ s: String, _ form: String = "NFC") -> String {
+    switch form {
+    case "NFC": return s.precomposedStringWithCanonicalMapping
+    case "NFD": return s.decomposedStringWithCanonicalMapping
+    case "NFKC": return s.precomposedStringWithCompatibilityMapping
+    case "NFKD": return s.decomposedStringWithCompatibilityMapping
+    default: return s
+    }
 }

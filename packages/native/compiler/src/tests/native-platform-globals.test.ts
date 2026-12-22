@@ -273,8 +273,8 @@ describe('a global or JS-only method that survives verbatim is named', () => {
       expect(named('setTimeout')).toHaveLength(0)
       expect(named('fetch')[0]).toContain('data-fetching hook')
       expect(named('localStorage')[0]).toContain('storage hook')
-      // `normalize` on a string receiver already has a more specific warning; the survival check does not repeat it.
-      expect(warnings.filter((w) => w.includes('normalize'))).toHaveLength(1)
+      // `normalize` lowers through the runtime's `pyreonNormalize`, so nothing survives to be named.
+      expect(warnings.filter((w) => w.includes('normalize'))).toHaveLength(0)
     })
   }
 
