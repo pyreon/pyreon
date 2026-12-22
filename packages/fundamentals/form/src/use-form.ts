@@ -56,6 +56,7 @@ const ERR: unique symbol = Symbol('pyreon.form.errorSignal') as never
 // Module-level and only reached from a dev-gated call, so a production bundle
 // drops it whole. Weak: a field that is gone leaves no entry.
 let warnedPasswordFields: WeakSet<object> | undefined
+
 function warnUnmarkedPassword(field: string, fieldState: object): void {
   warnedPasswordFields ??= new WeakSet()
   if (warnedPasswordFields.has(fieldState) || sensitiveFields.has(fieldState)) return
