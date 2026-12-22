@@ -98,10 +98,12 @@ describe('createHandler — <ErrorBoundary> during the server render', () => {
     expect(res.headers.get('location')).toBe('/login')
   })
 
-  test('stream: redirect() is never swallowed into a boundary fallback', async () => {
+  test('stream: redirect() is never swallowed into a boundary fallback, and answers the redirect (#5209)', async () => {
     const handler = createHandler({ App, routes, mode: 'stream' })
-    const html = await (await handler(new Request('http://localhost/redirect'))).text()
-    expect(html).not.toContain('caught:')
+    const res = await handler(new Request('http://localhost/redirect'))
+    expect(res.status).toBe(303)
+    expect(res.headers.get('location')).toBe('/login')
+    expect(await res.text()).not.toContain('caught:')
   })
 })
 
@@ -166,19 +168,22 @@ describe('createHandler — a page that showed a boundary fallback is not cached
     await res.text()
   })
 
-  test('stream: a failure after the shell went out changes nothing already sent, and is reported once', async () => {
+  test('stream: a failure after the shell went out keeps the status and headers, swaps in the fallback, and is reported once', async () => {
     const seen: unknown[] = []
     const res = await createHandler({ App, routes, mode: 'stream', middleware: [caching], onError: (e) => void seen.push(e) })(
       new Request('http://localhost/late'),
     )
     expect(res.status).toBe(200)
     expect(cacheHeaders(res)[0]).toBe(SHARED)
-    // The awaited child released the boundary: its failure is left out in
-    // place, as with no boundary (no fallback after content already sent).
+    // The awaited child released the boundary: its failure cannot take back
+    // what went out, so a marker follows the range with the script that swaps
+    // the fallback (carried as a script string) in (#5185).
     const html = await res.text()
     expect(html).toContain('<h1>page</h1>')
-    expect(html).toContain('<!--pyreon-error-->')
-    expect(html).not.toContain('<p id="fb">fallback</p>')
+    expect(html).toMatch(/<!--\/\$--><!--pyreon-l:\d+--><template>[\s\S]*?<\/template><script>\(function\(i,k,s,h\)\{/)
+    expect(html).toContain(
+      '<template><!--$--><!--pyreon-eb:Error:late%20failure--><p id="fb">fallback</p><!--/$--></template><script>',
+    )
     expect(seen.map((e) => (e as Error).message)).toEqual(['late failure'])
   })
 })
@@ -413,12 +418,12 @@ describe('stream — a failure after the boundary released its children is never
   })
   afterEach(() => errorSpy.mockRestore())
 
-  test('the page streams with a hole (200), as on main', async () => {
+  test('the route error page is swapped in; the status already sent stays 200 (#5185)', async () => {
     const res = await createHandler({ App, routes, mode: 'stream' })(new Request('http://localhost/'))
     const html = await res.text()
     expect(res.status).toBe(200)
-    expect(html).toContain('<!--pyreon-error-->')
-    expect(html).not.toContain('route error page')
+    expect(html).toMatch(/<!--pyreon-l:\d+--><template>[\s\S]*?<\/template><script>\(function\(i,k,s,h\)\{/)
+    expect(html).toMatch(/<template><!--\$-->(?:<!--[^>]*-->)?<p>route error page<\/p><!--\/\$--><\/template><script>/)
   })
 
   test('prerender() records it and writes no file', async () => {

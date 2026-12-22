@@ -1,5 +1,21 @@
 # @pyreon/dnd
 
+## 0.59.0
+
+### Minor Changes
+
+- [#5247](https://github.com/pyreon/pyreon/pull/5247) [`2ef05f7`](https://github.com/pyreon/pyreon/commit/2ef05f766559bd70acc3a2773984fa5bc8d430be) Thanks [@vitbokisch](https://github.com/vitbokisch)! - dnd: `useSortable` takes `messages` to translate its screen-reader text: `roleDescription`, `instructions`, `pickedUp`, `moved`, `dropped` and `cancelled`. A key left out or set to `undefined` keeps its English default, and the defaults are exported as `defaultSortableMessages`. An accessor `roleDescription` or `instructions` follows a reactive locale; the announcement functions run when they are announced. The `SortableMessages` and `SortableAnnouncement` types are exported ([#5148](https://github.com/pyreon/pyreon/issues/5148)).
+
+  rx: `zip` called with only plain arrays is typed as the array it returns, for 2, 3 and 4 sources. Its reactive overload came first and matched that call too, so the result was typed `Computed` and calling it threw ([#5227](https://github.com/pyreon/pyreon/issues/5227)).
+
+### Patch Changes
+
+- Updated dependencies [[`2233d70`](https://github.com/pyreon/pyreon/commit/2233d70db0c76c3df95aa574b2b5af127b1828a8), [`9e86e60`](https://github.com/pyreon/pyreon/commit/9e86e60c23cc3c87457a2179b3c9ddd0a4a13beb), [`f95cfd4`](https://github.com/pyreon/pyreon/commit/f95cfd47dc190b545ece2d929fd7849ac590b13d), [`664d884`](https://github.com/pyreon/pyreon/commit/664d8848fd716f1f544df4fffe9de4e2a64e03be), [`6878e9c`](https://github.com/pyreon/pyreon/commit/6878e9c9239a1d334e11ff5e0bc2577952121be0), [`2b1c211`](https://github.com/pyreon/pyreon/commit/2b1c211ea861d2b604481f5c98141753d4f9c487), [`d063383`](https://github.com/pyreon/pyreon/commit/d063383f22995a1843e2e06849c72551ec0c178b), [`7c227d3`](https://github.com/pyreon/pyreon/commit/7c227d3887d7dab7e1f9a812633212c82227067d), [`9caa5fb`](https://github.com/pyreon/pyreon/commit/9caa5fb482811a84d211d105fef28aa99c8f8afa)]:
+  - @pyreon/core@0.59.0
+  - @pyreon/native-compiler@0.59.0
+  - @pyreon/reactivity@0.59.0
+  - @pyreon/a11y@0.59.0
+
 ## 0.58.0
 
 ### Patch Changes

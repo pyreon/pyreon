@@ -92,6 +92,51 @@ test.describe('edge runtime deploy artifact', () => {
     expect(html).toContain('__NS("pyreon-s-0","pyreon-t-0")')
   })
 
+  test('a boundary that fails after its content went out swaps in its fallback', async ({ request, page }) => {
+    const errors: string[] = []
+    page.on('pageerror', (err) => errors.push(err.message))
+    const swapped = async (): Promise<void> => {
+      // The partial content is gone, each fallback sits where its range was
+      // (a row in the table, a `<g>` in the SVG namespace), and the
+      // markup after them survived the swap.
+      await expect(page.getByTestId('late-partial')).toHaveCount(0)
+      await expect(page.getByTestId('late-svg-partial')).toHaveCount(0)
+      await expect(page.locator('table > tbody > tr > td[data-testid="late-fallback"]')).toHaveCount(1)
+      // A production build hands the fallback a redacted error, so the
+      // server's message stays out of the document.
+      await expect(page.getByTestId('late-fallback')).toContainText('EDGE_LATE_FALLBACK')
+      await expect(page.getByTestId('late-fallback')).not.toContainText('EDGE_LATE_FAILURE')
+      const g = page.getByTestId('late-svg-fallback')
+      await expect(g).toHaveText('EDGE_LATE_SVG_FALLBACK')
+      expect(await g.evaluate((el) => [el.namespaceURI, el.parentElement?.localName, el.firstElementChild?.namespaceURI])).toEqual([
+        'http://www.w3.org/2000/svg',
+        'svg',
+        'http://www.w3.org/2000/svg',
+      ])
+      await expect(page.getByTestId('late-after')).toHaveText('EDGE_LATE_AFTER')
+    }
+
+    // The server's swap alone: the client entry is blocked, so nothing
+    // hydrates and re-renders over what the inline scripts did.
+    await page.route('**/assets/*.js', (route) => route.abort())
+    await page.goto('/late-fail')
+    await swapped()
+    expect(await page.locator('script').evaluateAll((els) => els.filter((e) => e.textContent?.includes('pyreon-l:')).length)).toBe(0)
+    await expect(page.locator('template')).toHaveCount(0)
+
+    // Then with the client: hydration keeps the swapped document.
+    await page.unroute('**/assets/*.js')
+    await page.goto('/late-fail')
+    await page.waitForLoadState('networkidle')
+    await swapped()
+    expect(errors).toEqual([])
+
+    // The bytes: the released content went out, then the swap's marker and script.
+    const html = await (await request.get('/late-fail')).text()
+    expect(html).toContain('EDGE_LATE_PARTIAL')
+    expect(html).toMatch(/<!--pyreon-l:\d+--><template>[\s\S]*?<\/template><script[^>]*>\(function\(i,k,s,h\)\{/)
+  })
+
   test('hashed client assets are served as JavaScript', async ({ request }) => {
     const home = await (await request.get('/')).text()
     const entry = home.match(/src="(\/assets\/index-[\w-]+\.js)"/)?.[1]

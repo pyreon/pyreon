@@ -24,3 +24,19 @@ describe('diagnose: an <ErrorBoundary> fallback rendered on the server', () => {
     expect(diagnoseError('[Pyreon] <ErrorBoundary> expects `fallback` to be a function')?.cause ?? '').not.toContain('on the server')
   })
 })
+
+describe('diagnose: a component redirect() in a streamed render (#5209)', () => {
+  it('explains a throwing onFlowControl', () => {
+    const d = diagnoseError('[Pyreon SSR] renderToStream onFlowControl threw; the stream went on: Error: oops')
+    expect(d?.cause).toContain('onFlowControl')
+    expect(d?.fix).toContain('getRedirectInfo')
+  })
+
+  it('explains the client-side redirect warning', () => {
+    const d = diagnoseError(
+      '[Pyreon] A component threw redirect("/login") after the streamed response started, so it was answered with a client-side redirect instead of a 307. Throw it from the route\'s loader or a guard to answer an HTTP redirect.',
+    )
+    expect(d?.cause).toContain('client-side redirect')
+    expect(d?.fixCode).toContain('loader')
+  })
+})

@@ -139,11 +139,12 @@ describe('Plain Mode props — the output computes what the source does', () => 
   }
 
   // A default that reads a binding not yet initialized where JS evaluates it
-  // (a later parameter, the pattern's own or a later key, its rest), outside
-  // a function that is not immediately invoked, throws a TDZ ReferenceError
-  // when the prop is missing (TypeScript reports it as error 2373). Pasted at
-  // a read site it would read the initialized binding, so the pattern is kept
-  // and the output throws the same error.
+  // (a later parameter, the pattern's own or a later key, its rest) throws a
+  // TDZ ReferenceError when the prop is missing, unless the read is in a
+  // function that runs later. A function at any depth in the callee or an
+  // argument of a call, \`new\` or tag may run now. Pasted at a read site the
+  // default would read the initialized binding, so the pattern is kept and
+  // the output throws the same error.
   const TDZ: Array<[string, string]> = [
     ['a later parameter', `function C({ a = b }, b) { return a }\n__o.v = C({}, 'B')`],
     ['a later parameter, read in JSX', `function C({ a = b }, b) { return <p>{a}</p> }\n__o.v = C({}, 'B')`],
@@ -161,6 +162,22 @@ describe('Plain Mode props — the output computes what the source does', () => 
     ['an immediately invoked arrow', `function C({ a = (() => b)() }, b) { return a }\n__o.v = C({}, 'B')`],
     ['an immediately invoked function', `function C({ a = (function () { return b })() }, b) { return a }\n__o.v = C({}, 'B')`],
     ['a prop never read', `function C({ a = b }, b) { return 'x' }\n__o.v = C({}, 'B')`],
+    // a function in the callee or an argument of a call, \`new\` or tag, at any depth, may run now
+    ['a member call on an arrow', `function C({ a = (() => b).call() }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a constructed function', `function C({ a = new (function () { this.v = b })().v }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a tagged template calling its closure', `const t = (s, f) => f()\nfunction C({ a = t\`\${() => b}\` }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a tag that is a closure', `function C({ a = (() => b)\`x\` }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a closure passed to map', `function C({ a = [1].map(() => b)[0] }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a closure passed to a call', `const call = (f) => f()\nfunction C({ a = call(() => b) }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a closure passed to an optional call', `const call = (f) => f()\nfunction C({ a = call?.(() => b) }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a closure passed to a method', `function C({ a = ({ m: (f) => f() }).m(() => b) }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a closure passed in a nested call', `const call = (f) => f()\nfunction C({ a = call(() => call(() => b)) }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a closure returned by a closure passed to a call', `const call2 = (f) => f()()\nfunction C({ a = call2(() => () => b) }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a closure in an object passed to a call', `function C({ a = ((o) => o.f())({ f: () => b }) }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a closure in a spread argument', `const call = (f) => f()\nfunction C({ a = call(...[() => b]) }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a closure passed to a constructor', `class K { constructor(f) { this.v = f() } }\nfunction C({ a = new K(() => b).v }, b) { return a }\n__o.v = C({}, 'B')`],
+    ['a later key in a closure passed to map', `function C({ a = [1].map(() => c)[0], c }) { return a }\n__o.v = C({ c: 'C' })`],
+    ['the rest in a closure passed to map', `function C({ a = [1].map(() => rest)[0], ...rest }) { return a }\n__o.v = C({ z: 1 })`],
     ['a nested component, its own later key', `function A({ x }) { const B = ({ y = z, z }) => <i>{y}{x}</i>; return <B z="Z" /> }\n__o.v = A({ x: 1 })`],
   ]
   for (const [label, body] of TDZ) {
@@ -180,14 +197,18 @@ describe('Plain Mode props — the output computes what the source does', () => 
       }
     })
   }
-  // A read inside a function that is not immediately invoked runs later, when
-  // the binding is initialized: no TDZ error in JS, so it stays live.
+  // A read inside a function that is the default value, or in an object or
+  // array literal that is, runs later, when the binding is initialized: no
+  // TDZ error in JS, so it stays live.
   const DEFERRED: Array<[string, string, string]> = [
     ['a closure reads a later parameter', `function C({ a = () => b }, b) { return a() }\n__o.v = C({}, 'B')`, '(props.a ?? (() => b))'],
     ['a closure reads a later key', `function C({ a = () => c, c }) { return a() }\n__o.v = C({ c: 'C' })`, '(props.a ?? (() => props.c))'],
     ['an IIFE inside a closure', `function C({ a = () => (() => b)() }, b) { return a() }\n__o.v = C({}, 'B')`, '(props.a ?? (() => (() => b)()))'],
-    ['a closure passed to an IIFE', `function C({ a = ((f) => f)(() => b) }, b) { return a() }\n__o.v = C({}, 'B')`, '(props.a ?? (((f) => f)(() => b)))'],
     ['an object method', `function C({ a = { m() { return b } } }, b) { return a.m() }\n__o.v = C({}, 'B')`, '(props.a ?? ({ m() { return b } }))'],
+    ['a closure in an object literal', `function C({ a = { f: () => b } }, b) { return a.f() }\n__o.v = C({}, 'B')`, '(props.a ?? ({ f: () => b }))'],
+    ['a closure in an array literal', `function C({ a = [() => b] }, b) { return a[0]() }\n__o.v = C({}, 'B')`, '(props.a ?? ([() => b]))'],
+    ['a call inside a closure', `const call = (f) => f()\nfunction C({ a = () => call(() => b) }, b) { return a() }\n__o.v = C({}, 'B')`, '(props.a ?? (() => call(() => b)))'],
+    ['a component passed to a call', `const wrap = (c) => c\nconst C = wrap(({ a = () => b }, b) => <p>{a()}</p>)\n__o.v = C({}, 'B')`, '(props.a ?? (() => b))'],
     ['an earlier key', `function C({ c, a = c }) { return a }\n__o.v = C({ c: 'C' })`, '(props.a ?? (props.c))'],
     ['an outer component parameter', `function A({ x }, b) { const B = ({ y = b }) => <i>{y}{x}</i>; return <B /> }\n__o.v = A({ x: 1 }, 'B')`, '(__props.y ?? (b))'],
   ]
@@ -200,6 +221,27 @@ describe('Plain Mode props — the output computes what the source does', () => 
       expect(js.warnings).toEqual([])
       expect(execute(js.code)).toEqual(expected)
       if (nativePlain) expect(nativePlain(plain(0, body), 'c.tsx', null)?.code).toBe(js.code)
+    })
+  }
+
+  // A closure passed to a call may also run later: it is kept all the same
+  // (read once, with the warning), and the output computes what JS does.
+  const KEPT_NO_THROW: Array<[string, string]> = [
+    ['a closure passed to an IIFE', `function C({ a = ((f) => f)(() => b) }, b) { return a() }\n__o.v = C({}, 'B')`],
+    ['a closure passed to a call that stores it', `const computed = (f) => f\nfunction C({ a = computed(() => b) }, b) { return a() }\n__o.v = C({}, 'B')`],
+  ]
+  for (const [label, body] of KEPT_NO_THROW) {
+    it(`kept, as JS computes it — ${label}`, () => {
+      const expected = execute(reference(0, body))
+      expect(String(expected)).not.toMatch(/^threw/)
+      const js = transformPlain(plain(0, body), 'c.tsx')!
+      expect(execute(js.code)).toEqual(expected)
+      expect(js.warnings.map((w) => w.message).join('\n')).toMatch(/`b` is read before it is initialized: props destructuring kept/)
+      if (nativePlain) {
+        const rs = nativePlain(plain(0, body), 'c.tsx', null)
+        expect(rs?.code).toBe(js.code)
+        expect(rs?.warnings.map((w) => w.message)).toEqual(js.warnings.map((w) => w.message))
+      }
     })
   }
 

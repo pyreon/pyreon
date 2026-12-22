@@ -1,5 +1,25 @@
 # @pyreon/vue-compat
 
+## 0.59.0
+
+### Minor Changes
+
+- [#5245](https://github.com/pyreon/pyreon/pull/5245) [`426f415`](https://github.com/pyreon/pyreon/commit/426f415c4fac9bc5e9560100d004720d1239be70) Thanks [@vitbokisch](https://github.com/vitbokisch)! - vue-compat: the `props` option of `defineComponent` works as in Vue. A `default` (a value, or a factory called once per instance) applies when a prop is absent or `undefined`, and stays reactive when the parent later passes a value. A `Boolean` prop is `false` when absent and `true` when passed `''` or its hyphenated name (`disabled="disabled"`). In development, a missing `required` prop, a wrong `type` and a failing `validator` each warn. The array form (`props: ['title']`) now declares the listed names; it used to declare `"0"`, `"1"`, …. The new `PropOptions`, `PropTypeOption`, `PropConstructor` and `PropsOption` types are exported. Minor because components that relied on absent props being `undefined` now see their declared default ([#5061](https://github.com/pyreon/pyreon/issues/5061)).
+
+  vue-compat: a `watch` with `flush: 'sync'` tracks only its source. A value the callback read used to subscribe the watcher, so every write to it called the callback again ([#5213](https://github.com/pyreon/pyreon/issues/5213)).
+
+  solid-compat: `on(deps, fn)` runs `fn` untracked on its first call too, so a signal `fn` reads does not re-run the effect ([#5214](https://github.com/pyreon/pyreon/issues/5214)).
+
+### Patch Changes
+
+- [#5263](https://github.com/pyreon/pyreon/pull/5263) [`780895d`](https://github.com/pyreon/pyreon/commit/780895da9a1472f3ab1cca51ee7f4a0d96ae687b) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `jsx()` (and `jsxs` / `jsxDEV`, which are the same function) and `createElement()` / `h()` gain an overload for a component with typed props, matching core's `h()`: the component's declared props, required fields included, are accepted and checked. The `Props`-only signature rejected every component with a required prop (`Show`'s `when`, any `(props: { label: string }) => …`) in a direct call.
+
+- [#5270](https://github.com/pyreon/pyreon/pull/5270) [`eb959f9`](https://github.com/pyreon/pyreon/commit/eb959f9cc9450de907ee018c8b3520b6ba237036) Thanks [@vitbokisch](https://github.com/vitbokisch)! - Document that a prop's default factory runs again when a parent re-render recreates the child: the new instance gets a new default object, and changes made to the previous one are gone.
+- Updated dependencies [[`cbd5240`](https://github.com/pyreon/pyreon/commit/cbd524097c36ef16a90f3169b0cb14301f0b6245), [`c0505f1`](https://github.com/pyreon/pyreon/commit/c0505f131864f85c30a49e9cb93c5f18a91fd0c6), [`2233d70`](https://github.com/pyreon/pyreon/commit/2233d70db0c76c3df95aa574b2b5af127b1828a8), [`fbedca6`](https://github.com/pyreon/pyreon/commit/fbedca651b985065c8b83630e045728d547f66d2), [`2b1c211`](https://github.com/pyreon/pyreon/commit/2b1c211ea861d2b604481f5c98141753d4f9c487), [`d063383`](https://github.com/pyreon/pyreon/commit/d063383f22995a1843e2e06849c72551ec0c178b), [`7c227d3`](https://github.com/pyreon/pyreon/commit/7c227d3887d7dab7e1f9a812633212c82227067d), [`9caa5fb`](https://github.com/pyreon/pyreon/commit/9caa5fb482811a84d211d105fef28aa99c8f8afa)]:
+  - @pyreon/runtime-dom@0.59.0
+  - @pyreon/core@0.59.0
+  - @pyreon/reactivity@0.59.0
+
 ## 0.58.0
 
 ### Patch Changes

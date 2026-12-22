@@ -843,7 +843,11 @@ export type ExprIR =
    * support `++` natively in expression position) — the side-effect
    * increment is lost. Phase 2 refines if needed.
    */
-  | { kind: 'update'; op: '++' | '--'; argument: ExprIR }
+  /**
+   * `x++` / `x--`, or `++x` / `--x` when `prefix`. In VALUE position the two differ: the postfix form yields the value
+   * before the step, the prefix form the value after it. As a statement they are the same.
+   */
+  | { kind: 'update'; op: '++' | '--'; argument: ExprIR; prefix?: true }
   /**
    * Arrow function. A single-expression body (`() => count.set(1)`) or a
    * block body with exactly one expression/return statement lands in

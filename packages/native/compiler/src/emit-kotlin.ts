@@ -6329,10 +6329,14 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       if (kotlinNumericKind(e.argument) === 'int') {
         // A Long `++` wraps at `Long.MAX_VALUE`; the web's never does (`integer-arithmetic.ts`).
         const arg = emitKotlinExpr(e.argument, indent)
-        return `${arg}.also { ${arg} = ${e.op === '++' ? 'pyreonAdd' : 'pyreonSub'}(${arg}, 1L) }`
+        const stepped = `${e.op === '++' ? 'pyreonAdd' : 'pyreonSub'}(${arg}, 1L)`
+
+        // `++x` yields the value AFTER the step (#5287): the stepped value is both stored and returned.
+        return e.prefix === true ? `${stepped}.also { ${arg} = it }` : `${arg}.also { ${arg} = ${stepped} }`
       }
 
-      return `${emitKotlinExpr(e.argument, indent)}${e.op}`
+      // Kotlin's own `++x` / `x++` carry the same value semantics as JavaScript's.
+      return e.prefix === true ? `${e.op}${emitKotlinExpr(e.argument, indent)}` : `${emitKotlinExpr(e.argument, indent)}${e.op}`
     case 'arrow': {
       // An ANNOTATED parameter's type is in scope for the body's inference (`(n: Double) => Math.trunc(n)`): unseeded,
       // `n` inferred unknown and every numeric use converted it again (`n.toDouble()` on a Double — kotlinc's

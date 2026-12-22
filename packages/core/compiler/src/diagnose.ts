@@ -1878,6 +1878,35 @@ return (
     }),
   },
   {
+    // runtime-server (#5209): the host's `renderToStream({ onFlowControl })`
+    // callback threw; the stream logged it and went on.
+    pattern: /renderToStream onFlowControl threw/,
+    diagnose: () => ({
+      cause:
+        'The `onFlowControl` callback passed to `renderToStream` threw while handling a `redirect()` or `notFound()` a component threw. The stream logged it and went on, so the component was left out and the host did not act on it. The callback\'s error is logged after this line.',
+      fix: 'Make `onFlowControl` record what it needs and return; do not throw from it. `getRedirectInfo(thrown)` returns `null` for a `notFound()`.',
+      fixCode: `renderToStream(app, {
+  onFlowControl: (thrown) => {
+    redirect ??= getRedirectInfo(thrown)
+  },
+})`,
+    }),
+  },
+  {
+    // server (#5209): a component's `redirect()` came after a streamed
+    // response started, so it was answered in the browser.
+    pattern: /threw redirect\(.*\) after the streamed response started/,
+    diagnose: () => ({
+      cause:
+        'A component threw `redirect()` while a streamed page rendered, after the status line and the headers had gone out. The server could no longer answer a 3xx, so the document got a client-side redirect (a `location.replace` script and a meta refresh) and closed without the client entry.',
+      fix: "Throw the redirect from the route's `loader` or a guard: they run before the response starts, so the visitor gets a real HTTP redirect. A component redirect before the stream's first flush point is answered with a 3xx too.",
+      fixCode: `export const loader = async ({ request }) => {
+  if (!(await session(request))) redirect('/login')
+  return load()
+}`,
+    }),
+  },
+  {
     // core: what a boundary's fallback receives for an error a PRODUCTION
     // server render caught (the thrown value stays on the server).
     pattern: /This part of the page failed to render on the server/,
@@ -3104,6 +3133,16 @@ export const collections = {
         "A route's `revalidate` export sets the route's runtime ISR window and the build-time revalidate manifest, and @pyreon/zero reads it from the route file's syntax tree at route scan, without running the module. Only a number literal of seconds >= 0 (`60`, `86_400`, `3_600 as const`, `0x3c`) or `false` can be read that way, declared `const` in the route file itself (`export const revalidate = 60`, or `const revalidate = 60` exported through an export list). A reference to another constant, arithmetic, a call, a string, `true`, a negative number, `export let`/`var` or a re-export from another module is a build error naming the route.",
       fix: 'Inline the number in the route file: `export const revalidate = 3600` (`0` = never cached, `false` = cached until explicitly revalidated). To share one value across routes, put it in a routeRules glob or in `zero({ isr: { revalidate } })` instead of a constant.',
       fixCode: "// src/routes/blog/[slug].tsx\nexport const revalidate = 3600 // not TTL, not 60 * 60",
+    }),
+  },
+  {
+    // @pyreon/runtime-dom `_tpl` (dev only): parsing a template string inside
+    // its `<svg>` / `<math>` wrapper moved an HTML element out (#5296 review).
+    pattern: /\[Pyreon\] _tpl: an HTML element in this (SVG|MathML) template ends foreign content/,
+    diagnose: (m) => ({
+      cause: `A template string rooted at ${m[1] === 'SVG' ? 'an' : 'a'} ${m[1]} element contains an HTML element that ends foreign content (\`div\`, \`span\`, \`p\`, \`b\` and the rest of the HTML parser's "breakout" tags) directly under ${m[1] === 'SVG' ? 'an' : 'a'} ${m[1]} element that is not an integration point. The browser's parser closes the ${m[1]} elements there and puts the HTML element after them, so it is not part of the template and does not render. @pyreon/compiler keeps such an element on the h() path, so this comes from a template string written by hand or produced by another tool, or from an \`<annotation-xml>\` whose \`encoding\` was not in the string.`,
+      fix: 'Put HTML content inside an integration point: `<foreignObject>` in SVG; `<mi>` / `<mo>` / `<mn>` / `<ms>` / `<mtext>` or `<annotation-xml encoding="text/html">` in MathML. Or build that element with JSX compiled by @pyreon/compiler, or with h().',
+      fixCode: '<svg>\n  <foreignObject width="100" height="20">\n    <div>label</div>\n  </foreignObject>\n</svg>\n\n<math>\n  <mtext><b>note</b></mtext>\n</math>',
     }),
   },
 ]

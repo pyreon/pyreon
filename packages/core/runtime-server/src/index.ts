@@ -273,6 +273,9 @@ class StreamHole {
   ) {}
 }
 
+/** A rejection handler that only marks a promise handled (see `_ssr`). */
+const noop = (): void => {}
+
 /** Ordered output of an `_ssr(...)` call that contains a `StreamHole`. */
 class StreamParts {
   constructor(readonly parts: readonly unknown[]) {}
@@ -334,6 +337,8 @@ interface StreamCtx {
   held: HeldBoundary[]
   /** Write `RenderToStreamOptions.interleave()` here, at the top level of the output. */
   interleave: () => void
+  /** `RenderToStreamOptions.onFlowControl`. */
+  onFlowControl: ((thrown: unknown) => void) | undefined
   /**
    * Whether the swap helper (`__NS`) was written, and the subtree it was
    * written in: it goes out with the first boundary, and again with the next
@@ -341,6 +346,14 @@ interface StreamCtx {
    * its children rendered, the helper with it).
    */
   swapHelper: { written: boolean; scope: PositionScope | undefined }
+  /**
+   * Late-failure swaps (`LATE_SWAP`, a `<template>` and a `<script>`) of
+   * released boundaries inside `<svg>` or `<math>`, where neither is an HTML
+   * element (a template there has no content; MathML has no script element,
+   * and the spec does not promise an SVG one runs). Written at the next point in HTML content: after the
+   * foreign root closes (`streamElementNode`), else when the shell ends.
+   */
+  lateSwaps: string[]
 }
 
 /** Flush the active stream's batched output before a real wait. No-op outside a stream. */
@@ -360,6 +373,13 @@ const _streamCtxAls = new AsyncLocalStorage<StreamCtx>()
 // shell component's error escape while any boundary was resolving.
 interface CatchScope {
   catches: boolean
+  /**
+   * A released `<ErrorBoundary>` (#5185): whether it takes `err`, a failure
+   * in its children after its content went out. It records the first one and
+   * swaps its whole range for the fallback once its children finish
+   * (`LATE_SWAP`); the failing component is left out in place until then.
+   */
+  late?: (err: unknown) => boolean
 }
 const CATCHING: CatchScope = { catches: true }
 const _catchAls = new AsyncLocalStorage<CatchScope>()
@@ -372,8 +392,11 @@ const _catchAls = new AsyncLocalStorage<CatchScope>()
  * `STREAM_FLUSH_BYTES` (a large synchronous page), releases it: what it
  * holds goes out and its children stream straight through from then on, so
  * the page's content before the wait is not held back behind it. A released
- * boundary no longer catches (`catches` false): a component that fails after
- * that is swallowed in place as anywhere in the shell (`<!--pyreon-error-->`).
+ * boundary no longer catches (`catches` false), so a failure after that cannot
+ * take back what went out: the failing component is left out in place
+ * (`<!--pyreon-error-->`) and, when the boundary takes the error (`late`),
+ * the boundary's whole range is swapped for its fallback once its children
+ * finish (#5185).
  */
 interface HeldBoundary extends CatchScope {
   release(): void
@@ -1331,6 +1354,18 @@ export interface RenderToStreamOptions {
    * Added in 0.56.
    */
   interleave?: () => string
+  /**
+   * Called with each `redirect()` or `notFound()` a component threw that the
+   * stream contained: the component was left out in place, or a late Suspense
+   * boundary kept its fallback. Once the response has started the stream can
+   * no longer answer it with a status, so the host decides what to do with
+   * it. `@pyreon/server` answers a `redirect()` with a 3xx when the headers
+   * have not gone out yet, and with a client-side redirect after that. A
+   * throwing `onFlowControl` is logged and the stream goes on.
+   *
+   * Added in 0.59.
+   */
+  onFlowControl?: (thrown: unknown) => void
 }
 
 /**
@@ -1463,7 +1498,9 @@ export function renderToStream(
         },
         held,
         interleave,
+        onFlowControl: options.onFlowControl,
         swapHelper: { written: false, scope: undefined },
+        lateSwaps: [],
       }
       // One shared abort-promise — registered ONCE, resolved on signal
       // abort. Racing each pending batch against this lets the drain
@@ -1499,6 +1536,8 @@ export function renderToStream(
             // Drain all pending Suspense resolutions (which may spawn nested
             // ones). Each batch is RACED against the abort signal so a mid-flight
             // child doesn't keep us blocked after the consumer hung up.
+            // Late swaps still waiting for HTML content: the shell's end is.
+            writeLateSwaps(ctx, enqueue)
             // The shell is complete: hand it over before waiting on boundaries.
             releaseShell()
             interleave()
@@ -1610,46 +1649,32 @@ async function streamVNode(vnode: VNode, enqueue: (s: string) => void): Promise<
     // stream's chunk cap on a large list.
     const leadKeys: string[] = []
     let marked = false
-    for (const item of items) {
-      const key = by(item)
-      const row = children(item)
-      if (!marked && isSingleElementRow(row)) {
-        leadKeys.push(safeKeyForMarker(key))
-      } else if (!marked && isComponentRow(row)) {
-        // Classified by its render (see `renderForItems`), so the row streams
-        // into a buffer until the marker decision is known. The buffer is a
-        // frame: a `<Suspense>` inside the row must not swap before it lands.
-        let buf = ''
-        const frame = openBufferFrame(_bufferFrameAls.getStore())
-        try {
-          const single = await _bufferFrameAls.run(frame, () =>
-            streamComponentNode(row as VNode, (c) => {
-              buf += c
-            }),
-          )
+    // A row that throws still closes the list's range (see `streamElementNode`).
+    try {
+      for (const item of items) {
+        const key = by(item)
+        const row = children(item)
+        if (!marked && isSingleElementRow(row)) {
+          leadKeys.push(safeKeyForMarker(key))
+        } else if (!marked && isComponentRow(row)) {
+          const { single, html } = await bufferComponentRow(row as VNode)
           if (single) leadKeys.push(safeKeyForMarker(key))
           else {
             marked = true
             _count('runtime-server.for.keyMarker')
             enqueue(`<!--k:${safeKeyForMarker(key)}-->`)
           }
-          enqueue(buf)
-        } finally {
-          frame.release()
+          enqueue(html)
+          continue
+        } else {
+          marked = true
+          _count('runtime-server.for.keyMarker')
+          enqueue(`<!--k:${safeKeyForMarker(key)}-->`)
         }
-        continue
-      } else {
-        marked = true
-        _count('runtime-server.for.keyMarker')
-        enqueue(`<!--k:${safeKeyForMarker(key)}-->`)
+        await streamNode(row as VNodeChild, enqueue)
       }
-      await streamNode(row as VNodeChild, enqueue)
-    }
-    if (leadKeys.length === 0) enqueue('<!--/pyreon-for-->')
-    else {
-      enqueue(`<!--/pyreon-for:${leadKeys[0]}`)
-      for (let i = 1; i < leadKeys.length; i++) enqueue(` ${leadKeys[i]}`)
-      enqueue('-->')
+    } finally {
+      closeForRange(leadKeys, enqueue)
     }
 
     return
@@ -1661,6 +1686,38 @@ async function streamVNode(vnode: VNode, enqueue: (s: string) => void): Promise<
   }
 
   await streamElementNode(vnode, enqueue)
+}
+
+/**
+ * A `<For>` component row, classified by its render (see `renderForItems`):
+ * it streams into a buffer until the marker decision is known. The buffer is
+ * a frame, so a `<Suspense>` inside the row does not swap before it lands.
+ */
+async function bufferComponentRow(row: VNode): Promise<{ single: boolean; html: string }> {
+  let html = ''
+  const frame = openBufferFrame(_bufferFrameAls.getStore())
+  try {
+    const single = await _bufferFrameAls.run(frame, () =>
+      streamComponentNode(row, (c) => {
+        html += c
+      }),
+    )
+
+    return { single, html }
+  } finally {
+    frame.release()
+  }
+}
+
+/** `<For>`'s closing marker, naming the keys of its leading single-element rows. */
+function closeForRange(leadKeys: string[], enqueue: (s: string) => void): void {
+  if (leadKeys.length === 0) {
+    enqueue('<!--/pyreon-for-->')
+    return
+  }
+  enqueue(`<!--/pyreon-for:${leadKeys[0]}`)
+  for (let i = 1; i < leadKeys.length; i++) enqueue(` ${leadKeys[i]}`)
+  enqueue('-->')
 }
 
 /**
@@ -1727,12 +1784,11 @@ async function streamComponentNode(vnode: VNode, enqueue: (s: string) => void): 
     // Inside a late Suspense boundary's children or an `<ErrorBoundary>`'s,
     // re-throw so that boundary handles (and reports) it. Anywhere else,
     // swallow the error and emit a marker so the stream can continue.
-    if (_catchAls.getStore()?.catches === true) throw err
-    if (process.env.NODE_ENV !== 'production') {
-      const name = (vnode.type as ComponentFn).name || 'Anonymous'
-      console.error(`[Pyreon SSR] Error rendering <${name}>:`, err)
-    }
-    reportStreamContained(err, (vnode.type as ComponentFn).name || 'Anonymous')
+    const catchScope = _catchAls.getStore()
+    if (catchScope?.catches === true) throw err
+    // A released `<ErrorBoundary>` that takes it reports it and swaps in its
+    // fallback when its children finish; the hole is swapped away with them.
+    if (catchScope?.late?.(err) !== true) containComponentError(vnode, err)
     enqueue(asyncOpen ? '<!--pyreon-error--><!--$pae-->' : '<!--pyreon-error-->')
     single = false
   } finally {
@@ -1759,6 +1815,29 @@ async function streamElementNode(vnode: VNode, enqueue: (s: string) => void): Pr
     return
   }
   enqueue(`${open}>`)
+  try {
+    await streamElementContent(tag, props, vnode.children, enqueue)
+  } catch (err) {
+    // Its opening tag went out: close it, so what a throw leaves behind is
+    // balanced markup (a released boundary's range, the shell around a
+    // component left out). Where nothing went out it is thrown away anyway.
+    enqueue(`</${tag}>`)
+    throw err
+  }
+  enqueue(`</${tag}>`)
+  // Back in HTML content after an `<svg>`/`<math>` root: late swaps written
+  // inside it can run now.
+  const ctx = nsCode(tag) !== undefined ? _streamCtxAls.getStore() : undefined
+  if (ctx !== undefined && ctx.lateSwaps.length > 0 && currentNs() === NS_HTML) writeLateSwaps(ctx, enqueue)
+}
+
+/** An element's content (after its opening tag): inner HTML, raw text, or its children. */
+async function streamElementContent(
+  tag: string,
+  props: Record<string, unknown>,
+  vnodeChildren: VNodeChild[],
+  enqueue: (s: string) => void,
+): Promise<void> {
   // `dangerouslySetInnerHTML` / `innerHTML` become inner content, not attributes
   // (skipped in `renderPropSkipped` to keep them out of the open tag). Function
   // values are called once at render time — SSR is one-shot.
@@ -1784,8 +1863,8 @@ async function streamElementNode(vnode: VNode, enqueue: (s: string) => void): Pr
     // every await, so a module-level stack would cross-contaminate; the
     // ALS context sticks to this stream's continuation graph.
     const taValue = contentFromProps(tag, props)
-    const raw = taValue === null ? rawTextContent(tag, vnode.children) : null
-    const children = raw !== null && 'fallback' in raw ? raw.fallback : vnode.children
+    const raw = taValue === null ? rawTextContent(tag, vnodeChildren) : null
+    const children = raw !== null && 'fallback' in raw ? raw.fallback : vnodeChildren
     if (taValue !== null) {
       enqueue(taValue)
     } else if (raw !== null && 'html' in raw) {
@@ -1816,7 +1895,6 @@ async function streamElementNode(vnode: VNode, enqueue: (s: string) => void): Pr
       await (code === undefined ? streamChildren() : inChildNamespace(code, streamChildren))
     }
   }
-  enqueue(`</${tag}>`)
 }
 
 async function streamNode(
@@ -1826,10 +1904,14 @@ async function streamNode(
   if (typeof node === 'function') {
     const boundary = (node as BoundaryAccessor)[ERROR_BOUNDARY_RENDER]
     if (boundary !== undefined) return streamErrorBoundary(boundary, enqueue)
-    // Range markers around accessor output — see renderNode's fn arm.
+    // Range markers around accessor output — see renderNode's fn arm. A throw
+    // closes the range it opened (see `streamElementNode`).
     enqueue('<!--$-->')
-    await streamNode((node as () => VNodeChild)(), enqueue)
-    enqueue('<!--/$-->')
+    try {
+      await streamNode((node as () => VNodeChild)(), enqueue)
+    } finally {
+      enqueue('<!--/$-->')
+    }
 
     return
   }
@@ -1904,7 +1986,15 @@ async function streamPart(p: unknown, enqueue: (s: string) => void): Promise<voi
     return
   }
   if (p instanceof StreamParts) {
-    for (const part of p.parts) await streamPart(part, enqueue)
+    let i = 0
+    try {
+      for (; i < p.parts.length; i++) await streamPart(p.parts[i], enqueue)
+    } catch (err) {
+      // Close what the statics before the throw opened (see `streamElementNode`).
+      enqueue(closersOf(p.parts, i))
+      throw err
+    }
+
     return
   }
   if (p instanceof StreamHole) {
@@ -2019,6 +2109,28 @@ function firstReport(mark: VisitorMark | undefined, err: unknown): boolean {
   return true
 }
 
+/** A component the stream leaves out: logged in development, and reported. */
+function containComponentError(vnode: VNode, err: unknown): void {
+  if (process.env.NODE_ENV !== 'production') logStreamComponentError(vnode, err)
+  reportStreamContained(err, (vnode.type as ComponentFn).name || 'Anonymous')
+}
+
+/** A `redirect()` / `notFound()` the stream's host takes (`onFlowControl`): not an error to log. */
+function hostTakesFlowControl(err: unknown): boolean {
+  return _isFlowControl(err) && _streamCtxAls.getStore()?.onFlowControl !== undefined
+}
+
+/**
+ * The dev log of a component the stream left out. A `redirect()` /
+ * `notFound()` a host takes (`onFlowControl`) is answered there, so it is not
+ * an error to log.
+ */
+function logStreamComponentError(vnode: VNode, err: unknown): void {
+  if (hostTakesFlowControl(err)) return
+  const name = (vnode.type as ComponentFn).name || 'Anonymous'
+  console.error(`[Pyreon SSR] Error rendering <${name}>:`, err)
+}
+
 /**
  * Report an error the stream contained without a boundary's fallback (a
  * component left out in place, a late `<Suspense>` boundary keeping its
@@ -2031,8 +2143,18 @@ function reportStreamContained(err: unknown, component: string): void {
   // fallback it is not the page, so ISR, SSG and `prerender()` never keep it.
   if (mark !== undefined) mark.showedFallback = true
   // A `redirect()` / `notFound()` the stream could no longer answer is flow
-  // control, not a failure (the dev log above still names it).
-  if (!_isFlowControl(err) && firstReport(mark, err)) reportContained(mark, err, component)
+  // control, not a failure (the dev log above still names it): the host
+  // hears of it (`onFlowControl`), monitoring does not.
+  if (_isFlowControl(err)) {
+    const onFlowControl = _streamCtxAls.getStore()?.onFlowControl
+    try {
+      onFlowControl?.(err)
+    } catch (hookErr) {
+      console.error('[Pyreon SSR] renderToStream onFlowControl threw; the stream went on:', hookErr)
+    }
+    return
+  }
+  if (firstReport(mark, err)) reportContained(mark, err, component)
 }
 
 function reportContained(mark: VisitorMark | undefined, err: unknown, component: string): void {
@@ -2090,13 +2212,17 @@ function renderErrorBoundary(boundary: ErrorBoundaryRender): MaybeAsync {
  * finish, the shell's next real wait releases it, or it holds a flush batch
  * (`STREAM_FLUSH_BYTES`), whichever comes first. A
  * failure while held leaves nothing of them in the output: the fallback
- * renders in their place. Released, they stream straight through, and a
- * failure is what it is anywhere in the shell (the failing component is left
- * out). A `<Suspense>` inside them is placed in that buffer (a buffer frame)
- * and never swaps when a held attempt fails. A boundary inside a late Suspense
- * boundary's resolution is never released (that resolution is itself a
- * buffer). A late Suspense boundary's own error keeps its fallback, as
- * everywhere: the boundary around it has already been written.
+ * renders in their place. Released, they stream straight through. A failure
+ * after that (#5185) leaves the failing component out in place while the rest
+ * of the children finish, so the markup stays balanced; then the fallback goes
+ * out in a `<template>` with a script that replaces the boundary's whole range
+ * with it (`LATE_SWAP`). The document ends up as string mode renders it, so
+ * hydration adopts the fallback. A `<Suspense>` inside them is placed in that
+ * buffer (a buffer frame) and never swaps once the attempt failed. A boundary
+ * inside a late Suspense boundary's resolution is never released (that
+ * resolution is itself a buffer). A late Suspense boundary's own error keeps
+ * its fallback, as everywhere: the boundary around it has already been
+ * written.
  */
 async function streamErrorBoundary(boundary: ErrorBoundaryRender, enqueue: (s: string) => void): Promise<void> {
   const attempt = new BoundaryAttempt()
@@ -2109,14 +2235,24 @@ async function streamErrorBoundary(boundary: ErrorBoundaryRender, enqueue: (s: s
     // A held boundary counts toward the first flush like any output: once it
     // holds a batch (`STREAM_FLUSH_BYTES`), every held boundary is released
     // as at a real wait, so a large synchronous page streams as on a page
-    // without one. A failure after that is a late one (the documented
-    // after-headers path).
+    // without one. A failure after that is a late one (the range swap).
     if (releasable && buf.length >= STREAM_FLUSH_BYTES) ctx?.flush()
+  }
+  // The first failure after the release that this boundary takes.
+  let late: { err: unknown } | undefined
+  const takeLate = (err: unknown): boolean => {
+    if (late === undefined) {
+      if (!boundary.rules.accepts(err)) return false
+      late = { err }
+    }
+
+    return boundary.rules.accepts(err)
   }
   const scope: HeldBoundary = {
     catches: true,
     release() {
       scope.catches = false
+      scope.late = takeLate
       enqueue(`<!--$-->${buf}`)
       buf = ''
       write = enqueue
@@ -2130,26 +2266,33 @@ async function streamErrorBoundary(boundary: ErrorBoundaryRender, enqueue: (s: s
       if (i !== -1) ctx.held.splice(i, 1)
     }
   }
-  let open: string
+  // The opening of the fallback's range, once a held attempt failed.
+  let open: string | undefined
   try {
     await _catchAls.run(scope, () =>
       _bufferFrameAls.run(frame, () => streamNode(boundaryChildren(boundary), (chunk) => write(chunk))),
     )
     unhold()
-    attempt.leave()
-    enqueue(scope.catches ? `<!--$-->${buf}<!--/$-->` : '<!--/$-->')
+    if (late === undefined) {
+      attempt.leave()
+      enqueue(scope.catches ? `<!--$-->${buf}<!--/$-->` : '<!--/$-->')
 
-    return
+      return
+    }
   } catch (err) {
     unhold()
-    if (!scope.catches) {
+    if (scope.catches) open = attempt.fail(boundary, err)
+    // Released: a throw that reached the boundary itself is a late failure
+    // too, when the boundary takes it.
+    else if (!takeLate(err)) {
       attempt.leave()
       throw err
     }
-    open = attempt.fail(boundary, err)
   } finally {
     frame.release()
   }
+  if (late !== undefined) return swapLateFallback(boundary, attempt, late.err, ctx, enqueue)
+  if (open === undefined) return
   try {
     enqueue(open)
     await streamNode(boundaryFallback(boundary, attempt), enqueue)
@@ -2157,6 +2300,135 @@ async function streamErrorBoundary(boundary: ErrorBoundaryRender, enqueue: (s: s
   } finally {
     attempt.leave()
   }
+}
+
+/**
+ * Replace a released boundary's range with its fallback (#5185):
+ * `(id, wrapped, script)`. The fallback goes out as markup in the
+ * `<template>` written right before the script, so the parser builds it and no
+ * HTML string reaches a DOM sink (a page under Trusted Types,
+ * `require-trusted-types-for 'script'`, needs no policy). Its content is parsed
+ * in template context, which takes table parts as they are; a range inside
+ * `<svg>`/`<math>` has its fallback wrapped in that root (`wrapped`), whose
+ * children are moved out, so they keep its namespace.
+ *
+ * The boundary writes `<!--pyreon-l:id-->` right after the range's closing
+ * `<!--/$-->`; the script finds that marker and walks back from the closing
+ * comment to the range's opening one (depth-aware, ranges nest). A table
+ * section or row the parser inserted (`<table><!--$--><tr>` puts the rows and
+ * the closing comment in an implied `<tbody>`) holds the closing comment one
+ * level down: the walk goes on from that element's previous sibling. The fallback's
+ * leading comments (its range opening) then go where the range's opening
+ * comment was, the rest where its closing comment was, as the parser puts them
+ * in string mode. An element
+ * authored there would hold both comments, so this never leaves a range. The
+ * range goes only once the fallback is in the document. A range it cannot
+ * find is left as it is. The marker, the template and the script always go
+ * (the script always runs as an HTML one: inside `<svg>`/`<math>` the template
+ * and script are held back, `StreamCtx.lateSwaps`).
+ */
+const LATE_SWAP =
+  '(function(i,k,s,h){var t=s.previousSibling,w=document.createTreeWalker(document,128),m,e,n,p,d=0,f,x,z,c,a=[],j,r;' +
+  'while(m=w.nextNode())if(m.data==="pyreon-l:"+i)break;' +
+  'e=m&&m.previousSibling;n=e&&e.previousSibling;p=e&&e.parentNode;' +
+  'for(;;){if(!n){if(p&&/^(TBODY|TR|COLGROUP)$/.test(p.nodeName)){n=p.previousSibling;p=p.parentNode;continue}break}' +
+  'if(n.nodeType===8){if(n.data==="/$")d++;else if(n.data==="$"){if(!d)break;d--}}n=n.previousSibling}' +
+  'if(n&&e.nodeType===8&&e.data==="/$"){if(h==null)f=t&&t.content;' +
+  'else try{r=document.createRange();r.setStartBefore(n);r.setEndAfter(e);f=r.createContextualFragment(h)}catch(_){}' +
+  'if(f){if(k){x=f.firstChild;while(x.firstChild)f.insertBefore(x.firstChild,x);f.removeChild(x)}' +
+  'z=e.parentNode;for(c=n;c!==e;)if(c.contains(e))c=c.firstChild;else{a.push(c);c=c.nextSibling}' +
+  'if(n.parentNode!==z)while((x=f.firstChild)&&x.nodeType===8)n.parentNode.insertBefore(x,n);z.insertBefore(f,e);' +
+  'for(j=0;j<a.length;j++)a[j].remove();e.remove()}}m&&m.remove();t&&t.remove();s.remove()})'
+
+/**
+ * `s` as a JS string literal that is safe inside an inline `<script>`: every
+ * `<` is escaped, so no `</script`, `<!--` or `</template` can end or change
+ * the script's parsing, and the line separators are escaped too.
+ */
+function scriptString(s: string): string {
+  return JSON.stringify(s).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')
+}
+
+/** Write the late swaps that waited for HTML content (`StreamCtx.lateSwaps`). */
+function writeLateSwaps(ctx: StreamCtx, enqueue: (s: string) => void): void {
+  if (ctx.lateSwaps.length === 0) return
+  enqueue(ctx.lateSwaps.join(''))
+  ctx.lateSwaps.length = 0
+}
+
+async function swapLateFallback(
+  boundary: ErrorBoundaryRender,
+  attempt: BoundaryAttempt,
+  err: unknown,
+  ctx: StreamCtx | undefined,
+  enqueue: (s: string) => void,
+): Promise<void> {
+  enqueue('<!--/$-->')
+  // The children's range leaves the document: their head entries, statuses
+  // and Suspense swaps not yet written go with it (`fail` kills their scope).
+  const open = attempt.fail(boundary, err)
+  // The fallback is held in a frame until its swap is written, so a
+  // `<Suspense>` inside it swaps only once its target is in the document.
+  const frame = openBufferFrame(_bufferFrameAls.getStore())
+  let html = ''
+  try {
+    await _bufferFrameAls.run(frame, () => streamNode(boundaryFallback(boundary, attempt), (chunk) => (html += chunk)))
+    if (ctx === undefined) return
+    const id = ctx.nextId()
+    enqueue(`<!--pyreon-l:${id}-->`)
+    // The fallback goes out as markup in a `<template>`. In `<svg>`/`<math>`
+    // it is parsed inside that root, so it keeps the namespace; the template
+    // and the script wait for HTML content, where a `<template>` has content
+    // and a `<script>` runs (`StreamCtx.lateSwaps`). Raw HTML holding a
+    // `</template` end tag would close that template early: such a fallback
+    // goes as a JS string, parsed in the range's context instead.
+    const ns = currentNs()
+    const fallback = `${open}${html}<!--/$-->`
+    const asString = /<\/template/i.test(fallback)
+    const root = asString ? '' : ns === NS_SVG ? 'svg' : ns === NS_MATH ? 'math' : ''
+    const content = asString ? '' : root === '' ? fallback : `<${root}>${fallback}</${root}>`
+    const swap =
+      `<template>${content}</template><script${ctx.nonceAttr}>${LATE_SWAP}(${id},${root === '' ? 0 : 1},document.currentScript` +
+      `${asString ? `,${scriptString(fallback)}` : ''})</script>`
+    if (ns === NS_HTML) enqueue(swap)
+    else ctx.lateSwaps.push(swap)
+  } finally {
+    frame.release()
+    attempt.leave()
+  }
+}
+
+/**
+ * The closing tags and range markers for what the static strings of a
+ * compiled template's parts before `end` opened and did not close (the parts
+ * after `end` hold them). Holes are balanced on their own, so only the string
+ * parts are read; a nested template (`RawHtml`, `StreamParts`) is complete.
+ * Its input is compiler output only (a template's static strings): user
+ * markup with unterminated comments, CDATA, `<?pi>` or raw-text elements never
+ * reaches it, since the compiler falls back to `h()` for those and escapes `<`.
+ */
+function closersOf(parts: readonly unknown[], end: number): string {
+  let html = ''
+  for (let i = 0; i < end && i < parts.length; i++) {
+    const part = parts[i]
+    if (typeof part === 'string') html += part
+  }
+  const open: string[] = []
+  // A comment ends at `-->` or, as the HTML parser also accepts, `--!>`.
+  const re = /<!--([\s\S]*?)--!?>|<\/([a-zA-Z][^\s/>]*)\s*>|<([a-zA-Z][^\s/>]*)(?:"[^"]*"|'[^']*'|[^'">])*>/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(html)) !== null) {
+    if (m[1] !== undefined) {
+      if (m[1] === '$') open.push('<!--/$-->')
+      else if (m[1] === '/$') open.pop()
+    } else if (m[2] !== undefined) {
+      open.pop()
+    } else if (m[3] !== undefined && !isVoidElement(m[3]) && !m[0].endsWith('/>')) {
+      open.push(`</${m[3]}>`)
+    }
+  }
+
+  return open.reverse().join('')
 }
 
 // Inline swap helper emitted once per stream, before the first <template>
@@ -2200,6 +2472,38 @@ function writeSwapHelper(ctx: StreamCtx, scope: PositionScope | undefined, enque
   enqueue(`<script${ctx.nonceAttr}>${SUSPENSE_SWAP_BODY}</script>`)
   helper.written = true
   helper.scope = scope
+}
+
+/**
+ * A late Suspense boundary's resolution against its timeout (skipped with
+ * `Infinity`; the drain loop's abort race still applies then). Class I: the
+ * timer is cleared on every exit, and an abort (the render was cancelled) ends
+ * the wait too, so the timer never stays pending until it fires.
+ */
+async function raceSuspenseTimeout(
+  work: Promise<void>,
+  timeoutMs: number,
+  signal: AbortSignal | undefined,
+): Promise<'resolved' | 'timeout'> {
+  if (timeoutMs === Infinity) {
+    await work
+    return 'resolved'
+  }
+  let timeoutId: ReturnType<typeof setTimeout> | undefined
+  let onAbort: (() => void) | undefined
+  try {
+    return await Promise.race([
+      work.then(() => 'resolved' as const),
+      new Promise<'timeout'>((resolve) => {
+        timeoutId = setTimeout(() => resolve('timeout'), timeoutMs)
+        onAbort = () => resolve('timeout')
+        signal?.addEventListener('abort', onAbort, { once: true })
+      }),
+    ])
+  } finally {
+    if (timeoutId !== undefined) clearTimeout(timeoutId)
+    if (onAbort !== undefined) signal?.removeEventListener('abort', onAbort)
+  }
 }
 
 /**
@@ -2263,8 +2567,14 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
 
   // Stream the fallback synchronously (no await on children)
   enqueue(`<div id="pyreon-s-${id}">`)
-  const { fallbackScope, contentScope, contentPosition } = await streamScopedFallback(req, fallback, enqueue)
-  enqueue('</div>')
+  let scoped: Awaited<ReturnType<typeof streamScopedFallback>>
+  try {
+    scoped = await streamScopedFallback(req, fallback, enqueue)
+  } finally {
+    // Closed on a throw too (see `streamElementNode`).
+    enqueue('</div>')
+  }
+  const { fallbackScope, contentScope, contentPosition } = scoped
 
   // The async resolution runs AFTER the shell: by then every ancestor
   // component has trimmed its `provide()` frames off the shared request stack,
@@ -2290,35 +2600,16 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
       try {
         const buf: string[] = []
 
-        // Race the async children against a timeout (skipped when the user opted
-        // out with `Infinity`). Class I — capture the timer id and clear it on the
-        // success path, or every successful boundary leaks a pending timer +
-        // resolve callback until it fires.
-        let result: 'resolved' | 'timeout'
-        if (suspenseTimeoutMs === Infinity) {
-          // No-timeout mode: just await children. AbortSignal still
-          // applies via the outer drain-loop race in renderToStream.
-          await _bufferFrameAls.run(ownFrame, () => streamNode(children ?? null, (s) => buf.push(s)))
-          result = 'resolved'
-        } else {
-          let timeoutId: ReturnType<typeof setTimeout> | undefined
-          try {
-            // shell-wait-scan: boundary-only (the boundary's own resolution, after the shell)
-            result = await Promise.race([
-              _bufferFrameAls
-                .run(ownFrame, () => streamNode(children ?? null, (s) => buf.push(s)))
-                .then(() => 'resolved' as const),
-              new Promise<'timeout'>((resolve) => {
-                timeoutId = setTimeout(() => resolve('timeout'), suspenseTimeoutMs)
-              }),
-            ])
-          } finally {
-            if (timeoutId !== undefined) clearTimeout(timeoutId)
-          }
-        }
+        // The async children against the boundary's timeout (`raceSuspenseTimeout`).
+        // shell-wait-scan: boundary-only (the boundary's own resolution, after the shell)
+        const result = await raceSuspenseTimeout(
+          _bufferFrameAls.run(ownFrame, () => streamNode(children ?? null, (s) => buf.push(s))),
+          suspenseTimeoutMs,
+          ctx.signal,
+        )
 
         if (result === 'timeout') {
-          if (process.env.NODE_ENV !== 'production') {
+          if (process.env.NODE_ENV !== 'production' && !ctx.signal?.aborted) {
             _countSink.__pyreon_count__?.('runtime-server.suspense.fallback')
             console.warn(
               `[Pyreon SSR] Suspense boundary timed out after ${suspenseTimeoutMs}ms — fallback will remain.`,
@@ -2374,7 +2665,7 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
         // The swap is ready — deliver it now, not with the next boundary.
         ctx.flush()
       } catch (err) {
-        if (process.env.NODE_ENV !== 'production') {
+        if (process.env.NODE_ENV !== 'production' && !hostTakesFlowControl(err)) {
           console.error(
             `[Pyreon SSR] Suspense boundary caught an error — fallback will remain:`,
             err,
@@ -3059,7 +3350,15 @@ export function _ssr(
     // Interleave statics and holes as-is; `streamParts` resolves each hole
     // exactly as `_ssrConcat` would, streaming `StreamHole`s in place.
     const parts: unknown[] = [statics[0] ?? '']
-    for (let i = 0; i < holes.length; i++) parts.push(holes[i], statics[i + 1] ?? '')
+    for (let i = 0; i < holes.length; i++) {
+      const hole = holes[i]
+      // An async hole is already running, and is awaited only when the stream
+      // reaches it: a rejection before that (or a part before it that throws,
+      // so it is never reached) must not be an unhandled rejection. Awaiting
+      // it still rejects.
+      if (hole instanceof Promise) hole.catch(noop)
+      parts.push(hole, statics[i + 1] ?? '')
+    }
     return new StreamParts(parts) as unknown as RawHtml
   }
   const r = _ssrConcat(statics, holes, 0, statics[0] ?? '')
