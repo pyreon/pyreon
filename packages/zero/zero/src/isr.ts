@@ -23,6 +23,20 @@ const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number)
  */
 const UNDELETED_MAX = 10_000
 
+/** How many pages a purge deletes at the same time. */
+const PURGE_PARALLEL = 16
+
+/** Run `work` for every key, at most `PURGE_PARALLEL` at a time. `work` must not reject. */
+async function forEachKey(keys: ReadonlySet<string>, work: (key: string) => Promise<void>): Promise<void> {
+  // The workers share one iterator, so each key is taken once.
+  const rest = keys.values()
+  await Promise.all(
+    Array.from({ length: Math.min(PURGE_PARALLEL, keys.size) }, async () => {
+      for (const key of rest) await work(key)
+    }),
+  )
+}
+
 // Module-level dedup for the default-cacheKey dev warning. Keyed on the
 // per-handler `deriveKey` function reference (one per `createISRHandler`
 // call) so each handler instance warns AT MOST once, even under heavy
@@ -274,8 +288,9 @@ export interface ISRHandler {
    * holds for the instance the method is called on; another instance that
    * shares the store can still finish a render it started earlier.
    *
-   * Rejects when the store cannot delete a page. The handler remembers its key
-   * (up to 10,000 of them), and the next purge of any kind tries it again.
+   * Rejects when the store cannot delete the page. The handler remembers its
+   * key (up to 10,000 of them), and every later purge of any kind on this
+   * instance tries it again, without rejecting when only that one fails again.
    *
    * Idempotent. Safe to call against keys that don't exist (returns
    * `dropped: false` cleanly).
@@ -299,8 +314,10 @@ export interface ISRHandler {
    * drops every page that rendered posts, without enumerating paths. A page
    * whose render is in progress counts when `tagsForRequest` gives its request
    * the tag, or fails, or does not answer within `revalidateTimeoutMs`.
-   * Returns the number of entries dropped. Throws a clear error when the
-   * configured store doesn't implement `keysByTag`/`setTags`.
+   * Returns the number of entries dropped. Tries every page, then rejects when
+   * the store could not delete one of them, or one an earlier purge left.
+   * Throws a clear error when the configured store doesn't implement
+   * `keysByTag`/`setTags`.
    */
   revalidateTag(tag: string): Promise<{ dropped: number }>
 }
@@ -491,11 +508,29 @@ export function _createISRHandler(
     if (undeleted.get(key) === failure) undeleted.delete(key)
   }
 
-  async function deletePage(key: string): Promise<void> {
+  let hasWarnedUndeleted = false
+  /** Keep the key of a page the store failed to delete, for the next purge. */
+  const rememberUndeleted = (key: string): void => {
+    undeleted.set(key, Symbol())
+    if (hasWarnedUndeleted || undeleted.size < UNDELETED_MAX) return
+    hasWarnedUndeleted = true
+    // oxlint-disable-next-line no-console
+    console.error(
+      `[Pyreon ISR] The store failed to delete ${UNDELETED_MAX} pages, the most this handler remembers to try again. `
+        + 'From now on it forgets the oldest ones, and only `revalidateNow(key)` and `revalidateAll()` remove those. '
+        + 'Check why `delete` of the ISR store fails.',
+    )
+  }
+
+  /** Take the page of `key` out of the store with `operation`, and remember the key when the store fails. */
+  async function deletePage(
+    key: string,
+    operation: () => Promise<void> | void = () => store.delete?.(key),
+  ): Promise<void> {
     try {
-      await replacing(key, () => store.delete?.(key))
+      await replacing(key, operation)
     } catch (err) {
-      undeleted.set(key, Symbol())
+      rememberUndeleted(key)
       throw err
     }
   }
@@ -525,41 +560,52 @@ export function _createISRHandler(
   const writesOver = (writing: RenderTicket[]): Promise<unknown> =>
     Promise.all(writing.map((ticket) => (ticket.landed ??= bounded(ticket.write as Promise<void>))))
 
+  interface Purged {
+    /** Keys of the pages that were in the store and are not any more. */
+    dropped: ReadonlySet<string>
+    /** The store's error per key whose page it could not delete. */
+    failed: ReadonlyMap<string, unknown>
+  }
+
   /**
    * Purge `keys`, the renders of them in progress, and what an earlier purge
-   * could not delete. Returns the keys of the pages it took out of the store.
+   * could not delete. Tries every key, whichever of them fail, and never
+   * rejects: the caller knows which failures concern it.
    */
-  async function purge(keys: ReadonlySet<string>): Promise<ReadonlySet<string>> {
-    const left = new Set([...keys, ...undeleted.keys()])
+  async function purge(keys: ReadonlySet<string>): Promise<Purged> {
+    const all = new Set([...keys, ...undeleted.keys()])
     // Before touching the store: a render that is still running then finds its
     // ticket obsolete whenever it finishes, and a request arriving from here on
     // starts its own render.
-    const writing = overtakeRenders(left)
-    const dropped = new Set<string>()
-    try {
-      for (const key of left) {
-        await replacing(key, async () => {
-          // The store's `delete` does not say whether anything existed, so ask
-          // first. A store without `delete` drops nothing: the entry stays until
-          // a revalidation replaces it or the store evicts it.
-          if ((await store.get(key)) === undefined || !store.delete) return
-          await store.delete(key)
-          dropped.add(key)
-        })
-        left.delete(key)
+    const writing = overtakeRenders(all)
+    const found = new Set<string>()
+    const failed = new Map<string, unknown>()
+    const attempt = async (key: string, operation?: () => Promise<void>): Promise<void> => {
+      try {
+        await deletePage(key, operation)
+        failed.delete(key)
+      } catch (err) {
+        failed.set(key, err)
       }
-    } catch (err) {
-      for (const key of left) undeleted.set(key, Symbol())
-      throw err
     }
+    await forEachKey(all, (key) =>
+      attempt(key, async () => {
+        // The store's `delete` does not say whether anything existed, so ask
+        // first. A store without `delete` drops nothing: the entry stays until
+        // a revalidation replaces it or the store evicts it.
+        if ((await store.get(key)) === undefined || !store.delete) return
+        found.add(key)
+        await store.delete(key)
+      }),
+    )
     if (writing.length > 0) {
       // Such a write may have landed after the delete. It takes its own page
       // out, but only this delete can tell the caller that the store failed.
       await writesOver(writing)
-      for (const key of new Set(writing.map((ticket) => ticket.key))) await deletePage(key)
+      await forEachKey(new Set(writing.map((ticket) => ticket.key)), (key) => attempt(key))
     }
 
-    return dropped
+    return { dropped: new Set([...found].filter((key) => !failed.has(key))), failed }
   }
 
   /** Empty the store; what earlier purges could not delete is gone with the rest. */
@@ -1224,7 +1270,6 @@ export function _createISRHandler(
     // Taken before the first await: a render that starts later has the new data.
     const inProgress = [...renders]
     const stored = new Set(await store.keysByTag(tag))
-    const storedPages = purge(stored)
     // The store learns a page's tags only once the page is stored. A request
     // whose tags cannot be read, or not in time, counts as tagged: that costs a
     // render, the opposite would keep an old page.
@@ -1233,7 +1278,7 @@ export function _createISRHandler(
 
       return Array.isArray(tags) && tags.includes(tag)
     }
-    const purgeInProgress = async (): Promise<ReadonlySet<string>> => {
+    const purgeInProgress = async (): Promise<Purged> => {
       const tagged = new Set<string>()
       await Promise.all(
         inProgress.map(async ({ key, request }) => {
@@ -1243,15 +1288,24 @@ export function _createISRHandler(
 
       return purge(tagged)
     }
-    const rendered = purgeInProgress()
-    // Both run to their end, so a store that fails one of them costs only that one.
-    await Promise.allSettled([storedPages, rendered])
+    const purges = await Promise.all([purge(stored), purgeInProgress()])
+    // Every page was tried. One left in the store, also one of an earlier
+    // purge, may carry the tag, so the caller has to know.
+    const errors = purges.flatMap(({ failed }) => [...failed.values()])
+    if (errors.length > 0) throw errors[0]
 
-    return { dropped: new Set([...(await storedPages), ...(await rendered)]).size }
+    return { dropped: new Set(purges.flatMap(({ dropped }) => [...dropped])).size }
   }
 
-  // `dropped: true` only when the entry existed AND the store could delete it.
-  isrHandler.revalidateNow = async (key: string) => ({ dropped: (await purge(new Set([key]))).has(key) })
+  isrHandler.revalidateNow = async (key: string) => {
+    const { dropped, failed } = await purge(new Set([key]))
+    // A page of an earlier purge that fails again stays remembered. That purge
+    // told its caller; this caller asked for one page.
+    if (failed.has(key)) throw failed.get(key)
+
+    // `true` only when the entry existed AND the store could delete it.
+    return { dropped: dropped.has(key) }
+  }
 
   isrHandler.revalidateAll = async () => {
     if (!store.clear) {

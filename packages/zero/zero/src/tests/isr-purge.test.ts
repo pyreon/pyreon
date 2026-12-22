@@ -428,10 +428,64 @@ describe('a store that fails', () => {
   it('a purge that fails again keeps it', async () => {
     const { page, entries, state } = await undeletedPage()
     state.down = true
-    await expect(page.handler.revalidateNow('/other')).rejects.toThrow('store is down')
+    expect(await page.handler.revalidateNow('/other')).toEqual({ dropped: false })
+    await expect(page.handler.revalidateTag('posts')).rejects.toThrow('store is down')
+    expect([...entries.keys()]).toEqual(['/p'])
     state.down = false
     await page.handler.revalidateNow('/other')
     expect([...entries.keys()]).toEqual([])
+  })
+
+  it('a page it can never delete does not stop the others, nor a purge of another page', async () => {
+    const page0: ISRCacheEntry = { html: 'v0', headers: {}, timestamp: Date.now() }
+    const keys = ['/first', '/locked', ...Array.from({ length: 40 }, (_, index) => `/${index}`)]
+    const entries = new Map(keys.map((key) => [key, page0]))
+    let withTag = keys
+    const page = site({
+      store: {
+        get: async (key) => entries.get(key),
+        set: (key, entry) => void entries.set(key, entry),
+        delete: async (key) => {
+          if (key === '/locked') throw new Error('locked')
+          entries.delete(key)
+        },
+        setTags: () => {},
+        keysByTag: () => withTag,
+      },
+    })
+    await expect(page.handler.revalidateTag('posts')).rejects.toThrow('locked')
+    expect([...entries.keys()]).toEqual(['/locked'])
+
+    entries.set('/first', page0)
+    expect(await page.handler.revalidateNow('/first')).toEqual({ dropped: true })
+    await expect(page.handler.revalidateNow('/locked')).rejects.toThrow('locked')
+    // No page of the tag is left, but the locked one may have had it.
+    withTag = []
+    await expect(page.handler.revalidateTag('posts')).rejects.toThrow('locked')
+  })
+
+  it('deletes a few pages at a time, each once', async () => {
+    const keys = Array.from({ length: 100 }, (_, index) => `/${index}`)
+    const deleted: string[] = []
+    let running = 0
+    let most = 0
+    const page = site({
+      store: {
+        get: () => ({ html: 'v0', headers: {}, timestamp: 0 }),
+        set: () => {},
+        delete: async (key) => {
+          most = Math.max(most, ++running)
+          await new Promise((resolve) => setImmediate(resolve))
+          running--
+          deleted.push(key)
+        },
+        setTags: () => {},
+        keysByTag: () => keys,
+      },
+    })
+    expect(await page.handler.revalidateTag('posts')).toEqual({ dropped: 100 })
+    expect([...deleted].sort()).toEqual([...keys].sort())
+    expect(most).toBe(16)
   })
 
   it('a later render that replaces it is not purged', async () => {
@@ -465,8 +519,10 @@ describe('a store that fails', () => {
     expect([...entries.keys()]).toEqual(['/old'])
   })
 
-  it('remembers 10,000 pages, and forgets the oldest first', async () => {
+  it('remembers 10,000 pages, forgets the oldest first, and says so once', async () => {
     const keys = Array.from({ length: 10_001 }, (_, index) => `/${index}`)
+    let withTag = keys.slice(0, 9_999)
+    const logged = () => vi.mocked(console.error).mock.calls.filter(([text]) => String(text).includes('10000 pages')).length
     const tried: string[] = []
     const state = { down: true }
     const page = site({
@@ -478,13 +534,18 @@ describe('a store that fails', () => {
           tried.push(key)
         },
         setTags: () => {},
-        keysByTag: () => keys,
+        keysByTag: () => withTag,
       },
     })
     await expect(page.handler.revalidateTag('posts')).rejects.toThrow('store is down')
+    expect(logged()).toBe(0)
+    withTag = keys
+    await expect(page.handler.revalidateTag('posts')).rejects.toThrow('store is down')
+    await expect(page.handler.revalidateNow('/10000')).rejects.toThrow('store is down')
+    expect(logged()).toBe(1)
     state.down = false
     await page.handler.revalidateNow('/other')
-    expect(tried).toEqual(['/other', ...keys.slice(1)])
+    expect([...tried].sort()).toEqual(['/other', ...keys.slice(1)].sort())
   })
 
   it('a page it cannot save is served, to every visitor who waited for it, and the failure is logged', async () => {
