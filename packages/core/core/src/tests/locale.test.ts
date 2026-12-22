@@ -1,5 +1,5 @@
 import { effectScope, setContextOwner, signal } from '@pyreon/reactivity'
-import { documentLocale, provideLocaleSource, useLocaleSource } from '../locale'
+import { provideLocaleSource, useLocaleSource } from '../locale'
 
 // The shared locale source. Context resolution is driven through
 // `setContextOwner` as in the colour-mode spec; the readers (ambient, format,
@@ -74,9 +74,5 @@ describe('locale source', () => {
       expect(merged.switchTo).toBeUndefined()
       expect(merged.translate).toBeUndefined()
     }, outer.scope)
-  })
-
-  test('documentLocale is undefined without a document (the server)', () => {
-    expect(documentLocale()).toBeUndefined()
   })
 })

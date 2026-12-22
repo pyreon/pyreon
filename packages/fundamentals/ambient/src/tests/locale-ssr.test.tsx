@@ -8,7 +8,7 @@ import { h, provideLocaleSource } from '@pyreon/core'
 import { effectScope } from '@pyreon/reactivity'
 import { renderToString, runWithRequestContext } from '@pyreon/runtime-server'
 import { resetClockState } from '../clock'
-import { resetLocaleState } from '../locale'
+import { documentLocale, resetLocaleState } from '../locale'
 import {
   clockAttributes,
   clockScript,
@@ -32,6 +32,10 @@ afterEach(() => {
 })
 
 describe('request isolation (server)', () => {
+  it('the page <html lang> is no input on the server (there is no document)', () => {
+    expect(documentLocale()).toBeUndefined()
+  })
+
   it("two interleaved request scopes never see each other's locale", async () => {
     const request = (tag: string, delay: number) =>
       runWithRequestContext(async () => {
