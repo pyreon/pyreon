@@ -113,7 +113,8 @@ export const resolve = (
  * Normalize resolved CSS text for strict `insertRule` compatibility.
  *
  * Single-pass scanner that handles all cleanup in one traversal:
- * - Strips block comments and line comments (preserves :// in URLs)
+ * - Strips block comments and line comments, not in a string or an unquoted
+ *   `url(…)`: there `//` and `/*` are text (`url(//cdn.example.com/a.png)`)
  * - Collapses whitespace to single spaces
  * - Removes redundant semicolons
  * - Trims leading/trailing whitespace
@@ -139,12 +140,23 @@ export const normalizeCSS = (css: string): string => {
   let modified = false // did we skip/insert/collapse anything vs the input?
   let space = false // pending space to emit before next non-whitespace char
   let last = 0 // charCode of last char written to output (0 = nothing yet)
+  let inside = 0 // charCode that ends the string or unquoted url( the scan is in (0 = in none)
+  let escaped = false // is this char the one after a `\`?
 
   for (let i = 0; i < len; i++) {
     const c = css.charCodeAt(i)
 
+    if (escaped) escaped = false
+    else if (c === 92 /* \ */) escaped = true
+    else if (inside === 0) {
+      if (c === 34 /* " */ || c === 39 /* ' */) inside = c
+      else if (c === 40 /* ( */ && css.slice(i - 3, i).toLowerCase() === 'url') inside = 41 /* ) */
+    } else if (c === inside || (c === 10 /* \n */ && inside !== 41)) inside = 0
+    // `url("` holds a string.
+    else if (last === 40 /* ( */ && inside === 41 && (c === 34 || c === 39)) inside = c
+
     // /* block comment */
-    if (c === 47 /* / */ && css.charCodeAt(i + 1) === 42 /* * */) {
+    if (inside === 0 && c === 47 /* / */ && css.charCodeAt(i + 1) === 42 /* * */) {
       if (i > runStart) out += css.slice(runStart, i)
       modified = true
       const end = css.indexOf('*/', i + 2)
@@ -155,7 +167,7 @@ export const normalizeCSS = (css: string): string => {
     }
 
     // // line comment (but not :// in URLs)
-    if (c === 47 /* / */ && css.charCodeAt(i + 1) === 47 /* / */ && last !== 58 /* : */) {
+    if (inside === 0 && c === 47 /* / */ && css.charCodeAt(i + 1) === 47 /* / */ && last !== 58 /* : */) {
       if (i > runStart) out += css.slice(runStart, i)
       modified = true
       const nl = css.indexOf('\n', i + 2)
