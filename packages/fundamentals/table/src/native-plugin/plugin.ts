@@ -188,48 +188,131 @@ function nullable(type: TypeIR | undefined): { inner: TypeIR | undefined; option
   return rest.length === 1 && rest.length < type.branches.length ? { inner: rest[0], optional: true } : { inner: type, optional: false }
 }
 
+interface Built {
+  code: string
+  /** False when the value's JS text could not be derived from its type; the caller names it. */
+  known: boolean
+}
+
+/** A fresh binding name for a nested closure, so an array of arrays does not shadow its own element. */
+let _bindingDepth = 0
+const fresh = (): string => `__c${_bindingDepth++}`
+
 /**
- * A `PyreonCell` for a column value, chosen by its type: a string, a number, or (absent) `none` — what the web's
- * `compareValues` / default filter read from `unknown`. `known` is false for a type the cell cannot carry faithfully
- * (an object, an array, a mixed union): it is stringified so comparison stays defined, and the caller says so.
+ * The JS text of a value (`String(value)`), by its type: what the web's `compareValues` and default filter read for
+ * anything that is not a number or absent. A boolean is `true` / `false`, an array is its elements' texts joined by
+ * `,` (an absent element is empty), and an object is `[object Object]`, as on the web.
  */
-function cell(target: Target, type: TypeIR | undefined, expr: string): { code: string; known: boolean } {
+function jsText(target: Target, type: TypeIR | undefined, value: string, ctx: Emit): Built {
+  const swift = target === 'swift'
+  if (type?.kind === 'string') return { code: value, known: true }
+  if (type?.kind === 'number') return { code: `pyreonNumberString(${value})`, known: true }
+  if (type?.kind === 'boolean') return { code: swift ? `String(${value})` : `(${value}).toString()`, known: true }
+  if (type?.kind === 'array') {
+    const item = fresh()
+    const { inner, optional } = nullable(type.element)
+    let text: Built
+    if (optional) {
+      const present = fresh()
+      const some = jsText(target, inner, present, ctx)
+      text = { code: swift ? `${item}.map { ${present} in ${some.code} } ?? ""` : `${item}?.let { ${present} -> ${some.code} } ?: ""`, known: some.known }
+    } else {
+      text = jsText(target, inner, item, ctx)
+    }
+
+    return {
+      code: swift ? `(${value}).map { ${item} in ${text.code} }.joined(separator: ",")` : `(${value}).joinToString(",") { ${item} -> ${text.code} }`,
+      known: text.known,
+    }
+  }
+  if (type?.kind === 'object' || (type?.kind === 'typeRef' && ctx.rowFields(type).length > 0)) return { code: '"[object Object]"', known: true }
+
+  // A type whose JS text is not derivable here (a mixed union, an enum, an unresolved name): its native text form.
+  return { code: swift ? `"\\(${value})"` : `"${'$'}{${value}}"`, known: false }
+}
+
+/** A cell for a value that is present: a number as a number, anything else as its JS text. */
+function presentCell(target: Target, type: TypeIR | undefined, value: string, ctx: Emit): Built {
+  const swift = target === 'swift'
+  if (type?.kind === 'number') return { code: swift ? `PyreonCell.number(Double(${value}))` : `PyreonCell.Num((${value}).toDouble())`, known: true }
+  const text = jsText(target, type, value, ctx)
+
+  return { code: swift ? `PyreonCell.string(${text.code})` : `PyreonCell.Str(${text.code})`, known: text.known }
+}
+
+/**
+ * A `PyreonCell` for a column value, chosen by its type, as the web's `compareValues` / default filter read it from
+ * `unknown`: absent is an empty cell, a number is a number, and everything else is its JS text. `otherwise` is the
+ * cell to use when the value is absent (`a ?? b`); without it an absent value is the empty cell.
+ */
+function cell(target: Target, type: TypeIR | undefined, expr: string, ctx: Emit, otherwise?: string): Built {
   const { inner, optional } = nullable(type)
   const swift = target === 'swift'
-  const wrap = (value: string): string | undefined => {
-    if (inner?.kind === 'string') return swift ? `PyreonCell.string(${value})` : `PyreonCell.Str(${value})`
-    if (inner?.kind === 'number') return swift ? `PyreonCell.number(Double(${value}))` : `PyreonCell.Num((${value}).toDouble())`
-
-    return undefined
-  }
-  if (optional) {
-    const some = wrap(swift ? '$0' : 'it')
-    if (some !== undefined) return { code: swift ? `(${expr}).map { ${some} } ?? .none` : `(${expr})?.let { ${some} } ?: PyreonCell.None`, known: true }
-  } else {
+  if (!optional) {
+    // The two scalar forms keep their short spelling (`.string(x)`), which is what a plain column emits.
     if (inner?.kind === 'string') return { code: swift ? `.string(${expr})` : `PyreonCell.Str(${expr})`, known: true }
     if (inner?.kind === 'number') return { code: swift ? `.number(Double(${expr}))` : `PyreonCell.Num((${expr}).toDouble())`, known: true }
+
+    return presentCell(target, inner, expr, ctx)
   }
-  // Total fallback (bool / enum / unknown): stringify so comparison stays defined.
-  return { code: swift ? `.string("\\(${expr})")` : `PyreonCell.Str("${'$'}{${expr}}")`, known: inner?.kind === 'boolean' }
+  const present = swift ? '$0' : 'it'
+  const some = presentCell(target, inner, present, ctx)
+  const none = otherwise ?? (swift ? '.none' : 'PyreonCell.None')
+
+  return { code: swift ? `(${expr}).map { ${some.code} } ?? ${none}` : `(${expr})?.let { ${some.code} } ?: ${none}`, known: some.known }
+}
+
+/**
+ * The cell of an accessor's BODY. Two shapes have no single native type but a plain meaning cell by cell, so they are
+ * built from their parts: `a ?? b` (the cell of `a`, or of `b` when `a` is absent — `r.score ?? '-'` is a number or a
+ * string) and `c ? a : b` on a boolean test.
+ */
+function bodyCell(target: Target, body: ExprIR, ctx: Emit): Built {
+  if (body.kind === 'paren') return bodyCell(target, body.inner, ctx)
+  const swift = target === 'swift'
+  if (body.kind === 'logical' && body.op === '??') {
+    const right = bodyCell(target, body.right, ctx)
+    const left = cell(target, ctx.inferType(body.left), ctx.expr(body.left, 4), ctx, explicit(target, right.code))
+
+    return { code: left.code, known: left.known && right.known }
+  }
+  if (body.kind === 'ternary' && ctx.inferType(body.cond).kind === 'boolean') {
+    const then = bodyCell(target, body.then, ctx)
+    const otherwise = bodyCell(target, body.otherwise, ctx)
+    const test = ctx.expr(body.cond, 4)
+    const a = explicit(target, then.code)
+    const b = explicit(target, otherwise.code)
+
+    return { code: swift ? `((${test}) ? ${a} : ${b})` : `(if (${test}) ${a} else ${b})`, known: then.known && otherwise.known }
+  }
+
+  return cell(target, ctx.inferType(body), ctx.expr(body, 4), ctx)
+}
+
+/** A Swift cell written with its type (`PyreonCell.string(…)`), for a position where `.string(…)` has no context. */
+function explicit(target: Target, code: string): string {
+  return target === 'swift' && code.startsWith('.') ? `PyreonCell${code}` : code
 }
 
 /** One column: the default `row[id]` accessor read from the row's own field, or the author's `accessor` body. */
 function column(target: Target, c: TableColumnPayload, element: TypeIR, decl: ExtDecl, ctx: Emit): string {
   const swift = target === 'swift'
   const id = ctx.stringLiteral(c.id)
+  _bindingDepth = 0
   if (c.accessor === undefined) {
     const field = ctx.rowFields(element).find((x) => x.name === c.id)
-    const value = cell(target, field?.type, `${swift ? '$0' : 'it'}.${ctx.ident(c.id)}`).code
+    const value = cell(target, field?.type, `${swift ? '$0' : 'it'}.${ctx.ident(c.id)}`, ctx).code
 
-    return swift ? `PyreonTableColumn(id: ${id}, accessor: { ${value} })` : `PyreonTableColumn(${id}) { ${value} }`
+    // A cell that does not read the row (an object's text is the same for every row) must still name the parameter.
+    const row = value.includes('$0') ? '' : '_ in '
+
+    return swift ? `PyreonTableColumn(id: ${id}, accessor: { ${row}${value} })` : `PyreonTableColumn(${id}) { ${value} }`
   }
   const row = c.accessor.params[0]
-  const { code, known } = ctx.withBindings(row === undefined ? [] : [{ name: row, type: element }], () =>
-    cell(target, ctx.inferType(c.accessor!.body), ctx.expr(c.accessor!.body, 4)),
-  )
+  const { code, known } = ctx.withBindings(row === undefined ? [] : [{ name: row, type: element }], () => bodyCell(target, c.accessor!.body, ctx))
   if (!known) {
     ctx.warn(
-      `createTableState declaration \`${decl.name}\`: the \`accessor\` of column \`${c.id}\` does not return a string, a number or a boolean, so natively it is sorted and filtered by its text form, which can differ from the web's \`String(value)\`. Return a string or a number.`,
+      `createTableState declaration \`${decl.name}\`: the type of what the \`accessor\` of column \`${c.id}\` returns could not be resolved to a string, a number, a boolean, an array or an object, so natively it is sorted and filtered by its native text form, which can differ from the web's. Annotate the accessor's return, or return \`String(value)\`.`,
     )
   }
   const param = row === undefined ? '_' : ctx.ident(row)
