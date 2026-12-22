@@ -2,7 +2,7 @@ import { createUniqueId, onUnmount } from '@pyreon/core'
 import type { Computed, Signal } from '@pyreon/reactivity'
 import { batch, computed, effect, isServer, signal, untrack } from '@pyreon/reactivity'
 import type { FieldIssue, SchemaValidateFn } from '@pyreon/validation'
-import { fieldIssuesOf, isStandardSchema, standardSchemaToValidator } from '@pyreon/validation'
+import { FIELD_ISSUES, fieldIssuesOf, isStandardSchema, standardSchemaToValidator } from '@pyreon/validation'
 import { findPathAncestorConflict, nearestAncestorField, nestValues } from './path'
 import type {
   FieldRegisterSensitiveProps,
@@ -51,6 +51,15 @@ const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number)
  * the one owner of what a field's error is.
  */
 const ERR: unique symbol = Symbol('pyreon.form.errorSignal') as never
+
+/** Does `value` implement the field-issue protocol (an explicit carrier)? */
+function isIssueCarrier(value: unknown): boolean {
+  return (
+    (typeof value === 'object' || typeof value === 'function') &&
+    value !== null &&
+    typeof (value as Record<symbol, unknown>)[FIELD_ISSUES] === 'function'
+  )
+}
 
 class FieldStateImpl<T> implements FieldState<T> {
   value: Signal<T>
@@ -1194,7 +1203,10 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     try {
       // A RETURNED issue carrier (a server's 422 answered as a value — zero's
       // `fail()` result) is a failed submit whose issues belong on the fields.
-      const returned = fieldIssuesOf(await onSubmit(getSubmitValues()))
+      // Only an explicit carrier (the protocol key): a successful result that
+      // merely has an `issues` field (a list of tickets) is not a failure.
+      const result = await onSubmit(getSubmitValues())
+      const returned = isIssueCarrier(result) ? fieldIssuesOf(result) : undefined
       if (returned) {
         setIssues(returned)
         return { threw: false }

@@ -101,7 +101,7 @@ const form = useForm({
 
 ### `onSubmit` (required)
 
-Called with the validated form values when `handleSubmit` runs and all validation passes. Can be synchronous or async. If it **returns or throws an issue carrier** — a `@pyreon/validate` `ValidationError`, an `@pyreon/http` `ClientError` whose body is `{ issues }`, a zero `fail(422, { issues })`, or any `{ issues: FieldIssue[] }` — the form routes the issues to their fields through [`setIssues`](#setissuesissues) and the submit does not count as successful. Any other throw is captured in `submitError`.
+Called with the validated form values when `handleSubmit` runs and all validation passes. Can be synchronous or async. If it **returns or throws an issue carrier** — a `@pyreon/validate` `ValidationError`, an `@pyreon/http` `ClientError` whose body is `{ issues }`, a zero `fail(422, { issues })` — the form routes the issues to their fields through [`setIssues`](#setissuesissues) and the submit does not count as successful. A thrown plain `{ issues: FieldIssue[] }` counts too; a RETURNED value counts only when it is a carrier (it implements the `Symbol.for("pyreon.fieldIssues")` protocol), so a successful result that has an `issues` field is not mistaken for a failure. Any other throw is captured in `submitError`.
 
 ```ts
 const form = useForm({

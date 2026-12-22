@@ -425,7 +425,9 @@ export interface UseFormOptions<TValues extends Record<string, unknown>> {
    * `ClientError` with a `{ issues }` body, zero's `fail(422, …)` result), a
    * thrown `@pyreon/validate` `ValidationError`, anything `fieldIssuesOf`
    * recognises — the issues go to the fields (`setIssues`, with focus) and the
-   * submit is not successful; any other throw lands in `submitError`.
+   * submit is not successful; any other throw lands in `submitError`. A
+   * RETURNED value counts only when it implements the field-issue protocol, so
+   * a successful result that has an `issues` field is not mistaken for one.
    */
   onSubmit: (values: TValues) => unknown
   /** Per-field validators. Receives field value and all form values. */
