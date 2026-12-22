@@ -977,7 +977,7 @@ const form = useForm({
 })
 ```
 
-A thrown value counts when `fieldIssuesOf` recognises it: a `@pyreon/validate` `ValidationError`, an `@pyreon/http` `ClientError` with a 4xx `{ issues }` body, a zod error, a plain `{ issues }`. A RETURNED value counts only when it implements the field-issue protocol (zero's `fail(422, …)` result), so a successful result that merely has an `issues` field is not mistaken for a failure.
+Thrown or returned, a value counts only when it is a field-issue CARRIER (it implements the `Symbol.for('pyreon.fieldIssues')` protocol): an `@pyreon/http` `ClientError` for a 400 / 422 `{ issues }` body, zero's `fail(422, …)` result. A plain `{ issues }` object is data, and a thrown `@pyreon/validate` `ValidationError` or zod error is a `submitError` (it may come from parsing a RESPONSE, which is not the user's input); convert one on purpose with `setIssues(form, toFieldIssues(err.issues))`. A carrier whose list is out of shape or over the bounds of `fieldIssuesOf` is a `submitError` too.
 ### `resetField(field, options?)`
 
 Reset a single field to its initial value without affecting other fields:

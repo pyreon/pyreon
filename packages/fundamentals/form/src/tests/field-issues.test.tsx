@@ -5,9 +5,9 @@
  * The core: `FieldState.error` is read-only, `register` carries `name`, and the
  * core alone knows no carriers.
  *
- * ALONE: the carriers below are plain values (no http / zero import); the
- * thrown `@pyreon/validate` `ValidationError` is the one real carrier, a
- * devDependency this package already has.
+ * ALONE: the carriers below are plain values implementing the protocol (no
+ * http / zero import). A thrown `@pyreon/validate` `ValidationError` (a
+ * devDependency this package already has) is NOT a carrier.
  */
 import { s } from '@pyreon/validate'
 import type { FieldIssue } from '@pyreon/validation'
@@ -74,7 +74,9 @@ describe('setIssues', () => {
 })
 
 describe('useForm({ issues: fieldIssues() }) routes onSubmit outcomes onto the fields', () => {
-  it('a thrown @pyreon/validate ValidationError', async () => {
+  // A parseOrThrow that failed on RESPONSE data must not land on the user's
+  // fields: a thrown ValidationError is a submitError.
+  it('a thrown @pyreon/validate ValidationError is a submitError, not field errors', async () => {
     const schema = s.object({ title: s.string().min(3) })
     const form = useForm({
       initialValues: { title: 'x' },
@@ -84,9 +86,8 @@ describe('useForm({ issues: fieldIssues() }) routes onSubmit outcomes onto the f
       },
     })
     await form.handleSubmit()
-    expect(form.fields.title.error()).toEqual(expect.any(String))
-    expect(form.submitError()).toBeUndefined()
-    expect(form.isSubmitSuccessful()).toBe(false)
+    expect(form.fields.title.error()).toBeUndefined()
+    expect(form.submitError()).toBeInstanceOf(Error)
   })
 
   it('a thrown protocol carrier and a RETURNED failure carrier', async () => {
@@ -110,18 +111,20 @@ describe('useForm({ issues: fieldIssues() }) routes onSubmit outcomes onto the f
     expect(b.isSubmitSuccessful()).toBe(false)
   })
 
-  // Bisect: route a RETURNED plain `{ issues }` like a thrown one (drop the
-  // `isIssueCarrier` check in `fieldIssues`) and the tickets land on the form.
-  it('a thrown plain { issues } is routed; a RETURNED plain { issues } is a successful result', async () => {
+  // Only an explicit carrier counts (`fieldIssuesOf`): a plain `{ issues }`,
+  // thrown or returned, is never routed.
+  it('a plain { issues }, thrown or RETURNED, is not routed', async () => {
+    const thrown = { issues: [{ path: 'title', message: 'Taken' }] }
     const a = useForm({
       initialValues: { title: 'x' },
       issues: fieldIssues(),
       onSubmit: () => {
-        throw { issues: [{ path: 'title', message: 'Taken' }] }
+        throw thrown
       },
     })
     await a.handleSubmit()
-    expect(a.fields.title.error()).toBe('Taken')
+    expect(a.fields.title.error()).toBeUndefined()
+    expect(a.submitError()).toBe(thrown)
     // A list of tickets is data, not a validation answer.
     const tickets = { issues: [{ path: '', message: 'Crash on start' }] }
     const b = useForm({ initialValues: { title: 'x' }, issues: fieldIssues(), onSubmit: async () => tickets })

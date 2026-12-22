@@ -35,7 +35,7 @@ On an older version than 0.54? The same command also runs the codemods of the re
 | [Internal exports moved to `./internal` and `@pyreon/core/compat`](#internal-exports-moved-off-the-public-entries) | core, reactivity, runtime-dom, runtime-server, server, zero, zero-content, fundamentals, tools | codemod `internal-exports-subpath`, plus by hand for the `@internal` set |
 | [`useForm` has one option shape](#useform-has-one-option-shape) | form | codemod `form-use-form-fields` |
 | [Issue types have one name each: `FieldError`, `FieldIssue`](#issue-types-have-one-name-each-fielderror-fieldissue) | validation, form, store, meta | codemod `validation-field-issue-names` |
-| [The form owns field errors; passwords are marked](#the-form-owns-field-errors-passwords-are-marked) | form, upload | codemod `form-field-error-writes`, plus by hand for writes through a variable |
+| [The form owns field errors](#the-form-owns-field-errors) | form, upload | codemod `form-field-error-writes`, plus by hand for writes through a variable |
 | [Server action failures carry `issues`, not `fields`](#server-action-failures-carry-issues-not-fields) | zero | by hand |
 | [`toast.list()` replaces `_toasts`](#toastlist-replaces-_toasts) | toast | by hand |
 | [Ambient test hooks lose the underscore](#ambient-test-hooks-lose-the-underscore) | ambient | by hand |
@@ -235,11 +235,13 @@ const err: FieldError = undefined
 const issues: FieldIssue[] = []
 ```
 
-**Codemod `validation-field-issue-names`** renames the imports and every reference to them, keeps an `as` alias, and leaves `@pyreon/validate`'s `ValidationError` class alone. Code that wrote to an issue's `path` or `message` gets a type error: build a new issue instead.
+**Codemod `validation-field-issue-names`** renames the imports and every reference that resolves to them (a namespace import's `V.ValidationError` and `import('@pyreon/form').ValidationError` too, and `{@link ValidationError}` in comments), keeps an `as` alias, never renames an unrelated local declaration that happens to share the name, and leaves `@pyreon/validate`'s `ValidationError` class alone. A name your own module EXPORTS keeps its public name: `export type { ValidationError }` becomes `export type { FieldError as ValidationError }`, and `pyreon upgrade` prints a note so you rename it on purpose. Code that wrote to an issue's `path` or `message` gets a type error: build a new issue instead.
+
+A thrown `@pyreon/validate` `ValidationError` and a zod error are not field-issue carriers: `fieldIssuesOf` (`@pyreon/validation/issues`) reads only a value that implements the `Symbol.for('pyreon.fieldIssues')` protocol (zero's `ActionFailure`, an `@pyreon/http` `ClientError` for a 400 / 422 `{ issues }` body). Convert a parse failure explicitly with `toFieldIssues(err.issues)`.
 
 ### The form owns field errors
 
-`FieldState.error` (and `useField(...).error`) is a read-only computed: it has no `.set`. Write an error through the form, which is now the one owner of what a field's error is: `form.setFieldError(name, msg)`, `form.setErrors({...})`, or `setIssues(form, issues)` from the new `@pyreon/form/issues` subpath, which routes `FieldIssue`s by path. With `useForm({ issues: fieldIssues() })` from the same subpath, a thrown or returned issue carrier (a `@pyreon/validate` `ValidationError`, an `@pyreon/http` `ClientError` with a 4xx `{ issues }` body, a zero `fail(422, { issues })`) goes to the fields. Without that option, `onSubmit` behaves as before.
+`FieldState.error` (and `useField(...).error`) is a read-only computed: it has no `.set`. Write an error through the form, which is now the one owner of what a field's error is: `form.setFieldError(name, msg)`, `form.setErrors({...})`, or `setIssues(form, issues)` from the new `@pyreon/form/issues` subpath, which routes `FieldIssue`s by path. With `useForm({ issues: fieldIssues() })` from the same subpath, a thrown or returned field-issue carrier (an `@pyreon/http` `ClientError` for a 400 / 422 `{ issues }` body, a zero `fail(422, { issues })`) goes to the fields; a thrown `@pyreon/validate` `ValidationError` stays a `submitError`. Without that option, `onSubmit` behaves as before.
 
 `@pyreon/upload`'s `bindFileField` takes the form and the field name, because it writes the error through the form.
 
@@ -269,7 +271,7 @@ const message = result.data.fields?.email
 const message = result.data.issues.find((i) => i.path === 'email')?.message
 ```
 
-By hand: the shape of the replacement depends on how the app read `fields`. A param of an issue that echoed the submitted value (`actual`, for example) is dropped, so a failure never repeats what was posted.
+By hand: the shape of the replacement depends on how the app read `fields`. An issue's `params` carry only what the schema declared itself (`min`, `max`, `length`, `expected`, …); `actual`, `received` and every other value computed from the input stay on the server, and a custom check sends its params only when marked `publicParams: true`.
 
 ### `toast.list()` replaces `_toasts`
 

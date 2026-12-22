@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 /**
  * An `ActionFailure` carries its `data.issues` through the stack's field-issue
- * protocol (`Symbol.for('pyreon.fieldIssues')`), so `fieldIssuesOf` — and a
- * `@pyreon/form` `onSubmit` that returns or throws the failure — reads them
- * without glue. Both builders: `fail()` on the server and the client's direct
- * call answered by a 4xx.
+ * protocol (`Symbol.for('pyreon.fieldIssues')`), so `fieldIssuesOf` reads
+ * them without glue. Both builders: `fail()` on the server and the client's
+ * direct call answered by a 4xx. (Bisect: drop the protocol method from
+ * `failure()` and the first two tests fail with `undefined`.)
  */
 import { fieldIssuesOf } from '@pyreon/validation/issues'
 import { afterEach, describe, expect, it, vi } from 'vitest'

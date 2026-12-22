@@ -9,7 +9,7 @@
  * fallback → message).
  */
 
-import { flattenIssuePath } from '@pyreon/validation'
+import { joinIssuePath } from './core/issue'
 import type { Schema } from './core/schema'
 import type { PyreonIssue, StandardSchemaV1, TFn } from './types'
 
@@ -87,7 +87,7 @@ export function formatErrorsByPath(
   // `__proto__` as an ordinary own key.
   const out = Object.create(null) as Record<string, string>
   for (const issue of issues) {
-    const path = flattenIssuePath(issue.path)
+    const path = joinIssuePath(issue.path)
     const message = formatError(issue, t)
     const existing = out[path]
     if (existing === undefined) out[path] = message

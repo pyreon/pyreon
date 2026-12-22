@@ -14,7 +14,7 @@
  * dependencies on any specific validation library.
  */
 
-import { emptyErrors, flattenIssuePath, libraryIssues } from './utils'
+import { emptyErrors, issuesToRecord, libraryIssues } from './utils'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { ParseResult, SchemaValidateFn, FieldError, FieldIssue } from './types'
 
@@ -40,24 +40,9 @@ export function standardSchemaToValidator<TValues extends Record<string, unknown
   schema: StandardSchemaV1,
 ): SchemaValidateFn<TValues> {
   type Errors = Partial<Record<keyof TValues, FieldError>>
-  const toErrors = (result: unknown): Errors => {
-    // Null-prototype record — see `emptyErrors` in ./utils.
-    const errors = emptyErrors<Record<string, unknown>>() as Record<string, FieldError>
-    if (
-      result != null &&
-      typeof result === 'object' &&
-      'issues' in result &&
-      (result as { issues?: readonly unknown[] }).issues
-    ) {
-      for (const issue of (result as {
-        issues: ReadonlyArray<{ message: string; path?: ReadonlyArray<PropertyKey | { key: PropertyKey }> }>
-      }).issues) {
-        const key = flattenIssuePath(issue.path)
-        if (errors[key] === undefined) errors[key] = issue.message
-      }
-    }
-    return errors as Errors
-  }
+  const toErrors = (result: StandardSchemaV1.Result<unknown>): Errors =>
+    // One mapping for every in-process schema result: `libraryIssues`.
+    (result.issues ? issuesToRecord(libraryIssues(result.issues)) : emptyErrors()) as Errors
   return (values: TValues) => {
     // SYNC FAST-PATH: `SchemaValidateFn` permits a plain record return, and
     // most schemas validate synchronously (zod/valibot/arktype sync trees,

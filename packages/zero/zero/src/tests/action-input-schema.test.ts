@@ -98,39 +98,63 @@ describe('defineAction(schema, handler)', () => {
     ])
   })
 
-  // Bisect: building `issues` without `withoutEchoedParams` (params passed
-  // through as the schema set them) puts the submitted password back into the
-  // 422 body as `params.actual`, and both expectations below fail.
-  it('never echoes a submitted value through an issue param (JSON and form post)', async () => {
-    const literal: StandardSchemaV1<unknown, unknown> = {
+  // Bisect: building `issues` with every param the schema set (no
+  // `withDeclaredParams`) sends `actual`, the trimmed / case-changed value and
+  // the password length back, and the expectations below fail.
+  it('sends only schema-declared params: never the input, a transformed input or a length of it (JSON and form post)', async () => {
+    const leaky: StandardSchemaV1<unknown, unknown> = {
       '~standard': {
         version: 1,
         vendor: 'test',
-        validate: (value) => ({
-          issues: [
-            {
-              message: 'Wrong',
-              path: ['password'],
-              code: 'invalid_literal',
-              params: { expected: 'open-sesame', actual: (value as { password: string }).password },
-            },
-          ] as StandardSchemaV1.Issue[],
-        }),
+        validate: (value) => {
+          const v = value as { password: string; invite: string }
+          return {
+            issues: [
+              { message: 'Too short', path: ['password'], code: 'too_small', params: { min: 12, actual: v.password.length } },
+              { message: 'Wrong', path: ['invite'], code: 'invalid_literal', params: { expected: 'open-sesame', actual: v.invite.trim().toUpperCase() } },
+              { message: 'Bad', path: ['invite'], params: { received: v.invite, input: v.invite, value: v.invite, hint: 'x' } },
+            ] as StandardSchemaV1.Issue[],
+          }
+        },
       },
     }
-    _defineActionWithId('action_secret', literal, vi.fn())
-    const viaJson = (await createActionMiddleware()(jsonCtx('action_secret', { password: 'hunter2' }))) as Response
+    _defineActionWithId('action_secret', leaky, vi.fn())
+    const viaJson = (await createActionMiddleware()(jsonCtx('action_secret', { password: 'hunter2', invite: ' secret-invite ' }))) as Response
     const jsonText = await viaJson.text()
-    expect(jsonText).not.toContain('hunter2')
-    expect((JSON.parse(jsonText) as ActionInputError).issues[0]!.params).toEqual({ expected: 'open-sesame' })
+    expect(jsonText).not.toMatch(/hunter2|secret-invite|SECRET-INVITE|"actual"|"received"|"input"|"value"|"hint"/)
+    expect((JSON.parse(jsonText) as ActionInputError).issues.map((i) => i.params)).toEqual([
+      { min: 12 },
+      { expected: 'open-sesame' },
+      undefined,
+    ])
 
     const mw = createFormActionMiddleware({ routes: [], render: async () => new Response('page'), options: resolveActionOptions(), base: '' })
     const fd = new FormData()
     fd.append('password', 'hunter2')
+    fd.append('invite', ' secret-invite ')
     const url = 'http://h/p?_action=action_secret'
     const req = new Request(url, { method: 'POST', headers: { 'X-Zero-Action': '1' }, body: fd })
-    const viaForm = (await mw({ req, url: new URL(url), path: '/p', locals: {}, headers: new Headers() })) as Response
-    expect(await viaForm.text()).not.toContain('hunter2')
+    const viaForm = await ((await mw({ req, url: new URL(url), path: '/p', locals: {}, headers: new Headers() })) as Response).text()
+    expect(viaForm).not.toMatch(/hunter2|secret-invite|SECRET-INVITE|"actual"/)
+  })
+
+  // Bisect: ignoring `publicParams` (always `withDeclaredParams`) drops `hint`.
+  it('a custom check marked publicParams: true sends all its params; unmarked, only declared ones', async () => {
+    const custom: StandardSchemaV1<unknown, unknown> = {
+      '~standard': {
+        version: 1,
+        vendor: 'test',
+        validate: () => ({
+          issues: [
+            { message: 'Taken', path: ['email'], code: 'custom', params: { hint: 'try another' }, publicParams: true },
+            { message: 'Taken', path: ['email'], code: 'custom', params: { hint: 'secret' } },
+          ] as StandardSchemaV1.Issue[],
+        }),
+      },
+    }
+    _defineActionWithId('action_custom', custom, vi.fn())
+    const body = (await ((await createActionMiddleware()(jsonCtx('action_custom', {}))) as Response).json()) as ActionInputError
+    expect(body.issues.map((i) => i.params)).toEqual([{ hint: 'try another' }, undefined])
   })
 
   it('validates a no-JS / enhanced FORM post (fields as an object) and exposes fields to the page', async () => {

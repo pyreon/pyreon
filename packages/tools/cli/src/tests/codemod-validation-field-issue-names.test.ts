@@ -58,10 +58,57 @@ export const adapter = zodSchema
     ).toBe(`import type { FieldError } from './local'\nimport type { FieldError as ValidationError } from '@pyreon/form'\nlet a: FieldError, b: ValidationError\n`)
   })
 
-  it('renames re-exports and the store / meta names', () => {
-    expect(run(`export type { SchemaIssue } from '@pyreon/store'\n`)).toBe(`export type { FieldIssue } from '@pyreon/store'\n`)
+  it('keeps a re-export\'s public name and renames the store / meta names', () => {
+    expect(run(`export type { SchemaIssue } from '@pyreon/store'\n`)).toBe(`export type { FieldIssue as SchemaIssue } from '@pyreon/store'\n`)
+    expect(run(`export type { SchemaIssue as Issue } from '@pyreon/store'\n`)).toBe(`export type { FieldIssue as Issue } from '@pyreon/store'\n`)
     expect(run(`import type { ValidationIssue } from '@pyreon/meta'\nlet i: ValidationIssue\n`)).toBe(
       `import type { FieldIssue } from '@pyreon/meta'\nlet i: FieldIssue\n`,
+    )
+  })
+
+  it('a library\'s own export of a renamed import keeps its public name, with a note', () => {
+    const before = `import type { ValidationError } from '@pyreon/validation'\nexport type { ValidationError }\nexport type Check = (v: string) => ValidationError\n`
+    expect(run(before)).toBe(
+      `import type { FieldError } from '@pyreon/validation'\nexport type { FieldError as ValidationError }\nexport type Check = (v: string) => FieldError\n`,
+    )
+    expect(validationFieldIssueNames.notes!(before, 'a.ts')).toEqual([
+      'a.ts: still exports `ValidationError`, now an alias of `FieldError`; rename that export on purpose when your own API may change.',
+    ])
+    expect(run(`export { ValidationError } from '@pyreon/validation'\n`)).toBe(`export { FieldError as ValidationError } from '@pyreon/validation'\n`)
+  })
+
+  it('renames through a namespace import and an import type', () => {
+    expect(run(`import type * as V from '@pyreon/validation'\nlet e: V.ValidationError\nlet i: V.FieldIssue\n`)).toBe(
+      `import type * as V from '@pyreon/validation'\nlet e: V.FieldError\nlet i: V.FieldIssue\n`,
+    )
+    expect(run(`let e: import('@pyreon/form').ValidationError\nlet c: import('@pyreon/validate').ValidationError\n`)).toBe(
+      `let e: import('@pyreon/form').FieldError\nlet c: import('@pyreon/validate').ValidationError\n`,
+    )
+  })
+
+  it('never renames an unrelated declaration that shadows the import', () => {
+    const before = `import type { ValidationError } from '@pyreon/form'
+let a: ValidationError
+function local() {
+  class ValidationError extends Error {}
+  return new ValidationError('x')
+}
+const obj = { ValidationError: 1 }
+`
+    const after = `import type { FieldError } from '@pyreon/form'
+let a: FieldError
+function local() {
+  class ValidationError extends Error {}
+  return new ValidationError('x')
+}
+const obj = { ValidationError: 1 }
+`
+    expect(run(before)).toBe(after)
+  })
+
+  it('updates {@link} in comments for a renamed import', () => {
+    expect(run(`import type { ValidationError } from '@pyreon/form'\n/** Returns a {@link ValidationError}. */\nexport declare function f(): ValidationError\n`)).toBe(
+      `import type { FieldError } from '@pyreon/form'\n/** Returns a {@link FieldError}. */\nexport declare function f(): FieldError\n`,
     )
   })
 

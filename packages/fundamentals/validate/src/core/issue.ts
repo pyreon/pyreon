@@ -8,7 +8,6 @@
  * User-defined `.refine()` calls accept the same shape.
  */
 
-import { flattenIssuePath } from '@pyreon/validation'
 import type { PyreonIssue } from '../types'
 
 export type { PyreonIssue }
@@ -94,9 +93,11 @@ function describeType(value: unknown): string {
  * Thrown by `schema.parseOrThrow()`. Aggregates all issues from a parse
  * failure into a single Error subclass so callers can `instanceof` check.
  *
- * Its `issues` make it a field-issue carrier: `fieldIssuesOf(err)` from
- * `@pyreon/validation` turns them into `FieldIssue`s. (The per-field error
- * STRING type is `FieldError`; the name `ValidationError` means only this class.)
+ * It is NOT a field-issue carrier: a `parseOrThrow` that failed on response
+ * data must not land on a form's fields. To show a parse failure on fields,
+ * convert explicitly: `toFieldIssues(err.issues)` (`@pyreon/validation/issues`).
+ * (The per-field error STRING type is `FieldError`; the name `ValidationError`
+ * means only this class.)
  */
 export class ValidationError extends Error {
   readonly issues: ReadonlyArray<PyreonIssue>
@@ -104,11 +105,30 @@ export class ValidationError extends Error {
   constructor(issues: ReadonlyArray<PyreonIssue>) {
     const first = issues[0]
     const head = first
-      ? `${first.path && first.path.length > 0 ? flattenIssuePath(first.path) + ': ' : ''}${first.message}`
+      ? `${first.path && first.path.length > 0 ? joinIssuePath(first.path) + ': ' : ''}${first.message}`
       : 'validation failed'
     const more = issues.length > 1 ? ` (and ${issues.length - 1} more)` : ''
     super(`[Pyreon] ${head}${more}`)
     this.name = 'ValidationError'
     this.issues = issues
   }
+}
+
+/**
+ * An issue path as the stack's dotted key (`['address', 'city']` /
+ * `[{ key: 'address' }, …]` → `'address.city'`, empty → `''`). The format is
+ * `@pyreon/validation`'s `flattenIssuePath`; this package keeps its own copy so
+ * its main entry imports no sibling at run time, and
+ * `tests/issue-path-format.test.ts` locks the two together.
+ */
+export function joinIssuePath(path: ReadonlyArray<PathSegment> | undefined): string {
+  if (!path || path.length === 0) return ''
+  let out = ''
+  for (let i = 0; i < path.length; i++) {
+    const p = path[i]!
+    const seg = typeof p === 'object' && p !== null ? String(p.key) : String(p)
+    out = i === 0 ? seg : `${out}.${seg}`
+  }
+
+  return out
 }
