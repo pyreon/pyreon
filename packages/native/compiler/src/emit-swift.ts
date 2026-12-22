@@ -7661,12 +7661,14 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
       // usually the case in struct-init args). Swift's closure-return
       // inference covers it without annotation.
       const arg = emitSwiftExpr(e.argument, indent)
-      if (numericFloatness(e.argument) === 'int') {
-        return `{ let __v = ${arg}; ${arg} = ${e.op === '++' ? 'pyreonAdd' : 'pyreonSub'}(${arg}, 1); return __v }()`
-      }
-      const step = e.op === '++' ? '+= 1' : '-= 1'
+      const whole = numericFloatness(e.argument) === 'int'
+      const step = whole ? `= ${e.op === '++' ? 'pyreonAdd' : 'pyreonSub'}(${arg}, 1)` : e.op === '++' ? '+= 1' : '-= 1'
+      // `++x` yields the value AFTER the step (#5287): step first, then read.
+      // Parenthesized: in a statement condition (`while { … }() < n {`) a leading brace is parsed as the statement's
+      // body, so the bare closure call does not build there.
+      if (e.prefix === true) return `({ ${arg} ${step}; return ${arg} }())`
 
-      return `{ let __v = ${arg}; ${arg} ${step}; return __v }()`
+      return `({ let __v = ${arg}; ${arg} ${step}; return __v }())`
     }
     case 'arrow': {
       // An ANNOTATED parameter's type is in scope for the body's inference, in both contexts (the narrowing guard

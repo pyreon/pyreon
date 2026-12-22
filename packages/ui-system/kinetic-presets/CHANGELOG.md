@@ -1,5 +1,12 @@
 # @pyreon/kinetic-presets
 
+## 0.59.0
+
+### Patch Changes
+
+- Updated dependencies [[`9e86e60`](https://github.com/pyreon/pyreon/commit/9e86e60c23cc3c87457a2179b3c9ddd0a4a13beb), [`f95cfd4`](https://github.com/pyreon/pyreon/commit/f95cfd47dc190b545ece2d929fd7849ac590b13d), [`664d884`](https://github.com/pyreon/pyreon/commit/664d8848fd716f1f544df4fffe9de4e2a64e03be), [`6878e9c`](https://github.com/pyreon/pyreon/commit/6878e9c9239a1d334e11ff5e0bc2577952121be0)]:
+  - @pyreon/native-compiler@0.59.0
+
 ## 0.58.0
 
 ### Patch Changes

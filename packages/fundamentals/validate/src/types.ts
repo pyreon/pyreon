@@ -16,8 +16,8 @@
  *      params, fallback }` and `formatErrors(issues, t)` resolves them.
  */
 
-// The Standard Schema contract is the official `@standard-schema/spec` type,
-// re-exported by @pyreon/validation — the single source for the whole @pyreon
+// The Standard Schema contract is defined by @pyreon/validation (types only,
+// structurally identical to the spec) — the single source for the whole @pyreon
 // stack. @pyreon/validate re-exports `StandardSchemaV1` instead of declaring
 // its own copy, so the two can never drift. The issue and result shapes are
 // its namespace members (`StandardSchemaV1.Issue`, `StandardSchemaV1.Result`).

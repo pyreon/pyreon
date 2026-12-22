@@ -1,5 +1,43 @@
 # @pyreon/meta
 
+## 0.59.0
+
+### Patch Changes
+
+- Updated dependencies [[`2ef05f7`](https://github.com/pyreon/pyreon/commit/2ef05f766559bd70acc3a2773984fa5bc8d430be), [`b4f1511`](https://github.com/pyreon/pyreon/commit/b4f1511a86bf5856fbe1d542677768b936320c66), [`adc9884`](https://github.com/pyreon/pyreon/commit/adc9884f4e2cfb0687d0814ef02314b109f5a8bf), [`40fb271`](https://github.com/pyreon/pyreon/commit/40fb271a8d2be8c428dd2fbfea11db2a10322893), [`9e86e60`](https://github.com/pyreon/pyreon/commit/9e86e60c23cc3c87457a2179b3c9ddd0a4a13beb), [`f95cfd4`](https://github.com/pyreon/pyreon/commit/f95cfd47dc190b545ece2d929fd7849ac590b13d), [`6878e9c`](https://github.com/pyreon/pyreon/commit/6878e9c9239a1d334e11ff5e0bc2577952121be0), [`5496833`](https://github.com/pyreon/pyreon/commit/54968335ab2d5a4f7ba320e08433d4fba43a3bd9), [`2b1c211`](https://github.com/pyreon/pyreon/commit/2b1c211ea861d2b604481f5c98141753d4f9c487), [`9d9eccf`](https://github.com/pyreon/pyreon/commit/9d9eccfa4498ef3db02ed9ac41b0f0ef3fe5c527), [`6edd679`](https://github.com/pyreon/pyreon/commit/6edd67903a4e1d372ccd4557f97d97d3da2fce44), [`9caa5fb`](https://github.com/pyreon/pyreon/commit/9caa5fb482811a84d211d105fef28aa99c8f8afa)]:
+  - @pyreon/dnd@0.59.0
+  - @pyreon/rx@0.59.0
+  - @pyreon/feature@0.59.0
+  - @pyreon/kinetic@0.59.0
+  - @pyreon/query@0.59.0
+  - @pyreon/validation@0.59.0
+  - @pyreon/toast@0.59.0
+  - @pyreon/hooks@0.59.0
+  - @pyreon/reactivity@0.59.0
+  - @pyreon/url-state@0.59.0
+  - @pyreon/charts@0.59.0
+  - @pyreon/code@0.59.0
+  - @pyreon/flow@0.59.0
+  - @pyreon/form@0.59.0
+  - @pyreon/i18n@0.59.0
+  - @pyreon/permissions@0.59.0
+  - @pyreon/store@0.59.0
+  - @pyreon/table@0.59.0
+  - @pyreon/virtual@0.59.0
+  - @pyreon/coolgrid@0.59.0
+  - @pyreon/elements@0.59.0
+  - @pyreon/styler@0.59.0
+  - @pyreon/document@0.59.0
+  - @pyreon/hotkeys@0.59.0
+  - @pyreon/attrs@0.59.0
+  - @pyreon/rocketstyle@0.59.0
+  - @pyreon/ui-core@0.59.0
+  - @pyreon/unistyle@0.59.0
+  - @pyreon/state-tree@0.59.0
+  - @pyreon/storage@0.59.0
+  - @pyreon/machine@0.59.0
+  - @pyreon/kinetic-presets@0.59.0
+
 ## 0.58.0
 
 ### Patch Changes

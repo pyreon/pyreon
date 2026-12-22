@@ -1,6 +1,6 @@
 {
   "name": "@pyreon/zero",
-  "version": "0.58.0",
+  "version": "0.59.0",
   "description": "Pyreon Zero — zero-config full-stack framework powered by Pyreon and Vite",
   "license": "MIT",
   "homepage": "https://github.com/pyreon/pyreon/tree/main/packages/zero/zero#readme",
@@ -268,8 +268,8 @@
     "@pyreon/runtime-server": "workspace:*",
     "@pyreon/server": "workspace:*",
     "@pyreon/sized-map": "workspace:*",
+    "@pyreon/validation": "workspace:^",
     "@pyreon/vite-plugin": "workspace:^",
-    "@standard-schema/spec": "^1.1.0",
     "oxc-parser": "^0.159.0"
   },
   "devDependencies": {
