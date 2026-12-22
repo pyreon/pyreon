@@ -589,6 +589,20 @@ console.log(wrapped())  // 5 (reads from base)`,
 - Expecting the custom \`update\` option to be optional AND have a default — if not provided, it defaults to \`set(fn(base.peek()))\`, which may not match your intent if \`set\` has expensive side effects (it will run for every update, even pure derive ops).`,
   },
 
+  'reactivity/requestScopedSignal': {
+    signature: '<T>(base: Signal<T>) => Signal<T>',
+    example: `import { requestScopedSignal, signal } from '@pyreon/reactivity'
+
+// module scope, shared by every request of a server process
+export const theme = requestScopedSignal(signal<'light' | 'dark'>('light'))
+
+// in a loader or a layout during a request: this request only
+theme.set('dark')`,
+    notes: `A module-level signal that is per request on a server. While a server request is active, the facade reads and writes a signal of THAT request (created from \`base\`'s value on first use, kept in the request registry \`@pyreon/runtime-server\` publishes, dropped when the request ends); outside one (startup code, a script, the browser) it is \`base\` itself, so a default set at startup stays every request's default. A plain module signal is one value per PROCESS: written during one request, it is rendered for whichever request reads it next. \`@pyreon/i18n\` uses it for a module-level instance's locale, zero for its theme and locale. "Inside a request" is exactly "the request registry answers", never a \`typeof window\` guess. Every \`Signal\` method and the compiler's \`_v\` field are forwarded. See also: signal, wrapSignal.`,
+    mistakes: `- Writing a plain module-level \`signal()\` from server code during a request: it is one value per process, so another visitor renders it — wrap it in \`requestScopedSignal\`
+- Expecting a write outside any request (a timer, a job) to reach a request in flight: outside a request the facade IS the base signal, so the write changes the startup default for requests that start later`,
+  },
+
   'reactivity/WrapSignalOptions': {
     signature: 'interface WrapSignalOptions<T> { set: (value: T) => void; update?: (fn: (current: T) => T) => void }',
     example: `const store = createStore({ count: 0 })
@@ -1092,6 +1106,25 @@ const Badge = () => {
 - Adding a separate mode prop to each library component — \`<PyreonUI mode>\` or \`<ColorModeProvider mode>\` sets it for everything below; a component that takes its own mode prop should treat it as an override of \`useColorMode()\`, not the source
 - Reading \`matchMedia('(prefers-color-scheme: dark)')\` directly — it ignores both an app's pinned mode and the page's declared \`color-scheme\`
 - Calling it outside component setup — it reads context, so outside a component it returns the system mode, not a provider's`,
+  },
+
+  'core/useLocaleSource': {
+    signature: 'useLocaleSource(): LocaleSource | undefined  // + provideLocaleSource(source)',
+    example: `import { provideLocaleSource, useLocaleSource } from '@pyreon/core'
+import { signal } from '@pyreon/reactivity'
+
+const lang = signal('de')
+// in the component that owns the locale
+provideLocaleSource({ locale: lang, switchTo: (tag) => lang.set(tag) })
+
+// anywhere below
+const LocaleSwitch = () => {
+  const source = useLocaleSource()
+  return <button onClick={() => source?.switchTo?.('cs')}>Čeština</button>
+}`,
+    notes: `The framework-wide locale, the ONE source every package reads, so translations, formatted numbers and dates, calendars and \`<html lang dir>\` agree. A \`LocaleSource\` is a set of optional accessors: \`locale\`, \`timeZone\`, \`dir\`, \`switchTo(tag)\` and \`translate(key, params)\`. Whoever owns the locale provides it with \`provideLocaleSource(source)\` (\`@pyreon/ambient\`'s \`provideLocale\` / \`provideTimeZone\` do); readers treat every field as optional and keep their own default when it is absent, so each package still works alone and none depends on another. A nested provider merges over the outer one: \`timeZone\` is inherited; \`dir\`, \`switchTo\` and \`translate\` are inherited only when \`locale\` is, because they describe the outer locale. Owner-based on the client and request-scoped on a server. With no source, \`@pyreon/ambient\` reads the page's \`<html lang>\` before the browser language, so an unprovided client root (an island) agrees with the server that wrote the attribute. Web-only: native apps use the host locale. See also: useColorMode, provide.`,
+    mistakes: `- Calling \`useLocaleSource()\` in an event handler — it reads context; capture it in the component setup and call its accessors later
+- Reading \`navigator.language\` for a value the server also renders — the server cannot see it, so hydration mismatches; read the provided source (\`@pyreon/ambient\`'s \`locale()\` falls back to the page's \`<html lang>\`)`,
   },
 
   'core/splitProps': {
@@ -7904,14 +7937,16 @@ clearStorage('all')     // every backend`,
 
 i18n.t('greeting', { name: 'World' })  // "Hello, World!"
 i18n.locale.set('fr')  // switch reactively`,
-    notes: 'Create a reactive i18n instance. Returns `{ t, n, d, rt, l, dir, locale, addMessages, loadNamespace, ... }`. The `t(key, values?)` function resolves translations reactively — changing `locale` via `.set()` re-evaluates all `t()`/`n()`/`d()`/`rt()`/`l()`/`dir()` reads in reactive scopes. Supports `{{name}}` interpolation, inline format specifiers (`{{amount, currency}}`), `_one`/`_other`/`_zero` plural suffixes, `context` (gender/variant), `defaultValue`, `$t(key)` nesting, namespace lazy loading with deduplication, fallback locale, and custom plural rules. Configure named Intl formats via `numberFormats` / `dateFormats` / `relativeTimeFormats` / `listFormats` and custom inline formatters via `formats`. Available from both `@pyreon/i18n` and `@pyreon/i18n/core`. See also: I18nProvider, useI18n, Trans, interpolate, n, d, rt, l, dir, resolvePluralCategory.',
+    notes: 'Create a reactive i18n instance. Returns `{ t, n, d, rt, l, dir, locale, addMessages, loadNamespace, ... }`. The `t(key, values?)` function resolves translations reactively — changing `locale` via `.set()` re-evaluates all `t()`/`n()`/`d()`/`rt()`/`l()`/`dir()` reads in reactive scopes. Supports `{{name}}` interpolation, inline format specifiers (`{{amount, currency}}`), `_one`/`_other`/`_zero` plural suffixes, `context` (gender/variant), `defaultValue`, `$t(key)` nesting, namespace lazy loading with deduplication, fallback locale, and custom plural rules. Configure named Intl formats via `numberFormats` / `dateFormats` / `relativeTimeFormats` / `listFormats` and custom inline formatters via `formats`. Available from both `@pyreon/i18n` and `@pyreon/i18n/core`. `locale` is a tag the instance owns, or a locale source it follows (`locale: routeLocale` from `@pyreon/zero/i18n-routing`, or any `{ locale, timeZone?, switchTo? }`): reads go to the source on every access, `i18n.locale.set(tag)` calls its `switchTo` (a read-only source throws), and `d()` formats in its `timeZone`. A tag is per request on a server (`requestScopedSignal`), so a module-level instance is safe there: a `set` during a request changes that request only. `translate(key, values?)` is `t()` without a fallback (`undefined` when missing). A `loader` only ever receives a locale of letters, digits, `-` and `_`; anything else rejects with a `[Pyreon]` error before the loader runs. See also: I18nProvider, useI18n, Trans, interpolate, n, d, rt, l, dir, resolvePluralCategory.',
     mistakes: `- Reading \`t(key)\` outside a reactive scope and expecting updates on locale change — \`t()\` is a reactive signal read, wrap in JSX thunk or \`effect()\`
 - Using \`@pyreon/i18n\` on the backend — use \`@pyreon/i18n/core\` instead, it has zero JSX/core dependencies
 - Forgetting \`fallbackLocale\` — missing keys in the current locale return the key string instead of falling back to another language
 - Writing \`t("shop:title")\` for a key registered in the default namespace (\`messages: { en: { shop: { title } } }\` is \`shop.title\`) — \`ns:key\` reads namespace \`ns\`, which needs \`addMessages(locale, messages, "shop")\` or a loader. A missing key renders the key itself and, in development, warns once with a did-you-mean hint
 - Calling the plural suffix directly — \`t("items_one")\` bypasses selection. Call the BASE key with a \`count\`: \`t("items", { count: 3 })\`; the \`_one\`/\`_other\`/… suffix is chosen by the CLDR plural CATEGORY of \`count\` for the current locale.
 - Defining only \`_one\`/\`_other\` for every language — the plural category is locale-specific (\`Intl.PluralRules\`), not \`count === 1\`. Slavic locales need \`_few\`/\`_many\`, Arabic needs \`_zero\`/\`_two\`; a locale missing its required category falls through to \`_other\`. Provide the per-locale keys (or a custom \`pluralRules\`).
-- \`count\` is the RESERVED key that drives pluralization — passing the number under any other name (\`n\`, \`num\`, \`value\`) interpolates it but does NOT pluralize. Use \`{ count }\`.`,
+- \`count\` is the RESERVED key that drives pluralization — passing the number under any other name (\`n\`, \`num\`, \`value\`) interpolates it but does NOT pluralize. Use \`{ count }\`.
+- Copying a routed locale into the instance with an effect (\`effect(() => i18n.locale.set(useLocale()))\`) — bind it instead: \`createI18n({ locale: routeLocale, … })\` follows the source on every read, on the server per request
+- Setting \`i18n.locale\` straight from a URL, cookie or header value — match it against your supported locales first (\`matchLocale(requested, supported, fallback)\`); a loader refuses a locale with path syntax, but an unsupported tag still renders fallback text`,
   },
 
   'i18n/n': {
@@ -7972,9 +8007,10 @@ const direction = i18n.dir() // current locale; reactive inside JSX / effects
     example: `<I18nProvider value={i18n}>
   <App />
 </I18nProvider>`,
-    notes: 'Context provider that makes an i18n instance available to descendant components via `useI18n()`. Only available from the full `@pyreon/i18n` entry, not from `/core`. See also: useI18n, createI18n.',
+    notes: `Context provider that makes an i18n instance available to descendant components via \`useI18n()\`, and provides the app's one locale source (\`provideLocaleSource\` from \`@pyreon/core\`) with the instance's locale, \`dir\`, \`switchTo\` and \`translate\` (plus the bound source's zone), so \`@pyreon/format\`, \`@pyreon/time\`, \`@pyreon/calendar\` and any other reader below follow \`i18n.locale\` with no bridge code. Only available from the full \`@pyreon/i18n\` entry, not from \`/core\`. See also: useI18n, createI18n.`,
     mistakes: `- The prop is \`value\` — \`<I18nProvider value={i18n}>\`, NOT \`i18n={…}\` / \`instance={…}\`. A wrong prop name leaves the context null and every \`useI18n()\` below throws.
-- Importing it from \`@pyreon/i18n/core\` — the provider (and \`useI18n\` / \`Trans\`) is JSX and lives ONLY in the full \`@pyreon/i18n\` entry; \`/core\` is framework-agnostic.`,
+- Importing it from \`@pyreon/i18n/core\` — the provider (and \`useI18n\` / \`Trans\`) is JSX and lives ONLY in the full \`@pyreon/i18n\` entry; \`/core\` is framework-agnostic.
+- Adding \`provideLocale(() => i18n.locale())\` next to it — the provider already provides the locale source every formatter reads`,
   },
 
   'i18n/useI18n': {
@@ -11916,21 +11952,21 @@ effect(() => { void throttled() })
     signature: '() => string',
     example: `setLocale('cs-cz')
 locale()                                      // => 'cs-CZ'`,
-    notes: '[EXPERIMENTAL] The active locale as a reactive read: the nearest `provideLocale`, then the app default from `setLocale`, then `navigator.language` on the client or the runtime default on the server. Read it inside an effect, a computed or a JSX accessor and it re-runs when the locale changes. See also: setLocale, provideLocale. Added in v0.53.0.',
+    notes: `[EXPERIMENTAL] The active locale as a reactive read: the nearest locale source (\`provideLocaleSource\` in \`@pyreon/core\`: \`provideLocale\` here, an \`<I18nProvider>\` or zero's i18n routing), then the app default from \`setLocale\`, then the page's \`<html lang>\` on the client (\`documentLocale()\`), then \`navigator.language\` on the client or the runtime default on the server. Read it inside an effect, a computed or a JSX accessor and it re-runs when the locale changes. With no provider, a static \`<html lang>\` keeps the server and the hydrating client on one locale. See also: setLocale, provideLocale. Added in v0.53.0.`,
   },
 
   'ambient/setLocale': {
     signature: '(tag: string) => void',
     example: `setLocale('de')
 locale()                                      // => 'de'`,
-    notes: '[EXPERIMENTAL] Set the app-level default locale (client). A malformed tag throws a `[Pyreon]` error. On a server it is a no-op with a development warning, because one process serves many requests: use `provideLocale` there. Added in v0.53.0.',
+    notes: `[EXPERIMENTAL] Set the app-level default locale (client). A malformed tag throws a \`[Pyreon]\` error. On a server it is a no-op with a development warning, because one process serves many requests: use \`provideLocale\` there. A provided locale source wins over it: under an \`<I18nProvider>\` or zero's i18n routing, switch with \`useLocaleSource()?.switchTo?.(tag)\` from \`@pyreon/core\`. Added in v0.53.0.`,
   },
 
   'ambient/provideLocale': {
     signature: '(tag: string | (() => string)) => void',
     example: `// in a root component
 provideLocale(() => 'cs')`,
-    notes: `[EXPERIMENTAL] Scope a subtree to a locale: a tag, or an accessor (\`() => i18n.locale()\`) that is tracked. Call it in a component's setup. Owner-based on the client and request-scoped on a server, so two requests never see each other's locale. Added in v0.53.0.`,
+    notes: `[EXPERIMENTAL] Scope a subtree to a locale: a tag, or an accessor that is tracked. Call it in a component's setup. It provides a locale source (\`provideLocaleSource\` in \`@pyreon/core\`) holding the locale only: the outer time zone is kept; the outer direction, switcher and messages are not. Owner-based on the client and request-scoped on a server, so two requests never see each other's locale. Added in v0.53.0.`,
     mistakes: '- Calling it outside a component: it then applies to the whole page for good (a development warning says so). Use `setLocale` for the app default',
   },
 
@@ -11938,7 +11974,7 @@ provideLocale(() => 'cs')`,
     signature: '() => string',
     example: `setTimeZone('Asia/Tokyo')
 timeZone()                                    // => 'Asia/Tokyo'`,
-    notes: `[EXPERIMENTAL] The active IANA time zone as a reactive read: the nearest \`provideTimeZone\`, then the app default from \`setTimeZone\`, then the runtime's zone. See also: setTimeZone, provideTimeZone. Added in v0.53.0.`,
+    notes: `[EXPERIMENTAL] The active IANA time zone as a reactive read: the nearest locale source's \`timeZone\` (\`provideTimeZone\` provides one), then the app default from \`setTimeZone\`, then the runtime's zone. See also: setTimeZone, provideTimeZone. Added in v0.53.0.`,
   },
 
   'ambient/setTimeZone': {

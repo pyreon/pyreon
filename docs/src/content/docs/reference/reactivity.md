@@ -119,6 +119,7 @@ effect(() => {
 | [`describeReactiveGraph`](#describereactivegraph-function) | function | Auto-generated BEHAVIORAL description of the reactive graph — what a change to each signal actually DOES, in English,… |
 | [`getUpdateCause`](#getupdatecause-function) | function | Answers "why did this node just update?" at the SOURCE LINE, along the exact causal chain — the thing React DevTools'… |
 | [`wrapSignal`](#wrapsignal-function) | function | Create a signal facade over a base signal with custom write behavior. |
+| [`requestScopedSignal`](#requestscopedsignal-function) | function | A module-level signal that is per request on a server. |
 | [`WrapSignalOptions`](#wrapsignaloptions-type) | type | Configuration object for `wrapSignal()`. |
 | [`startReactiveCoverage`](#startreactivecoverage-function) | function | Begin a Reactive Coverage session (from the `@pyreon/reactivity/coverage` subpath). |
 | [`takeReactiveCoverage`](#takereactivecoverage-function) | function | Snapshot the current Reactive Coverage session into a `ReactiveCoverageReport` —… |
@@ -1298,6 +1299,35 @@ console.log(wrapped())  // 5 (reads from base)
 - Expecting the custom `update` option to be optional AND have a default — if not provided, it defaults to `set(fn(base.peek()))`, which may not match your intent if `set` has expensive side effects (it will run for every update, even pure derive ops).
 
 **See also:** `signal` · `effect` · `computed`
+
+---
+
+### `requestScopedSignal` `function`
+
+```ts
+<T>(base: Signal<T>) => Signal<T>
+```
+
+A module-level signal that is per request on a server. While a server request is active, the facade reads and writes a signal of THAT request (created from `base`'s value on first use, kept in the request registry `@pyreon/runtime-server` publishes, dropped when the request ends); outside one (startup code, a script, the browser) it is `base` itself, so a default set at startup stays every request's default. A plain module signal is one value per PROCESS: written during one request, it is rendered for whichever request reads it next. `@pyreon/i18n` uses it for a module-level instance's locale, zero for its theme and locale. "Inside a request" is exactly "the request registry answers", never a `typeof window` guess. Every `Signal` method and the compiler's `_v` field are forwarded.
+
+**Example**
+
+```tsx
+import { requestScopedSignal, signal } from '@pyreon/reactivity'
+
+// module scope, shared by every request of a server process
+export const theme = requestScopedSignal(signal<'light' | 'dark'>('light'))
+
+// in a loader or a layout during a request: this request only
+theme.set('dark')
+```
+
+**Common mistakes**
+
+- Writing a plain module-level `signal()` from server code during a request: it is one value per process, so another visitor renders it — wrap it in `requestScopedSignal`
+- Expecting a write outside any request (a timer, a job) to reach a request in flight: outside a request the facade IS the base signal, so the write changes the startup default for requests that start later
+
+**See also:** `signal` · `wrapSignal`
 
 ---
 
