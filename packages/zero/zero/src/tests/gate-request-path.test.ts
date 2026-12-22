@@ -15,7 +15,7 @@ import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
 import { resolveRoute, RouterView } from '@pyreon/router'
-import type { Middleware } from '@pyreon/server'
+import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { oncePerRequest, serverIsland, useRequestLocals } from '@pyreon/server'
 import { _resetServerIslands } from '@pyreon/server/internal'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -756,6 +756,18 @@ describe('ctx.locals belong to the URL the middleware saw', () => {
       [at, 'kept'],
       ['/public', undefined],
     ])
+  })
+
+  it.each<[string, (ctx: MiddlewareContext) => void]>([
+    ['has a property that cannot be deleted', (ctx) => void Object.defineProperty(ctx.locals, 'user', { enumerable: true, get: () => 'ann' })],
+    ['is frozen', (ctx) => void Object.freeze(ctx.locals)],
+    ['is sealed', (ctx) => void Object.seal(Object.assign(ctx.locals, { on: ctx.path }))],
+    ['is replaced by a frozen one', (ctx) => void (ctx.locals = Object.freeze({ [ctx.path]: true }))],
+  ])('every URL of a request is served when the object %s', async (_, close) => {
+    const { status } = run([(ctx) => void ctx.path, close])
+    expect(await status(request('/docs/%40me'))).toBe(200)
+    expect(await status(request('/login?_action=path_area_action', form))).toBe(200)
+    expect(await status(request('/_zero/actions/path_area_action', json))).toBe(200)
   })
 
   it('the last URL is the page rendered: its locals reach it', async () => {

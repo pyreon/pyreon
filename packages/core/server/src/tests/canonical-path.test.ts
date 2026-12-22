@@ -218,6 +218,92 @@ describe('createHandler: the path middleware sees is the path the router routes'
     ])
   })
 
+  const sent = '/users/%40me'
+  /** `ctx.locals` behind `middleware`: as a last one sees them for `/users/%40me` and `/users/@me`, and as they are at the end. */
+  const localsBehind = async (...middleware: Middleware[]) => {
+    const seen: Record<PropertyKey, unknown>[] = []
+    let last: MiddlewareContext | undefined
+    const look: Middleware = (ctx) => {
+      last = ctx
+      seen.push({ ...ctx.locals })
+    }
+    const res = await createHandler({ App, routes, middleware: [...middleware, look] })(new Request(ORIGIN + sent))
+    await res.text()
+    expect(res.status).toBe(200)
+
+    return { seen, end: { ...last?.locals } }
+  }
+
+  it.each<[string, (ctx: MiddlewareContext) => void]>([
+    ['has a property that cannot be deleted', (ctx) => void Object.defineProperty(ctx.locals, 'user', { enumerable: true, get: () => 'ann' })],
+    ['is frozen', (ctx) => void Object.freeze(Object.assign(ctx.locals, { user: 'ann' }))],
+    ['is sealed', (ctx) => void Object.seal(Object.assign(ctx.locals, { user: 'ann' }))],
+    ['takes no new key', (ctx) => void Object.preventExtensions(Object.assign(ctx.locals, { user: 'ann' }))],
+    ['is replaced by a frozen one', (ctx) => void (ctx.locals = Object.freeze({ ...ctx.locals, user: 'ann' }))],
+  ])('ctx.locals start over when the object %s', async (_, close) => {
+    const byPath: Middleware = (ctx) => {
+      ctx.locals.path = ctx.path
+      if (ctx.path === sent) ctx.locals.sent = true
+    }
+    expect(await localsBehind((ctx) => void (ctx.locals.before = 1), byPath, close)).toEqual({
+      seen: [
+        { before: 1, path: sent, sent: true, user: 'ann' },
+        { before: 1, path: '/users/@me', user: 'ann' },
+      ],
+      // What only the URL sent has set is there at the end.
+      end: { before: 1, path: '/users/@me', sent: true, user: 'ann' },
+    })
+    // Nothing was written before it closed: the next run can still write.
+    const late: Middleware = (ctx) => {
+      if (ctx.path !== sent) ctx.locals.late = true
+    }
+    expect((await localsBehind(late, (ctx) => void Object.freeze(ctx.locals))).seen).toEqual([{}, { late: true }])
+  })
+
+  it('a key a middleware removed stays removed', async () => {
+    const { seen, end } = await localsBehind(
+      (ctx) => void Object.assign(ctx.locals, { user: 'ann', flash: 'saved' }),
+      (ctx) => void Object.assign(ctx.locals, { path: ctx.path, team: 'core' }),
+      oncePerRequest((ctx) => {
+        delete ctx.locals.flash
+      }),
+      (ctx) => {
+        if (ctx.path === sent) return
+        // One from before the URL was read, one from this run.
+        delete ctx.locals.user
+        delete ctx.locals.team
+      },
+    )
+    expect(seen).toEqual([{ user: 'ann', path: sent, team: 'core' }, { path: '/users/@me' }])
+    expect(end).toEqual({ path: '/users/@me' })
+  })
+
+  it('ctx.locals stay the same object, so what holds it sees every change', async () => {
+    const objects = new Set<unknown>()
+    const lock = { enumerable: true, value: 'id' }
+    const middleware: Middleware[] = [
+      // Set once, before the URL is read: it is not in the way.
+      (ctx) => void objects.add(Object.defineProperty(ctx.locals, 'request', lock)),
+      (ctx) => void (ctx.locals.path = ctx.path),
+      oncePerRequest((ctx) => void (ctx.locals.once = true)),
+      (ctx) => void objects.add(ctx.locals),
+    ]
+    expect((await localsBehind(...middleware)).seen).toHaveLength(2)
+    expect(objects.size).toBe(1)
+  })
+
+  it('oncePerRequest(middleware) keeps symbol keys, and writes to a frozen ctx.locals', async () => {
+    const team = Symbol('team')
+    const once = () => oncePerRequest((ctx) => void (ctx.locals = { ...ctx.locals, user: 'ann', [team]: 'core' }))
+    const both = { user: 'ann', [team]: 'core' }
+    expect((await localsBehind((ctx) => void ctx.path, once())).seen).toEqual([both, both])
+    const freezes: Middleware = (ctx) => void (ctx.locals = Object.freeze({ path: ctx.path }))
+    expect((await localsBehind(freezes, once())).seen).toEqual([
+      { path: sent, ...both },
+      { path: '/users/@me', ...both },
+    ])
+  })
+
   it('oncePerRequest(middleware) keeps what a promise-like answer wrote late', async () => {
     const seen: unknown[] = []
     // Another library's promise: `then` only, no `Promise`.

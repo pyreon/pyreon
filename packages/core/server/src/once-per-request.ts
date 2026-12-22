@@ -1,14 +1,18 @@
+import { changeLocals, type LocalsChange, pickProperties } from './change-locals'
 import type { Middleware, MiddlewareContext } from './middleware'
 
 /** Marks an {@link oncePerRequest} middleware: its reading the URL does not make the ones after it run again. */
 export const ONCE_PER_REQUEST: unique symbol = Symbol.for('pyreon.server.oncePerRequest') as never
 
-/** The properties `after` has that `before` has not, or has with another value or getter. No getter runs. */
-function changes(before: PropertyDescriptorMap, after: PropertyDescriptorMap): PropertyDescriptorMap {
+/** What makes `after` out of `before`: a property with another value or getter counts as set. No getter runs. */
+function changeBetween(before: PropertyDescriptorMap, after: PropertyDescriptorMap): LocalsChange {
   const same = (key: string): boolean =>
     Object.hasOwn(before, key) && before[key]?.value === after[key]?.value && before[key]?.get === after[key]?.get
 
-  return Object.fromEntries(Object.entries(after).filter(([key]) => !same(key)))
+  return {
+    set: pickProperties(after, (key) => !same(key)),
+    gone: Reflect.ownKeys(before).filter((key) => !Object.hasOwn(after, key)),
+  }
 }
 
 const isPromiseLike = (value: unknown): value is PromiseLike<unknown> =>
@@ -23,8 +27,8 @@ const isPromiseLike = (value: unknown): value is PromiseLike<unknown> =>
  * action acts for the page that declares it. Wrap middleware that must not
  * start over: one that uses up a one-time token, counts, or rotates a cookie.
  *
- * It runs for the first of those URLs, and what it put in `ctx.locals` is
- * there for all of them. So do not wrap a rule that admits or refuses by path:
+ * It runs for the first of those URLs, and what it changed in `ctx.locals`
+ * holds for all of them. So do not wrap a rule that admits or refuses by path:
  * that one has to see every URL.
  *
  * @example
@@ -35,19 +39,19 @@ const isPromiseLike = (value: unknown): value is PromiseLike<unknown> =>
  * })
  */
 export function oncePerRequest(middleware: Middleware): Middleware {
-  /** What it wrote to `ctx.locals`, which start over for each URL. */
-  const written = new WeakMap<MiddlewareContext, PropertyDescriptorMap>()
+  /** What it changed in `ctx.locals`, which start over for each URL. */
+  const changed = new WeakMap<MiddlewareContext, LocalsChange>()
   const once: Middleware = (ctx) => {
-    const own = written.get(ctx)
+    const own = changed.get(ctx)
     if (own !== undefined) {
-      Object.defineProperties(ctx.locals, own)
+      changeLocals(ctx, own)
 
       return undefined
     }
-    written.set(ctx, {})
+    changed.set(ctx, { set: {}, gone: [] })
     const before = Object.getOwnPropertyDescriptors(ctx.locals)
     const note = <T>(answer: T): T => {
-      written.set(ctx, changes(before, Object.getOwnPropertyDescriptors(ctx.locals)))
+      changed.set(ctx, changeBetween(before, Object.getOwnPropertyDescriptors(ctx.locals)))
 
       return answer
     }

@@ -29,6 +29,7 @@
 import type { RouteRecord } from '@pyreon/router'
 import { resolveRoute, safeRedirectLocation } from '@pyreon/router'
 import { _canonicalPathname, decodeEscape, decodes, joinPath, segmentsOf } from './canonical-pathname'
+import { changeLocals, pickProperties } from './change-locals'
 import type { Middleware, MiddlewareContext, RequestLocals } from './middleware'
 import { ONCE_PER_REQUEST } from './once-per-request'
 
@@ -178,20 +179,18 @@ interface KeptLocals {
 const keepLocals = ({ locals }: MiddlewareContext): KeptLocals => ({ locals, held: Object.getOwnPropertyDescriptors(locals) })
 
 function restoreLocals(ctx: MiddlewareContext, { locals, held }: KeptLocals): void {
-  for (const key of Reflect.ownKeys(locals)) if (!Object.hasOwn(held, key)) Reflect.deleteProperty(locals, key)
-  Object.defineProperties(locals, held)
   ctx.locals = locals
+  changeLocals(ctx, { set: held, gone: Reflect.ownKeys(locals).filter((key) => !Object.hasOwn(held, key)) })
 }
 
 /**
  * After the last URL: what only the run for the URL as sent wrote to
- * `ctx.locals` (`held`) is there too, for the page and the endpoint. No
- * middleware decides by it any more.
+ * `ctx.locals` (`asSent`) is there too, for the page and the endpoint. No
+ * middleware decides by it any more. A key the last run had and removed
+ * (`had`) stays removed.
  */
-function addMissing({ locals }: MiddlewareContext, held: PropertyDescriptorMap): void {
-  for (const key of Reflect.ownKeys(held) as string[]) {
-    if (!Object.hasOwn(locals, key)) Object.defineProperty(locals, key, held[key] as PropertyDescriptor)
-  }
+function addMissing(ctx: MiddlewareContext, asSent: PropertyDescriptorMap, had: ReadonlySet<PropertyKey>): void {
+  changeLocals(ctx, { set: pickProperties(asSent, (key) => !had.has(key) && !Object.hasOwn(ctx.locals, key)), gone: [] })
 }
 
 /** A request whose middleware runs for more than one URL ({@link _forEachUrl}). */
@@ -207,6 +206,8 @@ interface Passes {
   ran: Map<Middleware, boolean>
   /** `ctx.locals` as the middleware before the first one that read the URL left them. */
   kept: KeptLocals
+  /** Every key `ctx.locals` had after some middleware of the run for this URL. */
+  had: Set<PropertyKey>
 }
 
 const passes = new WeakMap<MiddlewareContext, Passes>()
@@ -219,6 +220,7 @@ const passes = new WeakMap<MiddlewareContext, Passes>()
 function startAgain(ctx: MiddlewareContext, pass: Passes): void {
   pass.again = true
   if (pass.read) restoreLocals(ctx, pass.kept)
+  pass.had = new Set(Reflect.ownKeys(ctx.locals))
 }
 
 /** `ctx.url` for the framework: reading it does not count as middleware reading it. @internal */
@@ -235,6 +237,7 @@ function watchUrl(ctx: MiddlewareContext): () => void {
     again: false,
     ran: new Map(),
     kept: keepLocals(ctx),
+    had: new Set(),
   }
   const watch = <K extends 'url' | 'path'>(key: K): void => {
     Object.defineProperty(ctx, key, {
@@ -320,7 +323,7 @@ export async function _forEachUrl(
       if (answer !== undefined) return answer
       if (url === sent) asSent = Object.getOwnPropertyDescriptors(ctx.locals)
     }
-    addMissing(ctx, asSent)
+    addMissing(ctx, asSent, pass.had)
 
     return undefined
   } finally {
@@ -344,6 +347,7 @@ export async function _runMiddleware(ctx: MiddlewareContext, middleware: Middlew
     if (ONCE_PER_REQUEST in middleware) pass.read = wasRead
     pass.ran.set(middleware, !pass.read && pass.ran.get(middleware) !== false)
     if (!pass.read) pass.kept = keepLocals(ctx)
+    for (const key of Reflect.ownKeys(ctx.locals)) pass.had.add(key)
   }
 
   return result instanceof Response ? result : undefined
