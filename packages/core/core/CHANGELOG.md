@@ -1,5 +1,49 @@
 # @pyreon/core
 
+## 0.59.0
+
+### Minor Changes
+
+- [#5206](https://github.com/pyreon/pyreon/pull/5206) [`2233d70`](https://github.com/pyreon/pyreon/commit/2233d70db0c76c3df95aa574b2b5af127b1828a8) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `lazy()` retries a failed load and starts loading on first use.
+
+  - **A failed load is retried.** The render that meets the failure still throws it, so an `ErrorBoundary` shows its fallback. The next use (the boundary's `reset()`, a later mount, the next server request) calls the loader again. Before, the first rejection was kept forever and the component stayed broken until a full reload, or on the server until a restart. A retry does not recover a chunk a deploy removed: its hashed URL keeps failing until the page reloads.
+  - **Behaviour change: the loader is no longer called by `lazy()` itself.** The chunk is requested on first use: the first render, a `Suspense` or SSR/hydration loading check, or the new `preload()` method. A module-level `lazy()` for a component that never renders no longer downloads its chunk. To start a download early, call `Component.preload()`. A lazy first rendered inside another lazy's chunk now starts loading after that chunk renders; call its `preload()` early to fetch both at once.
+  - `lazy` from `@pyreon/react-compat` and `@pyreon/preact-compat` wraps this one, so it also loads on first use and retries.
+  - The API reference no longer shows an `options` parameter. `lazy` never took one; `@pyreon/router`'s route `lazy(loader, { loading, error })` is a different function.
+
+- [#5205](https://github.com/pyreon/pyreon/pull/5205) [`d063383`](https://github.com/pyreon/pyreon/commit/d063383f22995a1843e2e06849c72551ec0c178b) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `<ErrorBoundary>` now works while the server renders ([#5185](https://github.com/pyreon/pyreon/issues/5185)). A child that throws during `renderToString` or `renderToStream` renders the boundary's fallback in its place with the rest of the page intact, and what the failed children rendered or registered (`useHead`, `provide`) is dropped. The error is reported once per request with the error thrown: to `registerErrorHandler`, to the handler's `onError` and to the server log (in production too); a fallback that rethrows it is not reported twice. Errors the stream contains without a fallback (a component left out in place, a late `<Suspense>` keeping its fallback) now reach `registerErrorHandler` and `onError` too.
+
+  Status: a route's own error page (`errorComponent`) standing in for the page answers 500, a `NotFoundBoundary` that caught a component's `notFound()` answers 404 ([#5210](https://github.com/pyreon/pyreon/issues/5210)), and any other boundary keeps the page's status (200), in string mode and in stream mode before the headers go out. `renderPage`'s `status` is now a `number`. `createErrorBoundary` (`@pyreon/core/internal`) takes an options object `{ accepts?, status? }`.
+
+  A stream holds a boundary's children back only until the shell's next real wait (an awaited async component, a loading `lazy()`) or until it holds one 4 KB flush batch: a failure before that renders the fallback; then the boundary is released and its content streams at once, so a large synchronous page streams as early and in as many chunks as without a boundary. A failure after the release is left out in place as without a boundary (replacing content already sent is a follow-up). In production the server fallback receives a generic error, so no error detail reaches the HTML. Hydration adopts the server's fallback of an `<ErrorBoundary>`, a `NotFoundBoundary` or a route's error page with no mismatch and without re-running the failed children, so what the visitor typed into it and its focus survive; `reset()` renders them in the browser.
+
+  Breaking: `redirect()` and `notFound()` are no longer caught by a plain `<ErrorBoundary>`, in the browser or on the server. They pass to the boundary outside, so a `notFound()` reaches its `NotFoundBoundary` through plain boundaries between them, and a `redirect()` thrown while a component renders in string mode is answered as a redirect.
+
+  Also fixed: a shell component that threw while a late Suspense boundary was resolving errored the whole stream instead of writing its error marker.
+
+  A page that showed a fallback, or that the stream left a failing component out of, is never kept as the page: zero's ISR does not store it (a revalidation keeps the good stored page) and prerendering (zero's SSG and `@pyreon/server`'s `prerender()`) fails that path into its errors instead of writing it. A `notFound()` a `NotFoundBoundary` takes, or a `redirect()`, is flow control and is never reported as an error. `renderPage` results carry `showedFallback`. Its response answers `Cache-Control: no-store` (shared-cache headers removed, the per-visitor rule's list) when the fallback was shown before the headers went out: always in string mode, and in stream mode for a failure in the shell, which the stream response now renders before it builds its headers; a later stream failure cannot change headers already sent.
+
+  Also fixed in zero: a code-split page's own `error` export was emitted as a router `lazy()` descriptor, which rendered as an element whose tag was the descriptor, so the error page failed in the browser and on the server. It is now an error-page component whose chunk loads when it is first shown, and a server render waits for it.
+
+### Patch Changes
+
+- [#5274](https://github.com/pyreon/pyreon/pull/5274) [`7c227d3`](https://github.com/pyreon/pyreon/commit/7c227d3887d7dab7e1f9a812633212c82227067d) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A streamed `<ErrorBoundary>` whose children fail after its content went out now shows its fallback ([#5185](https://github.com/pyreon/pyreon/issues/5185)). Before, the failing component was left out and the content already sent stayed.
+
+  Once the children finish, the boundary writes the fallback as markup in a `<template>`, and an inline script that replaces its whole range with it. The script carries the stream nonce. The browser's parser builds the fallback, so the swap needs no Trusted Types policy. The document ends up as string mode renders it, so hydration adopts the fallback. The error is reported once, as a caught error.
+
+  - A boundary inside a `<table>` (rows straight in a `<table>` too, where the parser inserts the `<tbody>`), a `<select>`, an `<svg>` or a `<math>` gets the same nodes and namespaces as in string mode. In `<svg>`/`<math>` the fallback is parsed inside that root.
+  - Inside `<svg>` or `<math>` the template and the script wait until the stream is back in HTML content: after the foreign root closes, or when the shell ends.
+  - Nothing is removed before the replacement is in hand. A range the script cannot find is left as it is.
+  - A fallback whose raw HTML (`dangerouslySetInnerHTML`) holds a `</template` end tag travels as a script string with every `<` escaped instead. Under Trusted Types that swap is refused (one CSP report) and the page keeps the partial content.
+
+  A throw from an expression inside elements that already went out now closes what it opened: the elements, the accessor ranges, a `<For>` list and a compiled template's static tags. This also keeps the shell balanced when a component is left out there. An async template hole that the stream never reached is no longer an unhandled rejection.
+
+  The status and headers that already went out cannot change. A route's error page that renders after the headers answers 200 with the app's cache header; this limit is documented.
+
+- Updated dependencies [[`9e86e60`](https://github.com/pyreon/pyreon/commit/9e86e60c23cc3c87457a2179b3c9ddd0a4a13beb), [`f95cfd4`](https://github.com/pyreon/pyreon/commit/f95cfd47dc190b545ece2d929fd7849ac590b13d), [`664d884`](https://github.com/pyreon/pyreon/commit/664d8848fd716f1f544df4fffe9de4e2a64e03be), [`6878e9c`](https://github.com/pyreon/pyreon/commit/6878e9c9239a1d334e11ff5e0bc2577952121be0), [`2b1c211`](https://github.com/pyreon/pyreon/commit/2b1c211ea861d2b604481f5c98141753d4f9c487), [`9caa5fb`](https://github.com/pyreon/pyreon/commit/9caa5fb482811a84d211d105fef28aa99c8f8afa)]:
+  - @pyreon/native-compiler@0.59.0
+  - @pyreon/reactivity@0.59.0
+
 ## 0.58.0
 
 ### Patch Changes
