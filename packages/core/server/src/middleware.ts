@@ -58,7 +58,10 @@ export interface IslandLocals {
 export interface MiddlewareContext {
   /** The incoming request */
   req: Request
-  /** Parsed URL */
+  /**
+   * Parsed URL. Its pathname is canonical (`//about` and `/%61bout` read
+   * `/about`): the path the router routes. `req.url` stays what was sent.
+   */
   url: URL
   /**
    * Pathname PLUS search (`/admin?x=1`) — the router's input. Do NOT match

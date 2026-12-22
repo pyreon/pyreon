@@ -281,6 +281,7 @@ interface MiddlewareContext {
    * routes against it directly: an EXACT comparison (`ctx.path === '/admin'`)
    * is bypassed by any query string. Use `ctx.url.pathname` for exact/segment
    * matching; `ctx.path.startsWith(...)` is safe for prefix checks either way.
+   * Already canonical: see "The path middleware sees" below.
    */
   path: string
   /** Response headers — middleware can set custom headers */
@@ -291,6 +292,29 @@ interface MiddlewareContext {
 
 type Middleware = (ctx: MiddlewareContext) => Response | void | Promise<Response | void>
 ```
+
+### The path middleware sees
+
+Middleware and the router read the same path. Before the first middleware runs, `createHandler` makes the path canonical: runs of `/` become one, and encoded letters, digits, `-`, `.`, `_` and `~` are decoded (`//about` and `/%61bout` are `/about`). A `GET` or `HEAD` for another spelling is answered with a `308` to the canonical path on the same origin; for any other method `ctx.url` and `ctx.path` are rewritten and the request goes on. `ctx.req.url` stays what was sent.
+
+Three differences remain, so write a path rule with them in mind:
+
+- a trailing slash is kept (`/about/` is served as `/about`): compare a prefix, or both forms;
+- letter case is kept, and the router is case-sensitive: `/About` is not `/about`;
+- your middleware runs again when the page has a second URL: with `base: '/app'`, a request for `/about` runs it for `/about` and then for `/app/about`; `/users/%40me` under `/users/:id` runs it for that path and then for `/users/@me`, and `/docs/a%2Fb` under a catch-all `/docs/:slug*` for that path and then for `/docs/a/b`: that is how the router reads the param. Write a path rule with the character itself, not its encoded form. Only the first middleware that reads `ctx.url` or `ctx.path`, and those after it, run again, each time with the `ctx.locals` the ones before it left. An object an earlier one put there is the same object in every run, and `ctx.headers.append` adds its value once per URL (`ctx.headers.set` does not). Wrap one that uses something up in `oncePerRequest`:
+
+```ts
+import { createHandler, oncePerRequest } from '@pyreon/server'
+
+// `/verify/YWJj%3D%3D` runs middleware for that path and for `/verify/YWJj==`.
+const redeemLink = oncePerRequest(async (ctx) => {
+  const token = /^\/verify\/([^/]+)/.exec(ctx.url.pathname)?.[1]
+  if (token === undefined) return
+  if (!(await redeem(decodeURIComponent(token)))) return new Response('This link was already used', { status: 410 })
+})
+```
+
+It runs for the first URL, and what it puts in `ctx.locals` is there for the others. Do not wrap a rule that admits or refuses by path: it has to see every URL. The same goes for middleware that copies such a decision to another key of `ctx.locals`.
 
 ### Short-circuiting
 

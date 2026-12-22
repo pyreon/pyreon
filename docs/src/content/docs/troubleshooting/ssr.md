@@ -59,6 +59,12 @@ Zero's `createServer` mounted API routes, actions, island fragments and the `/_p
 
 ---
 
+### Deciding on one path while the router acts on another.
+
+A middleware rule compares `ctx.url` as text, the router accepts several spellings of a path, an endpoint acts for a page at another URL, and one URL can match several patterns. **Rules: (1) reduce a request to ONE canonical path before the first middleware (`_canonicalRequest`), and use the same function wherever a path arrives as data (`_canonicalPathname`, the data endpoint's target); (2) where two spellings are both legitimate requests (outside `base`, `%40` for `@` in a param, `%2F` in a catch-all), run the gates for each, never pick one; (3) an endpoint that acts for a page declares that page (`PipelineEndpoint.pages`), and the gates run for the URL sent AND the page (replacing one by the other drops the rules written for it); mounting it any other way fails `gate-request-path.test.ts`; (4) find what guards a page by the record the router resolved (a tag on the record); a pattern match may only ADD a guard, and a pattern (`/files/:path*`) is never resolved as if it were a path; (5) when gates run for several URLs, state they left for one (`ctx.locals`) must not decide for the next.** Middleware that compares ENDPOINT paths reads `requestUrl(ctx)`. Middleware runs for a second URL only from the first one that read `ctx.url` / `ctx.path` (`_forEachUrl`); per-request work (a session, a response hook, a one-time token) is wrapped in `oncePerRequest`. Reference: `packages/core/server/src/canonical-path.ts`, `packages/zero/zero/src/{pipeline,request-pages}.ts`; locked by `canonical-path.test.ts`, `gate-request-path.test.ts`, `route-gate-tree.test.ts`.
+
+---
+
 ### Quantified regex over an ambiguous character class is polynomial ReDoS
 
 `/^[\u0000-\u0020\s]+|[\u0000-\u0020\s]+$/g` looks like a safer `trim()` but is O(n²), because `\u0000-\u0020` already contains every `\s` character below U+0080, so the engine retries from every position. A hardening function is the worst place for this: its input is attacker-supplied by design (here a `?next=` redirect target on every SSR redirect).

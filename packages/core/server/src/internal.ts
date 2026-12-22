@@ -5,6 +5,22 @@
  * registry middleware use to see their final response. Nothing here carries a
  * semver promise. See "What counts as public API" on the stability page.
  */
+export {
+  _alsoForUrl,
+  _bringsOwnPageGates,
+  _canonicalPathname,
+  _canonicalRequest,
+  _canonicalUrl,
+  _forEachUrl,
+  _otherSpellings,
+  _pagePattern,
+  _runAllMiddleware,
+  _runMiddleware,
+  _shownUrl,
+  _underBase,
+} from './canonical-path'
+export { _canonicalBase } from './canonical-pathname'
+export { oncePerRequest } from './once-per-request'
 export { _logSafe } from './log-safe'
 export { hasRouteGate } from './route-gate'
 export { _canCopyResponse, _copyResponse, _grantsSharedCache, _withRequestCookies } from './request-cookies'

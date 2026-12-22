@@ -23,7 +23,7 @@ import { render404Page } from './not-found'
 import { withResponseHooks } from './response-hooks'
 import { _withHandlerScope } from '@pyreon/runtime-server/internal'
 import type { CacheFront } from '@pyreon/server/internal'
-import { _setCacheFront, hasRouteGate } from '@pyreon/server/internal'
+import { _canonicalBase, _setCacheFront, hasRouteGate } from '@pyreon/server/internal'
 import type { RenderMode, RouteMiddlewareEntry, ZeroConfig } from './types'
 
 // PR-S5: drift gate. Every value in `RenderMode` must have an
@@ -253,10 +253,12 @@ function resolveServerTemplate(options: CreateServerOptions): {
 // The tag is read by symbol at runtime (vite-plugin.ts), never by type.
 export function createServer(options: CreateServerOptions): (req: Request) => Promise<Response> {
   if (typeof __ZERO_CONFIG_CODE__ !== 'undefined') checkMiddleware(__ZERO_CONFIG_CODE__, options)
-  const config = mergeServerConfig(
+  const merged = mergeServerConfig(
     typeof __ZERO_SERVER_CONFIG__ !== 'undefined' ? __ZERO_SERVER_CONFIG__ : undefined,
     options.config,
   )
+  // Every request path is compared with `base` as text, in canonical form.
+  const config = merged.base === undefined ? merged : { ...merged, base: _canonicalBase(merged.base) }
 
   let renderForAction: ((req: Request) => Promise<Response>) | null = null
   // Order is a security property — see `createRequestPipeline`. Dev runs

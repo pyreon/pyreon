@@ -1,4 +1,5 @@
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
+import { oncePerRequest } from '@pyreon/server/internal'
 import {
   ALL_ENCODINGS,
   availableEncodings,
@@ -83,7 +84,7 @@ export function compressionMiddleware(config: CompressionConfig = {}): Middlewar
   const encodings = config.encodings ?? DEFAULT_ENCODINGS
   const filter = config.filter
 
-  return _doesNotProtect((ctx: MiddlewareContext) => {
+  return _doesNotProtect(oncePerRequest((ctx: MiddlewareContext) => {
     if ((globalThis as Record<symbol, unknown>)[PLATFORM_COMPRESSES]) return
     onResponse(ctx, async (response, request) => {
       if (request.method === 'HEAD') {
@@ -99,7 +100,7 @@ export function compressionMiddleware(config: CompressionConfig = {}): Middlewar
 
       return encodeEligible(response, choice.encoding, choice.identityAcceptable ? threshold : 0, request.signal)
     })
-  })
+  }))
 }
 
 /**

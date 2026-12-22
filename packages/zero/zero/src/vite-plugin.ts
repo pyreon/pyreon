@@ -1652,6 +1652,7 @@ async function dispatchDevPipeline(
 			? { actions: entryOptions.actions as import("./actions").CreateActionMiddlewareOptions | false }
 			: {}),
 		...(entryOptions?.serverIslands ? { serverIslands: entryOptions.serverIslands } : {}),
+		proxied: proxyOwned,
 	});
 
 	const webReq = toWebRequest(req);

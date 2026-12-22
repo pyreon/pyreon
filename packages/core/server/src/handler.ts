@@ -66,6 +66,8 @@ import {
 } from './html'
 import type { Middleware, MiddlewareContext, ServerErrorHandler } from './middleware'
 import { _callOnError as callOnError, _createMiddlewareFront, _setCacheFront } from './cache-front'
+import { _pageMiddleware } from './canonical-path'
+import { _canonicalBase } from './canonical-pathname'
 import { provideRequestLocals } from './locals'
 import { markGatedPage } from './route-gate'
 import { createTransferWriter, routeChainApproved } from './transfer-script'
@@ -205,13 +207,13 @@ function pagePreloads(preload: PagePreloads, islandsOnly: boolean, appHtml: stri
   return hasIslandToHydrate(appHtml) ? preload.islands : ''
 }
 
-/** `base` as `/app` (leading slash, no trailing slashes), or `''` for root. */
+/** `base` as `/app` (canonical, leading slash, no trailing slashes), or `''` for root. */
 function normalizeHandlerBase(base: string | undefined): string {
   if (!base || base === '/') return ''
   let b = base.startsWith('/') ? base : `/${base}`
   while (b.length > 1 && b.endsWith('/')) b = b.slice(0, -1)
 
-  return b === '/' ? '' : b
+  return b === '/' ? '' : _canonicalBase(b)
 }
 
 /** `path` (pathname + search) with `base` removed when it is under it. */
@@ -338,8 +340,10 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
   }
 
   // Middleware runs once per request: here, or in front of a cache wrapped
-  // around this handler (`front`), which carries what it produced.
-  const front = _createMiddlewareFront(middleware, onError)
+  // around this handler (`front`), which carries what it produced. The first
+  // one gives the request its canonical path (`canonical-path.ts`): what the
+  // app's middleware sees in `ctx.url` / `ctx.path` is what the router routes.
+  const front = _createMiddlewareFront(_pageMiddleware(middleware, routes, base), onError)
 
   // The handler runs the response hooks middleware registered
   // (`response-hooks.ts`: a logger, compression) on every response it answers,
@@ -535,6 +539,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
       logServerError('SSR render failed', path, err)
       recordResponseError(req, err)
       reportRenderFailure(onError, err, req)
+
       return renderFailedResponse()
     }
   }
@@ -694,6 +699,7 @@ function streamShellHead(
       const shell = shellDocumentAttrs(compiled, htmlAttrs, bodyAttrs)
       p0 = shell.p0
       p1 = shell.p1
+
       return shell
     })
 

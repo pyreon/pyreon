@@ -1086,12 +1086,18 @@ export interface RouteMiddlewareEntry {
    */
   patterns?: string[]
   /**
-   * Generated for a `_layout` middleware: the id the routes module tags on
-   * that layout's RECORD. The request gate also runs this entry when the
-   * router's resolved chain contains the record — a URL under the layout
-   * that matches no page still renders the layout (its not-found chain).
+   * Generated: the id of the route file, which the routes module tags on that
+   * page's or layout's RECORD. The request gate also runs the entry when the
+   * chain the router resolves contains the record: for a page whose first
+   * segment is also a locale, and for a URL under a layout that matches no
+   * page (its not-found chain).
    */
   gate?: string
+  /**
+   * Generated: `middleware` guards nothing, it names the page's `action`
+   * export for a form post. Only the page the router serves decides it.
+   */
+  action?: boolean
   middleware: Middleware | Middleware[]
 }
 
