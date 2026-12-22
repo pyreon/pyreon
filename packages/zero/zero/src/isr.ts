@@ -86,10 +86,9 @@ export interface ISRCacheEntry {
  * this.map.get(key)` directly; the in-memory store does a
  * delete + re-insert to keep the Map's insertion-order LRU correct.
  *
- * `delete` is optional. It's only used when a future on-demand
- * revalidation pathway needs to evict a specific key (the current
- * stale-while-revalidate flow does not call it). External stores that
- * don't support per-key invalidation can omit it.
+ * `delete` is optional, but a store that outlives a deploy should have it: a
+ * stored page that has become per-visitor is removed with it. Without it, such
+ * a page is served until you clear the store.
  */
 export interface ISRStore<E = ISRCacheEntry> {
   get(key: string): Promise<E | undefined> | E | undefined

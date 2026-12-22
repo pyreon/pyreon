@@ -53,6 +53,22 @@ it.each<[string, ZeroUserConfig]>([
   expect(names.toSorted()).toEqual([`/${at}/admin/users/:id`, `/${at}/team`])
 })
 
+it.each<[string, 'prefix-except-default' | 'prefix', string]>([
+  ['the unprefixed pattern', 'prefix-except-default', '/i18n-default/team'],
+  ['the first locale when every pattern has one', 'prefix', '/de/i18n-prefix/team'],
+])('names a page once for all its locales: %s', async (_name, strategy, named) => {
+  const file = `${named.split('/').at(-2)}/team.ts`
+  const lines = await guardWarnings(
+    { [file]: PAGE + GUARD },
+    { mode: 'isr', isr: { revalidate: 60 }, i18n: { locales: ['de', 'en', 'cs'], defaultLocale: 'en', strategy } },
+  )
+  expect(lines).toEqual([expect.stringContaining(`for every request: ${named}. To keep`)])
+})
+
+it('says nothing when the app renders every page for every request', async () => {
+  expect(await guardWarnings({ 'app-zero.ts': PAGE + GUARD }, { mode: 'isr', isr: { revalidate: 0 } })).toEqual([])
+})
+
 it('says nothing in an ssr app', async () => {
   expect(await guardWarnings({ 'team.ts': PAGE + GUARD }, { mode: 'ssr' })).toEqual([])
 })

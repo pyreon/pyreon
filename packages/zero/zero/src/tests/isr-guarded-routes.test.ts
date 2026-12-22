@@ -4,7 +4,7 @@
  * one route's `renderMode`, `createISRHandler` around `createServer` and
  * around a bare `createHandler`.
  */
-import { h } from '@pyreon/core'
+import { h, lazy, Suspense } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
 import { RouterView } from '@pyreon/router'
 import { createHandler, currentRequest } from '@pyreon/server'
@@ -183,6 +183,59 @@ describe('a stored page that is per-visitor when it is rendered again', () => {
     const { kept, second } = await twice([layout({}, [page({ component: reads })])], mode)
     expect(kept).toBeUndefined()
     expect(second.cache).toBe('BYPASS')
+  })
+
+  /** Wait for the background render, at most half a second. */
+  const eventually = async (done: () => Promise<boolean>) => {
+    for (let i = 0; i < 100 && !(await done()); i++) await later()
+  }
+
+  /** A gate the test opens: what waits for it, and how to let it through. */
+  const held = () => {
+    const { promise, resolve } = Promise.withResolvers<void>()
+
+    return { until: promise, open: resolve }
+  }
+
+  it('is dropped when a component reads the request only while the page streams', async () => {
+    const shell = held()
+    const Late = lazy(async () => {
+      await shell.until
+
+      return {
+        default: () => {
+          currentRequest()
+
+          return h('b', null, 'LATE')
+        },
+      }
+    })
+    const store = await stored()
+    const routes = [layout({}, [page({ component: () => h(Suspense, { fallback: 'wait' }, h(Late, null)) })])]
+    const handler = createISRHandler(createHandler({ App: Layout, routes, mode: 'stream' }), { ...isr, store })
+    expect((await get(handler, '/team')).cache).toBe('STALE')
+    // The headers and the shell are out, nothing has read the request yet.
+    await later()
+    expect(await store.get('/team')).toBeDefined()
+    shell.open()
+    await eventually(async () => (await store.get('/team')) === undefined)
+    expect(await store.get('/team')).toBeUndefined()
+  })
+
+  it('leaves a page alone that was stored after the key was purged', async () => {
+    const guarding = held()
+    const store = await stored()
+    const routes = [layout({}, [page({ beforeEnter: () => guarding.until.then(ask) })])]
+    const handler = createISRHandler(createHandler({ App: Layout, routes }), { ...isr, store })
+    expect((await get(handler, '/team')).cache).toBe('STALE')
+    await handler.revalidateNow('/team')
+    const newer = { html: '<h1>NEWER</h1>', headers: { 'content-type': 'text/html' }, timestamp: Date.now() }
+    await store.set('/team', newer)
+    guarding.open()
+    await eventually(async () => asked === 1)
+    // The render is over, and what it does to the store too.
+    await later()
+    expect(await store.get('/team')).toEqual(newer)
   })
 
   it('is replaced when it is still the same for everyone', async () => {

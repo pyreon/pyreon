@@ -377,7 +377,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 				warnIsrAuthRisk(detectIsrAuthRisk(routes, config.mode ?? "ssr", config.routeRules));
 			}
 			// A page behind a guard is never cached, under any cacheKey.
-			warnGuardedIsr(detectGuardedIsr(routes, config.mode ?? "ssr", config.routeRules));
+			warnGuardedIsr(detectGuardedIsr(routes, config.mode ?? "ssr", config.routeRules, config.isr?.revalidate));
 			// SSG mode: lazy() route splitting by default (parity with
 			// SSR/SPA). Opt-out via `ssg.splitChunks: false` for tiny
 			// sites that prefer single-chunk + instant navigation.

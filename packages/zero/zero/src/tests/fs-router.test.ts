@@ -1386,6 +1386,12 @@ describe('ISR auth-read build warning (Tier-2 G3)', () => {
       expect(detectGuardedIsr(routes, 'isr')).toEqual(['/own'])
     })
 
+    it("takes the app's revalidate for a page that declares none", () => {
+      const routes = [mkRoute('plain.tsx', '/plain', '', guard), mkRoute('own.tsx', '/own', '', { ...guard, ...every('60') })]
+      expect(detectGuardedIsr(routes, 'isr', undefined, 0)).toEqual(['/own'])
+      for (const app of [60, false, undefined] as const) expect(detectGuardedIsr(routes, 'isr', undefined, app)).toEqual(['/plain', '/own'])
+    })
+
     it('warnGuardedIsr names them in one line, each once', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       try {

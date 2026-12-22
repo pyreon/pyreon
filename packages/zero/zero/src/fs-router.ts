@@ -1720,17 +1720,19 @@ export function warnIsrAuthRisk(offenders: IsrAuthRiskEntry[]): void {
 /**
  * The URL patterns of `'isr'` pages with a `guard`, in the page's own file or
  * in a layout above it: each is rendered for every request (`routeRevalidate`
- * in `entry-server.ts`). `revalidate = 0` asks for just that, so such a page
- * is not listed.
+ * in `entry-server.ts`). A page whose `revalidate` is 0, its own or the app's
+ * (`appRevalidate`), asks for just that and is not listed. The locale variants
+ * of a page are one page, named by the shortest pattern.
  */
 export function detectGuardedIsr(
   routes: FileRoute[],
   appMode: RenderMode,
   rules?: import('./route-modes').RouteRules,
+  appRevalidate?: number | false,
 ): string[] {
   const resolve = createFileRouteModeResolver(routes, appMode, rules)
   const layouts = new Map(routes.filter((r) => r.isLayout).map((r) => [r.dirPath, r.exports]))
-  const guarded: string[] = []
+  const guarded = new Map<string, string>()
   for (const r of routes) {
     if (r.isLayout || r.isError || r.isLoading || r.isNotFound) continue
     const chain = [r.exports]
@@ -1739,12 +1741,14 @@ export function detectGuardedIsr(
       if (dir === '') break
     }
     // The deepest declaration is the one that applies, as at runtime.
-    const revalidate = chain.find((exp) => exp?.revalidateLiteral !== undefined)?.revalidateLiteral
-    if (revalidate === '0' || !chain.some((exp) => exp?.hasGuard)) continue
-    if (resolve(r).mode === 'isr') guarded.push(r.urlPath)
+    const declared = chain.find((exp) => exp?.revalidateLiteral !== undefined)?.revalidateLiteral
+    if ((declared ?? String(appRevalidate)) === '0' || !chain.some((exp) => exp?.hasGuard)) continue
+    if (resolve(r).mode !== 'isr') continue
+    const named = guarded.get(r.filePath)
+    if (named === undefined || r.urlPath.length < named.length) guarded.set(r.filePath, r.urlPath)
   }
 
-  return guarded
+  return [...guarded.values()]
 }
 
 // Once per route pattern per process, like `_warnedIsrAuth`.
