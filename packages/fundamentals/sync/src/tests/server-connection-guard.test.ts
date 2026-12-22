@@ -3,58 +3,12 @@
 // relay over loopback sockets: whatever an upgrade asks for, and whatever the
 // app's own hooks do with it, that ONE connection gets an answer (it joins, or
 // it is closed with a code) and the next client is served as usual.
-import { connect } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebSocket as WsClient } from 'ws'
 import { MSG_UPDATE, encodeSyncMessage } from '../crdt/ws-protocol'
 import { type SyncServer, type SyncServerOptions, createSyncServer } from '../server'
+import { upgrade } from './raw-upgrade'
 import { waitFor } from './ws-wait'
-
-type Outcome = number | 'joined'
-
-/**
- * Upgrade with `target` written into the request line as it is (the `ws` client
- * and `fetch` normalize a URL first) and report the relay's first frame: the
- * code of a close frame, or `'joined'` for document state.
- */
-async function upgrade(port: number, target: string, headers: string[] = []): Promise<Outcome> {
-  const socket = connect(port, '127.0.0.1')
-  let bytes = Buffer.alloc(0)
-  socket.on('data', (d: Buffer) => {
-    bytes = Buffer.concat([bytes, d])
-  })
-  socket.on('error', () => {})
-  socket.write(
-    [
-      `GET ${target} HTTP/1.1`,
-      'Host: relay.example',
-      'Connection: Upgrade',
-      'Upgrade: websocket',
-      'Sec-WebSocket-Version: 13',
-      'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==',
-      ...headers,
-      '',
-      '',
-    ].join('\r\n'),
-  )
-  /** The first WebSocket frame after the handshake: `[opcode, payload]`. */
-  const frame = (): [number, Buffer] | null => {
-    const head = bytes.indexOf('\r\n\r\n')
-    if (head === -1 || bytes.length < head + 6) return null
-    return [bytes[head + 4]! & 0x0f, bytes.subarray(head + 6)]
-  }
-  try {
-    await waitFor(`an answer to ${target}`, () => {
-      const f = frame()
-      return f !== null && (f[0] !== 8 || f[1].length >= 2)
-    })
-    const [opcode, payload] = frame()!
-
-    return opcode === 8 ? payload.readUInt16BE(0) : 'joined'
-  } finally {
-    socket.destroy()
-  }
-}
 
 describe('sync relay — a connection is answered on its own', () => {
   let server: SyncServer | undefined
@@ -119,17 +73,31 @@ describe('sync relay — a connection is answered on its own', () => {
     expect(await upgrade(port, '/notes')).toBe('joined')
   })
 
-  it('rejects the connection when `authorize` throws or its promise rejects', async () => {
+  it('answers 1013, not 4401, when `authorize` throws, rejects or does not answer', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     const port = await start({
+      authorizeTimeoutMs: 50,
       authorize: ({ room }) => {
         if (room === 'throws') throw new Error('lookup failed')
+        if (room === 'rejects') return Promise.reject(new Error('lookup failed'))
+        if (room === 'late') return new Promise((resolve) => setTimeout(() => resolve(true), 100))
+        if (room === 'late-error') return new Promise((_, reject) => setTimeout(() => reject(new Error('late')), 100))
 
-        return room === 'rejects' ? Promise.reject(new Error('lookup failed')) : true
+        return room === 'notes'
       },
     })
-    expect(await upgrade(port, '/throws')).toBe(4401)
-    expect(await upgrade(port, '/rejects')).toBe(4401)
+    for (const room of ['throws', 'rejects', 'late', 'late-error']) {
+      error.mockClear()
+      expect(await upgrade(port, `/${room}`), room).toBe(1013)
+      expect(error.mock.calls).toEqual([
+        [expect.stringContaining('[Pyreon] sync relay: `authorize` failed'), expect.any(Error)],
+      ])
+    }
+    expect(await upgrade(port, '/refused')).toBe(4401)
     expect(await upgrade(port, '/notes')).toBe('joined')
+    // An answer after the timeout opens nothing.
+    await new Promise((r) => setTimeout(r, 150))
+    await waitFor('the rooms to empty', () => server!.rooms === 0)
   })
 
   it('closes only the connection that could not be handled, with 1011', async () => {
