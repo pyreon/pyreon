@@ -1481,6 +1481,35 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
       }
     }
 
+  // The value posted in a failed no-JS submission, read once when an
+  // echo-registered binding is created — on the server and again on
+  // hydration, so both render the same value.
+  const applyEcho = (field: string, fieldState: FieldStateImpl<unknown>, numeric: boolean): void => {
+    const posted = echoSource?.echo(field)
+    if (posted === undefined) return
+    if (!numeric) {
+      fieldState.setValue(posted)
+      return
+    }
+    const num = posted.trim() === '' ? Number.NaN : Number(posted)
+    fieldState.setValue(Number.isNaN(num) ? undefined : num)
+  }
+
+  // How a register() call binds: sensitive, echoed, and its cache key.
+  const bindingOf = (
+    field: string,
+    opts: { type?: string | undefined; sensitive?: true; echo?: boolean | undefined } | undefined,
+  ): { sensitive: boolean; echo: boolean; cacheKey: string } => {
+    const type = opts?.type ?? 'text'
+    // A password is always sensitive; `sensitive: true` marks any other secret.
+    const sensitive = type === 'password' || opts?.sensitive === true
+    // Echo: text-like, non-sensitive fields only — a secret is never echoed.
+    const echo = !sensitive && opts?.echo === true && type !== 'checkbox' && type !== 'file'
+    const suffix = sensitive ? ':s' : echo ? ':e' : ''
+
+    return { sensitive, echo, cacheKey: `${field}:${type}${suffix}` }
+  }
+
   // Memoized register props per field+type combo. Cache value type is
   // the union of both shapes since checkbox returns `FieldRegisterCheckboxProps`
   // and the rest return `FieldRegisterProps<unknown>`.
@@ -1522,12 +1551,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
           `registerField("${field}", initialValue) — @pyreon/form does not auto-register fields.`,
       )
     }
-    // A password is always sensitive; `sensitive: true` marks any other secret.
-    const sensitive = fieldOpts?.type === 'password' || fieldOpts?.sensitive === true
-    // Echo: text-like, non-sensitive fields only — a secret is never echoed.
-    const echo =
-      !sensitive && fieldOpts?.echo === true && fieldOpts.type !== 'checkbox' && fieldOpts.type !== 'file'
-    const cacheKey = `${field}:${fieldOpts?.type ?? 'text'}${sensitive ? ':s' : echo ? ':e' : ''}`
+    const { sensitive, echo, cacheKey } = bindingOf(field, fieldOpts)
     const cached = registerCache.get(cacheKey)
     if (cached) {
       return cached as
@@ -1620,18 +1644,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
       return sensitiveProps
     }
 
-    if (echo && echoSource) {
-      // The value posted in a failed no-JS submission, read once when the
-      // binding is created — on the server and again on hydration, so both
-      // render the same value.
-      const posted = echoSource.echo(field)
-      if (posted !== undefined) {
-        if (fieldOpts?.type === 'number') {
-          const num = posted.trim() === '' ? Number.NaN : Number(posted)
-          fieldState.setValue((Number.isNaN(num) ? undefined : num) as TValues[K])
-        } else fieldState.setValue(posted as TValues[K])
-      }
-    }
+    if (echo) applyEcho(field, fieldState as FieldStateImpl<unknown>, fieldOpts?.type === 'number')
 
     const props: FieldRegisterProps<TValues[K]> = {
       id,

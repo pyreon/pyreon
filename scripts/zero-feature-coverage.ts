@@ -181,6 +181,11 @@ export const ZERO_FEATURE_COVERAGE: Record<string, Coverage> = {
     spec: 'e2e/ssr-node.spec.ts',
     evidence: 'an invalid form answers 422 with per-field messages; a valid one reaches the handler',
   },
+  'Keeping what was typed after a failed post': {
+    kind: 'e2e',
+    spec: 'e2e/ssr-node.spec.ts',
+    evidence: 'typed values come back, the password never does',
+  },
   'Calling an action directly': {
     kind: 'e2e',
     spec: 'e2e/production-truth.shared.ts',

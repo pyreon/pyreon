@@ -119,6 +119,17 @@ function text(status: number, body: string): Response {
   return new Response(body, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
 }
 
+/**
+ * A failed post keeps its string fields for echo — on this request's snapshot
+ * only, read field by field by the re-render and never serialized whole (see
+ * `Submission.echo`).
+ */
+function keepPostedForEcho(snapshot: ActionSnapshot, formData: FormData | null): void {
+  if (snapshot.status < 400) return
+  const posted = postedForEcho(formData)
+  if (posted) snapshot.posted = posted
+}
+
 /** Handle action submissions POSTed to page URLs. */
 export function createFormActionMiddleware(opts: FormActionMiddlewareOptions): Middleware {
   let warmed: Promise<void> | null = null
@@ -190,13 +201,7 @@ export function createFormActionMiddleware(opts: FormActionMiddlewareOptions): M
       outcome.kind === 'error'
         ? { id, status: 500, error: outcome.message }
         : { id, status: outcome.status, data: outcome.data }
-    // A failed post keeps its string fields for echo — on this request's
-    // snapshot only, read field by field by the re-render and never
-    // serialized whole (see `Submission.echo`).
-    if (snapshot.status >= 400) {
-      const posted = postedForEcho(payload.formData)
-      if (posted) snapshot.posted = posted
-    }
+    keepPostedForEcho(snapshot, payload.formData)
 
     if (!opts.render) {
       // No page renderer wired (a custom embedding): the action ran, so fall

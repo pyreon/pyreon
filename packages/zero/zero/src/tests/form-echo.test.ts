@@ -46,6 +46,7 @@ function routesFor(action: ReturnType<typeof makeAction>): RouteRecord[] {
       echo: sub,
       onSubmit: () => {},
     })
+
     return h(
       'main',
       null,
@@ -68,6 +69,7 @@ function routesFor(action: ReturnType<typeof makeAction>): RouteRecord[] {
       ),
     )
   }
+
   return [{ path: '/signup', component: Signup }]
 }
 
@@ -90,6 +92,7 @@ function templateOf(html: string): Record<string, unknown> {
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&amp;/g, '&')
+
   return JSON.parse(raw) as Record<string, unknown>
 }
 
