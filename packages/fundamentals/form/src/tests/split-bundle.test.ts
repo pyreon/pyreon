@@ -37,7 +37,7 @@ async function bundle(entry: string, mode: 'development' | 'production'): Promis
 
 describe('what useForm alone pulls in', () => {
   it('no issue routing, no secret binding, no dev warning in production', async () => {
-    const prod = await bundle(`export { useForm } from './index'`, 'production')
+    const prod = await bundle(`export { useForm } from './use-form'`, 'production')
     expect(prod).not.toContain('pyreon.fieldIssues')
     expect(prod).not.toContain('@pyreon/validation/issues')
     expect(prod).not.toContain('WeakSet')
@@ -45,7 +45,7 @@ describe('what useForm alone pulls in', () => {
   })
 
   it('the dev warning is there in development', async () => {
-    const dev = await bundle(`export { useForm } from './index'`, 'development')
+    const dev = await bundle(`export { useForm } from './use-form'`, 'development')
     expect(dev).toContain('registerSensitive')
   })
 

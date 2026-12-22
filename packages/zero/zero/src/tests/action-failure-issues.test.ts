@@ -6,7 +6,7 @@
  * without glue. Both builders: `fail()` on the server and the client's direct
  * call answered by a 4xx.
  */
-import { fieldIssuesOf } from '@pyreon/validation'
+import { fieldIssuesOf } from '@pyreon/validation/issues'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { actionAnswerResponse } from '../action-wire'
 import { fail, isActionFailure } from '../actions'
