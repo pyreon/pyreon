@@ -268,9 +268,9 @@ throw new Error(formatIssues([{ path: 'email', message: 'Invalid' }], 'set'))
     {
       name: 'issuesToRecord',
       kind: 'function',
-      signature: '<TValues>(issues: FieldIssue[]) => Partial<Record<keyof TValues, FieldError>>',
+      signature: '<TValues>(issues: ReadonlyArray<{ path?: string | StandardSchemaV1.Issue[\'path\']; message: string }>) => Partial<Record<keyof TValues, FieldError>>',
       summary:
-        'Collapse an array of `FieldIssue`s (`{ path, message, … }`) into a flat field→error record — the shape `@pyreon/form` consumes. First message per path wins; nested dot-paths (`address.city`) become the record key verbatim (the adapter is responsible for producing the dot-string). The building block every custom adapter ends with.',
+        'Collapse issues into a flat field→error record — the shape `@pyreon/form` consumes. A `FieldIssue`\'s string path (`address.city`) is the key verbatim; a Standard Schema issue\'s array path goes through `flattenIssuePath`. First message per path wins. The one issues → record conversion (`standardSchemaToValidator` and the adapters use it); the building block every custom adapter ends with.',
       example: `import { issuesToRecord } from '@pyreon/validation'
 
 issuesToRecord([
@@ -280,7 +280,6 @@ issuesToRecord([
 // => { email: 'Required' }`,
       mistakes: [
         'Expecting the LAST message to win for a repeated path — the FIRST wins; order your issues most-important-first',
-        'Feeding native library paths (arrays / objects) directly — normalize to a dot-string path with `flattenIssuePath` first',
       ],
       seeAlso: ['formatIssues', 'zodSchema', 'flattenIssuePath'],
     },
