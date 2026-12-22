@@ -39,6 +39,7 @@ function I18nProvider(props: I18nProviderProps): VNode {
   })
 
   const ch = props.children
+
   return (typeof ch === 'function' ? (ch as () => VNodeChild)() : ch) as VNode
 }
 
@@ -52,6 +53,7 @@ function I18nProvider(props: I18nProviderProps): VNode {
 // returns the SAME fn with the marker applied.
 const _I18nProvider = /* @__PURE__ */ nativeCompat(I18nProvider)
 export { _I18nProvider as I18nProvider }
+
 /**
  * Access the i18n instance from the nearest I18nProvider.
  * Must be called within a component tree wrapped by I18nProvider.
@@ -67,5 +69,6 @@ export function useI18n(): I18nInstance {
   if (!instance) {
     throw new Error('[@pyreon/i18n] useI18n() must be used within an <I18nProvider>.')
   }
+
   return instance
 }

@@ -3782,12 +3782,12 @@
       "warnings": 1
     },
     "golden-fixture:i18n-02.tsx|swift": {
-      "sha": "40d1c3df0eebf622a1af390a7513aea4f5f070aba83d4286ea926cbfd063470c",
+      "sha": "02a338c93f89e52b2638475d63fbfe59afc3599f50e8031adde8a8178fdd61ae",
       "bytes": 166,
       "warnings": 2
     },
     "golden-fixture:i18n-02.tsx|kotlin": {
-      "sha": "0b96a16c93b25dad328f35667b33ca6a9202da080233efda52818d3126359fc8",
+      "sha": "be3a1be1cb13e80c8291bce4a810add98faaafa2cb2db3d908286ca9a11d0de6",
       "bytes": 229,
       "warnings": 2
     },

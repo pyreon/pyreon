@@ -24,6 +24,7 @@ describe('a module-level instance is per request on a server', () => {
         await tick(delay)
         const second = i18n.t('hello')
         await tick(delay)
+
         return [first, second, i18n.t('hello'), i18n.locale()]
       })
     const [de, cs, plain] = await Promise.all([

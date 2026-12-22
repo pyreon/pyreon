@@ -26,9 +26,11 @@ beforeEach(() => {
       map = new Map()
       active.set(name, map)
     }
+
     return map
   }
 })
+
 afterEach(() => {
   delete g.__PYREON_REQUEST_REGISTRY__
   active = undefined
