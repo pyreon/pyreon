@@ -111,6 +111,7 @@ final class PyreonFinanceUITests: XCTestCase {
     // the rendered string is the live container state — not a literal in the
     // shared source.
     func test_launchesOnLoginWithSignedOutAuthState() throws {
+        XCTFail("TEMPORARY (PR #5322): a deliberately failing test in iOS shard b, to prove the iOS aggregator fails closed. Reverted by the next commit.")
         let app = launchOnLoginScreen()
 
         XCTAssertTrue(
