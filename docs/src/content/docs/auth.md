@@ -758,13 +758,13 @@ The live demo at the top of this page is built exactly this way — its provider
 - **On a server, pass the public callback path or URL, and develop over HTTPS.** Use `https()` from `@pyreon/zero/server`: Safari does not set the `__Host-` binding cookie on `http://localhost`, so the sign-in fails with `unbound_flow`. Do not use `response_mode=form_post`; it is not supported.
 - **Write redirect URIs in ASCII.** Use the punycode host, with no `%2e`, backslash or whitespace.
 - **Request `openid` when you need to know who the user is.** A plain OAuth 2.0 sign-in (GitHub, Facebook, or a `scope` without `openid`) has no verified identity, and a refresh cannot add one.
-- **Keep access tokens short-lived if your provider has no `revocation_endpoint`.** Sign-out can revoke tokens (RFC 7009) only when the provider advertises one.
-- **Call `refresh()` again after a failed refresh.** When the provider cannot be reached, the session stays in `error` until `refresh()` succeeds or the app relaunches.
+- **Keep access and refresh tokens short-lived if your provider has no `revocation_endpoint`.** Sign-out can revoke tokens (RFC 7009) only when the provider advertises one; without it, both stay valid after sign-out until they expire.
+- **Handle a failed refresh by its code.** `network_error`, `timeout`, `provider_unavailable`, `discovery_failed` and `jwks_failed` keep the session: call `refresh()` again. Any other refresh error ends it: ask for a new sign-in. A relaunch helps only on iOS and Android; a web reload signs out.
 - **Be ready to ask for a new sign-in after a lost refresh.** If the response to a rotating refresh is lost in transit, the new refresh token is lost with it, and a provider with reuse detection may revoke the whole family.
-- **Move TOTP secrets under 128 bits to new ones.** They throw unless you pass `allowShortSecret: true`. `verifyTotpWithMigration(secret, code)` checks the old secret and returns a 160-bit `reEnrol`; replace the stored secret only after `verifyTotp(reEnrol, code)` succeeds.
+- **Move TOTP secrets under 128 bits to new ones.** Secrets of 80 to 127 bits throw unless you pass `allowShortSecret: true`; shorter ones always throw. `verifyTotpWithMigration(secret, code, { lastUsedStep })` checks the old secret and returns a 160-bit `reEnrol`. Claim the matched step as in [Two-factor codes (TOTP)](#two-factor-codes-totp), and replace the stored secret only after `verifyTotp(reEnrol, code)` succeeds.
 - **iOS: sign out on the first launch if a reinstall must start signed out.** Keychain items survive an uninstall and reinstall of the app.
 - **Give a custom `PyreonAuthTransport` its own deadline.** `timeoutMs` is web-only, and a custom transport has only the deadline it sets itself.
-- **Install 0.55.0 or later.** 0.54.0 has no npm provenance.
+- **Install 0.56.0 or later.** Up to 0.55, an encrypted backup could move the iOS session to another device; 0.56 re-protects a stored session the next time it is read. 0.54.0 also has no npm provenance.
 
 **Known limits: good to know.**
 
@@ -772,7 +772,7 @@ The live demo at the top of this page is built exactly this way — its provider
 - **The iOS session stays on the device.** After a restore or transfer to a new device the user signs in again. It is stored with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, so a background refresh works while the device is locked, after the first unlock. To let it move with an encrypted backup, pass `useOidc({ …, sessionAccessibility: 'afterFirstUnlock' })` (a string literal; any `useSecureStorage` class is accepted), or in Swift `store: KeychainSecureBackend(service: "com.pyreon.auth", accessibility: .afterFirstUnlock)`. Android always keeps the session on the device; the web ignores the option.
 - **Native sign-out reaches one process.** It signs out every live container over the same stored session (same client, issuer and secure store; different stores are separate sessions). Another process, such as an app extension sharing the Keychain, keeps its in-memory session until it next reads the store.
 - **Two plain OAuth 2.0 sessions in one app cannot be told apart**, so native instances never adopt each other's refresh of one.
-- **Native: a callback for another provider's sign-in is refused, but that sign-in is used up** and has to be started again.
+- **Native: a callback for another provider's sign-in is refused**, and that sign-in may have to be started again.
 - **Android: the exported `PyreonAuthRedirectActivity` forwards only the answer to the sign-in in flight**, so other apps cannot cancel or feed one.
 - **Callback parameters are read by one rule on every target**, that of `URLSearchParams`: a repeated parameter means its first value, a bad `%` escape stays literal, and bytes that are not UTF-8 become U+FFFD.
 
