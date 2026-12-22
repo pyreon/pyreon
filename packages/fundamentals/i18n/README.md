@@ -61,7 +61,7 @@ i18n.t('items', { count: 1 }) // '1 item' (fallback to en)
 
 | Option              | Type                                                      | Description                                              |
 | ------------------- | --------------------------------------------------------- | -------------------------------------------------------- |
-| `locale`            | `string`                                                  | Initial locale (e.g. `'en'`)                             |
+| `locale`            | `string \| I18nLocaleSource`                              | A tag the instance owns (per request on a server), or a locale source it follows |
 | `fallbackLocale`    | `string`                                                  | Locale to try when key is missing in active locale (after the BCP 47 step-down: `en-US` → `en` → fallback) |
 | `messages`          | `Record<string, TranslationDictionary>`                   | Static messages, keyed by locale                          |
 | `loader`            | `(locale, namespace) => Promise<TranslationDictionary?>`  | Async namespace loader                                    |
@@ -75,16 +75,26 @@ Returns `I18nInstance`:
 | Property                              | Type                                              | Description                          |
 | ------------------------------------- | ------------------------------------------------- | ------------------------------------ |
 | `t(key, values?)`                     | `(string, InterpolationValues?) => string`        | Translate; reads locale reactively   |
+| `translate(key, values?)`             | `(string, InterpolationValues?) => string \| undefined` | `t()` without a fallback: `undefined` when missing |
+| `timeZone`                            | `(() => string) \| undefined`                     | The bound source's zone, which `d()` formats in |
 | `n` / `d` / `rt`                      | `Intl` number / date / relative-time formatters   | Reactive, memoized per (locale, options) |
 | `l(values, options?)`                 | `(Iterable<string>, Intl.ListFormatOptions \| string?) => string` | Locale list join: "a, b, and c" / "a or b" |
 | `dir(locale?)`                        | `(string?) => 'ltr' \| 'rtl'`                      | Text direction; no argument = current locale, reactive |
 | `locale`                              | `Signal<string>`                                  | Current locale, writable             |
 | `loadNamespace(ns, locale?)`          | `(string, string?) => Promise<void>`              | Load a namespace; deduped per-request |
 | `isLoading`                           | `Computed<boolean>`                               | True while any namespace is loading  |
-| `loadedNamespaces`                    | `Computed<Set<string>>`                           | Namespaces loaded for current locale |
+| `loadedNamespaces`                    | `() => Set<string>`                               | Namespaces loaded for current locale |
 | `exists(key)`                         | `(string) => boolean`                             | Check key existence                  |
 | `addMessages(locale, messages, ns?)`  | `Function`                                        | Add messages at runtime (deep-merge) |
 | `availableLocales`                    | `Computed<string[]>`                              | Locales with any registered messages |
+
+## One locale for every package
+
+`<I18nProvider>` provides the app's one locale source (`provideLocaleSource` from `@pyreon/core`): the instance's locale, direction, switcher and `translate`. `@pyreon/format`, `@pyreon/time` and `@pyreon/calendar` read it through `@pyreon/ambient`, so `i18n.locale.set('de')` moves translations, numbers, dates and calendars together with no bridge code. Without those packages nothing extra is loaded; without `<I18nProvider>` they keep their own defaults.
+
+An instance can also follow a source instead of owning its locale: `createI18n({ locale: source, messages })`, where `source` is `{ locale: () => string, timeZone?, switchTo? }` (zero's `routeLocale`, or your own). Reads go to the source on every access, `i18n.locale.set(tag)` calls `switchTo`, and `d()` formats in the source's zone.
+
+On a server, a module-level instance is safe: an instance created with a tag keeps its locale per request, so `i18n.locale.set()` during one request never changes another's. A locale passed to `loader` may contain only letters, digits, `-` and `_`; anything else rejects with a `[Pyreon]` error before the loader runs. Match a locale from a URL, cookie or header against your supported locales (`matchLocale`) before you set it.
 
 ## Pick the starting locale
 

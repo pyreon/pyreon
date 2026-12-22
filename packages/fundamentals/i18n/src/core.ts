@@ -15,6 +15,7 @@ export { resolvePluralCategory } from './pluralization'
 export type {
   DateFormats,
   I18nInstance,
+  I18nLocaleSource,
   I18nOptions,
   InterpolationValue,
   InterpolationValues,

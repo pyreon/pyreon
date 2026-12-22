@@ -363,7 +363,7 @@ Any iterable works. Presets are `'and'`, `'or'` and `'unit'`. Nullish entries ar
 import { locale, setLocale, provideLocale, timeZone, setTimeZone, provideTimeZone } from '@pyreon/format'
 ```
 
-These are the functions of [`@pyreon/ambient`](/docs/ambient), re-exported: the active locale, the active time zone and the clock belong to neither the formatting nor the time package. An app that uses `@pyreon/format`, `@pyreon/time` and `@pyreon/i18n` has **one** locale, **one** time zone and **one** clock: `setLocale` from any of them changes what every formatter prints, and `@pyreon/i18n` will feed its locale into the same value, so a language switch moves numbers, dates and relative times with the translations. `@pyreon/format/core` has no dependency and takes the locale and zone as options.
+These are the functions of [`@pyreon/ambient`](/docs/ambient), re-exported: the active locale, the active time zone and the clock belong to neither the formatting nor the time package. An app that uses `@pyreon/format`, `@pyreon/time` and `@pyreon/i18n` has **one** locale, **one** time zone and **one** clock: `setLocale` from any of them changes what every formatter prints, and `<I18nProvider>` from `@pyreon/i18n` provides its locale as the one locale source, so `i18n.locale.set('de')` moves numbers, dates and relative times with the translations. `@pyreon/format/core` has no dependency and takes the locale and zone as options.
 
 | Function | What |
 | --- | --- |
@@ -390,7 +390,7 @@ Tags you pass to `setLocale`, `provideLocale(string)` and `setTimeZone` are vali
 
 ### Scoping and `@pyreon/i18n`
 
-`provideLocale` takes an accessor, which is exactly what an i18n provider calls: `provideLocale(() => i18n.locale())`. A formatter inside that subtree follows the i18n locale and tracks it.
+`<I18nProvider>` provides the instance's locale as the one locale source (`provideLocaleSource` from `@pyreon/core`), so a formatter inside it follows `i18n.locale` and tracks it with no `provideLocale` call of your own. `provideLocale` takes an accessor for any other owner of the locale.
 
 Context is visible in a component's setup and in the effects and computeds created there. A formatter called from an event handler or a timer outside any scope sees the app default, not a provided locale; format in setup (or in a computed) when a handler needs the provided value.
 

@@ -5,9 +5,8 @@
 // `@pyreon/zero` / `@pyreon/zero/i18n-routing` entries. They are reachable
 // only through `@pyreon/zero/internal`.
 
-import { signal } from '@pyreon/reactivity'
+import { requestScopedSignal, signal } from '@pyreon/reactivity'
 import type { I18nRoutingConfig } from './i18n-routing'
-import { requestScopedSignal } from './request-signal'
 
 /** The process-wide locale: the default every request starts from. */
 const defaultLocale = signal('en')
@@ -22,7 +21,7 @@ const defaultLocale = signal('en')
  * `localeSignal.set()` during a server request changes that request's locale
  * only, starting from the registered default (#5069).
  */
-export const localeSignal = requestScopedSignal('locale', defaultLocale)
+export const localeSignal = requestScopedSignal(defaultLocale)
 
 let _i18nConfig: I18nRoutingConfig | undefined
 

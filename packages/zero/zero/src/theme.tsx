@@ -1,7 +1,6 @@
 import type { VNodeChild } from '@pyreon/core'
 import { onMount } from '@pyreon/core'
-import { effect, effectScope, isClient, isServer, signal } from '@pyreon/reactivity'
-import { requestScopedSignal } from './request-signal'
+import { effect, effectScope, isClient, isServer, requestScopedSignal, signal } from '@pyreon/reactivity'
 import { setInitThemeReset } from './theme-state'
 
 // Dev-mode counter sink — see packages/internals/perf-harness for contract.
@@ -26,7 +25,7 @@ const STORAGE_KEY = 'zero-theme'
  * request changes the theme of THAT request only, starting from the value set
  * outside any request (at startup). In the browser it is one signal.
  */
-export const theme = requestScopedSignal('theme', signal<Theme>('system'))
+export const theme = requestScopedSignal(signal<Theme>('system'))
 
 /**
  * Reactive signal tracking the OS color-scheme preference. Updated by the
@@ -46,7 +45,7 @@ const _osPrefersDark = signal<boolean>(false)
  * Per request, like `theme`: set at startup it is every request's default;
  * set inside a request (from a cookie, a header) it is that request's only.
  */
-const _ssrDefault = requestScopedSignal('ssrThemeDefault', signal<'light' | 'dark'>('light'))
+const _ssrDefault = requestScopedSignal(signal<'light' | 'dark'>('light'))
 
 /**
  * Set the theme the server renders for `'system'` (where `matchMedia` is

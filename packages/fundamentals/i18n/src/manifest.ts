@@ -105,7 +105,7 @@ interpolate('Hello, {{name}}!', { name: 'Server' })  // 'Hello, Server!'`,
       kind: 'function',
       signature: '(options: I18nOptions) => I18nInstance',
       summary:
-        'Create a reactive i18n instance. Returns `{ t, n, d, rt, l, dir, locale, addMessages, loadNamespace, ... }`. The `t(key, values?)` function resolves translations reactively — changing `locale` via `.set()` re-evaluates all `t()`/`n()`/`d()`/`rt()`/`l()`/`dir()` reads in reactive scopes. Supports `{{name}}` interpolation, inline format specifiers (`{{amount, currency}}`), `_one`/`_other`/`_zero` plural suffixes, `context` (gender/variant), `defaultValue`, `$t(key)` nesting, namespace lazy loading with deduplication, fallback locale, and custom plural rules. Configure named Intl formats via `numberFormats` / `dateFormats` / `relativeTimeFormats` / `listFormats` and custom inline formatters via `formats`. Available from both `@pyreon/i18n` and `@pyreon/i18n/core`.',
+        'Create a reactive i18n instance. Returns `{ t, n, d, rt, l, dir, locale, addMessages, loadNamespace, ... }`. The `t(key, values?)` function resolves translations reactively — changing `locale` via `.set()` re-evaluates all `t()`/`n()`/`d()`/`rt()`/`l()`/`dir()` reads in reactive scopes. Supports `{{name}}` interpolation, inline format specifiers (`{{amount, currency}}`), `_one`/`_other`/`_zero` plural suffixes, `context` (gender/variant), `defaultValue`, `$t(key)` nesting, namespace lazy loading with deduplication, fallback locale, and custom plural rules. Configure named Intl formats via `numberFormats` / `dateFormats` / `relativeTimeFormats` / `listFormats` and custom inline formatters via `formats`. Available from both `@pyreon/i18n` and `@pyreon/i18n/core`. `locale` is a tag the instance owns, or a locale source it follows (`locale: routeLocale` from `@pyreon/zero/i18n-routing`, or any `{ locale, timeZone?, switchTo? }`): reads go to the source on every access, `i18n.locale.set(tag)` calls its `switchTo` (a read-only source throws), and `d()` formats in its `timeZone`. A tag is per request on a server (`requestScopedSignal`), so a module-level instance is safe there: a `set` during a request changes that request only. `translate(key, values?)` is `t()` without a fallback (`undefined` when missing). A `loader` only ever receives a locale of letters, digits, `-` and `_`; anything else rejects with a `[Pyreon]` error before the loader runs.',
       example: `const i18n = createI18n({
   locale: 'en',
   messages: { en: { greeting: 'Hello, {{name}}!' } },
@@ -123,6 +123,8 @@ i18n.locale.set('fr')  // switch reactively`,
         'Calling the plural suffix directly — `t("items_one")` bypasses selection. Call the BASE key with a `count`: `t("items", { count: 3 })`; the `_one`/`_other`/… suffix is chosen by the CLDR plural CATEGORY of `count` for the current locale.',
         'Defining only `_one`/`_other` for every language — the plural category is locale-specific (`Intl.PluralRules`), not `count === 1`. Slavic locales need `_few`/`_many`, Arabic needs `_zero`/`_two`; a locale missing its required category falls through to `_other`. Provide the per-locale keys (or a custom `pluralRules`).',
         '`count` is the RESERVED key that drives pluralization — passing the number under any other name (`n`, `num`, `value`) interpolates it but does NOT pluralize. Use `{ count }`.',
+        'Copying a routed locale into the instance with an effect (`effect(() => i18n.locale.set(useLocale()))`) — bind it instead: `createI18n({ locale: routeLocale, … })` follows the source on every read, on the server per request',
+        'Setting `i18n.locale` straight from a URL, cookie or header value — match it against your supported locales first (`matchLocale(requested, supported, fallback)`); a loader refuses a locale with path syntax, but an unsupported tag still renders fallback text',
       ],
       seeAlso: ['I18nProvider', 'useI18n', 'Trans', 'interpolate', 'n', 'd', 'rt', 'l', 'dir', 'resolvePluralCategory'],
     },
@@ -210,13 +212,14 @@ const direction = i18n.dir() // current locale; reactive inside JSX / effects
       kind: 'component',
       signature: '(props: I18nProviderProps) => VNodeChild',
       summary:
-        'Context provider that makes an i18n instance available to descendant components via `useI18n()`. Only available from the full `@pyreon/i18n` entry, not from `/core`.',
+        'Context provider that makes an i18n instance available to descendant components via `useI18n()`, and provides the app\'s one locale source (`provideLocaleSource` from `@pyreon/core`) with the instance\'s locale, `dir`, `switchTo` and `translate` (plus the bound source\'s zone), so `@pyreon/format`, `@pyreon/time`, `@pyreon/calendar` and any other reader below follow `i18n.locale` with no bridge code. Only available from the full `@pyreon/i18n` entry, not from `/core`.',
       example: `<I18nProvider value={i18n}>
   <App />
 </I18nProvider>`,
       mistakes: [
         'The prop is `value` — `<I18nProvider value={i18n}>`, NOT `i18n={…}` / `instance={…}`. A wrong prop name leaves the context null and every `useI18n()` below throws.',
         'Importing it from `@pyreon/i18n/core` — the provider (and `useI18n` / `Trans`) is JSX and lives ONLY in the full `@pyreon/i18n` entry; `/core` is framework-agnostic.',
+        'Adding `provideLocale(() => i18n.locale())` next to it — the provider already provides the locale source every formatter reads',
       ],
       seeAlso: ['useI18n', 'createI18n'],
     },

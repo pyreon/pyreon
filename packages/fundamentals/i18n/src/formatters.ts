@@ -16,6 +16,12 @@ export interface FormatterConfig {
   relativeTimeFormats?: RelativeTimeFormats | undefined
   listFormats?: ListFormats | undefined
   formats?: NamedFormatters | undefined
+  /**
+   * The zone dates format in when their options name none: the bound locale
+   * source's (read per call, so it is reactive and per request). Absent: the
+   * runtime zone, as `Intl` uses when told nothing.
+   */
+  timeZone?: (() => string) | undefined
 }
 
 /** Coerce a date-ish value to a Date for Intl.DateTimeFormat. */
@@ -155,14 +161,19 @@ export function createFormatters(config: FormatterConfig) {
       (loc, opts) => new Intl.NumberFormat(loc, opts),
     )
 
-  const dateFormatter = (locale: string, options?: Intl.DateTimeFormatOptions | string) =>
-    cached(
+  // With a zone, the memo is per (locale, zone): the zone is part of what the
+  // formatter does, and an explicit `timeZone` option still wins over it.
+  const dateFormatter = (locale: string, options?: Intl.DateTimeFormatOptions | string) => {
+    const zone = config.timeZone?.()
+    return cached(
       dtTable,
-      locale,
+      zone === undefined ? locale : `${locale}\u0000${zone}`,
       options,
       (name) => resolveNamed(config.dateFormats, locale, name) ?? defaultDateOptions(name),
-      (loc, opts) => new Intl.DateTimeFormat(loc, opts),
+      (_key, opts) =>
+        new Intl.DateTimeFormat(locale, zone === undefined || opts.timeZone !== undefined ? opts : { ...opts, timeZone: zone }),
     )
+  }
 
   const relativeTimeFormatter = (locale: string, options?: Intl.RelativeTimeFormatOptions | string) =>
     cached(

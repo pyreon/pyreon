@@ -943,6 +943,25 @@ console.log(wrapped())  // 5 (reads from base)`,
       seeAlso: ['signal', 'effect', 'computed'],
     },
     {
+      name: 'requestScopedSignal',
+      kind: 'function',
+      signature: '<T>(base: Signal<T>) => Signal<T>',
+      summary:
+        "A module-level signal that is per request on a server. While a server request is active, the facade reads and writes a signal of THAT request (created from `base`'s value on first use, kept in the request registry `@pyreon/runtime-server` publishes, dropped when the request ends); outside one (startup code, a script, the browser) it is `base` itself, so a default set at startup stays every request's default. A plain module signal is one value per PROCESS: written during one request, it is rendered for whichever request reads it next. `@pyreon/i18n` uses it for a module-level instance's locale, zero for its theme and locale. \"Inside a request\" is exactly \"the request registry answers\", never a `typeof window` guess. Every `Signal` method and the compiler's `_v` field are forwarded.",
+      example: `import { requestScopedSignal, signal } from '@pyreon/reactivity'
+
+// module scope, shared by every request of a server process
+export const theme = requestScopedSignal(signal<'light' | 'dark'>('light'))
+
+// in a loader or a layout during a request: this request only
+theme.set('dark')`,
+      mistakes: [
+        'Writing a plain module-level `signal()` from server code during a request: it is one value per process, so another visitor renders it — wrap it in `requestScopedSignal`',
+        'Expecting a write outside any request (a timer, a job) to reach a request in flight: outside a request the facade IS the base signal, so the write changes the startup default for requests that start later',
+      ],
+      seeAlso: ['signal', 'wrapSignal'],
+    },
+    {
       name: 'WrapSignalOptions',
       kind: 'type',
       signature:

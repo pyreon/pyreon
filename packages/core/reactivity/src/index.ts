@@ -105,6 +105,7 @@ export {
   signal,
 } from './signal'
 export { type WrapSignalOptions, wrapSignal } from './wrap-signal'
+export { requestScopedSignal } from './request-signal'
 export { createStore, isStore, markRaw, shallowReactive, snapshot } from './store'
 export type { RunCapture } from './effect'
 export {

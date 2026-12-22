@@ -61,10 +61,32 @@ export type NamedFormatters = Record<string, (value: unknown, locale: string) =>
 /** Pluralization rules map — locale → function that picks the plural form. */
 export type PluralRules = Record<string, (count: number) => string>
 
+/**
+ * A locale source an instance can follow: structurally a `LocaleSource` from
+ * `@pyreon/core` that has a `locale` (zero's `routeLocale`, or your own). This
+ * entry imports nothing from `@pyreon/core`, so the shape is spelled out here.
+ */
+export interface I18nLocaleSource {
+  /** The active BCP 47 tag. Reactive. */
+  readonly locale: () => string
+  /** The active IANA zone: `d()` formats in it. Reactive. */
+  readonly timeZone?: (() => string) | undefined
+  /** Switch the locale: `i18n.locale.set(tag)` calls it. Absent: the source is read-only and `set` throws. */
+  readonly switchTo?: ((tag: string) => void | Promise<void>) | undefined
+}
+
 /** Options for creating an i18n instance. */
 export interface I18nOptions {
-  /** The initial locale (e.g. "en"). */
-  locale: string
+  /**
+   * The locale: a tag (`'en'`), which the instance owns, or a locale source
+   * the instance follows (`routeLocale` from `@pyreon/zero/i18n-routing`).
+   *
+   * A tag is per request on a server, so a module-level instance is safe
+   * there: `i18n.locale.set()` during a request changes that request only.
+   * A source is read on every access (never copied), and `i18n.locale.set`
+   * calls its `switchTo`.
+   */
+  locale: string | I18nLocaleSource
   /** Fallback locale used when a key is missing in the active locale. */
   fallbackLocale?: string
   /** Static messages keyed by locale. */
@@ -135,6 +157,23 @@ export interface I18nInstance<TKey extends string = string> {
    * Nesting: "Hello $t(common:appName)" resolves the referenced key inline
    */
   t(key: TKey, values?: InterpolationValues): string
+
+  /**
+   * `t()` without a fallback: the message in the active locale chain, or
+   * `undefined` when the key is missing (no `defaultValue`, no
+   * `onMissingKey`, no warning). Reactive like `t()`. It is the
+   * `translate` an `<I18nProvider>` gives the locale source, so a reader can
+   * keep its own text for a key it does not find.
+   *
+   * @example i18n.translate('errors.required') // "Required" or undefined
+   */
+  translate(key: string, values?: InterpolationValues): string | undefined
+
+  /**
+   * The zone `d()` formats in: the bound locale source's `timeZone`, or
+   * `undefined` (the runtime zone) for an instance created with a tag.
+   */
+  timeZone: (() => string) | undefined
 
   /**
    * Format a number for the current locale via `Intl.NumberFormat`.
@@ -210,7 +249,7 @@ export interface I18nInstance<TKey extends string = string> {
   /**
    * Set of namespaces that have been loaded for the current locale.
    */
-  loadedNamespaces: Computed<Set<string>>
+  loadedNamespaces: () => Set<string>
 
   /**
    * Check if a translation key exists in the current locale.

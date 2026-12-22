@@ -18,6 +18,7 @@ export { parseRichText, Trans } from './trans'
 export type {
   DateFormats,
   I18nInstance,
+  I18nLocaleSource,
   I18nOptions,
   InterpolationValue,
   InterpolationValues,

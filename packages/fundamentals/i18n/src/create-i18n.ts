@@ -1,4 +1,5 @@
-import { computed, signal } from '@pyreon/reactivity'
+import type { Signal } from '@pyreon/reactivity'
+import { computed, effect, requestScopedSignal, runUntracked, signal } from '@pyreon/reactivity'
 import { localeDirection } from './direction'
 import { createFormatters, type ParsedSpec, parseSpec } from './formatters'
 import {
@@ -10,7 +11,13 @@ import {
 } from './interpolation'
 import { resolvePluralCategory } from './pluralization'
 import type { TypedTranslationKey } from './type-helpers'
-import type { I18nInstance, I18nOptions, InterpolationValues, TranslationDictionary } from './types'
+import type {
+  I18nInstance,
+  I18nLocaleSource,
+  I18nOptions,
+  InterpolationValues,
+  TranslationDictionary,
+} from './types'
 
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
 
@@ -302,6 +309,57 @@ function stepDown(tag: string): string[] {
 }
 
 /**
+ * A locale tag that is safe to hand to a `loader` (it usually becomes part of
+ * a module path or a URL): letters, digits, `-` and `_` only. A BCP 47 tag
+ * (`en`, `zh-Hant-TW`) and a message-file style name (`en_US`) pass; `..`,
+ * `/`, `\`, `%`, NUL and every other path or URL syntax are refused, so a
+ * locale taken from a URL, a cookie or a header can never steer what the
+ * loader reads.
+ */
+const LOADER_SAFE_LOCALE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
+
+/**
+ * `i18n.locale` for an instance bound to a locale source: every read goes to
+ * the source (never a cached copy, so a module-level instance on a server
+ * reads the active request's locale), and a write switches the source.
+ */
+function sourceLocale(source: I18nLocaleSource): Signal<string> {
+  const read = (): string => source.locale()
+  const peek = (): string => runUntracked(read)
+  const write = (tag: string): void => {
+    if (source.switchTo === undefined) {
+      throw new Error(
+        `[Pyreon] i18n: this instance follows a read-only locale source, so i18n.locale.set(${JSON.stringify(tag)}) cannot switch it. Switch the locale through the source's owner, or give the source a switchTo.`,
+      )
+    }
+    void source.switchTo(tag)
+  }
+  // A listener for every later change of the source's locale (not the current value).
+  const onChange = (listener: () => void): (() => void) => {
+    let first = true
+    const e = effect(() => {
+      read()
+      if (first) first = false
+      else runUntracked(listener)
+    })
+    return () => e.dispose()
+  }
+  const facade = read as Signal<string>
+  facade.peek = peek
+  facade.set = write
+  facade.update = (fn) => write(fn(peek()))
+  // The source owns the value: there is nothing of this facade's own to force.
+  facade.trigger = () => {}
+  facade.subscribe = onChange
+  facade.direct = onChange
+  facade.debug = () => ({ name: facade.label, value: peek(), subscriberCount: 0 })
+  facade.label = undefined
+  Object.defineProperty(facade, '_v', { get: peek, configurable: true })
+
+  return facade
+}
+
+/**
  * Create a reactive i18n instance.
  *
  * @example
@@ -363,7 +421,14 @@ export function createI18n(options: I18nOptions): I18nInstance {
   } = options
 
   // Memoized Intl formatter registry (number/date/relative-time + inline specs).
+  // A tag: the instance's own signal. A source: the app's one locale (see below).
+  const source = typeof options.locale === 'string' ? undefined : options.locale
+  // The source's zone, when it has one: `d()` and inline `{{x, date}}` format in
+  // it, so a translated date agrees with `<DateTime>` from `@pyreon/format`.
+  const timeZone = source?.timeZone
+
   const formatters = createFormatters({
+    timeZone,
     fallbackLocale,
     numberFormats,
     dateFormats,
@@ -374,7 +439,13 @@ export function createI18n(options: I18nOptions): I18nInstance {
 
   // ── Reactive state ──────────────────────────────────────────────────
 
-  const locale = signal(options.locale)
+  // A tag: the instance's own signal, per request on a server (a module-level
+  // instance switching locale in one request never changes another's). A
+  // source: reads and writes go to it, so the instance follows the app's one
+  // locale (zero's routed locale, an outer provider) with no bridge code.
+  const initial = options.locale
+  const locale: Signal<string> =
+    typeof initial === 'string' ? requestScopedSignal(signal(initial)) : sourceLocale(initial)
 
   // Hoisted once, not rebuilt per `t()`. `interpolate`'s `format` callback is
   // invoked ONLY synchronously inside a `t()` resolution, where the active
@@ -442,12 +513,14 @@ export function createI18n(options: I18nOptions): I18nInstance {
   const pendingPromises = new Map<string, Promise<void>>()
 
   const isLoading = computed(() => pendingLoads() > 0)
-  const loadedNamespaces = computed(() => {
+  // A plain accessor, not a computed: a computed caches the value of the
+  // locale it last read, and on a server one shared instance serves requests
+  // in different locales.
+  const loadedNamespaces = (): Set<string> => {
     loadedNsVersion()
-    const currentLocale = locale()
-    const nsMap = store.get(currentLocale)
+    const nsMap = store.get(locale())
     return new Set(nsMap ? nsMap.keys() : [])
-  })
+  }
   const availableLocales = computed(() => {
     storeVersion() // subscribe to store changes
     return [...store.keys()]
@@ -624,7 +697,12 @@ export function createI18n(options: I18nOptions): I18nInstance {
     return renderTemplate(compiled.parts as CompiledTemplate, values, formatCompiled)
   }
 
-  function resolveTranslation(key: string, values?: InterpolationValues, depth = 0): string {
+  /**
+   * The message for `key` in the active locale chain, rendered; or the entry
+   * that missed (for the caller's fallback). Reactive on the locale and the
+   * store, so a later load or switch re-runs the reader.
+   */
+  function lookupTranslation(key: string, values: InterpolationValues | undefined, depth: number): string | KeyEntry {
     // Subscribe to reactive dependencies
     const currentLocale = locale()
     storeVersion()
@@ -701,6 +779,15 @@ export function createI18n(options: I18nOptions): I18nInstance {
     }
     if (compiled !== null) return render(compiled, values, depth)
 
+    return entry
+  }
+
+  function resolveTranslation(key: string, values?: InterpolationValues, depth = 0): string {
+    const found = lookupTranslation(key, values, depth)
+    if (typeof found === 'string') return found
+    const entry = found
+    const currentLocale = locale.peek()
+
     // Explicit default value (interpolated) before the key-as-fallback.
     const defaultValue = values?.defaultValue
     if (typeof defaultValue === 'string') {
@@ -761,6 +848,14 @@ export function createI18n(options: I18nOptions): I18nInstance {
     return resolveTranslation(key, values)
   }
 
+  // `t()` without a fallback: the message, or `undefined` when the key is
+  // missing (no `defaultValue`, no `onMissingKey`, no warning). The locale
+  // source's `translate`, so a reader (a form message) can keep its own text.
+  const translate = (key: string, values?: InterpolationValues): string | undefined => {
+    const found = lookupTranslation(key, values, 0)
+    return typeof found === 'string' ? found : undefined
+  }
+
   // Intl formatters — read locale() so they re-run reactively on locale change;
   // the underlying Intl.*Format instances are memoized per (locale, options).
   const n = (value: number | bigint, opts?: Intl.NumberFormatOptions | string): string =>
@@ -785,6 +880,11 @@ export function createI18n(options: I18nOptions): I18nInstance {
     if (!loader) return
 
     const targetLocale = loc ?? locale.peek()
+    if (!LOADER_SAFE_LOCALE.test(targetLocale)) {
+      throw new Error(
+        `[Pyreon] i18n: refusing to load namespace "${namespace}" for locale ${JSON.stringify(targetLocale)}: a locale given to the loader may contain only letters, digits, "-" and "_" (it usually becomes part of a file path or URL). Validate a locale taken from a URL, cookie or header against your supported locales before setting it (matchLocale(requested, supported, fallback)).`,
+      )
+    }
     const cacheKey = `${targetLocale}:${namespace}`
     const nsMap = getNamespaceMap(targetLocale)
 
@@ -860,12 +960,14 @@ export function createI18n(options: I18nOptions): I18nInstance {
 
   return {
     t,
+    translate,
     n,
     d,
     rt,
     l,
     dir,
     locale,
+    timeZone,
     loadNamespace,
     isLoading,
     loadedNamespaces,

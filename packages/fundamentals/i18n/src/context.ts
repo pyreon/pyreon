@@ -1,5 +1,5 @@
 import type { Props, VNode, VNodeChild } from '@pyreon/core'
-import { createContext, nativeCompat, provide, useContext } from '@pyreon/core'
+import { createContext, nativeCompat, provide, provideLocaleSource, useContext } from '@pyreon/core'
 import type { I18nInstance } from './types'
 
 export const I18nContext = createContext<I18nInstance | null>(null)
@@ -13,6 +13,12 @@ export interface I18nProviderProps extends Props {
 /**
  * Provide an i18n instance to the component tree.
  *
+ * It also provides the app's one locale source (`provideLocaleSource` from
+ * `@pyreon/core`) with the instance's locale, direction, switcher and
+ * `translate`, so `@pyreon/format`, `@pyreon/time`, `@pyreon/calendar` and any
+ * other reader below follow `i18n.locale` with no bridge code. A zone the
+ * instance's bound source has is passed on; otherwise the outer one is kept.
+ *
  * @example
  * const i18n = createI18n({ locale: 'en', messages: { en: { hello: 'Hello' } } })
  *
@@ -22,7 +28,15 @@ export interface I18nProviderProps extends Props {
  * </I18nProvider>
  */
 function I18nProvider(props: I18nProviderProps): VNode {
-  provide(I18nContext, props.value)
+  const i18n = props.value
+  provide(I18nContext, i18n)
+  provideLocaleSource({
+    locale: () => i18n.locale(),
+    timeZone: i18n.timeZone,
+    dir: () => i18n.dir(),
+    switchTo: (tag) => i18n.locale.set(tag),
+    translate: (key, params) => i18n.translate(key, params),
+  })
 
   const ch = props.children
   return (typeof ch === 'function' ? (ch as () => VNodeChild)() : ch) as VNode

@@ -37,6 +37,7 @@ On an older version than 0.54? The same command also runs the codemods of the re
 | [`toast.list()` replaces `_toasts`](#toastlist-replaces-_toasts) | toast | by hand |
 | [Ambient test hooks lose the underscore](#ambient-test-hooks-lose-the-underscore) | ambient | by hand |
 | [Ambient reads `<html lang>` before the browser language](#ambient-reads-html-lang-before-the-browser-language) | ambient, format, time, calendar | by hand, rarely needed |
+| [i18n provides the locale source; a module-level instance is per request](#i18n-provides-the-locale-source-a-module-level-instance-is-per-request) | i18n | by hand, rarely needed |
 | [`useLoaderData()` returns an accessor](#useloaderdata-returns-an-accessor) | router, zero | by hand |
 | [A query-only navigation keeps the page mounted](#a-query-only-navigation-keeps-the-page-mounted) | router | by hand |
 | [`provide()` after a child was built is not visible to it](#provide-after-a-child-was-built-is-not-visible-to-it) | core, runtime-dom | by hand (dev warning) |
@@ -262,6 +263,20 @@ setLocale(navigator.language)
 ```
 
 Better: provide the locale the server rendered (`provideLocale(tag)` in the root component), or let `@pyreon/i18n` or zero's i18n routing provide it.
+
+### i18n provides the locale source; a module-level instance is per request
+
+- `<I18nProvider>` now provides the app's one locale source, so `@pyreon/format`, `@pyreon/time` and `@pyreon/calendar` below it follow `i18n.locale`. Delete a `provideLocale(() => i18n.locale())` you wrote next to the provider (it is harmless). An app that kept ambient's `setLocale` on a different locale than i18n now formats in the i18n locale below the provider.
+- An instance created with a tag keeps its locale per request on a server: `i18n.locale.set()` during a request no longer changes the locale of other requests (that was a cross-request leak). Outside a request, `set` still changes the default.
+- `loadedNamespaces` is an accessor, `() => Set<string>`, instead of a `Computed`. Calls are unchanged; only a type annotation that names `Computed<Set<string>>` needs editing.
+- A `loader` only receives a locale of letters, digits, `-` and `_`; any other locale rejects `loadNamespace` with a `[Pyreon]` error. Validate a locale from the URL, a cookie or a header with `matchLocale` before setting it:
+
+```ts
+// before
+i18n.locale.set(params.locale)
+// after
+i18n.locale.set(matchLocale([params.locale], ['en', 'de', 'cs'], 'en'))
+```
 
 ### Money uses ISO 4217 digits and codes
 
