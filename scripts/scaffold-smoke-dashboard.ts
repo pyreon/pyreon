@@ -221,17 +221,20 @@ async function checkWelcomeEmail(
       headers: { origin },
     })
     await res.text()
-    if (res.ok)
+    if (res.ok) {
       throw new Error(
         `${method} /api/email/welcome: expected no such route in production, got ${res.status}`,
       )
+    }
   }
-  if (emails.length > 0)
+  if (emails.length > 0) {
     throw new Error(`a production build sent ${emails.length} email(s) from the welcome route`)
+  }
   // Decided when the app is built, so it does not depend on the server's environment.
   const kept = builtFilesWith(join(projectDir, 'dist', 'server'), /Missing \?to=/)
-  if (kept.length > 0)
+  if (kept.length > 0) {
     throw new Error(`the welcome route is still in the server build: ${kept.join(', ')}`)
+  }
 }
 
 /** The data layer and the auth layer stay on the server. */

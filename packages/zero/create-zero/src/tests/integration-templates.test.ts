@@ -12,6 +12,7 @@ import type { ProjectConfig } from '../templates'
 import { importableTsx } from './generated-tsx'
 
 const root = mkdtempSync(join(tmpdir(), 'cz-integrations-'))
+
 const load = <T>(template: string, file: string): Promise<T> =>
   import(/* @vite-ignore */ join(root, template, 'src', file)) as Promise<T>
 
@@ -19,7 +20,9 @@ interface ClientOptions {
   accessToken?: () => Promise<string | null>
   auth?: Record<string, unknown>
 }
+
 const createClient = vi.fn((_url: string, _key: string, _options: ClientOptions) => ({ auth: {} }))
+
 const send = vi.fn(async (_email: { to: string; html: string }) => ({
   data: { id: 'email-1' },
   error: null,

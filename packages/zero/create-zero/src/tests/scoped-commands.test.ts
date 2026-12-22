@@ -10,6 +10,7 @@ import { generateNetlifyToml } from '../adapters'
 import { helpText } from '../args'
 
 const PKG = join(import.meta.dirname, '../..')
+
 const UNSCOPED =
   /create-pyreon-app|\b(?:bunx|npx|dlx) +create-|\b(?:create|init) +(?:zero|multiplatform)\b/
 
