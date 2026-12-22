@@ -1,11 +1,11 @@
 // ─── wildcards.ts ──────────────────────────────────────────────────────────
 //
-// Internal: the one wildcard matcher behind every pattern zero accepts, the
-// `rules` of `cacheMiddleware` (`matchGlob`), `routeRules` (`matchesRouteGlob`
-// in `route-modes.ts`) and a prerendered page's route pattern
-// (`ssg-plugin.ts`). A pattern is compared directly, never turned into a
-// regular expression: the time one path takes must not depend on how many
-// wildcards the pattern has.
+// Internal: the one wildcard matcher behind the patterns zero accepts, the
+// `rules` of `cacheMiddleware` (`matchGlob`) and `routeRules`
+// (`matchesRouteGlob` in `route-modes.ts`). Which page serves a path is the
+// router's answer (`page-paths.ts`). A pattern is compared directly, never
+// turned into a regular expression: the time one path takes must not depend on
+// how many wildcards the pattern has.
 
 /**
  * Match `input` against `pattern`, item by item: `many` stands for any number
