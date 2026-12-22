@@ -128,7 +128,7 @@ describe('renderPage — the transfer script (server → browser state)', () => 
     }
   })
 
-  test('JSX in a field is `null`, a field that is JSX is left out, plain data is sent whatever its keys are', async () => {
+  test('JSX is `null`, plain data is sent whatever its keys are', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
       const parsed = JSON.parse('{"type":"b","props":{},"children":["x"],"key":null}')
@@ -141,12 +141,51 @@ describe('renderPage — the transfer script (server → browser state)', () => 
       const result = await renderPage(() => h(RouterView, null), router as never, '/')
       if (result.kind !== 'html') throw new Error('expected html')
       const rows = [{ name: 'a', icon: null }, { name: 'z', icon: null, tree: parsed }]
-      expect(queueOf(result.loaderScript)).toEqual([{ k: 'store', v: { ui: { rows, parsed, n: 1 } } }])
+      expect(queueOf(result.loaderScript)).toEqual([{ k: 'store', v: { ui: { icon: null, rows, parsed, n: 1 } } }])
       expect(warn.mock.calls.map((c) => String(c[0]).split(' Keep ')[0])).toEqual([
-        '[Pyreon] Store "ui": "icon" is JSX, which JSON cannot carry, so it was left out of the page and the browser ' +
-          "keeps the value the store's own setup gives it.",
-        '[Pyreon] Store "ui": "rows[0].icon" is JSX, which JSON cannot carry, so the browser gets `null` there.',
+        '[Pyreon] Store "ui": "icon" is JSX, which JSON cannot carry, so the browser gets `null` there.',
+        '[Pyreon] Store "ui": "rows[0].icon" (and possibly other places) is JSX, which JSON cannot carry, so the browser gets `null` there.',
       ])
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  test.each([
+    ['from h()', h('b', null, '1')],
+    ['compiled for the server', _ssr(['<b>1</b>'])],
+    ['behind a `toJSON`', { toJSON: () => ({ svg: h('b', null, '1') }) }],
+  ])('a field with JSX is left out while it holds the value of its setup, and sent once it was written: %s', async (_name, icon) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const gone = JSON.parse(JSON.stringify({ icon }, (_key, v) => (v?.type === 'b' ? null : v))).icon
+      const setup = { rows: [{ name: 'a', icon }], badge: icon, n: 1 }
+      const state: Record<string, unknown> = { ...setup }
+      const written: unknown[] = []
+      const Page: ComponentFn = () => {
+        storeRegistry().set('ui', { state, [SSR]: true, _initial: () => setup })
+        const write = createTransferWriter('', false)
+        const next = () => written.push(queueOf(write()).map((entry) => (entry.v as { ui: unknown }).ui))
+        next()
+        next()
+        // The same content in a new array: it was written, so the setup no longer answers for it.
+        state.rows = [...setup.rows]
+        next()
+        state.rows = [{ name: 'b', icon }]
+        next()
+        // Back to the setup's value: the browser holds the last one sent, not the setup's.
+        state.rows = setup.rows
+        next()
+        return h('main', null, 'hi')
+      }
+      await renderPage(() => h(RouterView, null), makeRouter([{ path: '/', component: Page }], '/') as never, '/')
+      const rows = (name: string) => [{ rows: [{ name, icon: gone }] }]
+      expect(written).toEqual([[{ n: 1 }], [], rows('a'), rows('b'), rows('a')])
+      const left = (field: string) =>
+        `"${field}" was left out of the page and the browser keeps the value the store's own setup gives it.`
+      const said = warn.mock.calls.map((c) => String(c[0]).split(' Keep ')[0]!.split('cannot carry, so ')[1])
+      expect(said.slice(0, 2)).toEqual([left('rows'), left('badge')])
+      expect(said.slice(2)).toEqual(['the browser gets `null` there.', 'the browser gets `null` there.'])
     } finally {
       warn.mockRestore()
     }
@@ -158,15 +197,18 @@ describe('renderPage — the transfer script (server → browser state)', () => 
       // What `<b>1</b>` and `<b><Icon /></b>` compile to.
       const html = _ssr(['<b>1</b>'])
       const deferred = _ssrDeferred(() => _ssr(['<b>', '</b>'], 'x') as never)
-      const Page = pageProviding({ ui: { icon: html, late: deferred, rows: [{ name: 'a', icon: html, late: deferred }] } })
+      const Page = pageProviding({ ui: { icon: html, same: html, late: deferred, rows: [{ name: 'a', icon: html, late: deferred }] } })
       const router = makeRouter([{ path: '/', component: Page }], '/')
       const result = await renderPage(() => h(RouterView, null), router as never, '/')
       if (result.kind !== 'html') throw new Error('expected html')
-      expect(queueOf(result.loaderScript)).toEqual([{ k: 'store', v: { ui: { rows: [{ name: 'a', icon: null, late: null }] } } }])
+      expect(queueOf(result.loaderScript)).toEqual([
+        { k: 'store', v: { ui: { icon: null, same: null, late: null, rows: [{ name: 'a', icon: null, late: null }] } } },
+      ])
       expect(warn.mock.calls.map((c) => String(c[0]).slice(0, 40))).toEqual([
         '[Pyreon] Store "ui": "icon" is JSX, whic',
+        '[Pyreon] Store "ui": "same" is JSX, whic',
         '[Pyreon] Store "ui": "late" is JSX, whic',
-        '[Pyreon] Store "ui": "rows[0].icon" is J',
+        '[Pyreon] Store "ui": "rows[0].icon" (and',
       ])
     } finally {
       warn.mockRestore()
@@ -179,7 +221,7 @@ describe('renderPage — the transfer script (server → browser state)', () => 
     try {
       const model: Record<string, unknown> = {}
       model.self = model
-      const rows = [{ n: 1, icon: h('b', null, 5n) }, { n: 2, icon: h('b', { model } as never) }]
+      const rows = [{ n: 1, icon: h('b', null, 5n as never) }, { n: 2, icon: h('b', { model } as never) }]
       // Outside JSX they are still not JSON: that store is reported and left out.
       const Page = pageProviding({ ui: { rows }, big: { n: 5n, tree: { children: [] } } })
       const router = makeRouter([{ path: '/', component: Page }], '/')

@@ -4,10 +4,10 @@
  */
 import { describe, expect, it } from 'vitest'
 import { Fragment, h } from '../index'
-import { _isJsx, _jsxPath, _withoutJsx, NATIVE_MARK } from '../internal'
+import { _isJsx, _jsxPath, _jsxToJson, _withoutJsx, NATIVE_MARK } from '../internal'
 
 /** What JSX compiles to on the server, as far as core knows it. */
-const serverHtml = { withRootAttrs: () => serverHtml, toJSON: () => null }
+const serverHtml = { withRootAttrs: () => serverHtml, toJSON: _jsxToJson }
 const nativeItem = { $$pyreon: NATIVE_MARK, el: null, cleanup: null }
 const parsed: unknown = JSON.parse('{"type":"b","props":{},"children":["x"],"key":null,"withRootAttrs":true}')
 
@@ -24,9 +24,7 @@ describe('_isJsx', () => {
 describe('_withoutJsx', () => {
   it('gives the JSON and the value itself when there is no JSX', () => {
     for (const data of [{ parsed, rows: [1, null] }, { name: 'a' }, 'x', null]) {
-      const [json, sent] = _withoutJsx(data)
-      expect(json).toBe(JSON.stringify(data))
-      expect(sent).toEqual(data)
+      expect(_withoutJsx(data)).toEqual([JSON.stringify(data), data, false])
     }
     const data = { name: 'a' }
     expect(_withoutJsx(data)[1]).toBe(data)
@@ -36,9 +34,20 @@ describe('_withoutJsx', () => {
   it('puts `null` in the place of JSX, whatever the JSX holds', () => {
     const cycle: Record<string, unknown> = {}
     cycle.self = cycle
-    const rows = [{ n: 1, icon: h('b', null, 5n) }, { n: 2, icon: h('b', { cycle } as never) }, { n: 3, icon: serverHtml }]
+    const rows = [{ n: 1, icon: h('b', null, 5n as never) }, { n: 2, icon: h('b', { cycle } as never) }, { n: 3, icon: serverHtml }]
     const expected = { rows: [{ n: 1, icon: null }, { n: 2, icon: null }, { n: 3, icon: null }] }
-    expect(_withoutJsx({ rows })).toEqual([JSON.stringify(expected), expected])
+    expect(_withoutJsx({ rows })).toEqual([JSON.stringify(expected), expected, true])
+  })
+
+  it.each([
+    ['a VNode', h('b', null)],
+    ['compiled JSX', serverHtml],
+  ])('tells that there was JSX: %s', (_name, icon) => {
+    const model = { toJSON: () => ({ icon }) }
+    for (const data of [icon, [icon], { a: { icon } }, { model }]) {
+      expect(_withoutJsx(data)[2]).toBe(true)
+      expect(_withoutJsx({ icon: null })[2]).toBe(false)
+    }
   })
 
   it('throws when the data itself is not JSON', () => {
@@ -52,14 +61,20 @@ describe('_jsxPath', () => {
     ['a field', { a: 1, icon: h('b', null) }, 'icon'],
     ['a field of a row', { rows: [{ icon: null }, { icon: h('b', null) }] }, 'rows[1].icon'],
     ['a row of a list', [parsed, serverHtml], '[1]'],
+    ['what a `toJSON` returns', { rows: [{ toJSON: () => ({ name: 'a', icon: h('b', null) }) }] }, 'rows[0].icon'],
+    ['what a `toJSON` leaves out', { model: { hidden: h('b', null), toJSON: () => ({}) }, at: new Date(0) }, undefined],
     ['nowhere', { parsed, n: null, s: 'x' }, undefined],
   ])('%s', (_name, data, path) => {
     expect(_jsxPath(data)).toBe(path)
   })
 
-  it('ends on a cycle and leaves an object with `toJSON` alone', () => {
-    const cycle: Record<string, unknown> = { model: { hidden: h('b', null), toJSON: () => ({}) } }
+  it('ends on a cycle, and a `toJSON` that throws is not its error to report', () => {
+    const cycle: Record<string, unknown> = {}
     cycle.self = cycle
     expect(_jsxPath(cycle)).toBeUndefined()
+    const throws = () => {
+      throw new Error('no JSON')
+    }
+    expect(_jsxPath({ toJSON: throws })).toBeUndefined()
   })
 })

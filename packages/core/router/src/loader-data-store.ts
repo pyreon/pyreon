@@ -48,7 +48,7 @@ export function warnJsxLoaderData(route: string, data: unknown): void {
     if (at === undefined) return
     // oxlint-disable-next-line no-console
     console.warn(
-      `[Pyreon Router] The loader of "${route}" returned JSX${at && ` at "${at}"`}. Loader data reaches the browser as JSON, ` +
+      `[Pyreon Router] The loader of "${route}" returned JSX${at && ` at "${at}" (and possibly other places)`}. Loader data reaches the browser as JSON, ` +
         'which cannot carry JSX, so it does not render there. Return the data and create the JSX where you render it.',
     )
   }

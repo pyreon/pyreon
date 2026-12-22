@@ -24,7 +24,7 @@ beforeEach(() => void vi.spyOn(console, 'warn').mockImplementation(() => {}))
 afterEach(() => vi.restoreAllMocks())
 
 const CASES: [name: string, data: unknown, warning: string[]][] = [
-  ['JSX in a field', { rows: [{ badge: h('b', null, 'new') }] }, ['[Pyreon Router] The loader of "/posts/:id" returned JSX at "rows[0].badge"']],
+  ['JSX in a field', { rows: [{ badge: h('b', null, 'new') }] }, ['[Pyreon Router] The loader of "/posts/:id" returned JSX at "rows[0].badge" (and possibly other places)']],
   ['JSX itself', h('b', null, 'new'), ['[Pyreon Router] The loader of "/posts/:id" returned JSX']],
   ['data, whatever its keys are', { parsed, n: 1 }, []],
   ['nothing', undefined, []],

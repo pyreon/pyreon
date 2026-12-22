@@ -1379,15 +1379,23 @@ class SetupStore<T extends Record<string, unknown>> {
     }
   }
 
+  // The value `setup()` gave each field. Read by `reset()`, and by the page
+  // writer of `@pyreon/server` (`TransferableEntry` in its transfer-script.ts):
+  // a field with JSX is sent only when it no longer holds this value.
+  _initial(): Record<string, unknown> {
+    const f = this._fields
+    const initial: Record<string, unknown> = {}
+    for (let i = 0; i < f.length; i += 3) initial[f[i] as string] = f[i + 2]
+    return initial
+  }
+
   _reset(): void {
     const f = this._fields
     // With subscribers, route through the object-form `patch` so a multi-field
     // reset emits ONE mutation (type 'patch') carrying every changed field.
     const subscribers = this._subscribers
     if (subscribers !== null && subscribers.size > 0) {
-      const initial: Record<string, unknown> = {}
-      for (let i = 0; i < f.length; i += 3) initial[f[i] as string] = f[i + 2]
-      this._patch(initial)
+      this._patch(this._initial())
       return
     }
     batch(() => {

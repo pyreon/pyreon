@@ -23,6 +23,7 @@ import {
   _isVNodeLike,
   _requestIdFrame,
   _isFlowControl,
+  _jsxToJson,
   ERROR_BOUNDARY_RENDER,
   type ErrorBoundaryRender,
   isSafeImageDataUri,
@@ -124,7 +125,7 @@ class RawHtml {
 
   /** JSX is not data: in JSON (state or loader data that holds some) it is `null`. */
   toJSON(): null {
-    return null
+    return _jsxToJson()
   }
 }
 
@@ -254,7 +255,7 @@ class DeferredHtml {
 
   /** See `RawHtml.toJSON`. */
   toJSON(): null {
-    return null
+    return _jsxToJson()
   }
 }
 

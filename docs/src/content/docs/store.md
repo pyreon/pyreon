@@ -1462,7 +1462,7 @@ Under `@pyreon/server` (`createHandler`, `renderPage`) and `@pyreon/zero` (SSR, 
 
 Values must be JSON-serializable. A `Date`, `Map` or `Set` does not survive the trip: store it as a plain value, or revive it on read. A store whose state cannot be serialized (a `BigInt`, a cycle, a `toJSON` that throws) is reported with its id and left out, and starts from its `setup()` values in the browser; every other store is still sent, and the store is sent once its state is serializable again.
 
-JSON cannot carry JSX either. JSX inside a field arrives as `null`, and the rest of the field arrives: `[{ name: 'a', icon: <b>1</b> }]` becomes `[{ name: 'a', icon: null }]`. A field that is JSX itself is left out, so the browser keeps the value of the store's own setup. Both log a development warning that names the store and the field. Keep the data in the store and create the JSX where you render it.
+JSON cannot carry JSX either. A field with JSX that nobody wrote is not sent, so the browser keeps the value of the store's own setup, JSX included. Once the server wrote the field, it is sent with `null` in the place of the JSX: `[{ name: 'a', icon: <b>1</b> }]` becomes `[{ name: 'a', icon: null }]`. Written means that the field holds another value than its setup gave it; an array changed in place still counts as the setup's. Both cases log a development warning that names the store and the field. Keep the data in the store and create the JSX where you render it.
 
 An older `@pyreon/store` (from before this channel) with a current `@pyreon/server` still gets its state: the server writes it the old way, `window.__PYREON_STORE_STATE__`, which that version's client reads.
 
