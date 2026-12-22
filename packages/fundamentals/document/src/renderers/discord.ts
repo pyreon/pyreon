@@ -30,7 +30,8 @@ function discordEscape(text: string): string {
   if (!/[\\`*_~|[\]()<>#+-]/.test(text)) return text
   return text
     .replace(/[\\`*_~|[\]()<>]/g, '\\$&')
-    .replace(/^(\s*)([#>+-])/gm, '$1\\$2')
+    // Each line reads its own indentation only, so blank lines are read once.
+    .replace(/^([^\S\n\r\u2028\u2029]*)([#>+-])/gm, '$1\\$2')
 }
 
 /** `[label](dest)`, or just the label when the href was rejected. */

@@ -8,7 +8,7 @@
 import { superLinearInput } from '@pyreon/test-utils/regex-steps'
 import { uninstallFormatValidator } from '../core/registry'
 import { StringSchema, validateEmail } from '../primitives/string'
-import { strictEmail, strictPhone } from '../server'
+import { addDisposableDomains, isDisposableEmail, strictEmail, strictPhone } from '../server'
 import { s } from '../v1'
 
 // Importing `../server` installs its validators; they are measured by name below.
@@ -71,7 +71,8 @@ const NOT_FORMATS = new Set([
   'trim',
 ])
 
-describe('string format checks take linear time', () => {
+// Counting the steps of a value with many patterns takes about a second of CPU time.
+describe('string format checks take linear time', { timeout: 60_000 }, () => {
   it('covers every format method', () => {
     const methods = Object.getOwnPropertyNames(StringSchema.prototype).filter((name) => !name.startsWith('_') && !NOT_FORMATS.has(name))
     const iso = Object.keys(s.string().iso).map((name) => `iso.${name}`)
@@ -95,5 +96,32 @@ describe('string.emoji() accepts one or more emoji code points', () => {
 
   it('and nothing else', () => {
     for (const value of ['', 'a', '👍a', 'a👍', '👍 👍']) expect(emoji(value), value).toBe(false)
+  })
+})
+
+describe('isDisposableEmail', () => {
+  it('looks up a bounded number of characters, however many labels the domain has', () => {
+    const lookedUp = (labels: number) => {
+      const has = vi.spyOn(Set.prototype, 'has')
+      try {
+        expect(isDisposableEmail(`a@${'b.'.repeat(labels)}example.com`)).toBe(false)
+
+        return has.mock.calls.reduce((sum, [domain]) => sum + String(domain).length, 0)
+      } finally {
+        has.mockRestore()
+      }
+    }
+
+    expect(lookedUp(1000)).toBe(lookedUp(100))
+  })
+
+  it('finds a listed domain below any number of labels, and a longer one added later', () => {
+    const long = `${'long-'.repeat(12)}name.test`
+
+    expect(isDisposableEmail(`a@${'b.'.repeat(1000)}mailinator.com`)).toBe(true)
+    expect(isDisposableEmail(`a@x.${long}`)).toBe(false)
+    addDisposableDomains([long.toUpperCase()])
+    expect(isDisposableEmail(`a@x.${long}`)).toBe(true)
+    expect(isDisposableEmail(`a@x${long}`)).toBe(false)
   })
 })

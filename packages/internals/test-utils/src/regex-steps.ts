@@ -35,6 +35,8 @@ interface Compiled {
   program: Instruction[]
   /** One test per distinct single-character atom of the pattern. */
   atoms: Map<string, CharTest>
+  /** See `representatives`, which fills it. */
+  representatives?: string[]
 }
 
 const LINE_END = /[\n\r\u2028\u2029]/
@@ -58,7 +60,10 @@ function unsupported(source: string, what: string): Error {
   return new Error(`[Pyreon] countRegexSteps does not model ${what} (in /${source}/).`)
 }
 
-/** Whether one character matches the atom `text`, asked of the engine once per character. */
+/** Verdicts one atom keeps. An input under test has a few distinct characters; past the bound the cache starts over. */
+const VERDICTS_MAX = 1024
+
+/** Whether one character matches the atom `text`, asked of the engine and remembered for the characters in use. */
 function charTest(text: string, flags: string): CharTest {
   const single = new RegExp(`^(?:${text})$`, flags)
   const verdicts = new Map<string, boolean>()
@@ -68,6 +73,7 @@ function charTest(text: string, flags: string): CharTest {
 
     if (verdict === undefined) {
       verdict = nativeExec.call(single, char) !== null
+      if (verdicts.size >= VERDICTS_MAX) verdicts.clear()
       verdicts.set(char, verdict)
     }
 
@@ -446,6 +452,10 @@ function signature(re: RegExp, char: string): string {
  * atoms of a pattern can overlap is represented.
  */
 function representatives(re: RegExp): string[] {
+  const entry = compiled(re)
+
+  if (entry.representatives !== undefined) return entry.representatives
+
   const seen = new Map<string, string>()
   const last = re.unicode ? 0x1ffff : 0xff
 
@@ -458,7 +468,9 @@ function representatives(re: RegExp): string[] {
     if (bits.includes('1') && !seen.has(bits)) seen.set(bits, char)
   }
 
-  return [...seen.values()]
+  entry.representatives = [...seen.values()]
+
+  return entry.representatives
 }
 
 export interface PumpOptions {

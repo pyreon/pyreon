@@ -19,7 +19,8 @@ const SAMPLES: Record<Exclude<keyof typeof sanitizers, 'longestBacktickRun'>, st
   escapeXml: ['a & <b> "c"'],
 }
 
-describe('the sanitizers take linear time', () => {
+// Counting the steps of a value with many patterns takes about a second of CPU time.
+describe('the sanitizers take linear time', { timeout: 60_000 }, () => {
   it('covers every sanitizer', () => {
     // `longestBacktickRun` is a single character loop without a pattern.
     expect([...Object.keys(SAMPLES), 'longestBacktickRun'].sort()).toEqual(Object.keys(sanitizers).sort())
