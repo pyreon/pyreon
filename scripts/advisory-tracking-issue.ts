@@ -18,15 +18,21 @@
 // script with that file:
 //
 //   - set non-empty, no open issue  → create it;
-//   - set non-empty, issue open     → rewrite the body when its content
-//     changed; comment ONLY when the set of advisories changed (one comment
-//     per change, never one per push);
+//   - set non-empty, issue open     → comment ONLY when the set of advisories
+//     changed (one comment per change, never one per push), then rewrite the
+//     body when its content changed. In that order: the body holds the set, so
+//     a comment that failed after the body was written would never be retried;
 //   - set empty, issue open         → comment and close;
 //   - set empty, no issue           → nothing.
 //
 // The issue is found by exact title among OPEN issues authored by
 // `github-actions[bot]` (the REST list, not search: search lags creation and
 // could open a duplicate). The set lives in a hidden marker in the body.
+//
+// Every value in the body and the comments is checked against the characters
+// its kind can have, and the advisory link is built from the checked GHSA id:
+// the audit data comes from the registry, and a crafted URL could otherwise put
+// live Markdown, an @mention included, under this repository's name.
 // A missing or unreadable advisories file throws: an audit that did not run
 // must never close the issue.
 //
@@ -130,9 +136,33 @@ export function fixedVersionFrom(
   return fixes[0] ?? null
 }
 
-/** Identity of a set: package + GHSA, sorted, so order and details never count as a change. */
-export function setKey(list: Array<{ pkg: string; ghsa: string }>): string {
-  return [...new Set(list.map((a) => `${a.pkg}#${a.ghsa}`))].sort().join(',')
+const GHSA_ID = /^GHSA(?:-[0-9a-z]{4}){3}$/
+
+/** A package name (old names may hold capitals) or a `bun.lock` install path. */
+const NAME_OR_PATH = /^[\w@.~/-]+$/
+
+const VERSION = /^\d+\.\d+\.\d+[\w.+-]*$/
+
+const SEVERITIES = new Set(['low', 'moderate', 'high', 'critical'])
+
+/** `text` as a code span if it is what it claims to be, else a fixed placeholder. */
+const code = (text: string, shape: RegExp): string => (shape.test(text) ? `\`${text}\`` : '(unreadable)')
+
+/** The GHSA id if it is one, else the registry's numeric advisory id. */
+const advisoryId = (a: { ghsa: string; id: number }): string => (GHSA_ID.test(a.ghsa) ? a.ghsa : `id-${Math.trunc(a.id)}`)
+
+const advisoryCell = (a: { ghsa: string; id: number }): string => {
+  const id = advisoryId(a)
+  return id === a.ghsa ? `[${id}](https://github.com/advisories/${id})` : `no valid GHSA id (${id})`
+}
+
+/** One member of a set, as `setKey` writes it. */
+const SET_MEMBER = /^[\w@.~/-]+#[\w-]+$/
+
+/** Identity of a set: package + advisory, sorted, so order and details never count as a change. */
+export function setKey(list: Array<{ pkg: string; ghsa: string; id: number }>): string {
+  const keys = list.map((a) => `${NAME_OR_PATH.test(a.pkg) ? a.pkg : 'unreadable'}#${advisoryId(a)}`)
+  return [...new Set(keys)].sort().join(',')
 }
 
 const MARKER = /<!-- advisory-set: ([^>]*) -->/
@@ -149,9 +179,10 @@ const fixedCell = (f: string | null | undefined): string =>
 
 export function renderBody(list: TrackedAdvisory[], ctx: RunContext): string {
   const rows = list.map((a) => {
-    const versions = [...new Set(a.installed.map((i) => i.version))].join(', ') || '?'
-    const paths = a.installed.map((i) => `\`${i.path}\``).join('<br>') || '?'
-    return `| \`${a.pkg}\` | ${versions} | ${paths} | [${a.ghsa}](${a.url}) | ${a.severity} | ${fixedCell(a.fixedVersion)} |`
+    const versions = [...new Set(a.installed.map((i) => (VERSION.test(i.version) ? i.version : '(unreadable)')))].join(', ') || '?'
+    const paths = a.installed.map((i) => code(i.path, NAME_OR_PATH)).join('<br>') || '?'
+    const severity = SEVERITIES.has(a.severity) ? a.severity : 'unknown'
+    return `| ${code(a.pkg, NAME_OR_PATH)} | ${versions} | ${paths} | ${advisoryCell(a)} | ${severity} | ${fixedCell(a.fixedVersion)} |`
   })
 
   return [
@@ -169,6 +200,11 @@ export function renderBody(list: TrackedAdvisory[], ctx: RunContext): string {
     'version. Only when NO fixed release exists may `scripts/advisory-acceptances.json` record it, with a',
     'reason and an expiry at most 30 days out. Never bypass the release step. See "Release and workflow',
     'scripts" in `.agents/rules/workflow.md`.',
+    '',
+    'After the fix has merged, run the `Release` workflow on `main` by hand (Actions, Release, Run',
+    'workflow). It starts by itself only when a changeset changes, and a lockfile-only fix has none, so',
+    'until then the Version PR stays on the old lockfile. Re-running its red `Release Build` does not',
+    'help: that tests the old merge commit again.',
     '',
     'Managed by `dependency-audit.yml` (`scripts/advisory-tracking-issue.ts`): the body follows every run',
     'on `main`, a comment is added only when the set changes, and the issue closes itself when the set is',
@@ -194,8 +230,7 @@ export function planActions(existing: ExistingIssue | null, list: TrackedAdvisor
   const body = renderBody(list, ctx)
   if (!existing) return [{ kind: 'create', title: TRACKING_TITLE, body }]
   const actions: Action[] = []
-  if (!sameContent(existing.body, body)) actions.push({ kind: 'edit', number: existing.number, body })
-  const before = (markerOf(existing.body) ?? '').split(',').filter(Boolean)
+  const before = (markerOf(existing.body) ?? '').split(',').filter((k) => SET_MEMBER.test(k))
   const now = setKey(list).split(',')
   const added = now.filter((k) => !before.includes(k))
   const removed = before.filter((k) => !now.includes(k))
@@ -206,6 +241,8 @@ export function planActions(existing: ExistingIssue | null, list: TrackedAdvisor
     if (removed.length) parts.push(`Cleared: ${fmt(removed)}.`)
     actions.push({ kind: 'comment', number: existing.number, body: parts.join(' ') })
   }
+  // Last: the body's marker records that the change was reported.
+  if (!sameContent(existing.body, body)) actions.push({ kind: 'edit', number: existing.number, body })
 
   return actions
 }

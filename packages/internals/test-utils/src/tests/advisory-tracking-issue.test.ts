@@ -120,6 +120,39 @@ describe('renderBody', () => {
     expect(renderBody([parse5({ fixedVersion: undefined })], ctx)).toContain('unknown (registry unreachable)')
   })
 
+  it('tells the maintainer to dispatch the Release workflow once the fix is on main', () => {
+    expect(body).toContain('run the `Release` workflow on `main` by hand')
+    expect(body).toContain('that tests the old merge commit again')
+  })
+
+  // The audit data comes from the registry. A crafted URL once put a live
+  // @mention into the body.
+  it('puts no registry text into the body unless it is what it claims to be', () => {
+    const evil = 'x) @someone [y](https://evil.example/'
+    const crafted = parse5({
+      pkg: `p\`${evil}`,
+      severity: evil,
+      url: `https://evil.example/GHSA-${evil}`,
+      ghsa: `GHSA-${evil}`,
+      title: evil,
+      installed: [{ version: `1.0.0\`${evil}`, path: `a|b\`${evil}` }],
+    })
+    const rendered = renderBody([crafted], ctx)
+    expect(rendered).not.toContain('@someone')
+    expect(rendered).not.toContain('evil.example')
+    expect(rendered).toContain('| (unreadable) | (unreadable) | (unreadable) | no valid GHSA id (id-1253787) | unknown |')
+    expect(markerOf(rendered)).toBe('unreadable#id-1253787')
+
+    const [comment] = planActions({ number: 1, body: renderBody([parse5()], ctx) }, [crafted], ctx2)
+    expect((comment as { body: string }).body).not.toContain('@someone')
+  })
+
+  it('links the advisory from its validated id, not from the reported URL', () => {
+    expect(renderBody([parse5({ url: 'https://evil.example/GHSA-wp8c-jm64-5g84' })], ctx)).toContain(
+      '[GHSA-wp8c-jm64-5g84](https://github.com/advisories/GHSA-wp8c-jm64-5g84)',
+    )
+  })
+
   it('carries the set as a hidden marker', () => {
     expect(markerOf(body)).toBe('parse5#GHSA-wp8c-jm64-5g84,picomatch#GHSA-fc5q-39xc-vjpf')
   })
@@ -149,15 +182,17 @@ describe('planActions', () => {
     expect(actions.map((a) => a.kind)).toEqual(['edit'])
   })
 
-  it('rewrites the body and comments once when the set changes', () => {
+  // The body's marker records that a change was reported. Written first, a
+  // comment that then failed would never be posted.
+  it('comments before it rewrites the body when the set changes', () => {
     const actions = planActions(issue([parse5()]), [parse5(), picomatch()], ctx2)
-    expect(actions.map((a) => a.kind)).toEqual(['edit', 'comment'])
-    const comment = actions[1] as { body: string }
+    expect(actions.map((a) => a.kind)).toEqual(['comment', 'edit'])
+    const comment = actions[0] as { body: string }
     expect(comment.body).toContain('New: `picomatch GHSA-fc5q-39xc-vjpf`')
     expect(comment.body).not.toContain('Cleared')
 
     const shrink = planActions(issue([parse5(), picomatch()]), [picomatch()], ctx2)
-    expect((shrink[1] as { body: string }).body).toContain('Cleared: `parse5 GHSA-wp8c-jm64-5g84`')
+    expect((shrink[0] as { body: string }).body).toContain('Cleared: `parse5 GHSA-wp8c-jm64-5g84`')
   })
 
   it('comments and closes when the set is empty', () => {

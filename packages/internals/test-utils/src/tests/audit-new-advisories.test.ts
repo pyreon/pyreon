@@ -5,18 +5,23 @@
 // — PRs that touch nothing but docs included. In 2026-10/11 that froze merges
 // for four days. The gate now blocks only what a PR introduces.
 
-import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
   ACCEPTANCES_FILE,
   type Acceptance,
   type Advisory,
   acceptanceProblems,
+  annotation,
   applyAcceptances,
   atLeast,
+  AuditDidNotRun,
+  auditDir,
   auditMode,
+  type AuditRun,
   diffAdvisories,
   parseAudit,
   readAuditOutput,
@@ -49,40 +54,143 @@ describe('parseAudit', () => {
     ])
   })
 
-  it('treats empty output as no advisories', () => {
-    expect(parseAudit('')).toEqual([])
+  it('reads an empty object, and an empty list, as no advisories', () => {
     expect(parseAudit('{}')).toEqual([])
+    expect(parseAudit('{"parse5":[]}')).toEqual([])
   })
 
-  it('throws on non-JSON so a failed audit cannot read as clean', () => {
+  it('throws when the top level is not an object, or a package has no list', () => {
+    for (const json of ['[]', 'null', '"x"', '1', '{"parse5":{"items":[]}}', '{"parse5":["x"]}'])
+      {expect(() => parseAudit(json), json).toThrow()}
+  })
+
+  it('throws on empty or non-JSON output', () => {
+    expect(() => parseAudit('')).toThrow()
     expect(() => parseAudit('error: registry unreachable')).toThrow()
   })
 })
 
-// bun 1.4: a clean tree prints `{}`; a failed audit (registry unreachable,
-// missing or malformed lockfile) prints NOTHING and exits 1. Empty output once
-// read as clean, so the release's strict step passed a parse5 lockfile with
-// the registry unreachable.
-describe('readAuditOutput', () => {
-  it('reads a clean audit (`{}`) as no advisories', () => {
-    expect(readAuditOutput('{}\n', '', 0, 'here')).toEqual([])
+// bun exits 1 both for a finding and for a failure, and prints whatever JSON
+// the registry sent. Each row is what bun 1.4 printed for that registry answer.
+// The first five read as clean (exit 0, tracking issue closed) until 2026-12-22.
+const REGISTRY = 'http://127.0.0.1:9'
+const INVALID = `error: invalid audit response from ${REGISTRY}: not a list of advisories\n`
+const POST = `error: POST ${REGISTRY}/-/npm/v1/security/advisories/bulk -`
+const hit = { id: 1, severity: 'high', title: 't', url: 'u', vulnerable_versions: '<8.1.1' }
+
+describe('readAuditOutput — the audit ran', () => {
+  const read = (run: Partial<AuditRun>) => readAuditOutput({ stdout: '', stderr: '', status: 0, ...run }, 'here')
+
+  it('reads a clean audit (`{}`, exit 0) as no advisories', () => {
+    expect(read({ stdout: '{}\n' })).toEqual([])
   })
 
-  it('reads advisories from the JSON whatever the exit code', () => {
-    const json = JSON.stringify({ parse5: [{ id: 1, severity: 'high', url: 'u', vulnerable_versions: '<8.1.1' }] })
-    expect(readAuditOutput(json, '', 1, 'here').map((a) => a.pkg)).toEqual(['parse5'])
+  it('reads advisories whatever the exit code', () => {
+    const stdout = JSON.stringify({ parse5: [hit] })
+    expect(read({ stdout, status: 1 }).map((a) => a.pkg)).toEqual(['parse5'])
+    expect(read({ stdout, status: 0 }).map((a) => a.pkg)).toEqual(['parse5'])
+  })
+})
+
+describe('readAuditOutput — the audit did not run', () => {
+  const failure = (run: Partial<AuditRun>): AuditDidNotRun => {
+    try {
+      readAuditOutput({ stdout: '', stderr: '', status: 1, ...run }, 'here')
+    } catch (err) {
+      expect(err).toBeInstanceOf(AuditDidNotRun)
+      return err as AuditDidNotRun
+    }
+    throw new Error('read as a verdict')
+  }
+
+  it.each([
+    ['an error object', '{"error":"service degraded"}'],
+    ['an empty list', '[]'],
+    ['advisories nested under a key', JSON.stringify({ advisories: { 1: { ...hit, severity: 'critical' } } })],
+    ['a package whose value holds the list', JSON.stringify({ parse5: { items: [hit] } })],
+    ['an empty object with a failed exit', '{}'],
+    ['null', 'null'],
+    ['a list of something else', '{"parse5":["x"]}'],
+    ['an entry without a severity', '{"parse5":[{"id":1}]}'],
+    ['a good entry next to a value that is no list', JSON.stringify({ parse5: [hit], error: 'degraded' })],
+  ])('valid JSON, wrong shape: %s', (_, stdout) => {
+    expect(failure({ stdout, stderr: INVALID }).outage).toBe(true)
+    // The shape alone decides, also when bun says nothing about it.
+    failure({ stdout })
   })
 
-  it('throws on empty output, so an audit that did not run cannot read as clean', () => {
-    const err = 'error: POST http://127.0.0.1:9/-/npm/v1/security/advisories/bulk - ConnectionRefused'
-    expect(() => readAuditOutput('', err, 1, 'here')).toThrow(/printed nothing[\s\S]*ConnectionRefused/)
-    expect(() => readAuditOutput('  \n', 'error: missing lockfile, nothing to audit', 1, 'here')).toThrow(
-      /printed nothing/,
-    )
+  it.each([
+    ['refused', `${POST} ConnectionRefused\n`],
+    ['a 503', `${POST} 503\n`],
+    ['a 429', `${POST} 429\n`],
+    ['a body that is not JSON', `error: ${REGISTRY} returned a non-JSON audit response\n`],
+  ])('no output, the service is at fault: %s', (_, stderr) => {
+    const err = failure({ stderr })
+    expect(err.message).toContain('printed nothing')
+    expect(err.message).toContain(stderr.trim())
+    expect(err.outage).toBe(true)
   })
 
-  it('throws on output that is not JSON', () => {
-    expect(() => readAuditOutput('error: ParserError', '', 1, 'here')).toThrow(/produced no JSON/)
+  it.each([
+    ['no lockfile', "error: missing lockfile, nothing to audit\nnote: run 'bun install' first\n"],
+    ['a broken lockfile', 'error: failed to parse lockfile: ParserError\n'],
+    ['a refused credential', `${POST} 401\n`],
+    ['no reason given', ''],
+  ])('no output, re-running does not help: %s', (_, stderr) => {
+    expect(failure({ stderr }).outage).toBe(false)
+  })
+
+  it('a silent registry is an outage; a kill or an unreadable output is not', () => {
+    expect(failure({ status: null, errorCode: 'ETIMEDOUT' })).toMatchObject({
+      outage: true,
+      message: expect.stringContaining('gave no answer within 60 s'),
+    })
+    expect(failure({ status: null }).outage).toBe(false)
+    // Truncated output may still parse, or name only some of the advisories.
+    const stdout = JSON.stringify({ parse5: [hit] })
+    expect(failure({ status: null, errorCode: 'ENOBUFS', stdout }).message).toContain('ENOBUFS')
+  })
+})
+
+describe('auditDir', () => {
+  const outage: AuditRun = { stdout: '', stderr: `${POST} 503\n`, status: 1 }
+  const clean: AuditRun = { stdout: '{}', stderr: '', status: 0 }
+
+  const drive = (...runs: AuditRun[]) => {
+    const waits: number[] = []
+    let calls = 0
+    const go = () =>
+      auditDir(
+        'here',
+        () => runs[calls++]!,
+        (ms) => waits.push(ms),
+      )
+
+    return { go, waits, calls: () => calls }
+  }
+
+  it('retries an outage once, then reads the second answer', () => {
+    const d = drive(outage, clean)
+    expect(d.go()).toEqual([])
+    expect(d.waits).toEqual([5000])
+  })
+
+  it('gives up after the second outage', () => {
+    const d = drive(outage, outage, clean)
+    expect(d.go).toThrow(AuditDidNotRun)
+    expect(d.calls()).toBe(2)
+  })
+
+  it('does not retry a failure a re-run cannot clear', () => {
+    const d = drive({ stdout: '', stderr: 'error: failed to parse lockfile: ParserError', status: 1 }, clean)
+    expect(d.go).toThrow(AuditDidNotRun)
+    expect(d.calls()).toBe(1)
+  })
+})
+
+describe('annotation', () => {
+  it('keeps registry text on one line, so it cannot start a workflow command', () => {
+    expect(annotation('error', 'a 100%\r\n::stop-commands::x')).toBe('::error::a 100%25%0D%0A::stop-commands::x')
   })
 })
 
@@ -247,6 +355,100 @@ const workflow = (name: string): YamlMap => {
 
 const stepsOf = (job: YamlValue | undefined): YamlMap[] =>
   isMap(job) && Array.isArray(job.steps) ? job.steps.filter(isMap) : []
+
+// The whole path: the real `bun audit` against a local registry, then the gate.
+describe('the gate against a registry that answers wrongly', () => {
+  const ANSWERS: Record<string, [status: number, body: string]> = {
+    clean: [200, '{}'],
+    hit: [200, JSON.stringify({ parse5: [{ ...hit, url: 'https://github.com/advisories/GHSA-wp8c-jm64-5g84' }] })],
+    error: [200, '{"error":"service degraded"}'],
+    list: [200, '[]'],
+    nested: [200, JSON.stringify({ advisories: { 1: { ...hit, severity: 'critical' } } })],
+    items: [200, JSON.stringify({ parse5: { items: [{ ...hit, severity: 'critical' }] } })],
+    down: [503, '{}'],
+  }
+
+  const SERVER = `
+    const answers = JSON.parse(process.argv[1])
+    const server = require('node:http').createServer((req, res) => {
+      const [status, body] = answers[req.url.split('/')[1]]
+      req.resume().on('end', () => res.writeHead(status, { 'content-type': 'application/json' }).end(body))
+    })
+    server.listen(0, '127.0.0.1', () => console.log(server.address().port))`
+
+  interface Verdict {
+    code: number | null
+    out: string
+    wroteSet: boolean
+  }
+
+  let dir = ''
+  let server: ChildProcess | undefined
+  const verdicts: Record<string, Verdict> = {}
+
+  const gate = (port: string, answer: string): Promise<void> =>
+    new Promise((done) => {
+      const set = join(dir, `${answer}.json`)
+      const env: NodeJS.ProcessEnv = { ...process.env, BUN_CONFIG_REGISTRY: `http://127.0.0.1:${port}/${answer}/` }
+      delete env.GITHUB_STEP_SUMMARY
+      const child = spawn('bun', [SCRIPT, '--level', 'high', '--json-out', set], { cwd: dir, env })
+      let out = ''
+      child.stdout.on('data', (d) => (out += d))
+      child.stderr.on('data', (d) => (out += d))
+      child.on('close', (code) => {
+        let wroteSet = true
+        try {
+          readFileSync(set)
+        } catch {
+          wroteSet = false
+        }
+        verdicts[answer] = { code, out, wroteSet }
+        done()
+      })
+    })
+
+  beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'pyreon-audit-gate-'))
+    writeFileSync(join(dir, 'package.json'), '{"name":"a","private":true,"dependencies":{"parse5":"7.3.0"}}\n')
+    writeFileSync(
+      join(dir, 'bun.lock'),
+      JSON.stringify({
+        lockfileVersion: 1,
+        workspaces: { '': { name: 'a', dependencies: { parse5: '7.3.0' } } },
+        packages: { parse5: ['parse5@7.3.0', '', {}, 'sha512-AAAA'] },
+      }),
+    )
+    const child = spawn('node', ['-e', SERVER, JSON.stringify(ANSWERS)])
+    server = child
+    const port = await new Promise<string>((ready) => child.stdout.once('data', (d) => ready(String(d).trim())))
+    // Together: an outage row waits for its retry, so in turn they take 25 s.
+    await Promise.all(Object.keys(ANSWERS).map((answer) => gate(port, answer)))
+  }, 90_000)
+
+  afterAll(() => {
+    server?.kill()
+    if (dir) rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('passes a clean answer and hands on the empty set', () => {
+    expect(verdicts.clean).toMatchObject({ code: 0, wroteSet: true })
+  })
+
+  it('fails on an advisory and hands on the set', () => {
+    expect(verdicts.hit).toMatchObject({ code: 1, wroteSet: true })
+    expect(verdicts.hit?.out).toContain('::error::high parse5')
+    expect(verdicts.hit?.out).not.toContain('outage')
+  })
+
+  it.each(['error', 'list', 'nested', 'items', 'down'])(
+    'fails on `%s`, calls it an outage, and hands on no set, so the tracking issue is left alone',
+    (answer) => {
+      expect(verdicts[answer]).toMatchObject({ code: 1, wroteSet: false })
+      expect(verdicts[answer]?.out).toMatch(/^::error::The npm advisory service is not answering properly \(an outage/m)
+      expect(verdicts[answer]?.out).toContain('Re-run this job later')
+    },
+  )
+})
 
 describe('the CLI mode switch the Release Build step reads', () => {
   const mode = (...args: string[]) =>
