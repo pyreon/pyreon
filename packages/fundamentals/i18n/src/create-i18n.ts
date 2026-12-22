@@ -329,7 +329,7 @@ function sourceLocale(source: I18nLocaleSource): Signal<string> {
   const write = (tag: string): void => {
     if (source.switchTo === undefined) {
       throw new Error(
-        `[Pyreon] i18n: this instance follows a read-only locale source, so i18n.locale.set(${JSON.stringify(tag)}) cannot switch it. Switch the locale through the source's owner, or give the source a switchTo.`,
+        `[Pyreon] i18n.locale.set(${JSON.stringify(tag)}): the locale source is read-only. Switch it through its owner, or give it a switchTo.`,
       )
     }
     void source.switchTo(tag)
@@ -882,7 +882,7 @@ export function createI18n(options: I18nOptions): I18nInstance {
     const targetLocale = loc ?? locale.peek()
     if (!LOADER_SAFE_LOCALE.test(targetLocale)) {
       throw new Error(
-        `[Pyreon] i18n: refusing to load namespace "${namespace}" for locale ${JSON.stringify(targetLocale)}: a locale given to the loader may contain only letters, digits, "-" and "_" (it usually becomes part of a file path or URL). Validate a locale taken from a URL, cookie or header against your supported locales before setting it (matchLocale(requested, supported, fallback)).`,
+        `[Pyreon] i18n: refusing to load namespace "${namespace}" for locale ${JSON.stringify(targetLocale)} (only letters, digits, - and _). Validate untrusted locales with matchLocale() first.`,
       )
     }
     const cacheKey = `${targetLocale}:${namespace}`
