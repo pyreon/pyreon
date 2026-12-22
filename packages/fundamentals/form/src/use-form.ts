@@ -1498,13 +1498,13 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
   // How a register() call binds: sensitive, echoed, and its cache key.
   const bindingOf = (
     field: string,
-    opts: { type?: string | undefined; sensitive?: true; echo?: boolean | undefined } | undefined,
+    registerOpts: { type?: string | undefined; sensitive?: true; echo?: boolean | undefined } | undefined,
   ): { sensitive: boolean; echo: boolean; cacheKey: string } => {
-    const type = opts?.type ?? 'text'
+    const type = registerOpts?.type ?? 'text'
     // A password is always sensitive; `sensitive: true` marks any other secret.
-    const sensitive = type === 'password' || opts?.sensitive === true
+    const sensitive = type === 'password' || registerOpts?.sensitive === true
     // Echo: text-like, non-sensitive fields only — a secret is never echoed.
-    const echo = !sensitive && opts?.echo === true && type !== 'checkbox' && type !== 'file'
+    const echo = !sensitive && registerOpts?.echo === true && type !== 'checkbox' && type !== 'file'
     const suffix = sensitive ? ':s' : echo ? ':e' : ''
 
     return { sensitive, echo, cacheKey: `${field}:${type}${suffix}` }
