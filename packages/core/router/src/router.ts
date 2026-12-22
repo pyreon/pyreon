@@ -1755,9 +1755,11 @@ export function createRouter<TNames extends string = string>(
     to: ResolvedRoute,
     gen: number,
     ac: AbortController,
-    loaderSignal: AbortSignal,
+    revalidate: boolean,
   ): Promise<GuardOutcome> {
-    const loaderCtx = loaderContext(to, loaderSignal)
+    // A run that `revalidate()` started may be shared with a navigation, so a
+    // newer `revalidate()` (which aborts `ac`) must not abort the loader.
+    const loaderCtx = loaderContext(to, revalidate ? new AbortController().signal : ac.signal)
     const results = await Promise.allSettled(
       records.map((r) => callStep(() => executeLoader(r, loaderCtx, to), process.env.NODE_ENV !== 'production' && `loader (${r.path})`)),
     )
@@ -1914,9 +1916,7 @@ export function createRouter<TNames extends string = string>(
       if (outcome.action !== 'continue') return outcome
     }
     if (blocking.length > 0) {
-      // A run that `revalidate()` started may be shared with a navigation, so a
-      // newer `revalidate()` (which aborts `ac`) must not abort the loader.
-      const outcome = await runBlockingLoaders(blocking, to, gen, ac, revalidate ? new AbortController().signal : ac.signal)
+      const outcome = await runBlockingLoaders(blocking, to, gen, ac, revalidate)
       if (outcome.action !== 'continue') return outcome
     }
     if (swr.length > 0) revalidateSwrLoaders(swr, to, ac)
