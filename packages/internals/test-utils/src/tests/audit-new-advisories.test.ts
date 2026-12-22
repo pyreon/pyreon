@@ -6,7 +6,7 @@
 // for four days. The gate now blocks only what a PR introduces.
 
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -90,6 +90,10 @@ describe('readAuditOutput — the audit ran', () => {
     expect(read({ stdout, status: 1 }).map((a) => a.pkg)).toEqual(['parse5'])
     expect(read({ stdout, status: 0 }).map((a) => a.pkg)).toEqual(['parse5'])
   })
+
+  it('a warning about something else changes nothing', () => {
+    expect(read({ stdout: '{}\n', stderr: 'warn: something else\n' })).toEqual([])
+  })
 })
 
 describe('readAuditOutput — the audit did not run', () => {
@@ -123,6 +127,8 @@ describe('readAuditOutput — the audit did not run', () => {
     ['refused', `${POST} ConnectionRefused\n`],
     ['a 503', `${POST} 503\n`],
     ['a 429', `${POST} 429\n`],
+    ['a 408', `${POST} 408\n`],
+    ['an empty body, or a 204', `error: empty audit response from ${REGISTRY}\n`],
     ['a body that is not JSON', `error: ${REGISTRY} returned a non-JSON audit response\n`],
   ])('no output, the service is at fault: %s', (_, stderr) => {
     const err = failure({ stderr })
@@ -138,6 +144,23 @@ describe('readAuditOutput — the audit did not run', () => {
     ['no reason given', ''],
   ])('no output, re-running does not help: %s', (_, stderr) => {
     expect(failure({ stderr }).outage).toBe(false)
+  })
+
+  // The second value: can the same commit pass later?
+  it.each([
+    ['500', true],
+    ['408', true],
+    ['429', true],
+    ['ConnectionRefused', true],
+    ['non-JSON response', true],
+    ['not a list of advisories', true],
+    ['empty response', true],
+    ['401', false],
+    ['404', false],
+  ])('bun left out a scoped registry (%s) and exited 0', (reason, outage) => {
+    const stderr = `warn: ${REGISTRY} did not answer the audit request (${reason}); skipped @priv/x\n`
+    expect(failure({ stdout: '{}\n', stderr, status: 0 }).outage).toBe(outage)
+    expect(failure({ stdout: JSON.stringify({ parse5: [hit] }), stderr }).message).toContain('@priv/x')
   })
 
   it('a silent registry is an outage; a kill or an unreadable output is not', () => {
@@ -365,6 +388,7 @@ describe('the gate against a registry that answers wrongly', () => {
     list: [200, '[]'],
     nested: [200, JSON.stringify({ advisories: { 1: { ...hit, severity: 'critical' } } })],
     items: [200, JSON.stringify({ parse5: { items: [{ ...hit, severity: 'critical' }] } })],
+    empty: [200, ''],
     down: [503, '{}'],
   }
 
@@ -386,12 +410,45 @@ describe('the gate against a registry that answers wrongly', () => {
   let server: ChildProcess | undefined
   const verdicts: Record<string, Verdict> = {}
 
-  const gate = (port: string, answer: string): Promise<void> =>
+  /** A directory with a lockfile of `packages`, and an optional `bunfig.toml`. */
+  const project = (name: string, packages: string[], bunfig?: string): string => {
+    const at = join(dir, name)
+    mkdirSync(at)
+    const dependencies = Object.fromEntries(packages.map((p) => [p, '7.3.0']))
+    writeFileSync(join(at, 'package.json'), JSON.stringify({ name: 'a', private: true, dependencies }))
+    writeFileSync(
+      join(at, 'bun.lock'),
+      JSON.stringify({
+        lockfileVersion: 1,
+        workspaces: { '': { name: 'a', dependencies } },
+        packages: Object.fromEntries(packages.map((p) => [p, [`${p}@7.3.0`, '', {}, 'sha512-AAAA']])),
+      }),
+    )
+    if (bunfig !== undefined) writeFileSync(join(at, 'bunfig.toml'), bunfig)
+
+    return at
+  }
+
+  /** Commit the lockfile, so `--base HEAD` reads it. */
+  const commit = (at: string): string => {
+    const git = (...args: string[]) => {
+      const r = spawnSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', ...args], { cwd: at })
+      if (r.status !== 0) throw new Error(`git ${args[0]}: ${r.stderr}`)
+    }
+    git('init', '-q')
+    git('add', 'bun.lock')
+    git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'base')
+
+    return at
+  }
+
+  const gate = (port: string, answer: string, name = answer, cwd = join(dir, 'plain'), base?: string): Promise<void> =>
     new Promise((done) => {
-      const set = join(dir, `${answer}.json`)
+      const set = join(dir, `${name}.json`)
       const env: NodeJS.ProcessEnv = { ...process.env, BUN_CONFIG_REGISTRY: `http://127.0.0.1:${port}/${answer}/` }
       delete env.GITHUB_STEP_SUMMARY
-      const child = spawn('bun', [SCRIPT, '--level', 'high', '--json-out', set], { cwd: dir, env })
+      const mode = base === undefined ? ['--json-out', set] : ['--base', base]
+      const child = spawn('bun', [SCRIPT, '--level', 'high', ...mode], { cwd, env })
       let out = ''
       child.stdout.on('data', (d) => (out += d))
       child.stderr.on('data', (d) => (out += d))
@@ -402,27 +459,28 @@ describe('the gate against a registry that answers wrongly', () => {
         } catch {
           wroteSet = false
         }
-        verdicts[answer] = { code, out, wroteSet }
+        verdicts[name] = { code, out, wroteSet }
         done()
       })
     })
 
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), 'pyreon-audit-gate-'))
-    writeFileSync(join(dir, 'package.json'), '{"name":"a","private":true,"dependencies":{"parse5":"7.3.0"}}\n')
-    writeFileSync(
-      join(dir, 'bun.lock'),
-      JSON.stringify({
-        lockfileVersion: 1,
-        workspaces: { '': { name: 'a', dependencies: { parse5: '7.3.0' } } },
-        packages: { parse5: ['parse5@7.3.0', '', {}, 'sha512-AAAA'] },
-      }),
-    )
+    project('plain', ['parse5'])
     const child = spawn('node', ['-e', SERVER, JSON.stringify(ANSWERS)])
     server = child
     const port = await new Promise<string>((ready) => child.stdout.once('data', (d) => ready(String(d).trim())))
     // Together: an outage row waits for its retry, so in turn they take 25 s.
-    await Promise.all(Object.keys(ANSWERS).map((answer) => gate(port, answer)))
+    const same = commit(project('same', ['parse5']))
+    const changed = commit(project('changed', ['joi']))
+    writeFileSync(join(changed, 'bun.lock'), readFileSync(join(same, 'bun.lock')))
+    const scoped = project('scoped', ['parse5', '@priv/x'], `[install.scopes]\n"@priv" = "http://127.0.0.1:${port}/down/"\n`)
+    await Promise.all([
+      ...Object.keys(ANSWERS).map((answer) => gate(port, answer)),
+      gate(port, 'down', 'same', same, 'HEAD'),
+      gate(port, 'down', 'changed', changed, 'HEAD'),
+      gate(port, 'clean', 'scoped', scoped),
+    ])
   }, 90_000)
 
   afterAll(() => {
@@ -440,7 +498,18 @@ describe('the gate against a registry that answers wrongly', () => {
     expect(verdicts.hit?.out).not.toContain('outage')
   })
 
-  it.each(['error', 'list', 'nested', 'items', 'down'])(
+  it('a pull request with the lockfile of its base passes while the service is down', () => {
+    expect(verdicts.same).toMatchObject({ code: 0 })
+    expect(verdicts.same?.out).toContain('introduces no advisory')
+    expect(verdicts.same?.out).not.toContain('advisory service')
+  })
+
+  it('a pull request that changes the lockfile fails while the service is down', () => {
+    expect(verdicts.changed).toMatchObject({ code: 1 })
+    expect(verdicts.changed?.out).toContain('an outage')
+  })
+
+  it.each(['error', 'list', 'nested', 'items', 'empty', 'down', 'scoped'])(
     'fails on `%s`, calls it an outage, and hands on no set, so the tracking issue is left alone',
     (answer) => {
       expect(verdicts[answer]).toMatchObject({ code: 1, wroteSet: false })

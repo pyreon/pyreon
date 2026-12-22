@@ -43,6 +43,10 @@
 // successful audit, for `scripts/advisory-tracking-issue.ts`, which keeps one
 // tracking issue in step with main's strict set from `dependency-audit.yml`.
 //
+// A pull request whose `bun.lock` is the base's own cannot introduce anything,
+// so it passes without asking the registry: otherwise an outage of the advisory
+// service would turn every open PR red (this check is required).
+//
 // `bun audit` reads only `bun.lock` (verified: a lockfile beside a stub
 // `package.json` yields the byte-identical advisory set to a full checkout), so
 // the base is audited from `git show <base>:bun.lock` in a scratch directory —
@@ -296,17 +300,26 @@ export class AuditDidNotRun extends Error {
 
 /**
  * How bun 1.4 reports a service that did not give a usable answer (each line
- * recorded against a local fake registry): a refused connection, a 5xx or 429,
- * a body that is not JSON, JSON of the wrong shape. A lockfile problem and a
- * 4xx are not outages: re-running does not clear them.
+ * recorded against a local fake registry): a refused connection, a 5xx, 408 or
+ * 429, an empty body, a body that is not JSON, JSON of the wrong shape. A
+ * lockfile problem and any other 4xx are not outages: re-running does not clear
+ * them.
  */
 const SERVICE_FAILURE =
-  /^error: (?:POST \S+ - (?:5\d\d|429|[A-Za-z]\w*)\s*$|\S+ returned a non-JSON audit response|invalid audit response)/m
+  /^error: (?:POST \S+ - (?:5\d\d|408|429|[A-Za-z]\w*)\s*$|\S+ returned a non-JSON audit response|(?:invalid|empty) audit response)|^warn: .* did not answer the audit request \((?:5\d\d|408|429|\D[^)]*)\)/m
+
+/**
+ * bun leaves out the packages of a SCOPED registry that fails (`bunfig.toml`
+ * `[install.scopes]`): it warns, prints the advisories of the others, or `{}`,
+ * and exits 0.
+ */
+const SKIPPED_REGISTRY = /^warn: .* did not answer the audit request/m
 
 /**
  * Read one `bun audit --json` result. One rule decides whether the audit RAN:
  *
  *   - the process ended by itself, inside the deadline;
+ *   - every registry answered (bun skips a scoped one that does not);
  *   - stdout is a JSON object whose every value is a list of advisories;
  *   - a non-zero exit comes with at least one advisory.
  *
@@ -331,6 +344,7 @@ export function readAuditOutput(run: AuditRun, where: string): Advisory[] {
   if (run.errorCode !== undefined) throw fail(`could not be run (${run.errorCode})`)
   if (run.status === null) throw fail('was killed')
   if (run.stdout.trim() === '') throw fail('printed nothing')
+  if (SKIPPED_REGISTRY.test(run.stderr)) throw fail('left out the packages of a registry that did not answer')
   let list: Advisory[]
   try {
     list = parseAudit(run.stdout)
@@ -382,11 +396,10 @@ export function auditDir(where: string, run: (cwd: string) => AuditRun = bunAudi
   }
 }
 
-function auditLockAt(ref: string): Advisory[] {
-  const lock = execFileSync('git', ['show', `${ref}:bun.lock`], {
-    encoding: 'utf8',
-    maxBuffer: 256 * 1024 * 1024,
-  })
+const lockAt = (ref: string): string =>
+  execFileSync('git', ['show', `${ref}:bun.lock`], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
+
+function auditLock(lock: string): Advisory[] {
   const dir = mkdtempSync(join(tmpdir(), 'pyreon-audit-base-'))
   try {
     writeFileSync(join(dir, 'bun.lock'), lock)
@@ -410,6 +423,20 @@ export function annotation(kind: 'error' | 'warning', text: string): string {
 function summary(md: string): void {
   const file = process.env.GITHUB_STEP_SUMMARY
   if (file) appendFileSync(file, `${md}\n`)
+}
+
+/** Every advisory blocks. Called only with a verdict: a missing `jsonOut` means the audit failed, never "clean". */
+function judgeStrict(blocking: Advisory[], level: Severity, jsonOut: string | undefined): number {
+  if (jsonOut) writeFileSync(jsonOut, `${JSON.stringify({ level, blocking }, null, 2)}\n`)
+  if (blocking.length === 0) {
+    console.log(`No ${level}+ advisories.`)
+
+    return 0
+  }
+  for (const a of blocking) console.log(annotation('error', line(a)))
+  summary(`## Dependency advisories (${level}+)\n\n${blocking.map((a) => `- ${line(a)}`).join('\n')}`)
+
+  return 1
 }
 
 function runGate(argv: string[]): number {
@@ -439,10 +466,20 @@ function runGate(argv: string[]): number {
     return 2
   }
 
+  const acceptances = loadAcceptances()
+  const baseLock = base ? lockAt(base) : null
+  if (baseLock === readFileSync('bun.lock', 'utf8')) {
+    const same = `\`bun.lock\` is the one on \`${base}\`: this change introduces no advisory, so none was looked up.`
+    console.log(same)
+    summary(`## Dependency advisories (${level}+)\n\n${same}`)
+
+    return 0
+  }
+
   const today = new Date().toISOString().slice(0, 10)
   const { blocking: head, accepted, lapsed } = applyAcceptances(
     atLeast(auditDir(process.cwd()), level),
-    loadAcceptances(),
+    acceptances,
     today,
   )
   for (const a of accepted) console.log(annotation('warning', `accepted, no fixed release yet: ${line(a)}`))
@@ -453,21 +490,9 @@ function runGate(argv: string[]): number {
         'Recorded in `scripts/advisory-acceptances.json`; each entry lapses when a fix ships or on its expiry date.',
     )}
 
-  if (!base) {
-    // Written only here, after `auditDir` returned a verdict: a missing file
-    // means the audit itself failed, never "clean".
-    if (jsonOut) writeFileSync(jsonOut, `${JSON.stringify({ level, blocking: head }, null, 2)}\n`)
-    if (head.length === 0) {
-      console.log(`No ${level}+ advisories.`)
-      return 0
-    }
-    for (const a of head) console.log(annotation('error', line(a)))
-    summary(`## Dependency advisories (${level}+)\n\n${head.map((a) => `- ${line(a)}`).join('\n')}`)
+  if (baseLock === null) return judgeStrict(head, level, jsonOut)
 
-    return 1
-  }
-
-  const { introduced, preexisting } = diffAdvisories(head, atLeast(auditLockAt(base), level))
+  const { introduced, preexisting } = diffAdvisories(head, atLeast(auditLock(baseLock), level))
 
   for (const a of preexisting) console.log(annotation('warning', `pre-existing on ${base}: ${line(a)}`))
   for (const a of introduced) console.log(annotation('error', `introduced by this change: ${line(a)}`))

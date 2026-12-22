@@ -8,6 +8,7 @@ import {
   type ExistingIssue,
   fixedVersionFrom,
   installedIn,
+  type ListedIssue,
   markerOf,
   planActions,
   registryUrl,
@@ -16,6 +17,7 @@ import {
   setKey,
   TRACKING_TITLE,
   type TrackedAdvisory,
+  trackingIssueAmong,
 } from '../../../../../scripts/advisory-tracking-issue'
 
 // The script passes Bun.semver; vitest runs under node. This covers the
@@ -106,6 +108,10 @@ describe('fixedVersionFrom', () => {
   it('does not count an older release below the range as a fix', () => {
     expect(fixedVersionFrom(['6.0.1', '7.3.0'], '>=7.0.0 <8.1.1', ['7.3.0'], semver)).toBeNull()
   })
+
+  it('is unknown when no locked copy matched: an old release must not pass for the fix', () => {
+    expect(fixedVersionFrom(['0.5.0', '7.3.0', '8.1.1'], '>=7.0.0 <8.1.1', [], semver)).toBeUndefined()
+  })
 })
 
 describe('renderBody', () => {
@@ -117,7 +123,7 @@ describe('renderBody', () => {
     )
     expect(body).toContain('| `picomatch` | 4.0.7 | `picomatch` | [GHSA-fc5q-39xc-vjpf]')
     expect(body).toContain('| no fixed release |')
-    expect(renderBody([parse5({ fixedVersion: undefined })], ctx)).toContain('unknown (registry unreachable)')
+    expect(renderBody([parse5({ fixedVersion: undefined })], ctx)).toContain('| unknown |')
   })
 
   it('tells the maintainer to dispatch the Release workflow once the fix is on main', () => {
@@ -204,6 +210,39 @@ describe('planActions', () => {
 
   it('does nothing when the set is empty and no issue is open', () => {
     expect(planActions(null, [], ctx)).toEqual([])
+  })
+})
+
+// The script rewrites and closes the issue it finds, so a wrong match would
+// overwrite somebody else's.
+describe('trackingIssueAmong', () => {
+  const listed = (number: number, over: Partial<ListedIssue> = {}): ListedIssue => ({
+    number,
+    title: TRACKING_TITLE,
+    body: 'b',
+    author: 'github-actions[bot]',
+    isPullRequest: false,
+    ...over,
+  })
+
+  it('finds the bot\'s issue with the exact title', () => {
+    expect(trackingIssueAmong([listed(7)])).toEqual({ number: 7, body: 'b' })
+    expect(trackingIssueAmong([listed(7, { body: null })])).toEqual({ number: 7, body: '' })
+  })
+
+  it.each<[string, Partial<ListedIssue>]>([
+    ['another issue of the bot', { title: '[main] CI is red' }],
+    ['a title that only contains it', { title: `Re: ${TRACKING_TITLE}` }],
+    ['the same title from somebody else', { author: 'somebody' }],
+    ['the same title from a deleted account', { author: null }],
+    ['a pull request with the title', { isPullRequest: true }],
+  ])('leaves alone: %s', (_, over) => {
+    expect(trackingIssueAmong([listed(3, over)])).toBeNull()
+    expect(trackingIssueAmong([listed(3, over), listed(7)])?.number).toBe(7)
+  })
+
+  it('takes the oldest of two, whatever the order of the list', () => {
+    expect(trackingIssueAmong([listed(9), listed(4)])?.number).toBe(4)
   })
 })
 

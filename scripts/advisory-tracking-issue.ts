@@ -57,8 +57,8 @@ export interface TrackedAdvisory extends Advisory {
   installed: Installed[]
   /**
    * The lowest published release outside the vulnerable range and newer than
-   * every vulnerable locked copy; `null` when none exists; `undefined` when the
-   * registry could not be read.
+   * every vulnerable locked copy; `null` when none exists; `undefined` when that
+   * is unknown: the registry could not be read, or no locked copy matched.
    */
   fixedVersion: string | null | undefined
 }
@@ -119,13 +119,17 @@ export function installedIn(
   return out.sort((a, b) => a.path.localeCompare(b.path))
 }
 
-/** The lowest stable published version that clears every vulnerable copy, or null. */
+/**
+ * The lowest stable published version that clears every vulnerable copy, or null.
+ * Unknown without a copy to compare with: any release below the range would do.
+ */
 export function fixedVersionFrom(
   published: string[],
   range: string,
   installed: string[],
   semver: SemverOps,
-): string | null {
+): string | null | undefined {
+  if (installed.length === 0) return undefined
   const fixes = published.filter(
     (v) =>
       /^\d+\.\d+\.\d+$/.test(v) &&
@@ -175,7 +179,7 @@ export function markerOf(body: string): string | null {
 const RUN_LINE = /^Last updated by .*$/m
 
 const fixedCell = (f: string | null | undefined): string =>
-  f === undefined ? 'unknown (registry unreachable)' : f === null ? 'no fixed release' : `yes, ${f}`
+  f === undefined ? 'unknown' : f === null ? 'no fixed release' : `yes, ${f}`
 
 export function renderBody(list: TrackedAdvisory[], ctx: RunContext): string {
   const rows = list.map((a) => {
@@ -289,6 +293,30 @@ function gh(args: string[], input?: string): string {
   return r.stdout
 }
 
+/** An open issue as the REST list gives it, reduced to what the choice needs. */
+export interface ListedIssue {
+  number: number
+  title: string
+  body: string | null
+  /** The login that opened it; null for a deleted account. */
+  author: string | null
+  /** The issues endpoint lists pull requests too. */
+  isPullRequest: boolean
+}
+
+/**
+ * The tracking issue among the open ones: the exact title, opened by the
+ * workflow's own bot, not a pull request; the oldest when there are two. This
+ * script rewrites and closes what it returns, so anything else must not match.
+ */
+export function trackingIssueAmong(issues: ListedIssue[]): ExistingIssue | null {
+  const [first] = issues
+    .filter((i) => i.title === TRACKING_TITLE && i.author === 'github-actions[bot]' && !i.isPullRequest)
+    .sort((a, b) => a.number - b.number)
+
+  return first ? { number: first.number, body: first.body ?? '' } : null
+}
+
 function findOpenIssue(repo: string): ExistingIssue | null {
   // `--paginate --jq` prints one JSON object per line across every page.
   const out = gh([
@@ -296,17 +324,11 @@ function findOpenIssue(repo: string): ExistingIssue | null {
     '--paginate',
     `repos/${repo}/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100`,
     '--jq',
-    '.[] | select(.pull_request == null) | {number, title, body}',
+    '.[] | {number, title, body, author: .user.login, isPullRequest: (.pull_request != null)}',
   ])
-  const found = out
-    .split('\n')
-    .filter((l) => l.trim() !== '')
-    .map((l) => JSON.parse(l) as { number: number; title: string; body: string | null })
-    .filter((i) => i.title === TRACKING_TITLE)
-    .sort((a, b) => a.number - b.number)
-  const first = found[0]
+  const lines = out.split('\n').filter((l) => l.trim() !== '')
 
-  return first ? { number: first.number, body: first.body ?? '' } : null
+  return trackingIssueAmong(lines.map((l) => JSON.parse(l) as ListedIssue))
 }
 
 function apply(repo: string, action: Action): void {
