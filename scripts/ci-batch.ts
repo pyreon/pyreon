@@ -75,59 +75,53 @@ const WEIGHTS: Record<BatchProfile, Record<string, number>> = {
     examples: 30,
   },
   e2e: {
-    core: 98,
-    // The docs suite as three Playwright shards (scripts/e2e-affected.ts).
-    // Measured whole on job 157154307800 (2026-12-21): site build 102 s, 549
-    // tests 766 s on 2 workers; `Check Site Route Budgets` after it, median
-    // 174 s (PR runs 2026-12-19..21). Per shard: the build plus a third of
-    // the tests; docs-1 also carries the budgets step. Re-measure per shard.
-    'docs-1': 529,
-    'docs-2': 357,
-    'docs-3': 357,
-    'ui-regression': 29,
-    islands: 12,
+    // Every suite measured on PR run 50930480503 (2026-12-22, all suites
+    // selected): the seconds between its log group and the next one, so the
+    // suite's own server start and build are included.
+    //
+    // The docs suite runs as three Playwright shards (scripts/e2e-affected.ts):
+    // site build + tests 353 s (235 tests) / 454 s (140) / 587 s (174). The
+    // shards split by FILE, so their test counts do not predict time. docs-1
+    // also carries `Check Site Route Budgets` (134 s there, PR mode with the
+    // base built), so its weight includes it.
+    'docs-1': 487,
+    'docs-2': 454,
+    'docs-3': 587,
+    'app-showcase': 63,
+    'atlas-build': 22,
+    'atlas-dev': 69,
+    'atlas-ui-components': 44,
+    'atlas-verify-browser': 67,
+    'atlas-workshop': 182,
     'collab-board': 16,
-    // Not yet measured in CI: 3 specs against one Vite dev server.
-    kanban: 12,
-    // Not yet measured in CI: 3 specs against one Vite dev server, API mocked in-page.
-    'hn-clone': 12,
-    cssvars: 10,
-    'ssg-i18n-prefix': 5,
-    'ssg-i18n': 6,
-    'ssg-subpath': 6,
-    'ssr-node': 13,
-    'isr-node': 7,
-    // Not yet measured in CI: installs wrangler/deno/edge-runtime (~40s),
-    // builds the example four times, then ~55s of specs locally.
-    'edge-runtimes': 150,
-    'zero-hmr': 10,
-    'zero-islands': 7,
-    // Not yet measured in CI: an SSG and an SSR build of a five-route fixture
-    // (~2s each), a dev server, 11 specs; ~9s locally.
-    'zero-islands-only': 12,
-    'app-showcase': 38,
-    compat: 24,
-    'sync-yjs-demo': 10,
-    'sync-ws-relay': 8,
-    'perf-dashboard': 9,
-    'atlas-build': 16,
-    'atlas-verify-browser': 45,
-    'atlas-ui-components': 46,
-    'atlas-dev': 47,
-    'atlas-workshop': 62,
-    'loom-dev': 47,
-    lathe: 8,
+    compat: 15,
+    core: 89,
+    cpa: 16,
+    cssvars: 4,
+    'edge-runtimes': 26,
+    'hn-clone': 15,
     'https-dev': 2,
-    // Not yet measured in CI: one build + preview, 6 specs, ~15s locally.
+    islands: 7,
+    'isr-node': 5,
+    kanban: 8,
+    lathe: 3,
+    'loom-dev': 59,
+    'native-router-demo-web': 8,
+    'native-tasks-web': 18,
+    'native-todomvc-web': 6,
+    'perf-dashboard': 5,
     'pwa-offline': 10,
-    // Not yet measured in CI: one Vite dev server, 5 specs, ~4s locally.
-    'zero-dev-overlay': 4,
-    // Measured at 44 with seven dev servers; four compat fixtures moved to the
-    // scaffold profile, leaving three. Scaled estimate until re-measured.
-    cpa: 19,
-    'native-tasks-web': 19,
-    'native-todomvc-web': 8,
-    'native-router-demo-web': 10,
+    'ssg-i18n': 5,
+    'ssg-i18n-prefix': 5,
+    'ssg-subpath': 6,
+    'ssr-node': 19,
+    'sync-ws-relay': 4,
+    'sync-yjs-demo': 4,
+    'ui-regression': 23,
+    'zero-dev-overlay': 6,
+    'zero-hmr': 7,
+    'zero-islands': 7,
+    'zero-islands-only': 14,
   },
   scaffold: {
     'cpa-smoke-app-vercel': 8,
