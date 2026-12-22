@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHandler } from '../handler'
 import type { Middleware } from '../middleware'
-import { _resetMiddlewareAnswerLog } from '../middleware-answer'
+import { _readMiddlewareAnswer, _resetMiddlewareAnswerLog } from '../middleware-answer'
 import { oncePerRequest } from '../once-per-request'
 import { prerender } from '../ssg'
 
@@ -151,6 +151,16 @@ it('names a middleware without a name as anonymous, and reports the refusal to o
   expect((await handler(new Request('http://a.test/'))).status).toBe(500)
   expect(error.mock.calls[0]![0]).toContain('[Pyreon] An anonymous middleware returned a Response')
   expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: error.mock.calls[0]![0] }), expect.objectContaining({ phase: 'middleware' }))
+})
+
+it('a caller that knows no better name gets the own name of the function', () => {
+  expect(_readMiddlewareAnswer('/login', { name: 'toLogin' })).toBe(undefined)
+  expect(_readMiddlewareAnswer('/login', { name: 'x' }, () => 'The handler of a test')).toBe(undefined)
+  expect(warn.mock.calls.map((c) => String(c[0]).split(' returned ')[0])).toEqual([
+    '[Pyreon] Middleware "toLogin"',
+    '[Pyreon] The handler of a test',
+  ])
+  expect(() => _readMiddlewareAnswer(new PackageResponse('x'), { name: 'proxy' })).toThrow('[Pyreon] Middleware "proxy" returned a Response')
 })
 
 it('names the function that `oncePerRequest` wraps', async () => {

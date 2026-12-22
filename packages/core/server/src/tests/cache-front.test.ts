@@ -5,6 +5,8 @@
 // handler restores what the front carried instead of running it again, and a
 // response the cache serves without rendering gets THIS request's middleware
 // headers.
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import { h } from '@pyreon/core'
 import { RouterView } from '@pyreon/router'
 import { _openHandlerScope } from '@pyreon/runtime-server/internal'
@@ -14,6 +16,9 @@ import { _newLocals } from '../locals'
 import { createHandler } from '../handler'
 import type { Middleware } from '../middleware'
 import { useRequestLocals } from '../middleware'
+
+setFlagsFromString('--expose-gc')
+const gc = runInNewContext('gc') as () => void
 
 const App = () => h(RouterView, null)
 const Page = () => h('p', null, `Hi ${String(useRequestLocals().user ?? 'guest')}`)
@@ -109,6 +114,36 @@ describe('createHandler as a cache front', () => {
     } finally {
       warn.mockRestore()
     }
+  })
+
+  it('a Request a middleware puts in ctx.req is the one behind it, and hears when the visitor leaves', async () => {
+    const named = (name: string): Middleware => (ctx) => {
+      const names = [ctx.req.headers.get('x-names'), name].filter(Boolean).join(' ')
+      ctx.req = new Request(ctx.req, { headers: { 'x-names': names } })
+    }
+    const visitor = new AbortController()
+    const req = new Request('http://x/q', { headers: { 'x-names': 'visitor' }, signal: visitor.signal })
+    let state = 'none'
+    // Waits for the signal and for nothing else, so nothing else keeps the requests between alive.
+    const waits: Middleware = async (ctx) => {
+      const names = ctx.req.headers.get('x-names')
+      state = 'waiting'
+      await new Promise((resolve) => ctx.req.signal.addEventListener('abort', resolve, { once: true }))
+      state = 'heard'
+
+      return new Response(names)
+    }
+    const handler = createHandler({ App, routes, middleware: [named('first'), named('second'), named('third'), waits] })
+    const answer = handler(req)
+    await vi.waitFor(() => expect(state).toBe('waiting'))
+    for (let i = 0; i < 5; i++) {
+      gc()
+      await new Promise((resolve) => setTimeout(resolve))
+    }
+    visitor.abort()
+    const heard = await Promise.race([answer.then(() => true), new Promise((resolve) => setTimeout(resolve, 1000, false))])
+    expect(heard).toBe(true)
+    expect(await (await answer).text()).toBe('visitor first second third')
   })
 
   it('_callOnError: a throwing or rejecting hook is logged, never thrown', async () => {

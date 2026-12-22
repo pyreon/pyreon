@@ -8,7 +8,17 @@ import { h } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
 import { RouterView, useRoute } from '@pyreon/router'
 import { describe, expect, it } from 'vitest'
-import { _canonicalPathname, _canonicalUrl, _otherSpellings, _underBase } from '../canonical-path'
+import {
+  _alsoForUrl,
+  _bringsOwnPageGates,
+  _canonicalPathname,
+  _canonicalUrl,
+  _forEachUrl,
+  _otherSpellings,
+  _runAllMiddleware,
+  _shownUrl,
+  _underBase,
+} from '../canonical-path'
 import { _canonicalBase } from '../canonical-pathname'
 import { createHandler } from '../handler'
 import type { Middleware, MiddlewareContext } from '../middleware'
@@ -355,6 +365,28 @@ describe('createHandler: the path middleware sees is the path the router routes'
     ])
   })
 
+  it('oncePerRequest(middleware) that makes a property read-only leaves another kind of property as it is', async () => {
+    const closes = oncePerRequest((ctx) => void Object.defineProperty(ctx.locals, 'role', { writable: false }))
+    const kinds: (() => object)[] = [() => ({ role: 'editor' }), () => ({ get role() { return 'reader' } }), () => ({})]
+    const seen: unknown[] = []
+    for (const other of kinds) {
+      const { seen: both } = await localsBehind(
+        (ctx) => void (ctx.locals = { ...(ctx.path === sent ? { role: 'admin' } : {}) }),
+        // The second URL: a value, a getter, nothing.
+        (ctx) => void (ctx.path !== sent && (ctx.locals = other() as MiddlewareContext['locals'])),
+        closes,
+        (ctx) => void seen.push(Object.getOwnPropertyDescriptor(ctx.locals, 'role')?.writable),
+      )
+      expect(both[0]).toEqual({ role: 'admin' })
+      seen.push(both[1])
+    }
+    expect(seen).toEqual([
+      ...[false, false, { role: 'editor' }],
+      ...[false, undefined, { role: 'reader' }],
+      ...[false, undefined, {}],
+    ])
+  })
+
   it('oncePerRequest(middleware) that copies a getter gives each URL the value of its own', async () => {
     const copies = oncePerRequest((ctx) => void (ctx.locals = { ...ctx.locals, user: 'ann' }))
     const guard: Middleware = (ctx) => (ctx.locals.isPublic ? undefined : new Response('sign in', { status: 401 }))
@@ -501,5 +533,86 @@ describe('createHandler: the path middleware sees is the path the router routes'
     }
     expect((await run('/old', { middleware: [rewrite] })).renders).toEqual(['admin {}'])
     expect((await run('/old', { base: '/app', middleware: [rewrite] })).renders).toEqual(['admin {}'])
+  })
+
+  it('middleware that brings its own gates runs once, for the URL as it is', async () => {
+    const runs: string[] = []
+    const gates = (name: string): Middleware => (ctx) => void runs.push(`${name} ${ctx.path}`)
+    const get = async (path: string, middleware: Middleware[]) => {
+      runs.length = 0
+      const res = await createHandler({ App, routes, middleware })(new Request(ORIGIN + path))
+      await res.text()
+
+      return [res.status, ...runs]
+    }
+    const own = _bringsOwnPageGates(gates('own'))
+    expect(await get(sent, [own])).toEqual([200, `own ${sent}`])
+    // It has made the path canonical itself: no redirect.
+    expect(await get('//admin', [own])).toEqual([200, 'own //admin'])
+    // Beside another middleware the handler runs both, as it runs any.
+    expect(await get(sent, [own, gates('app')])).toEqual([200, `own ${sent}`, `app ${sent}`, 'own /users/@me', 'app /users/@me'])
+    expect(await get('//admin', [own, gates('app')])).toEqual([308])
+  })
+})
+
+describe('_forEachUrl', () => {
+  const urlOf = (path: string): URL => new URL(path, ORIGIN)
+  const contextOf = (path: string) => ({ url: urlOf(path), path, locals: {} }) as unknown as MiddlewareContext
+
+  it('_alsoForUrl asks about one more URL: what depends on the URL starts over, what ran before it does not', async () => {
+    const ctx = contextOf('/a')
+    const own = ctx.url
+    const runs: string[] = []
+    const middleware: Middleware[] = [
+      (c) => {
+        runs.push('session')
+        c.locals.user = 'ann'
+      },
+      (c) => {
+        runs.push(`gate ${c.path}`)
+        expect(c.locals).toEqual({ user: 'ann' })
+        c.locals.open = c.path
+      },
+    ]
+    const all = () => _runAllMiddleware(ctx, middleware)
+    const slash = urlOf('/a/?x=1')
+    await _forEachUrl(ctx, [own, urlOf('/b')], async (_url, index) => {
+      const answer = await all()
+      if (index > 0) return answer
+      await _alsoForUrl(ctx, slash, async () => {
+        expect(_shownUrl(ctx)).toBe(slash)
+        await all()
+      })
+      expect(_shownUrl(ctx)).toBe(own)
+
+      return answer
+    })
+    expect(runs).toEqual(['session', 'gate /a', 'gate /a/?x=1', 'gate /b'])
+    expect([ctx.url, ctx.path, ctx.locals]).toEqual([own, '/a', { user: 'ann', open: '/b' }])
+  })
+
+  it('_alsoForUrl puts the own URL back when the run fails, and shows the other one outside _forEachUrl too', async () => {
+    const ctx = contextOf('/a')
+    const own = ctx.url
+    ctx.locals.kept = true
+    const failing = _alsoForUrl(ctx, urlOf('/b?x=1'), async () => {
+      expect([_shownUrl(ctx).pathname, ctx.path, ctx.locals]).toEqual(['/b', '/b?x=1', { kept: true }])
+      throw new Error('no answer')
+    })
+    await expect(failing).rejects.toThrow('no answer')
+    expect([ctx.url, ctx.path]).toEqual([own, '/a'])
+  })
+
+  it('_shownUrl is for the framework: reading it does not make a middleware depend on the URL', async () => {
+    const runsOf = async (read: (ctx: MiddlewareContext) => URL) => {
+      const ctx = contextOf('/a')
+      const runs: string[] = []
+      const mw: Middleware = (c) => void runs.push(read(c).pathname)
+      await _forEachUrl(ctx, [ctx.url, urlOf('/b')], () => _runAllMiddleware(ctx, [mw]))
+
+      return runs
+    }
+    expect(await runsOf(_shownUrl)).toEqual(['/a'])
+    expect(await runsOf((ctx) => ctx.url)).toEqual(['/a', '/b'])
   })
 })
