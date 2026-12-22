@@ -13,6 +13,7 @@ import {
 } from './batch'
 import { _errorHandler } from './effect'
 import { _captureCallerLocation, _rdDirect, _rdRecordFire, _rdRegister } from './reactive-devtools'
+import type { RequestComputeds } from './request-computeds'
 import { _ownerScope, _requestComputeds } from './scope'
 import {
   removeSubscriber,
@@ -396,6 +397,20 @@ function evalThrew<T>(read: ComputedFn<T>, err: unknown, recompute: () => void):
   return read._value
 }
 
+/**
+ * Asks the server for the value. A function of its own with few arguments,
+ * because the widest call in `read` sets the size of its frame, and a deep
+ * chain pulls through one such frame per computed.
+ */
+function verifyOnServer<T>(
+  read: ComputedFn<T>,
+  recompute: () => void,
+  fn: () => T,
+  gate: false | ((prev: T, next: T) => boolean),
+): T {
+  return (_requestComputeds() as RequestComputeds).verify(read, recompute, fn, gate || Object.is, gate !== false)
+}
+
 function devRecordRecompute(read: ComputedFn<unknown>): void {
   _countSink.__pyreon_count__?.('reactivity.computedRecompute')
   _rdRecordFire(read)
@@ -522,7 +537,6 @@ export function createComputed<T>(
       if (st === 1 && !checkDirty(read)) return read._value
       if (process.env.NODE_ENV !== 'production' && st !== 4) devRecordRecompute(read)
       const wasInitialized = initialized
-      const server = _requestComputeds()
       let next: T
       try {
         // VERIFY the dep list positionally (zero Set ops in the steady state). A
@@ -530,7 +544,10 @@ export function createComputed<T>(
         // first evaluation verifies an EMPTY list, which diverges at index 0
         // and collects — one path for both, which keeps this closure small
         // enough for V8 to inline.
-        next = server === null ? runVerify(recompute, read._deps, fn) : server.verify(read, recompute, fn, equals, eager)
+        next =
+          _requestComputeds() === null
+            ? runVerify(recompute, read._deps, fn)
+            : verifyOnServer(read, recompute, fn, eager && equals)
       } catch (err) {
         initialized = true
         return evalThrew(read, err, recompute) // keep the previous value on a throwing eval
