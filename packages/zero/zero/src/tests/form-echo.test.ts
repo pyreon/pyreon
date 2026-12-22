@@ -25,7 +25,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { _defineActionWithId, _resetActions } from '../internal'
 import { fail, Form, useSubmission } from '../actions'
 import { createServer } from '../entry-server'
-import { ECHO_LIMIT_BYTES } from '../form'
+import { ECHO_LIMIT_BYTES, postedForEcho } from '../form'
 
 const XSS = `"><script>alert(1)</script></textarea><img src=x onerror=alert(1)>`
 
@@ -155,6 +155,16 @@ describe('echo after a failed no-JS post', () => {
     expect(html).not.toContain('file-body-secret')
     expect(html).not.toContain('a.txt')
     expect(templateOf(html).echo).toEqual({ email: 'ada@example.com' })
+  })
+
+  it('postedForEcho keeps strings only (first value per name) and nothing for an empty post', () => {
+    const fd = new FormData()
+    fd.append('email', 'a@b.c')
+    fd.append('email', 'second')
+    fd.append('avatar', new File(['x'], 'a.txt'))
+    expect([...(postedForEcho(fd) ?? [])]).toEqual([['email', 'a@b.c']])
+    expect(postedForEcho(new FormData())).toBeUndefined()
+    expect(postedForEcho(null)).toBeUndefined()
   })
 
   it('keeps no posted value past the size cap', async () => {
