@@ -1751,14 +1751,14 @@ export function detectGuardedIsr(
   return [...guarded.values()]
 }
 
-// Once per route pattern per process, like `_warnedIsrAuth`.
-const _warnedGuarded = new Set<string>()
+/** The patterns of the last call: the ones named already. */
+let _warnedGuarded: string[] = []
 
-/** Name the {@link detectGuardedIsr} routes in one line (each pattern once per process). */
+/** Name the {@link detectGuardedIsr} routes in one line: those that the call before did not have. */
 export function warnGuardedIsr(patterns: string[]): void {
-  const fresh = patterns.filter((pattern) => !_warnedGuarded.has(pattern))
+  const fresh = patterns.filter((pattern) => !_warnedGuarded.includes(pattern))
+  _warnedGuarded = patterns
   if (fresh.length === 0) return
-  for (const pattern of fresh) _warnedGuarded.add(pattern)
   // oxlint-disable-next-line no-console
   console.warn(
     `[Pyreon] These "isr" routes have a guard and are rendered for every request: ${fresh.join(', ')}. `

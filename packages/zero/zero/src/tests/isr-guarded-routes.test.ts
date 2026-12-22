@@ -17,6 +17,7 @@ import type { ZeroConfig } from '../types'
 /** What the guards answer now, and how often they were asked. */
 let allowed = true
 let asked = 0
+
 const ask = (): boolean => {
   asked++
 

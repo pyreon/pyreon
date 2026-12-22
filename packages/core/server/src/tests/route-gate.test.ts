@@ -10,6 +10,7 @@ import { hasRouteGate } from '../route-gate'
 // shared cache keep it, whatever the app's middleware set.
 const App: ComponentFn = () => h('main', null, h(RouterView, null))
 const Page: ComponentFn = () => h('p', null, 'page')
+
 const cached: Middleware = (ctx) => {
   ctx.headers.set('cache-control', 'public, max-age=60, s-maxage=600')
   ctx.headers.set('cdn-cache-control', 'max-age=900')
