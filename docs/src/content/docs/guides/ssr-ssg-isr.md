@@ -108,15 +108,21 @@ There are **two separate ISR mechanisms**, both named `revalidate` — different
 
    A `cacheKey` decides which entry a request uses — for example, stripping analytics parameters:
 
-   ```ts
-   zero({
-     mode: 'isr',
-     isr: {
-       revalidate: 60,
-       cacheKey: (req) => new URL(req.url).pathname, // or the shorthand 'path-only'
+   ```ts title="src/entry-server.ts"
+   export default createServer({
+     routes,
+     routeMiddleware,
+     apiRoutes,
+     config: {
+       isr: {
+         revalidate: 60,
+         cacheKey: (req) => new URL(req.url).pathname,
+       },
      },
    })
    ```
+
+   A `cacheKey` function goes in the server entry, because `vite.config.ts` is not part of the server: the build stops when it finds one in `zero({ ... })` that the entry does not have. The shorthand for this key, `isr: { cacheKey: 'path-only' }`, is data and works in `zero({ ... })` too.
 
    The same `ISRConfig` shape drives `createISRHandler` directly (`@pyreon/zero/server`) if you're wiring the cache around your own handler outside `mode: 'isr'`:
 

@@ -20,6 +20,7 @@ import type { ApiRouteEntry } from './api-routes'
 import { generateApiRouteModule } from './api-routes'
 import { adoptRouteBase } from './adopt-route-base'
 import { isRelativeBase, resolveConfig } from './config'
+import { checkOtherBuild, findServerEntry, warnInDev } from './entry-source'
 import { isRoutePath } from './route-path'
 import { assertPublicEnv, loadPublicEnvVars } from './public-env'
 // Used in the dev-mode SSR catch handler to convert loader-thrown
@@ -449,6 +450,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 					serializeServerConfig(config).value,
 				);
 			}
+			if (isBuild && !innerBuildFlagSet()) checkOtherBuild(config, resolvedConfig);
 		},
 
 		// Server actions: give every `defineAction()` a build-time id derived
@@ -586,6 +588,9 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			// location; a real duplicate (a third copy, or two copies of a
 			// package the config never loaded) still throws with both paths.
 			allowSecondCopyOfRegistered();
+			// Throws for two server entries: dev does not start, and says it once.
+			const warn = (text: string) => server.config.logger.warnOnce(text);
+			void warnInDev(config, root, findServerEntry(root, config, warn), warn);
 			// PZ-11 — visibility: when the user configures `server.proxy`,
 			// zero's dev middlewares yield matching URLs to Vite's proxy
 			// (registered downstream). Say so once — the original bug report
@@ -1504,7 +1509,6 @@ function devPageVisitor(req: IncomingMessage, res: ServerResponse, webReq: Reque
 	};
 }
 
-const ENTRY_SERVER_CANDIDATES = ["entry-server.ts", "entry-server.tsx", "entry-server.js"];
 let warnedEntryLoad = false;
 
 /**
@@ -1516,6 +1520,7 @@ let warnedEntryLoad = false;
 async function loadEntryPipelineOptions(
 	server: ViteDevServer,
 	root: string,
+	config: ZeroConfig,
 ): Promise<
 	| {
 			middleware?: import("@pyreon/server").Middleware[];
@@ -1524,8 +1529,10 @@ async function loadEntryPipelineOptions(
 	  }
 	| undefined
 > {
-	const file = ENTRY_SERVER_CANDIDATES.map((f) => join(root, "src", f)).find((f) => existsSync(f));
-	if (!file) return undefined;
+	// An edit can turn the entry into a file that is not used: `warnOnce` says so.
+	const entry = findServerEntry(root, config, (text) => server.config.logger.warnOnce(text));
+	if (!entry) return undefined;
+	const file = join(root, entry);
 	try {
 		const mod = await ssrLoadModuleQuiet(server, file);
 		const handler = mod.default as Record<symbol, unknown> | undefined;
@@ -1621,7 +1628,7 @@ async function dispatchDevPipeline(
 		ssrLoadModuleQuiet(server, VIRTUAL_MIDDLEWARE_ID),
 		ssrLoadModuleQuiet(server, VIRTUAL_API_ROUTES_ID),
 		ssrLoadModuleQuiet(server, "@pyreon/zero/pipeline"),
-		loadEntryPipelineOptions(server, root),
+		loadEntryPipelineOptions(server, root, config),
 	]);
 	const { createRequestPipeline, pageMethodResponse, readCarriedActionState, runRequestPipeline } =
 		pipelineMod as unknown as typeof import("./pipeline");

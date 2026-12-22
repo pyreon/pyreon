@@ -2,6 +2,7 @@ import { SizedMap } from '@pyreon/sized-map'
 import { PREVIEW_COOKIE } from './preview'
 import { readCookie } from './utils/signed-cookie'
 import type { ISRConfig } from './types'
+import { checkCacheOptions, type ConfigCode, consoleWarn, ISR_HANDLER_ONLY } from './config-code'
 import { ISLAND_EXPIRES_HEADER, islandSignaturesExpiring } from './server-island-token'
 import { _grantSharedCache, sharedWindow } from './page-cache-control'
 import { DEFAULT_REVALIDATE, NEVER_STALE_SHARED_WINDOW, validateIsrConfig } from './isr-config'
@@ -321,6 +322,9 @@ export interface ISRHandler {
   revalidateTag(tag: string): Promise<{ dropped: number }>
 }
 
+/** The functions of the app's `zero({...})`, by name (see `config-code.ts`). */
+declare const __ZERO_CONFIG_CODE__: ConfigCode | undefined
+
 export function createISRHandler(
   handler: (req: Request) => Promise<Response>,
   config: ISRConfig,
@@ -331,6 +335,11 @@ export function createISRHandler(
   // the middleware headers hold here exactly as in `mode: 'isr'` (#5072).
   // The response hooks are claimed outside it, so they run on a HIT too.
   const front = _cacheFront(handler)
+  if (typeof __ZERO_CONFIG_CODE__ !== 'undefined') {
+    // A cache around anything else (a widget, a feed) may well do without the rules of the app's pages.
+    const goesOn = front === undefined ? { warn: consoleWarn, more: ISR_HANDLER_ONLY } : undefined
+    checkCacheOptions(__ZERO_CONFIG_CODE__, config, 'createISRHandler', goesOn)
+  }
   // Sharing with a CDN here, around an entry with app-wide middleware it
   // cannot see into, is warned about exactly as on createServer's own config.
   warnSharedCacheWithAppMiddleware(config.sharedCache !== undefined, _appMiddlewareOf(front))

@@ -139,6 +139,8 @@ yarn add @pyreon/runtime-server
 
 :::
 
+With `@pyreon/zero` you do not write this file: zero generates the server entry.
+
 ```tsx title="src/entry-server.tsx"
 import { renderToString } from '@pyreon/runtime-server'
 import App from './App'
