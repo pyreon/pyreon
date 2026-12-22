@@ -612,7 +612,13 @@ export function buildInferenceCtx(
   // is not resolvable — fine, value-consts are top-level expressions.
   for (const d of decls) {
     if (d.kind === 'value') {
-      ctx.valueConsts.set(d.name, d.type !== undefined ? annotatedBindingType(d.type, ctx.enums) : inferType(d.expr, ctx))
+      // An object literal bound under a NAMED type (`const actions: PyreonPaymentActions = { … }`) is that type: the
+      // literal alone has no nominal type. Every other value keeps its own inferred type (its binding is emitted from
+      // it).
+      let lit = d.expr
+      while (lit.kind === 'paren') lit = lit.inner
+      const named = d.type?.kind === 'typeRef' && lit.kind === 'object'
+      ctx.valueConsts.set(d.name, named ? annotatedBindingType(d.type!, ctx.enums) : inferType(d.expr, ctx))
     }
   }
   // Pass 1.6: a `signal(new Map(src.map((x) => [k, v])))` with no generic
