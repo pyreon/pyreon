@@ -11,7 +11,7 @@ import { devOverlayDisabled } from "./dev-overlay-env";
 import { declareDevParity } from "./dev-parity";
 import { applyResponseHooks, claimResponseHooks, recordResponseError } from "./response-hooks";
 import { _privateHeaders, type HandlerScope } from "@pyreon/runtime-server/internal";
-import { _localsCarryVisitorData, _newLocals } from "@pyreon/server/internal";
+import { _isRefusedAnswer, _localsCarryVisitorData, _newLocals } from "@pyreon/server/internal";
 import { collectBuildStats, formatBuildSummary } from './build-summary'
 import { Readable } from 'node:stream'
 import type { ConfigEnv, Plugin, ViteDevServer } from 'vite'
@@ -630,7 +630,9 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 						// show it in the overlay AND the terminal it points at.
 						const error = err instanceof Error ? err : new Error(String(err));
 						server.ssrFixStacktrace(error);
-						logDevSsrError(server, req.url, error);
+						// The same line production logs: it names the middleware, not the request.
+						if (_isRefusedAnswer(error)) server.config.logger.error(error.message, { error });
+						else logDevSsrError(server, req.url, error);
 						if (res.headersSent) return res.end();
 						const html = renderErrorOverlay(error, {
 							root,

@@ -1,4 +1,5 @@
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
+import { _readMiddlewareAnswer } from '@pyreon/server/internal'
 
 // ─── Middleware composition ─────────────────────────────────────────────────
 //
@@ -25,8 +26,8 @@ import type { Middleware, MiddlewareContext } from '@pyreon/server'
 export function compose(...middlewares: Middleware[]): Middleware {
   return async (ctx: MiddlewareContext) => {
     for (const mw of middlewares) {
-      const result = await mw(ctx)
-      if (result instanceof Response) return result
+      const result = _readMiddlewareAnswer(await mw(ctx), mw)
+      if (result !== undefined) return result
     }
   }
 }

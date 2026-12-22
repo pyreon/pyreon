@@ -21,6 +21,7 @@ export {
 } from './canonical-path'
 export { _logSafe } from './log-safe'
 export { _canCopyResponse, _copyResponse, _grantsSharedCache, _withRequestCookies } from './request-cookies'
+export { _isRefusedAnswer, _readMiddlewareAnswer } from './middleware-answer'
 export { _resetServerIslands } from './server-island'
 export {
   applyResponseHooks,

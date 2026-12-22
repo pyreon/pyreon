@@ -1042,6 +1042,8 @@ The constant is drift-locked by a test (any edit to `themeScript` fails CI until
 
 Built-in server middleware. Wire them into `createServer({ middleware: [...] })`.
 
+Your own middleware, app-wide or exported from a route file, answers with a `Response` and continues by returning nothing. `false`, a string or an object with a `redirect` key refuses the request with a 500 and a `[Pyreon]` line in the server log: to redirect, return `Response.redirect(new URL('/login', ctx.url), 302)`. The full rule: [What a middleware returns](/docs/server#what-a-middleware-returns). An API route handler follows it too.
+
 | Middleware                | Import path                  | Purpose                                            |
 | ------------------------- | ---------------------------- | -------------------------------------------------- |
 | `cacheMiddleware`         | `@pyreon/zero/cache`         | Per-path `Cache-Control` overrides (`rules`)       |

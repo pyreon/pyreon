@@ -9,7 +9,7 @@ import { resolve } from "node:path";
 import pyreon from "@pyreon/vite-plugin";
 import { createServer, type ViteDevServer } from "vite";
 import { testCacheDir } from "../vite-test-cache";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { actionId } from "../../actions-transform";
 import { createSigner } from "../../utils/signed-cookie";
 import { zeroPlugin } from "../../vite-plugin";
@@ -403,5 +403,30 @@ describe("zero dev runs the production request pipeline", { timeout: DEV_SERVER_
 		expect(res.status).toBe(200);
 		expect(JSON.stringify(await res.json())).toContain('"user":"u1"');
 		expect(await sessionSent(res)).toEqual({ userId: "u1", visits: 1 });
+	});
+
+	it("a middleware that returns no answer refuses the request in dev as in production", async () => {
+		const logged = vi.spyOn(server.config.logger, "error");
+		const get = async (returns: string) => {
+			const res = await devFetch(`${baseUrl}/answers?visitor-query`, `page whose middleware returns ${returns}`, {
+				observe: state,
+				headers: { accept: "text/html", "x-returns": returns },
+			});
+			return [res.status, (await res.text()).includes("the answers page")];
+		};
+		try {
+			expect(await get("nothing")).toEqual([200, true]);
+			expect(await get("user")).toEqual([200, true]);
+			expect(logged).not.toHaveBeenCalled();
+			for (const returns of ["false", "path", "redirect"]) {
+				logged.mockClear();
+				expect([returns, ...(await get(returns))]).toEqual([returns, 500, false]);
+				const line = String(logged.mock.calls[0]?.[0]);
+				expect(line).toContain('[Pyreon] Middleware "middleware" of route "/answers" returned ');
+				expect(line).not.toContain("visitor-query");
+			}
+		} finally {
+			logged.mockRestore();
+		}
 	});
 });

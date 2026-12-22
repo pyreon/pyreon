@@ -1,5 +1,5 @@
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
-import { _newLocals } from '@pyreon/server/internal'
+import { _newLocals, _readMiddlewareAnswer } from '@pyreon/server/internal'
 import type { ApiHandler, ApiRouteEntry } from './api-routes'
 import { createApiMiddleware } from './api-routes'
 
@@ -72,7 +72,7 @@ export async function testMiddleware(
   } = {},
 ): Promise<{ response: Response | undefined; headers: Headers }> {
   const ctx = createTestContext(path, options)
-  const response = (await middleware(ctx)) as Response | undefined
+  const response = _readMiddlewareAnswer(await middleware(ctx), middleware)
   return { response, headers: ctx.headers }
 }
 

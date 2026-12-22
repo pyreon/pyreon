@@ -739,7 +739,7 @@ export function createRouteMiddlewareDispatcher(
       _markRouteMiddlewareRan(ctx)
       const mw = Array.isArray(entry.middleware) ? entry.middleware : [entry.middleware]
 
-      return _runAllMiddleware(ctx, mw)
+      return _runAllMiddleware(ctx, mw, `of route "${entry.pattern}"`)
     }
     /** Gate as the page the router serves at `path` (its locale prefix kept). */
     const gate = async (path: string): Promise<Response | undefined> => {

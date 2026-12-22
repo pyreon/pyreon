@@ -29,6 +29,7 @@
 import type { RouteRecord } from '@pyreon/router'
 import { resolveRoute, safeRedirectLocation } from '@pyreon/router'
 import type { Middleware, MiddlewareContext } from './middleware'
+import { _middlewareName, _readMiddlewareAnswer } from './middleware-answer'
 
 const ESCAPE = /%[\da-f]{2}/gi
 /** `%XX` of an unreserved character: `-` `.` digits, letters, `_` and `~`. */
@@ -319,10 +320,15 @@ const ONCE_PER_REQUEST = Symbol.for('pyreon.server.oncePerRequest')
 /**
  * Run one app or route middleware for the URL `ctx` shows, unless it already
  * ran for an earlier one and could not depend on it ({@link _forEachUrl}).
+ * `where` says in a message where it is registered ({@link _middlewareName}).
  *
  * @internal
  */
-export async function _runMiddleware(ctx: MiddlewareContext, middleware: Middleware): Promise<Response | undefined> {
+export async function _runMiddleware(
+  ctx: MiddlewareContext,
+  middleware: Middleware,
+  where?: string,
+): Promise<Response | undefined> {
   const pass = passes.get(ctx)
   if (pass?.again === true && pass.ran.get(middleware) === true) return undefined
   const wasRead = pass?.read === true
@@ -332,13 +338,17 @@ export async function _runMiddleware(ctx: MiddlewareContext, middleware: Middlew
     pass.ran.set(middleware, !pass.read && pass.ran.get(middleware) !== false)
   }
 
-  return result instanceof Response ? result : undefined
+  return _readMiddlewareAnswer(result, middleware, () => _middlewareName(middleware, where))
 }
 
 /** Run `middleware` in order for the URL `ctx` shows; the first answer wins. @internal */
-export async function _runAllMiddleware(ctx: MiddlewareContext, middleware: readonly Middleware[]): Promise<Response | undefined> {
+export async function _runAllMiddleware(
+  ctx: MiddlewareContext,
+  middleware: readonly Middleware[],
+  where?: string,
+): Promise<Response | undefined> {
   for (const mw of middleware) {
-    const answer = await _runMiddleware(ctx, mw)
+    const answer = await _runMiddleware(ctx, mw, where)
     if (answer !== undefined) return answer
   }
 
