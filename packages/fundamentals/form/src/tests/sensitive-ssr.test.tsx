@@ -20,12 +20,12 @@ function Login() {
     initialValues: { email: 'ada@example.com', password: SECRET, apiKey: SECRET },
     onSubmit: () => {},
   })
-  return h(
-    'form',
-    null,
-    h('input', form.register('email')),
-    h('input', form.register('password', { type: 'password' })),
-    h('input', form.register('apiKey', { sensitive: true })),
+  return (
+    <form>
+      <input {...form.register('email')} />
+      <input {...form.register('password', { type: 'password' })} />
+      <input {...form.register('apiKey', { sensitive: true })} />
+    </form>
   )
 }
 
