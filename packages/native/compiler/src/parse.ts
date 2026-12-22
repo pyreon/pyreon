@@ -8214,7 +8214,7 @@ function parseExpr(node: AnyNode, ctx: ParseCtx): ExprIR {
         )
       }
 
-      return { kind: 'update', op, argument: parseExpr(node.argument, ctx) }
+      return { kind: 'update', op, argument: parseExpr(node.argument, ctx), ...(node.prefix === true ? { prefix: true as const } : {}) }
     }
     case 'ArrowFunctionExpression': {
       return withoutPluginAliases((node.params as AnyNode[] | undefined) ?? [], ctx, () => {
