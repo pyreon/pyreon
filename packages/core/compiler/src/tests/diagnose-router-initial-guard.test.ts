@@ -52,6 +52,17 @@ describe('diagnoseError — guards and the data endpoint', () => {
   })
 })
 
+describe('diagnoseError — a server prefetch that skips a loader', () => {
+  it('names the URL and gives the preloadRoute recipe with the query', () => {
+    const d = diagnoseError(
+      '[Pyreon Router] prefetchLoaderData(router, "/admin") skipped 1 loader(s): the router is at another URL (the query counts), so the guards of "/admin" have not run.',
+    )
+    expect(d?.cause).toContain('prefetchLoaderData was asked for /admin')
+    expect(d?.fixCode).toContain('url.pathname + url.search')
+    expect(d?.fixCode).toContain('await preloadRoute(router, path, request)')
+  })
+})
+
 describe('diagnoseError — a late `from`', () => {
   it('explains a `from` passed after the initial navigation started', () => {
     const d = diagnoseError(

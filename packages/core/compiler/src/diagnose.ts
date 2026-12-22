@@ -3006,6 +3006,14 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
     }),
   },
   {
+    pattern: /prefetchLoaderData\(router, "([^"\n]*)"\) skipped \d+ loader/,
+    diagnose: (m) => ({
+      cause: `On a server, prefetchLoaderData was asked for ${m[1]} with a router that is at another URL (the query counts). That URL's guards have not run, so only loaders with \`prefetchLoader: true\` ran and the render has no data from the others.`,
+      fix: 'Create the router at the URL you render, query included, and prepare the render with preloadRoute: it runs the guards, loads the lazy components and runs the loaders.',
+      fixCode: 'const path = url.pathname + url.search\nconst router = createRouter({ routes, url: path })\nawait preloadRoute(router, path, request)',
+    }),
+  },
+  {
     // The initial navigation (deep link / reload / SSR request URL) runs the
     // router's guards. On the server a throw fails closed (the request
     // answers 500); a guard reading browser-only state throws there.

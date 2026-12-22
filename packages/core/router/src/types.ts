@@ -912,7 +912,9 @@ export interface Router<TNames extends string = string> {
    *   background per their contract);
    * - a loader that throws `redirect()` navigates (replace semantics);
    * - a real navigation starting mid-revalidate supersedes it (the fresh
-   *   navigation's loaders win — no torn state).
+   *   navigation's loaders win — no torn state);
+   * - before the first navigation's guards have passed it runs no `loader`:
+   *   `await router.isReady()` first.
    *
    * @example
    * await api.deletePost(id)
