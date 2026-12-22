@@ -744,8 +744,9 @@ export interface ZeroConfig {
    * semantics). At request time, in `zero dev` and the production server
    * alike, a visitor at the site root is redirected to the locale their
    * cookie (`cookieName`) or `Accept-Language` asks for (`detectLocale`,
-   * default on; `locale-negotiation.ts`). The deprecated `i18nRouting()`
-   * plugin adds nothing.
+   * default on; `locale-negotiation.ts`). Every page is wrapped in a provider
+   * of the routed locale (`routeLocale`, the one locale source of
+   * `@pyreon/core`) that writes `<html lang dir>` from the URL.
    */
   i18n?: I18nRoutingConfig
 

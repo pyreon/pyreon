@@ -55,7 +55,8 @@ describe('gen-docs — zero snapshot', () => {
     expect(keys).toContain('zero/netlifyAdapter')
     expect(keys).toContain('zero/seoPlugin')
     expect(keys).toContain('zero/aiPlugin')
-    expect(keys).toContain('zero/i18nRouting')
+    expect(keys).not.toContain('zero/i18nRouting')
+    expect(keys).toContain('zero/useLocale / switchLocale / routeLocale')
     expect(keys).toContain('zero/validateEnv')
     expect(keys).toContain('zero/cspMiddleware')
     expect(keys).toContain('zero/useRequestLocals')
@@ -83,7 +84,7 @@ describe('gen-docs — zero snapshot', () => {
     // up as a snapshot failure. Bump intentionally when adding a new
     // API entry. The `gen-docs --check` CI gate catches the same drift
     // from the OTHER direction (rendered file out of sync with source).
-    expect(keys.length).toBe(69)
+    expect(keys.length).toBe(68)
     expect(keys).toContain('zero/https')
     expect(keys).toContain('zero/hydrate')
     expect(keys).toContain('zero/startClientLazy')

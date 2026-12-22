@@ -38,6 +38,7 @@ On an older version than 0.54? The same command also runs the codemods of the re
 | [Ambient test hooks lose the underscore](#ambient-test-hooks-lose-the-underscore) | ambient | by hand |
 | [Ambient reads `<html lang>` before the browser language](#ambient-reads-html-lang-before-the-browser-language) | ambient, format, time, calendar | by hand, rarely needed |
 | [i18n provides the locale source; a module-level instance is per request](#i18n-provides-the-locale-source-a-module-level-instance-is-per-request) | i18n | by hand, rarely needed |
+| [zero: `switchLocale` replaces `setLocale`, `i18nRouting()` is gone, `<html lang dir>` follows the URL](#zero-switchlocale-replaces-setlocale) | zero | codemods `zero-switch-locale` and `zero-remove-i18n-routing`, plus by hand for invalid tags |
 | [`useLoaderData()` returns an accessor](#useloaderdata-returns-an-accessor) | router, zero | by hand |
 | [A query-only navigation keeps the page mounted](#a-query-only-navigation-keeps-the-page-mounted) | router | by hand |
 | [`provide()` after a child was built is not visible to it](#provide-after-a-child-was-built-is-not-visible-to-it) | core, runtime-dom | by hand (dev warning) |
@@ -276,6 +277,26 @@ Better: provide the locale the server rendered (`provideLocale(tag)` in the root
 i18n.locale.set(params.locale)
 // after
 i18n.locale.set(matchLocale([params.locale], ['en', 'de', 'cs'], 'en'))
+```
+
+### zero: `switchLocale` replaces `setLocale`
+
+With `zero({ i18n })`, the routed locale (the URL's locale prefix) is the app's one locale source, and zero writes `<html lang dir>` from it.
+
+- `setLocale(locale, config)` from `@pyreon/zero` is `switchLocale(locale)`. It reads the config `zero({ i18n })` registered and returns a `Promise` that settles with the navigation. Codemod `zero-switch-locale` renames the import and the calls and drops the config argument.
+- `switchLocale` accepts only a configured locale. Any other tag throws a `[Pyreon]` error, where `setLocale` wrote it into the cookie and the URL. It also throws without `zero({ i18n })`. If you passed a value from a form, a URL or a header, it was untrusted: check it first, or let the error surface.
+- On the server `switchLocale` does nothing (dev warning): the URL decides the locale. To set the fallback `useLocale()` reads without i18n routing, write `localeSignal.set(tag)`.
+- `i18nRouting()` is removed from `@pyreon/zero/server`. It already did nothing; codemod `zero-remove-i18n-routing` removes the call and keeps its options in a comment so you can move them into `zero({ i18n })`.
+- `<html lang dir>` now follows the routed locale on every page. Your `index.html`'s `lang` is overridden; a `useHead({ htmlAttrs: { lang } })` of your own still wins, and a `RootLayout` that wrote it can drop that code.
+- `<Meta origin>` without an `i18n` prop now emits hreflang alternates from the registered `zero({ i18n })` config.
+- Replace the `effect(() => i18n.locale.set(useLocale()))` recipe with a bound instance:
+
+```ts
+// before
+const i18n = createI18n({ locale: useLocale(), messages })
+effect(() => i18n.locale.set(useLocale()))
+// after: once, at module level
+export const i18n = createI18n({ locale: routeLocale, messages })
 ```
 
 ### Money uses ISO 4217 digits and codes

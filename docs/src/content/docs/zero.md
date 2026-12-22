@@ -63,7 +63,7 @@ This gives you a working application with file-system routing, SSR, and hot modu
 | Entry                  | Contains                                                                                                                                                   |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@pyreon/zero`         | Browser-safe only: `Image`, `Link`, `Script`, `Icon`, `Meta`, theme system, i18n hooks, plus types                                                          |
-| `@pyreon/zero/server`  | Everything that touches `node:fs`/`node:path`: `createServer`, `createApp`, `defineConfig`, `resolveConfig`, adapters, `seoPlugin`, `aiPlugin`, `i18nRouting`, fs-router helpers, `vercelRevalidateHandler` |
+| `@pyreon/zero/server`  | Everything that touches `node:fs`/`node:path`: `createServer`, `createApp`, `defineConfig`, `resolveConfig`, adapters, `seoPlugin`, `aiPlugin`, fs-router helpers, `vercelRevalidateHandler` |
 
 The server APIs (`createServer`, `defineConfig`, `seoPlugin`, `faviconPlugin`, `validateEnv`, `ogImagePlugin`, `aiPlugin`) are **not exported from `@pyreon/zero` at all** — import each from its subpath (`@pyreon/zero/server`, `/config`, `/seo`, `/favicon`, `/env`, `/og-image`, `/ai`). Importing one from the main entry is a **structural compile error** (`TS2305: '@pyreon/zero' has no exported member 'createServer'`), and no server-only code reaches the client bundle:
 
@@ -1021,7 +1021,7 @@ function Header() {
 
 **Per request on the server.** `theme`, `setTheme` and `setSSRThemeDefault` keep one value per server request: called at startup (outside any request) they set the default every request starts from; called during a request, for example in a layout that reads a theme cookie, they change that request only. No request ever changes the theme another request renders through `theme()`, `resolvedTheme()` or `useLocale()`. A value you derive at MODULE level (`const isDark = computed(() => resolvedTheme() === 'dark')` at the top of a file) is one value for the process: on the server it keeps the first value it computed, whichever request that was. Derive per-request values inside components, or read `resolvedTheme()` directly. Middleware runs in its own scope, so set the theme during the render (or pass it in `ctx.locals`), not in middleware.
 
-The same holds for the i18n fallback locale: a server-side `setLocale()` or `localeSignal.set()` changes that request's `useLocale()` fallback only. A page that reads a cookie on the server is per-visitor and never ISR-cached.
+The same holds for the i18n fallback locale: a server-side `localeSignal.set()` changes that request's `useLocale()` fallback only. A page that reads a cookie on the server is per-visitor and never ISR-cached.
 
 **Auto-injection.** Set `zero({ theme: true })` and the pre-paint script is injected into every page's `<head>` (prepended, so it runs before stylesheets paint) — no manual `<script>{themeScript}</script>` step. Just call `initTheme()` on startup (or render a `<ThemeToggle>`, which does it for you). The injected content is byte-identical to `themeScript`, so `themeScriptCspHash` covers it under a strict CSP unchanged.
 
@@ -1955,7 +1955,6 @@ Note on the `revalidate` name: `isr.revalidate` is the app's RUNTIME stale-while
 | `ogImagePlugin`  | `@pyreon/zero/og-image`    | Build-time Open Graph image generation                |
 | `aiPlugin`       | `@pyreon/zero/ai`          | Generates `llms.txt`, JSON-LD inference, AI manifest  |
 | `iconsPlugin`    | `@pyreon/zero/server`      | Scan an icon dir → typed `<Icon name>` set            |
-| `i18nRouting`    | `@pyreon/zero/server`      | Deprecated no-op: negotiation is `zero({ i18n })`     |
 | `https`          | `@pyreon/zero/server`      | TLS for the dev server; see below                     |
 
 ```ts
@@ -2102,26 +2101,44 @@ Positions come from Vite's source maps, which both compiler backends emit. Hydra
 One config, `zero({ i18n: { locales, defaultLocale, strategy, detectLocale, cookieName } })`, drives both layers:
 
 - **Build-time route duplication** fans every route into per-locale variants (`/about`, `/de/about`). Documented in **[SSG → i18n](/docs/ssg#i18n-localized-routes)**.
-- **Request-time locale negotiation** sends a visitor who lands on the site root (`/`, under `base` too) to the locale they asked for: the locale cookie (`cookieName`, default `locale`, which `setLocale` writes) wins over `Accept-Language`, and a cookie naming no configured locale is ignored. Under `prefix-except-default` the default locale is served at `/` itself, so a visitor who prefers it (or chose it in the switcher) is not redirected and nothing can loop; under `prefix` the root always redirects, to the default locale when nothing else matches. It is a step of the request pipeline that `createServer` and `zero dev` both run, so dev and production answer the same (up to 0.56 it was a dev-only middleware of `i18nRouting()`, and production served everyone the default page, #5086). `detectLocale: false` turns it off.
+- **Request-time locale negotiation** sends a visitor who lands on the site root (`/`, under `base` too) to the locale they asked for: the locale cookie (`cookieName`, default `locale`, which `switchLocale` writes) wins over `Accept-Language`, and a cookie naming no configured locale is ignored. Under `prefix-except-default` the default locale is served at `/` itself, so a visitor who prefers it (or chose it in the switcher) is not redirected and nothing can loop; under `prefix` the root always redirects, to the default locale when nothing else matches. It is a step of the request pipeline that `createServer` and `zero dev` both run, so dev and production answer the same (up to 0.56 it was a dev-only middleware of the since-removed `i18nRouting()` plugin, and production served everyone the default page, #5086). `detectLocale: false` turns it off.
 
 What it never does: redirect anything but a GET/HEAD document request for the root (deep links, assets, `/_pyreon/*` data requests, even one whose target page is `/`, API routes and form posts pass through), or treat crawlers specially. A prefetch of the root (zero's `<Link>` prefetches documents) IS redirected: the browser follows it with the same cookie and `Accept-Language`, and an un-redirected prefetch would be reused by the navigation. A crawler sends no cookie and usually no `Accept-Language`, so it gets the default locale (under `prefix-except-default`, the root page itself); every locale stays crawlable at its prefixed URL, which `seoPlugin`'s hreflang links point to.
 
 Caching: the answer for the root depends on the visitor, so no shared cache may store it under the URL alone. The redirect is a `302` with `Cache-Control: private, no-store` and `Vary: Accept-Language, Cookie`; the root page served without a redirect leaves the server with no shared-cache permission (`private`, `x-pyreon-per-visitor: locale`) and the same `Vary`. The in-process ISR cache sits after the negotiation, so it still keeps the root page for the visitors who stay there and never answers a visitor who must be redirected. Locale-prefixed pages are ordinary pages with the policy of their render mode.
 
-Static hosting (`mode: 'ssg'`, the `static` adapter, or a prerendered root) has no server to negotiate: `/` serves the default-locale page to everyone. No redirect rules are emitted for static hosts, because their rule languages cannot express "the cookie's value wins over `Accept-Language`" (Netlify's `Language` / `Cookie` conditions match a header's language or a cookie's presence, not its value), and a rule that ignored the cookie would send a visitor who chose the default locale back to their browser's language. Use a server mode if you need the redirect, or let visitors switch with `setLocale`.
+Static hosting (`mode: 'ssg'`, the `static` adapter, or a prerendered root) has no server to negotiate: `/` serves the default-locale page to everyone. No redirect rules are emitted for static hosts, because their rule languages cannot express "the cookie's value wins over `Accept-Language`" (Netlify's `Language` / `Cookie` conditions match a header's language or a cookie's presence, not its value), and a rule that ignored the cookie would send a visitor who chose the default locale back to their browser's language. Use a server mode if you need the redirect, or let visitors switch with `switchLocale`.
 
 A client-side navigation to `/` is never redirected (only a document request reaches the server), which is how a "switch to the default locale" link works.
 
-`i18nRouting()` is deprecated: it no longer installs anything and warns once. Remove it from `vite.config` and move its options into `zero({ i18n })`.
+### The routed locale is the app's locale
+
+With `zero({ i18n })`, zero wraps every page in a provider of the routed locale, `routeLocale`: the URL's locale prefix as the app's one locale source (`provideLocaleSource` from `@pyreon/core`). Every package that shows a locale follows it with no wiring:
+
+- `<html lang dir>` is written from it, on the server and on the client (`dir` is `rtl` for Arabic, Hebrew, Persian and the other right-to-left locales). Only a configured locale reaches it: a URL whose prefix is not one of `locales` is the default locale. A `useHead({ htmlAttrs: { lang } })` of your own still wins.
+- `@pyreon/format`, `@pyreon/time` and `@pyreon/calendar` format in it.
+- An i18n instance bound to it translates in it. Create it once, at module level; on the server every read is the request's URL, so concurrent requests never share a locale:
+
+```ts
+// src/lib/i18n.ts
+import { createI18n } from '@pyreon/i18n'
+import { routeLocale } from '@pyreon/zero'
+
+export const i18n = createI18n({ locale: routeLocale, messages: { en, de }, fallbackLocale: 'en' })
+```
+
+`switchLocale(tag)` changes the locale: it stores the choice in the locale cookie (which the root negotiation reads first) and navigates to the same page under the new locale, keeping the query and hash. `i18n.locale.set(tag)` on a bound instance does the same.
 
 ```tsx
-import { useLocale, setLocale } from '@pyreon/zero'
+import { switchLocale, useLocale } from '@pyreon/zero'
 
 function LocaleSwitcher() {
   const locale = useLocale()
-  return <button onClick={() => setLocale('de', i18nConfig)}>{locale} → Deutsch</button>
+  return <button onClick={() => switchLocale('de')}>{locale} → Deutsch</button>
 }
 ```
+
+`switchLocale` accepts only a configured locale (case-insensitive) and throws a `[Pyreon]` error for anything else, so a value from a form field or a URL never reaches the cookie or the navigation. The cookie is `SameSite=Lax`, and `Secure` on https. On the server it does nothing: the URL decides a request's locale, so redirect to the localized path (`buildLocalePath`) instead.
 
 `I18nRoutingConfig`: `{ locales, defaultLocale, detectLocale?, cookieName?, strategy? }` (`detectLocale` defaults to `true`, `cookieName` to `locale`). `useLocale()` reads the locale from the URL's prefix, the same answer in dev, production SSR, SSG and the hydrating client. Strategy is `'prefix'` (every locale prefixed, including default) or `'prefix-except-default'` (default — default locale keeps clean URLs).
 
@@ -2247,7 +2264,7 @@ Reports LCP, CLS, INP, FCP and TTFB with `web-vitals`-library semantics (activat
 | Import Path                | Exports                                                                              |
 | -------------------------- | ------------------------------------------------------------------------------------ |
 | `@pyreon/zero`             | Client-safe: `Image`, `Link`, `Script`, `Icon`, `Meta`, `island`, `serverIsland`, `activateServerIslands`, theme, i18n hooks, types |
-| `@pyreon/zero/server`      | `createServer`, `createApp`, `defineConfig`, `resolveConfig`, adapters, `seoPlugin`, `aiPlugin`, `ogImagePlugin`, `iconsPlugin`, `i18nRouting`, `vercelRevalidateHandler`, fs-router helpers, `createISRHandler`, `createFsStore`, `createMemoryStore`, default = `zeroPlugin` |
+| `@pyreon/zero/server`      | `createServer`, `createApp`, `defineConfig`, `resolveConfig`, adapters, `seoPlugin`, `aiPlugin`, `ogImagePlugin`, `iconsPlugin`, `vercelRevalidateHandler`, fs-router helpers, `createISRHandler`, `createFsStore`, `createMemoryStore`, default = `zeroPlugin` |
 | `@pyreon/zero/client`      | `startClient`                                                                        |
 | `@pyreon/zero/config`      | `defineConfig`, `resolveConfig`                                                       |
 | `@pyreon/zero/edge`        | Request-time runtime without build tooling: `createServer`, `createApp`, `createISRHandler`, `createMemoryStore`, `compose`, `getContext`, `render404Page`. The edge sub-build resolves `@pyreon/zero/server` to this module |
@@ -2279,7 +2296,7 @@ Reports LCP, CLS, INP, FCP and TTFB with `web-vitals`-library semantics (activat
 | `@pyreon/zero/favicon`     | `faviconPlugin`, `faviconLinks`                                                       |
 | `@pyreon/zero/og-image`    | `ogImagePlugin`, `ogImagePath`                                                        |
 | `@pyreon/zero/ai`          | `aiPlugin`, `inferJsonLd`, `generateLlmsTxt`, `generateLlmsFullTxt`                   |
-| `@pyreon/zero/i18n-routing`| `useLocale`, `setLocale`, `buildLocalePath`, `extractLocaleFromPath`                  |
+| `@pyreon/zero/i18n-routing`| `useLocale`, `switchLocale`, `routeLocale`, `buildLocalePath`, `extractLocaleFromPath` |
 | `@pyreon/zero/session`    | `sessionMiddleware`, `getSession`, `useSession`, `requireUser`                        |
 | `@pyreon/zero/preview`    | `createPreviewHandler`, `previewMiddleware`, `isPreview`, `PREVIEW_COOKIE` (client-safe) |
 | `@pyreon/zero/web-vitals` | `reportWebVitals`, `sendToBeacon`, `webVitalsEndpoint`                                |

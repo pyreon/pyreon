@@ -1,7 +1,7 @@
 // @vitest-environment node
 //
 // #5069: the theme (`theme`, `setTheme`, `setSSRThemeDefault`) and the
-// fallback locale (`localeSignal`, `setLocale`) were module signals, so a
+// fallback locale (`localeSignal`) were module signals, so a
 // server-side write during one request was rendered for whichever request
 // read them next. They are per request on the server now: a write inside a
 // request is that request's only, and a default set outside any request (at
@@ -11,12 +11,12 @@ import { type ComponentFn, h, reportError } from '@pyreon/core'
 import { lazy, RouterView } from '@pyreon/router'
 import { createHandler, currentRequest } from '@pyreon/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { localeSignal, setLocale, useLocale } from '../i18n-routing'
+import { localeSignal, switchLocale, useLocale } from '../i18n-routing'
+import { _registerI18nConfig } from '../internal'
 import { createServer } from '../server'
 import { resolvedTheme, setSSRThemeDefault, setTheme, theme } from '../theme'
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
-const i18n = { locales: ['en', 'de', 'fr', 'cs'], defaultLocale: 'en' }
 
 /**
  * Sets this request's theme / SSR default / locale from its headers, then
@@ -29,7 +29,7 @@ const Page: ComponentFn = (async () => {
   const d = req?.headers.get('x-ssr-default')
   if (d === 'light' || d === 'dark') setSSRThemeDefault(d)
   const l = req?.headers.get('x-locale')
-  if (l) setLocale(l, i18n)
+  if (l) localeSignal.set(l)
   await sleep(Number(req?.headers.get('x-delay') ?? 0))
 
   return h('p', null, `theme=${theme()};resolved=${resolvedTheme()};locale=${useLocale()}`)
@@ -87,7 +87,7 @@ describe.each(Object.keys(ENTRIES) as Entry[])('%s', (entry) => {
   it('a default set at startup is every request’s, and no request overwrites it', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     setSSRThemeDefault('dark')
-    setLocale('de', i18n)
+    localeSignal.set('de')
     const handler = ENTRIES[entry]()
     const bodies = await Promise.all(
       [
@@ -113,7 +113,7 @@ describe('page markup in the registry slot', () => {
     try {
       expect(() => setTheme('dark')).not.toThrow()
       expect(theme()).toBe('dark')
-      expect(() => setLocale('de', i18n)).not.toThrow()
+      expect(() => localeSignal.set('de')).not.toThrow()
       expect(localeSignal()).toBe('de')
     } finally {
       host.__PYREON_REQUEST_REGISTRY__ = saved
@@ -156,6 +156,22 @@ describe('a lazily loaded route module runs its top-level code for the process',
       expect(hits).toEqual([`${tag}:after`])
     } finally {
       ;(await mod()).off()
+    }
+  })
+})
+
+describe('switchLocale on the server', () => {
+  it('changes nothing (the URL decides a request’s locale) and warns in development', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    _registerI18nConfig({ locales: ['en', 'de'], defaultLocale: 'en' })
+    try {
+      await expect(switchLocale('de')).resolves.toBeUndefined()
+      expect(localeSignal()).toBe('en')
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^\[Pyreon\] switchLocale\(\) does nothing on the server/))
+      // An unconfigured tag is still an error, so a bad call is caught in SSR too.
+      expect(() => switchLocale('fr')).toThrow(/not one of the configured locales/)
+    } finally {
+      _registerI18nConfig(undefined)
     }
   })
 })

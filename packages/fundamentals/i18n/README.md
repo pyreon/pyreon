@@ -100,30 +100,26 @@ On a server, a module-level instance is safe: an instance created with a tag kee
 
 `matchLocale(requested, supported, defaultLocale)` picks the best of the app's locales for a list of the user's preferences. Where that list comes from depends on where the first render happens.
 
-**Server-rendered (SSR, SSG):** the server picks from the REQUEST, and the client starts from the server's choice. `@pyreon/zero`'s `i18nRouting` negotiates `Accept-Language` with this same `matchLocale` and carries the locale in the URL; `useLocale()` reads it from the URL, so the server render, a prerendered page and the hydrating client all get the same locale:
+**Server-rendered (SSR, SSG):** the server picks from the REQUEST, and the client starts from the server's choice. `@pyreon/zero`'s `zero({ i18n })` negotiates the locale cookie and `Accept-Language` with this same `matchLocale` and carries the locale in the URL. Bind the instance to zero's routed locale, `routeLocale`: every read is the URL's locale, so the server render, a prerendered page and the hydrating client agree, a client navigation to `/de/about` switches it, and a module-level instance is safe on the server:
 
 ```tsx
 // @check
 import type { VNodeChild } from '@pyreon/core'
 import { createI18n, I18nProvider } from '@pyreon/i18n'
-import { effect } from '@pyreon/reactivity'
-import { useLocale } from '@pyreon/zero'
+import { routeLocale } from '@pyreon/zero'
 
 const messages = { en: { hello: 'Hello' }, de: { hello: 'Hallo' } }
 
+// Not preferredLocales(): it is [] on the server, so the server would render the default
+// while the client picked the user's own, a hydration mismatch.
+export const i18n = createI18n({ locale: routeLocale, messages, fallbackLocale: 'en' })
+
 export function RootLayout(props: { children?: VNodeChild }) {
-  // Not preferredLocales(): it is [] on the server, so the server would render the default
-  // while the client picked the user's own, a hydration mismatch.
-  const i18n = createI18n({ locale: useLocale(), messages, fallbackLocale: 'en' })
-  // The root layout stays mounted across a client navigation from /about to /de/about,
-  // so the seed above is read once. useLocale() returns a string but reads the current
-  // route, so an effect follows every locale navigation.
-  effect(() => i18n.locale.set(useLocale()))
   return <I18nProvider value={i18n}>{props.children}</I18nProvider>
 }
 ```
 
-The root layout is shared by every locale under zero's default `prefix-except-default` strategy, which is why the effect is needed: without it, the page keeps the first locale after a client-side switch. (Under `strategy: 'prefix'` each locale has its own root layout, which remounts; the effect is harmless there.) It runs only on a navigation, so a locale the app sets itself with `i18n.locale.set(…)` stays until the next one.
+`i18n.locale.set('de')` then calls zero's `switchLocale`, which writes the locale cookie and navigates to the same page under `/de`.
 
 **Client-only (SPA, Web Worker) and native (iOS, Android):** read the device's list with `preferredLocales()`, which returns the user's preferred locales, most preferred first, as BCP 47 tags (`['cs-CZ', 'en-US']`). Both functions are synchronous, so the locale is chosen before the first render, with no flash of the default:
 

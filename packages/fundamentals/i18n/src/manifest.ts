@@ -205,7 +205,22 @@ const direction = i18n.dir() // current locale; reactive inside JSX / effects
       mistakes: [
         'Reading `dir()` once at setup — like `t()`, the no-argument form reads the locale signal, so read it inside JSX / effect to follow locale switches',
       ],
-      seeAlso: ['createI18n', 'l'],
+      seeAlso: ['createI18n', 'l', 'localeDirection'],
+    },
+    {
+      name: 'localeDirection',
+      kind: 'function',
+      signature: "(locale: string) => 'ltr' | 'rtl'",
+      since: '0.60.0',
+      summary:
+        'The writing direction of a locale tag, without an instance: the function behind `i18n.dir(tag)`. `"rtl"` for Arabic, Hebrew, Persian, Urdu and the other right-to-left scripts, otherwise `"ltr"`; an explicit script subtag wins (`az-Arab` → rtl, `ku-Latn` → ltr), and a malformed tag is judged by its first subtag. Pure, never throws, no reactivity. Available from both `@pyreon/i18n` and `@pyreon/i18n/core`. `@pyreon/zero` uses it for `<html dir>` and `routeLocale.dir()`.',
+      example: `localeDirection('ar-EG') // "rtl"
+localeDirection('en')    // "ltr"
+useHead(() => ({ htmlAttrs: { dir: localeDirection(locale()) } }))`,
+      mistakes: [
+        'Building your own list of RTL languages — it misses scripts (`az-Arab`, `pa-Arab`) and languages whose script decides (`ku` is ltr in Latin, rtl in Arabic); this reads the CLDR likely script',
+      ],
+      seeAlso: ['dir'],
     },
     {
       name: 'I18nProvider',
@@ -291,14 +306,14 @@ resolvePluralCategory('ar', 0)   // "zero" (Arabic)`,
       signature: '() => string[]',
       since: '0.56.0',
       summary:
-        "The user's preferred locales, most preferred first, as BCP 47 tags with conventional casing (`['cs-CZ', 'en-US']`): web `navigator.languages`, iOS `Locale.preferredLanguages` (a per-app language set in Settings comes first), Android `LocaleList.getDefault()` (a per-app locale comes first). `_` reads as `-`, Unicode extensions (`-u-mu-celsius`) are dropped, unparseable entries and repeats removed. Synchronous, so the starting locale is chosen before the first render. A SNAPSHOT, not a signal: read it once at start and let the app own `i18n.locale`. In a browser Web Worker it reads the worker's `navigator.languages`. For client-only (SPA, Web Worker) and native starts: on the server it returns `[]` and warns once in development (even though Node, Bun and Deno define a `navigator`: its list is the server's own locale), so a server-rendered app picks its locale from the REQUEST (`@pyreon/zero`'s `zero({ i18n })` negotiation, the same `matchLocale` over `Accept-Language`, carried in the URL) and starts the client from the server's choice (`useLocale()`). Lowers natively (PMTC) to `PyreonLocales.preferred()`. Available from both `@pyreon/i18n` and `@pyreon/i18n/core`.",
+        "The user's preferred locales, most preferred first, as BCP 47 tags with conventional casing (`['cs-CZ', 'en-US']`): web `navigator.languages`, iOS `Locale.preferredLanguages` (a per-app language set in Settings comes first), Android `LocaleList.getDefault()` (a per-app locale comes first). `_` reads as `-`, Unicode extensions (`-u-mu-celsius`) are dropped, unparseable entries and repeats removed. Synchronous, so the starting locale is chosen before the first render. A SNAPSHOT, not a signal: read it once at start and let the app own `i18n.locale`. In a browser Web Worker it reads the worker's `navigator.languages`. For client-only (SPA, Web Worker) and native starts: on the server it returns `[]` and warns once in development (even though Node, Bun and Deno define a `navigator`: its list is the server's own locale), so a server-rendered app picks its locale from the REQUEST (`@pyreon/zero`'s `zero({ i18n })` negotiation, the same `matchLocale` over `Accept-Language`, carried in the URL) and starts the client from the server's choice (`createI18n({ locale: routeLocale })`). Lowers natively (PMTC) to `PyreonLocales.preferred()`. Available from both `@pyreon/i18n` and `@pyreon/i18n/core`.",
       example: `const i18n = createI18n({
   locale: matchLocale(preferredLocales(), ['en', 'cs'], 'en'),
   messages,
 })`,
       mistakes: [
         'Passing `preferredLocales()[0]` straight to `createI18n({ locale })` — the first preference is often a locale the app does not ship (`de-AT`), and `t()` then falls back key by key. Pass the list through `matchLocale(preferredLocales(), supported, defaultLocale)`.',
-        'Using it to choose the locale of a server render — the server has no device and returns `[]`, so the server renders the default while the hydrating client may pick another (a hydration mismatch). For SSR / SSG, let the server pick from the request with `@pyreon/zero`\'s `zero({ i18n })` negotiation (the same `matchLocale` over `Accept-Language`, carried in the URL) and start the client from that choice: `createI18n({ locale: useLocale(), … })`.',
+        'Using it to choose the locale of a server render — the server has no device and returns `[]`, so the server renders the default while the hydrating client may pick another (a hydration mismatch). For SSR / SSG, let the server pick from the request with `@pyreon/zero`\'s `zero({ i18n })` negotiation (the same `matchLocale` over `Accept-Language`, carried in the URL) and bind the instance to the routed locale: `createI18n({ locale: routeLocale, … })`.',
         'Expecting it to update when the system language changes — it is a snapshot. iOS relaunches the app and Android recreates the activity on a language change, so the next start reads the new list; an in-app choice made through `i18n.locale.set()` is the app\'s to keep.',
         'Reaching for `navigator.language` or `Intl.DateTimeFormat().resolvedOptions().locale` in shared code — neither lowers to iOS / Android; `preferredLocales()` does.',
       ],

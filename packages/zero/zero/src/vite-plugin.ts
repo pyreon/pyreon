@@ -404,9 +404,12 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 			});
 			// Register the i18n config in BOTH graphs so `useLocale()` can
 			// derive the locale from the URL in production SSR, SSG and on
-			// the client — not only under the dev middleware's ALS store.
+			// the client — not only under the dev middleware's ALS store —
+			// and the app-root provider of the routed locale, which writes
+			// `<html lang dir>` (imported only here, so an app without i18n
+			// never bundles it).
 			return config.i18n
-				? `${routeModule}\nimport { _registerI18nConfig as __zeroRegisterI18n } from "@pyreon/zero/internal";\n__zeroRegisterI18n(${JSON.stringify(config.i18n)});\n`
+				? `${routeModule}\nimport { _registerI18nConfig as __zeroRegisterI18n, _LocaleRoot as __zeroLocaleRoot } from "@pyreon/zero/internal";\n__zeroRegisterI18n(${JSON.stringify(config.i18n)}, __zeroLocaleRoot);\n`
 				: routeModule;
 		} catch (err) {
 			// A [Pyreon] diagnostic (invalid route file, loader + server

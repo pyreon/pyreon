@@ -4,6 +4,7 @@ import { useHead } from '@pyreon/head'
 import { useRoute } from '@pyreon/router'
 import type { I18nRoutingConfig } from './i18n-routing'
 import { extractLocaleFromPath } from './i18n-routing'
+import { registeredI18nConfig } from './i18n-routing-state'
 
 // ─── Inline helpers (no node:fs dependency) ─────────────────────────────────
 // These are inlined to avoid importing from favicon.ts/og-image.ts which
@@ -105,7 +106,8 @@ export interface MetaProps {
   /**
    * I18n routing config — when provided, auto-generates hreflang alternate
    * links for all locales based on the current path.
-   * Also sets og:locale and og:locale:alternate.
+   * Also sets og:locale and og:locale:alternate. Default: with an `origin`,
+   * the config `zero({ i18n })` registered.
    */
   i18n?: I18nRoutingConfig
   /** Base URL for building absolute hreflang URLs. e.g. "https://example.com" */
@@ -344,9 +346,11 @@ export function buildMetaTags(
 
   if (extra) for (const tag of extra) meta.push(tag)
 
-  // I18n: auto-generate hreflang alternates from the i18n config
-  if (props.i18n) {
-    const i18nConfig = props.i18n
+  // I18n: auto-generate hreflang alternates from the i18n config: the page's
+  // own, else the one `zero({ i18n })` registered when an `origin` makes the
+  // alternates absolute URLs (search engines ignore relative hreflang)
+  const i18nConfig = props.i18n ?? (props.origin ? registeredI18nConfig() : undefined)
+  if (i18nConfig) {
     const origin = props.origin ?? ''
     const currentPath = canonical?.replace(origin, '') ?? '/'
     const { pathWithoutLocale } = extractLocaleFromPath(

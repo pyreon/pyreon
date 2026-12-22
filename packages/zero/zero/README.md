@@ -246,7 +246,18 @@ zero({
 
 Routes are duplicated per locale at build time. `prefix-except-default` keeps the default locale unprefixed (`/about`) and prefixes others (`/de/about`); `prefix` prefixes every locale including the default. Loader context + sitemap hreflang siblings + per-locale `_404.tsx` all compose automatically.
 
-The same config negotiates the locale at the site root, in `zero dev` and in the production server alike (one step of the shared request pipeline): a visitor landing on `/` is redirected (302) to `/<locale>/` when the `locale` cookie (`cookieName`; it wins) or `Accept-Language` picks a locale not served at the root. Only a GET/HEAD document request for the root is redirected (no deep links, assets or data requests; a prefetch of `/` is redirected like the navigation it stands for), the redirect is `private, no-store` with `Vary: Accept-Language, Cookie`, and the root page itself never gets shared-cache permission, so no CDN pins one visitor's locale; the in-process ISR cache sits after the negotiation. `detectLocale: false` turns it off. Static deploys have no server to negotiate: `/` serves the default locale. `i18nRouting()` is a deprecated no-op (up to 0.56 the redirect existed only in dev).
+The same config negotiates the locale at the site root, in `zero dev` and in the production server alike (one step of the shared request pipeline): a visitor landing on `/` is redirected (302) to `/<locale>/` when the `locale` cookie (`cookieName`; it wins) or `Accept-Language` picks a locale not served at the root. Only a GET/HEAD document request for the root is redirected (no deep links, assets or data requests; a prefetch of `/` is redirected like the navigation it stands for), the redirect is `private, no-store` with `Vary: Accept-Language, Cookie`, and the root page itself never gets shared-cache permission, so no CDN pins one visitor's locale; the in-process ISR cache sits after the negotiation. `detectLocale: false` turns it off. Static deploys have no server to negotiate: `/` serves the default locale. (Up to 0.56 the redirect existed only in dev, in the since-removed `i18nRouting()` plugin.)
+
+The routed locale is the app's locale: zero provides it as the one locale source (`routeLocale`), so `@pyreon/format`, `@pyreon/time` and `@pyreon/calendar` follow the URL, and writes `<html lang dir>` from it. Bind i18n to it once, at module level (safe on the server, every read is the request's URL), and switch with `switchLocale(tag)`, which accepts only a configured locale, writes the cookie (`SameSite=Lax`, `Secure` on https) and navigates:
+
+```ts
+import { createI18n } from '@pyreon/i18n'
+import { routeLocale, switchLocale } from '@pyreon/zero'
+
+export const i18n = createI18n({ locale: routeLocale, messages: { en, de }, fallbackLocale: 'en' })
+
+switchLocale('de') // cookie + navigation to /de/<same page>
+```
 
 ## Subpath exports (server-only)
 

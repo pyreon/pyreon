@@ -15,7 +15,9 @@ import { runtimeDomRenderToMount } from './runtime-dom-render-to-mount'
 import type { Codemod } from './types'
 import { urlStateDebounceMs } from './url-state-debounce-ms'
 import { zeroPlaceholderColor } from './zero-placeholder-color'
+import { zeroRemoveI18nRouting } from './zero-remove-i18n-routing'
 import { zeroRemoveViteOption } from './zero-remove-vite-option'
+import { zeroSwitchLocale } from './zero-switch-locale'
 
 export type { Codemod } from './types'
 
@@ -28,6 +30,8 @@ export const CODEMODS: readonly Codemod[] = [
   routerTabsFunction,
   formUseFormFields,
   internalExportsSubpath,
+  zeroSwitchLocale,
+  zeroRemoveI18nRouting,
 ]
 
 function versionKey(v: string): number[] {

@@ -291,3 +291,55 @@ test.describe('SSG i18n route duplication runtime', () => {
     )
   })
 })
+
+/**
+ * The one locale source (`/locale-probe`): with `zero({ i18n })` the routed
+ * locale is provided to the whole app. A module-level i18n instance bound to
+ * `routeLocale`, `@pyreon/format` and `<html lang dir>` all follow the URL in
+ * the prerendered HTML, keep it through hydration, and move together on a
+ * `switchLocale`.
+ */
+test.describe('one locale source', () => {
+  const num = (locale: string) => new Intl.NumberFormat(locale).format(1234.5)
+
+  test('each locale prerenders its own <html lang>, translation and number', async ({ request }) => {
+    for (const [path, lang, text] of [
+      ['/locale-probe', 'en', `Hello|${num('en')}|en`],
+      ['/de/locale-probe', 'de', `Hallo|${num('de')}|de`],
+      ['/cs/locale-probe', 'cs', `Ahoj|${num('cs')}|cs`],
+    ] as const) {
+      const html = await (await request.get(path)).text()
+      expect(html.match(/<html[^>]*>/)?.[0], path).toContain(`lang="${lang}"`)
+      expect(html.match(/<html[^>]*>/)?.[0], path).toContain('dir="ltr"')
+      expect(html, path).toContain(`data-testid="locale-out">${text}</p>`)
+    }
+  })
+
+  test('hydration keeps the prerendered locale, and a switch moves lang, translation, number and cookie', async ({
+    page,
+  }) => {
+    const errors: string[] = []
+    page.on('pageerror', (err) => errors.push(err.message))
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(msg.text())
+    })
+
+    await page.goto('/de/locale-probe')
+    const out = page.getByTestId('locale-out')
+    await expect(out).toHaveText(`Hallo|${num('de')}|de`)
+    // Hydrated: the switcher's handler is live (a click navigates without a reload).
+    await page.evaluate(() => {
+      ;(window as unknown as Record<string, unknown>).__pyreonLocaleSentinel = 'kept'
+    })
+    expect(await page.evaluate(() => [document.documentElement.lang, document.documentElement.dir])).toEqual(['de', 'ltr'])
+
+    await page.getByTestId('locale-to-cs').click()
+    await expect(page).toHaveURL(/\/cs\/locale-probe$/)
+    await expect(out).toHaveText(`Ahoj|${num('cs')}|cs`)
+    await expect.poll(() => page.evaluate(() => document.documentElement.lang)).toBe('cs')
+    expect(await page.evaluate(() => (window as unknown as Record<string, unknown>).__pyreonLocaleSentinel)).toBe('kept')
+    const cookies = await page.context().cookies()
+    expect(cookies.find((c) => c.name === 'locale')).toMatchObject({ value: 'cs', sameSite: 'Lax' })
+    expect(errors).toEqual([])
+  })
+})

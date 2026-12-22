@@ -136,13 +136,8 @@ export {
 	createLocaleContext,
 	detectLocaleFromHeader,
 } from "./i18n-routing";
-// Deprecated no-op Vite plugin: locale negotiation is configured by
-// `zero({ i18n })` and runs in the shared request pipeline (#5086). Kept out of
-// the client-safe `i18n-routing.ts`. See `i18n-routing-plugin.ts`.
-export { i18nRouting } from "./i18n-routing-plugin";
 
-// `https()` — TLS for the dev server. Server-only for the same reason as the
-// plugin above: it reaches for `node:crypto`, `node:child_process` and
+// `https()` — TLS for the dev server. Server-only: it reaches for `node:crypto`, `node:child_process` and
 // `node:os`, none of which belong anywhere a client bundle can see.
 export type { Certificate, CertTier, HttpsOptions, LanAddress } from "./https";
 export {

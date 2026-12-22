@@ -630,6 +630,8 @@ Codemods only make changes that keep behaviour the same, and skip `node_modules`
 | `router-tabs-function` | 0.54.0 | Wraps the `tabs` option of `createRouter` in `routerTabs(...)`. |
 | `form-use-form-fields` | 0.55.0 | Rewrites the removed `useForm({ fields: [field(…)] })` shape to `useForm({ initialValues, validators })` when the field definitions are inline or declared in the same file. |
 | `internal-exports-subpath` | 0.55.0 | Moves imports of the `_` internals and the compat plumbing that left the public entries to their new `./internal` and `@pyreon/core/compat` subpaths (same bindings). |
+| `zero-switch-locale` | 0.60.0 | Renames `setLocale(locale, config)` imported from `@pyreon/zero` to `switchLocale(locale)` (the config is the one `zero({ i18n })` registered). `@pyreon/ambient`'s `setLocale` is left alone. |
+| `zero-remove-i18n-routing` | 0.60.0 | Removes the `i18nRouting(...)` plugin call from `vite.config.*` and its import. It did nothing (deprecated); its options are kept in a comment so you can move them into `zero({ i18n })`. |
 
 For every breaking change on the way to 1.0, with the codemod that covers it or the step you take by hand, see [Upgrading to 1.0](/docs/upgrading-to-v1).
 

@@ -3,6 +3,7 @@ import { Fragment, h } from '@pyreon/core'
 import { HeadProvider } from '@pyreon/head'
 import type { LinkConfig, RouteRecord, RouterOptions } from '@pyreon/router'
 import { createRouter, queryReadKeys, RouterView } from '@pyreon/router'
+import { registeredLocaleRoot } from './i18n-routing-state'
 
 // ─── App assembly ────────────────────────────────────────────────────────────
 
@@ -185,12 +186,13 @@ export function createApp(options: CreateAppOptions) {
   // router is fresh each time. Production `createServer` calls
   // `createApp` ONCE at module init, so the bug is production-only.
   // Fix: drop the inner RouterProvider; every caller supplies its own.
+  // With `zero({ i18n })` the routes module registered the app-root provider
+  // of the routed locale (it writes `<html lang dir>`); inside the head
+  // provider, around the layout, so everything the app renders reads it.
   function App() {
-    return h(
-      HeadProvider,
-      null,
-      h(Layout, null, h(RouterView as ComponentFn<Props>, null)),
-    )
+    const page = h(Layout, null, h(RouterView as ComponentFn<Props>, null))
+    const LocaleRoot = registeredLocaleRoot()
+    return h(HeadProvider, null, LocaleRoot ? h(LocaleRoot, null, page) : page)
   }
 
   return { App, router }

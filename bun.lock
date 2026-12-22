@@ -687,8 +687,10 @@
         "@pyreon/coolgrid": "workspace:*",
         "@pyreon/core": "workspace:*",
         "@pyreon/elements": "workspace:*",
+        "@pyreon/format": "workspace:*",
         "@pyreon/head": "workspace:*",
         "@pyreon/hooks": "workspace:*",
+        "@pyreon/i18n": "workspace:*",
         "@pyreon/reactivity": "workspace:*",
         "@pyreon/rocketstyle": "workspace:*",
         "@pyreon/router": "workspace:*",
@@ -3582,6 +3584,7 @@
       },
       "devDependencies": {
         "@pyreon/ansi": "workspace:*",
+        "@pyreon/format": "workspace:^",
         "@pyreon/manifest": "workspace:*",
         "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",

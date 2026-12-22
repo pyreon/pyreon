@@ -17,7 +17,8 @@
  * (two URLs, one page, which is the duplicate-content problem hreflang
  * exists to solve).
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import { _registerI18nConfig } from '../internal'
 import { buildMetaTags } from '../meta'
 
 type Tag = { name?: string; property?: string; content?: string }
@@ -259,5 +260,30 @@ describe('structured data and extras', () => {
   it('emits explicit alternateLocales alongside i18n-generated ones', () => {
     const t = buildMetaTags({ alternateLocales: [{ locale: 'ja', url: '/ja' }] })
     expect(alternates(t)).toEqual(['ja=/ja'])
+  })
+})
+
+describe('the zero({ i18n }) config is the default', () => {
+  afterEach(() => _registerI18nConfig(undefined))
+
+  it('with an origin, the registered config drives the alternates', () => {
+    _registerI18nConfig({ locales: ['en', 'de'], defaultLocale: 'en' })
+    const t = buildMetaTags({ canonical: 'https://x.com/de/blog', origin: 'https://x.com' })
+    expect(alternates(t)).toEqual([
+      'en=https://x.com/blog',
+      'de=https://x.com/de/blog',
+      'x-default=https://x.com/blog',
+    ])
+  })
+
+  it('without an origin, none (a relative hreflang is ignored by search engines)', () => {
+    _registerI18nConfig({ locales: ['en', 'de'], defaultLocale: 'en' })
+    expect(alternates(buildMetaTags({ canonical: '/de/blog' }))).toEqual([])
+  })
+
+  it('a page-level i18n prop wins', () => {
+    _registerI18nConfig({ locales: ['en', 'de'], defaultLocale: 'en' })
+    const t = buildMetaTags({ canonical: 'https://x.com/blog', origin: 'https://x.com', i18n: { locales: ['en', 'fr'], defaultLocale: 'en' } })
+    expect(alternates(t)).toEqual(['en=https://x.com/blog', 'fr=https://x.com/fr/blog', 'x-default=https://x.com/blog'])
   })
 })

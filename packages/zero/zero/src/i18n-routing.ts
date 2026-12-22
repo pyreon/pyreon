@@ -1,4 +1,6 @@
-import { matchLocale as matchPreferredLocale } from '@pyreon/i18n/core'
+import type { LocaleSource } from '@pyreon/core'
+import type { TextDirection } from '@pyreon/i18n/core'
+import { localeDirection, matchLocale as matchPreferredLocale } from '@pyreon/i18n/core'
 import { isClient } from '@pyreon/reactivity'
 import { getActiveRouter } from '@pyreon/router'
 import { localeSignal, registeredI18nConfig } from './i18n-routing-state'
@@ -155,8 +157,8 @@ export function buildLocalePath(
 /**
  * Fan a `FileRoute[]` into per-locale duplicates so the file-system router
  * knows about every localized URL pattern at build time. PR H — was the
- * missing half of the i18n story before this PR (the `i18nRouting()` Vite
- * plugin only handled request-time locale detection; routes themselves
+ * missing half of the i18n story before this PR (request-time locale
+ * detection existed, but routes themselves
  * were never duplicated, so static-host SSG outputs and SSR matching had
  * no `/de/about` / `/cs/about` records to render against).
  *
@@ -441,34 +443,81 @@ function stripBase(pathname: string): string {
 }
 
 /**
- * Switch the active locale. Navigates to the same page under the new locale,
- * preserving the deploy `base`, the query string and the hash. During a
- * server request it sets that request's locale only (no navigation).
+ * Switch the active locale to `tag`, one of the configured `zero({ i18n })`
+ * locales (matched case-insensitively, so `'DE'` is `'de'`). In the browser it
+ * stores the choice in the locale cookie (which the site-root negotiation
+ * reads before `Accept-Language`) and navigates to the same page under the new
+ * locale, keeping the deploy `base`, the query string and the hash. Resolves
+ * when the navigation settles; a failed navigation is reported, never thrown.
+ *
+ * Only a configured locale is ever written to the cookie or the URL: any other
+ * tag throws a `[Pyreon]` error, so a value from a form field or a URL can
+ * neither inject a cookie attribute nor steer the navigation elsewhere.
+ *
+ * On a server it does nothing (with a development warning): the routed URL is
+ * the locale there, so redirect to `localePath(path, tag)` instead.
+ *
+ * @example
+ * <button onClick={() => switchLocale('de')}>Deutsch</button>
  */
-export function setLocale(
-  locale: string,
-  config: I18nRoutingConfig,
-): void {
-  const resolved = matchLocale(locale, config.locales) ?? locale
-  localeSignal.set(resolved)
+export function switchLocale(tag: string): Promise<void> {
+  const config = registeredI18nConfig()
+  if (config === undefined) {
+    throw new Error(
+      '[Pyreon] switchLocale() needs i18n routing: add `i18n: { locales, defaultLocale }` to zero() in vite.config.',
+    )
+  }
+  const resolved = matchLocale(tag, config.locales)
+  if (resolved === undefined) {
+    throw new Error(
+      `[Pyreon] switchLocale(${JSON.stringify(tag)}): not one of the configured locales (${config.locales.join(', ')}). Pass a locale from zero({ i18n: { locales } }).`,
+    )
+  }
+  if (!isClient) {
+    if (process.env.NODE_ENV !== 'production') {
+      console.warn(
+        '[Pyreon] switchLocale() does nothing on the server: the routed URL decides the locale of a request. Redirect to the localized path instead (buildLocalePath).',
+      )
+    }
+    return Promise.resolve()
+  }
 
-  if (!isClient) return
-
-  document.cookie = `${config.cookieName ?? 'locale'}=${encodeURIComponent(resolved)}; path=/; max-age=31536000`
+  const secure = window.location.protocol === 'https:' ? '; Secure' : ''
+  document.cookie = `${config.cookieName ?? 'locale'}=${encodeURIComponent(resolved)}; path=/; max-age=31536000; SameSite=Lax${secure}`
 
   const strategy = config.strategy ?? 'prefix-except-default'
   const router = getActiveRouter()
   // Router paths never carry the base; window.location.pathname does.
   const current = router ? router.currentRoute().path : stripBase(window.location.pathname)
   const { pathWithoutLocale } = extractLocaleFromPath(current, config.locales, config.defaultLocale)
-  const newPath = buildLocalePath(pathWithoutLocale, resolved, config.defaultLocale, strategy)
+  // One leading slash: a path like `//host/x` must stay a path on this site, never become a protocol-relative URL.
+  const newPath = buildLocalePath(pathWithoutLocale, resolved, config.defaultLocale, strategy).replace(/^\/{2,}/, '/')
   const suffix = window.location.search + window.location.hash
   if (router) {
     const path = newPath + suffix
-    router.push(path).catch((err: unknown) => reportNavigationFailure(router, err, path))
-    return
+    return router.push(path).catch((err: unknown) => reportNavigationFailure(router, err, path))
   }
   const base = currentBase()
   window.history.pushState(null, '', `${base}${newPath}${suffix}`)
   window.dispatchEvent(new PopStateEvent('popstate'))
+
+  return Promise.resolve()
+}
+
+/**
+ * The routed locale as a locale source (`LocaleSource` from `@pyreon/core`):
+ * `locale` is `useLocale()` (the URL's locale prefix: per request on the
+ * server, reactive on the client), `dir` its writing direction, `switchTo`
+ * `switchLocale`. With `zero({ i18n })`, zero provides it at the app root and
+ * writes `<html lang dir>` from it, so `@pyreon/format`, `@pyreon/time`,
+ * `@pyreon/calendar` and hooks follow the URL. Bind an i18n instance to it:
+ *
+ * @example
+ * // src/lib/i18n.ts: module level is safe, every read is the request's URL
+ * export const i18n = createI18n({ locale: routeLocale, messages, fallbackLocale: 'en' })
+ */
+export const routeLocale: LocaleSource & { readonly locale: () => string; readonly dir: () => TextDirection } = {
+  locale: () => useLocale(),
+  dir: () => localeDirection(useLocale()),
+  switchTo: (tag: string) => switchLocale(tag),
 }

@@ -140,13 +140,14 @@ zero({ i18n: { locales: ['en','de','cs'], defaultLocale: 'en', strategy: 'prefix
       mistakes: [
         "Configuring locale strings with `.`, `..`, `/`, backslash, or NUL — rejected by `validateLocale` (PR L2 guard). Common BCP-47 shapes pass: `en`, `de-AT`, `en-US`, `zh-Hans`, `pt-BR`",
         "Expecting `<RouterLink to='/posts/1'>` rendered inside `/de/posts` to emit `/de/posts/1` automatically — RouterLinks emit LITERAL hrefs; cross-locale navigation falls through to the default-locale route. Locale-aware navigation is a separate API (not yet shipped)",
-        "Adding `i18nRouting()` for request-time detection — `zero({ i18n })` alone negotiates the locale at the site root (cookie over `Accept-Language`, `detectLocale` / `cookieName` here), in `zero dev` AND the production server; `i18nRouting()` is a deprecated no-op",
+        "Looking for a separate plugin for request-time detection — `zero({ i18n })` alone negotiates the locale at the site root (cookie over `Accept-Language`, `detectLocale` / `cookieName` here), in `zero dev` AND the production server (the `i18nRouting()` plugin was removed in 0.60)",
+        "Hand-writing `<html lang>` / `dir` or a `provideLocale(() => …)` bridge — with `zero({ i18n })` zero provides the routed locale at the app root (`routeLocale`, the one locale source format, time, calendar and a bound i18n read) and writes `<html lang dir>` from the URL",
         "Expecting a static deploy (SSG, `static` adapter) to redirect `/` by `Accept-Language` — there is no server to negotiate; `/` serves the default locale to everyone and no host redirect rules are emitted (none can express cookie-over-header)",
         "Using `prefix-except-default` and then duplicating the root `_layout.tsx` per locale — `expandRoutesForLocales` deliberately SKIPS root-layout duplication under this strategy because the unprefixed root layout already wraps locale-prefixed children via hierarchical match. Under `prefix` strategy the skip does NOT apply (no unprefixed default to inherit from)",
         "Single-locale `locales: ['en']` + `prefix-except-default` — short-circuits to a no-op (no other locales to prefix). Use `prefix` strategy if you want `/en/about` for SEO consistency with future multi-locale expansion",
         "Hand-writing per-locale routes (`src/routes/de/about.tsx`) instead of letting `expandRoutesForLocales` duplicate from a single source file — the framework's duplication wires hierarchical layouts + loader-data hydration + hreflang sitemap clustering correctly; hand-written variants miss the cross-cuts",
       ],
-      seeAlso: ['zero', 'expandRoutesForLocales', 'useLocale / setLocale'],
+      seeAlso: ['zero', 'expandRoutesForLocales', 'useLocale / switchLocale / routeLocale'],
     },
     {
       name: 'expandRoutesForLocales',
@@ -632,42 +633,28 @@ if (import.meta.env.DEV) void unregisterServiceWorkers()`,
       seeAlso: ['registerServiceWorker'],
     },
     {
-      name: 'i18nRouting',
+      name: 'useLocale / switchLocale / routeLocale',
       kind: 'function',
-      stability: 'deprecated',
-      deprecated: { since: '0.57.0', replacement: 'zero({ i18n })', removeIn: '1.0.0' },
-      signature:
-        'function i18nRouting(config: I18nRoutingConfig): Plugin // deprecated, server-only',
+      signature: 'useLocale(): string · switchLocale(tag: string): Promise<void> · routeLocale: LocaleSource',
       summary:
-        "DEPRECATED no-op (#5086). Locale negotiation at the site root is configured by `zero({ i18n })` (`detectLocale`, default true; `cookieName`, default `'locale'`) and runs as a step of the shared request pipeline, in `zero dev` and in the production `createServer` alike: a GET/HEAD of `/` (under `base` too) is redirected (302, `Cache-Control: private, no-store`, `Vary: Accept-Language, Cookie`) to `/<locale>/` when the locale cookie (preferred) or `Accept-Language` picks a locale not served at the root; the root page served without a redirect leaves with no shared-cache permission. This plugin used to install that redirect as a Vite dev-server middleware only, so production never negotiated. It now installs nothing and warns once.",
-      example: `// Before (dev-only negotiation):
-plugins: [pyreon(), zero({ i18n: { locales, defaultLocale } }), i18nRouting({ locales, defaultLocale })]
-// After (dev AND production):
-plugins: [pyreon(), zero({ i18n: { locales, defaultLocale, cookieName: 'lang' } })]`,
-      mistakes: [
-        "Keeping `i18nRouting(opts)` as the place for `detectLocale` / `cookieName` — the plugin ignores its options; the negotiation reads `zero({ i18n })` only",
-        "Expecting a redirect on a static deploy (SSG, `static` adapter) — there is no server; `/` serves the default locale to everyone",
-      ],
-      seeAlso: ['zero', 'I18nRoutingConfig', 'useLocale'],
-    },
-    {
-      name: 'useLocale / setLocale',
-      kind: 'function',
-      signature: 'useLocale(): string · setLocale(locale: string, config: I18nRoutingConfig): void',
-      summary:
-        "The app-facing locale read/write pair. `useLocale()` returns the current locale STRING — with `zero({ i18n })` configured it reads the locale prefix of the CURRENT URL (the router's current route), so dev and production SSR, SSG and the hydrating client agree and concurrent server requests never cross locales; without it, the `localeSignal` fallback (per request on the server: a server-side `setLocale` changes only that request's locale, starting from the registered default). Reactive on the client — read it inside JSX/effects and it re-renders on a locale navigation. `setLocale(locale, config)` sets the signal, persists the choice to a cookie client-side (`config.cookieName`, default `'locale'`, which the root negotiation reads before `Accept-Language`), and navigates to the corresponding localized URL via `pushState` (no full reload).",
-      example: `const locale = useLocale() // "en", "de", …
+        "The routed locale. `useLocale()` returns the current locale STRING — with `zero({ i18n })` configured it reads the locale prefix of the CURRENT URL (the router's current route), so dev and production SSR, SSG and the hydrating client agree and concurrent server requests never cross locales; without it, the `localeSignal` fallback (per request on the server). Reactive on the client. `switchLocale(tag)` takes one of the configured locales (case-insensitive; any other tag throws a `[Pyreon]` error, so a form or URL value can never reach the cookie or the navigation), stores it in the locale cookie (`cookieName`, default `'locale'`, `SameSite=Lax`, `Secure` on https; the root negotiation reads it before `Accept-Language`) and navigates to the same page under the new locale (no full reload); it reads the registered config, so no config is passed. On the server it does nothing (dev warning): the URL is the locale there. `routeLocale` is the routed locale as a `LocaleSource` (`locale`, `dir`, `switchTo`); with `zero({ i18n })` zero provides it at the app root and writes `<html lang dir>` from it, so `@pyreon/format`, `@pyreon/time`, `@pyreon/calendar` and an i18n instance bound with `createI18n({ locale: routeLocale })` follow the URL. A module-level bound instance is safe on the server: every read is the request's URL.",
+      example: `// src/lib/i18n.ts
+export const i18n = createI18n({ locale: routeLocale, messages: { en, de }, fallbackLocale: 'en' })
 
-<select onChange={(e) => setLocale(e.target.value, { locales: ['en','de'], defaultLocale: 'en' })}>
+// a switcher
+const locale = useLocale() // "en", "de", …
+<select onChange={(e) => switchLocale(e.currentTarget.value)}>
   <option value="en">English</option>
   <option value="de">Deutsch</option>
 </select>`,
       mistakes: [
-        'Expecting `useLocale()` to be reactive to a raw `document.cookie` edit — it reads the URL (or a signal without i18n config), not the cookie; go through `setLocale()` to change it, which keeps the cookie, the signal and the URL in sync',
-        'Calling `setLocale` on the SERVER to change the locale of a URL-prefixed page — with `zero({ i18n })` the rendered locale comes from the request URL, and a server-side `setLocale` only sets that request\'s fallback signal (no cookie, no navigation); redirect to the prefixed URL instead',
+        "Calling `setLocale(tag, config)` from `@pyreon/zero` — renamed to `switchLocale(tag)` in 0.60 (it collided with `@pyreon/ambient`'s `setLocale(tag)` and made you pass the config again); `pyreon upgrade` rewrites it (codemod `zero-switch-locale`)",
+        'Copying the routed locale into an i18n instance with an effect (`effect(() => i18n.locale.set(useLocale()))`) — bind it: `createI18n({ locale: routeLocale, … })`',
+        'Expecting `useLocale()` to be reactive to a raw `document.cookie` edit — it reads the URL (or a signal without i18n config), not the cookie; go through `switchLocale()`',
+        'Calling `switchLocale` on the SERVER to change the locale of a page — the request URL decides it; redirect to the prefixed URL (`buildLocalePath`) instead',
         'Calling `useLocale()` expecting the richer `LocaleContext` shape (`{ locale, locales, defaultLocale, localePath }`) — it returns a bare STRING; build the richer shape yourself from `useLocale()` + your own `I18nRoutingConfig`, or via `createLocaleContext` server-side',
       ],
-      seeAlso: ['i18nRouting', 'I18nRoutingConfig', 'buildLocalePath', 'extractLocaleFromPath'],
+      seeAlso: ['I18nRoutingConfig', 'buildLocalePath', 'extractLocaleFromPath'],
     },
     {
       name: 'buildLocalePath / extractLocaleFromPath',
@@ -675,7 +662,7 @@ plugins: [pyreon(), zero({ i18n: { locales, defaultLocale, cookieName: 'lang' } 
       signature:
         "buildLocalePath(path: string, locale: string, defaultLocale: string, strategy: 'prefix' | 'prefix-except-default') => string · extractLocaleFromPath(path: string, locales: string[], defaultLocale: string) => { locale: string; pathWithoutLocale: string }",
       summary:
-        "The pure URL-shape helpers behind `expandRoutesForLocales`/`setLocale`/`useLocale` — exported standalone for building custom locale-switcher UI or middleware. `buildLocalePath` produces the localized URL for a path under a given strategy (mirrors `I18nRoutingConfig.strategy`: `'prefix-except-default'` leaves the default locale's path unprefixed, `'prefix'` prefixes every locale). `extractLocaleFromPath` is the inverse — given a URL path and the configured locale list, returns the detected locale (falling back to `defaultLocale` when the first segment isn't a known locale) plus the path with that segment stripped.",
+        "The pure URL-shape helpers behind `expandRoutesForLocales`/`switchLocale`/`useLocale` — exported standalone for building custom locale-switcher UI or middleware. `buildLocalePath` produces the localized URL for a path under a given strategy (mirrors `I18nRoutingConfig.strategy`: `'prefix-except-default'` leaves the default locale's path unprefixed, `'prefix'` prefixes every locale). `extractLocaleFromPath` is the inverse — given a URL path and the configured locale list, returns the detected locale (falling back to `defaultLocale` when the first segment isn't a known locale) plus the path with that segment stripped.",
       example: `buildLocalePath('/about', 'de', 'en', 'prefix-except-default')  // '/de/about'
 buildLocalePath('/about', 'en', 'en', 'prefix-except-default')  // '/about' (default, unprefixed)
 extractLocaleFromPath('/de/about', ['en', 'de', 'cs'], 'en')
@@ -684,14 +671,14 @@ extractLocaleFromPath('/de/about', ['en', 'de', 'cs'], 'en')
         'Passing a `strategy` that disagrees with the one `zero({ i18n })`/`expandRoutesForLocales` was configured with — the produced URL then does not match an actual duplicated route',
         'Assuming `extractLocaleFromPath` validates the locale against BCP-47 shape — it only checks membership in the supplied `locales` list; an unrecognized first segment falls back to `defaultLocale` silently (by design — a non-locale path segment like `/about` should not be misread as a locale)',
       ],
-      seeAlso: ['useLocale / setLocale', 'expandRoutesForLocales', 'I18nRoutingConfig'],
+      seeAlso: ['useLocale / switchLocale / routeLocale', 'expandRoutesForLocales', 'I18nRoutingConfig'],
     },
     {
       name: 'createLocaleContext',
       kind: 'function',
       signature: '(locale: string, path: string, config: I18nRoutingConfig) => LocaleContext',
       summary:
-        "Builds a richer `LocaleContext` object (`{ locale, locales, defaultLocale, localePath(path, locale?) }`) for a locale and path. Nothing in the framework creates one per request: the app-facing locale API is `useLocale()`/`setLocale()` (a bare string, read from the URL). Reach for `createLocaleContext` directly only if you are writing custom server middleware that wants the `localePath()` convenience alongside the raw locale.",
+        "Builds a richer `LocaleContext` object (`{ locale, locales, defaultLocale, localePath(path, locale?) }`) for a locale and path. Nothing in the framework creates one per request: the app-facing locale API is `useLocale()`/`switchLocale()`/`routeLocale` (read from the URL). Reach for `createLocaleContext` directly only if you are writing custom server middleware that wants the `localePath()` convenience alongside the raw locale.",
       example: `import { createLocaleContext } from '@pyreon/zero/server'
 
 const ctx = createLocaleContext('de', '/de/about', { locales: ['en', 'de'], defaultLocale: 'en' })
@@ -699,7 +686,7 @@ ctx.localePath('/contact', 'en')  // '/contact' (default locale, unprefixed)`,
       mistakes: [
         "Expecting a built-in hook to expose this per-request object to components — none exists yet; use `useLocale()` for the string, and build `localePath`-style helpers yourself from `buildLocalePath` if needed",
       ],
-      seeAlso: ['useLocale / setLocale', 'buildLocalePath / extractLocaleFromPath'],
+      seeAlso: ['useLocale / switchLocale / routeLocale', 'buildLocalePath / extractLocaleFromPath'],
     },
     {
       name: 'https',

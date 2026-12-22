@@ -108,7 +108,8 @@ export type { I18nRoutingConfig, LocaleContext } from "./i18n-routing";
 export {
 	buildLocalePath,
 	extractLocaleFromPath,
-	setLocale,
+	routeLocale,
+	switchLocale,
 	useLocale,
 } from "./i18n-routing";
 
