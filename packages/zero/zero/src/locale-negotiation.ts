@@ -108,9 +108,10 @@ export function createLocaleMiddleware(i18n: I18nRoutingConfig | undefined, pref
 /**
  * Cookie header → name/value record. Null-prototype: cookie NAMES are
  * client-controlled, so `__proto__` / `constructor` must be plain own
- * properties. Splits on the FIRST `=` (base64 values end in `=`); an empty or
- * undecodable value is skipped rather than failing the request. The first
- * cookie of a name wins, as in every other reader of a `Cookie` header.
+ * properties. Splits on the FIRST `=` (base64 values end in `=`); the
+ * first cookie of a name wins, as in every other reader of a `Cookie` header,
+ * except that an empty or undecodable value (no preference) is skipped and the
+ * next cookie of that name counts.
  */
 export function parseCookies(header: string | null | undefined): Record<string, string> {
   const result: Record<string, string> = Object.create(null)

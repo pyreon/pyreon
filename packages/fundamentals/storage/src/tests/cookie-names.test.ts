@@ -4,7 +4,7 @@
  * environment: the header comes from `setCookieSource`, so it can hold any
  * character. The browser path parses `document.cookie` with the same function.
  */
-import { cookieNameCases } from '@pyreon/test-utils/cookie-names'
+import { cookieNameCases, cookieValueCases } from '@pyreon/test-utils/cookie-names'
 import { afterEach, describe, expect, it } from 'vitest'
 import { setCookieSource, useCookie } from '../cookie'
 import { _resetRegistry } from '../registry'
@@ -25,6 +25,12 @@ afterEach(() => {
 describe.each(['sid', '__Host-sid'])('a cookie named %s', (name) => {
   it.each(cookieNameCases(name))('$title', ({ header, expected }) => {
     expect(read(header, name)).toBe(expected ?? 'default')
+  })
+})
+
+describe('the value of a cookie', () => {
+  it.each(cookieValueCases('sid'))('$title', ({ header, expected }) => {
+    expect(read(header, 'sid')).toBe(expected)
   })
 })
 

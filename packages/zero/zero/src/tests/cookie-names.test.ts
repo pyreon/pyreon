@@ -3,7 +3,7 @@
  * preview, ISR's bypass) and the locale cookie. Both must agree with the
  * browser on which cookie has the name.
  */
-import { cookieNameCases } from '@pyreon/test-utils/cookie-names'
+import { cookieNameCases, cookieValueCases } from '@pyreon/test-utils/cookie-names'
 import { describe, expect, it } from 'vitest'
 import { parseCookies } from '../locale-negotiation'
 import { readCookie } from '../utils/signed-cookie'
@@ -20,15 +20,13 @@ describe.each(['sid', '__Host-sid'])('a cookie named %s', (name) => {
   })
 })
 
-describe('values', () => {
-  it('spaces and tabs around a value are not part of it; anything else is', () => {
-    expect(readCookie(request('sid= \tmine\t ; a=1'), 'sid')).toBe('mine')
-    expect(readCookie(request('sid=\u00a0mine; a=1'), 'sid')).toBe('\u00a0mine')
-    expect(parseCookies('sid= \tmine\t ; a=1').sid).toBe('mine')
+describe('the value of a cookie', () => {
+  it.each(cookieValueCases('sid'))('signed cookies: $title', ({ header, expected }) => {
+    expect(readCookie(request(header), 'sid')).toBe(expected)
   })
 
-  it('a locale cookie without a usable value gives way to the next one', () => {
-    expect(parseCookies('locale=; locale=de').locale).toBe('de')
-    expect(parseCookies('locale=%E0%A4%A; locale=de').locale).toBe('de')
+  // The one exception: a locale nobody can read is no preference, so the next cookie counts.
+  it.each(cookieValueCases('sid'))('locale cookie: $title', ({ header, expected, usable }) => {
+    expect(parseCookies(header).sid).toBe(usable ? expected : 'other')
   })
 })

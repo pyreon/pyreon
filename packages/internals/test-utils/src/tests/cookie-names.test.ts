@@ -1,4 +1,4 @@
-import { cookieNameCases } from '../cookie-names'
+import { cookieNameCases, cookieValueCases } from '../cookie-names'
 
 type Reader = (header: string, name: string) => string | undefined
 
@@ -50,5 +50,39 @@ describe('cookieNameCases', () => {
     expect(failing(search, 'sid')).toEqual(
       expect.arrayContaining(['a longer name that ends with it', 'the name inside a value']),
     )
+  })
+})
+
+describe('cookieValueCases', () => {
+  const failingValues = (clean: (value: string) => string, accept: (value: string) => boolean = () => true): string[] =>
+    cookieValueCases('sid')
+      .filter(({ header, expected }) => {
+        const values = header
+          .split(';')
+          .map((part) => [stripBlanks(part.slice(0, part.indexOf('='))), clean(part.slice(part.indexOf('=') + 1))] as const)
+          .filter(([name, value]) => name === 'sid' && accept(value))
+
+        return values[0]?.[1] !== expected
+      })
+      .map(({ title }) => title)
+
+  it('a reader that strips spaces and tabs and takes the first cookie meets every case', () => {
+    expect(failingValues(stripBlanks)).toEqual([])
+  })
+
+  it('a reader that strips nothing, or every kind of whitespace, does not', () => {
+    expect(failingValues((value) => value)).toContain('spaces and tabs around the value')
+    expect(failingValues((value) => value.trim())).toEqual([
+      'a no-break space around the value',
+      'a vertical tab around the value',
+      'a form feed around the value',
+    ])
+  })
+
+  it('a reader that passes over an empty value does not', () => {
+    expect(failingValues(stripBlanks, (value) => value !== '')).toEqual([
+      'an empty value, then another cookie with the name',
+      'a blank value, then another cookie with the name',
+    ])
   })
 })

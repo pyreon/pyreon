@@ -38,8 +38,8 @@ export function clearedSessionCookie(request: Request): string {
 /** The session id the request carries, if any. */
 export function readSessionId(request: Request): string | undefined {
   const cookie = request.headers.get('cookie') ?? ''
-  // Spaces and tabs around the name are all a browser ignores: `\s` would match other names too.
-  const raw = new RegExp(`(?:^|;)[ \\t]*${SESSION_COOKIE}[ \\t]*=([^;]+)`).exec(cookie)?.[1]
+  // Spaces and tabs around the name and the value are all a browser ignores: `\s` would match other names too.
+  const raw = new RegExp(`(?:^|;)[ \\t]*${SESSION_COOKIE}[ \\t]*=[ \\t]*((?:[^;]*[^; \\t])?)`).exec(cookie)?.[1]
   if (!raw) return undefined
 
   try {

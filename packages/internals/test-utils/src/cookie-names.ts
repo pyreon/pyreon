@@ -4,7 +4,7 @@
 // `useCookie`, auth, the scaffolded session), each with its own few lines,
 // because some run in the browser and some only on a server. They must agree
 // with the browser on which cookie has a name: it strips spaces and tabs
-// around a name and nothing else, and it applies the `__Host-` and
+// around a name and a value and nothing else, and it applies the `__Host-` and
 // `__Secure-` rules to the name exactly as it was written.
 //
 // The cases live here once, as data, so each reader's own suite runs all of
@@ -18,8 +18,8 @@ export interface CookieNameCase {
   readonly expected: string | undefined
 }
 
-/** Whitespace to JavaScript (`trim()`, `\s`), part of the name to a browser. */
-const PART_OF_THE_NAME: ReadonlyArray<readonly [label: string, char: string]> = [
+/** Whitespace to JavaScript (`trim()`, `\s`), part of the name or value to a browser. */
+const NOT_BLANK: ReadonlyArray<readonly [label: string, char: string]> = [
   ['a no-break space', '\u00a0'],
   ['a vertical tab', '\v'],
   ['a form feed', '\f'],
@@ -54,7 +54,7 @@ export function cookieNameCases(name: string): CookieNameCase[] {
     { title: 'the name in another letter case', header: `${otherCase}=other`, expected: undefined },
     { title: 'the name inside a value', header: `a=${name}=other`, expected: undefined },
   ]
-  for (const [label, char] of PART_OF_THE_NAME) {
+  for (const [label, char] of NOT_BLANK) {
     cases.push(
       { title: `${label} before the name`, header: `${char}${name}=other`, expected: undefined },
       { title: `${label} before the name, after a separator`, header: `a=1; ${char}${name}=other`, expected: undefined },
@@ -75,4 +75,39 @@ export function cookieNameCases(name: string): CookieNameCase[] {
   }
 
   return cases
+}
+
+export interface CookieValueCase extends CookieNameCase {
+  /**
+   * `false` for a value a reader may refuse (empty, or not valid
+   * percent-encoding). It then answers as if there were no cookie, never with
+   * the next cookie of that name: to the browser the first one is the value.
+   */
+  readonly usable: boolean
+}
+
+/**
+ * What a reader must return as the value of the cookie `name`.
+ *
+ * @example
+ * it.each(cookieValueCases('sid'))('$title', ({ header, expected, usable }) => {
+ *   // A reader that refuses unusable values: `usable ? expected : undefined`.
+ *   expect(read(header, 'sid')).toBe(expected)
+ * })
+ */
+export function cookieValueCases(name: string): CookieValueCase[] {
+  return [
+    { title: 'spaces and tabs around the value', header: `a=1; ${name}= \tmine\t ; b=2`, expected: 'mine', usable: true },
+    ...NOT_BLANK.map(([label, char]) => ({
+      title: `${label} around the value`,
+      header: `a=1; ${name}=${char}mine${char}; b=2`,
+      expected: `${char}mine${char}`,
+      usable: true,
+    })),
+    { title: 'a space inside the value', header: `${name}=my own; b=2`, expected: 'my own', usable: true },
+    { title: 'a value with `=`', header: `${name}=mine==; b=2`, expected: 'mine==', usable: true },
+    { title: 'an empty value, then another cookie with the name', header: `${name}=; ${name}=other`, expected: '', usable: false },
+    { title: 'a blank value, then another cookie with the name', header: `${name}= \t; ${name}=other`, expected: '', usable: false },
+    { title: 'an undecodable value, then another cookie with the name', header: `${name}=%E0%A4%A; ${name}=other`, expected: '%E0%A4%A', usable: false },
+  ]
 }
