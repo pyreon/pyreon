@@ -16,7 +16,12 @@
 
 import { name as __pkgName, version as __pkgVersion } from '../package.json' with { type: 'json' }
 import { EffectScope, registerSingleton } from '@pyreon/reactivity'
-import { _setRequestOwnerReader, _setStoppedScopeAddHook } from '@pyreon/reactivity/internal'
+import {
+  _computedsPerRequest,
+  _ownRequestSource,
+  _setRequestOwnerReader,
+  _setStoppedScopeAddHook,
+} from '@pyreon/reactivity/internal'
 import {
   _childText,
   _isVNodeLike,
@@ -31,6 +36,7 @@ import {
 } from '@pyreon/core/internal'
 import { serverFallback } from './server-fallback'
 import { _setRenderPositionReader } from './render-position'
+import { RequestStore } from './request-store'
 import { type HandlerScope, _privateResponse, _setRequestScopeImpl } from './request-scope'
 import { STREAM_FLUSH_BYTES } from './stream-flush'
 
@@ -530,7 +536,7 @@ function groupOf(mark: VisitorMark): RequestGroup {
 }
 
 ;(globalThis as { __PYREON_REQUEST_GROUP__?: () => RequestGroup | undefined }).__PYREON_REQUEST_GROUP__ = () => {
-  const active = _contextAls.getStore()
+  const active = _requests.read()
 
   return active === undefined ? undefined : groupOf(active.mark)
 }
@@ -626,35 +632,50 @@ function scopeInFallback(scope: PositionScope | undefined): boolean {
   return false
 }
 
-const _contextAls = new AsyncLocalStorage<RequestCtx>()
+const _requests = new RequestStore<RequestCtx>()
+/** The request each owner scope belongs to (`_computedsPerRequest` runs a request's node inside it). */
+const _requestOfScope = new WeakMap<EffectScope, RequestCtx>()
 const _fallbackStack: Map<symbol, unknown>[] = []
 
 // `?? _fallbackStack` only fires when the provider is called with no active ALS
 // run (a bare `provide()` at module scope, outside any render) — defensive; all
-// render paths run inside `_contextAls.run(...)`.
+// render paths run inside `_requests.run(...)`.
 /* v8 ignore next */
-setContextStackProvider(() => _contextAls.getStore()?.stack ?? _fallbackStack)
-_setRequestOwnerReader(() => _contextAls.getStore()?.scope)
+setContextStackProvider(() => _requests.read()?.stack ?? _fallbackStack)
+_setRequestOwnerReader(
+  () => _requests.read()?.scope,
+  _computedsPerRequest({
+    current: () => _requests.renderer()?.scope ?? null,
+    runIn(scope, fn) {
+      const req = scope === null ? undefined : _requestOfScope.get(scope)
+
+      return req === undefined ? _requests.exit(fn) : _requests.run(req, fn)
+    },
+  }),
+)
 
 function newRequestCtx(kind: 'handler' | 'render', request: Request | undefined, mark: VisitorMark): RequestCtx {
   mark.live++
-
-  return {
+  const scope = new EffectScope()
+  const req: RequestCtx = {
     kind,
     request,
     mark,
     styles: kind === 'handler' ? {} : undefined,
     stack: [_requestIdFrame()],
-    scope: new EffectScope(),
+    scope,
     holds: 1,
     registries: new Map(),
     position: { path: [], next: 0, scope: undefined },
   }
+  _requestOfScope.set(scope, req)
+
+  return req
 }
 
 /** The active RENDER frame, or `undefined` (none, or a handler frame: a render never inherits one). */
 function activeRender(): RequestCtx | undefined {
-  const active = _contextAls.getStore()
+  const active = _requests.renderer()
 
   return active !== undefined && active.kind === 'render' ? active : undefined
 }
@@ -667,7 +688,7 @@ function takePosition(req: RequestCtx): readonly number[] {
 // `@pyreon/runtime-server/internal`'s `_renderPosition` reads the request's
 // tree-order position through this.
 _setRenderPositionReader(() => {
-  const req = _contextAls.getStore()
+  const req = _requests.read()
   if (req === undefined) return undefined
   const { scope } = req.position
 
@@ -729,7 +750,7 @@ function releaseRequest(req: RequestCtx): void {
     try {
       // Inside the request, so a disposer that looks itself up (a store
       // deleting its entry) finds this request's map.
-      _contextAls.run(req, dispose, map)
+      _requests.run(req, dispose, map)
     } catch (err) {
       console.error(`[Pyreon SSR] Disposing the request registry (${key}) threw:`, err)
     }
@@ -770,7 +791,7 @@ const REGISTRY_DISPOSERS: Readonly<Record<string, string>> = {
 
 /** The active request's map for registry `name`, created on first use; `undefined` outside a request. */
 function requestRegistry(name: string): Map<string, unknown> | undefined {
-  const req = _contextAls.getStore()
+  const req = _requests.read()
   if (req === undefined) return undefined
   let map = req.registries.get(name)
   if (map === undefined) {
@@ -794,7 +815,7 @@ function requestRegistry(name: string): Map<string, unknown> | undefined {
  * included (it calls this through `__PYREON_CURRENT_REQUEST__`, #5132).
  */
 function currentRequestOfFrame(): Request | undefined {
-  const active = _contextAls.getStore()
+  const active = _requests.read()
   if (active === undefined || active.request === undefined) return undefined
   if (active.kind === 'render') active.mark.perVisitor = true
 
@@ -806,7 +827,7 @@ function currentRequestOfFrame(): Request | undefined {
 // modules through it, so a module's top-level code never runs in the request
 // that happened to load it.
 ;(globalThis as { __PYREON_LOAD_OUTSIDE_REQUEST__?: <T>(load: () => Promise<T>) => Promise<T> }).__PYREON_LOAD_OUTSIDE_REQUEST__ =
-  (load) => _contextAls.exit(() => _stylerSSRAls.exit(load))
+  (load) => _requests.exit(() => _stylerBags.exit(load))
 
 // Client-safe packages that cannot import this module (`@pyreon/storage`'s
 // `useCookie`) read the request through this, as they read the registries
@@ -814,6 +835,10 @@ function currentRequestOfFrame(): Request | undefined {
 // browser), they have no request.
 ;(globalThis as { __PYREON_CURRENT_REQUEST__?: () => Request | undefined }).__PYREON_CURRENT_REQUEST__ =
   currentRequestOfFrame
+
+// For a package that tracks requests by itself and does not depend on
+// `@pyreon/reactivity` (`@pyreon/http/server`): wrap its accessor.
+;(globalThis as { __PYREON_OWN_REQUEST_SOURCE__?: typeof _ownRequestSource }).__PYREON_OWN_REQUEST_SOURCE__ = _ownRequestSource
 
 // ─── A server loader's `ctx.request` (#5132) ────────────────────────────────
 // The router hands a loader its request through `__PYREON_LOADER_REQUEST__`
@@ -868,7 +893,7 @@ function linkedVisitorRequest(request: Request): Request {
 }
 
 function attachLoaderRequest(ctx: object, request: Request): void {
-  const owner = _contextAls.getStore()
+  const owner = _requests.renderer()
   const ownerMark = owner !== undefined && owner.kind === 'render' ? owner.mark : undefined
   let current = request
   const mark = (): void => {
@@ -885,7 +910,8 @@ function attachLoaderRequest(ctx: object, request: Request): void {
       // like a read and asks about that request itself.
       const previewSet = (globalThis as Record<symbol, unknown>)[PREVIEW_REQUESTS]
       const preview = set === previewSet && current === request
-      if (!preview) mark()
+      if (preview) _requests.read()
+      else mark()
 
       return _weakSetHas.call(set, preview ? linkedVisitorRequest(current) : current)
     },
@@ -938,10 +964,10 @@ function openRequest<T>(fn: (req: RequestCtx) => T, request?: Request): T {
   // visitor data this render receives marks the response that frame sends,
   // and serves the same `Request` (its cookies are this visitor's, never a
   // module slot's: #5068).
-  const active = _contextAls.getStore()
+  const active = _requests.renderer()
   const req = newRequestCtx('render', request ?? active?.request, active?.mark ?? newMark())
 
-  return _contextAls.run(req, fn, req)
+  return _requests.run(req, fn, req)
 }
 
 // ─── Handler frames (#5012) ──────────────────────────────────────────────────
@@ -958,11 +984,11 @@ function handlerScope(req: RequestCtx): HandlerScope {
     held = false
     // Inside the request, so release-time lookups (a store disposing itself)
     // resolve to it.
-    _contextAls.run(req, releaseRequest, req)
+    _requests.run(req, releaseRequest, req)
   }
 
   return {
-    run: (fn) => _stylerSSRAls.run(bag, () => _contextAls.run(req, fn)),
+    run: (fn) => _stylerBags.run(bag, () => _requests.run(req, fn)),
     get perVisitor() {
       return req.mark.perVisitor
     },
@@ -985,7 +1011,7 @@ function handlerScope(req: RequestCtx): HandlerScope {
 
 _setRequestScopeImpl({
   openHandler(request) {
-    const active = _contextAls.getStore()
+    const active = _requests.renderer()
     // The same `Request` while its handler frame is open: zero's inner
     // `createHandler` behind its ISR gate. Anything else gets its own frame.
     if (active !== undefined && active.kind === 'handler' && active.request === request && active.holds > 0) {
@@ -995,40 +1021,40 @@ _setRequestScopeImpl({
     return handlerScope(newRequestCtx('handler', request, newMark()))
   },
   holdActive() {
-    const active = _contextAls.getStore()
+    const active = _requests.renderer()
     if (active === undefined || active.kind !== 'handler' || active.holds <= 0) return undefined
 
     return handlerScope(holdRequest(active))
   },
   markPerVisitor() {
-    const active = _contextAls.getStore()
+    const active = _requests.read()
     if (active !== undefined) active.mark.perVisitor = true
   },
   perVisitor() {
-    return _contextAls.getStore()?.mark.perVisitor === true
+    return _requests.read()?.mark.perVisitor === true
   },
   showedFallback() {
-    return _contextAls.getStore()?.mark.showedFallback === true
+    return _requests.read()?.mark.showedFallback === true
   },
   fallbackStatus() {
     let status: number | undefined
-    for (const entry of _contextAls.getStore()?.mark.statuses ?? []) {
+    for (const entry of _requests.read()?.mark.statuses ?? []) {
       if (scopeLive(entry.scope) && (status === undefined || entry.status > status)) status = entry.status
     }
 
     return status
   },
   onCaughtError(listener) {
-    const mark = _contextAls.getStore()?.mark
+    const mark = _requests.read()?.mark
     // The outermost handler of the request listens (zero's inner handler
     // shares its `onError`).
     if (mark !== undefined && mark.onCaught === undefined) mark.onCaught = listener
   },
   reportedError(err) {
-    return _contextAls.getStore()?.mark.reported?.has(err) === true
+    return _requests.read()?.mark.reported?.has(err) === true
   },
   currentRequest: currentRequestOfFrame,
-  outside: (fn) => _contextAls.exit(() => _stylerSSRAls.exit(fn)),
+  outside: (fn) => _requests.exit(() => _stylerBags.exit(fn)),
 })
 
 // Dev: an effect / computed created after its request ended (an un-awaited
@@ -1037,7 +1063,7 @@ _setRequestScopeImpl({
 if (process.env.NODE_ENV !== 'production') {
   let warned = false
   _setStoppedScopeAddHook((scope) => {
-    if (warned || _contextAls.getStore()?.scope !== scope) return
+    if (warned || _requests.renderer()?.scope !== scope) return
     warned = true
     console.warn(
       '[Pyreon] An effect() or computed() was created after its server request ended (in a timer, an un-awaited ' +
@@ -1076,10 +1102,10 @@ function renderHeld(req: RequestCtx, root: VNode): MaybeAsync {
 // stashes its own state inside it and falls back to its instance state when no
 // scope is active (unchanged behaviour for direct callers). Additive: existing
 // paths keep working; concurrent streams now get isolated buffers.
-const _stylerSSRAls = new AsyncLocalStorage<Record<string, unknown>>()
+const _stylerBags = new RequestStore<Record<string, unknown>>()
 ;(
   globalThis as { __PYREON_STYLER_REQUEST_STATE__?: () => Record<string, unknown> | undefined }
-).__PYREON_STYLER_REQUEST_STATE__ = () => _stylerSSRAls.getStore()
+).__PYREON_STYLER_REQUEST_STATE__ = () => _stylerBags.read()
 
 /**
  * Establish a fresh styler SSR scope, inheriting an active one (nested renders).
@@ -1105,8 +1131,8 @@ function withStylerSSRScope<T>(fn: () => T): T {
   // Reuse the active bag only inside a render frame (a nested render). A
   // handler frame's bag holds the rules ITS renders inserted (an email built
   // in an API route); the page render must never see them.
-  if (_stylerSSRAls.getStore() !== undefined && activeRender() !== undefined) return fn()
-  return _stylerSSRAls.run({}, fn)
+  if (_stylerBags.renderer() !== undefined && activeRender() !== undefined) return fn()
+  return _stylerBags.run({}, fn)
 }
 
 // ─── <select value> SSR support (PZ-09) ─────────────────────────────────────
@@ -1210,7 +1236,7 @@ export async function renderToString(root: VNode | null): Promise<string> {
   _count('runtime-server.render')
   // Inside an active request context, INHERIT it — request-level `provide()`
   // frames (middleware locals, request-scoped DI) must be visible to the rendered
-  // components. Pre-fix this always opened a FRESH `_contextAls` run with an empty
+  // components. Pre-fix this always opened a FRESH `_requests` run with an empty
   // stack, so the nested scope silently DISCARDED every request-level provide and
   // `useRequestLocals()` could never resolve anything but the default.
   // Per-component trims restore the stack to each component's entry length, so
@@ -1439,7 +1465,7 @@ function createStreamOutput(
     if (shellHeld) {
       // A boundary's own wait (or its swap, landing before the shell's
       // first flush point) leaves the shell held: the shell is not waiting.
-      if (_contextAls.getStore()?.inBoundary) return
+      if (_requests.renderer()?.inBoundary) return
       releaseShell()
     }
     if (pendingOut === '') return
@@ -1493,7 +1519,7 @@ export function renderToStream(
         nonceAttr,
         flush: () => {
           // A real wait of the shell (not a late Suspense boundary's own).
-          if (_contextAls.getStore()?.inBoundary !== true) releaseHeld(held)
+          if (_requests.renderer()?.inBoundary !== true) releaseHeld(held)
           flush()
         },
         held,
@@ -2036,7 +2062,7 @@ type BoundaryAccessor = { [ERROR_BOUNDARY_RENDER]?: ErrorBoundaryRender }
  */
 class BoundaryAttempt {
   private readonly stackLen = getContextStackLength()
-  private readonly req = _contextAls.getStore()
+  private readonly req = _requests.renderer()
   private readonly outer = this.req?.position
   private readonly slot = this.req === undefined ? undefined : takePosition(this.req)
   private readonly content: PositionScope = { dead: false, fallback: false, parent: this.outer?.scope }
@@ -2138,7 +2164,7 @@ function logStreamComponentError(vnode: VNode, err: unknown): void {
  * hears of it.
  */
 function reportStreamContained(err: unknown, component: string): void {
-  const mark = _contextAls.getStore()?.mark
+  const mark = _requests.renderer()?.mark
   // The page has a hole where the component failed: like a page that showed a
   // fallback it is not the page, so ISR, SSG and `prerender()` never keep it.
   if (mark !== undefined) mark.showedFallback = true
@@ -2228,7 +2254,7 @@ async function streamErrorBoundary(boundary: ErrorBoundaryRender, enqueue: (s: s
   const attempt = new BoundaryAttempt()
   const frame = openBufferFrame(_bufferFrameAls.getStore())
   const ctx = _streamCtxAls.getStore()
-  const releasable = ctx !== undefined && _contextAls.getStore()?.inBoundary !== true
+  const releasable = ctx !== undefined && _requests.renderer()?.inBoundary !== true
   let buf = ''
   let write = (chunk: string): void => {
     buf += chunk
@@ -2555,9 +2581,9 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
   const placedIn = _bufferFrameAls.getStore()
 
   // `?? newRequestCtx()` is defensive — the streaming pipeline always runs
-  // inside an active `_contextAls` run, so `getStore()` is defined here.
+  // inside an active `_requests` run, so `getStore()` is defined here.
   /* v8 ignore next */
-  const req = _contextAls.getStore() ?? newRequestCtx('render', undefined, newMark())
+  const req = _requests.renderer() ?? newRequestCtx('render', undefined, newMark())
 
   // The subtree this boundary sits in: when it leaves the document before the
   // children resolve (an enclosing `<ErrorBoundary>` rendered its fallback
@@ -2592,7 +2618,7 @@ async function streamSuspenseBoundary(vnode: VNode, enqueue: (s: string) => void
   const suspenseTimeoutMs = ctx.suspenseTimeoutMs
 
   ctx.pending.push(
-    _catchAls.run(CATCHING, () => _contextAls.run(ctxStore, async () => {
+    _catchAls.run(CATCHING, () => _requests.run(ctxStore, async () => {
       // This boundary's resolved children are themselves a buffer: a boundary
       // nested inside them must wait until this template has been emitted.
       const ownFrame = openBufferFrame(undefined)

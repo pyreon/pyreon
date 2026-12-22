@@ -1,4 +1,5 @@
 import { getCurrentScope, onScopeDispose } from '@pyreon/reactivity'
+import { _ownRequestSource } from '@pyreon/reactivity/internal'
 import type { StorageOptions, StorageSignal } from './types'
 
 // ─── Signal Registry ─────────────────────────────────────────────────────────
@@ -77,7 +78,7 @@ let _registryProvider: () => Map<string, unknown> | undefined = () => {
 export function setRegistryProvider(
   fn: () => Map<string, unknown> | undefined,
 ): void {
-  _registryProvider = fn
+  _registryProvider = _ownRequestSource(fn)
 }
 
 function getRegistry(): Map<string, unknown> {

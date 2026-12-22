@@ -1,4 +1,5 @@
 import { signal, wrapSignal } from '@pyreon/reactivity'
+import { _ownRequestSource } from '@pyreon/reactivity/internal'
 import { getEntry, releaseWithOwner, retainEntry, setEntry, warnIfOptionsDiffer } from './registry'
 import type { CookieOptions, StorageSignal } from './types'
 import { attempt, deserialize, isBrowser, serialize } from './utils'
@@ -56,7 +57,7 @@ export function setCookieSource(source: (() => string | null | undefined) | null
         : '[Pyreon] setCookieSource() takes an accessor or null, not a string',
     )
   }
-  serverCookieSource = source
+  serverCookieSource = source === null ? null : _ownRequestSource(source)
 }
 
 // ─── Cookie parsing ──────────────────────────────────────────────────────────

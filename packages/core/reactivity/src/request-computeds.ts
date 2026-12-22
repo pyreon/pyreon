@@ -1,0 +1,209 @@
+/**
+ * One value per request, for a computed created at module level on a server.
+ *
+ * A server evaluates it for many visitors, so when its evaluation reads
+ * something of the current request (context, a store, the request itself, the
+ * query cache) it keeps no value: `_dirty` 4, linked to no source. Every
+ * request gets a node of its own, a computed over the same function, which
+ * ends with the request.
+ *
+ * - A node never gets a node, so this cannot recurse without end.
+ * - A node is evaluated inside its own request, also when a write made by
+ *   another request is what refreshes it.
+ * - A request that has ended gets one value, evaluated untracked, and no node:
+ *   nothing would dispose it.
+ * - Outside every request there is one node too, unless the value came from a
+ *   request the application tracks itself (`noteOwnSource`): the renderer
+ *   cannot tell those apart, so nothing is kept there.
+ *
+ * Only `@pyreon/runtime-server` imports this (through `./internal`) and installs
+ * it, so no browser downloads it.
+ */
+import { _errorHandler } from './effect'
+import type { Computed, ComputedFn, ForkableFn } from './computed'
+import { cleanupLocalDeps, createComputed, propagateEagerChange, readDisposed } from './computed'
+import { _currentScope, type EffectScope, setCurrentScope } from './scope'
+import { runVerify } from './tracking'
+
+/** @internal What a computed asks of a server. Null in a browser. */
+export interface RequestComputeds {
+  /** `read` was created. */
+  created(read: object): void
+  /**
+   * Evaluate `read`. When it cannot keep the value it is left at `_dirty` 4,
+   * and the result is the value of the current request.
+   */
+  verify<T>(
+    read: ComputedFn<T>,
+    recompute: () => void,
+    fn: () => T,
+    equals: (prev: T, next: T) => boolean,
+    eager: boolean,
+  ): T
+  /** `read` was disposed: decide what its next read does. */
+  disposed(read: ComputedFn<unknown>, initialized: boolean): void
+  /** The application answers from a request it tracks itself. */
+  noteOwnSource(): void
+}
+
+/** @internal How the renderer knows its requests. */
+export interface RequestHost {
+  /** The owner scope of the current request, without counting as a read of it. */
+  current(): EffectScope | null
+  /** Run `fn` inside `request`, or outside every request (`null`). */
+  runIn<T>(request: EffectScope | null, fn: () => T): T
+}
+
+/** Something of the current request was read since the running evaluation began. */
+let requestRead = false
+/** The same, for a request only the application knows. */
+let ownSourceRead = false
+
+/** @internal The renderer reports every read of the current request (see its `request-store.ts`). */
+export function _noteRequestRead(): void {
+  requestRead = true
+}
+
+/** What answers for a computed in one request: a node, or the one value of a request that has ended. */
+type Answer = Computed<unknown> | { _dirty: 0; _value: unknown }
+/** Stands for "no request": code on a server that runs outside every request. */
+const noRequest = {}
+
+const forkOf = <T>(fn: ForkableFn<T>): (() => T) => fn._fork?.() ?? fn
+
+/** @internal Installed with `_setRequestOwnerReader`. */
+export function _computedsPerRequest(host: RequestHost): RequestComputeds {
+  /** By the computed they answer for, then by request. */
+  const answersOf = new WeakMap<object, WeakMap<object, Answer>>()
+  /** The nodes, with the request each belongs to. */
+  const requestOf = new WeakMap<object, object>()
+  /** The computeds an application created during a request: they end with it, so they may keep its value. */
+  const createdIn = new WeakMap<object, object>()
+
+  /**
+   * A node belongs to its request, not to the scope its first reader happens
+   * to run in: every reader of the request shares it, and that scope may stop
+   * first.
+   */
+  function createNode<T>(
+    request: EffectScope | null,
+    fn: () => T,
+    equals: (prev: T, next: T) => boolean,
+    eager: boolean,
+  ): Computed<T> {
+    const outer = _currentScope()
+    setCurrentScope(request)
+    try {
+      const node = createComputed(forkOf(fn), equals, eager)
+      requestOf.set(node, request ?? noRequest)
+
+      return node
+    } finally {
+      setCurrentScope(outer)
+    }
+  }
+
+  /** The value of a computed at `_dirty` 4 for the current request. */
+  function answer<T>(read: ComputedFn<T>, fn: () => T, equals: (prev: T, next: T) => boolean, eager: boolean): T {
+    requestRead = true
+    if (requestOf.has(read)) {
+      // The node for "no request", over a request only the application knows.
+      try {
+        return forkOf(fn)()
+      } catch (err) {
+        _errorHandler(err)
+
+        return undefined as T
+      }
+    }
+    let answers = answersOf.get(read)
+    if (answers === undefined) answersOf.set(read, (answers = new WeakMap()))
+    const request = host.current()
+    const known = answers.get(request ?? noRequest)
+    if (known !== undefined) return (typeof known === 'function' ? known() : known._value) as T
+    if (read._disposed || request?._isLive() === false) {
+      // Kept, so that computeds over computeds do not evaluate each other
+      // again on every read.
+      const once = { _dirty: 0 as const, _value: undefined as T }
+      answers.set(request ?? noRequest, once)
+
+      return readDisposed(once, forkOf(fn), true)
+    }
+    const node = createNode(request, fn, equals, eager)
+    answers.set(request ?? noRequest, node)
+
+    return node()
+  }
+
+  return {
+    created(read) {
+      const request = host.current()
+      if (request !== null) createdIn.set(read, request)
+    },
+    verify<T>(
+      read: ComputedFn<T>,
+      recompute: () => void,
+      fn: () => T,
+      equals: (prev: T, next: T) => boolean,
+      eager: boolean,
+    ): T {
+      if (read._dirty === 4) return answer(read, fn, equals, eager)
+      const outerRead = requestRead
+      const outerOwn = ownSourceRead
+      requestRead = ownSourceRead = false
+      // Only a source marks a computed again, so one with sources had a value.
+      const hadValue = read._deps.length > 0
+      const home = requestOf.get(read)
+      const run =
+        home === undefined || home === (host.current() ?? noRequest)
+          ? fn
+          : () => host.runIn(home === noRequest ? null : (home as EffectScope), fn)
+      let next = undefined as T
+      let error: { thrown: unknown } | undefined
+      try {
+        next = runVerify(recompute, read._deps, run)
+      } catch (thrown) {
+        error = { thrown }
+      }
+      const keeps =
+        !requestRead ||
+        (home === undefined
+          ? createdIn.get(read) === (host.current() ?? noRequest)
+          : home !== noRequest || !ownSourceRead)
+      // The computed around this one, if any, holds the same request's value.
+      requestRead ||= outerRead
+      ownSourceRead ||= outerOwn
+      if (keeps) {
+        // Disposed by its own first evaluation: that value is the last one.
+        if ((read._dirty as number) === 4) read._dirty = 3
+        if (error !== undefined) throw error.thrown
+
+        return next
+      }
+      cleanupLocalDeps(read._deps, recompute)
+      read._value = undefined as T
+      read._dirty = 4
+      // Those who read the kept value must run again.
+      if (hadValue) propagateEagerChange(read)
+
+      // An error is not reported here: the node evaluates again, and reports.
+      return answer(read, fn, equals, eager)
+    },
+    disposed(read, initialized) {
+      if (read._dirty === 4) {
+        // The nodes of other requests end with their requests.
+        const answers = answersOf.get(read)
+        for (const key of [noRequest, host.current()]) {
+          const known = key === null ? undefined : answers?.get(key)
+          if (typeof known === 'function') known.dispose()
+        }
+      } else if (read._dirty !== 0) {
+        // The one evaluation it may still get belongs to its reader's request.
+        read._dirty = initialized ? 3 : 4
+      }
+    },
+    noteOwnSource() {
+      requestRead = ownSourceRead = true
+    },
+  }
+}

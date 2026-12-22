@@ -1,4 +1,4 @@
-import { type Computed, computed } from './computed'
+import { type Computed, computed, type ForkableFn } from './computed'
 import { type Signal, signal } from './signal'
 import { runUntracked } from './tracking'
 
@@ -96,21 +96,22 @@ export function linked<S, T>(
   const compute = typeof computeOrOptions === 'function' ? computeOrOptions : undefined
   const options = compute ? maybeOptions : (computeOrOptions as LinkedOptions<T> | undefined)
   const manual = signal<{ v: T } | undefined>(undefined)
-  let started = false
-  let prevSource: S
-  let prevValue: T
-  // The override already applied or superseded by a source change.
-  let consumed: { v: T } | undefined
-
-  const c = computed<T>(
-    () => {
+  // The state of one evaluation line. A server evaluates a module-level linked
+  // signal once per request, each from a copy with none (`_fork`).
+  const line = (): ForkableFn<T> => {
+    let started = false
+    let prevSource: S | undefined
+    let prevValue: T | undefined
+    // The override already applied or superseded by a source change.
+    let consumed: { v: T } | undefined
+    const run: ForkableFn<T> = () => {
       const s = source()
       const m = manual()
       if (!started || !Object.is(s, prevSource)) {
         // An override written since the last evaluation is the previous value:
         // `set` settles the source before writing, so it belongs to `prevSource`.
         if (m !== consumed) prevValue = m!.v
-        const prev = started ? { source: prevSource, value: prevValue } : undefined
+        const prev = started ? { source: prevSource as S, value: prevValue as T } : undefined
         prevValue = compute ? runUntracked(() => compute(s, prev)) : (s as unknown as T)
         prevSource = s
         started = true
@@ -119,8 +120,20 @@ export function linked<S, T>(
         prevValue = m!.v
         consumed = m
       }
-      return prevValue
-    },
+      return prevValue as T
+    }
+    run._fork = () => {
+      started = false
+      prevSource = prevValue = consumed = undefined
+
+      return line()
+    }
+
+    return run
+  }
+
+  const c = computed<T>(
+    line(),
     options?.equals ? { equals: options.equals } : undefined,
   )
 

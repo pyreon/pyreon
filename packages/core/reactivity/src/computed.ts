@@ -13,7 +13,7 @@ import {
 } from './batch'
 import { _errorHandler } from './effect'
 import { _captureCallerLocation, _rdDirect, _rdRecordFire, _rdRegister } from './reactive-devtools'
-import { _ownerScope } from './scope'
+import { _ownerScope, _requestComputeds } from './scope'
 import {
   removeSubscriber,
   exactDeps,
@@ -79,11 +79,12 @@ export interface ComputedOptions<T> {
 // mode; an A/B measured that at ~55% MORE retained heap per computed. `read` and
 // `recompute` MUST stay per-instance closures — their identity is stored in
 // dependency subscriber Sets and passed to `_markRecompute`.
-interface ComputedFn<T> {
+/** @internal */
+export interface ComputedFn<T> {
   (): T
   /** @internal cached value */
   _value: T
-  /** @internal staleness — 0 clean, 1 STRICT CHECK, 2 DIRTY, 3 disposed while marked; see `Stale` in batch.ts */
+  /** @internal staleness — 0 clean, 1 STRICT CHECK, 2 DIRTY, 3 disposed while marked, 4 one value per request (server only); see `Stale` in batch.ts */
   _dirty: Stale
   /** @internal disposed flag */
   _disposed: boolean
@@ -153,8 +154,7 @@ const ComputedProto = {
       // Ensure the value is fresh, linking nothing: `_v` is an untracked read.
       // With no frame open there is nothing to suspend (every write feeding a
       // direct binding over a dirty computed comes through here).
-      if (_t.e === null) self()
-      else runUntracked(self)
+      return _t.e === null ? self() : runUntracked(self)
     }
 
     return self._value
@@ -162,8 +162,11 @@ const ComputedProto = {
 }
 Object.setPrototypeOf(ComputedProto, Function.prototype)
 
+/** @internal A computed's function that keeps state between evaluations: `_fork` is a copy with none. */
+export type ForkableFn<T> = (() => T) & { _fork?: () => () => T }
+
 /** Remove a computed from all dependency subscriber sets (local deps array). */
-function cleanupLocalDeps(deps: SubscriberHost[], fn: () => void): void {
+export function cleanupLocalDeps(deps: SubscriberHost[], fn: () => void): void {
   for (let i = 0; i < deps.length; i++) removeSubscriber(deps[i] as SubscriberHost, fn)
   deps.length = 0
 }
@@ -202,7 +205,7 @@ function dispatchEagerChange(read: ComputedFn<unknown>): void {
  * read outside any window (a prior drain aborted by a throwing raw listener)
  * opens its own. Module-level so eager computeds allocate nothing extra.
  */
-function propagateEagerChange(read: ComputedFn<unknown>): void {
+export function propagateEagerChange(read: ComputedFn<unknown>): void {
   // Nothing to propagate when there are no direct updaters and the only
   // subscriber is a lazy computed that is already dirty (or disposed) — the
   // exact case `propagateLazyDirty` returns from on its first check. It is the
@@ -363,7 +366,11 @@ function checkDirty(root: CheckNode): boolean {
  * stopped being inlined into its callers (`--trace-turbo-inlining`: "exceeds
  * bytecode limit") and the computed diamond lost ~10% on V8.
  */
-function readDisposed<T>(read: ComputedFn<T>, fn: () => T, first: boolean): T {
+export function readDisposed<T>(
+  read: Pick<ComputedFn<T>, '_dirty' | '_value'>,
+  fn: () => T,
+  first: boolean,
+): T {
   read._dirty = 0
   // Disposed before its first evaluation: evaluate once, UNTRACKED.
   if (first) {
@@ -473,7 +480,7 @@ export function computed<T>(fn: () => T, options?: ComputedOptions<T>): Computed
  *  - The first evaluation never propagates: the actively-tracking reader that
  *    triggered it is already subscribed and would spuriously re-run.
  */
-function createComputed<T>(
+export function createComputed<T>(
   fn: () => T,
   equals: (prev: T, next: T) => boolean,
   eager: boolean,
@@ -508,8 +515,9 @@ function createComputed<T>(
       // when none changed the cached value is still current and `fn` is
       // skipped, exactly as quiet as before such nodes were marked.
       if (st === 1 && !checkDirty(read)) return read._value
-      if (process.env.NODE_ENV !== 'production') devRecordRecompute(read)
+      if (process.env.NODE_ENV !== 'production' && st !== 4) devRecordRecompute(read)
       const wasInitialized = initialized
+      const server = _requestComputeds()
       let next: T
       try {
         // VERIFY the dep list positionally (zero Set ops in the steady state). A
@@ -517,11 +525,13 @@ function createComputed<T>(
         // first evaluation verifies an EMPTY list, which diverges at index 0
         // and collects — one path for both, which keeps this closure small
         // enough for V8 to inline.
-        next = runVerify(recompute, read._deps, fn)
+        next = server === null ? runVerify(recompute, read._deps, fn) : server.verify(read, recompute, fn, equals, eager)
       } catch (err) {
         initialized = true
         return evalThrew(read, err, recompute) // keep the previous value on a throwing eval
       }
+      // Set by a server's `verify`: this is the current request's value, and not kept here.
+      if (read._dirty === 4) return next
       // Disposed DURING this evaluation: reads after the dispose re-linked it.
       // Unlink; the evaluation still settles as the final value. (Not a
       // `finally`: it grows this frame, and deep chains pull recursively.)
@@ -613,9 +623,11 @@ function createComputed<T>(
 
   read.dispose = () => {
     read._disposed = true
-    // Disposed while marked: the next read takes `readDisposed` (4) instead of
-    // evaluating and re-linking to its sources.
-    if (read._dirty !== 0) read._dirty = 3
+    // Disposed while marked: the next read takes `readDisposed` (3) instead of
+    // evaluating and re-linking to its sources. A server decides for itself.
+    const server = _requestComputeds()
+    if (server !== null) server.disposed(read, initialized)
+    else if (read._dirty !== 0) read._dirty = 3
     cleanupLocalDeps(read._deps, recompute)
   }
 
@@ -630,6 +642,7 @@ function createComputed<T>(
       injectedLoc ?? _captureCallerLocation(2),
     )
 
+  _requestComputeds()?.created(read)
   _ownerScope()?.add({ dispose: read.dispose })
   return read as unknown as Computed<T>
 }

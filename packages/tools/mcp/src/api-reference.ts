@@ -75,7 +75,8 @@ doubled()  // 10`,
 - Expecting \`computed()\` to re-run when a \`.peek()\`-read signal changes — \`.peek()\` bypasses tracking
 - Expecting eager evaluation — the default computed is LAZY: a dependency change only marks it dirty; the derivation runs on the next read. Passing \`options.equals\` gives the eager variant, which re-evaluates on every notification (the default also gates on value, with \`Object.is\`, once something subscribes)
 - Expecting \`Object.is\` to gate a fresh object — the default gate stops \`computed(() => items().length)\` from re-running its effects when the length is unchanged, but \`computed(() => items().slice().sort())\` returns a NEW array every time, so it always propagates. Pass \`{ equals }\` with a content comparison for those
-- Reasoning about memory from stale branches — a re-evaluated computed drops subscriptions to sources it no longer reads (exact dep list per evaluation), so \`dispose()\` fully unsubscribes even after conditional-branch flips`,
+- Reasoning about memory from stale branches — a re-evaluated computed drops subscriptions to sources it no longer reads (exact dep list per evaluation), so \`dispose()\` fully unsubscribes even after conditional-branch flips
+- Keeping a computed created during a server request in a module variable (\`shared ??= computed(…)\`) — it belongs to that request. Create it at module level: there, one that reads something of the current request (context, a store, the request, the query cache) has one value per request`,
   },
 
   'reactivity/linked': {

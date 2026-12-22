@@ -1,3 +1,4 @@
+import { _ownRequestSource } from '@pyreon/reactivity/internal'
 import type { SchemaIssue, SchemaParseResult } from '@pyreon/validation'
 import { extractParseFn, formatIssues } from '@pyreon/validation'
 import { createInstance } from './instance'
@@ -54,7 +55,7 @@ let _registryProvider: () => Map<string, unknown> | undefined = () => {
  * request, so a hook instantiated there would be re-created on every read.
  */
 export function setHookRegistryProvider(fn: () => Map<string, unknown> | undefined): void {
-  _registryProvider = fn
+  _registryProvider = _ownRequestSource(fn)
 }
 
 function getHookRegistry(): Map<string, unknown> {

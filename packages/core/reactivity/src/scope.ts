@@ -1,4 +1,5 @@
 import { _enterCleanupFrame, _errorHandler, _exitCleanupFrame } from './effect'
+import type { RequestComputeds } from './request-computeds'
 import { _rdSetOwnerReader } from './reactive-devtools'
 import { _t } from './tracking'
 /** Run a stopping scope's disposers; one that throws is reported and never stops the rest. */
@@ -76,6 +77,11 @@ export class EffectScope {
    */
   _isDroppable(): boolean {
     return this._effects === null && this._updateHooks === null && !this._pinned
+  }
+
+  /** @internal Whether this scope has not been stopped. */
+  _isLive(): boolean {
+    return this._active
   }
 
   /** Register an effect/computed to be disposed when this scope stops. */
@@ -196,6 +202,8 @@ interface ScopeFrame {
   o: EffectScope | null
   /** The server request-owner reader (see `_setRequestOwnerReader`). */
   r: (() => EffectScope | undefined) | null
+  /** Server only: what a computed asks of it (see ./request-computeds). */
+  q: RequestComputeds | null
   /**
    * The scope of the component whose setup (or onMount) is running and that
    * has NOT become a context owner yet — `provide()` claims it (see
@@ -208,6 +216,7 @@ const _sc: ScopeFrame = {
   s: null,
   o: null,
   r: null,
+  q: null,
   p: null,
 }
 
@@ -312,9 +321,16 @@ export function _setStoppedScopeAddHook(fn: ((scope: EffectScope) => void) | nul
 /** Waiting for a request-owner reader (see `_onRequestOwnerReader`). One-shot: emptied when a reader is installed. */
 const _readerWaiters: Array<() => void> = []
 
-/** @internal Installed once by `@pyreon/runtime-server`. */
-export function _setRequestOwnerReader(fn: (() => EffectScope | undefined) | null): void {
+/**
+ * @internal Installed once by `@pyreon/runtime-server`: `fn` reads the
+ * request's scope, `computeds` answers for a computed that reads the request.
+ */
+export function _setRequestOwnerReader(
+  fn: (() => EffectScope | undefined) | null,
+  computeds: RequestComputeds | null = null,
+): void {
   _sc.r = fn
+  _sc.q = computeds
   if (fn !== null && _readerWaiters.length > 0) {
     // Every waiter runs even if one throws (a waiter is a safety hook: one
     // package's failure must not skip another's); the first error is then
@@ -366,6 +382,24 @@ export function _requestOwner(): EffectScope | null {
  */
 export function _hasRequestOwnerReader(): boolean {
   return _sc.r !== null
+}
+
+/** @internal See `ScopeFrame.q`. Null in a browser. */
+export function _requestComputeds(): RequestComputeds | null {
+  return _sc.q
+}
+
+/**
+ * @internal Wrap an accessor an application installs to answer from a request
+ * it tracks itself. A module-level computed over it has one value per request of
+ * the renderer; outside those it is evaluated on every read.
+ */
+export function _ownRequestSource<T>(read: () => T): () => T {
+  return () => {
+    _sc.q?.noteOwnSource()
+
+    return read()
+  }
 }
 
 /**
