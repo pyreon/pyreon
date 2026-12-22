@@ -19,8 +19,8 @@ That split is not a new opinion — the native runtime already made it:
 ## Everything is optional
 
 The core has **zero runtime dependencies** — no `@pyreon/reactivity`, no
-`@pyreon/validation`, no `@pyreon/query`; its one dependency is the
-types-only `@standard-schema/spec`, erased at build. Each capability is a separately
+`@pyreon/query`, and no runtime import of `@pyreon/validation`; its one
+dependency is `@pyreon/validation`, for the Standard Schema types only, erased at build. Each capability is a separately
 imported entry, so an unused one costs nothing.
 
 | Layer | Entry | Cost when unused |

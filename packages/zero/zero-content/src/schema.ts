@@ -3,10 +3,10 @@
 // Type helpers for the generated `.pyreon/content-types.d.ts`, which types
 // `entry.data` as `InferSchemaOutput<...>` of each collection's schema.
 //
-// The Standard Schema contract itself is the official, types-only
-// `@standard-schema/spec` package — re-exported here, never re-declared.
+// The Standard Schema contract itself is owned by @pyreon/validation
+// (types only) — re-exported here, never re-declared.
 
-export type { StandardSchemaV1 } from '@standard-schema/spec'
+export type { StandardSchemaV1 } from '@pyreon/validation'
 
 /**
  * Infer the OUTPUT type of any Standard Schema-conformant validator.

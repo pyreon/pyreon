@@ -34,11 +34,11 @@ export type SchemaValidateFn<TValues> = (
 // ─── Standard Schema contract (https://standardschema.dev) ──────────────────
 // The `~standard` contract zod ≥3.24 / valibot ≥1 / arktype ≥2 / Effect Schema /
 // `@pyreon/validate`'s `s` all implement. Its ONE definition is the official,
-// types-only `@standard-schema/spec` package (zero runtime code) — every
+// types-only `./standard-schema` module (zero runtime code) — every
 // @pyreon package that names the contract imports it from there instead of
 // re-declaring it. The issue and result shapes are its namespace members:
 // `StandardSchemaV1.Issue`, `StandardSchemaV1.Result<Output>`.
-export type { StandardSchemaV1 } from '@standard-schema/spec'
+export type { StandardSchemaV1 } from './standard-schema'
 
 /**
  * Generic issue produced by any schema library.
