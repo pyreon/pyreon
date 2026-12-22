@@ -5,6 +5,7 @@ import { stageClientThenServer } from './stage'
 import { STATIC_MIME_TYPES } from './mime'
 import { REQUEST_RUNTIME } from './request-runtime'
 import { nodeStaticReadRuntime, precompressStaticFiles } from './precompress'
+import { STATIC_PATH_RUNTIME, staticBasePrefix } from './static-path'
 import { validateBuildInputs } from './validate'
 
 /**
@@ -87,22 +88,16 @@ export function nodeAdapter(adapterOptions: NodeAdapterOptions = {}): Adapter {
       // Vite emits `<base>assets/…` URLs, but the client dir holds `assets/…`,
       // so without the strip a subpath deploy served every asset as a page.
       const assetPrefix = `/${options.assetsDir ?? 'assets'}/`
-      let basePrefix = options.config.base && options.config.base !== '/' ? options.config.base : ''
-      if (basePrefix && !basePrefix.startsWith('/')) basePrefix = `/${basePrefix}`
-      while (basePrefix.endsWith('/')) basePrefix = basePrefix.slice(0, -1)
+      const basePrefix = staticBasePrefix(options.config.base)
       const serverEntry = `
 import { createServer } from "node:http"
-import { readFile } from "node:fs/promises"
-import { join, extname, resolve, sep } from "node:path"
+import { readFile, realpath } from "node:fs/promises"
+import { join, extname, sep } from "node:path"
 import { Readable } from "node:stream"
 import { fileURLToPath } from "node:url"
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url))
 const handler = (await import("./${NODE_ADAPTER_OUTPUT.serverDir}/entry-server.js")).default
-const clientDir = join(__dirname, "${NODE_ADAPTER_OUTPUT.clientDir}")
-// Containment root WITH a trailing separator: a bare prefix would also admit a
-// sibling directory whose name starts with the client dir's name.
-const clientRoot = resolve(clientDir) + sep
 
 // Phase 2 — hybrid static-first. Routes declaring \`renderMode = 'ssg'\` are
 // prerendered at build time and listed in \`_pyreon-ssg-paths.json\` (the
@@ -119,6 +114,8 @@ try {
 
 const MIME_TYPES = ${JSON.stringify(STATIC_MIME_TYPES)}
 
+${STATIC_PATH_RUNTIME}
+const clientFiles = await __pyreonClientFiles(join(__dirname, "${NODE_ADAPTER_OUTPUT.clientDir}"), realpath)
 ${nodeStaticReadRuntime(adapterOptions.precompress === true)}
 // The request's real origin. Server actions compare the browser's \`Origin\`
 // header against it (CSRF baseline), so a hardcoded "http://localhost" made
@@ -141,87 +138,121 @@ function requestOrigin(req) {
 // \`base\` (e.g. "/app"), removed before any static lookup. Routing gets the
 // full URL — the SSR handler strips base itself.
 const BASE = ${JSON.stringify(basePrefix)}
-function staticPath(pathname) {
-  if (!BASE) return pathname
-  if (pathname === BASE) return "/"
-  return pathname.startsWith(BASE + "/") ? pathname.slice(BASE.length) : null
+
+// The static answer for a request path (js / css / images / fonts /
+// prerendered .html / public assets), or \`null\` when the SSR handler owns it.
+// The root "/" deliberately has NO index.html mapping, so with no file
+// extension it falls through to the SSR handler — that's the fix for "/"
+// shipping the unfilled <!--pyreon-app--> shell. Any other path serves its
+// file if present (incl. legit public/*.html); a missing file falls through to
+// SSR. (An explicit "/index.html" request serves the template shell — a
+// harmless non-canonical edge the client still hydrates.)
+async function serveStatic(pathname, acceptEncoding) {
+  let path
+  try {
+    path = __pyreonStaticPath(pathname, BASE)
+  } catch {
+    // A malformed escape names no file; the router decodes it leniently.
+    return null
+  }
+  if (path === null) return null
+  const read = async (name) => {
+    const file = await clientFiles.file(name)
+    if (file === null) return null
+    // A directory, or a file that vanished since: not a static answer.
+    return readStatic(file, acceptEncoding).catch(() => null)
+  }
+  // Hybrid static-first: prerendered route → serve its index.html. File
+  // missing → the lookups below, then SSR.
+  if (prerenderedPaths.has(path)) {
+    const page = await read(path + "/index.html")
+    if (page !== null) {
+      return {
+        data: page.data,
+        headers: {
+          "content-type": "text/html",
+          "cache-control": "public, max-age=0, must-revalidate",
+          ...page.headers,
+        },
+      }
+    }
+  }
+  const ext = extname(path)
+  if (!ext) return null
+  const file = await read(path)
+  if (file === null) return null
+  return {
+    data: file.data,
+    headers: {
+      "content-type": MIME_TYPES[ext] || "application/octet-stream",
+      // Immutable cache ONLY for content-hashed assets under /assets/ (Vite's
+      // hashed output dir — the same scope vercel/netlify use). Keying on the
+      // EXTENSION would 1-year-immutable-cache a non-hashed root file like
+      // public/sw.js or public/config.js — a deploy-poisoning bug (a stale
+      // service worker becomes unevictable). HTML must always revalidate
+      // (prerendered pages change on every content edit), and so must a
+      // service worker + web manifest: the SW script is the update channel.
+      "cache-control": path.startsWith(${JSON.stringify(assetPrefix)})
+        ? "public, max-age=31536000, immutable"
+        : ext === ".html" || /(^|\\/)sw\\.js$|\\.webmanifest$/.test(path)
+          ? "public, max-age=0, must-revalidate"
+          : "public, max-age=3600",
+      ...file.headers,
+    },
+  }
 }
 
 // The request URL: origin from the transport + Host, the request-target only
 // as a PATH. \`new URL(req.url, origin)\` let a target like \`//other.host/x\`
 // pick the URL's origin, which the server-action CSRF check compares against.
 ${REQUEST_RUNTIME}
-const server = createServer(async (req, res) => {
-  const url = __pyreonRequestUrl(req.url, requestOrigin(req))
-  if (url === null) {
-    res.writeHead(400, { "content-type": "text/plain" })
-    res.end("Bad Request")
+function answerText(res, status, text) {
+  res.writeHead(status, { "content-type": "text/plain" })
+  res.end(text)
+}
+
+// A request that failed: 500 without the error's text, or, when the head is
+// already out, an aborted response (a normal end would make a truncated body
+// look complete). Never throws.
+function answerFailure(req, res, err) {
+  try {
+    console.error("[Pyreon] Request failed:", req.method, JSON.stringify(req.url), err)
+  } catch {}
+  try {
+    if (res.headersSent) {
+      res.destroy()
+      return
+    }
+    for (const name of res.getHeaderNames()) res.removeHeader(name)
+    // A refused \`writeHead\` leaves its reason phrase behind.
+    res.statusMessage = ""
+    answerText(res, 500, "Internal Server Error")
+  } catch {
+    res.destroy()
+  }
+}
+
+// One catch around the whole callback: whatever fails while a request is
+// handled is answered for that request, and nothing rejects out of here.
+const server = createServer((req, res) => respond(req, res).catch((err) => answerFailure(req, res, err)))
+
+async function respond(req, res) {
+  if (__pyreonUnsupportedMethod(req.method)) {
+    answerText(res, 501, "Not Implemented")
     return
   }
-  // Hidden files (\`/.vite/manifest.json\`, \`/.env\`) are never served as
-  // static files; only \`/.well-known/\` is public.
-  const staticPathname = __pyreonIsHiddenPath(url.pathname) ? null : staticPath(url.pathname)
+  const url = __pyreonRequestUrl(req.url, requestOrigin(req))
+  if (url === null) {
+    answerText(res, 400, "Bad Request")
+    return
+  }
 
-  // Serve existing static files (js / css / images / fonts / prerendered
-  // .html / public assets). The root "/" deliberately has NO index.html
-  // mapping, so with no file extension it falls through to the SSR handler —
-  // that's the fix for "/" shipping the unfilled <!--pyreon-app--> shell.
-  // Any other path serves its file if present (incl. legit public/*.html);
-  // a missing file falls through to SSR. (An explicit "/index.html" request
-  // serves the template shell — a harmless non-canonical edge the client
-  // still hydrates.)
-  if (req.method === "GET" && staticPathname !== null) {
-    // Hybrid static-first: prerendered route → serve its index.html.
-    if (prerenderedPaths.has(staticPathname)) {
-      try {
-        const pagePath = staticPathname === "/"
-          ? join(clientDir, "index.html")
-          : join(clientDir, staticPathname, "index.html")
-        if (resolve(pagePath).startsWith(clientRoot)) {
-          const page = await readStatic(pagePath, req.headers["accept-encoding"])
-          res.writeHead(200, {
-            "content-type": "text/html",
-            "cache-control": "public, max-age=0, must-revalidate",
-            ...page.headers,
-          })
-          res.end(page.data)
-          return
-        }
-      } catch {}
-      // File missing → fall through to SSR below.
-    }
-    const ext = extname(staticPathname)
-    if (ext) {
-      try {
-        const filePath = join(clientDir, staticPathname)
-        // Prevent path traversal — ensure resolved path stays within clientDir.
-        const resolved = resolve(filePath)
-        if (!resolved.startsWith(clientRoot)) {
-          res.writeHead(403)
-          res.end("Forbidden")
-          return
-        }
-        const file = await readStatic(filePath, req.headers["accept-encoding"])
-        const mime = MIME_TYPES[ext] || "application/octet-stream"
-        // Immutable cache ONLY for content-hashed assets under /assets/ (Vite's
-        // hashed output dir — the same scope vercel/netlify use). Keying on the
-        // EXTENSION would 1-year-immutable-cache a non-hashed root file like
-        // public/sw.js or public/config.js — a deploy-poisoning bug (a stale
-        // service worker becomes unevictable). HTML must always revalidate
-        // (prerendered pages change on every content edit), and so must a
-        // service worker + web manifest: the SW script is the update channel.
-        res.writeHead(200, {
-          "content-type": mime,
-          "cache-control": staticPathname.startsWith(${JSON.stringify(assetPrefix)})
-            ? "public, max-age=31536000, immutable"
-            : ext === ".html" || /(^|\\/)sw\\.js$|\\.webmanifest$/.test(url.pathname)
-              ? "public, max-age=0, must-revalidate"
-              : "public, max-age=3600",
-          ...file.headers,
-        })
-        res.end(file.data)
-        return
-      } catch {}
+  if (req.method === "GET") {
+    const hit = await serveStatic(url.pathname, req.headers["accept-encoding"])
+    if (hit !== null) {
+      res.writeHead(200, hit.headers)
+      res.end(hit.data)
+      return
     }
   }
 
@@ -271,8 +302,6 @@ const server = createServer(async (req, res) => {
   request[Symbol.for("pyreon.remoteAddress")] = req.socket.remoteAddress
 
   try {
-    // One failing request must never take the server down: an async throw here
-    // was an unhandled rejection, which exits Node.
     let response
     try {
       response = await handler(request)
@@ -286,22 +315,19 @@ const server = createServer(async (req, res) => {
       const ownAbort = disconnect.signal.aborted && (err === reason || (err != null && err.cause === reason))
       if (!ownAbort) console.error("[Pyreon] Request failed:", req.method, url.pathname, err)
       if (disconnect.signal.aborted) return
-      if (!res.headersSent) res.writeHead(500, { "content-type": "text/plain" })
-      res.end("Internal Server Error")
+      answerText(res, 500, "Internal Server Error")
       return
     }
 
     // Take the body reader BEFORE the head goes out, inside a try: a body that
-    // cannot be read (locked by code that already consumed it) gets a 500, and
-    // nothing here may throw out of this async callback.
+    // cannot be read (locked by code that already consumed it) gets a 500.
     let reader = null
     try {
       reader = response.body ? response.body.getReader() : null
     } catch (err) {
       console.error("[Pyreon] Response body unreadable:", req.method, url.pathname, err)
       if (disconnect.signal.aborted) return
-      res.writeHead(500, { "content-type": "text/plain" })
-      res.end("Internal Server Error")
+      answerText(res, 500, "Internal Server Error")
       return
     }
     body = reader
@@ -317,7 +343,16 @@ const server = createServer(async (req, res) => {
     response.headers.forEach((v, k) => { if (k !== "set-cookie") responseHeaders[k] = v })
     const cookies = response.headers.getSetCookie()
     if (cookies.length > 0) responseHeaders["set-cookie"] = cookies
-    res.writeHead(response.status, responseHeaders)
+    try {
+      res.writeHead(response.status, responseHeaders)
+    } catch (err) {
+      // Node refuses header values and statuses a web Response accepts (a
+      // control character, status 0). Nothing was sent yet: answer 500, and
+      // release the body nobody will read.
+      cancelBody()
+      answerFailure(req, res, err)
+      return
+    }
 
     // Pipe the Response body stream directly to res instead of buffering
     // the whole body via response.text(). For mode: 'stream' SSR (Suspense
@@ -362,7 +397,7 @@ const server = createServer(async (req, res) => {
   } finally {
     res.off("close", gone)
   }
-})
+}
 
 // Honor \`$PORT\` at runtime (Vercel / Heroku / Cloud Run / CI all set it),
 // falling back to the build-time configured port (default 3000). A set-but-

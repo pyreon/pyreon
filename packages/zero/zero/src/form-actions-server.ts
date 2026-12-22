@@ -196,7 +196,7 @@ export function createFormActionMiddleware(opts: FormActionMiddlewareOptions): M
       // back to POST/Redirect/GET to the page itself. The result is lost.
       const back = new URL(ctx.req.url)
       back.searchParams.delete(ACTION_QUERY_PARAM)
-      return new Response(null, { status: 303, headers: { Location: back.pathname + back.search } })
+      return new Response(null, { status: 303, headers: { Location: safeRedirectLocation(back.pathname + back.search) } })
     }
 
     const getUrl = new URL(ctx.req.url)

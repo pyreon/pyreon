@@ -12,6 +12,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { bunAdapter } from '../adapters/bun'
 import { cloudflareAdapter } from '../adapters/cloudflare'
@@ -27,6 +28,9 @@ import { denoAdapter } from '../adapters/deno'
 import type { DeployTargets } from '../adapters/deploy-targets'
 import { netlifyAdapter } from '../adapters/netlify'
 import { vercelAdapter } from '../adapters/vercel'
+import { send, startDenoRunner, which } from './runner-harness'
+
+const node = which('node')
 
 let root: string
 let client: string
@@ -103,67 +107,32 @@ describe('denoAdapter build', () => {
     expect(existsSync(join(staged, '_pyreon-edge-init.js'))).toBe(true)
   })
 
-  // The runner's static server answered `/.vite/manifest.json` (and any other
-  // dotfile) from the client dir. Runs the emitted `serveStatic` against a
-  // stubbed `Deno.readFile` that "has" every file.
-  it('the runner never serves a hidden path, except /.well-known/', async () => {
-    const outDir = join(root, 'deno-hidden')
-    await denoAdapter().build(ssr(outDir, { edgeServerEntry: join(edge, 'entry-server.js') }))
-    const runner = await readFile(join(outDir, DENO_ADAPTER_OUTPUT.runnerEntry), 'utf-8')
-    const start = runner.indexOf('function __pyreonRequestUrl')
-    const end = runner.indexOf('const PORT')
-    expect(start).toBeGreaterThan(-1)
-    const read: string[] = []
-    const Deno = { readFile: async (u: URL) => (read.push(u.pathname), new Uint8Array([1])) }
-    const serveStatic = new Function(
-      'Deno',
-      'clientDir',
-      'MIME_TYPES',
-      `${runner.slice(start, end)}\nreturn serveStatic`,
-    )(Deno, new URL('file:///srv/client/'), {}) as (url: URL) => Promise<Response | undefined>
-    for (const p of ['/.vite/manifest.json', '/%2evite/manifest.json', '/.env']) {
-      expect(await serveStatic(new URL(`http://h${p}`))).toBeUndefined()
-    }
-    expect(read).toEqual([])
-    expect((await serveStatic(new URL('http://h/.well-known/security.txt')))?.status).toBe(200)
-    expect((await serveStatic(new URL('http://h/%E0%A4%A.js')))?.status).toBe(400)
-  })
-
-  // Deno builds \`request.url\` from the client's \`Host\`; ORIGIN pins the
-  // origin the handler sees. Runs the emitted serve callback with a stub Deno.
-  it('ORIGIN fixes the request origin the handler sees', async () => {
+  // Deno builds `request.url` from the client's `Host`; ORIGIN pins the
+  // origin the handler sees. Runs the whole emitted `main.js`.
+  it.skipIf(node === null)('ORIGIN fixes the request origin the handler sees', { timeout: 40_000 }, async () => {
+    await writeFile(
+      join(edge, 'entry-server.js'),
+      'export default async (r) => Response.json({ url: r.url, body: await r.text() })',
+    )
     const outDir = join(root, 'deno-origin')
     await denoAdapter().build(ssr(outDir, { edgeServerEntry: join(edge, 'entry-server.js') }))
-    const runner = await readFile(join(outDir, DENO_ADAPTER_OUTPUT.runnerEntry), 'utf-8')
-    const boot = (origin: string | undefined) => {
-      let serve: ((r: Request) => Promise<Response>) | undefined
-      const Deno = {
-        env: { get: (k: string) => (k === 'ORIGIN' ? origin : undefined) },
-        readFile: async () => {
-          throw new Error('not found')
-        },
-        serve: (_o: unknown, cb: (r: Request) => Promise<Response>) => {
-          serve = cb
-        },
-      }
-      const handler = async (r: Request) => Response.json({ url: r.url, body: await r.text() })
-      new Function('Deno', 'handler', 'clientDir', runner.slice(runner.indexOf('const MIME_TYPES')))(
-        Deno,
-        handler,
-        new URL('file:///srv/client/'),
-      )
-
-      return serve!
+    const pinned = await startDenoRunner(node!, outDir, { ORIGIN: 'https://site.example' })
+    try {
+      const res = await send(pinned.port, 'POST //evil.example/a?b=1', ['Host: 127.0.0.1:6379', 'Content-Length: 1'], 'x')
+      expect(JSON.parse(res.body)).toEqual({ url: 'https://site.example//evil.example/a?b=1', body: 'x' })
+    } finally {
+      await pinned.stop()
     }
-    const pinned = boot('https://site.example')
-    const res = await pinned(new Request('http://127.0.0.1:6379//evil.example/a?b=1', { method: 'POST', body: 'x' }))
-    expect(await res.json()).toEqual({ url: 'https://site.example//evil.example/a?b=1', body: 'x' })
-    const unpinned = boot(undefined)
-    expect(await (await unpinned(new Request('http://app.example/a'))).json()).toEqual({
-      url: 'http://app.example/a',
-      body: '',
-    })
-    expect(() => boot('site.example')).toThrow(/ORIGIN must be an absolute http\(s\) URL/)
+    const unpinned = await startDenoRunner(node!, outDir)
+    try {
+      const res = await send(unpinned.port, 'GET /a', ['Host: app.example'])
+      expect(JSON.parse(res.body)).toEqual({ url: 'http://app.example/a', body: '' })
+    } finally {
+      await unpinned.stop()
+    }
+    await expect(startDenoRunner(node!, outDir, { ORIGIN: 'site.example' })).rejects.toThrow(
+      /ORIGIN must be an absolute http\(s\) URL/,
+    )
   })
 
   it('defaults to /assets/ and port 8000, and emits no cron block without schedules', async () => {
@@ -270,6 +239,46 @@ describe('netlifyAdapter({ edge: true }) without deploy targets', () => {
     )
     const config = JSON.parse(/export const config = ([\s\S]*)\n$/.exec(src)![1]!) as { excludedPattern: string[] }
     expect(config.excludedPattern).toEqual(['^/assets/.*$'])
+  })
+})
+
+// Every wrapper of the edge bundle answers in place of a handler that failed,
+// or whose response its host could not send.
+describe.each([
+  ['vercel', async (outDir: string) => {
+    await vercelAdapter({ runtime: 'edge' }).build(ssr(outDir, { edgeServerEntry: join(edge, 'entry-server.js') }))
+    return join(outDir, ...VERCEL_ADAPTER_OUTPUT.outputDir.split('/'), 'functions', `${VERCEL_ADAPTER_OUTPUT.functionName}.func`, 'index.js')
+  }],
+  ['netlify', async (outDir: string) => {
+    await netlifyAdapter({ edge: true }).build(ssr(outDir, { edgeServerEntry: join(edge, 'entry-server.js') }))
+    const name = NETLIFY_ADAPTER_OUTPUT.edgeFunctionName
+    return join(outDir, ...NETLIFY_ADAPTER_OUTPUT.edgeFunctionsDir.split('/'), name, `${name}.js`)
+  }],
+] as const)('%s edge function', (platform, build) => {
+  it('passes a response on, and answers 500 for one with a header that cannot be sent', async () => {
+    await writeFile(join(edge, 'package.json'), '{"type":"module"}')
+    await writeFile(
+      join(edge, 'entry-server.js'),
+      `export default (request) => {
+  const value = new URL(request.url).searchParams.get('value')
+  if (value === 'throw') throw new Error('secret detail')
+  return new Response('ok', { headers: { 'x-value': value } })
+}`,
+    )
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const entry = await build(join(root, `${platform}-answers`))
+    const { default: handle } = (await import(/* @vite-ignore */ pathToFileURL(entry).href)) as {
+      default: (request: Request) => Promise<Response>
+    }
+    const answer = async (value: string): Promise<[number, string]> => {
+      const res = await handle(new Request(`https://site.example/?value=${value}`))
+      return [res.status, await res.text()]
+    }
+    expect(await answer('caf%C3%A9%09x')).toEqual([200, 'ok'])
+    expect(logged).not.toHaveBeenCalled()
+    expect(await answer('a%01b')).toEqual([500, 'Internal Server Error'])
+    expect(String(logged.mock.calls[0]?.[1])).toContain('[Pyreon] The response header "x-value" holds a control character')
+    expect(await answer('throw')).toEqual([500, 'Internal Server Error'])
   })
 })
 

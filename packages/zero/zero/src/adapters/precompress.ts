@@ -161,7 +161,8 @@ function __pyreonStaticCodings(acceptEncoding, pathname) {
 `
 
 /**
- * The node runner's static-file reader. With `precompress` off (the default)
+ * The node runner's static-file reader, for a file `clientFiles` returned (the
+ * runner has `clientFiles` in scope, see `static-path.ts`). With `precompress` off (the default)
  * it is a plain `readFile`: no sibling lookups, no `Vary`, so a static
  * response is exactly what the runner served before precompression existed.
  */
@@ -182,8 +183,10 @@ async function readStatic(filePath, acceptEncoding) {
   const codings = __pyreonStaticCodings(acceptEncoding, filePath)
   if (codings) {
     for (const [coding, suffix] of codings) {
+      const sibling = await clientFiles.beside(filePath, suffix)
+      if (sibling === null) continue
       try {
-        return { data: await readFile(filePath + suffix), headers: { "content-encoding": coding, vary: "Accept-Encoding" } }
+        return { data: await readFile(sibling), headers: { "content-encoding": coding, vary: "Accept-Encoding" } }
       } catch {}
     }
   }
@@ -214,7 +217,9 @@ async function staticResponse(path, acceptEncoding, headers) {
   const codings = __pyreonStaticCodings(acceptEncoding, path)
   if (codings) {
     for (const [coding, suffix] of codings) {
-      const sibling = Bun.file(path + suffix)
+      const real = await clientFiles.beside(path, suffix)
+      if (real === null) continue
+      const sibling = Bun.file(real)
       if (await sibling.exists()) {
         return new Response(sibling, {
           headers: { "content-type": file.type, ...headers, "content-encoding": coding, vary: "Accept-Encoding" },

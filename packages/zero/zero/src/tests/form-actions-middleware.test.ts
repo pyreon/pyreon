@@ -86,6 +86,15 @@ describe('createFormActionMiddleware', () => {
     expect(r2.headers.get('Location')).toBe('/app/done')
   })
 
+  it('answers a 303 whose Location can be sent, whatever the target holds', async () => {
+    _defineActionWithId('action_r3', async () => {
+      throw redirect('/done?q=a\u0001 \u017e')
+    })
+    const { mw } = middleware()
+    const res = (await mw(ctx('http://h/p?_action=action_r3', { body: new FormData() }))) as Response
+    expect([res.status, res.headers.get('Location')]).toEqual([303, '/done?q=a%01%20%C5%BE'])
+  })
+
   it('a page that does not render 200 keeps its own status on the re-render', async () => {
     _defineActionWithId('action_ok', async () => ({ ok: true }))
     const { mw, render } = middleware('', vi.fn(async () => new Response('missing', { status: 404 })))

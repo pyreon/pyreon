@@ -1859,6 +1859,25 @@ defineConfig({ adapter: 'vercel' }) // or adapter: vercelAdapter()
 | `netlify`    | Netlify Functions (streaming)              | `netlify.toml` / static config                         |
 | `deno`       | `Deno.serve()` runner (`dist/main.js`) over the edge bundle | no-op                               |
 
+#### Running the `node`, `bun` and `deno` builds
+
+```bash
+node dist/index.js
+bun dist/index.ts
+deno run --allow-net --allow-env --allow-read=dist/client dist/main.js
+```
+
+`dist/client` is the only folder the Deno runner reads. Add a folder to `--allow-read` only when your own server code reads files from it.
+
+The three runners serve static files by the same rules:
+
+- A path is percent-decoded once and must name a file inside the client folder (`dist/client`). Names that need encoding (`/my%20file.pdf`) work.
+- A symlink is served when it leads to a public file inside the client folder. One that leads out of it is not: copy the file into `public/` instead.
+- Files and folders whose name starts with a dot are not served, except `/.well-known/`.
+- Everything else goes to your app, which answers with a page or a 404.
+
+A request whose method the web `Request` does not allow (`TRACE`, `CONNECT`) gets a `501`. A handler that fails, or a response with a header HTTP cannot carry, gets a `500` for that request, and the server keeps running.
+
 `vercel`/`cloudflare`/`netlify` also implement `Adapter.revalidate(path)` for build-time ISR — see [SSG → Build-time ISR](/docs/ssg#build-time-isr-per-route-revalidate). `static`/`node`/`bun` implement `revalidate` as a no-op.
 
 The adapter's `build()` receives a discriminated `AdapterBuildOptions`: `{ kind: 'ssr', serverEntry, clientOutDir, outDir, config }` or `{ kind: 'ssg', outDir, config }`. **Auto-invoked by mode**: SSG mode (`ssgPlugin`) calls `adapter.build({ kind: 'ssg', … })` after every path renders; SSR/ISR modes (`ssrPlugin`) bundle the SSR handler to `dist/server/entry-server.js` and call `adapter.build({ kind: 'ssr', … })`. SPA mode ships only a client bundle (no adapter.build call).
