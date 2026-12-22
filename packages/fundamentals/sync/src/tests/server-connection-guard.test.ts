@@ -73,7 +73,7 @@ describe('sync relay — a connection is answered on its own', () => {
     expect(await upgrade(port, '/notes')).toBe('joined')
   })
 
-  it('answers 1013, not 4401, when `authorize` throws, rejects or does not answer', async () => {
+  it('closes with 4401 when `authorize` says no, throws or rejects, and with 1013 when it does not answer', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     const port = await start({
       authorizeTimeoutMs: 50,
@@ -86,14 +86,13 @@ describe('sync relay — a connection is answered on its own', () => {
         return room === 'notes'
       },
     })
-    for (const room of ['throws', 'rejects', 'late', 'late-error']) {
+    for (const room of ['refused', 'throws', 'rejects']) expect(await upgrade(port, `/${room}`), room).toBe(4401)
+    expect(error).not.toHaveBeenCalled()
+    for (const room of ['late', 'late-error']) {
       error.mockClear()
       expect(await upgrade(port, `/${room}`), room).toBe(1013)
-      expect(error.mock.calls).toEqual([
-        [expect.stringContaining('[Pyreon] sync relay: `authorize` failed'), expect.any(Error)],
-      ])
+      expect(error.mock.calls).toEqual([[expect.stringContaining('[Pyreon] sync relay: `authorize` gave no answer within 50 ms')]])
     }
-    expect(await upgrade(port, '/refused')).toBe(4401)
     expect(await upgrade(port, '/notes')).toBe('joined')
     // An answer after the timeout opens nothing.
     await new Promise((r) => setTimeout(r, 150))

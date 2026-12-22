@@ -523,7 +523,7 @@ The room id is parsed from the URL path (`wss://host/<room>`) and the token from
 
 ### Authorization is not optional
 
-The `authorize(ctx)` hook is the per-room/per-doc access gate. Return `false` to reject the connection — the socket closes with code **4401** before any document data is sent or received, and the client stops.
+The `authorize(ctx)` hook is the per-room/per-doc access gate. Return `false` (or throw) to reject the connection — the socket closes with code **4401** before any document data is sent or received, and the client stops.
 
 ```ts
 authorize: ({ room, token, req }) => {
@@ -536,7 +536,7 @@ authorize: ({ room, token, req }) => {
 
 `AuthorizeContext` is `{ room: string; token: string | null; req: IncomingMessage }`. The hook may be async. The relay reads nothing from the client until it has answered.
 
-A hook that throws, rejects or takes longer than `authorizeTimeoutMs` has given no answer. The relay logs that and closes the connection with **1013**, and the client tries again with its usual backoff. So a database that is away for a moment does not sign everybody out: return `false` only for a real "no".
+A hook that takes longer than `authorizeTimeoutMs` has given no answer. The relay logs that and closes the connection with **1013**, and the client tries again with its usual backoff. With `0` or `Infinity` the relay waits as long as it takes; a client that sent something before it left then stays connected until the hook answers.
 
 :::danger
 The default `authorize` **allows every connection** — suitable only for local/dev. A real deployment **must** supply this, or anyone with the room id can read and write the whole document. Whole-document CRDTs make *partial* (per-field) access genuinely hard; use per-doc rooms or permission-scoped sub-docs.
@@ -715,7 +715,7 @@ The root entry also ships a pure-TypeScript engine with no `yjs`: a last-writer-
 | `SyncServerOptions` | type | `{ port?; host?; server?; authorize?; authorizeTimeoutMs?; allowedOrigins?; heartbeatIntervalMs?; maxPayload?; maxBufferedBytes?; maxRooms? }`. |
 | `SyncServer` | type | `{ port; rooms; close() }`. |
 | `AuthorizeContext` | type | `{ room; token; req }` passed to `authorize`. |
-| `AuthorizeResult` | type | `boolean \| 'read' \| 'write'` — `'read'` admits a read-only client (its document updates are dropped); `false` rejects (close 4401); a hook that throws is an error, not a "no" (close 1013, the client retries). |
+| `AuthorizeResult` | type | `boolean \| 'read' \| 'write'` — `'read'` admits a read-only client (its document updates are dropped); `false` rejects, and so does a hook that throws (close 4401). |
 
 <BenchCallout id="sync" />
 

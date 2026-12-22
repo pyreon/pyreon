@@ -118,7 +118,7 @@ describe('WebSocket relay — cross-device sync', { timeout: TEST_TIMEOUT_MS }, 
 
   it('REJECTS (does not crash) when the authorize hook THROWS', async () => {
     // A buggy authorize must fail CLOSED — reject the connection, never take
-    // down the relay. The server catches the throw and closes with 1013.
+    // down the relay. The server catches the throw and closes with 4401.
     server = await createSyncServer({
       port: 0,
       authorize: () => {

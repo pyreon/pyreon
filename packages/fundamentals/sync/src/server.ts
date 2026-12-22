@@ -75,15 +75,20 @@ export interface SyncServerOptions {
   server?: HttpServer
   /**
    * Per-connection authorization — the per-room/per-doc access gate. Return
-   * `false` to REJECT the connection: the socket is closed with code 4401 before
-   * any document data is sent or received, and the client stops. A hook that
-   * throws, rejects or does not answer in time has given no answer: that is
-   * logged and closed with 1013, and the client tries again. Receives the room +
-   * token parsed from the URL. **Default: allow every connection** — suitable only
-   * for local/dev; a real deployment MUST supply this.
+   * `false` (or throw) to REJECT the connection: the socket is closed with code
+   * 4401 before any document data is sent or received, and the client stops.
+   * Receives the room + token parsed from the URL. **Default: allow every
+   * connection** — suitable only for local/dev; a real deployment MUST supply this.
    */
   authorize?: AuthorizeHook
-  /** How long `authorize` may take, in ms. Default `10_000`; `0` waits forever. */
+  /**
+   * How long `authorize` may take, in ms. A hook that has not answered by then
+   * gave no answer: that is logged, the connection is closed with 1013, and the
+   * client tries again. Default `10_000`.
+   *
+   * `0` waits forever. A client that sent something before it left then stays
+   * connected until `authorize` answers, because the relay does not read it.
+   */
   authorizeTimeoutMs?: number
   /**
    * Browser origins allowed to connect, in ADDITION to the relay's own origin.
@@ -176,6 +181,13 @@ const MIB = 1024 * 1024
 
 /** How long a socket the relay turned away may take to finish the closing handshake. */
 const REFUSED_GRACE_MS = 5000
+/** How much such a socket may still send: a frame it had begun, and its own close frame. */
+const REFUSED_MAX_BYTES = MIB
+/** The longest delay a timer can hold; a longer one fires at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1
+
+/** Instead of an answer, when `authorize` took too long. */
+const NO_ANSWER = Symbol('no answer')
 
 /**
  * Read the clientIds an encoded `y-protocols` awareness update touches, WITHOUT
@@ -399,6 +411,15 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
     )
   }
 
+  const authorizeTimeoutMs = options.authorizeTimeoutMs ?? 10_000
+  if (typeof authorizeTimeoutMs !== 'number' || !(authorizeTimeoutMs >= 0)) {
+    return Promise.reject(
+      new Error(
+        `[Pyreon] createSyncServer: \`authorizeTimeoutMs\` is ${typeof authorizeTimeoutMs === 'number' ? authorizeTimeoutMs : `a ${typeof authorizeTimeoutMs}`}. Pass a number of milliseconds, or 0 to wait forever.`,
+      ),
+    )
+  }
+
   const send = makeSender(options.maxBufferedBytes ?? 16 * MIB)
   const rooms = new Map<string, Room>()
   const getRoom = (name: string): Room => {
@@ -492,10 +513,18 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
   // Never keep the process alive just to ping.
   heartbeat?.unref?.()
 
-  // Turn a socket away. It is read again, but only for the closing handshake and
-  // not for long: whatever else it sends has no room to go to.
-  const refuse = (socket: WsSocket, code: number, reason: string): void => {
+  // Turn a socket away. It is read again, but only for the closing handshake:
+  // whatever else it sends has no room to go to. So not for long, and not much,
+  // counted as it arrives, because `ws` keeps a frame until it is complete.
+  // Past that the socket is no longer read. The client has the close code. (Bun
+  // reports no `data` here: it ends a closed socket at once by itself.)
+  const refuse = (socket: WsSocket, req: IncomingMessage, code: number, reason: string): void => {
     socket.close(code, reason)
+    let received = 0
+    req.socket.on('data', (chunk: Buffer) => {
+      received += chunk.length
+      if (received > REFUSED_MAX_BYTES) socket.pause()
+    })
     socket.resume()
     const timer = setTimeout(() => socket.terminate(), REFUSED_GRACE_MS)
     timer.unref?.()
@@ -505,12 +534,12 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
   // One socket is one client. Whatever fails while the relay handles it closes
   // THAT socket (1011) and nothing else: the relay is the last caller of its own
   // event listeners, so it catches for them.
-  const closeFailed = (socket: WsSocket, err: unknown): void => {
+  const closeFailed = (socket: WsSocket, req: IncomingMessage, err: unknown): void => {
     // Production error logging: the callers are `catch` blocks.
     // pyreon-lint-disable-next-line pyreon/dev-guard-warnings
     console.error('[Pyreon] sync relay: closed a connection that could not be handled:', err)
     try {
-      refuse(socket, 1011, 'internal error')
+      refuse(socket, req, 1011, 'internal error')
     } catch {
       socket.terminate()
     }
@@ -518,27 +547,32 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
 
   /** `listener`, for an event of `socket`, with {@link closeFailed} around it. */
   const guarded =
-    <A extends unknown[]>(socket: WsSocket, listener: (...args: A) => void) =>
+    <A extends unknown[]>(socket: WsSocket, req: IncomingMessage, listener: (...args: A) => void) =>
     (...args: A): void => {
       try {
         listener(...args)
       } catch (err) {
-        closeFailed(socket, err)
+        closeFailed(socket, req, err)
       }
     }
 
-  /** What `authorize` answers; rejects when it throws, rejects or takes too long. */
-  const askAuthorize = async (authorize: AuthorizeHook, ctx: AuthorizeContext): Promise<AuthorizeResult> => {
-    const timeoutMs = options.authorizeTimeoutMs ?? 10_000
-    if (timeoutMs <= 0) return authorize(ctx)
+  /** What `authorize` answers: a hook that throws or rejects says no. */
+  const askAuthorize = async (authorize: AuthorizeHook, ctx: AuthorizeContext): Promise<AuthorizeResult | typeof NO_ANSWER> => {
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
+      const answer = authorize(ctx)
+      if (authorizeTimeoutMs === 0 || authorizeTimeoutMs > MAX_TIMER_MS) return await answer
+
       return await Promise.race([
-        authorize(ctx),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error(`\`authorize\` gave no answer within ${timeoutMs} ms (\`authorizeTimeoutMs\`).`)), timeoutMs)
+        answer,
+        new Promise<typeof NO_ANSWER>((resolve) => {
+          timer = setTimeout(() => resolve(NO_ANSWER), authorizeTimeoutMs)
+          // Never keep the process alive just to give up.
+          timer.unref?.()
         }),
       ])
+    } catch {
+      return false
     } finally {
       clearTimeout(timer)
     }
@@ -563,13 +597,13 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
     const originHeader = req.headers.origin
     const origin = typeof originHeader === 'string' ? originHeader : null
     if (origin !== null && !originAllowed(origin, req.headers.host)) {
-      refuse(socket, 4403, 'origin not allowed')
+      refuse(socket, req, 4403, 'origin not allowed')
       return
     }
 
     const target = parseTarget(req.url)
     if (target === null) {
-      refuse(socket, 1008, 'invalid request target')
+      refuse(socket, req, 1008, 'invalid request target')
       return
     }
     const { room, token } = target
@@ -671,11 +705,13 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
       }
     }
 
-    socket.on('message', guarded(socket, (data: RawData) => {
-      if (joined) handleFrame(joined, data)
+    socket.on('message', guarded(socket, req, (data: RawData) => {
+      // Frames that were already read keep coming after the relay dropped the
+      // socket, and an answer can cost as much as encoding the whole document.
+      if (joined && socket.readyState === 1 /* OPEN */) handleFrame(joined, data)
     }))
 
-    socket.on('close', guarded(socket, () => {
+    socket.on('close', guarded(socket, req, () => {
       const r = joined
       if (!r) return
       joined = null
@@ -703,29 +739,28 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
       }
     }))
 
-    let access: AuthorizeResult = true
     const { authorize } = options
-    if (authorize) {
-      try {
-        access = await askAuthorize(authorize, { room, token, origin, req })
-      } catch (err) {
-        // No answer is not a "no": 4401 would stop the client for good because a
-        // database was away for a moment. 1013 is "try again later".
-        // Production error logging in a `catch` block.
-        console.error('[Pyreon] sync relay: `authorize` failed, so the connection was closed with 1013 and the client tries again:', err)
-        refuse(socket, 1013, 'authorization unavailable')
-        return
-      }
-    }
+    const access = authorize ? await askAuthorize(authorize, { room, token, origin, req }) : true
     // The socket closed while `authorize` ran — joining now would register a dead
     // socket whose `close` already fired, leaking the room forever.
     if (socket.readyState !== 1 /* OPEN */) return
+    if (access === NO_ANSWER) {
+      // No answer is not a "no": 4401 would stop the client for good because a
+      // database was slow for a moment. 1013 is "try again later". The operator
+      // has to see it, in production too.
+      // pyreon-lint-disable-next-line pyreon/dev-guard-warnings
+      console.error(
+        `[Pyreon] sync relay: \`authorize\` gave no answer within ${authorizeTimeoutMs} ms, so the connection was closed with 1013 and the client tries again. Answer sooner, or raise \`authorizeTimeoutMs\`.`,
+      )
+      refuse(socket, req, 1013, 'authorization unavailable')
+      return
+    }
     if (access !== true && access !== 'write' && access !== 'read') {
-      refuse(socket, 4401, 'unauthorized')
+      refuse(socket, req, 4401, 'unauthorized')
       return
     }
     if (!rooms.has(room) && rooms.size >= maxRooms) {
-      refuse(socket, 1013, 'room limit reached')
+      refuse(socket, req, 1013, 'room limit reached')
       return
     }
     readOnly = access === 'read'
@@ -757,7 +792,7 @@ export function createSyncServer(options: SyncServerOptions): Promise<SyncServer
   }
 
   wss.on('connection', (socket: WsSocket, req: IncomingMessage) => {
-    accept(socket, req).catch((err: unknown) => closeFailed(socket, err))
+    accept(socket, req).catch((err: unknown) => closeFailed(socket, req, err))
   })
 
   const onUpgrade = (req: IncomingMessage, netSocket: Duplex, head: Buffer): void => {

@@ -120,6 +120,8 @@ export function connectViaWebSocket(
   let closed = false
   let connected = false
   let attempt = 0
+  /** `attempt` when the last connection synced: see 1009 in `onclose`. */
+  let attemptBeforeSync = 0
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null
 
   // Initial-sync state (the y-websocket `synced` convention). `synced` flips true
@@ -136,6 +138,7 @@ export function connectViaWebSocket(
     firstSyncPending = false
     // The relay let us in and answered: only now is the next delay short again. A
     // socket that opens and is closed right after (1013) is one more failure.
+    attemptBeforeSync = attempt
     attempt = 0
     syncedSig.set(true)
   }
@@ -308,6 +311,9 @@ export function connectViaWebSocket(
           ),
         )
       }
+      // 1009 = our frame was too large. The next connection sends it again, so
+      // syncing was no success: the delay goes on growing.
+      if (event.code === 1009) attempt = Math.max(attempt, attemptBeforeSync)
       if (!closed && reconnect) scheduleReconnect()
     }
     ws.onerror = () => {

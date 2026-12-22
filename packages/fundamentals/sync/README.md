@@ -202,9 +202,9 @@ const relay = await createSyncServer({
 document, live updates and presence, and may publish its own presence, but every
 document update it sends is dropped at the relay. The relay reads nothing from a
 client until `authorize` has answered; what the client sends meanwhile waits on
-the network, in order. A hook that throws, rejects or does not answer within
-`authorizeTimeoutMs` has given no answer: that is logged and closed with 1013,
-and the client tries again. Return `false` to refuse for good. `whenSynced()` **rejects** on a 4401 refusal or after
+the network, in order. A hook that throws refuses, as `false` does. One that does
+not answer within `authorizeTimeoutMs` is logged and closed with 1013, and the
+client tries again. `whenSynced()` **rejects** on a 4401 refusal or after
 `disconnect()`, so an awaiter never hangs on a transport that cannot sync.
 
 Operational limits (all optional):
