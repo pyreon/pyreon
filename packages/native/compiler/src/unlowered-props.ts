@@ -293,7 +293,7 @@ export function unmappedMethodWarning(
 export function unloweredSortWarning(reason: 'no-comparator' | 'shape', method: 'sort' | 'toSorted' = 'sort'): string {
   const head =
     reason === 'no-comparator'
-      ? `\`.${method}()\` with no comparator over elements that are not strings or numbers does not lower to iOS or Android`
+      ? `\`.${method}()\` with no comparator over elements whose type is not known to be string or number does not lower to iOS or Android`
       : `\`.${method}(…)\` with this comparator shape does not lower to iOS or Android`
   return (
     `${head} — the emit falls through verbatim and will not compile. Pass a 2-parameter ` +

@@ -2009,6 +2009,15 @@ export function inferMapFromPairsType(
   return { kind: 'map', key: inferType(pairs.key, scratch), value: inferType(pairs.value, scratch) }
 }
 
+/** `2` / `-2`: an integer literal, which an array of Doubles adopts (`[2.5, 10]` is one array of numbers). */
+function isIntegerLiteral(e: ExprIR): boolean {
+  if (e.kind === 'unary' && e.op === '-') return isIntegerLiteral(e.argument)
+
+  return e.kind === 'literal' && typeof e.value === 'number' && Number.isInteger(e.value)
+}
+
+const isPlainDouble = (t: TypeIR): boolean => t.kind === 'number' && t.float === true && t.date !== true
+
 /**
  * Why an inferred `new Map(src.map(...))` type has no native dictionary form,
  * or `null` when it does. Shared by both emitters so the two targets warn with
@@ -2393,6 +2402,13 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // `private var remaining: Any { ... }`.
       if (expr.callee.kind === 'member') {
         const objType = inferType(expr.callee.object, ctx)
+        // `list?.map(…)`: what the call gives on the value, or nothing.
+        if (expr.callee.optional === true && typeIsOptional(objType)) {
+          const present: ExprIR = { kind: 'unary', op: 'non-null', argument: expr.callee.object }
+          const result = inferType({ ...expr, callee: { ...expr.callee, object: present, optional: false } }, ctx)
+
+          return result.kind === 'unknown' || typeIsOptional(result) ? result : { kind: 'union', branches: [result, { kind: 'undefined' }] }
+        }
         const method = expr.callee.property
         // `.fill(v)` → Array<typeof v>. Handled BEFORE the array-type gate
         // because the canonical `Array(n).fill(v)` shape has `Array(n)` as
@@ -3070,13 +3086,15 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
           const src = inferType(el.argument, ctx)
           // `[...str]` is the string's code points, each a string.
           if (src.kind === 'string') t = { kind: 'string' }
-          else if (src.kind !== 'array') return { kind: 'unknown' }
+          else if (src.kind !== 'array' && src.kind !== 'set') return { kind: 'unknown' }
           else t = src.element
         } else {
           t = inferType(el, ctx)
         }
         if (t.kind === 'unknown') return { kind: 'unknown' }
         if (elemType === undefined) elemType = t
+        else if (isIntegerLiteral(el) && isPlainDouble(elemType)) continue
+        else if (els.slice(0, els.indexOf(el)).every(isIntegerLiteral) && isPlainDouble(t)) elemType = t
         else if (JSON.stringify(elemType) !== JSON.stringify(t)) return { kind: 'unknown' }
       }
 

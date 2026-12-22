@@ -128,6 +128,7 @@ import {
   namedInlineParamType,
   classifyDynamicStylingAttr,
   exprHasOptionalLink,
+  isCompoundExpr,
   structShapeKey as rawStructShapeKey,
   literalShapeKey,
   resolveForElementKey,
@@ -314,7 +315,13 @@ import {
 } from './unlowered-props'
 import {
   concatAsPlus,
+  arrayElementType,
+  concatAppendedText,
   concatNonStringWarning,
+  concatPart,
+  concatRefusesText,
+  concatTypes,
+  concatUnknownArgWarning,
   ignoredTrailingArgs,
   methodReceiverKind,
   type MethodReceiver,
@@ -895,6 +902,21 @@ function kotlinEnumRaw(sub: ExprIR, emitted: string): string | undefined {
   }
 
   return enumRawValue(emitted, typeIsOptional(inferType(sub, _kotlinExprInferCtx)))
+}
+
+/** The name a receiver is bound to inside `kotlinAroundReceiver`: `it` would capture a source parameter called `it`. */
+const KOTLIN_RECEIVER_PARAM = 'pyreonRecv'
+
+/** Mirror of emit-swift's `swiftAroundReceiver`: a result built around a receiver, null when the receiver is. */
+function kotlinAroundReceiver(obj: string, objDot: string, build: (recv: string) => string): string {
+  return objDot === '?.' ? `${obj}?.let { ${KOTLIN_RECEIVER_PARAM} -> ${build(KOTLIN_RECEIVER_PARAM)} }` : build(obj)
+}
+
+/** Mirror of emit-swift's `swiftPadText`. */
+function kotlinPadText(pad: ExprIR, emitted: string): string {
+  const text = kotlinEnumRaw(pad, emitted) ?? emitted
+
+  return typeIsOptional(inferType(pad, _kotlinExprInferCtx)) ? `(${text} ?: " ")` : text
 }
 
 /** Mirror of emit-swift's `swiftAtStringPosition`. */
@@ -5417,11 +5439,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
             // Mirror of the Swift lowering: the default locale's collator (`java.text.Collator` is ICU-backed on
             // Android), its Int result widened to the Long a TS number is.
             if (e.args.length === 1) {
-              if (objDot === '?.') {
-                return `${obj}?.let { java.text.Collator.getInstance().compare(it, ${argExprs[0]!}).toLong() }`
-              }
-
-              return kotlinLongOf(`java.text.Collator.getInstance().compare(${obj}, ${argExprs[0]!})`)
+              return kotlinAroundReceiver(obj, objDot, (recv) => kotlinLongOf(`java.text.Collator.getInstance().compare(${recv}, ${argExprs[0]!})`))
             }
             _emitWarnings.push(
               `.localeCompare(…) with a locale or options argument has no native lowering — only \`a.localeCompare(b)\` (the default locale) lowers. Emitting the raw call, which fails to compile.`,
@@ -5494,7 +5512,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
             // JS `str.charAt(i)` returns the UTF-16 unit at `i` as a STRING, or "" out of range. Kotlin indexes
             // UTF-16 units natively; `getOrNull` gives the web's "" where `str[i]` threw (Swift: `pyreonCharAt`).
             if (e.args.length === 1)
-              return `(${obj}${objDot}getOrNull(${kotlinIntArg(e.args[0]!, indent)})?.toString() ?: "")`
+              return kotlinAroundReceiver(obj, objDot, (recv) => `(${recv}.getOrNull(${kotlinIntArg(e.args[0]!, indent)})?.toString() ?: "")`)
             break
           case 'charCodeAt':
             // JS `s.charCodeAt(i)` → the UTF-16 code unit as Double (the JS
@@ -5516,9 +5534,9 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
             // length): the pad repeated and cut to the gap, a space when omitted.
             if (e.args.length === 1 || e.args.length === 2) {
               const fn = prop === 'padStart' ? 'pyreonPadStart' : 'pyreonPadEnd'
-              const rest = [kotlinAsLong(e.args[0]!, argExprs[0]!), ...argExprs.slice(1)].join(', ')
+              const rest = [kotlinAsLong(e.args[0]!, argExprs[0]!), ...e.args.slice(1).map((a, i) => kotlinPadText(a, argExprs[i + 1]!))].join(', ')
 
-              return objDot === '?.' ? `${obj}?.let { ${fn}(it, ${rest}) }` : `${fn}(${obj}, ${rest})`
+              return kotlinAroundReceiver(obj, objDot, (recv) => `${fn}(${recv}, ${rest})`)
             }
             break
           }
@@ -5552,21 +5570,34 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
             // A STRING: `a.concat(b, c)` is `a + b + c`, so it is emitted as that `+` chain and every operand takes
             // the binary operator's own text rule (a number's JS text).
             const plainArgs = e.args.length > 0 && !e.args.some((a) => a.kind === 'spread')
-            // Strings only: another value's text is not this arm's to decide (`concatNonStringWarning`).
-            if (recvKind === 'string' && plainArgs && e.args.some((a) => inferType(a, _kotlinExprInferCtx).kind !== 'string')) {
-              const w = concatNonStringWarning()
-              if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+            const types = concatTypes(_kotlinExprInferCtx)
+            const refuse = (warning: string): string => {
+              if (!_emitWarnings.includes(warning)) _emitWarnings.push(warning)
 
               return `${obj}${objDot}concat(${argExprs.join(', ')})`
             }
-            if (recvKind === 'string' && plainArgs) return `(${emitKotlinExpr(concatAsPlus(e.callee.object, e.args), indent)})`
+            if (recvKind === 'string' && plainArgs) {
+              // Another value's text is not this arm's to decide (`concatNonStringWarning`).
+              if (e.args.some((a) => concatRefusesText(types.typeOf(a), types))) return refuse(concatNonStringWarning())
+              if (objDot === '.') return `(${emitKotlinExpr(concatAsPlus(e.callee.object, e.args), indent)})`
+              const text = emitKotlinExpr(concatAppendedText(e.args), indent)
+
+              return kotlinAroundReceiver(obj, objDot, (recv) => `(${recv} + (${text}))`)
+            }
             // An ARRAY: an array argument is appended element by element, any other value as one element.
             if (recvKind === 'array' && plainArgs) {
-              const parts = e.args.map((a, i) => (inferType(a, _kotlinExprInferCtx).kind === 'array' ? argExprs[i]! : `listOf(${argExprs[i]!})`))
+              const element = arrayElementType(types.typeOf(e.callee.object))
+              const kinds = e.args.map((a) => concatPart(a, element, types))
+              if (kinds.includes(undefined)) return refuse(concatUnknownArgWarning())
+              const parts = argExprs.map((a, i) => (kinds[i] === 'item' ? `listOf(${a})` : isCompoundExpr(e.args[i]!) ? `(${a})` : a))
 
-              return `(${[obj, ...parts].join(' + ')})`
+              return kotlinAroundReceiver(obj, objDot, (recv) => `(${[recv, ...parts].join(' + ')})`)
             }
-            if (e.args.length === 1) return `(${obj} + ${argExprs[0]!})`
+            if (e.args.length === 1) {
+              const arg = isCompoundExpr(e.args[0]!) ? `(${argExprs[0]!})` : argExprs[0]!
+
+              return kotlinAroundReceiver(obj, objDot, (recv) => `(${recv} + ${arg})`)
+            }
             break
           }
           case 'fill': {
@@ -5629,9 +5660,8 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
                 : sliceObjType
               if (inner.kind === 'string' || inner.kind === 'array') {
                 const rest = argExprs.map((a, i) => kotlinAsLong(e.args[i]!, a)).join(', ')
-                return objDot === '?.'
-                  ? `${obj}?.let { pyreonSlice(it, ${rest}) }`
-                  : `pyreonSlice(${obj}, ${rest})`
+
+                return kotlinAroundReceiver(obj, objDot, (recv) => `pyreonSlice(${recv}, ${rest})`)
               }
             }
             const noNegative = e.args.every((a) => a.kind !== 'unary')
@@ -5811,9 +5841,8 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
             // The runtime's `pyreonSubstring` has JavaScript's semantics; a Double bound truncates via `toLong()`.
             if (e.args.length === 1 || e.args.length === 2) {
               const rest = e.args.map((a) => kotlinAsLong(a, emitKotlinExpr(a, indent))).join(', ')
-              return objDot === '?.'
-                ? `${obj}?.let { pyreonSubstring(it, ${rest}) }`
-                : `pyreonSubstring(${obj}, ${rest})`
+
+              return kotlinAroundReceiver(obj, objDot, (recv) => `pyreonSubstring(${recv}, ${rest})`)
             }
             break
           case 'toLocaleString':
@@ -6443,7 +6472,9 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       // spread that already lowers to a new list (`[...m.keys()]` → `m.keys.toList()`) is left as it is.
       const lone = e.elements.length === 1 && e.elements[0]!.kind === 'spread' && !stringSpreads.has(e.elements[0]!.argument)
       if (spreadConcat !== null) return lone && !/\.to(Mutable)?List\(\)$/.test(spreadConcat) ? `${spreadConcat}.toList()` : spreadConcat
-      const elT = _expectedTypeKotlin?.kind === 'array' ? _expectedTypeKotlin.element : undefined
+      // With nothing expected, the literals decide: `[2.5, 10]` is one array of Doubles, not a `List<Any>`.
+      const ownT = _expectedTypeKotlin === undefined ? arrayElementType(inferType(e, _kotlinExprInferCtx)) : undefined
+      const elT = _expectedTypeKotlin?.kind === 'array' ? _expectedTypeKotlin.element : ownT?.kind === 'number' && ownT.float === true ? ownT : undefined
 
       // An integer literal element of a `List<Double>` is spelled as a Double (`listOf(2L)` is a `List<Long>`); an
       // enum-typed element goes through the String → enum funnel.

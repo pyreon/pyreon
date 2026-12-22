@@ -116,6 +116,7 @@ import {
   classifyDynamicStylingAttr,
   exprHasOptionalLink,
   exprReferencesIdent,
+  isCompoundExpr,
   structShapeKey as rawStructShapeKey,
   literalShapeKey,
   resolveForElementKey,
@@ -324,7 +325,13 @@ import {
 } from './unlowered-props'
 import {
   concatAsPlus,
+  arrayElementType,
+  concatAppendedText,
   concatNonStringWarning,
+  concatPart,
+  concatRefusesText,
+  concatTypes,
+  concatUnknownArgWarning,
   ignoredTrailingArgs,
   methodReceiverKind,
   type MethodReceiver,
@@ -791,6 +798,37 @@ function swiftEnumRaw(sub: ExprIR, emitted: string): string | undefined {
   return enumRawValue(emitted, typeIsOptional(inferType(sub, _activeInferCtx)))
 }
 
+/**
+ * Calls whose emitted value is an Optional of its own (`(u?.n).map({ … })`) rather than a link of the chain it was
+ * written in, so the next link has to unwrap it. Keyed by IR node, which the file's IR alone keeps alive.
+ */
+const _swiftOptionalResults = new WeakSet<ExprIR>()
+
+/** Whether a method's receiver is nil when the source's chain is: its own `?.`, or one earlier in the chain. */
+function swiftReceiverIsOptional(receiver: ExprIR, objDot: string): boolean {
+  return objDot === '?.' || exprHasOptionalLink(receiver)
+}
+
+/**
+ * A result built AROUND the receiver of `call` (`f(recv, …)`, `recv + x`), with the source's `?.` kept: a nil receiver
+ * gives nil and nothing in the call runs. `map` is called on the PARENTHESISED chain, where it is `Optional.map`;
+ * inside the chain it would be the string's or the array's own.
+ */
+function swiftAroundReceiver(call: ExprIR & { kind: 'call' }, obj: string, objDot: string, build: (recv: string) => string): string {
+  const receiver = call.callee.kind === 'member' ? call.callee.object : call.callee
+  if (!swiftReceiverIsOptional(receiver, objDot)) return build(obj)
+  _swiftOptionalResults.add(call)
+
+  return `${exprHasOptionalLink(receiver) ? `(${obj})` : obj}.map({ ${build('$0')} })`
+}
+
+/** The pad of `padStart` / `padEnd` as a String: an enum's raw value, and JS's default space for an absent one. */
+function swiftPadText(pad: ExprIR, emitted: string): string {
+  const text = swiftEnumRaw(pad, emitted) ?? emitted
+
+  return typeIsOptional(inferType(pad, _activeInferCtx)) ? `(${text} ?? " ")` : text
+}
+
 /** `emitted` for a position typed `expected`: the raw value when that type is a String and the value an enum. */
 function swiftAtStringPosition(expected: TypeIR | undefined, value: ExprIR, emitted: string): string {
   if (expected === undefined || unwrapOptionalType(expected).kind !== 'string') return emitted
@@ -1236,6 +1274,26 @@ function swiftLoopBinding(item: string, body: string): string {
   return new RegExp(`(?<![A-Za-z0-9_$])${escaped}(?![A-Za-z0-9_$])`).test(body) ? ident : '_'
 }
 
+/** `3`, `-2.5`: a number Swift gives a type only from its surroundings. */
+function isNumberLiteral(e: ExprIR): boolean {
+  if (e.kind === 'paren') return isNumberLiteral(e.inner)
+  if (e.kind === 'unary') return isNumberLiteral(e.argument)
+
+  return e.kind === 'literal' && typeof e.value === 'number'
+}
+
+/**
+ * The receiver of a method call. A list of number literals with a fraction in it says that it holds Doubles: Swift
+ * looks at the literal and the closure given to the method together, and `x - y` in there fits several types.
+ */
+function swiftCallReceiver(receiver: ExprIR, indent: number): string {
+  const out = emitSwiftExpr(receiver, indent)
+  if (receiver.kind !== 'array' || receiver.elements.length === 0 || !receiver.elements.every(isNumberLiteral)) return out
+  const type = inferType(receiver, _activeInferCtx)
+
+  return type.kind === 'array' && isFloatTypeIR(type.element) ? `(${out} as [Double])` : out
+}
+
 /**
  * The JS text of one element of `receiver`, as a function of the element's emit: what a `sort()` with no comparator
  * compares. `undefined` for an element type whose text is not one of the three scalar forms (the caller warns).
@@ -1309,7 +1367,7 @@ function swiftPositionedSearch(
   if (e.callee.kind !== 'member' || e.callee.optional === true) return null
   if (recvKind !== 'array' && recvKind !== 'string') return null
   if (typeIsOptional(inferType(e.callee.object, _activeInferCtx))) return null
-  const obj = emitSwiftExpr(e.callee.object, 0)
+  const obj = swiftCallReceiver(e.callee.object, 0)
   const x = argExprs[0]!
   const posArg = e.args[1]!
   const pos = isFloatTypeIR(inferType(posArg, _activeInferCtx))
@@ -6254,7 +6312,7 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
       // same name AND semantics on both targets (`.filter`, `.map`,
       // `.reduce`) pass through unchanged.
       if (e.callee.kind === 'member') {
-        const obj = emitSwiftExpr(e.callee.object, indent)
+        const obj = swiftCallReceiver(e.callee.object, indent)
         // A method call on an OPTIONAL receiver keeps the chain optional:
         // `m.handles?.filter(…)`. The member-READ emit decides this per link,
         // but every array/string method below hard-coded a plain dot, so the
@@ -6268,7 +6326,7 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
         // `find()?.name?.length` regression the member-read comment records).
         // The INDEX form (`${obj}[i]`) is untouched — an optional receiver
         // there needs a different rewrite, left as a named gap.
-        const objDot = e.callee.optional === true ? '?.' : '.'
+        const objDot = e.callee.optional === true || _swiftOptionalResults.has(e.callee.object) ? '?.' : '.'
         const prop = e.callee.property
         // Arguments JS itself ignores (a `thisArg`, any argument to
         // `toUpperCase()` / `trim()` / `reverse()`) — lower the core arity,
@@ -6459,9 +6517,11 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
             if (cb) {
               const el = swiftIdent(cb.params[0]!)
               const idx = swiftIdent(cb.params[1]!)
-              const end = prop === 'find' ? 'first' : 'last'
+              // `reversed().first`, not `last`: an enumerated sequence has `last(where:)` only from iOS 26 on.
+              // Parenthesised, so a following `?.n` reads the element and not a member of the pair's `element`.
+              const pairs = prop === 'find' ? 'enumerated()' : 'enumerated().reversed()'
 
-              return `${obj}${objDot}enumerated().${end}(where: ${emitSwiftIndexedClosure(cb, idx, el, indent, e.callee.object)})?.element`
+              return `(${obj}${objDot}${pairs}.first(where: ${emitSwiftIndexedClosure(cb, idx, el, indent, e.callee.object)})?.element)`
             }
             if (prop === 'find') {
               if (e.args.length === 1) return `${obj}${objDot}first(where: ${argExprs[0]!})`
@@ -6544,8 +6604,7 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
             // `ComparisonResult` raw value is -1 / 0 / 1, which is what a sort comparator reads. The locale and
             // options arguments are not lowered (the default locale is what the web uses without them).
             if (e.args.length === 1) {
-              if (objDot === '?.') return `${obj}.map { $0.localizedCompare(${argExprs[0]!}).rawValue }`
-              return `${obj}.localizedCompare(${argExprs[0]!}).rawValue`
+              return swiftAroundReceiver(e, obj, objDot, (recv) => `${recv}.localizedCompare(${argExprs[0]!}).rawValue`)
             }
             _emitWarnings.push(
               `.localeCompare(…) with a locale or options argument has no native lowering — only \`a.localeCompare(b)\` (the default locale) lowers. Emitting the raw call, which fails to compile.`,
@@ -6558,8 +6617,8 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
               const i = isFloatTypeIR(inferType(e.args[0]!, _activeInferCtx))
                 ? `pyreonSliceIndex(${argExprs[0]!})`
                 : argExprs[0]!
-              if (objDot === '?.') return `${obj}.map { pyreonCharAt($0, ${i}) }`
-              return `pyreonCharAt(${obj}, ${i})`
+
+              return swiftAroundReceiver(e, obj, objDot, (recv) => `pyreonCharAt(${recv}, ${i})`)
             }
             break
           case 'charCodeAt':
@@ -6649,8 +6708,8 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
                 const t = inferType(a, _activeInferCtx)
                 return t.kind === 'number' && t.float === true ? `pyreonSliceIndex(${argExprs[i]!})` : argExprs[i]!
               })
-              if (objDot === '?.') return `${obj}.map { pyreonSubstring($0, ${bounds.join(', ')}) }`
-              return `pyreonSubstring(${[obj, ...bounds].join(', ')})`
+
+              return swiftAroundReceiver(e, obj, objDot, (recv) => `pyreonSubstring(${[recv, ...bounds].join(', ')})`)
             }
             break
           }
@@ -6671,9 +6730,9 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
               const lenT = inferType(e.args[0]!, _activeInferCtx)
               const len = lenT.kind === 'number' && lenT.float === true ? `pyreonSliceIndex(${argExprs[0]!})` : argExprs[0]!
               const fn = prop === 'padStart' ? 'pyreonPadStart' : 'pyreonPadEnd'
-              const rest = [len, ...argExprs.slice(1)].join(', ')
+              const rest = [len, ...e.args.slice(1).map((a, i) => swiftPadText(a, argExprs[i + 1]!))].join(', ')
 
-              return objDot === '?.' ? `${obj}.map { ${fn}($0, ${rest}) }` : `${fn}(${obj}, ${rest})`
+              return swiftAroundReceiver(e, obj, objDot, (recv) => `${fn}(${recv}, ${rest})`)
             }
             break
           }
@@ -6689,21 +6748,34 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
             // A STRING: `a.concat(b, c)` is `a + b + c`, so it is emitted as that `+` chain and every operand takes
             // the binary operator's own text rule (a number's JS text).
             const plainArgs = e.args.length > 0 && !e.args.some((a) => a.kind === 'spread')
-            // Strings only: another value's text is not this arm's to decide (`concatNonStringWarning`).
-            if (recvKind === 'string' && plainArgs && e.args.some((a) => inferType(a, _activeInferCtx).kind !== 'string')) {
-              const w = concatNonStringWarning()
-              if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+            const types = concatTypes(_activeInferCtx)
+            const refuse = (warning: string): string => {
+              if (!_emitWarnings.includes(warning)) _emitWarnings.push(warning)
 
               return `${obj}${objDot}concat(${argExprs.join(', ')})`
             }
-            if (recvKind === 'string' && plainArgs) return `(${emitSwiftExpr(concatAsPlus(e.callee.object, e.args), indent)})`
+            if (recvKind === 'string' && plainArgs) {
+              // Another value's text is not this arm's to decide (`concatNonStringWarning`).
+              if (e.args.some((a) => concatRefusesText(types.typeOf(a), types))) return refuse(concatNonStringWarning())
+              if (!swiftReceiverIsOptional(e.callee.object, objDot)) return `(${emitSwiftExpr(concatAsPlus(e.callee.object, e.args), indent)})`
+              const text = emitSwiftExpr(concatAppendedText(e.args), indent)
+
+              return swiftAroundReceiver(e, obj, objDot, (recv) => `(${recv} + (${text}))`)
+            }
             // An ARRAY: an array argument is appended element by element, any other value as one element.
             if (recvKind === 'array' && plainArgs) {
-              const parts = e.args.map((a, i) => (inferType(a, _activeInferCtx).kind === 'array' ? argExprs[i]! : `[${argExprs[i]!}]`))
+              const element = arrayElementType(types.typeOf(e.callee.object))
+              const kinds = e.args.map((a) => concatPart(a, element, types))
+              if (kinds.includes(undefined)) return refuse(concatUnknownArgWarning())
+              const parts = argExprs.map((a, i) => (kinds[i] === 'item' ? `[${a}]` : isCompoundExpr(e.args[i]!) ? `(${a})` : a))
 
-              return `(${[obj, ...parts].join(' + ')})`
+              return swiftAroundReceiver(e, obj, objDot, (recv) => `(${[recv, ...parts].join(' + ')})`)
             }
-            if (e.args.length === 1) return `(${obj} + ${argExprs[0]!})`
+            if (e.args.length === 1) {
+              const arg = isCompoundExpr(e.args[0]!) ? `(${argExprs[0]!})` : argExprs[0]!
+
+              return swiftAroundReceiver(e, obj, objDot, (recv) => `(${recv} + ${arg})`)
+            }
             break
           }
           case 'fill': {
@@ -6789,8 +6861,8 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
               // chain). Pre-fix `inferType` returned a `union` for the receiver,
               // `wrap` was null, the lowering was skipped, and the raw `.slice`
               // survived → `value of type 'String' has no member 'slice'`.
-              const optional = e.callee.optional === true
-              const recv = optional ? '$0' : obj
+              const recv = swiftReceiverIsOptional(e.callee.object, objDot) ? '$0' : obj
+              const around = (body: string): string => swiftAroundReceiver(e, obj, objDot, () => body)
               // A bound whose sign is not known at compile time: JavaScript's semantics, from the runtime. A STRING
               // always goes there: its bounds are UTF-16 offsets, and every literal idiom below (`dropFirst`,
               // `suffix`, …) counts Characters.
@@ -6804,7 +6876,7 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
                 })
                 // `str.slice()` copies: the runtime needs an explicit start.
                 const body = `pyreonSlice(${[recv, ...(bounds.length === 0 ? ['0'] : bounds)].join(', ')})`
-                return optional ? `${obj}.map { ${body} }` : body
+                return around(body)
               }
               // Negative-index idioms (Swift indices count from the front):
               //   slice(-m)    → suffix(m)    (last m)
@@ -6831,7 +6903,7 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
                 // optional itself — a `?.map` would unwrap FIRST and then hit
                 // `Sequence.map`, so `$0` becomes a Character on a `String?`
                 // ("value of type 'String.Element' has no member 'dropFirst'").
-                return optional ? `${obj}.map { ${body} }` : body
+                return around(body)
               }
               if (noNegative) {
                 let body: string | null = null
@@ -6843,7 +6915,7 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
                 // optional itself — a `?.map` would unwrap FIRST and then hit
                 // `Sequence.map`, so `$0` becomes a Character on a `String?`
                 // ("value of type 'String.Element' has no member 'dropFirst'").
-                if (body !== null) return optional ? `${obj}.map { ${body} }` : body
+                if (body !== null) return around(body)
               }
             }
             break
@@ -7234,15 +7306,16 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
       // masked by an emit-shape-only assertion with no Swift compile
       // proof). Genuinely-optional MID-chain fields still get `?.` via the
       // recvProvablyNonNull arm (their declared union type is visible).
-      const dot = e.optional === true && !recvProvablyNonNull ? '?.' : '.'
+      const object = emitSwiftExpr(e.object, indent)
+      const dot = (e.optional === true && !recvProvablyNonNull) || _swiftOptionalResults.has(e.object) ? '?.' : '.'
       // `<error>.message` on a value typed `Error` (a query / mutation `error()`, an `onError` parameter): a Swift
       // `Error` has no `message`, so the read goes through the emitted accessor the catch-binding rewrite uses — the
       // `LocalizedError` description (`PyreonHttpMessageError` carries the server's message there), as the web reads
       // `error.message`. An optional error maps, so `q.error()?.message` stays `String?`.
       if (e.property === 'message' && isErrorObjectType(recvType)) {
         _needsSwiftThrown = true
-        const obj = emitSwiftExpr(e.object, indent)
-        return recvProvablyNonNull ? `${ERROR_MESSAGE_FN}(${obj})` : `${obj}.map { ${ERROR_MESSAGE_FN}($0) }`
+
+        return recvProvablyNonNull ? `${ERROR_MESSAGE_FN}(${object})` : `${object}.map { ${ERROR_MESSAGE_FN}($0) }`
       }
       if (e.property === 'length') {
         // `.utf16.count`, NOT `.count`, for a STRING receiver. Swift's
@@ -7279,10 +7352,10 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
         // apart is not worth its false-positive rate; the answer is more type
         // information, which is what the inference fixes in this change
         // actually deliver. See `.agents/rules/anti-patterns.md`.
-        return `${emitSwiftExpr(e.object, indent)}${dot}${suffix}`
+        return `${object}${dot}${suffix}`
       }
 
-      return `${emitSwiftExpr(e.object, indent)}${dot}${swiftIdent(e.property)}`
+      return `${object}${dot}${swiftIdent(e.property)}`
     }
     case 'binary': {
       const bl = emitSwiftExpr(e.left, indent)

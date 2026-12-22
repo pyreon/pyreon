@@ -29,10 +29,87 @@
  * `fromIndex`, `startsWith` `position`, `endsWith` `endPosition`, `split`
  * `limit`) are LOWERED in the emitters' own arms and never reach here.
  */
+import { isCompoundExpr } from './expr-utils'
+import { inferType, unwrapOptionalType } from './infer-type'
+import type { InferenceCtx } from './infer-type'
 import type { ExprIR, TypeIR } from './types'
 
+/** What the `concat` arms ask of the emitter that calls them: a type for an expression, and the file's named types. */
+export interface ConcatTypes {
+  typeOf: (e: ExprIR) => TypeIR
+  /** Whether a bare type name is one of the file's structs or enums (a name that is neither may alias anything). */
+  isDeclared: (name: string) => boolean
+  isEnum: (name: string) => boolean
+}
+
+export function concatTypes(ctx: InferenceCtx): ConcatTypes {
+  const isEnum = (name: string): boolean => ctx.enums?.cases.has(name) === true
+
+  return { typeOf: (e) => inferType(e, ctx), isEnum, isDeclared: (name) => isEnum(name) || ctx.structs.has(name) }
+}
+
+/** The element type of an array type (through `| undefined`), `unknown` when it is not one. */
+export function arrayElementType(t: TypeIR): TypeIR {
+  const inner = unwrapOptionalType(t)
+
+  return inner.kind === 'array' ? inner.element : { kind: 'unknown' }
+}
+
+const isNil = (t: TypeIR): boolean => t.kind === 'null' || t.kind === 'undefined'
+
+const hasNil = (t: TypeIR): boolean => isNil(t) || (t.kind === 'union' && t.branches.some(isNil))
+
+/** Whether a value of type `t` can be an array at runtime, as far as the compiler can tell. */
+function mayBeArray(t: TypeIR, types: ConcatTypes): boolean {
+  if (t.kind === 'array' || t.kind === 'unknown') return true
+  if (t.kind === 'typeRef') return !types.isDeclared(t.name)
+
+  return t.kind === 'union' && t.branches.some((b) => mayBeArray(b, types))
+}
+
 /**
- * `s.concat(x)` on a string with an argument that is not statically a string. JS appends the argument's TEXT
+ * How `xs.concat(arg)` appends `arg`: JS appends an array element by element (`items`) and any other value as one
+ * element (`item`). Undefined when the compiler cannot tell which, or when the array cannot hold the value's absent
+ * case: the call is then named (`concatUnknownArgWarning`), never guessed.
+ */
+export function concatPart(arg: ExprIR, element: TypeIR, types: ConcatTypes): 'items' | 'item' | undefined {
+  if (arg.kind === 'paren') return concatPart(arg.inner, element, types)
+  // An array literal is an array whatever its elements are, the empty one included.
+  if (arg.kind === 'array') return 'items'
+  if (arg.kind === 'ternary') {
+    const then = concatPart(arg.then, element, types)
+
+    return then === concatPart(arg.otherwise, element, types) ? then : undefined
+  }
+  const t = types.typeOf(arg)
+  if (t.kind === 'array') return 'items'
+
+  return mayBeArray(t, types) || (hasNil(t) && !hasNil(element)) ? undefined : 'item'
+}
+
+/** `xs.concat(x)` where nothing says whether `x` is an array or one element. */
+export function concatUnknownArgWarning(): string {
+  return (
+    '`.concat(…)` on an array with an argument that may or may not be an array is not lowered to iOS or Android — JS ' +
+    'appends an array element by element and any other value as one element, and the type does not say which. It is ' +
+    'emitted VERBATIM and does not compile. Say which it is: `[...xs, ...more]` for an array, `[...xs, item]` for one element.'
+  )
+}
+
+/**
+ * Whether `s.concat(arg)` on a string is refused for `arg`'s type: a type KNOWN not to be a string. A type the
+ * compiler cannot name is not "not a string" — it is emitted as `+`, as that operator emits it.
+ */
+export function concatRefusesText(t: TypeIR, types: ConcatTypes): boolean {
+  if (t.kind === 'string' || t.kind === 'unknown') return false
+  if (t.kind === 'typeRef') return types.isDeclared(t.name) && !types.isEnum(t.name)
+  if (t.kind === 'union') return t.branches.some((b) => !isNil(b) && concatRefusesText(b, types))
+
+  return true
+}
+
+/**
+ * `s.concat(x)` on a string with an argument that is statically not a string. JS appends the argument's TEXT
  * (`'a'.concat(2.0)` is `a2`); the one rule for a number's text is not on `main` yet, so the call is named and not
  * lowered, never given a second text path of its own.
  */
@@ -44,9 +121,20 @@ export function concatNonStringWarning(): string {
   )
 }
 
-/** `a.concat(b, c)` on a string is `a + b + c`: the `+` chain, so each operand takes the binary operator's text rule. */
+/**
+ * `a.concat(b, c)` on a string is `a + b + c`: the `+` chain, so each operand takes the binary operator's text rule.
+ * A compound argument keeps its own parentheses: `a + (c ? b : d) + e`.
+ */
 export function concatAsPlus(receiver: ExprIR, args: readonly ExprIR[]): ExprIR {
-  return args.reduce<ExprIR>((left, right) => ({ kind: 'binary', op: '+', left, right }), receiver)
+  return args.reduce<ExprIR>(
+    (left, arg) => ({ kind: 'binary', op: '+', left, right: isCompoundExpr(arg) ? { kind: 'paren', inner: arg } : arg }),
+    receiver,
+  )
+}
+
+/** The text a string `concat` appends, when its receiver is not an expression of the source (an unwrapped `?.` receiver). */
+export function concatAppendedText(args: readonly ExprIR[]): ExprIR {
+  return concatAsPlus({ kind: 'literal', value: '' }, args)
 }
 
 export type MethodReceiver = 'array' | 'string' | 'number'

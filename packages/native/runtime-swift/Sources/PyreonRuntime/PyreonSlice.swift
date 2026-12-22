@@ -59,9 +59,11 @@ public func pyreonSubstring(_ s: String, _ start: Int, _ end: Int? = nil) -> Str
 /// string is already that long or the pad is empty. The web throws a `RangeError` past its longest string (2^29
 /// units); here nothing is added.
 func pyreonPadFill(_ s: String, _ length: Int, _ pad: String) -> String {
-    let gap = length - s.utf16.count
+    let size = s.utf16.count
     let unit = pad.utf16.count
-    if gap <= 0 || unit == 0 || length > 536_870_888 { return "" }
+    // Compared before subtracting: `-Infinity` arrives as the smallest Int, and `length - size` would trap.
+    if length <= size || unit == 0 || length > 536_870_888 { return "" }
+    let gap = length - size
     return String(decoding: Array(String(repeating: pad, count: gap / unit + 1).utf16.prefix(gap)), as: UTF16.self)
 }
 

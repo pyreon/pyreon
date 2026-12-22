@@ -52,9 +52,9 @@ public fun pyreonSubstring(s: String, start: Long, end: Long? = null): String {
  * units); here nothing is added. Kotlin's own `padStart` throws for a negative length and takes one `Char`.
  */
 internal fun pyreonPadFill(s: String, length: Long, pad: String): String {
-    val gap = length - s.length
-    if (gap <= 0 || pad.isEmpty() || length > 536_870_888L) return ""
-    val n = gap.toInt()
+    // Compared before subtracting: `-Infinity` arrives as the smallest Long, and `length - s.length` would wrap.
+    if (length <= s.length || pad.isEmpty() || length > 536_870_888L) return ""
+    val n = (length - s.length).toInt()
     return pad.repeat(n / pad.length + 1).take(n)
 }
 
