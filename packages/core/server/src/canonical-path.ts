@@ -31,6 +31,7 @@ import { resolveRoute, safeRedirectLocation } from '@pyreon/router'
 import { _canonicalPathname, decodeEscape, decodes, joinPath, segmentsOf } from './canonical-pathname'
 import { changeBetween, changeLocals } from './change-locals'
 import type { Middleware, MiddlewareContext, RequestLocals } from './middleware'
+import { _middlewareName, _readMiddlewareAnswer } from './middleware-answer'
 import { ONCE_PER_REQUEST } from './once-per-request'
 
 export { _canonicalPathname }
@@ -341,10 +342,15 @@ export async function _forEachUrl(
 /**
  * Run one app or route middleware for the URL `ctx` shows, unless it already
  * ran for an earlier one and could not depend on it ({@link _forEachUrl}).
+ * `where` says in a message where it is registered ({@link _middlewareName}).
  *
  * @internal
  */
-export async function _runMiddleware(ctx: MiddlewareContext, middleware: Middleware): Promise<Response | undefined> {
+export async function _runMiddleware(
+  ctx: MiddlewareContext,
+  middleware: Middleware,
+  where?: string,
+): Promise<Response | undefined> {
   const pass = passes.get(ctx)
   if (pass?.again === true && pass.ran.get(middleware) === true) return undefined
   const wasRead = pass?.read === true
@@ -357,13 +363,17 @@ export async function _runMiddleware(ctx: MiddlewareContext, middleware: Middlew
     for (const key of Reflect.ownKeys(ctx.locals)) pass.had.add(key)
   }
 
-  return result instanceof Response ? result : undefined
+  return _readMiddlewareAnswer(result, middleware, () => _middlewareName(middleware, where))
 }
 
 /** Run `middleware` in order for the URL `ctx` shows; the first answer wins. @internal */
-export async function _runAllMiddleware(ctx: MiddlewareContext, middleware: readonly Middleware[]): Promise<Response | undefined> {
+export async function _runAllMiddleware(
+  ctx: MiddlewareContext,
+  middleware: readonly Middleware[],
+  where?: string,
+): Promise<Response | undefined> {
   for (const mw of middleware) {
-    const answer = await _runMiddleware(ctx, mw)
+    const answer = await _runMiddleware(ctx, mw, where)
     if (answer !== undefined) return answer
   }
 

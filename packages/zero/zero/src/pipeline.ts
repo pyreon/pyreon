@@ -771,7 +771,8 @@ export function createRouteMiddlewareDispatcher(
         // image) must not let a CDN replay what this request was allowed to
         // see: they read this flag and answer `private` instead.
         _markRouteMiddlewareRan(ctx)
-        const answer = await _runAllMiddleware(ctx, Array.isArray(entry.middleware) ? entry.middleware : [entry.middleware])
+        const mw = Array.isArray(entry.middleware) ? entry.middleware : [entry.middleware]
+        const answer = await _runAllMiddleware(ctx, mw, `of route "${entry.pattern}"`)
         if (answer !== undefined) return answer
       }
 

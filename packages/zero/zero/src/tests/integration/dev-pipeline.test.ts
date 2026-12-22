@@ -9,7 +9,7 @@ import { resolve } from "node:path";
 import pyreon from "@pyreon/vite-plugin";
 import { createServer, type ViteDevServer } from "vite";
 import { testCacheDir } from "../vite-test-cache";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { actionId } from "../../actions-transform";
 import { createSigner } from "../../utils/signed-cookie";
 import { zeroPlugin } from "../../vite-plugin";
@@ -451,5 +451,31 @@ describe("zero dev runs the production request pipeline", { timeout: DEV_SERVER_
 		expect(res.status).toBe(200);
 		expect(JSON.stringify(await res.json())).toContain('"user":"u1"');
 		expect(await sessionSent(res)).toEqual({ userId: "u1", visits: 1 });
+	});
+
+	it("a middleware that returns no answer refuses the request in dev as in production", async () => {
+		const logged = vi.spyOn(server.config.logger, "error");
+		// Vite logs its own failures here too.
+		const lines = () => logged.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("[Pyreon]"));
+		const get = async (returns: string) => {
+			const res = await devFetch(`${baseUrl}/answers?visitor-query`, `page whose middleware returns ${returns}`, {
+				observe: state,
+				headers: { accept: "text/html", "x-returns": returns },
+			});
+
+			return [res.status, (await res.text()).includes("the answers page")];
+		};
+		try {
+			expect(await get("nothing")).toEqual([200, true]);
+			for (const returns of ["user", "false", "path", "redirect"]) expect([returns, ...(await get(returns))]).toEqual([returns, 200, true]);
+			expect(lines()).toEqual([]);
+			expect(await get("package")).toEqual([500, false]);
+			expect(lines()).toEqual([
+				expect.stringContaining('[Pyreon] Middleware "middleware" of route "/answers" returned a Response that is not the global one, so'),
+			]);
+			expect(lines()[0]).not.toContain("visitor-query");
+		} finally {
+			logged.mockRestore();
+		}
 	});
 });

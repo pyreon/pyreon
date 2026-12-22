@@ -1,5 +1,5 @@
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
-import { _grantsSharedCache } from '@pyreon/server/internal'
+import { _grantsSharedCache, _isPromiseLike, _readMiddlewareAnswer } from '@pyreon/server/internal'
 import { _onEveryAnswer } from './answer-headers'
 import { sharedBucketWarning } from './rate-limit-state'
 import { exemptPathnames, requestPathnames } from './data-request'
@@ -46,7 +46,10 @@ export interface RateLimitConfig {
    * Default: `false`
    */
   trustProxy?: boolean | number
-  /** Custom response when rate limited. */
+  /**
+   * Custom response when rate limited. Return the global `Response`: one of
+   * another class is a 500, and any other value lets the request through.
+   */
   onLimit?: (ctx: MiddlewareContext) => Response
   /** URL patterns to rate limit (glob-style). Default: all paths. */
   include?: string[]
@@ -169,7 +172,13 @@ export function rateLimitMiddleware(config: RateLimitConfig = {}): Middleware {
     _onEveryAnswer(ctx, limits, _grantsSharedCache)
 
     if (entry.count > max) {
-      if (onLimit) return onLimit(ctx)
+      if (onLimit) {
+        const read = (answer: unknown) => _readMiddlewareAnswer(answer, onLimit, () => 'The `onLimit` of a rateLimitMiddleware')
+        const answer: unknown = onLimit(ctx)
+
+        // An app may call this middleware itself and look at the result: what answers at once still does.
+        return _isPromiseLike(answer) ? Promise.resolve(answer).then(read) : read(answer)
+      }
 
       return new Response(JSON.stringify({ error: 'Too many requests' }), {
         status: 429,

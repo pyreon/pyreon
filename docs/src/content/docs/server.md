@@ -332,6 +332,53 @@ const authMiddleware: Middleware = async (ctx) => {
 }
 ```
 
+### What a middleware returns
+
+| Returned | What happens |
+| --- | --- |
+| a `Response` | it answers the request |
+| nothing (`undefined` or `null`) | the next middleware runs, then the page |
+| a `Response` from a package such as undici | the request is refused with a 500, and a `[Pyreon]` line in the server log names the middleware |
+| `false`, a string, an object with its own `redirect` (a string or a `URL`) | the request continues, and the server log says so once per middleware, in production too. **From 0.60 on, the request is refused** |
+| any other value | the request continues, with one development warning per middleware |
+
+One process logs at most 20 of these lines.
+
+`false` and a path are answers in the **router's** middleware and guards, not here. A server middleware always answers with a `Response`:
+
+```ts
+const requireUser: Middleware = (ctx) => {
+  if (!ctx.locals.user) return Response.redirect(new URL('/login', ctx.url), 302)
+}
+
+const requireAdmin: Middleware = (ctx) => {
+  if (!isAdmin(ctx.locals.user)) return new Response('Forbidden', { status: 403 })
+}
+```
+
+An arrow function without braces returns its expression, also when it is no answer:
+
+```ts
+// Returns `false` for every other path, and the language as a string.
+const gate = (ctx) => isAdminPath(ctx) && new Response('Sign in', { status: 401 })
+const language = (ctx) => (ctx.locals.lang = ctx.req.headers.get('accept-language') ?? 'en')
+```
+
+Return nothing instead:
+
+```ts
+const gate: Middleware = (ctx) => {
+  if (isAdminPath(ctx)) return new Response('Sign in', { status: 401 })
+}
+const language: Middleware = (ctx) => {
+  ctx.locals.lang = ctx.req.headers.get('accept-language') ?? 'en'
+}
+```
+
+With a `base`, a redirect names it: `new URL('/app/login', ctx.url)`.
+
+`prerender()` stops with the message of a refused request when its `handler` gets the `Request` that `prerender()` made. A handler that builds a new `Request` first gets the refusal as one error per path.
+
 ### Setting headers
 
 Middleware can set response headers via `ctx.headers`. A page the server renders carries all of them. Any other answer carries only their `Set-Cookie` values. That covers a Response a middleware or an API route returns, a gate's redirect or 401, a loader's redirect, a failed render, and the 405. The other headers of a returned Response are its own. Each cookie goes out once, and a cookie the Response sets itself wins over one with the same name, domain and path. Name, domain, path and `Partitioned` together identify a cookie. A Response that gains a cookie this way becomes private (no shared-cache permission) and is never stored by ISR. A Response that grants shared caching itself (`public`, `s-maxage`, or a CDN header such as `CDN-Cache-Control`; an OG image or a public API feed) never carries the request's cookies and stays exactly as it is, so a locale or A/B cookie cannot turn the CDN off. `no-store` wins: `public, no-store`, or a CDN header of `no-store`, grants nothing, so such an answer carries the cookie and goes out private. A protocol switch (`101`, a WebSocket upgrade) is never touched either. The answer is copied rather than edited, so a module-level Response you return to every visitor is safe. With `@pyreon/zero`, the JSON answers the framework builds for its own client also carry the other middleware headers, such as CORS and `Server-Timing`: the data endpoint's answer and the action answer, with their gate envelopes.

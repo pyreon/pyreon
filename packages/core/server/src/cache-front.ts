@@ -17,6 +17,7 @@
 import { _holdEventStream, _markPerVisitor } from '@pyreon/runtime-server/internal'
 import { _localsCarryVisitorData, _newLocals } from './locals'
 import type { Middleware, MiddlewareContext, ServerErrorHandler, ServerErrorPhase } from './middleware'
+import { _isRefusedAnswer, _noteRefusedAnswer } from './middleware-answer'
 import { _withRequestCookies } from './request-cookies'
 import { recordResponseError } from './response-hooks'
 
@@ -194,8 +195,11 @@ export function _createMiddlewareFront(middleware: readonly Middleware[], onErro
       }
       if (inFront && _localsCarryVisitorData(ctx.locals)) _markPerVisitor()
     } catch (err) {
+      const refused = _isRefusedAnswer(err)
+      if (refused) _noteRefusedAnswer(req, err)
+      // A refused answer's message says it all, and names no path.
       // oxlint-disable-next-line no-console
-      console.error(`[Pyreon] Middleware failed for ${ctx.path}:`, err)
+      console.error(...(refused ? [err.message] : [`[Pyreon] Middleware failed for ${ctx.path}:`, err]))
       recordResponseError(req, err)
       _callOnError(onError, err, req, 'middleware')
 

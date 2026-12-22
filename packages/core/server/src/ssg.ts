@@ -31,6 +31,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import { _openHandlerScope } from '@pyreon/runtime-server/internal'
+import { _isRefusedAnswer, _refusedAnswerOf } from './middleware-answer'
 
 export interface PrerenderOptions {
   /** SSR handler created by createHandler() */
@@ -90,6 +91,10 @@ export async function prerender(options: PrerenderOptions): Promise<PrerenderRes
     const scope = _openHandlerScope(req)
     try {
       const res = await respond(path, req, scope)
+      // A middleware returned what is no answer: wrong for every page, so the
+      // run stops with its message instead of listing one error per path.
+      const refused = _refusedAnswerOf(req)
+      if (refused !== undefined) throw refused
       await writePage(path, res, scope)
     } finally {
       scope.release()
@@ -169,6 +174,7 @@ export async function prerender(options: PrerenderOptions): Promise<PrerenderRes
         try {
           await renderPage(path)
         } catch (error) {
+          if (_isRefusedAnswer(error)) throw error
           errors.push({ path, error })
         }
       }),

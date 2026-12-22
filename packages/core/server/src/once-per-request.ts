@@ -4,7 +4,7 @@ import type { Middleware, MiddlewareContext } from './middleware'
 /** Marks an {@link oncePerRequest} middleware: its reading the URL does not make the ones after it run again. */
 export const ONCE_PER_REQUEST: unique symbol = Symbol.for('pyreon.server.oncePerRequest') as never
 
-const isPromiseLike = (value: unknown): value is PromiseLike<unknown> =>
+export const isPromiseLike = (value: unknown): value is PromiseLike<unknown> =>
   typeof (value as PromiseLike<unknown> | null | undefined)?.then === 'function'
 
 /**
