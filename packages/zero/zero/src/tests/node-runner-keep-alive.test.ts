@@ -9,8 +9,8 @@
  *   left alone, however long it takes.
  * - A body nobody reads (a refusal, a body over its limit, a handler that
  *   fails) is read and dropped, so the next request on the connection is
- *   answered. A handler has 1 s after its answer to start reading; a client
- *   that goes on sending a body nobody reads is cut off 2 s later.
+ *   answered. After an answer below 400 a handler has 1 s to start reading; a
+ *   client that goes on sending a body nobody reads is cut off 2 s later.
  *
  * It rests on how `node:http` ends a connection. It runs on the `node` on the
  * PATH, and also on the binary `PYREON_OLDEST_NODE` names, if it is set.
@@ -82,6 +82,10 @@ const handlers = {
     void sleep(500).then(() => readAll(request))
     return new Response(null, { status: 202 })
   },
+  '/background-refuse': (request) => {
+    void readAll(request)
+    return refused()
+  },
   '/background-slow': (request) => {
     void readSlowly(request)
     return new Response(null, { status: 202 })
@@ -97,6 +101,11 @@ const handlers = {
       else answer.enqueue(new Uint8Array(16 * 1024))
     }
     return new Response(new ReadableStream({ pull }, { highWaterMark: 0 }), { status: 202 })
+  },
+  '/unread': () => new Response(null, { status: 202 }),
+  '/give-up': (request) => {
+    void request.body.cancel()
+    return new Response(null, { status: 202 })
   },
   '/release': async (request) => {
     const body = request.body.getReader()
@@ -125,10 +134,12 @@ const KIB = 'x'.repeat(1024)
 const MIB = 1024 * 1024
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 const head = (method: string, path: string, headers = ''): string => `${method} ${path} HTTP/1.1\r\nHost: x\r\n${headers}\r\n`
+
 /** A request with a declared length, in one write. A MiB is more than the runner and the sockets hold. */
 const sized = (path: string, bytes: number, method = 'POST'): string[] => [
   head(method, path, `Content-Length: ${bytes}\r\n`) + 'x'.repeat(bytes),
 ]
+
 /** A chunked POST, one write per KiB. */
 const chunked = (path: string, kib: number): string[] => [
   head('POST', path, 'Transfer-Encoding: chunked\r\n'),
@@ -232,6 +243,7 @@ describe.each(nodes)('node runner on %s: an answer before the end of the body', 
     ['a body refused for its declared length', 413, '', sized('/vitals', MIB)],
     ['a refusal by a middleware', 401, 'refused', sized('/app-refuse', MIB)],
     ['a refusal that does not read the body', 401, 'refused', sized('/refuse', MIB)],
+    ['an answer that is no refusal and leaves the body unread', 202, '', sized('/unread', MIB)],
     ['a handler that fails before reading the body', 500, 'Internal Server Error', sized('/throw', MIB)],
     ['a reader released before the end', 401, 'refused', sized('/release', MIB)],
     ['a reader released after the answer', 202, '', sized('/release-later', MIB)],
@@ -240,10 +252,29 @@ describe.each(nodes)('node runner on %s: an answer before the end of the body', 
     expect(await exchange(first)).toEqual({ status, body, second: 'answered' })
   }, 10_000)
 
-  it('a body given up at its limit is dropped at once, without the second for a reader', async () => {
+  // As browsers do: the answer is read once the whole body is out.
+  it.each([
+    ['a refusal', 401, '/refuse', 200],
+    ['a refusal', 401, '/refuse', 1024],
+    ['a refusal', 401, '/refuse', 8 * 1024],
+    ['a body over its limit', 413, '/vitals', 8 * 1024],
+    ['a body given up', 202, '/give-up', 8 * 1024],
+  ])('%s (%i, %s, %i KiB): no wait for a client that sends everything before it reads', async (_name, status, path, kib) => {
+    const socket = connect(port, '127.0.0.1')
     const started = performance.now()
-    expect(await exchange([chunked('/vitals', 1024).join('')])).toEqual({ status: 413, body: '', second: 'answered' })
-    expect(performance.now() - started).toBeLessThan(1000)
+    let received = ''
+    socket.on('error', () => {})
+    try {
+      await new Promise<void>((resolve) => socket.write(sized(path, kib * 1024)[0] as string, () => resolve()))
+      socket.write(head('GET', '/next', 'Connection: close\r\n'))
+      socket.on('data', (data) => (received += data.toString('latin1')))
+      await new Promise<void>((resolve) => socket.on('close', () => resolve()))
+      expect(received.startsWith(`HTTP/1.1 ${status} `), received.slice(0, 80)).toBe(true)
+      expect(received).toContain('next answer')
+      expect(performance.now() - started).toBeLessThan(1000)
+    } finally {
+      socket.destroy()
+    }
   }, 10_000)
 
   /** A POST of `bytes`; resolves with what the client got. */
@@ -276,6 +307,16 @@ describe.each(nodes)('node runner on %s: an answer before the end of the body', 
     const agent = new Agent({ keepAlive: true, maxSockets: 1 })
     try {
       expect(await post(path, 8 * MIB, agent)).toBe('202 ')
+      expect(await readerState((state) => state.startsWith('read '))).toBe(`read ${8 * MIB}`)
+    } finally {
+      agent.destroy()
+    }
+  })
+
+  it('a body that is read while the refusal goes out arrives in full', async () => {
+    const agent = new Agent({ keepAlive: true, maxSockets: 1 })
+    try {
+      expect(await post('/background-refuse', 8 * MIB, agent)).toBe('401 refused')
       expect(await readerState((state) => state.startsWith('read '))).toBe(`read ${8 * MIB}`)
     } finally {
       agent.destroy()
@@ -344,9 +385,11 @@ describe.each(nodes)('node runner on %s: an answer before the end of the body', 
   })
 
   it.each([
-    ['a kept connection', ''],
-    ['a connection that ends with the answer', 'Connection: close\r\n'],
-  ])('is there at once, and a client that never stops sending is cut off: %s', async (_name, header) => {
+    ['a refusal on a kept connection', '/refuse', '', 401, 2000],
+    ['a refusal on a connection that ends with it', '/refuse', 'Connection: close\r\n', 401, 2000],
+    // 1 s for a reader first.
+    ['any other answer', '/unread', '', 202, 3000],
+  ])('is there at once, and a client that never stops sending is cut off: %s', async (_name, path, header, status, limit) => {
     const socket = connect({ port, host: '127.0.0.1', allowHalfOpen: true })
     const started = performance.now()
     let answered = 0
@@ -357,7 +400,7 @@ describe.each(nodes)('node runner on %s: an answer before the end of the body', 
       // The last chunk of the answer, so the client has all of it.
       if (answered === 0 && received.endsWith('0\r\n\r\n')) answered = performance.now() - started
     })
-    socket.write(head('POST', '/refuse', `${header}Content-Length: 1000000000000\r\n`))
+    socket.write(head('POST', path, `${header}Content-Length: 1000000000000\r\n`))
     const sending = setInterval(() => socket.write(KIB), 10)
     await new Promise<void>((resolve) => {
       socket.on('close', () => resolve())
@@ -366,11 +409,10 @@ describe.each(nodes)('node runner on %s: an answer before the end of the body', 
     const closed = performance.now() - started
     clearInterval(sending)
     socket.destroy()
-    expect(received).toContain('401 Unauthorized')
+    expect(received.startsWith(`HTTP/1.1 ${status} `), received.slice(0, 80)).toBe(true)
     expect(answered).toBeGreaterThan(0)
     expect(answered).toBeLessThan(1500)
-    // 1 s for a reader, then 2 s of dropping.
-    expect(closed).toBeGreaterThan(2900)
-    expect(closed).toBeLessThan(5500)
+    expect(closed).toBeGreaterThan(limit - 100)
+    expect(closed).toBeLessThan(limit + 2500)
   }, 10_000)
 })

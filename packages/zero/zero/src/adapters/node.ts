@@ -159,10 +159,11 @@ ${REQUEST_RUNTIME}
 // (RFC 9112, section 9.6). A client that finishes keeps its connection; one
 // that does not is cut off.
 const DISCARD_MS = 2000
-// How long a handler has after its answer to start reading. Also how often to
-// look whether the body still has a reader: nothing reports a released one.
+// How long a handler has after its answer to start reading (an error, status
+// 400 or higher, does not wait). Also how often to look whether the body still
+// has a reader: nothing reports a released one.
 const READER_CHECK_MS = 1000
-function __pyreonFinishBody(req, upload, body) {
+function __pyreonFinishBody(req, res, upload, body) {
   const socket = req.socket
   let timer
   let ended = false
@@ -200,8 +201,9 @@ function __pyreonFinishBody(req, upload, body) {
   }
   req.on("close", done)
   socket.on("close", lost)
-  // A body given up (over its limit) is dropped at once.
-  if (upload.destroyed) check()
+  // No wait for a reader when the body was given up (over its limit), or when
+  // the answer is an error: many clients read it only after sending the body.
+  if (upload.destroyed || res.statusCode >= 400) check()
   else timer = setTimeout(check, READER_CHECK_MS).unref()
 }
 
@@ -422,7 +424,7 @@ const server = createServer(async (req, res) => {
     if (!disconnect.signal.aborted) res.end()
   } finally {
     res.off("close", gone)
-    if (upload !== null && !req.complete && !req.destroyed) __pyreonFinishBody(req, upload, uploadBody)
+    if (upload !== null && !req.complete && !req.destroyed) __pyreonFinishBody(req, res, upload, uploadBody)
   }
 })
 

@@ -1874,7 +1874,7 @@ After the bundle lands the configured adapter's `build({ kind: 'ssr', … })` is
 
 ### An answer before the request body has arrived (Node)
 
-When the Node server answers while the request body is still arriving (a refusal, a `413`, a `202`), the client gets the answer at once. A body your handler still reads is left to it, however long that takes. One nobody has read for a second is received and dropped, so the next request on the connection is answered; a client that then goes on sending for 2 more seconds is cut off. Work that goes on after the answer should start reading the body before it answers.
+When the Node server answers while the request body is still arriving (a refusal, a `413`, a `202`), the client gets the answer at once. A body your handler still reads is left to it, however long that takes. One nobody has read for a second is received and dropped, so the next request on the connection is answered; a client that then goes on sending for 2 more seconds is cut off. An answer with status 400 or higher does not wait that second: a body nobody is reading then is dropped at once. Work that goes on after the answer should start reading the body before it answers.
 
 ### Edge runtimes and per-route `runtime`
 
