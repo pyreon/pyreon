@@ -32,6 +32,16 @@
       "import": "./lib/index.js",
       "types": "./lib/types/index.d.ts"
     },
+    "./issues": {
+      "bun": "./src/issues.ts",
+      "import": "./lib/issues.js",
+      "types": "./lib/types/issues.d.ts"
+    },
+    "./sensitive": {
+      "bun": "./src/sensitive.ts",
+      "import": "./lib/sensitive.js",
+      "types": "./lib/types/sensitive.d.ts"
+    },
     "./devtools": {
       "bun": "./src/devtools.ts",
       "import": "./lib/devtools.js",
@@ -58,6 +68,7 @@
     "build": "vl_rolldown_build",
     "dev": "vl_rolldown_build-watch",
     "test": "vitest run",
+    "test:browser": "vitest run --config ./vitest.browser.config.ts",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint .",
     "bench": "bun ../../../scripts/bench/folded.ts bench/form-bench.ts",
@@ -76,6 +87,7 @@
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/validate": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
+    "@vitest/browser-playwright": "^5.1.0",
     "@tanstack/form-core": "^1.33.6",
     "arktype": "^3.0.4",
     "formik": "^2.4.9",

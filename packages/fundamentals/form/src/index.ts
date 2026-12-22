@@ -27,7 +27,7 @@ export type {
   NestValues,
   RegisterOptions,
   SchemaValidateFn,
-  SensitiveRegisterOptions,
+  SubmitIssueHandler,
   SubmitOptions,
   UseFormOptions,
   ValidateFn,

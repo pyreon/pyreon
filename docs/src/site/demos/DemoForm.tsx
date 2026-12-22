@@ -1,4 +1,5 @@
 import { useForm } from '@pyreon/form'
+import { registerSensitive } from '@pyreon/form/sensitive'
 import { signal, watch } from '@pyreon/reactivity'
 import { DemoSurface } from '../kit/cards'
 import { DemoGrid, DemoPanel, Meters, PaperButton, PaperError, PaperField, PaperHint, PaperLabel } from '../kit/demo'
@@ -78,7 +79,7 @@ export default function DemoForm() {
           <PaperError {...form.errorProps('email')}>{() => form.fields.email.error() ?? ''}</PaperError>
           <PaperLabel {...form.labelProps('password')}>Password</PaperLabel>
           <PaperField>
-            <input {...form.register('password', { type: 'password' })} type="password" placeholder="At least 8 characters" autoComplete="new-password" />
+            <input {...registerSensitive(form, 'password')} placeholder="At least 8 characters" autoComplete="new-password" />
           </PaperField>
           <PaperError {...form.errorProps('password')}>{() => form.fields.password.error() ?? ''}</PaperError>
           <PaperButton type="submit" variant="primary">

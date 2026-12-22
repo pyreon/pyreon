@@ -47,7 +47,7 @@ const form = useForm({
 //    for type: 'checkbox', also a \`checked\` accessor.
 <form onSubmit={form.handleSubmit}>
   <input {...form.register('email')} />
-  <input type="password" {...form.register('password', { type: 'password' })} />
+  <input {...registerSensitive(form, 'password')} /> {/* @pyreon/form/sensitive */}
   <input type="checkbox" {...form.register('remember', { type: 'checkbox' })} />
 </form>
 
@@ -95,13 +95,16 @@ const canSubmit = useFormState(form, (s) => s.isValid && !s.isSubmitting && s.is
 //    failed submit. Does NOT touch touched state, so the error shows
 //    regardless of blur status.
 form.setErrors({ email: 'Already registered' })
-// Or route FieldIssues (from validation, validate, http, a zero action) by path:
-form.setIssues([{ path: 'email', message: 'Already registered', code: 'taken' }])
-// onSubmit may also return or throw any issue carrier — it is routed the same way.
+// Or route FieldIssues (from validation, validate, http, a zero action) by
+// path, with @pyreon/form/issues (outside the main entry — free when unused):
+import { fieldIssues, formError, setIssues } from '@pyreon/form/issues'
+setIssues(form, [{ path: 'email', message: 'Already registered', code: 'taken' }])
+// useForm({ issues: fieldIssues() }) routes what onSubmit throws or returns.
 
-// 8b. Passwords and secrets — typed marker, never value-rendered on the server.
-<input {...form.register('password', { type: 'password' })} />
-<input {...form.register('apiKey', { sensitive: true })} />
+// 8b. Passwords and secrets — @pyreon/form/sensitive, never value-rendered on the server.
+import { registerSensitive } from '@pyreon/form/sensitive'
+<input {...registerSensitive(form, 'password')} />
+<input {...registerSensitive(form, 'apiKey', { type: 'text' })} />
 
 // 9. Raw Standard Schema — pass zod/valibot/arktype straight to \`schema\`,
 //    no zodSchema() adapter and no \`as never\` cast.
@@ -136,8 +139,8 @@ if (!(await form.validate())) form.focusFirstError()`,
     'Async validators with optional debounceMs + version-based stale-result discard',
     'Cross-field validation — validator receives `(value, allValues)`',
     'useFieldArray: append / prepend / insert / remove / update / move / swap / replace with stable keys',
-    'Server-side errors: setFieldError / setErrors / clearErrors, and `setIssues(FieldIssue[])` routing by path (onSubmit may return or throw an issue carrier)',
-    'Typed sensitive marker on `register(field, { type: "password" } | { sensitive: true })` — the server render never carries the value',
+    'Server-side errors: setFieldError / setErrors / clearErrors; `@pyreon/form/issues` routes `FieldIssue`s by path (`setIssues(form, issues)`, `formError(form)`, and `useForm({ issues: fieldIssues() })` for what onSubmit throws or returns)',
+    '`registerSensitive(form, field)` (`@pyreon/form/sensitive`) — a secret\'s value is never rendered by the server',
     '`register({ type: "checkbox" | "number" | "file" })` — type-aware input bindings (file writes the FileList)',
     'Raw Standard Schema in `schema` (zod / valibot / arktype / `@pyreon/validate`) — no adapter, no cast',
     'Dynamic runtime fields — `registerField` / `unregisterField` for data-driven forms',
@@ -409,8 +412,8 @@ function focusField(name: FieldNames<typeof form>) { /* … */ }`,
       note: 'Async validators are version-tracked: if the user types faster than the validator resolves, the stale result is discarded when it finally returns. Combine with `debounceMs` to also cut down the number of in-flight requests. The `isValidating` signal is true while any field has a pending async validation — use it to gate the submit button.',
     },
     {
-      label: 'Server errors via `setIssues` / `setFieldError` / `setErrors`',
-      note: '`FieldState.error` is read-only (a `Computed`, no `.set`): the form owns what a field\'s error is. After a failed submit, route `FieldIssue`s with `form.setIssues(issues)` — or simply return/throw the server\'s issue carrier from `onSubmit` — or attach one message with `form.setFieldError(name, msg)` / `form.setErrors({ email: "Taken" })`. These do NOT touch `touched` state, so errors display immediately regardless of blur status. `clearErrors()` wipes them on the next keystroke if `validateOn: "change"` is set, or on next submit otherwise.',
+      label: 'Server errors via `setFieldError` / `setErrors` / `@pyreon/form/issues`',
+      note: '`FieldState.error` is read-only (a `Computed`, no `.set`): the form owns what a field\'s error is. After a failed submit, attach a message with `form.setFieldError(name, msg)` / `form.setErrors({ email: "Taken" })`, or route `FieldIssue`s with `setIssues(form, issues)` from `@pyreon/form/issues` — or pass `issues: fieldIssues()` to `useForm` and simply return/throw the server\'s issue carrier from `onSubmit`. The issue routing lives in that subpath so an app that never uses it pays no bytes for it. These do NOT touch `touched` state, so errors display immediately regardless of blur status. `clearErrors()` wipes them on the next keystroke if `validateOn: "change"` is set, or on next submit otherwise.',
     },
     {
       label: 'Raw Standard Schema — no adapter, no cast',
@@ -421,8 +424,8 @@ function focusField(name: FieldNames<typeof form>) { /* … */ }`,
       note: 'A field key containing a dot (`"address.city"`) declares a FIRST-CLASS leaf field, addressable exactly like a top-level one — `register("address.city")`, `useField("address.city")`, `setFieldValue`, `validators: { "address.city": … }`, and a schema/validator error keyed `"address.city"` route to it. The value model is FLAT: `values()` / `getValues()` / `onSubmit` return the flat keys (`{ "address.city": … }`) so field-name types stay honest; convert to a nested API payload with `nestValues(form.values())` and back with `flattenValues(serverData)`. Two error-routing modes: (1) per-field validators or a FLAT-keyed schema (`s.object({ "address.city": … })`) route to the exact LEAF field; (2) a NESTED schema whose value is a single OBJECT field (`{ address: { city } }` → field `address`) routes its dot-path error to that ANCESTOR object field. A schema-error key matching NO field (a shape mismatch, or the path-less `""` whole-form key) marks the form invalid, sets `submitError`, and dev-warns — never silently dropped. Declaring BOTH an object field `address` AND a leaf `address.city` dev-warns (the error would show on both). Field-level errors win over schema errors on the same field.',
     },
     {
-      label: 'Mark passwords and secrets on `register()`',
-      note: '`register(field, { type: "password" })` or `register(field, { sensitive: true })` returns a bag whose `value` is omitted on the server, so a server render (including a no-JS re-render after a failed post) never writes the secret into HTML. The marker is typed, not a string convention. In dev, a non-sensitive text binding attached to an `<input type="password">` warns once per field.',
+      label: 'Bind passwords and secrets with `registerSensitive`',
+      note: '`registerSensitive(form, field)` from `@pyreon/form/sensitive` returns a bag whose `value` is omitted on the server, so a server render (including a no-JS re-render after a failed post) never writes the secret into HTML; `type` defaults to `"password"` (`{ type: "text" }` for a one-time code). It is a typed function, not a string convention, and lives outside the main entry so forms without secrets pay nothing. In dev, a plain `register()` binding typed into an `<input type="password">` warns once per field.',
     },
     {
       label: 'File inputs are value-less',

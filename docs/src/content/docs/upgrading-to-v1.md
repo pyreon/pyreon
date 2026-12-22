@@ -237,9 +237,9 @@ const issues: FieldIssue[] = []
 
 **Codemod `validation-field-issue-names`** renames the imports and every reference to them, keeps an `as` alias, and leaves `@pyreon/validate`'s `ValidationError` class alone. Code that wrote to an issue's `path` or `message` gets a type error: build a new issue instead.
 
-### The form owns field errors; passwords are marked
+### The form owns field errors
 
-`FieldState.error` (and `useField(...).error`) is a read-only computed: it has no `.set`. Write an error through the form, which is now the one owner of what a field's error is — `form.setFieldError(name, msg)`, `form.setErrors({...})`, or the new `form.setIssues(issues)`, which routes `FieldIssue`s by path. `onSubmit` may also return or throw an issue carrier (a `@pyreon/validate` `ValidationError`, an `@pyreon/http` `ClientError` with a `{ issues }` body, a zero `fail(422, { issues })`); the form routes it and the submit does not count as successful. Before, a returned value was ignored and such a throw landed in `submitError`.
+`FieldState.error` (and `useField(...).error`) is a read-only computed: it has no `.set`. Write an error through the form, which is now the one owner of what a field's error is: `form.setFieldError(name, msg)`, `form.setErrors({...})`, or `setIssues(form, issues)` from the new `@pyreon/form/issues` subpath, which routes `FieldIssue`s by path. With `useForm({ issues: fieldIssues() })` from the same subpath, a thrown or returned issue carrier (a `@pyreon/validate` `ValidationError`, an `@pyreon/http` `ClientError` with a 4xx `{ issues }` body, a zero `fail(422, { issues })`) goes to the fields. Without that option, `onSubmit` behaves as before.
 
 `@pyreon/upload`'s `bindFileField` takes the form and the field name, because it writes the error through the form.
 
@@ -254,11 +254,13 @@ bindFileField(uploader, form, 'avatar')
 
 **Codemod `form-field-error-writes`** rewrites both shapes. A write through a variable that holds the field (`const f = form.fields.email; f.error.set(…)`) is left for the type checker to point at.
 
-Mark a password field: `register('password', { type: 'password' })`, or `register('apiKey', { sensitive: true })` for any other secret. The returned bag omits `value` on the server, so a server render never writes the secret into HTML. In development, a plain `register()` bound to an `<input type="password">` warns once per field. Every `register()` bag now also carries `name`, so a native (no-JS) post submits the field under its form key.
+Every `register()` bag now also carries `name`, so a native (no-JS) post submits the field under its form key. An explicit `name` written after the spread still wins; one written before it is overridden.
+
+Bind a password or other secret with `registerSensitive(form, 'password')` from the new `@pyreon/form/sensitive` subpath. Its props omit `value` on the server, so a server render never writes the secret into HTML. In development, a plain `register()` binding typed into an `<input type="password">` warns once per field and names this function.
 
 ### Server action failures carry `issues`, not `fields`
 
-A failed input schema in `defineAction` answers `422` with `{ error: 'Invalid input', issues: FieldIssue[] }`. The `fields` record (path → first message) is gone: it was a second, lossy copy of the same issues. Read a field's message from `issues`, or pass the whole failure to a form (`form.setIssues(result.data.issues)`, or return the failure from `onSubmit`).
+A failed input schema in `defineAction` answers `422` with `{ error: 'Invalid input', issues: FieldIssue[] }`. The `fields` record (path → first message) is gone: it was a second, lossy copy of the same issues. Read a field's message from `issues`, or pass the whole failure to a form (`setIssues(form, result.data.issues)` from `@pyreon/form/issues`, or return the failure from `onSubmit` with `issues: fieldIssues()`).
 
 ```ts
 // before
