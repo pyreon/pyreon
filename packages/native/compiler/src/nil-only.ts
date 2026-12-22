@@ -57,11 +57,9 @@ export function strictNilComparison(
   if (e.strict !== true || (e.op !== '==' && e.op !== '!=')) return undefined
   const lit = (x: ExprIR): 'null' | 'undefined' | undefined => {
     while (x.kind === 'paren') x = x.inner
-    return x.kind === 'literal' && x.value === null
-      ? x.undefined === true
-        ? 'undefined'
-        : 'null'
-      : undefined
+    if (x.kind !== 'literal' || x.value !== null) return undefined
+
+    return x.undefined === true ? 'undefined' : 'null'
   }
   const pair =
     lit(e.right) !== undefined

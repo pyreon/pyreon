@@ -38,8 +38,9 @@ import { isKotlincAvailable, isSwiftUIAvailable, validateSwiftTypecheck } from '
 function agreeOnBothTargets(src: string): void {
   const names = caseNames(src)
   const web = runWeb(src)
-  for (const target of ['swift', 'kotlin'] as const)
+  for (const target of ['swift', 'kotlin'] as const) {
     expect(emitCorpus(src, target).warnings, target).toEqual([])
+  }
   if (canRunSwift()) expect(mismatches(names, web, runSwift(src)), 'swift').toEqual([])
   if (canRunKotlinLite()) expect(mismatches(names, web, runKotlinLite(src)), 'kotlin').toEqual([])
 }

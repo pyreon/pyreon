@@ -3072,7 +3072,9 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
         let t: TypeIR
         if (el.kind !== 'spread') {
           const own = inferType(el, ctx)
-          const nk = nilOnlyKind(own) ?? (el.kind === 'literal' && el.value === null ? (el.undefined === true ? 'undefined' : 'null') : undefined)
+          const literalNil = el.kind === 'literal' && el.value === null
+          const literalKind = el.kind === 'literal' && el.undefined === true ? 'undefined' : 'null'
+          const nk = nilOnlyKind(own) ?? (literalNil ? literalKind : undefined)
           if (nk !== undefined) {
             if (nk !== 'null') nils.add('undefined')
             if (nk !== 'undefined') nils.add('null')
