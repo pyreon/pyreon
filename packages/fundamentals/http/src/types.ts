@@ -13,7 +13,7 @@
  * never imports `@pyreon/validation`.
  */
 
-import type { StandardSchemaV1 } from '@standard-schema/spec'
+import type { StandardSchemaV1 } from '@pyreon/validation'
 import type { FormFieldEncoding, FormFields, FormScalar, MultipartFields } from './body'
 
 /** HTTP methods the client can issue. Mirrors zero's `HttpMethod`. */
@@ -201,7 +201,7 @@ export type ValidatorOutput<V> =
 export type Validator<T> =
   | ParseFn<T>
   /**
-   * A Standard Schema (Tier 2) — the official `@standard-schema/spec` type.
+   * A Standard Schema (Tier 2) — the `StandardSchemaV1` type @pyreon/validation owns.
    * That package is types-only, so the core keeps zero runtime dependencies;
    * the RUNTIME half (detecting + invoking `~standard.validate`) lives in the
    * separate `@pyreon/http/schema` entry.

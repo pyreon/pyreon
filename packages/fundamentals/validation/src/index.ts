@@ -24,6 +24,7 @@ export type {
   TypedSchemaAdapter,
   ValidateFn,
 } from './types'
+export type { StandardTypedV1 } from './standard-schema'
 export { flattenIssuePath, issuesToRecord } from './utils'
 export { valibotField, valibotSchema } from './valibot'
 export { zodField, zodSchema } from './zod'

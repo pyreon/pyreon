@@ -15,7 +15,7 @@
  */
 
 import { emptyErrors, issuesToRecord, libraryIssues } from './utils'
-import type { StandardSchemaV1 } from '@standard-schema/spec'
+import type { StandardSchemaV1 } from './standard-schema'
 import type { ParseResult, SchemaValidateFn, FieldError, FieldIssue } from './types'
 
 

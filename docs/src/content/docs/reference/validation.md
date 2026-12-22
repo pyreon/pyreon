@@ -5,7 +5,7 @@ description: "The library-agnostic validation gate — Standard Schema bridge + 
 
 > **Generated** from `validation`'s `src/manifest.ts` — the same source that powers `llms.txt` and MCP `get_api`. Do not edit this page by hand; edit the manifest. For the conceptual guide, see [validation](/docs/validation).
 
-The stack-wide validation gate — the library-agnostic contract every Pyreon data package (`@pyreon/form`, `@pyreon/store`, `@pyreon/state-tree`, `@pyreon/feature`) consumes. Owns the validation contract types (`FieldError` / `ValidateFn` / `SchemaValidateFn`), THE issue shape of the stack (`FieldIssue` with `toFieldIssues` / `fieldIssuesOf`, shared by `@pyreon/validate`, `@pyreon/form`, zero's server actions and `@pyreon/http`) and the Standard Schema bridge, with ZERO pyreon dependencies (the consumers depend on it, not the reverse). Accept a RAW Standard Schema (Zod 3.24+, Valibot 1+, ArkType 2+, Effect Schema, `@pyreon/validate` `s`) directly — no wrapper, no cast — via `standardSchemaToValidator`, or use the duck-typed `zodSchema` / `valibotSchema` / `arktypeSchema` adapters (which add the `_infer` brand + a sync `parse` for schema-driven state). Zero runtime dependencies — its one dependency is the types-only `@standard-schema/spec` (the contract's official type, erased at build); schema libraries are detected by duck-typing the `~standard` contract, with no peer-dependency records declared.
+The stack-wide validation gate — the library-agnostic contract every Pyreon data package (`@pyreon/form`, `@pyreon/store`, `@pyreon/state-tree`, `@pyreon/feature`) consumes. Owns the validation contract types (`FieldError` / `ValidateFn` / `SchemaValidateFn`), THE issue shape of the stack (`FieldIssue` with `toFieldIssues` / `fieldIssuesOf`, shared by `@pyreon/validate`, `@pyreon/form`, zero's server actions and `@pyreon/http`) and the Standard Schema bridge, with ZERO pyreon dependencies (the consumers depend on it, not the reverse). Accept a RAW Standard Schema (Zod 3.24+, Valibot 1+, ArkType 2+, Effect Schema, `@pyreon/validate` `s`) directly — no wrapper, no cast — via `standardSchemaToValidator`, or use the duck-typed `zodSchema` / `valibotSchema` / `arktypeSchema` adapters (which add the `_infer` brand + a sync `parse` for schema-driven state). Zero dependencies — it owns the Standard Schema v1 interfaces itself (types only, structurally identical to the spec, erased at build); schema libraries are detected by duck-typing the `~standard` contract, with no peer-dependency records declared.
 
 ## Multiplatform
 
@@ -107,6 +107,7 @@ const errors = validate({ email: 'x', age: 5 })  // sync schema → plain record
 | [`ValidateFn`](#validatefn-type) | type | The single-field validator contract — receives the field value, all current values (for cross-field checks), and an… |
 | [`FieldError`](#fielderror-type) | type | A single field's error value — the message string, or `undefined` for "no error". |
 | [`StandardSchemaV1`](#standardschemav1-type) | type | The Standard Schema (https://standardschema.dev) contract — the `~standard` property Zod ≥3.24 / Valibot ≥1 / ArkType ≥2… |
+| [`StandardTypedV1`](#standardtypedv1-type) | type | The Standard Typed base interface (Standard Schema v1): a `~standard` property with `version`, `vendor` and the optional… |
 | [`FieldIssue`](#fieldissue-type) | type | THE issue shape of the Pyreon stack — "what went wrong with which field". |
 | [`toFieldIssues`](#tofieldissues-function) | function | From the `@pyreon/validation/issues` subpath (not in the main entry, so an adapter-only app pays nothing for it). |
 | [`fieldIssuesOf`](#fieldissuesof-function) | function | From the `@pyreon/validation/issues` subpath (not in the main entry, so an adapter-only app pays nothing for it). |
@@ -605,7 +606,7 @@ const err: FieldError = isValid ? undefined : 'Required'
 interface StandardSchemaV1<Input = unknown, Output = Input> { readonly '~standard': StandardSchemaV1.Props<Input, Output> }
 ```
 
-The Standard Schema (https://standardschema.dev) contract — the `~standard` property Zod ≥3.24 / Valibot ≥1 / ArkType ≥2 / Effect Schema / `@pyreon/validate` `s` all implement. Re-exported from the official types-only `@standard-schema/spec` package, which is the ONE definition every @pyreon package uses (no package re-declares it). The issue and result shapes are its namespace members: `StandardSchemaV1.Issue`, `StandardSchemaV1.Result<Output>`. `standardSchemaToValidator` / `wrapStandardSchema` take it, `isStandardSchema` narrows to it, and `useForm({ schema })` accepts it directly.
+The Standard Schema (https://standardschema.dev) contract — the `~standard` property Zod ≥3.24 / Valibot ≥1 / ArkType ≥2 / Effect Schema / `@pyreon/validate` `s` all implement. Defined here, types only and structurally identical to Standard Schema v1 (a type test locks it against the upstream `@standard-schema/spec`), so a schema typed against either is assignable to the other. This is the ONE definition every @pyreon package uses (@pyreon/http, @pyreon/zero and @pyreon/zero-content import it from here; none re-declares it). `StandardTypedV1`, the base interface, is exported too. The issue and result shapes are its namespace members: `StandardSchemaV1.Issue`, `StandardSchemaV1.Result<Output>`. `standardSchemaToValidator` / `wrapStandardSchema` take it, `isStandardSchema` narrows to it, and `useForm({ schema })` accepts it directly.
 
 **Example**
 
@@ -626,6 +627,26 @@ const issue: StandardSchemaV1.Issue = { message: 'Required', path: ['email'] }
 - Hand-writing a schema object without `version: 1` and `vendor` — the type requires both, even though `isStandardSchema` only checks `validate` at runtime
 
 **See also:** `standardSchemaToValidator` · `isStandardSchema`
+
+---
+
+### `StandardTypedV1` `type`
+
+```ts
+interface StandardTypedV1<Input = unknown, Output = Input> { readonly '~standard': StandardTypedV1.Props<Input, Output> }
+```
+
+The Standard Typed base interface (Standard Schema v1): a `~standard` property with `version`, `vendor` and the optional `types` phantom, but no `validate`. `StandardSchemaV1` extends it. Types only and structurally identical to the spec. Use it to constrain a generic that only needs a schema's inferred types (`StandardTypedV1.InferOutput<S>`), as `valibotSchema` and `arktypeSchema` do.
+
+**Example**
+
+```tsx
+import type { StandardTypedV1 } from '@pyreon/validation'
+
+type Output<S extends StandardTypedV1> = StandardTypedV1.InferOutput<S>
+```
+
+**See also:** `StandardSchemaV1`
 
 ---
 
@@ -684,7 +705,7 @@ if (result.issues) return { issues: toFieldIssues(result.issues) }
 (value: unknown) => FieldIssue[] | undefined
 ```
 
-From the `@pyreon/validation/issues` subpath (not in the main entry, so an adapter-only app pays nothing for it). The field issues a CARRIER holds, or `undefined`. A carrier implements `FIELD_ISSUES`, nothing else counts (a plain `{ issues }` object is data): `@pyreon/validate`'s thrown `ValidationError`, zero's `ActionFailure` (`fail(422, { issues })`, on the server and as the browser's direct-call result), and `@pyreon/http`'s `ClientError` for a 400 / 422 whose body is `{ issues: [...] }` (401 / 403 / 404 / 409 never carry issues). The list is checked as a whole: every entry must be an issue (only `path` / `message` / `code` / `key` / primitive `params` are read), at most `MAX_FIELD_ISSUES` (1000) entries, path depth `MAX_ISSUE_PATH_DEPTH` (32), segment length `MAX_ISSUE_PATH_SEGMENT` (256), message length `MAX_ISSUE_MESSAGE` (2000). One entry that fails rejects the whole list (never truncated), so the value is handled as an ordinary error.
+From the `@pyreon/validation/issues` subpath (not in the main entry, so an adapter-only app pays nothing for it). The field issues a CARRIER holds, or `undefined`. A carrier implements `FIELD_ISSUES`, nothing else counts (a plain `{ issues }` object is data, and a thrown `@pyreon/validate` `ValidationError` or zod error is not a carrier): zero's `ActionFailure` (`fail(422, { issues })`, on the server and as the browser's direct-call result), and `@pyreon/http`'s `ClientError` for a 400 / 422 whose body is `{ issues: [...] }` (401 / 403 / 404 / 409 never carry issues). The list is checked as a whole: every entry must be an issue (only `path` / `message` / `code` / `key` / primitive `params` are read), at most `MAX_FIELD_ISSUES` (1000) entries, path depth `MAX_ISSUE_PATH_DEPTH` (32), segment length `MAX_ISSUE_PATH_SEGMENT` (256), message length `MAX_ISSUE_MESSAGE` (2000). One entry that fails rejects the whole list (never truncated), so the value is handled as an ordinary error.
 
 **Example**
 
@@ -736,7 +757,7 @@ const issues = fieldIssuesOf(err) ?? []
 const FIELD_ISSUES: unique symbol // Symbol.for('pyreon.fieldIssues')
 ```
 
-From the `@pyreon/validation/issues` subpath (not in the main entry, so an adapter-only app pays nothing for it). The protocol key of a field-issue carrier: a method returning the RAW list, which `fieldIssuesOf` checks. A global `Symbol.for` key, so a package implements it without importing `@pyreon/validation` (no runtime edge between fundamentals). Implemented by `@pyreon/validate`'s `ValidationError`, zero's `ActionFailure` and `@pyreon/http`'s `ClientError` (400 / 422 `{ issues }` body only).
+From the `@pyreon/validation/issues` subpath (not in the main entry, so an adapter-only app pays nothing for it). The protocol key of a field-issue carrier: a method returning the RAW list, which `fieldIssuesOf` checks. A global `Symbol.for` key, so a package implements it without importing `@pyreon/validation` (no runtime edge between fundamentals). Implemented by zero's `ActionFailure` and `@pyreon/http`'s `ClientError` (400 / 422 `{ issues }` body only).
 
 **Example**
 
@@ -753,7 +774,7 @@ class ApiError extends Error {
 
 ## Package-level notes
 
-> **Note:** Zero runtime dependencies — the one dependency is the types-only `@standard-schema/spec` (the Standard Schema contract's official type, erased at build), and there are no peer-dependency records: schema libraries are detected by duck-typing the `~standard` (Standard Schema) contract. Install only the one you use — the adapters are tree-shaken per import path (`@pyreon/validation/zod`, `@pyreon/validation/valibot`, `@pyreon/validation/arktype`).
+> **Note:** Zero dependencies — the Standard Schema v1 interfaces are defined in the package (types only, erased at build), and there are no peer-dependency records: schema libraries are detected by duck-typing the `~standard` (Standard Schema) contract. Install only the one you use — the adapters are tree-shaken per import path (`@pyreon/validation/zod`, `@pyreon/validation/valibot`, `@pyreon/validation/arktype`).
 
 > **Raw Standard Schema needs no wrapper:** Zod 3.24+, Valibot 1+, ArkType 2+, Effect Schema, and `@pyreon/validate`'s `s` all expose `~standard`, so you can pass the schema DIRECTLY (`useForm({ schema: z.object(...) })`) — the gate bridges it via `standardSchemaToValidator`. Reach for `zodSchema()` / `valibotSchema()` / `arktypeSchema()` when you want the `_infer`-branded typed adapter, the sync `parse` path (schema-driven `@pyreon/store` / `@pyreon/state-tree`), or a library that is not Standard-Schema-compliant.
 
