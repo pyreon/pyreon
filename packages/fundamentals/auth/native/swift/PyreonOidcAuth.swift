@@ -198,7 +198,7 @@ public final class PyreonOidcAuth {
             guard let browser else { throw PyreonAuthError("no_browser", "no browser is available to sign in with") }
             let callback = try await browser.authorize(url: url, redirectUri: redirectUri)
             guard my == epoch else { return }
-            try await complete(callback, my: my)
+            try await complete(callback, flow: nil, my: my)
         } catch {
             if my == epoch { fail(error) }
         }
@@ -214,9 +214,12 @@ public final class PyreonOidcAuth {
     }
 
     public func handleCallbackNow(_ url: URL) async {
-        if let refused = PyreonAuthCore(backend: store).refusal(callback: url, issuer: issuer) {
+        // The flow is taken before the first `await`, on the main actor: of two deliveries of the same URL the
+        // first completes the sign-in, and the second finds no flow.
+        let flow: PyreonAuthFlow
+        do { flow = try PyreonAuthCore(backend: store).take(callback: url, issuer: issuer) } catch {
             if currentAccessToken == nil && refreshToken == nil && status != PyreonOidcStatus.signingIn {
-                error = refused.code
+                self.error = (error as? PyreonAuthError)?.code ?? "unknown"
                 status = PyreonOidcStatus.error
             }
             return
@@ -224,17 +227,29 @@ public final class PyreonOidcAuth {
         epoch += 1
         let my = epoch
         status = PyreonOidcStatus.signingIn
-        do { try await complete(url, my: my) } catch { if my == epoch { fail(error) } }
+        do { try await complete(url, flow: flow, my: my) } catch { if my == epoch { fail(error) } }
     }
 
-    private func complete(_ callback: URL, my: Int) async throws {
-        let m = try await metadata()
+    /// `taken`: the flow `callback` answers when it is out of the store already; nil takes it here.
+    private func complete(_ callback: URL, flow taken: PyreonAuthFlow?, my: Int) async throws {
         let core = PyreonAuthCore(backend: store)
+        let m: PyreonOidcMetadata
+        do { m = try await metadata() } catch {
+            // The provider was unreachable before the code was used: the sign-in stays pending.
+            if let taken { core.restore(taken) }
+            throw error
+        }
         redirectClaim.reclaimIfReleased()
         _ = redirectClaim.advertise(iss: m.issParameterSupported)
         // On a redirect URI another provider also uses, only `iss` says who answered: require it.
-        let (code, flow) = try core.complete(callback: callback, issuer: m.issuer,
-                                             issuerParamSupported: m.issParameterSupported || redirectClaim.isShared)
+        let needsIss = m.issParameterSupported || redirectClaim.isShared
+        let code: String, flow: PyreonAuthFlow
+        if let taken {
+            flow = taken
+            code = try core.code(callback: callback, flow: taken, issuer: m.issuer, issuerParamSupported: needsIss)
+        } else {
+            (code, flow) = try core.complete(callback: callback, issuer: m.issuer, issuerParamSupported: needsIss)
+        }
         let t = try await PyreonOidcClient.exchangeCode(m, clientId: clientId, flow: flow, code: code, transport: transport)
         let verified: [String: String]?
         do {

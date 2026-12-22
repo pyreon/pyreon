@@ -177,7 +177,7 @@ const session = await verifySession(value, { secrets: [process.env.SESSION_SECRE
       kind: 'function',
       signature: '(opts?: AttemptLimiterOptions) => AttemptLimiter',
       summary:
-        'Fixed-window attempt limiter for brute-forceable checks (TOTP codes, passkey and password attempts): at most `max` attempts per `windowMs` per key, reporting `retryAfterMs` when exhausted; call `reset(key)` after a success. Per process and bounded — expired windows are dropped as they are touched and the table never exceeds `maxKeys`, so a flood of distinct keys cannot grow it without limit. Eviction never frees a blocked key: a full table drops an expired window, else the active window with the fewest attempts, never one at its limit; when every slot is at its limit the NEW key is refused (fail closed), so a key flood can delay first attempts from new keys but never buys a blocked key more guesses — size `maxKeys` above the keys legitimately active in one window. Run several instances? Keep the same counters in a shared store.',
+        'Fixed-window attempt limiter for brute-forceable checks (TOTP codes, passkey and password attempts): at most `max` attempts per `windowMs` per key, reporting `retryAfterMs` when exhausted; call `reset(key)` after a success. Per process and bounded — expired windows are dropped as they are touched and the table never exceeds `maxKeys`, so a flood of distinct keys cannot grow it without limit (`Infinity` turns a limit off). Eviction never frees a blocked key: a full table drops an expired window, else the active window with the fewest attempts, never one at its limit; when every slot is at its limit the NEW key is refused (fail closed), so a key flood can delay first attempts from new keys but never buys a blocked key more guesses — size `maxKeys` above the keys legitimately active in one window. Run several instances? Keep the same counters in a shared store.',
       example: `const limiter = createAttemptLimiter({ max: 5, windowMs: 15 * 60_000 })
 const gate = limiter.attempt(userId)
 if (!gate.allowed) return tooManyRequests(gate.retryAfterMs)
@@ -254,11 +254,11 @@ const ok = r.ok && (await claimTotpStep(user.id, r.step))`,
       kind: 'function',
       signature: '(a: AssertionInput, e: AssertionExpectations) => Promise<AssertionResult>',
       summary:
-        'Server-side WebAuthn sign-in (passkey assertion) verification for ES256 and RS256 credentials on Web Crypto; the type of the STORED key picks the algorithm, never the assertion. Checks ceremony type, the single-use challenge from passkeyChallenge(), exact origin, a top-level (not cross-origin iframe) ceremony unless `allowCrossOrigin` is set, the rpId hash, user presence, user verification (required by default), a strictly increasing signCount (cloned-authenticator signal) and the ECDSA signature over authenticatorData || SHA-256(clientDataJSON), converting an ES256 DER signature to the raw form WebCrypto expects (RS256 signatures are used as-is). Returns { ok: false, reason } instead of throwing. Pass the JWK `verifyRegistration` returned.',
+        'Server-side WebAuthn sign-in (passkey assertion) verification for ES256 and RS256 credentials on Web Crypto; the type of the STORED key picks the algorithm, never the assertion. Checks ceremony type, the single-use challenge from passkeyChallenge(), exact origin, a top-level (not cross-origin iframe) ceremony unless `allowCrossOrigin` is set, the rpId hash, user presence, user verification (required by default), a strictly increasing signCount (cloned-authenticator signal) and the ECDSA signature over authenticatorData || SHA-256(clientDataJSON), converting an ES256 DER signature to the raw form WebCrypto expects (RS256 signatures are used as-is). Returns { ok: false, reason } for a bad assertion; throws `invalid_option` for a stored `signCount` that is not a count. Pass the JWK `verifyRegistration` returned.',
       example: `const challenge = passkeyChallenge() // store server-side, single use
 const r = await verifyAssertion(body, { challenge, origin: 'https://app.example', rpId: 'app.example', publicKey: cred.jwk, signCount: cred.signCount })
-// raiseSignCount: UPDATE passkeys SET sign_count = :next WHERE id = :id AND sign_count < :next — true when it changed a row.
-// Synced passkeys always send 0.
+// raiseSignCount: UPDATE passkeys SET sign_count = :next WHERE id = :id AND (sign_count IS NULL OR sign_count < :next)
+//   — true when it changed a row. Synced passkeys always send 0.
 const ok = r.ok && (r.signCount === 0 || (await raiseSignCount(cred.id, r.signCount)))`,
       mistakes: [
         'Reusing a challenge: generate one per attempt, and take it from the store (read and delete in one step) before verifying',
@@ -287,7 +287,7 @@ if (r.ok) await db.credentials.insert({ id: r.credentialId, jwk: r.publicKey, si
       kind: 'function',
       signature: '<S>(opts: GuardOptions<S>) => (path: string) => GuardResult',
       summary:
-        'Framework-neutral route guard: returns `true` or `{ redirect }` to the login path carrying an open-redirect-safe `returnTo`. Adapt it to a router `beforeEnter`. The `returnTo` goes through `safeReturnTo`. Synchronous: `session` returns the session or null and `allow` returns `true` to let the user through; anything else redirects, and a Promise from either throws (`async_guard`).',
+        'Framework-neutral route guard: returns `true` or `{ redirect }` to the login path carrying an open-redirect-safe `returnTo`. Adapt it to a router `beforeEnter`. The `returnTo` goes through `safeReturnTo`. Synchronous: `session` returns the session or null and `allow` returns `true` to let the user through; anything else redirects. A Promise from either throws (`async_guard`), and so does a function, such as a signal that was not read (`invalid_option`).',
       example: `const guard = createGuard({ session: () => user(), loginPath: '/login' })
 guard('/account') // true | { redirect: '/login?returnTo=%2Faccount' }`,
       mistakes: [

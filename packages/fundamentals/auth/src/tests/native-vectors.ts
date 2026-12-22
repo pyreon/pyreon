@@ -107,6 +107,7 @@ export async function generate(): Promise<Vectors> {
   const base = { iss: issuer, sub: 'user-1', aud: clientId, exp: now + 300, iat: now, nonce: 'n1', email: 'a@example.com' }
   const rs = (claims: object = base, header: object = { alg: 'RS256', kid: 'rk', typ: 'JWT' }) => sign('RS256', header, claims)
   const es = (claims: object = base, header: object = { alg: 'ES256', kid: 'ek', typ: 'JWT' }) => sign('ES256', header, claims)
+  const typed = (typ: unknown) => rs(base, { alg: 'RS256', kid: 'rk', typ })
   const without = (k: string) => Object.fromEntries(Object.entries(base).filter(([key]) => key !== k))
 
   const valid = await rs()
@@ -126,8 +127,10 @@ export async function generate(): Promise<Vectors> {
     // 0 is falsy: JS truthiness would read it as "no kid" and match every key. The shared rule
     // treats only absent / null / "" as unset, so this is the case that tells them apart.
     { name: 'kid 0 is not unset, so it matches no key', token: await rs(base, { alg: 'RS256', kid: 0 }), nonce: 'n1', expect: 'no_key' },
+    { name: 'exp exactly at the 60s skew', token: await rs({ ...base, exp: now - 60 }), nonce: 'n1', expect: 'ok' },
     { name: 'expired', token: await rs({ ...base, exp: now - 61 }), nonce: 'n1', expect: 'expired' },
     { name: 'exp not a number', token: await rs({ ...base, exp: String(now + 300) }), nonce: 'n1', expect: 'expired' },
+    { name: 'nbf exactly at the 60s skew', token: await rs({ ...base, nbf: now + 60 }), nonce: 'n1', expect: 'ok' },
     { name: 'nbf in the future', token: await rs({ ...base, nbf: now + 61 }), nonce: 'n1', expect: 'not_yet_valid' },
     { name: 'nbf not a number', token: await rs({ ...base, nbf: 'soon' }), nonce: 'n1', expect: 'not_yet_valid' },
     { name: 'wrong issuer', token: await rs({ ...base, iss: 'https://evil.example' }), nonce: 'n1', expect: 'bad_iss' },
@@ -135,6 +138,7 @@ export async function generate(): Promise<Vectors> {
     { name: 'multi-audience without azp', token: await rs({ ...base, aud: [clientId, 'other'] }), nonce: 'n1', expect: 'bad_azp' },
     { name: 'single audience with a foreign azp', token: await rs({ ...base, azp: 'evil-client' }), nonce: 'n1', expect: 'bad_azp' },
     { name: 'single audience with azp = client', token: await rs({ ...base, azp: clientId }), nonce: 'n1', expect: 'ok' },
+    { name: 'iat exactly at the 60s skew', token: await rs({ ...base, iat: now + 60 }), nonce: 'n1', expect: 'ok' },
     { name: 'iat in the future', token: await rs({ ...base, iat: now + 61 }), nonce: 'n1', expect: 'not_yet_valid' },
     { name: 'iat inside the 60s skew', token: await rs({ ...base, iat: now + 30 }), nonce: 'n1', expect: 'ok' },
     { name: 'iat not a number', token: await rs({ ...base, iat: 'now' }), nonce: 'n1', expect: 'not_yet_valid' },
@@ -146,16 +150,25 @@ export async function generate(): Promise<Vectors> {
     { name: 'alg HS256', token: `${b64json({ alg: 'HS256', kid: 'rk' })}.${b64json(base)}.${s}`, nonce: 'n1', expect: 'bad_alg' },
     { name: 'crit header', token: await rs(base, { alg: 'RS256', kid: 'rk', crit: ['x'] }), nonce: 'n1', expect: 'bad_token' },
     { name: 'no typ', token: await rs(base, { alg: 'RS256', kid: 'rk' }), nonce: 'n1', expect: 'ok' },
-    { name: 'typ in lower case with the media type prefix', token: await rs(base, { alg: 'RS256', kid: 'rk', typ: 'application/jwt' }), nonce: 'n1', expect: 'ok' },
+    { name: 'typ null', token: await typed(null), nonce: 'n1', expect: 'ok' },
+    { name: 'typ empty', token: await typed(''), nonce: 'n1', expect: 'ok' },
+    { name: 'typ in lower case with the media type prefix', token: await typed('application/jwt'), nonce: 'n1', expect: 'ok' },
+    { name: 'typ in mixed case with the media type prefix', token: await typed('Application/ID_Token+JWT'), nonce: 'n1', expect: 'ok' },
     { name: 'typ id_token+jwt', token: await es(base, { alg: 'ES256', kid: 'ek', typ: 'id_token+jwt' }), nonce: 'n1', expect: 'ok' },
-    { name: 'access token (typ at+jwt)', token: await rs(base, { alg: 'RS256', kid: 'rk', typ: 'at+jwt' }), expect: 'bad_token' },
+    { name: 'access token (typ at+jwt)', token: await typed('at+jwt'), expect: 'bad_token' },
+    { name: 'access token (typ application/at+jwt)', token: await typed('application/at+jwt'), expect: 'bad_token' },
     { name: 'logout token (typ logout+jwt)', token: await rs(without('nonce'), { alg: 'RS256', kid: 'rk', typ: 'logout+jwt' }), expect: 'bad_token' },
-    { name: 'typ that is not a string', token: await rs(base, { alg: 'RS256', kid: 'rk', typ: 1 }), nonce: 'n1', expect: 'bad_token' },
+    { name: 'typ that is not a string', token: await typed(1), nonce: 'n1', expect: 'bad_token' },
+    // Only ASCII letters are the same in both cases: these three match in a Unicode comparison.
+    { name: 'typ with a byte-order mark in front', token: await typed('\ufeffJWT'), nonce: 'n1', expect: 'bad_token' },
+    { name: 'typ with a Kelvin sign for k', token: await typed('id_to\u212aen+jwt'), nonce: 'n1', expect: 'bad_token' },
+    { name: 'typ with a dotless i', token: await typed('\u0131d_token+jwt'), nonce: 'n1', expect: 'bad_token' },
     {
       name: 'logout token without a typ (events claim)',
       token: await rs({ ...without('nonce'), events: { 'http://schemas.openid.net/event/backchannel-logout': {} } }),
       expect: 'bad_token',
     },
+    { name: 'events claim that is not an object', token: await rs({ ...base, events: ['a'] }), nonce: 'n1', expect: 'ok' },
     { name: 'unknown kid', token: await rs(base, { alg: 'RS256', kid: 'nope' }), nonce: 'n1', expect: 'no_key' },
     { name: 'RS256 header naming the EC key', token: await rs(base, { alg: 'RS256', kid: 'ek' }), nonce: 'n1', expect: 'no_key' },
     { name: 'payload swapped under a valid signature', token: `${h}.${b64json({ ...base, sub: 'mallory' })}.${s}`, nonce: 'n1', expect: 'bad_signature' },

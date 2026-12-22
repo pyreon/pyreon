@@ -25,6 +25,7 @@ final class FakeProvider: PyreonAuthTransport, @unchecked Sendable {
     var uniqueTokens = false
     var refreshDelayNanos: UInt64 = 0
     var jwksStatus = 200
+    var discoveryStatus = 200
     var refreshExpiresIn = 3600
     var presentedRefreshTokens: [String] = []
     private var codeCount = 0
@@ -47,6 +48,7 @@ final class FakeProvider: PyreonAuthTransport, @unchecked Sendable {
             PyreonAuthResponse(status: 200, body: try! JSONSerialization.data(withJSONObject: o))
         }
         if r.url.hasSuffix("/.well-known/openid-configuration") {
+            if discoveryStatus != 200 { return PyreonAuthResponse(status: discoveryStatus) }
             var m: [String: Any] = ["issuer": issuer, "authorization_endpoint": "\(issuer)/auth",
                                     "token_endpoint": "\(issuer)/token"]
             if advertiseJwks { m["jwks_uri"] = "\(issuer)/jwks" }
@@ -757,6 +759,32 @@ enum PyreonOidcFlowTests {
         expect(lkAuth.status == PyreonOidcStatus.signedIn && lkAuth.accessToken == "at-0", "a pending sign-in completes (\(lkAuth.error ?? "nil"))")
         await lkAuth.handleCallbackNow(lkBack)
         expect(lkAuth.status == PyreonOidcStatus.signedIn && lkAuth.accessToken == "at-0", "its callback a second time changes nothing (\(lkAuth.error ?? "nil"))")
+
+        // One callback URL delivered twice to an instance that has not read the provider's metadata yet completes one sign-in.
+        let twP = FakeProvider(), twS = CountingStore()
+        func pending(_ p: FakeProvider, _ s: CountingStore) throws -> URL {
+            p.authorize(try PyreonAuthCore(backend: s).begin(authorizationEndpoint: "https://idp.example/auth", issuer: "https://idp.example",
+                                                             clientId: "app", redirectUri: "com.example.app:/oauth"))
+        }
+        let twBack = try pending(twP, twS)
+        let twAuth = make(twP, twS, FakeBrowser(twP))
+        let one = _Concurrency.Task { await twAuth.handleCallbackNow(twBack) }
+        let two = _Concurrency.Task { await twAuth.handleCallbackNow(twBack) }
+        await one.value
+        await two.value
+        expect(twAuth.status == PyreonOidcStatus.signedIn && twAuth.accessToken == "at-0" && twAuth.error == nil, "one of two deliveries signs in (\(twAuth.error ?? "nil"))")
+        expect(twS.entries[sessionKey] != nil && twP.requests.filter { $0.hasSuffix("/token") }.count == 1, "the session is stored, the code used once")
+
+        // The provider unreachable at the callback, before the code is used: the sign-in stays pending for another delivery.
+        let rtP = FakeProvider(), rtS = CountingStore()
+        let rtBack = try pending(rtP, rtS)
+        let rtAuth = make(rtP, rtS, FakeBrowser(rtP))
+        rtP.discoveryStatus = 503
+        await rtAuth.handleCallbackNow(rtBack)
+        expect(rtAuth.status == PyreonOidcStatus.error && rtAuth.error != nil && rtAuth.error != "unknown_flow", "the provider's error (\(rtAuth.error ?? "nil"))")
+        rtP.discoveryStatus = 200
+        await rtAuth.handleCallbackNow(rtBack)
+        expect(rtAuth.status == PyreonOidcStatus.signedIn && rtAuth.accessToken == "at-0", "the second delivery signs in (\(rtAuth.error ?? "nil"))")
 
         // An expired session with no refresh token is dropped on relaunch, not restored.
         let es = CountingStore()

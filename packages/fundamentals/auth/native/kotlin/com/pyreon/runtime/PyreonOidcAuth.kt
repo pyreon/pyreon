@@ -191,7 +191,7 @@ public class PyreonOidcAuth(
             val b = browser ?: throw PyreonAuthError("no_browser", "no browser is available to sign in with")
             val callback = b.authorize(url, redirectUri)
             if (my != epoch.get()) return
-            complete(callback, my)
+            complete(callback, null, my)
         } catch (e: Throwable) {
             synchronized(sessionLock) { if (my == epoch.get()) fail(e) }
         }
@@ -204,29 +204,43 @@ public class PyreonOidcAuth(
      * reports the reason in [error].
      */
     public fun handleCallback(url: String) {
-        val refused = PyreonAuthCore(store).refusal(url, issuer)
-        if (refused != null) {
-            synchronized(sessionLock) {
+        // Taking the flow and starting the attempt are one step: of two deliveries of the same URL the
+        // first completes the sign-in, and the second finds no flow.
+        val (flow, my) = synchronized(sessionLock) {
+            val taken = try {
+                PyreonAuthCore(store).take(url, issuer)
+            } catch (e: Throwable) {
                 if (!holdsSession && status.value != PyreonOidcStatus.SIGNING_IN) {
-                    error.value = refused.code
+                    error.value = (e as? PyreonAuthError)?.code ?: "unknown"
                     status.value = PyreonOidcStatus.ERROR
                 }
+                return
             }
-            return
+            status.value = PyreonOidcStatus.SIGNING_IN
+            taken to epoch.incrementAndGet()
         }
-        val my = epoch.incrementAndGet()
-        status.value = PyreonOidcStatus.SIGNING_IN
         executor.execute {
-            try { complete(url, my) } catch (e: Throwable) { synchronized(sessionLock) { if (my == epoch.get()) fail(e) } }
+            try { complete(url, flow, my) } catch (e: Throwable) { synchronized(sessionLock) { if (my == epoch.get()) fail(e) } }
         }
     }
 
-    private fun complete(callback: String, my: Int) {
-        val m = metadata()
+    /** [taken]: the flow [callback] answers when it is out of the store already; null takes it here. */
+    private fun complete(callback: String, taken: PyreonAuthFlow?, my: Int) {
+        val core = PyreonAuthCore(store)
+        val m = try {
+            metadata()
+        } catch (e: Throwable) {
+            // The provider was unreachable before the code was used: the sign-in stays pending.
+            if (taken != null) runCatching { core.restore(taken) }
+            throw e
+        }
         redirectClaim.reclaimIfReleased()
         redirectClaim.advertise(m.issParameterSupported)
         // On a redirect URI another provider also uses, only `iss` says who answered: require it.
-        val (code, flow) = PyreonAuthCore(store).complete(callback, m.issuer, m.issParameterSupported || redirectClaim.isShared)
+        val needsIss = m.issParameterSupported || redirectClaim.isShared
+        val (code, flow) =
+            if (taken != null) core.code(callback, taken, m.issuer, needsIss) to taken
+            else core.complete(callback, m.issuer, needsIss)
         val t = PyreonOidcClient.exchangeCode(m, clientId, flow, code, transport)
         try {
             // An OpenID Connect sign-in ends with an ID token: without one there is no verified

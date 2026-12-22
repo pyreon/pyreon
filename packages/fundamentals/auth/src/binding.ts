@@ -22,7 +22,7 @@ export interface FlowBindingOptions {
   name?: string
 }
 
-/** Without the spaces and tabs around it, and nothing else: `trim()` also removes other characters, which are part of a cookie's name. */
+/** Without the spaces and tabs around it. Every other character belongs to the name. */
 function strip(s: string): string {
   const blank = (i: number) => s[i] === ' ' || s[i] === '\t'
   let from = 0

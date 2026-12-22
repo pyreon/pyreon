@@ -89,7 +89,7 @@ export async function verifyAssertion(a: AssertionInput, e: AssertionExpectation
     const clientDataBytes = unb64(a.clientDataJSON)
     const client = JSON.parse(new TextDecoder().decode(clientDataBytes)) as { type?: string; challenge?: string; origin?: string; crossOrigin?: unknown }
     if (client.type !== 'webauthn.get') return no('wrong ceremony type')
-    if (!e.challenge) return no('no expected challenge')
+    if (typeof e.challenge !== 'string' || !e.challenge) return no('no expected challenge')
     if (!timingSafeEqual(client.challenge ?? '', e.challenge)) return no('challenge mismatch')
     if (client.origin !== e.origin) return no('origin mismatch')
     if (client.crossOrigin === true && !e.allowCrossOrigin) return no('cross-origin ceremony')

@@ -2,11 +2,11 @@ import { AuthError } from './oidc'
 
 export interface GuardOptions<S> {
   /**
-   * The current session, or null when signed out. Synchronous: when finding it takes an `await`
-   * (`verifySession` does), await it first and return the result here. A Promise is a type error,
-   * and the guard throws on one.
+   * The current session, or null / undefined when signed out. Synchronous: when finding it takes an
+   * `await` (`verifySession` does), await it first and return the result here. A Promise is a type
+   * error, and the guard throws on one, as it does on a function (a signal that was not read).
    */
-  session: () => (S & { then?: never }) | null
+  session: () => (S & { then?: never }) | null | undefined
   /** Where to send signed-out users. */
   loginPath: string
   /** Optional authorization check beyond "signed in". Only `true` lets the user through. Synchronous. */
@@ -94,8 +94,14 @@ function offSite(path: string): boolean {
   }
 }
 
-/** `value`, unless it is a Promise: a guard answers now, and a pending answer is not a yes. */
+/** `value`, unless it is a Promise or a function: neither is an answer, and both are truthy. */
 function settled<T>(value: T, option: string): T {
+  if (typeof value === 'function') {
+    throw new AuthError(
+      'invalid_option',
+      `\`${option}\` of createGuard returned a function, not a value. Call it and return the result: for a signal \`user\`, \`session: () => user()\``,
+    )
+  }
   if (typeof (value as { then?: unknown } | null | undefined)?.then !== 'function') return value
   // The promise is dropped here, so a rejection must not surface as an unhandled one.
   Promise.resolve(value).catch(() => {})
@@ -108,12 +114,25 @@ function settled<T>(value: T, option: string): T {
 /**
  * Framework-neutral guard: returns `true` or a redirect target carrying a safe `returnTo`. `true`
  * only for a session that `allow`, when given, answers with exactly `true`. Throws when `session`
- * or `allow` returns a Promise.
+ * or `allow` returns a Promise or a function.
  */
 export function createGuard<S>(opts: GuardOptions<S>): (path: string) => GuardResult {
+  let warned = false
+  /** The answer of `allow`. A database may give 1 for a boolean: that is no `true`, so say it once. */
+  const allows = (s: S): boolean => {
+    if (opts.allow === undefined) return true
+    const answer: unknown = settled(opts.allow(s), 'allow')
+    if (process.env.NODE_ENV !== 'production' && !warned && typeof answer !== 'boolean') {
+      warned = true
+      console.warn(`[Pyreon] auth: \`allow\` of createGuard returned ${answer === null ? 'null' : `a value of type ${typeof answer}`}. Only \`true\` lets the user through: return a boolean, for example \`allow: (s) => s.admin === 1\`.`)
+    }
+
+    return answer === true
+  }
+
   return (path) => {
     const s = settled(opts.session(), 'session')
-    if (s && (opts.allow === undefined || settled(opts.allow(s), 'allow') === true)) return true
+    if (s && allows(s)) return true
     const to = safeReturnTo(path)
     const sep = opts.loginPath.includes('?') ? '&' : '?'
 

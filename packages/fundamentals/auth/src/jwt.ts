@@ -230,7 +230,7 @@ export async function verifyIdToken(
 
 /**
  * The header `typ` an ID token may carry (RFC 8725 §3.11): none, `JWT` or `id_token+jwt`, in any
- * case and with or without `application/` (RFC 7515 §4.1.9). `at+jwt` (RFC 9068), `logout+jwt` and
+ * case (ASCII letters only) and with or without `application/` (RFC 7515 §4.1.9). `at+jwt` (RFC 9068), `logout+jwt` and
  * every other type is another kind of token.
  */
 const isIdTokenType = (typ: unknown): boolean =>
@@ -277,7 +277,7 @@ async function verifyWithKeys(
   // RFC 7515 §4.1.11: a recipient that does not understand a `crit` extension MUST
   // reject the token. This verifier understands none.
   if (header.crit !== undefined) throw bad('bad_token', 'token declares critical header extensions')
-  if (!isIdTokenType(header.typ)) throw bad('bad_token', `not an ID token (typ ${JSON.stringify(header.typ)})`)
+  if (!isIdTokenType(header.typ)) throw bad('bad_token', 'not an ID token (typ)')
   const alg = header.alg as keyof typeof ALGS
   if (!alg || !Object.hasOwn(ALGS, alg)) throw bad('bad_alg', `unsupported alg "${String(header.alg)}"`)
   // One explicit rule, shared with the native verifiers: a field is UNSET when absent,
@@ -340,7 +340,7 @@ async function verifyWithKeys(
   }
   if (typeof claims.sub !== 'string' || !claims.sub) throw bad('bad_token', 'missing sub')
   // A security event token (RFC 8417), such as a logout token without a `typ`, is not an ID token.
-  if (claims.events !== undefined) throw bad('bad_token', 'not an ID token (it carries an events claim)')
+  if (isObject(claims.events)) throw bad('bad_token', 'not an ID token (it carries an events claim)')
   // A nonce must be a string; a provider echoing it as a number is not echoing it.
   if (opts.nonce !== undefined && (typeof claims.nonce !== 'string' || !timingSafeEqual(claims.nonce, opts.nonce))) {
     throw bad('bad_nonce', 'nonce mismatch')

@@ -219,9 +219,10 @@ These are not defaults because they need storage or policy only the app has.
   lands on a different instance fails with `unknown_flow`. Implement `FlowStore` over a shared store; `take` must
   read and delete atomically, and entries can expire after 10 minutes (the flow lifetime).
 - **Keep the passkey `signCount`.** Pass the stored count to `verifyAssertion`, and raise it to the returned one with a
-  conditional write (`… SET sign_count = :next WHERE id = :id AND sign_count < :next`); refuse the sign-in when no row
-  changed. A counter that does not increase signals a cloned authenticator. Synced passkeys always send 0: skip the
-  write when the returned count is 0, which `verifyAssertion` accepts only while the stored one is 0.
+  conditional write (`… SET sign_count = :next WHERE id = :id AND (sign_count IS NULL OR sign_count < :next)`); refuse
+  the sign-in when no row changed. A counter that does not increase signals a cloned authenticator. Synced passkeys
+  always send 0: skip the write when the returned count is 0, which `verifyAssertion` accepts only while the stored one
+  is 0.
 
 ## Passkeys
 
@@ -358,7 +359,7 @@ and pass it down.
 - **The iOS session stays on the device.** After a restore or transfer to a new device the user signs in again. It is stored with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, so a background refresh works while the device is locked, after the first unlock. To let it move with an encrypted backup, pass `useOidc({ …, sessionAccessibility: 'afterFirstUnlock' })` (a string literal; any `useSecureStorage` class is accepted), or in Swift `store: KeychainSecureBackend(service: "com.pyreon.auth", accessibility: .afterFirstUnlock)`. Android always keeps the session on the device; the web ignores the option.
 - **Native sign-out reaches one process.** It signs out every live container over the same stored session (same client, issuer and secure store; different stores are separate sessions). Another process, such as an app extension sharing the Keychain, keeps its in-memory session until it next reads the store.
 - **Two plain OAuth 2.0 sessions in one app cannot be told apart**, so native instances never adopt each other's refresh of one.
-- **Native: a callback for another provider's sign-in is refused**, and that sign-in may have to be started again.
+- **Native: `handleCallback` refuses a callback for another provider's sign-in**, and that sign-in stays pending.
 - **Android: the exported `PyreonAuthRedirectActivity` forwards only the answer to the sign-in in flight**, so other apps cannot cancel or feed one.
 - **Callback parameters are read by one rule on every target**, that of `URLSearchParams`: a repeated parameter means its first value, a bad `%` escape stays literal, and bytes that are not UTF-8 become U+FFFD.
 

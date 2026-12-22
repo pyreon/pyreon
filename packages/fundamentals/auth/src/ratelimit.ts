@@ -25,11 +25,11 @@ import { numberOption } from './number-option'
  * many attempts on every other slot, so the gain is bounded by `1 / maxKeys`.
  */
 export interface AttemptLimiterOptions {
-  /** Attempts allowed per window, a whole number. Default 5. */
+  /** Attempts allowed per window, a whole number or `Infinity` (no limit). Default 5. */
   max?: number
   /** Window length in ms, at least 1. `Infinity`: until `reset`. Default 15 minutes. */
   windowMs?: number
-  /** Most keys tracked at once, a whole number of at least 1. Default 10 000. */
+  /** Most keys tracked at once, a whole number of at least 1 or `Infinity` (no eviction). Default 10 000. */
   maxKeys?: number
   /** Clock, for tests. */
   now?: () => number
@@ -45,10 +45,10 @@ export interface AttemptLimiter {
 }
 
 export function createAttemptLimiter(opts: AttemptLimiterOptions = {}): AttemptLimiter {
-  // A bad value is a configuration error now, not a limiter that never says no.
-  const max = numberOption(opts.max ?? 5, 'max', { whole: true })
+  // A bad value is a configuration error now.
+  const max = numberOption(opts.max ?? 5, 'max', { max: Infinity, whole: true })
   const windowMs = numberOption(opts.windowMs ?? 15 * 60_000, 'windowMs', { min: 1, max: Infinity })
-  const maxKeys = numberOption(opts.maxKeys ?? 10_000, 'maxKeys', { min: 1, whole: true })
+  const maxKeys = numberOption(opts.maxKeys ?? 10_000, 'maxKeys', { min: 1, max: Infinity, whole: true })
   const now = opts.now ?? Date.now
   // Map order is insertion order, and a key is re-inserted when its window
   // restarts, so the first entry is always the oldest window.

@@ -9,7 +9,7 @@ import Security
 //
 //   compact JWS → header/payload JSON objects → no `crit` → `typ` of an ID token → alg ∈ {RS256, ES256}
 //   → candidate keys (kid, alg, use, kty) → signature → iss → aud → azp → exp → nbf
-//   → sub → nonce
+//   → iat → sub → no `events` → nonce
 
 /// An auth failure. `code` is the stable, cross-target string — the same codes the web
 /// `AuthError` carries — and is what the reactive container exposes as `error`.
@@ -127,7 +127,7 @@ public enum PyreonJose {
         }
         guard let sub = claims["sub"] as? String, !sub.isEmpty else { throw bad("bad_token", "missing sub") }
         // A security event token (RFC 8417), such as a logout token without a `typ`, is not an ID token.
-        if claims["events"] != nil { throw bad("bad_token", "not an ID token (it carries an events claim)") }
+        if claims["events"] is [String: Any] { throw bad("bad_token", "not an ID token (it carries an events claim)") }
         if let nonce, !PyreonPKCE.constantTimeEqual(claims["nonce"] as? String ?? "\u{0}", nonce) {
             throw bad("bad_nonce", "nonce mismatch")
         }
@@ -141,11 +141,14 @@ public enum PyreonJose {
     }
 
     /// The header `typ` an ID token may carry (RFC 8725 §3.11): unset, `JWT` or `id_token+jwt`, in any
-    /// case and with or without `application/`. `at+jwt`, `logout+jwt` and others are other kinds of token.
+    /// case (ASCII letters only) and with or without `application/`. `at+jwt`, `logout+jwt` and others are
+    /// other kinds of token.
     static func isIdTokenType(_ typ: Any?) -> Bool {
         if isUnset(typ) { return true }
         guard let typ = typ as? String else { return false }
-        return ["jwt", "application/jwt", "id_token+jwt", "application/id_token+jwt"].contains { typ.caseInsensitiveCompare($0) == .orderedSame }
+        // Compared byte by byte: Unicode case folding and equality also match other characters.
+        let lower = typ.utf8.map { (0x41...0x5a).contains($0) ? $0 + 0x20 : $0 }
+        return ["jwt", "application/jwt", "id_token+jwt", "application/id_token+jwt"].contains { lower.elementsEqual($0.utf8) }
     }
 
     /// A key field (`alg`, `use`) matches when unset or equal to the expected string.

@@ -20,7 +20,7 @@ import {
   verifySession,
   verifyTotp,
 } from '../index'
-import type { FlowStore, Jwk, OidcMetadata, PendingFlow } from '../index'
+import type { FlowStore, GuardOptions, Jwk, OidcMetadata, PendingFlow } from '../index'
 import { base64url } from '../pkce'
 
 const code = async (run: () => unknown): Promise<string> => {
@@ -65,11 +65,55 @@ describe('createGuard answers now, or throws', () => {
     expect(createGuard({ session: () => nobody, loginPath: '/login' })('/admin')).toEqual(signedOut)
   })
 
-  it('`allow` lets the user through with `true` only', () => {
-    const g = (answer: unknown) => guard({ session: () => ({ sub: 'ada' }), allow: () => answer })('/admin')
-    expect(g(true)).toBe(true)
-    for (const answer of [undefined, null, 0, 1, 'yes', {}, false]) expect(g(answer), String(answer)).toEqual(signedOut)
-    expect(() => g(Promise.resolve(true))).toThrow(/`allow` returned a Promise/)
+  it('a function from `session` or `allow` throws: a signal that was not read is not a session', async () => {
+    const user = () => null
+    const g = guard({ session: () => user })
+    expect(() => g('/admin')).toThrow(/^\[Pyreon\] auth: `session` of createGuard returned a function/)
+    expect(await code(() => g('/admin'))).toBe('invalid_option')
+    expect(() => guard({ session: () => ({ sub: 'ada' }), allow: () => () => true })('/admin')).toThrow(/`allow` of createGuard returned a function/)
+  })
+
+  it('`allow` lets the user through with `true` only, and says so once for another type', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const g = (answer: unknown) => guard({ session: () => ({ sub: 'ada' }), allow: () => answer })
+      for (const [answer, want] of [
+        [true, true],
+        [false, signedOut],
+      ] as const) {
+        expect(g(answer)('/admin')).toEqual(want)
+      }
+      expect(warn).not.toHaveBeenCalled()
+      for (const answer of [undefined, null, 0, 1, 'yes', {}]) {
+        warn.mockClear()
+        const run = g(answer)
+        for (let i = 0; i < 2; i++) expect(run('/admin'), String(answer)).toEqual(signedOut)
+        expect(warn, String(answer)).toHaveBeenCalledTimes(1)
+        expect(warn.mock.calls[0]?.[0]).toMatch(/^\[Pyreon\] auth: `allow` of createGuard returned .*Only `true` lets the user through/)
+      }
+      expect(() => g(Promise.resolve(true))('/admin')).toThrow(/`allow` returned a Promise/)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('types: a session may be null or undefined, never a Promise', () => {
+    interface User {
+      id: string
+      admin?: boolean
+    }
+    const loginPath = '/login'
+    const req: { user?: User } = {}
+    const wrap = <T extends object>(session: () => T | null) => createGuard<T>({ session, loginPath })
+    // @ts-expect-error without a bound, T may be a Promise
+    const free = <T>(session: () => T | null) => createGuard<T>({ session, loginPath })
+    expect(createGuard({ session: () => req.user, loginPath, allow: (u) => u.admin === true })('/admin')).toEqual(signedOut)
+    expect(wrap<User>(() => ({ id: 'ada' }))('/admin')).toBe(true)
+    // @ts-expect-error a Promise is not a session
+    const pending: GuardOptions<User>['session'] = () => Promise.resolve({ id: 'ada' })
+    // @ts-expect-error neither is what an async function returns
+    createGuard({ session: async () => ({ id: 'ada' }), loginPath })
+    for (const f of [pending, free]) expect(f).toBeTypeOf('function')
   })
 })
 
@@ -77,7 +121,7 @@ describe('the flow binding cookie is read by its exact name', () => {
   const own = 'a'.repeat(43)
   const other = 'b'.repeat(43)
   const name = '__Host-pyreon-auth-binding'
-  // Characters `String.trim()` removes that are part of a cookie name for the browser.
+  // Other characters are part of the name.
   const blanks = ['\u00a0', '\ufeff', '\u2000', '\u3000', '\u000b', '\u000c']
 
   it('reads it anywhere in the header, with spaces and tabs around it', () => {
@@ -87,12 +131,12 @@ describe('the flow binding cookie is read by its exact name', () => {
   })
 
   it.each(blanks)('a name with another character in front or behind is another cookie (%j)', (blank) => {
-    for (const planted of [`${blank}${name}=${other}`, `${name}${blank}=${other}`]) {
-      expect(readFlowBinding(planted)).toBeNull()
-      expect(readFlowBinding(`x=1; ${planted}`)).toBeNull()
-      expect(readFlowBinding(`${planted}; ${name}=${own}`)).toBe(own)
-      expect(createFlowBinding(planted).value).not.toBe(other)
-      expect(createFlowBinding(`${planted}; ${name}=${own}`).value).toBe(own)
+    for (const header of [`${blank}${name}=${other}`, `${name}${blank}=${other}`]) {
+      expect(readFlowBinding(header)).toBeNull()
+      expect(readFlowBinding(`x=1; ${header}`)).toBeNull()
+      expect(readFlowBinding(`${header}; ${name}=${own}`)).toBe(own)
+      expect(createFlowBinding(header).value).not.toBe(other)
+      expect(createFlowBinding(`${header}; ${name}=${own}`).value).toBe(own)
     }
   })
 
@@ -177,6 +221,27 @@ describe('a callback is matched to its flow before any request to the provider',
     expect(back.auth.error()?.code).toBe('token_exchange_failed')
   })
 
+  it('reports the provider error also when the flow cannot be stored again', async () => {
+    const m = memoryFlowStore()
+    let full = false
+    const flows: FlowStore = {
+      save: (k, f) => {
+        if (full) throw new Error('store is full')
+
+        return m.save(k, f)
+      },
+      take: (k) => m.take(k),
+    }
+    const { make, offline } = setup({ flows })
+    const start = make('b1')
+    await start.auth.signIn()
+    const back = make('b1')
+    offline(true)
+    full = true
+    await back.auth.handleCallback(`/cb?code=c&state=${start.state()}`)
+    expect(back.auth.error()?.code).toBe('network_error')
+  })
+
   it('finds the flow when the issuer is configured with and without a trailing slash', async () => {
     const { make } = setup()
     const start = make('b1', `${issuer}/`)
@@ -220,7 +285,7 @@ describe('numeric options are checked when they are set', () => {
   })
 
   it('createAttemptLimiter: max, windowMs, maxKeys', async () => {
-    for (const v of [...BAD, Infinity, 1.5]) {
+    for (const v of [...BAD, 1.5]) {
       expect(await code(() => createAttemptLimiter({ max: v })), `max ${v}`).toBe('invalid_option')
       expect(await code(() => createAttemptLimiter({ maxKeys: v })), `maxKeys ${v}`).toBe('invalid_option')
     }
@@ -228,6 +293,8 @@ describe('numeric options are checked when they are set', () => {
     const untilReset = createAttemptLimiter({ max: 1, windowMs: Infinity })
     expect(untilReset.attempt('a').allowed).toBe(true)
     expect(untilReset.attempt('a').allowed).toBe(false)
+    const unlimited = createAttemptLimiter({ max: Infinity, maxKeys: Infinity })
+    for (let i = 0; i < 50; i++) expect(unlimited.attempt('a')).toEqual({ allowed: true, remaining: Infinity })
   })
 
   it('createJwksCache and createAuth: the key-set times, at construction', async () => {
@@ -242,7 +309,10 @@ describe('numeric options are checked when they are set', () => {
   })
 
   it('sessions: maxAge when signing, now when signing and verifying', async () => {
-    for (const v of [Number.NaN, Infinity, -1]) expect(await code(() => signSession({ sub: 'a' }, { secrets, maxAge: v }))).toBe('invalid_option')
+    for (const v of [Number.NaN, Infinity, -1]) {
+      expect(await code(() => signSession({ sub: 'a' }, { secrets, maxAge: v })), `maxAge ${v}`).toBe('invalid_option')
+      expect(await code(() => signSession({ sub: 'a' }, { secrets }, v)), `now ${v}`).toBe('invalid_option')
+    }
     const value = await signSession({ sub: 'a' }, { secrets, maxAge: 0 })
     expect(await verifySession(value, { secrets })).toBeNull()
     expect(await code(() => verifySession(value, { secrets }, Number.NaN))).toBe('invalid_option')
@@ -255,12 +325,15 @@ describe('numeric options are checked when they are set', () => {
     const current = await totp(secret, { now })
     const run = (opts: object) => code(() => verifyTotp(secret, current, { now, ...opts }))
     for (const v of [...BAD, 11, 1.5]) expect(await run({ window: v }), `window ${v}`).toBe('invalid_option')
-    for (const v of [Number.NaN, -1, 1.5, 'x', {}]) expect(await run({ lastUsedStep: v }), `lastUsedStep ${String(v)}`).toBe('invalid_option')
-    expect(await run({ now: Number.NaN })).toBe('invalid_option')
+    for (const v of [Number.NaN, -2, '-2', -2n, 1.5, Infinity, 'x', '', {}]) expect(await run({ lastUsedStep: v }), `lastUsedStep ${String(v)}`).toBe('invalid_option')
+    for (const v of BAD) {
+      expect(await run({ now: v }), `now ${v}`).toBe('invalid_option')
+      expect(await code(() => totp(secret, { now: v })), `now ${v} of totp()`).toBe('invalid_option')
+    }
     expect((await verifyTotp(secret, await totp(secret, { now: now - 300_000 }), { now, window: 10 })).ok).toBe(true)
-    // A counter may come back from a database as null, a string or a bigint.
+    // A counter may come back from a database as null, a string or a bigint; -1 stands for "none yet".
     const last = async (v: unknown) => (await verifyTotp(secret, current, { now, lastUsedStep: v as number })).ok
-    for (const v of [undefined, null, step - 1, String(step - 1), BigInt(step - 1)]) expect(await last(v), typeof v).toBe(true)
+    for (const v of [undefined, null, -1, '-1', -1n, step - 1, String(step - 1), BigInt(step - 1)]) expect(await last(v), String(v)).toBe(true)
     for (const v of [step, String(step), BigInt(step)]) expect(await last(v), typeof v).toBe(false)
   })
 })
@@ -270,9 +343,9 @@ describe('passkeys: an expected challenge is required', () => {
   const origin = 'https://app.example'
   const clientData = (type: string, challenge?: string) => base64url(new TextEncoder().encode(JSON.stringify({ type, origin, ...(challenge === undefined ? {} : { challenge }) })))
 
-  it.each(['', undefined, null])('%j never matches, for sign-in and registration', async (expected) => {
-    for (const sent of [undefined, '']) {
-      const common = { challenge: expected as string, origin, rpId }
+  it.each(['', undefined, null, {}, 5, Promise.resolve('x')])('%o never matches, for sign-in and registration', async (expected) => {
+    for (const sent of [undefined, '', '5', '[object Promise]']) {
+      const common = { challenge: expected as unknown as string, origin, rpId }
       const assertion = await verifyAssertion({ authenticatorData: '', clientDataJSON: clientData('webauthn.get', sent), signature: '' }, { ...common, publicKey: {} })
       expect(assertion).toEqual({ ok: false, reason: 'no expected challenge' })
       expect(await verifyRegistration({ attestationObject: '', clientDataJSON: clientData('webauthn.create', sent) }, common)).toEqual({ ok: false, reason: 'no expected challenge' })
@@ -281,7 +354,9 @@ describe('passkeys: an expected challenge is required', () => {
 
   it('a stored signCount that is not a count throws', async () => {
     const input = { authenticatorData: '', clientDataJSON: clientData('webauthn.get', 'x'), signature: '' }
-    expect(await code(() => verifyAssertion(input, { challenge: passkeyChallenge(), origin, rpId, publicKey: {}, signCount: Number.NaN }))).toBe('invalid_option')
+    const run = (signCount: number) => code(() => verifyAssertion(input, { challenge: passkeyChallenge(), origin, rpId, publicKey: {}, signCount }))
+    for (const v of [Number.NaN, -2, 1.5]) expect(await run(v), `signCount ${v}`).toBe('invalid_option')
+    expect(await run(-1)).toBe('ok')
   })
 })
 
@@ -298,8 +373,14 @@ describe('verifyIdToken accepts ID tokens only', () => {
     for (const typ of ['at+jwt', 'application/at+jwt', 'logout+jwt', 'secevent+jwt', 'dpop+jwt', 'xjwt', 'jwt ', 5, {}]) expect(await run({}, typ), String(typ)).toBe('bad_token')
   })
 
-  it('without an events claim', async () => {
+  it('without an events object, the claim of a security event token', async () => {
     expect(await run({ events: { 'http://schemas.openid.net/event/backchannel-logout': {} } })).toBe('bad_token')
+    for (const events of [null, 'x', 3, ['a']]) expect(await run({ events }), JSON.stringify(events)).toBe('ok')
+  })
+
+  it('the message does not repeat the typ', async () => {
+    const { token, keys } = await idToken({}, 'x'.repeat(5000))
+    await expect(verifyIdToken(token, keys, meta, { clientId: 'app' })).rejects.toThrow(/^\[Pyreon\] auth: not an ID token \(typ\)$/)
   })
 })
 
