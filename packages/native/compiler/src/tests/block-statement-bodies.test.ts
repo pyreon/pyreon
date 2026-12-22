@@ -100,7 +100,7 @@ describe('Parser-A — const arrow function as DeclIR.function', () => {
     // Phase 2.5: nextId++ emits an IIFE that preserves post-increment
     // semantics (old value AND side-effect). Pre-fix shape was
     // `nextId + 1` — wrong VALUE + dropped side-effect.
-    expect(out.code).toContain('todos = (todos + [{ let __v = nextId; nextId = pyreonAdd(nextId, 1); return __v }()])')
+    expect(out.code).toContain('todos = (todos + [({ let __v = nextId; nextId = pyreonAdd(nextId, 1); return __v }())])')
     expect(out.code).toContain('draft = ""')
   })
 
@@ -263,7 +263,7 @@ describe('Bonus — UpdateExpression (`x++` post-increment)', () => {
     expect(out.warnings).toEqual([])
     // The IIFE captures the old value, mutates, returns. Order
     // matters: `__v` must be read BEFORE `n += 1`.
-    expect(out.code).toContain('{ let __v = n; n = pyreonAdd(n, 1); return __v }()')
+    expect(out.code).toContain('({ let __v = n; n = pyreonAdd(n, 1); return __v }())')
     expect(out.code).not.toContain('n + 1')
   })
 

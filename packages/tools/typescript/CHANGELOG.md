@@ -1,5 +1,12 @@
 # @pyreon/typescript
 
+## 0.59.0
+
+### Patch Changes
+
+- Updated dependencies [[`2233d70`](https://github.com/pyreon/pyreon/commit/2233d70db0c76c3df95aa574b2b5af127b1828a8), [`d063383`](https://github.com/pyreon/pyreon/commit/d063383f22995a1843e2e06849c72551ec0c178b), [`7c227d3`](https://github.com/pyreon/pyreon/commit/7c227d3887d7dab7e1f9a812633212c82227067d)]:
+  - @pyreon/core@0.59.0
+
 ## 0.58.0
 
 ### Patch Changes

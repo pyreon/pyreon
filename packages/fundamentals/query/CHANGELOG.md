@@ -1,5 +1,44 @@
 # @pyreon/query
 
+## 0.59.0
+
+### Patch Changes
+
+- [#5254](https://github.com/pyreon/pyreon/pull/5254) [`9e86e60`](https://github.com/pyreon/pyreon/commit/9e86e60c23cc3c87457a2179b3c9ddd0a4a13beb) Thanks [@vitbokisch](https://github.com/vitbokisch)! - On iOS, a `computed` is no longer silently typed `Any`. `computed<Item[]>(() => q.data()?.items ?? [])` emitted `private var items: Any`, `pyreon-native check` reported nothing, and Xcode then failed wherever the value was used as an array (`.count`, `ForEach`).
+
+  - The declared type (`computed<T>(…)`, or the arrow's return annotation `computed((): T => …)`) now fills what the compiler cannot infer, where the value takes its type from context (`[]`, a literal, a nil). On Android it becomes `derivedStateOf<T>`, so a bare `listOf()` body compiles too. Every part the compiler does infer keeps its inferred type. A value the compiler cannot type for another reason (a plugin's read such as `flow.nodes()`, an untyped helper or signal) has a native type of its own, so a declaration is not used for it: `computed<N[]>(() => flow.nodes())` builds as it did before, instead of declaring a type the value is not.
+  - A read of a `useQuery<T>` result is typed: `q.data()` is `T | undefined`, `q.isPending()` / `q.isFetching()` are booleans, so a computed over a query infers without a declaration.
+  - `rx.map(xs, f)` is typed as `xs.map(f)` is, and `rx.unique` / `rx.compact` / `rx.flatten` keep, unwrap or flatten the element type, so those computeds are no longer `[Any]`.
+  - `.length` is typed as a number whatever its receiver, so `computed(() => flow.nodes().length)` is an `Int`, not `Any`.
+  - A computed whose Swift type still contains `Any` is now reported by `check` and `build`, naming the computed and a fix that works for it (it does not suggest declaring a type where the declaration would not be used).
+  - A `@pyreon/validate` (or `@pyreon/validation` adapter) result is typed through its schema: `const r = Pet.parse(x); return r.ok ? r.value.owner.city : '-'` (and `safeParse`) types the computed `String` (an `s.number()` field `Double`, `.int()` an integer), so correct code draws no warning.
+  - The value of `toast('…')` is the toast's id, a `String`, as on the web.
+  - Plugin API (`@pyreon/native-compiler/plugin-api`, additive): `ModuleItemTyping.structs(item)` declares the native types an item emits, with their field types, so a value of one is typed through its fields.
+
+- [#5257](https://github.com/pyreon/pyreon/pull/5257) [`f95cfd4`](https://github.com/pyreon/pyreon/commit/f95cfd47dc190b545ece2d929fd7849ac590b13d) Thanks [@vitbokisch](https://github.com/vitbokisch)! - On iOS and Android, an `@pyreon/http` endpoint imported from another file now lowers. `useQuery(() => listItems.query())` with `listItems` exported from `./data` used to warn "useQuery options function must return an object literal" and emit no `PyreonQuery`, while the same code in one file lowered.
+
+  - An endpoint or client exported from a `.tsx` or `.ts` module lowers in the file that imports it, through barrel re-exports and renamed imports, for every reader of a request (`useQuery`, `useFetch`, mutations, `useStream`).
+  - An endpoint declared on a client imported from another file lowers too, including the three-file layout (client, endpoints, screen).
+  - A client whose `bearer` token is read in the declaring file stays web in an importing file, and `check` says why, instead of sending the request without the token.
+  - Plugins can read another module's scan through the new `ModuleScan.importedBindings`.
+  - Three files that each declare a client by the same name (`users/api.tsx`, `posts/api.tsx`, `tags/api.tsx`, each with `const http = createHttp(...)`) keep three clients: each imported endpoint calls its own base URL with its own middleware.
+  - `mutation({ invalidates: [list, one] })` on imported endpoints invalidates the same `GET:` roots as in one file, with or without client middleware, instead of warning that `list` is not a `GET` endpoint.
+  - A `response` schema types the decode struct wherever the schema, the type, the endpoint and the call live. In the Lathe layout (types, schema and endpoints in one file, the screen in another) and with the schema or the type in a third file, `price: s.number()` is now `Double` in the one struct the build declares, as in a single file; before, it was an integer with no warning. A schema imported into the endpoint's own file was likewise ignored and is now read.
+  - A decode of a type declared in another file now gets the integer-field warning when no schema proves its number fields (before, neither file warned).
+  - A request name is read through scope, in one file and across files: inside a component, `const listItems = other` requests `other`'s URL, a local `listItems` that is not an endpoint is not lowered as the module-level one, and a nested callback's parameter named like an endpoint (`(listItems) => listItems()`) is that parameter, not a request.
+  - An alias of an endpoint declares nothing natively, like the endpoint itself: `const listItems = other` and `const send = ping` in a component used to emit `let listItems = other`, which did not compile (with no warning). The alias now emits no declaration, and its calls lower, `send()` in a handler included.
+  - An endpoint read as a value (`run(other)`, `[other].forEach(...)`, `<Child fetcher={other} />`) is now named with a warning, "the request `other` used as a value", instead of emitting a dangling reference to a declaration that does not exist.
+  - Plugin API (`@pyreon/native-compiler/plugin-api`, additive): `RequestSource.identity(name, ctx)` and `ParseContext.requests.identity(name)` return an endpoint's declared method and path parameters (`RequestIdentity`); `ResolvedRequest.response` is a `ResponseSchemaRef`, whose optional `home` names the module that declares the schema.
+
+- [#5234](https://github.com/pyreon/pyreon/pull/5234) [`6878e9c`](https://github.com/pyreon/pyreon/commit/6878e9c9239a1d334e11ff5e0bc2577952121be0) Thanks [@vitbokisch](https://github.com/vitbokisch)! - On iOS and Android, `endpoint.mutation({ invalidates: [listX] })` now refreshes its targets when the client has middleware (`createHttp({ use: [bearer(…)] })`). The invalidation used to be dropped with a "does not resolve to a native request" warning, so a list never refetched after the mutation; the same file without `use` worked. An invalidation sends nothing and only needs the target's method and URL, so the client's middleware no longer decides it.
+
+  For native plugin authors: `RequestOptions` gains `identityOnly`. Pass it to `ctx.requests.resolve(…)` when only the request's method and URL are read; the source then neither applies nor refuses for client middleware.
+
+- Updated dependencies [[`2233d70`](https://github.com/pyreon/pyreon/commit/2233d70db0c76c3df95aa574b2b5af127b1828a8), [`9e86e60`](https://github.com/pyreon/pyreon/commit/9e86e60c23cc3c87457a2179b3c9ddd0a4a13beb), [`f95cfd4`](https://github.com/pyreon/pyreon/commit/f95cfd47dc190b545ece2d929fd7849ac590b13d), [`664d884`](https://github.com/pyreon/pyreon/commit/664d8848fd716f1f544df4fffe9de4e2a64e03be), [`6878e9c`](https://github.com/pyreon/pyreon/commit/6878e9c9239a1d334e11ff5e0bc2577952121be0), [`2b1c211`](https://github.com/pyreon/pyreon/commit/2b1c211ea861d2b604481f5c98141753d4f9c487), [`d063383`](https://github.com/pyreon/pyreon/commit/d063383f22995a1843e2e06849c72551ec0c178b), [`7c227d3`](https://github.com/pyreon/pyreon/commit/7c227d3887d7dab7e1f9a812633212c82227067d), [`9caa5fb`](https://github.com/pyreon/pyreon/commit/9caa5fb482811a84d211d105fef28aa99c8f8afa)]:
+  - @pyreon/core@0.59.0
+  - @pyreon/native-compiler@0.59.0
+  - @pyreon/reactivity@0.59.0
+
 ## 0.58.0
 
 ### Patch Changes

@@ -1,5 +1,14 @@
 # @pyreon/url-state
 
+## 0.59.0
+
+### Patch Changes
+
+- [#5242](https://github.com/pyreon/pyreon/pull/5242) [`6edd679`](https://github.com/pyreon/pyreon/commit/6edd67903a4e1d372ccd4557f97d97d3da2fce44) Thanks [@vitbokisch](https://github.com/vitbokisch)! - `setUrlRouter` does nothing on the server ([#5133](https://github.com/pyreon/pyreon/issues/5133)). A component that also renders on the server and calls `setUrlRouter(useRouter())` kept that request's router, and with it the request's route state, in a module slot until the next call. url-state reads no URL on the server, so nothing changes for a page; the router simply is not retained.
+- Updated dependencies [[`9e86e60`](https://github.com/pyreon/pyreon/commit/9e86e60c23cc3c87457a2179b3c9ddd0a4a13beb), [`f95cfd4`](https://github.com/pyreon/pyreon/commit/f95cfd47dc190b545ece2d929fd7849ac590b13d), [`664d884`](https://github.com/pyreon/pyreon/commit/664d8848fd716f1f544df4fffe9de4e2a64e03be), [`6878e9c`](https://github.com/pyreon/pyreon/commit/6878e9c9239a1d334e11ff5e0bc2577952121be0), [`2b1c211`](https://github.com/pyreon/pyreon/commit/2b1c211ea861d2b604481f5c98141753d4f9c487), [`9caa5fb`](https://github.com/pyreon/pyreon/commit/9caa5fb482811a84d211d105fef28aa99c8f8afa)]:
+  - @pyreon/native-compiler@0.59.0
+  - @pyreon/reactivity@0.59.0
+
 ## 0.58.0
 
 ### Patch Changes

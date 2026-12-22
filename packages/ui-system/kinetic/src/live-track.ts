@@ -1,15 +1,12 @@
 import type { ClassValue } from '@pyreon/core'
 import { cx, normalizeStyleValue, toKebabCase } from '@pyreon/core'
 import { effect } from '@pyreon/reactivity'
-// This module is a lazy chunk: it imports kinetic's own modules for types
-// only (the `layers` record is passed in). A value import would hoist them into
-// a shared chunk that the main entry then imports statically.
 import type { DecorationKey } from './live-decoration'
 import type { Layers } from './utils'
 
 /**
- * The diff behind `decoratedProps` (#5197), loaded only once a kinetic
- * element's `class` or `style` is a function.
+ * The diff behind `decoratedProps` (#5197), attached when a kinetic element's
+ * `class` or `style` is a function.
  *
  * The user's value as entries the diff compares: class tokens (`token → ''`),
  * or style declarations as the browser parses them (`property → value`, the
@@ -52,8 +49,8 @@ const entries = (el: HTMLElement, key: DecorationKey, value: unknown): Map<strin
  * read once. A property kinetic set to exactly the user's value is
  * indistinguishable from the user's own, and follows the user.
  *
- * The first run also re-adds every user token: kinetic may have removed one
- * before this module loaded, while the owner record was still empty.
+ * The first run also re-adds every user token the element lost between the
+ * first render and the attach.
  */
 const trackKey = (el: HTMLElement, holder: object, key: DecorationKey, layer: Layers, baseline: unknown): (() => void) => {
   const isClass = key === 'class'
@@ -89,8 +86,9 @@ const trackKey = (el: HTMLElement, holder: object, key: DecorationKey, layer: La
  * Starts following the element. Its class owners are recorded from here on
  * (`layers`, read by `addClasses` / `removeClasses`): kinetic's tokens are the
  * ones it merged into the first render that the element still wears. A token
- * kinetic added while this module was loading is not known to be kinetic's;
- * one it removed then is put back by the first run if the user holds it.
+ * kinetic added between that render and the attach is not known to be
+ * kinetic's; one it removed then is put back by the first run if the user
+ * holds it.
  */
 export const attach = (
   el: HTMLElement,
