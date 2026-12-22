@@ -137,9 +137,10 @@ export function _withHandlerScope(handler: (req: Request) => Promise<Response>):
 
 /**
  * Mark the active request per-visitor: its page received data that varies by
- * visitor (`ctx.locals`). Every response of the request then grants no shared
- * cache permission ({@link _privateResponse}), and ISR neither serves it from
- * nor stores it in the cache. No-op outside a request.
+ * visitor (`ctx.locals`), or a route guard decides who sees it. Every response
+ * of the request then grants no shared cache permission
+ * ({@link _privateResponse}), and ISR neither serves it from nor stores it in
+ * the cache. No-op outside a request.
  */
 export function _markPerVisitor(): void {
   getImpl()?.markPerVisitor()
@@ -238,11 +239,11 @@ export function _loadOutsideRequest<T>(load: () => Promise<T>): Promise<T> {
 
 /**
  * Response header saying a response was kept out of shared caches because its
- * request is per-visitor. Its value says why: `locals` (the request's page
- * received visitor data, the mark's wire form) or `locale` (zero's locale
- * negotiation chose the answer from the visitor's cookie and
- * `Accept-Language`). Informational only: nothing decides from it (ISR asks
- * the mark).
+ * request is per-visitor. Its value says why: `locals` (the mark's wire form:
+ * the request's page received visitor data or is behind a route guard) or
+ * `locale` (zero's locale negotiation chose the answer from the visitor's
+ * cookie and `Accept-Language`). Informational only: nothing decides from it
+ * (ISR asks the mark).
  */
 export const PER_VISITOR_HEADER = 'x-pyreon-per-visitor'
 
@@ -263,9 +264,9 @@ export function _isSharedCacheHeader(name: string): boolean {
   )
 }
 
-/** `value` without the directives that let a shared cache store it, `private` first. */
+/** `value` without the directives that let a shared cache store it, `private` first; `private, no-cache` when there is none. */
 export function _privateCacheControl(value: string | null): string {
-  if (value === null) return 'private'
+  if (value === null) return 'private, no-cache'
   const kept = value
     .split(',')
     .map((t) => t.trim())
@@ -281,7 +282,7 @@ export function _privateCacheControl(value: string | null): string {
 /**
  * Make `headers` grant no shared cache permission in ANY header:
  * `Cache-Control` loses `public` / `s-maxage` / `proxy-revalidate` and gets
- * `private` (set to `private` when absent, so neither a CDN that caches
+ * `private` (set to `private, no-cache` when absent, so neither a CDN that caches
  * responses without `Cache-Control` by default nor an `Expires` lets it be
  * shared), every targeted CDN header is removed, and {@link PER_VISITOR_HEADER}
  * is set to `reason` (`null`: not set, the response is not per-visitor).

@@ -149,7 +149,7 @@ describe('a guard or route middleware that throws on the server fails closed', (
         expect(body).not.toContain('LOADER-DATA-42')
         expect(body).not.toContain('SECRET-TITLE')
         expect(body).not.toContain('__PYREON_LOADER_DATA__')
-        expect(res.headers.get('Cache-Control')).toBe('no-store')
+        expect(res.headers.get('Cache-Control')).toBe('private, no-store')
         expect(ran.n).toBe(0)
         expect(seen.map((s) => [s.info.phase, (s.error as Error).message])).toEqual([['render', 'auth service down']])
       })

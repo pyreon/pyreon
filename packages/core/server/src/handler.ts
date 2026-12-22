@@ -67,6 +67,7 @@ import {
 import type { Middleware, MiddlewareContext, ServerErrorHandler } from './middleware'
 import { _callOnError as callOnError, _createMiddlewareFront, _setCacheFront } from './cache-front'
 import { provideRequestLocals } from './locals'
+import { markGatedPage } from './route-gate'
 import { createTransferWriter, routeChainApproved } from './transfer-script'
 import { _withRequestCookies } from './request-cookies'
 import { recordResponseError, withResponseHooks } from './response-hooks'
@@ -417,6 +418,7 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
           // `prefetchLoaderData` alone caused). Forward the request so loaders
           // can read cookies and `throw redirect()` BEFORE the layout renders.
           try {
+            markGatedPage(router)
             await preloadRoute(router, appPath, req)
           } catch (err) {
             // Caught in the PRELOAD step, as in `renderPage`: a guard's or

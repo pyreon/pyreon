@@ -147,4 +147,18 @@ describe('the route OG image honours the route guards', () => {
   it('control: a passing guard renders the card with the loader data', async () => {
     expect(await renderRouteOgSvg(guarded(() => true), '/admin')).toContain('LOADER-DATA-42')
   })
+
+  it('no cache keeps the card of a guarded page, its own guard or a layout above', async () => {
+    const admin = guarded(() => true).at(-1)!
+    const { beforeEnter, ...open } = admin
+    const under = (extra: object) => [{ path: '/', component: Page, children: [open], ...extra }] as RouteRecord[]
+    const control = async (table: RouteRecord[]) => {
+      const res = (await createOgImageMiddleware(table)(ctx('http://h/_zero/og/admin.png'))) as Response
+
+      return [res.status, res.headers.get('Cache-Control')]
+    }
+    expect(await control([admin])).toEqual([200, 'private, no-store'])
+    expect(await control(under({ beforeEnter }))).toEqual([200, 'private, no-store'])
+    expect(await control(under({ beforeEnter: [] }))).toEqual([200, 'public, max-age=0, s-maxage=3600, stale-while-revalidate=3600'])
+  })
 })

@@ -22,7 +22,7 @@ import { render404Page } from './not-found'
 import { withResponseHooks } from './response-hooks'
 import { _withHandlerScope } from '@pyreon/runtime-server/internal'
 import type { CacheFront } from '@pyreon/server/internal'
-import { _setCacheFront } from '@pyreon/server/internal'
+import { _setCacheFront, hasRouteGate } from '@pyreon/server/internal'
 import type { RenderMode, RouteMiddlewareEntry, ZeroConfig } from './types'
 
 // PR-S5: drift gate. Every value in `RenderMode` must have an
@@ -647,13 +647,15 @@ export function wireRenderMode(
  * matched record that declares one (`meta.revalidate`, inlined by the route
  * generator from `export const revalidate = N`), else `undefined` (the app's
  * `isr.revalidate` applies). Resolved on the base-stripped path, like the
- * render mode.
+ * render mode. A path behind a route guard gets `0`: rendered for every
+ * request, whatever a store still holds for it.
  */
 function routeRevalidate(routes: RouteRecord[], config: ZeroConfig): ((url: URL) => number | false | undefined) | undefined {
-  // No record declares one (most apps): no per-request route resolution.
+  // No record declares one or has a guard: no per-request route resolution.
   const declares = (records: RouteRecord[]): boolean =>
     records.some(
       (r) =>
+        hasRouteGate(r) ||
         isRouteRevalidate((r as { meta?: { revalidate?: unknown } }).meta?.revalidate) ||
         declares(((r as { children?: RouteRecord[] }).children ?? []) as RouteRecord[]),
     )
@@ -667,6 +669,7 @@ function routeRevalidate(routes: RouteRecord[], config: ZeroConfig): ((url: URL)
       else if (path.startsWith(`${basePrefix}/`)) path = path.slice(basePrefix.length)
     }
     const matched = resolveRoute(path, routes)?.matched ?? []
+    if (matched.some(hasRouteGate)) return 0
     for (let i = matched.length - 1; i >= 0; i--) {
       const value = (matched[i] as { meta?: { revalidate?: unknown } }).meta?.revalidate
       if (isRouteRevalidate(value)) return value

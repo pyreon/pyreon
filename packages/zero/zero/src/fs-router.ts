@@ -1751,11 +1751,61 @@ export function warnIsrAuthRisk(offenders: IsrAuthRiskEntry[]): void {
         + `such responses, making the route effectively uncached SSR. A read in a LOADER makes `
         + `the page per-visitor, never cached under any cacheKey: gate in route middleware `
         + `(it runs in front of the cache) and keep the loader to params/query, or declare `
-        + `export const renderMode = 'ssr'. A read in middleware or a guard: requests that `
-        + `carry credentials are not cached under the default key; if the page itself is the `
-        + `same for every visitor, a cacheKey FUNCTION lifts that refusal.`,
+        + `export const renderMode = 'ssr'. A read in middleware: requests that carry `
+        + `credentials are not cached under the default key; if the page itself is the same `
+        + `for every visitor, a cacheKey FUNCTION lifts that refusal. A page behind a guard is `
+        + `never cached, under any cacheKey.`,
     )
   }
+}
+
+/**
+ * The URL patterns of `'isr'` pages with a `guard`, in the page's own file or
+ * in a layout above it: each is rendered for every request (`routeRevalidate`
+ * in `entry-server.ts`). A page whose `revalidate` is 0, its own or the app's
+ * (`appRevalidate`), asks for just that and is not listed. The locale variants
+ * of a page are one page, named by the shortest pattern.
+ */
+export function detectGuardedIsr(
+  routes: FileRoute[],
+  appMode: RenderMode,
+  rules?: import('./route-modes').RouteRules,
+  appRevalidate?: number | false,
+): string[] {
+  const resolve = createFileRouteModeResolver(routes, appMode, rules)
+  const layouts = new Map(routes.filter((r) => r.isLayout).map((r) => [r.dirPath, r.exports]))
+  const guarded = new Map<string, string>()
+  for (const r of routes) {
+    if (r.isLayout || r.isError || r.isLoading || r.isNotFound) continue
+    const chain = [r.exports]
+    for (let dir = r.dirPath; ; dir = dir.slice(0, Math.max(dir.lastIndexOf('/'), 0))) {
+      chain.push(layouts.get(dir))
+      if (dir === '') break
+    }
+    // The deepest declaration is the one that applies, as at runtime.
+    const declared = chain.find((exp) => exp?.revalidateLiteral !== undefined)?.revalidateLiteral
+    if ((declared ?? String(appRevalidate)) === '0' || !chain.some((exp) => exp?.hasGuard)) continue
+    if (resolve(r).mode !== 'isr') continue
+    const named = guarded.get(r.filePath)
+    if (named === undefined || r.urlPath.length < named.length) guarded.set(r.filePath, r.urlPath)
+  }
+
+  return [...guarded.values()]
+}
+
+/** The patterns of the last call: the ones named already. */
+let _warnedGuarded: string[] = []
+
+/** Name the {@link detectGuardedIsr} routes in one line: those that the call before did not have. */
+export function warnGuardedIsr(patterns: string[]): void {
+  const fresh = patterns.filter((pattern) => !_warnedGuarded.includes(pattern))
+  _warnedGuarded = patterns
+  if (fresh.length === 0) return
+  // oxlint-disable-next-line no-console
+  console.warn(
+    `[Pyreon] These "isr" routes have a guard and are rendered for every request: ${fresh.join(', ')}. `
+      + `To keep one cached, check access in its page or layout middleware, which runs in front of the cache.`,
+  )
 }
 
 /**
