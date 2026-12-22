@@ -257,32 +257,33 @@ export function typeServiceArgumentsFromUse(c: ComponentIR, services: ReadonlyMa
   }
   // The argument as built: a binding typed from this use, or a component function called through a closure whose
   // parameters have the declared types (the function's own untyped parameters take them too).
-  const typeArgument = (arg: ExprIR, t: TypeIR): ExprIR => {
-    const v = bare(arg)
-    const struct = runtimeStructNamed(t)
-    if (struct !== undefined) {
-      if (v.kind === 'identifier') {
-        const d = values.get(v.name)
-        if (d !== undefined && d.type === undefined && bare(d.expr).kind === 'object') d.type = t
-      }
-      const lit = v.kind === 'identifier' ? values.get(v.name)?.expr : v
-      if (lit !== undefined && bare(lit).kind === 'object') {
-        for (const f of (bare(lit) as ObjectLiteral).fields) {
-          const ft = struct.fields.find((x) => x.name === f.name)?.type
-          if (ft !== undefined) f.value = typeArgument(f.value, ft)
-        }
-      }
-      return arg
+  // A struct argument: a local object-literal binding takes the struct type, and each field its declared type.
+  const typeStructArgument = (arg: ExprIR, v: ExprIR, struct: NonNullable<ReturnType<typeof runtimeStructNamed>>, t: TypeIR): ExprIR => {
+    if (v.kind === 'identifier') {
+      const d = values.get(v.name)
+      if (d !== undefined && d.type === undefined && bare(d.expr).kind === 'object') d.type = t
     }
-    if (t.kind !== 'function') return arg
-    if (v.kind === 'arrow') {
-      if (runtimeStructNamed(t.returnType) === undefined) return arg
-      if (v.stmts === undefined || v.stmts.length === 0) v.body = typeArgument(v.body, t.returnType)
-      else if (v.stmts.length === 1 && v.stmts[0]!.kind === 'return' && v.stmts[0]!.expr !== undefined) {
-        v.stmts[0]!.expr = typeArgument(v.stmts[0]!.expr, t.returnType)
+    const lit = v.kind === 'identifier' ? values.get(v.name)?.expr : v
+    if (lit !== undefined && bare(lit).kind === 'object') {
+      for (const f of (bare(lit) as ObjectLiteral).fields) {
+        const ft = struct.fields.find((x) => x.name === f.name)?.type
+        if (ft !== undefined) f.value = typeArgument(f.value, ft)
       }
-      return arg
     }
+
+    return arg
+  }
+  // An arrow argument whose declared result is a struct: its returned value is typed as that struct.
+  const typeArrowResult = (v: Extract<ExprIR, { kind: 'arrow' }>, t: Extract<TypeIR, { kind: 'function' }>): void => {
+    if (runtimeStructNamed(t.returnType) === undefined) return
+    if (v.stmts === undefined || v.stmts.length === 0) v.body = typeArgument(v.body, t.returnType)
+    else if (v.stmts.length === 1 && v.stmts[0]!.kind === 'return' && v.stmts[0]!.expr !== undefined) {
+      v.stmts[0]!.expr = typeArgument(v.stmts[0]!.expr, t.returnType)
+    }
+  }
+  // A component function passed by name: its untyped parameters take the declared types, and it is called through a
+  // closure with them.
+  const typeFunctionReference = (arg: ExprIR, v: ExprIR, t: Extract<TypeIR, { kind: 'function' }>): ExprIR => {
     const fn = v.kind === 'identifier' ? functions.get(v.name) : undefined
     if (fn === undefined || fn.params.length > t.params.length) return arg
     fn.params.forEach((p, i) => {
@@ -302,6 +303,18 @@ export function typeServiceArgumentsFromUse(c: ComponentIR, services: ReadonlyMa
       paramTypes: t.params.map((p) => p.type),
       body: { kind: 'call', callee: v, args: names.slice(0, fn.params.length).map((name) => ({ kind: 'identifier', name })) },
     }
+  }
+  // The argument as built: a binding typed from this use, or a component function called through a closure whose
+  // parameters have the declared types (the function's own untyped parameters take them too).
+  const typeArgument = (arg: ExprIR, t: TypeIR): ExprIR => {
+    const v = bare(arg)
+    const struct = runtimeStructNamed(t)
+    if (struct !== undefined) return typeStructArgument(arg, v, struct, t)
+    if (t.kind !== 'function') return arg
+    if (v.kind !== 'arrow') return typeFunctionReference(arg, v, t)
+    typeArrowResult(v, t)
+
+    return arg
   }
   const hooks = new Map<string, ServiceDescriptor>()
   for (const { descriptor } of activeRegistries().services.values()) hooks.set(descriptor.hook, descriptor)
@@ -332,6 +345,7 @@ export function typeServiceArgumentsFromUse(c: ComponentIR, services: ReadonlyMa
         // The callee is the call itself, not a read of the method.
         visit(object)
         visit(e.args)
+
         return
       }
     }

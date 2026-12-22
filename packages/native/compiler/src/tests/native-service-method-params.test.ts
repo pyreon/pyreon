@@ -182,6 +182,7 @@ public struct Outer {
   public init(inner: AcmeOptions, ratio: Double) { self.inner = inner; self.ratio = ratio }
 }
 `
+
 const ACME_KOTLIN = `
 class AcmeOptions(val name: String, val retries: Long = 3L)
 class Outer(val inner: AcmeOptions, val ratio: Double)
@@ -321,6 +322,7 @@ export function Settings() {
   )
 }
 `
+
 const ORDER_CASES = [
   { method: 'configure', web: 'ba' },
   { method: 'nest', web: 'rba' },
