@@ -25,7 +25,8 @@ async function parsed(html: string): Promise<HTMLElement> {
   frame.srcdoc = `<!doctype html><html><body>${html}</body></html>`
   await loaded
   const host = document.createElement('div')
-  host.append(...document.adoptNode(frame.contentDocument!.body).childNodes)
+  // A copy: in WebKit an adopted node stays an instance of the frame's `Element`, and `userEvent` refuses it.
+  host.append(...document.importNode(frame.contentDocument!.body, true).childNodes)
   frame.remove()
 
   return host
