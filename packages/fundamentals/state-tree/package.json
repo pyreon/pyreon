@@ -57,7 +57,7 @@
     "bench:mst": "bun ../../../scripts/bench/folded.ts bench/state-tree-bench.ts"
   },
   "peerDependencies": {
-    "@pyreon/reactivity": "workspace:^",
+    "@pyreon/reactivity": "workspace:*",
     "@pyreon/native-compiler": "workspace:^"
   },
   "dependencies": {

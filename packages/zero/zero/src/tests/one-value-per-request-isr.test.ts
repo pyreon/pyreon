@@ -18,13 +18,16 @@ const visitor = computed(() => /sid=(\w+)/.exec(currentRequest()?.headers.get('c
 const greeting = computed(() => `hi ${visitor()}`)
 
 const page = (read: () => string): ComponentFn => () => h('p', null, () => read())
+
 const routes: RouteRecord[] = [
   { path: '/direct', component: page(visitor) },
   { path: '/over', component: page(greeting) },
   { path: '/twice', component: page(() => `${visitor()} ${greeting()}`) },
   { path: '/plain', component: page(() => 'plain') },
 ]
+
 const App: ComponentFn = () => h(RouterView, null)
+
 /** Reads the value before the page renders. */
 const early = () => {
   greeting()
@@ -36,7 +39,9 @@ const handlers = (middleware: (() => void)[]) => ({
   'createHandler string': createISRHandler(createHandler({ App, routes, middleware }), { revalidate: 60 }),
   'createHandler stream': createISRHandler(createHandler({ App, routes, middleware, mode: 'stream' }), { revalidate: 60 }),
 })
+
 const kinds = ['zero string', 'zero stream', 'createHandler string', 'createHandler stream'] as const
+
 const shown = {
   '/direct': (v: string) => v,
   '/over': (v: string) => `hi ${v}`,

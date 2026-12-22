@@ -11,21 +11,27 @@ import { _currentRequest, _requestPerVisitor } from '../internal'
 
 /** A module-level `computed` that reads something of the current request has one value per request. */
 const User = createContext('nobody')
+
 const As = (p: { user: string; children?: VNodeChild }): VNodeChild => {
   provide(User, p.user)
   return p.children
 }
+
 const tick = (ms = 1): Promise<void> => new Promise((r) => setTimeout(r, ms))
 const text = (html: string): string => html.replace(/<[^>]*>/g, '')
+
 /** Render `read` for `user`, after a wait when requests are to interleave. */
 const page = async (user: string, read: () => unknown, wait = false): Promise<string> => {
   const Reader = (async () => {
     if (wait) await tick()
     return h('p', null, () => read() as string)
   }) as unknown as ComponentFn
+
   return text(await renderToString(h(As, { user }, h(Reader, null))))
 }
+
 const users = Array.from({ length: 20 }, (_, i) => `user-${i}`)
+
 const gc = async (): Promise<void> => {
   v8.setFlagsFromString('--expose-gc')
   const run = vm.runInNewContext('gc') as () => void
@@ -93,6 +99,7 @@ describe('context', () => {
       steps.push(choice())
       source.set(2)
       steps.push(choice())
+
       return h('p', null, steps.join(' '))
     }
     expect(text(await renderToString(h(As, { user: 'anna' }, h(Pick, null))))).toBe('anna1 own anna2')
@@ -167,12 +174,14 @@ describe('context', () => {
         effect(() => {
           seen = name()
         })
+
         return h(Late, null)
       }
       const Late = (async () => {
         await written
         return h('p', null, () => name())
       }) as unknown as ComponentFn
+
       return renderToString(h(As, { user: 'anna' }, h(Watch, null)))
     })
     await tick()
@@ -218,6 +227,7 @@ describe('evaluations', () => {
         runs++
         return useContext(User)
       })
+
       return h('p', null, () => label(), () => label())
     }
     expect(text(await renderToString(h(As, { user: 'anna' }, h(Label, null))))).toBe('annaanna')
@@ -301,6 +311,7 @@ describe('after the request, or outside its scope', () => {
       result = tick(5).then(late)
       return renderToString(h(As, { user: 'anna' }, h('p', null, () => during() as string)))
     })
+
     return result
   }
   const counted = (more: () => unknown = () => '') => {
@@ -309,6 +320,7 @@ describe('after the request, or outside its scope', () => {
       seen.runs++
       return `${useContext(User)}${more()}`
     })
+
     return seen
   }
 
@@ -395,6 +407,7 @@ describe('after the request, or outside its scope', () => {
       effect(() => {
         log.push(c.name())
       })
+
       return computed(() => `own ${c.name()}`)()
     })
     warn.mockRestore()
@@ -418,6 +431,7 @@ describe('after the request, or outside its scope', () => {
       const first = scope.runInScope(() => c.name())
       scope.stop()
       n.set(n.peek() + 1)
+
       return `${first} ${c.name()}`
     }
     expect(inRequest ? await page('anna', run) : run()).toBe(inRequest ? 'anna0 anna1' : 'nobody0 nobody1')
@@ -463,6 +477,7 @@ describe('after the request, or outside its scope', () => {
       const visitor = {}
       values.push(new WeakRef(visitor))
       provide(Profile, visitor)
+
       return h('p', null, () => {
         last()
         values.push(new WeakRef(profile()), new WeakRef(over()))

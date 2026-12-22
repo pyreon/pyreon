@@ -23,6 +23,7 @@ const RENDERER = [
   'streamErrorBoundary',
   'streamSuspenseBoundary',
 ]
+
 const dir = new URL('../', import.meta.url)
 const source = readFileSync(new URL('index.ts', dir), 'utf8')
 

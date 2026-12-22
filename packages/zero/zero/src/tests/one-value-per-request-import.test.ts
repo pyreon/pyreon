@@ -24,7 +24,9 @@ interface LateModule {
   computed,
   sid: () => /sid=(\w+)/.exec(currentRequest()?.headers.get('cookie') ?? '')?.[1] ?? 'anonymous',
 }
+
 let count = 0
+
 /** A new module on every call; importing it twice gives the same one. */
 function newModule(): () => Promise<LateModule> {
   const source = `// ${++count}
@@ -35,6 +37,7 @@ function newModule(): () => Promise<LateModule> {
 
   return () => import(/* @vite-ignore */ url) as Promise<LateModule>
 }
+
 const asyncComponent = (load: () => Promise<LateModule>): ComponentFn =>
   (async (): Promise<VNodeChild> => h((await load()).default, null)) as unknown as ComponentFn
 
@@ -42,6 +45,7 @@ interface Setup {
   route: RouteRecord
   middleware?: () => Promise<void>
 }
+
 const places: Record<string, () => Setup> = {
   'an async component': () => ({ route: { path: '/', component: asyncComponent(newModule()) } }),
   'a loader': () => {

@@ -124,35 +124,44 @@ function lineOf<T>(fn: StatefulFn<T>, trial?: Trial<T>): StatefulFn<T> {
   return run
 }
 
+/**
+ * A node belongs to its request, not to the scope its first reader happens
+ * to run in: every reader of the request shares it, and that scope may stop
+ * first.
+ */
+function createNode<T>(
+  request: EffectScope | null,
+  line: () => T,
+  equals: (prev: T, next: T) => boolean,
+  eager: boolean,
+): Computed<T> {
+  const outer = _currentScope()
+  setCurrentScope(request)
+  try {
+    return createComputed(line, equals, eager)
+  } finally {
+    setCurrentScope(outer)
+  }
+}
+
+/**
+ * A direct listener (a compiled text binding) sits on `read`, which links to
+ * no source, so the node outside every request tells it. Called once, as the
+ * node is created; it goes with the node.
+ */
+function tellListeners<T>(node: Computed<T>, read: ComputedFn<T>): void {
+  node.direct(() => {
+    read._d1?.()
+    if (read._d !== null) for (const update of [...read._d]) update()
+  })
+}
+
 /** @internal Installed with `_setRequestOwnerReader`. */
 export function _computedsPerRequest(host: RequestHost): RequestComputeds {
   /** By the computed they answer for, then by request. */
   const answersOf = new WeakMap<object, WeakMap<object, Answer>>()
   /** The nodes, with the request each belongs to. */
   const requestOf = new WeakMap<object, object>()
-
-  /**
-   * A node belongs to its request, not to the scope its first reader happens
-   * to run in: every reader of the request shares it, and that scope may stop
-   * first.
-   */
-  function createNode<T>(
-    request: EffectScope | null,
-    line: () => T,
-    equals: (prev: T, next: T) => boolean,
-    eager: boolean,
-  ): Computed<T> {
-    const outer = _currentScope()
-    setCurrentScope(request)
-    try {
-      const node = createComputed(line, equals, eager)
-      requestOf.set(node, request ?? noRequest)
-
-      return node
-    } finally {
-      setCurrentScope(outer)
-    }
-  }
 
   /** The value of a computed at `_dirty` 4 for the current request. `trial`: the evaluation that just found out. */
   function answer<T>(
@@ -187,16 +196,9 @@ export function _computedsPerRequest(host: RequestHost): RequestComputeds {
       return readDisposed(once, lineOf(fn, trial), true)
     }
     const node = createNode(request, lineOf(fn, trial), equals, eager)
+    requestOf.set(node, request ?? noRequest)
     answers.set(request ?? noRequest, node)
-    // A direct listener (a compiled text binding) sits on `read`, which links
-    // to no source, so the node outside every request tells it. Added once, as
-    // the node is created, and gone with the node.
-    if (request === null) {
-      node.direct(() => {
-        read._d1?.()
-        if (read._d !== null) for (const update of [...read._d]) update()
-      })
-    }
+    if (request === null) tellListeners(node, read)
 
     return node()
   }

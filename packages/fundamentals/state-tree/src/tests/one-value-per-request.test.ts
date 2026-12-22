@@ -7,6 +7,7 @@ import { model, setHookRegistryProvider } from '../model'
 const Cart = model({ state: { owner: '' } }).actions((self) => ({ claim: (user: string) => self.owner.set(user) }))
 const useCart = Cart.asHook('cart-per-request')
 const owner = computed(() => useCart().owner())
+
 const visit = (user: string): string => {
   useCart().claim(user)
   return owner()

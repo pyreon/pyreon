@@ -10,10 +10,12 @@ import { compilePlainModule, mountComponent } from './plain-harness'
  * reads the request follows the computed.
  */
 const User = createContext('nobody')
+
 const As = (p: { user: string; children?: VNodeChild }): VNodeChild => {
   provide(User, p.user)
   return p.children
 }
+
 const serverRender = (user: string, read: () => string): Promise<string> =>
   renderToString(
     h(
