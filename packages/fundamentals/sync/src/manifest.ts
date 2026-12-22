@@ -461,7 +461,6 @@ const relay = await createSyncServer({
       mistakes: [
         "Deploying with `authorize: 'everyone'` — every client that can reach the relay may join every room and read and change its document. Use it for local development or a relay that is meant to be public; otherwise pass a function that checks the token for the room. Leaving `authorize` out rejects with an error.",
         'Importing `@pyreon/sync/server` into client code — it pulls `ws` + `node:http`; it is the server-only subpath by design',
-        'Throwing in `authorize` to refuse somebody — a throw is an error and the client keeps trying (1013). Return `false` for a real "no" (4401, the client stops)',
         'Passing an async function as `allowedOrigins` — a promise is no answer and every origin is refused. Decide in `authorize`, which is awaited and gets `origin` too',
         'Documents larger than `maxPayload` (16 MiB) — a client that joins a room which lacks its document sends all of it in one frame, and a larger frame closes the connection with 1009, so raise the limit above your largest document (the client warns in development)',
         'Expecting the relay to persist data — it is ephemeral; durability lives on the clients (persistViaIndexedDB) or an external store',

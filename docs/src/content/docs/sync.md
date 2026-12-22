@@ -545,7 +545,7 @@ authorize: ({ room, token, req }) => {
 
 `AuthorizeContext` is `{ room: string; token: string | null; req: IncomingMessage }`. The hook may be async. The relay reads nothing from the client until it has answered.
 
-A hook that throws, rejects or takes longer than `authorizeTimeoutMs` has given no answer. The relay logs that and closes the connection with **1013**, and the client tries again with its usual backoff. So a database that is away for a moment does not sign everybody out: return `false` only for a real "no".
+A hook that throws, rejects or takes longer than `authorizeTimeoutMs` has given no answer. The relay logs that and closes the connection with **1013**, and the client tries again with its usual backoff. So a database that is away for a moment does not sign everybody out: return `false` only for a real "no". With `0` or `Infinity` the relay waits as long as it takes; a client that sent something before it left then stays connected until the hook answers.
 
 :::danger
 `authorize: 'everyone'` lets every client that can reach the relay join every room and read and change its document. Use it for local development, or for a relay that is meant to be public. Whole-document CRDTs make *partial* (per-field) access genuinely hard; use per-doc rooms or permission-scoped sub-docs.

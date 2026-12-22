@@ -116,6 +116,67 @@ describe('sync relay — limits', { timeout: TEST_TIMEOUT_MS }, () => {
     await waitFor('the socket to be dropped', () => gone)
   })
 
+  it('stops reading a refused client that goes on sending, which still gets the code', async () => {
+    let bytes = (): number => 0
+    const port = await start({
+      authorize: async ({ req }) => {
+        bytes = () => req.socket.bytesRead
+        await sleep(100)
+
+        return false
+      },
+    })
+    const timers = vi.spyOn(globalThis, 'setTimeout')
+    const socket = new WsClient(`ws://127.0.0.1:${port}/notes`)
+    let code: number | undefined
+    socket.on('close', (c) => {
+      code = c
+    })
+    socket.on('error', () => {})
+    await new Promise((resolve) => socket.once('open', resolve))
+    // One frame, so nothing but the bytes shows that it is on its way.
+    socket.send(new Uint8Array(40 * MIB))
+    await waitFor('the refusal', () => timers.mock.calls.some(([, ms]) => ms === 5000))
+    await waitFor('the client to send', () => bytes() > MIB)
+    await sleep(300)
+    expect(bytes()).toBeLessThan(3 * MIB)
+    ;(timers.mock.calls.find(([, ms]) => ms === 5000)![0] as () => void)()
+    await waitFor('the client to be closed', () => code !== undefined)
+    expect(code).toBe(4401)
+  })
+
+  it.each([0, Number.POSITIVE_INFINITY, 2 ** 31])('waits for `authorize` as long as it takes with authorizeTimeoutMs: %s', async (authorizeTimeoutMs) => {
+    const port = await start({ authorizeTimeoutMs, authorize: () => sleep(100).then(() => true) })
+    expect(await upgrade(port, '/notes')).toBe('joined')
+  })
+
+  it.each([
+    [Number.NaN, 'is NaN'],
+    [-1, 'is -1'],
+    ['5000', 'is a string'],
+  ])('does not start with authorizeTimeoutMs: %s', async (value, said) => {
+    await expect(start({ authorizeTimeoutMs: value as number })).rejects.toThrow(`[Pyreon] createSyncServer: \`authorizeTimeoutMs\` ${said}.`)
+  })
+
+  it('says nothing about a client that left before `authorize` took too long', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let asked = false
+    const port = await start({
+      authorizeTimeoutMs: 150,
+      authorize: () => {
+        asked = true
+
+        return new Promise(() => {})
+      },
+    })
+    const socket = new WsClient(`ws://127.0.0.1:${port}/notes`)
+    socket.on('error', () => {})
+    await waitFor('the question', () => asked)
+    socket.terminate()
+    await sleep(300)
+    expect(error).not.toHaveBeenCalled()
+  })
+
   it('close() does not wait for an `authorize` that has not answered', async () => {
     const port = await start({ authorizeTimeoutMs: 0, authorize: () => new Promise(() => {}) })
     const socket = new WsClient(`ws://127.0.0.1:${port}/notes`)

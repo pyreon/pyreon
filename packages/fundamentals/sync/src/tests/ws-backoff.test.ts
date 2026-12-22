@@ -43,16 +43,16 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-it('waits longer after each connection that opened and was closed before it synced', () => {
+it('waits longer after each connection that was closed before it synced, or for a frame that was too large', () => {
   const doc = createYjsDoc()
   const transport = connectViaWebSocket(doc, 'ws://relay/room', { WebSocketImpl: ManualWS as unknown as new (url: string) => WebSocket })
   /** End the current connection, and return how long the next one took to start. */
-  const delayAfter = (synced: boolean): number => {
+  const delayAfter = (synced: boolean, code = 1013): number => {
     const count = ManualWS.opened.length
     const socket = ManualWS.opened[count - 1]!
     socket.open()
     if (synced) socket.sync()
-    socket.end(1013)
+    socket.end(code)
     let ms = 0
     while (ManualWS.opened.length === count && ms < 60_000) {
       vi.advanceTimersByTime(100)
@@ -62,6 +62,8 @@ it('waits longer after each connection that opened and was closed before it sync
     return ms
   }
   expect([delayAfter(false), delayAfter(false), delayAfter(false), delayAfter(true), delayAfter(false)]).toEqual([200, 400, 800, 200, 400])
+  // 1009: the next connection sends the same frame, so a sync does not count.
+  expect([delayAfter(true), delayAfter(true, 1009), delayAfter(true, 1009), delayAfter(true)]).toEqual([200, 400, 800, 200])
   for (let i = 0; i < 8; i++) delayAfter(false)
   expect(delayAfter(false), 'the cap').toBe(10_000)
   transport.disconnect()
