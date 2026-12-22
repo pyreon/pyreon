@@ -1,6 +1,6 @@
 /**
  * `mode: 'auto'` reads a page together with every `_layout` above it, and the
- * build names prerendered pages that route middleware covers.
+ * build names written pages that middleware or a guard covers.
  */
 import {
   existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync,
@@ -17,8 +17,8 @@ import {
 } from '../fs-router'
 import { expandRoutesForLocales } from '../i18n-routing'
 import type { RouteRules } from '../route-modes'
-import { warnStaticMiddleware } from '../static-middleware-check'
-import type { RenderMode } from '../types'
+import { warnStaticGates } from '../static-gate-check'
+import type { RenderMode, ZeroConfig } from '../types'
 
 const PAGE = 'export default () => null\n'
 const LAYOUT = 'export const layout = () => null\n'
@@ -27,6 +27,7 @@ const GUARD = 'export const guard = () => true\n'
 const LOADER = 'export const loader = async () => ({})\n'
 const PATHS = "export const getStaticPaths = () => [{ params: { slug: 'a' } }]\n"
 
+/** The routes directory of the test's app: `<root>/src/routes`. */
 let dir: string
 
 /** Write route files into the test's routes directory. */
@@ -47,11 +48,12 @@ async function modes(appMode: RenderMode | 'auto' = 'auto', rules?: RouteRules):
 const pipeline = () => resolveAutoModeSync(dir, undefined, { existsSync, readdirSync, readFileSync, statSync }).mode
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'pyreon-layout-chain-'))
+  dir = join(mkdtempSync(join(tmpdir(), 'pyreon-layout-chain-')), 'src/routes')
+  mkdirSync(dir, { recursive: true })
 })
 
 afterEach(() => {
-  rmSync(dir, { recursive: true, force: true })
+  rmSync(join(dir, '../..'), { recursive: true, force: true })
   vi.restoreAllMocks()
 })
 
@@ -88,6 +90,18 @@ describe("mode: 'auto' infers from the page and every layout above it", () => {
     // The scan is memoized per routes directory.
     invalidateRouteScanCache()
     expect(await modes()).toEqual({ '/home': 'ssr', '/about': 'ssg' })
+  })
+
+  it('two layout files in one directory both count, as the server runs the middleware of both', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    for (const [first, second] of [
+      [MIDDLEWARE, ''],
+      ['', MIDDLEWARE],
+    ]) {
+      routes({ 'team/_layout.ts': LAYOUT + first, 'team/_layout.tsx': LAYOUT + second, 'team/index.tsx': PAGE })
+      invalidateRouteScanCache()
+      expect(await modes()).toEqual({ '/team': 'ssr' })
+    }
   })
 
   it('getStaticPaths keeps a page static next to a loader, not behind middleware or a guard', async () => {
@@ -162,57 +176,130 @@ describe("mode: 'auto' infers from the page and every layout above it", () => {
   })
 })
 
-describe('build warning: prerendered pages that route middleware covers', () => {
-  const warningFor = async (appMode: RenderMode | 'auto', rules?: RouteRules): Promise<string> => {
+describe('build warning: written pages that middleware or a guard covers', () => {
+  /** The warning for a build that wrote these paths. */
+  const warningFor = async (rendered: string[], config: ZeroConfig = { mode: 'ssr' }, shells: string[] = []): Promise<string> => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    await warnStaticMiddleware(dir, appMode, rules)
-    expect(warn.mock.calls.length).toBeLessThanOrEqual(1)
+    await warnStaticGates(join(dir, '../..'), config, { rendered, shells })
+    const calls = warn.mock.calls.map(String)
+    warn.mockRestore()
+    expect(calls.length).toBeLessThanOrEqual(1)
 
-    return warn.mock.calls.join('\n')
+    return calls.join('\n')
   }
+  const lines = (text: string) => text.split('\n').filter((line) => /^ {4}• (?:\/|every)/.test(line)).map((line) => line.slice(6))
 
-  it.each(['auto', 'ssr', 'isr'] as const)("mode '%s': names each page and the files with the middleware", async (appMode) => {
+  it('names each written page with the files, whatever made it static, and no page that was not written', async () => {
     routes({
       'index.tsx': PAGE,
       'team/_layout.tsx': LAYOUT + MIDDLEWARE,
-      'team/handbook.tsx': PAGE + "export const renderMode = 'ssg'\n",
+      'team/handbook.tsx': `${PAGE}const mode = 'ssg'\nexport const renderMode = mode\n`,
       'team/live.tsx': PAGE,
-      'own.tsx': PAGE + MIDDLEWARE + "export const renderMode = 'ssg'\n",
-      'ruled/_layout.tsx': LAYOUT + MIDDLEWARE,
-      'ruled/page.tsx': PAGE + MIDDLEWARE,
+      'own/_layout.tsx': LAYOUT + MIDDLEWARE + GUARD,
+      'own/[id].tsx': PAGE + MIDDLEWARE,
+      'staff/_layout.tsx': LAYOUT + GUARD,
+      'staff/index.tsx': PAGE,
     })
-    const text = await warningFor(appMode, { '/ruled/**': { renderMode: 'ssg' } })
+    const text = await warningFor(['/', '/team/handbook', '/own/a', '/own/b', '/staff'])
 
-    expect(text).toContain('/team/handbook (team/handbook.tsx), middleware in team/_layout.tsx')
-    expect(text).toContain('/own (own.tsx), middleware in own.tsx')
-    expect(text).toContain('/ruled/page (ruled/page.tsx), middleware in ruled/page.tsx, ruled/_layout.tsx')
-    expect(text).not.toContain('/team/live')
+    expect(lines(text)).toEqual([
+      '/team/handbook (team/handbook.tsx): middleware in team/_layout.tsx',
+      '/own/a, /own/b (own/[id].tsx): middleware in own/[id].tsx, own/_layout.tsx; guard in own/_layout.tsx',
+      '/staff (staff/index.tsx): guard in staff/_layout.tsx',
+    ])
+    expect(text).toContain('Middleware does not run for a prerendered page')
+    expect(text).toContain('A guard ran once, during the build')
     expect(text).toContain("export const renderMode = 'ssr'")
   })
 
-  it("mode 'ssg': a static app has no server, so the fix is the app mode", async () => {
-    routes({ '_layout.tsx': LAYOUT + MIDDLEWARE, 'index.tsx': PAGE })
-    const text = await warningFor('ssg')
+  it('a guard alone: the ISR cache is no way out', async () => {
+    routes({ 'staff.tsx': PAGE + GUARD })
+    const text = await warningFor(['/staff'])
 
-    expect(text).toContain('/ (index.tsx), middleware in _layout.tsx')
+    expect(lines(text)).toEqual(['/staff (staff.tsx): guard in staff.tsx'])
+    expect(text).not.toContain("'isr'")
+    expect(text).not.toContain('Middleware does not run')
+  })
+
+  it('every locale of a page', async () => {
+    routes({ '_layout.tsx': LAYOUT, 'open.tsx': PAGE, 'team/_layout.tsx': LAYOUT + MIDDLEWARE, 'team/index.tsx': PAGE })
+    for (const strategy of ['prefix', 'prefix-except-default'] as const) {
+      const text = await warningFor(['/open', '/de/open', '/en/team', '/team', '/de/team/'], {
+        mode: 'ssr',
+        i18n: { locales: ['en', 'de'], defaultLocale: 'en', strategy },
+      })
+      const english = strategy === 'prefix' ? '/en/team' : '/team'
+      expect(lines(text)).toEqual([`${english}, /de/team/ (team/index.tsx): middleware in team/_layout.tsx`])
+    }
+  })
+
+  it("mode 'ssg': a static app has no server, so the fix is the app mode; a shell's guard runs in the browser", async () => {
+    routes({ '_layout.tsx': LAYOUT + MIDDLEWARE + GUARD, 'index.tsx': PAGE, 'app.tsx': PAGE })
+    const text = await warningFor(['/'], { mode: 'ssg' }, ['/app'])
+
+    expect(lines(text)).toEqual([
+      '/ (index.tsx): middleware in _layout.tsx; guard in _layout.tsx',
+      '/app (app.tsx): middleware in _layout.tsx',
+    ])
     expect(text).toContain("zero({ mode: 'ssr' })")
     // Declaring 'ssr' on a route of a static app is a build error.
     expect(text).not.toContain('export const renderMode')
   })
 
-  it('is silent when no prerendered page has middleware', async () => {
-    routes({
-      'index.tsx': PAGE + "export const renderMode = 'ssg'\n",
-      'team/_layout.tsx': LAYOUT + MIDDLEWARE,
-      'team/index.tsx': PAGE,
-      'team/cached.tsx': PAGE + "export const renderMode = 'isr'\n",
-      'team/shell.tsx': PAGE + "export const renderMode = 'spa'\n",
-      'staff/_layout.tsx': LAYOUT + GUARD,
-      'staff/index.tsx': PAGE + "export const renderMode = 'ssg'\n",
-    })
+  it('app-wide middleware of the server entry covers every written page', async () => {
+    const entry = (middleware: string) => `const routes = []\nexport default createServer({ routes, ${middleware} })\n`
+    routes({ 'index.tsx': PAGE, '../entry-server.ts': entry('middleware: [securityHeaders(), gate]') })
+    const paths = ['/', ...Array.from({ length: 11 }, (_, index) => `/p${index}`)]
+    expect(lines(await warningFor(paths))).toEqual([
+      'every prerendered page (/, /p0, /p1, /p2, /p3, /p4, /p5, /p6, /p7, /p8 and 2 more): middleware in src/entry-server.ts',
+    ])
 
-    expect(await warningFor('auto')).toBe('')
+    for (const middleware of ['', 'middleware: [securityHeaders(), varyEncoding(), loggerMiddleware()]', '/* middleware: [gate] */']) {
+      routes({ '../entry-server.ts': entry(middleware) })
+      expect(await warningFor(paths), middleware).toBe('')
+    }
+  })
+
+  it('is silent without a gate, without a written page, and without a routes directory', async () => {
+    routes({ 'index.tsx': PAGE, 'team/_layout.tsx': LAYOUT + MIDDLEWARE, 'team/index.tsx': PAGE })
+    expect(await warningFor(['/'])).toBe('')
+    expect(await warningFor([])).toBe('')
     rmSync(dir, { recursive: true })
-    expect(await warningFor('auto')).toBe('')
+    expect(await warningFor(['/'])).toBe('')
+  })
+})
+
+describe('`export *` in a route file', () => {
+  const warningsOf = async (files: Record<string, string>): Promise<string[]> => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    routes(files)
+    await scanRouteFilesWithExports(dir, 'ssr')
+
+    return warn.mock.calls.map(String)
+  }
+
+  it('hides route exports: the warning has the line to write', async () => {
+    const warnings = await warningsOf({
+      '../auth.ts': `${MIDDLEWARE}export const helper = 1\nexport * from './more.js'\n`,
+      '../more.ts': `${GUARD}export * from './auth'\n`,
+      'team/_layout.tsx': `${LAYOUT}export * from '../../auth'\n`,
+    })
+    expect(warnings).toEqual([expect.stringContaining('Route file "team/_layout.tsx"')])
+    expect(warnings[0]).toContain("export { middleware, guard } from '../../auth'")
+  })
+
+  it('names a module only Vite can find with what it may hide', async () => {
+    const warnings = await warningsOf({ 'index.tsx': `${PAGE}export * from '~/auth'\n` })
+    expect(warnings).toEqual([expect.stringContaining("export { middleware } from '~/auth'")])
+  })
+
+  it('is fine for a module without route exports, or when the file names them itself', async () => {
+    const warnings = await warningsOf({
+      '../auth.ts': MIDDLEWARE,
+      '../types.ts': 'export const size = 1\n',
+      'index.tsx': `${PAGE}export * from '../types'\nexport type * from '../auth'\n`,
+      'team.tsx': `${PAGE}export * from '../auth'\nexport { middleware } from '../auth'\n`,
+    })
+    expect(warnings).toEqual([])
   })
 })

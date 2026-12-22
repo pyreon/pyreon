@@ -8,7 +8,7 @@ import {
 } from '@pyreon/compiler/fs-route-convention'
 import { readFileSync } from 'node:fs'
 import { parseSync } from 'oxc-parser'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { FileRoute, RenderMode, RouteFileExports } from './types'
 import { jsStringLiteral } from './codegen-literal'
 import { ROUTE_GATE_TAG, routeGateId } from './route-gate'
@@ -101,6 +101,18 @@ const ROUTE_EXPORT_NAMES = [
 
 type RouteExportName = (typeof ROUTE_EXPORT_NAMES)[number]
 
+type StaticExports = ReturnType<typeof parseSync>['module']['staticExports']
+
+/** The specifiers of `export * from '…'` (not of `export type *` and `export * as name`). */
+function starExportFields(staticExports: StaticExports): Pick<RouteFileExports, 'starExports'> {
+  const starExports = staticExports
+    .flatMap((stmt) => stmt.entries)
+    .filter((entry) => !entry.isType && entry.importName.kind === 'AllButDefault')
+    .flatMap((entry) => entry.moduleRequest?.value ?? [])
+
+  return starExports.length > 0 ? { starExports } : {}
+}
+
 /**
  * Detect which optional metadata exports a route file source declares.
  *
@@ -119,6 +131,9 @@ type RouteExportName = (typeof ROUTE_EXPORT_NAMES)[number]
  *   • `export class NAME`
  *   • `export { NAME }`, `export { local as NAME }`, `export { NAME } from '…'`
  *   • `export * as NAME from '…'`
+ * `export * from '…'` names nothing: its specifier is recorded for
+ * `warnStarExports`.
+ *
  * Type-only exports (`export type`, `export { type X }`, `export declare`)
  * are ignored — they have no runtime value.
  *
@@ -132,7 +147,7 @@ export function detectRouteExports(source: string, filename = 'route.tsx'): Rout
   const declaringStatement = new Map<RouteExportName, string>()
   const lang = routeLang(filename)
 
-  let staticExports: ReturnType<typeof parseSync>['module']['staticExports']
+  let staticExports: StaticExports
   try {
     // Read the parser's ESM MODULE RECORD rather than the AST: the record
     // is a flat list of export entries (type-only ones flagged `isType`),
@@ -198,6 +213,7 @@ export function detectRouteExports(source: string, filename = 'route.tsx'): Rout
   return {
     hasDefault,
     hasLayoutExport,
+    ...starExportFields(staticExports),
     ...(loaderIsLiteral ? { loaderIsLiteral: true } : {}),
     ...(gcTimeLiteral !== undefined ? { gcTimeLiteral } : {}),
     hasLoader: found.has('loader'),
@@ -1555,18 +1571,19 @@ export function inferRouteMode(
 /**
  * The `_layout` routes above a route, nearest first. Scope is the DIRECTORY,
  * as in the route tree and `generateMiddlewareModule`: a route group's layout
- * (`(app)/_layout.tsx`) covers its own directory only.
+ * (`(app)/_layout.tsx`) covers its own directory only. Two layout files in one
+ * directory (`_layout.ts` and `_layout.tsx`) both count, because the server
+ * runs the middleware of both; the one the route tree renders comes first.
  */
 export function createLayoutChain(routes: readonly FileRoute[]): (route: FileRoute) => FileRoute[] {
-  const layouts = new Map<string, FileRoute>()
-  for (const r of routes) if (r.isLayout) layouts.set(r.dirPath, r)
+  const layouts = new Map<string, FileRoute[]>()
+  for (const r of routes) if (r.isLayout) layouts.set(r.dirPath, [r, ...(layouts.get(r.dirPath) ?? [])])
 
   return ({ dirPath }) => {
     const chain: FileRoute[] = []
     let dir = dirPath
     for (;;) {
-      const layout = layouts.get(dir)
-      if (layout) chain.push(layout)
+      chain.push(...(layouts.get(dir) ?? []))
       if (dir === '') return chain
       dir = dir.slice(0, Math.max(dir.lastIndexOf('/'), 0))
     }
@@ -1968,6 +1985,7 @@ async function scanRouteFilesWithExportsUncached(
       try {
         const source = await readFile(join(routesDir, filePath), 'utf-8')
         const detected = detectRouteExports(source, filePath)
+        await warnStarExports(routesDir, filePath, detected)
         // Phase 5 — `.server.ts` sibling = server loader module. Detected
         // here (the scan already touches the fs) so the generator can emit
         // the dual shape: `serverLoader: mod.serverLoader` in the SSR
@@ -2003,6 +2021,86 @@ async function scanRouteFilesWithExportsUncached(
   )
 
   return parseFileRoutes(files, defaultMode, exportsMap)
+}
+
+/** The warning last printed for a file, so a rescan in dev stays quiet until it changes. */
+const _starExportWarnings = new Map<string, string>()
+
+/** The route exports a file declares by name. */
+const declaredRouteExports = (exp: RouteFileExports): RouteExportName[] =>
+  ROUTE_EXPORT_NAMES.filter((name) => exp[`has${name.charAt(0).toUpperCase()}${name.slice(1)}` as keyof RouteFileExports] === true)
+
+/** The files a relative specifier can mean, in the order Vite tries them (`./auth.js` can be `auth.ts`). */
+function starTargets(fromFile: string, specifier: string): string[] {
+  const target = join(dirname(fromFile), specifier)
+  const extensions = ['.ts', '.tsx', '.js', '.jsx']
+  const stem = target.replace(/\.jsx?$/, '')
+
+  return [target, ...extensions.map((ext) => stem + ext), ...extensions.map((ext) => join(target, `index${ext}`))]
+}
+
+/** The first of these files that can be read. */
+async function readFirst(files: readonly string[]): Promise<{ file: string; source: string } | undefined> {
+  const { readFile } = await import('node:fs/promises')
+  for (const file of files) {
+    const source = await readFile(file, 'utf-8').catch(() => undefined)
+    if (source !== undefined) return { file, source }
+  }
+
+  return undefined
+}
+
+/** The route exports of the module behind `export * from '…'`; `undefined` when this scan cannot tell. */
+async function routeExportsBehind(
+  fromFile: string,
+  specifier: string,
+  seen: Set<string> = new Set(),
+): Promise<RouteExportName[] | undefined> {
+  if (!/^\.{1,2}(?:\/|$)/.test(specifier)) return undefined
+  const target = await readFirst(starTargets(fromFile, specifier))
+  if (!target) return undefined
+  if (seen.has(target.file)) return []
+  seen.add(target.file)
+  const exp = detectRouteExports(target.source, target.file)
+  const nested = await Promise.all((exp.starExports ?? []).map((next) => routeExportsBehind(target.file, next, seen)))
+  const names = [...new Set([...declaredRouteExports(exp), ...nested.flatMap((behind) => behind ?? [])])]
+
+  return names.length > 0 || !nested.includes(undefined) ? names : undefined
+}
+
+/** What to say about one `export * from '…'` of a route file; `undefined` when it hides nothing. */
+async function describeStarExport(file: string, specifier: string, own: RouteFileExports): Promise<string | undefined> {
+  const behind = await routeExportsBehind(file, specifier)
+  if (behind === undefined) {
+    return `a middleware, guard, loader or other route export of '${specifier}' has no effect. Name each one: export { middleware } from '${specifier}'`
+  }
+  const declared = declaredRouteExports(own)
+  const names = behind.filter((name) => !declared.includes(name))
+  if (names.length === 0) return undefined
+  const [verb, them] = names.length === 1 ? ['has', 'it'] : ['have', 'them']
+
+  return `${names.map((name) => `\`${name}\``).join(', ')} from '${specifier}' ${verb} no effect. Name ${them}: export { ${names.join(', ')} } from '${specifier}'`
+}
+
+/**
+ * Warn about route exports a file has only through `export * from '…'`: the
+ * scan reads names, so such a `middleware` or `guard` has no effect in any
+ * mode. A module without route exports is fine; one this scan cannot find (an
+ * alias, a package) is named with the exports it may have.
+ */
+async function warnStarExports(routesDir: string, filePath: string, own: RouteFileExports): Promise<void> {
+  const file = join(routesDir, filePath)
+  const found = await Promise.all((own.starExports ?? []).map((specifier) => describeStarExport(file, specifier, own)))
+  const lines = found.filter((line) => line !== undefined).map((line) => `\n    • ${line}`)
+  if (lines.length === 0) {
+    _starExportWarnings.delete(file)
+    return
+  }
+  const text = `[Pyreon] Route file "${filePath}": zero reads route exports by name and does not follow \`export *\`, so:${lines.join('')}`
+  if (_starExportWarnings.get(file) === text) return
+  _starExportWarnings.set(file, text)
+  // oxlint-disable-next-line no-console
+  console.warn(text)
 }
 
 /**
@@ -2269,7 +2367,7 @@ export function readLiteralExports(
 ): Map<string, { literal: string | undefined }> {
   const lang = routeLang(filename)
   const out = new Map<string, { literal: string | undefined }>()
-  let staticExports: ReturnType<typeof parseSync>['module']['staticExports']
+  let staticExports: StaticExports
   try {
     staticExports = parseSync(filename, source, { sourceType: 'module', lang }).module.staticExports
   } catch {

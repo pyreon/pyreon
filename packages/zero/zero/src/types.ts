@@ -884,6 +884,8 @@ export interface RouteFileExports {
   hasDefault?: boolean
   /** Has a named `layout` export (the `_layout` convention). */
   hasLayoutExport?: boolean
+  /** The specifiers of `export * from '…'`: the scan does not see what they export. */
+  starExports?: string[]
   /** `export const loader = <literal>` — not callable. */
   loaderIsLiteral?: boolean
   /** Pure-literal `gcTime` initializer, inlined so it needs no static import. */

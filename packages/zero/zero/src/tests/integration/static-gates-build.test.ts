@@ -1,0 +1,164 @@
+/**
+ * Real builds: the warning about middleware and guards names the pages the
+ * prerender wrote, and only those. The texts and the grouping are covered in
+ * `../auto-mode-layout-chain.test.ts`.
+ */
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { build } from 'vite'
+import { afterAll, afterEach, expect, it, vi } from 'vitest'
+import { zeroPlugin, type ZeroUserConfig } from '../../vite-plugin'
+import { testCacheDir } from '../vite-test-cache'
+
+const BUILD_MS = 180_000
+
+const page = (text: string) => `import { h } from '@pyreon/core'\nexport default () => h('h1', null, '${text}')\n`
+
+const LAYOUT = `import { h } from '@pyreon/core'
+import { RouterView } from '@pyreon/router'
+export function layout() { return h('section', null, h(RouterView, null)) }
+`
+
+const MIDDLEWARE = "export const middleware = () => new Response('no', { status: 401 })\n"
+const STATIC = "export const renderMode = 'ssg'\n"
+const LOADER = 'export const loader = async () => 1\n'
+
+const made: string[] = []
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+afterAll(() => {
+  for (const dir of made) rmSync(dir, { recursive: true, force: true })
+})
+
+/** Build an app with these files in `src/`. */
+async function buildApp(config: ZeroUserConfig, files: Record<string, string>) {
+  const root = resolve(import.meta.dirname, `.tmp-fixture-static-gates-${made.length}`)
+  made.push(root)
+  mkdirSync(root, { recursive: true })
+  cpSync(resolve(import.meta.dirname, 'fixture-auto-mode/index.html'), join(root, 'index.html'))
+  for (const [name, source] of Object.entries({ 'entry-client.ts': 'export {}\n', ...files })) {
+    const file = join(root, 'src', name)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, source)
+  }
+  vi.spyOn(console, 'log').mockImplementation(() => {})
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  // `mode: 'auto'` reads `<cwd>/src/routes` while the plugin array is built.
+  const cwd = vi.spyOn(process, 'cwd').mockReturnValue(root)
+  let plugins: ReturnType<typeof zeroPlugin>
+  try {
+    plugins = zeroPlugin(config)
+  } finally {
+    cwd.mockRestore()
+  }
+  await build({
+    cacheDir: testCacheDir(),
+    root,
+    configFile: false,
+    logLevel: 'error',
+    plugins,
+    resolve: { conditions: ['bun'] },
+    build: { outDir: 'dist', emptyOutDir: true },
+  })
+  const warnings = warn.mock.calls.map(String)
+
+  return {
+    /** The prerendered page, or `undefined`. */
+    html: (path: string) =>
+      [join(root, 'dist/client'), join(root, 'dist')]
+        .map((dir) => join(dir, path.slice(1), 'index.html'))
+        .filter((file) => existsSync(file))
+        .map((file) => readFileSync(file, 'utf-8'))[0],
+    warnings,
+    /** The lines of the warning that name pages. */
+    gates: warnings
+      .filter((text) => text.includes('Code that decides per request'))
+      .flatMap((text) => text.split('\n').filter((line) => /^ {4}• (?:\/|every)/.test(line)))
+      .map((line) => line.slice(6)),
+  }
+}
+
+it("mode 'auto': written pages under middleware or a guard, however they became static", async () => {
+  const app = await buildApp(
+    { mode: 'auto' },
+    {
+      'auth.ts': MIDDLEWARE,
+      'routes/index.tsx': page('HOME'),
+      'routes/live.tsx': page('LIVE') + LOADER,
+      // Static through a value only the build knows.
+      'routes/team/_layout.tsx': LAYOUT + MIDDLEWARE,
+      'routes/team/index.tsx': `${page('TEAM')}const mode = 'ssg'\nexport const renderMode = mode\n`,
+      // Declared static, but no page is written without getStaticPaths.
+      'routes/team/[id].tsx': page('MEMBER') + STATIC,
+      // The three answers of a guard.
+      'routes/away/_layout.tsx': `${LAYOUT}export const guard = () => '/'\n`,
+      'routes/away/index.tsx': page('AWAY') + STATIC,
+      'routes/closed/_layout.tsx': `${LAYOUT}export const guard = () => false\n`,
+      'routes/closed/index.tsx': page('CLOSED') + STATIC,
+      'routes/open.tsx': `${page('OPEN')}${STATIC}export const guard = () => true\n`,
+      // Nothing declared: middleware in either layout file makes the page 'ssr'.
+      'routes/both/_layout.ts': LAYOUT + MIDDLEWARE,
+      'routes/both/_layout.tsx': LAYOUT,
+      'routes/both/index.tsx': page('BOTH'),
+      // The scan does not see this middleware, and says so.
+      'routes/star/_layout.tsx': `${LAYOUT}export * from '../../auth'\n`,
+      'routes/star/index.tsx': page('STAR'),
+    },
+  )
+
+  expect(app.html('/team')).toContain('TEAM')
+  expect(app.html('/open')).toContain('OPEN')
+  expect(app.html('/away')).toBeUndefined()
+  expect(app.html('/closed')).not.toContain('CLOSED')
+  expect(app.html('/both')).toBeUndefined()
+  expect([...app.gates].sort()).toEqual([
+    '/away (away/index.tsx): guard in away/_layout.tsx',
+    '/closed (closed/index.tsx): guard in closed/_layout.tsx',
+    '/open (open.tsx): guard in open.tsx',
+    '/team (team/index.tsx): middleware in team/_layout.tsx',
+  ])
+  expect(app.warnings.filter((text) => text.includes("export { middleware } from '../../auth'"))).toHaveLength(1)
+}, BUILD_MS)
+
+it('app-wide middleware of the server entry: every written page, in every locale', async () => {
+  const app = await buildApp(
+    { mode: 'auto', i18n: { locales: ['en', 'de'], defaultLocale: 'en' } },
+    {
+      'entry-server.ts': `import { createServer } from '@pyreon/zero/server'
+import { routeMiddleware } from 'virtual:zero/route-middleware'
+import { routes } from 'virtual:zero/routes'
+const gate = () => new Response('no', { status: 401 })
+export default createServer({ routes, routeMiddleware, middleware: [gate] })
+`,
+      'routes/index.tsx': page('HOME'),
+      'routes/live.tsx': page('LIVE') + LOADER,
+      'routes/team/_layout.tsx': LAYOUT + MIDDLEWARE,
+      'routes/team/index.tsx': page('TEAM') + STATIC,
+    },
+  )
+
+  expect(app.html('/de/team')).toContain('TEAM')
+  expect(app.html('/live')).toBeUndefined()
+  expect(app.gates).toHaveLength(2)
+  const [team, every] = app.gates.map((line) => line.split(/[ ,():]+/))
+  expect(team?.slice(0, 2).sort()).toEqual(['/de/team', '/team'])
+  expect(every?.filter((word) => word.startsWith('/')).sort()).toEqual(['/', '/de', '/de/team', '/team'])
+}, BUILD_MS)
+
+it("mode 'ssg' with ssg.paths: only the listed pages", async () => {
+  const app = await buildApp(
+    { mode: 'ssg', ssg: { paths: ['/', '/team'] } },
+    {
+      'routes/index.tsx': page('HOME'),
+      'routes/team/_layout.tsx': LAYOUT + MIDDLEWARE,
+      'routes/team/index.tsx': page('TEAM'),
+      'routes/team/other.tsx': page('OTHER'),
+    },
+  )
+
+  expect(app.html('/team')).toContain('TEAM')
+  expect(app.gates).toEqual(['/team (team/index.tsx): middleware in team/_layout.tsx'])
+}, BUILD_MS)
