@@ -77,12 +77,14 @@ import {
 } from './build-flags'
 import { adoptRouteBase } from './adopt-route-base'
 import { resolveConfig } from './config'
-import { checkEntry, findServerEntry, warnWithoutCreateServer } from './entry-source'
+import { consoleWarn } from './config-code'
+import { checkEntry, findServerEntry, reportBundle } from './entry-source'
 import { collectFileRouteModes } from './fs-router'
 import { formatRouteModeTable } from './route-modes'
 import { writeServiceWorker } from './pwa'
 import { buildSsrBundle, materializeEntry, renderSsrEntrySource, syntheticEntryPath } from './ssr-build-shared'
 import { computeClientStartPreload, type ViteManifest } from './ssg-modulepreload'
+import { listMiddleware } from './server-config'
 import type { ZeroConfig } from './types'
 import { isHeaderOnlyMiddleware, sharedCacheMiddlewareWarning } from './shared-cache-gate'
 
@@ -309,14 +311,14 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
       const ssrOutDir = join(distDir, SSR_OUT_SUBDIR)
       const serverEntry = join(ssrOutDir, SSR_OUTPUT_FILENAME)
 
-      // User-authored `src/entry-server.ts` (or `.tsx`, `.js`; the same lookup
-      // as `zero dev`). When the user ships their own SSR entry (with custom middleware,
+      // User-authored `src/entry-server.ts` (or a `.tsx`, `.js` with a default
+      // export; the same lookup as `zero dev`). When the user ships their own SSR entry (with custom middleware,
       // `ssr.mode: 'stream'` overrides, action `corsOrigins` config),
       // the plugin uses THAT file as the build entry. The synthetic
       // version only fires when no user file exists — keeping the
       // zero-config path frictionless without overwriting consumer
       // intent.
-      const userEntry = findServerEntry(root)
+      const userEntry = findServerEntry(root, consoleWarn)
       const entryPath = userEntry ? join(root, userEntry) : syntheticEntryPath(cacheDir, SSR_ENTRY_FILENAME)
 
       const tableMode = config._autoMode ? ('auto' as const) : mode
@@ -325,7 +327,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
       // Functions in `zero({ … })` (`middleware`, a cacheKey function, …) do
       // not reach this bundle: stop when the entry lacks a rule, and let the
       // server compare again when it starts (`config-code.ts`).
-      const code = checkEntry(userConfig, root, userEntry, mode === 'isr' || modeEntries.some((entry) => entry.mode === 'isr'))
+      const check = checkEntry(userConfig, root, userEntry, mode === 'isr' || modeEntries.some((entry) => entry.mode === 'isr'))
 
       // Materialize the synthetic entry only when the user hasn't
       // authored one. The synthetic delegates to `createServer({
@@ -368,7 +370,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
         ...(clientPreload && (clientPreload.app.length > 0 || clientPreload.islands.length > 0)
           ? { __ZERO_CLIENT_PRELOAD__: JSON.stringify(clientPreload) }
           : {}),
-        ...(code ? { __ZERO_CONFIG_CODE__: JSON.stringify(code) } : {}),
+        ...(check ? { __ZERO_CONFIG_CODE__: JSON.stringify(check.code) } : {}),
       }
 
       try {
@@ -443,7 +445,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
         return
       }
 
-      if (code && userEntry) await warnWithoutCreateServer(code, ssrOutDir)
+      if (check && userEntry) await reportBundle(check, ssrOutDir, logInfo)
 
       // Production SSR template: copy the built client index.html (which
       // carries the hashed `<script>` + CSS `<link>` + injection
@@ -563,7 +565,7 @@ export function sharedCacheMiddlewareRisk(config: ZeroConfig, entrySource: strin
   const code = entrySource === undefined ? undefined : stripComments(entrySource)
   const sharing = config.isr?.sharedCache !== undefined || (code !== undefined && /\bsharedCache\b/.test(code))
   if (!sharing) return false
-  if (config.middleware?.some((mw) => !isHeaderOnlyMiddleware(mw))) return true
+  if (listMiddleware(config.middleware).some((mw) => !isHeaderOnlyMiddleware(mw))) return true
 
   return code !== undefined && listsOther(code, /^(?:securityHeaders|varyEncoding)\(\s*\)$/)
 }

@@ -27,7 +27,8 @@ export default createServer({
 - A `middleware` list of only `loggerMiddleware()`, `corsMiddleware()`, `compressionMiddleware()` or `varyEncoding()` gives a warning instead, because the app is no less protected without them.
 - An entry with its own `createServer({ middleware })` gives a warning: check that your function is in it, then remove it from `zero({ … })`. `securityHeaders()` in the entry does not count for a function of your own.
 - `middleware` with `mode: 'ssg'` or `'spa'` gives a build warning, because static files are served without it.
+- `zero dev` prints the same when it starts, as a warning.
 
-The server entry can be `src/entry-server.ts`, `.tsx` or `.js`, in `zero dev` and in the build alike. An app with two of them does not build, and the error names both.
+The server entry can be `src/entry-server.ts`, `.tsx` or `.js`, in `zero dev` and in the build alike. The build ignored a `.tsx` or `.js` entry until now. It uses one that has a default export; for a file without one it warns and generates the entry. `.ts` comes before the others, with a warning that becomes an error in 0.60, and an app with both `.tsx` and `.js` does not build.
 
 `zero dev` now also runs the middleware an entry passes as `createServer({ config: { middleware } })`, as production does.

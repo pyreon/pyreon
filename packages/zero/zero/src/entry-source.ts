@@ -13,31 +13,61 @@ import { parseSync } from 'oxc-parser'
 import {
   type ConfigCode,
   configCode,
+  consoleWarn,
   CREATE_SERVER_ONLY,
+  DEFAULT_ENTRY,
   type EntryCode,
   GENERATED_ENTRY,
   judgeConfigCode,
   type MiddlewareKind,
   reportConfigCode,
   strongest,
+  type Warn,
   warnMiddlewareElsewhere,
 } from './config-code'
+import { collectFileRouteModes } from './fs-router'
 import type { ZeroConfig } from './types'
 
-const ENTRY_NAMES = ['entry-server.ts', 'entry-server.tsx', 'entry-server.js']
+/** Whether `file` exports a server. One that does not parse counts when it mentions a default, so the build shows the syntax error. */
+function exportsServer(root: string, file: string): boolean {
+  const source = readFileSync(join(root, file), 'utf-8')
+  const { errors, module } = parseSync(file, source, { sourceType: 'module' })
+  if (errors.length > 0) return /\bdefault\b/.test(source)
+
+  return module.staticExports.some(({ entries }) => entries.some(({ exportName }) => exportName.kind === 'Default' || exportName.name === 'default'))
+}
 
 /**
  * The app's own server entry, relative to `root`, for `zero dev` and the build
- * alike. `undefined`: zero generates it. Two of them are an error, because only
- * one can be the server.
+ * alike. `undefined`: zero generates it. `src/entry-server.ts` comes first. A
+ * `.tsx` or `.js` file is an entry when it has a default export: a file that
+ * exports only `render()` belongs to another setup. Two of those are an error,
+ * because only one can be the server. `warn` hears about a file that is not used.
  */
-export function findServerEntry(root: string): string | undefined {
-  const found = ENTRY_NAMES.map((name) => `src/${name}`).filter((file) => existsSync(join(root, file)))
-  if (found.length > 1) {
-    throw new Error(`[Pyreon] This app has ${found.length} server entries: ${found.join(' and ')}. Only one can be the server: keep one and remove the other.`)
+export function findServerEntry(root: string, warn?: Warn): string | undefined {
+  const others = ['src/entry-server.tsx', 'src/entry-server.js'].filter((file) => existsSync(join(root, file)))
+  const servers = others.filter((file) => exportsServer(root, file))
+  if (existsSync(join(root, DEFAULT_ENTRY))) {
+    if (servers.length > 0) {
+      warn?.(
+        `[Pyreon] This app has ${servers.length + 1} server entries. zero uses ${DEFAULT_ENTRY} and not ${servers.join(' and ')}: ` +
+          'keep one and remove the other. This will be an error in 0.60.',
+      )
+    }
+
+    return DEFAULT_ENTRY
+  }
+  if (servers.length > 1) {
+    throw new Error(`[Pyreon] This app has 2 server entries: ${servers.join(' and ')}. Only one can be the server: keep one and remove the other.`)
+  }
+  if (servers.length === 0 && others.length > 0) {
+    warn?.(
+      `[Pyreon] ${others.join(' and ')} has no default export, so it is not the server and zero generates one. ` +
+        'For a server of your own, use `export default createServer({ … })`. Otherwise give the file another name.',
+    )
   }
 
-  return found[0]
+  return servers[0]
 }
 
 interface AstNode {
@@ -45,40 +75,51 @@ interface AstNode {
   [key: string]: unknown
 }
 
-/** zero's own factories, as their brands say it (`shared-cache-gate.ts`). A name counts only when it is imported from zero. */
-const KIND_OF_FACTORY: Record<string, 'harmless' | 'headers'> = {
-  securityHeaders: 'headers',
-  varyEncoding: 'harmless',
-  loggerMiddleware: 'harmless',
-  corsMiddleware: 'harmless',
-  compressionMiddleware: 'harmless',
-}
+/** zero's own factories, as their brands say it (`shared-cache-gate.ts`). */
+const KIND_OF_FACTORY: ReadonlyMap<string, 'harmless' | 'headers'> = new Map([
+  ['securityHeaders', 'headers'],
+  ['varyEncoding', 'harmless'],
+  ['loggerMiddleware', 'harmless'],
+  ['corsMiddleware', 'harmless'],
+  ['compressionMiddleware', 'harmless'],
+])
 
-/** The kinds of the zero factories the module imports, by local name. */
-function importedKinds(body: readonly AstNode[]): Map<string, 'harmless' | 'headers'> {
-  const kinds = new Map<string, 'harmless' | 'headers'>()
+/** The names a module imports from zero, by local name. Another function of the same name says nothing. */
+type ZeroImports = ReadonlyMap<string, string>
+
+function importsFromZero(body: readonly AstNode[]): ZeroImports {
+  const names = new Map<string, string>()
   for (const node of body) {
     if (node.type !== 'ImportDeclaration' || !/^@pyreon\/zero(?:\/|$)/.test((node.source as { value: string }).value)) continue
     for (const { imported, local } of node.specifiers as { imported?: { name?: string }; local: { name: string } }[]) {
-      const kind = KIND_OF_FACTORY[imported?.name ?? '']
-      if (kind) kinds.set(local.name, kind)
+      if (imported?.name) names.set(local.name, imported.name)
     }
   }
 
-  return kinds
+  return names
 }
 
-/** Every `createServer(…)` in the module. */
-function serverCalls(node: unknown): AstNode[] {
-  if (Array.isArray(node)) return node.flatMap(serverCalls)
+/** The function of zero that `node` calls. */
+function calledFromZero(node: AstNode | null, imports: ZeroImports): string | undefined {
+  const callee = node?.type === 'CallExpression' ? (node.callee as AstNode & { name?: string }) : undefined
+
+  return callee?.type === 'Identifier' ? imports.get(callee.name ?? '') : undefined
+}
+
+/** Every call of zero's `createServer` in the module. */
+function serverCalls(node: unknown, imports: ZeroImports): AstNode[] {
+  if (Array.isArray(node)) return node.flatMap((item) => serverCalls(item, imports))
   if (!node || typeof node !== 'object') return []
-  const { type, callee } = node as AstNode & { callee?: AstNode & { name?: string } }
-  const inside = Object.values(node).flatMap(serverCalls)
+  const inside = Object.values(node).flatMap((value) => serverCalls(value, imports))
 
-  return type === 'CallExpression' && callee?.type === 'Identifier' && callee.name === 'createServer' ? [node as AstNode, ...inside] : inside
+  return calledFromZero(node as AstNode, imports) === 'createServer' ? [node as AstNode, ...inside] : inside
 }
 
-/** The properties an object literal spells out, or `undefined` when it is not one. `open`: a spread or a computed key may add more. */
+/**
+ * The properties an object literal spells out, or `undefined` when it is not
+ * one. `open`: a spread or a computed key may add more, and may replace what
+ * came before it.
+ */
 function literal(node: unknown): { props: Map<string, AstNode>; open: boolean } | undefined {
   const object = node as (AstNode & { properties?: AstNode[] }) | undefined
   if (object?.type !== 'ObjectExpression') return undefined
@@ -87,21 +128,30 @@ function literal(node: unknown): { props: Map<string, AstNode>; open: boolean } 
   for (const property of object.properties ?? []) {
     const key = property.key as (AstNode & { name?: string; value?: unknown }) | undefined
     const name = key?.type === 'Identifier' ? key.name : key?.type === 'Literal' ? String(key.value) : undefined
-    if (property.type !== 'Property' || property.computed === true || name === undefined) open = true
-    else props.set(name, property.value as AstNode)
+    if (property.type === 'Property' && property.computed !== true && name !== undefined) props.set(name, property.value as AstNode)
+    else {
+      props.clear()
+      open = true
+    }
   }
 
   return { props, open }
 }
 
 /** Anything but a call of one of those factories may decide about a request. */
-function kindOf(node: AstNode | undefined, open: boolean, factories: ReturnType<typeof importedKinds>): MiddlewareKind {
+function kindOf(node: AstNode | undefined, open: boolean, imports: ZeroImports): MiddlewareKind {
   if (!node) return open ? 'unknown' : 'none'
   if (node.type !== 'ArrayExpression') return 'decides'
-  const elements = node.elements as ((AstNode & { callee?: { name?: string } }) | null)[]
+  const elements = node.elements as (AstNode | null)[]
 
-  return strongest(elements.map((element) => (element?.type === 'CallExpression' && factories.get(element.callee?.name ?? '')) || 'decides'))
+  return strongest(elements.map((element) => KIND_OF_FACTORY.get(calledFromZero(element, imports) ?? '') ?? 'decides'))
 }
+
+/** Whether what is in the list depends on something its source does not say. */
+const isConditional = (node: AstNode | undefined): boolean =>
+  node !== undefined &&
+  (node.type !== 'ArrayExpression' ||
+    (node.elements as (AstNode | null)[]).some((element) => /^(?:Spread|Logical|Conditional)/.test(element?.type ?? '')))
 
 /** The names in an options object; `unknown` when it is not spelled out. */
 function namesIn(node: AstNode | undefined): readonly string[] | 'unknown' {
@@ -110,54 +160,109 @@ function namesIn(node: AstNode | undefined): readonly string[] | 'unknown' {
   return object && !object.open ? [...object.props.keys()] : 'unknown'
 }
 
+/** The ISR options in `createServer`'s config. One with a `mode` of its own may have no cache, or not here. */
+function cacheOptionsIn(config: ReturnType<typeof literal>): readonly string[] | 'unknown' {
+  if (!config || config.props.has('mode')) return 'unknown'
+  const isr = config.props.get('isr')
+  if (isr) return namesIn(isr)
+
+  return config.open ? 'unknown' : []
+}
+
 /** `file` names the language: `.ts`, `.tsx` or `.js`. */
-export function readEntrySource(source: string, file = 'src/entry-server.ts'): EntryCode {
+export function readEntrySource(source: string, file = DEFAULT_ENTRY): EntryCode {
   const { program, errors } = parseSync(file, source, { sourceType: 'module' })
-  const [server, second] = errors.length > 0 ? [] : serverCalls(program.body)
+  const imports = importsFromZero(program.body as unknown as AstNode[])
+  const [server, second] = errors.length > 0 ? [] : serverCalls(program.body, imports)
   const options = server && !second ? literal((server.arguments as AstNode[])[0]) : undefined
   if (!options) return { middleware: 'unknown', configMiddleware: 'unknown', isr: 'unknown' }
 
   const configNode = options.props.get('config')
   const config = configNode ? literal(configNode) : { props: new Map<string, AstNode>(), open: options.open }
-  const isr = config?.props.get('isr')
-  const factories = importedKinds(program.body as unknown as AstNode[])
+  const middleware = options.props.get('middleware')
 
   return {
-    middleware: kindOf(options.props.get('middleware'), options.open, factories),
-    configMiddleware: config ? kindOf(config.props.get('middleware'), config.open, factories) : 'unknown',
-    isr: isr ? namesIn(isr) : !config || config.open ? 'unknown' : [],
+    middleware: kindOf(middleware, options.open, imports),
+    configMiddleware: config ? kindOf(config.props.get('middleware'), config.open, imports) : 'unknown',
+    isr: cacheOptionsIn(config),
+    ...(isConditional(middleware) ? { conditional: true } : {}),
   }
+}
+
+/** What the build found out about the functions in `zero({ … })`. */
+export interface EntryCheck {
+  /** For `__ZERO_CONFIG_CODE__`. */
+  code: ConfigCode
+  /** Whether the entry has the middleware is for the server to compare. */
+  unknown: boolean
 }
 
 /**
  * The build's check of the functions in `zero({ … })` against the server entry
  * `file` in `root` (`undefined`: the generated one). `cached`: `createServer` has
  * an ISR cache in this app. Throws when the entry certainly lacks a rule; what
- * the source does not say is left to the server's start. Returns the names for
- * `__ZERO_CONFIG_CODE__`.
+ * the source does not say is left to the server's start. `dev` prints instead.
  */
-export function checkEntry(config: ZeroConfig, root: string, file: string | undefined, cached: boolean): ConfigCode | undefined {
+export function checkEntry(config: ZeroConfig, root: string, file: string | undefined, cached: boolean, dev?: Warn): EntryCheck | undefined {
   const code = configCode(config)
   if (!code) return undefined
   const entry = file === undefined ? GENERATED_ENTRY : readEntrySource(readFileSync(join(root, file), 'utf-8'), file)
   const verdict = judgeConfigCode(code, cached ? entry : { ...entry, isr: 'unknown' })
-  reportConfigCode(verdict, file === undefined ? 'new file' : 'createServer', file)
-  if (verdict.elsewhere) warnMiddlewareElsewhere(file)
+  reportConfigCode(verdict, file === undefined ? 'new file' : 'createServer', file, dev)
+  if (verdict.elsewhere) {
+    warnMiddlewareElsewhere(file, dev, entry.conditional ? ' The server does not start when this list is weaker than the one in zero({ … }).' : '')
+  }
+  const unused = code.options.filter((option) => option.startsWith('isr.'))
+  if (file === undefined && !cached && unused.length > 0) {
+    const warn = dev ?? consoleWarn
+    warn(`[Pyreon] ${unused.join(', ')} in zero({ … }) does nothing, because this app has no ISR cache. Remove it, or use \`mode: 'isr'\`.`)
+  }
 
-  return { ...code, ...(file === undefined ? {} : { entry: file }) }
+  return { code: { ...code, ...(file === undefined ? {} : { entry: file }) }, unknown: verdict.unknown }
 }
 
-/** An entry with a handler of its own compares nothing when it starts, so say it now. */
-export async function warnWithoutCreateServer(code: ConfigCode, serverDir: string): Promise<void> {
+/**
+ * What only the server bundle in `serverDir` shows: whether the entry uses
+ * `createServer`, which compares when it starts. A handler of its own does not.
+ */
+export async function reportBundle({ code, unknown }: EntryCheck, serverDir: string, logInfo: (text: string) => void): Promise<void> {
   if (!code.options.includes('middleware')) return
   for (const file of await readdir(serverDir, { recursive: true })) {
-    if (/\.m?js$/.test(file) && (await readFile(join(serverDir, file), 'utf-8')).includes(CREATE_SERVER_ONLY)) return
+    if (!/\.m?js$/.test(file) || !(await readFile(join(serverDir, file), 'utf-8')).includes(CREATE_SERVER_ONLY)) continue
+    if (unknown && code.middleware !== 'harmless') {
+      logInfo(
+        `[Pyreon] The build cannot tell from ${code.entry} whether createServer gets the middleware of zero({ … }). ` +
+          'The server compares when it starts, and does not start without it.',
+      )
+    }
+
+    return
   }
-  // oxlint-disable-next-line no-console
-  console.warn(
+  consoleWarn(
     `[Pyreon] zero({ middleware }) in vite.config.ts does not reach the server, and ${code.entry} does not use createServer from ` +
       '@pyreon/zero/server, so zero cannot tell whether your handler runs it. Check that it does, then remove it from zero({ … }).',
   )
+}
+
+/** `mode: 'ssg'` and `'spa'`: no server stands in front of static files. */
+function warnStaticFiles(config: ZeroConfig, warn: Warn): void {
+  if (!configCode(config)?.options.includes('middleware')) return
+  warn(
+    `[Pyreon] zero({ middleware }) does not run: \`mode: '${config.mode}'\` writes static files, and they are served without middleware. ` +
+      "For a rule that every request has to pass, use `mode: 'ssr'` or `'isr'` and pass the middleware to createServer in src/entry-server.ts, " +
+      'or set the rule where the files are hosted. Then remove it from zero({ … }).',
+  )
+}
+
+const isStatic = (config: ZeroConfig): boolean => config.mode === 'ssg' || config.mode === 'spa'
+
+/** `zero dev` says once, when it starts, what the build will say about the functions in `zero({ … })`. */
+export async function warnInDev(config: ZeroConfig, root: string, file: string | undefined, warn: Warn): Promise<void> {
+  if (isStatic(config)) return warnStaticFiles(config, warn)
+  if (!configCode(config)) return
+  // A route that cannot be read has an error of its own.
+  const modes = await collectFileRouteModes(join(root, 'src', 'routes'), config._autoMode ? 'auto' : config.mode, config.routeRules).catch(() => [])
+  checkEntry(config, root, file, config.mode === 'isr' || modes.some(({ mode }) => mode === 'isr'), warn)
 }
 
 /**
@@ -170,12 +275,5 @@ export function checkOtherBuild(config: ZeroConfig, build: { build: { ssr?: unkn
   if (!code) return
   if (build.build.ssr) {
     if (build.define) build.define.__ZERO_CONFIG_CODE__ = JSON.stringify(code)
-  } else if ((config.mode === 'ssg' || config.mode === 'spa') && code.options.includes('middleware')) {
-    // oxlint-disable-next-line no-console
-    console.warn(
-      `[Pyreon] zero({ middleware }) does not run: \`mode: '${config.mode}'\` writes static files, and they are served without middleware. ` +
-        "For a rule that every request has to pass, use `mode: 'ssr'` or `'isr'` and pass the middleware to createServer in src/entry-server.ts, " +
-        'or set the rule where the files are hosted. Then remove it from zero({ … }).',
-    )
-  }
+  } else if (isStatic(config)) warnStaticFiles(config, consoleWarn)
 }
