@@ -143,7 +143,10 @@ describe.runIf('trustedTypes' in globalThis)('a TrustedScriptURL where Trusted T
     ['_setAttr', (el: Element, { src }: { src: unknown }) => _setAttr(el, 'src', src)],
   ] as const)('%s sets it on a script, and a string is the browser’s to refuse', (_path, write) => {
     const script = (): HTMLScriptElement => (frame.contentDocument as Document).createElement('script')
-    expect(() => write(script(), { src: '/ok.js' } as never)).toThrow(/TrustedScriptURL/)
+    // Every engine words the error its own way; its type is the standard's.
+    const text = script()
+    expect(() => write(text, { src: '/ok.js' } as never)).toThrow(expect.objectContaining({ name: 'TypeError' }))
+    expect(text.hasAttribute('src')).toBe(false)
     const allowed = script()
     write(allowed, { src: trusted('/ok.js') } as never)
     expect(allowed.getAttribute('src')).toBe('/ok.js')
