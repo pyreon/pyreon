@@ -7,6 +7,19 @@ const resend = new Resend(process.env.RESEND_API_KEY)
 const FROM = process.env.EMAIL_FROM ?? 'noreply@example.com'
 
 /**
+ * The app's public address, for links in emails. It comes from `APP_URL`, not
+ * from the request being answered, so every email links to the same place.
+ */
+export function appUrl(): string {
+  if (process.env.APP_URL) return process.env.APP_URL
+  if (process.env.NODE_ENV !== 'production') return 'http://localhost:3000'
+
+  throw new Error(
+    'APP_URL is not set. Set it to the public address of the app, for example https://app.example.com.',
+  )
+}
+
+/**
  * Send an email rendered from a Pyreon `@pyreon/document-primitives`
  * template. The same template renders in the browser preview AND exports
  * to email HTML — that is the headline Pyreon angle: one component tree,

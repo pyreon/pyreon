@@ -100,10 +100,16 @@ Two scaffolders that write **plain files into your project** — no Pyreon-side 
 
 | Integration | Files written | Replaces |
 |---|---|---|
-| `supabase` | `src/lib/supabase.ts`, `src/lib/auth.ts`, `src/lib/db.ts` (in `dashboard`) | The dashboard template's in-memory auth + db stubs |
+| `supabase` | `src/lib/supabase.ts`, `src/lib/visitor-token.ts`, and in `dashboard` `src/lib/auth.ts`, `src/lib/db.ts` | The dashboard template's in-memory auth + db stubs |
 | `email` | `src/lib/email.ts`, `src/emails/welcome.tsx`, `src/routes/api/email/welcome.ts` | — |
 
-The `dashboard` template preselects both. The email integration is the canonical Pyreon export-pipeline demo: the same `<DocDocument>` / `<DocSection>` / `<DocText>` component tree renders in the browser AND exports to email HTML via `@pyreon/document-primitives`.
+The `dashboard` template preselects both.
+
+**Supabase**: a client belongs to one visitor. `supabaseFor(request)` builds one that queries as the visitor who sent the request, and `supabaseAuth()` builds one for a single auth call. Enable row-level security on your tables; the dashboard's `src/lib/db.ts` has the schema and starting policies.
+
+**Email**: `src/routes/api/email/welcome.ts` sends yourself the welcome email in development and answers 404 in a production build. Links in emails use `APP_URL`, which production needs.
+
+The email integration is the canonical Pyreon export-pipeline demo: the same `<DocDocument>` / `<DocSection>` / `<DocText>` component tree renders in the browser AND exports to email HTML via `@pyreon/document-primitives`.
 
 ## AI tooling
 

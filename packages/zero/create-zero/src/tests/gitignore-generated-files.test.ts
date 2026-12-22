@@ -82,6 +82,26 @@ describe('scaffolded .gitignore covers generated project-root files', () => {
   })
 })
 
+describe('scaffolded .gitignore covers env files', () => {
+  it.each([
+    ['app', ''],
+    ['blog', ''],
+    ['dashboard', ''],
+    ['monorepo', ''],
+    ['monorepo', 'apps/web/'],
+  ] as const)('%s template (%s)', async (template, appDir) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pyreon-cz-ignore-env-'))
+    try {
+      await scaffold(config(dir, template))
+      // `.env.example` names the keys and is committed; the filled-in copies are not.
+      const files = ['.env', '.env.local', '.env.example'].map((p) => `${appDir}${p}`)
+      expect(notIgnored(dir, files)).toEqual([`${appDir}.env.example`])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('template ignore files survive npm packing', () => {
   it('no template stores a literal .gitignore (npm drops it from the tarball)', async () => {
     const templates = resolve(import.meta.dirname, '../../templates')

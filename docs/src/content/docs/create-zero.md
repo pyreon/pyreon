@@ -351,14 +351,28 @@ Two scaffolders that write **plain files into your project** — no Pyreon-side 
 
 | Integration | Files written | Dependencies | Env keys |
 | --- | --- | --- | --- |
-| `supabase` | `src/lib/supabase.ts` (+ `src/lib/auth.ts`, `src/lib/db.ts` on the `dashboard` template) | `@supabase/supabase-js` | `SUPABASE_URL`, `SUPABASE_ANON_KEY` |
-| `email` | `src/lib/email.ts`, `src/emails/welcome.tsx`, `src/routes/api/email/welcome.ts` | `resend`, `@pyreon/document-primitives`, `@pyreon/document`, `@pyreon/connector-document` | `RESEND_API_KEY`, `EMAIL_FROM` |
+| `supabase` | `src/lib/supabase.ts`, `src/lib/visitor-token.ts` (+ `src/lib/auth.ts`, `src/lib/db.ts` on the `dashboard` template) | `@supabase/supabase-js` | `SUPABASE_URL`, `SUPABASE_ANON_KEY` |
+| `email` | `src/lib/email.ts`, `src/emails/welcome.tsx`, `src/routes/api/email/welcome.ts` | `resend`, `@pyreon/document-primitives`, `@pyreon/document`, `@pyreon/connector-document` | `RESEND_API_KEY`, `EMAIL_FROM`, `APP_URL` |
 
 Each integration appends its env keys to a generated `.env.example`. On the `dashboard` template, Supabase's `auth.ts` / `db.ts` replace the template's in-memory stubs (same contract). The `dashboard` template preselects both integrations; on `app` / `blog` they're off by default but selectable.
 
 ```bash
 npm create @pyreon/zero@latest my-saas -- --template dashboard --integrations supabase,email --yes
 ```
+
+**Supabase.** A client belongs to one visitor, so the integration has no shared one. `src/lib/supabase.ts` exports two functions, both for server code only:
+
+```ts
+// a server loader, an API route or middleware: queries as the visitor who sent the request
+const { data } = await supabaseFor(request).from('invoices').select('*')
+
+// one auth call: sign-up, sign-in, a token check or sign-out
+const { data, error } = await supabaseAuth().signInWithPassword({ email, password })
+```
+
+`supabaseFor` takes the visitor's access token from `src/lib/visitor-token.ts`: the HttpOnly session cookie on `dashboard`, the `Authorization: Bearer` header on the other templates. Both clients use the anon key, so your tables need **row-level security**; the dashboard's `src/lib/db.ts` has the schema and starting policies.
+
+**Email.** `src/routes/api/email/welcome.ts` sends yourself the welcome email in development (`/api/email/welcome?to=you@example.com`) and answers 404 in a production build. In production, call `sendEmail()` from the server code that needs it. Links in emails use `appUrl()`, which reads `APP_URL`; set it in production.
 
 The email integration showcases the **document-primitives angle**: the same `<DocDocument>` / `<DocSection>` / `<DocText>` tree renders in the browser **and** exports to email HTML via `@pyreon/document-primitives` — one author surface for many output formats.
 

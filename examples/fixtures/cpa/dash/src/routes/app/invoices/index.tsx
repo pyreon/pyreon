@@ -1,21 +1,18 @@
-import { cx, For, onMount } from '@pyreon/core'
+import { cx, For } from '@pyreon/core'
 import { useHead } from '@pyreon/head'
-import { signal } from '@pyreon/reactivity'
+import { useLoaderData } from '@pyreon/router'
 import { Link } from '@pyreon/zero/link'
 
-import { type Invoice, invoiceTotal, listInvoices } from '../../../lib/db'
 import { formatDate, formatMoney } from '../../../lib/format'
+import { type Invoice, invoiceTotal } from '../../../lib/models'
 
 export const meta = { title: 'Invoices' }
 
 export default function Invoices() {
   useHead({ title: meta.title })
 
-  const invoices = signal<Invoice[]>([])
-
-  onMount(() => {
-    void listInvoices().then((i) => invoices.set(i))
-  })
+  // Loaded on the server by `index.server.ts`.
+  const data = useLoaderData<{ invoices: Invoice[] }>()
 
   return (
     <>
@@ -37,7 +34,7 @@ export default function Invoices() {
         </thead>
         <tbody>
           <For
-            each={invoices()}
+            each={() => data().invoices}
             by={(inv) => inv.id}
           >
             {(inv) => (

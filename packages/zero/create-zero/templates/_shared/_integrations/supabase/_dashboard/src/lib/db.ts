@@ -1,14 +1,16 @@
-import { supabase } from './supabase'
+import type { Invoice, User } from './models'
+import { supabaseFor } from './supabase'
 
 /**
- * Supabase-backed data layer. Mirrors the in-memory stub's exported
- * surface (User / Invoice / listUsers / listInvoices / invoiceById /
- * invoiceTotal) so dashboard routes don't change when swapping backends.
+ * Supabase-backed data layer. SERVER-ONLY. Mirrors the in-memory stub's exported
+ * surface (listUsers / listInvoices / invoiceById), so the dashboard's loaders
+ * don't change when swapping backends. Every query runs as the visitor who sent
+ * `request`.
  *
  * Schema expected in your Supabase Postgres:
  *
  *   create table public.users (
- *     id uuid primary key,
+ *     id uuid primary key references auth.users (id),
  *     email text not null,
  *     name text not null,
  *     role text not null check (role in ('admin','member')),
@@ -17,63 +19,58 @@ import { supabase } from './supabase'
  *
  *   create table public.invoices (
  *     id text primary key,
+ *     owner_id uuid not null default auth.uid() references auth.users (id),
  *     number text not null,
  *     customer jsonb not null,
  *     items jsonb not null,
  *     status text not null check (status in ('draft','pending','paid')),
  *     issued_at timestamptz not null default now()
  *   );
+ *
+ * These tables need row-level security: queries use the public anon key, and the
+ * policies decide which rows a visitor may read and write. A starting point,
+ * where each visitor has their own rows:
+ *
+ *   alter table public.users enable row level security;
+ *   alter table public.invoices enable row level security;
+ *
+ *   create policy "read own profile" on public.users
+ *     for select to authenticated using ((select auth.uid()) = id);
+ *   create policy "own invoices" on public.invoices
+ *     for all to authenticated
+ *     using ((select auth.uid()) = owner_id)
+ *     with check ((select auth.uid()) = owner_id);
  */
 
-export interface User {
-  id: string
-  email: string
-  name: string
-  role: 'admin' | 'member'
-  createdAt: Date
-}
-
-export interface InvoiceItem {
-  description: string
-  qty: number
-  unitPrice: number
-}
-
-export interface Invoice {
-  id: string
-  number: string
-  customer: { name: string; email: string; address: string }
-  items: InvoiceItem[]
-  status: 'draft' | 'pending' | 'paid'
-  issuedAt: Date
-}
-
-export async function listUsers(): Promise<User[]> {
-  const { data, error } = await supabase.from('users').select('*')
+export async function listUsers(request: Request | undefined): Promise<User[]> {
+  const { data, error } = await supabaseFor(request).from('users').select('*')
   if (error) throw error
   return data.map((row) => ({
     id: row.id,
     email: row.email,
     name: row.name,
     role: row.role,
-    createdAt: new Date(row.created_at),
+    createdAt: row.created_at,
   }))
 }
 
-export async function listInvoices(): Promise<Invoice[]> {
-  const { data, error } = await supabase.from('invoices').select('*')
+export async function listInvoices(request: Request | undefined): Promise<Invoice[]> {
+  const { data, error } = await supabaseFor(request).from('invoices').select('*')
   if (error) throw error
   return data.map(rowToInvoice)
 }
 
-export async function invoiceById(id: string): Promise<Invoice | undefined> {
-  const { data, error } = await supabase.from('invoices').select('*').eq('id', id).maybeSingle()
+export async function invoiceById(
+  request: Request | undefined,
+  id: string,
+): Promise<Invoice | undefined> {
+  const { data, error } = await supabaseFor(request)
+    .from('invoices')
+    .select('*')
+    .eq('id', id)
+    .maybeSingle()
   if (error) throw error
   return data ? rowToInvoice(data) : undefined
-}
-
-export function invoiceTotal(inv: Invoice): number {
-  return inv.items.reduce((sum, i) => sum + i.qty * i.unitPrice, 0)
 }
 
 function rowToInvoice(row: any): Invoice {
@@ -83,6 +80,6 @@ function rowToInvoice(row: any): Invoice {
     customer: row.customer,
     items: row.items,
     status: row.status,
-    issuedAt: new Date(row.issued_at),
+    issuedAt: row.issued_at,
   }
 }

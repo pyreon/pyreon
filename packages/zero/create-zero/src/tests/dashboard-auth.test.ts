@@ -15,6 +15,7 @@ import { join, relative } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { scaffold } from '../scaffold'
 import type { ProjectConfig } from '../templates'
+import { importableTsx } from './generated-tsx'
 
 type Handler = (ctx: { request: Request }) => Promise<Response>
 interface Endpoints {
@@ -43,6 +44,11 @@ beforeAll(async () => {
     typedRoutes: false,
   }
   await scaffold(config)
+  importableTsx(dir)
+  // What the layout imports to draw itself; the tests below only call its middleware.
+  vi.doMock('@pyreon/router', () => ({ redirect: vi.fn(), RouterView: 'RouterView', useLoaderData: vi.fn() }))
+  vi.doMock('@pyreon/zero/link', () => ({ Link: 'Link' }))
+  vi.doMock('@pyreon/zero/theme', () => ({ ThemeToggle: 'ThemeToggle' }))
 })
 
 afterAll(() => {
@@ -165,7 +171,25 @@ describe('dashboard template: generated auth', () => {
     expect((await api.signin({ request: form })).status).toBe(415)
   })
 
-  it('never imports the server-side auth module into a page, nor touches document.cookie', () => {
+  it('gates every /app page and its data on the server, in the layout middleware', async () => {
+    vi.resetModules()
+    const { middleware } = (await import(/* @vite-ignore */ join(dir, 'src/routes/app/_layout.tsx'))) as {
+      middleware: (ctx: { req: Request }) => Promise<Response | undefined>
+    }
+    const { POST: signup } = (await import(/* @vite-ignore */ join(dir, 'src/routes/api/signup.ts'))) as { POST: Handler }
+    const sid = sidOf(
+      (await signup(post('https://app.example.com/api/signup', { email: 'e@x.test', password: 'correct horse' }))).headers.get('set-cookie'),
+    )
+    const visit = (cookie?: string) =>
+      middleware({ req: new Request('https://app.example.com/app/users', cookie ? { headers: { cookie } } : {}) })
+    const refused = await visit()
+    expect(refused?.status).toBe(302)
+    expect(refused?.headers.get('location')).toBe('/login')
+    expect((await visit('sid=unknown'))?.status).toBe(302)
+    expect(await visit(`sid=${sid}`)).toBeUndefined()
+  })
+
+  it('never imports the server-side auth or data module into a page, nor touches document.cookie', () => {
     const offenders: string[] = []
     const walk = (d: string): void => {
       for (const name of readdirSync(d)) {
@@ -180,10 +204,10 @@ describe('dashboard template: generated auth', () => {
             .join('\n')
           if (code.includes('document.cookie')) offenders.push(`${rel}: document.cookie`)
           // A page may import TYPES from lib/auth; a value import bundles the
-          // user table into the browser.
-          const isPage = rel.startsWith('src/routes/') && !rel.startsWith('src/routes/api/')
-          if (isPage && /^import\s+(?!type\b)[^\n]*from\s+["'][./]*lib\/auth["']/m.test(code)) {
-            offenders.push(`${rel}: value import of lib/auth`)
+          // user table into the browser. Its rows come from a `.server.ts` loader.
+          const isPage = rel.startsWith('src/routes/') && !rel.startsWith('src/routes/api/') && !rel.endsWith('.server.ts')
+          if (isPage && /^import\s+(?!type\b)[^\n]*from\s+["'][./]*lib\/(auth|db)["']/m.test(code)) {
+            offenders.push(`${rel}: value import of lib/auth or lib/db`)
           }
         }
       }
