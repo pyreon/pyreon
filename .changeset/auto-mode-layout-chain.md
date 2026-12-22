@@ -9,3 +9,5 @@ Declarations (`renderMode`, `routeRules`) still win. After prerendering, in ever
 A route file with `export * from '…'` now gets a warning with the line to write when a `middleware`, `guard`, `loader` or other route export is behind it: zero reads route exports by name.
 
 The build-time `_pyreon-revalidate.json` takes a path's `revalidate` from the page the router serves it with, also when two dynamic patterns match the path.
+
+When a directory has two special files of one kind (`_layout.ts` and `_layout.tsx`, or `_404.tsx` and `_not-found.tsx`), a production build now prints which one it uses, as the dev server does.

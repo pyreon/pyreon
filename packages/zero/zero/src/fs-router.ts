@@ -661,16 +661,40 @@ function resolveNode(root: RouteNode, dirPath: string): RouteNode {
   return node
 }
 
+/** The directory of a route's file. (`dirPath` also has the locale an expanded route is for.) */
+const directoryOf = ({ filePath }: FileRoute): string => filePath.slice(0, filePath.lastIndexOf('/') + 1)
+
+/** The lines {@link warnSecondFile} printed for the current scan. */
+const _secondFiles = new Set<string>()
+
+/**
+ * Two special files of one kind in one directory (`_layout.ts` and
+ * `_layout.tsx`). Printed in production too, where a build runs, and once: a
+ * build generates the routes module for the client and for the server.
+ */
+function warnSecondFile(kind: string, used: FileRoute, other: FileRoute): void {
+  // The server runs the middleware of every layout file (`generateMiddlewareModule`).
+  const runs = other.isLayout && other.exports?.hasMiddleware
+  const line =
+    `[Pyreon] Two ${kind} files in one directory: "${used.filePath}" is used instead of "${other.filePath}". `
+    + (runs ? `Of "${other.filePath}" only its \`middleware\` runs.` : `Nothing in "${other.filePath}" runs.`)
+  if (_secondFiles.has(line)) return
+  _secondFiles.add(line)
+  // oxlint-disable-next-line no-console
+  console.warn(line)
+}
+
 function placeRoute(node: RouteNode, route: FileRoute) {
   // Loud-clobber guard: each special slot is single-occupancy per tree node.
   // A second file landing in the SAME slot means two files are competing for
   // one position (the historical group-layout bug was exactly this — group
   // stripping in dirPath sent `(app)/_layout` onto the root node, silently
-  // replacing the root `_layout`). A filesystem can't produce two `_layout`
-  // files in one directory, so any overwrite here is a route-expansion bug —
+  // replacing the root `_layout`). Two files of ONE directory differ in their
+  // extension only; any other overwrite here is a route-expansion bug —
   // surface it instead of letting one layout vanish without a trace.
   const warnClobber = (slot: string, prev: FileRoute) => {
-    if (process.env.NODE_ENV !== 'production') {
+    if (directoryOf(route) === directoryOf(prev)) warnSecondFile(slot, route, prev)
+    else if (process.env.NODE_ENV !== 'production') {
       // oxlint-disable-next-line no-console
       console.warn(
         `[Pyreon] fs-router: two ${slot} files resolved to the same route-tree node — ` +
@@ -1500,6 +1524,7 @@ function remember<T>(cache: Map<string, Promise<T>>, key: string, make: () => Pr
  * @internal
  */
 export function invalidateRouteScanCache(routesDir?: string): void {
+  _secondFiles.clear()
   if (routesDir === undefined) {
     _walkCache.clear()
     _exportsCache.clear()

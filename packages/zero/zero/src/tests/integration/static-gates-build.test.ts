@@ -29,6 +29,7 @@ const made: string[] = []
 
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllEnvs()
 })
 
 afterAll(() => {
@@ -209,4 +210,36 @@ it("mode 'ssg' with ssg.paths: only the listed pages", async () => {
 
   expect(app.html('/team')).toContain('TEAM')
   expect(app.gates).toEqual(['/team (team/index.tsx): middleware in team/_layout.tsx'])
+}, BUILD_MS)
+
+it.each(['spa', 'ssg', 'ssr', 'isr', 'auto'] as const)("mode '%s': two layout files in one directory are named once, by the build and not by the server", async (mode) => {
+  vi.stubEnv('NODE_ENV', 'production')
+  const layout = (name: string) => LAYOUT.replace("'section', null", `'section', { id: '${name}' }`)
+  const app = await buildApp(
+    { mode, adapter: 'node' },
+    {
+      // As in an app: the client build has the routes, too.
+      'entry-client.ts': "import { routes } from 'virtual:zero/routes'\nimport { startClient } from '@pyreon/zero/client'\nstartClient({ routes })\n",
+      'routes/index.tsx': page('HOME'),
+      'routes/live.tsx': page('LIVE') + (mode === 'auto' ? LOADER : ''),
+      'routes/_layout.ts': layout('ts'),
+      'routes/_layout.tsx': layout('tsx'),
+    },
+  )
+  const named = app.warnings.filter((text) => text.includes('Two _layout files'))
+  expect(named).toHaveLength(1)
+  // Which of the two it is depends on the order the file system lists them in.
+  const [, used, other] = /"_layout\.(tsx?)" is used instead of "_layout\.(tsx?)"\. Nothing in "_layout\.\2" runs\.$/.exec(named[0] as string) ?? []
+  expect([used, other].sort()).toEqual(['ts', 'tsx'])
+  if (mode === 'spa' || mode === 'ssg') return
+  const runner = await startRunner('node', [join(app.root, 'dist/index.js')])
+  try {
+    const html = await (await fetch(`http://127.0.0.1:${runner.port}/live`)).text()
+    expect(html).toContain('LIVE')
+    expect(html).toContain(`id="${used}"`)
+    expect(html).not.toContain(`id="${other}"`)
+    expect(runner.log()).not.toContain('_layout')
+  } finally {
+    await runner.stop()
+  }
 }, BUILD_MS)

@@ -15,8 +15,8 @@
  */
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
-import { generateRouteModule, parseFileRoutes } from '../fs-router'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { detectRouteExports, generateRouteModule, generateRouteModuleFromRoutes, invalidateRouteScanCache, parseFileRoutes } from '../fs-router'
 import { expandRoutesForLocales } from '../i18n-routing'
 
 // Temp routes live INSIDE the package so vite-node can transform them.
@@ -198,5 +198,49 @@ describe('group layouts × i18n (prefix-except-default)', () => {
     // duplicated under de/(app) — without the copy the de subtree has no layout)
     expect(layouts.filter((r) => r.dirPath === '(app)').length).toBe(1)
     expect(layouts.filter((r) => r.dirPath === 'de/(app)').length).toBe(1)
+  })
+})
+
+describe('two special files of one kind in one directory: a production build names both', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
+  })
+
+  /** What a build with these files prints, its client and its server pass. */
+  function buildPrints(files: Record<string, string>, locales?: string[]): string[] {
+    vi.stubEnv('NODE_ENV', 'production')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {}).mockClear()
+    const exports = new Map(Object.entries(files).map(([file, source]) => [file, detectRouteExports(source, file)]))
+    const scanned = parseFileRoutes(Object.keys(files), 'ssr', exports)
+    const routes = locales ? expandRoutesForLocales(scanned, { locales, defaultLocale: 'en' }) : scanned
+    invalidateRouteScanCache()
+    for (const serverLoaders of [false, true]) generateRouteModuleFromRoutes(routes, '/routes', { serverLoaders })
+
+    return warn.mock.calls.map(String)
+  }
+
+  it.each([
+    ['_layout', 'admin/_layout.ts', 'admin/_layout.tsx'],
+    ['_error', '_error.jsx', '_error.tsx'],
+    ['_loading', '(app)/_loading.js', '(app)/_loading.ts'],
+    ['_404', '_404.tsx', '_not-found.tsx'],
+  ])('%s: once per build, also with locales', (kind, one, other) => {
+    const text = `[Pyreon] Two ${kind} files in one directory: "${other}" is used instead of "${one}". Nothing in "${one}" runs.`
+    const files = { [one]: page('one'), [other]: page('other'), 'index.ts': page('home') }
+    expect(buildPrints(files)).toEqual([text])
+    expect(buildPrints(files, ['en', 'de'])).toEqual([text])
+  })
+
+  it('the `middleware` of the other layout still runs, and the text says so', () => {
+    const files = { '_layout.ts': `${layout('one')}export const middleware = () => {}\n`, '_layout.tsx': layout('other'), 'index.ts': page('home') }
+    expect(buildPrints(files)).toEqual([
+      '[Pyreon] Two _layout files in one directory: "_layout.tsx" is used instead of "_layout.ts". Of "_layout.ts" only its `middleware` runs.',
+    ])
+  })
+
+  it('one file of each kind per directory prints nothing', () => {
+    const files = ['', 'admin/', '(app)/'].flatMap((dir) => ['_layout', '_error', '_loading', '_404'].map((name) => [`${dir}${name}.ts`, page(name)]))
+    expect(buildPrints(Object.fromEntries(files), ['en', 'de'])).toEqual([])
   })
 })
