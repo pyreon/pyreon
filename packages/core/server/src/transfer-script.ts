@@ -91,6 +91,15 @@ interface Row {
 }
 
 /**
+ * Cheap dirty check, for primitives only: the same primitive as last written.
+ * An object or array is always compared by its JSON: a value mutated in place
+ * (`items().push(x); items.trigger()`) keeps its identity but not its content.
+ */
+function samePrimitive(last: { value: unknown } | undefined, value: unknown): boolean {
+  return last !== undefined && (typeof value !== 'object' || value === null) && Object.is(last.value, value)
+}
+
+/**
  * The fields of `registry`'s entries that the page does not carry yet, as
  * `{ [id]: { [field]: value } }`, or `undefined` for nothing new. The rows to
  * record once the script is written go into `rows`. An entry whose state
@@ -115,19 +124,13 @@ function changes(registry: Map<string, unknown>, written: Written, rows: Row[]):
       for (const field of Object.keys(state)) {
         const value = state[field]
         const last = known?.get(field)
-        // Cheap dirty check, for primitives only: the same primitive as last
-        // written. An object or array is always compared by its JSON — a
-        // value mutated in place (`items().push(x); items.trigger()`) keeps
-        // its identity but not its content.
-        if (last !== undefined && Object(value) !== value && Object.is(last.value, value)) continue
+        if (samePrimitive(last, value)) continue
         const [json, sent, jsx] = _withoutJsx(value)
         // `undefined` / a function: not JSON, never sent.
         if (json === undefined || last?.json === json) continue
-        if (jsx) {
-          const fromSetup = last === undefined && entry._initial?.()[field] === value
-          if (process.env.NODE_ENV !== 'production') warnJsxState(id, field, value as object, fromSetup)
-          if (fromSetup) continue
-        }
+        const fromSetup = jsx && last === undefined && entry._initial?.()[field] === value
+        if (process.env.NODE_ENV !== 'production' && jsx) warnJsxState(id, field, value as object, fromSetup)
+        if (fromSetup) continue
         delta ??= Object.create(null) as Record<string, unknown>
         delta[field] = sent
         own.push({ id, field, value, json })
