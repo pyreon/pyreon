@@ -2,7 +2,7 @@ import type { ComponentFn } from '@pyreon/core'
 import { ErrorBoundary, h, lazy, Suspense } from '@pyreon/core'
 import { redirect, RouterView } from '@pyreon/router'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { createHandler } from '../handler'
+import { clientRedirectMarkup, createHandler } from '../handler'
 import type { Middleware } from '../middleware'
 
 // #5209: in stream mode a component that throws `redirect()` is answered with
@@ -108,9 +108,15 @@ describe('createHandler stream mode — a component redirect()', () => {
 
     test('the target is escaped for the attribute and the script', async () => {
       const html = await (await get('/escaped')).text()
-      expect(html).toContain('content="0;url=/q?a=&quot;&lt;/script&gt;&lt;b&gt;&amp;x=\u2028"')
-      expect(html).toContain('location.replace("/q?a=\\"\\u003c/script>\\u003cb>&x=\\u2028")')
+      expect(html).toContain('content="0;url=/q?a=&quot;&lt;/script&gt;&lt;b&gt;&amp;x=%E2%80%A8"')
+      expect(html).toContain('location.replace("/q?a=\\"\\u003c/script>\\u003cb>&x=%E2%80%A8")')
       expect(html).not.toContain('</script><b>')
+    })
+
+    // `safeRedirectLocation` percent-encodes both; the script text does not rely on it.
+    test.each(['2028', '2029'])('the line separator U+%s in a target is escaped in the script', (code) => {
+      const html = clientRedirectMarkup(`/q?a=${String.fromCodePoint(Number.parseInt(code, 16))}b`, '')
+      expect(html).toContain(`<script>location.replace("/q?a=\\u${code}b")</script>`)
     })
 
     test('the script carries the request CSP nonce', async () => {
