@@ -152,8 +152,8 @@ describe('failure diagnostics', () => {
   it('maps failures to commands and encodes untrusted workflow-command text', () => {
     expect(reproductionCommand('Fast Gates')).toBe('bun run validate-fast')
     expect(reproductionCommand('e2e (core)')).toBe('bun run test:e2e')
-    expect(reproductionCommand('e2e (docs)')).toBe('bun run test:e2e:docs')
-    expect(reproductionCommand('e2e (docs+2 more)')).toContain('job log')
+    expect(reproductionCommand('e2e (docs-1)')).toBe('bun run test:e2e:docs-1')
+    expect(reproductionCommand('e2e (docs-1+2 more)')).toContain('job log')
     expect(workflowCommandValue('bad%name\r\n::warning::')).toBe('bad%25name%0D%0A::warning::')
   })
 

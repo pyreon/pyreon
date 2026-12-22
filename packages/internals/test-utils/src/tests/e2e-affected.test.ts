@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import {
+  DOCS_SHARDS,
+  DOCS_UMBRELLA_SCRIPT,
   e2eReachableScripts,
   forcesFullRun,
   selectSuites,
@@ -157,18 +159,18 @@ describe('selectSuites', () => {
     // The site had no registered suite at all until the search overlay was
     // found dead in a real browser: `test:e2e:docs` and its config existed and
     // nothing ever ran them. Lock the registration, not just the script.
-    expect(selectSuites(['docs/src/components/Header.tsx']).map((s) => s.name)).toContain('docs')
-    expect(selectSuites(['docs/src/routes/_layout.tsx']).map((s) => s.name)).toContain('docs')
+    expect(selectSuites(['docs/src/components/Header.tsx']).map((s) => s.name)).toContain('docs-1')
+    expect(selectSuites(['docs/src/routes/_layout.tsx']).map((s) => s.name)).toContain('docs-1')
     // The marketing site, the docs shell, their stylesheets and the site specs
     // are site code too: their budgets and contrast checks live in this suite.
     for (const f of ['docs/src/site/kit/cards.tsx', 'docs/src/docs-ui/toc.tsx', 'docs/src/styles/docs-v3.css', 'docs/src/blog/views/prose.ts', 'e2e/site-home.spec.ts', 'e2e-configs/docs.config.ts']) {
-      expect(selectSuites([f]).map((s) => s.name), f).toContain('docs')
+      expect(selectSuites([f]).map((s) => s.name), f).toContain('docs-1')
     }
   })
 
   it('a compiler change selects the docs suite', () => {
     // The site is BUILT by the compiler; that is exactly how search broke.
-    expect(selectSuites(['packages/core/compiler/src/jsx.ts']).map((s) => s.name)).toContain('docs')
+    expect(selectSuites(['packages/core/compiler/src/jsx.ts']).map((s) => s.name)).toContain('docs-1')
   })
 
   it('every suite is uniquely named and maps to a test:e2e* script', () => {
@@ -208,7 +210,9 @@ describe('selectSuites', () => {
     })
 
     it('every root test:e2e* script is registered as a suite', () => {
-      const registered = new Set(SUITES.map((s) => s.script))
+      // The docs umbrella script runs every docs shard at once, for local use;
+      // CI runs it as the shards, which are registered.
+      const registered = new Set([...SUITES.map((s) => s.script), DOCS_UMBRELLA_SCRIPT])
       const orphans = scripts.filter((s) => !registered.has(s))
       expect(
         orphans,
@@ -279,5 +283,38 @@ describe('workflow files', () => {
     expect(forcesFullRun('.github/workflows/ci.yml')).toBe(true)
     expect(forcesFullRun('.github/workflows/codeql.yml')).toBe(false)
     expect(forcesFullRun('.github/workflows/release.yml')).toBe(false)
+  })
+})
+
+// The docs suite runs as DOCS_SHARDS Playwright shards, one matrix item each.
+// A shard that is never selected, or a script that runs the wrong slice, is a
+// third of pyreon.dev's browser tests silently not running on a PR.
+describe('the docs suite shards', () => {
+  const REPO_ROOT = join(import.meta.dirname, '..', '..', '..', '..', '..')
+  const scripts = (
+    JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf-8')) as { scripts: Record<string, string> }
+  ).scripts
+  const shards = SUITES.filter((s) => /^docs-\d+$/.test(s.name))
+
+  it('are exactly docs-1 … docs-N, and no unsharded docs suite remains', () => {
+    expect(DOCS_SHARDS).toBeGreaterThanOrEqual(2)
+    expect(shards.map((s) => s.name)).toEqual(Array.from({ length: DOCS_SHARDS }, (_, i) => `docs-${i + 1}`))
+    expect(SUITES.some((s) => s.name === 'docs')).toBe(false)
+  })
+
+  it('each runs the docs config with its own --shard=k/N, and the umbrella runs the whole config', () => {
+    const umbrella = scripts[DOCS_UMBRELLA_SCRIPT]
+    expect(umbrella).toBe('bunx playwright test --config=e2e-configs/docs.config.ts')
+    shards.forEach((s, i) => {
+      expect(scripts[s.script], s.script).toBe(`${umbrella} --shard=${i + 1}/${DOCS_SHARDS}`)
+    })
+  })
+
+  it('are always selected together, by the same triggers', () => {
+    for (const s of shards) expect(s.triggers).toEqual(shards[0]!.triggers)
+    for (const files of [['docs/src/site/kit/cards.tsx'], ['packages/core/compiler/src/jsx.ts'], ['e2e/site-home.spec.ts']]) {
+      const names = selectSuites(files).map((s) => s.name)
+      for (const s of shards) expect(names, files[0]).toContain(s.name)
+    }
   })
 })
