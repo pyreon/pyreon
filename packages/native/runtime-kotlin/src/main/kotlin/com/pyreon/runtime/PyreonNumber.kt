@@ -224,6 +224,13 @@ fun pyreonOptionalText(value: Any?, absent: String): String = when (value) {
     else -> value.toString()
 }
 
+/**
+ * Whether [value] is absent, for a value the compiler types `Nothing?` (a helper whose every return is `null` /
+ * `undefined`): `maybe(1) == null` on it is a kotlinc "condition is always 'true'" warning, and the build fails on
+ * warnings. The call has already run: its result is the argument.
+ */
+fun pyreonIsAbsent(value: Any?): Boolean = value == null
+
 // ─── Integer arithmetic with JavaScript's results ─────────────────────────────────────────────────────────────────
 //
 // The same model and functions as `PyreonNumber.swift` (read its comment): a TS integer is a 64-bit `Long`; `+ - *`
@@ -364,14 +371,26 @@ fun pyreonTruthy(value: Double?): Boolean {
  * compares by `equals`, which never matches a `Long` with a `Double`. `includes` uses SameValueZero (it finds `NaN`);
  * `indexOf` / `lastIndexOf` use strict equality (they never do). A negative start counts from the end.
  */
-fun pyreonNumIndexOf(xs: List<Number>, v: Number, from: Long = 0L): Long = pyreonNumSearch(xs, v.toDouble(), from, false, false)
+fun pyreonNumIndexOf(xs: List<Number>, v: Number, from: Number = 0L): Long = pyreonNumSearch(xs, v.toDouble(), from, false, false)
 
-fun pyreonNumLastIndexOf(xs: List<Number>, v: Number, from: Long? = null): Long = pyreonNumSearch(xs, v.toDouble(), from, true, false)
+fun pyreonNumLastIndexOf(xs: List<Number>, v: Number, from: Number? = null): Long = pyreonNumSearch(xs, v.toDouble(), from, true, false)
 
-fun pyreonNumIncludes(xs: List<Number>, v: Number, from: Long = 0L): Boolean = pyreonNumSearch(xs, v.toDouble(), from, false, true) >= 0L
+fun pyreonNumIncludes(xs: List<Number>, v: Number, from: Number = 0L): Boolean = pyreonNumSearch(xs, v.toDouble(), from, false, true) >= 0L
 
-internal fun pyreonNumSearch(xs: List<Number>, v: Double, from: Long?, last: Boolean, sameValueZero: Boolean): Long {
+/**
+ * The web's ToIntegerOrInfinity of a search start (`xs.indexOf(v, n / 2)`): NaN is 0, a fraction truncates toward
+ * zero, and ±Infinity lies past either end (clamped to one beyond, which the walk treats as the web does).
+ */
+internal fun pyreonSearchIndex(from: Number, n: Long): Long {
+    val d: Double = from.toDouble()
+    if (d.isNaN()) return 0L
+    val whole = if (d < 0.0) Math.ceil(d) else Math.floor(d)
+    return whole.coerceIn(-n.toDouble() - 1.0, n.toDouble() + 1.0).toLong()
+}
+
+internal fun pyreonNumSearch(xs: List<Number>, v: Double, fromStart: Number?, last: Boolean, sameValueZero: Boolean): Long {
     val n = xs.size.toLong()
+    val from: Long? = if (fromStart == null) null else pyreonSearchIndex(fromStart, n)
     // Primitive `Double`s compare by IEEE 754 (`-0.0 == 0.0`, `NaN != NaN`).
     fun same(x: Number): Boolean {
         val d: Double = x.toDouble()

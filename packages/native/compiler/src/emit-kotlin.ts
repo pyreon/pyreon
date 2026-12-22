@@ -15,7 +15,9 @@ import { lowerNumberGlobal, lowerNumberStatic } from './number-constants'
 import { indexReadsOptionally } from './destructure-absence'
 import { dateFieldWarning, kotlinDateSerializer } from './date-json'
 import { isDoubleLiteralValue, wholeDoubleLiteral } from './number-literal'
-import { hasOptionalChain, interpolandAbsentSpelling, isUntypedTextChild, optionalTextCall } from './optional-text'
+import { looseNilComparison, nilOnlyKind, strictNilComparison } from './nil-only'
+import { typeofCode, typeofOperandHasEffects, typeofUnknownWarning, typeofWords } from './typeof-lowering'
+import { absentSpelling, hasOptionalChain, interpolandAbsentSpelling, isUntypedTextChild, optionalTextCall } from './optional-text'
 import { isModuleState, moduleStateClassName, moduleStateDecls, shadowingNames } from './module-state'
 import { type ComponentScopes, resolveComponentScopes } from './scope-resolve'
 import { GESTURE_EVENT_NAMES, GESTURE_EVENTS } from './gesture-events'
@@ -3370,6 +3372,8 @@ function emitKotlinFunctionBody(d: Extract<DeclIR, { kind: 'function' }>, ctx: K
  * aware `emitKotlinSignalRead` for `<Show when>`). Mirror of `swiftCondition`.
  */
 function kotlinCondition(e: ExprIR, emit: (x: ExprIR) => string): string {
+  const absent = kotlinAbsentTest(e, emit)
+  if (absent !== undefined) return absent
   // `if (v && v.length > 1)`: as a condition, a truthiness `&&` / `||` that narrows is its ternary (#5078).
   const narrowing = narrowingLogical(e, _kotlinExprInferCtx, _activePropsParamName, true, kotlinStaleSink)
   if (narrowing !== null && kotlinNeedsNarrowingTernary(narrowing)) return emit(narrowing)
@@ -3389,6 +3393,23 @@ function kotlinCondition(e: ExprIR, emit: (x: ExprIR) => string): string {
   if (test !== null && !(test.kind === 'boolean' && !test.optional)) return kotlinTruthOf(test, emit)
 
   return emit(e)
+}
+
+/**
+ * The truth of an always-absent value (a nil-only helper's result, `Nothing?`, nil-only.ts) and of its `!`, through
+ * `pyreonIsAbsent`: kotlinc warns "condition is always 'true'" on `maybe(1L) == null`, and the build fails on warnings.
+ */
+function kotlinAbsentTest(e: ExprIR, emit: (x: ExprIR) => string): string | undefined {
+  // `!x`, `!!x`, …: each `!` flips the test.
+  let x = unparenExpr(e)
+  let negated = false
+  while (x.kind === 'unary' && x.op === '!') {
+    negated = !negated
+    x = unparenExpr(x.argument)
+  }
+  if (x.kind === 'literal' || nilOnlyKind(inferType(x, _kotlinExprInferCtx)) === undefined) return undefined
+
+  return `${negated ? '' : '!'}pyreonIsAbsent(${emit(x)})`
 }
 
 /**
@@ -4028,7 +4049,8 @@ function kotlinUnionType(
     const inner = kotlinType(only, ctx, signalName)
     return only.kind === 'function' ? `(${inner})?` : `${inner}?`
   }
-  if (nonNullBranches.length === 0) return 'Any?'
+  // Only nils (a helper that returns only `null` / `undefined`): `Nothing?`, which every nullable type accepts.
+  if (nonNullBranches.length === 0) return 'Nothing?'
 
   return 'Any'
 }
@@ -4664,7 +4686,12 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         e.callee.object.kind === 'identifier' &&
         e.callee.object.name === 'console'
       ) {
-        const parts = e.args.map((a) => emitKotlinExpr(a, indent))
+        // An absent argument prints the web's `undefined` / `null`, not Kotlin's `null` for both (optional-text.ts).
+        const parts = e.args.map((a) => {
+          const spelling = interpolandAbsentSpelling(a, (x) => inferType(x, _kotlinExprInferCtx))
+          const text = emitKotlinExpr(a, indent)
+          return spelling !== null ? optionalTextCall(text, spelling) : text
+        })
         if (parts.length === 0) return 'println()'
         if (parts.length === 1) return `println(${parts[0]!})`
 
@@ -5503,6 +5530,8 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
               const jt = inferType(e.callee.object, _kotlinExprInferCtx)
               const el = jt.kind === 'array' ? normalizeNumericAlias(jt.element) : jt
               const fractional = el.kind === 'number' && el.float === true
+              // An absent element joins as "" on the web (`[undefined, 'x'].join('-')` is "-x"); Kotlin's is "null".
+              if (jt.kind === 'array' && absentSpelling(el) !== null) return `${obj}${objDot}joinToString(${sep}) { pyreonOptionalText(it, "") }`
 
               return `${obj}${objDot}joinToString(${sep})${fractional ? ' { pyreonNumberString(it) }' : ''}`
             }
@@ -6039,6 +6068,11 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       return s + '"'
     }
     case 'comparison': {
+      // `maybe(1) === null` over a helper that always returns a nil: the web's answer comes from which nil it returns.
+      // When the kinds match it is `== null` (true), else `!= null` (false); the call still runs (nil-only.ts).
+      // Through `pyreonIsAbsent`, which kotlinc cannot fold into an "always true" warning (`kotlinAbsentTest`).
+      const nilCmp = strictNilComparison(e, (x) => inferType(x, _kotlinExprInferCtx)) ?? looseNilComparison(e, (x) => inferType(x, _kotlinExprInferCtx))
+      if (nilCmp !== undefined) return `(${(e.op === '==') === nilCmp.sameKind ? '' : '!'}pyreonIsAbsent(${emitKotlinExpr(nilCmp.value, indent)}))`
       // Pyreon `===` / `!==` already coalesced to `==` / `!=` at parse;
       // Kotlin's `==` is structural-equality (matches what Pyreon source
       // expects). `!=` is the negation.
@@ -6097,6 +6131,17 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
       return `${leftStr} ${e.op} ${rightStr}`
     }
     case 'unary': {
+      // `typeof x`: the word for x's static type (typeof-lowering.ts).
+      if (e.op === 'typeof') {
+        const words = typeofWords(e.argument, normalizeNumericAlias(inferType(e.argument, _kotlinExprInferCtx)), enumTypeOfExpr(e.argument) !== undefined)
+        if (words === undefined) {
+          const w = typeofUnknownWarning(describeAccess(e.argument))
+          if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+          return '""'
+        }
+
+        return typeofCode(words, emitKotlinExpr(e.argument, indent), typeofOperandHasEffects(e.argument), 'kotlin')
+      }
       // Mirror of the Swift truthiness lowering — JS `!x` / `!!x` on
       // non-Boolean args were SILENT fails ("argument type mismatch").
       // `x!` — Kotlin's `!!` on an optional only; on a non-null type it is a warning-level no-op we do not emit.
@@ -6110,6 +6155,8 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
         return e.op === '+' ? n : `(-${n})`
       }
       if (e.op === '!') {
+        const absent = kotlinAbsentTest(e, (x) => emitKotlinExpr(x, indent))
+        if (absent !== undefined) return `(${absent})`
         // JS truthiness of the operand by its type (truthiness.ts): `!''`, `!0`, `!NaN`, `!false` and `!undefined`
         // are all true, an optional included.
         const test = truthTest(e, _kotlinExprInferCtx)
@@ -7236,45 +7283,7 @@ function emitKotlinText(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: num
   )
   const weightArg =
     weightVal !== undefined && !typoArgs.includes('fontWeight') ? `, fontWeight = ${weightVal}` : ''
-  if (e.children.length === 0)
-    return `Text(text = ""${typoArgs}${colorArg}${sizeArg}${weightArg}${fontArg}${truncArgs}${modArg})`
-  if (e.children.length === 1 && e.children[0]!.kind === 'text') {
-    return `Text(text = ${kotlinStr(e.children[0]!.value)}${typoArgs}${colorArg}${sizeArg}${weightArg}${fontArg}${truncArgs}${modArg})`
-  }
-  const parts: string[] = []
-  for (const c of e.children) {
-    if (c.kind === 'text') {
-      parts.push(escapeKotlinInterp(c.value))
-      continue
-    }
-    // Unwrap a zero-arg accessor arrow so `{() => `Hi ${n}`}` still hits the
-    // template fast-path below (and `{() => sig()}` the value path) — see
-    // kotlinInterpSegment.
-    const childExpr = resolveAccessorChild(c.expr)
-    if (childExpr.kind === 'template') {
-      // Splice a template child's segments directly into the Text's own
-      // interpolation so `<Text>{`Hi ${n}`}</Text>` emits `Text(text = "Hi
-      // ${n}")` — not the redundant `Text(text = "${"Hi ${n}"}")`.
-      const t = childExpr
-      for (let i = 0; i < t.quasis.length; i++) {
-        parts.push(escapeKotlinStringSegment(t.quasis[i] ?? ''))
-        if (i < t.exprs.length) parts.push(`\${${kotlinTemplatePart(t.exprs[i]!, indent)}}`)
-      }
-    } else {
-      // A CALL to a JSX-returning helper reaches `<Text>{row("a")}</Text>`
-      // through this seam too, not only the container-child one — the same
-      // View-into-a-string interpolation, one emitter function over.
-      const helperInText = jsxHelperCallName(childExpr, _jsxFnNames)
-      if (helperInText !== null) {
-        const w = jsxHelperCallWarning(helperInText, 'kotlin')
-        if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
-        continue
-      }
-      parts.push(kotlinInterpSegment(childExpr, indent))
-    }
-  }
-
-  return `Text(text = "${parts.join('')}"${typoArgs}${colorArg}${sizeArg}${weightArg}${fontArg}${truncArgs}${modArg})`
+  return `Text(text = ${kotlinTextArg(e, indent)}${typoArgs}${colorArg}${sizeArg}${weightArg}${fontArg}${truncArgs}${modArg})`
 }
 
 /**
@@ -7294,7 +7303,7 @@ function kotlinInterpSegment(e: ExprIR, indent: number): string {
   const emitted = emitKotlinExpr(expr, indent)
   // A helper that only returns `null` / `undefined` has no result natively: the web renders its nil as nothing, so
   // the call runs and the text gets "" (an interpolated `Unit` printed `kotlin.Unit`).
-  if (isVoidHelperCall(expr, _helperDecls)) return `\${run { ${emitted}; "" }}`
+  if (isVoidHelperCall(expr, _helperDecls, (x) => inferType(x, _kotlinExprInferCtx))) return `\${run { ${emitted}; "" }}`
   const t = normalizeNumericAlias(inferType(expr, _kotlinExprInferCtx))
   // An absent JSX text child renders nothing on the web; a present Double prints `7`, not `7.0` (the old `?: ""`
   // printed `7.0`). An optional — an optional chain, or a read the inference cannot type (a plugin's `q.data`) —
@@ -8833,29 +8842,44 @@ const HEADING_TYPOGRAPHY: Record<1 | 2 | 3 | 4 | 5 | 6, string> = {
 }
 
 /**
- * Build the Compose `Text(...)` text-arg string from a primitive's
- * children — static text or `${expr}` interpolation. Shared by
- * `<Text>` and `<Heading>` emit.
+ * The Compose `Text(text = …)` string from a primitive's children — static text or `${expr}` interpolation. The ONE
+ * builder of `<Text>` and `<Heading>` text: a second, Heading-only copy interpolated a nil-only helper's result as
+ * `null` and a Double as `2.0`, where the Text path had long given "" and `2` (#5253).
  */
 function kotlinTextArg(e: Extract<ExprIR, { kind: 'jsx-element' }>, indent: number): string {
   if (e.children.length === 0) return '""'
-  if (e.children.length === 1 && e.children[0]!.kind === 'text') {
-    return kotlinStr(e.children[0]!.value)
-  }
+  if (e.children.length === 1 && e.children[0]!.kind === 'text') return kotlinStr(e.children[0]!.value)
   const parts: string[] = []
   for (const c of e.children) {
     if (c.kind === 'text') {
       parts.push(escapeKotlinInterp(c.value))
       continue
     }
-    // Unwrap a zero-arg accessor arrow — `<Heading>{() => sig()}</Heading>`
-    // arrives as an arrow and would otherwise emit `${{ sig }}` (a Kotlin
-    // lambda in the string template) → renders the lambda's toString. This is
-    // the Kotlin twin of the Text value-interpolation fix; `kotlinTextArg` is a
-    // SEPARATE (Heading-only) text builder, so it needs the same unwrap. (Swift
-    // Heading reuses the shared `emitSwiftTextCore` and so has no twin bug.)
+    // Unwrap a zero-arg accessor arrow so `{() => `Hi ${n}`}` still hits the
+    // template fast-path below (and `{() => sig()}` the value path) — see
+    // kotlinInterpSegment.
     const childExpr = resolveAccessorChild(c.expr)
-    parts.push(`\${${emitKotlinExpr(childExpr, indent)}}`)
+    if (childExpr.kind === 'template') {
+      // Splice a template child's segments directly into the Text's own
+      // interpolation so `<Text>{`Hi ${n}`}</Text>` emits `Text(text = "Hi
+      // ${n}")` — not the redundant `Text(text = "${"Hi ${n}"}")`.
+      const t = childExpr
+      for (let i = 0; i < t.quasis.length; i++) {
+        parts.push(escapeKotlinStringSegment(t.quasis[i] ?? ''))
+        if (i < t.exprs.length) parts.push(`\${${kotlinTemplatePart(t.exprs[i]!, indent)}}`)
+      }
+      continue
+    }
+    // A CALL to a JSX-returning helper reaches `<Text>{row("a")}</Text>`
+    // through this seam too, not only the container-child one — the same
+    // View-into-a-string interpolation, one emitter function over.
+    const helperInText = jsxHelperCallName(childExpr, _jsxFnNames)
+    if (helperInText !== null) {
+      const w = jsxHelperCallWarning(helperInText, 'kotlin')
+      if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+      continue
+    }
+    parts.push(kotlinInterpSegment(childExpr, indent))
   }
 
   return `"${parts.join('')}"`
@@ -11724,6 +11748,8 @@ function kotlinExprProducesView(e: ExprIR): boolean {
 
 function emitKotlinChild(c: ChildIR, indent: number): string {
   if (c.kind === 'text') return `Text(text = ${kotlinStr(c.value)})`
+  // A parenthesized child is its inner expression (a nested conditional branch arrives as `(c ? a : b)`).
+  if (c.expr.kind === 'paren') return emitKotlinChild({ kind: 'expr', expr: unparenExpr(c.expr) }, indent)
   // A fragment child is transparent, as on the web and as SwiftUI's `Group`: its children are emitted in the parent's
   // place. Wrapping them in a `Column` (the fragment's expression form) would stack them vertically inside a `Row`.
   // It was stringified into `Text(text = "${Column { … }}")`, which does not compile.
@@ -11732,7 +11758,7 @@ function emitKotlinChild(c: ChildIR, indent: number): string {
   }
   const slotUse = emitKotlinSlotUse(c.expr, indent)
   if (slotUse !== null) return slotUse
-  if (!kotlinExprProducesView(c.expr) && !branchesIntoVoidHelperCall(c.expr, _helperDecls)) {
+  if (!kotlinExprProducesView(c.expr) && !branchesIntoVoidHelperCall(c.expr, _helperDecls, (x) => inferType(x, _kotlinExprInferCtx))) {
     // Swift twin's rationale. Compose is the WORSE half of this bug: the
     // stringified list compiles and renders a debug description, where Swift
     // at least produces something visibly wrong in the same place.
@@ -11741,7 +11767,7 @@ function emitKotlinChild(c: ChildIR, indent: number): string {
       if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
     }
     // Swift twin: a call to a helper that returns nothing renders nothing; it runs as a statement (#5152).
-    if (isVoidHelperCall(c.expr, _helperDecls)) return emitKotlinExpr(c.expr, indent)
+    if (isVoidHelperCall(c.expr, _helperDecls, (x) => inferType(x, _kotlinExprInferCtx))) return emitKotlinExpr(c.expr, indent)
     // Swift twin — a CALL to a JSX-returning helper. Here the emit was not
     // merely wrong but uncompilable (`row("a")` against a `fun row()` the
     // component emit gave no parameters), so the shape never shipped; it
@@ -11774,7 +11800,7 @@ function emitKotlinChild(c: ChildIR, indent: number): string {
   if (
     c.expr.kind === 'logical' &&
     c.expr.op === '&&' &&
-    (kotlinExprProducesView(c.expr.right) || isVoidHelperCall(c.expr.right, _helperDecls) || branchesIntoVoidHelperCall(c.expr.right, _helperDecls))
+    (kotlinExprProducesView(c.expr.right) || isVoidHelperCall(c.expr.right, _helperDecls, (x) => inferType(x, _kotlinExprInferCtx)) || branchesIntoVoidHelperCall(c.expr.right, _helperDecls, (x) => inferType(x, _kotlinExprInferCtx)))
   ) {
     // Same optional-truthiness lowering as the ternary: `{t && <X/>}` where
     // `t` is NULLABLE (e.g. a `.find` result) → `if (t != null) { … }` (and `{!t
@@ -11792,11 +11818,18 @@ function emitKotlinChild(c: ChildIR, indent: number): string {
   // which inside a `Row` stacked A and B vertically where the web and SwiftUI's `Group` keep them in the row. Each
   // branch becomes a block of children in the parent's place (`if (c) { A; B } else { C }`). A ternary whose branch
   // reads an optional kotlinc cannot smart-cast keeps its `when (val …)` lowering.
+  // The same per-branch form for a ternary with a branch that is not itself a view (#5253): a value (`'x'`, which
+  // becomes a `Text`), a call with no result (a statement), or a nested conditional. The expression form put the value
+  // in a Compose block bare (`if (on) maybe(1L) else "x"`, which shows nothing for "x").
   {
     const t = unparenExpr(c.expr)
+    const plainView = (x: ExprIR): boolean => {
+      const u = unparenExpr(x)
+      return u.kind !== 'jsx-fragment' && u.kind !== 'ternary' && u.kind !== 'logical' && kotlinExprProducesView(u)
+    }
     if (
       t.kind === 'ternary' &&
-      (unparenExpr(t.then).kind === 'jsx-fragment' || unparenExpr(t.otherwise).kind === 'jsx-fragment') &&
+      !(plainView(t.then) && plainView(t.otherwise)) &&
       emitKotlinNarrowedTernary(t, indent) === null
     ) {
       const cond = kotlinCondition(t.cond, (x) => emitKotlinExpr(x, indent))

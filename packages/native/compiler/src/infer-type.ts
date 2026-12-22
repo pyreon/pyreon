@@ -18,6 +18,7 @@
 // that would require a real type checker. It covers the shapes the
 // emitter actually emits, which is a fixed-and-growing surface.
 
+import { nilOnlyKind } from './nil-only'
 import { computedTypeOf } from './computed-type'
 import { literalValuesFit, nilLocalWrites, structHoldingWrittenNils } from './nil-kind'
 import { fits, fullyKnown, sameType, typesClash, unifyTypes } from './type-unify'
@@ -2923,6 +2924,7 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
       // float-ness (`-rate()` over a Double stays Double; was always Int →
       // a wrong Int annotation / coercion downstream).
       if (expr.op === '!') return { kind: 'boolean' }
+      if (expr.op === 'typeof') return { kind: 'string' }
       // `~x` is a 32-bit integer on the web whatever `x` is (`integer-arithmetic.ts`).
       if (expr.op === '~') return { kind: 'number' }
       // `x!` has x's type with null and undefined removed.
@@ -3063,8 +3065,20 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
           : { kind: 'unknown' }
       }
       let elemType: TypeIR | undefined
+      // The nils an element can only be (`[u(1), 'x']`, a nil-only helper's result beside a string): the array is
+      // of the others' type made optional (`(string | undefined)[]`), as the web's is.
+      const nils = new Set<'null' | 'undefined'>()
       for (const el of els) {
         let t: TypeIR
+        if (el.kind !== 'spread') {
+          const own = inferType(el, ctx)
+          const nk = nilOnlyKind(own) ?? (el.kind === 'literal' && el.value === null ? (el.undefined === true ? 'undefined' : 'null') : undefined)
+          if (nk !== undefined) {
+            if (nk !== 'null') nils.add('undefined')
+            if (nk !== 'undefined') nils.add('null')
+            continue
+          }
+        }
         if (el.kind === 'spread') {
           const src = inferType(el.argument, ctx)
           // `[...str]` is the string's code points, each a string.
@@ -3079,6 +3093,13 @@ export function inferTypeValue(expr: ExprIR, ctx: InferenceCtx): TypeIR {
         // An integer beside a fractional number (`[0.5, 2]`) is one JS number: the array is fractional (#5199).
         else if (elemType.kind === 'number' && t.kind === 'number') elemType = elemType.float === true || t.float === true ? { kind: 'number', float: true } : elemType
         else if (JSON.stringify(elemType) !== JSON.stringify(t)) return { kind: 'unknown' }
+      }
+      if (nils.size > 0) {
+        const present = elemType === undefined ? [] : elemType.kind === 'union' ? elemType.branches.filter((b) => b.kind !== 'null' && b.kind !== 'undefined') : [elemType]
+        const own = elemType?.kind === 'union' ? elemType.branches.filter((b) => b.kind === 'null' || b.kind === 'undefined').map((b) => b.kind as 'null' | 'undefined') : []
+        const kinds = new Set([...own, ...nils])
+
+        return { kind: 'array', element: { kind: 'union', branches: [...present, ...[...kinds].map((kind): TypeIR => ({ kind }))] } }
       }
 
       return elemType !== undefined ? { kind: 'array', element: elemType } : { kind: 'unknown' }
@@ -3324,8 +3345,13 @@ function nilOnlyKinds(e: ExprIR): ReadonlySet<'undefined' | 'null'> | undefined 
  * `T | null`, both through a nested ternary of nils). Undefined when neither branch is only nil or the other is untyped.
  */
 function ternaryWithNil(thenE: ExprIR, t: TypeIR, otherE: ExprIR, o: TypeIR): TypeIR | undefined {
-  const tn = nilOnlyKinds(thenE)
-  const on = nilOnlyKinds(otherE)
+  // A branch typed only nils (a nil-only helper's result, nil-only.ts) counts as its nil literals do.
+  const kindsOf = (x: TypeIR): ReadonlySet<'undefined' | 'null'> | undefined => {
+    const k = nilOnlyKind(x)
+    return k === undefined ? undefined : new Set(k === 'either' ? (['undefined', 'null'] as const) : [k])
+  }
+  const tn = nilOnlyKinds(thenE) ?? kindsOf(t)
+  const on = nilOnlyKinds(otherE) ?? kindsOf(o)
   if ((tn === undefined) === (on === undefined)) return undefined
   const value = tn === undefined ? t : o
   const nils = (tn ?? on)!

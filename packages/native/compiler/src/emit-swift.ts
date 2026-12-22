@@ -18,7 +18,9 @@ import { lowerNumberGlobal, lowerNumberStatic } from './number-constants'
 import { indexReadsOptionally } from './destructure-absence'
 import { dateFieldWarning, swiftDateWrapper } from './date-json'
 import { isDoubleLiteralValue, wholeDoubleLiteral } from './number-literal'
-import { hasOptionalChain, interpolandAbsentSpelling, isUntypedTextChild, optionalTextCall } from './optional-text'
+import { nilOnlyKind, strictNilComparison } from './nil-only'
+import { typeofCode, typeofOperandHasEffects, typeofUnknownWarning, typeofWords } from './typeof-lowering'
+import { absentSpelling, hasOptionalChain, interpolandAbsentSpelling, isUntypedTextChild, optionalTextCall } from './optional-text'
 import { isModuleState, moduleStateClassName, moduleStateDecls, shadowingNames } from './module-state'
 import { type ComponentScopes, resolveComponentScopes } from './scope-resolve'
 import { GESTURE_EVENT_NAMES, GESTURE_EVENTS } from './gesture-events'
@@ -734,7 +736,11 @@ function emitSwiftValueLet(d: Extract<DeclIR, { kind: 'value' }>, indent: number
  * against `expected` as every typed position is, so a case literal is the case.
  */
 function emitSwiftAgainst(expected: TypeIR | undefined, value: ExprIR, indent: number): string {
-  return swiftIntoEnum(expected, value, indent) ?? withExpectedType(expected, () => emitSwiftExpr(value, indent))
+  const text = swiftIntoEnum(expected, value, indent) ?? withExpectedType(expected, () => emitSwiftExpr(value, indent))
+  // An always-absent value (`Never?`) where a typed optional is expected takes that type (nil-only.ts).
+  if (expected !== undefined && expected.kind !== 'unknown' && nilOnlyKind(expected) === undefined) return swiftAbsentAs(value, text)
+
+  return text
 }
 
 /**
@@ -943,6 +949,17 @@ function isCallableLocal(name: string): boolean {
  */
 function swiftModuleAlias(name: string): string {
   const vh = _moduleViewHelpersSwift.get(name)
+  // A helper function: a forwarding `func` with the helper's own parameters, so a call that leaves a defaulted
+  // parameter out still builds (a `let` alias is a closure value, which has no default arguments).
+  const fn = vh === undefined ? _helperDecls.get(name) : undefined
+  if (fn !== undefined && fn.async !== true) {
+    const ret = fn.returnType.kind === 'unknown' ? '' : ` -> ${swiftType(fn.returnType)}`
+    const throwing = _swiftThrowingFns.has(name)
+    const call = `${throwing ? 'try ' : ''}${swiftIdent(name)}(${fn.params.map((p) => swiftIdent(p.name)).join(', ')})`
+    const discardable = nilOnlyKind(fn.returnType) !== undefined ? '@discardableResult ' : ''
+
+    return `${discardable}private func ${moduleAliasName(name)}(${swiftFunctionParams(fn)})${throwing ? ' throws' : ''}${ret} { ${call} }`
+  }
   if (vh === undefined) return `private let ${moduleAliasName(name)} = ${swiftIdent(name)}`
   const params = vh.params.map((p, i) => `_ a${i}: ${swiftFunctionParamType(p.type, p.name, [vh.body, vh.block])}`).join(', ')
   const args = vh.params.map((_, i) => `a${i}`).join(', ')
@@ -1283,8 +1300,9 @@ function swiftPositionedSearch(
   const obj = emitSwiftExpr(e.callee.object, 0)
   const x = argExprs[0]!
   const posArg = e.args[1]!
+  // A fractional position is the web's ToIntegerOrInfinity of it (NaN is 0, ±Infinity saturates): `Int(_:)` trapped.
   const pos = isFloatTypeIR(inferType(posArg, _activeInferCtx))
-    ? `Int(${argExprs[1]!})`
+    ? `pyreonSliceIndex(${argExprs[1]!})`
     : argExprs[1]!
   if (recvKind === 'array') {
     if (method !== 'indexOf' && method !== 'includes') return null
@@ -3298,6 +3316,17 @@ function inlineValueConstsInStmts(stmts: StatementIR[]): StatementIR[] {
  * tick, counter and label built from arithmetic would otherwise read
  * differently on iOS than on the web.
  */
+/**
+ * An always-absent value (`Never?`, a helper that returns only `null` / `undefined`, nil-only.ts) where a position
+ * needs an optional of some other type: `pyreonAbsent(<emitted>)`, which takes that type from its context.
+ */
+function swiftAbsentAs(expr: ExprIR, emitted: string): string {
+  const x = expr.kind === 'paren' ? expr.inner : expr
+  if (x.kind === 'literal') return emitted
+
+  return nilOnlyKind(inferType(x, _activeInferCtx)) !== undefined ? `pyreonAbsent(${emitted})` : emitted
+}
+
 function swiftTemplatePart(expr: ExprIR, indent: number): string {
   const emitted = emitSwiftExpr(expr, indent)
   // An optional interpoland prints `Optional(3)` / `nil` under Swift interpolation (optional-text.ts).
@@ -4178,6 +4207,21 @@ function emitSwiftFunction(
   }
 }
 
+/** A function's Swift parameter list, defaults included (`_ n: Int = 1`). */
+function swiftFunctionParams(d: Extract<DeclIR, { kind: 'function' }>): string {
+  return d.params
+    .map((p) => {
+      // A default of an enum parameter (`m: Mode = 'grid'`) is written into that enum: its case (#4972).
+      const dflt =
+        p.defaultValue === undefined
+          ? ''
+          : ` = ${namedEnum(p.type, _enumTyping) !== undefined ? emitSwiftAgainst(p.type, p.defaultValue, 0) : emitSwiftExpr(p.defaultValue, 0)}`
+
+      return `_ ${swiftIdent(p.name)}: ${swiftFunctionParamType(p.type, p.name, d.body)}${dflt}`
+    })
+    .join(', ')
+}
+
 function emitSwiftFunctionIn(
   d: Extract<DeclIR, { kind: 'function' }>,
   visibility: 'private' | 'internal',
@@ -4194,17 +4238,7 @@ function emitSwiftFunctionIn(
   // carry argument labels at call sites — Pyreon's compile path
   // preserves the call-site shape verbatim, so the function decl
   // must also opt out of Swift's default external labeling.
-  const params = d.params
-    .map((p) => {
-      // A default of an enum parameter (`m: Mode = 'grid'`) is written into that enum: its case (#4972).
-      const dflt =
-        p.defaultValue === undefined
-          ? ''
-          : ` = ${namedEnum(p.type, _enumTyping) !== undefined ? emitSwiftAgainst(p.type, p.defaultValue, 0) : emitSwiftExpr(p.defaultValue, 0)}`
-
-      return `_ ${swiftIdent(p.name)}: ${swiftFunctionParamType(p.type, p.name, d.body)}${dflt}`
-    })
-    .join(', ')
+  const params = swiftFunctionParams(d)
   // Render return-type clause. If the declared type is `unknown`, INFER it
   // from the body's return expr (`(x: number) => x * 2` → `-> Int`) so a
   // value-returning function isn't emitted as a Void func (which drops the
@@ -4220,6 +4254,8 @@ function emitSwiftFunctionIn(
   if (isAsync) returnType = { kind: 'unknown' } as typeof returnType
   const throwsKw = !isAsync && _swiftThrowingFns.has(d.name) ? ' throws' : ''
   const retType = `${throwsKw}${returnType.kind === 'unknown' ? '' : ` -> ${swiftType(returnType)}`}`
+  // A helper that returns only nils is mostly called for its effects (`maybe(1)` as a statement): no unused-result warning.
+  const discardable = nilOnlyKind(returnType) !== undefined ? '@discardableResult ' : ''
   // An async function's body runs inside a `do`/`catch` when it can fail (see below); a sync one throws only when its
   // signature says so.
   const asyncMayThrow = isAsync && statementsThrowUncaught(d.body, _swiftThrowingFns)
@@ -4261,12 +4297,15 @@ function emitSwiftFunctionIn(
   try {
     if (d.body.length === 1 && d.body[0]!.kind === 'return' && d.body[0]!.expr !== undefined) {
       const conciseExpr = inlineValueConsts((d.body[0]! as { expr: ExprIR }).expr)
-      const concise = swiftAtStringPosition(
+      const conciseRaw = swiftAtStringPosition(
         _currentReturnType,
         conciseExpr,
         swiftIntoEnum(_currentReturnType, conciseExpr, 0) ??
           withEnumReturnCtx(() => withExpectedType(conciseExpr.kind === 'object' ? _currentReturnType : undefined, () => emitSwiftExpr(conciseExpr, 0))),
       )
+      // An always-absent value returned as a declared optional takes its type (nil-only.ts).
+      const concise =
+        _currentReturnType !== undefined && nilOnlyKind(_currentReturnType) === undefined ? swiftAbsentAs(conciseExpr, conciseRaw) : conciseRaw
       const vis = visibility === 'private' ? 'private ' : ''
       if (isAsync) {
         const body = bodyAwaitsFallible(d.body, isThrowingPluginExpr) || asyncMayThrow
@@ -4276,7 +4315,7 @@ function emitSwiftFunctionIn(
         return `${vis}func ${swiftIdent(d.name)}(${params}) { ${SWIFT_TASK} { ${body} } }`
       }
 
-      return `${vis}func ${swiftIdent(d.name)}(${params})${retType} { ${concise} }`
+      return `${discardable}${vis}func ${swiftIdent(d.name)}(${params})${retType} { ${concise} }`
     }
     // Inline component value-consts into the body — a `private func` handler,
     // like a struct-level computed, can't reference the body-local `let`s the
@@ -4305,7 +4344,7 @@ function emitSwiftFunctionIn(
       return `${vis2}func ${swiftIdent(d.name)}(${params}) {\n${task}\n  }`
     }
 
-    return `${vis2}func ${swiftIdent(d.name)}(${params})${retType} {\n${bodyLines}\n  }`
+    return `${discardable}${vis2}func ${swiftIdent(d.name)}(${params})${retType} {\n${bodyLines}\n  }`
   } finally {
     _currentReturnType = prevReturnType
     _returnsFromTypedFunction = prevReturnsFromTyped
@@ -4431,12 +4470,17 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
         stringOrUntyped(inferType(s.expr, _activeInferCtx))
       // `let tag: string | undefined = undefined` — a bare `nil` has no type of its own, so the annotation must stay.
       const nilInit = s.expr.kind === 'literal' && s.expr.value === null
+      // An always-absent value (`const v = u(1)`, nil-only.ts) is spelled `Never?`: swiftc warns that the inferred type
+      // "may be unexpected".
+      const absentInit = s.declaredType === undefined && !nilInit && nilOnlyKind(inferType(s.expr, _activeInferCtx)) !== undefined
       const ann =
         (emptyLiteral || nilInit) && s.declaredType !== undefined
           ? `: ${swiftType(s.declaredType)}`
           : optionalEnumString
             ? `: ${swiftType(annotatedBindingType(s.declaredType!, _enumTyping))}`
-            : ''
+            : absentInit
+              ? ': Never?'
+              : ''
       // A literal written through a property later (`o.tag = x`, #5128) is a struct value: `let` rejects the write.
       const kw = swiftLetIsVar(s) ? 'var' : 'let'
       const prevTyped = _typedClosureLet
@@ -4494,6 +4538,10 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       // A returned String (not a case literal) from a function declared to return an enum is looked up by its raw value.
       const intoEnum = _returnsFromTypedFunction ? swiftIntoEnum(_currentReturnType, ex, indent) : undefined
       if (intoEnum !== undefined) return `return ${intoEnum}`
+      // An always-absent value returned from a function with a declared result: an optional of that type.
+      if (_currentReturnType !== undefined && nilOnlyKind(_currentReturnType) === undefined && nilOnlyKind(inferType(ex, _activeInferCtx)) !== undefined) {
+        return `return ${swiftAbsentAs(ex, emitSwiftExpr(ex, indent))}`
+      }
 
       return `return ${withEnumReturnCtx(() => withExpectedType(ex.kind === 'object' ? _currentReturnType : undefined, () => emitSwiftExpr(ex, indent)))}`
     }
@@ -5203,7 +5251,9 @@ function swiftUnionType(branches: TypeIR[], synth?: SwiftSynthCtx, declName?: st
     const inner = swiftType(only, synth, declName)
     return only.kind === 'function' ? `(${inner})?` : `${inner}?`
   }
-  if (nonNullBranches.length === 0) return 'Any?'
+  // Only nils (a helper that returns only `null` / `undefined`): an optional of no value, which `pyreonAbsent` turns
+  // into an optional of whatever type the position needs.
+  if (nonNullBranches.length === 0) return 'Never?'
   // Mixed-type union — Swift can't express it structurally; degrade.
   return 'Any'
 }
@@ -5629,7 +5679,14 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
         e.callee.object.kind === 'identifier' &&
         e.callee.object.name === 'console'
       ) {
-        return `print(${e.args.map((a) => emitSwiftExpr(a, indent)).join(', ')})`
+        // An absent argument prints the web's `undefined` / `null`, not Swift's `nil` / `Optional(…)` (optional-text.ts).
+        const parts = e.args.map((a) => {
+          const spelling = interpolandAbsentSpelling(a, (x) => inferType(x, _activeInferCtx))
+          const text = emitSwiftExpr(a, indent)
+          return spelling !== null ? optionalTextCall(text, spelling) : text
+        })
+
+        return `print(${parts.join(', ')})`
       }
       // `setTimeout(fn, ms)` / `setInterval(fn, ms)` / `clearTimeout(id)` / `clearInterval(id)` → the runtime's
       // `PyreonTimers` (`PyreonTimers.swift`), which keeps the web's contract: main-thread callbacks, positive
@@ -6550,6 +6607,8 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
               // gap: it compiled clean in tests with String arrays and
               // failed SILENT on [Int] — caught by the idiom-sweep canary).
               const jt = inferType(e.callee.object, _activeInferCtx)
+              // An absent element joins as "" on the web (`[undefined, 'x'].join('-')` is "-x").
+              if (jt.kind === 'array' && absentSpelling(jt.element) !== null) return `${obj}.map { pyreonOptionalText($0, "") }.joined(separator: ${sep})`
               if (jt.kind === 'array' && jt.element.kind !== 'string') {
                 // NOT `objDot`: a `?.` here would leave the chain optional and
                 // the trailing `.joined` would not type-check.
@@ -7324,6 +7383,10 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
       return s + '"'
     }
     case 'comparison': {
+      // `maybe(1) === null` over a helper that always returns a nil: the web's answer comes from which nil it returns.
+      // When the kinds match it is `== nil` (true), else `!= nil` (false); the call still runs (nil-only.ts).
+      const nilCmp = strictNilComparison(e, (x) => inferType(x, _activeInferCtx))
+      if (nilCmp !== undefined) return `(${emitSwiftExpr(nilCmp.value, indent)} ${(e.op === '==') === nilCmp.sameKind ? '==' : '!='} nil)`
       // Pyreon `===` / `!==` already coalesced to `==` / `!=` at parse;
       // Swift takes them verbatim.
       //
@@ -7403,6 +7466,17 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
       return `${leftStr} ${e.op} ${rightStr}`
     }
     case 'unary': {
+      // `typeof x`: the word for x's static type (typeof-lowering.ts).
+      if (e.op === 'typeof') {
+        const words = typeofWords(e.argument, normalizeNumericAlias(inferType(e.argument, _activeInferCtx)), enumTypeOfExpr(e.argument) !== undefined)
+        if (words === undefined) {
+          const w = typeofUnknownWarning(describeAccess(e.argument))
+          if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+          return '""'
+        }
+
+        return typeofCode(words, emitSwiftExpr(e.argument, indent), typeofOperandHasEffects(e.argument), 'swift')
+      }
       // Parser-B: prefix unary. `-x` / `+x` verbatim. JS `!x` is TRUTHINESS
       // negation — on a non-Bool it needs the typed lowering ("type 'Int'
       // cannot be used as a boolean"), and `!!x` (truthiness→Bool) is
@@ -7464,7 +7538,7 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
         const prev = _activeEnumType
         if (enumType !== undefined) _activeEnumType = enumType
         try {
-          return `(${swiftCoalesceOperand(emitSwiftExpr(e.left, indent))} ?? ${swiftCoalesceOperand(emitSwiftExpr(e.right, indent))})`
+          return `(${swiftCoalesceOperand(swiftAbsentAs(e.left, emitSwiftExpr(e.left, indent)))} ?? ${swiftCoalesceOperand(emitSwiftExpr(e.right, indent))})`
         } finally {
           _activeEnumType = prev
         }
@@ -7565,6 +7639,12 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
         const of = numericFloatness(e.otherwise)
         if (tf === 'double' && of === 'int') elseStr = `Double(${elseStr})`
         else if (tf === 'int' && of === 'double') thenStr = `Double(${thenStr})`
+      }
+      // An always-absent arm (`on ? maybe(1) : 'x'`, nil-only.ts) beside a value: an optional of the other arm's type.
+      {
+        const absent = (x: ExprIR): boolean => nilOnlyKind(inferType(x, _activeInferCtx)) !== undefined
+        if (absent(e.then) && !absent(e.otherwise)) thenStr = swiftAbsentAs(e.then, thenStr)
+        else if (absent(e.otherwise) && !absent(e.then)) elseStr = swiftAbsentAs(e.otherwise, elseStr)
       }
 
       return `${condStr} ? ${thenStr} : ${elseStr}`
@@ -7701,8 +7781,11 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
       )
       if (spreadConcat !== null) return spreadConcat
       const elT = _expectedType?.kind === 'array' ? _expectedType.element : undefined
+      // An always-absent element (`[u(1), 'x']`) is an optional of the others' type (nil-only.ts).
+      const own = inferType(e, _activeInferCtx)
+      const absentAs = own.kind === 'array' && nilOnlyKind(own.element) === undefined && absentSpelling(own.element) !== null
 
-      return `[${e.elements.map((el) => emitSwiftAgainst(elT, el, indent)).join(', ')}]`
+      return `[${e.elements.map((el) => (absentAs ? swiftAbsentAs(el, emitSwiftAgainst(elT, el, indent)) : emitSwiftAgainst(elT, el, indent))).join(', ')}]`
     }
     case 'spread':
       // A bare spread node reaching the expr emitter is a CALL-ARGUMENT
@@ -8528,7 +8611,7 @@ function swiftInterpSegment(e: ExprIR, indent: number): string {
   const emitted = emitSwiftExpr(expr, indent)
   // A helper that only returns `null` / `undefined` has no result natively: the web renders its nil as nothing, so
   // the call runs and the text gets "" (an interpolated `()` printed `()`).
-  if (isVoidHelperCall(expr, _helperDecls)) return `\\({ ${emitted}; return "" }())`
+  if (isVoidHelperCall(expr, _helperDecls, (x) => inferType(x, _activeInferCtx))) return `\\({ _ = ${emitted}; return "" }())`
   // An enum renders its raw value (`list-view`), never the case name `listView` (enum-string.ts).
   const raw = swiftEnumRaw(expr, emitted)
   if (raw !== undefined) return typeIsOptional(inferType(expr, _activeInferCtx)) ? `\\(${optionalTextCall(raw, '')})` : `\\(${raw})`
@@ -13211,19 +13294,24 @@ function swiftNumericSearch(
   const nv = normalizeNumericAlias(needle)
   const v = nv.kind === 'number' && nv.float === true ? args[0]! : `Double(${args[0]!})`
 
-  return `${NUMERIC_SEARCH_HELPERS[prop]}(${[obj, v, ...args.slice(1)].join(', ')})`
+  // The start is a Double, as the web's number (the helper truncates it, NaN is 0).
+  const from = args.slice(1).map((a, i) => (numericFloatness(e.args[i + 1]!) === 'double' ? a : `Double(${a})`))
+
+  return `${NUMERIC_SEARCH_HELPERS[prop]}(${[obj, v, ...from].join(', ')})`
 }
 
 /** A conditional child's branch that is a view, or a call with no result (which runs and renders nothing). */
 function swiftChildBranch(e: ExprIR): boolean {
-  return swiftExprProducesView(e) || isVoidHelperCall(e, _helperDecls) || branchesIntoVoidHelperCall(e, _helperDecls)
+  return swiftExprProducesView(e) || isVoidHelperCall(e, _helperDecls, (x) => inferType(x, _activeInferCtx)) || branchesIntoVoidHelperCall(e, _helperDecls, (x) => inferType(x, _activeInferCtx))
 }
 
 function emitSwiftChild(c: ChildIR, indent: number): string {
   if (c.kind === 'text') return `Text(${swiftStr(c.value)})`
+  // A parenthesized child is its inner expression (a nested conditional branch arrives as `(c ? a : b)`, #5253).
+  if (c.expr.kind === 'paren') return emitSwiftChild({ kind: 'expr', expr: unparenExpr(c.expr) }, indent)
   const slotUse = emitSwiftSlotUse(c.expr, indent)
   if (slotUse !== null) return slotUse
-  if (!swiftExprProducesView(c.expr) && !branchesIntoVoidHelperCall(c.expr, _helperDecls)) {
+  if (!swiftExprProducesView(c.expr) && !branchesIntoVoidHelperCall(c.expr, _helperDecls, (x) => inferType(x, _activeInferCtx))) {
     // The expression is about to be STRINGIFIED. If it builds JSX anywhere
     // inside, the author wrote a list and is getting a debug description —
     // `{items.map((i) => <Row/>)}` is the shape. `<For>` is what lowers.
@@ -13235,7 +13323,7 @@ function emitSwiftChild(c: ChildIR, indent: number): string {
     }
     // A call to a helper that returns nothing (`function maybe(n) { if (n > 1) return null; return undefined }`,
     // #5152): the web renders nothing for `{undefined}`, so the call runs for its effects and adds no view.
-    if (isVoidHelperCall(c.expr, _helperDecls)) return `let _ = ${emitSwiftExpr(c.expr, indent)}`
+    if (isVoidHelperCall(c.expr, _helperDecls, (x) => inferType(x, _activeInferCtx))) return `let _ = ${emitSwiftExpr(c.expr, indent)}`
     // A CALL to a JSX-returning helper. `exprContainsJsx` cannot see it (the
     // JSX is in the helper's body, not in this expression), which is why the
     // View was silently interpolated into the Text below.
@@ -13288,7 +13376,7 @@ function emitSwiftChild(c: ChildIR, indent: number): string {
   // `emitSwiftExpr` and stay a `? :` expression.
   if (
     c.expr.kind === 'ternary' &&
-    (swiftExprProducesView(c.expr.then) || swiftExprProducesView(c.expr.otherwise) || branchesIntoVoidHelperCall(c.expr, _helperDecls))
+    (swiftExprProducesView(c.expr.then) || swiftExprProducesView(c.expr.otherwise) || branchesIntoVoidHelperCall(c.expr, _helperDecls, (x) => inferType(x, _activeInferCtx)))
   ) {
     return emitSwiftViewTernary(c.expr, indent)
   }

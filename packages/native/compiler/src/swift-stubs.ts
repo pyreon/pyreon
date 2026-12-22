@@ -1908,12 +1908,12 @@ public func pyreonNumberString(_ v: Int) -> String { "" }
 public func pyreonTruthy(_ v: Double) -> Bool { false }
 public func pyreonTruthy(_ v: Double?) -> Bool { false }
 // pyreonNumIndexOf / pyreonNumLastIndexOf / pyreonNumIncludes — a numeric array search by value (PyreonNumber.swift).
-public func pyreonNumIndexOf<T: BinaryInteger>(_ xs: [T], _ v: Double, _ from: Int = 0) -> Int { -1 }
-public func pyreonNumIndexOf<T: BinaryFloatingPoint>(_ xs: [T], _ v: Double, _ from: Int = 0) -> Int { -1 }
-public func pyreonNumLastIndexOf<T: BinaryInteger>(_ xs: [T], _ v: Double, _ from: Int? = nil) -> Int { -1 }
-public func pyreonNumLastIndexOf<T: BinaryFloatingPoint>(_ xs: [T], _ v: Double, _ from: Int? = nil) -> Int { -1 }
-public func pyreonNumIncludes<T: BinaryInteger>(_ xs: [T], _ v: Double, _ from: Int = 0) -> Bool { false }
-public func pyreonNumIncludes<T: BinaryFloatingPoint>(_ xs: [T], _ v: Double, _ from: Int = 0) -> Bool { false }
+public func pyreonNumIndexOf<T: BinaryInteger>(_ xs: [T], _ v: Double, _ from: Double = 0) -> Int { -1 }
+public func pyreonNumIndexOf<T: BinaryFloatingPoint>(_ xs: [T], _ v: Double, _ from: Double = 0) -> Int { -1 }
+public func pyreonNumLastIndexOf<T: BinaryInteger>(_ xs: [T], _ v: Double, _ from: Double? = nil) -> Int { -1 }
+public func pyreonNumLastIndexOf<T: BinaryFloatingPoint>(_ xs: [T], _ v: Double, _ from: Double? = nil) -> Int { -1 }
+public func pyreonNumIncludes<T: BinaryInteger>(_ xs: [T], _ v: Double, _ from: Double = 0) -> Bool { false }
+public func pyreonNumIncludes<T: BinaryFloatingPoint>(_ xs: [T], _ v: Double, _ from: Double = 0) -> Bool { false }
 // pyreonToFixed — JS \`n.toFixed(d)\` (PyreonNumber.swift). Mirrors the real signatures.
 public func pyreonToFixed(_ x: Double, _ digits: Int) -> String { "" }
 public func pyreonToFixed(_ x: Int, _ digits: Int) -> String { "" }
@@ -1930,6 +1930,8 @@ public func pyreonToNumber(_ text: String) -> Double { 0 }
 // pyreonOptionalText — an optional value as the web's text (PyreonNumber.swift). Mirrors the real overloads.
 public func pyreonOptionalText<T>(_ v: T?, _ absent: String) -> String { "" }
 public func pyreonOptionalText(_ v: Double?, _ absent: String) -> String { "" }
+// pyreonAbsent — an always-absent Never? as an optional of any type (PyreonNumber.swift).
+public func pyreonAbsent<T>(_ v: Never?) -> T? { nil }
 // str.split(sep) / [...str] (PyreonSlice.swift). Mirror the real signatures.
 public func pyreonSplit(_ s: String, _ separator: String, _ limit: Int? = nil) -> [String] { [] }
 public func pyreonCodePoints(_ s: String) -> [String] { [] }

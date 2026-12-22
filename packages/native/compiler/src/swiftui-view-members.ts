@@ -5,7 +5,7 @@
 // Every member SwiftUI gives a `View`. Inside a component (a `View` struct) a bare call of a file-scope helper with
 // one of these names resolves to the member, so the Swift emit calls the helper through its file-scope alias.
 
-/** The 494 member names of SwiftUI's `View`. */
+/** The 495 member names of SwiftUI's `View`. */
 export const SWIFTUI_VIEW_MEMBERS: ReadonlySet<string> = new Set(
   `
 accentColor accessibility accessibilityAction accessibilityActions accessibilityActivationPoint accessibilityAddTraits
@@ -20,7 +20,7 @@ accessibilityValue accessibilityZoomAction actionSheet alert alignmentGuide allo
 allowsTightening allowsWindowActivationEvents alternatingRowBackgrounds anchorPreference animation
 arrangementViewStyle aspectRatio assistiveAccessNavigationIcon asyncImageURLSession attributedTextFormattingDefinition
 autocapitalization autocorrectionDisabled background backgroundExtensionEffect backgroundPreferenceValue
-backgroundStyle badge badgeProminence baselineOffset blendMode blur bold border brightness buttonBorderShape
+backgroundStyle badge badgeProminence baselineOffset blendMode blur body bold border brightness buttonBorderShape
 buttonRepeatBehavior buttonSizing buttonStyle clipShape clipped colorEffect colorInvert colorMultiply colorScheme
 compositingGroup confirmationDialog containerBackground containerCornerOffset containerRelativeFrame containerShape
 containerValue contentCaptureProtected contentMargins contentShape contentToolbar contentTransition contextMenu

@@ -622,7 +622,12 @@ export type TypeIR =
    * (`string | number`) fall back to `Any` per target since neither
    * Swift nor Kotlin has a structural union primitive.
    */
-  | { kind: 'union'; branches: TypeIR[] }
+  | {
+      kind: 'union'
+      branches: TypeIR[]
+      /** Set on the return type of a helper that returns only nils: its name, so a refused read can say (nil-only.ts). */
+      nilHelper?: string
+    }
   /**
    * Named type reference — `Foo`, `MyInterface`. The Phase 0 parser
    * doesn't follow imports, so it can't resolve the referenced type.
@@ -801,6 +806,8 @@ export type ExprIR =
       op: '==' | '!=' | '<' | '>' | '<=' | '>='
       left: ExprIR
       right: ExprIR
+      /** Written `===` / `!==`: tells `null` from `undefined` (nil-only.ts). The emit is `==` / `!=` either way. */
+      strict?: true
     }
   /**
    * Unary operators (Parser-B). TodoMVC uses `!t.done` in filter
@@ -812,7 +819,7 @@ export type ExprIR =
    * optional must be unwrapped before a member is read, so the emitters force-unwrap (`x!` / `x!!`) when — and only
    * when — the argument's inferred type is optional; otherwise they emit the argument unchanged.
    */
-  | { kind: 'unary'; op: '!' | '-' | '+' | '~' | 'non-null'; argument: ExprIR }
+  | { kind: 'unary'; op: '!' | '-' | '+' | '~' | 'non-null' | 'typeof'; argument: ExprIR }
   /**
    * Logical operators (Parser-C). TodoMVC uses `e.key === 'Enter' && addTodo()`
    * in the keyboard handler. Swift and Kotlin both have `&&` / `||` with

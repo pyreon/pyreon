@@ -7,7 +7,8 @@
 // needs, and all a Promise-returning one cannot offer: a function that RETURNS A VALUE is a Promise the caller may
 // `await`, and there is no equivalent here, so it is named in a warning instead of being silently mis-lowered.
 
-import type { ExprIR, StatementIR } from './types'
+import { nilOnlyKind } from './nil-only'
+import type { ExprIR, StatementIR, TypeIR } from './types'
 
 /**
  * Whether `body` contains a `return <value>` belonging to THIS function. A `return` inside a nested arrow belongs to
@@ -103,11 +104,23 @@ export type { ExprIR }
  */
 export function isVoidHelperCall(
   e: ExprIR,
-  helpers: ReadonlyMap<string, { returnType: { kind: string }; body: readonly StatementIR[] }>,
+  helpers: ReadonlyMap<string, { returnType: TypeIR; body: readonly StatementIR[] }>,
+  infer?: (x: ExprIR) => TypeIR,
 ): boolean {
+  // Any other call whose value is always absent, or a list of always-absent values (`xs.map((x) => maybe(x))`): the
+  // web renders each nil as nothing.
+  if (e.kind === 'call' && infer !== undefined) {
+    const t = infer(e)
+    if (nilOnlyKind(t) !== undefined || (t.kind === 'array' && nilOnlyKind(t.element) !== undefined)) return true
+  }
   if (e.kind !== 'call' || e.callee.kind !== 'identifier') return false
   const h = helpers.get(e.callee.name)
-  return h !== undefined && h.returnType.kind === 'unknown' && !bodyReturnsValue(h.body)
+  if (h === undefined) return false
+  // A helper whose every return is a nil (`returnType` the union of its nils, `Never?` / `Nothing?`) gives no value
+  // either: the web renders its `null` / `undefined` as nothing.
+  if (nilOnlyKind(h.returnType) !== undefined) return true
+
+  return h.returnType.kind === 'unknown' && !bodyReturnsValue(h.body)
 }
 
 /**
@@ -116,13 +129,14 @@ export function isVoidHelperCall(
  */
 export function branchesIntoVoidHelperCall(
   e: ExprIR,
-  helpers: ReadonlyMap<string, { returnType: { kind: string }; body: readonly StatementIR[] }>,
+  helpers: ReadonlyMap<string, { returnType: TypeIR; body: readonly StatementIR[] }>,
+  infer?: (x: ExprIR) => TypeIR,
 ): boolean {
   let x = e
   while (x.kind === 'paren') x = x.inner
-  if (x.kind === 'logical') return x.op === '&&' && (isVoidHelperCall(x.right, helpers) || branchesIntoVoidHelperCall(x.right, helpers))
+  const arm = (a: ExprIR): boolean => isVoidHelperCall(a, helpers, infer) || branchesIntoVoidHelperCall(a, helpers, infer)
+  if (x.kind === 'logical') return x.op === '&&' && arm(x.right)
   if (x.kind !== 'ternary') return false
-  const arm = (a: ExprIR): boolean => isVoidHelperCall(a, helpers) || branchesIntoVoidHelperCall(a, helpers)
 
   return arm(x.then) || arm(x.otherwise)
 }

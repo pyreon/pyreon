@@ -4,6 +4,7 @@
 // starter fixtures use are recognised. Anything outside that set is
 // either passed through as unknown or surfaces a warning.
 
+import { markNilOnlyHelperType } from './nil-only'
 import { nilLocalsReturned, nilLocalWrites } from './nil-kind'
 import { computedReturnsDisagreeWarning } from './type-unify'
 import { collectViewFunctions, viewFunctionWarning } from './view-functions'
@@ -860,8 +861,7 @@ function parsePyreonClassic(
       }),
     )
   }
-  const nilOnlyHelpers = refineHelperReturns(ctx.helperFns, structs, ctx.warnings, moduleConsts, moduleDecls)
-  warnNilHelperValueUses(nilOnlyHelpers, [components, ctx.helperFns, moduleDecls], ctx.warnings)
+  refineHelperReturns(ctx.helperFns, structs, ctx.warnings, moduleConsts, moduleDecls)
   for (const helper of ctx.helperFns) helperReturnSeed.set(helper.name, helper.returnType)
   checkGuardReturns(components, ctx.helperFns, guardsToCheck, ctx.warnings, buildInferenceCtx([], structs, [], undefined, helperReturnSeed, moduleConsts))
   for (const c of components) {
@@ -3800,10 +3800,17 @@ function hasNestedValueReturns(fn: AnyNode, name: string, ctx: ParseCtx): boolea
     }
   }
   visit(fn.body?.body)
-  if (args.length === 0 || bare) return false
+  if (args.length === 0) return false
   const isNullish = (a: AnyNode): boolean =>
     (a.type === 'Literal' && a.value === null) || (a.type === 'Identifier' && a.name === 'undefined')
-  if (!nonViewAnno && args.every(isNullish)) return false
+  // Only nils (a bare `return` beside them is `return undefined`): a helper when its return is annotated, or when its
+  // body does more than return (`calls++; if (n > 5) return null; return`, #5253) — the top-level rule's test — and
+  // never with JSX in the body (a render function). A body that only branches into `return null` keeps the empty view.
+  if (args.every(isNullish)) {
+    const statements = (fn.body as { body?: unknown[] } | undefined)?.body?.length ?? 0
+    return !astContainsJsx(fn.body) && (nonViewAnno || statements > 1)
+  }
+  if (bare) return false
 
   return !args.some(astContainsJsx)
 }
@@ -4176,10 +4183,11 @@ function isNilValue(e: ExprIR): boolean {
 }
 
 /**
- * When every `return <value>` of THIS function (not a nested arrow's) returns the literal `null` / `undefined`, turn
- * each into a bare `return` and say so; otherwise change nothing.
+ * The nils THIS function (not a nested arrow) can return, when every `return <value>` returns the literal `null` /
+ * `undefined`: each literal's own kind, plus `undefined` for a bare `return` and for a body that can end without one.
+ * Undefined when some return gives a value (or none does).
  */
-function stripNilReturns(body: StatementIR[]): boolean {
+function nilReturnKinds(body: StatementIR[]): ReadonlySet<'null' | 'undefined'> | undefined {
   const returns: Extract<StatementIR, { kind: 'return' }>[] = []
   const walk = (node: unknown): void => {
     if (Array.isArray(node)) return node.forEach(walk)
@@ -4191,10 +4199,35 @@ function stripNilReturns(body: StatementIR[]): boolean {
   }
   walk(body)
   const valued = returns.filter((r) => r.expr !== undefined)
-  if (valued.length === 0 || !valued.every((r) => isNilValue(r.expr!))) return false
-  for (const r of valued) delete r.expr
+  if (valued.length === 0 || !valued.every((r) => isNilValue(r.expr!))) return undefined
+  const kinds = new Set<'null' | 'undefined'>(valued.map((r) => nilLiteralKind(r.expr!)))
+  if (valued.length < returns.length || !alwaysReturns(body)) kinds.add('undefined')
 
-  return true
+  return kinds
+}
+
+/**
+ * A nil-only helper's body as its native function needs it: every bare `return` returns `undefined`, and so does a
+ * path that falls off the end (natively a function with a result must return one on every path).
+ */
+function returnNilOnEveryPath(body: StatementIR[]): void {
+  const undef = (): ExprIR => ({ kind: 'literal', value: null, undefined: true })
+  const walk = (node: unknown): void => {
+    if (Array.isArray(node)) return node.forEach(walk)
+    if (node === null || typeof node !== 'object') return
+    const n = node as { kind?: string; expr?: unknown }
+    if (n.kind === 'arrow') return
+    if (n.kind === 'return' && n.expr === undefined) n.expr = undef()
+    for (const v of Object.values(node)) walk(v)
+  }
+  walk(body)
+  if (!alwaysReturns(body)) body.push({ kind: 'return', expr: undef() })
+}
+
+/** The kind of a `null` / `undefined` literal (see {@link isNilValue}). */
+function nilLiteralKind(e: ExprIR): 'null' | 'undefined' {
+  const x = unparenExpr(e)
+  return x.kind === 'literal' && x.value === null && x.undefined !== true ? 'null' : 'undefined'
 }
 
 function refineHelperReturns(
@@ -4203,9 +4236,8 @@ function refineHelperReturns(
   warnings: string[],
   moduleConsts: Map<string, TypeIR>,
   moduleDecls: readonly ModuleDeclIR[],
-): Set<string> {
-  const nilOnly = new Set<string>()
-  if (helperFns.length === 0) return nilOnly
+): void {
+  if (helperFns.length === 0) return
   // Structs available so a typed-struct param / return resolves; no
   // signals/computeds (a pure helper reads only its own params and the file's
   // top-level bindings — `x * RATE` must see RATE, or it types Int and the
@@ -4215,6 +4247,18 @@ function refineHelperReturns(
   // another un-annotated helper was dropped (#5044 made that the common case: a zero-parameter helper is a helper
   // now, and is usually called by another). Rounds run until nothing new is inferred; what stays unknown then is
   // genuinely un-inferable (or a cycle) and is warned below.
+  // Every value it returns is `null` / `undefined` (#5152: `function maybe(n) { if (n > 1) return null; return
+  // undefined }`): its result is always absent. It returns an optional of no value (`Never?` / `Nothing?`), typed
+  // with the nils its returns can give, so every read lowers as an absent value does (and a read that depends on
+  // which nil is refused by name when both can occur, #5310). Typed BEFORE the rounds, so a helper that returns its
+  // call (`function g() { return maybe(1) }`) types through it.
+  for (const h of helperFns) {
+    const nils = h.returnType.kind === 'unknown' ? nilReturnKinds(h.body) : undefined
+    if (nils === undefined) continue
+    h.returnType = { kind: 'union', branches: [...nils].map((kind): TypeIR => ({ kind })) }
+    markNilOnlyHelperType(h.returnType, h.name)
+    returnNilOnEveryPath(h.body)
+  }
   const inferredInRound = inferHelperReturnsToFixedPoint(helperFns, structs, moduleConsts, moduleDecls)
   for (let i = helperFns.length - 1; i >= 0; i--) {
     const h = helperFns[i]!
@@ -4229,13 +4273,6 @@ function refineHelperReturns(
     // A body with no `return <value>` is a VOID helper: an `unknown` return already emits as a plain `func` / `fun`
     // with no result type, which is exactly right. There is nothing to infer, and failing to infer it must not drop it.
     if (h.returnType.kind === 'unknown' && !bodyReturnsValue(h.body)) continue
-    // Every value it returns is `null` / `undefined` (#5152: `function maybe(n) { if (n > 1) return null; return
-    // undefined }`): its result is always absent, which is what a void helper gives, so it is one. Its call renders
-    // nothing in a JSX child, as the web renders nothing for `{null}`.
-    if (h.returnType.kind === 'unknown' && stripNilReturns(h.body)) {
-      nilOnly.add(h.name)
-      continue
-    }
     const inferred = inferredInRound.get(h) ?? { kind: 'unknown' }
     if (inferred.kind === 'unknown') {
       if (h.returnType.kind === 'number') continue // keep the `number` annotation
@@ -4248,91 +4285,6 @@ function refineHelperReturns(
     }
   }
 
-  return nilOnly
-}
-
-/**
- * A helper that returns only `null` / `undefined` is a void helper (see `stripNilReturns`). Its call as a statement,
- * a JSX child or an arrow's expression body discards the value, as the web does; anywhere else the value is read,
- * and a native call to a function with no result cannot give it. Each such helper is named once.
- */
-/**
- * Where a call's value goes: `discard` (a statement, a handler's or callback's expression body), `view` (a child of a
- * container element, rendered as nothing), `text` (a child of `<Text>` / `<Heading>`, rendered as text: the web
- * renders a nil as "", and so does the emit), or `value` (everything else reads it: an argument, a prop, a return, a
- * template or concatenation, an operand, a `<For>` render function's result).
- */
-type NilUse = 'discard' | 'view' | 'text' | 'value'
-
-/** Element tags whose children are joined into one string. */
-const TEXT_CHILD_TAGS: ReadonlySet<string> = new Set(['Text', 'Heading'])
-
-/**
- * Names every use of a nil-only helper's call as a VALUE: natively it is a function with no result, so the use does
- * not build. A statement, a container child and a text child are not uses (the emit runs the call there, and renders
- * nothing or "", as the web does).
- */
-function warnNilHelperValueUses(names: ReadonlySet<string>, roots: readonly unknown[], warnings: string[]): void {
-  if (names.size === 0) return
-  const used = new Set<string>()
-  type Node = Record<string, unknown> & { kind?: string }
-  const walkJsx = (n: Node): void => {
-    const childUse: NilUse = n.kind === 'jsx-element' && TEXT_CHILD_TAGS.has(String(n.tag)) ? 'text' : 'view'
-    for (const a of (n.attrs as { kind: string; value?: unknown; handler?: unknown }[] | undefined) ?? []) {
-      walk(a.kind === 'event' ? a.handler : (a.value ?? a), 'value')
-    }
-    for (const c of (n.children as { kind: string; expr?: unknown }[]) ?? []) if (c.kind === 'expr') walk(c.expr, childUse)
-  }
-  // A handler or a callback discards its expression body. In a child position, an accessor `{() => f()}` is the
-  // child itself (the emit unwraps it); a render function with parameters (`<For>`'s) returns its result.
-  const walkArrow = (n: Node, use: NilUse): void => {
-    walk(n.stmts, 'discard')
-    if (use !== 'view' && use !== 'text') return walk(n.body, 'discard')
-    walk(n.body, (n.params as unknown[]).length === 0 ? use : 'value')
-  }
-  const walkCall = (n: Node, use: NilUse): void => {
-    const callee = n.callee as { kind?: string; name?: string } | undefined
-    if (callee?.kind === 'identifier' && names.has(callee.name!) && use === 'value') used.add(callee.name!)
-    walk(n.callee, 'value')
-    walk(n.args, 'value')
-  }
-  // In a container a ternary's arms and an `&&`'s right side are children (`if on { … } else { … }`); inside a
-  // `<Text>` they are one interpolated string, which a call with no result cannot be part of.
-  const branchUse = (use: NilUse): NilUse => (use === 'text' ? 'value' : use)
-  const walk = (node: unknown, use: NilUse): void => {
-    if (Array.isArray(node)) return node.forEach((n) => walk(n, use === 'discard' ? 'discard' : 'value'))
-    if (node === null || typeof node !== 'object') return
-    const n = node as Node
-    switch (n.kind) {
-      case 'expr':
-        // A statement `f()`; a JSX child is walked from its element below.
-        return walk(n.expr, 'discard')
-      case 'jsx-element':
-      case 'jsx-fragment':
-        return walkJsx(n)
-      case 'paren':
-        return walk(n.inner, use)
-      case 'ternary':
-        walk(n.cond, 'value')
-        walk(n.then, branchUse(use))
-        return walk(n.otherwise, branchUse(use))
-      case 'logical':
-        walk(n.left, 'value')
-        return walk(n.right, n.op === '&&' ? branchUse(use) : 'value')
-      case 'arrow':
-        return walkArrow(n, use)
-      case 'call':
-        return walkCall(n, use)
-      default:
-        for (const [key, value] of Object.entries(n)) if (key !== 'kind') walk(value, use === 'discard' && key === 'body' ? 'discard' : 'value')
-    }
-  }
-  walk(roots, 'discard')
-  for (const name of used) {
-    warnings.push(
-      `${name} returns only \`null\` / \`undefined\`, so natively it is a function with no result, and its call is used as a value here (an argument, a prop, a return, a template, an operand, a render function's result, or a ternary or \`&&\` branch inside a \`<Text>\`), which does not build on iOS or Android. Annotate the return type (\`function ${name}(…): string | null\`) to give it a value type, or call it as a statement, a container child or a \`<Text>\` child, where the web renders its nil as nothing.`,
-    )
-  }
 }
 
 /** Parse the function's first parameter as Pyreon props (object type or interface). */
@@ -8109,12 +8061,11 @@ function parseExpr(node: AnyNode, ctx: ParseCtx): ExprIR {
       }
       const compOp = compMap[op]
       if (compOp) {
-        return {
-          kind: 'comparison',
-          op: compOp,
-          left: parseExpr(node.left, ctx),
-          right: parseExpr(node.right, ctx),
-        }
+        const cmp: Extract<ExprIR, { kind: 'comparison' }> = { kind: 'comparison', op: compOp, left: parseExpr(node.left, ctx), right: parseExpr(node.right, ctx) }
+        // `===` / `!==` tell `null` from `undefined`; `==` / `!=` do not (nil-only.ts).
+        if (op === '===' || op === '!==') cmp.strict = true
+
+        return cmp
       }
       // `e instanceof Error` on a `catch` binding — the idiomatic narrowing TypeScript requires (the binding is
       // `unknown`). Natively every caught value IS an error (only an `Error` or a string can be thrown, both lowered to
@@ -8173,20 +8124,21 @@ function parseExpr(node: AnyNode, ctx: ParseCtx): ExprIR {
       // these as prefix unary verbatim. Other unary operators (`typeof`,
       // `void`, `delete`) don't have idiomatic native equivalents —
       // warn + degrade. `++` / `--` are UpdateExpression, not Unary.
-      const known: ('!' | '-' | '+' | '~')[] = ['!', '-', '+', '~']
+      // `typeof x` is the word for x's static type (typeof-lowering.ts); the emitters name a type they cannot say.
+      const known: ('!' | '-' | '+' | '~' | 'typeof')[] = ['!', '-', '+', '~', 'typeof']
       const op = node.operator as string
       if (!(known as readonly string[]).includes(op)) {
         return unsupportedExpr(
           ctx,
           node,
           `Unary operator \`${op}\``,
-          'only `!`, `-`, `+` and `~` are supported on native.',
+          'only `!`, `-`, `+`, `~` and `typeof` are supported on native.',
         )
       }
 
       return {
         kind: 'unary',
-        op: op as '!' | '-' | '+' | '~',
+        op: op as '!' | '-' | '+' | '~' | 'typeof',
         argument: parseExpr(node.argument, ctx),
       }
     }

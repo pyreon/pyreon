@@ -152,15 +152,13 @@ export function App() { return <Stack>{maybe(2)}<Text>a</Text></Stack> }`
   it('it is a helper, not a component, on both targets', () => {
     for (const target of ['swift', 'kotlin'] as const) {
       const { code, warnings } = emitCorpus(VALUE, target)
-      expect(code, target).toMatch(/func maybe\(_ n: Int\) \{|fun maybe\(n: Long\) \{/)
+      expect(code, target).toMatch(/func maybe\(_ n: Int\) -> Never\? \{|fun maybe\(n: Long\): Nothing\? \{/)
       expect(code, target).not.toMatch(/struct maybe/)
       expect(warnings.join('\n'), target).not.toContain('Component maybe')
     }
   })
-  it('its value read is named', () => {
-    for (const target of ['swift', 'kotlin'] as const) {
-      expect(emitCorpus(VALUE, target).warnings.join('\n'), target).toContain('maybe returns only `null` / `undefined`')
-    }
+  it('its value read lowers, with no warning (native-nil-only-helpers.test.ts runs every read)', () => {
+    for (const target of ['swift', 'kotlin'] as const) expect(emitCorpus(VALUE, target).warnings, target).toEqual([])
   })
   it('as a JSX child it renders nothing, with no warning, on both targets', () => {
     const swift = transform(CHILD, { target: 'swift' })
@@ -225,24 +223,6 @@ export function App() {
     expect(runKotlinProgram(`${helper}\nfun main() {\n${lits.map((t) => `  println("[" + ${t} + "]")`).join('\n')}\n}`)).toBe('[]\n[ab]\n')
   }, 180_000)
 
-  // Every other position reads the value, which a function with no result cannot give: named, on both targets.
-  const READS: readonly (readonly [string, string])[] = [
-    ['a template', `export function c_r1(): string { return \`x\${maybe(2)}\` }`],
-    ['a concatenation', "export function c_r2(): string { return 'x' + maybe(2) }"],
-    ['an argument', 'export function c_r3(): string { return String(maybe(2)) }'],
-    ['a return', 'export function wrap(n: number): string | null { return maybe(n) }'],
-    ['a prop', "import { Text } from '@pyreon/primitives'\nfunction Label(props: { text?: string | null }) { return <Text>{props.text ?? 'none'}</Text> }\nexport function App() { return <Label text={maybe(2)} /> }"],
-    ['a ternary inside a <Text>', "import { Text } from '@pyreon/primitives'\nimport { signal } from '@pyreon/reactivity'\nexport function App() { const on = signal(true); return <Text>{on() ? maybe(1) : 'b'}</Text> }"],
-    ['an && inside a <Text>', "import { Text } from '@pyreon/primitives'\nimport { signal } from '@pyreon/reactivity'\nexport function App() { const on = signal(true); return <Text>{on() && maybe(1)}</Text> }"],
-    ['a <For> render function', "import { Stack, For } from '@pyreon/primitives'\nimport { signal } from '@pyreon/reactivity'\nexport function App() { const xs = signal([1, 2]); return <Stack><For each={xs()} by={(x) => x}>{(x) => maybe(x)}</For></Stack> }"],
-  ]
-  for (const [where, src] of READS) {
-    it(`names ${where}`, () => {
-      for (const target of ['swift', 'kotlin'] as const) {
-        expect(transform(`${HELPER}\n${src}`, { target }).warnings.join('\n'), target).toContain('maybe returns only `null` / `undefined`')
-      }
-    })
-  }
 })
 
 describe('a helper named like a SwiftUI View member builds inside a component (#5253 review)', () => {
@@ -255,7 +235,7 @@ export function App() { return <Stack>{hidden(false)}<Text>{String(padding(2))}<
     const r = transform(HIDDEN, { target: 'swift' })
     expect(r.warnings).toEqual([])
     expect(r.code).toContain('let _ = __pyreonFn_hidden(false)')
-    expect(r.code).toContain('private let __pyreonFn_padding = padding')
+    expect(r.code).toContain('private func __pyreonFn_padding(_ n: Int) -> Int { padding(n) }')
   })
   it.runIf(isSwiftUIAvailable())('type-checks against the real SDK', () => {
     const r = validateSwiftTypecheck(transform(HIDDEN, { target: 'swift' }).code ?? '')

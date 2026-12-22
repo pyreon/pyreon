@@ -404,6 +404,8 @@ const SWIFT_RUNTIME_HELPERS: readonly { readonly name: string; readonly file: st
   { name: 'pyreonToNumber', file: 'PyreonNumber.swift' },
   // An optional template interpoland / concat operand / `String(x)` argument (optional-text.ts).
   { name: 'pyreonOptionalText', file: 'PyreonNumber.swift' },
+  // An always-absent value (a helper returning only nils, `Never?`) as an optional of the type its position needs.
+  { name: 'pyreonAbsent', file: 'PyreonNumber.swift' },
   // Integer and bitwise operators with the web's results (integer-arithmetic.ts).
   { name: 'pyreonAdd', file: 'PyreonNumber.swift' },
   { name: 'pyreonSub', file: 'PyreonNumber.swift' },

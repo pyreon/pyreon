@@ -22,7 +22,9 @@ const OUT = join(import.meta.dirname, '../src/swiftui-view-members.ts')
 /** The member names declared at the top level of every `extension View` / `protocol View` body in `source`. */
 export function viewMemberNames(source: string): Set<string> {
   const names = new Set<string>()
-  const head = /^(?:extension (?:SwiftUI|SwiftUICore)(?:\.|::)View\b|public protocol View\b)[^{\n]*\{/gm
+  // The protocol's own line carries attributes first (`@_typeEraser(AnyView) @preconcurrency
+  // @_Concurrency::MainActor public protocol View {`); without them `body` was missing from the list.
+  const head = /^(?:@\S+\s+)*(?:extension (?:SwiftUI|SwiftUICore)(?:\.|::)View\b|(?:public\s+)?protocol View\b)[^{\n]*\{/gm
   for (let m = head.exec(source); m !== null; m = head.exec(source)) {
     let depth = 1
     let lineDepth = 0
@@ -47,7 +49,7 @@ export function viewMemberNames(source: string): Set<string> {
   return names
 }
 
-function sdkInterfaces(): string[] {
+export function sdkInterfaces(): string[] {
   const sdk = execFileSync('xcrun', ['--sdk', 'iphoneos', '--show-sdk-path'], { encoding: 'utf8' }).trim()
 
   return ['SwiftUI', 'SwiftUICore'].map((fw) =>
