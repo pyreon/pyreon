@@ -5,7 +5,8 @@
  */
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { build, createLogger } from 'vite'
+import pyreon from '@pyreon/vite-plugin'
+import { build, createLogger, type Plugin } from 'vite'
 import { afterAll, afterEach, expect, it, vi } from 'vitest'
 import { zeroPlugin, type ZeroUserConfig } from '../../vite-plugin'
 import { startRunner } from '../runner-harness'
@@ -49,9 +50,9 @@ async function buildApp(config: ZeroUserConfig, files: Record<string, string>) {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
   // `mode: 'auto'` reads `<cwd>/src/routes` while the plugin array is built.
   const cwd = vi.spyOn(process, 'cwd').mockReturnValue(root)
-  let plugins: ReturnType<typeof zeroPlugin>
+  let plugins: Plugin[]
   try {
-    plugins = zeroPlugin(config)
+    plugins = [pyreon(), ...zeroPlugin(config)]
   } finally {
     cwd.mockRestore()
   }
