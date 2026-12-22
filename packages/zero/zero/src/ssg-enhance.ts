@@ -19,22 +19,50 @@
 
 export type SpeculationMode = 'prefetch' | 'prerender'
 
+const ANCHOR_HREF_RE = /<a\s[^>]*?\bhref\s*=\s*"([^"]*)"/gi
+
 /**
- * Inject a document-rules speculation block before `</head>`. `where:
- * href_matches "/*"` covers same-origin links; `eagerness: "moderate"`
- * fires on pointerdown/hover — the conservative default Chrome recommends
- * for blanket rules (`conservative` waits for pointerdown only;
- * `eager` prefetches everything in view, which can be wasteful).
+ * Inject a speculation block before `</head>` listing the page's links to
+ * OTHER PRERENDERED pages (`prerendered`: their URLs, base included), with
+ * `eagerness: "moderate"` (hover / pointerdown).
+ *
+ * Only prerendered pages: fetching one is a static file, so speculation runs
+ * no middleware, guard or loader anywhere. A blanket `/*` rule (what this
+ * emitted before) also matched server-rendered routes and server endpoints,
+ * so a hover made the server run a route's middleware, guards and loaders
+ * for a page the visitor may never open; a prefetch never runs a loader on
+ * its own authority. `prerender` mode also runs the listed page's client code
+ * (its hydration, including the router's guards) in a hidden tab: that is
+ * what prerendering is, so choose it only for pages whose client code is safe
+ * to run unseen.
+ *
+ * No link to another prerendered page → nothing is injected.
  */
-export function injectSpeculationRules(html: string, mode: SpeculationMode): string {
+export function injectSpeculationRules(
+  html: string,
+  mode: SpeculationMode,
+  prerendered: ReadonlySet<string>,
+): string {
   if (!html.includes('</head>')) return html
+  const urls = new Set<string>()
+  for (const match of html.matchAll(ANCHOR_HREF_RE)) {
+    const href = (match[1] ?? '').replace(/&amp;/g, '&')
+    // Root-relative only: not protocol-relative (`//host`, `/\host`), not a
+    // scheme, not a relative path the browser would resolve elsewhere.
+    if (href[0] !== '/' || href[1] === '/' || href[1] === '\\') continue
+    // The static file ignores the query and the fragment.
+    const path = href.split(/[?#]/, 1)[0] as string
+    const twin = path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : `${path}/`
+    if (prerendered.has(path) || prerendered.has(twin)) urls.add(path)
+  }
+  if (urls.size === 0) return html
+  // `<` escaped: the JSON sits in a <script> element.
   const rules = JSON.stringify({
-    [mode]: [{ where: { href_matches: '/*' }, eagerness: 'moderate' }],
-  })
-  return html.replace(
-    '</head>',
-    `<script type="speculationrules">${rules}</script></head>`,
-  )
+    [mode]: [{ source: 'list', urls: [...urls], eagerness: 'moderate' }],
+  }).replace(/</g, '\\u003c')
+
+  // A replacer function: a URL may hold `$&`-style replacement patterns.
+  return html.replace('</head>', () => `<script type="speculationrules">${rules}</script></head>`)
 }
 
 /** Inject the cross-document View Transitions opt-in before `</head>`. */

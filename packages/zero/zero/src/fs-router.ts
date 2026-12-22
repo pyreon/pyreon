@@ -81,6 +81,24 @@ export type GetStaticPaths<
 //   _not-found  → alias for _404
 //   (group)     → route group (directory ignored in URL)
 
+/**
+ * `export const prefetchLoader = true` → `prefetchLoader: true` on the route
+ * record (the router's opt-in for a link prefetch to run this route's
+ * `loader`). Inlined as a literal, never read from the module: a prefetch
+ * reads it before a lazy page's module has loaded. A value that is not a
+ * `true` / `false` literal fails the build: guessing would either run a
+ * loader nobody opted in or silently drop an opt-in.
+ */
+function emitPrefetchLoader(exp: RouteFileExports, filePath: string, props: string[], indent: string): void {
+  if (exp.prefetchLoader === undefined || exp.prefetchLoader === false) return
+  if (exp.prefetchLoader === 'invalid') {
+    throw new Error(
+      `[Pyreon] "${filePath}": \`prefetchLoader\` must be the literal \`true\` or \`false\` (\`export const prefetchLoader = true\`): the route record is built without running the module.`,
+    )
+  }
+  props.push(`${indent}prefetchLoader: true`)
+}
+
 /** Names whose top-level export presence we care about. */
 const ROUTE_EXPORT_NAMES = [
   'loader',
@@ -93,6 +111,7 @@ const ROUTE_EXPORT_NAMES = [
   'action',
   'loaderKey',
   'gcTime',
+  'prefetchLoader',
   'getStaticPaths',
   'revalidate',
   'og',
@@ -194,12 +213,19 @@ export function detectRouteExports(source: string, filename = 'route.tsx'): Rout
   // function` per request. Recorded so the scan can fail naming the file.
   const loaderIsLiteral = found.has('loader') && literalOf('loader') !== undefined
   const gcTimeLiteral = literalOf('gcTime')
+  // `prefetchLoader` must be a `true` / `false` literal: the route record is
+  // built without loading a lazy page's module, and a prefetch reads the flag
+  // before that module exists. Anything else is rejected by the generator.
+  const prefetchLoaderLiteral = found.has('prefetchLoader') ? literalOf('prefetchLoader') : undefined
+  const prefetchLoader =
+    prefetchLoaderLiteral === 'true' ? true : prefetchLoaderLiteral === 'false' ? false : ('invalid' as const)
 
   return {
     hasDefault,
     hasLayoutExport,
     ...(loaderIsLiteral ? { loaderIsLiteral: true } : {}),
     ...(gcTimeLiteral !== undefined ? { gcTimeLiteral } : {}),
+    ...(found.has('prefetchLoader') ? { prefetchLoader } : {}),
     hasLoader: found.has('loader'),
     hasGuard: found.has('guard'),
     hasMeta: found.has('meta'),
@@ -917,6 +943,7 @@ export function generateRouteModuleFromRoutes(
         eagerMod = mod
         props.push(`${indent}  component: ${mod}.default`)
         if (exp.hasLoader) props.push(`${indent}  loader: ${mod}.loader`)
+        emitPrefetchLoader(exp, page.filePath, props, `${indent}  `)
         if (exp.hasGuard) props.push(`${indent}  beforeEnter: ${mod}.guard`)
         if (exp.hasLoaderKey) props.push(`${indent}  loaderKey: ${mod}.loaderKey`)
         if (exp.hasGcTime) props.push(`${indent}  gcTime: ${mod}.gcTime`)
@@ -1016,6 +1043,7 @@ export function generateRouteModuleFromRoutes(
             `${indent}  loader: (ctx) => ${dyn}.then((m) => m.loader(ctx))`,
           )
         }
+        emitPrefetchLoader(exp, page.filePath, props, `${indent}  `)
         if (exp.hasGuard) {
           props.push(
             `${indent}  beforeEnter: (to, from) => ${dyn}.then((m) => m.guard(to, from))`,
@@ -1063,6 +1091,7 @@ export function generateRouteModuleFromRoutes(
         eagerMod = mod
         props.push(`${indent}  component: ${mod}.default`)
         if (exp.hasLoader) props.push(`${indent}  loader: ${mod}.loader`)
+        emitPrefetchLoader(exp, page.filePath, props, `${indent}  `)
         if (exp.hasGuard) props.push(`${indent}  beforeEnter: ${mod}.guard`)
         if (exp.hasLoaderKey) props.push(`${indent}  loaderKey: ${mod}.loaderKey`)
         if (exp.hasGcTime) props.push(`${indent}  gcTime: ${mod}.gcTime`)
@@ -1175,6 +1204,7 @@ export function generateRouteModuleFromRoutes(
       props.push(`${indent}[Symbol.for(${JSON.stringify(ROUTE_GATE_TAG)})]: ${JSON.stringify(routeGateId(layout.filePath))}`)
     }
 
+    emitPrefetchLoader(exp, layout.filePath, props, indent)
     if (layoutMod !== undefined) {
       if (exp.hasLoader) props.push(`${indent}loader: ${layoutMod}.loader`)
       if (exp.hasGuard) props.push(`${indent}beforeEnter: ${layoutMod}.guard`)

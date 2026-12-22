@@ -112,6 +112,8 @@ describe("a prefetch of another path keeps the page on screen's loader data (#52
     let runs = 0
     const tree = routes()
     const item = tree[0]!.children![0]!
+    // The sibling's loader opted in to prefetching (the prefetch runs it).
+    item.prefetchLoader = true
     item.loader = async ({ params }) => {
       runs++
       return { id: params.id }
@@ -143,7 +145,12 @@ describe("a prefetch of another path keeps the page on screen's loader data (#52
   it('a record not on screen is still stored (a host that preloads a path renders it)', async () => {
     const tree: RouteRecord[] = [
       { path: '/', component: Layout },
-      { path: '/users/:id', component: Item, loader: async ({ params }) => ({ id: params.id }) },
+      {
+        path: '/users/:id',
+        component: Item,
+        prefetchLoader: true,
+        loader: async ({ params }) => ({ id: params.id }),
+      },
     ]
     const router = createRouter({ routes: tree, url: '/', mode: 'history' }) as unknown as RouterInstance
     await preloadRoute(router, '/users/7')

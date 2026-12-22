@@ -159,6 +159,8 @@ router.push({ name: 'typo' }) // ❌ TypeScript error
 - `"viewport"` — once the link enters the viewport (`IntersectionObserver`, scheduled via `requestIdleCallback`)
 - `"none"` — disabled
 
+A prefetch loads the route's code (lazy components, lazy `validateSearch`). It never runs a guard, and it never runs a loader on its own authority: only a record with `prefetchLoader: true` has its `loader` warmed. Set it only when the loader is safe to run for a visitor who may never open the page or whom its guards refuse (idempotent, no side effects, access checked at the data source). Server loaders are never prefetched.
+
 `activeClass` is **merged** with the user-provided `class` via `cx` (not overridden). `aria-current="page"` is set automatically on active links.
 
 `RouterLink` resolves its router the same way the hooks do — the nearest `<RouterProvider>` context, falling back to the active router (`setActiveRouter`). Without ANY router it degrades to a **plain anchor** (plain-path `href`, no click interception → full-load navigation) and warns once per `to` in dev.
@@ -182,7 +184,7 @@ router.push({ name: 'typo' }) // ❌ TypeScript error
 }
 ```
 
-Loaders run before the route renders. In-flight calls for the same `loaderKey` dedupe; cached results are served until `gcTime` expires. Without a `loaderKey`, the key is path + params + the whole query. With `createRouter({ loaderKeys: queryReadKeys() })` (zero passes it) it is path + params + the raw values of the query parameters the loader read (`ctx.query` records them), so a layout loader that never reads the query is not re-run by it and `utm_*` refetches nothing. A query-only navigation keeps the page mounted and delivers the new data through `useLoaderData()`. `router.invalidateLoader(key?)` clears entries. `<RouterLink prefetch>` (hover/viewport) routes through the SAME cache + in-flight dedup, so a prefetch and the click that follows share ONE loader run.
+Loaders run before the route renders. In-flight calls for the same `loaderKey` dedupe; cached results are served until `gcTime` expires. Without a `loaderKey`, the key is path + params + the whole query. With `createRouter({ loaderKeys: queryReadKeys() })` (zero passes it) it is path + params + the raw values of the query parameters the loader read (`ctx.query` records them), so a layout loader that never reads the query is not re-run by it and `utm_*` refetches nothing. A query-only navigation keeps the page mounted and delivers the new data through `useLoaderData()`. `router.invalidateLoader(key?)` clears entries. `<RouterLink prefetch>` (hover/viewport) on a route with `prefetchLoader: true` routes through the SAME cache + in-flight dedup, so a prefetch and the click that follows share ONE loader run.
 
 Read loader data in the component. `useLoaderData()` returns an accessor: read `data()` in JSX, an `effect` or a `computed`. The page stays mounted when the data changes under the same loader key (a `revalidate()`, an SWR refresh, a server loader re-run on a query-only navigation), and the accessor follows it; a value read once in the body does not.
 

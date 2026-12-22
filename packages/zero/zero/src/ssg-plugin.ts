@@ -1887,6 +1887,11 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
       // HTML to link to, and redirect sources go to `_redirects`, not
       // sitemap.xml (linking to a redirect source confuses crawlers).
       const writtenPaths: string[] = []
+      // `ssg.speculationRules`: the URLs (route base included) of the pages
+      // this build prerenders. Speculation targets only these static files,
+      // never a server-rendered route (see `injectSpeculationRules`).
+      const routeBase = (config.base ?? '/').replace(/\/$/, '')
+      let prerenderedUrls: Set<string> | undefined
       // ssg.format — which on-disk form(s) each route writes. Default
       // 'directory' (back-compat: `dist/<route>/index.html` only).
       const ssgFormat: SsgFormat = config.ssg?.format ?? 'directory'
@@ -2060,7 +2065,13 @@ export function ssgPlugin(userConfig: ZeroConfig = {}): Plugin {
           // ssg-enhance.ts).
           const specMode = config.ssg?.speculationRules
           if (specMode === 'prefetch' || specMode === 'prerender') {
-            html = injectSpeculationRules(html, specMode)
+            // `renderablePaths`, not `paths`: in a hybrid build `paths` also
+            // holds the server-rendered routes, which must never be listed.
+            // SPA shells are static files too (static deploys only).
+            prerenderedUrls ??= new Set(
+              [...renderablePaths, ...spaShellPaths].map((path) => `${routeBase}${path}`),
+            )
+            html = injectSpeculationRules(html, specMode, prerenderedUrls)
           }
           if (config.ssg?.viewTransitions === true) {
             html = injectViewTransitions(html)

@@ -506,6 +506,20 @@ export interface RouteRecord<TPath extends string = string> {
    */
   hasServerLoader?: boolean
   /**
+   * Let a link prefetch (`<RouterLink prefetch>`, `prefetchLoaderData`) run
+   * this record's `loader` ahead of a navigation. Default: off: a prefetch
+   * warms the route's code and never runs a loader on its own authority.
+   *
+   * Setting it is your statement that the loader is safe to run for a visitor
+   * who may never navigate here, including one this route's guards or
+   * middleware would refuse: a prefetch runs no guard (guards have side
+   * effects and redirect, so they cannot run on a hover). The loader must be
+   * idempotent, change nothing, and get its data from a source that checks
+   * access itself. Only `loader` is prefetched; a server loader
+   * (`hasServerLoader`) never is.
+   */
+  prefetchLoader?: boolean
+  /**
    * When true, the router shows cached loader data immediately (stale) and
    * revalidates in the background. The component re-renders once fresh data arrives.
    * Only applies when navigating to a route that already has cached loader data.

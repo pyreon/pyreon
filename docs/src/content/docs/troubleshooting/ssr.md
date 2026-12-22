@@ -207,10 +207,16 @@ A module is evaluated once per server process, so an object it creates is shared
 
 ---
 
+### [FIXED, 2026-12] A speculative load that runs a loader on its own authority
+
+Link prefetch (`<RouterLink prefetch>`: hover, focus, viewport), `prefetchLoaderData` for a path other than a server's own URL, zero's `<Link>` / `prefetchRoute` document prefetch and a blanket `ssg.speculationRules` rule all ran a route's loaders (or made the server run its middleware, guards and loaders) for a page the visitor never opened, with no guard approving it; a hover over a guarded link ran its loader, and a loader with a side effect ran on a hover. A guard cannot run speculatively (side effects, redirects), so the rule is: **a prefetch warms code, and runs a loader only when its record opted in (`prefetchLoader: true`, zero `export const prefetchLoader = true`)**, which states the loader is safe for a visitor who may never open the page or whom its guards refuse. Server loaders are never prefetched. Speculation Rules list only links to prerendered (static) pages. Any new speculative path (a preload on intent, a view-transition warm-up, a new prefetch mode) follows the same rule. Code: `router/src/loader.ts:prefetchChain`, `router/src/components.tsx:prefetchRoute`, `zero/src/link.tsx:doPrefetch`, `zero/src/ssg-enhance.ts:injectSpeculationRules`. Tests: `router/src/tests/prefetch-never-runs-loaders.browser.test.tsx`, `prefetch-loader-opt-in.test.ts`, `prefetch-loader-opt-in-ssr.test.ts`, zero `prefetch-loader-export.test.ts`, `ssg-enhance.test.ts`, `e2e/ssr-node.spec.ts` ("zero &lt;Link&gt; prefetch").
+
+---
+
 ### `rel="modulepreload"` with a route path as href
 
 The path returns `text/html`, so every hover logs a strict-MIME error and wastes a request. The chunk URL lives inside the route record's `loader()` closure and cannot be derived from the path.
-  - Warm the chunk with `router.preloadComponents(path)`; keep `rel="prefetch" as="document"`.
+  - Warm the chunk with `router.preloadComponents(path)`. No `rel="prefetch" as="document"` either: it is a credentialed GET that makes the server run the route's middleware, guards and loaders (see "A speculative load that runs a loader on its own authority").
   - Write `router?.preloadComponents(...)?.catch(...)` — a bare `.catch` on an optional chain throws when `router` is null.
   - Code: `packages/zero/zero/src/link.tsx:doPrefetch`. Tests: `link-prefetch.test.ts`, `e2e/ssr-node.spec.ts` ("zero &lt;Link&gt; prefetch") — only real Chromium shows the MIME error.
 

@@ -18,20 +18,50 @@ import {
 
 const PAGE = '<!doctype html><html><head><title>x</title></head><body>hi</body></html>'
 
+const LINKS_PAGE =
+  '<!doctype html><html><head><title>x</title></head><body>' +
+  '<a href="/docs/about">About</a>' + // prerendered
+  '<a href="/docs/blog/post/?ref=nav#top">Post</a>' + // prerendered (trailing slash, query, hash)
+  '<a href="/docs/account">Account</a>' + // server-rendered: never speculated
+  '<a href="/docs/logout">Sign out</a>' + // a server route with a side effect: never speculated
+  '<a href="https://other.example/x">Out</a>' +
+  '<a href="//evil.example/docs/about">Proto-relative</a>' +
+  '<a href="/\\evil.example/docs/about">Backslash</a>' +
+  '<a class="x" href="/docs/about">Again</a>' +
+  '</body></html>'
+const PRERENDERED = new Set(['/docs/about', '/docs/blog/post', '/docs/'])
+
 describe('injectSpeculationRules', () => {
-  it('injects a prefetch document-rules block before </head>', () => {
-    const out = injectSpeculationRules(PAGE, 'prefetch')
-    expect(out).toContain('<script type="speculationrules">')
-    expect(out).toContain('"prefetch":[{"where":{"href_matches":"/*"},"eagerness":"moderate"}]')
-    expect(out.indexOf('speculationrules')).toBeLessThan(out.indexOf('</head>'))
+  it('lists only the links to prerendered pages: never a server-rendered route or another origin', () => {
+    const out = injectSpeculationRules(LINKS_PAGE, 'prefetch', PRERENDERED)
+    expect(out).toContain(
+      '<script type="speculationrules">{"prefetch":[{"source":"list","urls":["/docs/about","/docs/blog/post/"],"eagerness":"moderate"}]}</script></head>',
+    )
+    // The pre-fix blanket rule matched every same-origin URL, server routes included.
+    const rules = out.slice(out.indexOf('<script type="speculationrules">'), out.indexOf('</head>'))
+    expect(rules).not.toContain('href_matches')
+    expect(rules).not.toContain('logout')
+    expect(rules).not.toContain('account')
+    expect(rules).not.toContain('evil')
   })
 
   it('prerender mode uses the prerender key', () => {
-    expect(injectSpeculationRules(PAGE, 'prerender')).toContain('"prerender":[')
+    expect(injectSpeculationRules(LINKS_PAGE, 'prerender', PRERENDERED)).toContain('{"prerender":[{"source":"list"')
+  })
+
+  it('no link to a prerendered page → nothing injected', () => {
+    expect(injectSpeculationRules(PAGE, 'prefetch', PRERENDERED)).toBe(PAGE)
+  })
+
+  it('a URL cannot break out of the script or the replacement', () => {
+    const page = '<html><head></head><body><a href="/a$&amp;</script>">x</a></body></html>'
+    const out = injectSpeculationRules(page, 'prefetch', new Set(['/a$&</script>']))
+    // `$&` stays literal (no replacement pattern), and `<` is escaped inside the script.
+    expect(out).toContain('"urls":["/a$&\\u003c/script>"],"eagerness":"moderate"}]}</script></head>')
   })
 
   it('no </head> → unchanged (body-only fragments)', () => {
-    expect(injectSpeculationRules('<div>x</div>', 'prefetch')).toBe('<div>x</div>')
+    expect(injectSpeculationRules('<div>x</div>', 'prefetch', PRERENDERED)).toBe('<div>x</div>')
   })
 })
 

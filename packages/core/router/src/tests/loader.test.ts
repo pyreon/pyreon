@@ -152,6 +152,7 @@ describe('loader data serialization — edge cases', () => {
       {
         path: '/data',
         component: Home,
+        prefetchLoader: true,
         loader: async ({ signal }) => {
           receivedSignal = signal
           return 'ok'

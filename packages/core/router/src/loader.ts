@@ -73,26 +73,23 @@ export function useLoaderData<T = unknown>(): () => T {
 }
 
 /**
- * SSR helper: pre-run all loaders for the given path before rendering.
- * Call this before `renderToString` so route components can read data via `useLoaderData()`.
+ * Run a path's loaders ahead of its render or its navigation.
  *
- * NOTE: this runs LOADERS only — it does NOT resolve lazy route *components*.
- * The SSR handler additionally calls `preloadRoute(router, path)` (or `router.preloadComponents(path)`) to resolve lazy
- * components into the cache before the synchronous render (an unresolved
- * `lazy()` would otherwise fall back to its empty loading state and ship a
- * blank page). This function stays loaders-only because it is also the
- * RouterLink-prefetch path, which should warm loader DATA on hover without
- * eagerly downloading every route's component chunk.
+ * - On a SERVER, for the router's own URL (an SSR handler before
+ *   `renderToString`): the initial navigation's guards run first, and if they
+ *   approve, every loader of the chain runs. Prefer
+ *   `preloadRoute(router, path, request)`, which also resolves lazy components
+ *   (this function does not, and an unresolved `lazy()` renders blank).
+ * - Anywhere else (any other path, and every call in a browser) it is a
+ *   PREFETCH: no guard runs, and a prefetch never runs a loader on its own
+ *   authority. Only the loaders whose route set `prefetchLoader: true` run;
+ *   the others run at the navigation, after its guards.
  *
  * The optional `request` is forwarded to each loader's `LoaderContext.request`,
  * letting server-side loaders read cookies / auth headers and `throw redirect()`
  * before the layout renders. A loader that throws `redirect()` propagates the
  * thrown error here — the SSR handler's `catch` converts it into a 302/307
  * `Location:` Response.
- *
- * For a server render use `preloadRoute(router, path, request)` (guards,
- * lazy components and loaders). This function also gates the initial path
- * on its guards, but loads no components.
  *
  * @example
  * // Warm a route's loader data (link prefetch):
@@ -135,9 +132,18 @@ export async function prefetchChain(
   // server recipe prefetches the router's own URL, so it is written there.
   // pyreon-lint-disable-next-line pyreon/prefer-use-is-active -- the router's own state: exact path identity, not route matching
   const onScreen = (): boolean => route.path === router.currentRoute().path
+  // Whose authority runs the loaders. The page ON SCREEN was approved by its
+  // guards (the navigation that committed it, or on a server the initial
+  // navigation of the URL it renders, awaited just above). Any other path is
+  // a PREFETCH: no guard approved it, and none can run for it (guards have
+  // side effects and redirect). A prefetch never runs a loader on its own
+  // authority, so only the loaders whose route opted in
+  // (`prefetchLoader: true`) run; the rest wait for the navigation and its
+  // guards.
+  const approved = onScreen()
   await Promise.all(
     route.matched
-      .filter((r) => r.loader)
+      .filter((r) => r.loader && (approved || r.prefetchLoader === true))
       .map(async (r) => {
         // Route through the router's loader cache + in-flight dedup
         // (`executeLoader` — the same path navigations take). Pre-fix this
