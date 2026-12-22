@@ -496,6 +496,12 @@ A render binding built inside a compiled template is owned by the cleanup it is 
 
 ---
 
+### [FIXED, 2026-12] Content that outlives the run that built it, registered with that run
+
+An effect run disposes on its NEXT run every effect and `onCleanup()` registered during it. A boundary that keeps its content when its answer is the same must therefore not build that content in its own window. `_cond` did: `{user() ? <p>{user().admin ? <A/> : <B/>}</p> : null}` built the inner condition during the outer one's run, the next run kept the DOM and disposed the inner effect, and the inner condition never updated again: a wrong page and no error (0.57.0 to 0.59.0). An `effect()` in a ref stopped and an `onCleanup()` ran with its element on the page. **Rule: a boundary that can keep content builds it in an `_effectKeeping` effect and ends it with `_endContent` before it builds other content.** The effect stays the owner, so every path that disposes it (a sibling that throws, an owner frame, a row that fails, an unmount in the middle of a run) ends the content too. Two shapes that look right and are not: `runUntracked` around the build closes the effect window only (a cleanup still fires early) and leaves an effect made in a ref to nobody, so it survives every flip; a `_captureRun` that only the boundary's returned cleanup disposes leaks on every path that never calls that cleanup. Test shape: re-run the boundary with the SAME answer first, then change what is inside. Locks: `compiled-cond-nested.test.tsx`, `compiled-cond-nested.browser.test.tsx`.
+
+---
+
 ### A cleanup closure created inside the template's bind function
 
 `return () => { __d0(); __d1() }` lives in the bind arrow's context, whose parent is the component function's context, so the template kept the component's `props` and every captured local alive while mounted. Combine disposers through a module-level helper (`_dispose2/3/4/N`) so the closure's context holds only the disposers. The same applies to any long-lived closure a compiled bind returns. Lock: `template-cleanup-context.test.tsx` (real V8 GC; dev builds keep the bind function reachable through devtools creation-site records by design, so the test mounts under `NODE_ENV=production`).

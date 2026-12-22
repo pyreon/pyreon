@@ -8,7 +8,18 @@ import { h } from '@pyreon/core'
 import { effect, onCleanup, signal } from '@pyreon/reactivity'
 import { describe, expect, it } from 'vitest'
 import { hydrateRoot, mount } from '../index'
-import * as fixture from './fixtures/cond-nested.fixture'
+import {
+  AndInAnd,
+  AndInTernary,
+  InAttribute,
+  InComponentChildren,
+  RefInArm,
+  TernaryInAnd,
+  TernaryInTernary,
+  ThreeLevels,
+  UserCard,
+  setWatch,
+} from './fixtures/cond-nested.fixture'
 
 const page = (root: HTMLElement) => root.innerHTML.replace(/<!--[^>]*-->/g, '')
 
@@ -24,14 +35,14 @@ const b = (inner: string) => `<div>${inner}</div>`
 
 // [component, the page while x is odd, while x is even, while the outer one is off]
 const PAGES = [
-  ['TernaryInTernary', b('<p><b>odd</b></p>'), b('<p><s>even</s></p>'), b('<u>off</u>')],
-  ['AndInTernary', b('<p><b>odd</b></p>'), b('<p></p>'), b('<u>off</u>')],
-  ['TernaryInAnd', b('<p><b>odd</b></p>'), b('<p><s>even</s></p>'), b('')],
-  ['AndInAnd', b('<p><b>odd</b></p>'), b('<p></p>'), b('')],
-  ['ThreeLevels', b('<p><em><i><b>odd</b></i></em></p>'), b('<p><em><i><s>even</s></i></em></p>'), b('<u>off</u>')],
-  ['InAttribute', b('<p title="odd">t</p>'), b('<p title="even">t</p>'), b('<u>off</u>')],
+  [TernaryInTernary, b('<p><b>odd</b></p>'), b('<p><s>even</s></p>'), b('<u>off</u>')],
+  [AndInTernary, b('<p><b>odd</b></p>'), b('<p></p>'), b('<u>off</u>')],
+  [TernaryInAnd, b('<p><b>odd</b></p>'), b('<p><s>even</s></p>'), b('')],
+  [AndInAnd, b('<p><b>odd</b></p>'), b('<p></p>'), b('')],
+  [ThreeLevels, b('<p><em><i><b>odd</b></i></em></p>'), b('<p><em><i><s>even</s></i></em></p>'), b('<u>off</u>')],
+  [InAttribute, b('<p title="odd">t</p>'), b('<p title="even">t</p>'), b('<u>off</u>')],
   [
-    'InComponentChildren',
+    InComponentChildren,
     b('<p><span class="box"><i><b>odd</b></i></span></p>'),
     b('<p><span class="box"><i><s>even</s></i></span></p>'),
     b('<u>off</u>'),
@@ -39,12 +50,12 @@ const PAGES = [
 ] as const
 
 describe('a condition inside a condition (compiled, Chromium)', () => {
-  for (const [name, odd, even, off] of PAGES) {
+  for (const [Page, odd, even, off] of PAGES) {
     for (const mode of ['client mount', 'hydration'] as const) {
-      it(`${name}, ${mode}`, () => {
+      it(`${Page.name}, ${mode}`, () => {
         const n = signal(1)
         const x = signal(0)
-        const vnode = h(fixture[name] as never, { n, x })
+        const vnode = h(Page as never, { n, x })
         const root = host(mode === 'hydration' ? even : '')
         const dispose = mode === 'hydration' ? hydrateRoot(root, vnode) : mount(vnode, root)
         expect(page(root)).toBe(even)
@@ -73,7 +84,7 @@ describe('a condition inside a condition (compiled, Chromium)', () => {
   it('a replaced user object: the badge inside follows its field', () => {
     const user = signal<{ name: string; admin: boolean } | null>({ name: 'Ann', admin: false })
     const root = host()
-    const dispose = mount(h(fixture.UserCard as never, { user }), root)
+    const dispose = mount(h(UserCard as never, { user }), root)
     user.set({ name: 'Ann', admin: true })
     expect(page(root)).toBe(b('<p><b>admin</b></p>'))
     user.set({ name: 'Ben', admin: false })
@@ -90,7 +101,7 @@ describe('a condition inside a condition (compiled, Chromium)', () => {
     const n = signal(1)
     const x = signal(0)
     const log: string[] = []
-    fixture.setWatch((el) => {
+    setWatch((el) => {
       if (!el) return
       const observer = new ResizeObserver(() => {})
       observer.observe(el)
@@ -103,7 +114,7 @@ describe('a condition inside a condition (compiled, Chromium)', () => {
       })
     })
     const root = host()
-    const dispose = mount(h(fixture.RefInArm as never, { n, x }), root)
+    const dispose = mount(h(RefInArm as never, { n, x }), root)
     n.set(2)
     x.set(1)
     expect(log).toEqual(['saw 0', 'saw 1'])

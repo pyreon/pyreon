@@ -345,6 +345,7 @@ export function effect(
     if (last) _disposeAll([last])
   }
 
+  // oxlint-disable-next-line complexity -- the body of every effect run: a split would add a call to each run, or a closure to each effect
   const run = () => {
     if (disposed) return
     if (process.env.NODE_ENV !== 'production') {

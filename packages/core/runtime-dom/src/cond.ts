@@ -170,6 +170,7 @@ export function _cond(
   const direct = test.direct !== undefined && typeof a !== 'function' && typeof b !== 'function'
   // ONE closure is both the subscriber (direct tier) and the effect body: the
   // per-instance closures are what a `_cond` retains for the row's lifetime.
+  // oxlint-disable-next-line complexity -- one state machine for mount and hydration; a split would add a closure to each condition
   const update = (): void => {
     const v = direct ? test._v : test.call(receiver)
     // Dev: a test that tracked nothing on its first run can never re-run, so
