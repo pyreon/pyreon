@@ -97,10 +97,29 @@ describe('onSubmit routes issue carriers onto the fields', () => {
     await a.handleSubmit({ rethrow: true })
     expect(a.fields.title.error()).toBe('Taken')
 
-    const b = useForm({ initialValues: { title: 'x' }, onSubmit: async () => ({ issues: [{ path: '', message: 'Try later' }] }) })
+    const carrier = { [Symbol.for('pyreon.fieldIssues')]: () => [{ path: '', message: 'Try later' }] }
+    const b = useForm({ initialValues: { title: 'x' }, onSubmit: async () => carrier })
     await b.handleSubmit()
     expect(b.formError()).toBe('Try later')
     expect(b.isSubmitSuccessful()).toBe(false)
+  })
+
+  it('a thrown plain { issues } is routed; a RETURNED plain { issues } is a successful result', async () => {
+    const a = useForm({
+      initialValues: { title: 'x' },
+      onSubmit: () => {
+        throw { issues: [{ path: 'title', message: 'Taken' }] }
+      },
+    })
+    await a.handleSubmit()
+    expect(a.fields.title.error()).toBe('Taken')
+    // A list of tickets is data, not a validation answer.
+    const tickets = { issues: [{ path: 'repo', message: 'Crash on start' }] }
+    const b = useForm({ initialValues: { title: 'x' }, onSubmit: async () => tickets })
+    await b.handleSubmit()
+    expect(b.fields.title.error()).toBeUndefined()
+    expect(b.formError()).toBeUndefined()
+    expect(b.isSubmitSuccessful()).toBe(true)
   })
 
   it('any other throw is still submitError; any other return is a success', async () => {
@@ -122,7 +141,7 @@ describe('onSubmit routes issue carriers onto the fields', () => {
     let fail = true
     const form = useForm({
       initialValues: { title: 'x' },
-      onSubmit: () => (fail ? { issues: [{ path: '', message: 'Nope' }] } : undefined),
+      onSubmit: () => (fail ? { [Symbol.for('pyreon.fieldIssues')]: () => [{ path: '', message: 'Nope' }] } : undefined),
     })
     await form.handleSubmit()
     expect(form.formError()).toBe('Nope')
