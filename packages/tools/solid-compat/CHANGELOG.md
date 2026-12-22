@@ -1,5 +1,28 @@
 # @pyreon/solid-compat
 
+## 0.59.0
+
+### Patch Changes
+
+- [#5260](https://github.com/pyreon/pyreon/pull/5260) [`d530510`](https://github.com/pyreon/pyreon/commit/d53051022b3c73e2418b970ffb4d10fbb3f956c4) Thanks [@vitbokisch](https://github.com/vitbokisch)! - A child slot kept across a parent re-render is reused only by the same component with the same key. Slots are matched by position, so `cond() ? <B /> : <A />` put B where A had been and handed B A's state (in solid-compat its signals, in svelte-compat its hook slots, so B's `onMount` never ran). A different component or key now starts fresh, and the instance it replaces unmounts and runs its cleanup once. A new function with the same source (a component defined inside the parent's body, or a HOC applied during render) still keeps its slot, so its state survives as before; two same-source components from one factory at one position share the slot, as before.
+
+  A parent re-render that keeps a child no longer runs the child's cleanups. The rebuild tore the child's DOM down and ran its `onCleanup` (solid) or `onDestroy` and `onMount` cleanup (svelte), its effect disposers and store unsubscribes, although the child lived on: an effect or store subscription in a kept child went dead after the first parent re-render, and a cleanup that wrote the parent's state re-rendered the parent, which ran it again, an endless loop. Cleanups now run once, when the child is removed; a removed child shown again starts fresh, with its own `onMount`. Each render registers its component cleanups again; a cleanup replaces the previous render's cleanup with the same source, so the latest closure runs, and one registered in a branch that no longer runs is kept and runs on removal. (solid-compat's `onCleanup` used to run once, on the first parent re-render, and never on removal.)
+
+  The five compat READMEs and docs pages gain a "Known limitation" section: a parent re-render mounts its children again (vue-, react- and preact-compat reset the child's state; solid- and svelte-compat keep it by position but rebuild the child's DOM), with what works today.
+
+  `jsx()` in both packages gains an overload for a component with typed props, matching `h()`: the component's declared props, required fields included, are accepted and checked. The `Props`-only signature rejected every component with a required prop (`Show`'s `when`, `ErrorBoundary`'s `fallback`) in a direct `jsx()` call.
+
+- [#5245](https://github.com/pyreon/pyreon/pull/5245) [`426f415`](https://github.com/pyreon/pyreon/commit/426f415c4fac9bc5e9560100d004720d1239be70) Thanks [@vitbokisch](https://github.com/vitbokisch)! - vue-compat: the `props` option of `defineComponent` works as in Vue. A `default` (a value, or a factory called once per instance) applies when a prop is absent or `undefined`, and stays reactive when the parent later passes a value. A `Boolean` prop is `false` when absent and `true` when passed `''` or its hyphenated name (`disabled="disabled"`). In development, a missing `required` prop, a wrong `type` and a failing `validator` each warn. The array form (`props: ['title']`) now declares the listed names; it used to declare `"0"`, `"1"`, …. The new `PropOptions`, `PropTypeOption`, `PropConstructor` and `PropsOption` types are exported. Minor because components that relied on absent props being `undefined` now see their declared default ([#5061](https://github.com/pyreon/pyreon/issues/5061)).
+
+  vue-compat: a `watch` with `flush: 'sync'` tracks only its source. A value the callback read used to subscribe the watcher, so every write to it called the callback again ([#5213](https://github.com/pyreon/pyreon/issues/5213)).
+
+  solid-compat: `on(deps, fn)` runs `fn` untracked on its first call too, so a signal `fn` reads does not re-run the effect ([#5214](https://github.com/pyreon/pyreon/issues/5214)).
+
+- Updated dependencies [[`cbd5240`](https://github.com/pyreon/pyreon/commit/cbd524097c36ef16a90f3169b0cb14301f0b6245), [`c0505f1`](https://github.com/pyreon/pyreon/commit/c0505f131864f85c30a49e9cb93c5f18a91fd0c6), [`2233d70`](https://github.com/pyreon/pyreon/commit/2233d70db0c76c3df95aa574b2b5af127b1828a8), [`fbedca6`](https://github.com/pyreon/pyreon/commit/fbedca651b985065c8b83630e045728d547f66d2), [`2b1c211`](https://github.com/pyreon/pyreon/commit/2b1c211ea861d2b604481f5c98141753d4f9c487), [`d063383`](https://github.com/pyreon/pyreon/commit/d063383f22995a1843e2e06849c72551ec0c178b), [`7c227d3`](https://github.com/pyreon/pyreon/commit/7c227d3887d7dab7e1f9a812633212c82227067d), [`9caa5fb`](https://github.com/pyreon/pyreon/commit/9caa5fb482811a84d211d105fef28aa99c8f8afa)]:
+  - @pyreon/runtime-dom@0.59.0
+  - @pyreon/core@0.59.0
+  - @pyreon/reactivity@0.59.0
+
 ## 0.58.0
 
 ### Patch Changes

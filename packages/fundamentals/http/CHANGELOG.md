@@ -1,5 +1,38 @@
 # @pyreon/http
 
+## 0.59.0
+
+### Patch Changes
+
+- [#5222](https://github.com/pyreon/pyreon/pull/5222) [`b4f1511`](https://github.com/pyreon/pyreon/commit/b4f1511a86bf5856fbe1d542677768b936320c66) Thanks [@vitbokisch](https://github.com/vitbokisch)! - An error a custom `fetcher` (or any injected `fetch` implementation) throws that the app typed now reaches the caller unchanged, and `retry()` never replays it. `createFetchTransport` used to wrap every rejection as `NetworkError: failed before a response was received`, even a typed error a fetcher threw after reading a 409. Only a transport failure becomes a `NetworkError` and is retried: a `TypeError` whose constructor is exactly `TypeError`, an error named `FetchError` or `NetworkError`, a Node network `code` (`ECONNRESET`, `ECONNREFUSED`, `ENOTFOUND`, `ETIMEDOUT`, `EAI_AGAIN`, `EPIPE`, `UND_ERR_*`), a `DOMException` named `NetworkError` or `TimeoutError`, a plain `Error` whose message is a platform transport message (case-insensitive: "network connection lost", "fetch failed", "failed to fetch", "load failed", "NetworkError…", "socket hang up", "terminated"), `status: 0`, or a thrown non-object. Every other error, a plain `Error('name_taken')` included, passes through unchanged and is never retried, on every engine. Throw `new NetworkError(cause)` to mark a transport failure yourself.
+
+  `defineFeature` takes four optional settings for APIs that don't follow its conventions exactly: `updateMethod: 'PATCH'`, `mapError(response)` to build the thrown error from the status and parsed body, `unwrapList(body)` for list envelopes such as `{ items: [...] }`, and `keyScope`, a static key or an accessor, which is put in front of every query key the feature builds (the name `@pyreon/http` uses for the same idea). Every write (`useCreate()`, `useUpdate()`, `useDelete()`, a `useForm()` submit) resolves its keys when it starts, so a scope that changes mid-request never has its cache rolled back or invalidated by a write that started in another. Native lowering refuses a feature that sets any of them by name.
+
+  Behaviour change in `retry()`: it replays only transport failures. Any other error a middleware below `retry()` throws (a `ParseError`, a custom error class, a plain `Error('name_taken')`) is no longer replayed. Before, every thrown error without a numeric `status` was retried.
+
+- [#5257](https://github.com/pyreon/pyreon/pull/5257) [`f95cfd4`](https://github.com/pyreon/pyreon/commit/f95cfd47dc190b545ece2d929fd7849ac590b13d) Thanks [@vitbokisch](https://github.com/vitbokisch)! - On iOS and Android, an `@pyreon/http` endpoint imported from another file now lowers. `useQuery(() => listItems.query())` with `listItems` exported from `./data` used to warn "useQuery options function must return an object literal" and emit no `PyreonQuery`, while the same code in one file lowered.
+
+  - An endpoint or client exported from a `.tsx` or `.ts` module lowers in the file that imports it, through barrel re-exports and renamed imports, for every reader of a request (`useQuery`, `useFetch`, mutations, `useStream`).
+  - An endpoint declared on a client imported from another file lowers too, including the three-file layout (client, endpoints, screen).
+  - A client whose `bearer` token is read in the declaring file stays web in an importing file, and `check` says why, instead of sending the request without the token.
+  - Plugins can read another module's scan through the new `ModuleScan.importedBindings`.
+  - Three files that each declare a client by the same name (`users/api.tsx`, `posts/api.tsx`, `tags/api.tsx`, each with `const http = createHttp(...)`) keep three clients: each imported endpoint calls its own base URL with its own middleware.
+  - `mutation({ invalidates: [list, one] })` on imported endpoints invalidates the same `GET:` roots as in one file, with or without client middleware, instead of warning that `list` is not a `GET` endpoint.
+  - A `response` schema types the decode struct wherever the schema, the type, the endpoint and the call live. In the Lathe layout (types, schema and endpoints in one file, the screen in another) and with the schema or the type in a third file, `price: s.number()` is now `Double` in the one struct the build declares, as in a single file; before, it was an integer with no warning. A schema imported into the endpoint's own file was likewise ignored and is now read.
+  - A decode of a type declared in another file now gets the integer-field warning when no schema proves its number fields (before, neither file warned).
+  - A request name is read through scope, in one file and across files: inside a component, `const listItems = other` requests `other`'s URL, a local `listItems` that is not an endpoint is not lowered as the module-level one, and a nested callback's parameter named like an endpoint (`(listItems) => listItems()`) is that parameter, not a request.
+  - An alias of an endpoint declares nothing natively, like the endpoint itself: `const listItems = other` and `const send = ping` in a component used to emit `let listItems = other`, which did not compile (with no warning). The alias now emits no declaration, and its calls lower, `send()` in a handler included.
+  - An endpoint read as a value (`run(other)`, `[other].forEach(...)`, `<Child fetcher={other} />`) is now named with a warning, "the request `other` used as a value", instead of emitting a dangling reference to a declaration that does not exist.
+  - Plugin API (`@pyreon/native-compiler/plugin-api`, additive): `RequestSource.identity(name, ctx)` and `ParseContext.requests.identity(name)` return an endpoint's declared method and path parameters (`RequestIdentity`); `ResolvedRequest.response` is a `ResponseSchemaRef`, whose optional `home` names the module that declares the schema.
+
+- [#5234](https://github.com/pyreon/pyreon/pull/5234) [`6878e9c`](https://github.com/pyreon/pyreon/commit/6878e9c9239a1d334e11ff5e0bc2577952121be0) Thanks [@vitbokisch](https://github.com/vitbokisch)! - On iOS and Android, `endpoint.mutation({ invalidates: [listX] })` now refreshes its targets when the client has middleware (`createHttp({ use: [bearer(…)] })`). The invalidation used to be dropped with a "does not resolve to a native request" warning, so a list never refetched after the mutation; the same file without `use` worked. An invalidation sends nothing and only needs the target's method and URL, so the client's middleware no longer decides it.
+
+  For native plugin authors: `RequestOptions` gains `identityOnly`. Pass it to `ctx.requests.resolve(…)` when only the request's method and URL are read; the source then neither applies nor refuses for client middleware.
+
+- Updated dependencies [[`9e86e60`](https://github.com/pyreon/pyreon/commit/9e86e60c23cc3c87457a2179b3c9ddd0a4a13beb), [`f95cfd4`](https://github.com/pyreon/pyreon/commit/f95cfd47dc190b545ece2d929fd7849ac590b13d), [`664d884`](https://github.com/pyreon/pyreon/commit/664d8848fd716f1f544df4fffe9de4e2a64e03be), [`6878e9c`](https://github.com/pyreon/pyreon/commit/6878e9c9239a1d334e11ff5e0bc2577952121be0)]:
+  - @pyreon/native-compiler@0.59.0
+  - @pyreon/validation@0.59.0
+
 ## 0.58.0
 
 ### Patch Changes
