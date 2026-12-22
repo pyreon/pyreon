@@ -34,7 +34,8 @@ name: Native Device Build
 #   - on `workflow_dispatch` (manual) and the nightly schedule (drift
 #     check against main) — both unconditional.
 #   - on a PR the classifier selected, only for apps whose native INPUT
-#     fingerprint moved between base and head (the `fingerprint` job).
+#     fingerprint moved between base and head (the fingerprint steps of the
+#     `changes` job).
 #   - in the merge queue (`merge_group`) both lanes report SKIPPED: the PR
 #     already ran them, and a 60-minute macOS lane at the head of the queue
 #     would hold every PR queued behind it. The nightly run re-proves main.
@@ -51,6 +52,12 @@ name: Native Device Build
 # instead the `changes` job skips the build jobs at the JOB level, and a
 # skipped job satisfies a required status check. NEVER rename either job
 # — branch protection pins the exact context strings.
+#
+# Since 2026-12-22 the iOS work runs in two macOS shards (`ios-shard`) and the
+# job NAMED "iOS — xcodebuild (Simulator SDK)" (`ios-build`) is a Linux
+# aggregator over them that fails closed: success, or a skip of a lane the
+# selection did not pick, passes; failure, cancellation, a missing result or
+# a skip of a selected lane fails. See the comment above `ios-build`.
 
 on:
   workflow_dispatch:
@@ -94,13 +101,42 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # ── Changes (decide native) ─────────────────────────────────────────
+  # ── Changes (decide native) + native inputs fingerprint, ONE job ─────
   # Cheap always-on decide job — the required-check-safe replacement for
   # the old trigger-level `paths:` filter. Mirrors ci.yml's `changes`
   # job. FAIL-CLOSED: only a clean "false" narrows the run; an empty
   # output, a failed diff, or a crashed job defaults the build jobs to
   # RUNNING (a skipped required check reports success, so a mis-detection
   # must never silently disable the gate).
+  #
+  # The fingerprint was its own job (`needs: changes`) until 2026-12-22. Two
+  # sequential Linux jobs cost the device lanes a second runner-queue round
+  # before they could start (`changes` queue median 3.0, p90 13.8 min over
+  # 2026-12-19..21); the fingerprint now runs as steps of this job, only when
+  # the path decision selected a native lane.
+  #
+  # ── Native inputs fingerprint (narrow by what the lanes BUILD) ──
+  # The path decision must over-approximate: a package with a
+  # `native-plugin` export drags its whole import closure (core, reactivity,
+  # router…) and `bun.lock` into the native surface. Measured 2026-11-09/10:
+  # 31 of 56 native-selected PRs got there ONLY that way and used ~74% of the
+  # device-lane minutes. The fingerprint steps build what the lanes would
+  # build — every gated app's own `scripts/build.sh` emit, at the PR head and
+  # at its base — and hash it together with the native runtime/router
+  # sources, co-located native sources, the shared native examples, this
+  # workflow, the scripts it names, and the native workspaces' lockfile
+  # closure (`scripts/native-inputs-fingerprint.ts` has the full input
+  # contract). Only apps whose fingerprint differs keep their lane.
+  #
+  # FAIL-CLOSED, unchanged by the merge: the fingerprint steps are
+  # `continue-on-error`, so a failed or timed-out fingerprint step leaves the
+  # compare output EMPTY and the job outputs fall back to the path
+  # selection. Only a computed `none` skips a lane. A failure of the path
+  # decision itself fails this job, and a job that did not succeed RUNS every
+  # lane. The `native-device` label and every non-PR event bypass the
+  # fingerprint. The nightly schedule on main always builds every app — the
+  # backstop for inputs outside the fingerprint (runner image, Xcode,
+  # Homebrew xcodegen, emulator images).
   changes:
     name: Changes (decide native)
     # Not in the merge queue: both lanes skip there unconditionally. Their
@@ -108,25 +144,48 @@ jobs:
     # skipped `needs` combines with the `failure()` arm.
     if: github.event_name != 'merge_group'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # Every step carries its own timeout (3 + 3 + 5 + 4 + 8 + 16 + 3 + 2 =
+    # 44); the job's is that sum plus set-up and clean-up, so a slow step
+    # fails by name and is caught by `continue-on-error` where it has one,
+    # instead of the job ceiling cutting the fingerprint short. A job that
+    # does time out still RUNS every lane (fail-closed), and its outputs
+    # still reach `needs`: the runner evaluates job outputs in its
+    # finalisation, which runs after a failed or timed-out step too
+    # (actions/runner JobRunner.cs → JobExtension.FinalizeJob). So a lane
+    # may see a `none` from the path decision while `changes` is not
+    # success; both shards then run and select nothing (scripts/ios-shards.sh
+    # reads `none` as an empty selection).
+    timeout-minutes: 48
+    permissions:
+      contents: read
     outputs:
       native: ${{ steps.detect.outputs.run }}
       # Per-platform device-lane selection: `all`, `none`, or space-separated
-      # app keys (`counter tasks`). Derived by scripts/native-surface-touched.ts
-      # from each app's OWN build files. Consumers default an EMPTY value to
-      # `all`, so a decide that failed can never shrink the lanes.
-      ios-apps: ${{ steps.detect.outputs.ios-apps }}
-      android-apps: ${{ steps.detect.outputs.android-apps }}
+      # app keys (`counter tasks`). The fingerprint's narrowing when it ran
+      # and succeeded, otherwise the path decision (scripts/native-surface-
+      # touched.ts, from each app's OWN build files). Consumers default an
+      # EMPTY value to `all`, so a decide that failed can never shrink the
+      # lanes.
+      ios-apps: ${{ steps.compare.outputs.ios-apps || steps.detect.outputs.ios-apps }}
+      android-apps: ${{ steps.compare.outputs.android-apps || steps.detect.outputs.android-apps }}
+      # The iOS shards that have work, as a JSON array (`["a"]`), for the
+      # `ios-shard` matrix. EMPTY when nothing was planned (no iOS app
+      # selected, or this job failed before planning); the matrix then falls
+      # back to every shard, and each shard selects its own apps.
+      ios-shards: ${{ steps.plan.outputs.ios-shards }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
         with:
           fetch-depth: 0
       - name: Setup Bun
+        timeout-minutes: 3
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
       - name: Detect native-path changes
         id: detect
+        timeout-minutes: 5
         run: |
           set -euo pipefail
           all_lanes() {
@@ -142,15 +201,17 @@ jobs:
           # for the two over-matches the inline regex it replaced carried).
           # Fail-closed: any diff failure → run=true.
           # An edit to THIS file selects a platform only when that platform's own
-          # job block (or the top-level env/permissions/defaults) changed, so a
-          # Linux-only or Android-only edit leaves the iOS lane alone.
+          # job blocks (or the top-level env/permissions/defaults) changed, so a
+          # Linux-only or Android-only edit leaves the iOS lane alone. The iOS
+          # lane is two blocks: the `ios-shard` matrix and the `ios-build`
+          # aggregator that carries the required check name.
           # The changed set and its base come from scripts/diff-base.ts (the
           # merge commit's first parent), the same as every other workflow. A
           # base this checkout cannot supply fails the step with a [Pyreon]
           # message; a failed `changes` job runs every lane downstream.
           FILES=$(bun scripts/diff-base.ts --files)
           BASE=$(bun scripts/diff-base.ts)
-          printf '%s\n' "$FILES" | bun scripts/native-surface-touched.ts --base="$BASE" --self=.github/workflows/native-device.yml --apps --ios-jobs=ios-build --android-jobs=android-build
+          printf '%s\n' "$FILES" | bun scripts/native-surface-touched.ts --base="$BASE" --self=.github/workflows/native-device.yml --apps --ios-jobs=ios-shard,ios-build --android-jobs=android-build
           # The `native-device` label is the manual "run everything" switch.
           # Appended LAST: a later GITHUB_OUTPUT line for the same key wins.
           if [ "${{ contains(github.event.pull_request.labels.*.name, 'native-device') }}" = "true" ]; then
@@ -158,54 +219,18 @@ jobs:
             echo "native-device label → every lane"
           fi
 
-  # ── Native inputs fingerprint (narrow by what the lanes BUILD) ───────
-  # `changes` decides from PATHS and must over-approximate: a package with a
-  # `native-plugin` export drags its whole import closure (core, reactivity,
-  # router…) and `bun.lock` into the native surface. Measured 2026-11-09/10:
-  # 31 of 56 native-selected PRs got there ONLY that way and used ~74% of the
-  # device-lane minutes. This job builds what the lanes would build — every
-  # gated app's own `scripts/build.sh` emit, at the PR head and at its base —
-  # and hashes it together with the native runtime/router sources, co-located
-  # native sources, the shared native examples, this workflow, the scripts it
-  # names, and the native workspaces' lockfile closure
-  # (`scripts/native-inputs-fingerprint.ts` has the full input contract).
-  # Only apps whose fingerprint differs keep their lane.
-  #
-  # FAIL-CLOSED: if any step fails, times out or the base cannot be built,
-  # the outputs stay EMPTY and the lanes fall back to the `changes` selection.
-  # Only a computed `none` skips a lane. The `native-device` label and every
-  # non-PR event bypass this job. The nightly schedule on main always builds
-  # every app — the backstop for inputs outside the fingerprint (runner
-  # image, Xcode, Homebrew xcodegen, emulator images).
-  fingerprint:
-    name: Native inputs fingerprint
-    needs: changes
-    if: >-
-      github.event_name == 'pull_request' &&
-      needs.changes.result == 'success' &&
-      needs.changes.outputs.native == 'true' &&
-      !contains(github.event.pull_request.labels.*.name, 'native-device')
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    # A failure here only means "could not narrow": the lanes run. It must not
-    # turn the PR's run red for a check that is not a gate.
-    continue-on-error: true
-    permissions:
-      contents: read
-    outputs:
-      ios-apps: ${{ steps.compare.outputs.ios-apps }}
-      android-apps: ${{ steps.compare.outputs.android-apps }}
-    steps:
-      # The PR merge commit and its first parent, the base tip it was merged
-      # onto — the same pair `changes` diffs (scripts/diff-base.ts).
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
+      # The fingerprint steps. Each is gated on the PREVIOUS one's `outcome`
+      # (the result before `continue-on-error`), so a failed step never feeds
+      # a half-written fingerprint to the compare; the compare then does not
+      # run and its outputs stay empty.
       - name: Restore source-hashed lib/ (read-only)
+        id: fp-restore
+        if: >-
+          github.event_name == 'pull_request' &&
+          steps.detect.outputs.run == 'true' &&
+          !contains(github.event.pull_request.labels.*.name, 'native-device')
+        continue-on-error: true
+        timeout-minutes: 4
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -215,12 +240,23 @@ jobs:
           restore-keys: |
             bootstrap-ubuntu-
       - name: Fingerprint the PR (head)
+        id: fp-head
+        if: >-
+          github.event_name == 'pull_request' &&
+          steps.detect.outputs.run == 'true' &&
+          !contains(github.event.pull_request.labels.*.name, 'native-device')
+        continue-on-error: true
+        timeout-minutes: 8
         run: |
           set -euo pipefail
           PYREON_BOOTSTRAP_SKIP=1 bun install --frozen-lockfile
           bun scripts/bootstrap.ts
           bun scripts/native-inputs-fingerprint.ts --emit > "$RUNNER_TEMP/head.json"
       - name: Fingerprint the base
+        id: fp-base
+        if: steps.fp-head.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 16
         run: |
           set -euo pipefail
           BASE="$RUNNER_TEMP/base"
@@ -242,53 +278,107 @@ jobs:
           bun scripts/native-inputs-fingerprint.ts --root="$BASE" --emit > "$RUNNER_TEMP/base.json"
       - name: Compare
         id: compare
+        if: steps.fp-head.outcome == 'success' && steps.fp-base.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 3
         env:
-          IOS: ${{ needs.changes.outputs.ios-apps }}
-          ANDROID: ${{ needs.changes.outputs.android-apps }}
+          IOS: ${{ steps.detect.outputs.ios-apps }}
+          ANDROID: ${{ steps.detect.outputs.android-apps }}
         run: |
           set -euo pipefail
           bun scripts/native-inputs-fingerprint.ts --compare "$RUNNER_TEMP/base.json" "$RUNNER_TEMP/head.json" \
             --ios="${IOS:-all}" --android="${ANDROID:-all}" >> "$GITHUB_OUTPUT"
 
-  ios-build:
-    # Runs when: non-PR event (nightly / dispatch) · the PR touches native
-    # paths (`changes` job) · the PR carries the `native-device` label
-    # (manual opt-in for path-external changes).
-    # The workflow no longer triggers on `labeled`, so every PR run is a
-    # push/open/reopen of its head and the path arm decides; there is no
-    # label event that could replace a red run with a skipped one.
-    # Fail-closed arms: a `changes` job that did not succeed RUNS the gate (a
-    # skipped required check reports success). `fingerprint` narrows only by
-    # an explicit `none`: skipped, failed or timed out, its outputs are empty
-    # and the `changes` selection stands. `!cancelled()` rather than
-    # `success()`, because `fingerprint` is legitimately skipped on non-PR
-    # runs and non-native PRs, and a skipped `needs` makes `success()` false.
-    # The leading `merge_group` exclusion skips the lane in the merge queue
-    # (see the header); it reports `skipped`, which the queue accepts.
-    needs: [changes, fingerprint]
+      # Which iOS shards have work, from the final selection, so a shard whose
+      # apps are all unselected takes no macOS runner. NOT continue-on-error:
+      # a map error (an app in no shard, or in two) fails this job, which runs
+      # every lane, and each shard then fails on the same error.
+      - name: Plan the iOS shards
+        id: plan
+        timeout-minutes: 2
+        env:
+          IOS_SELECTED: ${{ steps.compare.outputs.ios-apps || steps.detect.outputs.ios-apps }}
+        run: |
+          set -euo pipefail
+          plan=$(bash scripts/ios-shards.sh plan)
+          echo "iOS selection '${IOS_SELECTED:-<empty: all>}' → shards ${plan:-<none>}"
+          echo "ios-shards=$plan" >> "$GITHUB_OUTPUT"
+
+  # ── iOS: two macOS shards + the required-check aggregator ──────────────
+  # The iOS work runs as up to TWO macOS shards (`ios-shard`, a matrix); the
+  # job that carries the required check name `iOS — xcodebuild (Simulator
+  # SDK)` is `ios-build` below, a Linux aggregator that passes only when the
+  # shards passed or were legitimately skipped.
+  #
+  # Runs when: non-PR event (nightly / dispatch) · the PR touches native
+  # paths (`changes` job) · the PR carries the `native-device` label
+  # (manual opt-in for path-external changes).
+  # The workflow no longer triggers on `labeled`, so every PR run is a
+  # push/open/reopen of its head and the path arm decides; there is no
+  # label event that could replace a red run with a skipped one.
+  # Fail-closed arms: a `changes` job that did not succeed RUNS the gate (a
+  # skipped required check reports success). The fingerprint steps narrow
+  # only by an explicit `none`: failed or timed out, their output is empty
+  # and the path selection stands. `!cancelled()` rather than `success()`,
+  # because a `changes` job that failed must still run the lanes, and a
+  # failed `needs` makes `success()` false.
+  # The leading `merge_group` exclusion skips the lane in the merge queue
+  # (see the header); it reports `skipped`, which the queue accepts.
+  #
+  # THE SELECTION EXPRESSION IS WRITTEN TWICE: here, and as `SELECTED` in the
+  # aggregator (`ios-build`), which needs it to tell a legitimate skip from
+  # any other. They must stay identical apart from `!cancelled()`;
+  # `native-macos-lane.test.ts` compares them.
+  ios-shard:
+    needs: [changes]
     if: >-
       github.event_name != 'merge_group' && !cancelled() && (
         github.event_name != 'pull_request' ||
         needs.changes.result != 'success' ||
         contains(github.event.pull_request.labels.*.name, 'native-device') ||
         (needs.changes.outputs.native == 'true' &&
-         needs.changes.outputs.ios-apps != 'none' &&
-         needs.fingerprint.outputs.ios-apps != 'none')
+         needs.changes.outputs.ios-apps != 'none')
       )
-    name: iOS — xcodebuild (Simulator SDK)
-    # ONE runner builds and UITests the example apps, sequentially — only the
-    # apps the change can reach (`IOS_APPS`, from the `changes` job); every app
-    # on main, on the nightly, under the `native-device` label, and whenever a
-    # changed file is claimed by no app.
+    name: iOS shard ${{ matrix.shard }}
+    # TWO shards, each building and UI-testing ITS OWN apps on its own
+    # runner: an app's build and its UI tests never leave the shard that
+    # owns them, so nothing is built twice except the two Swift packages
+    # (PyreonRuntime + PyreonRouter, ~1-1.5 min, once per shard).
     #
-    # This was a per-app matrix for exactly one day. The reasoning behind the
-    # split was sound in isolation -- the serial job kept outgrowing its
-    # timeout (40 raised to 60, then 60 timed out too), and a matrix makes
-    # wall-clock the slowest app rather than their sum. What it missed is that
-    # macOS runners are the scarce resource, and the split multiplied demand
-    # for them by five.
+    # The split is by measured shard times. The first split (finance in b)
+    # ran a 40.4 / 31.9 / 42.5 min and b 49.5 / 46.9 min on PR #5322's runs
+    # 50929556246, 50947870381 and 50939322538 (b failed early there): b,
+    # with todomvc's five steps (build 1.8, UITest 2.7, RELEASE UITest 4.8,
+    # archive 2.1, release crash 3.9), counter 12.6-13.8, the counter iPad
+    # test and the Swift package unit tests 1.5-2.6, was the long one.
+    # finance (3.2-3.3) moved to a:
     #
-    # Measured on run 30829487861, the five cells of ONE pull request:
+    #   a: router-demo 10.6-14.3 + tasks 12.8-16.9 + finance 3.2
+    #        + the router-demo iPad test 3.8-4.9  => ~35-46 min
+    #   b: todomvc 15.3 + showcase 0.3 + counter 12.6-13.8
+    #        + the counter iPad test + Swift unit  => ~44-46 min
+    #
+    # The app → shard map is IOS_SHARDS below. Every app key a step selects by
+    # must be in EXACTLY ONE shard: scripts/ios-shards.sh fails the `changes`
+    # job and the shard otherwise (an app in no shard would silently never
+    # run), and `native-macos-lane.test.ts` checks the map against the steps
+    # and against every examples/native-*/ios app on disk. To add an app: give
+    # its steps the usual `contains(format(' {0} ', env.IOS_APPS), ' <key> ')`
+    # condition and add the key to the shard whose total stays the smaller.
+    #
+    # The matrix holds only the shards that have work: the `changes` job plans
+    # it (`ios-shards`), so a PR that selects only shard a's apps takes ONE
+    # macOS runner. When `changes` planned nothing (it failed), the matrix
+    # falls back to every shard and each selects its own apps. The plan is
+    # never an empty list (scripts/ios-shards.sh prints nothing instead, and
+    # fails when an app is selected but no shard has work), and GitHub fails
+    # a job whose matrix is empty, so an empty matrix cannot pass the
+    # aggregator.
+    #
+    # History, because it decided the shard count: this job was a per-app
+    # 5-cell matrix for one day in November 2026, when macOS was the scarce
+    # resource (about three runners in practice). Measured on run 30829487861
+    # the five cells of ONE pull request:
     #
     #   finance      17:15 -> 17:30   15m
     #   counter      17:21 -> 17:55   35m
@@ -296,18 +386,23 @@ jobs:
     #   todomvc      18:19 -> 18:29   11m
     #   router-demo  18:50 -> 19:05   15m   (20m gap: no free runner)
     #
-    # Never more than TWO cells ran at once, with idle gaps between them:
-    # 1h50m of wall clock for 90m of work, and ~28m of that work was the same
-    # bun install paid five times over. Sequentially it is ~62m on ONE runner.
-    #
-    # So the matrix was slower per PR *and* held five slots instead of one.
-    # With a dozen PRs open it starved every other PR's iOS gate, which is the
-    # form the failure actually took: PRs blocked all day on a single queued
-    # `iOS - xcodebuild` context.
-    #
-    # The original problem was never the shape of the job -- it was a timeout
-    # guessed instead of derived. That is fixed below.
+    # Never more than TWO cells ran at once: 1h50m of wall clock for 90m of
+    # work, and ~28m of that work was the same bun install paid five times.
+    # It went back to ONE serial job. By December the pool had changed: over
+    # 2026-12-19..21 the iOS job's runner wait was median 1.2-1.9 min (p90
+    # 7.7-9.4) and the org ran up to 6-7 macOS jobs at once; the serial
+    # job's RUN time (median 72.8 min) was what PRs waited on, finishing a
+    # median 26.4 min after everything else. Two shards pay the prelude
+    # twice (~8 min, ~11% more macOS minutes) for about half the wall clock;
+    # five would pay it five times. If the macOS queue comes back, re-measure
+    # before adding shards.
     runs-on: macos-15
+    strategy:
+      # A failing shard must not cancel the other: both verdicts are needed
+      # (and a cancelled cell is a failure for the aggregator anyway).
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.changes.outputs.ios-shards || '["a","b"]') }}
     # Do NOT add a repo-wide job concurrency group here. GitHub concurrency is
     # not an unbounded semaphore: each group retains at most one running and
     # one pending job, and a newer pending job CANCELS the older pending one
@@ -317,54 +412,53 @@ jobs:
     # Let the hosted-runner scheduler queue macOS demand instead. The workflow-
     # level per-ref group above still cancels genuinely superseded commits on
     # the same PR, while distinct PRs each retain their required iOS check.
-    # DERIVED from measured composition, not guessed -- guessing is what
-    # produced 40, then 60, then the split:
     #
-    #   sum of the five cells' measured work      90m
-    #   minus 4x the duplicated per-cell prelude  -28m   (install + checkout)
-    #   plus one shared prelude, install UNCACHED  ~6m   (see the note above)
-    #   plus the location-grant step, once         ~3m
-    #     => ~71m
+    # DERIVED from measured composition, not guessed (guessing produced 40,
+    # then 60, then the November split). Slowest green value of each step
+    # (2026-11-12 table, the one-job timeout's derivation) summed per shard:
     #
-    # +~34% headroom for runner variance (the counter app alone has measured
-    # 24m, 35m and 46m on identical content -- the 46 is what timed out its
-    # 45-minute cell) => 95. A run that hits this ceiling is a real
-    # regression, not a slow day.
+    #   prelude (checkout .. XcodeGen)                      12m (both)
+    #   a: router-demo 10.5 + tasks 29.7 + iPad ~5 + package compile ~1.5
+    #        => ~59m
+    #   b: todomvc 2.6 + 4.8 + RELEASE ~6 + archive 5.0 + crash ~4
+    #      + counter 13.2 + finance 4.7 + iPad ~5 + showcase ~0.5
+    #        => ~58m
     #
-    # NOTE the install is ~6m, not the ~2m an earlier draft of this comment
-    # assumed: that draft was written while a bun-install cache step existed
-    # here, and removing it (see above) moved the number. Stating it wrong
-    # would have been the same guessed-budget mistake one more time.
-    #
-    # RE-DERIVED 2026-11-12 from six runs (2026-11-11/12), because the suites
-    # grew after the table above: the slowest green value of each step was
-    #
-    #   prelude (checkout .. Swift unit tests, XcodeGen)   12m
-    #   todomvc build + UITest                              2.6 + 4.8
-    #   counter / finance / router-demo / tasks UITest      13.2 / 4.7 / 10.5 / 29.7
-    #   device-SDK archive                                  5.0
-    #     => 82m if every step is at its worst at once; observed totals 64-81m.
-    #   + todomvc RELEASE UITest (2026-11-17, REL-2)         ~6  (ESTIMATED from a
-    #     local run: a cold Release build of the app and both runtimes, then the
-    #     3-test suite; replace with the slowest green CI value once measured)
-    #     => 88m.
-    #
-    # 100 is that sum +14%; before the release lane it was 95, 82m +15%. It holds only because a retry no longer re-runs a
-    # whole suite (scripts/native-ios-uitest.ts re-runs the failed tests alone): under
-    # the old xcodebuild retry flags one flaky tasks test added two more
-    # 23-30 minute passes, which no timeout near this one can absorb. Each
-    # step also carries its own `timeout-minutes` (1.5-2x its slowest green
-    # run), so a hang fails in that step, by name, instead of at minute 95.
-    timeout-minutes: 100
+    # 75 is the larger sum +27% (the one-job timeout was 100 for 88m, +14%,
+    # and survived only because a retry re-runs the failed tests alone, see
+    # scripts/native-ios-uitest.ts). Each step also carries its own
+    # `timeout-minutes` (1.5-2x its slowest green run), so a hang fails in
+    # that step, by name, instead of at the job ceiling.
+    timeout-minutes: 75
     permissions:
       contents: read
-    # Which apps this run tests (see the `changes` job). EMPTY → `all`,
-    # so a decide that never produced a value cannot shrink the lanes.
     env:
-      IOS_APPS: ${{ needs.fingerprint.outputs.ios-apps || needs.changes.outputs.ios-apps || 'all' }}
+      # Which apps the run selected (see the `changes` job). EMPTY → `all`,
+      # so a decide that never produced a value cannot shrink the lanes.
+      # The first step narrows it to this shard's apps as IOS_APPS.
+      IOS_SELECTED: ${{ needs.changes.outputs.ios-apps || 'all' }}
+      # app → shard. Each key in exactly one shard (checked by
+      # scripts/ios-shards.sh, which reads this line from the file).
+      IOS_SHARDS: 'a=router-demo tasks finance;b=todomvc showcase counter'
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Narrows the run's selection to this shard: IOS_APPS becomes the
+      # selected apps this shard owns (space-separated), or `none`. Every
+      # later step is gated on it, so a shard with nothing to do (only when
+      # `changes` planned nothing) ends here, in seconds. FAIL-CLOSED: the
+      # job fails when an app the workflow selects by (or one the run
+      # selected) is in no shard, or in two. The Swift package unit tests run
+      # in ONE shard: b when it has apps, otherwise a.
+      - name: Select this shard's apps
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          sel=$(bash scripts/ios-shards.sh select "$SHARD")
+          echo "shard $SHARD: selected='$IOS_SELECTED' → $(printf '%s' "$sel" | tr '\n' ' ')"
+          echo "$sel" >> "$GITHUB_ENV"
 
       # Read-only restore of ci.yml's SOURCE-HASHED lib/ (ci's Install is the
       # one writer). bootstrap.ts decides staleness by CONTENT hash, never
@@ -379,6 +473,7 @@ jobs:
       # which boots no simulator. The boot still overlaps install, bootstrap,
       # the Swift unit tests and the app build.
       - name: Restore source-hashed lib/ (read-only)
+        if: env.IOS_APPS != 'none'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -388,6 +483,7 @@ jobs:
           restore-keys: |
             bootstrap-ubuntu-
       - name: Resolve ONE concrete Simulator device (by UDID) and start booting it
+        if: env.IOS_APPS != 'none'
         # `xcodebuild test` needs a CONCRETE device (the build step's
         # `generic/platform=iOS Simulator` cannot run tests). Hardcoding a
         # model name ROTS with every macos-* runner-image update (the pinned
@@ -459,6 +555,7 @@ jobs:
           xcrun simctl boot "$UDID" || echo "note: boot returned non-zero (already booted?)"
 
       - name: Setup Bun
+        if: env.IOS_APPS != 'none'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
@@ -474,6 +571,7 @@ jobs:
       # frees ~0.9 GB of the 10 GB Actions cache for the small bootstrap
       # entries every PR depends on.
       - name: Install workspace deps (bootstraps @pyreon/native-cli used by the preBuildScript)
+        if: env.IOS_APPS != 'none'
         run: |
           # Retry the install — a transient registry tarball-extract flake
           # (`Fail extracting tarball for "@biomejs/cli-…"`) on the Android
@@ -494,6 +592,7 @@ jobs:
           echo "::error::bun install failed after 3 attempts"
           exit 1
       - name: Build lib/ (incremental over the restored cache; the preBuildScript needs @pyreon/native-cli built)
+        if: env.IOS_APPS != 'none'
         run: bun scripts/bootstrap.ts
 
       # The ONLY place the Swift packages' own `swift test` runs in CI. Both
@@ -515,6 +614,8 @@ jobs:
       # xcodebuild, and the apps below consume these exact modules, so a broken
       # PyreonRuntime should abort in seconds rather than an hour in.
       - name: Unit-test the Swift packages (PyreonRuntime, PyreonRouter)
+        # In ONE shard only (see "Select this shard's apps").
+        if: env.IOS_SWIFT_UNIT == 'true'
         # The probe is the gate, not decoration: those `test` scripts self-skip
         # when swift is off PATH and exit 0, so without this the step would
         # report green having run nothing — the precise shape it exists to close.
@@ -526,6 +627,7 @@ jobs:
           bun run --filter='@pyreon/native-*-swift' test
 
       - name: Install XcodeGen
+        if: env.IOS_APPS != 'none'
         run: brew install xcodegen
 
       # ONE workspace over the five example projects, and one DerivedData.
@@ -547,6 +649,7 @@ jobs:
       # generated yet (or that this run does not select) are simply absent
       # until `xcodegen generate` writes them.
       - name: Create the shared Xcode workspace
+        if: env.IOS_APPS != 'none'
         run: |
           set -euo pipefail
           WS="$RUNNER_TEMP/PyreonCI.xcworkspace"
@@ -565,7 +668,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Emit Swift (PMTC .tsx → generated/*.swift)
-        if: env.IOS_APPS == 'all' || contains(format(' {0} ', env.IOS_APPS), ' todomvc ')
+        if: contains(format(' {0} ', env.IOS_APPS), ' todomvc ')
         # Run the compile loop up front so `generated/` exists before
         # xcodegen/xcodebuild (the project.yml preBuildScript re-runs it,
         # but populating it here gives a clearer failure if PMTC itself
@@ -574,12 +677,12 @@ jobs:
         run: bash ../scripts/build-ios.sh
 
       - name: Generate Xcode project
-        if: env.IOS_APPS == 'all' || contains(format(' {0} ', env.IOS_APPS), ' todomvc ')
+        if: contains(format(' {0} ', env.IOS_APPS), ' todomvc ')
         working-directory: examples/native-todomvc/ios
         run: xcodegen generate
 
       - name: Build app for the iOS Simulator
-        if: env.IOS_APPS == 'all' || contains(format(' {0} ', env.IOS_APPS), ' todomvc ')
+        if: contains(format(' {0} ', env.IOS_APPS), ' todomvc ')
         # Build only — proves the emitted Swift links against real
         # SwiftUI. The launch-and-render UI smoke is the NEXT step.
         # `CODE_SIGNING_ALLOWED=NO` because a Simulator build needs no
@@ -613,7 +716,7 @@ jobs:
       # check must not be skipped because an earlier app's device test failed.
       - name: Emit + xcodegen + build — native-showcase/ios (build only)
         timeout-minutes: 12
-        if: env.IOS_APPS == 'all' || contains(format(' {0} ', env.IOS_APPS), ' showcase ')
+        if: contains(format(' {0} ', env.IOS_APPS), ' showcase ')
         working-directory: examples/native-showcase/ios
         run: |
           set -o pipefail
@@ -631,7 +734,7 @@ jobs:
       - name: Run UITest on iOS Simulator (Phase 2.2 launch-and-render smoke)
         id: uitest-todomvc
         timeout-minutes: 12
-        if: env.IOS_APPS == 'all' || contains(format(' {0} ', env.IOS_APPS), ' todomvc ')
+        if: contains(format(' {0} ', env.IOS_APPS), ' todomvc ')
         # The Phase-2.2 deliverable from the plan: BOOT the Simulator,
         # install the app, run an XCUITest that asserts the root view
         # (accessibilityIdentifier=todo-app, emitted from the canonical
@@ -704,7 +807,7 @@ jobs:
       # Pinned to the same 37.3349 the XCUITest asserts; changing one without
       # the other surfaces as a confusing timeout rather than a clear mismatch.
       - name: Grant location + inject a fix — native-counter/ios
-        if: env.IOS_APPS == 'all' || contains(format(' {0} ', env.IOS_APPS), ' counter ')
+        if: contains(format(' {0} ', env.IOS_APPS), ' counter ')
         run: |
           set -euo pipefail
           # The SAME device every xcodebuild step targets — see the resolve step.
@@ -725,7 +828,7 @@ jobs:
       - name: Emit + xcodegen + UITest — native-counter/ios
         id: uitest-counter
         timeout-minutes: 30
-        if: env.IOS_APPS == 'all' || contains(format(' {0} ', env.IOS_APPS), ' counter ')
+        if: contains(format(' {0} ', env.IOS_APPS), ' counter ')
         working-directory: examples/native-counter/ios
         run: |
           set -o pipefail
@@ -753,7 +856,7 @@ jobs:
       - name: Emit + xcodegen + UITest — native-finance/ios (real-app gate)
         id: uitest-finance
         timeout-minutes: 12
-        if: env.IOS_APPS == 'all' || contains(format(' {0} ', env.IOS_APPS), ' finance ')
+        if: contains(format(' {0} ', env.IOS_APPS), ' finance ')
         working-directory: examples/native-finance/ios
         run: |
           set -o pipefail
@@ -774,7 +877,7 @@ jobs:
       # all it takes. Started here (not globally) because ONLY the
       # router-demo suite touches the socket.
       - name: Start ws echo server — native-router-demo/ios
-        if: env.IOS_APPS == 'all' || contains(format(' {0} ', env.IOS_APPS), ' router-demo ')
+        if: contains(format(' {0} ', env.IOS_APPS), ' router-demo ')
         run: |
           nohup bun examples/native-router-demo/scripts/ws-echo-server.ts > /tmp/ws-echo.log 2>&1 &
           # POLL for readiness, never a fixed sleep. `sleep 1` raced bun's
@@ -798,7 +901,7 @@ jobs:
       - name: Emit + xcodegen + UITest — native-router-demo/ios
         id: uitest-router
         timeout-minutes: 25
-        if: env.IOS_APPS == 'all' || contains(format(' {0} ', env.IOS_APPS), ' router-demo ')
+        if: contains(format(' {0} ', env.IOS_APPS), ' router-demo ')
         working-directory: examples/native-router-demo/ios
         # POLICY (enforced by scripts/check-ios-signing-policy.ts): a step that
         # RUNS the app carries no `CODE_SIGNING_ALLOWED=NO`. An UNSIGNED app has
@@ -836,7 +939,7 @@ jobs:
       # in-app. Started ONCE, before the tasks UITest; the trailing
       # `&` + disown keeps it alive across steps within this job.
       - name: Start quotes fixture server (port 8787)
-        if: env.IOS_APPS == 'all' || contains(format(' {0} ', env.IOS_APPS), ' tasks ')
+        if: contains(format(' {0} ', env.IOS_APPS), ' tasks ')
         run: |
           # -u + file-redirect: python block-buffers a non-tty pipe
           # (zero observability) and an orphan holding the step's pipe
@@ -863,7 +966,7 @@ jobs:
       # the connectPyreonSync relay (scripts/sync-relay.ts) on 8792, before
       # 8791 listens, so the readiness poll covers it.
       - name: Start stream server (port 8791)
-        if: env.IOS_APPS == 'all' || contains(format(' {0} ', env.IOS_APPS), ' tasks ')
+        if: contains(format(' {0} ', env.IOS_APPS), ' tasks ')
         run: |
           nohup bun "$GITHUB_WORKSPACE/examples/native-tasks/scripts/stream-server.ts" > /tmp/stream-server.log 2>&1 &
           disown
@@ -872,7 +975,7 @@ jobs:
       - name: Emit + xcodegen + UITest — native-tasks/ios
         id: uitest-tasks
         timeout-minutes: 50
-        if: env.IOS_APPS == 'all' || contains(format(' {0} ', env.IOS_APPS), ' tasks ')
+        if: contains(format(' {0} ', env.IOS_APPS), ' tasks ')
         working-directory: examples/native-tasks/ios
         run: |
           set -o pipefail
@@ -909,7 +1012,7 @@ jobs:
       - name: Run UITest in the RELEASE configuration — native-todomvc/ios
         id: uitest-todomvc-release
         timeout-minutes: 15
-        if: env.IOS_APPS == 'all' || contains(format(' {0} ', env.IOS_APPS), ' todomvc ')
+        if: contains(format(' {0} ', env.IOS_APPS), ' todomvc ')
         working-directory: examples/native-todomvc/ios
         run: |
           set -o pipefail
@@ -936,7 +1039,7 @@ jobs:
       - name: iPad lane — regular size class (counter + router-demo)
         id: uitest-ipad
         if: >-
-          ${{ env.IOS_APPS == 'all' || contains(format(' {0} ', env.IOS_APPS), ' counter ') || contains(format(' {0} ', env.IOS_APPS), ' router-demo ') }}
+          ${{ contains(format(' {0} ', env.IOS_APPS), ' counter ') || contains(format(' {0} ', env.IOS_APPS), ' router-demo ') }}
         timeout-minutes: 25
         run: |
           set -euo pipefail
@@ -980,12 +1083,12 @@ jobs:
               exit 1
             fi
           }
-          if [ "$IOS_APPS" = all ] || [[ " $IOS_APPS " == *" counter "* ]]; then
+          if [[ " $IOS_APPS " == *" counter "* ]]; then
             run_pad examples/native-counter/ios PyreonCounter 2 \
               -only-testing:PyreonCounterUITests/PyreonCounterUITests/test_sizeClassReadsRegularOnPad \
               -only-testing:PyreonCounterUITests/PyreonCounterUITests/test_adaptiveLayoutRendersRegularBranchOnPad
           fi
-          if [ "$IOS_APPS" = all ] || [[ " $IOS_APPS " == *" router-demo "* ]]; then
+          if [[ " $IOS_APPS " == *" router-demo "* ]]; then
             run_pad examples/native-router-demo/ios PyreonRouterDemo 1 \
               -only-testing:PyreonRouterDemoUITests/PyreonRouterDemoUITests/test_splitShowsTwoPanesAndTabsMoveToTheTopOnPad
           fi
@@ -1005,7 +1108,7 @@ jobs:
           ) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ios-test-results
+          name: ios-test-results-${{ matrix.shard }}
           path: .ci-ios-results/*.xcresult
           # The result root is intentionally hidden; the action excludes it by default.
           include-hidden-files: true
@@ -1024,7 +1127,7 @@ jobs:
       # `xcodebuild test`). The script asserts the archive CONTAINS an
       # arm64 executable — an empty archive dir is not a pass.
       - name: Device-SDK archive lane — native-todomvc/ios
-        if: env.IOS_APPS == 'all' || contains(format(' {0} ', env.IOS_APPS), ' todomvc ')
+        if: contains(format(' {0} ', env.IOS_APPS), ' todomvc ')
         timeout-minutes: 12
         working-directory: examples/native-todomvc/ios
         run: bash ../scripts/archive.sh
@@ -1037,22 +1140,107 @@ jobs:
       # ReleaseCrashLane.swift:<line> — a source location only the dSYM holds.
       # The Android twin runs in the todomvc emulator step below.
       - name: Release crash → symbolicate — native-todomvc/ios
-        if: env.IOS_APPS == 'all' || contains(format(' {0} ', env.IOS_APPS), ' todomvc ')
+        if: contains(format(' {0} ', env.IOS_APPS), ' todomvc ')
         timeout-minutes: 15
         working-directory: examples/native-todomvc/ios
         run: bash ../scripts/release-crash-ios.sh
 
+  # ── The required check: `iOS — xcodebuild (Simulator SDK)` ─────────────
+  # Branch protection (classic + ruleset) pins this exact name; NEVER rename
+  # it. Since 2026-12-22 the job is a Linux aggregator over the two macOS
+  # shards above, and it FAILS CLOSED: it passes only when
+  #
+  #   - the shards concluded `success`, or
+  #   - they were `skipped` AND the selection expression (SELECTED, the
+  #     shards' own `if:` without `!cancelled()`) is false — the lane was
+  #     legitimately not selected (non-native PR, `none` after the
+  #     fingerprint, merge queue).
+  #
+  # Anything else fails it: `failure`, `cancelled`, an empty or unknown
+  # result, and a skip while the lane WAS selected (a shard skipped for any
+  # other reason). `always()`, not `!cancelled()`, so it reports a verdict
+  # even when the run was cancelled; that verdict is red.
+  #
+  # A `success` is only as good as the matrix: a shard left out of it never
+  # ran. This job runs a CONSISTENCY check, not an independent one: it
+  # reruns scripts/ios-shards.sh `plan` on the same selection and compares
+  # the result with the `ios-shards` output the matrix was built from. Same
+  # script, same input, so it does not catch a wrong plan in the script
+  # itself (the unit tests cover that); it catches the plumbing between them
+  # going wrong — an edit to the `changes` job's plan step or its output
+  # wiring, which selects no lane on its own PR. An empty plan means the
+  # matrix fell back to every shard, which needs no check.
+  ios-build:
+    name: iOS — xcodebuild (Simulator SDK)
+    needs: [changes, ios-shard]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the shard plan
+        if: needs.ios-shard.result == 'success' && needs.changes.outputs.ios-shards != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          sparse-checkout: |
+            scripts/ios-shards.sh
+            .github/workflows/native-device.yml
+          sparse-checkout-cone-mode: false
+      - name: Every selected iOS shard passed (fail-closed)
+        env:
+          SHARDS: ${{ needs.ios-shard.result }}
+          PLANNED: ${{ needs.changes.outputs.ios-shards }}
+          IOS_SELECTED: ${{ needs.changes.outputs.ios-apps }}
+          SELECTED: >-
+            ${{
+              github.event_name != 'merge_group' && (
+                github.event_name != 'pull_request' ||
+                needs.changes.result != 'success' ||
+                contains(github.event.pull_request.labels.*.name, 'native-device') ||
+                (needs.changes.outputs.native == 'true' &&
+                 needs.changes.outputs.ios-apps != 'none')
+              )
+            }}
+        run: |
+          set -euo pipefail
+          echo "iOS shards: result='${SHARDS}', lane selected='${SELECTED}'"
+          case "${SHARDS}" in
+            success)
+              if [ -n "${PLANNED}" ]; then
+                want=$(bash scripts/ios-shards.sh plan)
+                if [ "${want}" != "${PLANNED}" ]; then
+                  echo "::error::[Pyreon] the iOS matrix ran shards ${PLANNED}, but the selection '${IOS_SELECTED:-all}' needs ${want:-<none>}. The planned matrix must equal the plan, or a shard with work may not have run; check the 'Plan the iOS shards' step of the changes job."
+                  exit 1
+                fi
+              fi
+              echo "Every planned iOS shard succeeded (${PLANNED:-every shard})."
+              ;;
+            skipped)
+              if [ "${SELECTED}" = "false" ]; then
+                echo "The iOS lane was not selected for this run; the shards were skipped by the path decision."
+              else
+                echo "::error::[Pyreon] the iOS shards were skipped although the lane was selected (selected='${SELECTED}'). A skip is accepted only when the selection is false; re-run the workflow, and check the changes job."
+                exit 1
+              fi
+              ;;
+            *)
+              echo "::error::[Pyreon] the iOS shards concluded '${SHARDS:-<none>}'. Only success, or a skip of an unselected lane, passes; open the failed 'iOS shard' job for the cause."
+              exit 1
+              ;;
+          esac
+
   android-build:
-    # Same gate as ios-build — see the comment there.
-    needs: [changes, fingerprint]
+    # Same gate as ios-shard — see the comment there.
+    needs: [changes]
     if: >-
       github.event_name != 'merge_group' && !cancelled() && (
         github.event_name != 'pull_request' ||
         needs.changes.result != 'success' ||
         contains(github.event.pull_request.labels.*.name, 'native-device') ||
         (needs.changes.outputs.native == 'true' &&
-         needs.changes.outputs.android-apps != 'none' &&
-         needs.fingerprint.outputs.android-apps != 'none')
+         needs.changes.outputs.android-apps != 'none')
       )
     name: Android — gradlew assembleDebug
     runs-on: ubuntu-latest
@@ -1074,7 +1262,7 @@ jobs:
     # Which apps this run tests (see the `changes` job). EMPTY → `all`,
     # so a decide that never produced a value cannot shrink the lanes.
     env:
-      ANDROID_APPS: ${{ needs.fingerprint.outputs.android-apps || needs.changes.outputs.android-apps || 'all' }}
+      ANDROID_APPS: ${{ needs.changes.outputs.android-apps || 'all' }}
       # The pinned Gradle distribution (see "Install Gradle"). Job-level so the
       # distribution cache can key on it.
       GRADLE_VERSION: '9.9.1'

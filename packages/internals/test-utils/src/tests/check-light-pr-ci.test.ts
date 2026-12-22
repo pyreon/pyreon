@@ -101,10 +101,24 @@ describe('check-light-pr-ci', () => {
   it('rejects a light-mode skip on a job the queue skips (device lane)', () => {
     const wf = mutate(
       'native-device.yml',
-      /(  ios-build:[\s\S]*?\n {4}if: >-\n)/,
+      /(  android-build:[\s\S]*?\n {4}if: >-\n)/,
       "$1      vars.PR_CI_MODE != 'light' &&\n",
     )
-    expect(findLightPrCiViolations(wf).some((m) => m.includes('iOS'))).toBe(true)
+    expect(findLightPrCiViolations(wf).some((m) => m.includes('Android'))).toBe(true)
+  })
+
+  it('rejects a light-mode skip on the iOS aggregator that carries the required name', () => {
+    const wf = mutate('native-device.yml', /(  ios-build:[\s\S]*?\n {4}if: )always\(\)/, "$1vars.PR_CI_MODE != 'light'")
+    expect(findLightPrCiViolations(wf).some((m) => m.includes('"iOS — xcodebuild (Simulator SDK)"'))).toBe(true)
+  })
+
+  it('rejects a light-mode skip on the iOS shards behind the aggregator', () => {
+    const wf = mutate(
+      'native-device.yml',
+      /(  ios-shard:[\s\S]*?\n {4}if: >-\n)/,
+      "$1      vars.PR_CI_MODE != 'light' &&\n",
+    )
+    expect(findLightPrCiViolations(wf).some((m) => m.includes('helper job "ios-shard"'))).toBe(true)
   })
 
   it('rejects a light-mode skip on a queue-skipped helper job', () => {
