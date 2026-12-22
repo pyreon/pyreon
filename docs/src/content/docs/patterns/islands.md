@@ -177,10 +177,10 @@ const Comments = island(() => import('./Comments'), { name: 'Comments' })
 ;<Comments>
   <p>Initial content</p> {/* stripped during JSON serialization */}
 </Comments>
-// Island props are JSON-serialized for SSR → client transit. Children
-// (along with functions, symbols, undefined) are stripped. The island
-// renders only what its component returns from its OWN body, not what
-// the parent passes as children.
+// The props of an island that hydrates are JSON-serialized for SSR →
+// client transit. Children (along with functions, symbols, undefined)
+// are stripped. The island renders only what its component returns from
+// its OWN body, not what the parent passes as children.
 ```
 
 ```tsx

@@ -145,8 +145,8 @@ const CommandPalette = island(
 // Hydration strategies: "load" | "idle" | "visible" | "interaction" | "media" | "never"
 // Prefetch strategies:  "none" (default) | "idle" | "visible"`,
       mistakes: [
-        'Passing function props (event handlers, callbacks) — silently stripped during JSON serialization, the island sees `undefined`',
-        'Passing children to an island — stripped; islands cannot render arbitrary descendant trees from props',
+        'Passing function props (event handlers, callbacks) to an island that hydrates — silently stripped during JSON serialization, the island sees `undefined` in the browser. A `hydrate: "never"` island keeps them: only the server renders it',
+        'Passing children to an island that hydrates — stripped; it cannot render arbitrary descendant trees from props. A `hydrate: "never"` island keeps its children',
         'Forgetting to wire client-side hydration — under `@pyreon/vite-plugin` use `hydrateIslandsAuto(registry)` (the registry is auto-generated from `island()` calls); without a plugin use the manual `hydrateIslands({ Name: () => import("./Path") })`',
         'Using a duplicate `name` across two islands — the client-side registry collapses them, only one loader will fire',
         'Setting `prefetch: "idle"` on a `hydrate: "load"` island — load runs the loader synchronously, prefetch is redundant (silently suppressed; no `data-prefetch` attribute is emitted)',

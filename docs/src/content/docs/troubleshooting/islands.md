@@ -97,9 +97,9 @@ Prefetch is a no-op there and `data-prefetch` is silently dropped. Drop the fiel
 
 ---
 
-### Passing children to an island
+### Passing children to an island that hydrates
 
-Island props are JSON-serialized into `data-props`; children, functions, symbols and `undefined` are stripped. Render content from serializable props (for example an id the island fetches with), or move the island wrapper inside the component.
+Its props are JSON-serialized into `data-props`; children, functions, symbols and `undefined` are stripped. A `hydrate: 'never'` island, and an island inside one, writes no props and keeps them all. Render content from serializable props (for example an id the island fetches with), or move the island wrapper inside the component.
 
 ---
 

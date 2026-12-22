@@ -233,7 +233,9 @@ export const DarkModeWidget = island(() => import('./components/DarkMode'), {
 
 ### `'never'` — render only, zero client JS
 
-The component renders during SSR but the client runtime short-circuits before fetching any JS. Useful for content that's "live" at the server (timestamps, counts, badges) but never needs client-side reactivity. Its props are not written to the page, so it can also take children, functions and class instances.
+The component renders during SSR but the client runtime short-circuits before fetching any JS. Useful for content that's "live" at the server (timestamps, counts, badges) but never needs client-side reactivity. Its props, and those of any island inside it, are not written to the page, so they can also be children, functions and class instances.
+
+Other data on the page is not affected: what a route's `loader` returns is still sent on a page that hydrates, and an island that hydrates around the `'never'` one still writes its own props. Keep a value that must stay on the server out of both.
 
 ```tsx
 export const StaticBadge = island(() => import('./components/StaticBadge'), {
