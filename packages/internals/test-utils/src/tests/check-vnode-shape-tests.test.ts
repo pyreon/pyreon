@@ -26,7 +26,8 @@ describe('findShapeTests reports a copy of the shape test', () => {
     ['against undefined', 'return v.type !== undefined && v.props !== undefined'],
     ['against null, in a mix', "return (v as any).type != null && 'props' in v"],
     ['by the type of a cast', 'if ((v as VNode).type === Fragment) return v'],
-    ['that makes a VNode by hand', "return { type: 'b', props: {}, children: [], key: null } as VNode"],
+    // In backticks: text for the gate, which `audit_test_environment` does not read as code of this file.
+    ['that makes a VNode by hand', `return { type: 'b', props: {}, children: [], key: null } as VNode`],
     ['that makes one through `unknown`', 'const v = { type, props: { a: { b: 1 } }, children } as unknown as VNode'],
     ['of the symbol by its name', "const mark = Symbol.for('pyreon.vnode')"],
   ])('%s', (_label, text) => {

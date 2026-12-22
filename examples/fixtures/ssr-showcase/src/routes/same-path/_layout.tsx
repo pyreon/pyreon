@@ -8,7 +8,7 @@ import { RouterLink, RouterView } from '@pyreon/router'
 export function layout() {
   return (
     <div>
-      <RouterLink to="/same-path" prefetch="none" data-testid="to-panel">Panel</RouterLink>{' '}
+      <RouterLink to="/same-path" prefetch="none" data-testid="to-panel">Panel</RouterLink>
       <RouterLink to="/same-path/deep" prefetch="none" data-testid="to-deep">Deep</RouterLink>
       <RouterView />
     </div>
