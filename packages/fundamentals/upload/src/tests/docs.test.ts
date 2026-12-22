@@ -95,13 +95,23 @@ describe('the docs page runs', () => {
     if (/ \/\/ => /.test(b.code)) expect(checked).toBeGreaterThan(0)
   })
 
-  it('the reference Zero routes and presign routes on the page are the files the tests run', () => {
-    const route = readFileSync(join(import.meta.dirname, 'reference-zero-routes.ts'), 'utf8').trimEnd().replace("'./reference-chunked'", "'~/server/chunked-handler'")
-    const presign = readFileSync(join(import.meta.dirname, 'reference-presign.ts'), 'utf8').trimEnd()
-    const blocks = [...readFileSync(PAGE, 'utf8').matchAll(/```ts\n([\s\S]*?)```/g)].map((m) => m[1]!.trimEnd())
+  it('the reference routes and the S3 client on the page are the files the tests run', () => {
+    // On the page a file imports from where it lives in an app: these are the only differences.
+    const inAnApp: [string, string][] = [
+      ["'./reference-chunked'", "'../../../server/chunked-handler'"],
+      ["'./reference-presign'", "'../../../server/presign-routes'"],
+      ["'./reference-aws-ops'", "'../../../server/aws-ops'"],
+      ["'./reference-session'", "'../../../server/session'"],
+      ["'../core'", "'@pyreon/upload/core'"],
+      ["'../transport-s3'", "'@pyreon/upload/transport-s3'"],
+    ]
+    const shown = [...readFileSync(PAGE, 'utf8').matchAll(/```ts\n([\s\S]*?)```/g)].map((m) => m[1]!.trimEnd())
 
-    expect(blocks).toContain(route)
-    expect(blocks).toContain(presign)
+    for (const name of ['reference-zero-routes', 'reference-presign', 'reference-presign-route', 'reference-s3-client']) {
+      const file = inAnApp.reduce((code, [here, there]) => code.replace(here, there), readFileSync(join(import.meta.dirname, `${name}.ts`), 'utf8').trimEnd())
+
+      expect(shown, name).toContain(file)
+    }
   })
 
   it('every checked block imports every upload name it uses', () => {
