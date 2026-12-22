@@ -242,6 +242,25 @@ describe('a purge covers a store write in progress', () => {
     await vi.advanceTimersByTimeAsync(2)
     await purging
     expect(vi.getTimerCount()).toBe(0)
+
+    // It was waited for: later purges do not wait for it again.
+    await page.handler.revalidateNow('/p')
+    await page.handler.revalidateAll()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('writes the store never answers are waited for together', async () => {
+    const { store, landing } = remoteStore()
+    const page = site({ store: { ...store, setTags: () => {}, keysByTag: () => [] }, ...tagged, revalidateTimeoutMs: 5_000 })
+    for (let i = 0; i < 3; i++) void page.visit(`http://x/${i}`)
+    await settle()
+    for (let i = 0; i < 3; i++) await page.finish(i)
+    expect(landing).toHaveLength(3)
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const purging = page.handler.revalidateTag('posts')
+    await vi.advanceTimersByTimeAsync(5_001)
+    expect(await purging).toEqual({ dropped: 0 })
   })
 })
 
@@ -256,20 +275,144 @@ describe('revalidateTag and pages that are not stored yet', () => {
     expect(await page.visit('http://x/about')).toBe('v0 HIT')
   })
 
-  it('treats a request whose tags cannot be read as untagged', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  it('covers a render whose tags cannot be read', async () => {
+    let failing = false
     const page = site({
       tagsForRequest: () => {
-        throw new Error('no tags')
+        if (failing) throw new Error('no tags')
+
+        return ['about']
       },
     })
     const visit = page.visit()
     await settle()
+    failing = true
     expect(await page.handler.revalidateTag('posts')).toEqual({ dropped: 0 })
+    failing = false
     await page.finish(0)
-    await visit
+    expect(await visit).toBe('v0 MISS')
+    const next = page.visit()
+    await settle()
+    await page.finish(1)
+    expect(await next).toBe('v0 MISS')
+  })
+
+  it('drops the stored pages first, and waits for a tag lookup only until the timeout', async () => {
+    const page = site({
+      revalidateTimeoutMs: 5_000,
+      tagsForRequest: (req) => (req.url.endsWith('/slow') ? new Promise(() => {}) : ['posts']),
+    })
+    const stored = page.visit()
+    await settle()
+    await page.finish(0)
+    await stored
+    const slow = page.visit('http://x/slow')
+    await settle()
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let result: unknown
+    const purging = page.handler.revalidateTag('posts').then((value) => (result = value))
+    await vi.advanceTimersByTimeAsync(4_999)
+    const next = page.visit()
+    await settle()
+    expect(page.renders).toHaveLength(3)
+    expect(result).toBeUndefined()
+
+    await vi.advanceTimersByTimeAsync(2)
+    await purging
+    expect(result).toEqual({ dropped: 1 })
+    vi.useRealTimers()
+    await page.finish(1)
+    expect(await slow).toBe('v0 MISS')
+    void next
+  })
+
+  it('looks the tags of all renders in progress up together', async () => {
+    const answers: ((tags: string[]) => void)[] = []
+    const page = site({ tagsForRequest: () => new Promise((resolve) => answers.push(resolve)) })
+    for (let i = 0; i < 5; i++) void page.visit(`http://x/${i}`)
+    await settle()
+    const purging = page.handler.revalidateTag('posts')
+    await settle()
+    expect(answers).toHaveLength(5)
+    for (const answer of answers) answer([])
+    expect(await purging).toEqual({ dropped: 0 })
+  })
+})
+
+describe('a store that fails', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  /** A purge arrives while `/p` is being written; `delete` fails the given number of times. */
+  async function purgeDuringWrite(failures: number) {
+    const { store, entries, landing } = remoteStore()
+    store.delete = async (key) => {
+      if (failures-- > 0) throw new Error('store is down')
+      entries.delete(key)
+    }
+    const page = site({ store })
+    const visitor = page.visit()
+    await settle()
+    await page.finish(0)
+    const purging = page.handler.revalidateNow('/p')
+    landing[0]?.()
+
+    return { entries, visitor, purging }
+  }
+
+  it('one failed delete of an overtaken write: the purge deletes the page itself', async () => {
+    const { entries, visitor, purging } = await purgeDuringWrite(1)
+    await purging
+    expect([...entries.keys()]).toEqual([])
+    expect(await visitor).toBe('v0 MISS')
+  })
+
+  it('a page it cannot delete rejects the purge, and the visitor still gets the page', async () => {
+    const { visitor, purging } = await purgeDuringWrite(2)
+    await expect(purging).rejects.toThrow('store is down')
+    expect(await visitor).toBe('v0 MISS')
+  })
+
+  it('a page it cannot save is served, to every visitor who waited for it, and the failure is logged', async () => {
+    const store = {
+      ...createMemoryStore(),
+      set: async () => {
+        throw new Error('store is down')
+      },
+    }
+    const page = site({ store })
+    const visitors = Promise.all([page.visit(), page.visit()])
+    await settle()
+    await page.finish(0)
+    expect(await visitors).toEqual(['v0 MISS', 'v0 MISS'])
+    expect(page.renders).toHaveLength(1)
+    expect(vi.mocked(console.error).mock.calls).toEqual([
+      ['[Pyreon ISR] The store failed while saving /p; the page is not cached:', expect.any(Error)],
+    ])
+    expect(_isrRendersInProgress(page.handler)).toBe(0)
+  })
+})
+
+describe('a custom store without `delete`', () => {
+  it('keeps the entry it has, and never gets the page of an overtaken render', async () => {
+    const { store, entries, landing } = remoteStore({ withDelete: false })
+    const page = site({ store })
+    const first = page.visit()
+    await settle()
+    await page.finish(0)
+    landing[0]?.()
+    await first
+    expect(await page.handler.revalidateNow('/p')).toEqual({ dropped: false })
     expect(await page.visit()).toBe('v0 HIT')
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('tagsForRequest threw'), expect.any(Error))
+
+    const other = page.visit('http://x/other')
+    await settle()
+    await page.handler.revalidateNow('/other')
+    await page.finish(1)
+    expect(await other).toBe('v0 MISS')
+    expect([...entries.keys()]).toEqual(['/p'])
   })
 })
 

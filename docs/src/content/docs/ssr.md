@@ -471,7 +471,13 @@ When you construct the ISR handler yourself with `createISRHandler(handler, conf
 | `revalidateAll()`       | `void`                        | Every entry (requires a store implementing `clear()`)                            |
 | `revalidateTag(tag)`    | `{ dropped: number }`         | Every entry carrying `tag` (requires a store implementing `setTags`/`keysByTag`) |
 
-A purge also covers the renders in progress. Once its promise resolves, the page of a render that started before the purge is not in the store, whether it was still rendering, streaming its body or being written, and a visitor who arrives after the purge gets a render of their own instead of waiting for that one. `revalidateTag` asks `tagsForRequest` about the requests being rendered, so a page counts before it was ever stored. This holds for the process you call: another instance that shares the store can still finish a render it started earlier, so notify every instance.
+A purge also covers the renders in progress. Once its promise resolves, the page of a render that started before the purge is not in the store, whether it was still rendering, streaming its body or being written, and the next visitor's request is a cold render that does not wait for the earlier one. `revalidateTag` asks `tagsForRequest` about the requests being rendered, so a page counts before it was ever stored; a lookup that fails, or does not answer within `revalidateTimeoutMs`, counts as tagged. The promise rejects when the store cannot delete a page: call the purge again then.
+
+It has three limits:
+
+- **A store write that takes longer than `revalidateTimeoutMs`.** The purge stops waiting for it. The page is taken out when the write lands, so it can be in the store for a moment after the purge resolved.
+- **A custom store without `delete`.** `revalidateNow` and `revalidateTag` cannot take a page out of it: a stored page stays until a revalidation replaces it or the store evicts it, and they report `dropped: false` and `0`. A render that was not being written yet is still not stored. `revalidateAll` needs only `clear`.
+- **Another process.** The purge covers the instance you call. Another one that shares the store can still finish a render it started earlier, so notify every instance.
 
 Tag-based invalidation is the webhook-ergonomic unit — "a post changed → drop every page that rendered posts" — without enumerating concrete paths. Record tags at cache-set time with `tagsForRequest`, then drop by tag:
 

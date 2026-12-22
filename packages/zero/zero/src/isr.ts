@@ -262,9 +262,12 @@ export interface ISRHandler {
    *
    * Covers a render of the key that is in progress too: once the promise
    * resolves, its page is not in the store, and a new request renders its own
-   * page instead of waiting for that one. This holds for the instance the
-   * method is called on; another instance that shares the store can still
-   * finish a render it started earlier.
+   * page instead of waiting for that one. Two limits: a store write that takes
+   * longer than `revalidateTimeoutMs` is removed when it lands, not before the
+   * promise resolves, and a store without `delete` keeps what it has. This
+   * holds for the instance the method is called on; another instance that
+   * shares the store can still finish a render it started earlier. Rejects when
+   * the store cannot delete the page.
    *
    * Idempotent. Safe to call against keys that don't exist (returns
    * `dropped: false` cleanly).
@@ -287,7 +290,7 @@ export interface ISRHandler {
    * unit: "the posts collection changed" → `revalidateTag('posts')`
    * drops every page that rendered posts, without enumerating paths. A page
    * whose render is in progress counts when `tagsForRequest` gives its request
-   * the tag.
+   * the tag, or fails, or does not answer within `revalidateTimeoutMs`.
    * Returns the number of entries dropped. Throws a clear error when the
    * configured store doesn't implement `keysByTag`/`setTags`.
    */
@@ -390,6 +393,8 @@ export function _createISRHandler(
     current: boolean
     /** The store write of this render's page, once it started. */
     write: Promise<void> | undefined
+    /** What a purge waits for: `write`, for at most `revalidateTimeoutMs` in all, however many purges wait. */
+    landed: Promise<void> | undefined
   }
   /** Renders in progress, in the order they started. */
   const renders = new Set<RenderTicket>()
@@ -397,38 +402,36 @@ export function _createISRHandler(
   const revalidating = new Map<string, RenderTicket>()
 
   const beginRender = (key: string, request: Request): RenderTicket => {
-    const ticket: RenderTicket = { key, request, current: true, write: undefined }
+    const ticket: RenderTicket = { key, request, current: true, write: undefined, landed: undefined }
     renders.add(ticket)
 
     return ticket
   }
 
   /**
-   * Make the renders in progress (of `key`, or all) obsolete, and stop new
+   * Make the renders in progress (of `keys`, or all) obsolete, and stop new
    * requests from waiting for them. Synchronous, so nothing can start between
-   * the two. Returns the store writes that already started.
+   * the two. Returns the renders that already started to write the store.
    */
-  const overtakeRenders = (key?: string): Promise<void>[] => {
-    const writes: Promise<void>[] = []
+  const overtakeRenders = (keys?: ReadonlySet<string>): RenderTicket[] => {
+    const writing: RenderTicket[] = []
     for (const ticket of renders) {
-      if (key !== undefined && ticket.key !== key) continue
+      if (keys !== undefined && !keys.has(ticket.key)) continue
       ticket.current = false
-      if (ticket.write) writes.push(ticket.write)
+      if (ticket.write) writing.push(ticket)
     }
-    if (key === undefined) {
-      inflight.clear()
-      revalidating.clear()
-    } else {
+    for (const key of keys ?? [...inflight.keys(), ...revalidating.keys()]) {
       inflight.delete(key)
       revalidating.delete(key)
     }
 
-    return writes
+    return writing
   }
 
   /**
    * Store a rendered page, unless its ticket is obsolete. `true` when the page
-   * is in the store: a purge can arrive during any of these steps.
+   * is in the store: a purge can arrive during any of these steps. Never
+   * rejects: a store that fails costs the cache entry, not the visitor's page.
    */
   async function savePage(ticket: RenderTicket, page: CacheEntry): Promise<boolean> {
     if (!ticket.current) return false
@@ -441,7 +444,14 @@ export function _createISRHandler(
       if (earlier.key === ticket.key && !earlier.write) earlier.current = false
     }
     ticket.write = writePage(ticket, page)
-    await ticket.write
+    try {
+      await ticket.write
+    } catch (err) {
+      // oxlint-disable-next-line no-console
+      console.error(`[Pyreon ISR] The store failed while saving ${ticket.key}; the page is not cached:`, err)
+
+      return false
+    }
 
     return ticket.current
   }
@@ -451,29 +461,63 @@ export function _createISRHandler(
       await store.set(ticket.key, page)
       await recordTags(ticket)
     } finally {
-      // Purged while the store was writing: take the page out again.
+      // Purged while the store was writing: take the page out again. The key
+      // may hold the page of a later render by now. Deleting that one costs a
+      // render and never brings older data back.
       if (!ticket.current) await store.delete?.(ticket.key)
     }
   }
 
-  /**
-   * Wait for store writes a purge overtook, at most `revalidateTimeoutMs`: one
-   * write a store never answers must not block every later purge.
-   */
-  async function writesSettled(writes: Promise<void>[]): Promise<void> {
-    if (writes.length === 0) return
+  /** The result of `work`, or `undefined` when it fails or takes longer than `revalidateTimeoutMs`. */
+  async function bounded<T>(work: Promise<T>): Promise<T | undefined> {
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      await Promise.race([
-        Promise.allSettled(writes),
-        new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, REVALIDATE_TIMEOUT_MS)
+      return await Promise.race([
+        work,
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => resolve(undefined), REVALIDATE_TIMEOUT_MS)
         }),
       ])
+    } catch {
+      return undefined
     } finally {
       clearTimeout(timer)
     }
   }
+
+  /**
+   * Wait until the store writes a purge overtook are over, all together. Each
+   * is waited for once: one write a store never answers holds back the purges
+   * that overtake it for at most `revalidateTimeoutMs`, not each of them.
+   */
+  const writesOver = (writing: RenderTicket[]): Promise<unknown> =>
+    Promise.all(writing.map((ticket) => (ticket.landed ??= bounded(ticket.write as Promise<void>))))
+
+  /** Purge `keys` and the renders of them in progress. Returns how many were in the store. */
+  async function purge(keys: ReadonlySet<string>): Promise<number> {
+    // Before touching the store: a render that is still running then finds its
+    // ticket obsolete whenever it finishes, and a request arriving from here on
+    // starts its own render.
+    const writing = overtakeRenders(keys)
+    let dropped = 0
+    for (const key of keys) {
+      // The store's `delete` does not say whether anything existed, so ask
+      // first. A store without `delete` drops nothing: the entry stays until a
+      // revalidation replaces it or the store evicts it.
+      if ((await store.get(key)) === undefined || !store.delete) continue
+      await store.delete(key)
+      dropped++
+    }
+    if (writing.length > 0) {
+      // Such a write may have landed after the delete. It takes its own page
+      // out, but only this delete can tell the caller that the store failed.
+      await writesOver(writing)
+      for (const key of new Set(writing.map((ticket) => ticket.key))) await store.delete?.(key)
+    }
+
+    return dropped
+  }
+
   // Bounded background-revalidation timeout. Without it, a handler that
   // hangs forever leaves its key permanently in `revalidating` (the
   // `finally` that clears it never runs), so EVERY later request for
@@ -711,17 +755,12 @@ export function _createISRHandler(
     }
   }
 
-  async function tagsOf(request: Request): Promise<string[]> {
-    const tags = await tagging(() => config.tagsForRequest?.(request))
-
-    return Array.isArray(tags) ? tags : []
-  }
-
   /** Record the stored page's tags (both the miss path and revalidations). */
   async function recordTags(ticket: RenderTicket): Promise<void> {
     if (!config.tagsForRequest || !store.setTags) return
-    const tags = await tagsOf(ticket.request)
-    if (tags.length > 0 && ticket.current) await tagging(() => store.setTags?.(ticket.key, tags))
+    const tags = await tagging(() => config.tagsForRequest?.(ticket.request))
+    if (!Array.isArray(tags) || tags.length === 0 || !ticket.current) return
+    await tagging(() => store.setTags?.(ticket.key, tags))
   }
 
   async function revalidate(url: URL, originalReq: Request) {
@@ -1133,50 +1172,29 @@ export function _createISRHandler(
     }
     // Taken before the first await: a render that starts later has the new data.
     const inProgress = [...renders]
-    const keys = new Set(await store.keysByTag(tag))
-    // The store learns a page's tags only once the page is stored.
-    for (const { key, request } of inProgress) {
-      if (!keys.has(key) && (await tagsOf(request)).includes(tag)) keys.add(key)
+    const stored = new Set(await store.keysByTag(tag))
+    let dropped = await purge(stored)
+    // The store learns a page's tags only once the page is stored. A request
+    // whose tags cannot be read, or not in time, counts as tagged: that costs a
+    // render, the opposite would keep an old page.
+    const hasTag = async (request: Request): Promise<boolean> => {
+      const tags = await config.tagsForRequest?.(request)
+
+      return Array.isArray(tags) && tags.includes(tag)
     }
-    let dropped = 0
-    for (const key of keys) {
-      const result = await isrHandler.revalidateNow(key)
-      if (result.dropped) dropped++
-    }
+    const tagged = new Set<string>()
+    await Promise.all(
+      inProgress.map(async ({ key, request }) => {
+        if (!stored.has(key) && ((await bounded(hasTag(request))) ?? true)) tagged.add(key)
+      }),
+    )
+    dropped += await purge(tagged)
 
     return { dropped }
   }
 
-  isrHandler.revalidateNow = async (key: string) => {
-    // Before touching the store: a render that is still running then finds its
-    // ticket obsolete whenever it finishes, and a request arriving from here on
-    // starts its own render.
-    const writes = overtakeRenders(key)
-    // Get-then-delete so we can return an accurate `dropped` flag. The
-    // store's `delete` doesn't return whether anything existed, so the
-    // precheck is the only way to distinguish "actually dropped" from
-    // "no-op against missing key". For the default in-memory store the
-    // get is O(1); external stores pay one extra round-trip (acceptable
-    // for an invalidation API that fires on CMS webhooks, not on the
-    // hot path).
-    //
-    // `dropped: true` is only returned when (a) the entry existed AND
-    // (b) the store actually supported delete. A store without
-    // `delete?` returns `dropped: false` even if the entry existed —
-    // the caller's intent (make this key MISS next time) wasn't
-    // honored, so the honest answer is "no". Such stores rely on TTL
-    // for eviction.
-    const existed = (await store.get(key)) !== undefined
-    let dropped = false
-    if (existed && store.delete) {
-      await store.delete(key)
-      dropped = true
-    }
-    // A write that was already on its way to the store removes its own page.
-    await writesSettled(writes)
-
-    return { dropped }
-  }
+  // `dropped: true` only when the entry existed AND the store could delete it.
+  isrHandler.revalidateNow = async (key: string) => ({ dropped: (await purge(new Set([key]))) > 0 })
 
   isrHandler.revalidateAll = async () => {
     if (!store.clear) {
@@ -1184,12 +1202,12 @@ export function _createISRHandler(
         '[Pyreon ISR] revalidateAll() called against a store that does not implement `clear()`. The default in-memory store supports this; external stores (Redis/KV/etc.) must opt in by implementing `ISRStore.clear()`.',
       )
     }
-    const writes = overtakeRenders()
+    const writing = overtakeRenders()
     await store.clear()
-    if (writes.length > 0) {
+    if (writing.length > 0) {
       // A write that was already on its way may have landed after the clear, in
       // a store without `delete` for good.
-      await writesSettled(writes)
+      await writesOver(writing)
       await store.clear()
     }
   }
