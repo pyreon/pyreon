@@ -16,6 +16,11 @@
  *   2. `Check Bundle Budgets`, `Check Import Budgets`, `Check Route Budgets`
  *      (the three `check-*-budgets` scripts, no flags, judged through that env).
  *
+ * Structure. Every decision is made by `planRun` (refuse or run, which steps,
+ * their commands, env and spawn options) and carried out by `execute`; both are
+ * exported and tested. `main` only gathers git facts, creates the scratch
+ * directory, and passes the real runner in.
+ *
  * Every step always runs. A change can alter a verdict without moving a single
  * byte (a lowered ceiling, a new import scenario, a change to the measuring
  * code), so "nothing to judge" cannot be decided from the changed paths. The
@@ -34,9 +39,10 @@
  * - The head's `lib/` is brought up to date first (`scripts/bootstrap.ts`,
  *   incremental): CI measures freshly built `lib/` trees, and a stale one
  *   measures low.
- * - It refuses to run with uncommitted changes: the base is diffed against
- *   HEAD, while `lib/` would be built from the working tree, so the result
- *   would describe neither.
+ * - It refuses to run with uncommitted changes in the repository's tracked
+ *   directories: it judges HEAD, and those changes would not be measured.
+ *   Untracked paths in a top-level directory that git does not track at all
+ *   cannot be read by any gate and are only listed.
  *
  * Run after committing, before pushing:
  *
@@ -45,9 +51,11 @@
  * `--scratch` is the parent of the scratch directory (default: the OS temp
  * directory). The base worktree there is about 2 GB while it exists; it is
  * removed on every exit path (`remove-on-exit.ts`). Each step runs in its own
- * process group, and SIGINT, SIGTERM or SIGHUP is passed to that whole group,
- * so Ctrl-C (or a signal sent to this process alone) stops the run at once
- * and exits with 128 + the signal number.
+ * process group. On SIGINT, SIGTERM or SIGHUP the group is stopped first (the
+ * signal, repeated, then SIGKILL after 2.5 s), then the base worktree and the
+ * scratch directory are removed, then the process exits with 128 + the signal
+ * number: well inside the 5 s a supervisor such as the heavy wrapper allows
+ * between TERM and KILL.
  */
 
 import { spawn, spawnSync } from 'node:child_process'
@@ -68,21 +76,38 @@ export const CHECKS = [
   { step: 'Check Route Budgets', script: 'check-route-budgets.ts' },
 ] as const
 
-export type Step = 'bootstrap' | 'Prepare size base' | (typeof CHECKS)[number]['step']
-
-/**
- * The steps to run for a change, and a note on what `size-base.ts` will
- * rebuild. The steps never depend on the changed paths: see the header.
- */
-export function planFor(changed: readonly string[]): { steps: Step[]; note: string } {
-  const rebuild = changed.some(movesLibSizes) || changed.some(movesRouteSizes)
-  return {
-    steps: ['bootstrap', 'Prepare size base', ...CHECKS.map((c) => c.step)],
-    note: rebuild
-      ? 'a changed path can move a built size: the base is rebuilt'
-      : 'no changed path moves a built size: the base is not rebuilt, its ceilings are still read and every gate still judges',
-  }
+/** One command to run, fully described: `execute` and the runner add nothing. */
+export interface StepSpec {
+  /** Name printed on the step's result line. */
+  name: string
+  /** `setup` failing stops the run; a `gate` failing is counted and the next gate runs. */
+  kind: 'setup' | 'gate'
+  cmd: string
+  args: string[]
+  /** Variables set on top of the parent environment, and variables removed from it. */
+  env: { set: Record<string, string>; unset: string[] }
+  /** Each step is the leader of its own process group, so a signal reaches every process it starts. */
+  spawn: { detached: true }
 }
+
+export interface Inputs {
+  /** `git status --porcelain` output. */
+  porcelain: string
+  /** Top-level names that hold at least one tracked file (`git ls-tree --name-only HEAD`). */
+  trackedTopLevel: ReadonlySet<string>
+  /** Paths changed between the merge-base and HEAD. */
+  changed: readonly string[]
+  mergeBase: string
+  head: string
+  /** Commits on origin/main that HEAD does not have. */
+  behind: number
+  /** The scratch directory for the base file and the base worktree. */
+  scratch: string
+}
+
+export type Plan =
+  | { kind: 'refuse'; lines: string[] }
+  | { kind: 'run'; lines: string[]; steps: StepSpec[]; head: string }
 
 /** The package directories (`packages/<category>/<name>`) whose size-moving files changed. */
 export function changedPackages(paths: readonly string[]): string[] {
@@ -96,22 +121,103 @@ export function changedPackages(paths: readonly string[]): string[] {
   return [...dirs].sort()
 }
 
-/** The paths of `git status --porcelain` output (renames: the new path). */
-export function uncommittedPaths(porcelain: string): string[] {
-  return porcelain
-    .split('\n')
-    .filter((line) => line.length > 3)
-    .map((line) => line.slice(3).split(' -> ').pop() ?? '')
-    .filter(Boolean)
+/** Uncommitted paths split into those that block a run and those that cannot affect it. */
+export function classifyUncommitted(
+  porcelain: string,
+  trackedTopLevel: ReadonlySet<string>,
+): { modified: string[]; untracked: string[]; outside: string[] } {
+  const modified: string[] = []
+  const untracked: string[] = []
+  const outside: string[] = []
+  for (const line of porcelain.split('\n')) {
+    if (line.length <= 3) continue
+    const path = line.slice(3).split(' -> ').pop() ?? ''
+    if (!line.startsWith('??')) modified.push(path)
+    else if (trackedTopLevel.has(path.split('/')[0] ?? '')) untracked.push(path)
+    else outside.push(path)
+  }
+
+  return { modified, untracked, outside }
 }
 
-/** The refusal printed when the working tree is not clean, or undefined when it is. */
-export function uncommittedRefusal(paths: readonly string[]): string | undefined {
-  if (paths.length === 0) return undefined
-  const shown =
-    paths.slice(0, 10).join(', ') + (paths.length > 10 ? `, and ${paths.length - 10} more` : '')
+const list = (paths: readonly string[]): string =>
+  paths.slice(0, 10).join(', ') + (paths.length > 10 ? `, and ${paths.length - 10} more` : '')
 
-  return `✗ not judged: uncommitted changes (${shown}). This command judges HEAD, and those changes would not be measured. Commit or stash them, then run it again.`
+/**
+ * Every decision of a run: refuse (with the reason) or run, and then exactly
+ * which steps, in which order, with which command, env and spawn options.
+ */
+export function planRun(inputs: Inputs): Plan {
+  const { modified, untracked, outside } = classifyUncommitted(
+    inputs.porcelain,
+    inputs.trackedTopLevel,
+  )
+  const notes =
+    outside.length > 0
+      ? [`[check-budgets-pr] ignored, outside every tracked directory: ${list(outside)}`]
+      : []
+  if (modified.length > 0 || untracked.length > 0) {
+    const lines = [
+      '✗ not judged: this command judges HEAD, and uncommitted changes would not be measured.',
+    ]
+    if (modified.length > 0) lines.push(`  changed tracked files: ${list(modified)}. Commit them.`)
+    if (untracked.length > 0) {
+      lines.push(
+        `  untracked files: ${list(untracked)}. Commit them if they belong to the change; remove them if they are leftovers.`,
+      )
+    }
+
+    return { kind: 'refuse', lines: [...notes, ...lines] }
+  }
+
+  const rebuild = inputs.changed.some(movesLibSizes) || inputs.changed.some(movesRouteSizes)
+  const behind =
+    inputs.behind === 0
+      ? 'up to date with origin/main'
+      : `${inputs.behind} commit(s) behind origin/main`
+  const lines = [
+    ...notes,
+    `[check-budgets-pr] HEAD ${inputs.head.slice(0, 9)} against base ${inputs.mergeBase.slice(0, 9)} (merge-base with origin/main; CI uses main's tip; ${behind}), ${inputs.changed.length} changed path(s)`,
+    rebuild
+      ? '[check-budgets-pr] a changed path can move a built size: the base is rebuilt'
+      : '[check-budgets-pr] no changed path moves a built size: the base is not rebuilt, its ceilings are still read and every gate still judges',
+  ]
+  const packages = changedPackages(inputs.changed)
+  if (packages.length > 0) lines.push(`[check-budgets-pr] changed packages: ${packages.join(', ')}`)
+
+  const baseFile = join(inputs.scratch, 'size-base.json')
+  const baseTree = join(inputs.scratch, 'size-base-tree')
+  const step = (
+    name: string,
+    kind: StepSpec['kind'],
+    args: string[],
+    env: StepSpec['env'],
+  ): StepSpec => ({
+    name,
+    kind,
+    cmd: 'bun',
+    args,
+    env,
+    spawn: { detached: true },
+  })
+  const none = { set: {}, unset: [] }
+  // CI's PR-mode env; no Verify Modes step recorded route sizes here, so the
+  // route check must build its cells itself.
+  const prMode = {
+    set: { PYREON_SIZE_MODE: 'pr', PYREON_SIZE_BASE: baseFile },
+    unset: ['PYREON_SIZE_ROUTES_OUT'],
+  }
+
+  return {
+    kind: 'run',
+    head: inputs.head.slice(0, 9),
+    lines,
+    steps: [
+      step("bootstrap (head's lib/)", 'setup', [join(REPO_ROOT, 'scripts', 'bootstrap.ts')], none),
+      step('Prepare size base', 'setup', sizeBaseArgs(inputs.mergeBase, baseFile, baseTree), none),
+      ...CHECKS.map((c) => step(c.step, 'gate', [join(REPO_ROOT, 'scripts', c.script)], prMode)),
+    ],
+  }
 }
 
 /** The arguments of CI's `Prepare size base` step. */
@@ -124,22 +230,14 @@ export function sizeBaseArgs(ref: string, out: string, dir: string): string[] {
   ]
 }
 
-/**
- * The environment of the three check steps: CI's `PYREON_SIZE_MODE=pr` and
- * `PYREON_SIZE_BASE`, without `PYREON_SIZE_ROUTES_OUT` (no `Verify Modes` step
- * ran here, so the route check builds its cells itself).
- */
-export function checkEnv(
-  env: Readonly<Record<string, string | undefined>>,
-  baseFile: string,
+/** The environment a step runs with. */
+export function stepEnv(
+  parent: Readonly<Record<string, string | undefined>>,
+  step: Pick<StepSpec, 'env'>,
 ): Record<string, string | undefined> {
-  const out: Record<string, string | undefined> = {
-    ...env,
-    PYREON_SIZE_MODE: 'pr',
-    PYREON_SIZE_BASE: baseFile,
-  }
-  delete out.PYREON_SIZE_ROUTES_OUT
-  return out
+  const env: Record<string, string | undefined> = { ...parent, ...step.env.set }
+  for (const name of step.env.unset) delete env[name]
+  return env
 }
 
 const GROWTH_RE =
@@ -184,6 +282,63 @@ export function failureSummary(output: string): string[] {
   return lines
 }
 
+export interface Result {
+  status: number
+  output: string
+  seconds: number
+}
+
+export interface Deps {
+  run: (step: StepSpec) => Promise<Result>
+  out: (line: string) => void
+  err: (line: string) => void
+  verbose: boolean
+}
+
+const tail = (output: string, n: number): string =>
+  output.trimEnd().split('\n').slice(-n).join('\n')
+
+/** Carries out a plan; returns the exit code. Decides nothing the plan did not say. */
+export async function execute(plan: Plan, deps: Deps): Promise<number> {
+  if (plan.kind === 'refuse') {
+    for (const line of plan.lines) deps.err(line)
+    return 1
+  }
+  for (const line of plan.lines) deps.out(line)
+  const started = Date.now()
+  let failed = 0
+  for (const step of plan.steps) {
+    const r = await deps.run(step)
+    if (deps.verbose) deps.out(r.output.trimEnd())
+    const time = `${r.seconds.toFixed(1)}s`
+    if (r.status === 0) {
+      deps.out(`✓ ${step.name}${step.kind === 'gate' ? ' (pr mode)' : ''}, ${time}`)
+      continue
+    }
+    if (step.kind === 'setup') {
+      deps.err(`✗ ${step.name} failed (exit ${r.status}), ${time}\n${tail(r.output, 40)}`)
+      return 1
+    }
+    failed += 1
+    deps.err(`✗ ${step.name} (pr mode) failed (exit ${r.status}), ${time}`)
+    const summary = failureSummary(r.output)
+    if (summary.length > 0) for (const line of summary) deps.err(`    ${line}`)
+    else deps.err(tail(r.output, 30))
+  }
+  const gates = plan.steps.filter((s) => s.kind === 'gate').length
+  const total = `${((Date.now() - started) / 1000).toFixed(1)}s`
+  if (failed > 0) {
+    deps.err(
+      `✗ HEAD ${plan.head}: ${failed} of ${gates} size gates fail in pr mode (${total}). Shrink the entry, or accept the size with the scoped --update=<id> of that gate and say in the PR what the bytes bought.`,
+    )
+
+    return 1
+  }
+  deps.out(`✓ HEAD ${plan.head}: all ${gates} size gates pass in pr mode (${total})`)
+
+  return 0
+}
+
 export interface Options {
   scratch: string
   verbose: boolean
@@ -206,19 +361,15 @@ export function parseArgs(args: readonly string[]): Options {
 }
 
 // ── Signals ────────────────────────────────────────────────────────────────
-//
-// A step that blocks in `spawnSync` runs its own signal handlers only when its
-// child returns, and each step is a chain of such calls (size-base → bootstrap
-// → a build). A signal sent to this process alone therefore used to wait for
-// the whole chain. Each step now runs in its own process group; on a signal the
-// whole group gets it (repeatedly, see `stopGroup`), this process waits until
-// every member has exited (so nothing still writes into the scratch tree), then
-// exits, and the `exit` handler of `remove-on-exit.ts` removes the scratch.
 
 const SIGNALS = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 } as const
 type Signal = keyof typeof SIGNALS
 
+/** How long the step group gets to stop on its own before SIGKILL. */
+export const STOP_DEADLINE_MS = 2500
+
 let activeGroup: number | undefined
+let removeScratch: (() => void) | undefined
 
 const sleep = (ms: number): void => {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
@@ -234,16 +385,15 @@ function groupAlive(pgid: number): boolean {
 }
 
 /**
- * Stops process group `pgid` and waits until no member is left.
+ * Stops process group `pgid` and returns once no member is left.
  *
  * One signal is not enough. A step whose code is synchronous (size-base is a
  * chain of `spawnSync` calls) runs its handlers only between turns of its event
  * loop, so when the signal kills the child it is waiting on, it simply starts
  * the next command, which never saw the signal. The signal is therefore sent
- * again every 200 ms: each new command dies at once, the failed command throws,
- * and the step unwinds through its own `finally` cleanup. Whatever is still
- * alive after 5 s gets SIGKILL; the base worktree and the scratch directory are
- * then removed by this process.
+ * again every 100 ms. Whatever is alive after `STOP_DEADLINE_MS` gets SIGKILL,
+ * and this waits (polling, no fixed sleep) until the group is gone, so the
+ * caller never removes the worktree while a step still writes into it.
  */
 function stopGroup(pgid: number, signal: Signal): void {
   const send = (sig: Signal | 'SIGKILL'): boolean => {
@@ -254,14 +404,14 @@ function stopGroup(pgid: number, signal: Signal): void {
       return false
     }
   }
-  const deadline = Date.now() + 5000
+  const deadline = Date.now() + STOP_DEADLINE_MS
   while (send(signal) && groupAlive(pgid)) {
     if (Date.now() > deadline) {
       send('SIGKILL')
-      sleep(300)
+      while (groupAlive(pgid)) sleep(20)
       return
     }
-    sleep(200)
+    sleep(100)
   }
 }
 
@@ -269,33 +419,25 @@ function installSignalHandlers(): void {
   for (const signal of Object.keys(SIGNALS) as Signal[]) {
     process.on(signal, () => {
       if (activeGroup !== undefined) stopGroup(activeGroup, signal)
-      console.error(`✗ stopped by ${signal}; scratch directory removed`)
-      // `process.exit` fires the `exit` event, where `remove-on-exit.ts` removes
-      // the scratch directory and unregisters the base worktree.
+      // The group is gone: nothing writes into the scratch tree any more.
+      removeScratch?.()
+      console.error(
+        `✗ stopped by ${signal}${removeScratch ? '; base worktree and scratch directory removed' : ''}`,
+      )
       process.exit(128 + SIGNALS[signal])
     })
   }
 }
 
-interface Result {
-  status: number
-  output: string
-  seconds: number
-}
-
-/** Runs one step in its own process group, capturing stdout and stderr in order. */
-function runStep(
-  cmd: string,
-  args: readonly string[],
-  env?: Record<string, string | undefined>,
-): Promise<Result> {
+/** The real runner: one step, as its spec says, capturing stdout and stderr in order. */
+export function runStep(step: StepSpec): Promise<Result> {
   const started = Date.now()
   return new Promise((done) => {
-    const child = spawn(cmd, args, {
+    const child = spawn(step.cmd, step.args, {
+      ...step.spawn,
       cwd: REPO_ROOT,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: (env ?? process.env) as NodeJS.ProcessEnv,
-      detached: true,
+      env: stepEnv(process.env, step) as NodeJS.ProcessEnv,
     })
     activeGroup = child.pid
     let output = ''
@@ -323,92 +465,42 @@ function git(args: readonly string[]): string {
       `[Pyreon] check-budgets-pr: git ${args.join(' ')} failed.\n${r.stdout}${r.stderr}`,
     )
   }
-
-  return r.stdout.trim()
+  // trimEnd only: the first line of `status --porcelain` may start with a space.
+  return r.stdout.trimEnd()
 }
-
-const tail = (output: string, n: number): string =>
-  output.trimEnd().split('\n').slice(-n).join('\n')
 
 async function main(): Promise<void> {
   installSignalHandlers()
   const options = parseArgs(process.argv.slice(2))
-  const started = Date.now()
-
-  const refusal = uncommittedRefusal(uncommittedPaths(git(['status', '--porcelain'])))
-  if (refusal !== undefined) {
-    console.error(refusal)
-    process.exit(1)
-  }
-
-  const base = git(['merge-base', 'HEAD', 'origin/main'])
-  const head = git(['rev-parse', '--short=9', 'HEAD'])
-  const changed = git(['diff', '--name-only', base, 'HEAD']).split('\n').filter(Boolean)
-  const plan = planFor(changed)
-  console.log(
-    `[check-budgets-pr] HEAD ${head} against base ${base.slice(0, 9)} (merge-base with origin/main; CI uses main's tip), ${changed.length} changed path(s); ${plan.note}`,
-  )
-  const packages = changedPackages(changed)
-  if (packages.length > 0) {
-    console.log(`[check-budgets-pr] changed packages: ${packages.join(', ')}`)
-  }
-
-  const boot = await runStep('bun', [join(REPO_ROOT, 'scripts', 'bootstrap.ts')])
-  if (boot.status !== 0) {
-    console.error(
-      `✗ bootstrap (rebuild the head's lib/) failed, ${boot.seconds.toFixed(1)}s\n${tail(boot.output, 40)}`,
-    )
-    process.exit(1)
-  }
-  console.log(`✓ head lib/ up to date (bootstrap), ${boot.seconds.toFixed(1)}s`)
-
   mkdirSync(options.scratch, { recursive: true })
   const scratch = mkdtempSync(join(options.scratch, 'pyreon-budgets-pr-'))
-  const baseFile = join(scratch, 'size-base.json')
-  const baseTree = join(scratch, 'size-base-tree')
   // size-base.ts registers the worktree for removal itself; registering it here
-  // too covers that child being killed before its own handlers ran.
-  const removeTree = removeOnExit(baseTree, { gitWorktree: REPO_ROOT })
-  const removeScratch = removeOnExit(scratch)
-  let failed = 0
-  try {
-    const prep = await runStep('bun', sizeBaseArgs(base, baseFile, baseTree))
-    if (options.verbose) console.log(prep.output.trimEnd())
-    if (prep.status !== 0) {
-      console.error(
-        `✗ Prepare size base failed, ${prep.seconds.toFixed(1)}s\n${tail(prep.output, 40)}`,
-      )
-      process.exit(1)
-    }
-    console.log(`✓ Prepare size base, ${prep.seconds.toFixed(1)}s`)
-
-    const env = checkEnv(process.env, baseFile)
-    for (const check of CHECKS) {
-      const r = await runStep('bun', [join(REPO_ROOT, 'scripts', check.script)], env)
-      if (options.verbose) console.log(r.output.trimEnd())
-      if (r.status === 0) {
-        console.log(`✓ ${check.step} (pr mode), ${r.seconds.toFixed(1)}s`)
-        continue
-      }
-      failed += 1
-      console.error(`✗ ${check.step} (pr mode) failed (exit ${r.status}), ${r.seconds.toFixed(1)}s`)
-      const summary = failureSummary(r.output)
-      if (summary.length > 0) for (const line of summary) console.error(`    ${line}`)
-      else console.error(tail(r.output, 30))
-    }
-  } finally {
+  // too covers that step being killed before its own handlers ran.
+  const removeTree = removeOnExit(join(scratch, 'size-base-tree'), { gitWorktree: REPO_ROOT })
+  const removeDir = removeOnExit(scratch)
+  removeScratch = () => {
     removeTree()
-    removeScratch()
+    removeDir()
   }
 
-  const total = `${((Date.now() - started) / 1000).toFixed(1)}s`
-  if (failed > 0) {
-    console.error(
-      `✗ HEAD ${head}: ${failed} of ${CHECKS.length} size gates fail in pr mode (${total}). Shrink the entry, or accept the size with the scoped --update=<id> of that gate and say in the PR what the bytes bought.`,
-    )
-    process.exit(1)
-  }
-  console.log(`✓ HEAD ${head}: all ${CHECKS.length} size gates pass in pr mode (${total})`)
+  const mergeBase = git(['merge-base', 'HEAD', 'origin/main'])
+  const plan = planRun({
+    porcelain: git(['status', '--porcelain']),
+    trackedTopLevel: new Set(git(['ls-tree', '--name-only', 'HEAD']).split('\n')),
+    changed: git(['diff', '--name-only', mergeBase, 'HEAD']).split('\n').filter(Boolean),
+    mergeBase,
+    head: git(['rev-parse', 'HEAD']),
+    behind: Number(git(['rev-list', '--count', 'HEAD..origin/main'])),
+    scratch,
+  })
+  const code = await execute(plan, {
+    run: runStep,
+    out: (line) => console.log(line),
+    err: (line) => console.error(line),
+    verbose: options.verbose,
+  })
+  removeScratch()
+  process.exit(code)
 }
 
 if (isModuleEntry(import.meta)) await main()
