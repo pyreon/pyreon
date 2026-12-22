@@ -232,9 +232,9 @@ describe('Plain Mode props — the output computes what the source does', () => 
     })
   }
   // A read inside a function that is the default value, or in an object or
-  // array literal that is (also through \`?:\`, \`||\`, a sequence, \`as\`), or
-  // a method or instance field of a class stored so, runs later, when the
-  // binding is initialized: no TDZ error in JS, so it stays live.
+  // array literal that is (also through \`?:\`, \`||\`, a sequence, \`as\`),
+  // runs later, when the binding is initialized: no TDZ error in JS, so it
+  // stays live.
   const DEFERRED: Array<[string, string, string]> = [
     ['a closure reads a later parameter', `function C({ a = () => b }, b) { return a() }\n__o.v = C({}, 'B')`, '(props.a ?? (() => b))'],
     ['a closure reads a later key', `function C({ a = () => c, c }) { return a() }\n__o.v = C({ c: 'C' })`, '(props.a ?? (() => props.c))'],
@@ -252,8 +252,6 @@ describe('Plain Mode props — the output computes what the source does', () => 
     ['a closure in a logical expression', `const c = 0\nfunction C({ a = c || (() => b) }, b) { return a() }\n__o.v = C({}, 'B')`, '(props.a ?? (c || (() => b)))'],
     ['a closure at the end of a sequence', `function C({ a = (0, () => b) }, b) { return a() }\n__o.v = C({}, 'B')`, '(props.a ?? ((0, () => b)))'],
     ['a closure through as', `function C({ a = (() => b) as () => string }, b) { return a() }\n__o.v = C({}, 'B')`, '(props.a ?? ((() => b) as () => string))'],
-    ['a class method', `function C({ a = class { m() { return b } } }, b) { return new a().m() }\n__o.v = C({}, 'B')`, '(props.a ?? (class { m() { return b } }))'],
-    ['a class instance field', `function C({ a = class { v = b } }, b) { return new a().v }\n__o.v = C({}, 'B')`, '(props.a ?? (class { v = b }))'],
     ['another default\'s closure, stored', `function C({ f = () => b, a = f }, b) { return a() }\n__o.v = C({}, 'B')`, '(props.a ?? ((props.f ?? (() => b))))'],
     ['another default\'s closure reading an earlier key, called', `function C({ c, f = () => c, a = f() }) { return a }\n__o.v = C({ c: 'C' })`, '(props.a ?? ((props.f ?? (() => props.c))()))'],
     ['another default\'s closure reading a key initialized by then, called', `function C({ f = () => c, c, a = f() }) { return a }\n__o.v = C({ c: 'C' })`, '(props.a ?? ((props.f ?? (() => props.c))()))'],
@@ -272,14 +270,16 @@ describe('Plain Mode props — the output computes what the source does', () => 
   }
 
   // A function anywhere but a stored value may also run later (passed to a
-  // call that stores it, a JSX attribute, a method of a class with a static
-  // initializer): it is kept all the same (read once, with the warning), and
-  // the output computes what JS does.
+  // call that stores it, a JSX attribute, a method or field of a class): it is
+  // kept all the same (read once, with the warning), and the output computes
+  // what JS does.
   const KEPT_NO_THROW: Array<[string, string]> = [
     ['a closure passed to an IIFE', `function C({ a = ((f) => f)(() => b) }, b) { return a() }\n__o.v = C({}, 'B')`],
     ['a closure passed to a call that stores it', `const computed = (f) => f\nfunction C({ a = computed(() => b) }, b) { return a() }\n__o.v = C({}, 'B')`],
     ['a closure in a JSX attribute', `function X(p) { return 'x' }\nfunction C({ a = <X r={() => b} /> }, b) { return a }\n__o.v = C({}, 'B')`],
-    ['a class method beside a static initializer', `function C({ a = class { static v = 1; m() { return b } } }, b) { return new a().m() }\n__o.v = C({}, 'B')`],
+    ['a class method', `function C({ a = class { m() { return b } } }, b) { return new a().m() }\n__o.v = C({}, 'B')`],
+    ['a class instance field', `function C({ a = class { v = b } }, b) { return new a().v }\n__o.v = C({}, 'B')`],
+    ['a class static method', `function C({ a = class { static m() { return b } } }, b) { return a.m() }\n__o.v = C({}, 'B')`],
     ['another default\'s closure, read by an operator', `function C({ f = () => b, a = typeof f }, b) { return a }\n__o.v = C({}, 'B')`],
   ]
   for (const [label, body] of KEPT_NO_THROW) {

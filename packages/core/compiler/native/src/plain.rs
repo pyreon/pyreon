@@ -474,12 +474,10 @@ impl<'a> P<'a> {
             if sink.tdz.contains(n.as_str()) {
                 return Some(n.clone());
             }
-            if let Some(Bind::Prop { owner, late, .. }) = self.scopes[sink.depth - 1].get(n.as_str()) {
-                if *owner == sink.owner {
-                    for m in late {
-                        if !seen.contains(m) {
-                            seen.push(m.clone());
-                        }
+            if let Some(Bind::Prop { late, .. }) = self.scopes[sink.depth - 1].get(n.as_str()) {
+                for m in late {
+                    if !seen.contains(m) {
+                        seen.push(m.clone());
                     }
                 }
             }
@@ -498,7 +496,7 @@ impl<'a> P<'a> {
         if index == Some(depth - 1) {
             let now = sink.lazy == self.lazy;
             let late: Vec<String> = match self.lookup(name) {
-                Some(Bind::Prop { owner, late, .. }) if *owner == sink.owner => late.clone(),
+                Some(Bind::Prop { late, .. }) => late.clone(),
                 _ => Vec::new(),
             };
             let tdz = if sink.tdz.contains(name) {
@@ -2068,23 +2066,6 @@ impl<'a> P<'a> {
     /// `extends` expression, and each element's decorators, computed key and
     /// value (methods, fields, `accessor` fields, abstract members, static blocks).
     fn walk_class(&mut self, cls: &Class<'a>) {
-        // Mirror of JS: stored as a value, its methods and instance fields run
-        // later, unless a decorator, static block or static field initializer
-        // may run them now.
-        let defers = self.as_value
-            && cls.decorators.is_empty()
-            && cls.body.body.iter().all(|el| match el {
-                ClassElement::StaticBlock(_) => false,
-                ClassElement::MethodDefinition(m) => {
-                    m.decorators.is_empty()
-                        && m.value.params.items.iter().all(|p| p.decorators.is_empty())
-                        && m.value.params.rest.as_ref().map_or(true, |r| r.decorators.is_empty())
-                }
-                ClassElement::PropertyDefinition(p) => p.decorators.is_empty() && !(p.r#static && p.value.is_some()),
-                ClassElement::AccessorProperty(p) => p.decorators.is_empty() && !(p.r#static && p.value.is_some()),
-                ClassElement::TSIndexSignature(_) => true,
-            });
-        let saved_value = std::mem::replace(&mut self.as_value, false);
         self.walk_decorators(&cls.decorators);
         // A named class expression binds its own name inside itself (not in its
         // decorators). Mirror of JS `walkClass`.
@@ -2106,9 +2087,7 @@ impl<'a> P<'a> {
                             self.walk_expr(key, true);
                         }
                     }
-                    self.as_value = defers;
                     self.walk_function_decl(&m.value, None);
-                    self.as_value = false;
                 }
                 ClassElement::PropertyDefinition(p) => {
                     self.walk_decorators(&p.decorators);
@@ -2118,10 +2097,7 @@ impl<'a> P<'a> {
                         }
                     }
                     if let Some(value) = &p.value {
-                        let later = u32::from(defers && !p.r#static);
-                        self.lazy += later;
                         self.walk_expr(value, true);
-                        self.lazy -= later;
                     }
                 }
                 ClassElement::AccessorProperty(p) => {
@@ -2132,10 +2108,7 @@ impl<'a> P<'a> {
                         }
                     }
                     if let Some(value) = &p.value {
-                        let later = u32::from(defers && !p.r#static);
-                        self.lazy += later;
                         self.walk_expr(value, true);
-                        self.lazy -= later;
                     }
                 }
                 ClassElement::TSIndexSignature(_) => {}
@@ -2144,7 +2117,6 @@ impl<'a> P<'a> {
         if own.is_some() {
             self.scopes.pop();
         }
-        self.as_value = saved_value;
     }
 
     fn walk_variable_declaration(&mut self, stmt: &VariableDeclaration<'a>) {
@@ -2384,7 +2356,6 @@ impl<'a> P<'a> {
                 | Expression::ArrayExpression(_)
                 | Expression::ArrowFunctionExpression(_)
                 | Expression::FunctionExpression(_)
-                | Expression::ClassExpression(_)
         );
         let saved = self.as_value;
         self.as_value &= keeps;
