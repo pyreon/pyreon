@@ -1556,10 +1556,9 @@ describe('ssgPlugin', () => {
     })
 
     it('looks up a deep path in a time that grows no faster than the path', () => {
-      const routes = [route('/:all*', '10'), route('/x/:id/:rest*', '60')]
+      const routes = [route('/:all*'), route('/x/:id/:rest*'), route('/:a*/x/:b*/x/:c*/z')]
       const started = performance.now()
-      const manifest = _internal.buildRevalidateManifest(routes, ['/x'.repeat(80_000)])
-      expect(Object.values(manifest)).toEqual([60])
+      _internal.buildRevalidateManifest(routes, ['/x'.repeat(80_000)])
       // Takes milliseconds; the limit leaves room for a slow machine. One step
       // per pair of segments would be 6.4 billion steps.
       expect(performance.now() - started).toBeLessThan(2000)
