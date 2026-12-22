@@ -314,12 +314,16 @@ import { createGuard } from '@pyreon/auth'
 // Reads and verifies the session cookie: see "Sessions" below.
 declare function currentUser(request: Request): Promise<string | null>
 
-/** A redirect to the login page, or null to continue. */
+/** The answer for a visitor who is not signed in, or null to continue. */
 export async function requireSignIn(request: Request): Promise<Response | null> {
-  const user = await currentUser(request)
   const { pathname, search } = new URL(request.url)
+  if (pathname === '/login' || pathname === '/auth/callback') return null // the sign-in itself
+  const user = await currentUser(request)
   const r = createGuard({ session: () => user, loginPath: '/login' })(pathname + search)
-  return r === true ? null : new Response(null, { status: 302, headers: { location: r.redirect } })
+  if (r === true) return null
+  // Only a page load can come back after the sign-in.
+  if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Sign in first', { status: 401 })
+  return new Response(null, { status: 302, headers: { location: r.redirect, 'cache-control': 'private, no-store' } })
 }
 ```
 
@@ -431,7 +435,7 @@ GitHub and Facebook are OAuth2, not OpenID Connect, so there is no verified iden
 
 ```ts
 // @check
-import { createAuth, createFlowBinding, readFlowBinding } from '@pyreon/auth'
+import { createAuth, createFlowBinding, readFlowBinding, safeReturnTo } from '@pyreon/auth'
 import type { FlowStore, PendingFlow } from '@pyreon/auth'
 
 // e.g. Redis: SET with EX on save, GETDEL on take.
@@ -439,43 +443,51 @@ declare const kv: {
   set(key: string, value: string, ttlSeconds: number): Promise<void>
   getdel(key: string): Promise<string | null>
 }
+// Sets the session cookie and redirects: see "Sessions" below.
+declare function startSession(sub: string, location: string): Promise<Response>
 
-const flows: FlowStore = {
-  save: (key, flow) => kv.set(`oidc:${key}`, JSON.stringify(flow), 600),
+/** One per request: `page.returnTo` is stored with the pending sign-in and comes back with it. */
+const flowStore = (page: { returnTo: string | null }): FlowStore => ({
+  save: (key, flow) => kv.set(`oidc:${key}`, JSON.stringify({ flow, returnTo: page.returnTo }), 600),
   take: async (key) => {
     const raw = await kv.getdel(`oidc:${key}`)
-    return raw ? (JSON.parse(raw) as PendingFlow) : null
+    if (!raw) return null
+    const saved = JSON.parse(raw) as { flow: PendingFlow; returnTo: string | null }
+    page.returnTo = saved.returnTo
+    return saved.flow
   },
-}
+})
 
 const config = {
   issuer: 'https://accounts.example.com',
   client: { clientId: 'bff', redirectUri: 'https://app.example.com/auth/callback' },
-  flows,
 }
 
-// GET /login
+// GET /login?returnTo=/settings
 export async function login(req: Request): Promise<Response> {
   const binding = createFlowBinding(req.headers.get('cookie'))
-  let location = '/'
-  await createAuth({ ...config, binding: binding.value, redirect: (url) => (location = url) }).signIn()
+  const flows = flowStore({ returnTo: new URL(req.url).searchParams.get('returnTo') })
+  let location = ''
+  await createAuth({ ...config, flows, binding: binding.value, redirect: (url) => (location = url) }).signIn()
+  if (!location) return new Response('Sign-in is not available right now', { status: 503 }) // the provider did not answer
   return new Response(null, { status: 302, headers: { location, 'set-cookie': binding.setCookie } })
 }
 
 // GET /auth/callback
 export async function callback(req: Request): Promise<Response> {
-  const auth = createAuth({ ...config, binding: readFlowBinding(req.headers.get('cookie')), redirect: () => {} })
+  const page: { returnTo: string | null } = { returnTo: null }
+  const auth = createAuth({ ...config, flows: flowStore(page), binding: readFlowBinding(req.headers.get('cookie')), redirect: () => {} })
   const { pathname, search } = new URL(req.url)
   await auth.handleCallback(pathname + search) // the path: see "Behind a proxy" below
-  if (auth.status() !== 'signedIn') return new Response('Sign-in failed', { status: 400 })
-  // …create your own session (signSession + sessionCookie) from auth.claims()
-  return new Response(null, { status: 303, headers: { location: '/' } })
+  const claims = auth.claims()
+  if (auth.status() !== 'signedIn' || !claims) return new Response('Sign-in failed', { status: 400 })
+  return startSession(claims.sub, safeReturnTo(page.returnTo))
 }
 ```
 
-**Rate limits.** `/login` and `/auth/callback` answer visitors who are not signed in, and each request can store a pending sign-in or call the provider. Limit both per client, at your proxy or with a [`createAttemptLimiter`](#limiting-attempts) keyed by IP.
+**Rate limits.** `/login` and `/auth/callback` answer visitors who are not signed in, and each request can store a pending sign-in or call the provider. Limit both per client address, at your proxy or with a [`createAttemptLimiter`](#limiting-attempts). Its default of 5 attempts in 15 minutes is meant for one account; a whole office can share one address, so give these routes a higher `max`, such as `createAttemptLimiter({ max: 100 })`. Take the address from the connection, or from a header that only your proxy can set: a header the client can send is a new address on every request.
 
-**One process or many.** `memoryFlowStore()` keeps a bounded number of pending sign-ins in the memory of one process: use it in tests, in development, or for a single small instance. With several instances, or behind a serverless platform, use a shared store with an expiry, as above.
+**One process or many.** `memoryFlowStore()` keeps at most 1000 pending sign-ins, in the memory of one process, and drops the oldest first. When more than that start while a visitor is still at the provider, that visitor's callback fails with `unknown_flow` and the sign-in has to be started again. Use it in tests, in development, or for a single small instance. With several instances, or behind a serverless platform, use a shared store with an expiry, as above.
 
 **Behind a proxy.** A server behind a TLS-terminating proxy sees its internal URL (`http://127.0.0.1:3000/auth/callback?…`), not the public one the provider redirected to, and the callback check refuses it (`redirect_mismatch`). Pass `handleCallback` the request's **path and query** (Node's `req.url` is exactly that): it is resolved against the origin of your configured `redirectUri`. `X-Forwarded-*` headers are never read. The low-level `parseCallback` takes only an absolute URL (`invalid_callback` otherwise): build it from your configured public origin.
 
@@ -504,29 +516,37 @@ After a server-side sign-in, give the browser a **signed session cookie** instea
 // @check
 import { sessionCookie, signSession, verifySession } from '@pyreon/auth'
 
-// Checked when the server starts: without the current secret it must not run on the previous one.
-const secret = process.env.SESSION_SECRET
-if (!secret) throw new Error('SESSION_SECRET is not set')
-const previous = process.env.SESSION_SECRET_PREVIOUS
+const maxAge = 8 * 60 * 60
+const revoked = new Set<string>() // logout everywhere, a stolen device
 
-const opts = {
-  // First secret signs; all of them verify — prepend a new one to rotate.
-  secrets: previous ? [secret, previous] : [secret],
-  maxAge: 8 * 60 * 60,
-  isRevoked: (jti: string) => revoked.has(jti), // logout everywhere, a stolen device
+/** Read on first use, not on import: a build or prerender that imports this module needs no secret. */
+function secrets(): string[] {
+  const current = process.env.SESSION_SECRET
+  if (!current) throw new Error('SESSION_SECRET is not set') // never run on the previous one alone
+  const previous = process.env.SESSION_SECRET_PREVIOUS
+  return previous ? [current, previous] : [current] // the first signs, all of them verify
 }
-const revoked = new Set<string>()
 
-export async function startSession(sub: string): Promise<Response> {
-  const value = await signSession({ sub }, opts)
-  return new Response(null, { status: 303, headers: { location: '/', 'set-cookie': sessionCookie('session', value, opts.maxAge) } })
+/** `location`: a path of your own, such as the result of `safeReturnTo`. */
+export async function startSession(sub: string, location = '/'): Promise<Response> {
+  const value = await signSession({ sub }, { secrets: secrets(), maxAge })
+  return new Response(null, { status: 303, headers: { location, 'set-cookie': sessionCookie('session', value, maxAge) } })
+}
+
+/** The first cookie with exactly this name; only spaces and tabs around it are ignored. */
+function readCookie(request: Request, name: string): string | null {
+  for (const part of (request.headers.get('cookie') ?? '').split(';')) {
+    const cookie = /^[ \t]*([^ \t=]+)[ \t]*=[ \t]*(.*)/.exec(part)
+    if (cookie?.[1] === name) return cookie[2] ?? null
+  }
+  return null
 }
 
 export async function currentUser(request: Request): Promise<string | null> {
-  const cookie = request.headers.get('cookie') ?? ''
-  // Match the exact name: only `; ` separates two cookies.
-  const value = /(?:^|; ?)__Host-session=([^;]+)/.exec(cookie)?.[1]
-  return value ? ((await verifySession(value, opts))?.sub ?? null) : null
+  const value = readCookie(request, '__Host-session')
+  if (!value) return null
+  const session = await verifySession(value, { secrets: secrets(), isRevoked: (jti) => revoked.has(jti) })
+  return session?.sub ?? null
 }
 ```
 
@@ -568,6 +588,8 @@ export async function checkSecondFactor(user: User, code: string): Promise<'ok' 
 A secret must be at least 128 bits. Enrolments from before that rule (80-bit secrets) verify with `verifyTotpWithMigration`, which also hands back `reEnrol` — a fresh 160-bit secret — for them. Show it as a new setup key, and replace the stored secret only once a code from it verifies; until then the old one keeps working:
 
 ```ts
+// In checkSecondFactor, in place of the verifyTotp line and the line below it.
+// The limiter before them, and limiter.reset and return 'ok' after them, stay.
 const r = await verifyTotpWithMigration(user.totpSecret, code, { lastUsedStep: user.lastTotpStep })
 if (!r.ok || !(await claimTotpStep(user.id, r.step))) return 'wrong'
 if (r.reEnrol) await offerReEnrolment(user, r.reEnrol) // swap after verifyTotp(r.reEnrol, newCode) succeeds
@@ -604,65 +626,118 @@ const credential = (await navigator.credentials.create({
 // POST credential.rawId, response.clientDataJSON and response.attestationObject (base64url) to the server.
 ```
 
-On the server, issue a fresh challenge per ceremony with `passkeyChallenge()` and store it with a short expiry under the browser's own session (a cookie), never under something the request body names. When the response arrives, **take** the challenge — read and delete in one step — so each one is used once:
+On the server, both ceremonies start with a fresh challenge from `passkeyChallenge()`, stored with a short expiry together with the user it is for. A signed-out visitor has no session to store it under, so `createFlowBinding` gives the browser a cookie of its own. When the response arrives, **take** the challenge — read and delete in one step — so each one is used once:
 
 ```ts
 // @check
-import { passkeyChallenge, verifyAssertion, verifyRegistration } from '@pyreon/auth'
-import type { AssertionInput, Jwk, RegistrationInput } from '@pyreon/auth'
-
-interface Passkey { userId: string; credentialId: string; publicKey: Jwk; signCount: number }
+import { createAttemptLimiter, createFlowBinding, passkeyChallenge, readFlowBinding } from '@pyreon/auth'
 
 // e.g. Redis: SET with EX on save, GETDEL on take.
-declare const challenges: {
-  save(sessionId: string, challenge: string, ttlSeconds: number): Promise<void>
-  take(sessionId: string): Promise<string | null>
+declare const kv: {
+  set(key: string, value: string, ttlSeconds: number): Promise<void>
+  getdel(key: string): Promise<string | null>
 }
-declare const passkeys: {
-  /** INSERT with a unique index on the credential id; false when the id exists already. */
-  insert(passkey: Passkey): Promise<boolean>
-  find(credentialId: string): Promise<Passkey | null>
-  updateSignCount(credentialId: string, signCount: number): Promise<void>
-}
+// From the connection, or from a header only your proxy can set.
+declare function clientAddress(request: Request): string
 
-const site = { origin: 'https://example.com', rpId: 'example.com' }
+export const site = { origin: 'https://example.com', rpId: 'example.com' }
+const cookie = { name: 'passkey' }
+// Every attempt needs a new challenge, so this limit covers both ceremonies.
+const limiter = createAttemptLimiter({ max: 100 })
 
-// Before either ceremony: send this to the browser.
-export async function startCeremony(sessionId: string): Promise<string> {
+/** POST. `userId`: the signed-in user who adds a passkey, or null for a sign-in. */
+export async function startCeremony(request: Request, userId: string | null): Promise<Response> {
+  if (!limiter.attempt(clientAddress(request)).allowed) return new Response('Try again later', { status: 429 })
+  const browser = createFlowBinding(request.headers.get('cookie'), cookie)
   const challenge = passkeyChallenge()
-  await challenges.save(sessionId, challenge, 300)
-  return challenge
+  await kv.set(`passkey:${browser.value}`, JSON.stringify({ challenge, userId }), 300)
+  return Response.json({ challenge }, { headers: { 'set-cookie': browser.setCookie, 'cache-control': 'no-store' } })
 }
 
-async function takeChallenge(sessionId: string): Promise<string> {
-  const challenge = await challenges.take(sessionId)
-  if (!challenge) throw new Error('passkey challenge missing or expired — start again')
-  return challenge
+/** The challenge this browser started for this user (null: for a sign-in), once. */
+export async function takeChallenge(request: Request, userId: string | null): Promise<string | null> {
+  const browser = readFlowBinding(request.headers.get('cookie'), cookie)
+  const raw = browser ? await kv.getdel(`passkey:${browser}`) : null
+  if (!raw) return null
+  const started = JSON.parse(raw) as { challenge: string; userId: string | null }
+  return started.userId === userId ? started.challenge : null
 }
 
-// Registration, for a signed-in user: store the credential.
-export async function register(sessionId: string, userId: string, input: RegistrationInput): Promise<void> {
-  const reg = await verifyRegistration(input, { ...site, challenge: await takeChallenge(sessionId) })
-  if (reg.ok === false) throw new Error(`passkey registration rejected: ${reg.reason}`)
-  const { credentialId, publicKey, signCount } = reg
-  // A credential id belongs to one account: refuse a known one, never overwrite it.
-  if (!(await passkeys.insert({ userId, credentialId, publicKey, signCount }))) throw new Error('this passkey is already registered')
-}
-
-// Sign-in: pass back the stored key and signCount, then store the new signCount.
-export async function signIn(sessionId: string, credentialId: string, input: AssertionInput): Promise<string> {
-  const challenge = await takeChallenge(sessionId)
-  const passkey = await passkeys.find(credentialId)
-  if (!passkey) throw new Error('unknown passkey')
-  const { publicKey, signCount } = passkey
-  const assertion = await verifyAssertion(input, { ...site, challenge, publicKey, signCount })
-  if (assertion.ok === false) throw new Error(`passkey sign-in rejected: ${assertion.reason}`)
-  await passkeys.updateSignCount(credentialId, assertion.signCount)
-  return passkey.userId
+/** The reason goes to the log; the browser gets the same answer every time. */
+export function refused(reason: string): Response {
+  console.warn(`passkey refused: ${reason}`)
+  return new Response('That did not work. Please try again.', { status: 400 })
 }
 ```
 
-User verification (biometric or PIN) is required by default (`requireUserVerification: true`). A `signCount` that fails to increase is rejected, because it signals a cloned authenticator. Ceremonies from a cross-origin iframe are refused unless you opt in with `allowCrossOrigin`. Throttle `verifyAssertion` with an attempt limiter like any other check.
+Registration, for a signed-in user, stores the credential:
+
+```ts
+// @check
+import { verifyRegistration } from '@pyreon/auth'
+import type { Jwk, RegistrationInput } from '@pyreon/auth'
+
+// From the block above.
+declare const site: { origin: string; rpId: string }
+declare function takeChallenge(request: Request, userId: string | null): Promise<string | null>
+declare function refused(reason: string): Response
+
+interface Passkey { userId: string; credentialId: string; publicKey: Jwk; signCount: number }
+/** INSERT with a unique index on the credential id; false when the id exists already. */
+declare function insertPasskey(passkey: Passkey): Promise<boolean>
+
+/** `userId` comes from the session, never from the request body. */
+export async function register(request: Request, userId: string, input: RegistrationInput): Promise<Response> {
+  const challenge = await takeChallenge(request, userId)
+  if (!challenge) return refused('no challenge')
+  const reg = await verifyRegistration(input, { ...site, challenge })
+  if (reg.ok === false) return refused(reg.reason)
+  const { credentialId, publicKey, signCount } = reg
+  // A credential id belongs to one account: refuse a known one, never overwrite it.
+  if (!(await insertPasskey({ userId, credentialId, publicKey, signCount }))) return refused('known credential id')
+  return new Response(null, { status: 204 })
+}
+```
+
+Sign-in passes back the stored key and count, then raises the count with one conditional write. Two sign-ins that arrive at the same moment with the same count cannot both change the row, and a slower write cannot lower it:
+
+```ts
+// @check
+import { verifyAssertion } from '@pyreon/auth'
+import type { AssertionInput, Jwk } from '@pyreon/auth'
+
+// From the blocks above.
+declare const site: { origin: string; rpId: string }
+declare function takeChallenge(request: Request, userId: string | null): Promise<string | null>
+declare function refused(reason: string): Response
+declare function startSession(userId: string): Promise<Response>
+
+declare const passkeys: {
+  find(credentialId: string): Promise<{ userId: string; publicKey: Jwk; signCount: number } | null>
+  /**
+   * UPDATE passkeys SET sign_count = :next WHERE credential_id = :id AND sign_count < :next;
+   * true when it changed a row.
+   */
+  raiseSignCount(credentialId: string, next: number): Promise<boolean>
+}
+
+export async function signIn(request: Request, credentialId: string, input: AssertionInput): Promise<Response> {
+  const challenge = await takeChallenge(request, null)
+  if (!challenge) return refused('no challenge')
+  const passkey = await passkeys.find(credentialId)
+  if (!passkey) return refused('unknown passkey')
+  const { userId, publicKey, signCount } = passkey
+  const result = await verifyAssertion(input, { ...site, challenge, publicKey, signCount })
+  if (result.ok === false) return refused(result.reason)
+  // Synced passkeys always send 0, which verifyAssertion accepts only while the stored count is 0 too.
+  const counted = result.signCount === 0 || (await passkeys.raiseSignCount(credentialId, result.signCount))
+  return counted ? startSession(userId) : refused('sign count did not go up')
+}
+```
+
+`origin` must match exactly: scheme, host and port. Keep `origin` and `rpId` fixed in your configuration, and never take them from the `Host` header. A later change of `rpId` makes every stored passkey unusable. A browser has one pending challenge at a time; starting again replaces it.
+
+User verification (biometric or PIN) is required by default (`requireUserVerification: true`). A `signCount` that fails to increase is rejected, because it signals a cloned authenticator. Ceremonies from a cross-origin iframe are refused unless you opt in with `allowCrossOrigin`.
 
 ## Native (iOS and Android)
 
@@ -836,9 +911,9 @@ The live demo at the top of this page is built exactly this way — its provider
 - [ ] On a server, bind every sign-in to the browser: `createFlowBinding` at login, `readFlowBinding` on the callback.
 - [ ] Give each provider its own redirect URI.
 - [ ] With more than one server instance, implement `FlowStore` over a shared store whose `take` is atomic.
-- [ ] Rate-limit the sign-in and callback routes per client.
+- [ ] Rate-limit the sign-in and callback routes per client address, from a source the client cannot set.
 - [ ] Take each passkey challenge from your store in one step (read and delete), and refuse a credential id you already have.
-- [ ] Store the passkey `signCount` and pass it back on the next assertion.
+- [ ] Raise the stored passkey `signCount` with one conditional write, and pass it back on the next assertion.
 - [ ] Claim the TOTP step with one conditional write, and pass it back as `lastUsedStep`, so a code works once.
 - [ ] Validate access tokens on your API on every request — client-side guards are UX, not security.
 
