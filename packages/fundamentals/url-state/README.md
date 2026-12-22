@@ -52,7 +52,7 @@ Inferred from the default value:
 | `''` (string) | `?q=hello` → `'hello'` | URL-decoded (`+` → space per `application/x-www-form-urlencoded`) |
 | `false` (boolean) | `?dark=true` → `true` | `'true'`/`'1'` → `true`, `'false'`/`'0'` → `false`; anything else falls back to the **default** |
 | `['']` / `[0]` / `[false]` (array) | `?ids=1,2` → `[1, 2]` | Element type inferred from the default's FIRST element (an empty `[]` default keeps strings). A `,` inside an element is escaped. An element that does not parse makes the whole value fall back to the default. `arrayFormat: 'comma'` (default) or `'repeat'` |
-| `{}` (object) | `?filter=%7B...%7D` → object | JSON encoded |
+| `{ min: 0 }` (object) | `?filter=%7B...%7D` → object | JSON encoded. The value must have the default's keys, with the same types, or it falls back to the **default**. A key the default does not have is kept; `null`, `[]` and `{}` in the default accept anything of their kind |
 
 For non-standard shapes, supply a custom `serialize` and/or `deserialize` — either half alone is honoured, the other is inferred from the default. With `arrayFormat: 'repeat'` a custom codec is applied **per element**.
 

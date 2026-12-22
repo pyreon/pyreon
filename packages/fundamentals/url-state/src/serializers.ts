@@ -86,6 +86,39 @@ function unescapeElement(s: string): string {
   return s.includes('%') ? s.replace(/%2C/gi, ',').replace(/%25/g, '%') : s
 }
 
+/** The JSON type of a value: the kinds `typeof` calls "object" told apart. */
+function jsonType(value: unknown): string {
+  return Array.isArray(value) ? 'array' : value === null ? 'null' : typeof value
+}
+
+/**
+ * Throw unless `value` (parsed from the URL) has the shape of `sample` (the
+ * default as JSON writes it), so that a caller reads what the default promises.
+ * The object counterpart of {@link inferElementCodec}, with the same rules:
+ *
+ * - every key of the default is there, with the same JSON type, at any depth;
+ * - an array's elements have the type of the default's FIRST element;
+ * - what carries no type accepts anything: an empty array, `null`, and a key
+ *   the default does not have (an optional field), which is kept.
+ */
+function checkShape(value: unknown, sample: unknown, path: string): void {
+  const want = jsonType(sample)
+  const got = jsonType(value)
+  if (want === 'null' ? value === undefined : got !== want) {
+    // Only the dev warning of the caller shows it.
+    throw process.env.NODE_ENV !== 'production'
+      ? new TypeError(`${path} is ${value === undefined ? 'missing' : got}, the default has ${want}.`)
+      : path
+  }
+  const list = want === 'array'
+  if (!list && want !== 'object') return
+  // An array is checked by its own elements, an object by the default's keys.
+  for (const key of Object.keys((list ? value : sample) as object)) {
+    const part = (sample as Record<string, unknown>)[list ? '0' : key]
+    if (part !== undefined) checkShape((value as Record<string, unknown>)[key], part, `${path}.${key}`)
+  }
+}
+
 /** Infer a serializer pair from the type of the default value. */
 export function inferSerializer<T>(
   defaultValue: T,
@@ -139,7 +172,15 @@ export function inferSerializer<T>(
     case 'object':
       return {
         serialize: (v: T) => JSON.stringify(v),
-        deserialize: (raw: string) => JSON.parse(raw) as T,
+        // Compared with the default's JSON, not the default: a `Date` in it is
+        // a string in the URL, and an `undefined` field is absent. A mismatch
+        // throws like malformed JSON does, and the caller uses the default.
+        deserialize: (raw: string) => {
+          const value: unknown = JSON.parse(raw)
+          checkShape(value, JSON.parse(JSON.stringify(defaultValue)), 'value')
+
+          return value as T
+        },
       }
     default:
       return {

@@ -121,6 +121,7 @@ tags.set(['a', 'b'])  // ?tags=a&tags=b
 
 - Using pushState behavior (adds history entries per keystroke) — useUrlState defaults to replaceState; if you pass `{ replace: false }` on a high-frequency input, the browser back button breaks
 - Expecting a malformed value in the URL to surface as an error — it does not, by design: a URL is untrusted input (hand-edited, truncated by a chat client, shared from an older build), so a value the serializer cannot read falls back to the default and dev-warns naming the param, rather than throwing out of component setup.
+- Giving an object default whose fields do not all have to be there — a value from the URL must have every key of the default with the same JSON type (at any depth), or the whole value falls back to the default. Leave an optional field out of the default, use `null` for a nullable one, or pass your own `deserialize`.
 - Forgetting the default value — the type is inferred from it and determines the auto-coercion strategy (number default = coerce to number, boolean default = coerce to boolean)
 - Reading useUrlState in a non-reactive scope at component setup — the signal reads the URL once; wrap in a reactive scope to track URL changes
 - Calling setUrlRouter before the router is available — SSR renders may not have a router instance yet. On the server setUrlRouter does nothing at all (url-state reads no URL there), so a call from a component that also renders on the server keeps no request's router in memory

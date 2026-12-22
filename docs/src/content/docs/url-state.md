@@ -112,7 +112,7 @@ The serializer/deserializer pair is inferred from the **type of the default valu
 | `boolean`        | `"true"`    | `true`            | `"true"`/`"1"` → `true`, `"false"`/`"0"` → `false`; anything else → the default |
 | `string`         | `"hello"`   | `"hello"`         | Used verbatim                                               |
 | array            | `"a,b,c"`   | `['a', 'b', 'c']` | Comma-joined by default (a `,` inside an element is escaped); element type inferred from the default's first element (`[0]` → numbers) — see [Array Parameters](#array-parameters) |
-| `object`         | `'{"a":1}'` | `{ a: 1 }`        | Auto `JSON.stringify` / `JSON.parse`                        |
+| `object`         | `'{"a":1}'` | `{ a: 1 }`        | Auto `JSON.stringify` / `JSON.parse`; a value without the default's shape falls back to the default |
 
 ```tsx
 const page = useUrlState('page', 1)
@@ -132,6 +132,20 @@ Coercion is driven entirely by the default value's type. `useUrlState('page', 1)
 :::note[Object defaults use JSON automatically]
 An object default (`useUrlState('filter', { min: 0 })`) is serialized with `JSON.stringify` and parsed with `JSON.parse` — no custom serializer needed. The URL value will be the URL-encoded JSON. For shorter URLs or non-JSON encodings, supply a [custom serializer](#custom-serializers).
 :::
+
+An object from the URL must have the **shape of the default**: every key the default has, with the same JSON type, at any depth, and array elements like the default's first element. Otherwise the whole value falls back to the default, with a development warning that names the key:
+
+```tsx
+const range = useUrlState('range', { min: 0, max: 100 })
+// URL ?range={"min":5,"max":50}    →  { min: 5, max: 50 }
+// URL ?range={"min":"5","max":50}  →  { min: 0, max: 100 }  (`min` is a string)
+// URL ?range={"min":5}             →  { min: 0, max: 100 }  (`max` is missing)
+```
+
+- A key the default does not have is kept, so leave an **optional** field out of the default.
+- `null` in the default accepts any value: use it for a **nullable** field.
+- `[]` and `{}` accept any array and any object.
+- For any other rule, pass your own [`deserialize`](#custom-serializers).
 
 ## Schema Mode
 
