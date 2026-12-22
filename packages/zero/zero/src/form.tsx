@@ -165,9 +165,9 @@ export interface Submission<T> {
    * every other case (no failed no-JS post, a file field, a field over the
    * size cap, after the next submission or `reset()`).
    *
-   * Echo is opt-in per field: `useForm({ echo: submission })` reads it only
-   * for fields registered with `register(name, { echo: true })`, and NEVER for
-   * a password or sensitive field. Only the values read here reach the page's
+   * Echo is opt-in per field: `formEcho(form, submission)` (`@pyreon/form/echo`)
+   * reads it only for fields bound through its binder, and NEVER for a field
+   * bound with `registerSensitive`. Only the values read here reach the page's
    * HTML. Reading a secret through it by hand puts that secret in the page —
    * do not.
    */

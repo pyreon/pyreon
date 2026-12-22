@@ -4,8 +4,8 @@ import { flattenIssuePath } from './utils'
 
 /**
  * The protocol key of a value that CARRIES field issues without having an
- * `issues` property of its own — `@pyreon/http`'s `ClientError` (the issues
- * are in its decoded body). The value under the key is a method returning the
+ * `issues` property of its own — zero's `ActionFailure` (the issues are in its
+ * `data`). The value under the key is a method returning the
  * raw candidate list; {@link fieldIssuesOf} validates every entry.
  *
  * A `Symbol.for` key, so a package can implement the protocol WITHOUT
@@ -95,13 +95,26 @@ export function toFieldIssues(issues: ReadonlyArray<StandardSchemaV1.Issue>): Fi
   return out
 }
 
+/** A value's own `issues`, else the body issues of a 4xx HTTP error. */
+function rawIssues(value: object): unknown {
+  const v = value as { issues?: unknown; status?: unknown; body?: unknown }
+  if (v.issues !== undefined) return v.issues
+  if (typeof v.status !== 'number' || v.status < 400 || v.status >= 500) return undefined
+  const body = v.body
+
+  return typeof body === 'object' && body !== null ? (body as { issues?: unknown }).issues : undefined
+}
+
 /**
  * The field issues a value carries, or `undefined` when it carries none.
  *
  * Recognised carriers, in order:
- *  1. a value implementing {@link FIELD_ISSUES} (`@pyreon/http`'s `ClientError`);
+ *  1. a value implementing {@link FIELD_ISSUES} (zero's `ActionFailure`);
  *  2. a value with an `issues` array — `@pyreon/validate`'s `ValidationError`,
- *     a zod / valibot error, zero's `ActionInputError`, a `{ issues }` body.
+ *     a zod / valibot error, zero's `ActionInputError`, a `{ issues }` body;
+ *  3. an HTTP client error: a numeric 4xx `status` and a `body` with an
+ *     `issues` array (`@pyreon/http`'s `ClientError` for a 422 `{ issues }`).
+ *     A 5xx carries none: the server failed, not the input.
  *
  * Every entry is validated as in {@link toFieldIssues}; entries that are not
  * issues are dropped, and a carrier with no valid entry answers `undefined`.
@@ -117,10 +130,7 @@ export function toFieldIssues(issues: ReadonlyArray<StandardSchemaV1.Issue>): Fi
 export function fieldIssuesOf(value: unknown): FieldIssue[] | undefined {
   if ((typeof value !== 'object' && typeof value !== 'function') || value === null) return undefined
   const carrier = (value as { [FIELD_ISSUES]?: unknown })[FIELD_ISSUES]
-  const raw =
-    typeof carrier === 'function'
-      ? (carrier as () => unknown).call(value)
-      : (value as { issues?: unknown }).issues
+  const raw = typeof carrier === 'function' ? (carrier as () => unknown).call(value) : rawIssues(value)
   if (!Array.isArray(raw)) return undefined
   const issues = toFieldIssues(raw as StandardSchemaV1.Issue[])
 

@@ -112,18 +112,6 @@ export class ClientError extends HttpError {
     super(response, body, matched)
     this.name = 'ClientError'
   }
-
-  /**
-   * The field-issue protocol of `@pyreon/validation` (`FIELD_ISSUES`, the
-   * global `Symbol.for('pyreon.fieldIssues')`, so this package imports
-   * nothing): a 4xx body of the shape `{ issues: [...] }` carries "what went
-   * wrong with which field". Returns the RAW list; `fieldIssuesOf(err)`
-   * validates every entry, and `@pyreon/form` routes them onto the fields.
-   */
-  [Symbol.for('pyreon.fieldIssues')](): unknown {
-    const body = this.body
-    return typeof body === 'object' && body !== null ? (body as { issues?: unknown }).issues : undefined
-  }
 }
 
 /** A 5xx response. */

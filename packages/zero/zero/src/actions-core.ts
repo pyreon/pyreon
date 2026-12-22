@@ -7,7 +7,7 @@ import { getActiveRouter, getRedirectInfo, redirect, safeRedirectLocation } from
 import type { MiddlewareContext } from '@pyreon/server'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { FieldIssue } from '@pyreon/validation'
-import { toFieldIssues } from '@pyreon/validation'
+import { toFieldIssues } from '@pyreon/validation/issues'
 import type { ActionRouter, EnhancedActionResponse } from './action-wire'
 import { actionAnswerResponse, actionBase, ENHANCED_ACTION_HEADER, followActionRedirect, readActionAnswer } from './action-wire'
 import { _resetSubmissions } from './form'
@@ -314,7 +314,7 @@ export interface ActionInputError {
    * What went wrong with which field, as `@pyreon/validation`'s {@link FieldIssue}
    * (the one issue shape of the stack): a dotted `path` (`''` at the root), the
    * schema's `message`, and its `code` / `key` / `params` when the schema set
-   * them, so a form can route them (`form.setIssues`) and translate them.
+   * them, so a form can route them (`setIssues` from `@pyreon/form/issues`) and translate them.
    * A param holding the submitted value itself is left out: the answer never
    * echoes input through an issue.
    */

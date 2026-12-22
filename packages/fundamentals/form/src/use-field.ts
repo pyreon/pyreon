@@ -8,9 +8,7 @@ import type {
   FieldRegisterCheckboxProps,
   FieldRegisterFileProps,
   FieldRegisterProps,
-  FieldRegisterSensitiveProps,
   RegisterOptions,
-  SensitiveRegisterOptions,
   FieldState,
   FormState,
   FieldError,
@@ -19,7 +17,7 @@ import type {
 export interface UseFieldResult<T> {
   /** Current field value (reactive signal). */
   value: Signal<T>
-  /** Field error message (read-only, reactive). Write it with `form.setFieldError` / `form.setIssues`. */
+  /** Field error message (read-only, reactive). Write it with `form.setFieldError`. */
   error: Computed<FieldError>
   /** Whether the field has been touched (reactive signal). */
   touched: Signal<boolean>
@@ -44,7 +42,6 @@ export interface UseFieldResult<T> {
   register: {
     (options: { type: 'checkbox' }): FieldRegisterCheckboxProps
     (options: { type: 'file' }): FieldRegisterFileProps
-    (options: SensitiveRegisterOptions): FieldRegisterSensitiveProps<T>
     (options?: RegisterOptions): FieldRegisterProps<T>
   }
   /** Whether the field has an error (computed). */
@@ -141,7 +138,7 @@ export function useField(
     // typed wrapper pick the right overload. The narrow `unknown` cast
     // is needed because TS can't prove the union narrowing through a
     // function-typed delegation otherwise.
-    register: ((opts?: RegisterOptions | SensitiveRegisterOptions | { type: 'checkbox' | 'file' }) =>
+    register: ((opts?: RegisterOptions | { type: 'checkbox' | 'file' }) =>
       // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
       (form.register as (f: string, o?: unknown) => unknown)(name, opts)) as UseFieldResult<unknown>['register'],
     hasError,

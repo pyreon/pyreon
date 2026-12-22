@@ -14,6 +14,17 @@ import type {
 export type { FieldError, FieldIssue, SchemaValidateFn, ValidateFn }
 
 /**
+ * Decides whether an `onSubmit` outcome (`thrown` or returned) carries field
+ * issues and, when it does, puts them on `form` and answers `true` (the submit
+ * failed). `fieldIssues()` from `@pyreon/form/issues` builds one.
+ */
+export type SubmitIssueHandler<TValues extends Record<string, unknown>> = (
+  outcome: unknown,
+  thrown: boolean,
+  form: FormState<TValues>,
+) => boolean
+
+/**
  * A reactive value that can be read by calling it.
  * Both `Signal<T>` and `Computed<T>` satisfy this interface.
  */
@@ -24,8 +35,9 @@ export interface FieldState<T = unknown> {
   value: Signal<T>
   /**
    * Field error message (undefined if no error). READ-ONLY: the form owns a
-   * field's error — write it with `form.setFieldError(name, message)` or
-   * `form.setIssues(issues)`; validation writes it too.
+   * field's error — write it with `form.setFieldError(name, message)`,
+   * `form.setErrors(…)` or `setIssues(form, issues)` from `@pyreon/form/issues`;
+   * validation writes it too.
    */
   error: Computed<FieldError>
   /** Whether the field has been blurred at least once. */
@@ -123,50 +135,24 @@ export interface FieldRegisterFileProps {
 }
 
 /**
- * Props returned by `register(field, { type: 'password' })` or
- * `register(field, { sensitive: true })` — a SENSITIVE field (a password, a
- * card number, a one-time code). Its value is bound in the browser exactly like
- * a text field's, but the server NEVER renders it into HTML (no `value`
- * attribute in server output, whatever the field holds), and a failed no-JS
- * post never echoes it back. No option turns that off.
+ * Props returned by `registerSensitive(form, field)` (`@pyreon/form/sensitive`)
+ * — a SENSITIVE field (a password, a card number, a one-time code). Bound in
+ * the browser exactly like a text field, but in server rendering the props
+ * carry NO `value`, so no `value` attribute reaches the HTML whatever the field
+ * holds; `formEcho` never echoes it.
  */
 export interface FieldRegisterSensitiveProps<T> extends Omit<FieldRegisterProps<T>, 'value'> {
-  /** Bound in the browser; ABSENT in server rendering, so no `value` attribute reaches the HTML. */
+  /** Bound in the browser; ABSENT in server rendering. */
   value?: Signal<T>
-  /** `'password'` for a password field; absent for `{ sensitive: true }` (set your own `type`). */
-  type?: 'password'
+  /** The input type: `'password'` (default) or `'text'` for a secret shown as typed. */
+  type: 'password' | 'text'
 }
 
 /** Options of `register(field, options)` for a text-like field. */
 export interface RegisterOptions {
   /** `'number'` writes `valueAsNumber` (an empty / unparsable input stores `undefined`). */
   type?: 'number' | undefined
-  /**
-   * Show what the user posted in this field after a FAILED form post made
-   * without JavaScript (read from `useForm({ echo })`). Off by default: only a
-   * field registered with `echo: true` is ever echoed. Not available for
-   * password, sensitive, checkbox or file fields — a secret is never echoed.
-   */
-  echo?: boolean | undefined
 }
-
-/**
- * Where `useForm({ echo })` reads posted values from — zero's
- * `useSubmission(action)` is one. `echo(name)` answers the value posted for
- * `name` in a failed no-JS submission, or `undefined`.
- */
-export interface FormEchoSource {
-  echo: (name: string) => string | undefined
-}
-
-/**
- * Options of `register(field, options)` for a SENSITIVE field: `{ type: 'password' }`
- * (the props carry `type: 'password'`, so the element's type and the form's
- * knowledge cannot disagree) or `{ sensitive: true }` for any other secret.
- */
-export type SensitiveRegisterOptions =
-  | { type: 'password'; echo?: never }
-  | { sensitive: true; type?: 'number' | undefined; echo?: never }
 
 /** Props for a field's ERROR element (`errorProps(field)`) — spread onto the
  * element that displays the field's error message. Its `id` matches the
@@ -243,22 +229,6 @@ export interface FormState<TValues extends Record<string, unknown>> {
   setFieldError: (field: keyof TValues, error: FieldError) => void
   /** Set multiple field errors at once (e.g. from server-side validation). */
   setErrors: (errors: Partial<Record<keyof TValues, FieldError>>) => void
-  /**
-   * Show a list of `FieldIssue`s (a server's 422, a thrown `ValidationError`,
-   * `fieldIssuesOf(err)`): REPLACES every field's error. Each issue routes to
-   * the most specific field its `path` names (a dot-path leaf, else the nearest
-   * object field); the first issue per field wins; its text is
-   * `formatIssue(issue)`. An issue matching no field (`path: ''`, or a name the
-   * form does not have) becomes `formError()`. Focuses the first errored field
-   * when `focusOnError` is on.
-   */
-  setIssues: (issues: readonly FieldIssue[]) => void
-  /**
-   * The form-level error: the text of the first issue `setIssues` could not put
-   * on a field (`path: ''` — "Wrong email or password"). Cleared by the next
-   * submit, `setIssues`, `clearErrors` and `reset`.
-   */
-  formError: () => FieldError
   /** Clear all field errors. */
   clearErrors: () => void
   /**
@@ -286,10 +256,6 @@ export interface FormState<TValues extends Record<string, unknown>> {
       field: K,
       options: { type: 'file' },
     ): FieldRegisterFileProps
-    <K extends keyof TValues & string>(
-      field: K,
-      options: SensitiveRegisterOptions,
-    ): FieldRegisterSensitiveProps<TValues[K]>
     <K extends keyof TValues & string>(
       field: K,
       options?: RegisterOptions,
@@ -420,14 +386,9 @@ export interface UseFormOptions<TValues extends Record<string, unknown>> {
    */
   initialValues: TValues | (() => TValues)
   /**
-   * Called with validated values on successful submit. If it THROWS or
-   * RETURNS a value carrying field issues — a server's 422 (`@pyreon/http`
-   * `ClientError` with a `{ issues }` body, zero's `fail(422, …)` result), a
-   * thrown `@pyreon/validate` `ValidationError`, anything `fieldIssuesOf`
-   * recognises — the issues go to the fields (`setIssues`, with focus) and the
-   * submit is not successful; any other throw lands in `submitError`. A
-   * RETURNED value counts only when it implements the field-issue protocol, so
-   * a successful result that has an `issues` field is not mistaken for one.
+   * Called with validated values on successful submit. A throw lands in
+   * `submitError`. With `issues` (below), a thrown or returned value that
+   * carries field issues goes to the fields instead.
    */
   onSubmit: (values: TValues) => unknown
   /** Per-field validators. Receives field value and all form values. */
@@ -449,19 +410,12 @@ export interface UseFormOptions<TValues extends Record<string, unknown>> {
   /** Debounce delay in ms for validators (useful for async validators). */
   debounceMs?: number
   /**
-   * The text a `FieldIssue` shows as its field's error (`setIssues`, an issue
-   * carrier thrown or returned by `onSubmit`). Default: `issue.message`. Use it
-   * to translate: `formatIssue: (i) => (i.key ? t(i.key, i.params) : i.message)`.
+   * Routes what `onSubmit` returned or threw onto the fields when it carries
+   * field issues (a server's 422, a thrown `ValidationError`): the submit then
+   * fails without a `submitError`. Build it with `fieldIssues()` from
+   * `@pyreon/form/issues`; the core carries no code for it.
    */
-  formatIssue?: (issue: FieldIssue) => string
-  /**
-   * Restore what the user typed after a failed form post made WITHOUT
-   * JavaScript: pass the action's submission (`useSubmission(action)` from
-   * `@pyreon/zero/actions`). Only fields registered with
-   * `register(name, { echo: true })` take a posted value; password and
-   * sensitive fields never do, whatever is configured.
-   */
-  echo?: FormEchoSource | undefined
+  issues?: SubmitIssueHandler<TValues> | undefined
   /**
    * On a failed `handleSubmit`, move focus to the first errored+registered
    * field (accessible error recovery — react-hook-form's `shouldFocusError`,

@@ -12,7 +12,7 @@
 
 ## Accessibility
 
-- `register(field)` returns an id, `name` plus reactive `aria-invalid`/`aria-describedby`. Options: `{ type: 'checkbox' }` → `checked`; `{ type: 'number' }` → `valueAsNumber`; `{ type: 'file' }` → a value-less bag whose `onInput` writes the `FileList`; `{ type: 'password' }` / `{ sensitive: true }` → a bag with NO `value` on the server (`isServer`), so a secret never reaches SSR HTML.
+- `register(field)` returns an id, `name` plus reactive `aria-invalid`/`aria-describedby`. Options: `{ type: 'checkbox' }` → `checked`; `{ type: 'number' }` → `valueAsNumber`; `{ type: 'file' }` → a value-less bag whose `onInput` writes the `FileList`; a secret is bound with `registerSensitive(form, field)` from `@pyreon/form/sensitive` → a bag with NO `value` on the server (`isServer`), so a secret never reaches SSR HTML (and `formEcho` never reads it).
 - `errorProps`/`labelProps` produce matching ids.
 - A failed `handleSubmit` focuses the first errored `register()`-bound field (`focusOnError`, default on). `form.focusFirstError()` is exposed and SSR-safe.
 

@@ -4,7 +4,7 @@
  * and its own issues flatten through the one flattener with `code` / `key` /
  * `params` intact, so a form or a server can translate them.
  */
-import { fieldIssuesOf, toFieldIssues } from '@pyreon/validation'
+import { fieldIssuesOf, toFieldIssues } from '@pyreon/validation/issues'
 import { describe, expect, it } from 'vitest'
 import { formatErrorsByPath, s, ValidationError } from '../index'
 

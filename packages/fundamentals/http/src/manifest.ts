@@ -29,7 +29,7 @@ export default defineManifest({
   gotchas: [
     {
       label: 'A 4xx body `{ issues }` carries field issues',
-      note: 'A `ClientError` implements `@pyreon/validation`\'s field-issue protocol (the global `Symbol.for(\'pyreon.fieldIssues\')` key — the core imports nothing for it): when the decoded 4xx body is `{ issues: [...] }` (zero\'s action 422 is), `fieldIssuesOf(err)` from `@pyreon/validation` returns them as validated `FieldIssue`s (`path` / `message` / `code` / `key` / primitive `params`, nothing else). A 5xx `ServerError` carries none.',
+      note: 'A `ClientError` needs nothing for it (the core carries no code for it): `@pyreon/validation`\'s `fieldIssuesOf(err)` reads a 4xx error\'s decoded `body` structurally, so when the body is `{ issues: [...] }` (zero\'s action 422 is) it returns them as validated `FieldIssue`s (`path` / `message` / `code` / `key` / primitive `params`, nothing else). A 5xx `ServerError` carries none.',
     },
     {
       label: 'Retry is OFF by default',

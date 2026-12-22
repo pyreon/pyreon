@@ -1,8 +1,9 @@
 /**
- * `@pyreon/form` consumes the stack's one issue shape (`FieldIssue` from
- * `@pyreon/validation`): `setIssues`, `formError`, `formatIssue`, and an
- * `onSubmit` that throws or returns an issue carrier. `FieldState.error` is
- * read-only — the form owns a field's error.
+ * `@pyreon/form/issues` consumes the stack's one issue shape (`FieldIssue`
+ * from `@pyreon/validation`): `setIssues`, `formError`, `formatIssue`, and the
+ * `issues: fieldIssues()` option that routes what `onSubmit` throws or returns.
+ * The core: `FieldState.error` is read-only, `register` carries `name`, and the
+ * core alone knows no carriers.
  *
  * ALONE: the carriers below are plain values (no http / zero import); the
  * thrown `@pyreon/validate` `ValidationError` is the one real carrier, a
@@ -14,8 +15,11 @@ import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import type { Computed } from '@pyreon/reactivity'
 import type { FieldError } from '../index'
 import { useForm } from '../index'
+import { fieldIssues, formError, setIssues } from '../issues'
+import { registerSensitive } from '../sensitive'
 
 const issue = (path: string, message: string, extra: Partial<FieldIssue> = {}): FieldIssue => ({ path, message, ...extra })
+const carrierOf = (list: unknown[]) => ({ [Symbol.for('pyreon.fieldIssues')]: () => list })
 
 afterEach(() => {
   document.body.innerHTML = ''
@@ -31,7 +35,7 @@ describe('setIssues', () => {
     titleEl.id = form.register('title').id
     form.setFieldError('body', 'stale')
 
-    form.setIssues([
+    setIssues(form, [
       issue('title', 'Too short'),
       issue('title', 'second — ignored'),
       issue('address.city', 'Unknown city'),
@@ -42,38 +46,39 @@ describe('setIssues', () => {
     expect(form.fields['address.city'].error()).toBe('Unknown city')
     expect(form.fields.shipping.error()).toBe('Bad zip')
     expect(form.fields.body.error()).toBeUndefined()
-    expect(form.formError()).toBeUndefined()
+    expect(formError(form)).toBeUndefined()
     expect(document.activeElement).toBe(titleEl)
   })
 
-  it('an issue matching no field (path "" or an unknown name) is the form-level error', () => {
+  it('an issue matching no field (path "" or an unknown name) is the form-level error, until setIssues(form, [])', () => {
     const form = useForm({ initialValues: { email: '' }, onSubmit: () => {} })
-    form.setIssues([issue('', 'Wrong email or password'), issue('nope', 'never shown')])
-    expect(form.formError()).toBe('Wrong email or password')
+    setIssues(form, [issue('', 'Wrong email or password'), issue('nope', 'never shown')])
+    expect(formError(form)).toBe('Wrong email or password')
     expect(form.isValid()).toBe(true)
-    form.clearErrors()
-    expect(form.formError()).toBeUndefined()
+    setIssues(form, [])
+    expect(formError(form)).toBeUndefined()
   })
 
-  it('formatIssue decides the text (translation by key and params)', () => {
+  it('formatIssue decides the text (translation by key and params); focus: false leaves focus alone', () => {
     const t = (key: string, params?: Record<string, unknown>) => `${key}:${String(params?.min)}`
-    const form = useForm({
-      initialValues: { title: '' },
-      onSubmit: () => {},
+    const form = useForm({ initialValues: { title: '' }, onSubmit: () => {} })
+    const el = document.body.appendChild(document.createElement('input'))
+    el.id = form.register('title').id
+    setIssues(form, [issue('title', 'Too short', { key: 'validate.string.min', params: { min: 3 } })], {
       formatIssue: (i) => (i.key ? t(i.key, i.params) : i.message),
+      focus: false,
     })
-    form.setIssues([issue('title', 'Too short', { key: 'validate.string.min', params: { min: 3 } })])
     expect(form.fields.title.error()).toBe('validate.string.min:3')
+    expect(document.activeElement).not.toBe(el)
   })
 })
 
-describe('onSubmit routes issue carriers onto the fields', () => {
-  // Bisect: with the `fieldIssuesOf` checks removed from runSubmit, the thrown
-  // carriers below land in `submitError` and every field stays valid.
+describe('useForm({ issues: fieldIssues() }) routes onSubmit outcomes onto the fields', () => {
   it('a thrown @pyreon/validate ValidationError', async () => {
     const schema = s.object({ title: s.string().min(3) })
     const form = useForm({
       initialValues: { title: 'x' },
+      issues: fieldIssues(),
       onSubmit: (values) => {
         schema.parseOrThrow(values)
       },
@@ -84,29 +89,33 @@ describe('onSubmit routes issue carriers onto the fields', () => {
     expect(form.isSubmitSuccessful()).toBe(false)
   })
 
-  it('a thrown 4xx-like carrier (the global protocol key) and a RETURNED failure carrier', async () => {
-    const thrown = {
-      [Symbol.for('pyreon.fieldIssues')]: () => [{ path: 'title', message: 'Taken' }],
-    }
+  it('a thrown protocol carrier and a RETURNED failure carrier', async () => {
     const a = useForm({
       initialValues: { title: 'x' },
+      issues: fieldIssues(),
       onSubmit: () => {
-        throw thrown
+        throw carrierOf([{ path: 'title', message: 'Taken' }])
       },
     })
     await a.handleSubmit({ rethrow: true })
     expect(a.fields.title.error()).toBe('Taken')
 
-    const carrier = { [Symbol.for('pyreon.fieldIssues')]: () => [{ path: '', message: 'Try later' }] }
-    const b = useForm({ initialValues: { title: 'x' }, onSubmit: async () => carrier })
+    const b = useForm({
+      initialValues: { title: 'x' },
+      issues: fieldIssues(),
+      onSubmit: async () => carrierOf([{ path: '', message: 'Try later' }]),
+    })
     await b.handleSubmit()
-    expect(b.formError()).toBe('Try later')
+    expect(formError(b)).toBe('Try later')
     expect(b.isSubmitSuccessful()).toBe(false)
   })
 
+  // Bisect: route a RETURNED plain `{ issues }` like a thrown one (drop the
+  // `isIssueCarrier` check in `fieldIssues`) and the tickets land on the form.
   it('a thrown plain { issues } is routed; a RETURNED plain { issues } is a successful result', async () => {
     const a = useForm({
       initialValues: { title: 'x' },
+      issues: fieldIssues(),
       onSubmit: () => {
         throw { issues: [{ path: 'title', message: 'Taken' }] }
       },
@@ -114,11 +123,10 @@ describe('onSubmit routes issue carriers onto the fields', () => {
     await a.handleSubmit()
     expect(a.fields.title.error()).toBe('Taken')
     // A list of tickets is data, not a validation answer.
-    const tickets = { issues: [{ path: 'repo', message: 'Crash on start' }] }
-    const b = useForm({ initialValues: { title: 'x' }, onSubmit: async () => tickets })
+    const tickets = { issues: [{ path: '', message: 'Crash on start' }] }
+    const b = useForm({ initialValues: { title: 'x' }, issues: fieldIssues(), onSubmit: async () => tickets })
     await b.handleSubmit()
-    expect(b.fields.title.error()).toBeUndefined()
-    expect(b.formError()).toBeUndefined()
+    expect(formError(b)).toBeUndefined()
     expect(b.isSubmitSuccessful()).toBe(true)
   })
 
@@ -126,13 +134,14 @@ describe('onSubmit routes issue carriers onto the fields', () => {
     const boom = new Error('boom')
     const a = useForm({
       initialValues: { title: 'x' },
+      issues: fieldIssues(),
       onSubmit: () => {
         throw boom
       },
     })
     await a.handleSubmit()
     expect(a.submitError()).toBe(boom)
-    const b = useForm({ initialValues: { title: 'x' }, onSubmit: () => ({ id: 1 }) })
+    const b = useForm({ initialValues: { title: 'x' }, issues: fieldIssues(), onSubmit: () => ({ id: 1 }) })
     await b.handleSubmit()
     expect(b.isSubmitSuccessful()).toBe(true)
   })
@@ -141,13 +150,27 @@ describe('onSubmit routes issue carriers onto the fields', () => {
     let fail = true
     const form = useForm({
       initialValues: { title: 'x' },
-      onSubmit: () => (fail ? { [Symbol.for('pyreon.fieldIssues')]: () => [{ path: '', message: 'Nope' }] } : undefined),
+      issues: fieldIssues(),
+      onSubmit: () => (fail ? carrierOf([{ path: '', message: 'Nope' }]) : undefined),
     })
     await form.handleSubmit()
-    expect(form.formError()).toBe('Nope')
+    expect(formError(form)).toBe('Nope')
     fail = false
     await form.handleSubmit()
-    expect(form.formError()).toBeUndefined()
+    expect(formError(form)).toBeUndefined()
+  })
+
+  it('without the option the core knows no carriers: a thrown carrier is a submitError', async () => {
+    const thrown = carrierOf([{ path: 'title', message: 'Taken' }])
+    const form = useForm({
+      initialValues: { title: 'x' },
+      onSubmit: () => {
+        throw thrown
+      },
+    })
+    await form.handleSubmit()
+    expect(form.submitError()).toBe(thrown)
+    expect(form.fields.title.error()).toBeUndefined()
   })
 })
 
@@ -172,42 +195,54 @@ describe('register', () => {
     expect(form.register('avatar', { type: 'file' }).name).toBe('avatar')
   })
 
-  it('a password registration carries type="password" and binds in the browser', () => {
-    const form = useForm({ initialValues: { password: 'p', pin: '' }, onSubmit: () => {} })
-    const pw = form.register('password', { type: 'password' })
-    expect(pw.type).toBe('password')
-    expect(pw.value?.()).toBe('p')
-    const pin = form.register('pin', { sensitive: true })
-    expect(pin.type).toBeUndefined()
-    expect(pin.value).toBe(form.fields.pin.value)
-  })
-
-  it('unregisterField drops every cached binding of the field, password and sensitive ones included', () => {
-    const form = useForm({ initialValues: { name: '' }, onSubmit: () => {} })
-    form.registerField('secret', '')
-    const reg = form.register as (f: string, o?: object) => { value?: unknown }
-    const before = [reg('secret', { type: 'password' }), reg('secret', { sensitive: true }), reg('secret')]
-    form.unregisterField('secret')
-    form.registerField('secret', '')
-    const after = [reg('secret', { type: 'password' }), reg('secret', { sensitive: true }), reg('secret')]
-    after.forEach((bag, i) => {
-      expect(bag).not.toBe(before[i])
-      expect(bag.value).toBe((form.fields as Record<string, { value: unknown }>)['secret']!.value)
-    })
-  })
-
-  it('dev-warns once when a plainly registered field is typed into an <input type="password">', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  it('types: the core register has no password or sensitive option', () => {
     const form = useForm({ initialValues: { password: '' }, onSubmit: () => {} })
+    // @ts-expect-error — a secret is bound with registerSensitive from @pyreon/form/sensitive
+    form.register('password', { type: 'password' })
+    // @ts-expect-error — same
+    form.register('password', { sensitive: true })
+  })
+
+  it('unregisterField drops every cached binding of the field', () => {
+    const form = useForm({ initialValues: { name: '' }, onSubmit: () => {} })
+    form.registerField('extra', '')
+    const reg = form.register as (f: string, o?: object) => { value?: unknown; checked?: unknown }
+    const types = [undefined, { type: 'number' }, { type: 'checkbox' }, { type: 'file' }]
+    const before = types.map((o) => reg('extra', o))
+    form.unregisterField('extra')
+    form.registerField('extra', '')
+    types.map((o) => reg('extra', o)).forEach((bag, i) => expect(bag).not.toBe(before[i]))
+  })
+})
+
+describe('the dev warning for a password typed into a plain register()', () => {
+  const passwordInput = (): HTMLInputElement => {
     const el = document.createElement('input')
     el.type = 'password'
     el.value = 'x'
+
+    return el
+  }
+
+  it('warns once per field and names registerSensitive', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const form = useForm({ initialValues: { password: '' }, onSubmit: () => {} })
     const { onInput } = form.register('password')
-    onInput({ target: el } as unknown as Event)
-    onInput({ target: el } as unknown as Event)
+    onInput({ target: passwordInput() } as unknown as Event)
+    onInput({ target: passwordInput() } as unknown as Event)
     const ours = warn.mock.calls.map((c) => String(c[0])).filter((m) => m.includes('<input type="password">'))
     expect(ours).toHaveLength(1)
-    expect(ours[0]).toContain(`register("password", { type: 'password' })`)
+    expect(ours[0]).toContain('registerSensitive(form, "password")')
+    warn.mockRestore()
+  })
+
+  it('stays silent for a field bound with registerSensitive', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const form = useForm({ initialValues: { password: '' }, onSubmit: () => {} })
+    const { onInput } = registerSensitive(form, 'password')
+    onInput({ target: passwordInput() } as unknown as Event)
+    expect(form.fields.password.value()).toBe('x')
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('<input type="password">'))).toBe(false)
     warn.mockRestore()
   })
 })

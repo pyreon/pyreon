@@ -1,10 +1,10 @@
 /**
  * Echo after a failed no-JS form post, end to end through `createServer`:
- * `useForm({ echo: useSubmission(action) })` + `register(name, { echo: true })`.
+ * `formEcho(form, useSubmission(action))` (`@pyreon/form/echo`) + `registerSensitive`.
  *
  * The contract under test:
- *  - only fields REGISTERED with `echo: true` get their posted value back;
- *  - a password / sensitive field never does — no option turns it on — and
+ *  - only fields bound through the formEcho binder get their posted value back;
+ *  - a `registerSensitive` field never does — no option turns it on — and
  *    neither does an un-opted field or a file;
  *  - echoed values are escaped on every path (attribute, textarea text, select);
  *  - the hydration template carries only the echoed names, never the post;
@@ -20,6 +20,8 @@
  */
 import { h } from '@pyreon/core'
 import { useForm } from '@pyreon/form'
+import { formEcho } from '@pyreon/form/echo'
+import { registerSensitive } from '@pyreon/form/sensitive'
 import type { RouteRecord } from '@pyreon/router'
 import { afterEach, describe, expect, it } from 'vitest'
 import { _defineActionWithId, _resetActions } from '../internal'
@@ -43,9 +45,9 @@ function routesFor(action: ReturnType<typeof makeAction>): RouteRecord[] {
     const sub = useSubmission(action)
     const form = useForm({
       initialValues: { email: '', bio: '', plan: 'free', age: 0 as number | undefined, password: '', pin: '', nick: '' },
-      echo: sub,
       onSubmit: () => {},
     })
+    const echoed = formEcho(form, sub)
 
     return h(
       'main',
@@ -53,17 +55,17 @@ function routesFor(action: ReturnType<typeof makeAction>): RouteRecord[] {
       h(
         Form,
         { action },
-        h('input', form.register('email', { echo: true })),
-        h('textarea', form.register('bio', { echo: true })),
+        h('input', echoed('email')),
+        h('textarea', echoed('bio')),
         h(
           'select',
-          form.register('plan', { echo: true }),
+          echoed('plan'),
           h('option', { value: 'free' }, 'Free'),
           h('option', { value: 'pro' }, 'Pro'),
         ),
-        h('input', { type: 'number', ...form.register('age', { type: 'number', echo: true }) }),
-        h('input', form.register('password', { type: 'password' })),
-        h('input', form.register('pin', { sensitive: true })),
+        h('input', { type: 'number', ...echoed('age', { type: 'number' }) }),
+        h('input', registerSensitive(form, 'password')),
+        h('input', registerSensitive(form, 'pin', { type: 'text' })),
         h('input', form.register('nick')),
         h('input', { type: 'file', name: 'avatar' }),
       ),

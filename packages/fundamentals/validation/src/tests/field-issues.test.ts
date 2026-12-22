@@ -11,7 +11,8 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { z } from 'zod'
 import type { FieldError, FieldIssue, ParseResult } from '../index'
-import { FIELD_ISSUES, fieldIssuesOf, toFieldIssues, zodSchema } from '../index'
+import { zodSchema } from '../index'
+import { FIELD_ISSUES, fieldIssuesOf, toFieldIssues } from '../issues'
 
 describe('toFieldIssues', () => {
   it('flattens every path form to one dot-string and keeps code / key / primitive params', () => {
@@ -69,6 +70,15 @@ describe('fieldIssuesOf', () => {
       body = { issues: [{ path: 'title', message: 'Taken' }] }
     }
     expect(fieldIssuesOf(new Carrier())).toEqual([{ path: 'title', message: 'Taken' }])
+  })
+
+  it('reads the body of a 4xx HTTP error structurally; a 5xx or a non-numeric status carries none', () => {
+    const issues = [{ path: 'title', message: 'Taken' }]
+    expect(fieldIssuesOf({ status: 422, body: { issues } })).toEqual(issues)
+    expect(fieldIssuesOf({ status: 400, body: { issues } })).toEqual(issues)
+    expect(fieldIssuesOf({ status: 500, body: { issues } })).toBeUndefined()
+    expect(fieldIssuesOf({ status: '422', body: { issues } })).toBeUndefined()
+    expect(fieldIssuesOf({ status: 422, body: 'Unprocessable' })).toBeUndefined()
   })
 
   it('answers undefined for anything that carries no valid issue', () => {

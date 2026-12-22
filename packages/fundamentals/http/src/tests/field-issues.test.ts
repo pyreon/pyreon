@@ -2,14 +2,15 @@
  * `@pyreon/http` and the stack's one issue shape (`FieldIssue`, owned by
  * `@pyreon/validation`).
  *
- *  - ALONE: a 4xx `ClientError` implements the field-issue protocol through
- *    the global `Symbol.for('pyreon.fieldIssues')` key — the core imports
- *    nothing for it (its peer `@pyreon/validation` stays optional).
+ *  - ALONE: a 4xx `ClientError` exposes the numeric `status` and the decoded
+ *    `body` that `fieldIssuesOf` reads structurally — http carries no code
+ *    for issues (its peer `@pyreon/validation` stays optional).
  *  - WITH validation: `fieldIssuesOf(err)` turns a 422 body `{ issues }` into
  *    validated `FieldIssue`s; a 5xx or an issue-less body carries none.
  *  - The response-schema formatter reads an adapter's dot-string issue path.
  */
-import { fieldIssuesOf, zodSchema } from '@pyreon/validation'
+import { zodSchema } from '@pyreon/validation'
+import { fieldIssuesOf } from '@pyreon/validation/issues'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { createHttp } from '../client'
@@ -23,17 +24,12 @@ const failing = (status: number, json: unknown) =>
     .json()
     .catch((err: unknown) => err)
 
-describe('http alone: ClientError carries the raw issues of its body', () => {
-  it('answers the body issues through the global protocol key, without importing @pyreon/validation', async () => {
+describe('http alone: ClientError has the shape fieldIssuesOf reads', () => {
+  it('a 422 keeps its numeric status and the decoded body with its issues', async () => {
     const err = await failing(422, { issues: [{ path: 'title', message: 'Too short' }] })
     expect(err).toBeInstanceOf(ClientError)
-    const read = (err as Record<symbol, () => unknown>)[Symbol.for('pyreon.fieldIssues')]!
-    expect(read.call(err)).toEqual([{ path: 'title', message: 'Too short' }])
-  })
-
-  it('answers undefined for a body that is not an object', async () => {
-    const err = await failing(400, 'Bad Request')
-    expect((err as Record<symbol, () => unknown>)[Symbol.for('pyreon.fieldIssues')]!.call(err)).toBeUndefined()
+    expect((err as ClientError).status).toBe(422)
+    expect((err as ClientError).body).toEqual({ issues: [{ path: 'title', message: 'Too short' }] })
   })
 })
 
@@ -49,6 +45,10 @@ describe('http × validation: fieldIssuesOf(err)', () => {
     expect(fieldIssuesOf(err)).toEqual([
       { path: 'title', message: 'Too short', code: 'too_small', key: 'validate.string.min', params: { min: 3 } },
     ])
+  })
+
+  it('a 4xx whose body is not an object carries none', async () => {
+    expect(fieldIssuesOf(await failing(400, 'Bad Request'))).toBeUndefined()
   })
 
   it('a 5xx carries no field issues, even with an `issues` body', async () => {

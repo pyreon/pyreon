@@ -14,8 +14,7 @@
  * dependencies on any specific validation library.
  */
 
-import { toFieldIssues } from './issues'
-import { emptyErrors, flattenIssuePath } from './utils'
+import { emptyErrors, flattenIssuePath, libraryIssues } from './utils'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { ParseResult, SchemaValidateFn, FieldError, FieldIssue } from './types'
 
@@ -225,7 +224,7 @@ export function wrapStandardSchema<T extends Record<string, unknown>>(
       // `defineStore` / state-tree `model`. Mirrors the proven-correct
       // `standardSchemaToValidator` above (issues-first).
       if (r.issues != null && r.issues.length > 0) {
-        return { ok: false, issues: toFieldIssues(r.issues) }
+        return { ok: false, issues: libraryIssues(r.issues) }
       }
       return { ok: true, value: r.value as T }
     } catch (err) {

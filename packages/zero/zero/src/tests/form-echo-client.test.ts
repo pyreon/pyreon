@@ -7,6 +7,8 @@
  * gone (a later client navigation to the page).
  */
 import { useForm } from '@pyreon/form'
+import { formEcho } from '@pyreon/form/echo'
+import { registerSensitive } from '@pyreon/form/sensitive'
 import { afterEach, describe, expect, it } from 'vitest'
 import { useSubmission } from '../actions'
 import { _resetSubmissions } from '../form'
@@ -23,8 +25,8 @@ function serverTemplate(snapshot: Record<string, unknown>): void {
 
 function signupForm() {
   const sub = useSubmission(_actionStub(ID))
-  const form = useForm({ initialValues: { email: '', nick: '', password: '' }, echo: sub, onSubmit: () => {} })
-  return { sub, form }
+  const form = useForm({ initialValues: { email: '', nick: '', password: '' }, onSubmit: () => {} })
+  return { sub, form, echoed: formEcho(form, sub) }
 }
 
 afterEach(() => {
@@ -33,12 +35,13 @@ afterEach(() => {
 })
 
 describe('echo on hydration', () => {
-  it('an echo-registered field starts from the server template; others do not', () => {
+  it('a field bound through formEcho starts from the server template; others do not', () => {
     serverTemplate({ id: ID, status: 422, echo: { email: 'ada@example.com', nick: 'x', password: 'y' } })
-    const { form } = signupForm()
-    form.register('email', { echo: true })
+    const { form, echoed } = signupForm()
+    echoed('email')
     form.register('nick')
-    form.register('password', { type: 'password' })
+    registerSensitive(form, 'password')
+    echoed('password')
     expect(form.fields.email.value()).toBe('ada@example.com')
     expect(form.fields.nick.value()).toBe('')
     expect(form.fields.password.value()).toBe('')

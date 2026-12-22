@@ -602,11 +602,11 @@ test.describe("server functions (<Form> + route action)", () => {
   /**
    * Echo after a failed post — `examples/fixtures/ssr-showcase/src/routes/form-echo.tsx`.
    * Without JavaScript the re-rendered page brings back what was typed in the
-   * echo-registered fields (input, textarea, select) and never the password —
+   * fields bound through formEcho (input, textarea, select) and never the password —
    * neither in the field nor anywhere in the HTML; the answer is private and
    * uncached. With JavaScript the typed values simply stay.
    */
-  test.describe("echo after a failed post (useForm({ echo }))", () => {
+  test.describe("echo after a failed post (formEcho)", () => {
     test.describe("without JavaScript", () => {
       test.use({ javaScriptEnabled: false });
 

@@ -1295,29 +1295,32 @@ export default function NewPost() {
 }
 ```
 
-An invalid input never reaches the handler: the action returns `fail(422, { error: 'Invalid input', issues })`, where `issues` are `@pyreon/validation` `FieldIssue`s: a dotted `path` (`title`, `items.0.qty`, `''` for the root), the schema's `message`, and its `code`, i18n `key` and primitive `params` when it set them (a param holding the submitted value itself is left out). With `@pyreon/form`, `form.setIssues(issues)` puts them on the fields, and a form whose `onSubmit` returns the direct call (`onSubmit: (values) => createPost(values)`) does it for you. The input is the JSON body for a direct call, or the form fields as an object for a form post. A repeated name becomes an array, and values stay strings or `File`s, so use coercing schemas (`z.coerce.number()`) for numbers and booleans in forms. Called on the server, the action validates too and returns the failure instead of running the handler.
+An invalid input never reaches the handler: the action returns `fail(422, { error: 'Invalid input', issues })`, where `issues` are `@pyreon/validation` `FieldIssue`s: a dotted `path` (`title`, `items.0.qty`, `''` for the root), the schema's `message`, and its `code`, i18n `key` and primitive `params` when it set them (a param holding the submitted value itself is left out). With `@pyreon/form`, `setIssues(form, issues)` from `@pyreon/form/issues` puts them on the fields, and a form created with `issues: fieldIssues()` whose `onSubmit` returns the direct call (`onSubmit: (values) => createPost(values)`) does it for you. The input is the JSON body for a direct call, or the form fields as an object for a form post. A repeated name becomes an array, and values stay strings or `File`s, so use coercing schemas (`z.coerce.number()`) for numbers and booleans in forms. Called on the server, the action validates too and returns the failure instead of running the handler.
 
 ### Keeping what was typed after a failed post
 
-Without JavaScript, a failed post re-renders the page, and a plain `<input name="title" />` comes back empty. Pass the submission to `@pyreon/form` and mark the fields whose posted value should come back:
+Without JavaScript, a failed post re-renders the page, and a plain `<input name="title" />` comes back empty. Pass the submission to `formEcho` from `@pyreon/form/echo` and bind through it the fields whose posted value should come back:
 
 ```tsx
 import { useForm } from '@pyreon/form'
+import { formEcho } from '@pyreon/form/echo'
+import { registerSensitive } from '@pyreon/form/sensitive'
 
 const sub = useSubmission(action)
-const form = useForm({ initialValues: { email: '', bio: '', password: '' }, echo: sub, onSubmit: () => {} })
+const form = useForm({ initialValues: { email: '', bio: '', password: '' }, onSubmit: () => {} })
+const echoed = formEcho(form, sub)
 
 <Form action={action}>
-  <input {...form.register('email', { echo: true })} />
-  <textarea {...form.register('bio', { echo: true })} />
-  <input {...form.register('password', { type: 'password' })} />
+  <input {...echoed('email')} />
+  <textarea {...echoed('bio')} />
+  <input {...registerSensitive(form, 'password')} />
 </Form>
 ```
 
 Echo is safe by default:
 
-- Only a field registered with `echo: true` takes its posted value back. Nothing is echoed without it.
-- A password (`{ type: 'password' }`) or sensitive (`{ sensitive: true }`) field is never echoed, and no option changes that. Its value is not rendered on the server at all.
+- Only a field bound through the `formEcho` binder takes its posted value back. Nothing is echoed without it.
+- A field bound with `registerSensitive` is never echoed, and no option changes that: formEcho never reads it, and `registerSensitive` throws for a field the binder already filled. Its value is not rendered on the server at all.
 - Files are never echoed. The posted text fields kept for echo are capped at 64 KiB in total; a field past the cap is not kept.
 - The posted values stay on the server, in the state of that one request. Only the values an echo field read reach the page — escaped by the renderer, in the field and in the hydration template — so the browser hydrates the same values.
 - The answer is `Cache-Control: private, no-store`, so it never lands in a shared cache.

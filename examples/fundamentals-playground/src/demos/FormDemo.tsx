@@ -1,4 +1,5 @@
 import { useField, useForm, useFormState } from '@pyreon/form'
+import { registerSensitive } from '@pyreon/form/sensitive'
 import { state as plainState } from '@pyreon/core/plain'
 
 export function FormDemo() {
@@ -60,7 +61,7 @@ export function FormDemo() {
 
           <div class="field">
             <label>Password</label>
-            <input type="password" placeholder="Min 8 characters" {...password.register({ type: 'password' })} />
+            <input type="password" placeholder="Min 8 characters" {...registerSensitive(form, 'password')} />
             {() => (password.showError() ? <div class="error">{password.error()}</div> : null)}
           </div>
 

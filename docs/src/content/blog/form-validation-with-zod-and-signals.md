@@ -118,6 +118,7 @@ The `.catch(() => null)` matters: without it, a malformed body throws inside `re
 // src/components/SignupForm.tsx
 import { Show } from '@pyreon/core'
 import { useForm } from '@pyreon/form'
+import { registerSensitive } from '@pyreon/form/sensitive'
 import { type Signup, signupSchema } from '../lib/signup-schema'
 
 export function SignupForm() {
@@ -148,7 +149,7 @@ export function SignupForm() {
       <span {...form.errorProps('email')}>{form.fields.email.error()}</span>
 
       <label {...form.labelProps('password')}>Password</label>
-      <input type="password" {...form.register('password', { type: 'password' })} />
+      <input {...registerSensitive(form, 'password')} />
       <span {...form.errorProps('password')}>{form.fields.password.error()}</span>
 
       <label {...form.labelProps('age')}>Age</label>

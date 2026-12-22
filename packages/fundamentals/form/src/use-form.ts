@@ -1,13 +1,12 @@
 import { createUniqueId, onUnmount } from '@pyreon/core'
 import type { Computed, Signal } from '@pyreon/reactivity'
 import { batch, computed, effect, isServer, signal, untrack } from '@pyreon/reactivity'
-import type { FieldIssue, SchemaValidateFn } from '@pyreon/validation'
-import { FIELD_ISSUES, fieldIssuesOf, isStandardSchema, standardSchemaToValidator } from '@pyreon/validation'
+import type { SchemaValidateFn } from '@pyreon/validation'
+import { isStandardSchema, standardSchemaToValidator } from '@pyreon/validation'
 import { findPathAncestorConflict, nearestAncestorField, nestValues } from './path'
+import { sensitiveFields } from './sensitive-marks'
 import type {
-  FieldRegisterSensitiveProps,
   RegisterOptions,
-  SensitiveRegisterOptions,
   FieldErrorProps,
   FieldLabelProps,
   FieldRegisterCheckboxProps,
@@ -47,22 +46,29 @@ const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number)
 /**
  * The field's WRITABLE error signal — module-private. The public
  * `FieldState.error` is a read-only `Computed` over it: every write goes
- * through the form (`setFieldError`, `setIssues`, validation), so the form is
+ * through the form (`setFieldError`, `setErrors`, validation), so the form is
  * the one owner of what a field's error is.
  */
 const ERR: unique symbol = Symbol('pyreon.form.errorSignal') as never
 
-/** The part of a `register()` cache key after `<field>:` — the type and an optional `:s` (sensitive) / `:e` (echo) marker. */
-const REGISTER_KEY_SUFFIX = /^(?:text|number|checkbox|file|password)(?::[se])?$/
-
-/** Does `value` implement the field-issue protocol (an explicit carrier)? */
-function isIssueCarrier(value: unknown): boolean {
-  return (
-    (typeof value === 'object' || typeof value === 'function') &&
-    value !== null &&
-    typeof (value as Record<symbol, unknown>)[FIELD_ISSUES] === 'function'
-  )
+// Dev: a plain `register()` binding typed into an `<input type="password">` is
+// rendered by the server like a text field; `registerSensitive` marks the field.
+// Module-level and only reached from a dev-gated call, so a production bundle
+// drops it whole. Weak: a field that is gone leaves no entry.
+let warnedPasswordFields: WeakSet<object> | undefined
+function warnUnmarkedPassword(field: string, fieldState: object): void {
+  warnedPasswordFields ??= new WeakSet()
+  if (warnedPasswordFields.has(fieldState) || sensitiveFields.has(fieldState)) return
+  warnedPasswordFields.add(fieldState)
+  if (process.env.NODE_ENV !== 'production') {
+    // oxlint-disable-next-line no-console
+    console.warn(
+      `[Pyreon] register("${field}") is bound to an <input type="password">. Bind it with ` +
+        `registerSensitive(form, "${field}") from @pyreon/form/sensitive — the server then never renders its value.`,
+    )
+  }
 }
+
 
 class FieldStateImpl<T> implements FieldState<T> {
   value: Signal<T>
@@ -308,7 +314,8 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
   options: UseFormOptions<TValues>,
 ): FormState<TValues> {
   const opts = options as UseFormOptions<Record<string, unknown>>
-  const { initialValues: rawInitialValues, onSubmit, validators, schema: schemaInput, validateOn = 'blur', debounceMs, focusOnError = true, formatIssue, echo: echoSource } = opts
+  const { initialValues: rawInitialValues, onSubmit, validators, schema: schemaInput, validateOn = 'blur', debounceMs, focusOnError = true } = opts
+  const issues = options.issues
 
   // Resolve initialValues — static object or reactive accessor
   const initialValues = typeof rawInitialValues === 'function'
@@ -577,8 +584,6 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
 
   const isValidating = signal(false)
   const submitError = signal<unknown>(undefined)
-  // The form-level error `setIssues` could not route to a field (`path: ''`).
-  const formErrorSig = signal<FieldError>(undefined)
   // Whether the most recent submit completed successfully (onSubmit ran
   // without a validation failure / throw). false at each submit start + reset.
   const isSubmitSuccessful = signal(false)
@@ -1201,7 +1206,6 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     // effect flush after every signal has been updated.
     batch(() => {
       submitError.set(undefined)
-      formErrorSig.set(undefined)
       isSubmitSuccessful.set(false)
       submitCount.update((n) => n + 1)
       for (const [name] of fieldEntries) {
@@ -1219,28 +1223,16 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
 
     isSubmitting.set(true)
     try {
-      // A RETURNED issue carrier (a server's 422 answered as a value — zero's
-      // `fail()` result) is a failed submit whose issues belong on the fields.
-      // Only an explicit carrier (the protocol key): a successful result that
-      // merely has an `issues` field (a list of tickets) is not a failure.
+      // `issues` (from `@pyreon/form/issues`) decides whether what `onSubmit`
+      // returned or threw carries field issues; when it does, they are on the
+      // fields and the submit failed. Without it the core knows no carriers.
       const result = await onSubmit(getSubmitValues())
-      const returned = isIssueCarrier(result) ? fieldIssuesOf(result) : undefined
-      if (returned) {
-        setIssues(returned)
-        return { threw: false }
-      }
+      if (issues?.(result, false, form)) return { threw: false }
       isSubmitSuccessful.set(true)
 
       return { threw: false }
     } catch (err) {
-      // A THROWN issue carrier (an @pyreon/http 4xx `{ issues }`, a
-      // @pyreon/validate `ValidationError`) goes to the fields too, not to
-      // `submitError`: it is the user's input that was rejected.
-      const thrown = fieldIssuesOf(err)
-      if (thrown) {
-        setIssues(thrown)
-        return { threw: false }
-      }
+      if (issues?.(err, true, form)) return { threw: false }
       submitError.set(err)
 
       return { threw: true, error: err }
@@ -1321,7 +1313,6 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
       if (keepDirty) {
         for (const k of Object.keys(keepDirty)) fields[k as keyof TValues].dirty.set(true)
       }
-      if (!resetOptions?.keepErrors) formErrorSig.set(undefined)
       if (!resetOptions?.keepSubmitCount) {
         submitCount.set(0)
         submitError.set(undefined)
@@ -1357,34 +1348,9 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
   }
 
   const clearErrors = () => {
-    batch(() => {
-      for (const [name] of fieldEntries) {
-        fields[name][ERR].set(undefined)
-      }
-      formErrorSig.set(undefined)
-    })
-  }
-
-  const issueText = (issue: FieldIssue): string => (formatIssue ? formatIssue(issue) : issue.message)
-
-  // Show a list of FieldIssues: REPLACE every field's error, routing each issue
-  // to the most specific field its path names (the same routing as schema
-  // errors, so a nested `address.city` reaches a leaf field or its object
-  // field). The first issue per field wins. Issues matching no field become
-  // the form-level `formError`.
-  const setIssues = (issues: readonly FieldIssue[]): void => {
-    const byPath = Object.create(null) as Record<string, FieldError>
-    for (const issue of issues) {
-      if (byPath[issue.path] === undefined) byPath[issue.path] = issueText(issue)
+    for (const [name] of fieldEntries) {
+      fields[name][ERR].set(undefined)
     }
-    batch(() => {
-      for (const [name] of fieldEntries) {
-        fields[name][ERR].set(matchSchemaErrorForField(byPath, name, fieldNames))
-      }
-      const orphans = orphanSchemaErrorKeys(byPath, fieldNames)
-      formErrorSig.set(orphans.length > 0 ? byPath[orphans[0]!] : undefined)
-    })
-    if (focusOnError) focusFirstError()
   }
 
   const resetField = (
@@ -1439,83 +1405,12 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     }
   }
 
-  // Dev: a field bound to an `<input type="password">` without the sensitive
-  // marker would be rendered and echoed like a text field on the server.
-  const warnedUnmarked = process.env.NODE_ENV !== 'production' ? new Set<string>() : undefined
-  const warnUnmarkedPassword = (field: string): void => {
-    if (warnedUnmarked === undefined || warnedUnmarked.has(field)) return
-    warnedUnmarked.add(field)
-    if (process.env.NODE_ENV !== 'production') {
-      // oxlint-disable-next-line no-console
-      console.warn(
-        `[Pyreon] register("${field}") is bound to an <input type="password"> but was not registered as one. ` +
-          `Use register("${field}", { type: 'password' }) — a password field's value is then never rendered by the ` +
-          `server or echoed back after a failed form post.`,
-      )
-    }
-  }
-
-  // The `onInput` of a `register()` bag: writes the input's value to the field
-  // in the shape its type asks for.
-  const inputHandler =
-    (field: string, fieldState: FieldStateImpl<unknown>, type: string | undefined, sensitive: boolean) =>
-    (e: Event): void => {
-      const target = e.target as HTMLInputElement
-      if (type === 'checkbox') {
-        fieldState.setValue(target.checked)
-      } else if (type === 'file') {
-        // A file input can't be value-controlled — write its FileList to the
-        // field (value() is `FileList | null`; read `files?.[0]` for one file).
-        fieldState.setValue(target.files)
-      } else if (type === 'number') {
-        const num = target.valueAsNumber
-        // An empty or unparsable number input stores `undefined`, never the raw
-        // string — a `'' `/`'1e'` in a `number` field fails every numeric
-        // schema with a type error the user cannot see the cause of.
-        fieldState.setValue(Number.isNaN(num) ? undefined : num)
-      } else {
-        if (process.env.NODE_ENV !== 'production' && !sensitive && target.type === 'password') {
-          warnUnmarkedPassword(field)
-        }
-        fieldState.setValue(target.value)
-      }
-    }
-
-  // The value posted in a failed no-JS submission, read once when an
-  // echo-registered binding is created — on the server and again on
-  // hydration, so both render the same value.
-  const applyEcho = (field: string, fieldState: FieldStateImpl<unknown>, numeric: boolean): void => {
-    const posted = echoSource?.echo(field)
-    if (posted === undefined) return
-    if (!numeric) {
-      fieldState.setValue(posted)
-      return
-    }
-    const num = posted.trim() === '' ? Number.NaN : Number(posted)
-    fieldState.setValue(Number.isNaN(num) ? undefined : num)
-  }
-
-  // How a register() call binds: sensitive, echoed, and its cache key.
-  const bindingOf = (
-    field: string,
-    registerOpts: { type?: string | undefined; sensitive?: true; echo?: boolean | undefined } | undefined,
-  ): { sensitive: boolean; echo: boolean; cacheKey: string } => {
-    const type = registerOpts?.type ?? 'text'
-    // A password is always sensitive; `sensitive: true` marks any other secret.
-    const sensitive = type === 'password' || registerOpts?.sensitive === true
-    // Echo: text-like, non-sensitive fields only — a secret is never echoed.
-    const echo = !sensitive && registerOpts?.echo === true && type !== 'checkbox' && type !== 'file'
-    const suffix = sensitive ? ':s' : echo ? ':e' : ''
-
-    return { sensitive, echo, cacheKey: `${field}:${type}${suffix}` }
-  }
-
   // Memoized register props per field+type combo. Cache value type is
   // the union of both shapes since checkbox returns `FieldRegisterCheckboxProps`
   // and the rest return `FieldRegisterProps<unknown>`.
   const registerCache = new Map<
     string,
-    FieldRegisterProps<unknown> | FieldRegisterSensitiveProps<unknown> | FieldRegisterCheckboxProps | FieldRegisterFileProps
+    FieldRegisterProps<unknown> | FieldRegisterCheckboxProps | FieldRegisterFileProps
   >()
 
   function register<K extends keyof TValues & string>(
@@ -1528,15 +1423,11 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
   ): FieldRegisterFileProps
   function register<K extends keyof TValues & string>(
     field: K,
-    options: SensitiveRegisterOptions,
-  ): FieldRegisterSensitiveProps<TValues[K]>
-  function register<K extends keyof TValues & string>(
-    field: K,
     options?: RegisterOptions,
   ): FieldRegisterProps<TValues[K]>
   function register<K extends keyof TValues & string>(
     field: K,
-    fieldOpts?: { type?: 'checkbox' | 'number' | 'file' | 'password' | undefined; sensitive?: true; echo?: boolean | undefined },
+    fieldOpts?: { type?: 'checkbox' | 'number' | 'file' | undefined },
   ): FieldRegisterProps<TValues[K]> | FieldRegisterCheckboxProps | FieldRegisterFileProps {
     // Guard BEFORE the cache: an undeclared field must throw the actionable
     // guidance (same contract as useField/setFieldValue), never the bare
@@ -1551,7 +1442,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
           `registerField("${field}", initialValue) — @pyreon/form does not auto-register fields.`,
       )
     }
-    const { sensitive, echo, cacheKey } = bindingOf(field, fieldOpts)
+    const cacheKey = `${field}:${fieldOpts?.type ?? 'text'}`
     const cached = registerCache.get(cacheKey)
     if (cached) {
       return cached as
@@ -1561,7 +1452,27 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     }
 
     const fieldState = fields[field]
-    const onInput = inputHandler(field, fieldState as FieldStateImpl<unknown>, fieldOpts?.type, sensitive)
+    const onInput = (e: Event) => {
+      const target = e.target as HTMLInputElement
+      if (fieldOpts?.type === 'checkbox') {
+        fieldState.setValue(target.checked as TValues[K])
+      } else if (fieldOpts?.type === 'file') {
+        // A file input can't be value-controlled — write its FileList to the
+        // field (value() is `FileList | null`; read `files?.[0]` for one file).
+        fieldState.setValue(target.files as TValues[K])
+      } else if (fieldOpts?.type === 'number') {
+        const num = target.valueAsNumber
+        // An empty or unparsable number input stores `undefined`, never the raw
+        // string — a `'' `/`'1e'` in a `number` field fails every numeric
+        // schema with a type error the user cannot see the cause of.
+        fieldState.setValue((Number.isNaN(num) ? undefined : num) as TValues[K])
+      } else {
+        if (process.env.NODE_ENV !== 'production' && target.type === 'password') {
+          warnUnmarkedPassword(field, fieldState)
+        }
+        fieldState.setValue(target.value as TValues[K])
+      }
+    }
     const onBlur = () => {
       fieldState.setTouched()
     }
@@ -1622,29 +1533,6 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
       registerCache.set(cacheKey, fileProps)
       return fileProps
     }
-
-    if (sensitive) {
-      // A sensitive field's value never reaches server-rendered HTML: on the
-      // server the props carry NO `value` (whatever the field holds — an
-      // initial value, a restored one), so no `value` attribute is rendered.
-      // In the browser it binds like any text field. No option changes this.
-      const sensitiveProps: FieldRegisterSensitiveProps<TValues[K]> = {
-        id,
-        name: field,
-        ...(fieldOpts?.type === 'password' ? { type: 'password' as const } : {}),
-        ...(isServer ? {} : { value: fieldState.value }),
-        onInput,
-        onBlur,
-        disabled,
-        readOnly,
-        'aria-invalid': ariaInvalid,
-        'aria-describedby': ariaDescribedby,
-      }
-      registerCache.set(cacheKey, sensitiveProps as FieldRegisterSensitiveProps<unknown>)
-      return sensitiveProps
-    }
-
-    if (echo) applyEcho(field, fieldState as FieldStateImpl<unknown>, fieldOpts?.type === 'number')
 
     const props: FieldRegisterProps<TValues[K]> = {
       id,
@@ -1780,14 +1668,9 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     delete (currentInitials as Record<string, unknown>)[name]
     delete (fields as Record<string, unknown>)[name]
     _fieldIds.delete(name)
-    // Every cached binding of this field, whatever its type and marker
-    // (`name:password:s`, `name:text:e`, …), so a re-registered field never
-    // gets a bag bound to the removed field's signals.
-    for (const cacheKey of [...registerCache.keys()]) {
-      if (cacheKey.startsWith(name + ':') && REGISTER_KEY_SUFFIX.test(cacheKey.slice(name.length + 1))) {
-        registerCache.delete(cacheKey)
-      }
-    }
+    // Every cached binding of this field, so a re-registered field never gets
+    // a bag bound to the removed field's signals.
+    for (const t of ['text', 'number', 'checkbox', 'file']) registerCache.delete(name + ':' + t)
     const idx = fieldEntries.findIndex(([n]) => n === key)
     if (idx !== -1) fieldEntries.splice(idx, 1)
     fieldNames.delete(name)
@@ -1812,7 +1695,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     })
   }
 
-  const form = {
+  const form: FormState<TValues> = {
     fields,
     isSubmitting,
     isValidating,
@@ -1831,8 +1714,6 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     setFieldValue,
     setFieldError,
     setErrors,
-    setIssues,
-    formError: () => formErrorSig(),
     clearErrors,
     resetField,
     register,
