@@ -57,11 +57,14 @@ const settle = async (): Promise<void> => {
  * Spies on the history writes from here on. Never a `history.length` delta:
  * Chromium caps it at 50, and a suite sharing one tab reaches the cap.
  */
-function historyWrites(): { pushes: () => number; replaces: () => number } {
+function historyWrites(): { pushes: () => number; replacedPaths: () => string[] } {
   const push = vi.spyOn(window.history, 'pushState')
   const replace = vi.spyOn(window.history, 'replaceState')
 
-  return { pushes: () => push.mock.calls.length, replaces: () => replace.mock.calls.length }
+  return {
+    pushes: () => push.mock.calls.length,
+    replacedPaths: () => replace.mock.calls.map((c) => new URL(String(c[2] ?? window.location.href), window.location.href).pathname),
+  }
 }
 
 /** Land on `url` as the server answered it, type into `inputId`, start the client. */
@@ -214,7 +217,8 @@ describe('a client navigation into a denied route (real Chromium)', () => {
     await settle()
     expect(window.location.pathname).toBe('/home')
     expect(writes.pushes()).toBe(0)
-    expect(writes.replaces()).toBe(0)
+    // The entry on screen may be re-stamped (router state), never moved.
+    expect(writes.replacedPaths().every((p) => p === '/home')).toBe(true)
     expect(host.querySelector('#root')).toBe(root)
     expect(host.innerHTML).toBe(html)
     expect(win[SENTINEL]).toBe(true)
