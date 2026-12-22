@@ -205,7 +205,7 @@ export function createFormActionMiddleware(opts: FormActionMiddlewareOptions): M
     const headers = new Headers(ctx.req.headers)
     headers.delete('content-type')
     headers.delete('content-length')
-    const getReq = new Request(getUrl, { method: 'GET', headers })
+    const getReq = new Request(getUrl, { method: 'GET', headers, signal: ctx.req.signal })
     // The same visitor: the page's loaders find the session and the preview
     // mark the POST's middleware keyed by `ctx.req` (#5173).
     _linkVisitorRequest(getReq, ctx.req)

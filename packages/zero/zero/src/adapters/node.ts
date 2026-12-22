@@ -93,7 +93,7 @@ export function nodeAdapter(adapterOptions: NodeAdapterOptions = {}): Adapter {
 import { createServer } from "node:http"
 import { readFile, realpath } from "node:fs/promises"
 import { join, extname, sep } from "node:path"
-import { Readable } from "node:stream"
+import { PassThrough, Readable } from "node:stream"
 import { fileURLToPath } from "node:url"
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url))
@@ -205,6 +205,62 @@ function answerFailure(req, res, err) {
   }
 }
 
+// The answer is out and the request body is still arriving. A body somebody
+// reads (\`return new Response(null, { status: 202 })\` and go on) is left
+// alone. One nobody reads pauses the socket, so a later request on it is never
+// seen, and closing at once can reset the connection before the client has read
+// the answer. So the rest of it is read and dropped, for a limited time
+// (RFC 9112, section 9.6). A client that finishes keeps its connection; one
+// that does not is cut off.
+const DISCARD_MS = 2000
+// How long a handler has after its answer to start reading (an error, status
+// 400 or higher, does not wait). Also how often to look whether the body still
+// has a reader: nothing reports a released one.
+const READER_CHECK_MS = 1000
+function __pyreonFinishBody(req, res, upload, body) {
+  const socket = req.socket
+  let timer
+  let ended = false
+  // On a connection that ends with this answer (\`Connection: close\`,
+  // HTTP/1.0) only our side ends until the body is in. node has no option for
+  // it: it always calls this method once the last answer is written.
+  const endOurSide = () => {
+    ended = true
+    socket.end()
+  }
+  socket.destroySoon = endOurSide
+  const done = () => {
+    clearTimeout(timer)
+    req.off("close", done)
+    socket.off("close", lost)
+    // By now the next request on the connection can have put its own there.
+    if (socket.destroySoon === endOurSide) delete socket.destroySoon
+    if (ended) socket.destroySoon()
+  }
+  // node reports a client that leaves now to nobody: tell the reader, unless
+  // the body is in and only waits to be read.
+  const lost = () => {
+    if (!req.complete) upload.destroy(new Error("[Pyreon] Client disconnected before the request body was complete."))
+    done()
+  }
+  const check = () => {
+    if (req.complete) return done()
+    if (upload.destroyed || !body.locked) {
+      timer = setTimeout(() => socket.destroy(), DISCARD_MS)
+      req.unpipe(upload)
+      upload.destroy()
+      req.resume()
+    } else timer = setTimeout(check, READER_CHECK_MS)
+    timer.unref()
+  }
+  req.on("close", done)
+  socket.on("close", lost)
+  // No wait for a reader when the body was given up (over its limit), or when
+  // the answer is an error: many clients read it only after sending the body.
+  if (upload.destroyed || res.statusCode >= 400) check()
+  else timer = setTimeout(check, READER_CHECK_MS).unref()
+}
+
 // One catch around the whole callback: whatever fails while a request is
 // handled is answered for that request, and nothing rejects out of here.
 const server = createServer((req, res) => respond(req, res).catch((err) => answerFailure(req, res, err)))
@@ -236,6 +292,13 @@ async function respond(req, res) {
     if (value) headers[key] = Array.isArray(value) ? value.join(", ") : value
   }
 
+  // The handler reads the body through its own stream, so giving that up (a
+  // body over the limit is cancelled) leaves \`req\` readable for
+  // \`__pyreonFinishBody\`. Node itself drops a body \`Request\` never got (GET).
+  const upload = req.method === "GET" || req.method === "HEAD" ? null : req.pipe(new PassThrough())
+  if (upload !== null) upload.on("error", () => {})
+  const uploadBody = upload === null ? null : Readable.toWeb(upload)
+
   // Client disconnect (closed tab, aborted fetch), tracked BEFORE the handler
   // runs: \`close\` can fire during the render, and a runner that subscribes
   // after awaiting the handler waits for an event that already happened (a
@@ -256,6 +319,7 @@ async function respond(req, res) {
     if (disconnect.signal.aborted || res.writableFinished) return
     disconnect.abort(new Error("[Pyreon] Client disconnected before the response finished."))
     cancelBody()
+    if (upload !== null) upload.destroy(disconnect.signal.reason)
     if (wake !== null) wake()
   }
   res.once("close", gone)
@@ -263,17 +327,20 @@ async function respond(req, res) {
 
   // Forward the body. Without it every POST/PUT reached API routes and
   // actions EMPTY, and a handler calling \`req.json()\` threw.
-  const hasBody = req.method !== "GET" && req.method !== "HEAD"
   const request = new Request(url.href, {
     method: req.method,
     headers,
     signal: disconnect.signal,
-    ...(hasBody ? { body: Readable.toWeb(req), duplex: "half" } : {}),
+    ...(uploadBody !== null ? { body: uploadBody, duplex: "half" } : {}),
   })
   // The client's socket address, for rate limiting and logging (read by
   // remoteAddress(req) from @pyreon/server). Set on the Request, not a
   // header, so a client cannot forge it.
   request[Symbol.for("pyreon.remoteAddress")] = req.socket.remoteAddress
+  // Held until the answer is out. A handler that waits only for its request's
+  // signal keeps nothing alive: a collection would take the request, and with
+  // it the news that the client left.
+  res.pyreonRequest = request
 
   try {
     let response
@@ -370,6 +437,7 @@ async function respond(req, res) {
     if (!disconnect.signal.aborted) res.end()
   } finally {
     res.off("close", gone)
+    if (upload !== null && !req.complete && !req.destroyed) __pyreonFinishBody(req, res, upload, uploadBody)
   }
 }
 

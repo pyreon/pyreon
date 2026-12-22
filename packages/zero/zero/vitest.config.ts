@@ -31,7 +31,6 @@ export default defineNodeConfig({
     // Server-runtime middleware / SSR entry:
     'src/entry-server.ts',
     'src/cache.ts',
-    'src/cache-glob.ts', // split out of cache.ts
     'src/compression.ts',
     'src/compression-filter.ts', // split out of compression.ts
     'src/isr.ts',

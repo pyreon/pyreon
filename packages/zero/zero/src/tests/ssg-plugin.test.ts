@@ -1516,6 +1516,73 @@ describe('ssgPlugin', () => {
       })
     })
 
+    it('a param is one segment, a catch-all the rest, and other characters are literal', () => {
+      const claimed = (pattern: string, paths: string[]) =>
+        Object.keys(_internal.buildRevalidateManifest([route(pattern, '60')], paths))
+      expect(claimed('/posts/:id', ['/posts/1', '/posts/1/edit', '/posts', '/other/1'])).toEqual(['/posts/1'])
+      expect(claimed('/a.b/:id/(c)', ['/a.b/1/(c)', '/axb/1/(c)', '/a.b/1/c'])).toEqual(['/a.b/1/(c)'])
+      expect(claimed('/:lang/docs/:rest*', ['/en/docs/a/b', '/en/docs', '/en/blog/a'])).toEqual(['/en/docs/a/b'])
+      expect(claimed('/:rest*', ['/', '/a', '/a/b'])).toEqual(['/', '/a', '/a/b'])
+      // The parameter is the whole segment, whatever its name starts with.
+      expect(claimed('/:2fa', ['/on', '/:2fa/x'])).toEqual(['/on'])
+    })
+
+    it('a param never matches an empty segment', () => {
+      const claimed = (pattern: string, paths: string[]) =>
+        Object.keys(_internal.buildRevalidateManifest([route(pattern, '60')], paths))
+      expect(claimed('/:slug', ['/', '/a', '/a/'])).toEqual(['/a'])
+      expect(claimed('/posts/:id', ['/posts/', '/posts/1', '/posts/1/', '/posts//1'])).toEqual(['/posts/1'])
+      expect(claimed('/:lang/docs/:rest*', ['//docs/a', '/en/docs/a', '/en/docs/'])).toEqual(['/en/docs/a', '/en/docs/'])
+    })
+
+    it('the home page keeps its own value next to a dynamic route', () => {
+      const home = (value: string | undefined, other: ReturnType<typeof route>) => [
+        _internal.buildRevalidateManifest([route('/', value), other], ['/']),
+        // The order of the files does not matter.
+        _internal.buildRevalidateManifest([other, route('/', value)], ['/']),
+      ]
+      for (const pattern of ['/:slug', '/:rest*', '/:lang/:slug*']) {
+        expect(home('3600', route(pattern, '60')), pattern).toEqual([{ '/': 3600 }, { '/': 3600 }])
+        // No export: the page is not listed, and no other route speaks for it.
+        expect(home(undefined, route(pattern, '60')), pattern).toEqual([{}, {}])
+      }
+    })
+
+    it('a path with a trailing slash is not the list page, and no param claims it', () => {
+      expect(_internal.buildRevalidateManifest([route('/posts', '3600'), route('/posts/:id', '60')], ['/posts/'])).toEqual({})
+    })
+
+    it('matches what the equivalent regular expression matches', () => {
+      // `:param` is `[^/]+`, `:param*` is `.*`, everything else is literal.
+      const reference = (pattern: string): RegExp =>
+        new RegExp(
+          `^${pattern
+            .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+            .replace(/:([A-Za-z_$][\w$-]*)\*/g, '.*')
+            .replace(/:([A-Za-z_$][\w$-]*)/g, '[^/]+')}$`,
+        )
+      let state = 3
+      const pick = (from: readonly string[]): string => {
+        state = (Math.imul(state, 1103515245) + 12345) >>> 0
+
+        return from[(state >>> 8) % from.length] as string
+      }
+      const pathOf = (segments: readonly string[], lengths: readonly string[]): string =>
+        `/${Array.from({ length: pick(lengths).length }, () => pick(segments)).join('/')}`
+      let matches = 0
+      for (let n = 0; n < 20_000; n++) {
+        const pattern = pathOf(['a', 'b', 'a.b', '(c)', ':id', ':id', ':post-id', ':rest*'], ['', 'x', 'xx', 'xxx', 'xxxx'])
+        const path = pathOf(['a', 'a', 'b', 'a.b', 'axb', '(c)', ''], ['', 'x', 'xx', 'xxx', 'xxxx'])
+        const expected = reference(pattern).test(path)
+        if (expected) matches++
+        const claimed = path in _internal.buildRevalidateManifest([route(pattern, '60')], [path])
+        expect(claimed, `${pattern} on ${path}`).toBe(expected)
+      }
+      // Both answers were exercised.
+      expect(matches).toBeGreaterThan(1000)
+      expect(matches).toBeLessThan(19_000)
+    })
+
     it('skips layouts / errors / loading / notFound routes (they never appear in writtenPaths anyway)', () => {
       // Defense-in-depth — the SSG render loop already skips these
       // route kinds, so they shouldn't reach writtenPaths. The

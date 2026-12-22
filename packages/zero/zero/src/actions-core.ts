@@ -17,6 +17,7 @@ import {
 } from './action-wire'
 import { _resetSubmissions } from './form'
 import { loadOutsideRequest } from './load-outside-request'
+import { readBodyWithin } from './read-body'
 import { isStandardSchema } from './standard-schema'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -571,9 +572,8 @@ export interface ActionPayload {
  * Read the request body under `limit` bytes and parse it. Returns an error
  * `Response` (413 / 400) instead of a payload when the body is refused.
  *
- * The limit is enforced twice: `Content-Length` rejects early without
- * reading, and the stream is counted while reading, because the header is
- * optional (chunked uploads) and client-controlled.
+ * The limit covers a missing or wrong `Content-Length` too
+ * (see `readBodyWithin`).
  *
  * @internal
  */
@@ -582,37 +582,11 @@ export async function readActionPayload(
   limit: number,
   asJsonError = true,
 ): Promise<ActionPayload | Response> {
-  const tooLarge = (): Response =>
-    asJsonError
+  const bytes = await readBodyWithin(req, limit)
+  if (bytes === null) {
+    return asJsonError
       ? Response.json({ error: 'Request body too large' }, { status: 413 })
       : new Response('Payload Too Large', { status: 413, headers: { 'Content-Type': 'text/plain' } })
-
-  const declared = req.headers.get('content-length')
-  if (declared !== null && Number(declared) > limit) return tooLarge()
-
-  let bytes: Uint8Array<ArrayBuffer>
-  if (!req.body) {
-    bytes = new Uint8Array(0)
-  } else {
-    const reader = req.body.getReader()
-    const chunks: Uint8Array[] = []
-    let total = 0
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      total += value.byteLength
-      if (total > limit) {
-        await reader.cancel().catch(() => {})
-        return tooLarge()
-      }
-      chunks.push(value)
-    }
-    bytes = new Uint8Array(total)
-    let offset = 0
-    for (const c of chunks) {
-      bytes.set(c, offset)
-      offset += c.byteLength
-    }
   }
 
   // Parse separately so a malformed body is a 400 (client problem), not a

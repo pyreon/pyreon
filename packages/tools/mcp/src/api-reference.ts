@@ -6312,7 +6312,8 @@ body.toString() // "amount=2000&metadata%5Border%5D=A1"`,
     notes: 'Onion middleware, chosen over axios-style interceptor arrays because it is the only shape that expresses what people actually need: retry calls `next()` in a LOOP (an interceptor pair cannot re-enter the chain, which is why axios users end up hanging `config.__isRetry` flags off the request), refresh inspects the response and re-issues, and a mock or cache returns WITHOUT calling `next`. Order is lexical — the `use: [...]` array — so there is no registration registry and no eject handle to leak.',
     mistakes: `- Forgetting to return the response from \`next()\`. The chain resolves to whatever each middleware returns.
 - Assuming \`next()\` may only be called once. Calling it repeatedly is exactly what makes retry possible.
-- Mutating \`request.headers\` expecting it to affect an already-issued attempt — mutate before calling \`next()\`.`,
+- Mutating \`request.headers\` expecting it to affect an already-issued attempt — mutate before calling \`next()\`.
+- Changing \`request.url\` in a middleware that comes after \`bearer()\`. \`bearer()\` compares the URL it is given with \`baseUrl\`, so the token goes along to the new one. Put \`bearer()\` after every middleware that changes the URL, in most clients last.`,
   },
 
   'http/retry': {
@@ -6344,7 +6345,8 @@ export const middleware = (ctx: { req: Request }) =>
     notes: 'Establish the per-request SSR context, from `@pyreon/http/server`. Inside it a relative URL resolves against the inbound origin (on the server it otherwise has no origin and fetch rejects) and `forwardHeaders` can copy cookies through. Backed by AsyncLocalStorage rather than a module-level variable, so concurrent renders never see each other’s request — the naive shared slot forwards one user’s session cookie into another user’s render. This is the only entry that imports node:async_hooks, keeping it out of every browser bundle.',
     mistakes: `- Importing it from \`@pyreon/http\` instead of \`@pyreon/http/server\` — the split is what keeps node:async_hooks out of the client bundle.
 - Expecting relative URLs to resolve on the server WITHOUT it. There is no ambient origin until you wire it.
-- Assuming headers forward automatically. \`forwardHeaders\` requires an explicit allowlist and stops at the origin boundary by default.`,
+- Assuming headers forward automatically. \`forwardHeaders\` requires an explicit allowlist and stops at the origin boundary by default.
+- Forwarding a credential header of your own (\`x-api-key\`) to an API that may redirect. On a redirect to another origin \`fetch\` drops \`authorization\` and \`cookie\`, but not your header. Forward it only to an API you trust, or pass \`transport: createFetchTransport((url, init) => fetch(url, { ...init, redirect: "manual" }))\`.`,
   },
 
   'http/openEventStream': {

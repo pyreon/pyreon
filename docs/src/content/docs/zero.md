@@ -1963,6 +1963,10 @@ When `mode: 'ssr'` or `mode: 'isr'` is set, the build pipeline also produces a s
 
 After the bundle lands the configured adapter's `build({ kind: 'ssr', … })` is invoked so platform adapters (vercel/cloudflare/netlify) can wrap it into a deployable serverless function. The recursive SSR sub-build uses `PYREON_ZERO_SSR_INNER_BUILD` as its env-flag gate (distinct from SSG's `PYREON_ZERO_SSG_INNER_BUILD`) so the two modes can never collide.
 
+### An answer before the request body has arrived (Node)
+
+When the Node server answers while the request body is still arriving (a refusal, a `413`, a `202`), the client gets the answer at once. A body your handler still reads is left to it, however long that takes. One nobody has read for a second is received and dropped, so the next request on the connection is answered; a client that then goes on sending for 2 more seconds is cut off. An answer with status 400 or higher does not wait that second: a body nobody is reading then is dropped at once. A body passed on with `clone()`, `new Request(request)` or `fetch` counts as read. Work that goes on after the answer should start reading the body before it answers.
+
 ### Edge runtimes and per-route `runtime`
 
 A route (page or API) can ask to run on an edge runtime:
@@ -2332,6 +2336,8 @@ createServer({ routes, middleware: [webVitalsEndpoint('/api/vitals', (m) => log.
 ```
 
 Reports LCP, CLS, INP, FCP and TTFB with `web-vitals`-library semantics (activation-relative timings, session-window CLS, p98 INP with `durationThreshold: 40`, LCP finalized on first input or hide). Each metric carries `value`, `delta`, `rating`, `id`, `path` and `navigationType`. **Deviation:** on a client-side route change (the active router's `afterEach`, or the `router` option) CLS and INP are reported and reset per route (`navigationType: 'soft-navigation'`); LCP, FCP and TTFB are reported for the initial hard load only. No attribution build, no bfcache re-reporting, no first-input fallback for browsers without `interactionId`.
+
+`webVitalsEndpoint` answers `204` for a metric, `400` for a malformed body, and `413` as soon as a body passes 4 KiB; it does not read the rest.
 
 ## Subpath Exports
 
