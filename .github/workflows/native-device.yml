@@ -1162,11 +1162,14 @@ jobs:
   # even when the run was cancelled; that verdict is red.
   #
   # A `success` is only as good as the matrix: a shard left out of it never
-  # ran. The matrix comes from the `changes` job's plan, and an edit to that
-  # job selects no lane, so this job recomputes the plan from the same
-  # selection with scripts/ios-shards.sh (named here, so an edit to it
-  # selects the iOS lane) and fails when the planned shards differ. An empty
-  # plan means the matrix fell back to every shard, which needs no check.
+  # ran. This job runs a CONSISTENCY check, not an independent one: it
+  # reruns scripts/ios-shards.sh `plan` on the same selection and compares
+  # the result with the `ios-shards` output the matrix was built from. Same
+  # script, same input, so it does not catch a wrong plan in the script
+  # itself (the unit tests cover that); it catches the plumbing between them
+  # going wrong — an edit to the `changes` job's plan step or its output
+  # wiring, which selects no lane on its own PR. An empty plan means the
+  # matrix fell back to every shard, which needs no check.
   ios-build:
     name: iOS — xcodebuild (Simulator SDK)
     needs: [changes, ios-shard]

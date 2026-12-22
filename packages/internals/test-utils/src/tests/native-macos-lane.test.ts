@@ -584,11 +584,23 @@ describe('the iOS shards and their fail-closed aggregator (native-device.yml)', 
   it.each([
     [['plan'], 'bogus', 'which no shard owns'],
     [['select', 'a'], 'bogus', 'which no shard owns'],
+    // App names are matched exactly, never as a regex or a glob.
+    [['plan'], '.*', "the run selected iOS app '.*', which no shard owns"],
+    [['select', 'a'], '.*', "the run selected iOS app '.*', which no shard owns"],
+    [['plan'], 'a/b', "the run selected iOS app 'a/b', which no shard owns"],
+    [['select', 'b'], 'a/b', "the run selected iOS app 'a/b', which no shard owns"],
+    [['plan'], 'counter.', "the run selected iOS app 'counter.', which no shard owns"],
+    [['select', 'b'], 'counter.', "the run selected iOS app 'counter.', which no shard owns"],
+    // A set selection that names no app is an error in both modes.
+    [['plan'], '   ', 'names no app'],
+    [['select', 'a'], '   ', 'names no app'],
+    [['select', 'b'], ' \t ', 'names no app'],
     [['select', 'c'], 'all', "unknown iOS shard 'c'"],
     [[], 'all', 'usage'],
   ])('%j with selection %j fails closed', (args, selected, message) => {
     const r = shardsScript(args, selected)
     expect(r.status).toBe(1)
+    expect(r.stderr).toContain('::error::[Pyreon] ')
     expect(r.stderr).toContain(message)
     expect(r.stdout).toBe('')
   })
@@ -605,6 +617,15 @@ describe('the iOS shards and their fail-closed aggregator (native-device.yml)', 
     const missing = run(deviceText.replace(`IOS_SHARDS: '${map}'`, `IOS_SHARDS: '${map.replace(' finance', '')}'`))
     expect(missing.status).toBe(1)
     expect(missing.stderr).toContain("iOS app 'finance' has steps but no shard")
+    const dupShard = run(deviceText.replace(`IOS_SHARDS: '${map}'`, `IOS_SHARDS: '${map};a=zzz'`))
+    expect(dupShard.status).toBe(1)
+    expect(dupShard.stderr).toContain("shard 'a' is listed twice")
+    const extra = run(deviceText.replace(`IOS_SHARDS: '${map}'`, `IOS_SHARDS: '${map};c=zzz'`))
+    expect(extra.status).toBe(1)
+    expect(extra.stderr).toContain("it must list exactly 'a b'")
+    const regexApp = run(deviceText.replace(`IOS_SHARDS: '${map}'`, `IOS_SHARDS: '${map.replace('a=', 'a=.* ')}'`))
+    // `.*` in the map owns nothing but itself: the real apps keep their shards.
+    expect(regexApp.status, regexApp.stderr).toBe(0)
     const none = run(deviceText.replace(`      IOS_SHARDS: '${map}'\n`, ''))
     expect(none.status).toBe(1)
     expect(none.stderr).toContain('exactly one IOS_SHARDS line')
