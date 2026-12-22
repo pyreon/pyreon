@@ -307,6 +307,21 @@ public final class PyreonAuthCore {
         return url
     }
 
+    /// Why `callback` answers no sign-in of `issuer` that is pending here, or nil when it answers one.
+    /// Only reads: `complete` repeats the checks with the discovered issuer and uses the flow up.
+    func refusal(callback: URL, issuer: String, now: Date = Date()) -> PyreonAuthError? {
+        let state = PyreonCallbackQuery.parse(callback.absoluteString)["state"] ?? ""
+        guard let raw = backend.read(key: key(state)),
+              let flow = try? JSONDecoder().decode(PyreonAuthFlow.self, from: Data(raw.utf8))
+        else { return PyreonAuthError.unknownFlow }
+        if now.timeIntervalSince1970 - flow.createdAt > Self.flowTtl { return PyreonAuthError.flowExpired }
+        // Discovery may name the issuer without the final slash the app configured.
+        func bare(_ s: String) -> String { s.hasSuffix("/") ? String(s.dropLast()) : s }
+        if bare(flow.issuer) != bare(issuer) { return PyreonAuthError.issuerMismatch }
+        let target = PyreonRedirect.target(callback.absoluteString)
+        return target != nil && target == PyreonRedirect.target(flow.redirectUri) ? nil : PyreonAuthError.redirectMismatch
+    }
+
     /// Validate the redirect. The flow is read-and-deleted: a callback URL can never be replayed.
     public func complete(callback: URL, issuer: String, issuerParamSupported: Bool = false,
                          now: Date = Date()) throws -> (code: String, flow: PyreonAuthFlow) {

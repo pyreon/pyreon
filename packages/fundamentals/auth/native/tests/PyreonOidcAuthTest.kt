@@ -970,6 +970,71 @@ fun testSignOutReachesOtherInstances() {
     elsewhere.dispose()
 }
 
+/** A callback URL that answers no pending sign-in changes nothing while there is a session or a request in flight. */
+fun testUnansweredCallbackChangesNothing() {
+    val p = FakeProvider()
+    val s = MemStore()
+    val b = FakeBrowser(p)
+    val auth = make(p, s, b)
+    var used = ""
+    b.rewrite = { used = it; it }
+    auth.signIn()
+    b.rewrite = null
+    val record = s.entries[SESSION_KEY]
+    val sent = p.requests.size
+    check(record != null && used.isNotEmpty()) { "signed in through a callback we kept" }
+    val urls = listOf(
+        used, "com.example.app:/oauth?code=c&state=junk", "com.example.app:/oauth?error=access_denied&state=junk",
+        "com.example.app:/oauth", "com.other.app:/oauth?code=c&state=junk", "not a url",
+    )
+    for (u in urls) {
+        auth.handleCallback(u)
+        check(auth.status.value == PyreonOidcStatus.SIGNED_IN && auth.error.value == null && auth.accessToken.value == "at-0") {
+            "the session stays: ${auth.error.value} ($u)"
+        }
+        check(s.entries[SESSION_KEY] == record && p.requests.size == sent) { "the stored session and the provider are untouched ($u)" }
+    }
+    auth.refresh()
+    check(auth.status.value == PyreonOidcStatus.SIGNED_IN && auth.accessToken.value == "at-1") { "the refresh token still works: ${auth.error.value}" }
+
+    // A sign-in in flight is not ended either.
+    val ip = FakeProvider()
+    val ib = FakeBrowser(ip)
+    val inFlight = make(ip, MemStore(), ib)
+    ib.beforeReturn = { inFlight.handleCallback(used) }
+    inFlight.signIn()
+    check(inFlight.status.value == PyreonOidcStatus.SIGNED_IN && inFlight.accessToken.value == "at-0") { "a sign-in in flight lands: ${inFlight.error.value}" }
+
+    // Signed out, the same URL reports why nobody is signed in, and leaves the store to its other instances.
+    val os = MemStore()
+    val out = make(FakeProvider(), os, FakeBrowser(FakeProvider()))
+    os.entries[SESSION_KEY] = record!!
+    out.handleCallback(used)
+    check(out.status.value == PyreonOidcStatus.ERROR && out.error.value == "unknown_flow") { "unknown_flow: ${out.error.value}" }
+    check(os.entries[SESSION_KEY] == record) { "a refused callback does not remove a stored session" }
+}
+
+/** A sign-in started before a relaunch completes from its callback URL: once, and only at its own address. */
+fun testPendingCallbackCompletes() {
+    val p = FakeProvider()
+    val s = MemStore()
+    val back = p.authorize(PyreonAuthCore(s).begin("$ISS/auth", ISS, "app", "com.example.app:/oauth"))
+    val auth = make(p, s, FakeBrowser(p))
+    auth.handleCallback(back.replace("com.example.app:/oauth", "com.other.app:/oauth"))
+    check(auth.error.value == "redirect_mismatch") { "another address is refused: ${auth.error.value}" }
+    val other = PyreonOidcAuth(
+        issuer = "https://other.example", clientId = "app", redirectUri = "com.example.app:/other",
+        store = s, browser = FakeBrowser(p), transport = p, executor = INLINE,
+    )
+    other.handleCallback(back)
+    check(other.error.value == "issuer_mismatch") { "another provider's instance leaves the sign-in pending: ${other.error.value}" }
+    other.dispose()
+    auth.handleCallback(back)
+    check(auth.status.value == PyreonOidcStatus.SIGNED_IN && auth.accessToken.value == "at-0") { "a pending sign-in completes: ${auth.error.value}" }
+    auth.handleCallback(back)
+    check(auth.status.value == PyreonOidcStatus.SIGNED_IN && auth.accessToken.value == "at-0") { "its callback a second time changes nothing: ${auth.error.value}" }
+}
+
 fun main() {
     testTokenEndpointHttpsAtUse()
     testUrlConnectionTransport()
@@ -1004,5 +1069,7 @@ fun main() {
     testTokensLandingAfterSignOutAreRevoked()
     testSignOutStaysInItsStore()
     testCommitAndSignOutAreOneStep()
+    testUnansweredCallbackChangesNothing()
+    testPendingCallbackCompletes()
     println("[PyreonOidcAuthTest] all smoke tests passed")
 }

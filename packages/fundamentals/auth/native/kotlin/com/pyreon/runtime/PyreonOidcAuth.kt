@@ -197,8 +197,23 @@ public class PyreonOidcAuth(
         }
     }
 
-    /** Complete a sign-in from a redirect delivered some other way (an App Link). */
+    /**
+     * Complete a sign-in from a redirect delivered some other way (an App Link). A URL that answers no
+     * pending sign-in of this instance (unknown or used state, expired, another provider or address)
+     * is refused: a session and a sign-in in flight stay as they are, and a signed-out instance
+     * reports the reason in [error].
+     */
     public fun handleCallback(url: String) {
+        val refused = PyreonAuthCore(store).refusal(url, issuer)
+        if (refused != null) {
+            synchronized(sessionLock) {
+                if (!holdsSession && status.value != PyreonOidcStatus.SIGNING_IN) {
+                    error.value = refused.code
+                    status.value = PyreonOidcStatus.ERROR
+                }
+            }
+            return
+        }
         val my = epoch.incrementAndGet()
         status.value = PyreonOidcStatus.SIGNING_IN
         executor.execute {

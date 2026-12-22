@@ -362,6 +362,20 @@ public class PyreonAuthCore(private val backend: PyreonSecureBackend) {
         return "$authorizationEndpoint$sep$params"
     }
 
+    /**
+     * Why [callbackUrl] answers no sign-in of [issuer] that is pending here, or null when it answers
+     * one. Only reads: [complete] repeats the checks with the discovered issuer and uses the flow up.
+     */
+    internal fun refusal(callbackUrl: String, issuer: String, nowMs: Long = System.currentTimeMillis()): PyreonAuthError? {
+        val state = PyreonCallbackQuery.parse(callbackUrl)["state"] ?: ""
+        val flow = backend.read(key(state))?.let { deserialize(it) } ?: return PyreonAuthError.UnknownFlow
+        if (nowMs - flow.createdAtMs > FLOW_TTL_MS) return PyreonAuthError.FlowExpired
+        // Discovery may name the issuer without the final slash the app configured.
+        if (flow.issuer.trimEnd('/') != issuer.trimEnd('/')) return PyreonAuthError.IssuerMismatch
+        val target = PyreonRedirect.target(callbackUrl)
+        return if (target != null && target == PyreonRedirect.target(flow.redirectUri)) null else PyreonAuthError.RedirectMismatch
+    }
+
     /** Validate the redirect. The flow is read-and-deleted: a callback URL can never be replayed. */
     public fun complete(
         callbackUrl: String,

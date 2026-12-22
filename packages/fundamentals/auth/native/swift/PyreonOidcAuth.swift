@@ -204,13 +204,23 @@ public final class PyreonOidcAuth {
         }
     }
 
-    /// Complete a sign-in from a redirect delivered some other way (a universal link).
+    /// Complete a sign-in from a redirect delivered some other way (a universal link). A URL that
+    /// answers no pending sign-in of this instance (unknown or used state, expired, another provider
+    /// or address) is refused: a session and a sign-in in flight stay as they are, and a signed-out
+    /// instance reports the reason in `error`.
     public func handleCallback(_ url: String) {
         guard let u = URL(string: url) else { return }
         _Concurrency.Task { await handleCallbackNow(u) }
     }
 
     public func handleCallbackNow(_ url: URL) async {
+        if let refused = PyreonAuthCore(backend: store).refusal(callback: url, issuer: issuer) {
+            if currentAccessToken == nil && refreshToken == nil && status != PyreonOidcStatus.signingIn {
+                error = refused.code
+                status = PyreonOidcStatus.error
+            }
+            return
+        }
         epoch += 1
         let my = epoch
         status = PyreonOidcStatus.signingIn
