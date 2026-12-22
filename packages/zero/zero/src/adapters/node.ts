@@ -94,7 +94,7 @@ export function nodeAdapter(adapterOptions: NodeAdapterOptions = {}): Adapter {
 import { createServer } from "node:http"
 import { readFile } from "node:fs/promises"
 import { join, extname, resolve, sep } from "node:path"
-import { Readable } from "node:stream"
+import { PassThrough, Readable } from "node:stream"
 import { fileURLToPath } from "node:url"
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url))
@@ -151,6 +151,34 @@ function staticPath(pathname) {
 // as a PATH. \`new URL(req.url, origin)\` let a target like \`//other.host/x\`
 // pick the URL's origin, which the server-action CSRF check compares against.
 ${REQUEST_RUNTIME}
+// The answer is out and the request body is still arriving. Leaving it unread
+// pauses the socket, so a later request on it is never seen, and closing at
+// once can reset the connection before the client has read the answer. So the
+// rest is read and dropped, for a limited time (RFC 9112, section 9.6). A
+// client that finishes keeps its connection; one that does not is cut off.
+const DISCARD_MS = 2000
+function __pyreonDiscardBody(req, upload) {
+  const socket = req.socket
+  const timer = setTimeout(() => socket.destroy(), DISCARD_MS)
+  timer.unref()
+  // On a connection that ends with this answer (\`Connection: close\`,
+  // HTTP/1.0) node calls \`destroySoon\` once the answer is written. Until the
+  // body is dropped, only our side ends: the client sees the end of the answer.
+  let ended = false
+  socket.destroySoon = () => {
+    ended = true
+    socket.end()
+  }
+  req.once("close", () => {
+    clearTimeout(timer)
+    delete socket.destroySoon
+    if (ended) socket.destroySoon()
+  })
+  req.unpipe(upload)
+  upload.destroy()
+  req.resume()
+}
+
 const server = createServer(async (req, res) => {
   const url = __pyreonRequestUrl(req.url, requestOrigin(req))
   if (url === null) {
@@ -231,15 +259,11 @@ const server = createServer(async (req, res) => {
     if (value) headers[key] = Array.isArray(value) ? value.join(", ") : value
   }
 
-  // A body the handler did not read to its end is still arriving. The socket
-  // is paused while nobody reads, so the next request on it would never be
-  // seen: such a connection is not reused. One whose body has arrived in full
-  // is, read or not, and node itself drops a body \`Request\` never got (GET).
-  const hasBody = req.method !== "GET" && req.method !== "HEAD"
-  const sendHead = (status, headers) => {
-    if (hasBody && !req.complete) headers.connection = "close"
-    res.writeHead(status, headers)
-  }
+  // The handler reads the body through its own stream, so giving that up (a
+  // body over the limit is cancelled) leaves \`req\` readable for
+  // \`__pyreonDiscardBody\`. Node itself drops a body \`Request\` never got (GET).
+  const upload = req.method === "GET" || req.method === "HEAD" ? null : req.pipe(new PassThrough())
+  if (upload !== null) upload.on("error", () => {})
 
   // Client disconnect (closed tab, aborted fetch), tracked BEFORE the handler
   // runs: \`close\` can fire during the render, and a runner that subscribes
@@ -261,6 +285,7 @@ const server = createServer(async (req, res) => {
     if (disconnect.signal.aborted || res.writableFinished) return
     disconnect.abort(new Error("[Pyreon] Client disconnected before the response finished."))
     cancelBody()
+    if (upload !== null) upload.destroy(disconnect.signal.reason)
     if (wake !== null) wake()
   }
   res.once("close", gone)
@@ -272,7 +297,7 @@ const server = createServer(async (req, res) => {
     method: req.method,
     headers,
     signal: disconnect.signal,
-    ...(hasBody ? { body: Readable.toWeb(req), duplex: "half" } : {}),
+    ...(upload !== null ? { body: Readable.toWeb(upload), duplex: "half" } : {}),
   })
   // The client's socket address, for rate limiting and logging (read by
   // remoteAddress(req) from @pyreon/server). Set on the Request, not a
@@ -295,7 +320,7 @@ const server = createServer(async (req, res) => {
       const ownAbort = disconnect.signal.aborted && (err === reason || (err != null && err.cause === reason))
       if (!ownAbort) console.error("[Pyreon] Request failed:", req.method, url.pathname, err)
       if (disconnect.signal.aborted) return
-      if (!res.headersSent) sendHead(500, { "content-type": "text/plain" })
+      if (!res.headersSent) res.writeHead(500, { "content-type": "text/plain" })
       res.end("Internal Server Error")
       return
     }
@@ -309,7 +334,7 @@ const server = createServer(async (req, res) => {
     } catch (err) {
       console.error("[Pyreon] Response body unreadable:", req.method, url.pathname, err)
       if (disconnect.signal.aborted) return
-      sendHead(500, { "content-type": "text/plain" })
+      res.writeHead(500, { "content-type": "text/plain" })
       res.end("Internal Server Error")
       return
     }
@@ -326,7 +351,7 @@ const server = createServer(async (req, res) => {
     response.headers.forEach((v, k) => { if (k !== "set-cookie") responseHeaders[k] = v })
     const cookies = response.headers.getSetCookie()
     if (cookies.length > 0) responseHeaders["set-cookie"] = cookies
-    sendHead(response.status, responseHeaders)
+    res.writeHead(response.status, responseHeaders)
 
     // Pipe the Response body stream directly to res instead of buffering
     // the whole body via response.text(). For mode: 'stream' SSR (Suspense
@@ -370,6 +395,7 @@ const server = createServer(async (req, res) => {
     if (!disconnect.signal.aborted) res.end()
   } finally {
     res.off("close", gone)
+    if (upload !== null && !req.complete && !req.destroyed) __pyreonDiscardBody(req, upload)
   }
 })
 

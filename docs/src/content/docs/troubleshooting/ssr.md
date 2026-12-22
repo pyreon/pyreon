@@ -79,7 +79,7 @@ Resolve both URLs the way `fetch` will (`new URL(url, base).origin`, the base be
 
 ### A request body is read under a limit, counted while it is read.
 
-`await req.text()` followed by a length check has already buffered the whole body, and `Content-Length` is optional. In zero every body goes through `readBodyWithin(req, limit)` (`packages/zero/zero/src/read-body.ts`), which cancels the stream at the chunk that passes the limit, without waiting for the cancel. On `node:http`, an answer whose head goes out before the body has arrived in full (`!req.complete`) needs `connection: close`: the socket stays paused, and the next request on it is never seen (`zero/src/tests/node-runner-keep-alive.test.ts`).
+`await req.text()` followed by a length check has already buffered the whole body, and `Content-Length` is optional. In zero every body goes through `readBodyWithin(req, limit)` (`packages/zero/zero/src/read-body.ts`), which cancels the stream at the chunk that passes the limit, without waiting for the cancel. On `node:http`, an answer that goes out before the body has arrived (`!req.complete`) leaves the socket paused, so the next request on it is never seen, and closing at once can reset the connection before the client has read the answer. The Node runner reads and drops the rest for at most 2 s (`__pyreonDiscardBody` in `zero/src/adapters/node.ts`, test: `zero/src/tests/node-runner-keep-alive.test.ts`).
 
 ---
 
