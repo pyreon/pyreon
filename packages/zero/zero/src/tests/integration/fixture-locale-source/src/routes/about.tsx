@@ -1,6 +1,6 @@
 import { formatNumber } from '@pyreon/format'
 import { useRoute } from '@pyreon/router'
-import { i18n } from '../lib/i18n'
+import { i18n } from '../i18n'
 
 // Waits `?d=` ms before rendering, so concurrent requests interleave.
 export default async function About() {
