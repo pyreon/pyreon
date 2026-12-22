@@ -1,6 +1,6 @@
 import type { Context } from '@pyreon/core'
 import { createContext, useContext } from '@pyreon/core'
-import { type Computed, computed } from '@pyreon/reactivity'
+import { type Computed, computed, isClient } from '@pyreon/reactivity'
 import type { RouterInstance } from './types'
 import { loaderContext, withRequest } from './loader-context'
 import { mayStorePrefetched, setLoaderData } from './loader-data-store'
@@ -83,7 +83,8 @@ export function useLoaderData<T = unknown>(): () => T {
  * - For any other URL than the one the router is at (another query of the same
  *   path included) it is a PREFETCH: no guard runs, and a prefetch never runs a loader on its own
  *   authority. Only the loaders whose route set `prefetchLoader: true` run;
- *   the others run at the navigation, after its guards.
+ *   the others run at the navigation, after its guards. On a server there is
+ *   no such navigation, so a skipped loader warns in development.
  *
  * The optional `request` is forwarded to each loader's `LoaderContext.request`,
  * letting server-side loaders read cookies / auth headers and `throw redirect()`
@@ -92,7 +93,7 @@ export function useLoaderData<T = unknown>(): () => T {
  * `Location:` Response.
  *
  * @example
- * // Warm a route's loader data (link prefetch):
+ * // Warm the data of a route that set `prefetchLoader: true`:
  * await prefetchLoaderData(router, '/users/42')
  */
 export function prefetchLoaderData(router: RouterInstance, path: string, request?: Request): Promise<void> {
@@ -135,9 +136,16 @@ export async function prefetchChain(
   // loader on its own authority, so only the loaders whose route opted in
   // (`prefetchLoader: true`) run; the rest wait for the navigation.
   const approved = router._loadersApproved(path)
+  const withLoader = route.matched.filter((r) => r.loader)
+  const runs = approved ? withLoader : withLoader.filter((r) => r.prefetchLoader === true)
+  if (process.env.NODE_ENV !== 'production' && !isClient && runs.length < withLoader.length && !router._isOwnUrl(path)) {
+    // oxlint-disable-next-line no-console
+    console.warn(
+      `[Pyreon Router] prefetchLoaderData(router, "${path}") skipped ${withLoader.length - runs.length} loader(s): the router is at another URL (the query counts), so the guards of "${path}" have not run. Create the router at the URL you render: createRouter({ routes, url: path }), then preloadRoute(router, path, request).`,
+    )
+  }
   await Promise.all(
-    route.matched
-      .filter((r) => r.loader && (approved || r.prefetchLoader === true))
+    runs
       .map(async (r) => {
         // Route through the router's loader cache + in-flight dedup
         // (`executeLoader` — the same path navigations take). Pre-fix this

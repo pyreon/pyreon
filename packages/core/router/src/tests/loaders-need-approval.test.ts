@@ -155,4 +155,28 @@ describe('revalidate() on a URL the guards refused', () => {
     await router.revalidate()
     expect(log).toEqual(['open'])
   })
+  it('starts the guards first when called in the tick of createRouter + beforeEach', async () => {
+    const log: string[] = []
+    const router = make(log, '/open')
+    router.beforeEach(() => {
+      log.push('guard')
+      return false
+    })
+    await router.revalidate()
+    await router.isReady()
+    expect(log).toEqual(['guard'])
+    router.destroy()
+  })
+
+  it('a guard may wait for it: no deadlock', async () => {
+    const log: string[] = []
+    const router = make(log, '/open')
+    router.beforeEach(async () => {
+      await router.revalidate()
+      log.push('guard')
+    })
+    await router.isReady()
+    expect(log).toEqual(['guard'])
+    router.destroy()
+  })
 })

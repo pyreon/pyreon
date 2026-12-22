@@ -6,7 +6,7 @@
  * only opted-in loaders, no guard.
  */
 import { h } from '@pyreon/core'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { prefetchLoaderData } from '../loader'
 import { createRouter } from '../router'
 import type { RouteRecord, RouterInstance } from '../types'
@@ -51,5 +51,32 @@ describe('server: prefetchLoaderData', () => {
     await prefetchLoaderData(router as RouterInstance, '/admin')
     await prefetchLoaderData(router as RouterInstance, '/open')
     expect(log).toEqual(['open'])
+  })
+})
+
+describe('a server prefetch that skips a loader says so', () => {
+  afterEach(() => vi.restoreAllMocks())
+  const warned = async (url: string, path: string): Promise<string[]> => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const router = createRouter({ routes: routes([], true), mode: 'history', url }) as unknown as RouterInstance
+    await prefetchLoaderData(router, path)
+
+    return warn.mock.calls.map((c) => String(c[0]))
+  }
+
+  it('another URL, and the same path without its query: warns with the fix', async () => {
+    for (const [url, path] of [['/', '/admin'], ['/admin?tab=a', '/admin']] as const) {
+      const [message, ...more] = await warned(url, path)
+      expect(message).toContain(`prefetchLoaderData(router, "${path}") skipped 1 loader(s)`)
+      expect(message).toContain('createRouter({ routes, url: path })')
+      expect(more).toEqual([])
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('silent when nothing was skipped: its own URL, an opted-in loader, no loader', async () => {
+    expect(await warned('/admin?tab=a', '/admin?tab=a')).toEqual([])
+    expect(await warned('/', '/open')).toEqual([])
+    expect(await warned('/open', '/')).toEqual([])
   })
 })

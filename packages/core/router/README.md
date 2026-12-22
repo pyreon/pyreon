@@ -363,12 +363,15 @@ useBlocker(() => isDirty)
 
 ```ts
 import {
-  prefetchLoaderData, hydrateLoaderData,
+  createRouter, preloadRoute, hydrateLoaderData,
   serializeLoaderData, stringifyLoaderDataForScript,
 } from '@pyreon/router'
 
-// Server: pre-fetch + serialize
-await prefetchLoaderData(router, url.pathname, request)
+// Server: one router per request, created at the URL it renders (query included).
+// preloadRoute runs that URL's guards, loads its lazy components, then runs its loaders.
+const path = url.pathname + url.search
+const router = createRouter({ routes, url: path })
+await preloadRoute(router, path, request)
 const blob = serializeLoaderData(router)
 const expr = stringifyLoaderDataForScript(blob)   // for <script>window.__PYREON_LOADER_DATA__=${expr}</script>
 

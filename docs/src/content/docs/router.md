@@ -1028,7 +1028,7 @@ Setting `prefetchLoader: true` is your statement that the loader is safe to run 
 
 Outside a navigation, a loader that did not opt in runs only for the exact URL the router is at, path and query, once that URL's guards have passed. Another query of the page on screen is a prefetch too, because a guard may read the query. `preloadRoute` and `runServerLoaders` throw for any other URL: create the router at the path you render (`createRouter({ routes, url: path })`).
 
-Up to 0.59.0 a prefetch ran every loader of the target chain with no guard: a hover over a link to a guarded page ran that page's loaders for a visitor the guard refuses, and a loader with a side effect (sign out, mark as read) ran on a hover.
+On a server, `prefetchLoaderData` for another URL warns in development when it skips a loader, because the render then has no data for it.
 
 | Strategy             | Trigger                                              | Use for                                                                 |
 | -------------------- | ---------------------------------------------------- | ----------------------------------------------------------------------- |
@@ -2632,7 +2632,7 @@ The module-level `_activeRouter` fallback is set by `RouterProvider` for CSR con
 
 A typical SSR flow:
 
-1. Create the router with `url: req.url`
+1. Create the router at the request's path and query (`url: pathname + search`)
 2. Preload the route with `preloadRoute(router, path, req)` (resolves lazy components and runs loaders)
 3. Render the app to string
 4. Serialize loader data with `stringifyLoaderDataForScript(serializeLoaderData(router))` and embed in HTML
@@ -2652,7 +2652,8 @@ import {
 import { renderToString } from '@pyreon/runtime-server'
 
 export async function handleRequest(req: Request): Promise<Response> {
-  const path = new URL(req.url).pathname
+  const { pathname, search } = new URL(req.url)
+  const path = pathname + search
   const router = createRouter({ routes, url: path })
 
   await preloadRoute(router, path, req)

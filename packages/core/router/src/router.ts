@@ -2863,6 +2863,11 @@ export function createRouter<TNames extends string = string>(
 
     async revalidate() {
       // Re-run the CURRENT chain's loaders in place (see Router.revalidate).
+      // Asked before the initial navigation started (the same tick as
+      // `createRouter`), start it: that arms the gate for guards added with
+      // `router.beforeEach()`, so no loader runs ahead of them. Not awaited: a
+      // guard may itself wait for this call.
+      void startInitialNavigation()
       // The route at the path, not `currentRoute()`: after a refusal the
       // initial gate hides the chain (#5108), and a revalidate is what asks
       // the server again (its guards decide; data clears the refusal).

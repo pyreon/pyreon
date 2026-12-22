@@ -15,6 +15,7 @@ bun add @pyreon/runtime-server @pyreon/core @pyreon/reactivity
 ## Quick start
 
 ```ts
+import { createRouter, preloadRoute } from '@pyreon/router'
 import { renderToString, renderToStream, runWithRequestContext } from '@pyreon/runtime-server'
 
 // One-shot HTML
@@ -27,8 +28,10 @@ return new Response(renderToStream(<App />), {
 
 // Pre-fetch loader data + render, all under one isolated request context
 const html = await runWithRequestContext(async () => {
-  await prefetchLoaderData(router, url.pathname, request)
-  return renderToString(<App />)
+  const path = url.pathname + url.search
+  const router = createRouter({ routes, url: path })
+  await preloadRoute(router, path, request)
+  return renderToString(<App router={router} />)
 })
 ```
 
@@ -65,8 +68,10 @@ Pyreon's `provide()` / `useContext` use a module-level context stack at runtime 
 // `{ request }` makes the context serve that request: currentRequest() and
 // useCookie() inside read it (createHandler / zero pass it for you).
 await runWithRequestContext(async () => {
-  await preloadRoute(router, pathname, request)
-  return renderToString(<App />)
+  const path = url.pathname + url.search
+  const router = createRouter({ routes, url: path })
+  await preloadRoute(router, path, request)
+  return renderToString(<App router={router} />)
 }, { request })
 ```
 

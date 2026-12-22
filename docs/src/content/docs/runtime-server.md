@@ -497,9 +497,10 @@ import { runWithRequestContext } from '@pyreon/runtime-server'
 
 app.get('/page', async (req, res) => {
   const html = await runWithRequestContext(async () => {
-    // Set up context, prefetch data, etc.
+    // The router is created at the URL it renders
+    const router = createRouter({ routes, url: req.url })
     await preloadRoute(router, req.url)
-    return renderToString(<App />)
+    return renderToString(<App router={router} />)
   })
   res.end(html)
 })
@@ -1101,8 +1102,9 @@ Use `runWithRequestContext` to prefetch all necessary data before calling `rende
 ```tsx
 const html = await runWithRequestContext(async () => {
   // One prefetch call, not N component-level fetches
-  await preloadRoute(router, url)
-  return renderToString(<App />)
+  const router = createRouter({ routes, url: path })
+  await preloadRoute(router, path)
+  return renderToString(<App router={router} />)
 })
 ```
 
