@@ -1418,7 +1418,7 @@ function warnSwiftCopiedReceiver(e: Extract<ExprIR, { kind: 'call' }>, discarded
   if (prop === 'sort' && e.args.length === 0 && swiftDefaultSortKey(e.callee.object) === undefined) return
   const root = receiverRootName(e.callee.object)
   if (root === undefined) return
-  const w = copiedReceiverWarning(prop, describeAccess(e.callee.object), 'Swift', discarded, root === _activePropsParamName, e.args.length === 0)
+  const w = copiedReceiverWarning(prop, describeAccess(e.callee.object), 'Swift', { statement: discarded, isProp: root === _activePropsParamName, bare: e.args.length === 0 })
   if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
 }
 
@@ -6682,31 +6682,30 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
             // Kotlin's `String.repeat(n)` matches JS as-is.
             if (e.args.length === 1) return `String(repeating: ${obj}, count: ${argExprs[0]!})`
             break
-          case 'concat':
+          case 'concat': {
             // JS `arr.concat(other)` → Swift `arr + other` (immutable
             // concat). Parenthesised so a following `.method()` / operator
             // binds to the whole concatenation, not just `other`.
             // A STRING: `a.concat(b, c)` is `a + b + c`, so it is emitted as that `+` chain and every operand takes
             // the binary operator's own text rule (a number's JS text).
-            if (recvKind === 'string' && e.args.length > 0 && !e.args.some((a) => a.kind === 'spread')) {
-              // Strings only: another value's text is not this arm's to decide (`concatNonStringWarning`).
-              if (e.args.some((a) => inferType(a, _activeInferCtx).kind !== 'string')) {
-                const w = concatNonStringWarning()
-                if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+            const plainArgs = e.args.length > 0 && !e.args.some((a) => a.kind === 'spread')
+            // Strings only: another value's text is not this arm's to decide (`concatNonStringWarning`).
+            if (recvKind === 'string' && plainArgs && e.args.some((a) => inferType(a, _activeInferCtx).kind !== 'string')) {
+              const w = concatNonStringWarning()
+              if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
 
-                return `${obj}${objDot}concat(${argExprs.join(', ')})`
-              }
-
-              return `(${emitSwiftExpr(concatAsPlus(e.callee.object, e.args), indent)})`
+              return `${obj}${objDot}concat(${argExprs.join(', ')})`
             }
+            if (recvKind === 'string' && plainArgs) return `(${emitSwiftExpr(concatAsPlus(e.callee.object, e.args), indent)})`
             // An ARRAY: an array argument is appended element by element, any other value as one element.
-            if (recvKind === 'array' && e.args.length > 0 && !e.args.some((a) => a.kind === 'spread')) {
+            if (recvKind === 'array' && plainArgs) {
               const parts = e.args.map((a, i) => (inferType(a, _activeInferCtx).kind === 'array' ? argExprs[i]! : `[${argExprs[i]!}]`))
 
               return `(${[obj, ...parts].join(' + ')})`
             }
             if (e.args.length === 1) return `(${obj} + ${argExprs[0]!})`
             break
+          }
           case 'fill': {
             // JS `arr.fill(v)` → Swift `Array(repeating: v, count: <n>)`
             // (immutable, render-safe; Swift has no `.fill`). The canonical

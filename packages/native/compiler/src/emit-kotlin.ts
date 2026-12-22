@@ -5545,31 +5545,30 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
             }
             break
           }
-          case 'concat':
+          case 'concat': {
             // JS `arr.concat(other)` → Kotlin `list + other` (immutable
             // concat). Parenthesised so a following operator / `.method()`
             // binds to the whole concatenation. (Swift mirror: `arr + other`.)
             // A STRING: `a.concat(b, c)` is `a + b + c`, so it is emitted as that `+` chain and every operand takes
             // the binary operator's own text rule (a number's JS text).
-            if (recvKind === 'string' && e.args.length > 0 && !e.args.some((a) => a.kind === 'spread')) {
-              // Strings only: another value's text is not this arm's to decide (`concatNonStringWarning`).
-              if (e.args.some((a) => inferType(a, _kotlinExprInferCtx).kind !== 'string')) {
-                const w = concatNonStringWarning()
-                if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+            const plainArgs = e.args.length > 0 && !e.args.some((a) => a.kind === 'spread')
+            // Strings only: another value's text is not this arm's to decide (`concatNonStringWarning`).
+            if (recvKind === 'string' && plainArgs && e.args.some((a) => inferType(a, _kotlinExprInferCtx).kind !== 'string')) {
+              const w = concatNonStringWarning()
+              if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
 
-                return `${obj}${objDot}concat(${argExprs.join(', ')})`
-              }
-
-              return `(${emitKotlinExpr(concatAsPlus(e.callee.object, e.args), indent)})`
+              return `${obj}${objDot}concat(${argExprs.join(', ')})`
             }
+            if (recvKind === 'string' && plainArgs) return `(${emitKotlinExpr(concatAsPlus(e.callee.object, e.args), indent)})`
             // An ARRAY: an array argument is appended element by element, any other value as one element.
-            if (recvKind === 'array' && e.args.length > 0 && !e.args.some((a) => a.kind === 'spread')) {
+            if (recvKind === 'array' && plainArgs) {
               const parts = e.args.map((a, i) => (inferType(a, _kotlinExprInferCtx).kind === 'array' ? argExprs[i]! : `listOf(${argExprs[i]!})`))
 
               return `(${[obj, ...parts].join(' + ')})`
             }
             if (e.args.length === 1) return `(${obj} + ${argExprs[0]!})`
             break
+          }
           case 'fill': {
             // JS `arr.fill(v)` → Kotlin `List(<n>) { v }` (immutable). The
             // canonical `Array(n).fill(v)` create-and-fill → count is the
@@ -12281,7 +12280,7 @@ function emitKotlinInPlace(c: InPlaceCall): string | undefined {
   }
   if (direct) {
     // A `MutableList`: its own in-place methods, and `run` for the web's result.
-    const lowered = kotlinListInPlaceForm(c, args, receiver)
+    const lowered = kotlinListInPlaceForm(c, args)
     if (lowered === undefined) return undefined
     if (discarded || prop === 'pop' || prop === 'shift') return lowered.stmt
 
@@ -12294,7 +12293,7 @@ function emitKotlinInPlace(c: InPlaceCall): string | undefined {
     return undefined
   }
 
-  return kotlinFieldInPlace(c, args, receiver, discarded)
+  return kotlinFieldInPlace(c, args, discarded)
 }
 
 /**
@@ -12314,13 +12313,13 @@ function warnKotlinCopiedReceiver(e: Extract<ExprIR, { kind: 'call' }>, discarde
     // A default sort over elements with no text key does not lower at all: its own arm names it.
   } else if (namedCopyingCall(e, prop, discarded)) {
     // A local that is not a `MutableList` (`const b = a`) is named by the ownership pass (value-alias.ts) instead.
-    w = copiedReceiverWarning(prop, describeAccess(e.callee.object), 'Kotlin', discarded, root === _activePropsParamName, e.args.length === 0)
+    w = copiedReceiverWarning(prop, describeAccess(e.callee.object), 'Kotlin', { statement: discarded, isProp: root === _activePropsParamName, bare: e.args.length === 0 })
   }
   if (w !== undefined && !_emitWarnings.includes(w)) _emitWarnings.push(w)
 }
 
 /** A `MutableList` local's in-place statement, and the value the web's call gives. */
-function kotlinListInPlaceForm(c: InPlaceCall, args: readonly string[], receiver: ExprIR): InPlaceForm | undefined {
+function kotlinListInPlaceForm(c: InPlaceCall, args: readonly string[]): InPlaceForm | undefined {
   const { obj } = c
   const size = `${obj}.size.toLong()`
   switch (c.prop) {
@@ -12349,9 +12348,9 @@ function kotlinListInPlaceForm(c: InPlaceCall, args: readonly string[], receiver
 }
 
 /** A struct's `List` field: it is assigned the changed list; the call gives the web's result. */
-function kotlinFieldInPlace(c: InPlaceCall, args: readonly string[], receiver: ExprIR, discarded: boolean): string | undefined {
+function kotlinFieldInPlace(c: InPlaceCall, args: readonly string[], discarded: boolean): string | undefined {
   const { obj, prop } = c
-  const next = kotlinFieldNextList(c, args, receiver)
+  const next = kotlinFieldNextList(c, args)
   if (next === undefined) return undefined
   if (discarded) return `${obj} = ${next.stmt}`
   if (prop === 'pop' || prop === 'shift') {
@@ -12364,7 +12363,7 @@ function kotlinFieldInPlace(c: InPlaceCall, args: readonly string[], receiver: E
 }
 
 /** The list a struct's `List` field is assigned by an in-place call (`stmt`), and the value the web's call gives. */
-function kotlinFieldNextList(c: InPlaceCall, args: readonly string[], receiver: ExprIR): InPlaceForm | undefined {
+function kotlinFieldNextList(c: InPlaceCall, args: readonly string[]): InPlaceForm | undefined {
   const { obj } = c
   switch (c.prop) {
     case 'push':

@@ -160,10 +160,9 @@ export function copiedReceiverWarning(
   method: string,
   receiver: string,
   target: 'Swift' | 'Kotlin',
-  statement: boolean,
-  isProp: boolean,
-  bare = false,
+  shape: { readonly statement: boolean; readonly isProp: boolean; readonly bare: boolean },
 ): string {
+  const { statement, isProp, bare } = shape
   const verb = method === 'reverse' ? 'reverses' : method === 'sort' ? 'sorts' : 'fills'
   const why = isProp
     ? `\`${receiver}\` is a prop, which the component cannot change`
