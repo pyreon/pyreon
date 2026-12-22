@@ -73,6 +73,7 @@ function start(routes: RouteRecord[], url: string, maxCacheSize?: number): HTMLE
 }
 
 const cache = (): RouterInstance['_loaderCache'] => (router as RouterInstance)._loaderCache
+
 /** The cache keys as the app sees them, through `invalidateLoader`. */
 function appKeys(): string[] {
   const keys: string[] = []

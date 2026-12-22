@@ -15,6 +15,7 @@ const C = () => null
 const tick = (ms = 10) => new Promise<void>((r) => setTimeout(r, ms))
 
 const routers: RouterInstance[] = []
+
 afterEach(() => {
   for (const r of routers.splice(0)) r.destroy()
 })
@@ -42,6 +43,7 @@ function team(extra: Partial<RouteRecord> = {}) {
   const layout: RouteRecord = { path: '/team', component: C, loader: loaders.layout, children: [nested], ...PREFETCH, ...extra }
   const routes: RouteRecord[] = [{ path: '/', component: C }, layout, { path: '/other', component: C }]
   const shown = (router: RouterInstance) => [layout, nested, index].map((r) => router._loaderData.get(r))
+
   return { routes, loaders, shown }
 }
 
@@ -174,6 +176,7 @@ describe('invalidateLoader() takes the key as the app wrote it', () => {
       for (const path of ['/profile', '/orders', '/kept', '/']) await router.push(path)
     }
     const runs = () => [profile, orders, kept].map((l) => l.mock.calls.length)
+
     return { router, visitAll, runs }
   }
 
@@ -246,6 +249,7 @@ describe('the data the server sends to the browser', () => {
     const inBrowser = chain()
     const client = make([inBrowser[0]!], '/team', { mode: 'history' })
     hydrateLoaderData(client, JSON.parse(stringifyLoaderData(serializeLoaderData(server))))
+
     return inBrowser.map((r) => client._loaderData.get(r))
   }
 
