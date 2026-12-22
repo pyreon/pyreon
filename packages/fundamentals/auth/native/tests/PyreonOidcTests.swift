@@ -86,6 +86,14 @@ struct PyreonOidcTests {
         raises("no code", .missingCode) { _ = try core.complete(callback: cb(try begin(core), ""), issuer: iss) }
         raises("unknown state", .unknownFlow) { _ = try core.complete(callback: URL(string: "https://app.example/cb?state=zzz&code=a")!, issuer: iss) }
 
+        // A taken flow goes back with its age, and an issuer matches with and without its final slash.
+        let started = Date(), back = cb(try begin(core, now: started), "&code=a")
+        core.restore(try core.take(callback: back, issuer: iss + "/", now: started))
+        raises("restored, then expired", .flowExpired) { _ = try core.take(callback: back, issuer: iss, now: started.addingTimeInterval(PyreonAuthCore.flowTtl + 1)) }
+        raises("another issuer", .issuerMismatch) { _ = try core.take(callback: back, issuer: iss + "x") }
+        _ = try core.take(callback: back, issuer: iss)
+        raises("taken once", .unknownFlow) { _ = try core.take(callback: back, issuer: iss) }
+
         // Abandoned flows: a sign-in the user never completes must not stay in the
         // persistent store forever. `begin` sweeps expired flows and caps the rest.
         let store = CountingStore()

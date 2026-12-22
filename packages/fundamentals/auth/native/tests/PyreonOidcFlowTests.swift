@@ -775,10 +775,10 @@ enum PyreonOidcFlowTests {
         }
         let twBack = try pending(twP, twS)
         let twAuth = make(twP, twS, FakeBrowser(twP))
-        let one = _Concurrency.Task { await twAuth.handleCallbackNow(twBack) }
-        let two = _Concurrency.Task { await twAuth.handleCallbackNow(twBack) }
-        await one.value
-        await two.value
+        let twOne = _Concurrency.Task { await twAuth.handleCallbackNow(twBack) }
+        let twTwo = _Concurrency.Task { await twAuth.handleCallbackNow(twBack) }
+        await twOne.value
+        await twTwo.value
         expect(twAuth.status == PyreonOidcStatus.signedIn && twAuth.accessToken == "at-0" && twAuth.error == nil, "one of two deliveries signs in (\(twAuth.error ?? "nil"))")
         expect(twS.entries[sessionKey] != nil && twP.requests.filter { $0.hasSuffix("/token") }.count == 1, "the session is stored, the code used once")
 
