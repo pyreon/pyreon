@@ -133,7 +133,8 @@ export function _cond(
   // OWNERSHIP: what an arm registers while it is built (the effect of a nested
   // `_cond`, an `effect()` or `onCleanup()` in a ref of a plain element) belongs
   // to the ARM, not to the run that built it: the next run may keep the arm.
-  let e: Effect | undefined
+  // `null`: the slot was unmounted, perhaps by user code in the middle of a run.
+  let e: Effect | null | undefined
   // HYDRATION: an adopted slot (`serverSlot`) is adopted by the boundary's
   // FIRST run, after that run has read the test: the boundary subscribes before
   // any binding of the adopted branch, so on a flip it tears the branch down
@@ -189,7 +190,11 @@ export function _cond(
     // ref of the old arm lets go of a shared key before the new one takes it.
     // That arm is not whole any more: were building to throw, the next run must
     // build it again.
-    if (e && _endContent(e)) key = COND_UNSET
+    if (e && _endContent(e)) {
+      // A cleanup unmounted the page: there is nothing left to build into.
+      if ((e as Effect | null) === null) return
+      key = COND_UNSET
+    }
     // Otherwise a throw while BUILDING leaves the key and the current arm as they
     // are, so the next run retries (as `_mountSlot` does).
     const value: VNodeChild =
@@ -198,7 +203,10 @@ export function _cond(
     // inside this one under the batch contract, and the mount and the slot
     // hydrator report a user-code throw instead of letting it escape.)
     key = k
-    if (cl) runUntracked(cl)
+    // Cleared first: an `onUnmount` that unmounts the page must not end it twice.
+    const old = cl
+    cl = null
+    if (old) runUntracked(old)
     // OBTAIN the arm: adopt the server nodes (the first hydrated run: the
     // value goes to the slot hydrator as an accessor that reads NOTHING, so
     // adoption and divergence reports are exactly `_mountSlot`'s, #4582 in
@@ -210,6 +218,8 @@ export function _cond(
       cl = (_slotHydrator as SlotHydrator)((() => value) as unknown as VNodeChild, parent, open as Comment | null)
       if (!open) parent.appendChild(placeholder)
     } else cl = runUntracked(() => mountOwned(value, placeholder.parentNode as Node, placeholder))
+    // Unmounted while the arm was built or mounted: nobody else will end it.
+    if (e === null && cl) runUntracked(cl)
   }
   if (direct) {
     // Subscribe BEFORE the first run builds the branch (see ORDER above). The
@@ -235,13 +245,17 @@ export function _cond(
   }
 
   return () => {
-    ;(e as Effect).dispose()
+    const own = e as Effect
+    e = null
+    if (own) own.dispose()
     // Disposes the arm's bindings and LEAVES its nodes, which leave with the
     // template (see the teardown note above): the same for an arm a client
     // mount built and one hydration adopted, whose removers otherwise detach.
     // Called directly, as `mountReactive`'s teardown calls its cleanup: a
     // closure here would be allocated for every row a list clears.
-    if (cl) _detachAsUnit(placeholder.parentNode ?? parent, cl)
+    const end = cl
+    cl = null
+    if (end) _detachAsUnit(placeholder.parentNode ?? parent, end)
   }
 }
 

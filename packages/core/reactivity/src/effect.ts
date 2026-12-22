@@ -445,9 +445,11 @@ export function effect(
       // (`runCleanup` reports what throws; it does not throw.) Same guard as
       // `run`: most effects hold nothing to tear down.
       const holds = innerEffects || cleanups || cleanup
+      // Before the cleanups: one that writes what this effect reads must not run
+      // it again.
+      if (only !== KEEPING) disposed = true
       if (holds) runUntracked(runCleanup)
       if (only === KEEPING) return holds
-      disposed = true
       cleanupLocalDeps(deps, run)
     },
   }

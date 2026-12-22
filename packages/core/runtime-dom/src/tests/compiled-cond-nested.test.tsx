@@ -375,6 +375,54 @@ for (const [name, compile] of backends) {
         expect([readers(n), readers(x)]).toEqual([0, 0])
       })
 
+      // [where the page is unmounted in the middle of a flip, the two arms]
+      const MIDDLE: [string, string, string][] = [
+        ['a cleanup in the old arm', '<p ref={gone}><b ref={leaveLater}>a</b><Part id="old" /></p>', '<Part id="new" />'],
+        ['a ref in the new arm, while it is built,', '<p ref={gone}><Part id="old" /></p>', '<b ref={leave}>b</b>'],
+        ['a ref in the new arm, while it is mounted,', '<p ref={gone}><Part id="old" /></p>', '<p><b ref={leave}>b</b><Part id="new" /></p>'],
+        ['onUnmount in the old arm', '<p ref={gone}><Part id="old" last /></p>', '<Part id="new" />'],
+        ['onMount in the new arm', '<p ref={gone}><Part id="old" /></p>', '<Part id="new" first />'],
+      ]
+      for (const [where, a, b] of MIDDLE) {
+        it(`${where} unmounts the page: every component is unmounted exactly once, nothing stays on the page`, () => {
+          const [n, x] = [signal(1), signal(0)]
+          const log: string[] = []
+          let app: ReturnType<typeof mountApp> | undefined
+          const leave = (el: Element | null) => {
+            if (el) app?.dispose()
+          }
+          const leaveLater = (el: Element | null) => {
+            if (el) reactivity.onCleanup(() => app?.dispose())
+          }
+          const gone = (el: Element | null) => {
+            if (!el) log.push('ref(null)')
+          }
+          const Part = (props: { id: string; first?: boolean; last?: boolean }) => {
+            core.onMount(() => {
+              log.push(`+${props.id}`)
+              if (props.first) app?.dispose()
+            })
+            core.onUnmount(() => {
+              log.push(`-${props.id}`)
+              if (props.last) app?.dispose()
+            })
+
+            return core.h('q', null, () => String(x()))
+          }
+          app = mounted(`<div>{n() > 0 ? ${a} : ${b}}</div>`, { n, Part, leave, leaveLater, gone })
+          quiet(() => n.set(0))
+          expect(log.filter((l) => l === '-old')).toHaveLength(1)
+          expect(log.filter((l) => l === 'ref(null)')).toHaveLength(1)
+          // unmounted before the new arm is built: its component never starts
+          if (where === 'a cleanup in the old arm') expect(log).not.toContain('+new')
+          expect(log.filter((l) => l === '-new')).toHaveLength(log.filter((l) => l === '+new').length)
+          expect([readers(n), readers(x)]).toEqual([0, 0])
+          expect(app.host.querySelector('q')).toBe(null)
+          quiet(() => n.set(1))
+          expect(app.host.querySelector('q')).toBe(null)
+        })
+      }
+
       it('a failed build ends every level of the old arm: none of them reads what is gone', () => {
         const user = signal<{ admin: boolean; name: string } | null>({ admin: true, name: 'a' })
         const errors: string[] = []

@@ -211,6 +211,20 @@ describe('_effectKeeping / _endContent', () => {
   })
 })
 
+test('a cleanup that writes what its own effect reads does not run the disposed effect again', () => {
+  const s = signal(0)
+  let runs = 0
+  const e = effect(() => {
+    s()
+    runs++
+    onCleanup(() => s.set(s.peek() + 1))
+  })
+  e.dispose()
+  expect(runs).toBe(1)
+  expect(s.peek()).toBe(1)
+  expect(subs(s)).toBe(0)
+})
+
 describe('a cleanup that disposes its own effect', () => {
   for (const kind of ['onCleanup', 'a returned cleanup', 'an inner effect'] as const) {
     test(`${kind}: runs once, and nothing is reported`, () => {
