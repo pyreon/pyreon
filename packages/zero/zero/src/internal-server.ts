@@ -23,7 +23,7 @@
 
 export { generateAiPluginManifest, generateOpenApiSpec } from './ai-manifests'
 export { compareApiRoutePatterns } from './api-route-order'
-export { matchGlob } from './cache-glob'
+export { matchGlob } from './wildcards'
 export { isCompressible } from './compression-filter'
 export { _setZlibLoaderForTests, compressStream, negotiateEncoding } from './compression-engine'
 export { applyResponseHooks } from './response-hooks'

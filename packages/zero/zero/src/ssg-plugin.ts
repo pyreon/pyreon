@@ -82,6 +82,7 @@ import {
 import { createHash } from 'node:crypto'
 import { writeServiceWorker } from './pwa'
 import type { RenderMode, ZeroConfig } from './types'
+import { matchWildcards } from './wildcards'
 
 // M2.3 — Server-side perf-harness counter sink (same shape as
 // runtime-server). Every emission is gated on the BARE INLINE
@@ -1358,29 +1359,23 @@ function pathSegmentsOf(urlPath: string): string[] {
 /**
  * Compile a route's urlPath pattern (`/posts/:id`, `/blog/:slug*`,
  * `/about`) into a predicate that returns `true` for any concrete
- * path that matches. Static patterns return a `===` comparator.
- * Dynamic / catch-all patterns return a regex predicate.
+ * path that matches. Static patterns return a `===` comparator; the
+ * others go segment by segment through `matchWildcards`.
  *
- * Internal helper to `buildRevalidateManifest`. Mirrors the routing
- * matcher's behaviour for `:param` (single segment) and `:param*`
- * (catch-all, zero-or-more segments). Doesn't need to handle every
- * router edge case — the writtenPaths it matches against are already
- * concrete (no params, no wildcards).
+ * Internal helper to `buildRevalidateManifest`. `:param` is a single
+ * segment and `:param*` the rest of the path after its slash. Doesn't
+ * need to handle every router edge case — the writtenPaths it matches
+ * against are already concrete (no params, no wildcards).
  */
 function compileUrlPatternMatcher(urlPath: string): (concrete: string) => boolean {
   if (!urlPath.includes(':') && !urlPath.includes('*')) {
     return (concrete) => concrete === urlPath
   }
-  // Escape regex metachars (except `:` and `*` which we handle
-  // explicitly), then substitute `:name*` → `.*` and `:name` → `[^/]+`.
-  // Order matters — `:name*` MUST be replaced before `:name`.
-  const regex = urlPath
-    .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
-    .replace(/:([A-Za-z_$][\w$-]*)\*/g, '.*')
-    .replace(/:([A-Za-z_$][\w$-]*)/g, '[^/]+')
-  const re = new RegExp(`^${regex}$`)
+  const pattern = urlPath
+    .split('/')
+    .flatMap((segment) => (!segment.startsWith(':') ? [segment] : segment.endsWith('*') ? ['*', '**'] : ['*']))
 
-  return (concrete) => re.test(concrete)
+  return (concrete) => matchWildcards(pattern, concrete.split('/'), '**', '*')
 }
 
 function renderErrorArtifact(entries: { path: string; error: unknown }[]): string {

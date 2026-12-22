@@ -220,7 +220,7 @@ useQuery(() => {
 | timeout | **on**, 30s — covers the body read too (`.json()` / `.text()`) | `fetch` has none — a hung request otherwise hangs forever |
 | retry | **off** | query already retries 3×; a client default of 3 makes one logical query **nine** requests |
 | dedupe | off | query already dedupes by key. When on, method, URL, all normalized headers and credentials mode form the private in-flight key; bodies require an explicit custom key |
-| `bearer` scope | the `baseUrl` origin | a path that is an absolute URL leaves `baseUrl`; the token does not follow it (`bearer(token, { crossOrigin: true })` opts in) |
+| `bearer` scope | the `baseUrl` origin | a path that names another origin (an absolute URL, or `//host` under a root `baseUrl`) leaves `baseUrl`; the token does not follow it, and `fetch` drops it on a redirect to another origin (`bearer(token, { crossOrigin: true })` opts in) |
 | throw on non-2xx | on | query needs a *rejected* promise to enter its error state |
 | credentials | `same-origin` | — |
 

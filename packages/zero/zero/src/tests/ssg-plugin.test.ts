@@ -1516,6 +1516,15 @@ describe('ssgPlugin', () => {
       })
     })
 
+    it('a param is one segment, a catch-all the rest, and other characters are literal', () => {
+      const claimed = (pattern: string, paths: string[]) =>
+        Object.keys(_internal.buildRevalidateManifest([route(pattern, '60')], paths))
+      expect(claimed('/posts/:id', ['/posts/1', '/posts/1/edit', '/posts', '/other/1'])).toEqual(['/posts/1'])
+      expect(claimed('/a.b/:id/(c)', ['/a.b/1/(c)', '/axb/1/(c)', '/a.b/1/c'])).toEqual(['/a.b/1/(c)'])
+      expect(claimed('/:lang/docs/:rest*', ['/en/docs/a/b', '/en/docs', '/en/blog/a'])).toEqual(['/en/docs/a/b'])
+      expect(claimed('/:rest*', ['/', '/a', '/a/b'])).toEqual(['/', '/a', '/a/b'])
+    })
+
     it('skips layouts / errors / loading / notFound routes (they never appear in writtenPaths anyway)', () => {
       // Defense-in-depth — the SSG render loop already skips these
       // route kinds, so they shouldn't reach writtenPaths. The

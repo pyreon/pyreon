@@ -2242,6 +2242,8 @@ createServer({ routes, middleware: [webVitalsEndpoint('/api/vitals', (m) => log.
 
 Reports LCP, CLS, INP, FCP and TTFB with `web-vitals`-library semantics (activation-relative timings, session-window CLS, p98 INP with `durationThreshold: 40`, LCP finalized on first input or hide). Each metric carries `value`, `delta`, `rating`, `id`, `path` and `navigationType`. **Deviation:** on a client-side route change (the active router's `afterEach`, or the `router` option) CLS and INP are reported and reset per route (`navigationType: 'soft-navigation'`); LCP, FCP and TTFB are reported for the initial hard load only. No attribution build, no bfcache re-reporting, no first-input fallback for browsers without `interactionId`.
 
+`webVitalsEndpoint` answers `204` for a metric, `400` for a malformed body, and `413` as soon as a body passes 4 KiB; it does not read the rest.
+
 ## Subpath Exports
 
 | Import Path                | Exports                                                                              |

@@ -25,6 +25,7 @@ import { resolveRoute } from '@pyreon/router'
 import { createTerm } from '@pyreon/ansi'
 import { colorizeMode, type ColorLevel } from './build-summary'
 import type { RenderMode } from './types'
+import { matchWildcards } from './wildcards'
 
 const RENDER_MODES: ReadonlySet<string> = new Set(['ssr', 'ssg', 'spa', 'isr'])
 
@@ -70,25 +71,9 @@ export interface RouteRule {
 
 /** One segment (`*`) / any-depth (`**`) glob match against a path. Pure. */
 export function matchesRouteGlob(glob: string, path: string): boolean {
-  const g = glob.split('/').filter(Boolean)
-  const p = path.split('/').filter(Boolean)
-  const walk = (gi: number, pi: number): boolean => {
-    if (gi === g.length) return pi === p.length
-    const seg = g[gi] as string
-    if (seg === '**') {
-      // any depth including zero
-      for (let skip = pi; skip <= p.length; skip++) {
-        if (walk(gi + 1, skip)) return true
-      }
-      return false
-    }
-    if (pi >= p.length) return false
-    if (seg === '*' || seg === p[pi]) return walk(gi + 1, pi + 1)
-    // A route-pattern param segment (`:slug`) is a concrete segment for
-    // matching purposes — only wildcards match it.
-    return false
-  }
-  return walk(0, 0)
+  // A route-pattern param segment (`:slug`) in `path` is a concrete segment
+  // here: only wildcards match it.
+  return matchWildcards(glob.split('/').filter(Boolean), path.split('/').filter(Boolean), '**', '*')
 }
 
 /** Specificity sort: exact > more segments > `*` over `**`. Pure. */

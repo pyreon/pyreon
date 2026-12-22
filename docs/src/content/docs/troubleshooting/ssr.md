@@ -64,9 +64,22 @@ Zero's `createServer` mounted API routes, actions, island fragments and the `/_p
 `/^[\u0000-\u0020\s]+|[\u0000-\u0020\s]+$/g` looks like a safer `trim()` but is O(n²), because `\u0000-\u0020` already contains every `\s` character below U+0080, so the engine retries from every position. A hardening function is the worst place for this: its input is attacker-supplied by design (here a `?next=` redirect target on every SSR redirect).
   - Keep every quantified class unambiguous (no member reachable two ways).
   - For a leading/trailing scan, prefer an index walk: `while (i < end && s.charCodeAt(i) <= 0x20) i++` cannot backtrack. `<= 0x20` is also exactly the "C0 control or space" set the URL parser strips.
+  - A configured pattern (`/a/*/b/*`) is matched directly, never turned into a regular expression: each `*` becomes a `.*`, and the time for one path grows with every wildcard. zero has one matcher for characters and path segments alike, `matchWildcards` in `packages/zero/zero/src/wildcards.ts` (test: `zero/src/tests/wildcards.test.ts`).
   - Numeric attributes have the same trap: optional punctuation between two digit runs, or optional units between two whitespace runs. Trim and strip units separately, then use disjoint decimal alternatives and reject non-finite values. Native Flow SVG locks this with a bounded worker through the published API (`flow-svg-number-regressions.test.ts`).
   - A CodeQL check reporting "New alerts in code changed by this pull request" is never a pre-existing alert; read the annotation.
   - Fix: `packages/core/router/src/redirect.ts:normaliseTarget`. Test: `router/src/tests/redirect-normalisation.test.ts`.
+
+---
+
+### An origin check compares resolved origins, never URL text.
+
+Resolve both URLs the way `fetch` will (`new URL(url, base).origin`, the base being the inbound request's or the document's) and compare the results: a URL that starts like a path can name another host. In `@pyreon/http` that is `isSameOrigin` (`src/origin.ts`), used by `bearer()` and `forwardHeaders()`; its table runs in Node and in Chromium (`src/tests/origin-cases.ts`).
+
+---
+
+### A request body is read under a limit, counted while it is read.
+
+`await req.text()` followed by a length check has already buffered the whole body, and `Content-Length` is optional. In zero every body goes through `readBodyWithin(req, limit)` (`packages/zero/zero/src/read-body.ts`), which cancels the stream at the chunk that passes the limit.
 
 ---
 

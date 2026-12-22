@@ -1,8 +1,8 @@
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { _onEveryAnswer } from './answer-headers'
-import { matchGlob } from './cache-glob'
 import type { HeaderOnlyMiddleware } from './shared-cache-gate'
 import { _headerOnly } from './shared-cache-gate'
+import { matchGlob } from './wildcards'
 
 export type { HeaderOnlyMiddleware } from './shared-cache-gate'
 
