@@ -234,6 +234,45 @@ describe('createHandler: the path middleware sees is the path the router routes'
     expect(seen).toEqual([true, true])
   })
 
+  it('oncePerRequest(middleware) answers at once when the middleware does', async () => {
+    const context = () => ({ locals: {} }) as unknown as MiddlewareContext
+    const refuse = new Response('no', { status: 401 })
+    const log = oncePerRequest((ctx) => void (ctx.locals.logged = true))
+    // An app that calls it itself.
+    const byHand = (ctx: MiddlewareContext) => {
+      const answer = log(ctx)
+      if (answer) return answer
+
+      return refuse
+    }
+    expect(byHand(context())).toBe(refuse)
+    expect(log(context()) ?? refuse).toBe(refuse)
+    expect(oncePerRequest(() => refuse)(context())).toBe(refuse)
+    const slow = oncePerRequest(async () => refuse)(context())
+    expect(slow).toBeInstanceOf(Promise)
+    expect(await slow).toBe(refuse)
+  })
+
+  it('oncePerRequest(middleware) reads no getter in ctx.locals', () => {
+    const locals: Record<string, unknown> = {}
+    const unread = () => {
+      throw new Error('read')
+    }
+    Object.defineProperty(locals, 'lazy', { configurable: true, enumerable: true, get: unread })
+    const ctx = { locals } as unknown as MiddlewareContext
+    const once = oncePerRequest((own) => {
+      own.locals.user = 'ann'
+      Object.defineProperty(own.locals, 'team', { configurable: true, enumerable: true, get: unread })
+    })
+    once(ctx)
+    ctx.locals = {}
+    once(ctx)
+    // What it wrote is back as it wrote it, and nothing else.
+    expect(Object.keys(ctx.locals)).toEqual(['user', 'team'])
+    expect(ctx.locals.user).toBe('ann')
+    expect(Object.getOwnPropertyDescriptor(ctx.locals, 'team')?.get).toBe(unread)
+  })
+
   it('oncePerRequest(middleware) has the name of the middleware', () => {
     expect(oncePerRequest(function redeem() {}).name).toBe('redeem')
   })

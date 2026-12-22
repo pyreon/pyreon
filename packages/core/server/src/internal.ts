@@ -12,7 +12,6 @@ export {
   _canonicalRequest,
   _canonicalUrl,
   _forEachUrl,
-  _joinPattern,
   _otherSpellings,
   _pagePattern,
   _runAllMiddleware,

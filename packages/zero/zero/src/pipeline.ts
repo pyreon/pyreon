@@ -52,7 +52,7 @@ import { createOgImageMiddleware } from './og-route'
 import { _markRouteMiddlewareRan } from './shared-cache-gate'
 import { pagePathFromOgEndpoint } from './og-route-shared'
 import type { ActionPages, EndpointKind, PipelineEndpoint } from './request-pages'
-import { actionPage, gateIdOf, gateIdsByPattern, gateIdsOfPage, otherActionPage, pageUrl } from './request-pages'
+import { actionPage, gateIdOf, gateIdsOn, otherActionPage, pageUrl } from './request-pages'
 import { createServerIslandMiddleware, FRAGMENT_PREFIX, fragmentPage } from './server-islands-middleware'
 import type { IslandSigner, ServerIslandSignatureOptions } from './server-island-token'
 import {
@@ -352,7 +352,8 @@ interface Showing {
  *   decodes).
  * - Only the first middleware that reads `ctx.url` / `ctx.path`, and those
  *   after it, run for more than one URL, each time with the `ctx.locals` the
- *   ones before it left (`_forEachUrl`). The last URL's locals stay.
+ *   ones before it left (`_forEachUrl`). The last URL's locals stay, with
+ *   what only the run for the URL sent wrote (for an endpoint, an island).
  * - What a gate answers is translated for the caller that `fetch`es the
  *   endpoint ({@link endpointGateAnswer}).
  *
@@ -687,16 +688,9 @@ function requestedActionId(url: URL, ctx: MiddlewareContext, config: ZeroConfig)
   return url.searchParams.get(ACTION_QUERY_PARAM)
 }
 
-/** Which route files an entry is one of: the ids on the records that serve a page, and any path its patterns match. */
-interface RouteFilesOf {
-  ids: ReadonlySet<string | undefined>
-  matches: (pattern: string) => boolean
-}
-
 /** Decides which generated (or hand-written) entries belong to a page. */
 function routeEntries(entries: readonly RouteMiddlewareEntry[], config: ZeroConfig, routes: RouteRecord[]) {
-  const byPattern = gateIdsByPattern(routes)
-  const known = new Set([...byPattern.values()].flatMap((ids) => [...ids]))
+  const known = new Set(gateIdsOn(routes))
   const isKnown = (entry: RouteMiddlewareEntry): boolean => entry.gate !== undefined && known.has(entry.gate)
   const patternsOf = (entry: RouteMiddlewareEntry): string[] => entry.patterns ?? [entry.pattern]
   const idsServing = (path: string) => new Set(resolveRoute(path, routes).matched.map(gateIdOf))
@@ -720,13 +714,13 @@ function routeEntries(entries: readonly RouteMiddlewareEntry[], config: ZeroConf
 
       return entries.filter(hits)
     },
-    /** The entries of the page `pattern` itself, wherever the router would take a path that looks like it, and of those whose pattern matches it. */
+    /**
+     * The entries of the page whose route pattern is `pattern`: they carry
+     * that pattern as it is (the page's own, and each layout's above it), so
+     * no path is made from it, which the router may take to another page.
+     */
     ofPage(pattern: string): RouteMiddlewareEntry[] {
-      const ids = gateIdsOfPage(pattern, byPattern, config)
-
-      return entries.filter(
-        (entry) => (entry.gate !== undefined && ids.has(entry.gate)) || patternsOf(entry).some((p) => matchPattern(p, pattern)),
-      )
+      return entries.filter((entry) => patternsOf(entry).some((p) => p === pattern || matchPattern(p, pattern)))
     },
     /** The entries of the file the router serves `path` with, and no other: by pattern only when no record tells. */
     serving(path: string): RouteMiddlewareEntry[] {
@@ -752,7 +746,7 @@ function routeEntries(entries: readonly RouteMiddlewareEntry[], config: ZeroConf
  * 2. every entry whose pattern matches the page's path, too: the middleware of
  *    `admin/[...rest].tsx` also guards `admin/users.tsx`, which has none;
  * 3. for a server action, the entries of the page that DECLARES it, by that
- *    page's own records, whatever URL it was posted to. A known action no page
+ *    page's own pattern, whatever URL it was posted to. A known action no page
  *    declares has no determinable gate: 403, never run ungated. An unknown id
  *    falls through to the endpoint's own not-found answer.
  *

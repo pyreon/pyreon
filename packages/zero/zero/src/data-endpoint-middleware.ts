@@ -257,6 +257,8 @@ function rewriteInternalUrlParams(search: string, page: URL, internalPage: Inter
     let ref: URL
     try {
       value = decodeURIComponent(pair.slice(eq + 1).replace(/\+/g, ' '))
+      // A word (`next=account`) is the app's own value, not the path `/account`.
+      if (!/^(?:[/?]|https?:)/i.test(value)) continue
       ref = new URL(value, page)
     } catch {
       continue

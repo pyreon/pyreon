@@ -112,18 +112,13 @@ export function _underBase(url: URL, base: string): URL {
 export function _pagePattern(path: string, routes: RouteRecord[]): string | null {
   const { matched, isNotFound } = resolveRoute(path, routes)
   if (matched.length === 0 || isNotFound === true) return null
+  let pattern: string[] = []
+  // A nested record's path is absolute, or relative to its parent's.
+  for (const { path: own } of matched) {
+    pattern = own.startsWith('/') ? segmentsOf(own) : [...pattern, ...segmentsOf(own)]
+  }
 
-  return matched.reduce((above, record) => _joinPattern(above, record.path), '/')
-}
-
-/**
- * The pattern of a record whose own path is `path` inside one whose pattern is
- * `above`: a nested record's path is absolute, or relative to its parent's.
- *
- * @internal
- */
-export function _joinPattern(above: string, path: string): string {
-  return `/${[...(path.startsWith('/') ? [] : segmentsOf(above)), ...segmentsOf(path)].join('/')}`
+  return `/${pattern.join('/')}`
 }
 
 /**
@@ -186,6 +181,17 @@ function restoreLocals(ctx: MiddlewareContext, { locals, held }: KeptLocals): vo
   for (const key of Reflect.ownKeys(locals)) if (!Object.hasOwn(held, key)) Reflect.deleteProperty(locals, key)
   Object.defineProperties(locals, held)
   ctx.locals = locals
+}
+
+/**
+ * After the last URL: what only the run for the URL as sent wrote to
+ * `ctx.locals` (`held`) is there too, for the page and the endpoint. No
+ * middleware decides by it any more.
+ */
+function addMissing({ locals }: MiddlewareContext, held: PropertyDescriptorMap): void {
+  for (const key of Reflect.ownKeys(held) as string[]) {
+    if (!Object.hasOwn(locals, key)) Object.defineProperty(locals, key, held[key] as PropertyDescriptor)
+  }
 }
 
 /** A request whose middleware runs for more than one URL ({@link _forEachUrl}). */
@@ -290,7 +296,8 @@ export async function _alsoForUrl<T>(ctx: MiddlewareContext, url: URL, run: () =
  * Only what can depend on the URL is run again: the first middleware that
  * reads `ctx.url` or `ctx.path`, and everything after it. What ran before it
  * (a session, a one-time token) ran for the request, once. `ctx.locals` start
- * at that point again too, so afterwards they are the last URL's.
+ * at that point again too, so afterwards they are the last URL's, with what
+ * only the run for the request's own URL wrote ({@link addMissing}).
  *
  * @internal
  */
@@ -305,12 +312,15 @@ export async function _forEachUrl(
   if (urls.length === 1) return show(urls[0] as URL, 0)
   const unwatch = watchUrl(ctx)
   const pass = passes.get(ctx) as Passes
+  let asSent: PropertyDescriptorMap = {}
   try {
     for (const [index, url] of urls.entries()) {
       if (index > 0) startAgain(ctx, pass)
       const answer = await show(url, index)
       if (answer !== undefined) return answer
+      if (url === sent) asSent = Object.getOwnPropertyDescriptors(ctx.locals)
     }
+    addMissing(ctx, asSent)
 
     return undefined
   } finally {

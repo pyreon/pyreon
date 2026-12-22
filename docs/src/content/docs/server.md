@@ -301,7 +301,7 @@ Three differences remain, so write a path rule with them in mind:
 
 - a trailing slash is kept (`/about/` is served as `/about`): compare a prefix, or both forms;
 - letter case is kept, and the router is case-sensitive: `/About` is not `/about`;
-- your middleware runs again when the page has a second URL: with `base: '/app'`, a request for `/about` runs it for `/about` and then for `/app/about`; `/users/%40me` under `/users/:id` runs it for that path and then for `/users/@me`, and `/docs/a%2Fb` under a catch-all `/docs/:slug*` for that path and then for `/docs/a/b`: that is how the router reads the param. Write a path rule with the character itself, not its encoded form. Only the first middleware that reads `ctx.url` or `ctx.path`, and those after it, run again, each time with the `ctx.locals` the ones before it left. Wrap one that uses something up in `oncePerRequest`:
+- your middleware runs again when the page has a second URL: with `base: '/app'`, a request for `/about` runs it for `/about` and then for `/app/about`; `/users/%40me` under `/users/:id` runs it for that path and then for `/users/@me`, and `/docs/a%2Fb` under a catch-all `/docs/:slug*` for that path and then for `/docs/a/b`: that is how the router reads the param. Write a path rule with the character itself, not its encoded form. Only the first middleware that reads `ctx.url` or `ctx.path`, and those after it, run again, each time with the `ctx.locals` the ones before it left. An object an earlier one put there is the same object in every run, and `ctx.headers.append` adds its value once per URL (`ctx.headers.set` does not). Wrap one that uses something up in `oncePerRequest`:
 
 ```ts
 import { createHandler, oncePerRequest } from '@pyreon/server'
