@@ -96,6 +96,13 @@ describe('superLinearInput', () => {
     expect(find(/^([^\S\n\r\u2028\u2029]*)([#>+-])/m, '- a')).toBeNull()
   })
 
+  it('repeats a unit inside a sample, for a function that drops the end of its input', () => {
+    const trimmed = (input: string) => input.replace(/[^!-~]+/g, ' ').trim().replace(/^'+|'+$/g, '')
+
+    expect(superLinearInput(trimmed, ["a'b"])).toContain('"\'".repeat(n) + "')
+    expect(superLinearInput((input) => input.replace(/[^!-~]+/g, ' ').trim(), ["a'b"])).toBeNull()
+  })
+
   it('refuses to report on no sample', () => {
     expect(() => find(/a/)).toThrow('[Pyreon] superLinearInput needs a sample')
   })
@@ -105,6 +112,7 @@ describe('superLinearInput', () => {
     expect(find(/^(?:([*+?])|\{(\d+)(?:(,)(\d*))?\})(\??)/, '{10,20}?', '{1}')).toBeNull()
     expect(find(/^[\s,]+y$/, ', y')).toBeNull()
     expect(find(/^(?:[a-z]{4})*(?:[a-z]{2}==)?$/, 'abcdab==')).toBeNull()
-    expect(find(/[^a-z]/g, 'a1')).toBeNull()
+    // `replace` starts every run at 0; `test` with the `g` flag would go on from the last match.
+    expect(superLinearInput((input) => input.replace(/[^a-z]/g, ''), ['a1'])).toBeNull()
   })
 })

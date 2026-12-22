@@ -486,8 +486,10 @@ export interface PumpOptions {
  * `samples` are inputs `run` accepts. After every prefix of a sample, one unit
  * is repeated: each stretch of up to three characters of the samples, and one
  * character for every distinct combination of the atoms in the patterns that
- * ran (a line break and a word character count as different from others). At four times the size, a linear cost is at most four times the cost plus
- * a constant; anything above that is reported.
+ * ran (a line break and a word character count as different from others). The
+ * input ends there, or goes on with U+0001 or with the rest of the sample. At
+ * four times the size, a linear cost is at most four times the cost plus a
+ * constant; anything above that is reported.
  */
 export function superLinearInput(
   run: (input: string) => unknown,
@@ -499,28 +501,38 @@ export function superLinearInput(
   const size = options.size ?? 64
   const regexes = samples.flatMap((sample) => countRegexSteps(() => run(sample)).regexes)
   // Texts whose characters have the same signatures take the same steps: one of them is enough.
+  const keyOf = (text: string) => [...text].map((char) => regexes.map((re) => signature(re, char).text).join('')).join()
   const units = new Map<string, string>()
-  const prefixes = new Map<string, string>([['', '']])
-  const add = (texts: Map<string, string>, text: string) => {
-    const key = [...text].map((char) => regexes.map((re) => signature(re, char).text).join('')).join()
+  const add = (text: string) => {
+    const key = keyOf(text)
 
-    if (text !== '' && !texts.has(key)) texts.set(key, text)
+    if (!units.has(key)) units.set(key, text)
+  }
+  /** By the key of the prefix: the prefix, and what may follow the repeated unit. */
+  const places = new Map<string, { prefix: string; suffixes: Map<string, string> }>()
+  const addPlace = (prefix: string, rest: string) => {
+    const key = keyOf(prefix)
+    // U+0001 is in no format's alphabet: it makes the match fail at the very end.
+    const place = places.get(key) ?? { prefix, suffixes: new Map([['', ''], [keyOf('\u0001'), '\u0001']]) }
+
+    // A function may drop U+0001 before its patterns run; it keeps the rest of a sample.
+    if (!place.suffixes.has(keyOf(rest))) place.suffixes.set(keyOf(rest), rest)
+    places.set(key, place)
   }
 
   for (const sample of samples) {
     const chars = [...sample]
 
+    for (let i = 0; i <= chars.length; i++) addPlace(chars.slice(0, i).join(''), chars.slice(i).join(''))
     for (let i = 0; i < chars.length; i++) {
-      add(prefixes, chars.slice(0, i + 1).join(''))
-      for (let width = 1; width <= 3; width++) add(units, chars.slice(i, i + width).join(''))
+      for (let width = 1; width <= 3; width++) add(chars.slice(i, i + width).join(''))
     }
   }
-  for (const re of regexes) for (const char of representatives(re)) add(units, char)
+  for (const re of regexes) for (const char of representatives(re)) add(char)
 
-  for (const prefix of prefixes.values()) {
+  for (const { prefix, suffixes } of places.values()) {
     for (const unit of units.values()) {
-      // U+0001 is in no format's alphabet: it makes the match fail at the very end.
-      for (const suffix of ['', '\u0001']) {
+      for (const suffix of suffixes.values()) {
         const shape = `${JSON.stringify(prefix)} + ${JSON.stringify(unit)}.repeat(n) + ${JSON.stringify(suffix)}`
         const measure = (n: number) => {
           const input = prefix + unit.repeat(n) + suffix
