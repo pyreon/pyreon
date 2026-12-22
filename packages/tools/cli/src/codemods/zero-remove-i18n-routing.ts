@@ -1,8 +1,48 @@
 import { loadTs } from './load-ts'
 import type { Codemod } from './types'
 
+type TS = typeof import('typescript')
 type Node = import('typescript').Node
+type SourceFile = import('typescript').SourceFile
+type ImportDeclaration = import('typescript').ImportDeclaration
 type Edit = { start: number; end: number; text: string }
+
+/** The edit that drops `i18nRouting` from one `@pyreon/zero/server` import, plus the local names it bound. */
+function importEdit(ts: TS, sf: SourceFile, source: string, st: ImportDeclaration, locals: Set<string>): Edit | undefined {
+  const clause = st.importClause
+  const named = clause?.namedBindings
+  if (clause === undefined || named === undefined || !ts.isNamedImports(named)) return undefined
+  const hits = named.elements.filter((el) => (el.propertyName ?? el.name).text === 'i18nRouting')
+  if (hits.length === 0) return undefined
+  for (const el of hits) locals.add(el.name.text)
+  const kept = named.elements.filter((el) => !hits.includes(el))
+  if (kept.length > 0) {
+    const text = kept.map((el) => source.slice(el.getStart(sf), el.getEnd())).join(', ')
+
+    return { start: named.getStart(sf), end: named.getEnd(), text: `{ ${text} }` }
+  }
+  // `import zeroServer, { i18nRouting } from …`: keep the default import.
+  if (clause.name !== undefined) return { start: clause.name.getEnd(), end: named.getEnd(), text: '' }
+  // `import { i18nRouting } from '@pyreon/zero/server'`: the whole line.
+  const end = source[st.getEnd()] === '\n' ? st.getEnd() + 1 : st.getEnd()
+
+  return { start: st.getStart(sf), end, text: '' }
+}
+
+/** Replaces one `i18nRouting(…)` array element (and its trailing comma) with a comment that keeps its options. */
+function callEdit(sf: SourceFile, source: string, el: Node): Edit {
+  let end = el.getEnd()
+  while (end < source.length && /[ \t]/.test(source[end] as string)) end++
+  if (source[end] === ',') end++
+  // A block comment: the array may close on the same line, which a line comment would swallow.
+  const kept = source.slice(el.getStart(sf), el.getEnd()).replaceAll('*/', '*\\/')
+
+  return {
+    start: el.getStart(sf),
+    end,
+    text: `/* Removed by pyreon upgrade (zero-remove-i18n-routing): it did nothing, zero({ i18n }) detects the locale. Move any option it had into zero({ i18n }): ${kept} */`,
+  }
+}
 
 /**
  * `@pyreon/zero` 0.60 removed `i18nRouting()` from `@pyreon/zero/server`.
@@ -33,48 +73,22 @@ export const zeroRemoveI18nRouting: Codemod = {
     for (const st of sf.statements) {
       if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier)) continue
       if (st.moduleSpecifier.text !== '@pyreon/zero/server') continue
-      const clause = st.importClause
-      const named = clause?.namedBindings
-      if (clause === undefined || named === undefined || !ts.isNamedImports(named)) continue
-      const hits = named.elements.filter((el) => (el.propertyName ?? el.name).text === 'i18nRouting')
-      if (hits.length === 0) continue
-      for (const el of hits) locals.add(el.name.text)
-      const kept = named.elements.filter((el) => !hits.includes(el))
-      if (kept.length === 0 && clause.name === undefined) {
-        // `import { i18nRouting } from '@pyreon/zero/server'`: the whole line.
-        let end = st.getEnd()
-        if (source[end] === '\n') end++
-        edits.push({ start: st.getStart(sf), end, text: '' })
-      } else {
-        const text = kept.map((el) => source.slice(el.getStart(sf), el.getEnd())).join(', ')
-        edits.push(
-          kept.length === 0
-            ? { start: clause.name!.getEnd(), end: named.getEnd(), text: '' }
-            : { start: named.getStart(sf), end: named.getEnd(), text: `{ ${text} }` },
-        )
-      }
+      const edit = importEdit(ts, sf, source, st, locals)
+      if (edit !== undefined) edits.push(edit)
     }
     if (locals.size === 0) return null
 
     let calls = 0
     let references = 0
+    const isRoutingCall = (el: Node): boolean =>
+      ts.isCallExpression(el) && ts.isIdentifier(el.expression) && locals.has(el.expression.text)
     const visit = (node: Node): void => {
       if (ts.isImportDeclaration(node)) return
       if (ts.isIdentifier(node) && locals.has(node.text)) references++
       if (ts.isArrayLiteralExpression(node)) {
-        for (const el of node.elements) {
-          if (!ts.isCallExpression(el) || !ts.isIdentifier(el.expression) || !locals.has(el.expression.text)) continue
+        for (const el of node.elements.filter(isRoutingCall)) {
           calls++
-          let end = el.getEnd()
-          while (end < source.length && /[ \t]/.test(source[end] as string)) end++
-          if (source[end] === ',') end++
-          // A block comment: the array may close on the same line, which a line comment would swallow.
-          const kept = source.slice(el.getStart(sf), el.getEnd()).replaceAll('*/', '*\\/')
-          edits.push({
-            start: el.getStart(sf),
-            end,
-            text: `/* Removed by pyreon upgrade (zero-remove-i18n-routing): it did nothing, zero({ i18n }) detects the locale. Move any option it had into zero({ i18n }): ${kept} */`,
-          })
+          edits.push(callEdit(sf, source, el))
         }
       }
       ts.forEachChild(node, visit)

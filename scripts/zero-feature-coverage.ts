@@ -287,4 +287,9 @@ export const ZERO_FEATURE_COVERAGE: Record<string, Coverage> = {
     spec: 'e2e/ssg-i18n.spec.ts',
     evidence: 'non-default-locale path /de/about renders the duplicated route',
   },
+  "The routed locale is the app's locale": {
+    kind: 'e2e',
+    spec: 'e2e/ssg-i18n.spec.ts',
+    evidence: 'hydration keeps the prerendered locale, and a switch moves lang, translation, number and cookie',
+  },
 }

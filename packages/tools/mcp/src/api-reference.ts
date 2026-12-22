@@ -8007,7 +8007,7 @@ const direction = i18n.dir() // current locale; reactive inside JSX / effects
     example: `localeDirection('ar-EG') // "rtl"
 localeDirection('en')    // "ltr"
 useHead(() => ({ htmlAttrs: { dir: localeDirection(locale()) } }))`,
-    notes: 'The writing direction of a locale tag, without an instance: the function behind `i18n.dir(tag)`. `"rtl"` for Arabic, Hebrew, Persian, Urdu and the other right-to-left scripts, otherwise `"ltr"`; an explicit script subtag wins (`az-Arab` → rtl, `ku-Latn` → ltr), and a malformed tag is judged by its first subtag. Pure, never throws, no reactivity. Available from both `@pyreon/i18n` and `@pyreon/i18n/core`. `@pyreon/zero` uses it for `<html dir>` and `routeLocale.dir()`. See also: dir. Added in v0.60.0.',
+    notes: 'The writing direction of a locale tag, without an instance: the function behind `i18n.dir(tag)`. `"rtl"` for Arabic, Hebrew, Persian, Urdu and the other right-to-left scripts, otherwise `"ltr"`; an explicit script subtag wins (`az-Arab` → rtl, `ku-Latn` → ltr), and a malformed tag is judged by its first subtag. Pure, never throws, no reactivity. Available from both `@pyreon/i18n` and `@pyreon/i18n/core`. `@pyreon/zero` uses it for `<html dir>` and `routeLocale.dir()`. See also: dir. Added in the next release (not published yet).',
     mistakes: '- Building your own list of RTL languages — it misses scripts (`az-Arab`, `pa-Arab`) and languages whose script decides (`ku` is ltr in Latin, rtl in Arabic); this reads the CLDR likely script',
   },
 
