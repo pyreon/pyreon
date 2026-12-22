@@ -12,6 +12,7 @@
  * `_bind` is compiler ABI (compiled code imports it) and stays on the main
  * `@pyreon/reactivity` entry.
  */
+export type { KeepingEffect } from './effect'
 export {
   _abortOwnerFrame,
   _captureRun,

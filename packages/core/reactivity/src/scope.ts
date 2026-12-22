@@ -1,8 +1,8 @@
 import { _enterCleanupFrame, _errorHandler, _exitCleanupFrame } from './effect'
 import { _rdSetOwnerReader } from './reactive-devtools'
 import { _t } from './tracking'
-/** Run a stopping scope's disposers; one that throws is reported and never stops the rest. */
-function disposeAll(effects: ({ dispose(): void } | (() => void))[]): void {
+/** Run the disposers of a stopping scope or an effect; one that throws is reported and never stops the rest. */
+export function _disposeAll(effects: ({ dispose(): void } | (() => void))[]): void {
   for (const e of effects) {
     try {
       if (typeof e === 'function') e()
@@ -169,7 +169,7 @@ export class EffectScope {
       const inner = _t.n
       _t.e = _t.n = null
       try {
-        disposeAll(effects)
+        _disposeAll(effects)
       } finally {
         _t.e = frame
         _t.n = inner

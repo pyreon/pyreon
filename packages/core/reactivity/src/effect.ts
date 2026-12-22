@@ -7,7 +7,7 @@ import {
   _rdRegisterBinding,
   _rdTagHandle,
 } from './reactive-devtools'
-import { _currentScope, _ownerScope } from './scope'
+import { _currentScope, _disposeAll, _ownerScope } from './scope'
 import {
   exactDeps,
   getInnerEffectCollector,
@@ -264,13 +264,29 @@ function cleanupLocalDeps(deps: SubscriberHost[], fn: () => void): void {
  * closure for nothing. An enclosing effect run still collects it as an inner
  * effect, exactly as `effect()` does. Never use it for an effect whose
  * disposer is dropped.
+ *
+ * `keep` is for a boundary that can KEEP its content on a re-run (`_cond`): what
+ * a run registers (inner effects, `onCleanup`s) belongs to the content it built,
+ * so the next run does not end it. The boundary ends it with `dispose(true)`
+ * before it builds other content; a run that throws and `dispose()` end it as
+ * well.
  */
-export function _effectOwned(fn: () => (() => void) | void): Effect {
-  return effect(fn, OWNED)
+export function _effectOwned(fn: () => (() => void) | void): Effect
+export function _effectOwned(fn: () => void, keep: true): KeepingEffect
+export function _effectOwned(fn: () => (() => void) | void, keep?: true): Effect {
+  return effect(fn, keep ? KEEPING : OWNED)
 }
 
-/** The options identity `_effectOwned` passes; nothing reads its fields. */
+/** @internal The handle of an effect whose runs keep what they registered. */
+export interface KeepingEffect extends Effect {
+  dispose(): void
+  /** End only what the runs registered, and say whether there was anything. The effect stays. */
+  dispose(contentOnly: true): boolean
+}
+
+/** The options identities `_effectOwned` passes; nothing reads their fields. */
 const OWNED: EffectOptions = {}
+const KEEPING: EffectOptions = {}
 
 export function effect(
   fn: () => (() => void) | void,
@@ -302,7 +318,9 @@ export function effect(
   const fnToRunReplay: () => (() => void) | void =
     snapshot !== null && cap ? () => cap.restore(snapshot, fn) : fn
   let disposed = false
-  let isFirstRun = true
+  // Bit 1: the first run is still to come. Bit 2: runs keep what earlier ones
+  // registered (`_effectOwned`'s `keep`). One variable: each is a slot in every effect.
+  let mode = options === KEEPING ? 3 : 1
   let cleanup: (() => void) | undefined
   // Local deps array — avoids WeakMap overhead (like renderEffect). `let`: the
   // first run re-points it at an exact-size copy (`exactDeps`).
@@ -314,36 +332,19 @@ export function effect(
   let innerEffects: Effect[] | null = null
 
   const runCleanup = () => {
-    if (innerEffects) {
-      for (const ie of innerEffects) {
-        try {
-          ie.dispose()
-        } catch (err) {
-          _errorHandler(err)
-        }
-      }
-      innerEffects = null
-    }
-    if (cleanups) {
-      for (const c of cleanups) {
-        try {
-          c()
-        } catch (err) {
-          _errorHandler(err)
-        }
-      }
-      cleanups = undefined
-    }
-    if (typeof cleanup === 'function') {
-      try {
-        cleanup()
-      } catch (err) {
-        _errorHandler(err)
-      }
-      cleanup = undefined
-    }
+    // Taken first: a cleanup that disposes this effect (it unmounts the app)
+    // comes back here, and must not run a second time.
+    const inner = innerEffects
+    const list = cleanups
+    const last = cleanup
+    innerEffects = null
+    cleanups = cleanup = undefined
+    if (inner) _disposeAll(inner)
+    if (list) _disposeAll(list)
+    if (last) _disposeAll([last])
   }
 
+  // oxlint-disable-next-line complexity -- the body of every effect run: a split would add a call to each run, or a closure to each effect
   const run = () => {
     if (disposed) return
     if (process.env.NODE_ENV !== 'production') {
@@ -351,7 +352,8 @@ export function effect(
       _rdRecordFire(run)
     }
     // Most effects hold nothing to tear down between runs; skip the call.
-    if (innerEffects !== null || cleanups !== undefined || cleanup !== undefined) runCleanup()
+    if (mode < 2 && (innerEffects || cleanups || cleanup)) runCleanup()
+    let end = false
     // Open LAZY inner-effect + onCleanup windows (nothing allocated until
     // actually used), saved/restored so nested runs can't clobber this one.
     const outerCollector = getInnerEffectCollector()
@@ -366,7 +368,7 @@ export function effect(
       // the context stack is still intact, so it calls fn directly; re-runs happen
       // after mountReactive truncated the stack and need it restored.
       let ret: (() => void) | void
-      if (isFirstRun) {
+      if (mode & 1) {
         const collected = deps
         try {
           ret = runCollect(run, collected, fn)
@@ -378,6 +380,8 @@ export function effect(
       }
       if (typeof ret === 'function') cleanup = cleanup === undefined ? ret : chainCleanup(cleanup, ret)
     } catch (err) {
+      // Kept content that was not finished is never shown: end it below.
+      end = mode > 1
       _errorHandler(err)
     } finally {
       // What this run registered is APPENDED, never assigned: a run can be
@@ -400,15 +404,13 @@ export function effect(
       // cleanup, subscriptions from later reads. Nothing would dispose them
       // again, so release them now. Every registration channel of a run is
       // collected above, so this one check covers them all.
-      if (disposed) {
-        runCleanup()
-        cleanupLocalDeps(deps, run)
-      }
+      if (disposed || end) runCleanup()
+      if (disposed) cleanupLocalDeps(deps, run)
     }
     // Notify scope after each reactive re-run (not the initial synchronous run)
     // so onUpdate hooks fire after the DOM has settled.
-    if (!isFirstRun) scope?.notifyEffectRan()
-    isFirstRun = false
+    if (mode & 1) mode--
+    else scope?.notifyEffectRan()
   }
 
   let _effectId: number | undefined
@@ -438,12 +440,19 @@ export function effect(
   run()
 
   const e: Effect = {
-    dispose() {
+    dispose(contentOnly?: unknown): unknown {
       // The teardown is not the disposer's code: its reads link to nobody.
       // (`runCleanup` reports what throws; it does not throw.) Same guard as
       // `run`: most effects hold nothing to tear down.
-      if (innerEffects !== null || cleanups !== undefined || cleanup !== undefined) runUntracked(runCleanup)
-      disposed = true
+      const holds = innerEffects || cleanups || cleanup
+      // Only a keeping effect has this form. To any other, `true` is a value a
+      // caller passed along (`saved.then(e.dispose)`), and the effect ends.
+      const stays = contentOnly === true && mode > 1
+      // Before the cleanups: one that writes what this effect reads must not run
+      // it again.
+      if (!stays) disposed = true
+      if (holds) runUntracked(runCleanup)
+      if (stays) return !!holds
       cleanupLocalDeps(deps, run)
     },
   }
@@ -464,7 +473,7 @@ export function effect(
   // work that explicitly opted out of the outer reactive context falls through
   // to scope.add — that's what keeps child component effects mounted inside
   // `mountFor`'s `runUntracked` wrap alive across the For's next re-run.
-  registerEffectHere(e, options === OWNED)
+  registerEffectHere(e, options === OWNED || options === KEEPING)
 
   return e
 }
