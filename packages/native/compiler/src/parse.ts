@@ -8104,6 +8104,19 @@ function parseExpr(node: AnyNode, ctx: ParseCtx): ExprIR {
 
       return { kind: 'update', op, argument: parseExpr(node.argument, ctx), ...(node.prefix === true ? { prefix: true as const } : {}) }
     }
+    case 'FunctionExpression': {
+      // `function (x) { … }` and method shorthand (`{ purchase(p) { … } }`, a Property with `method: true` whose value
+      // is a FunctionExpression) are a closure whenever the body does not depend on what an arrow lacks: its own
+      // `this`, `arguments`, its own name (recursion) or a generator. Lowered as the block-bodied arrow it then is.
+      if (node.generator !== true && !functionNeedsOwnBinding(node)) {
+        return parseExpr({ ...node, type: 'ArrowFunctionExpression', expression: false, id: null }, ctx)
+      }
+      ctx.warnings.push(
+        `[${locOf(node, ctx)}] A \`function\` expression that uses its own \`this\`, \`arguments\` or name, or is a generator, is not supported in native (PMTC): a native closure has none of them. Use an arrow function, and pass what it needs as parameters.`,
+      )
+
+      return { kind: 'literal', value: '' }
+    }
     case 'ArrowFunctionExpression': {
       return withoutPluginAliases((node.params as AnyNode[] | undefined) ?? [], ctx, () => {
         // A DESTRUCTURED callback param (`.map(([k, v]) => k)` /
@@ -9113,4 +9126,36 @@ function destructureAccess(container: string, path: readonly DestructureStep[]):
   }
 
   return e
+}
+
+/** Whether a `function` expression reads its own `this`, `arguments` or name, which an arrow would not give it. */
+function functionNeedsOwnBinding(fn: AnyNode): boolean {
+  const ownName = (fn.id as AnyNode | null | undefined)?.name as string | undefined
+  let found = false
+  const visit = (n: unknown, nested: boolean): void => {
+    if (found || n === null || typeof n !== 'object') return
+    if (Array.isArray(n)) {
+      for (const c of n) visit(c, nested)
+      return
+    }
+    const node = n as AnyNode
+    // A nested `function` has its own `this` / `arguments`; an arrow shares them.
+    const inner = node.type === 'FunctionExpression' || node.type === 'FunctionDeclaration'
+    if (!nested && (node.type === 'ThisExpression' || (node.type === 'Identifier' && node.name === 'arguments'))) {
+      found = true
+      return
+    }
+    if (ownName !== undefined && node.type === 'Identifier' && node.name === ownName) {
+      found = true
+      return
+    }
+    for (const [k, v] of Object.entries(node)) {
+      if (k === 'parent' || k === 'loc' || k === 'range') continue
+      visit(v, nested || inner)
+    }
+  }
+  visit(fn.params, false)
+  visit(fn.body, false)
+
+  return found
 }

@@ -1782,8 +1782,12 @@ export function untypeableTupleLabel(name: string, target: string): string {
   return target === 'swift' ? swiftIdent(name) : name
 }
 
-/** Whether evaluating `e` can have an effect another field's value could observe (a call, a write, `new`). */
-function mayHaveEffect(e: ExprIR): boolean {
+/**
+ * Whether evaluating `e` can have an effect another field's value could observe: a call, a write, `new`, an `await`
+ * (it suspends, and other code runs) or a plugin expression (it lowers to a call). Conservative: a closure is a value
+ * and is free; everything else is free only when nothing inside it is one of these.
+ */
+export function mayHaveEffect(e: ExprIR): boolean {
   let found = false
   const visit = (n: unknown): void => {
     if (found || n === null || typeof n !== 'object') return
@@ -1793,7 +1797,15 @@ function mayHaveEffect(e: ExprIR): boolean {
     }
     const kind = (n as { kind?: unknown }).kind
     if (kind === 'arrow') return // a closure is a value; its body does not run here
-    if (kind === 'call' || kind === 'new-collection' || kind === 'assign' || kind === 'postfix' || kind === 'update') {
+    if (
+      kind === 'call' ||
+      kind === 'new-collection' ||
+      kind === 'assign' ||
+      kind === 'postfix' ||
+      kind === 'update' ||
+      kind === 'await' ||
+      kind === 'ext-expr'
+    ) {
       found = true
       return
     }

@@ -118,11 +118,19 @@ These optional fields extend the plugin protocol:
   (`AcmeOptions(name: "main")`), on its own or as the result of a closure
   argument (`pay.connect(() => ({ purchase, restore }))` →
   `connect(register: { PyreonPaymentActions(purchase: …, restore: …) })`). The
-  Swift label is written where the runtime declares one, and Kotlin passes by
-  position. An optional field the literal leaves out takes the initialiser's
-  default. An argument the parameter cannot be built from (a variable, a closure
-  that returns something else, a literal with an unknown or missing field) is
-  named in a warning that says to write it inline.
+  Swift label is written where the runtime declares one. A `const` holding such
+  a literal (annotated with the struct's type or not), and a component function
+  returning one, are built the same way. An optional field the literal leaves
+  out takes the initialiser's default. The literal's values run in the order
+  written: Kotlin passes named arguments in that order, and Swift binds the
+  effectful values first when the initialiser order would move them. A whole
+  number for a `Double` parameter is a `Double` on both targets; a fractional
+  number for an integer parameter is refused. An argument the parameter cannot
+  be built from (a wrong argument count, a spread, a value of another type, a
+  closure that does more than return the struct, a literal with an unknown or
+  missing field, the method read as a value or called on a fresh hook result)
+  stops the compile with an error that names the call and says how to write it
+  (#5306).
 - `elements` — JSX element lowerings (`{ module, tags, retag?, emit?: { swift?,
 kotlin? }, styleBase? }`; `emit.kotlin` receives the `EmitContext` facade and
   `emit.swift` a `SwiftEmitContext`, which adds only the members with no Compose

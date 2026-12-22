@@ -611,7 +611,9 @@ export function buildInferenceCtx(
   // shape). `locals` is empty here, so a bare `let` inside the const's own expr
   // is not resolvable — fine, value-consts are top-level expressions.
   for (const d of decls) {
-    if (d.kind === 'value') ctx.valueConsts.set(d.name, inferType(d.expr, ctx))
+    if (d.kind === 'value') {
+      ctx.valueConsts.set(d.name, d.type !== undefined ? annotatedBindingType(d.type, ctx.enums) : inferType(d.expr, ctx))
+    }
   }
   // Pass 1.6: a `signal(new Map(src.map((x) => [k, v])))` with no generic
   // arguments reaches here typed `unknown` — parse has no inference context to

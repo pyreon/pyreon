@@ -98,7 +98,12 @@ import {
   rewritePluginElement,
 } from './registry-lookup'
 import { createPluginScope, type PluginScope } from './plugin-scope'
-import { serviceCallArguments } from './service-arguments'
+import {
+  runtimeStructNamed,
+  runtimeStructValue,
+  serviceCallArguments,
+  typeServiceArgumentsFromUse,
+} from './service-arguments'
 import { renderKotlinService, type ServiceDescriptor } from './services'
 import {
   ICON_MAP,
@@ -2046,6 +2051,8 @@ function emitKotlinComponent(c: ComponentIR): string {
   // infer-type.ts:widenFloatSignals. Idempotent (safe if Swift ran first).
   widenFloatSignals(c, _kotlinStructDefs, _moduleConstTypes, _moduleItems)
   _moduleStateShadowKt = shadowingNames(c.decls, c.props)
+  // Before inference: a binding passed to a service argument takes the argument's type (#5105).
+  typeServiceArgumentsFromUse(c, bindServices(c.decls))
   const inferCtx = buildInferenceCtx(
     [..._moduleStateAllKt.filter((d) => !_moduleStateShadowKt.has((d as { name: string }).name)), ...c.decls],
     _kotlinStructDefs,
@@ -3315,7 +3322,7 @@ function emitKotlinFunctionBody(d: Extract<DeclIR, { kind: 'function' }>, ctx: K
       conciseExpr,
       kotlinIntoEnum(_currentReturnTypeKotlin, conciseExpr, 0) ??
         withEnumReturnCtxKotlin(() =>
-          withExpectedTypeKotlin(conciseExpr.kind === 'object' ? _currentReturnTypeKotlin : undefined, () => emitKotlinExpr(conciseExpr, 0)),
+          withExpectedTypeKotlin(unparenExpr(conciseExpr).kind === 'object' ? _currentReturnTypeKotlin : undefined, () => emitKotlinExpr(conciseExpr, 0)),
         ),
     )
     // An expression that LOWERS to an assignment (`.set` / `.update` on
@@ -3589,7 +3596,7 @@ function emitKotlinStatement(s: StatementIR, indent: number, ctx: KotlinCtx): st
       const intoEnum = _returnsFromTypedFunctionKotlin ? kotlinIntoEnum(_currentReturnTypeKotlin, ex, indent) : undefined
       if (intoEnum !== undefined) return `${keyword} ${intoEnum}`
 
-      return `${keyword} ${withEnumReturnCtxKotlin(() => withExpectedTypeKotlin(ex.kind === 'object' ? _currentReturnTypeKotlin : undefined, () => emitKotlinExpr(ex, indent)))}`
+      return `${keyword} ${withEnumReturnCtxKotlin(() => withExpectedTypeKotlin(unparenExpr(ex).kind === 'object' ? _currentReturnTypeKotlin : undefined, () => emitKotlinExpr(ex, indent)))}`
     }
     case 'expr':
       // A bare `i++` / `i--` STATEMENT is side-effect-only → `i += 1` /
@@ -5016,9 +5023,7 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
                 target: 'kotlin',
                 against: (t, v) => emitKotlinAgainst(t, v, indent),
                 closureHead: (ps) => (ps.length === 0 ? '{' : `{ ${ps.map(kotlinIdent).join(', ')} ->`),
-                warn: (w) => {
-                  if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
-                },
+                typeOf: (v) => inferType(v, _kotlinExprInferCtx),
               })
         if (args !== undefined) return `${kotlinIdent(e.callee.object.name)}.${kotlinIdent(e.callee.property)}(${args.join(', ')})`
       }
@@ -6435,6 +6440,16 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
           .join(', ')
 
         return `mutableMapOf(${entries})`
+      }
+      // Swift twin: a literal typed as a service's runtime struct is built by the service-argument funnel (#5105).
+      const runtimeStruct = runtimeStructNamed(_expectedTypeKotlin)
+      if (runtimeStruct !== undefined) {
+        return runtimeStructValue(runtimeStruct, e, {
+          target: 'kotlin',
+          against: (t, v) => emitKotlinAgainst(t, v, indent),
+          closureHead: (ps) => (ps.length === 0 ? '{' : `{ ${ps.map(kotlinIdent).join(', ')} ->`),
+          typeOf: (v) => inferType(v, _kotlinExprInferCtx),
+        }, `an object literal typed \`${runtimeStruct.name}\``)
       }
       // G4 — partial-update form. When the object has EXACTLY ONE
       // spread and that spread argument is a bare identifier (typical

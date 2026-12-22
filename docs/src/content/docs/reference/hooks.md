@@ -1818,7 +1818,10 @@ In-app-purchase STATE + INJECTED STORE ACTIONS, shared across web / iOS / Androi
 
 ```tsx
 // Your own provider. Each action reports its result WITH the operation it was handed.
-// (Native: the object literal is built as the runtime's PyreonPaymentActions.)
+// Web only as written: on iOS and Android the { purchase, restore } literal is built as the
+// runtime's PyreonPaymentActions, but a handler that chains a Promise (.then / await) does not
+// build there yet (#5336). Natively, use pay.connectStore([...]) or handlers that report
+// through their token without waiting on a Promise.
 declare const store: {
   buy(productId: string): Promise<void>
   restorePurchases(): Promise<string[]>

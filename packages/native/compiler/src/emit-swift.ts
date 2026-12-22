@@ -87,7 +87,12 @@ import {
 } from './registry-lookup'
 import { createPluginScope, type PluginScope } from './plugin-scope'
 import type { ServiceDescriptor } from './services'
-import { serviceCallArguments } from './service-arguments'
+import {
+  runtimeStructNamed,
+  runtimeStructValue,
+  serviceCallArguments,
+  typeServiceArgumentsFromUse,
+} from './service-arguments'
 import {
   ICON_MAP,
   isCanonicalPrimitive,
@@ -2381,6 +2386,8 @@ function emitSwiftComponent(c: ComponentIR): string {
   // resolves `computed(() => dbl(21))` to `Int`, not `Any` (assigning after the
   // build would be too late — the computed type is already cached).
   _moduleStateShadow = shadowingNames(c.decls, c.props)
+  // Before inference: a binding passed to a service argument takes the argument's type (#5105).
+  typeServiceArgumentsFromUse(c, bindServices(c.decls))
   const inferCtx = buildInferenceCtx(
     [..._moduleStateDeclsVisible(), ...c.decls],
     _structDefs,
@@ -4259,7 +4266,7 @@ function emitSwiftFunctionIn(
         _currentReturnType,
         conciseExpr,
         swiftIntoEnum(_currentReturnType, conciseExpr, 0) ??
-          withEnumReturnCtx(() => withExpectedType(conciseExpr.kind === 'object' ? _currentReturnType : undefined, () => emitSwiftExpr(conciseExpr, 0))),
+          withEnumReturnCtx(() => withExpectedType(unparenExpr(conciseExpr).kind === 'object' ? _currentReturnType : undefined, () => emitSwiftExpr(conciseExpr, 0))),
       )
       const vis = visibility === 'private' ? 'private ' : ''
       if (isAsync) {
@@ -4500,7 +4507,7 @@ function emitSwiftStatement(s: StatementIR, indent: number): string {
       const intoEnum = _returnsFromTypedFunction ? swiftIntoEnum(_currentReturnType, ex, indent) : undefined
       if (intoEnum !== undefined) return `return ${intoEnum}`
 
-      return `return ${withEnumReturnCtx(() => withExpectedType(ex.kind === 'object' ? _currentReturnType : undefined, () => emitSwiftExpr(ex, indent)))}`
+      return `return ${withEnumReturnCtx(() => withExpectedType(unparenExpr(ex).kind === 'object' ? _currentReturnType : undefined, () => emitSwiftExpr(ex, indent)))}`
     }
     case 'expr':
       // A bare `i++` / `i--` STATEMENT is side-effect-only → `i += 1` /
@@ -6022,9 +6029,7 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
                 target: 'swift',
                 against: (t, v) => emitSwiftAgainst(t, v, indent),
                 closureHead: (ps) => (ps.length === 0 ? '{' : `{ ${ps.map(swiftIdent).join(', ')} in`),
-                warn: (w) => {
-                  if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
-                },
+                typeOf: (v) => inferType(v, _activeInferCtx),
               })
         if (args !== undefined) return `${receiver}.${swiftIdent(e.callee.property)}(${args.join(', ')})`
       }
@@ -7759,6 +7764,17 @@ function emitSwiftExpr(e: ExprIR, indent: number): string {
           ]),
           mt,
         )
+      }
+      // A literal typed as a service's runtime struct (an annotated binding or return, or one typed from its use as a
+      // service argument) is built by the one funnel the service arguments use (#5105).
+      const runtimeStruct = runtimeStructNamed(_expectedType)
+      if (runtimeStruct !== undefined) {
+        return runtimeStructValue(runtimeStruct, e, {
+          target: 'swift',
+          against: (t, v) => emitSwiftAgainst(t, v, indent),
+          closureHead: (ps) => (ps.length === 0 ? '{' : `{ ${ps.map(swiftIdent).join(', ')} in`),
+          typeOf: (v) => inferType(v, _activeInferCtx),
+        }, `an object literal typed \`${runtimeStruct.name}\``)
       }
       // G4 — partial-update form. When the object has EXACTLY ONE
       // spread and that spread argument is a bare identifier (typical
