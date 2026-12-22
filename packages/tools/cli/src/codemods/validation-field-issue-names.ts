@@ -151,6 +151,7 @@ function analyse(source: string, relPath: string): Analysis | null {
         if (node.propertyName !== undefined) edits.push({ start: local.getStart(sf), end: local.getEnd(), text: hit.to })
         else keepPublic(node, hit.from, hit.to)
       }
+
       return
     }
     if (ts.isImportTypeNode(node)) {
@@ -161,9 +162,13 @@ function analyse(source: string, relPath: string): Analysis | null {
       if (renames !== undefined && q !== undefined && ts.isIdentifier(q) && renames[q.text] !== undefined) {
         edits.push({ start: q.getStart(sf), end: q.getEnd(), text: renames[q.text]! })
       }
+
       return
     }
-    if ((ts.isQualifiedName(node) || ts.isPropertyAccessExpression(node)) && namespaceMember(ts, checker, node, namespaces, edits, sf)) {
+    const member = ts.isQualifiedName(node) || ts.isPropertyAccessExpression(node) ? namespaceMember(ts, checker, node, namespaces, sf) : undefined
+    if (member !== undefined) {
+      edits.push(member)
+
       return
     }
     if (ts.isIdentifier(node)) {
@@ -188,18 +193,14 @@ function namespaceMember(
   checker: import('typescript').TypeChecker,
   node: import('typescript').QualifiedName | import('typescript').PropertyAccessExpression,
   namespaces: ReadonlyMap<Symbol_, Readonly<Record<string, string>>>,
-  edits: Edit[],
   sf: SourceFile,
-): boolean {
+): Edit | undefined {
   const left = ts.isQualifiedName(node) ? node.left : node.expression
   const right = ts.isQualifiedName(node) ? node.right : node.name
-  if (!ts.isIdentifier(left) || !ts.isIdentifier(right)) return false
-  const renames = namespaces.get(checker.getSymbolAtLocation(left) as Symbol_)
-  const next = renames?.[right.text]
-  if (next === undefined) return false
-  edits.push({ start: right.getStart(sf), end: right.getEnd(), text: next })
+  if (!ts.isIdentifier(left) || !ts.isIdentifier(right)) return undefined
+  const next = namespaces.get(checker.getSymbolAtLocation(left) as Symbol_)?.[right.text]
 
-  return true
+  return next === undefined ? undefined : { start: right.getStart(sf), end: right.getEnd(), text: next }
 }
 
 /** `{@link ValidationError}` (and `@linkcode` / `@linkplain`) in comments, for a renamed import. */
