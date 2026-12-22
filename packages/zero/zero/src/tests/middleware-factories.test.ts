@@ -25,8 +25,8 @@ import { webVitalsEndpoint } from '../web-vitals'
 
 const PACKAGE = resolve(import.meta.dirname, '../..')
 
-/** These may refuse or redirect a request for a page. `compose` does what its arguments do. */
-const MAY_REFUSE = ['compose', 'createRouteMiddlewareDispatcher', 'rateLimitMiddleware', 'requireUser']
+/** These may refuse or redirect a request for a page. `compose` and `oncePerRequest` do what their arguments do. */
+const MAY_REFUSE = ['compose', 'createRouteMiddlewareDispatcher', 'oncePerRequest', 'rateLimitMiddleware', 'requireUser']
 
 /** The declared type of each function and variable of a module: of what it returns, for a function. */
 function declaredTypes(source: string, program: Program): Map<string, string> {
@@ -46,7 +46,14 @@ function declaredTypes(source: string, program: Program): Map<string, string> {
 
 const known = new Map<string, Map<string, string>>()
 
-/** The values a module exports, from itself or from the modules of the package behind it, with those types. */
+/** The module behind an import of `file`: one of the package, or of the server package below it. */
+function moduleOf(file: string, request: string): string | undefined {
+  if (request === '@pyreon/server') return resolve(PACKAGE, '../../core/server/src/index.ts')
+
+  return request.startsWith('.') ? ['.ts', '.tsx', '/index.ts'].map((end) => resolve(dirname(file), request) + end).find(existsSync) : undefined
+}
+
+/** The values a module exports, from itself or from the modules behind it, with those types. */
 function exportsOf(file: string): Map<string, string> {
   const before = known.get(file)
   if (before) return before
@@ -59,8 +66,9 @@ function exportsOf(file: string): Map<string, string> {
     if (isType) continue
     const name = exportName.name ?? 'default'
     if (!moduleRequest) types.set(name, declared.get(localName.name ?? '') ?? '')
-    if (!moduleRequest?.value.startsWith('.')) continue
-    const from = exportsOf(['.ts', '.tsx', '/index.ts'].map((end) => resolve(dirname(file), moduleRequest.value) + end).find(existsSync)!)
+    const behind = moduleRequest && moduleOf(file, moduleRequest.value)
+    if (!behind) continue
+    const from = exportsOf(behind)
     if (importName.kind === 'AllButDefault') for (const [inner, type] of from) types.set(inner, type)
     else types.set(name, from.get(importName.name ?? 'default') ?? '')
   }

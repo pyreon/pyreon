@@ -260,12 +260,13 @@ import { compressionMiddleware } from '@pyreon/zero/compression'
 import { corsMiddleware } from '@pyreon/zero/cors'
 import { cspMiddleware } from '@pyreon/zero/csp'
 import { loggerMiddleware as log } from '@pyreon/zero/logger'
-import { compose } from '@pyreon/zero/middleware'
+import { compose, oncePerRequest } from '@pyreon/zero/middleware'
 import { createPreviewHandler, previewMiddleware } from '@pyreon/zero/preview'
 import { rateLimitMiddleware } from '@pyreon/zero/rate-limit'
 import { createServer, requireUser, seoMiddleware, sessionMiddleware } from '@pyreon/zero/server'
 import * as zero from '@pyreon/zero/server'
 import { webVitalsEndpoint } from '@pyreon/zero/web-vitals'
+import { oncePerRequest as once } from '@pyreon/server'
 `
   const entry = (options: string) => `${FROM_ZERO}export default createServer({ routes, ${options} })\n`
 
@@ -287,6 +288,7 @@ import { webVitalsEndpoint } from '@pyreon/zero/web-vitals'
       'middleware: [sessionMiddleware({ secret })]',
       "middleware: [createPreviewHandler({ secret, token }), previewMiddleware({ secret }), seoMiddleware({}), webVitalsEndpoint('/v', log)]",
       'middleware: [compose(sessionMiddleware({ secret }), compose(log()))]',
+      'middleware: [oncePerRequest(sessionMiddleware({ secret })), once(compose(log()))]',
       'middleware: [on && securityHeaders(), (log() as Middleware)!]',
       'middleware: [zero.sessionMiddleware({ secret })]',
       '/* middleware: [gate] */',
@@ -307,6 +309,8 @@ import { webVitalsEndpoint } from '@pyreon/zero/web-vitals'
       '[...shared, gate]',
       '[sessionMiddleware({ secret }), requireUser()]',
       '[compose(log(), gate)]',
+      '[oncePerRequest(gate)]',
+      '[once(requireUser())]',
       '[on || securityHeaders()]',
       '[gate] as Middleware[]',
       '([gate] satisfies Middleware[])!',

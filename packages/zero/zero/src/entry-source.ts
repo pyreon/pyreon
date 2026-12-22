@@ -168,13 +168,16 @@ export const PASSES_ON: ReadonlySet<string> = new Set([
   'createOgImageMiddleware',
 ])
 
-/** The names a module imports from zero, by local name (`*`: all of them, as its members). Another function of the same name says nothing. */
+/** Their middleware does what the middleware in their arguments does. `oncePerRequest` is @pyreon/server's. */
+const RUNS_ARGUMENTS: ReadonlySet<string> = new Set(['compose', 'oncePerRequest'])
+
+/** The names a module imports from zero or @pyreon/server, by local name (`*`: all of them, as its members). Another function of the same name says nothing. */
 type ZeroImports = ReadonlyMap<string, string>
 
 function importsFromZero(body: readonly AstNode[]): ZeroImports {
   const names = new Map<string, string>()
   for (const node of body) {
-    if (node.type !== 'ImportDeclaration' || !/^@pyreon\/zero(?:\/|$)/.test((node.source as { value: string }).value)) continue
+    if (node.type !== 'ImportDeclaration' || !FROM_SERVER_PACKAGE.test((node.source as { value: string }).value)) continue
     for (const { type, imported, local } of node.specifiers as { type: string; imported?: { name?: string }; local: { name: string } }[]) {
       const name = type === 'ImportNamespaceSpecifier' ? '*' : imported?.name
       if (name) names.set(local.name, name)
@@ -324,7 +327,7 @@ export function readEntryMiddleware(source: string, file: string): EntryMiddlewa
   const readElement = (node: AstNode | null): void => {
     const name = calledFromZero(node, imports)
     if (node?.type === 'SpreadElement') open = true
-    else if (node && name === 'compose') (node.arguments as AstNode[]).forEach(readElement)
+    else if (node && RUNS_ARGUMENTS.has(name ?? '')) (node.arguments as AstNode[]).forEach(readElement)
     // `on && securityHeaders()`: what it adds, when it adds something.
     else if (node?.type === 'LogicalExpression' && node.operator === '&&') readElement(node.right as AstNode)
     else called.push(name)
