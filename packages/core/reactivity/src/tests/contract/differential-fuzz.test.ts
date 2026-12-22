@@ -1351,7 +1351,22 @@ function describeCase(c: Case): string {
 
 const env = (k: string): string | undefined =>
   (process.env as Record<string, string | undefined>)[k]
-const CASES = Number(env('REACTIVITY_FUZZ_CASES') ?? 1500)
+/**
+ * Under coverage (`PYREON_COVERAGE_RUN`, set by `scripts/check-coverage.ts`) the
+ * default run is seeds 1 to 150 plus seed 621, the only one of the 1500 that
+ * reaches a CLEAN computed in the eager-change path of `computed.ts`. V8
+ * coverage slows the cases several times over, and on `Coverage (Full)`'s four
+ * packages at once this test took up to 15.3 s of its 22.5 s timeout. The
+ * PACKAGE's covered statements, branches, functions and lines are the same
+ * with the sample as with the full run (measured: identical package-level
+ * counts). This file alone covers less with the sample (createSelector.ts and
+ * computed.ts lose arms); the package's other suites cover them. The full
+ * 1500 cases gate in the Test job on every pull request. An explicit
+ * REACTIVITY_FUZZ_CASES wins.
+ */
+const COVERAGE_SAMPLE = env('PYREON_COVERAGE_RUN') === '1' && env('REACTIVITY_FUZZ_CASES') === undefined
+const CASES = Number(env('REACTIVITY_FUZZ_CASES') ?? (COVERAGE_SAMPLE ? 150 : 1500))
+const EXTRA_SEEDS: readonly number[] = COVERAGE_SAMPLE ? [621] : []
 const STEPS = Number(env('REACTIVITY_FUZZ_STEPS') ?? 30)
 const ONLY = env('REACTIVITY_FUZZ_SEED')
 const ASSERT_WASTED = env('REACTIVITY_FUZZ_ASSERT_WASTED') === '1'
@@ -1368,9 +1383,9 @@ describe('differential fuzz against a from-scratch reference', () => {
   }
 
   test(
-    `${ONLY ? `seed ${ONLY}` : `${CASES} cases`} × ${STEPS} ops: values, runs, cleanups, errors, laziness, ownership`,
+    `${ONLY ? `seed ${ONLY}` : `${CASES + EXTRA_SEEDS.length} cases`} × ${STEPS} ops: values, runs, cleanups, errors, laziness, ownership`,
     async () => {
-      const seeds = ONLY ? [Number(ONLY)] : Array.from({ length: CASES }, (_, i) => i + 1)
+      const seeds = ONLY ? [Number(ONLY)] : [...Array.from({ length: CASES }, (_, i) => i + 1), ...EXTRA_SEEDS]
       for (const seed of seeds) {
         // Yield now and then: dev-mode devtools records are pruned by a
         // FinalizationRegistry, whose callbacks never run inside one long

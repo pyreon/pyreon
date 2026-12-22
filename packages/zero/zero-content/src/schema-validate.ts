@@ -6,9 +6,9 @@
 //
 // See https://standardschema.dev for the protocol; the relevant call
 // is `schema['~standard'].validate(value)`. The contract's type is the
-// official, types-only `@standard-schema/spec` package.
+// one @pyreon/validation owns (types only, erased at build).
 
-import type { StandardSchemaV1 } from '@standard-schema/spec'
+import type { StandardSchemaV1 } from '@pyreon/validation'
 
 /**
  * Whether a value implements the Standard Schema protocol — i.e. has a
