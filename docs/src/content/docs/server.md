@@ -314,7 +314,7 @@ const redeemLink = oncePerRequest(async (ctx) => {
 })
 ```
 
-It runs for the first URL, and what it puts in `ctx.locals` is there for the others. Do not wrap a rule that admits or refuses by path: it has to see every URL.
+It runs for the first URL, and what it puts in `ctx.locals` is there for the others. Do not wrap a rule that admits or refuses by path: it has to see every URL. The same goes for middleware that copies such a decision to another key of `ctx.locals`.
 
 ### Short-circuiting
 

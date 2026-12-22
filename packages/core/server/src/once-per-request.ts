@@ -18,7 +18,8 @@ const isPromiseLike = (value: unknown): value is PromiseLike<unknown> =>
  *
  * It runs for the first of those URLs, and what it changed in `ctx.locals`
  * holds for all of them. So do not wrap a rule that admits or refuses by path:
- * that one has to see every URL.
+ * that one has to see every URL. Nor middleware that copies such a decision to
+ * another key of `ctx.locals`.
  *
  * @example
  * // src/routes/verify/[token].tsx: a link that works once

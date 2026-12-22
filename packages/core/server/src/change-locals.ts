@@ -5,7 +5,12 @@ import type { MiddlewareContext, RequestLocals } from './middleware'
  * where it is removed. A descriptor without `value` and `get` changes only
  * what may be done with the property (`writable`, …), not what it holds.
  */
-export type LocalsChange = ReadonlyMap<PropertyKey, PropertyDescriptor | undefined>
+export type LocalsChange = ReadonlyMap<PropertyKey, PropertyChange | undefined>
+
+interface PropertyChange extends PropertyDescriptor {
+  /** The getter whose value this is, where a copy (`{ ...ctx.locals }`) made a value out of one. */
+  was?: () => unknown
+}
 
 const HOLDS = ['value', 'get', 'set'] as const
 const ALLOWS = ['writable', 'enumerable', 'configurable'] as const
@@ -15,12 +20,13 @@ const same = (a: PropertyDescriptor, b: PropertyDescriptor, parts: readonly (key
 
 /** What makes `to` out of `from`. Works on descriptors, so no getter runs. */
 export function changeBetween(from: PropertyDescriptorMap, to: PropertyDescriptorMap): LocalsChange {
-  const change = new Map<PropertyKey, PropertyDescriptor | undefined>()
+  const change = new Map<PropertyKey, PropertyChange | undefined>()
   for (const key of Reflect.ownKeys(from)) if (!Object.hasOwn(to, key)) change.set(key, undefined)
   for (const key of Reflect.ownKeys(to)) {
     const before = Object.hasOwn(from, key) ? from[key] : undefined
     const after = to[key] as PropertyDescriptor
-    if (before === undefined || !same(before, after, HOLDS)) change.set(key, after)
+    if (before?.get !== undefined && 'value' in after) change.set(key, { ...after, was: before.get })
+    else if (before === undefined || !same(before, after, HOLDS)) change.set(key, after)
     else if (!same(before, after, ALLOWS)) {
       change.set(key, Object.fromEntries(ALLOWS.filter((part) => part in after).map((part) => [part, after[part]])))
     }
@@ -29,8 +35,17 @@ export function changeBetween(from: PropertyDescriptorMap, to: PropertyDescripto
   return change
 }
 
-/** What `now` is after the change `to`. */
-function changed(now: PropertyDescriptor | undefined, to: PropertyDescriptor | undefined): PropertyDescriptor | undefined {
+/** What the property of `locals` at `key`, `now`, is after the change `to`. */
+function changed(
+  locals: RequestLocals,
+  key: PropertyKey,
+  now: PropertyDescriptor | undefined,
+  to: PropertyChange | undefined,
+): PropertyDescriptor | undefined {
+  if (to?.was !== undefined && to.was !== now?.get) {
+    // The value of a getter this URL does not have: it keeps what it holds itself, as a value, or nothing.
+    return now && { ...to, value: Reflect.get(locals, key) }
+  }
   if (to === undefined || 'value' in to || 'get' in to) return to
   // Another kind of property than the one that was changed: `writable` says nothing about a getter.
   if (now === undefined || 'writable' in now !== 'writable' in to) return now
@@ -51,13 +66,14 @@ function takes(locals: RequestLocals, now: PropertyDescriptor | undefined, next:
  * Change `ctx.locals`. On the same object, so code that holds it sees the
  * change. On a new one, with the same prototype, when middleware closed this
  * one (`closed`), or made a property that cannot change: this one then stays
- * as it is. An object that already is as asked is not touched.
+ * as it is. An object that already is as asked is not touched. Everything that
+ * can throw (a getter whose value is taken) comes before the first change.
  */
 export function changeLocals(ctx: MiddlewareContext, change: LocalsChange, closed = false): void {
   const { locals } = ctx
   const steps = [...change].flatMap(([key, to]) => {
     const now = Reflect.getOwnPropertyDescriptor(locals, key)
-    const next = changed(now, to)
+    const next = changed(locals, key, now, to)
     const done = now === undefined || next === undefined ? now === next : same(now, next, [...HOLDS, ...ALLOWS])
 
     return done ? [] : [{ key, now, next }]

@@ -3508,7 +3508,7 @@ const redeemLink = oncePerRequest(async (ctx) => {
 
 const handler = createHandler({ App, routes, middleware: [redeemLink] })`,
     notes: 'Run `middleware` once for a request that has more than one URL. Middleware that reads `ctx.url` or `ctx.path` runs for each URL a request stands for: a page whose param has an escape (`/verify/YWJj%3D%3D`, then `/verify/YWJj==`), a request outside `base`, and in zero a server action, an OG image or a server-island fragment and then the page it acts for. Wrap middleware that uses something up (a one-time token, a refresh token). It runs for the first URL; what it puts in `ctx.locals` is there for the others. Also exported from `@pyreon/zero/middleware`. See also: createHandler, useRequestLocals.',
-    mistakes: `- Wrapping a rule that admits or refuses by path — it has to see every URL the request stands for; wrapped, it sees only the first
+    mistakes: `- Wrapping a rule that admits or refuses by path — it has to see every URL the request stands for; wrapped, it sees only the first. The same goes for middleware that copies such a decision to another key of \`ctx.locals\`
 - Leaving a middleware that redeems a token from the path unwrapped — a token with an escape (\`%3D\`) is redeemed twice, and the second time is refused`,
   },
 

@@ -1841,7 +1841,7 @@ export const middleware = oncePerRequest(async (ctx) => {
 })
 ```
 
-Do not wrap a rule that admits or refuses by path: it has to see every URL.
+Do not wrap a rule that admits or refuses by path: it has to see every URL. The same goes for middleware that copies such a decision to another key of `ctx.locals`.
 
 **`ctx.locals` belong to the URL the middleware saw.** For each URL they start as the middleware before the first path reader left them, so a flag such as `locals.isPublic` set for one URL does not count for the next. What the last run left reaches the page, its server loaders and its fragments, together with the keys that only the run for the URL as sent had set. An action and an OG image do not get `ctx.locals`. Two things do not start over: an object an earlier middleware put in `ctx.locals` is the same object in every run, so do not keep a decision about the path inside it; and `ctx.headers.append` in middleware that reads the path adds its value once per URL, so use `ctx.headers.set`.
 

@@ -355,6 +355,64 @@ describe('createHandler: the path middleware sees is the path the router routes'
     ])
   })
 
+  it('oncePerRequest(middleware) that copies a getter gives each URL the value of its own', async () => {
+    const copies = oncePerRequest((ctx) => void (ctx.locals = { ...ctx.locals, user: 'ann' }))
+    const guard: Middleware = (ctx) => (ctx.locals.isPublic ? undefined : new Response('sign in', { status: 401 }))
+    /** What `/users/%40me` answers when `isPublic` is a getter of the URL middleware saw. */
+    const status = async (isPublic: (path: string) => boolean, own = (_path: string) => true) => {
+      const reads: Middleware = (ctx) => {
+        const { path } = ctx
+        ctx.locals = own(path) ? { get isPublic() { return isPublic(path) } } : {}
+      }
+
+      return (await run(sent, { middleware: [reads, copies, guard] })).res.status
+    }
+    expect(await status(() => true)).toBe(200)
+    expect(await status((path) => path === sent)).toBe(401)
+    expect(await status((path) => path !== sent)).toBe(401)
+    // The second URL has no such key.
+    expect(await status(() => true, (path) => path === sent)).toBe(401)
+
+    // A plain value for the second URL: its own too, and writable as in the copy.
+    const { seen } = await localsBehind(
+      (ctx) => void (ctx.locals = ctx.path === sent ? { get on() { return 'getter' } } : Object.freeze({ on: 'value' })),
+      copies,
+      (ctx) => void (ctx.locals.on = `${String(ctx.locals.on)}!`),
+    )
+    expect(seen).toEqual([
+      { on: 'getter!', user: 'ann' },
+      { on: 'value!', user: 'ann' },
+    ])
+  })
+
+  it('oncePerRequest(middleware) that copies a getter every URL shares passes its value on', async () => {
+    let calls = 0
+    const { seen } = await localsBehind(
+      (ctx) => void Object.defineProperty(ctx.locals, 'visit', { configurable: true, enumerable: true, get: () => ++calls }),
+      (ctx) => void ctx.path,
+      oncePerRequest((ctx) => void (ctx.locals = { ...ctx.locals })),
+    )
+    expect(seen).toEqual([{ visit: 1 }, { visit: 1 }])
+    expect(calls).toBe(1)
+  })
+
+  it('a getter that throws while its value is taken leaves ctx.locals as they are', () => {
+    const once = oncePerRequest((ctx) => void (ctx.locals = { on: ctx.locals.on, user: 'ann' }))
+    const ctx = { locals: { gone: 1, get on() { return 'first' } } } as unknown as MiddlewareContext
+    once(ctx)
+    expect(ctx.locals).toEqual({ on: 'first', user: 'ann' })
+    const own = {
+      gone: 1,
+      get on(): string {
+        throw new Error('not for this URL')
+      },
+    }
+    ctx.locals = own
+    expect(() => once(ctx)).toThrow('not for this URL')
+    expect(ctx.locals).toBe(own)
+    expect(Object.keys(own)).toEqual(['gone', 'on'])
+  })
+
   it('oncePerRequest(middleware) keeps symbol keys, and writes to a frozen ctx.locals', async () => {
     const team = Symbol('team')
     const once = () => oncePerRequest((ctx) => void (ctx.locals = { ...ctx.locals, user: 'ann', [team]: 'core' }))

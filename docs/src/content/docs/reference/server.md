@@ -376,7 +376,7 @@ const handler = createHandler({ App, routes, middleware: [redeemLink] })
 
 **Common mistakes**
 
-- Wrapping a rule that admits or refuses by path — it has to see every URL the request stands for; wrapped, it sees only the first
+- Wrapping a rule that admits or refuses by path — it has to see every URL the request stands for; wrapped, it sees only the first. The same goes for middleware that copies such a decision to another key of `ctx.locals`
 - Leaving a middleware that redeems a token from the path unwrapped — a token with an escape (`%3D`) is redeemed twice, and the second time is refused
 
 **See also:** `createHandler` · `useRequestLocals`
