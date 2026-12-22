@@ -8,7 +8,7 @@
 import { hash } from './hash'
 import { clearNormCache } from './resolve'
 import { replaceLiveRules } from './replace-live-rules'
-import { type LayeredRule, scan, splitAtRules } from './split-at-rules'
+import { closeCSS, type LayeredRule, scan, splitAtRules } from './split-at-rules'
 
 /**
  * The framework's cascade-layer order, lowest first:
@@ -114,6 +114,7 @@ export function splitTopLevelRules(cssText: string): string[] {
   scan(cssText, (char, i) => {
     if (char === '}') rules.push(cssText.slice(start, i + 1).trim())
     else if (char === ';') {
+      // Also where a `}` closes nothing: dropped with the text in front of it.
       // Semicolon-terminated at-STATEMENT — a real rule with no braces.
       // Non-@ content before a top-level `;` is invalid CSS (a stray
       // declaration outside any block) — dropped, matching browser error
@@ -121,8 +122,7 @@ export function splitTopLevelRules(cssText: string): string[] {
       // rule's insertRule.
       const stmt = cssText.slice(start, i + 1).trim()
       if (stmt[0] === '@') rules.push(stmt)
-    } else if (char !== '') return
-    // A stray `}` ('') at the top level is dropped, as in CSS error recovery.
+    } else return
     start = i + 1
   })
 
@@ -911,8 +911,7 @@ export class StyleSheet {
     // nothing re-inserts it — so it must never be evicted (see `held`).
     this.held.set(name, 1)
 
-    // `splitAtRules` closes the text; keyframes hold no at-rule it would extract.
-    const rule = `@keyframes ${name}{${splitAtRules(body, '').base}}`
+    const rule = `@keyframes ${name}{${closeCSS(body)}}`
 
     if (this.isSSR) {
       this.ssrRules.set(name, [rule])
@@ -951,8 +950,12 @@ export class StyleSheet {
     this.evictIfNeeded()
     this.cache.set(key, key)
 
+    // Closed, so the rules after it in the page's <style> stay whole. A text that
+    // is not is written as the same rules the client inserts.
+    const css = closeCSS(cssText)
+
     if (this.isSSR) {
-      this.ssrRules.set(key, [cssText])
+      this.ssrRules.set(key, css === cssText ? [css] : splitTopLevelRules(css))
       if (ambient) this.addAmbient(key)
       this.pushSSR(key)
     } else if (this.sheet) {
@@ -977,8 +980,8 @@ export class StyleSheet {
       // layer-order inversions in pre-@layer browsers need a different
       // strategy (specificity / source order).
       const rules = this.supportsLayer
-        ? splitTopLevelRules(cssText)
-        : unwrapLayers(cssText, splitTopLevelRules)
+        ? splitTopLevelRules(css)
+        : unwrapLayers(css, splitTopLevelRules)
       for (const rule of rules) {
         try {
           const at = this.sheet.insertRule(rule, this.sheet.cssRules.length)
