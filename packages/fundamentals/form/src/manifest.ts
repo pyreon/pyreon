@@ -406,7 +406,7 @@ function focusField(name: FieldNames<typeof form>) { /* … */ }`,
     },
     {
       label: 'Raw Standard Schema — no adapter, no cast',
-      note: '`schema` accepts a raw Standard Schema (zod ≥ 3.24 / valibot ≥ 1 / arktype ≥ 2 / `@pyreon/validate`\'s `s`) DIRECTLY — pass `z.object({...})` with no `zodSchema()` wrapper and no `as never` cast. It also still accepts a plain `SchemaValidateFn` and a `@pyreon/validation` typed adapter (reach for the adapter when you want the schema\'s field names checked against `TValues` at compile time). The `~standard` contract + bridge live in `@pyreon/validation`; form re-exports `ValidationError` / `ValidateFn` / `SchemaValidateFn` so the historical `import { ValidationError } from "@pyreon/form"` keeps working.',
+      note: '`schema` accepts a raw Standard Schema (zod ≥ 3.24 / valibot ≥ 1 / arktype ≥ 2 / `@pyreon/validate`\'s `s`) DIRECTLY — pass `z.object({...})` with no `zodSchema()` wrapper and no `as never` cast. It also still accepts a plain `SchemaValidateFn` and a `@pyreon/validation` typed adapter (reach for the adapter when you want the schema\'s field names checked against `TValues` at compile time). The `~standard` contract + bridge live in `@pyreon/validation`; form re-exports `FieldError` / `ValidateFn` / `SchemaValidateFn`, so `import { FieldError } from "@pyreon/form"` works without importing `@pyreon/validation`.',
     },
     {
       label: 'Dot-path leaf fields + nested schema-error routing',

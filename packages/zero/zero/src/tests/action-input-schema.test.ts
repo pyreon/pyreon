@@ -80,6 +80,60 @@ describe('defineAction(schema, handler)', () => {
     expect(handler).not.toHaveBeenCalled()
   })
 
+  it('issues are FieldIssues: code / key / primitive params travel, so a page can route and translate them', async () => {
+    const coded: StandardSchemaV1<unknown, unknown> = {
+      '~standard': {
+        version: 1,
+        vendor: 'test',
+        validate: () => ({
+          issues: [
+            { message: 'Too short', path: ['title'], code: 'too_small', key: 'validate.string.min', params: { min: 3, list: ['x'] } },
+          ] as StandardSchemaV1.Issue[],
+        }),
+      },
+    }
+    _defineActionWithId('action_coded', coded, vi.fn())
+    const res = (await createActionMiddleware()(jsonCtx('action_coded', { title: 'ab' }))) as Response
+    expect(((await res.json()) as ActionInputError).issues).toEqual([
+      { path: 'title', message: 'Too short', code: 'too_small', key: 'validate.string.min', params: { min: 3 } },
+    ])
+  })
+
+  // Bisect: building `issues` without `withoutEchoedParams` (params passed
+  // through as the schema set them) puts the submitted password back into the
+  // 422 body as `params.actual`, and both expectations below fail.
+  it('never echoes a submitted value through an issue param (JSON and form post)', async () => {
+    const literal: StandardSchemaV1<unknown, unknown> = {
+      '~standard': {
+        version: 1,
+        vendor: 'test',
+        validate: (value) => ({
+          issues: [
+            {
+              message: 'Wrong',
+              path: ['password'],
+              code: 'invalid_literal',
+              params: { expected: 'open-sesame', actual: (value as { password: string }).password },
+            },
+          ] as StandardSchemaV1.Issue[],
+        }),
+      },
+    }
+    _defineActionWithId('action_secret', literal, vi.fn())
+    const viaJson = (await createActionMiddleware()(jsonCtx('action_secret', { password: 'hunter2' }))) as Response
+    const jsonText = await viaJson.text()
+    expect(jsonText).not.toContain('hunter2')
+    expect((JSON.parse(jsonText) as ActionInputError).issues[0]!.params).toEqual({ expected: 'open-sesame' })
+
+    const mw = createFormActionMiddleware({ routes: [], render: async () => new Response('page'), options: resolveActionOptions(), base: '' })
+    const fd = new FormData()
+    fd.append('password', 'hunter2')
+    const url = 'http://h/p?_action=action_secret'
+    const req = new Request(url, { method: 'POST', headers: { 'X-Zero-Action': '1' }, body: fd })
+    const viaForm = (await mw({ req, url: new URL(url), path: '/p', locals: {}, headers: new Headers() })) as Response
+    expect(await viaForm.text()).not.toContain('hunter2')
+  })
+
   it('validates a no-JS / enhanced FORM post (fields as an object) and exposes fields to the page', async () => {
     _defineActionWithId('action_form', postSchema, async (input) => input)
     const mw = createFormActionMiddleware({

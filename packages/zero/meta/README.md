@@ -58,7 +58,7 @@ import {
 |---|---|
 | `@pyreon/store` | `defineStore`, `signal`, `computed`, `effect`, `batch`, `addStorePlugin`, `resetStore`, `resetAllStores` |
 | `@pyreon/form` | `useForm`, `useField`, `useFieldArray`, `useFormContext`, `useFormState`, `useWatch`, `FormProvider` |
-| `@pyreon/validation` | `zodSchema`, `zodField`, `SchemaAdapter`, `ValidationIssue` |
+| `@pyreon/validation` | `zodSchema`, `zodField`, `SchemaAdapter`, `FieldIssue` |
 | `@pyreon/query` | `QueryClient`, `QueryClientProvider`, `useQuery`, `useMutation`, `useInfiniteQuery`, `useIsFetching`, `useIsMutating`, `useQueryClient` |
 | `@pyreon/table` | `useTable`, `flexRender` |
 | `@pyreon/virtual` | `useVirtualizer`, `useWindowVirtualizer` |

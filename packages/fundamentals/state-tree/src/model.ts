@@ -1,4 +1,4 @@
-import type { SchemaIssue, SchemaParseResult } from '@pyreon/validation'
+import type { FieldIssue, SchemaParseResult } from '@pyreon/validation'
 import { extractParseFn, formatIssues } from '@pyreon/validation'
 import { createInstance } from './instance'
 import { isIdentifierMarker } from './references'
@@ -90,7 +90,7 @@ export interface PlainStateConfig<TState extends StateShape> {
 export interface SchemaConfig<S> {
   readonly schema: S
   readonly initial?: unknown
-  readonly onValidationError?: (issues: SchemaIssue[], op: string) => void
+  readonly onValidationError?: (issues: FieldIssue[], op: string) => void
   /**
    * Name the schema field that is this model's IDENTIFIER, so it can be the
    * target of a `reference()`. Plain mode uses the `identifier()` field marker
@@ -114,7 +114,7 @@ export interface NormalizedConfig<TState extends StateShape> {
   /** Schema-mode default initial value (undefined in plain mode). */
   readonly _parsedInitial?: TState
   /** Schema-mode validation error handler (undefined in plain mode). */
-  readonly _onValidationError?: (issues: SchemaIssue[], op: string) => void
+  readonly _onValidationError?: (issues: FieldIssue[], op: string) => void
   /** Ordered list of view factories (always an array, possibly empty). */
   readonly viewFactories: ReadonlyArray<(self: any) => Record<string, unknown>>
   /** Ordered list of action factories (always an array, possibly empty). */
@@ -384,7 +384,7 @@ export function model(
     | {
         schema: unknown
         initial?: unknown
-        onValidationError?: (issues: SchemaIssue[], op: string) => void
+        onValidationError?: (issues: FieldIssue[], op: string) => void
         identifier?: string
       },
 ): ModelDefinition<StateShape, Record<never, never>, Record<never, never>, boolean> {

@@ -149,7 +149,7 @@ Returns `UseFieldResult<T>`:
 | Property     | Type                          | Description                            |
 | ------------ | ----------------------------- | -------------------------------------- |
 | `value`      | `Signal<T>`                   | Field value                            |
-| `error`      | `Signal<ValidationError>`     | `string \| undefined`                  |
+| `error`      | `Signal<FieldError>`     | `string \| undefined`                  |
 | `touched`    | `Signal<boolean>`             | True after first blur                  |
 | `dirty`      | `Signal<boolean>`             | True when value differs from initial   |
 | `hasError`   | `Computed<boolean>`           | True when an error string exists       |
@@ -330,7 +330,7 @@ It also still accepts a plain `SchemaValidateFn` (`(values) => Partial<Record<ke
 
 A **raw ArkType** schema is a special case worth calling out: `type({ ... })` returns a **callable** (`typeof === 'function'`) that also carries `~standard`. `useForm` checks Standard-Schema detection **before** the plain-function fallback, so a raw ArkType schema is recognized as a schema and validated through `~standard` — a hand-written `SchemaValidateFn` (a function _without_ `~standard`) still takes the function path unchanged.
 
-The `~standard` contract + bridge live in `@pyreon/validation`; `@pyreon/form` depends on it and re-exports `ValidationError` / `ValidateFn` / `SchemaValidateFn`, so the historical `import { ValidationError } from '@pyreon/form'` keeps working.
+The `~standard` contract + bridge live in `@pyreon/validation`; `@pyreon/form` depends on it and re-exports `FieldError` / `ValidateFn` / `SchemaValidateFn`, so `import { FieldError } from '@pyreon/form'` works without a second import.
 
 ### Dot-path leaf fields + nested schema errors
 

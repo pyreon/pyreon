@@ -6,6 +6,8 @@ import { isServer } from '@pyreon/reactivity'
 import { getActiveRouter, getRedirectInfo, redirect, safeRedirectLocation } from '@pyreon/router'
 import type { MiddlewareContext } from '@pyreon/server'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
+import type { FieldIssue } from '@pyreon/validation'
+import { toFieldIssues } from '@pyreon/validation'
 import type { ActionRouter, EnhancedActionResponse } from './action-wire'
 import { actionAnswerResponse, actionBase, ENHANCED_ACTION_HEADER, followActionRedirect, readActionAnswer } from './action-wire'
 import { _resetSubmissions } from './form'
@@ -308,8 +310,15 @@ export type { StandardSchemaV1 }
 export interface ActionInputError {
   /** Always `'Invalid input'`. */
   error: string
-  /** The schema's issues, with each path flattened to a dotted string (`''` at the root). */
-  issues: Array<{ message: string; path: string }>
+  /**
+   * What went wrong with which field, as `@pyreon/validation`'s {@link FieldIssue}
+   * (the one issue shape of the stack): a dotted `path` (`''` at the root), the
+   * schema's `message`, and its `code` / `key` / `params` when the schema set
+   * them, so a form can route them (`form.setIssues`) and translate them.
+   * A param holding the submitted value itself is left out: the answer never
+   * echoes input through an issue.
+   */
+  issues: FieldIssue[]
   /** Messages per field path — `fields.email`, `fields['items.0.qty']`. */
   fields: Record<string, string[]>
 }
@@ -340,7 +349,7 @@ function resolveHandler<T>(
   return async (ctx) => {
     const raw = ctx.formData ? formDataToObject(ctx.formData) : ctx.json
     const result = await schema['~standard'].validate(raw)
-    if (result.issues) return fail(422, toInputError(result.issues))
+    if (result.issues) return fail(422, toInputError(result.issues, raw))
 
     return inputHandler(result.value, ctx)
   }
@@ -357,19 +366,65 @@ function formDataToObject(formData: FormData): Record<string, FormDataEntryValue
   return out
 }
 
-function toInputError(issues: ReadonlyArray<StandardSchemaV1.Issue>): ActionInputError {
-  const fields: Record<string, string[]> = {}
-  const flat = issues.map((issue) => {
-    const path = (issue.path ?? [])
-      .map((seg) => String(typeof seg === 'object' && seg !== null ? seg.key : seg))
-      .join('.')
-    if (!Object.hasOwn(fields, path)) fields[path] = []
-    fields[path]!.push(issue.message)
+function toInputError(issues: ReadonlyArray<StandardSchemaV1.Issue>, input: unknown): ActionInputError {
+  const fields: Record<string, string[]> = Object.create(null)
+  const flat = toFieldIssues(issues).map((issue) => {
+    if (!Object.hasOwn(fields, issue.path)) fields[issue.path] = []
+    fields[issue.path]!.push(issue.message)
 
-    return { message: issue.message, path }
+    return withoutEchoedParams(issue, input)
   })
 
   return { error: 'Invalid input', issues: flat, fields }
+}
+
+/**
+ * The value at a dotted `path` of the raw input — a form post is flat (a
+ * field NAME may contain dots), a JSON body may nest, so the flat key is
+ * tried first.
+ */
+function inputAt(input: unknown, path: string): unknown {
+  if (path === '') return input
+  if (typeof input !== 'object' || input === null) return undefined
+  if (Object.hasOwn(input, path)) return (input as Record<string, unknown>)[path]
+  let at: unknown = input
+  for (const seg of path.split('.')) {
+    if (typeof at !== 'object' || at === null || !Object.hasOwn(at, seg)) return undefined
+    at = (at as Record<string, unknown>)[seg]
+  }
+
+  return at
+}
+
+/**
+ * An issue's `params` may carry the rejected value itself (`@pyreon/validate`'s
+ * literal and enum checks set `params.actual` to the input). A failed answer
+ * must not echo a submitted value through an issue — the field may be a
+ * password — so a param equal to the field's submitted value is dropped.
+ */
+function withoutEchoedParams(issue: FieldIssue, input: unknown): FieldIssue {
+  const params = issue.params
+  if (params === undefined) return issue
+  const submitted = inputAt(input, issue.path)
+  const submittedValues = Array.isArray(submitted) ? submitted : [submitted]
+  let kept: Record<string, string | number | boolean | null> | undefined
+  let dropped = false
+  for (const name of Object.keys(params)) {
+    const value = params[name]!
+    if (value !== null && submittedValues.some((v) => v === value || (typeof v === 'string' && v === String(value)))) {
+      dropped = true
+      continue
+    }
+    kept ??= Object.create(null) as Record<string, string | number | boolean | null>
+    kept[name] = value
+  }
+  if (!dropped) return issue
+  const next: { -readonly [K in keyof FieldIssue]: FieldIssue[K] } = { path: issue.path, message: issue.message }
+  if (issue.code !== undefined) next.code = issue.code
+  if (issue.key !== undefined) next.key = issue.key
+  if (kept !== undefined) next.params = kept
+
+  return next
 }
 
 // ─── Results: fail() ────────────────────────────────────────────────────────

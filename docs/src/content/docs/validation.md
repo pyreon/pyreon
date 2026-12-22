@@ -3,14 +3,14 @@ title: Validation
 description: The universal, library-agnostic validation gate — Standard Schema bridge plus Zod, Valibot, and ArkType adapters.
 ---
 
-`@pyreon/validation` is the **universal, library-agnostic validation gate** for the Pyreon stack. It owns the validation *contract* -- the `ValidationError` / `ValidateFn` / `SchemaValidateFn` types and the [Standard Schema](https://standardschema.dev/) bridge -- and it depends on **nothing** in Pyreon. Every data package that needs validation (`@pyreon/form`, `@pyreon/store`, `@pyreon/state-tree`, `@pyreon/feature`) depends on *it*, not the reverse. That inversion is what lets any of them accept a raw Zod / Valibot / ArkType schema with no adapter and no cast.
+`@pyreon/validation` is the **universal, library-agnostic validation gate** for the Pyreon stack. It owns the validation *contract* -- the `FieldError` / `ValidateFn` / `SchemaValidateFn` types and the [Standard Schema](https://standardschema.dev/) bridge -- and it depends on **nothing** in Pyreon. Every data package that needs validation (`@pyreon/form`, `@pyreon/store`, `@pyreon/state-tree`, `@pyreon/feature`) depends on *it*, not the reverse. That inversion is what lets any of them accept a raw Zod / Valibot / ArkType schema with no adapter and no cast.
 
 There are two ways to plug a validator in:
 
 1. **Raw Standard Schema (no wrapper)** -- Zod 3.24+, Valibot 1+, ArkType 2+, Effect Schema, and `@pyreon/validate`'s `s` all expose the `~standard` property, so you can pass the schema *directly*: `useForm({ schema: z.object(...) })`. The gate bridges it via `standardSchemaToValidator`.
 2. **Typed adapters** -- `zodSchema` / `valibotSchema` / `arktypeSchema` wrap a schema into a `TypedSchemaAdapter` that carries an `_infer` type brand (compile-time field-name checking) and a synchronous `parse` (the coerced value schema-driven `@pyreon/store` / `@pyreon/state-tree` need). Use these for the brand, the `parse` path, or a library that is *not* Standard-Schema-compliant.
 
-Each adapter works at two levels: whole-form schema validation and per-field validation. All adapters normalize library-specific errors into a common `ValidationIssue` format, then convert them to a flat `Record<string, string>` of field-name-to-error-message that `@pyreon/form` consumes.
+Each adapter works at two levels: whole-form schema validation and per-field validation. All adapters normalize library-specific errors into a common `FieldIssue` format, then convert them to a flat `Record<string, string>` of field-name-to-error-message that `@pyreon/form` consumes.
 
 None of the validator libraries are hard dependencies -- they're optional peers, and both the adapters and the bridge duck-type at runtime, so a major version bump in any of them does not break the gate.
 
@@ -153,18 +153,39 @@ Schema-level validator runs (whole form)
 Errors merged into form.fields[name].error()
 ```
 
-### ValidationIssue Format
+### FieldIssue Format
 
-All adapters internally normalize errors into the `ValidationIssue` format:
+All adapters internally normalize errors into the `FieldIssue` format:
 
 ```ts
-interface ValidationIssue {
-  /** Dot-separated field path (e.g. "address.city") */
-  path: string
-  /** Human-readable error message */
-  message: string
+interface FieldIssue {
+  /** Dot-separated field path (e.g. "address.city"); '' is the whole form */
+  readonly path: string
+  /** The message as produced */
+  readonly message: string
+  /** Machine-readable kind ('too_small', …) when the library set one */
+  readonly code?: string
+  /** i18n key (`@pyreon/validate` sets one on every built-in check) */
+  readonly key?: string
+  /** Interpolation values for `key` — primitives only */
+  readonly params?: Readonly<Record<string, string | number | boolean | null>>
 }
 ```
+
+`FieldIssue` is the ONE issue shape of the stack (named `ValidationIssue` / `SchemaIssue` before 0.60 — `pyreon upgrade` renames it with the `validation-field-issue-names` codemod): `@pyreon/validate` issues flatten to it, `@pyreon/form` consumes it, zero's server actions answer a 422 with it and an `@pyreon/http` 4xx body `{ issues }` carries it. Two helpers build it:
+
+```ts
+import { fieldIssuesOf, toFieldIssues } from '@pyreon/validation'
+
+// From Standard Schema issues (zod, valibot, arktype, @pyreon/validate) — the one flattener:
+const issues = toFieldIssues(result.issues)
+
+// From a value that CARRIES issues — a thrown @pyreon/validate ValidationError,
+// a zod error, an @pyreon/http ClientError whose 422 body is { issues }:
+const fromServer = fieldIssuesOf(err) // FieldIssue[] | undefined
+```
+
+`fieldIssuesOf` reads only `path` / `message` / `code` / `key` / primitive `params` from each entry, so an untrusted response body carries nothing else in. A carrier without an `issues` property implements the global `Symbol.for('pyreon.fieldIssues')` method (exported as `FIELD_ISSUES`) — `@pyreon/http`'s `ClientError` does, without importing this package.
 
 This normalization allows `issuesToRecord` to convert any library's errors into the flat record that `@pyreon/form` expects.
 
@@ -436,8 +457,8 @@ const schema = z.discriminatedUnion('type', [
 
 1. Calls `schema.safeParseAsync(values)`
 2. If `result.success` is `true`, returns `&#123;&#125;`
-3. If `result.success` is `false`, maps each `ZodIssue` to a `ValidationIssue` by converting each `PropertyKey` in `issue.path` to a string and joining with `.` (e.g., `["address", "city"]` becomes `"address.city"`). Uses `PropertyKey[]` for path arrays to support both Zod v3 and v4.
-4. Passes the `ValidationIssue[]` array to `issuesToRecord` to produce the flat field-error record
+3. If `result.success` is `false`, maps each `ZodIssue` to a `FieldIssue` by converting each `PropertyKey` in `issue.path` to a string and joining with `.` (e.g., `["address", "city"]` becomes `"address.city"`). Uses `PropertyKey[]` for path arrays to support both Zod v3 and v4.
+4. Passes the `FieldIssue[]` array to `issuesToRecord` to produce the flat field-error record
 5. When multiple issues exist for the same path, the first error message wins
 
 ### How zodField Works Internally
@@ -556,7 +577,7 @@ const schema = v.object({
 
 1. Calls `safeParseFn(schema, values)` (either `safeParse` or `safeParseAsync`)
 2. If `result.success` is `true`, returns `&#123;&#125;`
-3. If `result.success` is `false`, maps each Valibot issue to a `ValidationIssue`:
+3. If `result.success` is `false`, maps each Valibot issue to a `FieldIssue`:
    - `issue.path` items are joined by `.` using each item's `key` property
    - If `issue.path` is undefined, the path defaults to `""`
 4. Passes the issues to `issuesToRecord`
@@ -662,7 +683,7 @@ const schema = type({
 1. Calls `schema(values)` -- ArkType schemas are callable functions
 2. Checks if the result is an `ArkErrors` array (detected by the presence of a `summary` property on the array)
 3. If not an error, returns `&#123;&#125;`
-4. If an error, maps each `ArkError` to a `ValidationIssue` by converting each `PropertyKey` in `error.path` to a string and joining with `.`
+4. If an error, maps each `ArkError` to a `FieldIssue` by converting each `PropertyKey` in `error.path` to a string and joining with `.`
 5. Passes the issues to `issuesToRecord`
 
 ### ArkType is Synchronous
@@ -673,7 +694,7 @@ Unlike Zod and Valibot, the ArkType adapter is synchronous. The `arktypeSchema` 
 
 ## issuesToRecord Utility
 
-Convert an array of `ValidationIssue` objects into a flat record mapping field names to error messages. This is the bridge between library-specific error formats and `@pyreon/form`'s expected error shape.
+Convert an array of `FieldIssue` objects into a flat record mapping field names to error messages. This is the bridge between library-specific error formats and `@pyreon/form`'s expected error shape.
 
 ### Basic Usage
 
@@ -1122,24 +1143,24 @@ const RegistrationForm = defineComponent(() => {
 
 ## Writing a Custom Validation Adapter
 
-All adapters follow the same pattern: normalize library-specific errors into `ValidationIssue[]`, then call `issuesToRecord` to produce the field-error record. Here is how to build an adapter for any validation library.
+All adapters follow the same pattern: normalize library-specific errors into `FieldIssue[]`, then call `issuesToRecord` to produce the field-error record. Here is how to build an adapter for any validation library.
 
 ### The Types
 
 ```ts
-import type { SchemaValidateFn, ValidateFn, ValidationIssue } from '@pyreon/validation'
+import type { SchemaValidateFn, ValidateFn, FieldIssue } from '@pyreon/validation'
 ```
 
 - `SchemaValidateFn<TValues>` -- `(values: TValues) => Promise<Partial<Record<keyof TValues, string>>> | Partial<Record<keyof TValues, string>>`
 - `ValidateFn<T>` -- `(value: T, allValues: Record<string, unknown>) => Promise<string | undefined> | string | undefined`
-- `ValidationIssue` -- `&#123; path: string; message: string &#125;`
+- `FieldIssue` -- `&#123; path: string; message: string &#125;`
 
 ### Schema Adapter Template
 
 ```ts
 import type { SchemaValidateFn } from '@pyreon/validation'
 import { issuesToRecord } from '@pyreon/validation'
-import type { ValidationIssue } from '@pyreon/validation'
+import type { FieldIssue } from '@pyreon/validation'
 
 interface MyLibrarySchema<T = unknown> {
   validate(data: unknown): { ok: boolean; errors?: Array<{ field: string; msg: string }> }
@@ -1153,7 +1174,7 @@ export function myLibrarySchema<TValues extends Record<string, unknown>>(
 
     if (result.ok) return {}
 
-    const issues: ValidationIssue[] = (result.errors ?? []).map((e) => ({
+    const issues: FieldIssue[] = (result.errors ?? []).map((e) => ({
       path: e.field,
       message: e.msg,
     }))
@@ -1253,13 +1274,13 @@ A failed read says which it was: `missing` (with a hint when the field is `.null
 | `isPyreonAdapter(value)`             | `(value: unknown) => value is PyreonAdapterShape<Record<string, unknown>>`   | Type guard — detect a Pyreon `TypedSchemaAdapter` (`_infer` + callable `parse`).                                              |
 | `wrapStandardSchema(schema)`         | `<T>(schema: StandardSchemaV1) => (value) => SchemaParseResult<T>`           | Convert a Standard Schema into a sync coerced-value parser (async → `Promise` return). Most code uses `extractParseFn`.     |
 | `extractParseFn(schema)`             | `<T>(schema: unknown) => (value) => SchemaParseResult<T>`                    | Uniform sync parser from a `TypedSchemaAdapter` OR a raw Standard Schema. Throws on neither. Store / state-tree entry point.  |
-| `formatIssues(issues, op)`           | `(issues: SchemaIssue[], op: string) => string`                             | Format normalized issues into a readable `[Pyreon] Schema validation failed (<op>): ...` message.                            |
+| `formatIssues(issues, op)`           | `(issues: FieldIssue[], op: string) => string`                             | Format normalized issues into a readable `[Pyreon] Schema validation failed (<op>): ...` message.                            |
 
 ### Utility
 
 | Function                 | Signature                                                                        | Description                                                                          |
 | ------------------------ | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `issuesToRecord(issues)` | `<TValues>(issues: ValidationIssue[]) => Partial<Record<keyof TValues, string>>` | Convert `ValidationIssue[]` to a flat field-error record. First error per path wins. |
+| `issuesToRecord(issues)` | `<TValues>(issues: FieldIssue[]) => Partial<Record<keyof TValues, string>>` | Convert `FieldIssue[]` to a flat field-error record. First error per path wins. |
 | `flattenIssuePath(path)` | `(path: ReadonlyArray<PropertyKey \| { key: PropertyKey }> \| undefined) => string` | Flatten a Standard Schema issue path to a dot string (`['address', 'city']` → `'address.city'`; empty → `''`, the whole-form key). The helper the adapters use. |
 
 ### Per-library entry points
@@ -1270,19 +1291,20 @@ Each adapter pair is also importable from its own subpath — `@pyreon/validatio
 
 ## Type Exports
 
-These types are **owned by `@pyreon/validation`** (the gate has zero Pyreon deps; the data packages depend on it). `@pyreon/form` re-exports the contract types (`ValidationError`, `ValidateFn`, `SchemaValidateFn`) for back-compat, so `import { ValidationError } from '@pyreon/form'` still works.
+These types are **owned by `@pyreon/validation`** (the gate has zero Pyreon deps; the data packages depend on it). `@pyreon/form` re-exports the contract types (`FieldError`, `ValidateFn`, `SchemaValidateFn`), so `import { FieldError } from '@pyreon/form'` still works.
 
 | Type                          | Definition                                                                            | Description                                                     |
 | ----------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| `ValidationError`             | `string \| undefined`                                                                 | A single field's error value                                  |
-| `ValidateFn<T, TValues>`      | `(value: T, allValues: TValues, signal?: AbortSignal) => MaybePromise<ValidationError>` | Per-field validator function type                              |
-| `SchemaValidateFn<TValues>`   | `(values: TValues) => MaybePromise<Partial<Record<keyof TValues, ValidationError>>>`  | Whole-object validator function type                          |
+| `FieldError`             | `string \| undefined`                                                                 | A single field's error value                                  |
+| `ValidateFn<T, TValues>`      | `(value: T, allValues: TValues, signal?: AbortSignal) => MaybePromise<FieldError>` | Per-field validator function type                              |
+| `SchemaValidateFn<TValues>`   | `(values: TValues) => MaybePromise<Partial<Record<keyof TValues, FieldError>>>`  | Whole-object validator function type                          |
 | `TypedSchemaAdapter<TValues>` | `{ _infer; validator: SchemaValidateFn<TValues>; parse?: (v) => ParseResult<TValues> }` | What `zodSchema` / `valibotSchema` / `arktypeSchema` return   |
-| `ValidationIssue`             | `&#123; path: string; message: string &#125;`                                         | Normalized issue with dot-separated path (aliased `SchemaIssue`) |
-| `ParseResult<T>`              | `&#123; ok: true; value: T &#125; \| &#123; ok: false; issues: ValidationIssue[] &#125;` | Sync parse result (aliased `SchemaParseResult`)              |
+| `FieldIssue`                  | `&#123; path; message; code?; key?; params? &#125;` (all read-only)                      | THE issue shape of the stack: dot-separated path, message, optional code / i18n key / primitive params |
+| `FieldIssueParams`            | `Readonly<Record<string, string \| number \| boolean \| null>>`                       | `FieldIssue.params`: primitives only |
+| `ParseResult<T>`              | `&#123; ok: true; value: T &#125; \| &#123; ok: false; issues: FieldIssue[] &#125;` | Sync parse result (aliased `SchemaParseResult`)              |
 | `InferSchema<S>`              | `S['_infer'] \| S['~standard']['types']['output'] \| Record<string, unknown>`         | Infer field types from an adapter or a raw schema             |
 | `SchemaAdapter<TSchema>`      | `<TValues>(schema: TSchema) => SchemaValidateFn<TValues>`                             | Generic schema adapter type                                   |
 | `FieldAdapter<TSchema>`       | `<T>(schema: TSchema) => ValidateFn<T>`                                               | Generic field adapter type                                   |
-| `SchemaIssue` / `SchemaParseResult` | Aliases of `ValidationIssue` / `ParseResult`                                     | Names used by the store / state-tree schema modes             |
+| `SchemaParseResult`           | Alias of `ParseResult`                                                                | Name used by the store / state-tree schema modes             |
 | `StandardSchemaV1<In, Out>`   | Re-exported from the types-only `@standard-schema/spec`; issue and result shapes are `StandardSchemaV1.Issue` / `StandardSchemaV1.Result<Out>` | The Standard Schema contract: what `standardSchemaToValidator` / `wrapStandardSchema` accept and `isStandardSchema` narrows to |
 | `PyreonAdapterShape<T>`       | A value carrying `_infer` + callable `parse`                                          | What `isPyreonAdapter` narrows to                             |

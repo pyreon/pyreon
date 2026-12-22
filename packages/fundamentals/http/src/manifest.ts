@@ -28,6 +28,10 @@ export default defineManifest({
   peerDeps: ['@pyreon/validation'],
   gotchas: [
     {
+      label: 'A 4xx body `{ issues }` carries field issues',
+      note: 'A `ClientError` implements `@pyreon/validation`\'s field-issue protocol (the global `Symbol.for(\'pyreon.fieldIssues\')` key — the core imports nothing for it): when the decoded 4xx body is `{ issues: [...] }` (zero\'s action 422 is), `fieldIssuesOf(err)` from `@pyreon/validation` returns them as validated `FieldIssue`s (`path` / `message` / `code` / `key` / primitive `params`, nothing else). A 5xx `ServerError` carries none.',
+    },
+    {
       label: 'Retry is OFF by default',
       note: 'Deliberate. @pyreon/query already retries 3×, so a client-side default of 3 turns one logical query into NINE requests with nothing in devtools to explain it. Opt in with `use: [retry()]` and keep the total visible in one place.',
     },

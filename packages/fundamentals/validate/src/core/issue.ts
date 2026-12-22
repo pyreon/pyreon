@@ -8,6 +8,7 @@
  * User-defined `.refine()` calls accept the same shape.
  */
 
+import { flattenIssuePath } from '@pyreon/validation'
 import type { PyreonIssue } from '../types'
 
 export type { PyreonIssue }
@@ -92,6 +93,10 @@ function describeType(value: unknown): string {
 /**
  * Thrown by `schema.parseOrThrow()`. Aggregates all issues from a parse
  * failure into a single Error subclass so callers can `instanceof` check.
+ *
+ * Its `issues` make it a field-issue carrier: `fieldIssuesOf(err)` from
+ * `@pyreon/validation` turns them into `FieldIssue`s. (The per-field error
+ * STRING type is `FieldError`; the name `ValidationError` means only this class.)
  */
 export class ValidationError extends Error {
   readonly issues: ReadonlyArray<PyreonIssue>
@@ -99,20 +104,11 @@ export class ValidationError extends Error {
   constructor(issues: ReadonlyArray<PyreonIssue>) {
     const first = issues[0]
     const head = first
-      ? `${first.path && first.path.length > 0 ? formatPath(first.path) + ': ' : ''}${first.message}`
+      ? `${first.path && first.path.length > 0 ? flattenIssuePath(first.path) + ': ' : ''}${first.message}`
       : 'validation failed'
     const more = issues.length > 1 ? ` (and ${issues.length - 1} more)` : ''
     super(`[Pyreon] ${head}${more}`)
     this.name = 'ValidationError'
     this.issues = issues
   }
-}
-
-function formatPath(path: ReadonlyArray<PathSegment | { readonly key: PropertyKey }>): string {
-  return path
-    .map((seg) => {
-      if (typeof seg === 'object' && seg !== null && 'key' in seg) return String(seg.key)
-      return String(seg)
-    })
-    .join('.')
 }

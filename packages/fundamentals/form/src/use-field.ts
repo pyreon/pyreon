@@ -10,14 +10,14 @@ import type {
   FieldRegisterProps,
   FieldState,
   FormState,
-  ValidationError,
+  FieldError,
 } from './types'
 
 export interface UseFieldResult<T> {
   /** Current field value (reactive signal). */
   value: Signal<T>
   /** Field error message (reactive signal). */
-  error: Signal<ValidationError>
+  error: Signal<FieldError>
   /** Whether the field has been touched (reactive signal). */
   touched: Signal<boolean>
   /** Whether the field value differs from initial (reactive signal). */

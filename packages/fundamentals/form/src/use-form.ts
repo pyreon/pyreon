@@ -15,7 +15,7 @@ import type {
   SubmitOptions,
   UseFormOptions,
   ValidateFn,
-  ValidationError,
+  FieldError,
 } from './types'
 
 // Dev-time counter sink — see packages/internals/perf-harness/COUNTERS.md.
@@ -47,8 +47,8 @@ class FieldStateImpl<T> implements FieldState<T> {
   setValue: (value: T) => void
   setTouched: () => void
   reset: () => void
-  #newError: () => Signal<ValidationError>
-  #error: Signal<ValidationError> | undefined = undefined
+  #newError: () => Signal<FieldError>
+  #error: Signal<FieldError> | undefined = undefined
   #touched: Signal<boolean> | undefined = undefined
   #disabled: Signal<boolean> | undefined = undefined
   #readOnly: Signal<boolean> | undefined = undefined
@@ -56,7 +56,7 @@ class FieldStateImpl<T> implements FieldState<T> {
   constructor(
     value: Signal<T>,
     dirty: Signal<boolean>,
-    newError: () => Signal<ValidationError>,
+    newError: () => Signal<FieldError>,
     setValue: (value: T) => void,
     setTouched: () => void,
     reset: () => void,
@@ -71,7 +71,7 @@ class FieldStateImpl<T> implements FieldState<T> {
 
   // Lazy: the first read materializes the signal and every later read returns
   // the SAME instance (identity stable — load-bearing for reactive tracking).
-  get error(): Signal<ValidationError> {
+  get error(): Signal<FieldError> {
     return (this.#error ??= this.#newError())
   }
 
@@ -136,10 +136,10 @@ export const FIELDS_VERSION: unique symbol = Symbol.for('pyreon.form.fieldsVersi
  * first-nested-key behavior (the pure unit tests exercise the 2-arg form).
  */
 export function matchSchemaErrorForField(
-  schemaErrors: Record<string, ValidationError | undefined>,
+  schemaErrors: Record<string, FieldError | undefined>,
   name: string,
   fieldNames?: ReadonlySet<string>,
-): ValidationError | undefined {
+): FieldError | undefined {
   if (schemaErrors[name] !== undefined) return schemaErrors[name]
   const prefix = `${name}.`
   for (const key in schemaErrors) {
@@ -173,7 +173,7 @@ export function matchSchemaErrorForField(
  * though the error had already routed to the leaf.
  */
 export function orphanSchemaErrorKeys(
-  schemaErrors: Record<string, ValidationError | undefined>,
+  schemaErrors: Record<string, FieldError | undefined>,
   fieldNames: ReadonlySet<string>,
 ): string[] {
   const orphans: string[] = []
@@ -246,7 +246,7 @@ export function resolveSchemaValidator<TValues extends Record<string, unknown>>(
  * returns a message (`v.length < 3 ? 'too short' : ''`), and treating it as an
  * error produced a form that could never submit and never said why.
  */
-export function isRealError(err: ValidationError): boolean {
+export function isRealError(err: FieldError): boolean {
   return err !== undefined && err !== ''
 }
 
@@ -382,7 +382,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
   // Per-field NON-debounced validator (the `runValidation` closure built in
   // the field loop). Stored so `trigger(name)` can validate a field/subset
   // immediately, reusing the exact same validation path as auto-validation.
-  const fieldRunValidation: Partial<Record<keyof TValues, (v: unknown) => Promise<ValidationError>>> = {}
+  const fieldRunValidation: Partial<Record<keyof TValues, (v: unknown) => Promise<FieldError>>> = {}
 
   // Two snapshots of all values, for two kinds of reader:
   //
@@ -486,12 +486,12 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     // can't be reused across an unregister/re-register of the same name.
     schemaFieldVersions[name] = ++_versionCounter
     const v = schemaFieldVersions[name]
-    let result: Record<string, ValidationError | undefined>
+    let result: Record<string, FieldError | undefined>
     try {
       // Cast: `getSchemaInput` may return the NESTED runtime view (not literally
       // `TValues`, which is the flat model) — the schema validates it
       // structurally. Typed deep-path inference is deferred (#2209).
-      result = (await schema(getSchemaInput() as TValues)) as Record<string, ValidationError | undefined>
+      result = (await schema(getSchemaInput() as TValues)) as Record<string, FieldError | undefined>
     } catch (err) {
       // A THROWING schema used to be swallowed by a `.catch(() => {})` at every
       // blur / change / trigger call site, so the field silently kept whatever
@@ -615,9 +615,9 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     // The error signal attaches its `_invalidCount` subscriber when it is
     // created — until then the field has no error and contributes 0, so the
     // count stays correct. The class getter calls this on first read.
-    const newError = (): Signal<ValidationError> => {
+    const newError = (): Signal<FieldError> => {
       // pyreon-lint-disable-next-line pyreon/no-signal-in-loop
-      const s = signal<ValidationError>(undefined)
+      const s = signal<FieldError>(undefined)
       if (process.env.NODE_ENV !== 'production') _countSink.__pyreon_count__?.('form.fieldSignalCreate', 1)
       let prevHasError = false
       s.subscribe(() => {
@@ -681,12 +681,12 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
       return undefined
     }
     // Expose the non-debounced validator for `trigger(name)`.
-    fieldRunValidation[name] = runValidation as (v: unknown) => Promise<ValidationError>
+    fieldRunValidation[name] = runValidation as (v: unknown) => Promise<FieldError>
 
     const validateField = debounceMs
       ? (value: TValues[typeof name]) => {
           clearTimeout(debounceTimers[name])
-          return new Promise<ValidationError>((resolve) => {
+          return new Promise<FieldError>((resolve) => {
             const timer = setTimeout(async () => {
               allTimers?.delete(timer)
               try {
@@ -939,8 +939,8 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
   ): FieldState<TValues[K]> | undefined => fields[field]
 
   // Internal (untracked) — `reset({ keepErrors })` snapshots through it.
-  const getErrors = (): Partial<Record<keyof TValues, ValidationError>> => {
-    const errors = {} as Partial<Record<keyof TValues, ValidationError>>
+  const getErrors = (): Partial<Record<keyof TValues, FieldError>> => {
+    const errors = {} as Partial<Record<keyof TValues, FieldError>>
     for (const [name] of fieldEntries) {
       const err = fields[name].error.peek()
       if (isRealError(err)) errors[name] = err
@@ -949,9 +949,9 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
   }
   // PUBLIC `errors()`: tracked, like `dirtyFields()` / `touchedFields()` — a
   // computed over it re-runs when any field's error (or the field set) changes.
-  const errorsTracked = (): Partial<Record<keyof TValues, ValidationError>> => {
+  const errorsTracked = (): Partial<Record<keyof TValues, FieldError>> => {
     _fieldsVersion()
-    const errors = {} as Partial<Record<keyof TValues, ValidationError>>
+    const errors = {} as Partial<Record<keyof TValues, FieldError>>
     for (const [name] of fieldEntries) {
       const err = fields[name].error()
       if (isRealError(err)) errors[name] = err
@@ -1029,7 +1029,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
           // deep-path typing (#2209); validated structurally by the schema.
           const schemaErrors = (await schema(getSchemaInput() as TValues)) as Record<
             string,
-            ValidationError | undefined
+            FieldError | undefined
           >
           let hadOrphanSchemaError = false
           batch(() => {
@@ -1243,7 +1243,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
       // Restore any kept state on top of the fresh reset.
       if (keepErrors) {
         for (const [k, e] of Object.entries(keepErrors)) {
-          fields[k as keyof TValues].error.set(e as ValidationError)
+          fields[k as keyof TValues].error.set(e as FieldError)
         }
       }
       if (keepTouched) {
@@ -1270,7 +1270,7 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     fields[field].setValue(value)
   }
 
-  const setFieldError = (field: keyof TValues, error: ValidationError) => {
+  const setFieldError = (field: keyof TValues, error: FieldError) => {
     if (!fields[field]) {
       throw new Error(
         `[Pyreon] Field "${String(field)}" does not exist. Available fields: ${fieldEntries.map(([n]) => n).join(', ')}. ` +
@@ -1280,9 +1280,9 @@ export function useForm<TValues extends Record<string, unknown> = Record<string,
     fields[field].error.set(error)
   }
 
-  const setErrors = (errors: Partial<Record<keyof TValues, ValidationError>>) => {
+  const setErrors = (errors: Partial<Record<keyof TValues, FieldError>>) => {
     for (const [name, error] of Object.entries(errors)) {
-      setFieldError(name as keyof TValues, error as ValidationError)
+      setFieldError(name as keyof TValues, error as FieldError)
     }
   }
 

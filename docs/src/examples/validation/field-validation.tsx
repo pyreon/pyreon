@@ -1,6 +1,6 @@
 import { h } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
-import type { ValidationError } from '@pyreon/validation'
+import type { FieldError } from '@pyreon/validation'
 import { standardSchemaToValidator } from '@pyreon/validation'
 import { z } from 'zod'
 
@@ -28,7 +28,7 @@ const validate = standardSchemaToValidator<Values>(schema)
 export default function FieldValidation() {
   const email = signal('')
   const password = signal('')
-  const errors = signal<Partial<Record<keyof Values, ValidationError>>>({})
+  const errors = signal<Partial<Record<keyof Values, FieldError>>>({})
 
   const runValidation = () => {
     const result = validate({ email: email(), password: password() })

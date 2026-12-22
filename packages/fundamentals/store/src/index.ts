@@ -90,7 +90,7 @@ import {
   extractParseFn,
   formatIssues,
   type InferSchema,
-  type SchemaIssue,
+  type FieldIssue,
 } from '@pyreon/validation'
 
 export { setRegistryProvider as setStoreRegistryProvider } from './registry'
@@ -220,7 +220,7 @@ export interface StoreOptions {
 // Schema-detection types + helpers live in `@pyreon/validation`. We
 // re-export the public types so consumers of `@pyreon/store` don't have
 // to add a second import line. Same shape, identical semantics.
-export type { InferSchema, SchemaIssue, SchemaParseResult } from '@pyreon/validation'
+export type { InferSchema, FieldIssue, SchemaParseResult } from '@pyreon/validation'
 
 /**
  * Map a parsed-output type to a record of per-field signals — what the
@@ -266,7 +266,7 @@ export interface SchemaStoreConfig<S, U extends Record<string, unknown> = Record
    * Custom validation-error handler. Called instead of throwing when set.
    * Receives the schema issues + which operation failed.
    */
-  readonly onValidationError?: (issues: SchemaIssue[], op: 'set' | 'patch' | 'init') => void
+  readonly onValidationError?: (issues: FieldIssue[], op: 'set' | 'patch' | 'init') => void
   /** Include this store in the SSR state payload. Default `true` — see `StoreOptions.ssr`. */
   readonly ssr?: boolean
 }

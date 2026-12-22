@@ -498,7 +498,7 @@ const form = useForm({
 })
 ```
 
-The `~standard` contract and the schema-to-validator bridge live in `@pyreon/validation` (the universal, stack-wide validation gate); `@pyreon/form` depends on it and re-exports `ValidationError` / `ValidateFn` / `SchemaValidateFn`, so the historical `import { ValidationError } from '@pyreon/form'` still works. Reach for a typed adapter (`zodSchema(...)`) instead of the raw schema when you want the schema's field names checked against `TValues` at compile time.
+The `~standard` contract and the schema-to-validator bridge live in `@pyreon/validation` (the universal, stack-wide validation gate); `@pyreon/form` depends on it and re-exports `FieldError` / `ValidateFn` / `SchemaValidateFn`, so `import { FieldError } from '@pyreon/form'` still works. Reach for a typed adapter (`zodSchema(...)`) instead of the raw schema when you want the schema's field names checked against `TValues` at compile time.
 
 ### Dot-Path Leaf Fields
 
@@ -1226,7 +1226,7 @@ function EmailField(props: { form: FormState<{ email: string }> }) {
 | Property     | Type                            | Description                                        |
 | ------------ | ------------------------------- | -------------------------------------------------- |
 | `value`      | `Signal<T>`                     | Current field value                                |
-| `error`      | `Signal<ValidationError>`       | Field error message                                |
+| `error`      | `Signal<FieldError>`       | Field error message                                |
 | `touched`    | `Signal<boolean>`               | Whether the field has been touched                 |
 | `dirty`      | `Signal<boolean>`               | Whether the value differs from initial             |
 | `setValue`   | `(value: T) => void`            | Set the field value                                |
@@ -1299,7 +1299,7 @@ Use selectors aggressively — submit-button gates, dirty indicators, validation
 | `submitError`   | `unknown`                             | Last submit error                   |
 | `touchedFields` | `Partial<Record<K, boolean>>`         | Map of touched fields               |
 | `dirtyFields`   | `Partial<Record<K, boolean>>`         | Map of dirty fields                 |
-| `errors`        | `Partial<Record<K, ValidationError>>` | Map of field errors                 |
+| `errors`        | `Partial<Record<K, FieldError>>` | Map of field errors                 |
 
 ## FormProvider + useFormContext
 
@@ -1821,7 +1821,7 @@ function useFormContext<TValues>(): FormState<TValues>
 <APICard name="UseFormOptions" type="type" signature={"UseFormOptions<TValues>"} description="Options for useForm." />
 <APICard name="FieldState" type="type" signature={"FieldState<T>"} description="Per-field reactive state with value, error, touched, and dirty signals." />
 <APICard name="FieldRegisterProps" type="type" signature={"FieldRegisterProps<T>"} description="Props returned by register() for input binding." />
-<APICard name="ValidationError" type="type" signature="ValidationError = string | undefined" description="A validation error message, or undefined if valid." />
+<APICard name="FieldError" type="type" signature="FieldError = string | undefined" description="A validation error message, or undefined if valid." />
 <APICard name="ValidateFn" type="type" signature={"ValidateFn<T, TValues>"} description="Per-field validator function that receives the field value and all form values." />
 <APICard name="SchemaValidateFn" type="type" signature={"SchemaValidateFn<TValues>"} description="Schema-level validator function that receives all form values and returns a partial error record." />
 <APICard name="FieldArrayItem" type="type" signature={"FieldArrayItem<T> = { key: number; value: Signal<T> }"} description="Item in a field array with a stable key for keyed rendering." />

@@ -3,11 +3,12 @@ import type {
   SchemaValidateFn,
   TypedSchemaAdapter,
   ValidateFn,
-  ValidationIssue,
+  FieldIssue,
 } from './types'
 import type { StandardTypedV1 } from '@standard-schema/spec'
 import type { InferSchema } from './schema'
-import { emptyErrors, flattenIssuePath, formLevelError, issuesToRecord } from './utils'
+import { toFieldIssues } from './issues'
+import { emptyErrors, formLevelError, issuesToRecord } from './utils'
 
 /**
  * Minimal ArkType-compatible interfaces so we don't require arktype as a hard dep.
@@ -45,11 +46,9 @@ function isArkErrors(result: unknown): result is ArkErrors {
   return typeof result === 'object' && result !== null && (result as Record<string, unknown>)[' arkKind'] === 'errors'
 }
 
-function arkIssuesToGeneric(errors: ArkErrors): ValidationIssue[] {
-  return arkErrorList(errors).map((err) => ({
-    path: flattenIssuePath(err.path),
-    message: err.message,
-  }))
+function arkIssuesToGeneric(errors: ArkErrors): FieldIssue[] {
+  // The one flattener: keeps `code` (and any `key` / primitive `params`) the library set.
+  return toFieldIssues(arkErrorList(errors))
 }
 
 /**

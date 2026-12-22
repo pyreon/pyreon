@@ -14,15 +14,11 @@
  * dependencies on any specific validation library.
  */
 
+import { toFieldIssues } from './issues'
 import { emptyErrors, flattenIssuePath } from './utils'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
-import type { ParseResult, SchemaValidateFn, ValidationError, ValidationIssue } from './types'
+import type { ParseResult, SchemaValidateFn, FieldError, FieldIssue } from './types'
 
-/**
- * Alias for `ValidationIssue` — re-exported under the schema-store /
- * state-tree friendly name. Same shape; either name works.
- */
-export type SchemaIssue = ValidationIssue
 
 /**
  * Alias for `ParseResult<T>` — re-exported under the schema-store /
@@ -44,10 +40,10 @@ export type SchemaParseResult<T> = ParseResult<T>
 export function standardSchemaToValidator<TValues extends Record<string, unknown>>(
   schema: StandardSchemaV1,
 ): SchemaValidateFn<TValues> {
-  type Errors = Partial<Record<keyof TValues, ValidationError>>
+  type Errors = Partial<Record<keyof TValues, FieldError>>
   const toErrors = (result: unknown): Errors => {
     // Null-prototype record — see `emptyErrors` in ./utils.
-    const errors = emptyErrors<Record<string, unknown>>() as Record<string, ValidationError>
+    const errors = emptyErrors<Record<string, unknown>>() as Record<string, FieldError>
     if (
       result != null &&
       typeof result === 'object' &&
@@ -229,11 +225,7 @@ export function wrapStandardSchema<T extends Record<string, unknown>>(
       // `defineStore` / state-tree `model`. Mirrors the proven-correct
       // `standardSchemaToValidator` above (issues-first).
       if (r.issues != null && r.issues.length > 0) {
-        const issues = r.issues.map((issue) => ({
-          path: flattenIssuePath(issue.path),
-          message: issue.message,
-        }))
-        return { ok: false, issues }
+        return { ok: false, issues: toFieldIssues(r.issues) }
       }
       return { ok: true, value: r.value as T }
     } catch (err) {
@@ -310,7 +302,7 @@ export function extractParseFn<T extends Record<string, unknown>>(
  *   string so consumers can pass their own operation labels (`'init'`,
  *   `'set'`, `'patch'`, `'create'`, `'$set'`, etc.)
  */
-export function formatIssues(issues: SchemaIssue[], op: string): string {
+export function formatIssues(issues: readonly FieldIssue[], op: string): string {
   const lines = issues
     .slice(0, 5)
     .map((i) => `  - ${i.path || '<root>'}: ${i.message}`)

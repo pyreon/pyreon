@@ -24,7 +24,7 @@ export type {
   SubmitOptions,
   UseFormOptions,
   ValidateFn,
-  ValidationError,
+  FieldError,
 } from './types'
 export type { UseFieldResult } from './use-field'
 export { useField } from './use-field'

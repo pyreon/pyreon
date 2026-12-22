@@ -14,6 +14,7 @@ import { routerTabsFunction } from './router-tabs-function'
 import { runtimeDomRenderToMount } from './runtime-dom-render-to-mount'
 import type { Codemod } from './types'
 import { urlStateDebounceMs } from './url-state-debounce-ms'
+import { validationFieldIssueNames } from './validation-field-issue-names'
 import { zeroPlaceholderColor } from './zero-placeholder-color'
 import { zeroRemoveViteOption } from './zero-remove-vite-option'
 
@@ -28,6 +29,7 @@ export const CODEMODS: readonly Codemod[] = [
   routerTabsFunction,
   formUseFormFields,
   internalExportsSubpath,
+  validationFieldIssueNames,
 ]
 
 function versionKey(v: string): number[] {

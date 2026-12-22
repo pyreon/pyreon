@@ -1,6 +1,6 @@
 import type { Computed } from '@pyreon/reactivity'
 import { computed } from '@pyreon/reactivity'
-import type { FormState, ValidationError } from './types'
+import type { FormState, FieldError } from './types'
 
 // Dev-time counter sink. See packages/internals/perf-harness/COUNTERS.md.
 const _countSink = globalThis as { __pyreon_count__?: (name: string, n?: number) => void }
@@ -16,7 +16,7 @@ export interface FormStateSummary<TValues extends Record<string, unknown>> {
   submitError: unknown
   touchedFields: Partial<Record<keyof TValues, boolean>>
   dirtyFields: Partial<Record<keyof TValues, boolean>>
-  errors: Partial<Record<keyof TValues, ValidationError>>
+  errors: Partial<Record<keyof TValues, FieldError>>
 }
 
 /**
@@ -159,7 +159,7 @@ export function useFormState<TValues extends Record<string, unknown>, R>(
 interface FormAtoms<TValues extends Record<string, unknown>> {
   touchedFields: Computed<Partial<Record<keyof TValues, boolean>>>
   dirtyFields: Computed<Partial<Record<keyof TValues, boolean>>>
-  errors: Computed<Partial<Record<keyof TValues, ValidationError>>>
+  errors: Computed<Partial<Record<keyof TValues, FieldError>>>
 }
 
 const _atomsCache = new WeakMap<object, FormAtoms<Record<string, unknown>>>()

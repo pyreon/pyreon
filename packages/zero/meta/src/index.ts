@@ -34,7 +34,7 @@ export {
 
 // ─── Validation ──────────────────────────────────────────────────────────────
 
-export type { SchemaAdapter, ValidationIssue } from '@pyreon/validation'
+export type { SchemaAdapter, FieldIssue } from '@pyreon/validation'
 export { zodField, zodSchema } from '@pyreon/validation'
 
 // ─── Query ───────────────────────────────────────────────────────────────────

@@ -3,14 +3,14 @@ import type {
   SchemaValidateFn,
   StandardSchemaV1,
   ValidateFn,
-  ValidationError,
+  FieldError,
 } from '@pyreon/validation'
 
-// The validation contract (ValidationError / ValidateFn / SchemaValidateFn) and
+// The validation contract (FieldError / ValidateFn / SchemaValidateFn) and
 // the Standard Schema type live in @pyreon/validation — the universal,
 // stack-wide validation gate. @pyreon/form CONSUMES them. Re-exported here so
-// `import { ValidationError } from '@pyreon/form'` works.
-export type { SchemaValidateFn, ValidateFn, ValidationError }
+// `import { FieldError } from '@pyreon/form'` works.
+export type { SchemaValidateFn, ValidateFn, FieldError }
 
 /**
  * A reactive value that can be read by calling it.
@@ -22,7 +22,7 @@ export interface FieldState<T = unknown> {
   /** Current field value. */
   value: Signal<T>
   /** Field error message (undefined if no error). */
-  error: Signal<ValidationError>
+  error: Signal<FieldError>
   /** Whether the field has been blurred at least once. */
   touched: Signal<boolean>
   /** Whether the field value differs from its initial value. */
@@ -166,7 +166,7 @@ export interface FormState<TValues extends Record<string, unknown>> {
     <K extends keyof TValues>(field: K): TValues[K]
   }
   /** All current errors as a record. Reactive: reads every field's error signal. */
-  errors: () => Partial<Record<keyof TValues, ValidationError>>
+  errors: () => Partial<Record<keyof TValues, FieldError>>
   /**
    * The dirty fields as a record — only fields whose value differs from
    * their initial value are present, each mapped to `true`. Reactive: reads
@@ -183,9 +183,9 @@ export interface FormState<TValues extends Record<string, unknown>> {
   /** Set a single field's value. */
   setFieldValue: <K extends keyof TValues>(field: K, value: TValues[K]) => void
   /** Set a single field's error (e.g. from server-side validation). */
-  setFieldError: (field: keyof TValues, error: ValidationError) => void
+  setFieldError: (field: keyof TValues, error: FieldError) => void
   /** Set multiple field errors at once (e.g. from server-side validation). */
-  setErrors: (errors: Partial<Record<keyof TValues, ValidationError>>) => void
+  setErrors: (errors: Partial<Record<keyof TValues, FieldError>>) => void
   /** Clear all field errors. */
   clearErrors: () => void
   /**

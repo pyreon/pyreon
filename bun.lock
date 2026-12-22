@@ -3575,6 +3575,7 @@
         "@pyreon/runtime-server": "workspace:*",
         "@pyreon/server": "workspace:*",
         "@pyreon/sized-map": "workspace:*",
+        "@pyreon/validation": "workspace:^",
         "@pyreon/vite-plugin": "workspace:^",
         "@standard-schema/spec": "^1.1.0",
         "oxc-parser": "^0.159.0",

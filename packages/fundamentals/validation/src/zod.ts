@@ -3,9 +3,10 @@ import type {
   SchemaValidateFn,
   TypedSchemaAdapter,
   ValidateFn,
-  ValidationIssue,
+  FieldIssue,
 } from './types'
-import { emptyErrors, flattenIssuePath, formLevelError, issuesToRecord } from './utils'
+import { toFieldIssues } from './issues'
+import { emptyErrors, formLevelError, issuesToRecord } from './utils'
 
 /**
  * Minimal Zod-compatible interfaces so we don't require zod as a hard dep.
@@ -65,11 +66,9 @@ function runZod<T, R>(
   return schema.safeParseAsync(value).then(onResult, onError)
 }
 
-function zodIssuesToGeneric(issues: ZodIssue[]): ValidationIssue[] {
-  return issues.map((issue) => ({
-    path: flattenIssuePath(issue.path),
-    message: issue.message,
-  }))
+function zodIssuesToGeneric(issues: ZodIssue[]): FieldIssue[] {
+  // The one flattener: keeps `code` (and any `key` / primitive `params`) the library set.
+  return toFieldIssues(issues)
 }
 
 /**

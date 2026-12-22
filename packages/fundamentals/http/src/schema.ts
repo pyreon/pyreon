@@ -32,28 +32,22 @@
  * array or scalar.
  */
 
-import { isPyreonAdapter, isStandardSchema } from '@pyreon/validation'
+import { flattenIssuePath, isPyreonAdapter, isStandardSchema } from '@pyreon/validation'
 import type { ParseFn, SchemaResolver } from './types'
 
 /**
- * The issue fields the formatter reads. Loose on purpose: it covers both a
- * Standard Schema issue (`StandardSchemaV1.Issue`) and a `@pyreon/validation`
- * adapter's `SchemaIssue` (whose `path` is a dot-string array).
+ * The issue fields the formatter reads: a Standard Schema issue (`path` an
+ * array of keys or `{ key }` segments) or a `@pyreon/validation` adapter's
+ * `FieldIssue` (`path` already a dot-string).
  */
 interface FormattableIssue {
   readonly message?: string | undefined
-  readonly path?: readonly unknown[] | undefined
+  readonly path?: string | ReadonlyArray<PropertyKey | { readonly key: PropertyKey }> | undefined
 }
 
 function issuePath(issue: FormattableIssue): string {
-  if (!issue.path || issue.path.length === 0) return '(root)'
-  return issue.path
-    .map((seg) =>
-      typeof seg === 'object' && seg !== null && 'key' in seg
-        ? String((seg as { key: unknown }).key)
-        : String(seg),
-    )
-    .join('.')
+  const path = typeof issue.path === 'string' ? issue.path : flattenIssuePath(issue.path)
+  return path === '' ? '(root)' : path
 }
 
 /** Render up to 5 issues into one message, matching validation's style. */

@@ -34,6 +34,7 @@ On an older version than 0.54? The same command also runs the codemods of the re
 | [One version for every package](#one-version-for-every-package) | all | `pyreon upgrade --exact` |
 | [Internal exports moved to `./internal` and `@pyreon/core/compat`](#internal-exports-moved-off-the-public-entries) | core, reactivity, runtime-dom, runtime-server, server, zero, zero-content, fundamentals, tools | codemod `internal-exports-subpath`, plus by hand for the `@internal` set |
 | [`useForm` has one option shape](#useform-has-one-option-shape) | form | codemod `form-use-form-fields` |
+| [Issue types have one name each: `FieldError`, `FieldIssue`](#issue-types-have-one-name-each-fielderror-fieldissue) | validation, form, store, meta | codemod `validation-field-issue-names` |
 | [`toast.list()` replaces `_toasts`](#toastlist-replaces-_toasts) | toast | by hand |
 | [Ambient test hooks lose the underscore](#ambient-test-hooks-lose-the-underscore) | ambient | by hand |
 | [`useLoaderData()` returns an accessor](#useloaderdata-returns-an-accessor) | router, zero | by hand |
@@ -216,6 +217,23 @@ const form = useForm({ initialValues: { email: '', age: 0 }, validators: { email
 ```
 
 **Codemod `form-use-form-fields`** makes this rewrite when every field is an inline `field(…)` call or a `const x = field(…)` in the same file with a string-literal name; explicit type arguments become an `as` cast so the inferred types do not change. Definitions imported from another module, computed names and spreads are left for the type checker to report. `_resetDevtools` moved from `@pyreon/form/devtools` to `@pyreon/form/internal` (codemod `internal-exports-subpath`).
+
+### Issue types have one name each: `FieldError`, `FieldIssue`
+
+`ValidationError` meant two things: the per-field error type (`string | undefined`) of `@pyreon/validation` and `@pyreon/form`, and the class `@pyreon/validate`'s `parseOrThrow` throws. The type is now `FieldError`; `ValidationError` names only the class. The issue shape had three names, `ValidationIssue`, `SchemaIssue` (`@pyreon/validation`, `@pyreon/store`) and the `ValidationIssue` re-export of `@pyreon/meta`; it is now `FieldIssue`, the one shape validation, validate, form, zero's server actions and http share. Its fields are read-only and it gains optional `code`, `key` and `params`.
+
+```ts
+// before
+import type { ValidationError, ValidationIssue } from '@pyreon/validation'
+const err: ValidationError = undefined
+const issues: ValidationIssue[] = []
+// after
+import type { FieldError, FieldIssue } from '@pyreon/validation'
+const err: FieldError = undefined
+const issues: FieldIssue[] = []
+```
+
+**Codemod `validation-field-issue-names`** renames the imports and every reference to them, keeps an `as` alias, and leaves `@pyreon/validate`'s `ValidationError` class alone. Code that wrote to an issue's `path` or `message` gets a type error: build a new issue instead.
 
 ### `toast.list()` replaces `_toasts`
 

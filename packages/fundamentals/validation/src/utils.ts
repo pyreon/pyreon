@@ -1,4 +1,4 @@
-import type { ValidationError, ValidationIssue } from './types'
+import type { FieldError, FieldIssue } from './types'
 
 /**
  * Flatten a Standard Schema issue path to the canonical dot-string key
@@ -33,15 +33,15 @@ export function flattenIssuePath(
  * consumer reading an absent field gets a function back), and assigning
  * `errors['__proto__']` re-points the prototype instead of storing the message.
  */
-export function emptyErrors<TValues>(): Partial<Record<keyof TValues, ValidationError>> {
-  return Object.create(null) as Partial<Record<keyof TValues, ValidationError>>
+export function emptyErrors<TValues>(): Partial<Record<keyof TValues, FieldError>> {
+  return Object.create(null) as Partial<Record<keyof TValues, FieldError>>
 }
 
 /** A null-prototype record carrying one form-level (`''`) error from a thrown value. */
-export function formLevelError<TValues>(err: unknown): Partial<Record<keyof TValues, ValidationError>> {
-  const errors = emptyErrors<Record<string, unknown>>() as Record<string, ValidationError>
+export function formLevelError<TValues>(err: unknown): Partial<Record<keyof TValues, FieldError>> {
+  const errors = emptyErrors<Record<string, unknown>>() as Record<string, FieldError>
   errors[''] = err instanceof Error ? err.message : String(err)
-  return errors as Partial<Record<keyof TValues, ValidationError>>
+  return errors as Partial<Record<keyof TValues, FieldError>>
 }
 
 /**
@@ -51,8 +51,8 @@ export function formLevelError<TValues>(err: unknown): Partial<Record<keyof TVal
  * The record has a null prototype (see {@link emptyErrors}).
  */
 export function issuesToRecord<TValues extends Record<string, unknown>>(
-  issues: ValidationIssue[],
-): Partial<Record<keyof TValues, ValidationError>> {
+  issues: FieldIssue[],
+): Partial<Record<keyof TValues, FieldError>> {
   const errors = emptyErrors<TValues>()
   for (const issue of issues) {
     const key = issue.path as keyof TValues
