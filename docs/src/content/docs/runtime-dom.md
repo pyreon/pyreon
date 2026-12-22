@@ -758,12 +758,12 @@ Some important qualifications to "sets the property directly":
 
 #### URL Attribute Security
 
-Pyreon blocks `javascript:` URIs (and `data:text/html`, script-bearing `data:image/svg+xml`, and similar executable `data:` payloads) in URL-bearing attributes — `href`, `src`, `action`, `formaction`, `poster`, `cite`, `data`, and SVG's `xlink:href` (checked under either the `xlink:href` or plain `href` spelling, and both `formaction`/`formAction` casings). This logic is shared verbatim between the client `h()` path, the compiled-template path, and SSR — one guard, so a URL that's blocked client-side can never sneak through as raw SSR HTML. In development mode, a warning is logged:
+Pyreon blocks `javascript:` and `vbscript:` URIs (and `data:text/html`, script-bearing `data:image/svg+xml`, and similar executable `data:` payloads) in URL-bearing attributes — `href`, `src`, `action`, `formaction`, `poster`, `cite`, `data`, and SVG's `xlink:href` (checked under either the `xlink:href` or plain `href` spelling, and both `formaction`/`formAction` casings). This logic is shared verbatim between the client `h()` path, the compiled-template path, and SSR — one guard, so a URL that's blocked client-side can never sneak through as raw SSR HTML. The value is converted to a string once, the guard decides on that string, and that string is what is written, so an array or an object is judged by the text it becomes. In development mode, a warning is logged:
 
 ```tsx
 // This will be blocked:
 <a href="javascript:alert('xss')">Click me</a>
-// [pyreon] Blocked unsafe href value: "javascript:alert('xss')"
+// [Pyreon] Blocked unsafe URL in "href" attribute: javascript:alert('xss')
 
 // These are safe:
 <a href="https://example.com">Safe link</a>
@@ -784,6 +784,12 @@ The `innerHTML` prop is automatically sanitized **in the browser**:
 <div innerHTML={userContent} />
 ```
 
+It uses the first of these that is there:
+
+1. **Your sanitizer**, when one is registered with `setSanitizer`.
+2. **The browser's Sanitizer API** (`el.setHTML()`).
+3. **The built-in allowlist sanitizer** (below).
+
 **Server-side (SSR / SSG / streaming): `innerHTML` FAILS LOUD.** Its sanitizer is
 DOM-based (`DOMParser`) and cannot run in Node, so the server renderers throw a
 clear `[Pyreon]` error rather than emit the value raw — emitting attacker-controlled
@@ -798,22 +804,30 @@ stored/reflected XSS). If you need `innerHTML` on a server-rendered page:
 
 #### dangerouslySetInnerHTML (Raw)
 
-For trusted HTML content, use `dangerouslySetInnerHTML` with an `__html` property. In development mode, a warning is logged:
+For trusted HTML content, use `dangerouslySetInnerHTML` with an `__html` property:
 
 ```tsx
 // Raw HTML -- you own sanitization
 <div dangerouslySetInnerHTML={{ __html: trustedHtml }} />
 ```
 
+#### outerHTML and outerText are not props
+
+Both replace the element itself, and a prop describes the element it is on. No renderer writes them, whether they come from JSX or from a spread object; in development mode the browser logs a warning. Use one of the content props above.
+
 ### HTML Sanitization
+
+| HTML goes through | Sanitized? |
+| --- | --- |
+| the `innerHTML` prop, in the browser | Yes, by the first sanitizer in the list above |
+| the `innerHTML` prop, on the server | Not rendered: the server renderers throw |
+| `sanitizeHtml(html)` | Yes, by your sanitizer or the built-in one |
+| `dangerouslySetInnerHTML` | **No**, in the browser and on the server. `setSanitizer` does not apply to it |
+| `<iframe srcdoc>`, `createTemplate(html)`, a write through a `ref` | **No** |
 
 #### sanitizeHtml
 
-The `sanitizeHtml` function sanitizes HTML strings using a three-tier strategy:
-
-1. **Custom sanitizer** (if set via `setSanitizer`) -- highest priority.
-2. **Browser Sanitizer API** (Chrome 105+) -- native, fast.
-3. **Built-in fallback** -- DOM-based allowlist sanitizer.
+The `sanitizeHtml` function returns a sanitized HTML string. It uses your sanitizer when one is registered with `setSanitizer`, and the built-in allowlist sanitizer otherwise. `@pyreon/vite-plugin` adds the built-in one to a module that uses the `innerHTML` prop; to call `sanitizeHtml` on its own, add `import '@pyreon/runtime-dom/sanitizer'` once, or it throws.
 
 `sanitizeHtml` is DOM-based, so it runs in the browser only. In a no-DOM
 environment (Node/SSR) with no custom sanitizer registered it **throws** with an
@@ -851,7 +865,7 @@ Safe tags include: `a`, `abbr`, `address`, `article`, `aside`, `b`, `blockquote`
 
 #### setSanitizer
 
-Override the built-in sanitizer with a custom one:
+Register your own sanitizer. The `innerHTML` prop and `sanitizeHtml` then use it in every browser, instead of the browser's Sanitizer API and the built-in one:
 
 ```ts
 import { setSanitizer } from '@pyreon/runtime-dom'
@@ -881,7 +895,7 @@ setSanitizer(null)
 import DOMPurify from "dompurify"
 setSanitizer((html) => DOMPurify.sanitize(html))
 
-// Now all innerHTML props go through DOMPurify
+// Now all innerHTML props go through DOMPurify (dangerouslySetInnerHTML does not)
 <div innerHTML={untrustedHtml} />
 ```
 

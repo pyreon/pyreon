@@ -7535,7 +7535,7 @@ const SSR_EVENT_HANDLER_ATTRS: &[&str] = &[
     "onzoom",
 ];
 
-/// JS regex `\s` char set (for `SSR_UNSAFE_URL_RE = /^\s*(?:javascript|data):/i`).
+/// JS regex `\s` char set (for `SSR_URL_SCHEME_NOISE_RE`).
 /// Faithful to ECMAScript's `\s`: ASCII ws + NBSP + the Unicode-space set +
 /// U+FEFF; NOT `char::is_whitespace` (which excludes U+FEFF and includes U+0085).
 fn is_js_regex_space(c: char) -> bool {
@@ -7563,18 +7563,42 @@ fn starts_with_ci(s: &str, prefix: &str) -> bool {
     s.len() >= prefix.len() && s.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
 }
 
-/// `/^\s*(?:javascript|data):/i` — case-insensitive, leading-JS-`\s`-tolerant.
+/// Does the value start with `javascript:`, `vbscript:` or `data:` once
+/// whitespace and ASCII controls are taken out (the browser strips those from
+/// ANYWHERE in a URL before it resolves the scheme)? Covers at least what core's
+/// `isUnsafeUrl` refuses. Mirrors JS `SSR_UNSAFE_URL_RE` over
+/// `SSR_URL_SCHEME_NOISE_RE`.
 fn ssr_unsafe_url(value: &str) -> bool {
-    let rest = value.trim_start_matches(is_js_regex_space);
-    if starts_with_ci(rest, "javascript:") || starts_with_ci(rest, "data:") {
-        return true;
+    let stripped: String =
+        value.chars().filter(|c| *c > '\u{0020}' && !is_js_regex_space(*c)).collect();
+    ["javascript:", "vbscript:", "data:"].iter().any(|scheme| starts_with_ci(&stripped, scheme))
+}
+
+/// An attribute the runtime guards: a URL, or an event handler, in any case.
+/// Mirrors JS `isGuardedAttr`.
+fn is_guarded_attr(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    ssr_is_url_attr(&lower) || ssr_is_lowercase_event_handler(&lower)
+}
+
+/// Must the runtime's guard decide about this literal attribute value? Then
+/// neither emit may bake it. Mirrors JS `literalNeedsGuard`.
+fn literal_needs_guard(name: &str, value: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    ssr_is_lowercase_event_handler(&lower) || (ssr_is_url_attr(&lower) && ssr_unsafe_url(value))
+}
+
+/// Does a JSX string (`href="…"`) spell part of a URL's SCHEME with an HTML
+/// entity (`/^[^/?#:]*&/`)? oxc keeps entities literal, so the element keeps
+/// the h() path, where the JSX transform decodes the value before the guard
+/// sees it. Mirrors JS `urlSchemeHasEntity`.
+fn url_scheme_has_entity(attr: &JSXAttribute, name: &str) -> bool {
+    let Some(JSXAttributeValue::StringLiteral(s)) = &attr.value else { return false };
+    if !ssr_is_url_attr(&name.to_ascii_lowercase()) {
+        return false;
     }
-    // The browser strips ASCII controls and spaces from ANYWHERE in a URL
-    // before resolving its scheme, so `java\tscript:alert(1)` is a live script
-    // URL that the leading-only trim above reads as safe. Mirrors core's
-    // `isUnsafeUrl` and the JS twin's `stripUrlSchemeNoise`.
-    let stripped: String = value.chars().filter(|c| *c > '\u{0020}').collect();
-    starts_with_ci(&stripped, "javascript:") || starts_with_ci(&stripped, "data:")
+    let value = js_text(s.value);
+    value.find(['/', '?', '#', ':', '&']).is_some_and(|i| value.as_bytes()[i] == b'&')
 }
 
 /// A generic attribute (`_ssrAttrGen` fast path is byte-identical): lowercase
@@ -7597,10 +7621,10 @@ fn ssr_attr_is_generic(name: &str) -> bool {
 }
 
 /// A URL char-code that `isUnsafeUrl`'s fast path proves SAFE (no leading ws,
-/// not the start of `javascript:`/`data:`): printable ASCII 33–126, ≠ j/J/d/D.
-/// Mirrors JS `ssrUrlCharSafe`.
+/// not the start of `javascript:`/`vbscript:`/`data:`): printable ASCII
+/// 33–126, ≠ j/J/v/V/d/D. Mirrors JS `SSR_SAFE_URL_START_RE`.
 fn ssr_url_char_safe(c: u32) -> bool {
-    c > 32 && c < 127 && (c | 32) != 106 && (c | 32) != 100
+    c > 32 && c < 127 && (c | 32) != 106 && (c | 32) != 118 && (c | 32) != 100
 }
 
 /// The expression provably evaluates to a STRING (never null/bool). Mirrors JS
@@ -7856,7 +7880,7 @@ fn ssr_bake_string_attr_text(name: &str, value: &str) -> Option<String> {
         }
         return Some(format!(" style=\"{}\"", escape_html_ssr(value)));
     }
-    if ssr_is_url_attr(name) && ssr_unsafe_url(value) {
+    if literal_needs_guard(name, value) {
         return None;
     }
     Some(format!(" {}=\"{}\"", name, escape_html_ssr(value)))
@@ -9510,6 +9534,9 @@ fn has_bail_attr(el: &JSXElement, is_root: bool) -> bool {
                 if is_tpl_property_only_attr(&name) {
                     return true;
                 }
+                if url_scheme_has_entity(a, &name) {
+                    return true;
+                }
                 // A non-handler, non-ref attribute value that BUILDS JSX: the
                 // template emit slices it into its bind code, where the JSX gets
                 // no JSX rules (#4797). The h() path walks it; handlers and refs
@@ -9574,8 +9601,9 @@ fn template_root_key_text(el: &JSXElement, ctx: &Ctx) -> Option<String> {
 
 /// Props the h() path writes as a DOM PROPERTY with no content attribute under
 /// the prop's own (lowercased) name — inner content (`innerHTML`, sanitized on
-/// the h() path), the `default*` reset values, attribute-less media state, and
-/// the two dashed attributes. The template can only produce an attribute under
+/// the h() path), the two that replace the element itself (refused there), the
+/// `default*` reset values, attribute-less media state, and the two dashed
+/// attributes. The template can only produce an attribute under
 /// the JSX spelling (`innerHTML={x()}` wrote an `innerhtml` attribute, #4473),
 /// so an element carrying one bails to h(). Mirrors `TPL_PROPERTY_ONLY_ATTRS`
 /// in `src/jsx.ts`.
@@ -9585,6 +9613,8 @@ fn is_tpl_property_only_attr(name: &str) -> bool {
         "innerHTML"
             | "textContent"
             | "innerText"
+            | "outerHTML"
+            | "outerText"
             | "defaultValue"
             | "defaultChecked"
             | "defaultSelected"
@@ -10280,11 +10310,13 @@ fn attr_is_dynamic(attr: &JSXAttributeItem, tag: &str) -> bool {
             // as a deferred property bind line (never baked) — the element
             // needs a phase-1 ref. Mirrors jsx.ts:attrIsDynamic.
             // `<textarea value="…">` is the same class (dead content attribute).
-            if (tag == "select" || tag == "textarea")
-                && attr_name == "value"
-                && matches!(&a.value, Some(JSXAttributeValue::StringLiteral(_)))
-            {
-                return true;
+            // A string the runtime guard decides on is a bind line too.
+            if let Some(JSXAttributeValue::StringLiteral(s)) = &a.value {
+                if ((tag == "select" || tag == "textarea") && attr_name == "value")
+                    || literal_needs_guard(attr_name, &js_text(s.value))
+                {
+                    return true;
+                }
             }
             match &a.value {
                 Some(JSXAttributeValue::ExpressionContainer(c)) => {
@@ -10306,7 +10338,10 @@ fn attr_is_dynamic(attr: &JSXAttributeItem, tag: &str) -> bool {
                                 // non-omitted shape emits a (deferred)
                                 // property bind line — the element needs a
                                 // ref even when the expression is static.
-                                if (tag == "select" || tag == "textarea") && attr_name == "value" {
+                                // So does a literal left to the runtime guard.
+                                if ((tag == "select" || tag == "textarea") && attr_name == "value")
+                                    || is_guarded_attr(attr_name)
+                                {
                                     return true;
                                 }
                                 !is_static(e)
@@ -10697,10 +10732,11 @@ fn static_attr_to_html(expr: &Expression, html_attr_name: &str, tag: &str) -> Op
     }
     match e {
         Expression::StringLiteral(s) => {
-            if is_select_value {
+            let value = js_text(s.value);
+            if is_select_value || literal_needs_guard(html_attr_name, &value) {
                 return None;
             }
-            Some(format!(" {}=\"{}\"", html_attr_name, escape_literal_attr(&js_text(s.value))))
+            Some(format!(" {}=\"{}\"", html_attr_name, escape_literal_attr(&value)))
         }
         Expression::NumericLiteral(n) => {
             if is_select_value {
@@ -10728,12 +10764,14 @@ fn static_attr_to_html(expr: &Expression, html_attr_name: &str, tag: &str) -> Op
             // the runtime sees); an absent cooked value is an invalid escape →
             // the runtime path. Mirrors the JS backend.
             match t.quasis.first().and_then(|q| q.value.cooked.as_ref()) {
-                Some(cooked) => Some(format!(
-                    " {}=\"{}\"",
-                    html_attr_name,
-                    escape_literal_attr(&js_text(*cooked))
-                )),
-                None => None,
+                Some(cooked) if !literal_needs_guard(html_attr_name, &js_text(*cooked)) => {
+                    Some(format!(
+                        " {}=\"{}\"",
+                        html_attr_name,
+                        escape_literal_attr(&js_text(*cooked))
+                    ))
+                }
+                _ => None,
             }
         }
         // Signed numeric literal: `tabIndex={-1}` — trivially foldable, bake.
@@ -11212,8 +11250,10 @@ fn attr_initializer_to_html(
             // double-quoted JS literal (quote/backslash/control-safe,
             // independent of the JSX quote style). Mirrors jsx.ts.
             // `<textarea value="…">`: same dead-attribute class — see jsx.ts.
+            // What the runtime guard may refuse is set through it, not baked.
             if ((tag == "select" || tag == "textarea") && html_attr_name == "value")
                 || (tag == "input" && html_attr_name == "indeterminate")
+                || literal_needs_guard(html_attr_name, &js_text(s.value))
             {
                 let line = attr_setter(html_attr_name, var_name, &escape_js_string(&js_text(s.value)), tag, tb, false);
                 tb.bind_lines.push(line);

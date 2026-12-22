@@ -9,6 +9,7 @@ import type { VNodeChild } from '@pyreon/core'
  * `[Pyreon]` error naming the replacement instead of failing as a missing
  * import. `REACT_DOM_SURFACE` in the tests locks the list.
  */
+import { safeAttrText } from '@pyreon/core/internal'
 import { batch, isServer } from '@pyreon/reactivity'
 import { hydrateRoot as pyreonHydrateRoot, mount } from '@pyreon/runtime-dom'
 
@@ -151,20 +152,19 @@ function addHeadElement(
   extra: Record<string, string | undefined> = {},
 ): void {
   if (isServer) return
-  const selector =
-    tag +
-    Object.entries(key)
-      .map(([k, v]) => `[${k}="${CSS.escape(v)}"]`)
-      .join('')
-  if (document.head.querySelector(selector)) return
+  let selector: string = tag
   const el = document.createElement(tag)
   for (const [k, v] of Object.entries({ ...key, ...extra })) {
-    if (v !== undefined)
-      el.setAttribute(
-        k === 'crossOrigin' ? 'crossorigin' : k === 'fetchPriority' ? 'fetchpriority' : k,
-        v,
-      )
+    if (v === undefined) continue
+    const name = k === 'crossOrigin' ? 'crossorigin' : k === 'fetchPriority' ? 'fetchpriority' : k
+    // The URL guard every other attribute goes through; these elements are
+    // built without the renderer. A hint whose URL is refused is not added.
+    const text = safeAttrText(tag, name, v)
+    if (text === null) return
+    el.setAttribute(name, text)
+    if (k in key) selector += `[${k}="${CSS.escape(text)}"]`
   }
+  if (document.head.querySelector(selector)) return
   if (tag === 'script') (el as HTMLScriptElement).async = true
   document.head.appendChild(el)
 }

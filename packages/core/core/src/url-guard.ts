@@ -155,23 +155,39 @@ export const EVENT_HANDLER_ATTRS = new Set([
  *    the happy path (`applyProp` routes it to `applyEventProp` first), but the
  *    getter-shaped descriptor path bypasses that routing, so the shape alone is
  *    enough to refuse.
- *  - lowercase is HTML/SVG's spelling, where only the REAL handler names are
+ *  - any other case (`onclick`, `ONCLICK`, `Onclick`) is HTML/SVG's spelling,
+ *    where names are case-insensitive and only the REAL handler names are
  *    executable markup — `once`, `onyx` and `only` are ordinary attributes and
  *    must still render, which is why this consults a name set.
  */
 export function isEventHandlerAttr(key: string): boolean {
-  // charCode probe, no regex machinery per prop — this runs for every attribute
-  // on every element on both renderers.
-  if (key.length <= 2) return false
-  if (key.charCodeAt(0) !== 111 /* 'o' */ || key.charCodeAt(1) !== 110 /* 'n' */) return false
-  const c = key.charCodeAt(2)
-  if (c >= 65 && c <= 90) return true
-  return c >= 97 && c <= 122 && EVENT_HANDLER_ATTRS.has(key)
+  if (!startsWithOn(key)) return false
+  return CAMEL_HANDLER_RE.test(key) || EVENT_HANDLER_ATTRS.has(key.toLowerCase())
 }
 
 /**
- * The CLIENT form of `isEventHandlerAttr`: asks the ELEMENT which lowercase
- * names are handlers instead of consulting `EVENT_HANDLER_ATTRS`.
+ * Does `key` start with `on`, in any case? HTML attribute names are
+ * case-insensitive, so `ONLOAD` and `Onload` in markup, or passed to
+ * `setAttribute` on an HTML element, are the `onload` handler. A charCode
+ * probe, no regex machinery: it runs for every attribute on every element on
+ * both renderers (`| 32` lowercases an ASCII letter).
+ */
+function startsWithOn(key: string): boolean {
+  return (key.charCodeAt(0) | 32) === 111 /* o */ && (key.charCodeAt(1) | 32) === 110 /* n */
+}
+
+/**
+ * Pyreon's own prop spelling, `on` + an uppercase letter (`onClick`,
+ * `onAnything`). Case-SENSITIVE on purpose: it is a rule about one spelling.
+ * An all-caps name (`ONLOAD`, `ONCE`) is a plain attribute name, so it is
+ * looked up like its lowercase form: the first is a handler, the second is not.
+ */
+const CAMEL_HANDLER_RE = /^on[A-Z]/
+
+/**
+ * The CLIENT form of `isEventHandlerAttr`: asks the ELEMENT which names are
+ * handlers (in any case, by their lowercase form) instead of consulting
+ * `EVENT_HANDLER_ATTRS`.
  *
  * A content attribute `onfoo` is only compiled into a handler when the
  * element's own interface defines the `onfoo` event-handler IDL attribute, so
@@ -188,17 +204,40 @@ export function isEventHandlerAttr(key: string): boolean {
  * as a superset of Chromium's names — so SSR only ever refuses MORE.
  */
 export function isElementEventHandlerAttr(el: Element, key: string): boolean {
-  if (key.length <= 2 || key.charCodeAt(0) !== 111 /* o */ || key.charCodeAt(1) !== 110 /* n */)
-    return false
-  const c = key.charCodeAt(2)
-  if (c >= 65 && c <= 90) return true
-  if (c < 97 || c > 122 || !(key in el)) return false
+  if (!startsWithOn(key)) return false
+  if (CAMEL_HANDLER_RE.test(key)) return true
+  const name = key.toLowerCase()
+  if (name.length < 3 || !(name in el)) return false
   // `in` alone is not enough: a custom element may define an ordinary property
   // that merely STARTS with "on" (`online`, `onboarding`), and refusing its
   // attribute would silently drop user data. An event-handler IDL attribute
   // holds `null` until set and a function after, so require that shape.
-  const v = (el as unknown as Record<string, unknown>)[key]
+  const v = (el as unknown as Record<string, unknown>)[name]
   return v === null || typeof v === 'function'
+}
+
+/**
+ * Is `key` a DOM property that swaps the element ITSELF for new content
+ * (`outerHTML`, `outerText`)? Neither can be a prop: a prop describes the
+ * element it is on, and a renderer keeps updating the element it created. No
+ * renderer writes one. `innerHTML`, `dangerouslySetInnerHTML` and
+ * `textContent` are the props for content. The names are properties, so they
+ * are case-sensitive.
+ *
+ * @internal Shared by `@pyreon/runtime-dom` + `@pyreon/runtime-server`.
+ */
+export function isElementReplacingProp(key: string): boolean {
+  return key === 'outerHTML' || key === 'outerText'
+}
+
+/**
+ * The names a CLIENT sink refuses on this element, whatever the value: the
+ * element-replacing properties and the element's event-handler attributes.
+ *
+ * @internal
+ */
+export function isRefusedName(el: Element, key: string): boolean {
+  return isElementReplacingProp(key) || isElementEventHandlerAttr(el, key)
 }
 
 /**
@@ -351,6 +390,30 @@ export function isSafeImageDataUri(tagName: string, key: string, value: string):
   if (SAFE_RASTER_DATA_RE.test(value)) return true
   if (SVG_DATA_RE.test(value)) return !svgDataUriHasScript(value)
   return false
+}
+
+/**
+ * The text of one attribute value, exactly as it will be written, or `null`
+ * when it must not be written: THE decision about URL-bearing attributes, for
+ * every sink (`h()` and compiled output on both renderers, the `innerHTML`
+ * sanitizer, `@pyreon/head`, the compat layers).
+ *
+ * Whatever the value is (a string, an array, a `URL`, any object), it reaches
+ * the attribute as text. So: convert once, decide on that string, and write
+ * that string. A caller must write what this returns and never convert `value`
+ * again, because an object may answer differently the second time.
+ *
+ * `null`, `undefined`, `true` and `false` are not text: presence rules, which
+ * each renderer applies before it asks for a value's text.
+ *
+ * Names that are not URL-bearing just get their text, so a sink can route all
+ * of its attributes through here.
+ *
+ * @internal Shared by the packages that write attributes.
+ */
+export function safeAttrText(tagName: string, name: string, value: unknown): string | null {
+  const text = String(value)
+  return isUrlAttr(name) && isUnsafeUrl(text) && !isSafeImageDataUri(tagName, name, text) ? null : text
 }
 
 /** Decode an `image/svg+xml` data URI payload and test for executable content. */

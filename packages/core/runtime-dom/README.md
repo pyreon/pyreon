@@ -80,10 +80,18 @@ The `class` prop accepts strings, arrays, objects, or any nested mix — normali
 import { sanitizeHtml, setSanitizer } from '@pyreon/runtime-dom'
 
 setSanitizer((html) => DOMPurify.sanitize(html))
-sanitizeHtml('<script>…</script>') // routes through the active sanitizer
+sanitizeHtml('<script>…</script>') // your sanitizer, or the built-in one
 ```
 
-Used by `innerHTML` / `dangerouslySetInnerHTML` paths. Default sanitizer is a conservative pass-through — install `DOMPurify` or equivalent for production.
+| HTML goes through | Sanitized? |
+| --- | --- |
+| the `innerHTML` prop, in the browser | Yes: by your sanitizer if one is registered with `setSanitizer`, else by the browser's Sanitizer API (`el.setHTML()`), else by the built-in one |
+| the `innerHTML` prop, on the server | Not rendered: the server renderers throw, because the sanitizer needs a DOM |
+| `sanitizeHtml(html)` | Yes: by your sanitizer if one is registered, else by the built-in one |
+| `dangerouslySetInnerHTML` | **No.** `__html` is written as it is, in the browser and on the server, and `setSanitizer` does not apply. Sanitize it yourself: `{ __html: sanitizeHtml(html) }` |
+| `<iframe srcdoc>`, `createTemplate(html)`, a write through a `ref` | **No.** |
+
+The built-in sanitizer is a conservative allowlist of tags and attributes. `@pyreon/vite-plugin` adds it to a module that uses the `innerHTML` prop. For `sanitizeHtml()` on its own, or without the plugin, add `import '@pyreon/runtime-dom/sanitizer'` once; `sanitizeHtml()` throws when there is no sanitizer.
 
 ## SVG / MathML / custom elements
 

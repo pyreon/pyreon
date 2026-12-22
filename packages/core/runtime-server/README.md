@@ -77,7 +77,7 @@ Nothing to wire. Each request gets its own `@pyreon/store`, `@pyreon/storage` an
 ## SSR-safe contracts the renderer enforces
 
 - **No reactivity.** Signal accessors are snapshotted at render time. No effects are created on the server. `useHead`, `useStore`, and similar APIs run their setup once and read the resulting value.
-- **HTML escape + URL sanitization.** All text content is escaped. URL attributes (`href`, `src`, `action`, `formaction`) reject `javascript:` and `data:` URIs by default.
+- **HTML escape + URL sanitization.** All text content is escaped. URL attributes (`href`, `src`, `action`, `formaction`, `poster`, `cite`, `data`, `xlink:href`) reject `javascript:`, `vbscript:` and `data:` URIs, except a safe `data:image/*` on an image element. `dangerouslySetInnerHTML` is written as it is; the `innerHTML` prop throws, because its sanitizer needs a DOM.
 - **Event handlers omitted.** `on*` props are stripped from the output — the server can't bind them. Hydration on the client wires them up.
 - **`<For>` key markers** (the key list on `<!--/pyreon-for:k0 k1 …-->` for single-element rows, `<!--k:KEY-->` per row otherwise) are URL-encoded so user-controlled keys cannot break out of the HTML comment. Companion `decodeKeyFromMarker(comment)` helper available for hydration / devtools consumers.
 - **Compiler-emitted reactive props** are resolved via `makeReactiveProps` before each component invocation — parity with the CSR mount.ts path. SSR-rendered HTML matches what the client would render.
