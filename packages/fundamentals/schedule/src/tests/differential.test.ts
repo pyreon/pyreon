@@ -21,13 +21,26 @@ import type { Recurrence } from '../types'
 // took 103.8 s of this budget in `Coverage (Full)` on a loaded 4-vCPU runner.
 const DIFFERENTIAL_TIMEOUT_MS = 120_000
 
+/**
+ * Under coverage (`PYREON_COVERAGE_RUN`, set by `scripts/check-coverage.ts`)
+ * each differential runs its first fifth of the seeds (500 and 600), same
+ * generators. Even with the oracles in a child, `Coverage (Full)`'s four
+ * packages at once took 44 to 46 s of the 120 s budget. The PACKAGE's covered
+ * statements, branches, functions and lines are the same with the sample as
+ * with the full seeds (measured: identical package-level counts). The full
+ * 2500 and 3000 seeds gate in the Test job on every pull request.
+ */
+const SAMPLE = process.env.PYREON_COVERAGE_RUN === '1'
+const RRULE_SEEDS = SAMPLE ? 500 : 2500
+const WIDE_SEEDS = SAMPLE ? 600 : 3000
+
 describe('differential: ours against rrule', () => {
   it('agrees on thousands of seeded random rules and windows, except the documented divergences', async () => {
-    const theirs = oracleInChild('rrule', 2500)
+    const theirs = oracleInChild('rrule', RRULE_SEEDS)
     const skipped: Record<string, number> = {}
     const compared: { seed: number; ours: string[]; rule: string }[] = []
 
-    for (let seed = 1; seed <= 2500; seed++) {
+    for (let seed = 1; seed <= RRULE_SEEDS; seed++) {
       const c = makeCase(seed)
       const ours = occurrencesBetween(c.rule, c.rule.start, c.windowEnd as never) as string[]
       const why = skipReason(c, ours.length)
@@ -43,18 +56,18 @@ describe('differential: ours against rrule', () => {
     // The child skips by the same rule; it must have skipped the same seeds.
     expect(results.flatMap((r, i) => (r === null ? [] : [i + 1]))).toEqual(compared.map((x) => x.seed))
     for (const { seed, ours, rule } of compared) expect(ours, `seed ${seed}: ${rule}`).toEqual(results[seed - 1])
-    expect(compared.length).toBeGreaterThan(2000)
+    expect(compared.length).toBeGreaterThan(RRULE_SEEDS * 0.8)
     expect(compared.every((x) => x.ours.length > 0)).toBe(true)
-    expect(Object.values(skipped).reduce((a, b) => a + b, 0)).toBeLessThan(700)
+    expect(Object.values(skipped).reduce((a, b) => a + b, 0)).toBeLessThan(RRULE_SEEDS * 0.28)
   }, DIFFERENTIAL_TIMEOUT_MS)
 })
 
 describe('differential: ours against the brute-force oracle (every part, every position, mixed BYDAY, weeks, count, until, except, also)', () => {
-  it('agrees on 3000 seeded wide rules', async () => {
-    const expected = oracleInChild('brute', 3000)
+  it(`agrees on ${WIDE_SEEDS} seeded wide rules`, async () => {
+    const expected = oracleInChild('brute', WIDE_SEEDS)
     const ours: { seed: number; occurrences: string[]; rule: string }[] = []
 
-    for (let seed = 1; seed <= 3000; seed++) {
+    for (let seed = 1; seed <= WIDE_SEEDS; seed++) {
       const c = makeWideCase(seed)
 
       ours.push({ seed, occurrences: occurrencesBetween(c.rule, c.rule.start, c.windowEnd as never) as string[], rule: JSON.stringify(c.rule) })
@@ -62,7 +75,7 @@ describe('differential: ours against the brute-force oracle (every part, every p
     const results = await expected
 
     for (const { seed, occurrences, rule } of ours) expect(occurrences, `seed ${seed}: ${rule}`).toEqual(results[seed - 1])
-    expect(ours.filter((x) => x.occurrences.length > 0).length).toBeGreaterThan(1800)
+    expect(ours.filter((x) => x.occurrences.length > 0).length).toBeGreaterThan(WIDE_SEEDS * 0.6)
   }, DIFFERENTIAL_TIMEOUT_MS)
 })
 
