@@ -691,6 +691,37 @@ test.describe("server functions (<Form> + route action)", () => {
   });
 });
 
+test.describe("layouts and index pages at one path, each with a loader", () => {
+  for (const [start, next] of [
+    ["panel", "deep"],
+    ["deep", "panel"],
+  ] as const) {
+    test(`each shows its own data: load ${start}, click ${next}, go back`, async ({
+      page,
+    }) => {
+      const url = { panel: "/same-path", deep: "/same-path/deep" };
+      const expectOwn = async (name: "panel" | "deep") => {
+        await expect(page).toHaveURL(new RegExp(`${url[name]}$`));
+        await expect(page.getByTestId(`${name}-layout`)).toHaveText(`${name} layout`);
+        await expect(page.getByTestId(`${name}-index`)).toHaveText(`${name} index`);
+      };
+      const errors: string[] = [];
+      page.on("pageerror", (err) => errors.push(err.message));
+      await page.goto(url[start]);
+      // Hydrated: the data now on screen is what the browser read.
+      await page.waitForLoadState("networkidle");
+      await expectOwn(start);
+      await page.getByTestId(`to-${next}`).click();
+      await expectOwn(next);
+      await page.goBack();
+      await expectOwn(start);
+      await page.getByTestId(`to-${next}`).click();
+      await expectOwn(next);
+      expect(errors).toEqual([]);
+    });
+  }
+});
+
 test.describe("production truth (A1)", () => {
   productionTruthSpecs();
 });

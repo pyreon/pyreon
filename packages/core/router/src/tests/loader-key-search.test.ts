@@ -73,6 +73,17 @@ function start(routes: RouteRecord[], url: string, maxCacheSize?: number): HTMLE
 }
 
 const cache = (): RouterInstance['_loaderCache'] => (router as RouterInstance)._loaderCache
+/** The cache keys as the app sees them, through `invalidateLoader`. */
+function appKeys(): string[] {
+  const keys: string[] = []
+  router!.invalidateLoader((key) => {
+    keys.push(key)
+
+    return false
+  })
+
+  return keys
+}
 
 describe('the default loader key is the query parameters the loader read', () => {
   it('a query-only navigation that changes a READ parameter runs the loader and shows its data', async () => {
@@ -554,7 +565,7 @@ describe('the default loader key is the query parameters the loader read', () =>
     await router!.push('/s?a=1')
     await router!.push('/r?*a=1')
     await settle()
-    expect([...cache().keys()].sort()).toEqual(['/r:{}?*a=1', '/s:{}?#a=1'])
+    expect(appKeys().sort()).toEqual(['/r:{}?*a=1', '/s:{}?#a=1'])
   })
 
   it('Object.entries / JSON.stringify count as reading the whole query; a spread copy is cloneable', async () => {
@@ -592,7 +603,7 @@ describe('the default loader key is the query parameters the loader read', () =>
     await router!.push('/list')
     await router!.push('/list?page=2&x=1')
     await settle()
-    expect([...cache().keys()]).toEqual(['/list:{}?page', '/list:{}?page=2'])
+    expect(appKeys()).toEqual(['/list:{}?page', '/list:{}?page=2'])
   })
 
   it('the cache stays bounded by maxCacheSize', async () => {
@@ -763,7 +774,9 @@ describe('queryReadKeys(): tracking edges', () => {
       '/',
     )
     await router!.push('/e?page=1')
+    expect(appKeys()).toEqual(['/e:{}?page=1'])
     later!()
+    expect(appKeys()).toEqual([])
     await router!.push('/e?page=1&utm_source=x')
     await settle()
     expect(runs).toEqual(['run', 'run'])
