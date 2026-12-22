@@ -70,18 +70,33 @@ const HEADER_ONLY: unique symbol = Symbol.for('pyreon.zero.headerOnlyMiddleware'
  */
 export type HeaderOnlyMiddleware = Middleware & { readonly [HEADER_ONLY]: true }
 
-/** @internal Brand `mw` as header-only (only zero's own factories call this). */
-export function _headerOnly(mw: Middleware): HeaderOnlyMiddleware {
-  // Non-enumerable: `Object.assign(myGate, securityHeaders())` or a spread
-  // does not carry the brand onto someone else's function.
-  Object.defineProperty(mw, HEADER_ONLY, { value: true, enumerable: false })
+/**
+ * Non-enumerable: `Object.assign(myGate, securityHeaders())` or a spread does
+ * not carry the brand onto someone else's function.
+ */
+const brand = (mw: Middleware, name: symbol): Middleware => Object.defineProperty(mw, name, { value: true, enumerable: false })
 
-  return mw as HeaderOnlyMiddleware
-}
+/** @internal Brand `mw` as header-only (only zero's own factories call this). */
+export const _headerOnly = (mw: Middleware): HeaderOnlyMiddleware => brand(mw, HEADER_ONLY) as HeaderOnlyMiddleware
 
 /** Whether `mw` carries the header-only brand. */
 export function isHeaderOnlyMiddleware(mw: Middleware): mw is HeaderOnlyMiddleware {
   return (mw as Partial<HeaderOnlyMiddleware>)[HEADER_ONLY] === true
+}
+
+const DOES_NOT_PROTECT = Symbol.for('pyreon.zero.doesNotProtect')
+
+/**
+ * @internal Brand `mw` as one an app is no less protected without: a log line,
+ * a smaller answer, a cross-origin permission the browser then refuses. Not
+ * for `securityHeaders()`, whose headers nothing else sets. Only zero's own
+ * factories call this.
+ */
+export const _doesNotProtect = <M extends Middleware>(mw: M): M => brand(mw, DOES_NOT_PROTECT) as M
+
+/** Whether `mw` carries that brand. */
+export function doesNotProtect(mw: Middleware): boolean {
+  return (mw as { [DOES_NOT_PROTECT]?: true })[DOES_NOT_PROTECT] === true
 }
 
 const APP_MIDDLEWARE: unique symbol = Symbol.for('pyreon.zero.appMiddleware') as never

@@ -77,11 +77,11 @@ import {
 } from './build-flags'
 import { adoptRouteBase } from './adopt-route-base'
 import { resolveConfig } from './config'
+import { checkEntry, findServerEntry, warnWithoutCreateServer } from './entry-source'
 import { collectFileRouteModes } from './fs-router'
 import { formatRouteModeTable } from './route-modes'
 import { writeServiceWorker } from './pwa'
 import { buildSsrBundle, materializeEntry, renderSsrEntrySource, syntheticEntryPath } from './ssr-build-shared'
-import { serializeServerConfig } from './server-config'
 import { computeClientStartPreload, type ViteManifest } from './ssg-modulepreload'
 import type { ZeroConfig } from './types'
 import { isHeaderOnlyMiddleware, sharedCacheMiddlewareWarning } from './shared-cache-gate'
@@ -309,41 +309,36 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
       const ssrOutDir = join(distDir, SSR_OUT_SUBDIR)
       const serverEntry = join(ssrOutDir, SSR_OUTPUT_FILENAME)
 
-      // User-authored `src/entry-server.ts` precondition. When the user
-      // ships their own SSR entry (with custom middleware,
+      // User-authored `src/entry-server.ts` (or `.tsx`, `.js`; the same lookup
+      // as `zero dev`). When the user ships their own SSR entry (with custom middleware,
       // `ssr.mode: 'stream'` overrides, action `corsOrigins` config),
       // the plugin uses THAT file as the build entry. The synthetic
       // version only fires when no user file exists — keeping the
       // zero-config path frictionless without overwriting consumer
       // intent.
-      const userEntryPath = join(root, 'src', 'entry-server.ts')
-      const userEntryExists = existsSync(userEntryPath)
-      const entryPath = userEntryExists
-        ? userEntryPath
-        : syntheticEntryPath(cacheDir, SSR_ENTRY_FILENAME)
+      const userEntry = findServerEntry(root)
+      const entryPath = userEntry ? join(root, userEntry) : syntheticEntryPath(cacheDir, SSR_ENTRY_FILENAME)
+
+      const tableMode = config._autoMode ? ('auto' as const) : mode
+      // Empty for an app without `src/routes`.
+      const modeEntries = await collectFileRouteModes(join(root, 'src', 'routes'), tableMode, config.routeRules).catch(() => [])
+      // Functions in `zero({ … })` (`middleware`, a cacheKey function, …) do
+      // not reach this bundle: stop when the entry lacks a rule, and let the
+      // server compare again when it starts (`config-code.ts`).
+      const code = checkEntry(userConfig, root, userEntry, mode === 'isr' || modeEntries.some((entry) => entry.mode === 'isr'))
 
       // Materialize the synthetic entry only when the user hasn't
       // authored one. The synthetic delegates to `createServer({
       // routes, routeMiddleware, apiRoutes })` via the shared
       // dispatcher — locale-baking is SSG-only (the SSR entry's
       // mode dispatch via `wireRenderMode` doesn't need it).
-      if (!userEntryExists) {
+      if (!userEntry) {
         await materializeEntry(entryPath, renderSsrEntrySource({ kind: mode, locales: [] }))
-        // Code-valued options (`middleware`, a custom ISR store / cacheKey
-        // function, …) cannot be serialized into the generated entry. Say so,
-        // rather than ship a server that silently runs without them.
-        const { dropped } = serializeServerConfig(userConfig)
-        if (dropped.length > 0) {
-          console.warn(
-            `[Pyreon] zero({ ${dropped.join(', ')} }) is code, so it cannot reach the generated server entry and will NOT apply in production. ` +
-              'Create src/entry-server.ts and pass it to createServer({ config, middleware }) — see https://pyreon.dev/docs/zero#createserver.',
-          )
-        }
       }
 
       // `isr.sharedCache` + app-wide middleware cannot be proven safe (a CDN
       // answers without running it): say what to check at build time too.
-      if (sharedCacheMiddlewareRisk(userConfig, userEntryExists ? readFileSync(userEntryPath, 'utf-8') : undefined)) {
+      if (sharedCacheMiddlewareRisk(userConfig, userEntry ? readFileSync(entryPath, 'utf-8') : undefined)) {
         console.warn(sharedCacheMiddlewareWarning())
       }
 
@@ -369,10 +364,12 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
         clientManifest && builtTemplate
           ? computeClientStartPreload(clientManifest, builtTemplate, assetBase)
           : undefined
-      const define =
-        clientPreload && (clientPreload.app.length > 0 || clientPreload.islands.length > 0)
+      const define = {
+        ...(clientPreload && (clientPreload.app.length > 0 || clientPreload.islands.length > 0)
           ? { __ZERO_CLIENT_PRELOAD__: JSON.stringify(clientPreload) }
-          : undefined
+          : {}),
+        ...(code ? { __ZERO_CONFIG_CODE__: JSON.stringify(code) } : {}),
+      }
 
       try {
         if (edgeServerEntry !== undefined) {
@@ -391,7 +388,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
             outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins, environment: this.environment },
             base: assetBase,
             edge: true,
-            ...(define ? { define } : {}),
+            define,
           })
         }
         await buildSsrBundle({
@@ -408,7 +405,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
           css: userCss,
           outerPlugins: { resolved: resolvedPlugins, declared: declaredPlugins, environment: this.environment },
           base: assetBase,
-          ...(define ? { define } : {}),
+          define,
         })
       } catch (buildError) {
         // Surface with structured context — mode + entry + output +
@@ -423,7 +420,7 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
       } finally {
         // Clean up the synthetic entry — ONLY if WE created it. A
         // user-authored `src/entry-server.ts` must never be removed.
-        if (!userEntryExists) {
+        if (!userEntry) {
           try {
             await rm(entryPath, { force: true })
           } catch {
@@ -445,6 +442,8 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
 
         return
       }
+
+      if (code && userEntry) await warnWithoutCreateServer(code, ssrOutDir)
 
       // Production SSR template: copy the built client index.html (which
       // carries the hashed `<script>` + CSS `<link>` + injection
@@ -527,18 +526,12 @@ export function ssrPlugin(userConfig: ZeroConfig = {}): Plugin {
       }
 
       logInfo(
-        `[zero:ssr] Built ${serverEntry} [adapter: ${adapter.name}]${userEntryExists ? ' (using src/entry-server.ts)' : ' (synthetic entry)'}`,
+        `[zero:ssr] Built ${serverEntry} [adapter: ${adapter.name}]${userEntry ? ` (using ${userEntry})` : ' (synthetic entry)'}`,
       )
 
       // Per-route mode table (Tier-1 DX): which route ships in which mode,
-      // at a glance, on every build. Informational — never fails the build.
-      try {
-        const tableMode = config._autoMode ? ('auto' as const) : mode
-        const modeEntries = await collectFileRouteModes(join(root, 'src', 'routes'), tableMode, config.routeRules)
-        for (const line of formatRouteModeTable(modeEntries, tableMode, undefined, term.level)) logInfo(line)
-      } catch {
-        /* table is informational only */
-      }
+      // at a glance, on every build.
+      for (const line of formatRouteModeTable(modeEntries, tableMode, undefined, term.level)) logInfo(line)
     },
   } satisfies Plugin
 }

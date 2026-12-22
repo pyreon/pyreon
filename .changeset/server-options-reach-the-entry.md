@@ -1,0 +1,33 @@
+---
+'@pyreon/zero': patch
+---
+
+A build and a server start check the functions in `zero({ … })`. `vite.config.ts` is not part of the server, so a function there does not run: `middleware`, `isr.cacheKey`, `isr.responseFilter`, `isr.store`, `isr.tagsForRequest` and `isr.revalidateRequest` belong in `createServer` in `src/entry-server.ts`:
+
+```ts
+// src/entry-server.ts
+import { createServer } from '@pyreon/zero/server'
+import { apiRoutes } from 'virtual:zero/api-routes'
+import { routeMiddleware } from 'virtual:zero/route-middleware'
+import { routes } from 'virtual:zero/routes'
+
+export default createServer({
+  routes,
+  routeMiddleware,
+  apiRoutes,
+  config: {
+    middleware: [auth], // from zero({ middleware })
+    isr: { revalidate: 60, cacheKey }, // from zero({ isr })
+  },
+})
+```
+
+- When the entry does not pass a `middleware`, `isr.cacheKey` or `isr.responseFilter` that `zero({ … })` has, the build stops and prints the lines to add. When the build cannot tell from the entry's source, the built server compares again and does not start without it.
+- The other three options give a warning, at build and at start. They become errors in 0.60.
+- A `middleware` list of only `loggerMiddleware()`, `corsMiddleware()`, `compressionMiddleware()` or `varyEncoding()` gives a warning instead, because the app is no less protected without them.
+- An entry with its own `createServer({ middleware })` gives a warning: check that your function is in it, then remove it from `zero({ … })`. `securityHeaders()` in the entry does not count for a function of your own.
+- `middleware` with `mode: 'ssg'` or `'spa'` gives a build warning, because static files are served without it.
+
+The server entry can be `src/entry-server.ts`, `.tsx` or `.js`, in `zero dev` and in the build alike. An app with two of them does not build, and the error names both.
+
+`zero dev` now also runs the middleware an entry passes as `createServer({ config: { middleware } })`, as production does.

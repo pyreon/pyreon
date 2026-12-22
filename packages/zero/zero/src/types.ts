@@ -750,10 +750,15 @@ export interface ZeroConfig {
   i18n?: I18nRoutingConfig
 
   /**
-   * NOT applied by the `zero()` plugin. Middleware is code, and the plugin's
-   * config reaches the production server only as serialized data, so a
-   * non-empty array here is dropped with a build warning. Pass middleware to
-   * `createServer({ middleware })` in `src/entry-server.ts` instead.
+   * Middleware for `createServer({ config })`, in front of its `middleware`.
+   *
+   * Not for `zero({ … })` in vite.config.ts: that file is not part of the
+   * server, so a function there does not run, in `zero dev` or in production.
+   * Put it in the `config.middleware` that `src/entry-server.ts` passes to
+   * `createServer`. Without it there, the build stops and names the lines to
+   * add. A list of only `loggerMiddleware()`, `corsMiddleware()`,
+   * `compressionMiddleware()` or `varyEncoding()`, without which an app is no
+   * less protected, gives a build warning instead.
    */
   middleware?: Middleware[]
 

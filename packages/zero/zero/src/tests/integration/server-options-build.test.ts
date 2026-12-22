@@ -1,0 +1,206 @@
+/**
+ * Real builds with functions in `zero({ … })`: vite.config.ts is not part of
+ * the server, so an app whose server entry lacks such a rule gets no build, or
+ * a server that does not start, with the lines to add. The rule itself is
+ * covered in `../config-code.test.ts`; this file covers that the build and the
+ * BUILT `dist/server/entry-server.js` ask it.
+ */
+import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import pyreon from '@pyreon/vite-plugin'
+import { build } from 'vite'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { securityHeaders, varyEncoding } from '../../cache'
+import { loggerMiddleware } from '../../logger'
+import type { ZeroConfig } from '../../types'
+import { zeroPlugin } from '../../vite-plugin'
+import { testCacheDir } from '../vite-test-cache'
+
+type Handler = (req: Request) => Promise<Response>
+
+const BUILD_MS = 180_000
+
+const TEMPLATE = readFileSync(resolve(import.meta.dirname, '../../../../create-zero/templates/_shared/src/entry-server.ts'), 'utf-8').replaceAll(
+  '{{ssrMode}}',
+  'string',
+)
+
+const IMPORTS = `import { apiRoutes } from 'virtual:zero/api-routes'
+import { routeMiddleware } from 'virtual:zero/route-middleware'
+import { routes } from 'virtual:zero/routes'
+`
+
+const deny = () => new Response('denied', { status: 401 })
+const byHost = (req: Request) => new URL(req.url).host + new URL(req.url).pathname
+const made: string[] = []
+
+let warn: ReturnType<typeof vi.spyOn>
+/** The warnings about functions in vite.config.ts. */
+const warnings = () => warn.mock.calls.map((call: unknown[]) => String(call[0])).filter((text: string) => text.includes('vite.config'))
+
+beforeEach(() => {
+  warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+})
+
+afterEach(() => warn.mockRestore())
+
+afterAll(() => {
+  for (const dir of made) rmSync(dir, { recursive: true, force: true })
+})
+
+/** Build a private copy of the fixture with these files in `src/`; `load` starts the built server. */
+async function buildApp(config: ZeroConfig, files: Record<string, string> = {}): Promise<{ load: () => Promise<Handler> }> {
+  const root = resolve(import.meta.dirname, `.tmp-fixture-server-options-${made.length}`)
+  made.push(root)
+  cpSync(resolve(import.meta.dirname, 'fixture-isr-locale'), root, { recursive: true })
+  for (const [name, source] of Object.entries(files)) writeFileSync(join(root, 'src', name), source)
+  await build({
+    cacheDir: testCacheDir(),
+    root,
+    configFile: false,
+    logLevel: 'error',
+    plugins: [pyreon(), ...zeroPlugin(config)],
+    resolve: { conditions: ['bun'] },
+    build: { outDir: 'dist-options', emptyOutDir: true },
+  })
+  const server = join(root, 'dist-options/server/entry-server.js')
+  expect(existsSync(server)).toBe(true)
+
+  return {
+    load: async () => {
+      // The test process already loaded @pyreon/* from src (for the build);
+      // the built bundle carries its own copy.
+      process.env.PYREON_SINGLE_INSTANCE = 'silent'
+
+      return ((await import(pathToFileURL(server).href)) as { default: Handler }).default
+    },
+  }
+}
+
+const status = async (handler: Handler) => (await handler(new Request('https://site.test/about'))).status
+
+describe('the build stops when the entry certainly lacks a rule', () => {
+  it('the generated entry: middleware', async () => {
+    await expect(buildApp({ mode: 'ssr', middleware: [deny] })).rejects.toThrow(
+      /zero\(\{ middleware \}\) in vite\.config\.ts does not reach the server[^]*Create src\/entry-server\.ts/,
+    )
+  }, BUILD_MS)
+
+  it('the generated entry: a cache key', async () => {
+    await expect(buildApp({ mode: 'isr', isr: { revalidate: 60, cacheKey: byHost } })).rejects.toThrow('zero({ isr: { cacheKey } })')
+  }, BUILD_MS)
+
+  it('the create-zero entry, whose own middleware only sets headers', async () => {
+    await expect(buildApp({ mode: 'ssr', middleware: [deny] }, { 'entry-server.ts': TEMPLATE })).rejects.toThrow(
+      'Pass it to createServer in src/entry-server.ts',
+    )
+  }, BUILD_MS)
+
+  it('the generated entry: security headers', async () => {
+    await expect(buildApp({ mode: 'ssr', middleware: [loggerMiddleware(), securityHeaders()] })).rejects.toThrow('zero({ middleware })')
+  }, BUILD_MS)
+})
+
+it('middleware the app is no less protected without: a warning at build and at start', async () => {
+  const app = await buildApp({ mode: 'ssr', middleware: [loggerMiddleware(), varyEncoding()] })
+  expect(warnings()).toEqual([expect.stringContaining('Create src/entry-server.ts')])
+  expect(await status(await app.load())).toBe(200)
+  expect(warnings()).toHaveLength(2)
+}, BUILD_MS)
+
+describe('the built server compares when it starts', () => {
+  const reExport = "export { default } from './server'\n"
+
+  it('one config object in both files: the rules run, and nobody is warned', async () => {
+    const shared = `export const config = {
+  mode: 'isr',
+  isr: { revalidate: 60, cacheKey: (req) => new URL(req.url).host + new URL(req.url).pathname },
+  middleware: [(ctx) => (ctx.url.hostname === 'closed.test' ? new Response('denied', { status: 401 }) : undefined)],
+}
+`
+    const entry = `import { createServer } from '@pyreon/zero/server'
+${IMPORTS}import { config } from './shared'
+export default createServer({ routes, routeMiddleware, apiRoutes, config })
+`
+    const app = await buildApp(
+      { mode: 'isr', isr: { revalidate: 60, cacheKey: byHost }, middleware: [deny] },
+      { 'entry-server.ts': entry, 'shared.ts': shared },
+    )
+    const handler = await app.load()
+    const get = async (host: string) => {
+      const res = await handler(new Request(`https://${host}/about`))
+
+      return [res.status, res.headers.get('x-isr-cache')]
+    }
+    expect([await get('a.test'), await get('a.test'), await get('b.test'), (await get('closed.test'))[0]]).toEqual([
+      [200, 'MISS'],
+      [200, 'HIT'],
+      [200, 'MISS'],
+      401,
+    ])
+    expect(warnings()).toEqual([])
+  }, BUILD_MS)
+
+  it('a file the build does not read: the server does not start', async () => {
+    const server = `import { createServer } from '@pyreon/zero/server'
+${IMPORTS}export default createServer({ routes, routeMiddleware, apiRoutes })
+`
+    const app = await buildApp({ mode: 'ssr', middleware: [deny] }, { 'entry-server.ts': reExport, 'server.ts': server })
+    expect(warnings()).toEqual([])
+    await expect(app.load()).rejects.toThrow('zero({ middleware }) in vite.config.ts does not reach the server')
+  }, BUILD_MS)
+
+  it('an entry with middleware of its own: a warning at build and at start, and its own middleware runs', async () => {
+    const entry = `import { createServer } from '@pyreon/zero/server'
+${IMPORTS}export default createServer({ routes, routeMiddleware, apiRoutes, middleware: [() => new Response('no', { status: 403 })] })
+`
+    const app = await buildApp({ mode: 'ssr', middleware: [deny] }, { 'entry-server.ts': entry })
+    expect(warnings()).toHaveLength(1)
+    expect(await status(await app.load())).toBe(403)
+    expect(warnings()).toHaveLength(2)
+  }, BUILD_MS)
+
+  it('a createISRHandler around the server compares its own options', async () => {
+    const entry = (options: string) => `import { createISRHandler, createServer } from '@pyreon/zero/server'
+${IMPORTS}export default createISRHandler(createServer({ routes, routeMiddleware, apiRoutes }), ${options})
+`
+    const config: ZeroConfig = { mode: 'ssr', isr: { revalidate: 60, cacheKey: byHost } }
+    const keyed = await buildApp(config, {
+      'entry-server.ts': entry('{ revalidate: 60, cacheKey: (req) => new URL(req.url).host + new URL(req.url).pathname }'),
+    })
+    expect(await status(await keyed.load())).toBe(200)
+    expect(warnings()).toEqual([])
+    const without = await buildApp(config, { 'entry-server.ts': entry('{ revalidate: 60 }') })
+    await expect(without.load()).rejects.toThrow('Pass it to createISRHandler in src/entry-server.ts')
+  }, BUILD_MS)
+})
+
+it('src/entry-server.tsx is the server, as in `zero dev`; two entries stop the build', async () => {
+  const entry = `import { createServer } from '@pyreon/zero/server'
+${IMPORTS}const Missing = () => <p>missing</p>
+export default createServer({
+  routes,
+  routeMiddleware,
+  apiRoutes,
+  notFoundComponent: Missing,
+  middleware: [() => new Response('no', { status: 403 })],
+})
+`
+  const app = await buildApp({ mode: 'ssr' }, { 'entry-server.tsx': entry })
+  expect(await status(await app.load())).toBe(403)
+  await expect(buildApp({ mode: 'ssr' }, { 'entry-server.tsx': entry, 'entry-server.ts': TEMPLATE })).rejects.toThrow(
+    'src/entry-server.ts and src/entry-server.tsx',
+  )
+}, BUILD_MS)
+
+it('an entry with a handler of its own: the build says that nothing compares', async () => {
+  const entry = `import { createHandler } from '@pyreon/server'
+import { createApp } from '@pyreon/zero/server'
+import { routes } from 'virtual:zero/routes'
+const App = () => createApp({ routes }).App({})
+export default createHandler({ App, routes })
+`
+  await buildApp({ mode: 'ssr', middleware: [deny] }, { 'entry-server.ts': entry })
+  expect(warnings()).toEqual([expect.stringContaining('src/entry-server.ts does not use createServer')])
+}, BUILD_MS)
