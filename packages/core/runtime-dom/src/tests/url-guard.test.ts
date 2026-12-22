@@ -21,6 +21,7 @@ import { ELEMENT_REPLACING_PROPS, REPLACING_PROP_WRITES } from './replacing-prop
 beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
+
 afterEach(() => {
   vi.restoreAllMocks()
 })
@@ -180,6 +181,7 @@ describe('one state gives one result', () => {
 describe('a TrustedScriptURL', () => {
   class TrustedScriptURL {
     constructor(private text: string) {}
+
     toString(): string {
       return this.text
     }

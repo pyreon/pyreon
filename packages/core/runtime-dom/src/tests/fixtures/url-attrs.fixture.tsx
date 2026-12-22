@@ -1,4 +1,5 @@
 // @ts-nocheck — the table's values are not the types these attributes declare.
+/* oxlint-disable jsx-a11y/alt-text, jsx-a11y/anchor-is-valid, jsx-a11y/iframe-has-title -- one URL attribute per element is what the table tests; nobody reads this markup */
 /**
  * One element per URL attribute, compiled by the real transform for
  * `url-guard.browser.test.tsx` (client) and `url-guard.test.ts` (server), so

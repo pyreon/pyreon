@@ -23,6 +23,7 @@ import { query } from '@pyreon/test-utils'
 import { Fragment, h, _rp, _rpd, cx } from '@pyreon/core'
 import { _bind, signal, renderEffect } from '@pyreon/reactivity'
 import { _ssrAttrGen, renderToString } from '@pyreon/runtime-server'
+import { transformSync } from 'esbuild'
 import { _tpl, _bindText, _bindDirect, _setChild, _setChildAt } from '../template'
 import {
   _applyProps,
@@ -72,6 +73,7 @@ const RUNTIME_DEPS = {
   signal,
   document,
 } as const
+
 const DEP_NAMES = Object.keys(RUNTIME_DEPS)
 const DEP_VALUES = Object.values(RUNTIME_DEPS)
 
@@ -88,11 +90,17 @@ function stripImports(code: string): string {
  * reaches `_tpl`, and `new Function` would choke on the `<`. Every real app's
  * markup is nested, which is exactly the shape that templatizes, so wrapping
  * tests the path that ships rather than the degenerate top-level one.
+ *
+ * `keepsJsx`: the compiler leaves this source as JSX on purpose (a handler
+ * name), so the JSX transform finishes it, to `h()`, as in a build.
  */
-function compiledMount(source: string, globals: Record<string, unknown>) {
+function compiledMount(source: string, globals: Record<string, unknown>, keepsJsx = false) {
   const { code } = transformJSX(source, 'test.tsx')
-  const body = stripImports(code)
-  if (/^\s*</m.test(body.replace(/^const .*$/gm, '')) && !body.includes('_tpl('))
+  let body = stripImports(code)
+  if (keepsJsx) {
+    expect(body, 'no template for this source').not.toContain('_tpl(')
+    body = transformSync(body, { loader: 'jsx', jsxFactory: 'h', jsxFragment: 'Fragment' }).code
+  } else if (/^\s*</m.test(body.replace(/^const .*$/gm, '')) && !body.includes('_tpl('))
     throw new Error(`source did not templatize (left as raw JSX): ${source}`)
   const fn = new Function(...DEP_NAMES, ...Object.keys(globals), `return ${body}`)
   const result = fn(...DEP_VALUES, ...Object.values(globals))
@@ -103,6 +111,7 @@ function compiledMount(source: string, globals: Record<string, unknown>) {
   // attribute/property writes.
   const container = document.createElement('div')
   const cleanup = mountChild(result, container)
+
   return { container, cleanup, code }
 }
 
@@ -139,6 +148,7 @@ const UNSAFE = [
   '\tjavascript:alert(1)',
   'data:text/html,<script>alert(1)</script>',
 ]
+
 const SAFE = ['/ok', 'https://example.com/x', '#frag', 'mailto:a@b.c']
 
 describe('_setAttr URL guard — compiled ≡ h() ≡ SSR', () => {
@@ -371,7 +381,7 @@ describe('event-handler attributes — compiled ≡ h() ≡ SSR', () => {
 
   for (const [label, jsx, vnode, sel, attr] of SITES) {
     it(`${label} is refused on all three paths`, async () => {
-      const compiled = compiledMount(jsx, { v: 'alert(1)' })
+      const compiled = compiledMount(jsx, { v: 'alert(1)' }, true)
       const via = hMount(vnode())
       const ssr = await renderToString(vnode() as never)
       const compiledVal = compiled.container.querySelector(sel)!.getAttribute(attr)

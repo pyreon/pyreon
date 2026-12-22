@@ -8,6 +8,7 @@
 import { h } from '@pyreon/core'
 import type { VNodeChild } from '@pyreon/core'
 import { signal } from '@pyreon/reactivity'
+import { query } from '@pyreon/test-utils'
 import { HANDLER_NAME_CASES, IMAGE_VALUE_CASES, LINK_URL_PARTS, URL_SITES, URL_VALUE_CASES } from '@pyreon/test-utils/url-guard-cases'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { _applyProps, _setAttr, hydrateRoot, mount } from '../index'
@@ -17,6 +18,7 @@ import { ELEMENT_REPLACING_PROPS, REPLACING_PROP_WRITES } from './replacing-prop
 beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
+
 afterEach(() => {
   vi.restoreAllMocks()
 })
@@ -96,7 +98,7 @@ describe('the URL guard in Chromium', () => {
 
   it('a link the guard let through points where the text says', () => {
     const container = mountDetached(h('a', { href: ['/a', '/b'] } as never))
-    expect((container.querySelector('a') as HTMLAnchorElement).href).toBe(`${location.origin}/a,/b`)
+    expect(query(container, 'a').href).toBe(`${location.origin}/a,/b`)
   })
 })
 
@@ -154,9 +156,11 @@ describe.runIf('trustedTypes' in globalThis)('a TrustedScriptURL where Trusted T
 describe('custom elements in Chromium', () => {
   class UrlCard extends HTMLElement {
     received: unknown = 'none'
+
     set src(value: unknown) {
       this.received = value
     }
+
     get src(): unknown {
       return this.received
     }
