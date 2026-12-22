@@ -499,6 +499,7 @@ jobs:
           packages/fundamentals/
           packages/ui-system/
           scripts/scaffold-smoke.ts
+          scripts/scaffold-smoke-dashboard.ts
           scripts/emulate-published-install.ts
           scripts/strip-bun-condition.ts
           scripts/affected.ts

@@ -31,7 +31,7 @@ The unscoped `npx create-multiplatform` does not work: `npx` resolves a package 
 ## CLI usage
 
 ```text
-create-multiplatform <project-name> [--dir <path>] [--scheme <url-scheme>]
+bun create @pyreon/multiplatform <project-name> [--dir <path>] [--scheme <url-scheme>]
 ```
 
 | Arg | Description |

@@ -15,14 +15,33 @@ import type { SessionInfo } from '../../lib/auth'
  * - in the browser (client navigation) the router replaces the URL with
  *   `/login` before any `/app/*` page mounts.
  *
- * The data helpers in `lib/db.ts` should still check authorization on the
- * server: this gate decides what the UI shows, not who may read the data.
+ * This gate decides what the UI shows. `middleware` below is the one that
+ * protects the data.
  */
 export async function loader(ctx: LoaderContext): Promise<{ session: SessionInfo }> {
   const session = await resolveSession(ctx)
   if (!session) redirect('/login')
 
   return { session }
+}
+
+/**
+ * Runs on the server before every `/app/*` page AND before the `.server.ts`
+ * loader behind it, also when the browser asks for the data alone. A new page
+ * in this folder is covered without doing anything. It answers "is anyone signed
+ * in"; which rows a visitor may see is decided per query, in `lib/db.ts`.
+ *
+ * `no-store` keeps these pages out of the browser's cache, so the Back button
+ * asks the server again after signing out.
+ */
+export const middleware = async (ctx: {
+  req: Request
+  headers: Headers
+}): Promise<Response | undefined> => {
+  ctx.headers.set('cache-control', 'private, no-store')
+  if (await serverSession(ctx.req)) return undefined
+
+  return new Response(null, { status: 302, headers: { location: '/login' } })
 }
 
 /**
@@ -108,16 +127,10 @@ export function layout() {
  * On the server, read the session straight from the request's cookie. In the
  * browser, ask `/api/session`: the cookie is HttpOnly, so page JavaScript
  * cannot read it, and the dev server's browser and server realms do not
- * share the in-memory session store. The server branch is dropped from the
- * client bundle, so `lib/auth` never ships to the browser.
+ * share the in-memory session store.
  */
 async function resolveSession(ctx: LoaderContext): Promise<SessionInfo | null> {
-  if (import.meta.env.SSR && ctx.request) {
-    const { getSession } = await import('../../lib/auth')
-    const { readSessionId } = await import('../../lib/session-cookie')
-
-    return getSession(readSessionId(ctx.request))
-  }
+  if (import.meta.env.SSR && ctx.request) return serverSession(ctx.request)
 
   try {
     const res = await fetch('/api/session', { credentials: 'same-origin' })
@@ -127,4 +140,17 @@ async function resolveSession(ctx: LoaderContext): Promise<SessionInfo | null> {
   } catch {
     return null
   }
+}
+
+/**
+ * The session behind a request's cookie. Server only: the imports are dropped
+ * from the client bundle, so `lib/auth` never ships to the browser.
+ */
+async function serverSession(request: Request): Promise<SessionInfo | null> {
+  if (!import.meta.env.SSR) return null
+
+  const { getSession } = await import('../../lib/auth')
+  const { readSessionId } = await import('../../lib/session-cookie')
+
+  return getSession(readSessionId(request))
 }

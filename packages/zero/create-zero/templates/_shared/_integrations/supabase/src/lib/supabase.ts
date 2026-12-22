@@ -1,17 +1,45 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 
+import { visitorToken } from './visitor-token'
+
 /**
- * Server-side Supabase client. Uses the anon key by default; swap for the
- * service-role key inside trusted server contexts (route loaders that
- * need to bypass RLS) and pair with row-level policies in your Postgres
- * schema.
+ * Supabase on the server. A client carries one visitor's session, so there is
+ * no shared client here: every request builds its own.
  *
- * The server reads SUPABASE_URL / SUPABASE_ANON_KEY from `process.env`.
- * For the browser bundle, expose the SAME values via `publicEnv()` so
- * client-side fetch / realtime subscriptions can connect.
+ *   - `supabaseFor(request)`: queries, as the visitor who sent `request`.
+ *   - `supabaseAuth()`: sign-up, sign-in, token checks and sign-out.
+ *
+ * Both use the anon key, so your row-level security policies decide what each
+ * visitor reads and writes. Work that must bypass them (a webhook, a cron job)
+ * builds its own client with the service-role key, never one of these.
+ *
+ * The server reads SUPABASE_URL / SUPABASE_ANON_KEY from `process.env`. Import
+ * this file only from server code: API routes, `.server.ts` loaders, middleware.
  */
-export const supabase: SupabaseClient = createClient(
-  process.env.SUPABASE_URL ?? '',
-  process.env.SUPABASE_ANON_KEY ?? '',
-  { auth: { persistSession: false, detectSessionInUrl: false } },
-)
+
+/**
+ * A client for one request, sending that visitor's access token with every
+ * query. Without a signed-in visitor (or without a request, in a prerender) it
+ * queries as an anonymous visitor. `auth` is not available on it: use
+ * `supabaseAuth()`.
+ */
+export function supabaseFor(request: Request | undefined): SupabaseClient {
+  const token = request ? visitorToken(request) : undefined
+
+  return createClient(url(), anonKey(), { accessToken: async () => token ?? null })
+}
+
+/**
+ * A client for one auth call. Signing in stores the session in the client, so
+ * build one per call, take the token from the result and drop the client.
+ */
+export function supabaseAuth(): SupabaseClient['auth'] {
+  const client = createClient(url(), anonKey(), {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  })
+
+  return client.auth
+}
+
+const url = (): string => process.env.SUPABASE_URL ?? ''
+const anonKey = (): string => process.env.SUPABASE_ANON_KEY ?? ''

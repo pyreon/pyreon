@@ -3,8 +3,9 @@ dist
 lib
 .DS_Store
 *.tsbuildinfo
-.env
-.env.local
+.env*
+!.env.example
+.dev.vars
 coverage
 .cache/
 src/pyreon-routes.d.ts
