@@ -1675,6 +1675,22 @@ export function createRouter<TNames extends string = string>(
     `${record.path}:${JSON.stringify(route.params)}`
   const withSearch = (key: string, search: string): string => (search === '' ? key : `${key}?${search}`)
 
+  const loaderIds = new WeakMap<object, number>()
+  let loaderCount = 0
+  /**
+   * `key` as the cache and the in-flight map store it: scoped to the record's
+   * loader FUNCTION. Two loaders can have one key (a layout and its index page
+   * share a path; two routes can use one `loaderKey`), and each must get its
+   * own data. Routes that share a loader share its entries.
+   */
+  function storeKeyOf(record: RouteRecord, key: string): string {
+    const loader = record.loader!
+    let id = loaderIds.get(loader)
+    if (id === undefined) loaderIds.set(loader, (id = ++loaderCount))
+
+    return `${id}:${key}`
+  }
+
   /**
    * The loader CACHE key of `record` for `route`: its `loaderKey`, else the
    * router's loader keying — `queryReadKeys()` keys on the query parameters
@@ -1683,9 +1699,11 @@ export function createRouter<TNames extends string = string>(
    * `null` misses (the read set is not known before the first run).
    */
   function cacheKeyOf(record: RouteRecord, route: LoaderKeySource): string | null {
-    if (record.loaderKey) return record.loaderKey({ params: route.params, query: route.query })
+    const key = record.loaderKey
+      ? record.loaderKey({ params: route.params, query: route.query })
+      : keying.keyOf(record, route)
 
-    return keying.keyOf(record, route)
+    return key === null ? null : storeKeyOf(record, key)
   }
 
   /**
@@ -1705,7 +1723,7 @@ export function createRouter<TNames extends string = string>(
    */
   const keying: LoaderKeying = opts.loaderKeys?._create({
     base: recordKey,
-    drop: (key) => router._loaderCache.delete(key),
+    drop: (record, key) => router._loaderCache.delete(storeKeyOf(record, key)),
   }) ?? {
     keyOf: exactKeyOf,
     run: async (record, ctx, route) => ({ data: await record.loader!(ctx), key: exactKeyOf(record, route) }),
@@ -1713,7 +1731,10 @@ export function createRouter<TNames extends string = string>(
 
   /** The in-flight dedup key: the explicit `loaderKey`, else the exact data identity. */
   function flightKeyOf(record: RouteRecord, route: LoaderKeySource): string {
-    return record.loaderKey ? record.loaderKey({ params: route.params, query: route.query }) : exactKeyOf(record, route)
+    return storeKeyOf(
+      record,
+      record.loaderKey ? record.loaderKey({ params: route.params, query: route.query }) : exactKeyOf(record, route),
+    )
   }
 
   /** A loader run, keyed by `loaderKey`, else by the router's loader keying. */
@@ -1722,11 +1743,11 @@ export function createRouter<TNames extends string = string>(
     loaderCtx: LoaderContext,
     route: LoaderKeySource,
   ): Promise<{ data: unknown; key: string }> {
-    if (record.loaderKey) {
-      return { data: await record.loader!(loaderCtx), key: record.loaderKey({ params: route.params, query: route.query }) }
-    }
+    const { data, key } = record.loaderKey
+      ? { data: await record.loader!(loaderCtx), key: record.loaderKey({ params: route.params, query: route.query }) }
+      : await keying.run(record, loaderCtx, route)
 
-    return keying.run(record, loaderCtx, route)
+    return { data, key: storeKeyOf(record, key) }
   }
 
   /**
@@ -3033,16 +3054,12 @@ export function createRouter<TNames extends string = string>(
         router._loaderInflight.clear()
         return
       }
-      if (typeof keyOrPredicate === 'string') {
-        router._loaderCache.delete(keyOrPredicate)
-        router._loaderInflight.delete(keyOrPredicate)
-        return
-      }
-      // Predicate
-      for (const key of [...router._loaderCache.keys()]) {
-        if (keyOrPredicate(key)) {
-          router._loaderCache.delete(key)
-          router._loaderInflight.delete(key)
+      const matches =
+        typeof keyOrPredicate === 'string' ? (key: string) => key === keyOrPredicate : keyOrPredicate
+      for (const store of [router._loaderCache, router._loaderInflight]) {
+        for (const key of [...store.keys()]) {
+          // The caller's key: without the loader id `storeKeyOf` put in front.
+          if (matches(key.slice(key.indexOf(':') + 1))) store.delete(key)
         }
       }
     },

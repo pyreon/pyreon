@@ -1,7 +1,7 @@
 import type { Context } from '@pyreon/core'
 import { createContext, useContext } from '@pyreon/core'
 import { type Computed, computed, isClient } from '@pyreon/reactivity'
-import type { RouterInstance } from './types'
+import type { RouteRecord, RouterInstance } from './types'
 import { loaderContext, withRequest } from './loader-context'
 import { mayStorePrefetched, setLoaderData, warnJsxLoaderData } from './loader-data-store'
 import { isNotFoundError } from './not-found'
@@ -183,6 +183,23 @@ export async function prefetchChain(
 const LOADER_NOT_FOUND_KEY = '__pyreonNotFound'
 
 /**
+ * The blob key of every record in the matched chain: its path, or `path#<n>`
+ * for the n-th further record at the SAME path (a layout and its index page).
+ * EVERY record counts, with or without data: the server and the browser walk
+ * the same chain, so both give a record the same key.
+ */
+function blobKeys(matched: readonly RouteRecord[]): [RouteRecord, string][] {
+  const seen = new Map<string, number>()
+
+  return matched.map((record) => {
+    const n = seen.get(record.path) ?? 0
+    seen.set(record.path, n + 1)
+
+    return [record, n === 0 ? record.path : `${record.path}#${n}`]
+  })
+}
+
+/**
  * Serialize loader data to a JSON-safe plain object for embedding in SSR HTML.
  * Keys are route path patterns (stable across server and client).
  *
@@ -197,15 +214,6 @@ const LOADER_NOT_FOUND_KEY = '__pyreonNotFound'
  *   ...${html}...`
  */
 export function serializeLoaderData(router: RouterInstance): Record<string, unknown> {
-  // Collision-aware keying: a layout and its index page SHARE a path, so
-  // plain path-keying silently last-wins-overwrote one record's data with
-  // the other's (the same class as the data endpoint's fixed collision —
-  // here it bit the SSR hydration blob on full page loads). The FIRST
-  // record at a path keeps the bare-path key (back-compat: the blob format
-  // is e2e-asserted and read by older clients); each subsequent record at
-  // the SAME path within the matched chain gets `path#<occurrence>`.
-  // `hydrateLoaderData` counts occurrences while walking the SAME matched
-  // chain in the SAME order, so the suffixes line up deterministically.
   const result: Record<string, unknown> = {}
   // Only the APPROVED chain is serialized: while the initial navigation's
   // guards are pending, or after they cancelled it, nothing was approved.
@@ -218,14 +226,11 @@ export function serializeLoaderData(router: RouterInstance): Record<string, unkn
   if (current.isNotFound === true && router._loaderNotFound?.peek() === current.path) {
     result[LOADER_NOT_FOUND_KEY] = true
   }
-  const seen = new Map<string, number>()
-  for (const record of matched) {
+  for (const [record, key] of blobKeys(matched)) {
     if (!router._loaderData.has(record)) continue
-    const n = seen.get(record.path) ?? 0
-    seen.set(record.path, n + 1)
     const data = router._loaderData.get(record)
     if (process.env.NODE_ENV !== 'production') warnJsxLoaderData(record.path, data)
-    result[n === 0 ? record.path : `${record.path}#${n}`] = data
+    result[key] = data
   }
   // Records carrying data but NOT in the current chain (a prefetch of another
   // path, a loader of a route whose guards did not approve it) are never
@@ -486,21 +491,8 @@ export function hydrateLoaderData(router: RouterInstance, serialized: unknown): 
   // The data was loaded for the URL on screen, query included: store it under
   // that identity, or RouterView would hold it back as another URL's data.
   const shown = { params: route.params, query: router.currentRoute().query }
-  // Mirror serializeLoaderData's collision-aware keys: first record at a
-  // path reads the bare key, subsequent same-path records read
-  // `path#<occurrence>` (falling back to the bare key for blobs written by
-  // older servers — the pre-fix behavior, where collided records shared
-  // one value).
-  const seen = new Map<string, number>()
-  for (const record of route.matched) {
-    const n = seen.get(record.path) ?? 0
-    seen.set(record.path, n + 1)
-    const key = n === 0 ? record.path : `${record.path}#${n}`
-    if (Object.hasOwn(serialized, key)) {
-      setLoaderData(router, record, shown, serialized[key])
-    } else if (n > 0 && Object.hasOwn(serialized, record.path)) {
-      setLoaderData(router, record, shown, serialized[record.path])
-    }
+  for (const [record, key] of blobKeys(route.matched)) {
+    if (Object.hasOwn(serialized, key)) setLoaderData(router, record, shown, serialized[key])
   }
 
   return true

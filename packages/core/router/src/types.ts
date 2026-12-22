@@ -531,7 +531,8 @@ export interface RouteRecord<TPath extends string = string> {
   staleWhileRevalidate?: boolean
   /**
    * Cache key function for loader data. Returns a string key derived from
-   * route params/query. When the key matches cached data, the loader is
+   * route params/query. A key belongs to its loader function: two different
+   * loaders with the same key each keep their own data. When the key matches cached data, the loader is
    * skipped (cache hit). Default: path + params + the values of the query
    * parameters the loader READ on its last run (`ctx.query` records them;
    * enumerating it counts as reading all of them), so a loader that reads no
@@ -899,8 +900,9 @@ export interface Router<TNames extends string = string> {
   /**
    * Invalidate cached loader data. Forces loaders to re-run on next navigation.
    * - No args: invalidate ALL cached loader data
-   * - String: invalidate by cache key (as returned by `loaderKey`)
-   * - Function: invalidate entries where the predicate returns true
+   * - String: invalidate by cache key (as returned by `loaderKey`), for every loader that uses it
+   * - Function: invalidate entries where the predicate returns true. It also
+   *   sees the keys of loaders that are running, and may see a key twice
    *
    * To refresh the CURRENT route's data in place (mutation-then-refresh
    * flows), use {@link revalidate} instead — `invalidateLoader` only takes
@@ -1095,7 +1097,7 @@ export interface RouterInstance extends Router {
    * navigation overwrites it.
    */
   _loaderNotFound: Signal<string | null>
-  /** Key-based loader cache: cacheKey → { data, timestamp } */
+  /** Loader cache: `<loader id>:<cache key>` → { data, timestamp }. Each loader function has its own entries. */
   _loaderCache: SizedMap<string, { data: unknown; timestamp: number }>
   /**
    * Run a record's loader through the router's cache + in-flight dedup
@@ -1108,7 +1110,7 @@ export interface RouterInstance extends Router {
    */
   _executeLoader(record: RouteRecord, ctx: LoaderContext, route: Pick<ResolvedRoute, 'params' | 'query'>): Promise<unknown>
   /**
-   * In-flight loader dedup: cacheKey → { promise, signal }.
+   * In-flight loader dedup: `<loader id>:<key>` → { promise, signal }.
    * Tracking the signal lets dedup skip an in-flight entry whose signal is
    * already aborted — otherwise nav-2 would inherit nav-1's aborted promise
    * (`router.push` aborts the previous nav's controller before starting the
