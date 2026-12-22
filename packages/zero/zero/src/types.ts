@@ -108,16 +108,18 @@ export interface ISRConfig {
    */
   maxEntries?: number
   /**
-   * Max wall-time (ms) for a single background revalidation before it is
-   * abandoned. Without a bound, a handler that hangs leaves its key
-   * pinned in the in-flight set forever — every later request for that
-   * key short-circuits the de-dupe guard and the entry can never
-   * recover from stale. Default: `30000` (matches the Suspense
+   * Max wall-time (ms) for a single background revalidation, the reading of
+   * its response body included, before it is abandoned. Without a bound, a
+   * handler that hangs leaves its key pinned in the in-flight set forever —
+   * every later request for that key short-circuits the de-dupe guard and the
+   * entry can never recover from stale. Default: `30000` (matches the Suspense
    * streaming timeout).
    *
    * Also bounds how long concurrent cold misses for one key wait for the
    * render they coalesced behind: past it, the waiting requests render for
-   * themselves and later requests stop joining that render.
+   * themselves and later requests stop joining that render. And it bounds how
+   * long a purge (`revalidateNow` / `revalidateTag` / `revalidateAll`) waits
+   * for a store write that was in progress when it was called.
    */
   revalidateTimeoutMs?: number
   /**
