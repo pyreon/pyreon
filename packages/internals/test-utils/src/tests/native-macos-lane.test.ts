@@ -36,9 +36,12 @@ const DEVICE = '.github/workflows/native-device.yml'
 const validateText = read(VALIDATE)
 const deviceText = read(DEVICE)
 const CLASSIFIER = read('scripts/native-surface-touched.ts')
+
 /** The shard jobs whose first step selects apps; `app` is any app key. */
-const SELECT_GUARDS = [{ job: 'ios-shard', v: 'IOS', planned: 'ios-shards', app: 'tasks' },
-  { job: 'android-shard', v: 'ANDROID', planned: 'android-shards', app: 'todomvc' }]
+const SELECT_GUARDS = [
+  { job: 'ios-shard', v: 'IOS', planned: 'ios-shards', app: 'tasks' },
+  { job: 'android-shard', v: 'ANDROID', planned: 'android-shards', app: 'todomvc' },
+]
 
 const same = (file: string, text: string): SelfWorkflow => ({ file, head: text, base: text })
 const edited = (file: string, base: string, head: string): SelfWorkflow => ({ file, head, base })
