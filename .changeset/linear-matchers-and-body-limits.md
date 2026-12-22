@@ -9,6 +9,6 @@
 
 In the `revalidate` values a build records, a page with its own static route always has that route's value: `/` next to `[...rest].tsx` used to get the catch-all's. A parameter is a whole path segment, as in the router, so a route such as `[2fa].tsx` gets its value too.
 
-On the Node adapter, an answer sent before the request body has arrived (a refusal, a body over its limit) no longer blocks the connection. The rest of the body is read and dropped, so the client gets the whole answer and its next request on that connection is answered. A client that goes on sending is cut off after 2 seconds.
+On the Node adapter, an answer sent before the request body has arrived (a refusal, a body over its limit) no longer blocks the connection. The rest of a body nobody reads is received and dropped, so the client gets the whole answer and its next request on that connection is answered. A client that goes on sending is cut off after 2 seconds. A body the handler still reads after its answer, such as a `202` with the work in the background, is left to it, also when the connection ends with the answer.
 
 In `@pyreon/http`, `bearer()` and `forwardHeaders()` compare the resolved origin of the request with the resolved origin of the `baseUrl` (or of the inbound request). With a root `baseUrl` such as `/`, that is the page's own origin, in the browser and on the server. For a custom scheme (`app://local`, `capacitor://localhost`, `http+unix://…`) the scheme and host are compared.

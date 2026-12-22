@@ -151,32 +151,54 @@ function staticPath(pathname) {
 // as a PATH. \`new URL(req.url, origin)\` let a target like \`//other.host/x\`
 // pick the URL's origin, which the server-action CSRF check compares against.
 ${REQUEST_RUNTIME}
-// The answer is out and the request body is still arriving. Leaving it unread
-// pauses the socket, so a later request on it is never seen, and closing at
-// once can reset the connection before the client has read the answer. So the
-// rest is read and dropped, for a limited time (RFC 9112, section 9.6). A
-// client that finishes keeps its connection; one that does not is cut off.
+// The answer is out and the request body is still arriving. A body somebody
+// reads (\`return new Response(null, { status: 202 })\` and go on) is left
+// alone. One nobody reads pauses the socket, so a later request on it is never
+// seen, and closing at once can reset the connection before the client has read
+// the answer. So the rest of it is read and dropped, for a limited time
+// (RFC 9112, section 9.6). A client that finishes keeps its connection; one
+// that does not is cut off.
 const DISCARD_MS = 2000
-function __pyreonDiscardBody(req, upload) {
+// How often to look whether the body still has a reader: nothing reports that
+// one was released. Also how long a handler has after its answer to take one.
+const READER_CHECK_MS = 250
+function __pyreonFinishBody(req, upload, body) {
   const socket = req.socket
-  const timer = setTimeout(() => socket.destroy(), DISCARD_MS)
-  timer.unref()
-  // On a connection that ends with this answer (\`Connection: close\`,
-  // HTTP/1.0) node calls \`destroySoon\` once the answer is written. Until the
-  // body is dropped, only our side ends: the client sees the end of the answer.
+  let timer
   let ended = false
+  // On a connection that ends with this answer (\`Connection: close\`,
+  // HTTP/1.0) only our side ends until the body is in. node has no option for
+  // it: it always calls this method once the last answer is written.
   socket.destroySoon = () => {
     ended = true
     socket.end()
   }
-  req.once("close", () => {
+  const done = () => {
     clearTimeout(timer)
+    req.off("close", done)
+    socket.off("close", lost)
     delete socket.destroySoon
     if (ended) socket.destroySoon()
-  })
-  req.unpipe(upload)
-  upload.destroy()
-  req.resume()
+  }
+  // node reports a client that leaves now to nobody: tell the reader.
+  const lost = () => {
+    upload.destroy(new Error("[Pyreon] Client disconnected before the request body was complete."))
+    done()
+  }
+  const check = () => {
+    if (req.complete) return done()
+    if (upload.destroyed || !body.locked) {
+      timer = setTimeout(() => socket.destroy(), DISCARD_MS)
+      req.unpipe(upload)
+      upload.destroy()
+      req.resume()
+    } else timer = setTimeout(check, READER_CHECK_MS)
+    timer.unref()
+  }
+  req.on("close", done)
+  socket.on("close", lost)
+  if (upload.destroyed) check()
+  else timer = setTimeout(check, READER_CHECK_MS).unref()
 }
 
 const server = createServer(async (req, res) => {
@@ -261,9 +283,10 @@ const server = createServer(async (req, res) => {
 
   // The handler reads the body through its own stream, so giving that up (a
   // body over the limit is cancelled) leaves \`req\` readable for
-  // \`__pyreonDiscardBody\`. Node itself drops a body \`Request\` never got (GET).
+  // \`__pyreonFinishBody\`. Node itself drops a body \`Request\` never got (GET).
   const upload = req.method === "GET" || req.method === "HEAD" ? null : req.pipe(new PassThrough())
   if (upload !== null) upload.on("error", () => {})
+  const uploadBody = upload === null ? null : Readable.toWeb(upload)
 
   // Client disconnect (closed tab, aborted fetch), tracked BEFORE the handler
   // runs: \`close\` can fire during the render, and a runner that subscribes
@@ -297,7 +320,7 @@ const server = createServer(async (req, res) => {
     method: req.method,
     headers,
     signal: disconnect.signal,
-    ...(upload !== null ? { body: Readable.toWeb(upload), duplex: "half" } : {}),
+    ...(uploadBody !== null ? { body: uploadBody, duplex: "half" } : {}),
   })
   // The client's socket address, for rate limiting and logging (read by
   // remoteAddress(req) from @pyreon/server). Set on the Request, not a
@@ -395,7 +418,7 @@ const server = createServer(async (req, res) => {
     if (!disconnect.signal.aborted) res.end()
   } finally {
     res.off("close", gone)
-    if (upload !== null && !req.complete && !req.destroyed) __pyreonDiscardBody(req, upload)
+    if (upload !== null && !req.complete && !req.destroyed) __pyreonFinishBody(req, upload, uploadBody)
   }
 })
 
