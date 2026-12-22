@@ -28,7 +28,8 @@ export default defineNodeConfig({
   // is defensive/cross-engine arms in coverage.ts + reactive-describe.ts +
   // createSelector.ts — ratchet back up as tests land, per the lint-baseline
   // pattern. 96 stays above the repo-wide 95-branch floor.
-  coverageThresholds: { statements: 98, lines: 99, branches: 96 },
+  // functions declared at 98, the whole point under the measured 98.86 (it fell back to the core default of 90).
+  coverageThresholds: { statements: 98, lines: 99, branches: 96, functions: 98 },
   overrides: {
     test: {
       // --stack-size=4000 (KB, ~4 MB — safely below the 8 MB default OS stack
