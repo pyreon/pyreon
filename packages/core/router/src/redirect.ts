@@ -182,10 +182,19 @@ function blocked(target: string, outcome: string | undefined, why: string): Redi
   return { kind: 'block', url: '/' }
 }
 
-/** Server-safe redirect target: `external`/`internal` pass through, everything else → `/`. */
+/**
+ * Server-safe redirect target: `external`/`internal` pass through, everything
+ * else → `/`. The value is always a valid `Location` header: whatever a header
+ * cannot carry (a control character, a space, anything outside ASCII) is
+ * percent-encoded, exactly as the browser's URL parser would encode it, so it
+ * names the same URL. Existing percent-escapes are kept.
+ */
 export function safeRedirectLocation(target: string): string {
   const c = classifyRedirectTarget(target)
-  return c.kind === 'block' ? '/' : c.url
+  if (c.kind === 'block') return '/'
+  // One code point at a time (`u`); a lone surrogate has no UTF-8 form, and
+  // the URL parser encodes it as U+FFFD.
+  return c.url.replace(/[^\x21-\x7e]/gu, (ch) => encodeURIComponent(/[\ud800-\udfff]/u.test(ch) ? '\ufffd' : ch))
 }
 
 /** Check if an error is a RedirectError thrown by `redirect()`. */

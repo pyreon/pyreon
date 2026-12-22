@@ -16,6 +16,8 @@
  *    complete. A normal end still ends normally; the 500 before the head
  *    carries no internal error text.
  *
+ * 3. A redirect whose target needs encoding is a redirect, not a failed write.
+ *
  * The entry module wraps `http.createServer` (before the runner calls it) to
  * see when the runner's per-request callback settles and which listeners it
  * left on `res`.
@@ -49,6 +51,7 @@ interface RunnerState {
 
 const ENTRY = (lib: string): string => `import http from 'node:http'
 import { syncBuiltinESMExports } from 'node:module'
+import { redirect } from '@pyreon/router'
 import { createServer } from '${lib}/server.js'
 import { compressionMiddleware } from '${lib}/compression.js'
 
@@ -89,6 +92,12 @@ const text = (body, headers = {}) => new Response(body, { headers: { 'content-ty
 
 // Through the real createServer + compressionMiddleware (what a deployed app runs).
 const api = (pattern, GET) => ({ pattern, module: { GET } })
+const Blank = () => null
+const redirecting = createServer({ routes: [301, 302, 303, 307, 308].map((status) => ({
+  path: '/r/' + status,
+  component: Blank,
+  serverLoader: ({ request }) => redirect(new URL(request.url).searchParams.get('to'), status),
+})) })
 const compressed = createServer({ routes: [], middleware: [compressionMiddleware()], apiRoutes: [
   api('/c/render-slow', async ({ request }) => {
     request.signal.addEventListener('abort', () => { state.sources['c-render-slow'].abortSeen = true })
@@ -105,6 +114,7 @@ export default async (request) => {
   const { pathname } = new URL(request.url)
   const [, kind, key] = pathname.split('/')
   if (kind === 'c') return compressed(request)
+  if (kind === 'r') return redirecting(request)
   if (kind === 'state') {
     return Response.json({ ...state, timers: process.getActiveResourcesInfo().filter((t) => t === 'Timeout').length })
   }
@@ -406,3 +416,18 @@ describe.skipIf(node === null)(
     })
   },
 )
+
+describe.skipIf(node === null)('node runner: a redirect whose target needs encoding', () => {
+  it.each([301, 302, 303, 307, 308])('%i carries a Location that names the target', async (status) => {
+    for (const [to, location] of [
+      ['/next', '/next'],
+      ['/a\u0001b?q=\u007f', '/a%01b?q=%7F'],
+      ['/\u017elu\u0165 page', '/%C5%BElu%C5%A5%20page'],
+      ['https://a.test/\u20ac', 'https://a.test/%E2%82%AC'],
+    ] as const) {
+      const r = await observe(port, `/r/${status}?to=${encodeURIComponent(to)}`)
+      expect([to, r.status, r.headers.location]).toEqual([to, status, location])
+    }
+    expect((await raw(port, '/anything')).body.toString()).toBe('ok')
+  })
+})

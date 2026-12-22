@@ -25,7 +25,7 @@
  * This module is client-safe (Web Crypto only, no `node:*`, no runtime import
  * of `@pyreon/server`), so `isPreview` can be imported from shared code.
  */
-import { classifyRedirectTarget } from '@pyreon/router'
+import { classifyRedirectTarget, safeRedirectLocation } from '@pyreon/router'
 import { requestUrl } from './data-request'
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { redirectStatus } from './redirect-status'
@@ -101,7 +101,7 @@ function safeRedirect(target: string | null): string {
   // Judge the same normalized bytes the browser will navigate to. Tabs and
   // newlines inside /<control>/host become an authority delimiter.
   const verdict = classifyRedirectTarget(target)
-  return verdict.kind === 'internal' && verdict.url.startsWith('/') ? verdict.url : '/'
+  return verdict.kind === 'internal' && verdict.url.startsWith('/') ? safeRedirectLocation(verdict.url) : '/'
 }
 
 /**

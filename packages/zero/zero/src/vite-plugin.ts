@@ -13,9 +13,9 @@ import { applyResponseHooks, claimResponseHooks, recordResponseError } from "./r
 import { _privateHeaders, type HandlerScope } from "@pyreon/runtime-server/internal";
 import { _localsCarryVisitorData, _newLocals } from "@pyreon/server/internal";
 import { collectBuildStats, formatBuildSummary } from './build-summary'
-import { Readable } from 'node:stream'
+import { pipeline as pipeStreams, Readable } from 'node:stream'
 import type { ConfigEnv, Plugin, ViteDevServer } from 'vite'
-import type { IncomingMessage, ServerResponse } from 'node:http'
+import { type IncomingMessage, type ServerResponse, STATUS_CODES } from 'node:http'
 import type { ApiRouteEntry } from './api-routes'
 import { generateApiRouteModule } from './api-routes'
 import { adoptRouteBase } from './adopt-route-base'
@@ -25,7 +25,7 @@ import { isRoutePath } from './route-path'
 import { assertPublicEnv, loadPublicEnvVars } from './public-env'
 // Used in the dev-mode SSR catch handler to convert loader-thrown
 // `redirect()` errors into real HTTP redirects (302/307/308).
-import { getRedirectInfo } from '@pyreon/router'
+import { getRedirectInfo, safeRedirectLocation } from '@pyreon/router'
 import { matchPattern } from './entry-server'
 import { _linkVisitorRequest } from './visitor-request'
 
@@ -104,7 +104,7 @@ import { ssrPlugin } from "./ssr-plugin";
 import { themeScript } from "./theme";
 import { clientFlagsPlugin, mayDeclareIslandsOnly, rulesDeclareHydrate } from "./client-flags-plugin";
 import { serializeServerConfig } from "./server-config";
-import { requestUrlFromTarget } from "./adapters/request-runtime";
+import { isUnsupportedMethod, requestUrlFromTarget } from "./adapters/request-runtime";
 import type { RouteMiddlewareEntry, ZeroConfig } from "./types";
 
 import { allowSecondCopyOfRegistered, withSilent } from "@pyreon/reactivity";
@@ -650,7 +650,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 						res.setHeader("Content-Type", "text/html; charset=utf-8");
 						res.end(html);
 					},
-				);
+				).catch((err: unknown) => failDevAnswer(res, next, err));
 			});
 
 			// Dev-mode SSR middleware — for mode: "ssr", actually render each
@@ -700,7 +700,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 						islandsOnlyPageRoute(server, pathname).then(
 							(islandsOnly) => (islandsOnly ? runSsr() : next()),
 							() => next(),
-						);
+						).catch((err: unknown) => failDevAnswer(res, next, err));
 					};
 					const runSsr = () => {
 						// Build a Web Request from the Node IncomingMessage so loaders
@@ -761,7 +761,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 								const info = getRedirectInfo(err);
 								if (info) {
 									res.statusCode = info.status;
-									res.setHeader("Location", info.url);
+									res.setHeader("Location", safeRedirectLocation(info.url));
 									sendCookies();
 									res.end();
 
@@ -780,7 +780,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 								res.setHeader("Content-Length", Buffer.byteLength(html));
 								res.end(html);
 							},
-						);
+						).catch((err: unknown) => failDevAnswer(res, next, err));
 					};
 
 					// PZ-11 companion — `/api/*` skip, same W24 rationale as the
@@ -803,7 +803,7 @@ export function zeroPlugin(userInput: ZeroUserConfig = {}): Plugin[] {
 								else next();
 							},
 							() => next(),
-						);
+						).catch((err: unknown) => failDevAnswer(res, next, err));
 
 						return;
 					}
@@ -1559,14 +1559,16 @@ async function loadEntryPipelineOptions(
 
 /**
  * Node `IncomingMessage` → Web `Request` (body streamed, not buffered).
- * `null` for a request whose Host cannot form a URL (answered 400).
+ * For a request no web `Request` can carry, the status to answer, as the
+ * standalone runners do: 501 for its method, 400 when its Host forms no URL.
  */
-function toWebRequest(req: IncomingMessage): Request | null {
+function toWebRequest(req: IncomingMessage): Request | 400 | 501 {
+	if (isUnsupportedMethod(req.method)) return 501;
 	// Origin from Host, the request-target only as a PATH: resolving the
 	// target against a base let `//other.host/x` choose the URL's origin,
 	// which the server-action CSRF check compares against.
 	const url = requestUrlFromTarget(req.url, `http://${req.headers.host ?? "localhost"}`);
-	if (url === null) return null;
+	if (url === null) return 400;
 	const method = (req.method ?? "GET").toUpperCase();
 	const headers = new Headers();
 	for (const [key, value] of Object.entries(req.headers)) {
@@ -1585,6 +1587,17 @@ function toWebRequest(req: IncomingMessage): Request | null {
 	return new Request(url.href, init);
 }
 
+/**
+ * A dev request that failed while it was being ANSWERED (a header Node
+ * refuses, a throw in an answer handler): Vite's error handler answers it, or,
+ * when the head is already out, the response is aborted. The last `.catch` of
+ * every promise chain a dev middleware starts.
+ */
+function failDevAnswer(res: ServerResponse, next: (err?: unknown) => void, err: unknown): void {
+	if (res.headersSent) res.destroy();
+	else next(err);
+}
+
 /** Write a Web `Response` to the Node response, streaming the body. */
 function sendWebResponse(res: ServerResponse, response: Response): void {
 	res.statusCode = response.status;
@@ -1594,8 +1607,16 @@ function sendWebResponse(res: ServerResponse, response: Response): void {
 	});
 	if (cookies.length > 0) res.setHeader("set-cookie", cookies);
 	if (response.body) {
-		// `pipe` ends `res` on completion and cancels upstream on disconnect.
-		Readable.fromWeb(response.body as unknown as import("node:stream/web").ReadableStream).pipe(res);
+		// `pipeStreams` ends `res` on completion, cancels the body when the client
+		// leaves, and aborts `res` when the body fails (`pipe` leaves that last
+		// case to the caller).
+		const body = Readable.fromWeb(response.body as unknown as import("node:stream/web").ReadableStream);
+		pipeStreams(body, res, (err) => {
+			if (err && err.code !== "ERR_STREAM_PREMATURE_CLOSE") {
+				// oxlint-disable-next-line no-console
+				console.error("[Pyreon] Response stream failed:", err);
+			}
+		});
 	} else {
 		res.end();
 	}
@@ -1656,9 +1677,9 @@ async function dispatchDevPipeline(
 	});
 
 	const webReq = toWebRequest(req);
-	if (webReq === null) {
-		res.statusCode = 400;
-		res.end("Bad Request");
+	if (typeof webReq === "number") {
+		res.statusCode = webReq;
+		res.end(STATUS_CODES[webReq]);
 		return true;
 	}
 	const url = new URL(webReq.url);

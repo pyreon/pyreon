@@ -199,7 +199,7 @@ export function createFormActionMiddleware(opts: FormActionMiddlewareOptions): M
     if (!opts.render) {
       // No page renderer wired (a custom embedding): the action ran, so fall
       // back to POST/Redirect/GET to the page itself. The result is lost.
-      return new Response(null, { status: 303, headers: { Location: getUrl.pathname + getUrl.search } })
+      return new Response(null, { status: 303, headers: { Location: safeRedirectLocation(getUrl.pathname + getUrl.search) } })
     }
 
     const headers = new Headers(ctx.req.headers)

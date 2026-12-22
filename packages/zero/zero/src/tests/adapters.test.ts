@@ -1298,8 +1298,8 @@ describe('warnMissingEnv (M2.4)', () => {
 //      did — it threw on missing modules and 500'd every SSR route).
 //   2. Static file — GET /index.html serves the mock client HTML with the
 //      cache-control header the harness sets.
-//   3. Path traversal — GET /../etc/passwd returns 403 (the security gate
-//      still fires after the resolveSync swap).
+//   3. A path that names no file in the client folder is the app's to answer
+//      (every spelling: `static-path.test.ts`).
 //   4. Server shuts down cleanly on SIGTERM (no hung subprocess).
 //
 // Skipped automatically when `Bun` isn't the host runtime (vitest can run

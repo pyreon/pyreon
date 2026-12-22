@@ -652,7 +652,7 @@ function clientRedirectTail(to: StreamRedirect, nonce: string): string {
  * replaces the page with `to` (no history entry, as a 3xx), and a meta refresh
  * for a browser without scripts. `to` has passed `safeRedirectLocation`.
  */
-function clientRedirectMarkup(to: string, nonce: string): string {
+export function clientRedirectMarkup(to: string, nonce: string): string {
   const attr = to.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   const literal = JSON.stringify(to).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')
   const nonceAttr = nonce ? ` nonce="${nonce}"` : ''

@@ -14,10 +14,7 @@
  * browser's `Origin` header against that origin (the CSRF baseline), so a
  * client-chosen origin turned the check into "Origin equals itself".
  *
- * Dotfile paths: the static servers never serve a path with a segment that
- * starts with `.` (`/.vite/manifest.json`, `/.env`, `/.git/…`), except the
- * standard `/.well-known/` directory. Such a request falls through to the
- * SSR handler (which answers 404 for an unknown route).
+ * How a request PATH becomes a client file is `adapters/static-path.ts`.
  */
 
 /**
@@ -54,23 +51,12 @@ export function requestUrlFromTarget(target: string | undefined, origin: string)
 }
 
 /**
- * Whether a URL pathname names a hidden file or directory (a segment that
- * starts with `.`, checked on both the raw and the percent-decoded path),
- * other than the top-level `/.well-known/`. Static servers skip such paths.
+ * Whether `method` is one a web `Request` cannot represent (`CONNECT`,
+ * `TRACE`, `TRACK`: the constructor throws). A server that turns requests into
+ * `Request`s answers them 501 Not Implemented itself.
  */
-export function isHiddenStaticPath(pathname: string): boolean {
-  let decoded = pathname
-  try {
-    decoded = decodeURIComponent(pathname)
-  } catch {
-    // Malformed escapes: judge the raw path.
-  }
-  const segments = decoded.split(/[\\/]/)
-  for (let i = 0; i < segments.length; i++) {
-    const s = segments[i]!
-    if (s.charCodeAt(0) === 46 && !(i === 1 && s === '.well-known')) return true
-  }
-  return false
+export function isUnsupportedMethod(method: string | undefined): boolean {
+  return /^(?:CONNECT|TRACE|TRACK)$/i.test(method ?? '')
 }
 
 /**
@@ -108,9 +94,9 @@ export function fixedOriginFromEnv(value: string | undefined): string | null {
 }
 
 /**
- * Plain-JavaScript copies of {@link requestUrlFromTarget} and
- * {@link isHiddenStaticPath} for the emitted runners (they are generated
- * source, not bundled). Kept equivalent by a differential test that
+ * Plain-JavaScript copies of {@link requestUrlFromTarget},
+ * {@link isUnsupportedMethod} and {@link fixedOriginFromEnv} for the emitted
+ * runners (they are generated source, not bundled). Kept equivalent by a differential test that
  * evaluates this string against the TypeScript functions.
  */
 export const REQUEST_RUNTIME = `function __pyreonRequestUrl(target, origin) {
@@ -136,17 +122,8 @@ export const REQUEST_RUNTIME = `function __pyreonRequestUrl(target, origin) {
   }
 }
 
-function __pyreonIsHiddenPath(pathname) {
-  let decoded = pathname
-  try {
-    decoded = decodeURIComponent(pathname)
-  } catch {}
-  const segments = decoded.split(/[\\\\/]/)
-  for (let i = 0; i < segments.length; i++) {
-    const s = segments[i]
-    if (s.charCodeAt(0) === 46 && !(i === 1 && s === ".well-known")) return true
-  }
-  return false
+function __pyreonUnsupportedMethod(method) {
+  return /^(?:CONNECT|TRACE|TRACK)$/i.test(method ?? "")
 }
 
 function __pyreonFixedOrigin(value) {

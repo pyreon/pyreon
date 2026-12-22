@@ -2,7 +2,7 @@ import type { Adapter, AdapterBuildOptions, AdapterRevalidateResult } from '../t
 import { assetUrlPrefix } from './cache-headers'
 import { VERCEL_ADAPTER_OUTPUT } from './contract'
 import { patternToRegex } from './deploy-targets'
-import { EDGE_HANDLER_BODY, EDGE_INIT_FILE, platformCompressionLine, renderEdgeInit } from './edge-wrapper'
+import { EDGE_HANDLER_BODY, EDGE_INIT_FILE, platformCompressionLine, renderEdgeInit, SENDABLE_RESPONSE_RUNTIME } from './edge-wrapper'
 import { materialize, stageClientThenServer } from './stage'
 import { escapeRegExp, listStaticFiles } from './static-files'
 import { validateBuildInputs } from './validate'
@@ -134,6 +134,7 @@ export function vercelAdapter(adapterOptions: VercelAdapterOptions = {}): Adapte
           `import "./${EDGE_INIT_FILE}"
 import handler from "./entry-server.js"
 
+${SENDABLE_RESPONSE_RUNTIME}
 export default async function vercelEdgeHandler(request) {
 ${EDGE_HANDLER_BODY}
 }

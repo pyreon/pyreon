@@ -1,9 +1,11 @@
 import type { Adapter, AdapterBuildOptions, AdapterRevalidateResult } from '../types'
 import { BUN_ADAPTER_OUTPUT, ADAPTER_RESERVED_OUTPUTS } from './contract'
 import { SCHEDULER_RUNTIME, serializeJobs } from './cron'
+import { cacheControlRuntime } from './mime'
 import { REQUEST_RUNTIME } from './request-runtime'
 import { bunStaticResponseRuntime, precompressStaticFiles } from './precompress'
 import { stageClientThenServer } from './stage'
+import { STATIC_PATH_RUNTIME, staticBasePrefix } from './static-path'
 import { validateBuildInputs } from './validate'
 
 /**
@@ -73,14 +75,14 @@ export function bunAdapter(adapterOptions: BunAdapterOptions = {}): Adapter {
       // immutable cache. Static lookups use the BASE-STRIPPED path (Vite emits
       // `<base>assets/…`; the client dir holds `assets/…`), same as node.
       const assetPrefix = `/${options.assetsDir ?? 'assets'}/`
-      let basePrefix = options.config.base && options.config.base !== '/' ? options.config.base : ''
-      if (basePrefix && !basePrefix.startsWith('/')) basePrefix = `/${basePrefix}`
-      while (basePrefix.endsWith('/')) basePrefix = basePrefix.slice(0, -1)
+      const basePrefix = staticBasePrefix(options.config.base)
       const serverEntry = `
-import { normalize } from "node:path"
+import { realpath } from "node:fs/promises"
+import { join, sep } from "node:path"
+import { fileURLToPath } from "node:url"
 
+const __dirname = fileURLToPath(new URL(".", import.meta.url))
 const handler = (await import("./${BUN_ADAPTER_OUTPUT.serverDir}/entry-server.js")).default
-const clientDir = new URL("./${BUN_ADAPTER_OUTPUT.clientDir}/", import.meta.url).pathname
 
 // Phase 2 — hybrid static-first. Prerendered \`renderMode = 'ssg'\` routes are
 // listed in \`_pyreon-ssg-paths.json\`; serve their index.html straight from
@@ -88,7 +90,7 @@ const clientDir = new URL("./${BUN_ADAPTER_OUTPUT.clientDir}/", import.meta.url)
 // at boot (immutable per deploy).
 let prerenderedPaths = new Set()
 try {
-  const manifestFile = Bun.file(new URL("./_pyreon-ssg-paths.json", import.meta.url).pathname)
+  const manifestFile = Bun.file(join(__dirname, "_pyreon-ssg-paths.json"))
   if (await manifestFile.exists()) {
     const parsed = await manifestFile.json()
     if (parsed && Array.isArray(parsed.paths)) prerenderedPaths = new Set(parsed.paths)
@@ -100,10 +102,45 @@ try {
 // empty \`PORT\` falls back too; \`PORT=0\` binds an ephemeral port.
 const PORT = process.env.PORT ? Number(process.env.PORT) : ${port}
 
-// \`__pyreonIsHiddenPath\`: hidden files (\`/.vite/manifest.json\`, \`/.env\`)
-// are never served as static files; only \`/.well-known/\` is public.
 ${REQUEST_RUNTIME}
+${STATIC_PATH_RUNTIME}
+const clientFiles = await __pyreonClientFiles(join(__dirname, "${BUN_ADAPTER_OUTPUT.clientDir}"), realpath)
 ${bunStaticResponseRuntime(adapterOptions.precompress === true)}
+${cacheControlRuntime(assetPrefix)}
+// \`base\` (e.g. "/app"), removed before any static lookup; a path outside it
+// is never a static file. Routing gets the full URL (the handler strips base).
+const BASE = ${JSON.stringify(basePrefix)}
+
+// The static answer for a request path, or \`null\` when the SSR handler owns
+// it. Serves any existing public file, with or without an extension. The root
+// "/" deliberately has NO index.html mapping and names a folder, so it falls
+// through to the SSR handler — that's the fix for "/" shipping the unfilled
+// <!--pyreon-app--> shell. So does every path that names no file. (An explicit
+// "/index.html" request serves the template shell — a harmless non-canonical
+// edge the client still hydrates.)
+async function serveStatic(pathname, acceptEncoding) {
+  const path = __pyreonStaticPath(pathname, BASE)
+  if (path === null) return null
+  // \`exists()\` is false for a directory. A lookup that fails found no file.
+  const find = async (name) => {
+    const file = await clientFiles.file(name)
+    return file !== null && (await Bun.file(file).exists().catch(() => false)) ? file : null
+  }
+  // Hybrid static-first: prerendered route → serve its index.html.
+  if (prerenderedPaths.has(path)) {
+    const page = await find(path + "/index.html")
+    if (page !== null) {
+      return staticResponse(page, acceptEncoding, {
+        "content-type": "text/html",
+        "cache-control": __pyreonCacheControl("/index.html"),
+      })
+    }
+  }
+  const file = await find(path)
+  if (file === null) return null
+  return staticResponse(file, acceptEncoding, { "cache-control": __pyreonCacheControl(path) })
+}
+
 // \`ORIGIN\` (e.g. "https://example.com") fixes the request URL's origin:
 // without it Bun builds the URL from the client's \`Host\` header, and SSR
 // code that resolves against the request origin (a relative fetch,
@@ -115,122 +152,48 @@ const httpServer = Bun.serve({
   // its dev error page returns the error message and absolute server paths
   // to the client. A production runner is never a development server.
   development: false,
-  async fetch(req, server) {
-    // A \`Host\` header Bun cannot build a URL from (\`a/b\`, \`x?y\`) leaves
-    // \`req.url\` relative: answer 400 instead of throwing a 500.
-    let url
-    try {
-      url = new URL(req.url)
-    } catch {
-      return new Response("Bad Request", { status: 400 })
-    }
-    // Read before any rebuild: \`requestIP\` only knows the original Request.
-    const remoteAddress = server.requestIP(req)?.address
-    if (FIXED_ORIGIN !== null) {
-      const fixed = __pyreonRequestUrl(url.pathname + url.search, FIXED_ORIGIN)
-      if (fixed === null) return new Response("Bad Request", { status: 400 })
-      if (fixed.href !== url.href) {
-        req = new Request(fixed.href, req)
-        url = fixed
-      }
-    }
-
-    // Try static files first (GET only).
-    //
-    // Path safety: decode percent-encoding, normalize \`..\` segments,
-    // then assert the resulting path doesn't escape the clientDir
-    // prefix. The previous implementation used \`Bun.resolveSync\`,
-    // which is MODULE resolution — it throws on any non-existent
-    // path, so it crashed every SSR route (URLs without a matching
-    // static file) with a 500 before the SSR handler ran.
-    // \`node:path.normalize\` is pure-string path arithmetic and
-    // doesn't touch the filesystem — safe for arbitrary input.
-    // \`base\` removed before any static lookup; a path outside it is never
-    // a static file. Routing gets the full URL (the handler strips base).
-    const BASE = ${JSON.stringify(basePrefix)}
-    const staticPathname = !BASE
-      ? url.pathname
-      : url.pathname === BASE
-        ? "/"
-        : url.pathname.startsWith(BASE + "/")
-          ? url.pathname.slice(BASE.length)
-          : null
-    if (req.method === "GET" && staticPathname !== null && !__pyreonIsHiddenPath(staticPathname)) {
-      let decoded
-      try {
-        decoded = decodeURIComponent(staticPathname)
-      } catch {
-        // Malformed %-encoding → reject (don't fall through to SSR
-        // with a corrupt URL).
-        return new Response("Bad Request", { status: 400 })
-      }
-      // Reject null bytes outright — no legitimate use in a URL,
-      // and they can confuse downstream filesystem code.
-      if (decoded.includes("\\0")) {
-        return new Response("Forbidden", { status: 403 })
-      }
-      // Serve existing static files (incl. prerendered / public *.html). Only
-      // "/" falls through to the SSR handler (no index.html mapping) — the fix
-      // for "/" shipping the unfilled <!--pyreon-app--> shell; a missing file
-      // also falls through. (Explicit "/index.html" serves the template shell,
-      // a harmless non-canonical edge the client hydrates.)
-      // Hybrid static-first: prerendered route → serve its index.html.
-      if (prerenderedPaths.has(decoded)) {
-        const pagePath = normalize(
-          clientDir + (decoded === "/" ? "index.html" : decoded + "/index.html"),
-        )
-        if (pagePath.startsWith(clientDir)) {
-          if (await Bun.file(pagePath).exists()) {
-            return staticResponse(pagePath, req.headers.get("accept-encoding"), {
-              "content-type": "text/html",
-              "cache-control": "public, max-age=0, must-revalidate",
-            })
-          }
-        }
-      }
-      if (decoded !== "/") {
-        // Prepend clientDir then normalize. If the normalized result
-        // no longer starts with clientDir, a \`..\` segment escaped —
-        // reject. Using string-startsWith with clientDir (which ends
-        // in "/") prevents the "/clientdir-evil/" sibling-prefix
-        // bypass.
-        const candidate = normalize(clientDir + decoded)
-        if (!candidate.startsWith(clientDir)) {
-          return new Response("Forbidden", { status: 403 })
-        }
-        const file = Bun.file(candidate)
-        if (await file.exists()) {
-          // Immutable cache ONLY for content-hashed assets under /assets/
-          // (Vite's hashed output dir — the same scope vercel/netlify use).
-          // Keying on the EXTENSION would 1-year-immutable-cache a non-hashed
-          // root file like public/sw.js or public/config.js — a deploy-poisoning
-          // bug (a stale service worker becomes unevictable). HTML must always
-          // revalidate (prerendered pages change on every content edit), and so
-          // must a service worker + web manifest: the SW script is the update
-          // channel — an hour of HTTP caching delays every PWA update.
-          return staticResponse(candidate, req.headers.get("accept-encoding"), {
-            "cache-control": decoded.startsWith(${JSON.stringify(assetPrefix)})
-              ? "public, max-age=31536000, immutable"
-              : decoded.endsWith(".html") || /(^|\\/)sw\\.js$|\\.webmanifest$/.test(decoded)
-                ? "public, max-age=0, must-revalidate"
-                : "public, max-age=3600",
-          })
-        }
-      }
-    }
-
-    // Fall through to SSR handler. The client's socket address rides on the
-    // Request (read with remoteAddress(req) from @pyreon/server) for rate
-    // limiting and logging — never a header, which a client could forge.
-    req[Symbol.for("pyreon.remoteAddress")] = remoteAddress
-    try {
-      return await handler(req)
-    } catch (err) {
-      console.error("[Pyreon] Request failed:", req.method, url.pathname, err)
-      return new Response("Internal Server Error", { status: 500 })
-    }
-  },
+  // One failing request answers 500 and is logged, whatever failed.
+  fetch: (req, server) => respond(req, server).catch((err) => {
+    console.error("[Pyreon] Request failed:", req.method, JSON.stringify(req.url), err)
+    return new Response("Internal Server Error", { status: 500 })
+  }),
 })
+
+async function respond(req, server) {
+  if (__pyreonUnsupportedMethod(req.method)) {
+    return new Response("Not Implemented", { status: 501 })
+  }
+  // A \`Host\` header Bun cannot build a URL from (\`a/b\`, \`x?y\`) leaves
+  // \`req.url\` relative: answer 400 instead of throwing a 500.
+  let url
+  try {
+    url = new URL(req.url)
+  } catch {
+    return new Response("Bad Request", { status: 400 })
+  }
+  // Read before any rebuild: \`requestIP\` only knows the original Request.
+  const remoteAddress = server.requestIP(req)?.address
+  if (FIXED_ORIGIN !== null) {
+    const fixed = __pyreonRequestUrl(url.pathname + url.search, FIXED_ORIGIN)
+    if (fixed === null) return new Response("Bad Request", { status: 400 })
+    if (fixed.href !== url.href) {
+      req = new Request(fixed.href, req)
+      url = fixed
+    }
+  }
+
+  // Try static files first. Bun sends no body for HEAD.
+  if (req.method === "GET" || req.method === "HEAD") {
+    const hit = await serveStatic(url.pathname, req.headers.get("accept-encoding"))
+    if (hit !== null) return hit
+  }
+
+  // Fall through to SSR handler. The client's socket address rides on the
+  // Request (read with remoteAddress(req) from @pyreon/server) for rate
+  // limiting and logging — never a header, which a client could forge.
+  req[Symbol.for("pyreon.remoteAddress")] = remoteAddress
+  return await handler(req)
+}
 
 // The port actually bound (\`PORT=0\` asks the OS for one), not the requested one.
 console.log(\`\\n  ⚡ Zero production server running on http://localhost:\${httpServer.port}\\n\`)
