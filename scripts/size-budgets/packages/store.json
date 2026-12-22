@@ -1,6 +1,6 @@
 {
   "package": "@pyreon/store",
-  "bundle": 3855,
+  "bundle": 4248,
   "imports": {
     "defineStore": 3002
   }
