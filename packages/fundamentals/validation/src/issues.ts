@@ -1,15 +1,16 @@
-import type { StandardSchemaV1 } from '@standard-schema/spec'
+import type { StandardSchemaV1 } from './standard-schema'
 import type { FieldIssue, FieldIssueParams } from './types'
 import { flattenIssuePath } from './utils'
 
 /**
  * The protocol key of a field-issue CARRIER: a method that returns the raw
- * issue list. Only a value that implements it carries field issues —
- * `@pyreon/validate`'s thrown `ValidationError`, zero's `ActionFailure` (a
- * `fail(422, { issues })`, on the server and as the browser's direct-call
- * result), and `@pyreon/http`'s `ClientError` for a 400 / 422 whose body is
- * `{ issues: [...] }`. A plain object with an `issues` property is data, never
- * a carrier, so a list a server returns is not mistaken for a form's errors.
+ * issue list. Only a value that implements it carries field issues — zero's
+ * `ActionFailure` (a `fail(422, { issues })`, on the server and as the
+ * browser's direct-call result) and `@pyreon/http`'s `ClientError` for a
+ * 400 / 422 whose body is `{ issues: [...] }`. A plain object with an `issues`
+ * property is data, never a carrier, so a list a server returns is not
+ * mistaken for a form's errors. A thrown `@pyreon/validate` `ValidationError`
+ * or a zod error is not a carrier either: convert with `toFieldIssues`.
  *
  * A `Symbol.for` key, so a package implements it WITHOUT importing this one
  * (no runtime dependency, no bytes for apps that do not route issues):

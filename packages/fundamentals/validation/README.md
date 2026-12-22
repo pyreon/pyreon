@@ -216,7 +216,7 @@ These types are **owned by `@pyreon/validation`** (the gate has zero Pyreon deps
 | `TypedSchemaAdapter<TValues>` | `{ _infer, validator, parse? }` — what `zodSchema`/`valibotSchema`/`arktypeSchema` return |
 | `FieldIssue`                  | `{ path; message; code?; key?; params? }` — THE issue shape of the stack (read-only, plain JSON) |
 | `ParseResult<T>`              | `{ ok: true; value: T } \| { ok: false; issues: FieldIssue[] }` (aliased `SchemaParseResult`) |
-| `StandardSchemaV1<In, Out>`   | The Standard Schema contract, re-exported from the types-only `@standard-schema/spec`; issue/result shapes are `StandardSchemaV1.Issue` / `StandardSchemaV1.Result<Out>` |
+| `StandardSchemaV1<In, Out>`   | The Standard Schema v1 contract, defined here (types only, structurally identical to the spec; `StandardTypedV1` is exported too); issue/result shapes are `StandardSchemaV1.Issue` / `StandardSchemaV1.Result<Out>` |
 | `InferSchema<S>`              | Infer field types from an adapter (`_infer`) or a raw schema (`~standard.types.output`)   |
 | `SchemaAdapter<TSchema>`      | Generic schema-adapter factory type                                                       |
 | `FieldAdapter<TSchema>`       | Generic field-adapter factory type                                                        |
