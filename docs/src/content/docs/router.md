@@ -705,7 +705,9 @@ router.invalidateLoader('user-42')
 router.invalidateLoader((key) => key.startsWith('user-'))
 ```
 
-`invalidateLoader` only takes effect on the **next navigation**. To refresh the **current** route's data in place — the mutation-then-refresh flow — use `revalidate()`:
+Loads in progress are invalidated too. A result whose loader started before the call is not cached, and a navigation that was waiting for it loads again, so data fetched for the previous user never appears after a sign-out. A `staleWhileRevalidate` route whose data was invalidated waits for a fresh load on its next visit instead of showing the old copy first. Call it after the change (in the action or the sign-out), not inside a loader for that loader's own key: a navigation whose loaders are invalidated on every run fails after five.
+
+The page on screen keeps the data it shows: `invalidateLoader` takes effect on the **next navigation**. To refresh the **current** route's data in place — the mutation-then-refresh flow — use `revalidate()`:
 
 ```ts
 // After a mutation, re-run the current route's loaders and re-render

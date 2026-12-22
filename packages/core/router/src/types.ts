@@ -877,6 +877,8 @@ export interface Router<TNames extends string = string> {
   preloadComponents(path: string): Promise<boolean>
   /**
    * Invalidate cached loader data. Forces loaders to re-run on next navigation.
+   * Loads in progress count too: a result that started before the call is not
+   * cached, and a navigation waiting for it loads again.
    * - No args: invalidate ALL cached loader data
    * - String: invalidate by cache key (as returned by `loaderKey`)
    * - Function: invalidate entries where the predicate returns true
@@ -1086,7 +1088,17 @@ export interface RouterInstance extends Router {
    * next, so back-to-back nav to the same path could resolve nav-2 against
    * nav-1's aborted fetch).
    */
-  _loaderInflight: Map<string, { promise: Promise<unknown>; signal: AbortSignal }>
+  _loaderInflight: Map<
+    string,
+    {
+      promise: Promise<unknown>
+      signal: AbortSignal
+      /** What `invalidateLoader` dropped while it ran: non-empty → not shared with a later caller. */
+      dropped?: readonly unknown[]
+    }
+  >
+  /** How many times `invalidateLoader` was called: a prefetch stores nothing when it changed while it ran. */
+  _loaderInvalidations: number
   /**
    * Dev-only HMR coordinator. Given a hot-updated module's id and the FRESH
    * module namespace Vite handed `import.meta.hot.accept`, swaps the new

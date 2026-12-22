@@ -43,6 +43,17 @@ describe('diagnoseError — guards and the data endpoint', () => {
   })
 })
 
+describe('diagnoseError — loaders invalidated on every run', () => {
+  it('explains a loader that invalidates its own key', () => {
+    const d = diagnoseError(
+      '[Pyreon Router] The loaders of "/me" were invalidated during each of 5 runs, so there is no current data to show.',
+    )
+    expect(d?.cause).toContain('The loaders of /me')
+    expect(d?.fix).toContain('not inside the loader')
+    expect(diagnoseError('[Pyreon Router] The loaders were invalidated during each run')?.cause).toContain("The route's loaders")
+  })
+})
+
 describe('diagnoseError — a late `from`', () => {
   it('explains a `from` passed after the initial navigation started', () => {
     const d = diagnoseError(
