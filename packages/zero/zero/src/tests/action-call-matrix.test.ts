@@ -707,6 +707,20 @@ describe('a direct call under base', () => {
     expect(vi.mocked(fetch).mock.calls[0]![1]?.headers).toMatchObject({ 'X-Zero-Action-Page': '/app/dashboard' })
   })
 
+  it('does not say it to another origin, whose CORS list would have to name the header', async () => {
+    _defineActionWithId('action_based', () => ({ ok: true }))
+    const base = document.createElement('base')
+    base.href = 'https://api.example.com/'
+    document.head.append(base)
+    try {
+      expect(new URL('/x', document.baseURI).origin).toBe('https://api.example.com')
+      await settle(_actionStub('action_based')({}))
+    } finally {
+      base.remove()
+    }
+    expect(Object.keys(vi.mocked(fetch).mock.calls[0]![1]?.headers ?? {})).toEqual(['Content-Type', 'Accept', 'X-Zero-Action'])
+  })
+
   it('a sign-in redirect loads <base>/login with next= naming the page', async () => {
     _defineActionWithId('action_based_gated', () => ({ ok: true }))
     gate = (ctx) =>

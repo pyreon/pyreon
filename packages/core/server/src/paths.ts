@@ -4,6 +4,5 @@
  * config validation, the fragment endpoint) imports it without loading the
  * client runtime, and client code without loading `node:*`.
  */
-export { _canonicalBase } from './canonical-pathname'
 export { isIslandName } from './island-name'
 export { isRoutePath } from './route-path'

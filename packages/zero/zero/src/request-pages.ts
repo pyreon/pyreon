@@ -8,7 +8,7 @@
 import type { RouteRecord } from '@pyreon/router'
 import { resolveRoute } from '@pyreon/router'
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
-import { _canonicalUrl, _joinPattern, _pagePattern } from '@pyreon/server/internal'
+import { _canonicalUrl, _pagePattern, _underBase } from '@pyreon/server/internal'
 import { callerPage, refererPage } from './action-gate'
 import { _actionDeclaringRoute } from './actions-core'
 import { ROUTE_GATE_TAG } from './route-gate'
@@ -87,21 +87,23 @@ export interface ActionPages {
 }
 
 /**
- * The page that declares action `id`, as a URL: the page the caller is on
- * ({@link callerPage}, else the `Referer`) when it is that page, so its real
- * params show; else the page's pattern as a path ({@link pathOfPattern}).
- * `null` for an action no page declares.
+ * The page that declares action `id`, as a URL. The visitor is on the page a
+ * form was posted to (`posted`), else on the one the caller names
+ * ({@link callerPage}), else on the `Referer`: when one of them is the
+ * declaring page, it is that URL, so its real params show; else the page's
+ * pattern as a path, with the params the visitor's page has for it
+ * ({@link pathOfPattern}). `null` for an action no page declares.
  *
  * What the caller says is never trusted to choose a page: the gates always see
  * the page that declares the action, and that page's own middleware runs
  * whatever its URL (`createRouteMiddlewareDispatcher`).
  */
-export function actionPage(ctx: MiddlewareContext, id: string, app: ActionPages): URL | null {
+export function actionPage(ctx: MiddlewareContext, id: string, app: ActionPages, posted: URL | null = null): URL | null {
   const declaring = _actionDeclaringRoute(id)
   if (declaring === null) return null
   const { routes, config, base } = app
   const own = (page: URL): string => page.pathname.slice(base.length) || '/'
-  const from = [callerPage(ctx, base), refererPage(ctx, base)].filter((page) => page !== null)
+  const from = [posted && _underBase(posted, base), callerPage(ctx, base), refererPage(ctx, base)].filter((page) => page !== null)
   const page = from.find((candidate) => isPageOf(own(candidate), declaring, routes, config))
   if (page !== undefined) return page
   const params = from[0] === undefined ? {} : resolveRoute(own(from[0]), routes).params
@@ -114,7 +116,7 @@ export function otherActionPage(ctx: MiddlewareContext, pathname: string, id: st
   const declaring = _actionDeclaringRoute(id)
   if (declaring === null || isPageOf(pathname, declaring, app.routes, app.config)) return []
 
-  return [actionPage(ctx, id, app) as URL]
+  return [actionPage(ctx, id, app, ctx.url) as URL]
 }
 
 const GATE_TAG = Symbol.for(ROUTE_GATE_TAG)
@@ -126,31 +128,11 @@ export function gateIdOf(record: RouteRecord): string | undefined {
   return typeof id === 'string' ? id : undefined
 }
 
-/**
- * For every page pattern (`/it/users/:id`), the ids of the route files that
- * serve it: the page's and its layouts'. Read off the records themselves, so
- * a page has its own files here even where the router serves another page at a
- * path that looks like its pattern.
- */
-export function gateIdsByPattern(
-  routes: readonly RouteRecord[],
-  above: { pattern: string; ids: readonly string[] } = { pattern: '/', ids: [] },
-  found = new Map<string, Set<string>>(),
-): Map<string, Set<string>> {
-  for (const record of routes) {
-    const pattern = _joinPattern(above.pattern, record.path)
+/** Every route file id on `routes`: the pages' and the layouts'. */
+export function gateIdsOn(routes: readonly RouteRecord[]): string[] {
+  return routes.flatMap((record) => {
     const id = gateIdOf(record)
-    const ids = id === undefined ? above.ids : [...above.ids, id]
-    found.set(pattern, new Set([...(found.get(pattern) ?? []), ...ids]))
-    if (record.children) gateIdsByPattern(record.children, { pattern, ids }, found)
-  }
 
-  return found
-}
-
-/** The ids of the files that serve the page `pattern`: as written, else under the default locale's prefix. */
-export function gateIdsOfPage(pattern: string, byPattern: ReadonlyMap<string, Set<string>>, config: ZeroConfig): ReadonlySet<string> {
-  const locale = config.i18n?.defaultLocale
-
-  return byPattern.get(pattern) ?? byPattern.get(joinLocale(locale ?? '', pattern)) ?? new Set()
+    return [...(id === undefined ? [] : [id]), ...gateIdsOn(record.children ?? [])]
+  })
 }

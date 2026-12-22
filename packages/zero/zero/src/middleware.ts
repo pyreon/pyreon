@@ -67,5 +67,6 @@ export function getContext(ctx: MiddlewareContext): Record<string, unknown> {
     zctx = {}
     _zeroCtx.set(ctx.req, zctx)
   }
+
   return zctx
 }

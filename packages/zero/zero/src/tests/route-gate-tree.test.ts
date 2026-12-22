@@ -33,7 +33,7 @@ const PLAIN = 'export default 1\n'
 
 const FILES: Record<string, string> = {
   '_layout.tsx': LAYOUT,
-  'index.tsx': PLAIN,
+  'index.tsx': ACTION,
   'about.tsx': GUARDED,
   // The first segment is also a locale.
   'it/admin.tsx': GUARDED,
@@ -55,10 +55,25 @@ const FILES: Record<string, string> = {
   // The router takes the pattern of the second one, as a path, to the first.
   'files/[id].tsx': PLAIN,
   'files/[...path].tsx': GUARDED,
+  // Public pages beside a guarded layout at the same URL.
+  'account.tsx': ACTION,
+  'account/_layout.tsx': LAYOUT,
+  'account/settings.tsx': PLAIN,
+  '(staff)/_layout.tsx': LAYOUT,
+  '(staff)/audit.tsx': PLAIN,
+  // A layout with no page under it: the router serves its URL with it alone.
+  'empty/_layout.tsx': LAYOUT,
+  'empty/_404.tsx': PLAIN,
 }
 
 /** The action a page module declares, by its id. */
-const DECLARED = { tree_action: 'files/[...path].tsx', area_action: 'admin/users/[id].tsx' }
+const DECLARED = {
+  tree_action: 'files/[...path].tsx',
+  area_action: 'admin/users/[id].tsx',
+  account_action: 'account.tsx',
+  home_action: 'index.tsx',
+  staff_action: '(staff)/audit.tsx',
+}
 
 /** Page URL (no locale) → the files whose middleware guards it. */
 const PAGES: Record<string, string[]> = {
@@ -76,6 +91,10 @@ const PAGES: Record<string, string[]> = {
   '/team/users': ['_layout.tsx', 'team/users.tsx'],
   '/files/one': ['_layout.tsx', 'files/[id].tsx'],
   '/files/one/two': ['_layout.tsx', 'files/[...path].tsx'],
+  '/account': ['_layout.tsx', 'account.tsx'],
+  '/account/settings': ['_layout.tsx', 'account/_layout.tsx', 'account/settings.tsx'],
+  '/audit': ['_layout.tsx', '(staff)/_layout.tsx', '(staff)/audit.tsx'],
+  '/empty': ['_layout.tsx', 'empty/_layout.tsx'],
 }
 
 /** Page URL → the files whose pattern matches it too: their middleware also runs. */
@@ -138,7 +157,7 @@ function evaluate<T>(code: string, name: string, ran: string[]): T {
   ) as T
 }
 
-async function guardsOf(i18n?: I18nRoutingConfig) {
+async function guardsOf(i18n?: I18nRoutingConfig, runs = false) {
   const ran: string[] = []
   const scanned = await scanRouteFilesWithExports(dir, 'ssr')
   const files = i18n ? expandRoutesForLocales(scanned, i18n) : scanned
@@ -148,14 +167,16 @@ async function guardsOf(i18n?: I18nRoutingConfig) {
   const routeMiddleware = evaluate<RouteMiddlewareEntry[]>(code, 'routeMiddleware', ran)
   const config = i18n ? { i18n: { ...i18n, detectLocale: false } } : {}
   // Without the action endpoints a post falls through, and what the gates left can be read.
-  const pipeline = createRequestPipeline({ routes, routeMiddleware, config, actions: false })
+  const pipeline = createRequestPipeline({ routes, routeMiddleware, config, ...(runs ? {} : { actions: false }) })
 
   return async (path: string, method = 'GET') => {
     ran.length = 0
     const req = new Request(`http://localhost${path}`, { method })
     const locals: Record<string, unknown> = {}
     const ctx = { req, url: new URL(req.url), path, locals, islandLocals: {}, headers: new Headers() }
-    expect(await runRequestPipeline(pipeline, ctx as MiddlewareContext), path).toBeUndefined()
+    const answer = await runRequestPipeline(pipeline, ctx as MiddlewareContext)
+    // An action's own answer, or the redirect back to the page a form was posted to.
+    expect(answer?.status, path).toBe(runs ? (path.includes('?') ? 303 : 200) : undefined)
     const action = locals['zero:routeAction'] as { file: string } | undefined
 
     return { files: [...ran].sort(), action: action?.file }
@@ -214,12 +235,15 @@ describe('the middleware of a page is what its directories name', () => {
   })
 
   it.each(Object.entries(DECLARED))('the action %s is guarded as its page, %s', async (id, file) => {
-    const own = ['_layout.tsx', ...(file.startsWith('admin/') ? ['admin/_layout.tsx'] : []), file]
+    const layouts: Record<string, string[]> = { area_action: ['admin/_layout.tsx'], staff_action: ['(staff)/_layout.tsx'] }
+    const own = ['_layout.tsx', ...(layouts[id] ?? []), file].filter((name) => FILES[name]?.includes('middleware'))
     for (const i18n of [undefined, { ...LOCALES, strategy: 'prefix-except-default' as const }, { ...LOCALES, strategy: 'prefix' as const }]) {
-      const guardOf = await guardsOf(i18n)
-      for (const path of [`/_zero/actions/${id}`, `/about?_action=${id}`]) {
-        expect((await guardOf(path, 'POST')).files, path).toEqual(expect.arrayContaining(own))
-      }
+      const guardOf = await guardsOf(i18n, true)
+      const at = `/_zero/actions/${id}`
+      expect((await guardOf(at, 'POST')).files, at).toEqual([...own].sort())
+      // Posted to another page: the guards of that one too, and no others.
+      const elsewhere = `/about?_action=${id}`
+      expect((await guardOf(elsewhere, 'POST')).files, elsewhere).toEqual([...own, 'about.tsx'].sort())
     }
   })
 })

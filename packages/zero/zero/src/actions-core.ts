@@ -247,6 +247,17 @@ function postAction<T>(id: string, data: unknown): Promise<T> {
   return call
 }
 
+/**
+ * The header that says which page a call to `url` is sent from. Not for a call
+ * to another origin (a `<base href>` there): that one's CORS list would have
+ * to name it, and a page of this origin is no page of that app.
+ */
+function callerPageHeader(url: string): Record<string, string> {
+  if (isServer || new URL(url, document.baseURI).origin !== new URL(document.URL).origin) return {}
+
+  return { [ACTION_PAGE_HEADER]: location.pathname }
+}
+
 async function sendAction<T>(id: string, data: unknown, redirecting: () => void): Promise<T> {
   // A File, Blob or FormData anywhere in `data` would reach the handler as
   // `{}`: refuse it before sending, from the serialisation itself.
@@ -263,14 +274,15 @@ async function sendAction<T>(id: string, data: unknown, redirecting: () => void)
     return value
   })
   const router = getActiveRouter() as ActionRouter | null
+  const url = `${actionBase(router)}/_zero/actions/${id}`
   const answer = await readActionAnswer(
-    await fetch(`${actionBase(router)}/_zero/actions/${id}`, {
+    await fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',
         [ENHANCED_ACTION_HEADER]: '1',
-        ...(typeof location === 'undefined' ? {} : { [ACTION_PAGE_HEADER]: location.pathname }),
+        ...callerPageHeader(url),
       },
       body,
     }),

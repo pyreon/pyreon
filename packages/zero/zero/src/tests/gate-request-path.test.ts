@@ -15,11 +15,12 @@ import type { ComponentFn } from '@pyreon/core'
 import { h } from '@pyreon/core'
 import type { RouteRecord } from '@pyreon/router'
 import { resolveRoute, RouterView } from '@pyreon/router'
-import type { Middleware } from '@pyreon/server'
+import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { oncePerRequest, serverIsland, useRequestLocals } from '@pyreon/server'
 import { _resetServerIslands } from '@pyreon/server/internal'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ApiRouteEntry } from '../api-routes'
+import { compressionMiddleware } from '../compression'
 import { requestUrl } from '../data-request'
 import { createServer } from '../entry-server'
 import { _defineActionWithId, _registerActionRoutes, _resetActions } from '../internal'
@@ -443,6 +444,52 @@ describe('what app-wide middleware sees: the URL sent, then each page the reques
     }
   })
 
+  it('an action called from another origin: its page by the route pattern', async () => {
+    const seen: string[] = []
+    const handler = createServer({
+      routes,
+      middleware: [(ctx) => void seen.push(ctx.path)],
+      actions: { corsOrigins: ['https://admin.example.com'] },
+      config: { mode: 'ssr', ssr: { mode: 'string' } },
+    })
+    const headers = { ...json.headers, origin: 'https://admin.example.com', referer: 'https://admin.example.com/docs/a', 'x-zero-action': '1' }
+    const at = '/_zero/actions/path_docs_action'
+    const res = await handler(request(at, { ...json, headers }))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ kind: 'data', status: 200 })
+    expect(seen).toEqual([at, '/docs/:slug*'])
+  })
+
+  it.each(['', '/app'])('a form posted to another page is on that page, whatever its Referer (base "%s")', async (base) => {
+    const tree = ['/', '/:locale', '/:locale/contact', '/:locale/:rest*'].map((path) => page(path, path))
+    _registerActionRoutes({ path_area_action: '/admin/area', path_docs_action: '/docs/:slug*', path_contact_action: '/:locale/contact' })
+    let ran = 0
+    _defineActionWithId('path_contact_action', async () => ({ ran: ++ran }))
+    const seen: string[] = []
+    // A locale gate: an unknown first segment is sent to the default locale.
+    const locale: Middleware = (ctx) => {
+      seen.push(ctx.url.pathname)
+      // Behind a proxy that removes the base it is asked without it, too.
+      const own = base && ctx.url.pathname.startsWith(base) ? ctx.url.pathname.slice(base.length) : ctx.url.pathname
+
+      return own.startsWith('/en/') ? undefined : Response.redirect(`${ORIGIN}${base}/en${own}`, 302)
+    }
+    const handler = createServer({
+      routes: tree,
+      routeMiddleware: [{ pattern: '/:locale/contact', middleware: locale }],
+      config: { mode: 'ssr', ssr: { mode: 'string' }, ...(base ? { base } : {}) },
+    })
+    for (const referer of [undefined, `${ORIGIN}/`, `${ORIGIN}${base}/en/about`]) {
+      const headers = { ...form.headers, ...(referer === undefined ? {} : { referer }) }
+      for (const at of new Set([`${base}/en/about`, '/en/about'])) {
+        seen.length = ran = 0
+        expect((await handler(request(`${at}?_action=path_contact_action`, { ...form, headers }))).status, `${at} from ${referer}`).toBe(200)
+        expect(seen[0], `${at} from ${referer}`).toBe(`${base}/en/contact`)
+        expect(ran).toBe(1)
+      }
+    }
+  })
+
   it('an action no page declares: its own endpoint', async () => {
     const at = '/_zero/actions/path_undeclared_action'
     expect(await observed(request(at, json))).toEqual([`${at} <- ${at}`])
@@ -550,6 +597,26 @@ describe('for more than one URL, only middleware that can depend on it runs agai
     expect(await chain([mark('path', (ctx) => ctx.url), consumes, mark('after')], action())).toEqual(['path', 'token', 'after', 'path', 'after'])
   })
 
+  it('an app that calls the built-in middleware itself reaches its own rule', async () => {
+    const [log, compress] = [loggerMiddleware({ format: () => null }), compressionMiddleware()]
+    const auth: Middleware = () => new Response('sign in', { status: 401 })
+    const chains: Middleware[] = [
+      (ctx) => log(ctx) ?? compress(ctx) ?? auth(ctx),
+      (ctx) => {
+        const answer = log(ctx) || compress(ctx)
+        if (answer) return answer
+
+        return auth(ctx)
+      },
+    ]
+    for (const middleware of chains) {
+      for (const req of [request('/admin/area'), action()]) {
+        expect((await createServer({ routes, middleware: [middleware], config: { mode: 'ssr', ssr: { mode: 'string' } } })(req)).status).toBe(401)
+      }
+    }
+    expect(reached).toEqual([])
+  })
+
   it('oncePerRequest(middleware): a link that works once works once, however its token is written', async () => {
     const used = new Set<string>()
     const redeem: Middleware = (ctx) => {
@@ -648,7 +715,7 @@ describe('ctx.locals belong to the URL the middleware saw', () => {
       (ctx) => void (ctx.locals.before = 'kept'),
       (ctx) => void (ctx.locals.path = ctx.path),
       oncePerRequest(async (ctx) => {
-        await null
+        await Promise.resolve()
         ctx.locals.once = 'kept'
         ctx.locals.path = `once ${String(ctx.locals.path)}`
       }),
@@ -663,6 +730,44 @@ describe('ctx.locals belong to the URL the middleware saw', () => {
       { before: 'kept', once: 'kept', path: 'once /docs/%40me' },
       { before: 'kept', once: 'kept', path: 'once /docs/%40me' },
     ])
+  })
+
+  it('what only the URL sent has set reaches what answers it, and no middleware of a later URL', async () => {
+    const later: unknown[] = []
+    const got: unknown[] = []
+    serverIsland(async () => (() => (got.push({ ...useRequestLocals() }.widget), h('b', null, 'x'))) as ComponentFn, { name: 'PathLocalsIsland' })
+    const handler = createServer({
+      routes,
+      serverIslands: { secret: SECRET },
+      middleware: [
+        (ctx) => {
+          if (ctx.url.pathname.startsWith('/_pyreon/fragment/')) ctx.locals.widget = 'kept'
+          ctx.locals.on = ctx.url.pathname
+        },
+        (ctx) => void later.push([ctx.locals.on, ctx.locals.widget]),
+      ],
+      config: { mode: 'ssr', ssr: { mode: 'string' } },
+    })
+    const sig = await signer.sign('PathLocalsIsland', '/public', '', 0)
+    const at = '/_pyreon/fragment/PathLocalsIsland'
+    expect((await handler(request(`${at}?page=%2Fpublic&sig=${encodeURIComponent(sig)}`))).status).toBe(200)
+    expect(got).toEqual(['kept'])
+    expect(later).toEqual([
+      [at, 'kept'],
+      ['/public', undefined],
+    ])
+  })
+
+  it.each<[string, (ctx: MiddlewareContext) => void]>([
+    ['has a property that cannot be deleted', (ctx) => void Object.defineProperty(ctx.locals, 'user', { enumerable: true, get: () => 'ann' })],
+    ['is frozen', (ctx) => void Object.freeze(ctx.locals)],
+    ['is sealed', (ctx) => void Object.seal(Object.assign(ctx.locals, { on: ctx.path }))],
+    ['is replaced by a frozen one', (ctx) => void (ctx.locals = Object.freeze({ [ctx.path]: true }))],
+  ])('every URL of a request is served when the object %s', async (_, close) => {
+    const { status } = run([(ctx) => void ctx.path, close])
+    expect(await status(request('/docs/%40me'))).toBe(200)
+    expect(await status(request('/login?_action=path_area_action', form))).toBe(200)
+    expect(await status(request('/_zero/actions/path_area_action', json))).toBe(200)
   })
 
   it('the last URL is the page rendered: its locals reach it', async () => {

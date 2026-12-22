@@ -1,17 +1,11 @@
-import type { Middleware, MiddlewareContext, RequestLocals } from './middleware'
+import { changeBetween, changeLocals, type LocalsChange } from './change-locals'
+import type { Middleware, MiddlewareContext } from './middleware'
 
 /** Marks an {@link oncePerRequest} middleware: its reading the URL does not make the ones after it run again. */
 export const ONCE_PER_REQUEST: unique symbol = Symbol.for('pyreon.server.oncePerRequest') as never
 
-/** What `after` has that `before` has not, or has with another value. */
-function changes(before: RequestLocals, after: RequestLocals): RequestLocals {
-  const changed = { ...after }
-  for (const key of Reflect.ownKeys(changed) as string[]) {
-    if (Object.hasOwn(before, key) && before[key] === changed[key]) delete changed[key]
-  }
-
-  return changed
-}
+const isPromiseLike = (value: unknown): value is PromiseLike<unknown> =>
+  typeof (value as PromiseLike<unknown> | null | undefined)?.then === 'function'
 
 /**
  * `middleware`, run once for a request that has more than one URL.
@@ -22,9 +16,10 @@ function changes(before: RequestLocals, after: RequestLocals): RequestLocals {
  * action acts for the page that declares it. Wrap middleware that must not
  * start over: one that uses up a one-time token, counts, or rotates a cookie.
  *
- * It runs for the first of those URLs, and what it put in `ctx.locals` is
- * there for all of them. So do not wrap a rule that admits or refuses by path:
- * that one has to see every URL.
+ * It runs for the first of those URLs, and what it changed in `ctx.locals`
+ * holds for all of them. So do not wrap a rule that admits or refuses by path:
+ * that one has to see every URL. Nor middleware that copies such a decision to
+ * another key of `ctx.locals`.
  *
  * @example
  * // src/routes/verify/[token].tsx: a link that works once
@@ -34,21 +29,26 @@ function changes(before: RequestLocals, after: RequestLocals): RequestLocals {
  * })
  */
 export function oncePerRequest(middleware: Middleware): Middleware {
-  /** What it wrote to `ctx.locals`, which start over for each URL. */
-  const written = new WeakMap<MiddlewareContext, RequestLocals>()
-  const once: Middleware = async (ctx) => {
-    const own = written.get(ctx)
+  /** What it changed in `ctx.locals`, which start over for each URL. */
+  const changed = new WeakMap<MiddlewareContext, LocalsChange>()
+  const once: Middleware = (ctx) => {
+    const own = changed.get(ctx)
     if (own !== undefined) {
-      Object.assign(ctx.locals, own)
+      changeLocals(ctx, own)
 
       return undefined
     }
-    written.set(ctx, {})
-    const before = { ...ctx.locals }
-    const answer = await middleware(ctx)
-    written.set(ctx, changes(before, ctx.locals))
+    changed.set(ctx, new Map())
+    const before = Object.getOwnPropertyDescriptors(ctx.locals)
+    const note = <T>(answer: T): T => {
+      changed.set(ctx, changeBetween(before, Object.getOwnPropertyDescriptors(ctx.locals)))
 
-    return answer
+      return answer
+    }
+    const answer = middleware(ctx)
+
+    // An app may call it itself (`log(ctx) ?? auth(ctx)`): what answers at once still does.
+    return isPromiseLike(answer) ? Promise.resolve(answer).then(note) : note(answer)
   }
 
   // A message about its answer names the app's own function.

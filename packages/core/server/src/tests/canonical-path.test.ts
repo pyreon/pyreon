@@ -218,6 +218,213 @@ describe('createHandler: the path middleware sees is the path the router routes'
     ])
   })
 
+  const sent = '/users/%40me'
+  /** `ctx.locals` behind `middleware`: as a last one sees them for `/users/%40me` and `/users/@me`, and as they are at the end. */
+  const localsBehind = async (...middleware: Middleware[]) => {
+    const seen: Record<PropertyKey, unknown>[] = []
+    let last: MiddlewareContext | undefined
+    const look: Middleware = (ctx) => {
+      last = ctx
+      seen.push({ ...ctx.locals })
+    }
+    const res = await createHandler({ App, routes, middleware: [...middleware, look] })(new Request(ORIGIN + sent))
+    await res.text()
+    expect(res.status).toBe(200)
+
+    return { seen, end: { ...last?.locals } }
+  }
+
+  it.each<[string, (ctx: MiddlewareContext) => void]>([
+    ['has a property that cannot be deleted', (ctx) => void Object.defineProperty(ctx.locals, 'user', { enumerable: true, get: () => 'ann' })],
+    ['is frozen', (ctx) => void Object.freeze(Object.assign(ctx.locals, { user: 'ann' }))],
+    ['is sealed', (ctx) => void Object.seal(Object.assign(ctx.locals, { user: 'ann' }))],
+    ['takes no new key', (ctx) => void Object.preventExtensions(Object.assign(ctx.locals, { user: 'ann' }))],
+    ['is replaced by a frozen one', (ctx) => void (ctx.locals = Object.freeze({ ...ctx.locals, user: 'ann' }))],
+  ])('ctx.locals start over when the object %s', async (_, close) => {
+    const byPath: Middleware = (ctx) => {
+      ctx.locals.path = ctx.path
+      if (ctx.path === sent) ctx.locals.sent = true
+    }
+    expect(await localsBehind((ctx) => void (ctx.locals.before = 1), byPath, close)).toEqual({
+      seen: [
+        { before: 1, path: sent, sent: true, user: 'ann' },
+        { before: 1, path: '/users/@me', user: 'ann' },
+      ],
+      // What only the URL sent has set is there at the end.
+      end: { before: 1, path: '/users/@me', sent: true, user: 'ann' },
+    })
+    // Nothing was written before it closed: the next run can still write.
+    const late: Middleware = (ctx) => {
+      if (ctx.path !== sent) ctx.locals.late = true
+    }
+    expect((await localsBehind(late, (ctx) => void Object.freeze(ctx.locals))).seen).toEqual([{}, { late: true }])
+  })
+
+  it('a key a middleware removed stays removed', async () => {
+    const { seen, end } = await localsBehind(
+      (ctx) => void Object.assign(ctx.locals, { user: 'ann', flash: 'saved' }),
+      (ctx) => void Object.assign(ctx.locals, { path: ctx.path, team: 'core' }),
+      oncePerRequest((ctx) => {
+        delete ctx.locals.flash
+      }),
+      (ctx) => {
+        if (ctx.path === sent) return
+        // One from before the URL was read, one from this run.
+        delete ctx.locals.user
+        delete ctx.locals.team
+      },
+    )
+    expect(seen).toEqual([{ user: 'ann', path: sent, team: 'core' }, { path: '/users/@me' }])
+    expect(end).toEqual({ path: '/users/@me' })
+  })
+
+  it('ctx.locals stay the same object, so what holds it sees every change', async () => {
+    const objects = new Set<unknown>()
+    const lock = { enumerable: true, value: 'id' }
+    const middleware: Middleware[] = [
+      // Set once, before the URL is read: it is not in the way.
+      (ctx) => void objects.add(Object.defineProperty(ctx.locals, 'request', lock)),
+      (ctx) => void (ctx.locals.path = ctx.path),
+      oncePerRequest((ctx) => void (ctx.locals.once = true)),
+      (ctx) => void objects.add(ctx.locals),
+    ]
+    expect((await localsBehind(...middleware)).seen).toHaveLength(2)
+    expect(objects.size).toBe(1)
+  })
+
+  it('ctx.locals closed before the URL is read stay the same object', async () => {
+    // A copy would not have the private field.
+    class Visitor {
+      readonly #name: string
+      path = ''
+
+      constructor(name: string) {
+        this.#name = name
+      }
+
+      get name(): string {
+        return this.#name
+      }
+    }
+    const seen: unknown[] = []
+    const look: Middleware = (ctx) => void seen.push([ctx.locals.name, ctx.locals.path])
+    const visitor = () => Object.assign(new Visitor('ann'), { count: Number.NaN }) as unknown as Record<string, unknown>
+    await localsBehind((ctx) => void (ctx.locals = Object.freeze(visitor())), (ctx) => void ctx.path, look)
+    expect(seen.splice(0)).toEqual([
+      ['ann', ''],
+      ['ann', ''],
+    ])
+    // Sealed, a property still takes another value.
+    await localsBehind((ctx) => void (ctx.locals = Object.seal(visitor())), (ctx) => void (ctx.locals.path = ctx.path), look)
+    expect(seen).toEqual([
+      ['ann', sent],
+      ['ann', '/users/@me'],
+    ])
+  })
+
+  it('an object that cannot be put back is left whole for what holds it', async () => {
+    let first: unknown
+    const { seen } = await localsBehind(
+      (ctx) => {
+        first = ctx.locals
+        ctx.locals.count = 1
+      },
+      (ctx) => {
+        ctx.locals.path = ctx.path
+        ctx.locals.count = Number(ctx.locals.count) + 1
+        Object.defineProperty(ctx.locals, 'user', { enumerable: true, value: 'ann' })
+      },
+    )
+    expect(seen).toEqual([
+      { count: 2, path: sent, user: 'ann' },
+      { count: 2, path: '/users/@me', user: 'ann' },
+    ])
+    expect(first).toEqual({ count: 2, path: sent, user: 'ann' })
+  })
+
+  it('oncePerRequest(middleware) makes a property writable for every URL, with the value of that URL', async () => {
+    const opens = oncePerRequest((ctx) => void (ctx.locals = { ...ctx.locals }))
+    const { seen } = await localsBehind(
+      (ctx) => void (ctx.locals = Object.freeze({ path: ctx.path, isPublic: ctx.path === sent })),
+      opens,
+      (ctx) => void (ctx.locals.path = `${String(ctx.locals.path)}!`),
+    )
+    expect(seen).toEqual([
+      { path: `${sent}!`, isPublic: true },
+      { path: '/users/@me!', isPublic: false },
+    ])
+  })
+
+  it('oncePerRequest(middleware) that copies a getter gives each URL the value of its own', async () => {
+    const copies = oncePerRequest((ctx) => void (ctx.locals = { ...ctx.locals, user: 'ann' }))
+    const guard: Middleware = (ctx) => (ctx.locals.isPublic ? undefined : new Response('sign in', { status: 401 }))
+    /** What `/users/%40me` answers when `isPublic` is a getter of the URL middleware saw. */
+    const status = async (isPublic: (path: string) => boolean, own = (_path: string) => true) => {
+      const reads: Middleware = (ctx) => {
+        const { path } = ctx
+        ctx.locals = own(path) ? { get isPublic() { return isPublic(path) } } : {}
+      }
+
+      return (await run(sent, { middleware: [reads, copies, guard] })).res.status
+    }
+    expect(await status(() => true)).toBe(200)
+    expect(await status((path) => path === sent)).toBe(401)
+    expect(await status((path) => path !== sent)).toBe(401)
+    // The second URL has no such key.
+    expect(await status(() => true, (path) => path === sent)).toBe(401)
+
+    // A plain value for the second URL: its own too, and writable as in the copy.
+    const { seen } = await localsBehind(
+      (ctx) => void (ctx.locals = ctx.path === sent ? { get on() { return 'getter' } } : Object.freeze({ on: 'value' })),
+      copies,
+      (ctx) => void (ctx.locals.on = `${String(ctx.locals.on)}!`),
+    )
+    expect(seen).toEqual([
+      { on: 'getter!', user: 'ann' },
+      { on: 'value!', user: 'ann' },
+    ])
+  })
+
+  it('oncePerRequest(middleware) that copies a getter every URL shares passes its value on', async () => {
+    let calls = 0
+    const { seen } = await localsBehind(
+      (ctx) => void Object.defineProperty(ctx.locals, 'visit', { configurable: true, enumerable: true, get: () => ++calls }),
+      (ctx) => void ctx.path,
+      oncePerRequest((ctx) => void (ctx.locals = { ...ctx.locals })),
+    )
+    expect(seen).toEqual([{ visit: 1 }, { visit: 1 }])
+    expect(calls).toBe(1)
+  })
+
+  it('a getter that throws while its value is taken leaves ctx.locals as they are', () => {
+    const once = oncePerRequest((ctx) => void (ctx.locals = { on: ctx.locals.on, user: 'ann' }))
+    const ctx = { locals: { gone: 1, get on() { return 'first' } } } as unknown as MiddlewareContext
+    once(ctx)
+    expect(ctx.locals).toEqual({ on: 'first', user: 'ann' })
+    const own = {
+      gone: 1,
+      get on(): string {
+        throw new Error('not for this URL')
+      },
+    }
+    ctx.locals = own
+    expect(() => once(ctx)).toThrow('not for this URL')
+    expect(ctx.locals).toBe(own)
+    expect(Object.keys(own)).toEqual(['gone', 'on'])
+  })
+
+  it('oncePerRequest(middleware) keeps symbol keys, and writes to a frozen ctx.locals', async () => {
+    const team = Symbol('team')
+    const once = () => oncePerRequest((ctx) => void (ctx.locals = { ...ctx.locals, user: 'ann', [team]: 'core' }))
+    const both = { user: 'ann', [team]: 'core' }
+    expect((await localsBehind((ctx) => void ctx.path, once())).seen).toEqual([both, both])
+    const freezes: Middleware = (ctx) => void (ctx.locals = Object.freeze({ path: ctx.path }))
+    expect((await localsBehind(freezes, once())).seen).toEqual([
+      { path: sent, ...both },
+      { path: '/users/@me', ...both },
+    ])
+  })
+
   it('oncePerRequest(middleware) keeps what a promise-like answer wrote late', async () => {
     const seen: unknown[] = []
     // Another library's promise: `then` only, no `Promise`.
@@ -232,6 +439,45 @@ describe('createHandler: the path middleware sees is the path the router routes'
     })) as unknown as Middleware
     await run('/users/%40me', { middleware: [(ctx) => void ctx.path, oncePerRequest(later), (ctx) => void seen.push(ctx.locals.late)] })
     expect(seen).toEqual([true, true])
+  })
+
+  it('oncePerRequest(middleware) answers at once when the middleware does', async () => {
+    const context = () => ({ locals: {} }) as unknown as MiddlewareContext
+    const refuse = new Response('no', { status: 401 })
+    const log = oncePerRequest((ctx) => void (ctx.locals.logged = true))
+    // An app that calls it itself.
+    const byHand = (ctx: MiddlewareContext) => {
+      const answer = log(ctx)
+      if (answer) return answer
+
+      return refuse
+    }
+    expect(byHand(context())).toBe(refuse)
+    expect(log(context()) ?? refuse).toBe(refuse)
+    expect(oncePerRequest(() => refuse)(context())).toBe(refuse)
+    const slow = oncePerRequest(async () => refuse)(context())
+    expect(slow).toBeInstanceOf(Promise)
+    expect(await slow).toBe(refuse)
+  })
+
+  it('oncePerRequest(middleware) reads no getter in ctx.locals', () => {
+    const locals: Record<string, unknown> = {}
+    const unread = () => {
+      throw new Error('read')
+    }
+    Object.defineProperty(locals, 'lazy', { configurable: true, enumerable: true, get: unread })
+    const ctx = { locals } as unknown as MiddlewareContext
+    const once = oncePerRequest((own) => {
+      own.locals.user = 'ann'
+      Object.defineProperty(own.locals, 'team', { configurable: true, enumerable: true, get: unread })
+    })
+    once(ctx)
+    ctx.locals = {}
+    once(ctx)
+    // What it wrote is back as it wrote it, and nothing else.
+    expect(Object.keys(ctx.locals)).toEqual(['user', 'team'])
+    expect(ctx.locals.user).toBe('ann')
+    expect(Object.getOwnPropertyDescriptor(ctx.locals, 'team')?.get).toBe(unread)
   })
 
   it('oncePerRequest(middleware) has the name of the middleware', () => {
