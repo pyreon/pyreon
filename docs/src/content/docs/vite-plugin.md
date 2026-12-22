@@ -422,7 +422,7 @@ export default defineConfig({
 })
 ```
 
-Set `appType: 'custom'` too. Your server renders every page, and without this line Vite's dev server answers every address with `index.html` before your entry sees it.
+Set `appType: 'custom'` too. Without it, Vite's dev server turns every address into `/index.html`, so your app shows its not-found page everywhere.
 
 ### Server Entry Requirements
 
@@ -522,7 +522,7 @@ Keep the two folders separate, and let your web server hand out files from `dist
 
 When `--ssr` is passed to `vite build`, the plugin detects `env.isSsrBuild === true` and configures:
 
-- `build.ssr: true` -- Tells Vite to build for server (no code splitting, no CSS extraction)
+- `build.ssr: true` -- Tells Vite to build for the server instead of the browser
 - `build.rollupOptions.input` -- Uses your server entry as the input
 
 Every `@pyreon/*` package is bundled into the server (`ssr.noExternal`). Their optional peer dependencies (`docx`, `exceljs`, `pdfmake` and `pptxgenjs` for `@pyreon/document`, `ws` for `@pyreon/sync`, the `@codemirror/lang-*` packages for `@pyreon/code`, `sharp` for `@pyreon/zero`) follow Vite's usual rules: one you installed in your app stays an external import that Node loads at runtime, one you did not install becomes a stub that throws when it is used, and one your `ssr.noExternal` names is bundled. A peer imported lazily (`await import(...)`) is needed only when its feature runs; one imported statically (`@pyreon/sync/server` imports `ws`) is needed when the server starts. The plugin adds one rule: in a production node SSR build, a peer that resolves only from inside the `@pyreon/*` package (a workspace or linked install, where the peer is that package's devDependency) also stays external instead of being bundled. Edge builds (`ssr.noExternal: true`, `ssr.target: 'webworker'`) are unchanged.
@@ -535,7 +535,9 @@ A production server does two things: it hands out the files in `dist/client`, an
 NODE_ENV=production node server.js
 ```
 
-An earlier version of this page read files straight from the request path. If you used it, switch to one of these.
+On Windows, set `NODE_ENV` to `production` in your terminal first, then run `node server.js`.
+
+If you copied a server from an earlier version of this page, replace it with one of these.
 
 ### Production with Hono
 
@@ -560,7 +562,7 @@ serve({ fetch: app.fetch, port: Number(process.env.PORT ?? 3000) }, (info) => {
 })
 ```
 
-Vite writes your scripts and styles to `dist/client/assets`. A file from your `public/` folder lands next to that folder, so give it its own line: `app.get('/favicon.svg', serveStatic({ path: './dist/client/favicon.svg' }))`.
+Vite writes your scripts and styles to `dist/client/assets`. A file from your `public/` folder lands next to that folder, so give it its own line above `app.all`: `app.get('/favicon.svg', serveStatic({ path: './dist/client/favicon.svg' }))`.
 
 ### Production with Node
 
@@ -582,11 +584,17 @@ const page = getRequestListener(handler)
 const port = Number(process.env.PORT ?? 3000)
 
 createServer((req, res) => {
-  files(req, res, () => page(req, res))
+  try {
+    files(req, res, () => page(req, res))
+  } catch {
+    res.writeHead(400).end()
+  }
 }).listen(port, () => {
   console.log(`Server running at http://localhost:${port}`)
 })
 ```
+
+The server answers 400 to a request it cannot read.
 
 ### Production with Express
 
@@ -611,7 +619,7 @@ app.listen(port, () => {
 })
 ```
 
-`index: false` matters in both examples: `dist/client/index.html` is the template that your handler fills in, not a finished page.
+`index: false` matters in both examples: `dist/client/index.html` is the template that your handler fills in, not a finished page. With this setting, `/` goes to your handler. The address `/index.html` still returns the empty template, which contains nothing private.
 
 ---
 
@@ -707,18 +715,14 @@ Auto signal naming is not applied in production builds -- the options arguments 
 
 A small app with two pages and a not-found page, rendered on the server and made interactive in the browser. If you would rather not wire this yourself, [`@pyreon/zero`](/docs/zero) does all of it for you.
 
-```bash
-npm install @pyreon/core @pyreon/reactivity @pyreon/router @pyreon/head @pyreon/server @pyreon/runtime-dom @pyreon/runtime-server
-npm install --save-dev vite @pyreon/vite-plugin
-```
-
 ### Project Structure
 
 ```
+package.json
+tsconfig.json
+vite.config.ts
 index.html
 server.js
-vite.config.ts
-package.json
 src/
   App.tsx
   Layout.tsx
@@ -740,6 +744,35 @@ src/
     "build": "vite build --outDir dist/client && vite build --ssr src/entry-server.ts --outDir dist/server",
     "start": "NODE_ENV=production node server.js"
   }
+}
+```
+
+With this file in place, install the packages. npm adds them to it:
+
+```bash
+npm install @pyreon/core @pyreon/reactivity @pyreon/router @pyreon/head @pyreon/server @pyreon/runtime-dom @pyreon/runtime-server
+npm install --save-dev vite @pyreon/vite-plugin typescript @types/node
+```
+
+### tsconfig.json
+
+The two `jsx` lines tell Vite and your editor that the JSX is Pyreon's:
+
+```json title="tsconfig.json"
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["vite/client", "node"],
+    "jsx": "react-jsx",
+    "jsxImportSource": "@pyreon/core",
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true
+  },
+  "include": ["src", "vite.config.ts"]
 }
 ```
 

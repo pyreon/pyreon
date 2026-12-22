@@ -1094,23 +1094,18 @@ Deno.serve({ port: 3000 }, handler)
 export default { fetch: handler }
 ```
 
-### Node.js (with adapter)
+### Node.js
+
+`getRequestListener` turns Node's request into the standard `Request`, body included (`npm install @hono/node-server`):
 
 ```ts
 import { createServer } from 'node:http'
+import { getRequestListener } from '@hono/node-server'
 
-createServer(async (req, res) => {
-  const url = new URL(req.url!, `http://${req.headers.host}`)
-  const request = new Request(url.href, {
-    method: req.method,
-    headers: req.headers as HeadersInit,
-  })
-
-  const response = await handler(request)
-  res.writeHead(response.status, Object.fromEntries(response.headers))
-  res.end(await response.text())
-}).listen(3000)
+createServer(getRequestListener(handler)).listen(3000)
 ```
+
+This server renders pages and nothing else. To serve your client build as well, copy [the complete Node server](/docs/vite-plugin#production-with-node).
 
 ### Express
 
