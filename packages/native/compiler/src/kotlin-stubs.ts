@@ -1630,6 +1630,8 @@ fun pyreonSlice(s: String, start: Long, end: Long? = null): String = s
 fun <T> pyreonAt(xs: List<T>, i: Double): T? = null
 fun pyreonSubstring(s: String, start: Long, end: Long? = null): String = s
 fun pyreonSplit(s: String, separator: String, limit: Long? = null): List<String> = listOf(s)
+fun pyreonPadStart(s: String, length: Long, pad: String = " "): String = s
+fun pyreonPadEnd(s: String, length: Long, pad: String = " "): String = s
 fun pyreonCodePoints(s: String): List<String> = listOf(s)
 
 // kotlinx.coroutines surface the emitted fetch harness drives —

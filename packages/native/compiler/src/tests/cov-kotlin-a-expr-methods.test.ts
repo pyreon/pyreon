@@ -101,14 +101,14 @@ describe('Kotlin expr: array/String method lowerings', () => {
     expect(str.warnings.join('\n')).toContain('String.at has no Kotlin lowering')
   })
 
-  it('padStart/padEnd: a SINGLE-char literal pad becomes a Char; a multi-char pad is repeated and cut', () => {
+  it('padStart/padEnd: every pad goes through the runtime helper', () => {
     const out = kt(`  const a = computed(() => name().padStart(5, '0'))
   const b = computed(() => name().padEnd(5))
   const c = computed(() => name().padStart(5, 'ab'))`).code
-    expect(out).toContain(`name.padStart(5, '0')`)
-    expect(out).toContain('name.padEnd(5)')
-    // A multi-char pad can't be a Kotlin Char: it is repeated and cut to the gap, as JS does.
-    expect(out).toContain('val __f = __p.repeat(__n / __p.length + 1).take(__n); __f + __s')
+    // Every pad goes through the runtime's helper, which repeats it and cuts it to the gap, as JS does.
+    expect(out).toContain('pyreonPadStart(name, 5L, "0")')
+    expect(out).toContain('pyreonPadEnd(name, 5L)')
+    expect(out).toContain('pyreonPadStart(name, 5L, "ab")')
     expect(out).not.toContain('name.padStart(5L, "ab")')
   })
 

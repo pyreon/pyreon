@@ -313,6 +313,8 @@ import {
   unloweredPropWarning,
 } from './unlowered-props'
 import {
+  concatAsPlus,
+  concatNonStringWarning,
   ignoredTrailingArgs,
   methodReceiverKind,
   type MethodReceiver,
@@ -743,7 +745,6 @@ function asFloatLiteral(v: ExprIR, t: TypeIR | undefined): ExprIR {
   return { ...v, float: true }
 }
 
-/** Whether `e` is provably a Double, provably an integer, or neither — the Kotlin twin of the Swift `numericFloatness`. */
 /** The JS text of `it`, an element of `receiver`: what a `sort()` with no comparator compares (see the Swift twin). */
 function kotlinDefaultSortKey(receiver: ExprIR): string | undefined {
   const t = inferType(receiver, _kotlinExprInferCtx)
@@ -755,6 +756,24 @@ function kotlinDefaultSortKey(receiver: ExprIR): string | undefined {
   return el.float === true ? 'pyreonNumberString(it)' : 'it.toString()'
 }
 
+/**
+ * The `Comparator` of `xs.sort(…)` / `xs.toSorted(…)`: the comparator arrow's, or with no argument the default order
+ * (each element's JS text; `String.compareTo` is by UTF-16 unit). `undefined` for a shape that does not lower: the
+ * caller names it. One owner for the copying form (`sortedWith`), the in-place forms and the statement form.
+ */
+function kotlinSortOrder(e: Extract<ExprIR, { kind: 'call' }>, indent: number): string | undefined {
+  if (e.callee.kind !== 'member') return undefined
+  if (e.args.length === 0) {
+    const key = kotlinDefaultSortKey(e.callee.object)
+
+    return key === undefined ? undefined : `compareBy { ${key} }`
+  }
+  const cmp = sortComparator(e)
+
+  return cmp === undefined ? undefined : kotlinSortComparator(e.callee.object, cmp, indent)
+}
+
+/** Whether `e` is provably a Double, provably an integer, or neither — the Kotlin twin of the Swift `numericFloatness`. */
 function kotlinFloatness(e: ExprIR): 'double' | 'int' | 'other' {
   return numericKind(inferType(e, _kotlinExprInferCtx))
 }
@@ -5493,25 +5512,13 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
             // space, matching JS). A multi-char/dynamic pad can't map to a
             // Char → falls through to the generic emit (mirrors the Swift
             // single-char-pad restriction).
-            const padArg = e.args[1]
-            if (e.args.length === 1)
-              return `${obj}${objDot}${prop}(${kotlinIntArg(e.args[0]!, indent)})`
-            if (
-              e.args.length >= 2 &&
-              padArg !== undefined &&
-              padArg.kind === 'literal' &&
-              typeof padArg.value === 'string' &&
-              padArg.value.length === 1 &&
-              padArg.value !== "'" &&
-              padArg.value !== '\\'
-            ) {
-              return `${obj}${objDot}${prop}(${kotlinIntArg(e.args[0]!, indent)}, '${padArg.value}')`
-            }
-            // Any other pad (several characters, or a value): repeated and cut to the gap, as JS does.
-            if (e.args.length === 2) {
-              const joined = prop === 'padStart' ? '__f + __s' : '__s + __f'
+            // The runtime's `pyreonPadStart` / `pyreonPadEnd` (Kotlin's own take one `Char` and throw for a negative
+            // length): the pad repeated and cut to the gap, a space when omitted.
+            if (e.args.length === 1 || e.args.length === 2) {
+              const fn = prop === 'padStart' ? 'pyreonPadStart' : 'pyreonPadEnd'
+              const rest = [kotlinAsLong(e.args[0]!, argExprs[0]!), ...argExprs.slice(1)].join(', ')
 
-              return `${obj}.let { __s -> val __p = ${argExprs[1]!}; val __n = ${kotlinIntArg(e.args[0]!, indent)} - __s.length; if (__n <= 0 || __p.isEmpty()) __s else { val __f = __p.repeat(__n / __p.length + 1).take(__n); ${joined} } }`
+              return objDot === '?.' ? `${obj}?.let { ${fn}(it, ${rest}) }` : `${fn}(${obj}, ${rest})`
             }
             break
           }
@@ -5524,12 +5531,44 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
               return `${obj}${objDot}joinToString(${e.args.length === 1 ? argExprs[0]! : '","'})`
             }
             break
+          case 'find':
+          case 'findLast': {
+            // A callback that also takes the INDEX: `withIndex()` pairs, searched from the matching end. The
+            // one-parameter form is Kotlin's own `find` / `findLast`.
+            const cb = indexedArrayCallback(e.args)
+            if (cb) {
+              const el = kotlinIdent(cb.params[0]!)
+              const idx = kotlinIdent(cb.params[1]!)
+              const fn = prop === 'find' ? 'firstOrNull' : 'lastOrNull'
+
+              return `${obj}${objDot}withIndex().${fn}({ (${KOTLIN_INDEX_PARAM}, ${el}) ->${emitKotlinIndexedBody(cb, indent, fn, idx)}})?.value`
+            }
+            break
+          }
           case 'concat':
             // JS `arr.concat(other)` → Kotlin `list + other` (immutable
             // concat). Parenthesised so a following operator / `.method()`
             // binds to the whole concatenation. (Swift mirror: `arr + other`.)
+            // A STRING: `a.concat(b, c)` is `a + b + c`, so it is emitted as that `+` chain and every operand takes
+            // the binary operator's own text rule (a number's JS text).
+            if (recvKind === 'string' && e.args.length > 0 && !e.args.some((a) => a.kind === 'spread')) {
+              // Strings only: another value's text is not this arm's to decide (`concatNonStringWarning`).
+              if (e.args.some((a) => inferType(a, _kotlinExprInferCtx).kind !== 'string')) {
+                const w = concatNonStringWarning()
+                if (!_emitWarnings.includes(w)) _emitWarnings.push(w)
+
+                return `${obj}${objDot}concat(${argExprs.join(', ')})`
+              }
+
+              return `(${emitKotlinExpr(concatAsPlus(e.callee.object, e.args), indent)})`
+            }
+            // An ARRAY: an array argument is appended element by element, any other value as one element.
+            if (recvKind === 'array' && e.args.length > 0 && !e.args.some((a) => a.kind === 'spread')) {
+              const parts = e.args.map((a, i) => (inferType(a, _kotlinExprInferCtx).kind === 'array' ? argExprs[i]! : `listOf(${argExprs[i]!})`))
+
+              return `(${[obj, ...parts].join(' + ')})`
+            }
             if (e.args.length === 1) return `(${obj} + ${argExprs[0]!})`
-            if (e.args.length > 1) return `(${[obj, ...argExprs].join(' + ')})`
             break
           case 'fill': {
             // JS `arr.fill(v)` → Kotlin `List(<n>) { v }` (immutable). The
@@ -5751,19 +5790,16 @@ function emitKotlinExpr(e: ExprIR, indent: number): string {
                 )
                 break
               }
-
-              return `${obj}${objDot}sortedWith(${kotlinSortComparator(e.callee.object, cmp!, indent)})`
             }
-            // No comparator: the elements' JS text, compared by UTF-16 code unit, which is `String.compareTo`.
-            if (e.args.length === 0) {
-              const key = kotlinDefaultSortKey(e.callee.object)
-              if (key !== undefined) return `${obj}${objDot}sortedWith(compareBy { ${key} })`
+            // A comparator, or with no comparator the elements' JS text: `kotlinSortOrder`, shared with the in-place
+            // forms.
+            {
+              const order = kotlinSortOrder(e, indent)
+              if (order !== undefined) return `${obj}${objDot}sortedWith(${order})`
             }
             // Swift twin's rationale — any other shape broke out of this case
             // into the verbatim re-emit, silently.
-            _emitWarnings.push(
-              unloweredSortWarning(e.args.length === 0 ? 'no-comparator' : 'shape'),
-            )
+            _emitWarnings.push(unloweredSortWarning(e.args.length === 0 ? 'no-comparator' : 'shape', prop))
             break
           }
           case 'repeat':
@@ -12270,9 +12306,11 @@ function warnKotlinCopiedReceiver(e: Extract<ExprIR, { kind: 'call' }>, discarde
   let w: string | undefined
   if (prop === 'push' || prop === 'unshift') {
     if (!discarded && (inPlaceLocals.get(e)?.length ?? 0) > 0) w = pushValueWarning(prop, describeAccess(e.callee.object))
+  } else if (prop === 'sort' && e.args.length === 0 && kotlinDefaultSortKey(e.callee.object) === undefined) {
+    // A default sort over elements with no text key does not lower at all: its own arm names it.
   } else if (namedCopyingCall(e, prop, discarded)) {
     // A local that is not a `MutableList` (`const b = a`) is named by the ownership pass (value-alias.ts) instead.
-    w = copiedReceiverWarning(prop, describeAccess(e.callee.object), 'Kotlin', discarded, root === _activePropsParamName)
+    w = copiedReceiverWarning(prop, describeAccess(e.callee.object), 'Kotlin', discarded, root === _activePropsParamName, e.args.length === 0)
   }
   if (w !== undefined && !_emitWarnings.includes(w)) _emitWarnings.push(w)
 }
@@ -12297,8 +12335,9 @@ function kotlinListInPlaceForm(c: InPlaceCall, args: readonly string[], receiver
     case 'fill':
       return args.length === 1 ? { stmt: `${obj}.fill(${args[0]!})`, value: obj } : undefined
     case 'sort': {
-      const cmp = sortComparator(c.e)
-      return cmp === undefined ? undefined : { stmt: `${obj}.sortWith(${kotlinSortComparator(receiver, cmp, c.indent)})`, value: obj }
+      const order = kotlinSortOrder(c.e, c.indent)
+
+      return order === undefined ? undefined : { stmt: `${obj}.sortWith(${order})`, value: obj }
     }
     default:
       return undefined
@@ -12337,8 +12376,9 @@ function kotlinFieldNextList(c: InPlaceCall, args: readonly string[], receiver: 
     case 'fill':
       return args.length === 1 ? { stmt: `run { val v = ${args[0]!}; List(${obj}.size) { v } }`, value: obj } : undefined
     case 'sort': {
-      const cmp = sortComparator(c.e)
-      return cmp === undefined ? undefined : { stmt: `${obj}.sortedWith(${kotlinSortComparator(receiver, cmp, c.indent)})`, value: obj }
+      const order = kotlinSortOrder(c.e, c.indent)
+
+      return order === undefined ? undefined : { stmt: `${obj}.sortedWith(${order})`, value: obj }
     }
     default:
       return undefined

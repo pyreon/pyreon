@@ -162,6 +162,7 @@ export function copiedReceiverWarning(
   target: 'Swift' | 'Kotlin',
   statement: boolean,
   isProp: boolean,
+  bare = false,
 ): string {
   const verb = method === 'reverse' ? 'reverses' : method === 'sort' ? 'sorts' : 'fills'
   const why = isProp
@@ -173,10 +174,10 @@ export function copiedReceiverWarning(
     : `${target} ${verb} a copy: the call's result is the web's, but \`${receiver}\` itself (and everything that holds it) ` +
       `keeps its old contents`
   const remedy = isProp
-    ? `Copy it first (\`[...${receiver}].${method}(${method === 'reverse' ? '' : '…'})\`) and use the copy.`
+    ? `Copy it first (\`[...${receiver}].${method}(${method === 'reverse' || bare ? '' : '…'})\`) and use the copy.`
     : `Copy it into a local first (\`const ys = [...${receiver}]\`), change that, and use it.`
 
-  const args = method === 'reverse' ? '' : '…'
+  const args = method === 'reverse' || bare ? '' : '…'
 
   return `\`${receiver}.${method}(${args})\` changes the array in place on the web, but ${why}, so ${effect}. ${remedy}`
 }
@@ -202,7 +203,7 @@ export function copyingShape(e: Extract<ExprIR, { kind: 'call' }>, method: strin
   if (method === 'reverse') return e.args.length === 0
   if (method === 'fill') return e.args.length === 1
 
-  return method === 'sort' && sortComparator(e) !== undefined
+  return method === 'sort' && (e.args.length === 0 || sortComparator(e) !== undefined)
 }
 
 /** The comparator of `xs.sort(cmp)` when it is a two-parameter expression-bodied arrow, the shape that lowers. */

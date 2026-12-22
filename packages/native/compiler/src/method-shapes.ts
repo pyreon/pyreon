@@ -29,7 +29,25 @@
  * `fromIndex`, `startsWith` `position`, `endsWith` `endPosition`, `split`
  * `limit`) are LOWERED in the emitters' own arms and never reach here.
  */
-import type { TypeIR } from './types'
+import type { ExprIR, TypeIR } from './types'
+
+/**
+ * `s.concat(x)` on a string with an argument that is not statically a string. JS appends the argument's TEXT
+ * (`'a'.concat(2.0)` is `a2`); the one rule for a number's text is not on `main` yet, so the call is named and not
+ * lowered, never given a second text path of its own.
+ */
+export function concatNonStringWarning(): string {
+  return (
+    '`.concat(…)` on a string with an argument that is not a string is not lowered to iOS or Android yet — JS appends the ' +
+    "argument's text, and the native number-text rule lands with #5253. It is emitted VERBATIM and does not compile. " +
+    'Until then, pass strings (`s.concat(String(n))`).'
+  )
+}
+
+/** `a.concat(b, c)` on a string is `a + b + c`: the `+` chain, so each operand takes the binary operator's text rule. */
+export function concatAsPlus(receiver: ExprIR, args: readonly ExprIR[]): ExprIR {
+  return args.reduce<ExprIR>((left, right) => ({ kind: 'binary', op: '+', left, right }), receiver)
+}
 
 export type MethodReceiver = 'array' | 'string' | 'number'
 

@@ -175,19 +175,11 @@ describe('Swift member-call lowering — arity and receiver-type guards', () => 
     expect(neg).toContain('pyreonSubstring(s, -1)')
   })
 
-  it('padStart / padEnd: omitted pad → " "; a 1-char literal pad; a MULTI-char pad is repeated and cut', () => {
-    const dflt = sw(`  const a = computed(() => s().padStart(8))`)
-    // The target length is in UTF-16 units, like `.length`.
-    expect(dflt).toContain('String(repeating: " ", count: max(0, (8) - s.utf16.count))')
-    expect(dflt).toMatch(/\(String\(repeating: " ".*\) \+ s\)/)
-
-    const end = sw(`  const a = computed(() => s().padEnd(8, '0'))`)
-    expect(end).toMatch(/\(s \+ String\(repeating: "0"/)
-
-    // Multi-char pad: JS truncates the pad to fit, Swift's String(repeating:count:) repeats the WHOLE string — so
-    // the repeated run is cut to the gap, in UTF-16 units.
+  it('padStart / padEnd: every pad goes through the runtime helper (UTF-16 units, repeated and cut to the gap)', () => {
+    expect(sw(`  const a = computed(() => s().padStart(8))`)).toContain('pyreonPadStart(s, 8)')
+    expect(sw(`  const a = computed(() => s().padEnd(8, '0'))`)).toContain('pyreonPadEnd(s, 8, "0")')
     const multi = sw(`  const a = computed(() => s().padStart(8, 'ab'))`)
-    expect(multi).toContain('.utf16.prefix(__n)), as: UTF16.self); return __f + __s')
+    expect(multi).toContain('pyreonPadStart(s, 8, "ab")')
     expect(multi).not.toContain('s.padStart(8, "ab")')
   })
 

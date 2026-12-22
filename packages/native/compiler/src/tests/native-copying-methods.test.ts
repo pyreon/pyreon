@@ -25,6 +25,14 @@ export function c_find_last(): string { const xs = [1, 2, 3, 4]; const hit = xs.
 export function c_pad_literal(): string { const s = '7'; return s.padStart(3, '0') + '|' + s.padEnd(3, 'ab') + '|' + s.padStart(1, '0') + '|' + s.padStart(6, 'abc') + '|' + s.padEnd(2) + '|' }
 export function c_pad_variable(): string { const s = 'xy'; const pad = '-='; const none = ''; return s.padStart(7, pad) + '|' + s.padEnd(5, pad) + '|' + s.padEnd(9, none) + '|' + s.padStart(2, pad) }
 export function c_concat_strings(): string { const s = 'a'; const t = 'd'; return s.concat('b', 'c') + '|' + s.concat('b', 'c', t) + '|' + s.concat(t) }
+export function c_sort_value(): string { const xs = [3, 10, 2]; const r = xs.sort(); return r.join(',') + '|' + xs.join(',') }
+export function c_sort_value_chained(): string { const xs = [3, 10, 2]; const t = xs.sort().join(','); return t + '|' + xs.join(',') }
+export function c_sort_value_tested(): string { const xs = [3, 10, 2]; if (xs.sort().length > 0) return xs.join(','); return '' }
+export function c_sort_statement(): string { const xs = ['b', 'a', 'C']; xs.sort(); return xs.join(',') }
+export function c_sort_value_strings(): string { const xs = ['b', 'a', 'C']; const n = xs.sort().length; return String(n) + xs.join('') }
+export function c_concat_mixed(): string { const a = [1]; return a.concat(2, [3], 4).join(',') + '|' + a.concat(5).join(',') + '|' + String(a.length) }
+export function c_find_indexed(): string { const xs = [5, 6, 7, 8]; return String(xs.findLast((x, i) => i === 0)) + String(xs.findLast((x, i) => x > 5 && i < 3)) + String(xs.find((x, i) => i > 1)) + String(xs.find((x, i) => i > 9)) }
+export function c_pad_lengths(): string { const s = 'a'; const z = 0.5 - 0.5; return s.padStart(z / z, '0') + '|' + s.padStart(-5, '0') + '|' + s.padEnd(3.7, '0') + '|' + s.padStart(-2) + '|' + s.padStart(3) }
 export function c_concat_arrays(): string { const a = [1]; const b = [2, 3]; const c = [4]; return a.concat(b, c).join(',') + '|' + String(a.length) }
 `
 
@@ -40,6 +48,41 @@ describe('array and string methods that were refused by name', () => {
     expect(at('c_find_last_index')).toBe('1,-1')
     expect(at('c_pad_literal')).toBe('007|7ab|7|abcab7|7 |')
     expect(at('c_pad_variable')).toBe('-=-=-xy|xy-=-|xy|xy')
+  })
+
+  it('a default sort in value position sorts the array itself', () => {
+    const web = runWeb(CORPUS)
+    const at = (n: string) => web[caseNames(CORPUS).indexOf(n)]
+    expect(at('c_sort_value')).toBe('10,2,3|10,2,3')
+    expect(at('c_sort_value_tested')).toBe('10,2,3')
+    expect(emitCorpus(CORPUS, 'swift').code).toContain('({ xs.sort(by: { String($0).utf16.lexicographicallyPrecedes(String($1).utf16) }); return xs }())')
+    expect(emitCorpus(CORPUS, 'kotlin').code).toContain('run { xs.sortWith(compareBy { it.toString() }); xs }')
+  })
+
+  it('a default sort on a receiver the function does not own is named, like a comparator sort', () => {
+    const src = `export function c_param(xs: number[]): string { return xs.sort().join(',') }`
+    for (const target of ['swift', 'kotlin'] as const) {
+      const { warnings } = emitCorpus(src, target)
+      expect(warnings.filter((w) => w.includes('`xs.sort()` changes the array in place on the web')), target).toHaveLength(1)
+    }
+  })
+
+  it('a default sort over elements with no text key is named once, by the method written', () => {
+    const src = `export function c_flags(): string { const xs = [true, false]; return String(xs.toSorted().length) }`
+    for (const target of ['swift', 'kotlin'] as const) {
+      const { warnings } = emitCorpus(src, target)
+      expect(warnings, target).toHaveLength(1)
+      expect(warnings[0]).toContain('`.toSorted()` with no comparator')
+    }
+  })
+
+  it('a string concat with an argument that is not a string is named, not given its own number text', () => {
+    const src = `export function c_text(): string { const d = 0.5 * 4; const n = 1; return 'a'.concat(d, 'x') + 'a'.concat(n) }`
+    for (const target of ['swift', 'kotlin'] as const) {
+      const { warnings } = emitCorpus(src, target)
+      expect(warnings.filter((w) => w.includes('`.concat(…)` on a string with an argument that is not a string')), target).toHaveLength(1)
+      expect(warnings, target).toHaveLength(1)
+    }
   })
 
   it('nothing is refused', () => {

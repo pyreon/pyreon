@@ -290,15 +290,14 @@ export function unmappedMethodWarning(
  * even a "faithful" mapping to `sorted()` would answer differently from the
  * web — which is why this warns rather than lowering.
  */
-export function unloweredSortWarning(reason: 'no-comparator' | 'shape'): string {
+export function unloweredSortWarning(reason: 'no-comparator' | 'shape', method: 'sort' | 'toSorted' = 'sort'): string {
   const head =
     reason === 'no-comparator'
-      ? '`.sort()` with no comparator does not lower to iOS or Android'
-      : '`.sort(…)` with this comparator shape does not lower to iOS or Android'
+      ? `\`.${method}()\` with no comparator over elements that are not strings or numbers does not lower to iOS or Android`
+      : `\`.${method}(…)\` with this comparator shape does not lower to iOS or Android`
   return (
     `${head} — the emit falls through verbatim and will not compile. Pass a 2-parameter ` +
-    `expression comparator (\`.sort((a, b) => a - b)\`). Note JS \`sort()\` with no comparator ` +
-    `compares elements as STRINGS (\`[10, 9, 1]\` sorts to \`[1, 10, 9]\`), which no native sort ` +
-    `does — so the comparator is required for the two platforms to agree with the web anyway.`
+    `expression comparator (\`.${method}((a, b) => a - b)\`). With no comparator JS compares the elements as ` +
+    `STRINGS (\`[10, 9, 1]\` sorts to \`[1, 10, 9]\`); that order lowers for an array of strings or numbers only.`
   )
 }
