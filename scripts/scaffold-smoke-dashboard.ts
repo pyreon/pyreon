@@ -8,7 +8,7 @@
  * the token each request carries.
  */
 
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
@@ -247,10 +247,8 @@ function checkClientBundle(projectDir: string): void {
 }
 
 function builtFilesWith(dir: string, pattern: RegExp): string[] {
-  return readdirSync(dir).flatMap((name) => {
-    const path = join(dir, name)
-    if (statSync(path).isDirectory()) return builtFilesWith(path, pattern)
-
-    return /\.m?js$/.test(name) && pattern.test(readFileSync(path, 'utf-8')) ? [path] : []
-  })
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && /\.m?js$/.test(entry.name))
+    .map((entry) => join(entry.parentPath, entry.name))
+    .filter((path) => pattern.test(readFileSync(path, 'utf-8')))
 }
