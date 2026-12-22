@@ -139,8 +139,7 @@ export function createBoardDoc(
   let titleStore: SyncedStore<{ title: string }> | null = null
   // Without IndexedDB (or when the route moved on mid-load) `whenSynced`
   // rejects; the board then opens in memory only.
-  const loaded = persist.whenSynced.catch(() => undefined)
-  void Promise.all([loaded, initialTitle.catch(() => '')]).then(([, title]) => {
+  void Promise.all([persist.whenSynced.catch(() => undefined), initialTitle.catch(() => '')]).then(([, title]) => {
     if (disposed) return // the route moved on before the load finished
     titleStore = syncedStore({ title }, { doc })
     ready = true

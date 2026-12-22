@@ -99,7 +99,7 @@ class IndexedDbPersistence implements YjsPersistence {
   readonly #dbName: string
   /** Null while opening, and after another tab or the browser closed it. */
   #db: IDBDatabase | null = null
-  #reconnecting: Promise<void> | null = null
+  #isReconnecting = false
   /** The stored state is in the doc, and the doc's state is stored. */
   #loaded = false
   #destroyed = false
@@ -218,7 +218,11 @@ class IndexedDbPersistence implements YjsPersistence {
   }
 
   #reconnect(): void {
-    this.#reconnecting ??= this.#connect()
+    if (this.#isReconnecting) {
+      return
+    }
+    this.#isReconnecting = true
+    void this.#connect()
       .catch((error: unknown) => {
         if (!this.#destroyed) {
           this.#report('could not reopen IndexedDB', error)
@@ -226,7 +230,7 @@ class IndexedDbPersistence implements YjsPersistence {
         this.#stop()
       })
       .finally(() => {
-        this.#reconnecting = null
+        this.#isReconnecting = false
       })
   }
 
