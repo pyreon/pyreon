@@ -1035,6 +1035,18 @@ describe('preloadRoute / router.preloadComponents', () => {
 
 // ─── _loaderCache LRU cap (regression for missing _maxCacheSize wiring) ────
 describe('router — _loaderCache LRU cap', () => {
+  /** The cached keys as the app sees them, through `invalidateLoader`. */
+  function appKeys(router: RouterInstance): string[] {
+    const keys: string[] = []
+    router.invalidateLoader((key) => {
+      keys.push(key)
+
+      return false
+    })
+
+    return keys
+  }
+
   // Pre-fix: `_maxCacheSize` was wired through from `RouterOptions.maxCacheSize`
   // (default 100) but the loader cache write paths in router.ts never read it
   // — only `_componentCache` enforced the cap. Long-running SPAs navigating
@@ -1064,10 +1076,10 @@ describe('router — _loaderCache LRU cap', () => {
     expect(router._loaderCache.size).toBe(3)
 
     // FIFO: the OLDEST insertion (posts:1) must have been evicted.
-    expect(router._loaderCache.has('posts:1')).toBe(false)
-    expect(router._loaderCache.has('posts:2')).toBe(true)
-    expect(router._loaderCache.has('posts:3')).toBe(true)
-    expect(router._loaderCache.has('posts:4')).toBe(true)
+    expect(appKeys(router).includes('posts:1')).toBe(false)
+    expect(appKeys(router).includes('posts:2')).toBe(true)
+    expect(appKeys(router).includes('posts:3')).toBe(true)
+    expect(appKeys(router).includes('posts:4')).toBe(true)
   })
 
   test('does not evict when cap is not exceeded', async () => {
@@ -1087,9 +1099,9 @@ describe('router — _loaderCache LRU cap', () => {
     await router.push('/posts/3')
 
     expect(router._loaderCache.size).toBe(3)
-    expect(router._loaderCache.has('posts:1')).toBe(true)
-    expect(router._loaderCache.has('posts:2')).toBe(true)
-    expect(router._loaderCache.has('posts:3')).toBe(true)
+    expect(appKeys(router).includes('posts:1')).toBe(true)
+    expect(appKeys(router).includes('posts:2')).toBe(true)
+    expect(appKeys(router).includes('posts:3')).toBe(true)
   })
 
   test('default maxCacheSize (100) caps cache after 100 unique keys', async () => {
@@ -1111,10 +1123,10 @@ describe('router — _loaderCache LRU cap', () => {
 
     expect(router._loaderCache.size).toBe(100)
     // Earliest 5 keys (0-4) evicted.
-    expect(router._loaderCache.has('posts:0')).toBe(false)
-    expect(router._loaderCache.has('posts:4')).toBe(false)
-    expect(router._loaderCache.has('posts:5')).toBe(true)
-    expect(router._loaderCache.has('posts:104')).toBe(true)
+    expect(appKeys(router).includes('posts:0')).toBe(false)
+    expect(appKeys(router).includes('posts:4')).toBe(false)
+    expect(appKeys(router).includes('posts:5')).toBe(true)
+    expect(appKeys(router).includes('posts:104')).toBe(true)
   })
 })
 
