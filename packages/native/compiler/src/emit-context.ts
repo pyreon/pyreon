@@ -17,8 +17,9 @@
  * "Element lowering plugins" table in `.agents/guides/multiplatform/README.md`.
  */
 
+import type { ComponentReadOwner } from './component-reads'
 import type { PluginScope } from './plugin-scope'
-import type { ChildIR, ComponentIR, DeclIR, ExprIR, ExtDecl, JsxElementIR, StatementIR, TypeIR } from './types'
+import type { ChildIR, DeclIR, ExprIR, ExtDecl, JsxElementIR, StatementIR, TypeIR } from './types'
 
 export type EmitTarget = 'swift' | 'kotlin'
 
@@ -59,25 +60,11 @@ export interface ComponentInfo {
   /** Whether `tag` names a component declared in the file being emitted (so it is not the plugin's to claim). */
   isDeclared(tag: string): boolean
   /**
-   * What `name` is inside the component being emitted: one of its props (or the props parameter itself), one of its
-   * body-level declarations, or `undefined` for anything it does not own (a module-scope name, a global). A lowering
-   * that moves a callback out of the component body (into a stored property's initializer, a `remember` block) asks
-   * this to learn whether the callback would still read the component's CURRENT value there.
+   * The component values `body` reads besides its own `params`, by the name the author wrote (`props.category`, `query`),
+   * each with its owner (`component-reads.ts`). A lowering that moves a callback out of the component's body asks this:
+   * out there the callback does not see the component's current values.
    */
-  owns(name: string): 'prop' | 'local' | undefined
-}
-
-/** The names `c` owns, for {@link ComponentInfo.owns}: a body-level declaration hides a prop of the same name, as in JS. */
-export function componentOwnNames(c: ComponentIR): ReadonlyMap<string, 'prop' | 'local'> {
-  const out = new Map<string, 'prop' | 'local'>()
-  if (c.propsParamName !== undefined) out.set(c.propsParamName, 'prop')
-  for (const p of c.props) out.set(p.name, 'prop')
-  for (const d of c.decls) {
-    const name = (d as { name?: unknown }).name
-    if (typeof name === 'string') out.set(name, 'local')
-  }
-
-  return out
+  reads(body: ExprIR, params: readonly string[]): ReadonlyMap<string, ComponentReadOwner>
 }
 
 /** See `EmitContext.helperLiteral`. */

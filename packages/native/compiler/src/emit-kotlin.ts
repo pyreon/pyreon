@@ -4,6 +4,7 @@
 // `var x by remember { mutableStateOf(initial) }`, computeds to
 // `derivedStateOf { ... }`, JSX elements to Composable function calls.
 
+import { componentReads, componentScope, NO_COMPONENT_SCOPE, type ComponentScope } from './component-reads'
 import { describeAccess, freshArrayCall } from './value-alias'
 import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
 import { unloweredSignalMethodWarning } from './signal-object-methods'
@@ -225,7 +226,6 @@ import type { SpreadResolver } from './spread-lowering'
 import {
   createKotlinEmitContext,
   helperLiteralOf,
-  componentOwnNames,
   type ComponentInfo,
   type KotlinEmitContext,
   type MemberEmitScope,
@@ -495,8 +495,8 @@ let _moduleViewHelpersKotlin: Map<string, ViewHelper> = new Map()
 let _moduleClosureNames: ReadonlySet<string> = new Set()
 let _viewHelpersKotlin: Map<string, ViewHelper> = new Map()
 let _activeComponentName = ''
-/** The names the component being emitted owns: its props and props parameter, and its body-level declarations (`ComponentInfo.owns`). */
-let _componentOwnNames: ReadonlyMap<string, 'prop' | 'local'> = new Map()
+/** What the component being emitted owns (`ComponentInfo.reads`). */
+let _componentScope: ComponentScope = NO_COMPONENT_SCOPE
 /** The top-level function being emitted, for a warning that names where it was raised (restored per function). */
 let _activeFunctionName: string | undefined
 
@@ -1932,7 +1932,7 @@ function emitKotlinComponent(c: ComponentIR): string {
   // Local binding names may repeat in unrelated components. Seed the kind,
   // bounds and reset value together, and release them with this component.
   _activeComponentName = c.name
-  _componentOwnNames = componentOwnNames(c)
+  _componentScope = componentScope(c)
   // Component-scope const literals → static-attr resolution (mirror of Swift).
   _componentConstMapKotlin = buildComponentConstMap(c.decls)
   _componentObjectConstsKotlin = buildObjectConstFields(c.decls)
@@ -6822,7 +6822,7 @@ const kotlinComponentInfo: ComponentInfo = {
     return _componentValueConstExprsKotlin
   },
   isDeclared: (tag) => _componentNames.has(tag),
-  owns: (name) => _componentOwnNames.get(name),
+  reads: (body, params) => componentReads(body, params, _componentScope),
 }
 
 /** The file's struct registry, as a plugin reads it. */
@@ -12020,7 +12020,7 @@ function resetKotlinEmitState(): void {
   _moduleClosureNames = new Set()
   _viewHelpersKotlin = new Map()
   _activeComponentName = ''
-  _componentOwnNames = new Map()
+  _componentScope = NO_COMPONENT_SCOPE
   _activeFunctionName = undefined
   _signalEnumTypes = new Map()
   _activeEnumType = undefined

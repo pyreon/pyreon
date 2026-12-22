@@ -378,18 +378,30 @@ describe('createTableState cells — a string union is its string, not the nativ
   })
 })
 
-/** The warnings of a component `T(props: { category: string; items: Row[] })` holding one table, on `target`. */
-function warningsOf(options: string, target: 'swift' | 'kotlin', rowType = '{ id: number; name: string }'): string[] {
+interface Holder {
+  rowType?: string
+  /** Body-level declarations before the table. */
+  body?: string
+  /** The component's parameter list. */
+  params?: string
+}
+
+/** The warnings of a component holding one table, on `target`; a compile error is thrown. */
+function warningsOf(options: string, target: 'swift' | 'kotlin', holder: Holder = {}): string[] {
+  const { rowType = '{ id: number; name: string }', body = '', params = 'props: { category: string; items: Row[] }' } = holder
+
   return transform(
     `
-import { signal } from '@pyreon/reactivity'
+import { computed, signal } from '@pyreon/reactivity'
 import { createTableState } from '@pyreon/table'
 import { Stack, Text, For } from '@pyreon/primitives'
 type Row = ${rowType}
 const PREFIX = 'row-'
-export function T(props: { category: string; items: Row[] }) {
+const category = 'module'
+export function T(${params}) {
   const rows = signal<Row[]>([])
   const query = signal('')
+  ${body}
   const t = createTableState(${options})
   return (<Stack><For each={t.rows()}>{(u) => <Text>{String(u.id)}</Text>}</For></Stack>)
 }
@@ -398,37 +410,65 @@ export function T(props: { category: string; items: Row[] }) {
   ).warnings
 }
 
+const byAccessor = (body: string): string => `{ data: () => rows(), columns: [{ id: 'name', accessor: (r: Row) => ${body} }] }`
+const byData = (body: string): string => `{ data: () => ${body}, columns: [{ id: 'name' }] }`
+
 // The engine is built once, outside the component's body (a stored property's initializer on SwiftUI, a `remember`
 // block on Compose), so a callback that reads the component's own values does not build on iOS and keeps a prop's
-// first value on Android. Until that lowers (#5304) it is named on BOTH targets.
-describe.each(['swift', 'kotlin'] as const)('createTableState — a callback that reads the component is named (%s)', (target) => {
-  const named: [string, string, RegExp][] = [
-    ['a filterFn reading a prop', `{ data: () => rows(), columns: [{ id: 'name' }], filterFn: (r: Row, q: string) => r.name === props.category && r.name.includes(q) }`, /`filterFn` reads `props` from the component.*#5304/],
-    ['a filterFn reading a signal', `{ data: () => rows(), columns: [{ id: 'name' }], filterFn: (r: Row, q: string) => r.name.includes(query()) }`, /`filterFn` reads `query` from the component/],
-    ['an accessor reading a prop', `{ data: () => rows(), columns: [{ id: 'name', accessor: (r: Row) => props.category + r.name }] }`, /the `accessor` of column `name` reads `props` from the component/],
-    ['a rowId reading a prop', `{ data: () => rows(), columns: [{ id: 'name' }], rowId: (r: Row) => props.category + String(r.id) }`, /`rowId` reads `props` from the component/],
-    ['a nested callback reading a prop', `{ data: () => rows(), columns: [{ id: 'name', accessor: (r: Row) => [r.name].map((n) => n + props.category) }] }`, /the `accessor` of column `name` reads `props`/],
-    ['data reading a prop', `{ data: () => props.items, columns: [{ id: 'name' }] }`, /`data` reads the prop `props`.*#5304/],
+// first value on Android. A warning does not stop an Android build, so until it lowers (#5304) it is a compile error.
+describe.each(['swift', 'kotlin'] as const)('createTableState — a callback that reads the component (%s)', (target) => {
+  const refused: [string, string, RegExp, Holder?][] = [
+    ['a filterFn reading a prop', `{ data: () => rows(), columns: [{ id: 'name' }], filterFn: (r: Row, q: string) => r.name === props.category && r.name.includes(q) }`, /`filterFn` reads `props\.category` from the component `T`.*#5304/],
+    ['a filterFn reading a signal', `{ data: () => rows(), columns: [{ id: 'name' }], filterFn: (r: Row, q: string) => r.name.includes(query()) }`, /`filterFn` reads `query` from/],
+    ['an accessor reading a prop', byAccessor('props.category + r.name'), /the `accessor` of column `name` reads `props\.category` from/],
+    ['a rowId reading a prop', `{ data: () => rows(), columns: [{ id: 'name' }], rowId: (r: Row) => props.category + String(r.id) }`, /`rowId` reads `props\.category` from/],
+    ['a nested callback reading a prop', byAccessor('[r.name].map((n) => n + props.category)'), /reads `props\.category` from/],
+    ['a nested block body reading a prop', byAccessor(`[r.name].map((n) => { const x = n + props.category; return x })`), /reads `props\.category` from/],
+    ['a destructured prop', byAccessor('category + r.name'), /reads `category` from/, { params: '{ category }: { category: string }' }],
+    // The nested parameter hides the name inside its own callback only.
+    ['a name a nested parameter hides elsewhere', byAccessor(`[r.name].map((category) => category).join('') + category`), /reads `category` from/, { params: '{ category }: { category: string }' }],
   ]
 
-  it.each(named)('%s', (_label, options, message) => {
-    expect(warningsOf(options, target).join('\n')).toMatch(message)
+  it.each(refused)('%s stops the compile with a named error', (_label, options, message, holder) => {
+    expect(() => warningsOf(options, target, holder)).toThrow(message)
   })
 
-  it('a callback reading its parameters, a nested parameter and a module-scope const is not named', () => {
-    const options = `{ data: () => rows(), columns: [{ id: 'name', accessor: (r: Row) => [r.name].map((n) => PREFIX + n) }], rowId: (r: Row) => PREFIX + String(r.id), filterFn: (r: Row, q: string) => r.name.includes(q) }`
+  const own: [string, string][] = [
+    ['its parameters, a nested parameter and a module-scope const', `{ data: () => rows(), columns: [{ id: 'name', accessor: (r: Row) => [r.name].map((n) => PREFIX + n) }], rowId: (r: Row) => PREFIX + String(r.id), filterFn: (r: Row, q: string) => r.name.includes(q) }`],
+    ['a module-scope const spelled like a prop', byAccessor('category + r.name')],
+    ['a nested parameter spelled like a signal', byAccessor(`[r.name].map((query) => query + '!')`)],
+    ['a nested local spelled like a signal', byAccessor(`[r.name].map((n) => { const query = n + '!'; return query })`)],
+  ]
 
+  it.each(own)('one reading %s compiles with no warning', (_label, options) => {
     expect(warningsOf(options, target)).toEqual([])
   })
 
+  const following: [string, string, string, string][] = [
+    ['a prop', '', 'props.items', 'props.items'],
+    ['a computed over a prop', 'const shown = computed(() => props.items.filter((r) => r.id > 1))', 'shown()', 'shown'],
+    ['a computed over a computed over a prop', 'const all = computed(() => props.items)\n  const shown = computed(() => all().filter((r) => r.id > 1))', 'shown()', 'shown'],
+    ['a function over a prop', 'const list = () => props.items', 'list()', 'list'],
+    ['a const over a prop', 'const list = props.items', 'list', 'list'],
+  ]
+
+  it.each(following)('`data` reading %s is named: the native table does not follow it', (_label, body, expr, name) => {
+    expect(warningsOf(byData(expr), target, { body }).join('\n')).toContain(`\`data\` reads \`${name}\`, which follows a prop`)
+  })
+
+  it('`data` reading a signal, or a computed over one, is not named', () => {
+    expect(warningsOf(byData('rows()'), target)).toEqual([])
+    expect(warningsOf(byData('shown()'), target, { body: 'const shown = computed(() => rows().filter((r) => r.id > 1))' })).toEqual([])
+  })
+
   it('a `string | number` column is named: natively it sorts as text', () => {
-    const w = warningsOf(`{ data: () => rows(), columns: [{ id: 'v' }] }`, target, '{ id: number; v: string | number }')
+    const w = warningsOf(`{ data: () => rows(), columns: [{ id: 'v' }] }`, target, { rowType: '{ id: number; v: string | number }' })
 
     expect(w.join('\n')).toMatch(/the type of the row's `v` field \(column `v`\) could not be resolved/)
   })
 
   it('a Date column is named: the web orders it by its local-time text', () => {
-    const w = warningsOf(`{ data: () => rows(), columns: [{ id: 'at' }, { id: 'when', accessor: (r: Row) => r.at }] }`, target, '{ id: number; at: Date }')
+    const w = warningsOf(`{ data: () => rows(), columns: [{ id: 'at' }, { id: 'when', accessor: (r: Row) => r.at }] }`, target, { rowType: '{ id: number; at: Date }' })
 
     expect(w.join('\n')).toMatch(/the row's `at` field \(column `at`\) is a Date/)
     expect(w.join('\n')).toMatch(/what the `accessor` of column `when` returns is a Date/)

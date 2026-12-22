@@ -10,4 +10,8 @@ On iOS and Android, `createTableState` now honours every option it accepts. A co
 
 What cannot lower is refused by name in `pyreon native check` and the table is not lowered: a block-body or referenced callback, `filterFn`'s third `columns` parameter, a computed `pageSize` or column `id`, a spread, and any option the native engine does not have. No option is dropped silently.
 
-A string-union or string-`enum` cell is its string on both targets (on iOS it was the native case name, so it sorted and filtered differently). Three shapes that compiled to a table that behaves differently from the web are now named on both targets: a callback (`accessor`, `rowId`, `filterFn`) that reads the component's own props, signals or constants, and a `data` getter that reads a prop (the native engine is built once, outside the component's body); a `string | number` column, which sorts as text natively; and a `Date` column, which the web orders by its local-time text.
+A string-union or string-`enum` cell is its string on both targets (on iOS it was the native case name, so it sorted and filtered differently).
+
+A callback (`accessor`, `rowId`, `filterFn`) that reads the component's own props, signals or constants is a compile error on both targets: the native table is built once, outside the component's body, so it would not build on iOS and would keep a prop's first value on Android.
+
+Three shapes that compile but behave differently from the web are now named: a `data` getter that reads a prop, directly or through a computed, a function or a `const`; a `string | number` column, which sorts as text natively; and a `Date` column, which the web orders by its local-time text.

@@ -9,7 +9,6 @@
 // (`remember` runs sequentially, so the closure can name the row signal directly).
 
 import {
-  forEachExpr,
   staticPropKey,
   unwrapTypeLayers,
   type CallRecognizer,
@@ -385,37 +384,21 @@ function callbackArgs(target: Target, decl: ExtDecl, element: TypeIR, ctx: Emit)
   return out
 }
 
-/**
- * The names `body` reads that the component owns, besides the callback's own `params`. A nested callback's parameters
- * are its own too; a nested block-bodied callback cannot be read here, so it counts as reading the component (`?`).
- */
-function ownedReads(body: ExprIR, params: readonly (string | undefined)[], ctx: Emit, only?: 'prop'): string[] {
-  const bound = new Set<string>(params.filter((p): p is string => p !== undefined))
-  const read = new Set<string>()
-  const { owns } = ctx.component()
-  forEachExpr(body, (n) => {
-    if (n.kind === 'arrow') {
-      for (const p of n.params) bound.add(p)
-      if (n.stmts !== undefined && only === undefined) read.add('?')
-    }
-  })
-  forEachExpr(body, (n) => {
-    if (n.kind !== 'identifier' || bound.has(n.name)) return
-    const owner = owns(n.name)
-    if (owner !== undefined && (only === undefined || owner === only)) read.add(n.name)
-  })
-
-  return [...read]
-}
+const quoted = (names: Iterable<string>): string => [...names].map((n) => `\`${n}\``).join(', ')
 
 /**
  * The engine is built ONCE, outside the component's body: a stored property's initializer on SwiftUI (which cannot
- * name `self`, so the file does not build) and a `remember` block on Compose (which keeps the values it first saw, so
- * a prop read there never updates). A callback that reads the component's own values is therefore named here, on both
- * targets, instead of compiling to a table that filters by a stale value (#5304 tracks lowering it).
+ * name `self`, so the file does not build) and a `remember` block on Compose (which keeps a prop's first value, so the
+ * table would sort and filter by a stale one). A callback that reads the component's own values therefore stops the
+ * compile on both targets, naming what it reads, until it lowers (#5304). A warning would not do: Android builds.
+ *
+ * `data` is bound differently (`setData` on SwiftUI), builds on both targets and follows a signal; a PROP behind it,
+ * directly or through a computed, a function or a `const`, is not followed, and that is a named warning.
  */
-function warnOwnedReads(decl: ExtDecl, ctx: Emit): void {
+function checkComponentReads(decl: ExtDecl, ctx: Emit): void {
   const { dataBody, columns, rowId, filterFn } = payloadOf(decl)
+  const head = `createTableState declaration \`${decl.name}\`: `
+  const component = ctx.component()
   const sites: [string, TableCallback | undefined][] = [
     ...columns.map((c): [string, TableCallback | undefined] => [`the \`accessor\` of column \`${c.id}\``, c.accessor]),
     ['`rowId`', rowId],
@@ -423,17 +406,16 @@ function warnOwnedReads(decl: ExtDecl, ctx: Emit): void {
   ]
   for (const [what, cb] of sites) {
     if (cb === undefined) continue
-    const names = ownedReads(cb.body, cb.params, ctx)
-    if (names.length === 0) continue
-    const read = names.includes('?') ? 'holds a block-bodied callback, which may read the component\'s own values' : `reads ${names.map((n) => `\`${n}\``).join(', ')} from the component`
-    ctx.warn(
-      `createTableState declaration \`${decl.name}\`: ${what} ${read}. The native engine is built once, outside the component's body, so this does not build on iOS, and on Android a prop read there keeps the first value it had (#5304). A table callback may read its own parameters and module-scope values only; carry the value on the row, or in the filter query.`,
+    const reads = component.reads(cb.body, cb.params.filter((p): p is string => p !== undefined))
+    if (reads.size === 0) continue
+    throw new Error(
+      `[Pyreon] ${head}${what} reads ${quoted(reads.keys())} from the component \`${component.name}\`. Natively the table is built once, outside the component's body, so it would not build on iOS and would keep a prop's first value on Android (#5304). For now a table callback can read its own parameters and module-scope values: carry the value on the row, or in the filter query.`,
     )
   }
-  const props = ownedReads(dataBody, [], ctx, 'prop')
-  if (props.length > 0) {
+  const stale = [...component.reads(dataBody, [])].filter(([, owner]) => owner !== 'local').map(([name]) => name)
+  if (stale.length > 0) {
     ctx.warn(
-      `createTableState declaration \`${decl.name}\`: \`data\` reads the prop ${props.map((n) => `\`${n}\``).join(', ')}. The native engine keeps the getter it was first given, so the table would not follow the prop when the parent changes it (#5304). Read the rows from a signal the component owns.`,
+      `${head}\`data\` reads ${quoted(stale)}, which follows a prop. The native table keeps the value it was first given, so it does not update when the parent passes a new one (#5304). Read the rows from a signal the component owns.`,
     )
   }
 }
@@ -452,7 +434,7 @@ const tableDecl: DeclEmitter = {
   },
   swift(decl, ctx) {
     const { dataBody, pageSize, columns } = payloadOf(decl)
-    warnOwnedReads(decl, ctx)
+    checkComponentReads(decl, ctx)
     const element = rowElement(ctx.inferType(dataBody))
     const cols = columns.map((c) => column('swift', c, element, decl, ctx)).join(', ')
     const pageArg = pageSize > 0 ? `, pageSize: ${pageSize}` : ''
@@ -461,7 +443,7 @@ const tableDecl: DeclEmitter = {
   },
   kotlin(decl, ctx) {
     const { dataBody, pageSize, columns } = payloadOf(decl)
-    warnOwnedReads(decl, ctx)
+    checkComponentReads(decl, ctx)
     const element = rowElement(ctx.inferType(dataBody))
     const cols = columns.map((c) => column('kotlin', c, element, decl, ctx)).join(', ')
     const pageArg = pageSize > 0 ? `, ${pageSize}` : ''

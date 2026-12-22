@@ -8,6 +8,7 @@
 // Type inference is deliberately naive — numeric assumption for
 // computed properties. Phase 1 grows a real inference pass.
 
+import { componentReads, componentScope, NO_COMPONENT_SCOPE, type ComponentScope } from './component-reads'
 import { swiftAnnotationIsUntyped, untypedComputedWarning } from './computed-type'
 import { accessorBody, blockOnValuePropWarning } from './block-accessor-lift'
 import { unloweredSignalMethodWarning } from './signal-object-methods'
@@ -236,7 +237,6 @@ import type { SpreadResolver } from './spread-lowering'
 import {
   createSwiftEmitContext,
   helperLiteralOf,
-  componentOwnNames,
   type ComponentInfo,
   type HostStateSlot,
   type MemberEmitScope,
@@ -496,8 +496,8 @@ let _moduleViewHelpersSwift: Map<string, ViewHelper> = new Map()
 let _moduleClosureNames: ReadonlySet<string> = new Set()
 let _viewHelpersSwift: Map<string, ViewHelper> = new Map()
 let _activeComponentName = ''
-/** The names the component being emitted owns: its props and props parameter, and its body-level declarations (`ComponentInfo.owns`). */
-let _componentOwnNames: ReadonlyMap<string, 'prop' | 'local'> = new Map()
+/** What the component being emitted owns (`ComponentInfo.reads`). */
+let _componentScope: ComponentScope = NO_COMPONENT_SCOPE
 /** The top-level function being emitted, for a warning that names where it was raised (restored per function). */
 let _activeFunctionName: string | undefined
 
@@ -2371,7 +2371,7 @@ function emitSwiftComponent(c: ComponentIR): string {
   // Local binding names may repeat in unrelated components. Seed the kind,
   // bounds and reset value together, and release them with this component.
   _activeComponentName = c.name
-  _componentOwnNames = componentOwnNames(c)
+  _componentScope = componentScope(c)
   warnSwiftViewMemberCollision(c)
   // Store field types thread into the inference ctx so computeds over
   // store reads (`useApp().store.tasks().filter(...).length`) infer a
@@ -8146,7 +8146,7 @@ const swiftComponentInfo: ComponentInfo = {
     return _componentValueConstExprs
   },
   isDeclared: (tag) => _componentNames.has(tag),
-  owns: (name) => _componentOwnNames.get(name),
+  reads: (body, params) => componentReads(body, params, _componentScope),
 }
 
 /** The file's struct registry, as a plugin reads it. */
@@ -13505,7 +13505,7 @@ function resetSwiftEmitState(): void {
   _moduleClosureNames = new Set()
   _viewHelpersSwift = new Map()
   _activeComponentName = ''
-  _componentOwnNames = new Map()
+  _componentScope = NO_COMPONENT_SCOPE
   _activeFunctionName = undefined
   _structFieldsToName = new Map()
   _structTypedKeyToName = new Map()
