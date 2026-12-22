@@ -38,6 +38,11 @@
       "import": "./lib/arktype.js",
       "types": "./lib/types/arktype.d.ts"
     },
+    "./issues": {
+      "bun": "./src/issues.ts",
+      "import": "./lib/issues.js",
+      "types": "./lib/types/issues.d.ts"
+    },
     "./native-plugin": {
       "bun": "./src/native-plugin.ts",
       "import": "./lib/native-plugin.js",

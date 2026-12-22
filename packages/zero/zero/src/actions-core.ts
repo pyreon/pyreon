@@ -7,7 +7,7 @@ import { getActiveRouter, getRedirectInfo, redirect, safeRedirectLocation } from
 import type { MiddlewareContext } from '@pyreon/server'
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { FieldIssue } from '@pyreon/validation'
-import { toFieldIssues } from '@pyreon/validation'
+import { toFieldIssues } from '@pyreon/validation/issues'
 import type { ActionRouter, EnhancedActionResponse } from './action-wire'
 import { actionAnswerResponse, actionBase, ENHANCED_ACTION_HEADER, followActionRedirect, readActionAnswer } from './action-wire'
 import { _resetSubmissions } from './form'
