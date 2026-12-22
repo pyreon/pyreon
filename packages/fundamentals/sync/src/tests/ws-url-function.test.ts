@@ -110,11 +110,13 @@ describe('a function as the URL', () => {
     failing = false
     await vi.advanceTimersByTimeAsync(1)
     expect(urls()).toEqual(['ws://relay/room'])
-    // The next failure is news again.
+    // The next failure is news again. The delay keeps growing: nothing synced.
     last().accept()
     failing = true
     last().drop()
-    await vi.advanceTimersByTimeAsync(200)
+    await vi.advanceTimersByTimeAsync(799)
+    expect(warn).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
     expect(warn).toHaveBeenCalledTimes(2)
   })
 

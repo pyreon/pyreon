@@ -151,6 +151,9 @@ export function connectViaWebSocket(
   const markSynced = () => {
     if (!firstSyncPending) return
     firstSyncPending = false
+    // The relay let us in and answered: only now is the next delay short again. A
+    // socket that opens and is closed right after (1013) is one more failure.
+    attempt = 0
     syncedSig.set(true)
   }
   // The doc-owned sync state the create-if-missing seed consults (issue #2380).
@@ -291,7 +294,6 @@ export function connectViaWebSocket(
     ws = new WS(target)
     ws.binaryType = 'arraybuffer'
     ws.onopen = () => {
-      attempt = 0
       connected = true
       // Arm the first-sync marker: the reply to the SV we send below flips
       // `synced` true once the round-trip completes.
@@ -367,6 +369,12 @@ export function connectViaWebSocket(
           new Error(
             '[Pyreon] connectViaWebSocket: the relay refused the connection (4401 unauthorized) — this transport will never sync. Check the token your `authorize` hook reads.',
           ),
+        )
+      }
+      // Trying again sends the same frame, so say why it never syncs.
+      if (event.code === 1009 && process.env.NODE_ENV !== 'production') {
+        console.warn(
+          "[Pyreon] connectViaWebSocket: the relay closed the connection because a frame was too large (1009). A document larger than the relay's `maxPayload` cannot be sent: raise it in createSyncServer.",
         )
       }
       attemptOver()

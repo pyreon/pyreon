@@ -12,3 +12,5 @@ await createSyncServer({ port: 1234 })
 // after, for local development or a relay that is meant to be public
 await createSyncServer({ port: 1234, authorize: 'everyone' })
 ```
+
+**Breaking:** `maxPayload` defaults to 16 MiB (before: 100 MiB). A client that joins a room which lacks its document sends the whole document in one frame, so set `maxPayload` when your documents are larger. The client warns in development when the relay closes it for this (1009).

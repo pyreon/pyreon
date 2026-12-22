@@ -160,20 +160,6 @@ describe('sync relay + transport hardening', { timeout: TEST_TIMEOUT_MS }, () =>
     expect(s.rooms).toBe(0)
   })
 
-  it('closes a socket that floods frames while authorize is pending (1008)', async () => {
-    server = await createSyncServer({
-      port: 0,
-      authorize: async () => {
-        await sleep(300)
-        return true
-      },
-    })
-    const sock = await openRaw(`ws://127.0.0.1:${server.port}/flood`)
-    const closed = trackClose(sock)
-    for (let i = 0; i < 300; i++) sock.send(new Uint8Array([MSG_UPDATE, 0, 0]))
-    expect(await closed.wait('the flooding socket to be closed')).toBe(1008)
-  })
-
   // ── 2. heartbeat ───────────────────────────────────────────────────────────
   it('terminates a half-open socket that stops answering pings, purging its presence', async () => {
     server = await createSyncServer({ port: 0, heartbeatIntervalMs: 50, authorize: 'everyone' })

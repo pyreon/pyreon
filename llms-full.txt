@@ -3236,7 +3236,7 @@ host.destroy() // tears down the transport + document
 import { createYjsDoc, connectViaWebSocket } from "@pyreon/sync/yjs"
 const doc = createYjsDoc()
 const title = syncedSignal({ doc, key: "title", initial: "Untitled" })
-connectViaWebSocket(doc, "wss://sync.example.com/my-room?token=abc")
+connectViaWebSocket(doc, "wss://sync.example.com/my-room")
 
 const body = syncedText(doc, "body")
 // <textarea value={body()} onInput={e => body.set(e.currentTarget.value)} />
@@ -3254,7 +3254,7 @@ const doc = createYjsDoc()
 const presence = syncedAwareness<{ name: string; cursor?: { x: number; y: number } }>(
   doc, { name: "Vít" },
 )
-connectViaWebSocket(doc, "wss://sync.example.com/room?token=abc")
+connectViaWebSocket(doc, "wss://sync.example.com/room")
 // live cursors: window.addEventListener("mousemove", e =>
 //   presence.setLocalField("cursor", { x: e.clientX, y: e.clientY }))
 // <For each={() => presence.others()} by={p => p.clientId}>
@@ -3286,7 +3286,12 @@ link.disconnect()
 
 import { connectViaWebSocket, createYjsDoc } from "@pyreon/sync/yjs"
 const doc = createYjsDoc()
-const t = connectViaWebSocket(doc, "wss://sync.example.com/my-room?token=abc")
+// called for every attempt, so the token can be short-lived
+const t = connectViaWebSocket(doc, async () => {
+  const res = await fetch("/api/sync-token?room=my-room", { method: "POST" })
+  if (!res.ok) throw new Error(`no sync token: ${res.status}`)
+  return `wss://sync.example.com/my-room?token=${encodeURIComponent(await res.text())}`
+})
 // t.synced() // reactive: false until the first sync round-trip completes
 await t.whenSynced()      // gate your OWN default writes on this
 t.disconnect()            // close + stop reconnecting
@@ -3299,7 +3304,7 @@ const title = syncedSignal({ doc, key: "title", initial: "Untitled" })
 import { createSyncServer } from "@pyreon/sync/server"
 const relay = await createSyncServer({
   port: 1234,
-  authorize: ({ room, token }) => token === secretFor(room), // REQUIRED in prod
+  authorize: ({ room, token }) => opensRoom(token, room), // required: who may join
 })
 // later: await relay.close()
 
@@ -3314,7 +3319,7 @@ authorize: ({ room, token, req }) => verify(room, token)
 >
 > **Awareness is ephemeral + the relay is stateful for it**: Presence (syncedAwareness — who's here + cursors) rides a SEPARATE channel from doc updates, is NEVER persisted, and is purged the moment a peer disconnects. The relay tracks per-room awareness (a deliberate departure from its otherwise-stateless doc relay) so a new client sees existing peers instantly and a crashed client is cleaned up on socket close. Don't store anything durable in awareness, and create syncedAwareness BEFORE connecting a transport.
 >
-> **Authorization is table-stakes**: The relay's `authorize` default ALLOWS everything (dev only). Production MUST gate reads + writes per room/doc. Whole-doc CRDTs make partial (per-field) access genuinely hard — use per-doc rooms or permission-scoped sub-docs.
+> **Authorization is table-stakes**: `createSyncServer` does not start without `authorize`: pass a function that gates reads + writes per room/doc, or `'everyone'` for an open relay. Whole-doc CRDTs make partial (per-field) access genuinely hard — use per-doc rooms or permission-scoped sub-docs.
 >
 > **Native / PMTC sync is out of near-term scope**: The `CrdtAdapter` seam keeps a future Loro-via-FFI native engine door open, but compiler WS-emit + a native WS runtime + a CRDT-via-FFI engine are not in scope yet.
 
