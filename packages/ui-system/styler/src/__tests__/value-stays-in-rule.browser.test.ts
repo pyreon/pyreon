@@ -143,7 +143,9 @@ describe('the CSS of a server render, parsed by Chromium', () => {
 
     // The browser's own reading of the text, as nested CSS, has the same declarations.
     style.textContent = `.${name}{${text}}`
-    const count = (list: string[]) => [...list.join(' ').matchAll(/(?<=[{;] )[-\w]+: /g)].map((m) => m[0]).sort()
-    expect(count(rules.slice(0, -1))).toEqual(count(texts(style.sheet!.cssRules)))
+    const names = (list: string[]) => [...list.join(' ').matchAll(/(?<=[{};]\s+)[-\w]+(?=: )/g)].map((m) => m[0]).sort()
+    const own = names(texts(style.sheet!.cssRules))
+    expect(own).toContain('color')
+    expect(names(rules.slice(0, -1))).toEqual(own)
   })
 })
