@@ -22,7 +22,7 @@ export { lockScroll } from './scroll-lock'
 export { ColorModeProvider, provideColorMode, systemColorMode, useColorMode, useProvidedColorMode } from './color-mode'
 export type { ColorMode, ColorModeInput, ColorModeProviderProps } from './color-mode'
 export { documentLocale, provideLocaleSource, useLocaleSource } from './locale'
-export type { LocaleDirection, LocaleSource } from './locale'
+export type { LocaleDirection, LocaleMessageParam, LocaleSource } from './locale'
 export type { Context, ReactiveContext } from './context'
 export {
   createContext,

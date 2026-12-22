@@ -27,6 +27,9 @@ import { createContext, provide, useContext } from './context'
 /** Writing direction of a locale. */
 export type LocaleDirection = 'ltr' | 'rtl'
 
+/** A value a translated message can interpolate. */
+export type LocaleMessageParam = string | number | bigint | boolean | Date | null | undefined
+
 /**
  * The locale in scope, as reactive accessors. Every field is optional: a
  * provider passes what it owns, and a reader that finds a field absent uses
@@ -42,7 +45,7 @@ export interface LocaleSource {
   /** Switch the locale. Absent: the source is read-only. */
   readonly switchTo?: ((tag: string) => void | Promise<void>) | undefined
   /** Translate a key in the active locale; `undefined` when the key is missing. Reactive. */
-  readonly translate?: ((key: string, params?: Readonly<Record<string, unknown>>) => string | undefined) | undefined
+  readonly translate?: ((key: string, params?: Readonly<Record<string, LocaleMessageParam>>) => string | undefined) | undefined
 }
 
 const LocaleSourceContext = /* @__PURE__ */ createContext<LocaleSource | undefined>(undefined)
