@@ -33,7 +33,28 @@
  */
 
 import { flattenIssuePath, isPyreonAdapter, isStandardSchema } from '@pyreon/validation'
+import { ClientError } from './errors'
 import type { ParseFn, SchemaResolver } from './types'
+
+/**
+ * Make `ClientError` a field-issue carrier: from this call on, a 400 or 422
+ * whose body is `{ issues: [...] }` carries those issues, and
+ * `fieldIssuesOf(err)` (`@pyreon/validation/issues`) checks and bounds them.
+ * Any other status (401 / 403 / 404 / 409 / 5xx) or any other body carries
+ * none. Call it once at startup, next to `createHttp`; calling it again
+ * changes nothing.
+ *
+ * Opt-in on purpose: an app that never routes server issues onto form fields
+ * does not ship the protocol in `@pyreon/http`'s main entry.
+ */
+export function carryFieldIssues(): void {
+  Object.defineProperty(ClientError.prototype, Symbol.for('pyreon.fieldIssues'), {
+    configurable: true,
+    value(this: ClientError): unknown {
+      return this.status === 400 || this.status === 422 ? (this.body as { issues?: unknown } | null | undefined)?.issues : undefined
+    },
+  })
+}
 
 /**
  * The issue fields the formatter reads: a Standard Schema issue (`path` an

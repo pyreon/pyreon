@@ -237,7 +237,7 @@ const issues: FieldIssue[] = []
 
 **Codemod `validation-field-issue-names`** renames the imports and every reference that resolves to them (a namespace import's `V.ValidationError` and `import('@pyreon/form').ValidationError` too, and `{@link ValidationError}` in comments), keeps an `as` alias, never renames an unrelated local declaration that happens to share the name, and leaves `@pyreon/validate`'s `ValidationError` class alone. A name your own module EXPORTS keeps its public name: `export type { ValidationError }` becomes `export type { FieldError as ValidationError }`, and `pyreon upgrade` prints a note so you rename it on purpose. Code that wrote to an issue's `path` or `message` gets a type error: build a new issue instead.
 
-A thrown `@pyreon/validate` `ValidationError` and a zod error are not field-issue carriers: `fieldIssuesOf` (`@pyreon/validation/issues`) reads only a value that implements the `Symbol.for('pyreon.fieldIssues')` protocol (zero's `ActionFailure`, an `@pyreon/http` `ClientError` for a 400 / 422 `{ issues }` body). Convert a parse failure explicitly with `toFieldIssues(err.issues)`.
+A thrown `@pyreon/validate` `ValidationError` and a zod error are not field-issue carriers: `fieldIssuesOf` (`@pyreon/validation/issues`) reads only a value that implements the `Symbol.for('pyreon.fieldIssues')` protocol (zero's `ActionFailure`, an `@pyreon/http` `ClientError` for a 400 / 422 `{ issues }` body once the app called `carryFieldIssues()` from `@pyreon/http/schema`). Convert a parse failure explicitly with `toFieldIssues(err.issues)`.
 
 ### The form owns field errors
 
