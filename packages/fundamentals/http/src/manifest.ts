@@ -28,8 +28,8 @@ export default defineManifest({
   peerDeps: ['@pyreon/validation'],
   gotchas: [
     {
-      label: 'A 4xx body `{ issues }` carries field issues',
-      note: 'A `ClientError` needs nothing for it (the core carries no code for it): `@pyreon/validation`\'s `fieldIssuesOf(err)` reads a 4xx error\'s decoded `body` structurally, so when the body is `{ issues: [...] }` (zero\'s action 422 is) it returns them as validated `FieldIssue`s (`path` / `message` / `code` / `key` / primitive `params`, nothing else). A 5xx `ServerError` carries none.',
+      label: 'A 400 / 422 body `{ issues }` carries field issues',
+      note: 'A `ClientError` implements `@pyreon/validation`\'s field-issue protocol (the global `Symbol.for(\'pyreon.fieldIssues\')` key, so http imports nothing): for a 400 or 422 whose body is `{ issues: [...] }` (zero\'s action 422 is), `fieldIssuesOf(err)` from `@pyreon/validation/issues` returns them as checked, bounded `FieldIssue`s (`path` / `message` / `code` / `key` / primitive `params`, nothing else). A 401 / 403 / 404 / 409, any other body and a 5xx `ServerError` carry none.',
     },
     {
       label: 'Retry is OFF by default',

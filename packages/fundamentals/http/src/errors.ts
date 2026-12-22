@@ -106,11 +106,26 @@ export class HttpError extends RequestError {
   }
 }
 
+/** `@pyreon/validation`'s field-issue protocol key; a global symbol, so http imports nothing for it. */
+const FIELD_ISSUES: unique symbol = Symbol.for('pyreon.fieldIssues') as never
+
 /** A 4xx response. */
 export class ClientError extends HttpError {
   constructor(response: HttpResponse, body?: unknown, matched?: string) {
     super(response, body, matched)
     this.name = 'ClientError'
+  }
+
+  /**
+   * The field-issue protocol: a 400 or 422 whose body is `{ issues: [...] }`
+   * carries those issues (`fieldIssuesOf(err)` from `@pyreon/validation/issues`
+   * checks and bounds them). Any other status, 401 / 403 / 404 / 409 included,
+   * or any other body carries none.
+   */
+  [FIELD_ISSUES](): unknown {
+    const body = this.body as { issues?: unknown } | null
+
+    return (this.status === 400 || this.status === 422) && typeof body === 'object' && body !== null ? body.issues : undefined
   }
 }
 

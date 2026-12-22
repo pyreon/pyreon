@@ -23,4 +23,9 @@ export interface Codemod {
   matches: (relPath: string) => boolean
   /** New source, or `null` when the file needs no change. */
   transform: (source: string, relPath: string) => string | null
+  /**
+   * What the user should decide by hand in a file `transform` changed (read
+   * from the source BEFORE the change); `pyreon upgrade` prints them.
+   */
+  notes?: (source: string, relPath: string) => readonly string[]
 }

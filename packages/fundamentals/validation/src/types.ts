@@ -53,10 +53,10 @@ export type FieldIssueParams = Readonly<Record<string, string | number | boolean
  *
  * Every producer emits it and every consumer reads it — the schema adapters
  * here (`zodSchema`, `valibotSchema`, `arktypeSchema`, `standardSchemaToValidator`),
- * `@pyreon/validate`, `@pyreon/form` (`form.setIssues`), zero's server actions
- * (`ActionInputError.issues`) and an HTTP 4xx body read through
- * {@link fieldIssuesOf}. Build it from Standard Schema issues with
- * {@link toFieldIssues}; never hand-flatten a path.
+ * `@pyreon/validate`, zero's server actions
+ * (`ActionInputError.issues`) and a carrier read through `fieldIssuesOf`
+ * (`@pyreon/validation/issues`). Build it from Standard Schema issues with
+ * `toFieldIssues`; never hand-flatten a path. Its fields are read-only.
  *
  * Plain JSON by construction (a string path, primitive `params`), so it crosses
  * the network and the server-to-browser boundary unchanged.

@@ -233,7 +233,7 @@ export function upgrade(options: UpgradeOptions = {}): number {
           target,
           write: !!options.write,
           changes,
-          codemods: codemods.map((r) => ({ id: r.id, files: r.files.map((f) => f.path) })),
+          codemods: codemods.map((r) => ({ id: r.id, files: r.files.map((f) => f.path), notes: r.files.flatMap((f) => f.notes) })),
         },
         null,
         2,
@@ -255,7 +255,10 @@ export function upgrade(options: UpgradeOptions = {}): number {
     console.log(`\n  ${head('codemods')} for the breaking changes between ${from} and ${target}:`)
     for (const r of pendingCodemods) {
       console.log(`    ${c ? cyan(r.id) : r.id}`)
-      for (const f of r.files) console.log(muted(`      ${f.path}`))
+      for (const f of r.files) {
+        console.log(muted(`      ${f.path}`))
+        for (const note of f.notes) console.log(`        note: ${note}`)
+      }
     }
     if (options.write) writeCodemods(cwd, pendingCodemods)
     else console.log(muted('    (dry run — re-run with --write to apply)'))
