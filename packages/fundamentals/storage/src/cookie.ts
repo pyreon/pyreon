@@ -61,40 +61,48 @@ export function setCookieSource(source: (() => string | null | undefined) | null
 
 // ─── Cookie parsing ──────────────────────────────────────────────────────────
 
-function parseCookies(cookieString: string): Map<string, string> {
-  const cookies = new Map<string, string>()
-  if (!cookieString) return cookies
+const isBlank = (char: string | undefined): boolean => char === ' ' || char === '\t'
 
-  for (const pair of cookieString.split(';')) {
-    const eqIndex = pair.indexOf('=')
-    if (eqIndex === -1) continue
-    const rawName = pair.slice(0, eqIndex).trim()
-    const value = pair.slice(eqIndex + 1).trim()
-    if (!rawName) continue
-    // `writeCookie` URI-encodes the NAME as well as the value, so the name must
-    // be decoded here too — otherwise a key with a space, `;`, `=` or any
-    // non-ASCII character is written under its encoded form and never found
-    // again on read. Same malformed-escape fallback as the value below.
-    let name: string
-    try {
-      name = decodeURIComponent(rawName)
-    } catch {
-      name = rawName
-    }
-    // `decodeURIComponent` throws `URIError` on a malformed percent-escape (a
-    // bare `%`, or `%` not followed by two hex digits). `document.cookie` mixes
-    // in cookies set by ANY code on the origin (third-party scripts, a server
-    // reflecting user input un-encoded, subdomains), so one bad entry would
-    // otherwise throw out of `parseCookies` and break EVERY cookie read
-    // app-wide. Fall back to the raw value so every other cookie still reads.
-    try {
-      cookies.set(name, decodeURIComponent(value))
-    } catch {
-      cookies.set(name, value)
-    }
+/**
+ * `text` without the spaces and tabs around it: what a browser strips from a
+ * cookie's name and value. `trim()` strips more (a no-break space, a vertical
+ * tab), and to the browser those are part of the name.
+ */
+function stripBlanks(text: string): string {
+  let start = 0
+  let end = text.length
+  while (isBlank(text[start])) start++
+  while (end > start && isBlank(text[end - 1])) end--
+
+  return text.slice(start, end)
+}
+
+/**
+ * `text` decoded, or as it is when it holds a malformed percent-escape (a bare
+ * `%`, or `%` not followed by two hex digits), which `decodeURIComponent`
+ * refuses. `document.cookie` mixes in cookies set by ANY code on the origin
+ * (third-party scripts, a server reflecting user input un-encoded,
+ * subdomains), so one bad entry must not break every cookie read app-wide.
+ */
+function decode(text: string): string {
+  try {
+    return decodeURIComponent(text)
+  } catch {
+    return text
   }
+}
 
-  return cookies
+/**
+ * Whether the cookie `name` is the one `useCookie(key)` writes. `writeCookie`
+ * URI-encodes the name as well as the value, so it is decoded here — otherwise
+ * a key with a space, `;`, `=` or any non-ASCII character is never found again.
+ *
+ * A start like `__Host-` counts only as written: to the browser
+ * `%5F%5FHost-sid` is another cookie than `__Host-sid`. Encoding leaves these
+ * characters alone, so every key still finds its own cookie.
+ */
+function isNameOf(name: string, key: string): boolean {
+  return decode(name) === key && name.startsWith(/^__[\w-]*/.exec(key)?.[0] ?? '')
 }
 
 function getCookieString(): string {
@@ -119,7 +127,14 @@ function readCookie(key: string): string | null {
     return null
   }
 
-  return parseCookies(cookieString).get(key) ?? null
+  // The first match: with several cookies of one name, the browser sends the
+  // more specific one (longer path) first.
+  for (const pair of cookieString.split(';')) {
+    const eqIndex = pair.indexOf('=')
+    if (eqIndex > 0 && isNameOf(stripBlanks(pair.slice(0, eqIndex)), key)) return decode(stripBlanks(pair.slice(eqIndex + 1)))
+  }
+
+  return null
 }
 
 // ─── Cookie writing ──────────────────────────────────────────────────────────
@@ -203,7 +218,7 @@ function verifyStored<T>(key: string, pair: string, options: CookieOptions<T>): 
   if (path !== '/' && here !== path && !here.startsWith(path.endsWith('/') ? path : `${path}/`)) return
   const stored = getCookieString()
     .split(';')
-    .some((part) => part.trim() === pair)
+    .some((part) => stripBlanks(part) === pair)
   if (stored) return
   throw new Error(
     process.env.NODE_ENV !== 'production'

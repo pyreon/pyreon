@@ -42,6 +42,11 @@
       "import": "./src/regex-steps.ts",
       "types": "./src/regex-steps.ts"
     },
+    "./cookie-names": {
+      "bun": "./src/cookie-names.ts",
+      "import": "./src/cookie-names.ts",
+      "types": "./src/cookie-names.ts"
+    },
     "./globals": {
       "types": "./src/globals.d.ts"
     }

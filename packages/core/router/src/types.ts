@@ -427,7 +427,7 @@ export interface LoaderContext {
    * @example
    * loader: ({ request }) => {
    *   const cookie = request?.headers.get('cookie') ?? ''
-   *   const sid = cookie.match(/sid=([^;]+)/)?.[1]
+   *   const sid = cookie.match(/(?:^|; ?)sid=([^;]+)/)?.[1]
    *   if (!sid) redirect('/login')
    *   return { sid }
    * }

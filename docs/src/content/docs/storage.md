@@ -212,6 +212,20 @@ locale.remove() // deletes the cookie, resets to 'en'
 | `secure`   | `boolean`                     | `false` | Send only over HTTPS.                                        |
 | `sameSite` | `'strict' \| 'lax' \| 'none'` | `'lax'` | SameSite policy (emitted lowercased).                        |
 
+#### Which cookie a key reads
+
+`useCookie(key)` reads the cookie whose name is `key`, exactly as the browser has it: the letter case counts, and only spaces and tabs around a name are ignored. A key with characters a cookie name cannot hold (a space, `;`, `=`, non-ASCII) is stored percent-encoded and read back under the same key. A start like `__Host-` or `__Secure-` counts only when the cookie was written with it, unencoded.
+
+If several cookies have the name (set for different paths or domains), the first one is used. Browsers put the one with the longest path first and, with equal paths, the older one.
+
+:::warning[Changing the `domain` or `path` of a cookie]
+The browser keeps the old cookie next to the new one. After a move from a cookie with a `domain` to one without, the old one is older, so `useCookie` keeps reading it on the next page load, also after a `.set()`. Delete the old cookie, with the `domain` and `path` it was set with:
+
+```ts
+document.cookie = 'locale=; max-age=0; path=/; domain=example.com'
+```
+:::
+
 :::warning[`maxAge` is in SECONDS, not milliseconds]
 This matches the HTTP cookie spec. `maxAge: 86400` is **one day**, not one minute. A common bug is passing `Date.now()`-style millisecond values, which yield absurd expiry far in the future.
 :::

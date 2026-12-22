@@ -2212,7 +2212,7 @@ export async function loader(ctx: LoaderContext) {
   // SSR: read from request headers; CSR: read from document.cookie
   const cookie = ctx.request?.headers.get("cookie")
     ?? (typeof document !== "undefined" ? document.cookie : "")
-  const sid = /(?:^|;\\s*)sid=([^;]+)/.exec(cookie)?.[1]
+  const sid = /(?:^|; ?)sid=([^;]+)/.exec(cookie)?.[1]
   if (!sid) redirect("/login")
   const session = await getSession(sid)
   if (!session) redirect("/login")

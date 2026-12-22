@@ -266,14 +266,14 @@ export interface ISRConfig {
    * isr: {
    *   revalidate: 60,
    *   cacheKey: (req) => {
-   *     const session = req.headers.get('cookie')?.match(/session=([^;]+)/)?.[1] ?? 'anon'
+   *     const session = req.headers.get('cookie')?.match(/(?:^|; ?)session=([^;]+)/)?.[1] ?? 'anon'
    *     return `${new URL(req.url).pathname}::${session}`
    *   },
    *   revalidateRequest: (req) => {
    *     // Anonymous entries re-revalidate as anonymous (safe default).
    *     // Authenticated entries skip revalidation — the user's next
    *     // hit will re-render with their current cookies on cache miss.
-   *     const hasAuth = /session=(?!anon)/.test(req.headers.get('cookie') ?? '')
+   *     const hasAuth = /(?:^|; ?)session=(?!anon)/.test(req.headers.get('cookie') ?? '')
    *     return hasAuth ? null : new Request(req.url, { method: 'GET' })
    *   },
    * }

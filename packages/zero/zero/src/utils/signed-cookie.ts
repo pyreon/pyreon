@@ -14,6 +14,8 @@
  * prepending the new secret and dropping the oldest after one max-age.
  */
 
+import { cookiePairs } from './cookie-pairs'
+
 const enc = new TextEncoder()
 const dec = new TextDecoder()
 
@@ -135,14 +137,7 @@ export function serializeCookie(name: string, value: string, a: CookieAttributes
 }
 
 export function readCookie(req: Request, name: string): string | null {
-  const header = req.headers.get('cookie')
-  if (!header) return null
-  for (const part of header.split(';')) {
-    const eq = part.indexOf('=')
-    if (eq === -1) continue
-    if (part.slice(0, eq).trim() === name) return part.slice(eq + 1).trim()
-  }
-  return null
+  return cookiePairs(req.headers.get('cookie')).find(([cookie]) => cookie === name)?.[1] ?? null
 }
 
 /**
