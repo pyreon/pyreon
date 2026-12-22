@@ -1245,7 +1245,7 @@ export default function NewPost() {
 
 This form works **without JavaScript**. `<Form>` renders a real `<form method="post" action="?_action=…">`, and a query-only action URL posts to the page itself, base path and locale prefix included. The server runs the action, then:
 
-- a `redirect()` (thrown or returned) answers `303 See Other`, so the browser follows with a GET (POST/Redirect/GET, and a refresh does not resubmit);
+- a `redirect()` (thrown or returned) answers `303 See Other`, so the browser follows with a GET (POST/Redirect/GET, and a refresh does not resubmit). So does every other redirect after a form post, whatever status it asks for: one a loader, a guard or a component makes while the page renders again, and `requireUser`'s. A `Response` your middleware builds itself keeps its status;
 - anything else re-renders the page with the result available to `useSubmission(action).result()`, under the result's status: `200` for plain data, the given status for `fail(status, data)`, `500` for an unexpected error (whose message is shown only outside production).
 
 When JavaScript runs, `<Form>` intercepts the submit and sends the same request with `fetch`; the server answers JSON instead of HTML. Nothing navigates: `useSubmission` shows `pending()` and the optimistic `input()` (the `FormData` being sent) while it runs, then `result()`, `status()` and `error()`. On success the current route's loaders re-run in place (`router.revalidate()`) and the form's fields reset; a `redirect()` navigates client-side.
@@ -2192,7 +2192,7 @@ export const loader = async ({ request }) => {
 await getSession(ctx).set('userId', user.id)
 
 // A protected layout (route middleware):
-export const middleware = requireUser({ redirectTo: '/login' }) // 302 to /login?next=<page>; omit → 401
+export const middleware = requireUser({ redirectTo: '/login' }) // 302 (303 after a form post) to /login?next=<page>; omit → 401
 // A client navigation into the layout gets the same: a client redirect to
 // /login?next=<page>, or (401) a document load of the page.
 ```

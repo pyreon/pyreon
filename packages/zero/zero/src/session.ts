@@ -29,6 +29,7 @@ import {
   serializeCookie,
 } from './utils/signed-cookie'
 import type { CookieAttributes } from './utils/signed-cookie'
+import { redirectStatus } from './redirect-status'
 import { visitorRequest } from './visitor-request'
 
 /** Browsers cap a cookie (name + value + attributes) at ~4096 bytes. */
@@ -256,6 +257,6 @@ export function requireUser<T extends Record<string, unknown> = Record<string, u
     target.searchParams.set(param, ctx.url.pathname + ctx.url.search)
     headers.set('location', target.origin === ctx.url.origin ? target.pathname + target.search : target.href)
 
-    return new Response(null, { status: 302, headers })
+    return new Response(null, { status: redirectStatus(ctx.req.method, 302), headers })
   }
 }

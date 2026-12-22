@@ -28,6 +28,7 @@
 import { classifyRedirectTarget } from '@pyreon/router'
 import { requestUrl } from './data-request'
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
+import { redirectStatus } from './redirect-status'
 import {
   createSigner,
   markPrivate,
@@ -171,7 +172,7 @@ export function createPreviewHandler(options: PreviewHandlerOptions): Middleware
         serializeCookie(PREVIEW_COOKIE, '', { ...cookieAttrs(ctx.url), maxAge: 0 }),
       )
       headers.set('location', location)
-      return new Response(null, { status: 307, headers })
+      return new Response(null, { status: redirectStatus(ctx.req.method, 307), headers })
     }
     const token = url.searchParams.get('token') ?? ''
     if (!(await tokensEqual(token, options.token))) {
@@ -188,7 +189,7 @@ export function createPreviewHandler(options: PreviewHandlerOptions): Middleware
     )
     headers.set('location', location)
 
-    return new Response(null, { status: 307, headers })
+    return new Response(null, { status: redirectStatus(ctx.req.method, 307), headers })
   }
 }
 
