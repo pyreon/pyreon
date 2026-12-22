@@ -27,3 +27,5 @@ export {
   _noteFrontlessRender,
   _setCacheFront,
 } from './cache-front'
+// A client navigation's data answer carries the store fields its loaders wrote (zero's data endpoint, #5164).
+export { navigationTransfer as _navigationTransfer, trackNavigationWrites as _trackNavigationWrites } from './transfer-script'

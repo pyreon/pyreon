@@ -55,7 +55,9 @@ describe('_consumeTransfer in the browser', () => {
     _consumeTransfer('a', a)
     _consumeTransfer('b', b)
     const length = queue().push({ k: 'a', v: 1 }, { k: 'b', v: 2 }, { k: 'c', v: 3 }, 42)
-    expect(length).toBe(4)
+    // Applied entries are not kept: only what no consumer took waits.
+    expect(length).toBe(2)
+    expect([...queue()]).toEqual([{ k: 'c', v: 3 }, 42])
     expect(a.mock.calls).toEqual([[1]])
     expect(b.mock.calls).toEqual([[2]])
     // The wrapper is installed once: a second consumer joins the same map.
@@ -90,5 +92,67 @@ describe('_consumeTransfer in the browser', () => {
     expect(seen).toEqual([1, 2, 3])
     expect(error).toHaveBeenCalledTimes(1)
     expect(String(error.mock.calls[0]?.[0])).toContain(`[Pyreon] Applying the server's "a" state in the browser failed:`)
+  })
+})
+
+describe('the queue does not grow (#5164 review)', () => {
+  it('a consumer takes its queued entries out of the queue; the rest stay, in order', () => {
+    g[TRANSFER_GLOBAL] = [{ k: 'a', v: 1 }, { k: 'b', v: 2 }, { k: 'a', v: 3 }]
+    const seen: unknown[] = []
+    _consumeTransfer('a', (v) => seen.push(v))
+    expect(seen).toEqual([1, 3])
+    expect([...queue()]).toEqual([{ k: 'b', v: 2 }])
+  })
+
+  it('a thousand navigations each pushing a consumed entry leave the queue empty', () => {
+    const apply = vi.fn()
+    _consumeTransfer('store', apply)
+    for (let i = 0; i < 1000; i++) queue().push({ k: 'store', v: i })
+    expect(apply).toHaveBeenCalledTimes(1000)
+    expect(queue()).toHaveLength(0)
+  })
+
+  it('entries waiting for a consumer are applied in order when it arrives, then leave', () => {
+    g[TRANSFER_GLOBAL] = []
+    _consumeTransfer('other', vi.fn())
+    queue().push({ k: 'later', v: 1 }, { k: 'later', v: 2 })
+    expect(queue()).toHaveLength(2)
+    const seen: unknown[] = []
+    _consumeTransfer('later', (v) => seen.push(v))
+    expect(seen).toEqual([1, 2])
+    expect(queue()).toHaveLength(0)
+  })
+
+  it('writes undefined at each path in u before applying, through own members only', () => {
+    const seen: unknown[] = []
+    _consumeTransfer('s', (v) => seen.push(v))
+    const v = JSON.parse('{"a":{"keep":1,"user":"x"},"b":{}}') as Record<string, Record<string, unknown>>
+    queue().push({
+      k: 's',
+      v,
+      u: [['a', 'user'], ['b', 'gone'], ['missing', 'x'], ['__proto__', 'polluted'], ['a', '__proto__'], [], 'bad'],
+    })
+    expect(seen).toEqual([v])
+    expect(v.a).toEqual({ keep: 1, user: undefined })
+    expect(Object.hasOwn(v.a!, 'user')).toBe(true)
+    expect(Object.hasOwn(v.b!, 'gone')).toBe(true)
+    expect(Object.hasOwn(v, 'missing')).toBe(false)
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined()
+    expect(Object.getPrototypeOf(v.a)).toBe(Object.prototype)
+  })
+
+  it('ignores a path into an array, through an accessor, or past a missing field, and still applies the rest', () => {
+    const seen: unknown[] = []
+    _consumeTransfer('s', (v) => seen.push(v))
+    const v = JSON.parse('{"a":{"arr":[1,2],"keep":1},"b":{"user":"x"}}') as Record<string, Record<string, unknown>>
+    Object.defineProperty(v.a, 'computed', { get: () => 1, enumerable: true, configurable: true })
+    const entry = { k: 's', v, u: [['a', 'arr', 'length'], ['a', 'arr', '0'], ['a', 'computed'], ['a', 'missing', 'x'], ['b', 'user']] }
+    expect(() => queue().push(entry)).not.toThrow()
+    expect(seen).toEqual([v])
+    expect(v.a!.arr).toEqual([1, 2])
+    expect(v.a!.computed).toBe(1)
+    expect(Object.hasOwn(v.a!, 'missing')).toBe(false)
+    expect(Object.hasOwn(v.b!, 'user')).toBe(true)
+    expect(v.b!.user).toBeUndefined()
   })
 })

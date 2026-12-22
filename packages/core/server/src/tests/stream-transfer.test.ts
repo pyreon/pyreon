@@ -71,6 +71,34 @@ describe('stream mode writes the transfer channel (#5137)', () => {
     for (const s of scripts) expect(s).toContain('document.currentScript')
   })
 
+  it('a field that becomes undefined is written as its path in u, once (JSON has no undefined)', async () => {
+    async function Late(props: { state: { user: string | undefined } }) {
+      await tick(10)
+      props.state.user = undefined
+      return h('p', null, 'late')
+    }
+    async function Later(props: { state: { user: string | undefined } }) {
+      await tick(20)
+      return h('p', null, 'later')
+    }
+    const Page: ComponentFn = () => {
+      const state: { user: string | undefined; gone: undefined } = { user: 'Ada', gone: undefined }
+      storeEntry('auth', state)
+      return h(
+        'div',
+        null,
+        h(Suspense, { fallback: 'wait' }, h(Late as unknown as ComponentFn, { state })),
+        h(Suspense, { fallback: 'wait' }, h(Later as unknown as ComponentFn, { state })),
+      )
+    }
+    const handler = createHandler({ App, routes: [{ path: '/', component: Page }], mode: 'stream', template: TEMPLATE, clientEntry: false })
+    const html = await (await handler(new Request('http://x/'))).text()
+    const scripts = scriptsWith(html, '__PYREON_TRANSFER__')
+    expect(scripts.length).toBe(2)
+    expect(scripts[0]).toContain('{"k":"store","v":{"auth":{"user":"Ada"}},"u":[["auth","gone"]]}')
+    expect(scripts[1]).toContain('{"k":"store","v":{"auth":{}},"u":[["auth","user"]]}')
+  })
+
   it('every transfer script carries the request nonce', async () => {
     const Page: ComponentFn = () => {
       storeEntry('counter', { n: 1 })

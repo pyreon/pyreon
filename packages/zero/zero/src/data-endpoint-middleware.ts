@@ -39,11 +39,11 @@
  * (#5084): a redirect becomes `{ redirect }`, any other answer (a 401/403
  * page) `{ document: true }`.
  */
-import type { RouteRecord, ServerLoadersResult } from '@pyreon/router'
+import type { RouteRecord, Router, ServerLoadersResult } from '@pyreon/router'
 import { createRouter, runServerLoaders, stringifyLoaderData } from '@pyreon/router'
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { provideRequestLocals } from '@pyreon/server'
-import { _logSafe, _withRequestCookies } from '@pyreon/server/internal'
+import { _logSafe, _navigationTransfer, _trackNavigationWrites, _withRequestCookies } from '@pyreon/server/internal'
 import { _isSharedCacheHeader } from '@pyreon/runtime-server/internal'
 import { runWithRequestContext } from '@pyreon/runtime-server'
 import { _linkVisitorRequest } from './visitor-request'
@@ -391,6 +391,22 @@ function envelopeHeaders(headers: Headers): Headers {
   return headers
 }
 
+/**
+ * `,"transfer":[…]` with the store fields the page's server loaders WROTE
+ * in this request, whatever their value, or `''` (#5164). A full page load
+ * writes that state into the page; a client navigation gets it here, and the
+ * router hands it to the browser's stores when the navigation commits. A field
+ * no loader wrote is not in it, so what the visitor changed there is kept.
+ * The answer is `private, no-store` like every data answer: this visitor's
+ * state never enters a shared cache.
+ */
+function transferMember(): string {
+  const entries = _navigationTransfer()
+
+  // `{"transfer":[…]}` without its braces: the member, in the safe serializer.
+  return entries === undefined ? '' : `,${stringifyLoaderData({ transfer: entries }).slice(1, -1)}`
+}
+
 async function answerDataRequest(routes: RouteRecord[], ctx: MiddlewareContext): Promise<Response> {
   // The SAME normalised target the route-middleware gate matched
   // (`routingPathname` → `dataEndpointTargetPathname`), so the page whose
@@ -406,49 +422,61 @@ async function answerDataRequest(routes: RouteRecord[], ctx: MiddlewareContext):
     // Created inside the render frame, never the handler's (#5012).
     const router = createRouter({ routes, mode: 'history', url: path })
     provideRequestLocals(ctx.locals)
-    /**
-     * A failure: logged (constant format string; the path is request text),
-     * reported, and answered with WHICH step failed (`failed`), so a client
-     * revalidate tells a loader failure (the guards approved: it keeps the
-     * data on screen) from a refusal (#5143).
-     */
-    const failed = (err: unknown, step: string, kind: 'loader' | 'preparation' | 'guard'): Response => {
-      // oxlint-disable-next-line no-console
-      console.error('[Pyreon] Data endpoint failed for %s (%s):', _logSafe(path), step, err)
-      ctx.reportError?.(err, 'render')
-      return json(JSON.stringify({ error: `${step} failed`, failed: kind }), 500)
-    }
-    let result: ServerLoadersResult
+    // Which store fields the loaders write, for the answer's `transfer`. The
+    // tracking is released however the request ends: nothing stays wrapped.
+    const release = _trackNavigationWrites()
     try {
-      // Runs ONLY serverLoaders (not isomorphic loaders — those run
-      // client-side; running them here would double-fire side effects),
-      // keyed by matched-chain index (path-keying collided layout+index —
-      // review findings C + F). Called synchronously after `createRouter`,
-      // so the guards see `from`.
-      result = await runServerLoaders(router, path, request, { from: dataEndpointFrom(ctx.url) })
-    } catch (err) {
-      // runServerLoaders reports a guard's or the preparation's failure as a
-      // result, so what reaches here failed after the guards: a server loader.
-      return failed(err, 'loader', 'loader')
+      return await loaderAnswer(router, path, request, ctx)
+    } finally {
+      release()
     }
-    // The route's lazy `validateSearch` did not load: nothing ran.
-    if (result.kind === 'prepareError') return failed(result.error, 'route preparation', 'preparation')
-    // The target's guards or route middleware threw.
-    if (result.kind === 'guardError') return failed(result.error, 'guard or middleware', 'guard')
-    // The guards did not approve it: no loader ran. A guard's `notFound()`
-    // is a bare 404, never a not-found page; the client router cancels the
-    // navigation on 403 and 404.
-    if (result.kind === 'denied') {
-      return result.status === 404 ? json('{"error":"not found"}', 404) : json('{"error":"navigation denied"}', 403)
-    }
-    if (result.kind === 'redirect') return json(JSON.stringify({ redirect: { to: result.to, status: result.status } }))
-    // A server loader threw `notFound()` — the client router renders the
-    // not-found page for this navigation (a payload, like a redirect).
-    if (result.kind === 'notFound') return json('{"notFound":true}')
-
-    // `stringifyLoaderData` is the SAFE serializer (cycle detection with a
-    // named path, function/symbol drops, `</script>` escaping). The keys
-    // are matched-chain indices (numbers stringify cleanly).
-    return json(`{"data":${stringifyLoaderData(result.data)}}`)
   }, { request })
+}
+
+/** Run `path`'s server loaders in the active request and answer them (#5143). */
+async function loaderAnswer(router: Router, path: string, request: Request, ctx: MiddlewareContext): Promise<Response> {
+  /**
+   * A failure: logged (constant format string; the path is request text),
+   * reported, and answered with WHICH step failed (`failed`), so a client
+   * revalidate tells a loader failure (the guards approved: it keeps the
+   * data on screen) from a refusal (#5143).
+   */
+  const failed = (err: unknown, step: string, kind: 'loader' | 'preparation' | 'guard'): Response => {
+    // oxlint-disable-next-line no-console
+    console.error('[Pyreon] Data endpoint failed for %s (%s):', _logSafe(path), step, err)
+    ctx.reportError?.(err, 'render')
+    return json(JSON.stringify({ error: `${step} failed`, failed: kind }), 500)
+  }
+  let result: ServerLoadersResult
+  try {
+    // Runs ONLY serverLoaders (not isomorphic loaders — those run
+    // client-side; running them here would double-fire side effects),
+    // keyed by matched-chain index (path-keying collided layout+index —
+    // review findings C + F). Called synchronously after `createRouter`,
+    // so the guards see `from`.
+    result = await runServerLoaders(router, path, request, { from: dataEndpointFrom(ctx.url) })
+  } catch (err) {
+    // runServerLoaders reports a guard's or the preparation's failure as a
+    // result, so what reaches here failed after the guards: a server loader.
+    return failed(err, 'loader', 'loader')
+  }
+  // The route's lazy `validateSearch` did not load: nothing ran.
+  if (result.kind === 'prepareError') return failed(result.error, 'route preparation', 'preparation')
+  // The target's guards or route middleware threw.
+  if (result.kind === 'guardError') return failed(result.error, 'guard or middleware', 'guard')
+  // The guards did not approve it: no loader ran. A guard's `notFound()`
+  // is a bare 404, never a not-found page; the client router cancels the
+  // navigation on 403 and 404.
+  if (result.kind === 'denied') {
+    return result.status === 404 ? json('{"error":"not found"}', 404) : json('{"error":"navigation denied"}', 403)
+  }
+  if (result.kind === 'redirect') return json(JSON.stringify({ redirect: { to: result.to, status: result.status } }))
+  // A server loader threw `notFound()` — the client router renders the
+  // not-found page for this navigation (a payload, like a redirect).
+  if (result.kind === 'notFound') return json(`{"notFound":true${transferMember()}}`)
+
+  // `stringifyLoaderData` is the SAFE serializer (cycle detection with a
+  // named path, function/symbol drops, `</script>` escaping). The keys
+  // are matched-chain indices (numbers stringify cleanly).
+  return json(`{"data":${stringifyLoaderData(result.data)}${transferMember()}}`)
 }

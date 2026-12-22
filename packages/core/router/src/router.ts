@@ -1941,12 +1941,19 @@ export function createRouter<TNames extends string = string>(
       // that saw the gate open with the path still on a refused route would
       // render that route's components (#5108); one that saw a stack whose top
       // disagrees with the path would show the wrong tab page.
+      // Server state for this navigation (a store its server loaders wrote,
+      // `_transfer`): its first step tears down the pages the navigation
+      // replaces, so they never see it; the step it returns applies it in the
+      // same batch as the path, so a binding that stays mounted sees the new
+      // route and the new state in one run.
+      const applyTransfer = to._transfer?.()
       batch(() => {
         initialGate.set(false)
         initialError.set(null)
         if (tabPlan !== null) tabCtl!.commit(tabPlan, path)
         loaderNotFound.set(nf)
         currentPath.set(path)
+        applyTransfer?.()
       })
       // A BROWSER-initiated traversal (popstate/hashchange) has already moved
       // the URL — the browser owns it, and this commit is only catching the app

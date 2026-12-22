@@ -282,8 +282,11 @@ const RouterView: ComponentFn<RouterViewProps> = (props) => {
   const depthEntry = computed<DepthEntry>(
     () => {
       const route = routeOf()
-      // Initial navigation pending or not approved: render nothing.
-      const rec = router._initialGate?.() ? null : (route.matched[depth] ?? null)
+      // Initial navigation pending or not approved: render nothing. Nor does a
+      // page a navigation is replacing while its server state is applied
+      // (`_leaving`, set by the server-data client only).
+      const matched = route.matched[depth] ?? null
+      const rec = router._initialGate?.() || router._leaving?.includes(matched!) ? null : matched
       if (!rec) {
         return { rec: null, comp: null, errored: false, route, loaderData: undefined, loaderKey: undefined }
       }
