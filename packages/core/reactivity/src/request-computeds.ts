@@ -188,6 +188,15 @@ export function _computedsPerRequest(host: RequestHost): RequestComputeds {
     }
     const node = createNode(request, lineOf(fn, trial), equals, eager)
     answers.set(request ?? noRequest, node)
+    // A direct listener (a compiled text binding) sits on `read`, which links
+    // to no source, so the node outside every request tells it. Added once, as
+    // the node is created, and gone with the node.
+    if (request === null) {
+      node.direct(() => {
+        read._d1?.()
+        if (read._d !== null) for (const update of [...read._d]) update()
+      })
+    }
 
     return node()
   }

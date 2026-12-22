@@ -19,8 +19,8 @@ export class RequestStore<T> {
     const value = this.als.getStore()
     // Outside a request too: a value read at startup is not a visitor's. Under
     // a context owner this process mounts a DOM tree (a test), as a browser does.
-    // So a test that mounts first and then renders on the server inside that
-    // owner sees the mounted owner, not the request.
+    // So a test that mounts first and then renders on the server sees the
+    // mounted owner, not the request.
     if (value !== undefined || getContextOwner() === null) _noteRequestRead()
 
     return value
