@@ -145,7 +145,7 @@ const BASE = ${JSON.stringify(basePrefix)}
 // through to the SSR handler — that's the fix for "/" shipping the unfilled
 // <!--pyreon-app--> shell. So does every path that names no file. (An explicit
 // "/index.html" request serves the template shell — a harmless non-canonical
-// edge the client still hydrates.) Throws URIError on a malformed escape.
+// edge the client still hydrates.)
 async function serveStatic(pathname, acceptEncoding) {
   const path = __pyreonStaticPath(pathname, BASE)
   if (path === null) return null
@@ -221,14 +221,7 @@ async function respond(req, res) {
   }
 
   if (req.method === "GET" || req.method === "HEAD") {
-    let hit
-    try {
-      hit = await serveStatic(url.pathname, req.headers["accept-encoding"])
-    } catch (err) {
-      if (!(err instanceof URIError)) throw err
-      answerText(res, 400, "Bad Request")
-      return
-    }
+    const hit = await serveStatic(url.pathname, req.headers["accept-encoding"])
     if (hit !== null) {
       // Node sends no body for HEAD.
       res.writeHead(200, hit.headers)

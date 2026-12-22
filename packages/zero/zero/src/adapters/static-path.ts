@@ -28,9 +28,16 @@ export function staticBasePrefix(base: string | undefined): string {
  *
  * So a runner never sends a file that lies outside its client folder, nor a
  * hidden one (`/.vite/manifest.json`, `/.env`), whichever way the request
- * spells it or a symlink reaches it. `/.well-known/` at the top is public. A
- * path that resolves to nothing goes to the SSR handler, which answers 404 for
- * an unknown route.
+ * spells it or a symlink reaches it. `/.well-known/` at the top is public.
+ * What a build writes for itself or for a hosting platform is hidden too: the
+ * client build shares its folder with those records (`_headers`,
+ * `_pyreon-ssg-paths.json`), so staging copies them. They are listed by name:
+ * `build.assetsDir` may start with an underscore.
+ *
+ * Every path that names no file goes to the SSR handler, which answers 404 for
+ * an unknown route: one that resolves to nothing, one with a slash at the end
+ * (a folder), and one with a malformed escape (`/caf%E9`, a link from an old
+ * site that the app may redirect).
  *
  * A symlink INSIDE the client folder that points to another public client file
  * works, and so does a client folder that is itself reached through a symlink
@@ -43,7 +50,7 @@ export function staticBasePrefix(base: string | undefined): string {
  * runner passes its platform's `realPath`, so the same text runs in all three.
  */
 export const STATIC_PATH_RUNTIME: string = `// The request path as a client path: \`base\` removed, decoded ONCE. \`null\` when
-// it can name no public client file. Throws URIError on a malformed escape.
+// it can name no public client file, a malformed escape included.
 function __pyreonStaticPath(pathname, base) {
   let raw = pathname
   if (base) {
@@ -51,16 +58,25 @@ function __pyreonStaticPath(pathname, base) {
     else if (raw.startsWith(base + "/")) raw = raw.slice(base.length)
     else return null
   }
-  const path = decodeURIComponent(raw)
+  let path
+  try {
+    path = decodeURIComponent(raw)
+  } catch {
+    return null
+  }
   // A backslash separates folders on Windows, and no file name holds a NUL.
   if (path.includes("\\\\") || path.includes("\\0")) return null
   return __pyreonIsHidden(path.split("/").slice(1)) ? null : path
 }
 
-// A segment that starts with "." (\`.env\`, \`.git\`, \`..\`), except a leading
-// \`.well-known\`.
+// Top-level names of a build's own records and of a platform's configuration,
+// and their precompressed siblings.
+const __PYREON_RECORDS = /^_(?:headers|redirects(?:\\.json)?|routes\\.json|worker\\.js|pyreon-.*\\.json)(?:\\.(?:br|gz))?$/i
+
+// One of those, or a segment that starts with "." (\`.env\`, \`.git\`, \`..\`),
+// except a leading \`.well-known\`.
 function __pyreonIsHidden(segments) {
-  return segments.some((s, i) => s.startsWith(".") && !(i === 0 && s === ".well-known"))
+  return __PYREON_RECORDS.test(segments[0]) || segments.some((s, i) => s.startsWith(".") && !(i === 0 && s === ".well-known"))
 }
 
 // The client folder as a set of files: \`file(path)\` takes a path from
@@ -93,7 +109,8 @@ async function __pyreonClientFiles(clientDir, realPath) {
     return __pyreonIsHidden(inside.split(sep)) ? null : join(dir, inside)
   }
   return {
-    file: (path) => servable(join(dir, path)),
+    // A slash at the end names a folder.
+    file: async (path) => (path.endsWith("/") ? null : servable(join(dir, path))),
     beside: (file, suffix) => servable(file + suffix),
   }
 }

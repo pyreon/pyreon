@@ -7,7 +7,7 @@
  *    inside the client folder (`adapters/static-path.ts`).
  * 2. Every request gets an answer, and the runner serves the next one.
  */
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import path, { basename, join } from 'node:path'
@@ -191,9 +191,11 @@ describe.each(runners)('$name runner', { timeout: 40_000 }, ({ kind, missing, st
   it.skipIf(missing)('serves a file without an extension, and leaves every path that names no file to the app', async () => {
     expect((await get('/CNAME')).body).toBe('file CNAME')
     expect((await get('/.well-known/apple-app-site-association')).body).toBe('file apple-app-site-association')
-    // A route, a folder, a path below a file, and names no file system can hold.
+    // A route, a folder, a path below a file, a slash after a file, names no file
+    // system can hold, and escapes that are no text (links from old sites).
     const long = `/${'a'.repeat(9000)}`
-    for (const target of ['/', '/about', '/assets', '/assets/', '/CNAME/x', long, `${long}.js`, '/ab'.repeat(3000)]) {
+    const targets = ['/', '/about', '/assets', '/assets/', '/CNAME/x', '/CNAME/', '/plain.js/', '/plain.js%2F']
+    for (const target of [...targets, long, `${long}.js`, '/ab'.repeat(3000), '/%', '/%zz.txt', '/caf%E9', '/caf%E9.html']) {
       const answer = await get(target)
       expect([answer.status, answer.body]).toEqual(['200 OK', `app GET ${target}`])
     }
@@ -227,12 +229,6 @@ describe.each(runners)('$name runner', { timeout: 40_000 }, ({ kind, missing, st
       const { headers } = await get(target)
       expect(headers.get('content-type'), target).toMatch(type)
       expect([target, headers.get('cache-control')]).toEqual([target, cacheControl])
-    }
-  })
-
-  it.skipIf(missing)('answers 400 for a malformed escape', async () => {
-    for (const target of ['/%', '/%zz.txt', '/caf%E9']) {
-      expect([target, (await get(target)).status]).toEqual([target, '400 Bad Request'])
     }
   })
 
@@ -305,6 +301,52 @@ describe.each(runners)('$name runner under a base path', ({ kind, missing, start
   })
 })
 
+describe.each(runners)('$name runner, client built into the output folder', ({ kind, missing, start }) => {
+  it.skipIf(missing)("serves the client's files, and none of the build's and the platforms' records", { timeout: 40_000 }, async () => {
+    const root = await mkdtemp(join(tmpdir(), 'zero-static-records-'))
+    // As zero builds: client, server bundle and records share one folder, and
+    // staging copies everything it does not know.
+    const outDir = join(root, 'dist')
+    const serverDir = join(outDir, kind === 'deno' ? 'server-edge' : 'server')
+    for (const dir of [serverDir, join(outDir, '_assets'), join(outDir, 'docs')]) await mkdir(dir, { recursive: true })
+    const serverEntry = join(serverDir, 'entry-server.js')
+    await writeFile(serverEntry, APP)
+    const records = [
+      '_headers',
+      '_redirects',
+      '_redirects.json',
+      '_routes.json',
+      '_worker.js',
+      '_pyreon-ssg-paths.json',
+      '_pyreon-ssg-errors.json',
+      '_pyreon-revalidate.json',
+    ]
+    // Long enough for a precompressed sibling.
+    for (const name of records) await writeFile(join(outDir, name), `{"paths":[],"private":"${'x'.repeat(2000)}"}`)
+    const files = ['_assets/app.js', '_notes.txt', '_headers.txt', 'docs/_headers', '_pyreon.js']
+    for (const name of files) await writeFile(join(outDir, name), `file ${name}`)
+    const options = { kind: 'ssr' as const, serverEntry, clientOutDir: outDir, outDir, projectRoot: root, assetsDir: '_assets', config: {} }
+    if (kind === 'node') await nodeAdapter({ precompress: true }).build(options)
+    else if (kind === 'bun') await bunAdapter({ precompress: true }).build(options)
+    else await denoAdapter().build({ ...options, edgeServerEntry: serverEntry })
+    await writeFile(join(outDir, 'client', '_redirects.br'), 'PRIVATE')
+    const runner = await start(outDir)
+    try {
+      for (const name of files) expect((await send(runner.port, `GET /${name}`)).body).toBe(`file ${name}`)
+      expect(await readdir(join(outDir, 'client'))).toEqual(expect.arrayContaining(records))
+      for (const record of records) {
+        const siblings = [`/${record}.br`, `/${record}.gz`]
+        for (const target of [`/${record}`, `//${record}`, `/${record.toUpperCase()}`, `/%5F${record.slice(1)}`, `/docs/../${record}`, ...siblings]) {
+          expect((await send(runner.port, `GET ${target}`)).body, target).toMatch(/^app GET \//)
+        }
+      }
+    } finally {
+      await runner.stop()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})
+
 type RealPath = (path: string) => Promise<string>
 interface ClientFiles {
   file: (path: string) => Promise<string | null>
@@ -337,6 +379,12 @@ describe('the emitted resolver', () => {
     ['/assets/index-abc.js', '/assets/index-abc.js'],
     ['/file.with.dots.txt', '/file.with.dots.txt'],
     ['/a%20b%2525.txt', '/a b%25.txt'],
+    ['/caf%E9', null],
+    ['/_routes.json', null],
+    ['/_worker.js/index.js', null],
+    ['/_pyreon-ssg-errors.json.br', null],
+    ['/_routes.js', '/_routes.js'],
+    ['/_next/_headers', '/_next/_headers'],
   ])('%s names %j', (pathname, named) => {
     expect(resolver(path.posix).staticPath(pathname, '')).toBe(named)
   })
@@ -351,6 +399,7 @@ describe('the emitted resolver', () => {
     expect(await files.file('/assets/app.js')).toBe('C:\\srv\\client\\assets\\app.js')
     expect(await files.file('/outside.txt')).toBeNull()
     expect(await files.file('/hidden.txt')).toBeNull()
+    expect(await files.file('/_worker.js\\index.js')).toBeNull()
     expect(staticPath('/assets%5Capp.js', '')).toBeNull()
   })
 

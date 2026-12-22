@@ -96,12 +96,7 @@ const BASE = ${JSON.stringify(basePrefix)}
 // The static answer for a request path, or \`undefined\` when the SSR handler
 // owns it.
 async function serveStatic(pathname) {
-  let path
-  try {
-    path = __pyreonStaticPath(pathname, BASE)
-  } catch {
-    return new Response("Bad Request", { status: 400 })
-  }
+  const path = __pyreonStaticPath(pathname, BASE)
   if (path === null) return undefined
   const file = await clientFiles.file(path)
   if (file === null) return undefined

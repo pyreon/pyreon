@@ -1871,12 +1871,12 @@ deno run --allow-net --allow-env --allow-read=dist/client dist/main.js
 
 The three runners serve static files by the same rules:
 
-- A path is percent-decoded once and must name a file inside the client folder (`dist/client`). Names that need encoding (`/my%20file.pdf`) and names without an extension (`/.well-known/apple-app-site-association`) work. A path with a malformed escape (`/%`) gets a `400`.
+- A path is percent-decoded once and must name a file inside the client folder (`dist/client`). Names that need encoding (`/my%20file.pdf`) and names without an extension (`/.well-known/apple-app-site-association`) work.
 - A symlink is served when it leads to a public file inside the client folder. One that leads out of it is not: copy the file into `public/` instead.
-- Files and folders whose name starts with a dot are not served, except `/.well-known/`.
+- Files and folders whose name starts with a dot are not served, except `/.well-known/`. Neither are, at the top of the folder, the build's own records (`_pyreon-*.json`) and platform configuration (`_headers`, `_redirects`, `_redirects.json`, `_routes.json`, `_worker.js`).
 - Files under `assets/` (`build.assetsDir`) are cached for good, HTML, `sw.js` and `*.webmanifest` are checked on every use, and other files are cached for an hour. The case of an extension does not matter (`/logo.PNG`).
 - `HEAD` gets the headers of `GET`.
-- Everything else goes to your app, which answers with a page or a 404. A file wins over a route with the same path.
+- Every path that names no file goes to your app, which answers with a page, a redirect or a 404: also one with a slash at the end, and one with a malformed escape (`/caf%E9`, a link from an old site). A file wins over a route with the same path.
 
 A `TRACE` request gets a `501`, because the web `Request` does not allow the method. `CONNECT` gets no page either: Node closes the connection, Bun and Deno answer with an error. A handler that fails gets a `500` for that request, and so does a response with a header value HTTP cannot carry on Node and Deno; Bun sends such a value as it is. The server keeps running in every case.
 
