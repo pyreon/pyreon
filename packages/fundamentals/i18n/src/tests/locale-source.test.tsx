@@ -71,7 +71,8 @@ describe('translate: t() without a fallback', () => {
     i18n.addMessages('en', { late: 'arrived' })
     i18n.addMessages('de', { late: 'da' })
     i18n.locale.set('de')
-    expect(seen).toEqual([undefined, 'arrived', 'da'])
+    // Adding messages for another locale may re-run it too (one messages version); what it SAW changes in this order.
+    expect(seen.filter((v, i) => i === 0 || v !== seen[i - 1])).toEqual([undefined, 'arrived', 'da'])
     e.dispose()
   })
 })

@@ -29,7 +29,10 @@ function Page(props: { tag: string; delay: number }) {
 
 it('concurrent renders in en, de and ar each get their own words, numbers and direction', async () => {
   const runs: Array<[string, number]> = [['en', 12], ['de', 2], ['ar', 8], ['de', 0], ['en', 4]]
-  const pages = await Promise.all(runs.map(([tag, delay]) => renderToString(h(Page, { tag, delay }))))
+  // Without the hydration markers (`<!--$-->`), which sit between the words and the number.
+  const pages = (await Promise.all(runs.map(([tag, delay]) => renderToString(h(Page, { tag, delay }))))).map((html) =>
+    html.replace(/<!--[^>]*-->/g, ''),
+  )
   const num = (loc: string) => new Intl.NumberFormat(loc).format(1234.5)
   expect(pages[0]).toContain(`Total ${num('en')}`)
   expect(pages[1]).toContain(`Summe ${num('de')}`)
