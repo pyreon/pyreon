@@ -99,6 +99,24 @@ function emitPrefetchLoader(exp: RouteFileExports, filePath: string, props: stri
   props.push(`${indent}prefetchLoader: true`)
 }
 
+/**
+ * The `prefetchLoader` export's value, from its literal source text. It must be
+ * a `true` / `false` literal: the route record is built without loading a lazy
+ * page's module, and a prefetch reads the flag before that module exists.
+ * Anything else is `'invalid'`, which the generator rejects.
+ */
+function prefetchLoaderExport(
+  exported: boolean,
+  literal: () => string | undefined,
+): { prefetchLoader?: boolean | 'invalid' } {
+  if (!exported) return {}
+  const source = literal()
+  if (source === 'true') return { prefetchLoader: true }
+  if (source === 'false') return { prefetchLoader: false }
+
+  return { prefetchLoader: 'invalid' }
+}
+
 /** Names whose top-level export presence we care about. */
 const ROUTE_EXPORT_NAMES = [
   'loader',
@@ -213,19 +231,13 @@ export function detectRouteExports(source: string, filename = 'route.tsx'): Rout
   // function` per request. Recorded so the scan can fail naming the file.
   const loaderIsLiteral = found.has('loader') && literalOf('loader') !== undefined
   const gcTimeLiteral = literalOf('gcTime')
-  // `prefetchLoader` must be a `true` / `false` literal: the route record is
-  // built without loading a lazy page's module, and a prefetch reads the flag
-  // before that module exists. Anything else is rejected by the generator.
-  const prefetchLoaderLiteral = found.has('prefetchLoader') ? literalOf('prefetchLoader') : undefined
-  const prefetchLoader =
-    prefetchLoaderLiteral === 'true' ? true : prefetchLoaderLiteral === 'false' ? false : ('invalid' as const)
 
   return {
     hasDefault,
     hasLayoutExport,
     ...(loaderIsLiteral ? { loaderIsLiteral: true } : {}),
     ...(gcTimeLiteral !== undefined ? { gcTimeLiteral } : {}),
-    ...(found.has('prefetchLoader') ? { prefetchLoader } : {}),
+    ...prefetchLoaderExport(found.has('prefetchLoader'), () => literalOf('prefetchLoader')),
     hasLoader: found.has('loader'),
     hasGuard: found.has('guard'),
     hasMeta: found.has('meta'),

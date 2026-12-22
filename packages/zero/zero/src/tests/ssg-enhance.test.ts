@@ -29,6 +29,7 @@ const LINKS_PAGE =
   '<a href="/\\evil.example/docs/about">Backslash</a>' +
   '<a class="x" href="/docs/about">Again</a>' +
   '</body></html>'
+
 const PRERENDERED = new Set(['/docs/about', '/docs/blog/post', '/docs/'])
 
 describe('injectSpeculationRules', () => {
@@ -107,6 +108,7 @@ describe('ISR — revalidateTag', () => {
       },
       { revalidate: 3600, tagsForRequest: tags },
     )
+
     return { handler, renders: () => renders }
   }
 
