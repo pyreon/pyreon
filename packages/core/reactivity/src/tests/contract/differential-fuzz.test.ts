@@ -1357,9 +1357,12 @@ const env = (k: string): string | undefined =>
  * reaches a CLEAN computed in the eager-change path of `computed.ts`. V8
  * coverage slows the cases several times over, and on `Coverage (Full)`'s four
  * packages at once this test took up to 15.3 s of its 22.5 s timeout. The
- * sample covers exactly the statements, branches and functions the full run
- * does (measured: identical covered counts), and the full 1500 cases gate in
- * the Test job on every pull request. An explicit REACTIVITY_FUZZ_CASES wins.
+ * PACKAGE's covered statements, branches, functions and lines are the same
+ * with the sample as with the full run (measured: identical package-level
+ * counts). This file alone covers less with the sample (createSelector.ts and
+ * computed.ts lose arms); the package's other suites cover them. The full
+ * 1500 cases gate in the Test job on every pull request. An explicit
+ * REACTIVITY_FUZZ_CASES wins.
  */
 const COVERAGE_SAMPLE = env('PYREON_COVERAGE_RUN') === '1' && env('REACTIVITY_FUZZ_CASES') === undefined
 const CASES = Number(env('REACTIVITY_FUZZ_CASES') ?? (COVERAGE_SAMPLE ? 150 : 1500))

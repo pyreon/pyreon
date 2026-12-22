@@ -190,9 +190,11 @@ const INPUTS: unknown[] = [
  * Under coverage (`PYREON_COVERAGE_RUN`, set by `scripts/check-coverage.ts`) the
  * differential runs its first 1,000 cases, same seed. V8 coverage slows it several
  * times over, and on `Coverage (Full)`'s four packages at once it took up to 11.9 s
- * of its 20 s timeout. The sample covers exactly the statements, branches and
- * functions the full run does (measured: identical covered counts), and the full
- * 10,000 cases gate in the Test job on every pull request.
+ * of its 20 s timeout. The PACKAGE's covered statements, branches, functions
+ * and lines are the same with the sample as with the full run (measured:
+ * identical package-level counts). This file alone covers less with the
+ * sample; the package's other suites cover the rest. The full 10,000 cases
+ * gate in the Test job on every pull request.
  */
 const CASES = process.env.PYREON_COVERAGE_RUN === '1' ? 1_000 : 10_000
 

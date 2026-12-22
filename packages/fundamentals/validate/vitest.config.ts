@@ -23,5 +23,7 @@ export default defineNodeConfig({
   // (the golden corpus plus the native-validate / tier2-schema / form-schema specs), which owns the swiftc and
   // kotlinc lanes — the same arrangement @pyreon/http and @pyreon/charts document.
   coverageExclude: ['src/native-plugin.ts', 'src/native-plugin/**'],
-  coverageThresholds: { statements: 97, branches: 94, functions: 98, lines: 97 },
+  // Lines ratcheted 97 -> 98 to the whole point under the measured 98.68 (statements/branches/functions already
+  // sit at the whole point under 97.51/94.66/98.24).
+  coverageThresholds: { statements: 97, branches: 94, functions: 98, lines: 98 },
 })
