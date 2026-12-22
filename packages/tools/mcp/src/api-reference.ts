@@ -3938,7 +3938,7 @@ deepPatch({ prefs: { theme: 'dark', density: 'compact' } })  // full nested obje
   },
 
   'store/SchemaStoreConfig': {
-    signature: 'interface SchemaStoreConfig<S, U> { schema: S; initial: InferSchema<S>; setup?: (ctx: SchemaStoreContext<InferSchema<S>>) => U; onValidationError?: (issues: SchemaIssue[], op: "set" | "patch" | "init") => void }',
+    signature: 'interface SchemaStoreConfig<S, U> { schema: S; initial: InferSchema<S>; setup?: (ctx: SchemaStoreContext<InferSchema<S>>) => U; onValidationError?: (issues: FieldIssue[], op: "set" | "patch" | "init") => void }',
     example: `defineSchemaStore('user', {
   schema: zodSchema(z.object({ name: z.string(), age: z.number() })),
   initial: { name: '', age: 0 },
@@ -5503,7 +5503,7 @@ const value = r.value // parsed + coerced`,
   },
 
   'validation/formatIssues': {
-    signature: '(issues: SchemaIssue[], op: string) => string',
+    signature: '(issues: readonly FieldIssue[], op: string) => string',
     example: `import { formatIssues } from '@pyreon/validation'
 
 throw new Error(formatIssues([{ path: 'email', message: 'Invalid' }], 'set'))
@@ -5513,7 +5513,7 @@ throw new Error(formatIssues([{ path: 'email', message: 'Invalid' }], 'set'))
   },
 
   'validation/issuesToRecord': {
-    signature: '<TValues>(issues: ValidationIssue[]) => Partial<Record<keyof TValues, ValidationError>>',
+    signature: '<TValues>(issues: FieldIssue[]) => Partial<Record<keyof TValues, FieldError>>',
     example: `import { issuesToRecord } from '@pyreon/validation'
 
 issuesToRecord([
@@ -5521,7 +5521,7 @@ issuesToRecord([
   { path: 'email', message: 'Invalid' }, // dropped — first wins
 ])
 // => { email: 'Required' }`,
-    notes: 'Collapse an array of normalized `ValidationIssue` (`{ path, message }`) into a flat field→error record — the shape `@pyreon/form` consumes. First message per path wins; nested dot-paths (`address.city`) become the record key verbatim (the adapter is responsible for producing the dot-string). The building block every custom adapter ends with. See also: formatIssues, zodSchema, flattenIssuePath.',
+    notes: 'Collapse an array of `FieldIssue`s (`{ path, message, … }`) into a flat field→error record — the shape `@pyreon/form` consumes. First message per path wins; nested dot-paths (`address.city`) become the record key verbatim (the adapter is responsible for producing the dot-string). The building block every custom adapter ends with. See also: formatIssues, zodSchema, flattenIssuePath.',
     mistakes: `- Expecting the LAST message to win for a repeated path — the FIRST wins; order your issues most-important-first
 - Feeding native library paths (arrays / objects) directly — normalize to a dot-string path with \`flattenIssuePath\` first`,
   },
@@ -5531,7 +5531,7 @@ issuesToRecord([
     example: `flattenIssuePath(['address', 'city'])        // 'address.city'
 flattenIssuePath([{ key: 'address' }, 'city'])  // 'address.city' — mixed shapes work
 flattenIssuePath(undefined)                     // '' — form-level issue`,
-    notes: `Normalize a Standard-Schema-style issue path (an array of \`PropertyKey\`s, or of \`{ key }\` wrappers — libraries emit either shape) into the single dot-joined string every consumer of a \`ValidationIssue.path\` keys on: \`@pyreon/form\`'s schema-error routing, \`@pyreon/store\`/\`@pyreon/state-tree\`'s parse errors, and \`issuesToRecord\` here. This is the ONE canonical join implementation — every custom adapter should call it rather than hand-rolling \`path.map(String).join('.')\`, which drifts from libraries that use the \`{ key }\` wrapper form and silently mis-routes errors. An empty/undefined path returns \`''\` (a whole-form-level issue). See also: issuesToRecord.`,
+    notes: `Normalize a Standard-Schema-style issue path (an array of \`PropertyKey\`s, or of \`{ key }\` wrappers — libraries emit either shape) into the single dot-joined string every consumer of a \`FieldIssue.path\` keys on: \`@pyreon/form\`'s schema-error routing, \`@pyreon/store\`/\`@pyreon/state-tree\`'s parse errors, and \`issuesToRecord\` here. This is the ONE canonical join implementation — every custom adapter should call it rather than hand-rolling \`path.map(String).join('.')\`, which drifts from libraries that use the \`{ key }\` wrapper form and silently mis-routes errors. An empty/undefined path returns \`''\` (a whole-form-level issue). See also: issuesToRecord.`,
     mistakes: `- Hand-rolling \`path.map(String).join('.')\` in a custom adapter instead of calling this — it silently disagrees with \`flattenIssuePath\` the moment a library emits the \`{ key }\` wrapper shape instead of a bare \`PropertyKey\``,
   },
 
@@ -5558,7 +5558,7 @@ type Values = InferSchema<typeof schema> // { id: string; n: number }`,
   },
 
   'validation/SchemaValidateFn': {
-    signature: 'type SchemaValidateFn<TValues> = (values: TValues) => Partial<Record<keyof TValues, ValidationError>> | Promise<Partial<Record<keyof TValues, ValidationError>>>',
+    signature: 'type SchemaValidateFn<TValues> = (values: TValues) => Partial<Record<keyof TValues, FieldError>> | Promise<Partial<Record<keyof TValues, FieldError>>>',
     example: `import type { SchemaValidateFn } from '@pyreon/validation'
 
 const validate: SchemaValidateFn<{ email: string }> = (values) =>
@@ -5568,21 +5568,22 @@ const validate: SchemaValidateFn<{ email: string }> = (values) =>
   },
 
   'validation/ValidateFn': {
-    signature: 'type ValidateFn<T, TValues = Record<string, unknown>> = (value: T, allValues: TValues, signal?: AbortSignal) => ValidationError | Promise<ValidationError>',
+    signature: 'type ValidateFn<T, TValues = Record<string, unknown>> = (value: T, allValues: TValues, signal?: AbortSignal) => FieldError | Promise<FieldError>',
     example: `import type { ValidateFn } from '@pyreon/validation'
 
 const confirm: ValidateFn<string, { password: string }> = (value, all) =>
   value === all.password ? undefined : 'Passwords must match'`,
-    notes: 'The single-field validator contract — receives the field value, all current values (for cross-field checks), and an optional `AbortSignal` (cancellation, e.g. when a form unmounts). Returns an error string or `undefined` (sync or async). OWNED by `@pyreon/validation`; `@pyreon/form` re-exports it. See also: SchemaValidateFn, ValidationError.',
+    notes: 'The single-field validator contract — receives the field value, all current values (for cross-field checks), and an optional `AbortSignal` (cancellation, e.g. when a form unmounts). Returns an error string or `undefined` (sync or async). OWNED by `@pyreon/validation`; `@pyreon/form` re-exports it. See also: SchemaValidateFn, FieldError.',
     mistakes: '- Returning a falsy non-undefined value ("" / false / 0) to mean "valid" — return `undefined`; an empty string is technically an error message',
   },
 
-  'validation/ValidationError': {
-    signature: 'type ValidationError = string | undefined',
-    example: `import type { ValidationError } from '@pyreon/validation'
+  'validation/FieldError': {
+    signature: 'type FieldError = string | undefined',
+    example: `import type { FieldError } from '@pyreon/validation'
 
-const err: ValidationError = isValid ? undefined : 'Required'`,
-    notes: `A single field's error value — the message string, or \`undefined\` for "no error". The atomic unit of every error record and validator return in the stack. OWNED by \`@pyreon/validation\`; re-exported by \`@pyreon/form\` so \`import { ValidationError } from '@pyreon/form'\` still works. See also: ValidateFn, SchemaValidateFn.`,
+const err: FieldError = isValid ? undefined : 'Required'`,
+    notes: `A single field's error value — the message string, or \`undefined\` for "no error". The atomic unit of every error record and validator return in the stack. OWNED by \`@pyreon/validation\`; re-exported by \`@pyreon/form\`. Renamed from \`ValidationError\` in 0.60 so one name means one thing: \`ValidationError\` is \`@pyreon/validate\`'s thrown error class (codemod \`validation-field-issue-names\`). See also: ValidateFn, SchemaValidateFn, FieldIssue.`,
+    mistakes: `- Importing \`ValidationError\` from \`@pyreon/validation\` / \`@pyreon/form\` — removed in 0.60; the type is \`FieldError\`, and \`ValidationError\` is only \`@pyreon/validate\`'s class`,
   },
 
   'validation/StandardSchemaV1': {
@@ -5600,12 +5601,50 @@ const issue: StandardSchemaV1.Issue = { message: 'Required', path: ['email'] }`,
 - Hand-writing a schema object without \`version: 1\` and \`vendor\` — the type requires both, even though \`isStandardSchema\` only checks \`validate\` at runtime`,
   },
 
-  'validation/ValidationIssue': {
-    signature: 'interface ValidationIssue { path: string; message: string }',
-    example: `import type { ValidationIssue } from '@pyreon/validation'
+  'validation/FieldIssue': {
+    signature: 'interface FieldIssue { readonly path: string; readonly message: string; readonly code?: string; readonly key?: string; readonly params?: Readonly<Record<string, string | number | boolean | null>> }',
+    example: `import type { FieldIssue } from '@pyreon/validation'
 
-const issues: ValidationIssue[] = [{ path: 'address.city', message: 'Required' }]`,
-    notes: `The normalized issue shape every adapter produces before calling \`issuesToRecord\` — a dot-separated field \`path\` (\`address.city\`) plus a human-readable \`message\`. The common denominator that lets any library's errors flow into \`@pyreon/form\`'s flat record. Aliased as \`SchemaIssue\` for the store / state-tree surface. See also: issuesToRecord, formatIssues.`,
+const issues: FieldIssue[] = [
+  { path: 'address.city', message: 'Required' },
+  { path: 'title', message: 'Too short', code: 'too_small', key: 'validate.string.too-short', params: { min: 3 } },
+]`,
+    notes: `THE issue shape of the Pyreon stack — "what went wrong with which field". A dot-separated \`path\` (\`address.city\`, \`items.0.qty\`; \`''\` is the whole form), the \`message\` as produced, and the producer's \`code\` / i18n \`key\` / primitive \`params\` when it set them. Every adapter here produces it, \`@pyreon/validate\` issues flatten to it, \`@pyreon/form\` consumes it, zero's \`ActionInputError.issues\` and a \`@pyreon/http\` 4xx body \`{ issues }\` carry it. Plain JSON by construction, so it crosses the network and the server-to-browser boundary unchanged. Replaces \`ValidationIssue\` and its alias \`SchemaIssue\` (0.60, codemod \`validation-field-issue-names\`). See also: toFieldIssues, fieldIssuesOf, issuesToRecord.`,
+    mistakes: `- Hand-flattening a Standard Schema path into one — build it with \`toFieldIssues\`, the one flattener
+- Putting an object or array in \`params\` — params are primitives only; \`toFieldIssues\` / \`fieldIssuesOf\` drop anything else`,
+  },
+
+  'validation/toFieldIssues': {
+    signature: '(issues: ReadonlyArray<StandardSchemaV1.Issue>) => FieldIssue[]',
+    example: `import { toFieldIssues } from '@pyreon/validation'
+
+const result = await schema['~standard'].validate(input)
+if (result.issues) return { issues: toFieldIssues(result.issues) }`,
+    notes: `The ONE flattener from Standard Schema issues (zod, valibot, arktype, \`@pyreon/validate\`, …) to \`FieldIssue\`s: paths through \`flattenIssuePath\`, \`code\` / \`key\` kept when they are strings, \`params\` kept with primitive values only. Order is preserved and nothing is merged; entries that are not issues (no string \`message\`, an unreadable path) are dropped. zero's \`defineAction(schema, handler)\` builds its 422 \`issues\` with it. See also: FieldIssue, fieldIssuesOf, flattenIssuePath.`,
+  },
+
+  'validation/fieldIssuesOf': {
+    signature: '(value: unknown) => FieldIssue[] | undefined',
+    example: `import { fieldIssuesOf } from '@pyreon/validation'
+
+try {
+  await api.posts.create(values)
+} catch (err) {
+  const issues = fieldIssuesOf(err) // a 422 { issues } from the server
+  if (!issues) throw err
+  showOnFields(issues)
+}`,
+    notes: `The field issues a value carries, or \`undefined\` when it carries none. Structural, so the carriers import nothing: a value implementing \`FIELD_ISSUES\` (\`@pyreon/http\`'s \`ClientError\`, whose 4xx body is \`{ issues }\`), else a value with an \`issues\` array (\`@pyreon/validate\`'s thrown \`ValidationError\`, a zod / valibot error, zero's \`ActionInputError\`, a plain \`{ issues }\` body). Every entry is validated like \`toFieldIssues\` — only \`path\` / \`message\` / \`code\` / \`key\` / primitive \`params\` are read, so an untrusted body carries nothing else into a form. See also: FieldIssue, FIELD_ISSUES, toFieldIssues.`,
+    mistakes: '- Expecting a 5xx `ServerError` to carry issues — only a 4xx `ClientError` implements the protocol',
+  },
+
+  'validation/FIELD_ISSUES': {
+    signature: `const FIELD_ISSUES: unique symbol // Symbol.for('pyreon.fieldIssues')`,
+    example: `class ApiError extends Error {
+  constructor(readonly body: { issues?: unknown }) { super('[Pyreon] API error') }
+  [Symbol.for('pyreon.fieldIssues')]() { return this.body.issues }
+}`,
+    notes: `The protocol key of a value that carries field issues without an \`issues\` property of its own. The value under it is a method returning the RAW candidate list; \`fieldIssuesOf\` validates it. A global \`Symbol.for\` key, so a package implements the protocol without importing \`@pyreon/validation\` — no runtime edge between fundamentals, no bytes for apps that do not use forms. \`@pyreon/http\`'s \`ClientError\` implements it. See also: fieldIssuesOf.`,
   },
   // <gen-docs:api-reference:end @pyreon/validation>
   // ═══════════════════════════════════════════════════════════════════════════
@@ -13836,7 +13875,7 @@ export default function NewPost() {
     </Form>
   )
 }`,
-    notes: `Define a server action (import from \`@pyreon/zero/actions\`). Export it from a route as \`action\` and submit it with \`<Form action={action}>\` — it then works as a plain HTML form post WITHOUT JavaScript (the server runs it, then answers 303 for a \`redirect()\` or re-renders the page with the result) and is enhanced to \`fetch\` when JavaScript runs. The result is also a callable that POSTs JSON to \`/_zero/actions/<id>\` (on the server it runs the handler directly); in both places it resolves with the handler's value or a \`fail()\` it returned (an \`ActionFailure\` with status and data intact, the schema's 422 included: check \`isActionFailure(result)\`), rejects on a thrown error or an answer the action did not produce (a middleware refusal, a network failure), and a thrown \`redirect()\` propagates on the server; in the browser an in-app one starts the router navigation and rejects with the redirect error (\`isRedirectError\`), an \`http(s)\` one loads the page, and a non-navigable target (\`javascript:\`, \`//host\`) is refused. A sign-in gate in front of the action (same origin or another, such as Auth0) loads its sign-in page, with \`next=\` naming the page the visitor was on. The direct call posts to \`<base>/_zero/actions/<id>\` and refuses File/Blob/FormData arguments (use \`<Form>\`). zero's Vite plugin derives a stable id and strips the handler (and imports only it used) from the client bundle. Same-origin check + 1 MiB body limit (\`createServer({ actions: { corsOrigins, bodyLimit } })\`); runs after app and route middleware. **Typed input:** \`defineAction(schema, handler)\` validates the input with any Standard Schema (zod, valibot, arktype, \`@pyreon/validate\`) before the handler runs; the handler receives the parsed OUTPUT, and an invalid input never reaches it — the action returns \`fail(422, { error: 'Invalid input', issues, fields })\`, so a page reads \`useSubmission(action).result()?.fields?.title\`. The input is the JSON body, or the form fields as an object (a repeated name becomes an array; values stay strings / \`File\`s — use coercing schemas). See also: useSubmission, Form.`,
+    notes: `Define a server action (import from \`@pyreon/zero/actions\`). Export it from a route as \`action\` and submit it with \`<Form action={action}>\` — it then works as a plain HTML form post WITHOUT JavaScript (the server runs it, then answers 303 for a \`redirect()\` or re-renders the page with the result) and is enhanced to \`fetch\` when JavaScript runs. The result is also a callable that POSTs JSON to \`/_zero/actions/<id>\` (on the server it runs the handler directly); in both places it resolves with the handler's value or a \`fail()\` it returned (an \`ActionFailure\` with status and data intact, the schema's 422 included: check \`isActionFailure(result)\`), rejects on a thrown error or an answer the action did not produce (a middleware refusal, a network failure), and a thrown \`redirect()\` propagates on the server; in the browser an in-app one starts the router navigation and rejects with the redirect error (\`isRedirectError\`), an \`http(s)\` one loads the page, and a non-navigable target (\`javascript:\`, \`//host\`) is refused. A sign-in gate in front of the action (same origin or another, such as Auth0) loads its sign-in page, with \`next=\` naming the page the visitor was on. The direct call posts to \`<base>/_zero/actions/<id>\` and refuses File/Blob/FormData arguments (use \`<Form>\`). zero's Vite plugin derives a stable id and strips the handler (and imports only it used) from the client bundle. Same-origin check + 1 MiB body limit (\`createServer({ actions: { corsOrigins, bodyLimit } })\`); runs after app and route middleware. **Typed input:** \`defineAction(schema, handler)\` validates the input with any Standard Schema (zod, valibot, arktype, \`@pyreon/validate\`) before the handler runs; the handler receives the parsed OUTPUT, and an invalid input never reaches it — the action returns \`fail(422, { error: 'Invalid input', issues, fields })\`, where \`issues\` are \`@pyreon/validation\` \`FieldIssue\`s (dotted \`path\`, \`message\`, and the schema's \`code\` / \`key\` / primitive \`params\`, minus any param holding the submitted value itself) and \`fields\` maps a path to its messages, so a page reads \`useSubmission(action).result()?.fields?.title\`. The input is the JSON body, or the form fields as an object (a repeated name becomes an array; values stay strings / \`File\`s — use coercing schemas). See also: useSubmission, Form.`,
     mistakes: `- Exporting a plain \`async function action()\` from a route — it is not a defineAction() result, so it is refused with a 500 AND its body would ship to the client; wrap it: \`export const action = defineAction(async (ctx) => …)\`
 - Returning an error object with status 200 for a validation failure — return \`fail(422, data)\` so the response carries the status and \`useSubmission().result()\` gets the data
 - Throwing an Error for a user-facing message — its message is replaced by "Internal server error" in production; use \`fail()\`

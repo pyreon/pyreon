@@ -4,13 +4,15 @@
 
 - `useForm({ initialValues, validators, onSubmit })` is the one option shape; `initialValues` infers `FormState` (the `field()` + `fields` shape was removed in 0.55). Also `useField('name')` (from context), `<Form of={form}>`, `<Submit>` (auto-disables), `useFieldArray()` (stable `.key` — render with `<For by={(i) => i.key}>`), `useWatch`, `useFormState`, `trigger`, `getValues`, `dirtyFields`, `touchedFields`, `getFieldState`.
 - Type helpers `FormValues`/`FieldNames`/`FieldValue`, and standalone `NestValues<T>` (not threaded through `useForm`).
-- `validateOn` defaults to `'blur'`. Async validators are version-tracked. Server errors go through `setFieldError`/`setErrors` (they do not touch `touched`).
+- `validateOn` defaults to `'blur'`. Async validators are version-tracked. Server errors go through `setFieldError`/`setErrors`/`setIssues` (they do not touch `touched`).
+- The form owns field errors: `FieldState.error` is a read-only `Computed` over an internal signal (`fields[name][ERR]`, module symbol in `src/use-form.ts`). Write it only through the form.
+- `setIssues(FieldIssue[])` routes by path with the schema-error routing below (first issue per path wins; text through `formatIssue`); orphans go to `formError()`. `onSubmit` routes a THROWN carrier (`fieldIssuesOf`: protocol key or structural `{ issues }`) and a RETURNED one only when it implements the `Symbol.for('pyreon.fieldIssues')` protocol — a result with an `issues` field is data.
 - `reset(values?, { keepErrors?, keepTouched?, keepDirty?, keepSubmitCount? })` resets to new values (named values become the new baseline; the rest revert). `resetField(field, { keepError?, keepTouched? })`.
 - Dynamic fields: `registerField(name, initial, validator?)` / `unregisterField(name)` add and remove first-class fields at runtime. Fields are never registered silently.
 
 ## Accessibility
 
-- `register(field)` returns an id plus reactive `aria-invalid`/`aria-describedby`. Options: `{ type: 'checkbox' }` → `checked`; `{ type: 'number' }` → `valueAsNumber`; `{ type: 'file' }` → a value-less bag whose `onInput` writes the `FileList`.
+- `register(field)` returns an id, `name` plus reactive `aria-invalid`/`aria-describedby`. Options: `{ type: 'checkbox' }` → `checked`; `{ type: 'number' }` → `valueAsNumber`; `{ type: 'file' }` → a value-less bag whose `onInput` writes the `FileList`; `{ type: 'password' }` / `{ sensitive: true }` → a bag with NO `value` on the server (`isServer`), so a secret never reaches SSR HTML.
 - `errorProps`/`labelProps` produce matching ids.
 - A failed `handleSubmit` focuses the first errored `register()`-bound field (`focusOnError`, default on). `form.focusFirstError()` is exposed and SSR-safe.
 

@@ -37,7 +37,7 @@ const filesOf = (value: readonly File[] | FileList | null | undefined): File[] =
  */
 export function bindFileField<N extends string>(
   uploader: Uploader,
-  form: FileFormLike<N>,
+  form: FileFormLike<NoInfer<N>>,
   name: N,
   options: FileFieldOptions = {},
 ): () => void {
