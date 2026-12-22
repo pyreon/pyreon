@@ -255,7 +255,7 @@ const html = await runWithRequestContext(() => renderToString(<App />), { reques
 
 ##### `setCookieSource(accessor)` — a custom host's own context
 
-If your server keeps the request in its own context (its own `AsyncLocalStorage`), give `useCookie` an accessor once at startup. It runs at each cookie read and must return the CURRENT request's header; it takes precedence over the request context. `null` clears it.
+If your server keeps the request in its own context (its own `AsyncLocalStorage`), give `useCookie` an accessor once at startup. It runs at each cookie read and must return the CURRENT request's header; it takes precedence over the request context. `null` clears it. Outside a render of `@pyreon/runtime-server`, a module-level `computed` over `useCookie` is evaluated on every read; inside one it has one value per request.
 
 ```ts
 import { setCookieSource } from '@pyreon/storage'

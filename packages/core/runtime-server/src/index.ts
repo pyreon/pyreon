@@ -1234,14 +1234,12 @@ function collectOptionText(children: VNodeChild[], acc: { text: string }): boole
 export async function renderToString(root: VNode | null): Promise<string> {
   if (root === null) return ''
   _count('runtime-server.render')
-  // Inside an active request context, INHERIT it — request-level `provide()`
-  // frames (middleware locals, request-scoped DI) must be visible to the rendered
-  // components. Pre-fix this always opened a FRESH `_requests` run with an empty
-  // stack, so the nested scope silently DISCARDED every request-level provide and
-  // `useRequestLocals()` could never resolve anything but the default.
-  // Per-component trims restore the stack to each component's entry length, so
-  // inherited request frames survive the render untouched. Bare calls (no
-  // surrounding request context) keep the fresh isolated stack.
+  // Inside an active request context, INHERIT it: request-level `provide()`
+  // frames (middleware locals, request-scoped DI) are visible to the rendered
+  // components, so `useRequestLocals()` resolves. Per-component trims restore
+  // the stack to each component's entry length, so inherited request frames
+  // survive the render untouched. Bare calls (no surrounding request context)
+  // get a fresh isolated stack.
   // Only a RENDER frame is inherited: called from a handler frame (an email
   // rendered by an API route) this opens a fresh request, as on a server with
   // no handler frame, so the render never sees the handler's state (#5012).

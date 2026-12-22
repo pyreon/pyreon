@@ -1,12 +1,17 @@
 /**
- * One value per request, for a computed created at module level on a server.
+ * One value per request, for computeds on a server.
  *
- * A server evaluates it for many visitors, so when its evaluation reads
- * something of the current request (context, a store, the request itself, the
- * query cache) it keeps no value: `_dirty` 4, linked to no source. Every
- * request gets a node of its own, a computed over the same function, which
- * ends with the request.
+ * A server evaluates a module-level computed for many visitors, so when its
+ * evaluation reads something of the current request (context, a store, the
+ * request itself, the query cache) it keeps no value: `_dirty` 4, linked to no
+ * source. Every request gets a node of its own, a computed over the same
+ * function, which ends with the request.
  *
+ * - This holds for every computed, wherever it was created: where a module is
+ *   evaluated (at startup, or inside the request that first imports it) does
+ *   not tell who will read it.
+ * - The evaluation that finds out is handed over to the node of its request
+ *   (`Trial`), so nothing is evaluated twice.
  * - A node never gets a node, so this cannot recurse without end.
  * - A node is evaluated inside its own request, also when a write made by
  *   another request is what refreshes it.
@@ -23,12 +28,10 @@ import { _errorHandler } from './effect'
 import type { Computed, ComputedFn, ForkableFn } from './computed'
 import { cleanupLocalDeps, createComputed, propagateEagerChange, readDisposed } from './computed'
 import { _currentScope, type EffectScope, setCurrentScope } from './scope'
-import { runVerify } from './tracking'
+import { runVerify, type SubscriberHost, trackSubscriber } from './tracking'
 
 /** @internal What a computed asks of a server. Null in a browser. */
 export interface RequestComputeds {
-  /** `read` was created. */
-  created(read: object): void
   /**
    * Evaluate `read`. When it cannot keep the value it is left at `_dirty` 4,
    * and the result is the value of the current request.
@@ -69,7 +72,40 @@ type Answer = Computed<unknown> | { _dirty: 0; _value: unknown }
 /** Stands for "no request": code on a server that runs outside every request. */
 const noRequest = {}
 
-const forkOf = <T>(fn: ForkableFn<T>): (() => T) => fn._fork?.() ?? fn
+/** An evaluation of a computed that could not keep the value: what it read, and how it ended. */
+interface Trial<T> {
+  readonly deps: SubscriberHost[]
+  readonly own: boolean
+  readonly value: T
+  readonly error: { thrown: unknown } | undefined
+}
+
+/** Finish `trial` in the frame that runs now: the same reads, and the same result. */
+function replay<T>(trial: Trial<T>): T {
+  requestRead = true
+  ownSourceRead ||= trial.own
+  for (const dep of trial.deps) trackSubscriber(dep)
+  if (trial.error !== undefined) throw trial.error.thrown
+
+  return trial.value
+}
+
+/** `fn` for one request: with state of its own (see `ForkableFn`), and `trial` for its first evaluation. */
+function lineOf<T>(fn: ForkableFn<T>, trial?: Trial<T>): ForkableFn<T> {
+  const line = fn._fork?.(trial !== undefined) ?? fn
+  if (trial === undefined) return line
+  let first: Trial<T> | undefined = trial
+  const run: ForkableFn<T> = () => {
+    if (first === undefined) return line()
+    const done = first
+    first = undefined
+
+    return replay(done)
+  }
+  run._fork = (keep) => line._fork?.(keep) ?? line
+
+  return run
+}
 
 /** @internal Installed with `_setRequestOwnerReader`. */
 export function _computedsPerRequest(host: RequestHost): RequestComputeds {
@@ -77,8 +113,6 @@ export function _computedsPerRequest(host: RequestHost): RequestComputeds {
   const answersOf = new WeakMap<object, WeakMap<object, Answer>>()
   /** The nodes, with the request each belongs to. */
   const requestOf = new WeakMap<object, object>()
-  /** The computeds an application created during a request: they end with it, so they may keep its value. */
-  const createdIn = new WeakMap<object, object>()
 
   /**
    * A node belongs to its request, not to the scope its first reader happens
@@ -87,14 +121,14 @@ export function _computedsPerRequest(host: RequestHost): RequestComputeds {
    */
   function createNode<T>(
     request: EffectScope | null,
-    fn: () => T,
+    line: () => T,
     equals: (prev: T, next: T) => boolean,
     eager: boolean,
   ): Computed<T> {
     const outer = _currentScope()
     setCurrentScope(request)
     try {
-      const node = createComputed(forkOf(fn), equals, eager)
+      const node = createComputed(line, equals, eager)
       requestOf.set(node, request ?? noRequest)
 
       return node
@@ -103,13 +137,19 @@ export function _computedsPerRequest(host: RequestHost): RequestComputeds {
     }
   }
 
-  /** The value of a computed at `_dirty` 4 for the current request. */
-  function answer<T>(read: ComputedFn<T>, fn: () => T, equals: (prev: T, next: T) => boolean, eager: boolean): T {
+  /** The value of a computed at `_dirty` 4 for the current request. `trial`: the evaluation that just found out. */
+  function answer<T>(
+    read: ComputedFn<T>,
+    fn: () => T,
+    equals: (prev: T, next: T) => boolean,
+    eager: boolean,
+    trial?: Trial<T>,
+  ): T {
     requestRead = true
     if (requestOf.has(read)) {
       // The node for "no request", over a request only the application knows.
       try {
-        return forkOf(fn)()
+        return trial === undefined ? lineOf(fn)() : replay(trial)
       } catch (err) {
         _errorHandler(err)
 
@@ -127,19 +167,15 @@ export function _computedsPerRequest(host: RequestHost): RequestComputeds {
       const once = { _dirty: 0 as const, _value: undefined as T }
       answers.set(request ?? noRequest, once)
 
-      return readDisposed(once, forkOf(fn), true)
+      return readDisposed(once, lineOf(fn, trial), true)
     }
-    const node = createNode(request, fn, equals, eager)
+    const node = createNode(request, lineOf(fn, trial), equals, eager)
     answers.set(request ?? noRequest, node)
 
     return node()
   }
 
   return {
-    created(read) {
-      const request = host.current()
-      if (request !== null) createdIn.set(read, request)
-    },
     verify<T>(
       read: ComputedFn<T>,
       recompute: () => void,
@@ -165,11 +201,8 @@ export function _computedsPerRequest(host: RequestHost): RequestComputeds {
       } catch (thrown) {
         error = { thrown }
       }
-      const keeps =
-        !requestRead ||
-        (home === undefined
-          ? createdIn.get(read) === (host.current() ?? noRequest)
-          : home !== noRequest || !ownSourceRead)
+      const keeps = !requestRead || (home !== undefined && (home !== noRequest || !ownSourceRead))
+      const own = ownSourceRead
       // The computed around this one, if any, holds the same request's value.
       requestRead ||= outerRead
       ownSourceRead ||= outerOwn
@@ -180,14 +213,14 @@ export function _computedsPerRequest(host: RequestHost): RequestComputeds {
 
         return next
       }
+      const trial: Trial<T> = { deps: read._deps.slice(), own, value: next, error }
       cleanupLocalDeps(read._deps, recompute)
       read._value = undefined as T
       read._dirty = 4
       // Those who read the kept value must run again.
       if (hadValue) propagateEagerChange(read)
 
-      // An error is not reported here: the node evaluates again, and reports.
-      return answer(read, fn, equals, eager)
+      return answer(read, fn, equals, eager, trial)
     },
     disposed(read, initialized) {
       if (read._dirty === 4) {

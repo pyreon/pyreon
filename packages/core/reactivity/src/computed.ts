@@ -162,8 +162,12 @@ const ComputedProto = {
 }
 Object.setPrototypeOf(ComputedProto, Function.prototype)
 
-/** @internal A computed's function that keeps state between evaluations: `_fork` is a copy with none. */
-export type ForkableFn<T> = (() => T) & { _fork?: () => () => T }
+/**
+ * @internal A computed's function that keeps state between evaluations.
+ * `_fork(true)` moves that state to a new function, `_fork(false)` gives one
+ * with none; the function itself is left with none.
+ */
+export type ForkableFn<T> = (() => T) & { _fork?: (keep: boolean) => ForkableFn<T> }
 
 /** Remove a computed from all dependency subscriber sets (local deps array). */
 export function cleanupLocalDeps(deps: SubscriberHost[], fn: () => void): void {
@@ -330,8 +334,9 @@ function checkDirty(root: CheckNode): boolean {
             i = 0
             continue
           }
-          // DIRTY (3) or disposed-while-marked (4): evaluate it in place. A
-          // new value upgrades `node` to DIRTY, seen at the loop top.
+          // DIRTY (2) or disposed-while-marked (3): evaluate it in place. A
+          // new value upgrades `node` to DIRTY, seen at the loop top. One at 4
+          // holds no value; the request's node behind it is a dep of its own.
           if (st === 2 || st === 3) d()
           i++
           continue
@@ -642,7 +647,6 @@ export function createComputed<T>(
       injectedLoc ?? _captureCallerLocation(2),
     )
 
-  _requestComputeds()?.created(read)
   _ownerScope()?.add({ dispose: read.dispose })
   return read as unknown as Computed<T>
 }

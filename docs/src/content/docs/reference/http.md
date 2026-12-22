@@ -266,7 +266,7 @@ const api = createHttp({ schema: standardSchema })
 <T>(request: AmbientRequest, fn: () => T) => T
 ```
 
-Establish the per-request SSR context, from `@pyreon/http/server`. Inside it a relative URL resolves against the inbound origin (on the server it otherwise has no origin and fetch rejects) and `forwardHeaders` can copy cookies through. Backed by AsyncLocalStorage rather than a module-level variable, so concurrent renders never see each other’s request — the naive shared slot forwards one user’s session cookie into another user’s render. This is the only entry that imports node&#58;async_hooks, keeping it out of every browser bundle.
+Establish the per-request SSR context, from `@pyreon/http/server`. Inside it a relative URL resolves against the inbound origin (on the server it otherwise has no origin and fetch rejects) and `forwardHeaders` can copy cookies through. Backed by AsyncLocalStorage rather than a module-level variable, so concurrent renders never see each other’s request — the naive shared slot forwards one user’s session cookie into another user’s render. This is the only entry that imports node&#58;async_hooks, keeping it out of every browser bundle. Outside a render of `@pyreon/runtime-server`, a module-level `computed` over the ambient request is evaluated on every read; inside one it has one value per request.
 
 **Example**
 

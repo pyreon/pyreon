@@ -96,37 +96,37 @@ export function linked<S, T>(
   const compute = typeof computeOrOptions === 'function' ? computeOrOptions : undefined
   const options = compute ? maybeOptions : (computeOrOptions as LinkedOptions<T> | undefined)
   const manual = signal<{ v: T } | undefined>(undefined)
-  // The state of one evaluation line. A server evaluates a module-level linked
-  // signal once per request, each from a copy with none (`_fork`).
-  const line = (): ForkableFn<T> => {
-    let started = false
-    let prevSource: S | undefined
-    let prevValue: T | undefined
-    // The override already applied or superseded by a source change.
-    let consumed: { v: T } | undefined
+  interface State {
+    source: S
+    value: T
+    /** The override already applied or superseded by a source change. */
+    consumed: { v: T } | undefined
+  }
+  // A server evaluates a module-level linked signal once per request, each on
+  // a line of its own (`_fork`).
+  const line = (state?: State): ForkableFn<T> => {
     const run: ForkableFn<T> = () => {
       const s = source()
       const m = manual()
-      if (!started || !Object.is(s, prevSource)) {
+      if (state === undefined || !Object.is(s, state.source)) {
         // An override written since the last evaluation is the previous value:
-        // `set` settles the source before writing, so it belongs to `prevSource`.
-        if (m !== consumed) prevValue = m!.v
-        const prev = started ? { source: prevSource as S, value: prevValue as T } : undefined
-        prevValue = compute ? runUntracked(() => compute(s, prev)) : (s as unknown as T)
-        prevSource = s
-        started = true
-        consumed = m
-      } else if (m !== consumed) {
-        prevValue = m!.v
-        consumed = m
+        // `set` settles the source before writing, so it belongs to the
+        // previous source.
+        if (state !== undefined && m !== state.consumed) state.value = m!.v
+        const prev = state && { source: state.source, value: state.value }
+        const value = compute ? runUntracked(() => compute(s, prev)) : (s as unknown as T)
+        state = { source: s, value, consumed: m }
+      } else if (m !== state.consumed) {
+        state.value = m!.v
+        state.consumed = m
       }
-      return prevValue as T
+      return state.value
     }
-    run._fork = () => {
-      started = false
-      prevSource = prevValue = consumed = undefined
+    run._fork = (keep) => {
+      const given = keep ? state : undefined
+      state = undefined
 
-      return line()
+      return line(given)
     }
 
     return run

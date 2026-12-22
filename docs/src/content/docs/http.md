@@ -387,7 +387,7 @@ export const api = createHttp({ baseUrl: '/api', use: [forwardHeaders(['cookie']
 runWithRequest(ctx.req, () => render(ctx))
 ```
 
-Backed by `AsyncLocalStorage`, not a module-level variable — concurrent renders each see only their own request. (A shared slot forwards one user's session cookie into another user's render.)
+Backed by `AsyncLocalStorage`, not a module-level variable — concurrent renders each see only their own request. (A shared slot forwards one user's session cookie into another user's render.) Outside a render of `@pyreon/runtime-server`, a module-level `computed` over the ambient request is evaluated on every read; inside one it has one value per request.
 
 A relative URL resolves against the **inbound request's origin**. On a self-hosted server that origin comes from the client's `Host` header unless you pin it: set `ORIGIN=https://example.com` for zero's node, bun and deno runners (or pass `runWithRequest` a request whose URL you built from your own configured origin). Otherwise a request with `Host: 127.0.0.1:6379` turns `api.get('/users')` into a request to that internal address, rendered back to the caller.
 

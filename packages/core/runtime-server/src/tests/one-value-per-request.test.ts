@@ -77,6 +77,54 @@ describe('context', () => {
     expect(seen.every((previous) => previous === undefined)).toBe(true)
   })
 
+  test('linked() in a component keeps its override and its previous value', async () => {
+    const source = signal(1)
+    const seen: unknown[] = []
+    const Pick = (): VNodeChild => {
+      const choice = linked(
+        () => source(),
+        (n, previous: { source: number; value: string } | undefined) => {
+          seen.push(previous)
+          return `${useContext(User)}${n}`
+        },
+      )
+      const steps = [choice()]
+      choice.set('own')
+      steps.push(choice())
+      source.set(2)
+      steps.push(choice())
+      return h('p', null, steps.join(' '))
+    }
+    expect(text(await renderToString(h(As, { user: 'anna' }, h(Pick, null))))).toBe('anna1 own anna2')
+    expect(seen).toEqual([undefined, { source: 1, value: 'own' }])
+  })
+
+  test('a change of what it read reaches the value of the request, also after its first evaluation', async () => {
+    const n = signal(0)
+    const over = computed(() => n() * 2)
+    const name = computed(() => `${useContext(User)}${over()}`)
+    for (const u of ['anna', 'ben']) {
+      n.set(0)
+      expect(
+        await page(u, () => {
+          const before = name()
+          n.set(1)
+          return `${before} ${name()}`
+        }),
+      ).toBe(`${u}0 ${u}2`)
+    }
+  })
+
+  test('kept in a variable by the request that created it, it has a value per request too', async () => {
+    let shared: Computed<string> | undefined
+    const Reader = (): VNodeChild => {
+      shared ??= computed(() => useContext(User))
+      return h('p', null, () => shared!())
+    }
+    expect(text(await renderToString(h(As, { user: 'anna' }, h(Reader, null))))).toBe('anna')
+    expect(text(await renderToString(h(As, { user: 'ben' }, h(Reader, null))))).toBe('ben')
+  })
+
   test('one that throws in a request answers the others', async () => {
     const name = computed(() => {
       const user = useContext(User)
@@ -145,15 +193,16 @@ describe('evaluations', () => {
       runs++
       return { user: useContext(User) }
     })
-    await page('first', () => profile().user)
-    runs = 0
-    const seen: unknown[] = []
-    await page('anna', () => {
-      seen.push(profile(), profile())
-      return profile().user
-    })
-    expect(new Set(seen).size).toBe(1)
-    expect(runs).toBe(1)
+    for (const [i, user] of users.entries()) {
+      const seen: unknown[] = []
+      const shown = await page(user, () => {
+        seen.push(profile(), profile())
+        return profile().user
+      })
+      expect(shown).toBe(user)
+      expect(new Set(seen).size).toBe(1)
+      expect(runs).toBe(i + 1)
+    }
   })
 
   test('once for one that reads nothing of the request', async () => {
@@ -276,7 +325,7 @@ describe('after the request, or outside its scope', () => {
     if (warm) await page('first', c.name)
     c.runs = 0
     expect(await afterRequest(() => [c.name(), c.name(), c.name()])).toEqual(['nobody', 'nobody', 'nobody'])
-    expect(c.runs).toBeLessThanOrEqual(2)
+    expect(c.runs).toBe(1)
     expect(await page('ben', c.name)).toBe('ben')
   })
 
@@ -303,7 +352,7 @@ describe('after the request, or outside its scope', () => {
     else caller.abort('gone')
     await tick(40)
     expect(got).toBe('anna')
-    expect(c.runs).toBeLessThanOrEqual(2)
+    expect(c.runs).toBe(1)
     expect(await page('ben', c.name)).toBe('ben')
   })
 
@@ -335,7 +384,7 @@ describe('after the request, or outside its scope', () => {
       })
     }
     expect(await afterRequest(top)).toBe('nobody')
-    expect(runs).toBeLessThanOrEqual(32)
+    expect(runs).toBe(16)
   })
 
   test('an effect and a computed created there read it', async () => {
@@ -358,7 +407,7 @@ describe('after the request, or outside its scope', () => {
     scope.stop()
     const read = (): string => scope.runInScope(() => c.name())
     expect(inRequest ? await page('anna', read) : read()).toBe(inRequest ? 'anna' : 'nobody')
-    expect(c.runs).toBeLessThanOrEqual(2)
+    expect(c.runs).toBe(1)
   })
 
   test.each([false, true])('a scope that stops ends it for nobody else (in a request: %s)', async (inRequest) => {

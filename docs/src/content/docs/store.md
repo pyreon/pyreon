@@ -1412,7 +1412,7 @@ A server renders many requests at once in one process, so a single module-level 
 
 ### A custom provider: `setStoreRegistryProvider`
 
-You do not need a provider for SSR isolation. Install one to scope stores to a context of your own: a test harness, another renderer, or a map you share with code outside the render. The map your provider returns wins, also during a `@pyreon/runtime-server` render. Where it returns `undefined`, the store uses the active request's registry, else the process-wide one. `configureStoreIsolation(setStoreRegistryProvider)` from `@pyreon/runtime-server` installs the renderer's own per-request registry, so it changes nothing; it is kept for code that still calls it.
+You do not need a provider for SSR isolation. Install one to scope stores to a context of your own: a test harness, another renderer, or a map you share with code outside the render. The map your provider returns wins, also during a `@pyreon/runtime-server` render. Where it returns `undefined`, the store uses the active request's registry, else the process-wide one. Outside a render of `@pyreon/runtime-server`, a module-level `computed` over a store in your registry is evaluated on every read; inside one it has one value per request. `configureStoreIsolation(setStoreRegistryProvider)` from `@pyreon/runtime-server` installs the renderer's own per-request registry, so it changes nothing; it is kept for code that still calls it.
 
 ```ts
 import { AsyncLocalStorage } from 'node:async_hooks'
