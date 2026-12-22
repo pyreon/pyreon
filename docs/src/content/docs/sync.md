@@ -17,6 +17,7 @@ import { createYjsDoc, connectViaWebSocket } from '@pyreon/sync/yjs'
 
 const doc = createYjsDoc()
 const title = syncedSignal({ doc, key: 'title', initial: 'Untitled' })
+// A token for this room only, never your session token: URLs end up in access logs.
 connectViaWebSocket(doc, 'wss://sync.example.com/my-room?token=abc')
 
 // <h1>{title()}</h1>
@@ -440,7 +441,11 @@ transport.disconnect() // close + stop reconnecting (idempotent)
 `WebSocketTransportOptions`: `reconnect?`, `maxBackoffMs?`, `WebSocketImpl?`, `onConnect?`, `onDisconnect?`. The transport handle is `{ disconnect(); connected; synced(); whenSynced() }`. `synced` resets to `false` across a disconnect and becomes `true` again after each reconnect's round-trip.
 
 :::warning
-**Auth rides the query string, not a header.** Browser `WebSocket`s cannot set request headers, so put the token in the URL (`?token=…`); the relay's `authorize` hook reads it.
+**Auth rides the query string, not a header.** Browser `WebSocket`s cannot set request headers, so the token goes in the URL (`?token=…`), where the relay's `authorize` hook reads it.
+
+URLs are commonly written to server and proxy access logs, so **do not send your session token there**. Issue a separate token that opens this one room only and that your server can revoke. `authorize` runs once per connection, so a revoked token is refused at the next connect; it does not close a socket that is already open.
+
+Keep the token valid for as long as the client may reconnect. The transport uses the same URL for every attempt, and a token that has expired by then is refused with `4401`, after which the transport stops.
 :::
 
 :::warning
@@ -500,7 +505,7 @@ await relay.close()
 
 `SyncServerOptions`: `port?`, `host?`, `server?` (attach mode — below), `authorize?`. The handle (`SyncServer`) is `{ port; rooms; close() }`.
 
-The room id is parsed from the URL path (`wss://host/<room>`) and the token from the `?token=` query param. The relay also brokers **awareness** statefully — it tracks per-room presence so a new client sees existing peers instantly and a crashed client's states are purged on socket close. It is robust against malformed frames: a garbage update from one client is dropped rather than crashing the room.
+The room id is parsed from the URL path (`wss://host/<room>`) and the token from the `?token=` query param. The relay also brokers **awareness** statefully — it tracks per-room presence so a new client sees existing peers instantly and a crashed client's states are purged on socket close. It is robust against malformed frames: a garbage update from one client is dropped rather than crashing the room. Each connection is handled on its own: a request target that is no URL closes that socket with `1008`, an unexpected error closes it with `1011` and is logged, and every other client stays connected.
 
 ### Authorization is not optional
 
