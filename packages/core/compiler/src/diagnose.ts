@@ -276,6 +276,18 @@ const tagRequest: Middleware = (ctx) => {
     }),
   },
   {
+    // runtime-server (`request-callbacks.ts`): only the handler of
+    // `setErrorHandler` can throw here; `reportError` catches the others.
+    pattern: /\[Pyreon SSR\] An error handler threw/,
+    diagnose: () => ({
+      cause:
+        'An effect or a listener that was created during a server request threw, and the handler given to `setErrorHandler` threw while it handled that error. This line shows the error of the handler. The code that wrote the signal or the store went on, and `registerErrorHandler` did not hear the first error.',
+      fix: 'Read the stack that follows this line and correct the handler: it must not throw. Prefer `registerErrorHandler`: a throw in one of its handlers is caught, and the others still run.',
+      fixCode: `// startup (once): receives every error
+registerErrorHandler((ctx) => report(ctx.error))`,
+    }),
+  },
+  {
     pattern: /Disposing the request registry \([^)]*\) threw/,
     diagnose: () => ({
       cause:
@@ -1924,6 +1936,19 @@ return (
     }),
   },
   {
+    // runtime-server: a part of the page failed whose error the caller of the
+    // render did not get (dev console line; the error itself follows it).
+    pattern: /\[Pyreon SSR\] An async part of the page failed/,
+    diagnose: () => ({
+      cause:
+        'An async component, or a promise the page holds, rejected while the page rendered on the server, and the render did not end with this error: another part of the page failed first, or the component that got the promise as a child caught it. The error is logged after this line, and it went to `registerErrorHandler` and to `onError` of `createHandler`.',
+      fix: 'Fix the logged error like any other: once the first one is gone, this one fails the page. If the page can go without that part, put it into an `<ErrorBoundary>`.',
+      fixCode: `<ErrorBoundary fallback={() => <p>Not available</p>}>
+  <Recommendations />
+</ErrorBoundary>`,
+    }),
+  },
+  {
     // core: what a boundary's fallback receives for an error a PRODUCTION
     // server render caught (the thrown value stays on the server).
     pattern: /This part of the page failed to render on the server/,
@@ -2973,6 +2998,16 @@ console.log(JSON.stringify(src.slice(offset - 40, offset + 40)))`,
       fix: 'Turn the check into an answer: return `true` to continue, or the path to go to instead. For a guard from `createGuard` (@pyreon/auth), return `true` or its `redirect` path, not the whole object.',
       fixCode: "beforeEnter: async () => ((await session()) ? true : '/login')",
       related: 'What a guard returns: https://pyreon.dev/docs/router#what-a-guard-returns',
+    }),
+  },
+  {
+    // Guards or blockers that keep adding more during one navigation. Before
+    // the entries for a guard that threw: their console line carries this error.
+    pattern: /\[Pyreon\] The navigation was cancelled: its guards or blockers keep adding more of them/,
+    diagnose: () => ({
+      cause: 'While one navigation ran, its guards (`beforeEach`, `onBeforeRouteLeave`, `onBeforeRouteUpdate`) or blockers kept adding more of them. The router asks the ones registered meanwhile in further rounds; after ten rounds it refuses the navigation and stays on the last committed route (on the server the request fails).',
+      fix: 'Register each guard once, where the router is created, and read the changing value inside the guard. Do not register one inside another guard or blocker.',
+      fixCode: "// once, not inside another guard\nrouter.beforeEach((to) => (user() || to.path === '/login' ? true : '/login'))",
     }),
   },
   {
