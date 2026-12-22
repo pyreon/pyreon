@@ -45,9 +45,11 @@ describe.each(['string', 'stream'] as const)('a middleware in front of a %s rend
   it('answers with a Response and continues with nothing', async () => {
     const answered = await get([returning(new Response('from the gate', { status: 418 }))], mode)
     expect([answered.status, await answered.text()]).toEqual([418, 'from the gate'])
-    const page = await get([returning(undefined)], mode)
-    expect(page.status).toBe(200)
-    expect(await page.text()).toContain('the page')
+    for (const nothing of [undefined, null]) {
+      const page = await get([returning(nothing)], mode)
+      expect(page.status).toBe(200)
+      expect(await page.text()).toContain('the page')
+    }
     expect([error.mock.calls, warn.mock.calls]).toEqual([[], []])
   })
 
@@ -86,7 +88,7 @@ describe.each(['string', 'stream'] as const)('a middleware in front of a %s rend
   })
 
   it('continues for any other value, with one development warning per middleware', async () => {
-    const values = [{ email: 'private-value' }, 1, true, null, ['private-value'], () => {}, new Request('http://a.test/private-value'), { redirect: true }]
+    const values = [{ email: 'private-value' }, 1, true, ['private-value'], () => {}, new Request('http://a.test/private-value'), { redirect: true }]
     for (const value of values) {
       warn.mockClear()
       const mw = returning(value, 'loadUser')
@@ -97,7 +99,7 @@ describe.each(['string', 'stream'] as const)('a middleware in front of a %s rend
       }
       expect(later).toHaveBeenCalledTimes(2)
       expect(warn).toHaveBeenCalledTimes(1)
-      expect(warn.mock.calls[0]!.join(' ')).toMatch(/^\[Pyreon\] Middleware "loadUser" returned (an? [a-z]+|null), which is not an answer/)
+      expect(warn.mock.calls[0]!.join(' ')).toMatch(/^\[Pyreon\] Middleware "loadUser" returned an? [a-z]+, which is not an answer/)
       expect(warn.mock.calls[0]!.join(' ')).not.toMatch(/private-value|visitor-query|orders|0\.60/)
     }
     expect(error).not.toHaveBeenCalled()

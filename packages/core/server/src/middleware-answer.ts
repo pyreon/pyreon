@@ -3,7 +3,8 @@
  * (`createHandler`, zero's request pipeline and route middleware, `compose`,
  * API routes, the dev server). Server only.
  *
- * - A `Response` answers the request; nothing (`undefined`) continues.
+ * - A `Response` answers the request; nothing (`undefined`, or `null` as in
+ *   `isAdminPath(ctx) ? new Response(…) : null`) continues.
  * - An object with its own `redirect` (a string or a `URL`: what the ROUTER's
  *   middleware returns) and a `Response` of another class (undici's,
  *   node-fetch's) can only be meant as an answer, and serving the page would be
@@ -31,11 +32,16 @@ const TO_CONTINUE =
   'and `(ctx) => { ctx.locals.lang = … }` for `(ctx) => (ctx.locals.lang = …)`. '
 const SEE = 'See https://pyreon.dev/docs/server#what-a-middleware-returns'
 
-/** Middleware whose returned value was already logged. Weak: gone with the function. */
+/**
+ * Middleware whose returned value was already logged, by IDENTITY: two functions
+ * with one name are two middleware. A function built anew for every request
+ * (`(ctx) => compose((c) => …)(ctx)`) is therefore a new one each time, and is
+ * logged each time. Weak: gone with the function.
+ */
 const logged = new WeakSet<object>()
 
 function typeOf(value: unknown): string {
-  if (value === null || value === false) return String(value)
+  if (value === false) return 'false'
   if (Array.isArray(value)) return 'an array'
 
   return typeof value === 'object' ? 'an object' : `a ${typeof value}`
@@ -79,7 +85,7 @@ export function _readMiddlewareAnswer(
   middleware: { name: string },
   name: () => string = () => _middlewareName(middleware),
 ): Response | undefined {
-  if (value === undefined) return undefined
+  if (value === undefined || value === null) return undefined
   if (value instanceof Response) return value
   const refused = refusal(value)
   if (refused !== undefined) {
