@@ -1,57 +1,367 @@
 // @vitest-environment node
-// `persistViaIndexedDB` is a thin wrapper over y-indexeddb's `IndexeddbPersistence`.
-// IndexedDB is unavailable in happy-dom / Node, and the actual IndexedDB I/O is
-// owned by y-indexeddb (third-party — not our coverage target). So we mock the
-// `IndexeddbPersistence` class to a minimal stub and assert the WRAPPER's own
-// logic: it constructs the provider with (dbName, yDoc), exposes a `whenSynced`
-// that resolves to `undefined` (mapped off the provider's), and forwards
-// `destroy()`. This exercises the real `persistViaIndexedDB` + both inline
-// closures — the only Pyreon code in the module.
-import { describe, expect, it, vi } from 'vitest'
+/**
+ * `persistViaIndexedDB` against fake-indexeddb: load and store, compaction,
+ * two tabs on one database, another tab deleting it, destroy (before, during
+ * and after the load), a failed open, and the listeners and connection it
+ * releases. Data compatibility with y-indexeddb, both ways, is in
+ * `persistence-compat.test.ts`; real IndexedDB is in
+ * `persistence.browser.test.ts`.
+ */
+import 'fake-indexeddb/auto'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createYjsDoc, type YjsCrdtDoc } from '../crdt/yjs-adapter'
+import { persistViaIndexedDB, type YjsPersistence } from '../crdt/yjs-persistence'
 
-const ctorCalls: Array<{ dbName: string; doc: unknown }> = []
-let destroyCalls = 0
+let seq = 0
+const freshName = (): string => `persist-${++seq}`
 
-vi.mock('y-indexeddb', () => ({
-  IndexeddbPersistence: class {
-    whenSynced: Promise<unknown>
-    constructor(dbName: string, doc: unknown) {
-      ctorCalls.push({ dbName, doc })
-      // Resolve to a non-undefined value so the wrapper's `.then(() => undefined)`
-      // mapping is observably exercised (it must NORMALIZE to undefined).
-      this.whenSynced = Promise.resolve(this)
-    }
-    destroy(): Promise<void> {
-      destroyCalls++
-      return Promise.resolve()
-    }
-  },
-}))
+const open: { persist: YjsPersistence; doc: YjsCrdtDoc }[] = []
 
-const { createYjsDoc } = await import('../crdt/yjs-adapter')
-const { persistViaIndexedDB } = await import('../crdt/yjs-persistence')
+function persisted(name: string): { persist: YjsPersistence; doc: YjsCrdtDoc } {
+  const doc = createYjsDoc()
+  const persist = persistViaIndexedDB(doc, name)
+  const entry = { persist, doc }
+  open.push(entry)
 
-describe('persistViaIndexedDB', () => {
-  it('constructs the provider with (dbName, yDoc) and maps whenSynced → undefined', async () => {
-    const doc = createYjsDoc()
-    const persist = persistViaIndexedDB(doc, 'my-app-doc')
+  return entry
+}
 
-    expect(ctorCalls.at(-1)).toEqual({ dbName: 'my-app-doc', doc: doc.yDoc })
-
-    // whenSynced normalizes the provider's resolution (the class above resolves
-    // to `this`) to `undefined`.
-    const synced = await persist.whenSynced
-    expect(synced).toBeUndefined()
-
+afterEach(async () => {
+  for (const { persist, doc } of open.splice(0)) {
+    await persist.destroy()
     doc.destroy()
+  }
+})
+
+/** Wait for IndexedDB requests queued so far to settle. */
+const settle = (ms = 30): Promise<void> => new Promise((r) => setTimeout(r, ms))
+
+function rawOpen(name: string): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(name)
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => reject(request.error)
+  })
+}
+
+/** How many update entries the database holds. */
+async function entries(name: string): Promise<number> {
+  const db = await rawOpen(name)
+  try {
+    return await new Promise((resolve, reject) => {
+      const request = db.transaction('updates').objectStore('updates').count()
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+  } finally {
+    db.close()
+  }
+}
+
+const map = (doc: YjsCrdtDoc) => doc.yDoc.getMap<unknown>('m')
+
+describe('persistViaIndexedDB: load and store', () => {
+  it('stores edits and loads them into a new doc before whenSynced resolves', async () => {
+    const name = freshName()
+    const a = persisted(name)
+    await expect(a.persist.whenSynced).resolves.toBeUndefined()
+    map(a.doc).set('title', 'Roadmap')
+    map(a.doc).set('n', 3)
+    await settle()
+
+    const b = persisted(name)
+    await b.persist.whenSynced
+    expect(map(b.doc).get('title')).toBe('Roadmap')
+    expect(map(b.doc).get('n')).toBe(3)
   })
 
-  it('forwards destroy() to the provider', async () => {
+  it('creates the y-indexeddb layout: version 1, an auto-increment `updates` store and `custom`', async () => {
+    const name = freshName()
+    await persisted(name).persist.whenSynced
+    const db = await rawOpen(name)
+    try {
+      expect(db.version).toBe(1)
+      expect([...db.objectStoreNames].sort()).toEqual(['custom', 'updates'])
+      const store = db.transaction('updates').objectStore('updates')
+      expect(store.autoIncrement).toBe(true)
+      expect(store.keyPath).toBeNull()
+    } finally {
+      db.close()
+    }
+  })
+
+  it('keeps an edit made before the load finished', async () => {
+    const name = freshName()
+    const a = persisted(name)
+    await a.persist.whenSynced
+    map(a.doc).set('stored', 1)
+    await settle()
+
+    const b = persisted(name)
+    // Before `whenSynced`: covered by the load's merged-state write.
+    map(b.doc).set('early', 2)
+    await b.persist.whenSynced
+    // Right after it resolves: appended.
+    map(b.doc).set('late', 3)
+    await settle()
+
+    const c = persisted(name)
+    await c.persist.whenSynced
+    expect(map(c.doc).toJSON()).toEqual({ stored: 1, early: 2, late: 3 })
+  })
+
+  it('does not write back the updates it loads', async () => {
+    const name = freshName()
+    const a = persisted(name)
+    await a.persist.whenSynced
+    map(a.doc).set('x', 1)
+    await settle()
+    const before = await entries(name)
+
+    const b = persisted(name)
+    await b.persist.whenSynced
+    await settle()
+    // The load adds exactly one merged-state entry; the applied updates are not appended.
+    expect(await entries(name)).toBe(before + 1)
+  })
+})
+
+describe('persistViaIndexedDB: compaction', () => {
+  it('keeps every entry up to 500', async () => {
+    const name = freshName()
+    const { persist, doc } = persisted(name)
+    await persist.whenSynced
+    for (let i = 0; i < 499; i++) {
+      map(doc).set(`k${i}`, i)
+    }
+    await settle(1200)
+    expect(await entries(name)).toBe(500)
+  })
+
+  it('merges past 500 entries into one, after the burst settles', async () => {
+    const name = freshName()
+    const { persist, doc } = persisted(name)
+    await persist.whenSynced
+    for (let i = 0; i < 500; i++) {
+      map(doc).set(`k${i}`, i)
+    }
+    await settle()
+    expect(await entries(name)).toBe(501)
+    await settle(1200)
+    expect(await entries(name)).toBe(1)
+
+    const b = persisted(name)
+    await b.persist.whenSynced
+    expect(map(b.doc).size).toBe(500)
+    expect(map(b.doc).get('k499')).toBe(499)
+  })
+
+  it('merges at load when the store already holds more than 500 entries', async () => {
+    const name = freshName()
+    const a = persisted(name)
+    await a.persist.whenSynced
+    for (let i = 0; i < 520; i++) {
+      map(a.doc).set(`k${i}`, i)
+    }
+    await settle()
+    // Closed before the delayed merge runs.
+    await a.persist.destroy()
+    expect(await entries(name)).toBe(521)
+
+    const b = persisted(name)
+    await b.persist.whenSynced
+    expect(await entries(name)).toBe(1)
+    expect(map(b.doc).size).toBe(520)
+  })
+})
+
+describe('persistViaIndexedDB: two tabs on one database', () => {
+  it('keeps both tabs\' edits', async () => {
+    const name = freshName()
+    const a = persisted(name)
+    const b = persisted(name)
+    await Promise.all([a.persist.whenSynced, b.persist.whenSynced])
+    for (let i = 0; i < 20; i++) {
+      map(i % 2 === 0 ? a.doc : b.doc).set(`k${i}`, i)
+    }
+    await settle()
+
+    const c = persisted(name)
+    await c.persist.whenSynced
+    expect(map(c.doc).size).toBe(20)
+  })
+
+  it('a merge in one tab keeps an update the other tab appends meanwhile', async () => {
+    const name = freshName()
+    const a = persisted(name)
+    const b = persisted(name)
+    await Promise.all([a.persist.whenSynced, b.persist.whenSynced])
+    for (let i = 0; i < 510; i++) {
+      map(a.doc).set(`a${i}`, i)
+    }
+    await settle()
+    // Tab B appends while tab A's merge is pending, and again right as it runs.
+    map(b.doc).set('fromB', 1)
+    await settle(990)
+    map(b.doc).set('fromB2', 2)
+    await settle(400)
+
+    const c = persisted(name)
+    await c.persist.whenSynced
+    expect(map(c.doc).get('fromB')).toBe(1)
+    expect(map(c.doc).get('fromB2')).toBe(2)
+    expect(map(c.doc).get('a509')).toBe(509)
+  })
+
+  it('another tab deleting the database is not blocked, and the next edit stores the whole doc again', async () => {
+    const name = freshName()
+    const a = persisted(name)
+    await a.persist.whenSynced
+    map(a.doc).set('before', 1)
+    await settle()
+
+    const blocked = vi.fn()
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.deleteDatabase(name)
+      request.onblocked = blocked
+      request.onsuccess = () => resolve()
+      request.onerror = () => reject(request.error)
+    })
+    expect(blocked).not.toHaveBeenCalled()
+
+    map(a.doc).set('after', 2)
+    await settle(60)
+    const c = persisted(name)
+    await c.persist.whenSynced
+    expect(map(c.doc).toJSON()).toEqual({ before: 1, after: 2 })
+  })
+})
+
+describe('persistViaIndexedDB: destroy', () => {
+  it('stops storing edits and closes the connection', async () => {
+    const name = freshName()
+    const { persist, doc } = persisted(name)
+    await persist.whenSynced
+    const off = vi.spyOn(doc.yDoc, 'off')
+    const close = vi.spyOn(IDBDatabase.prototype, 'close')
+    try {
+      await persist.destroy()
+      expect(off).toHaveBeenCalledWith('update', expect.any(Function))
+      expect(off).toHaveBeenCalledWith('destroy', expect.any(Function))
+      expect(close).toHaveBeenCalledTimes(1)
+    } finally {
+      close.mockRestore()
+    }
+    const before = await entries(name)
+    map(doc).set('ignored', 1)
+    await settle()
+    expect(await entries(name)).toBe(before)
+  })
+
+  it('reopens after destroy with everything stored before it', async () => {
+    const name = freshName()
+    const a = persisted(name)
+    await a.persist.whenSynced
+    map(a.doc).set('kept', 1)
+    await settle()
+    await a.persist.destroy()
+    await a.persist.destroy()
+
+    const b = persisted(name)
+    await b.persist.whenSynced
+    expect(map(b.doc).get('kept')).toBe(1)
+  })
+
+  it('destroy during the initial load rejects whenSynced and stores nothing more', async () => {
+    const name = freshName()
+    const { persist, doc } = persisted(name)
+    const close = vi.spyOn(IDBDatabase.prototype, 'close')
+    try {
+      await persist.destroy()
+      await expect(persist.whenSynced).rejects.toThrow('[Pyreon] persistViaIndexedDB')
+      await expect(persist.whenSynced).rejects.toThrow('destroyed before the stored state was loaded')
+      // The connection that opened after destroy was closed.
+      expect(close).toHaveBeenCalled()
+    } finally {
+      close.mockRestore()
+    }
+    map(doc).set('late', 1)
+    await settle()
+  })
+
+  it('destroying the Y.Doc destroys the persistence', async () => {
+    const name = freshName()
     const doc = createYjsDoc()
-    const before = destroyCalls
-    const persist = persistViaIndexedDB(doc, 'doc-2')
-    await persist.destroy()
-    expect(destroyCalls).toBe(before + 1)
-    doc.destroy()
+    const persist = persistViaIndexedDB(doc, name)
+    await persist.whenSynced
+    const close = vi.spyOn(IDBDatabase.prototype, 'close')
+    try {
+      doc.yDoc.destroy()
+      expect(close).toHaveBeenCalledTimes(1)
+    } finally {
+      close.mockRestore()
+    }
+  })
+})
+
+describe('persistViaIndexedDB: IndexedDB unavailable', () => {
+  it('a failed open rejects whenSynced with a [Pyreon] error and releases the doc', async () => {
+    // A real failing open: the database exists at version 2, and the open is
+    // forced to ask for version 1 (VersionError). Private mode and an
+    // exhausted quota fail through the same `error` event.
+    const name = freshName()
+    const v2 = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(name, 2)
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+    v2.close()
+    const realOpen = indexedDB.open.bind(indexedDB)
+    const openSpy = vi.spyOn(indexedDB, 'open').mockImplementation((n: string) => realOpen(n, 1))
+    const doc = createYjsDoc()
+    const off = vi.spyOn(doc.yDoc, 'off')
+    try {
+      const persist = persistViaIndexedDB(doc, name)
+      await expect(persist.whenSynced).rejects.toThrow('[Pyreon] persistViaIndexedDB')
+      await expect(persist.whenSynced).rejects.toThrow('could not open IndexedDB')
+      expect(off).toHaveBeenCalledWith('update', expect.any(Function))
+      // Edits after the failure try nothing.
+      map(doc).set('x', 1)
+      await settle()
+      expect(openSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      openSpy.mockRestore()
+      doc.destroy()
+    }
+  })
+
+  it('without IndexedDB, whenSynced rejects', async () => {
+    const saved = globalThis.indexedDB
+    Reflect.deleteProperty(globalThis, 'indexedDB')
+    const doc = createYjsDoc()
+    try {
+      const persist = persistViaIndexedDB(doc, freshName())
+      await expect(persist.whenSynced).rejects.toThrow('IndexedDB is not available')
+    } finally {
+      globalThis.indexedDB = saved
+      doc.destroy()
+    }
+  })
+
+  it('a failure nobody awaits is not an unhandled rejection', async () => {
+    const unhandled = vi.fn()
+    process.on('unhandledRejection', unhandled)
+    const saved = globalThis.indexedDB
+    Reflect.deleteProperty(globalThis, 'indexedDB')
+    const doc = createYjsDoc()
+    try {
+      persistViaIndexedDB(doc, freshName())
+      await settle()
+      expect(unhandled).not.toHaveBeenCalled()
+    } finally {
+      globalThis.indexedDB = saved
+      process.off('unhandledRejection', unhandled)
+      doc.destroy()
+    }
   })
 })
