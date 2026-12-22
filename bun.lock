@@ -687,6 +687,7 @@
         "@pyreon/coolgrid": "workspace:*",
         "@pyreon/core": "workspace:*",
         "@pyreon/elements": "workspace:*",
+        "@pyreon/form": "workspace:*",
         "@pyreon/head": "workspace:*",
         "@pyreon/hooks": "workspace:*",
         "@pyreon/reactivity": "workspace:*",
@@ -3584,6 +3585,7 @@
       },
       "devDependencies": {
         "@pyreon/ansi": "workspace:*",
+        "@pyreon/form": "workspace:*",
         "@pyreon/manifest": "workspace:*",
         "@pyreon/test-utils": "workspace:^",
         "@pyreon/tsconfig": "workspace:*",
