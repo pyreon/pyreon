@@ -332,6 +332,10 @@ const server = createServer(async (req, res) => {
   // remoteAddress(req) from @pyreon/server). Set on the Request, not a
   // header, so a client cannot forge it.
   request[Symbol.for("pyreon.remoteAddress")] = req.socket.remoteAddress
+  // Held until the answer is out. A handler that waits only for its request's
+  // signal keeps nothing alive: a collection would take the request, and with
+  // it the news that the client left.
+  res.pyreonRequest = request
 
   try {
     // One failing request must never take the server down: an async throw here
