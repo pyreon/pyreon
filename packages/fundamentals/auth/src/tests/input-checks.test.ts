@@ -32,6 +32,7 @@ const code = async (run: () => unknown): Promise<string> => {
     return e instanceof AuthError ? e.code : `unexpected ${String(e)}`
   }
 }
+
 const secrets = ['s'.repeat(32)]
 const signedOut = { redirect: '/login?returnTo=%2Fadmin' }
 

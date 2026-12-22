@@ -198,14 +198,15 @@ These are not defaults because they need storage or policy only the app has.
 
   ```ts
   const limiter = createAttemptLimiter({ max: 5, windowMs: 15 * 60_000 })
-  const gate = limiter.attempt(userId)
+  const gate = limiter.attempt(user.id)
   if (!gate.allowed) return tooManyRequests(gate.retryAfterMs)
-  const r = await verifyTotp(secret, code, { lastUsedStep })
-  if (r.ok) {
-    limiter.reset(userId)
-    lastUsedStep = r.step // store it: a code is single-use
-  }
+  const r = await verifyTotp(user.totpSecret, code, { lastUsedStep: user.lastTotpStep })
+  if (!r.ok || !(await claimTotpStep(user.id, r.step))) return wrongCode()
+  limiter.reset(user.id)
   ```
+
+  `claimTotpStep` makes a code single-use with one conditional write, and is true when it changed a row:
+  `UPDATE users SET last_totp_step = :step WHERE id = :id AND (last_totp_step IS NULL OR last_totp_step < :step)`.
 
   `createAttemptLimiter` is per process and bounded by `maxKeys`. A full table never frees a key that is at its limit
   (that would hand it a fresh budget): it drops an expired window, else the least-used active one, and when every
@@ -217,8 +218,10 @@ These are not defaults because they need storage or policy only the app has.
 - **Running more than one instance.** `memoryFlowStore` holds pending sign-ins in one process, so a callback that
   lands on a different instance fails with `unknown_flow`. Implement `FlowStore` over a shared store; `take` must
   read and delete atomically, and entries can expire after 10 minutes (the flow lifetime).
-- **Keep the passkey `signCount`.** Store the `signCount` `verifyAssertion` returns and pass it back next time; a
-  counter that does not increase signals a cloned authenticator.
+- **Keep the passkey `signCount`.** Pass the stored count to `verifyAssertion`, and raise it to the returned one with a
+  conditional write (`… SET sign_count = :next WHERE id = :id AND sign_count < :next`); refuse the sign-in when no row
+  changed. A counter that does not increase signals a cloned authenticator. Synced passkeys always send 0: skip the
+  write when the returned count is 0, which `verifyAssertion` accepts only while the stored one is 0.
 
 ## Passkeys
 

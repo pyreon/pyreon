@@ -182,7 +182,9 @@ const session = await verifySession(value, { secrets: [process.env.SESSION_SECRE
 const gate = limiter.attempt(userId)
 if (!gate.allowed) return tooManyRequests(gate.retryAfterMs)
 const r = await verifyTotp(secret, code, { lastUsedStep })
-if (r.ok) limiter.reset(userId)`,
+// claimTotpStep: one conditional UPDATE, see verifyTotp
+if (!r.ok || !(await claimTotpStep(userId, r.step))) return wrongCode()
+limiter.reset(userId)`,
       mistakes: [
         'Keying only by IP — an attacker rotates addresses; key by account as well',
         'Relying on it across instances — each process counts separately',
@@ -235,11 +237,14 @@ if (out.type === 'success') startSession(out.user)`,
       kind: 'function',
       signature: '(secret: string, code: string, opts?: { period?: number; digits?: number; allowShortSecret?: boolean; now?: number; window?: number; lastUsedStep?: number }) => Promise<{ ok: true; step: number } | { ok: false }>',
       summary:
-        'RFC 6238 TOTP second factor (HMAC-SHA1, default 6 digits and 30 s, both configurable and shared with totp()) on Web Crypto, verified against the RFC test vectors and compatible with Google Authenticator. A secret under 128 bits throws (RFC 4226; `allowShortSecret: true` admits existing 80-bit secrets) — a setup error, not a wrong code. Accepts +/-1 step by default and returns the matched step so you can persist it and pass it back as lastUsedStep, which is what rejects replay of a code inside its window. generateTotpSecret() makes a 160-bit base32 setup key; totp() generates a code.',
+        'RFC 6238 TOTP second factor (HMAC-SHA1, default 6 digits and 30 s, both configurable and shared with totp()) on Web Crypto, verified against the RFC test vectors and compatible with Google Authenticator. A secret under 128 bits throws (RFC 4226; `allowShortSecret: true` admits existing 80-bit secrets) — a setup error, not a wrong code. Accepts +/-1 step by default and returns the matched step so you can claim it with one conditional write and pass it back as lastUsedStep, which is what makes a code single-use. generateTotpSecret() makes a 160-bit base32 setup key; totp() generates a code.',
       example: `const r = await verifyTotp(user.totpSecret, input, { lastUsedStep: user.lastTotpStep })
-if (r.ok) await save({ lastTotpStep: r.step })`,
+// claimTotpStep: UPDATE users SET last_totp_step = :step
+//   WHERE id = :id AND (last_totp_step IS NULL OR last_totp_step < :step) — true when it changed a row
+const ok = r.ok && (await claimTotpStep(user.id, r.step))`,
       mistakes: [
         'Not storing the returned step: without lastUsedStep a captured code can be replayed for up to 90 s',
+        'Reading the last step and saving the new one in two statements: claim it with one conditional write, so two requests with the same code cannot both pass',
         'Rate-limiting nothing: six digits is brute-forceable, so limit attempts per account before calling this',
       ],
       seeAlso: ['createAttemptLimiter', 'signSession'],
@@ -252,10 +257,12 @@ if (r.ok) await save({ lastTotpStep: r.step })`,
         'Server-side WebAuthn sign-in (passkey assertion) verification for ES256 and RS256 credentials on Web Crypto; the type of the STORED key picks the algorithm, never the assertion. Checks ceremony type, the single-use challenge from passkeyChallenge(), exact origin, a top-level (not cross-origin iframe) ceremony unless `allowCrossOrigin` is set, the rpId hash, user presence, user verification (required by default), a strictly increasing signCount (cloned-authenticator signal) and the ECDSA signature over authenticatorData || SHA-256(clientDataJSON), converting an ES256 DER signature to the raw form WebCrypto expects (RS256 signatures are used as-is). Returns { ok: false, reason } instead of throwing. Pass the JWK `verifyRegistration` returned.',
       example: `const challenge = passkeyChallenge() // store server-side, single use
 const r = await verifyAssertion(body, { challenge, origin: 'https://app.example', rpId: 'app.example', publicKey: cred.jwk, signCount: cred.signCount })
-if (r.ok) await save({ signCount: r.signCount })`,
+// raiseSignCount: UPDATE passkeys SET sign_count = :next WHERE id = :id AND sign_count < :next — true when it changed a row.
+// Synced passkeys always send 0.
+const ok = r.ok && (r.signCount === 0 || (await raiseSignCount(cred.id, r.signCount)))`,
       mistakes: [
-        'Reusing a challenge: it must be generated per attempt and deleted after verification',
-        'Skipping the stored signCount update: it is what detects a cloned authenticator',
+        'Reusing a challenge: generate one per attempt, and take it from the store (read and delete in one step) before verifying',
+        'Skipping the stored signCount update, or writing it without a condition: it detects a cloned authenticator only while it never goes down',
         'Verifying against a wrong or wildcard origin: it must equal your exact origin',
       ],
       seeAlso: ['verifyRegistration', 'createAttemptLimiter'],
@@ -448,7 +455,9 @@ const auth = createAuth({ issuer: kc.issuer, client: withPreset(kc, client), flo
       summary:
         'The way off legacy 80-bit TOTP enrolments: `verifyTotp` with 80-bit secrets allowed, returning `reEnrol` — a fresh 160-bit secret — when the stored secret is under 128 bits (null otherwise), so it can replace `verifyTotp` for every user while old enrolments drain. Show `reEnrol` as a new setup key, confirm a code with `verifyTotp(reEnrol, code)`, and only then replace the stored secret.',
       example: `const r = await verifyTotpWithMigration(user.totpSecret, input, { lastUsedStep: user.lastTotpStep })
-if (r.ok && r.reEnrol) await offerReEnrolment(r.reEnrol) // swap the secret only after the user proves it`,
+// claimTotpStep: one conditional UPDATE, see verifyTotp
+const ok = r.ok && (await claimTotpStep(user.id, r.step))
+if (ok && r.reEnrol) await offerReEnrolment(r.reEnrol) // swap the secret only after the user proves it`,
       mistakes: ['Replacing the stored secret as soon as `reEnrol` is returned — a user who never scans it is locked out; swap only after a code from the new secret verifies'],
       seeAlso: ['verifyTotp', 'generateTotpSecret'],
     },
