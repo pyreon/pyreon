@@ -5,7 +5,7 @@
 import { isServer } from '@pyreon/reactivity'
 import { getActiveRouter, getRedirectInfo, redirect, safeRedirectLocation } from '@pyreon/router'
 import type { MiddlewareContext } from '@pyreon/server'
-import type { StandardSchemaV1 } from '@standard-schema/spec'
+import type { StandardSchemaV1 } from '@pyreon/validation'
 import type { ActionRouter, EnhancedActionResponse } from './action-wire'
 import { actionAnswerResponse, actionBase, ENHANCED_ACTION_HEADER, followActionRedirect, readActionAnswer } from './action-wire'
 import { _resetSubmissions } from './form'
@@ -298,8 +298,8 @@ export function _resetActions(): void {
 
 /**
  * The Standard Schema contract (https://standardschema.dev) that zod,
- * valibot, arktype and `@pyreon/validate` implement — the official,
- * types-only `@standard-schema/spec` type, re-exported so zero depends on no
+ * valibot, arktype and `@pyreon/validate` implement — the type
+ * @pyreon/validation owns (types only), re-exported so zero depends on no
  * validation library.
  */
 export type { StandardSchemaV1 }

@@ -5595,9 +5595,17 @@ function adapt<T extends Record<string, unknown>>(s: StandardSchemaV1) {
 }
 
 const issue: StandardSchemaV1.Issue = { message: 'Required', path: ['email'] }`,
-    notes: 'The Standard Schema (https://standardschema.dev) contract — the `~standard` property Zod ≥3.24 / Valibot ≥1 / ArkType ≥2 / Effect Schema / `@pyreon/validate` `s` all implement. Re-exported from the official types-only `@standard-schema/spec` package, which is the ONE definition every @pyreon package uses (no package re-declares it). The issue and result shapes are its namespace members: `StandardSchemaV1.Issue`, `StandardSchemaV1.Result<Output>`. `standardSchemaToValidator` / `wrapStandardSchema` take it, `isStandardSchema` narrows to it, and `useForm({ schema })` accepts it directly. See also: standardSchemaToValidator, isStandardSchema.',
+    notes: 'The Standard Schema (https://standardschema.dev) contract — the `~standard` property Zod ≥3.24 / Valibot ≥1 / ArkType ≥2 / Effect Schema / `@pyreon/validate` `s` all implement. Defined here, types only and structurally identical to Standard Schema v1 (a type test locks it against the upstream `@standard-schema/spec`), so a schema typed against either is assignable to the other. This is the ONE definition every @pyreon package uses (@pyreon/http, @pyreon/zero and @pyreon/zero-content import it from here; none re-declares it). `StandardTypedV1`, the base interface, is exported too. The issue and result shapes are its namespace members: `StandardSchemaV1.Issue`, `StandardSchemaV1.Result<Output>`. `standardSchemaToValidator` / `wrapStandardSchema` take it, `isStandardSchema` narrows to it, and `useForm({ schema })` accepts it directly. See also: standardSchemaToValidator, isStandardSchema.',
     mistakes: `- Reading \`result.value\` without narrowing — the spec failure result has no \`value\` key; discriminate on \`result.issues\` (a valibot failure carries BOTH \`value\` and \`issues\`)
 - Hand-writing a schema object without \`version: 1\` and \`vendor\` — the type requires both, even though \`isStandardSchema\` only checks \`validate\` at runtime`,
+  },
+
+  'validation/StandardTypedV1': {
+    signature: `interface StandardTypedV1<Input = unknown, Output = Input> { readonly '~standard': StandardTypedV1.Props<Input, Output> }`,
+    example: `import type { StandardTypedV1 } from '@pyreon/validation'
+
+type Output<S extends StandardTypedV1> = StandardTypedV1.InferOutput<S>`,
+    notes: `The Standard Typed base interface (Standard Schema v1): a \`~standard\` property with \`version\`, \`vendor\` and the optional \`types\` phantom, but no \`validate\`. \`StandardSchemaV1\` extends it. Types only and structurally identical to the spec. Use it to constrain a generic that only needs a schema's inferred types (\`StandardTypedV1.InferOutput<S>\`), as \`valibotSchema\` and \`arktypeSchema\` do. See also: StandardSchemaV1.`,
   },
 
   'validation/ValidationIssue': {

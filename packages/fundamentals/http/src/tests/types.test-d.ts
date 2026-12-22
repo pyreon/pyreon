@@ -14,7 +14,7 @@
 
 import { type } from 'arktype'
 import * as v from 'valibot'
-import type { StandardSchemaV1 } from '@standard-schema/spec'
+import type { StandardSchemaV1 } from '@pyreon/validation'
 import { describe, expectTypeOf, it } from 'vitest'
 import { z } from 'zod'
 import { createHttp, type HttpClient } from '../client'

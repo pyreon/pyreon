@@ -5,7 +5,7 @@ import type {
   ValidateFn,
   ValidationIssue,
 } from './types'
-import type { StandardTypedV1 } from '@standard-schema/spec'
+import type { StandardTypedV1 } from './standard-schema'
 import type { InferSchema } from './schema'
 import { emptyErrors, flattenIssuePath, formLevelError, issuesToRecord } from './utils'
 

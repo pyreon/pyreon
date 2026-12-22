@@ -90,17 +90,13 @@
     "lint": "oxlint ."
   },
   "dependencies": {
-    "@standard-schema/spec": "^1.1.0"
+    "@pyreon/validation": "workspace:^"
   },
   "peerDependencies": {
-    "@pyreon/native-compiler": "workspace:^",
-    "@pyreon/validation": "workspace:^"
+    "@pyreon/native-compiler": "workspace:^"
   },
   "peerDependenciesMeta": {
     "@pyreon/native-compiler": {
-      "optional": true
-    },
-    "@pyreon/validation": {
       "optional": true
     }
   },
@@ -116,7 +112,6 @@
     "@pyreon/tsconfig": "workspace:*",
     "@pyreon/typescript": "workspace:^",
     "@pyreon/validate": "workspace:^",
-    "@pyreon/validation": "workspace:*",
     "@pyreon/vitest-config": "workspace:*",
     "@pyreon/zero": "workspace:^",
     "@tanstack/query-core": "^5.108.6",

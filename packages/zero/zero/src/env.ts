@@ -21,7 +21,7 @@
  */
 
 import { isServer } from '@pyreon/reactivity'
-import type { StandardSchemaV1 } from '@standard-schema/spec'
+import type { StandardSchemaV1 } from '@pyreon/validation'
 import { isStandardSchema } from './standard-schema'
 
 /**
@@ -214,7 +214,7 @@ function toValidator(value: unknown): EnvValidator<unknown> {
 // https://standardschema.dev — a tiny shared contract exposed via a `~standard`
 // property that zod, valibot, arktype, AND @pyreon/validate's `s` all implement.
 // Duck-typing it means users bring their OWN schema and @pyreon/zero depends on
-// no validation library (the type is the types-only `@standard-schema/spec`).
+// no validation library (the type comes from @pyreon/validation, types only).
 
 /**
  * Wrap any Standard Schema as an env validator. The raw env STRING is handed to
