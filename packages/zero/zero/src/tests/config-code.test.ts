@@ -325,10 +325,19 @@ describe('the server entry of an app', () => {
       ['entry-server.tsx', "import { a } from '@pyreon/zero-auth'\nimport { b } from '@pyreon/server-tools'\nexport default a(b)", 'does not look like'],
       ['entry-server.js', "export { default } from './server'", 'does not look like'],
       ['entry-server.js', 'export default {}', 'does not look like'],
-      // Vite does not build JSX or types in a .js file, and no file with a syntax error.
-      ['entry-server.js', `${FROM_ZERO}\nconst Page = () => <p />\nexport default createServer({ notFoundComponent: Page })`, 'does not parse'],
-      ['entry-server.js', `${FROM_ZERO}\nconst options: object = {}\nexport default createServer(options)`, 'does not parse'],
-      ['entry-server.tsx', `${FROM_ZERO}\n// the default server\nexport default createServer({`, 'does not parse'],
+      // Vite does not build JSX in a .js file, and no file with a syntax error.
+      ['entry-server.js', "import { renderToString } from '@pyreon/runtime-server'\nexport default () => renderToString(<App />)", 'does not parse'],
+      ...[
+        "import { createServer } from 'vite'\nimport { securityHeaders } from '@pyreon/zero/server'",
+        "import { createServer } from '@pyreon/zero-auth'\nimport { createHandler } from '@pyreon/server-tools'",
+        "import { createServer } from '@pyreon/server'\nimport { createHandler } from '@pyreon/zero'",
+        "import type { createServer } from '@pyreon/zero/server'",
+        `// ${FROM_ZERO}`,
+        `/*\n${FROM_ZERO}\n*/`,
+        `const text = "${FROM_ZERO}"`,
+        "import * as zero from '@pyreon/zero'",
+        "import http from 'node:http'\nimport { securityHeaders } from '@pyreon/zero/server'\nhttp.createServer(app)",
+      ].map((imports): [string, string, string] => ['entry-server.tsx', `${imports}\nexport default render({`, 'does not parse']),
     ]
     for (const [name, source, reason] of others) {
       const file = write(name, source)
@@ -341,6 +350,33 @@ describe('the server entry of an app', () => {
     expect(find()).toEqual(['src/entry-server.js', []])
     write('entry-server.js', 'export const render = () => null')
     expect(find()).toEqual([undefined, [expect.stringContaining('.tsx is not used'), expect.stringContaining('.js is not used')]])
+  })
+
+  it('is a .tsx or .js file that imports createServer and does not parse: the build stops at its error', () => {
+    const sources = [
+      `${FROM_ZERO}\nexport default createServer({ middleware: [guard]`,
+      `/* the server */ import {\n  createServer, // zero's own; the default\n  createISRHandler,\n} from "@pyreon/zero"\nexport default {`,
+      `import { a } from './a';import { createServer as make } from '@pyreon/zero/server';export default make({`,
+      `import { a } from './a\n${FROM_ZERO}\nexport default createServer({})`,
+      "import { createServer from '@pyreon/zero/server'\nexport default createServer({})",
+      "import { createServer } from '@pyreon/zero/server\nexport default createServer({})",
+      "import * as zero from '@pyreon/zero/server'\nexport default zero.createServer({",
+      "import { createHandler } from '@pyreon/server'\nexport default createHandler({",
+      "import * as server from '@pyreon/server'\nexport default server.createHandler({",
+      `\uFEFF${FROM_ZERO}\r\nexport default createServer({`,
+    ]
+    for (const file of ['src/entry-server.tsx', 'src/entry-server.js']) {
+      for (const source of sources) {
+        writeFileSync(join(root, file), source)
+        expect(find(), source).toEqual([file, []])
+        expect(checkEntry(guarded, root, file, false)?.unknown).toEqual(['middleware'])
+      }
+      rmSync(join(root, file))
+    }
+    // JSX or a type is an error in a .js file only.
+    for (const line of ['const Page = () => <p />', 'const options: object = {}']) {
+      expect([write('entry-server.js', `${FROM_ZERO}\n${line}\nexport default createServer({})`), find()]).toEqual(['src/entry-server.js', ['src/entry-server.js', []]])
+    }
   })
 
   it('is one file: .ts comes first with a warning, and .tsx beside .js is an error in an app with a server', () => {
