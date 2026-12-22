@@ -173,6 +173,36 @@ describe("normalizeCSS", () => {
       expect(normalizeCSS("// this is not valid CSS\ncolor: red;")).toBe("color: red;")
     })
 
+    it.each([
+      "background: url(//cdn.example.com/a.png); color: red;",
+      "background: url( //cdn.example.com/a.png ); color: red;",
+      "background: URL(//cdn.example.com/a.png), url('//cdn.example.com/b.png'); color: red;",
+      'background: url("//cdn.example.com/a.png"); color: red;',
+      "background: url(https://example.com//b.png); color: red;",
+      "background: url(a\\)//b.png); color: red;",
+      "background: url(image/*.png); color: red;",
+      'content: "a // b"; color: red;',
+      "content: 'a // \"b\" // c'; color: red;",
+      'content: "a \\" // b"; color: red;',
+      'content: "/* a */"; color: red;',
+    ])("keeps // and /* in a string and in url(): %s", (text) => {
+      expect(normalizeCSS(text)).toBe(text)
+    })
+
+    it.each([
+      ["color: red; // note\ntop: 0;", "color: red; top: 0;"],
+      ["color: red; // don't\ntop: 0;", "color: red; top: 0;"],
+      ["background: url(//cdn.example.com/a.png); // url(\ntop: 0;", "background: url(//cdn.example.com/a.png); top: 0;"],
+      ['background: url("a.png"); // "note\ntop: 0;', 'background: url("a.png"); top: 0;'],
+      ['content: "a // b"; // note\ntop: 0;', 'content: "a // b"; top: 0;'],
+      ["width: calc(1px + 2px); // note\ntop: 0;", "width: calc(1px + 2px); top: 0;"],
+      ["color: red; /* it's */ top: 0; // note", "color: red; top: 0;"],
+      // A string ends at the line end, so an unpaired quote does not keep the next line's comment.
+      ['content: "a;\n// note\ntop: 0;', 'content: "a; top: 0;'],
+    ])("removes a comment behind a declaration: %j", (text, expected) => {
+      expect(normalizeCSS(text)).toBe(expected)
+    })
+
     it("preserves :// in URLs", () => {
       expect(normalizeCSS("background: url(https://example.com/img.png);")).toContain(
         "https://example.com/img.png",
