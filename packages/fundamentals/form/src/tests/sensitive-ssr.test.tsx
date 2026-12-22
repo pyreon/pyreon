@@ -20,6 +20,7 @@ function Login() {
     initialValues: { email: 'ada@example.com', password: SECRET, apiKey: SECRET },
     onSubmit: () => {},
   })
+
   return (
     <form>
       <input {...form.register('email')} />
