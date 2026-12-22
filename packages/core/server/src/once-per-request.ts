@@ -55,5 +55,8 @@ export function oncePerRequest(middleware: Middleware): Middleware {
     return answer instanceof Promise ? answer.then(note) : note(answer)
   }
 
+  // A message about its answer names the app's own function.
+  Object.defineProperty(once, 'name', { value: middleware.name })
+
   return Object.assign(once, { [ONCE_PER_REQUEST]: true })
 }

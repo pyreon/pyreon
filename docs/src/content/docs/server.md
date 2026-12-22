@@ -342,6 +342,8 @@ const authMiddleware: Middleware = async (ctx) => {
 | `false`, a string, an object with its own `redirect` (a string or a `URL`) | the request continues, and the server log says so once per middleware, in production too. **From 0.60 on, the request is refused** |
 | any other value | the request continues, with one development warning per middleware |
 
+One process logs at most 20 of these lines.
+
 `false` and a path are answers in the **router's** middleware and guards, not here. A server middleware always answers with a `Response`:
 
 ```ts

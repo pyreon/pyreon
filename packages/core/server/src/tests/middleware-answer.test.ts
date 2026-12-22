@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHandler } from '../handler'
 import type { Middleware } from '../middleware'
 import { _resetMiddlewareAnswerLog } from '../middleware-answer'
+import { oncePerRequest } from '../once-per-request'
 import { prerender } from '../ssg'
 
 const App = () => h('p', null, 'the page')
@@ -143,6 +144,11 @@ it('names a middleware without a name as anonymous, and reports the refusal to o
   expect((await handler(new Request('http://a.test/'))).status).toBe(500)
   expect(error.mock.calls[0]![0]).toContain('[Pyreon] An anonymous middleware returned a Response')
   expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: error.mock.calls[0]![0] }), expect.objectContaining({ phase: 'middleware' }))
+})
+
+it('names the function that `oncePerRequest` wraps', async () => {
+  expect((await get([oncePerRequest(returning('/login', 'redeem'))])).status).toBe(200)
+  expect(warn.mock.calls.map((c) => c[0])).toEqual([expect.stringContaining('[Pyreon] Middleware "redeem" returned a string')])
 })
 
 it('the redirect the message suggests is a redirect to that page, under a base when it names the base', async () => {
