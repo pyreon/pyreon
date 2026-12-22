@@ -12,7 +12,8 @@
  *  - enhanced (`X-Zero-Action: 1`, sent by `<Form>` under JS) → JSON;
  *  - `redirect()` → `303 See Other` (POST/Redirect/GET);
  *  - otherwise → the page is re-rendered as a GET with the result
- *    available to `useSubmission(action)`, under the result's status.
+ *    available to `useSubmission(action)`, under the result's status. A
+ *    redirect of that render (a loader's, a guard's) is a `303` too.
  *
  * @internal
  */
@@ -33,6 +34,8 @@ import {
 } from './actions-core'
 import type { ActionSnapshot } from './form'
 import { _setActionSnapshotReader, ACTION_QUERY_PARAM } from './form'
+import { redirectStatus } from './redirect-status'
+import { REDIRECT_STATUSES } from './data-endpoint-middleware'
 import { warmRouteModules } from './server-islands-middleware'
 import { _linkVisitorRequest } from './visitor-request'
 
@@ -178,10 +181,8 @@ export function createFormActionMiddleware(opts: FormActionMiddlewareOptions): M
     if (enhanced) return enhancedActionResponse(outcome)
 
     if (outcome.kind === 'redirect') {
-      // 303 regardless of the redirect()'s own status: after a POST the
-      // browser must follow with a GET (a 307 would re-POST the form).
       return new Response(null, {
-        status: 303,
+        status: redirectStatus(ctx.req.method, outcome.status),
         headers: { Location: withBase(opts.base, safeRedirectLocation(outcome.to)) },
       })
     }
@@ -224,12 +225,11 @@ export function createFormActionMiddleware(opts: FormActionMiddlewareOptions): M
     for (const cookie of added) outHeaders.append('set-cookie', cookie)
     // A result page is per-submission: never cache it anywhere.
     outHeaders.set('Cache-Control', 'no-store')
+    // The render was a GET, but its redirect answers the post.
+    const status = REDIRECT_STATUSES.has(page.status) ? redirectStatus(ctx.req.method, page.status) : page.status
 
     return _withRequestCookies(
-      new Response(page.body, {
-        status: page.status === 200 ? snapshot.status : page.status,
-        headers: outHeaders,
-      }),
+      new Response(page.body, { status: status === 200 ? snapshot.status : status, headers: outHeaders }),
       ctx.headers,
     )
   }
