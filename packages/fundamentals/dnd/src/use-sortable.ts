@@ -650,7 +650,9 @@ export function useSortable<T>(options: UseSortableOptions<T>): UseSortableResul
         getData: ({ input, element }) =>
           attachClosestEdge(
             { [SORT_KEY]: key, [SORT_ID]: sortableId, [SORT_GROUP]: groupId },
-            { input, element, allowedEdges },
+            element,
+            input,
+            allowedEdges,
           ),
         canDrop: ({ source }) => acceptsSource(source),
         onDragEnter: ({ self }) => {

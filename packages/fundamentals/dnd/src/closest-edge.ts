@@ -59,15 +59,13 @@ export function closestEdge(
  */
 export function attachClosestEdge(
   data: TargetData,
-  options: { element: Element; input: PointerPosition; allowedEdges: readonly DropEdge[] },
+  element: Element,
+  pointer: PointerPosition,
+  allowedEdges: readonly DropEdge[],
 ): TargetData {
   return {
     ...data,
-    [CLOSEST_EDGE]: closestEdge(
-      options.element.getBoundingClientRect(),
-      options.input,
-      options.allowedEdges,
-    ),
+    [CLOSEST_EDGE]: closestEdge(element.getBoundingClientRect(), pointer, allowedEdges),
   }
 }
 

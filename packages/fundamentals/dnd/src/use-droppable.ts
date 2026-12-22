@@ -53,7 +53,7 @@ export function useDroppable<T extends DragData = DragData, TSource extends Drag
         // the closest edge (./closest-edge) so extractClosestEdge can read the live
         // edge on enter/drag.
         if (hasEdges) {
-          return attachClosestEdge(data, { input, element, allowedEdges: edges })
+          return attachClosestEdge(data, element, input, edges)
         }
         return data
       },

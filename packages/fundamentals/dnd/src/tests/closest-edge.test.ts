@@ -51,7 +51,7 @@ function input(clientX: number, clientY: number) {
 }
 
 function both(el: Element, clientX: number, clientY: number, allowedEdges: DropEdge[]) {
-  const ours = extractClosestEdge(attachClosestEdge({ k: 1 }, { element: el, input: input(clientX, clientY), allowedEdges }))
+  const ours = extractClosestEdge(attachClosestEdge({ k: 1 }, el, input(clientX, clientY), allowedEdges))
   const theirs = oracleExtract(oracleAttach({ k: 1 }, { element: el, input: input(clientX, clientY), allowedEdges }))
   return { ours, theirs }
 }
@@ -118,11 +118,10 @@ describe('closest edge: same answer as the pragmatic-drag-and-drop hitbox', () =
 describe('closest edge: data handling', () => {
   it('copies the data and leaves the input object unchanged', () => {
     const data = { id: 'a', [Symbol.for('x')]: 1 }
-    const out = attachClosestEdge(data, {
-      element: elementWithRect(0, 0, 10, 10),
-      input: { clientX: 5, clientY: 1 },
-      allowedEdges: ['top', 'bottom'],
-    })
+    const out = attachClosestEdge(data, elementWithRect(0, 0, 10, 10), { clientX: 5, clientY: 1 }, [
+      'top',
+      'bottom',
+    ])
     expect(out).not.toBe(data)
     expect(out.id).toBe('a')
     expect(out[Symbol.for('x')]).toBe(1)
