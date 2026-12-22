@@ -220,6 +220,8 @@ createHandler({
 
 Each middleware receives `ctx: MiddlewareContext` (`{ request, path, method, headers, locals, ... }`) and may return a `Response` (short-circuit), `void` (continue), or `Promise` of either. The first `Response` wins; otherwise the SSR render runs.
 
+`ctx.url` and `ctx.path` are the path the router routes: runs of `/` and encoded letters or digits are reduced before the first middleware runs (a `GET` or `HEAD` is redirected to that path with a `308`). A trailing slash and letter case stay as sent.
+
 ## The current request
 
 `currentRequest()` returns the incoming `Request` of the server request the calling code runs in (middleware, API routes, actions, loaders, the page render), or `undefined` outside one. It reads the request's async context, never a module slot, so concurrent requests each see their own. Reading it during a page render makes the response per-visitor (no shared-cache permission, never ISR-stored), and `@pyreon/storage`'s `useCookie` reads cookies through it on the server.

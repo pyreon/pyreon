@@ -1,0 +1,762 @@
+// @vitest-environment node
+/**
+ * Middleware and the router see the same path.
+ *
+ * One table: every kind of request that serves or acts for a page (the page,
+ * streamed, its data, its OG image, its server-island fragments, its actions
+ * by endpoint and by form post, an API route) × every way to spell a path. In
+ * each cell a rule written against the page's path (`ctx.url.pathname` and
+ * `ctx.path`) decides: the request is refused, or it never reaches the page.
+ *
+ * An endpoint the pipeline mounts without a row here fails twice: `ENDPOINTS`
+ * is a `Record` over every kind (typecheck), and the mounted chain is counted.
+ */
+import type { ComponentFn } from '@pyreon/core'
+import { h } from '@pyreon/core'
+import type { RouteRecord } from '@pyreon/router'
+import { resolveRoute, RouterView } from '@pyreon/router'
+import type { Middleware } from '@pyreon/server'
+import { serverIsland } from '@pyreon/server'
+import { _resetServerIslands } from '@pyreon/server/internal'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ApiRouteEntry } from '../api-routes'
+import { requestUrl } from '../data-request'
+import { createServer } from '../entry-server'
+import { _defineActionWithId, _registerActionRoutes, _resetActions } from '../internal'
+import { loggerMiddleware } from '../logger'
+import { createRequestPipeline, routingPathname } from '../pipeline'
+import { rateLimitMiddleware } from '../rate-limit'
+import type { EndpointKind } from '../request-pages'
+import { createIslandSigner } from '../server-island-token'
+import { getSession, sessionMiddleware } from '../session'
+import type { RouteMiddlewareEntry, ZeroConfig } from '../types'
+
+vi.mock('../og-route-shared', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../og-route-shared')>()),
+  rasterizeOgSvg: vi.fn(async () => new TextEncoder().encode('PNG')),
+}))
+
+const ORIGIN = 'http://localhost'
+const SECRET = 's'.repeat(32)
+const signer = createIslandSigner({ secret: SECRET })
+
+/** What ran for the page: any entry means the request reached it. What it serves says SECRET, for a cache that runs nothing. */
+let reached: string[] = []
+
+const reach = <T>(what: string, value: T): T => {
+  reached.push(what)
+
+  return value
+}
+
+const page = (name: string, path: string): RouteRecord =>
+  ({
+    path,
+    component: () => reach(`${name} component`, h('p', null, `SECRET ${name}`)),
+    serverLoader: async () => reach(`${name} loader`, { name: `SECRET ${name}` }),
+    og: async () => () => reach(`${name} og`, h('svg', { width: 10, height: 10 })),
+  }) as unknown as RouteRecord
+
+const routes: RouteRecord[] = [
+  {
+    path: '/',
+    component: () => h('main', null, h(RouterView, null)),
+    notFoundComponent: () => h('p', null, 'not found'),
+    children: [
+      { path: '/', component: () => h('p', null, 'home') },
+      { path: '/public', component: () => h('p', null, 'public') },
+      page('area', '/admin/area'),
+      page('docs', '/docs/:slug*'),
+    ],
+  } as RouteRecord,
+]
+
+/** The guarded pages: a URL, the route the router serves it with, and the action it declares. */
+const TARGETS = [
+  { path: '/admin/area', route: '/admin/area', action: 'path_area_action' },
+  { path: '/docs/internal/plan', route: '/docs/:slug*', action: 'path_docs_action' },
+  { path: '/docs/@caf%C3%A9/plan', route: '/docs/:slug*', action: 'path_docs_action' },
+] as const
+
+type Target = (typeof TARGETS)[number]
+
+const apiRoutes = [
+  { pattern: '/api/admin/keys', module: { GET: () => reach('api', new Response('SECRET KEYS')), POST: () => reach('api', new Response('SECRET KEYS')) } },
+  { pattern: '/api/items/:id', module: { GET: () => new Response('item') } },
+] as unknown as ApiRouteEntry[]
+
+/** A rule on the page's path: under the base, and (a proxy removed it) without. */
+const guard =
+  (base: string): Middleware =>
+  (ctx) => {
+    if (ctx.req.headers.get('x-admin') === 'yes') return undefined
+    const rules = ['/admin/area', '/docs/internal', '/docs/@caf%C3%A9', '/docs/:slug', '/api/admin'].map((rule) => base + rule)
+    const hit = (path: string) => rules.some((rule) => path.startsWith(rule))
+
+    // The two forms the docs show: the URL's pathname, and `ctx.path`.
+    return hit(ctx.url.pathname) && hit(ctx.path) ? new Response('refused', { status: 403 }) : undefined
+  }
+
+const app = (base: string, config: ZeroConfig = {}) =>
+  createServer({
+    routes,
+    apiRoutes,
+    middleware: [guard(base)],
+    serverIslands: { secret: SECRET },
+    config: { mode: 'ssr', ssr: { mode: 'string' }, ...(base ? { base } : {}), ...config },
+  })
+
+type Spell = (path: string) => string
+
+interface Row {
+  /** Requests for `target`, every path in them written by `spell`, `base` in front where an app has it. */
+  requests: (target: Target, spell: Spell, base: string) => Request[] | Promise<Request[]>
+  config?: ZeroConfig
+}
+
+const request = (path: string, init?: RequestInit) => new Request(ORIGIN + path, init)
+const form = { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: ORIGIN }, body: 'a=1' }
+const json = { method: 'POST', headers: { 'content-type': 'application/json', origin: ORIGIN }, body: '{}' }
+
+/** `path` under the base with the base written plainly, with it part of the spelling, and outside it. */
+const places = (path: string, spell: Spell, base: string): string[] =>
+  base === '' ? [spell(path)] : [base + spell(path), spell(base + path), spell(path)]
+
+/** Whether the router serves `path` with `route`: only then does a render of `path` sign a marker for it. */
+const serves = (path: string, route: string, base: string): boolean => {
+  const { pathname } = new URL(path.replace(/^\/{2,}/, '/'), ORIGIN)
+  const own = base !== '' && pathname.startsWith(`${base}/`) ? pathname.slice(base.length) : pathname
+
+  return resolveRoute(own, routes).matched.at(-1)?.path === route
+}
+
+const encode = (c: string) => `%${c.charCodeAt(0).toString(16)}`
+
+/** One row per endpoint the pipeline mounts. A new `EndpointKind` does not compile without one. */
+const ENDPOINTS: Record<EndpointKind, Row> = {
+  api: {
+    requests: (_target, spell, base) =>
+      places('/api/admin/keys', spell, base).flatMap((path) => [request(path), request(path, form)]),
+  },
+  data: {
+    requests: ({ path }, spell, base) => [
+      ...places('/_pyreon/data', (p) => p, base).map((at) => request(`${at}?path=${encodeURIComponent(spell(path))}`)),
+      ...places('/_pyreon/data', spell, base).map((at) => request(`${at}?path=${encodeURIComponent(path)}`)),
+    ],
+  },
+  og: {
+    requests: ({ path }, spell, base) => [
+      ...places('/_zero/og', (p) => p, base).map((at) => request(`${at}${spell(path)}.png`)),
+      ...places(`/_zero/og${path}.png`, spell, base).map((at) => request(at)),
+    ],
+  },
+  fragment: {
+    requests: async ({ path, route }, spell, base) => {
+      const urls: string[] = []
+      for (const own of places(path, spell, base).filter((at) => serves(at, route, base))) {
+        const sig = await signer.sign('PathIsland', own, '', 0)
+        const query = `?page=${encodeURIComponent(own)}&sig=${encodeURIComponent(sig)}`
+        urls.push(...places('/_pyreon/fragment/PathIsland', (p) => p, base).map((at) => at + query))
+      }
+
+      return urls.map((url) => request(url))
+    },
+  },
+  action: {
+    requests: ({ action, path }, spell, base) =>
+      places(`/_zero/actions/${action}`, spell, base).flatMap((at) => [
+        request(at, json),
+        request(at, { ...json, headers: { ...json.headers, 'x-zero-action': '1' } }),
+        // The page it says it was sent from does not choose the gate.
+        request(at, { ...json, headers: { ...json.headers, referer: `${ORIGIN}${base}/public` } }),
+        request(at, { ...json, headers: { ...json.headers, referer: ORIGIN + base + spell(path) } }),
+      ]),
+  },
+  'page-action': {
+    requests: ({ action, path }, spell, base) =>
+      [...places(path, spell, base), ...places('/public', spell, base), `${base}/`].flatMap((at) => [
+        request(`${at}?_action=${action}`, form),
+        request(`${at}?_action=${action}`, { ...form, headers: { ...form.headers, 'x-zero-action': '1' } }),
+      ]),
+  },
+}
+
+const PAGES: Record<string, Row> = {
+  page: {
+    requests: ({ path }, spell, base) =>
+      places(path, spell, base).flatMap((at) => [request(at), request(at, { method: 'HEAD' }), request(`${at}?tab=1`)]),
+  },
+  'streamed page': {
+    requests: ({ path }, spell, base) => places(path, spell, base).map((at) => request(at)),
+    config: { ssr: { mode: 'stream' } },
+  },
+  'cached page': {
+    requests: ({ path }, spell, base) => places(path, spell, base).map((at) => request(at)),
+    config: { mode: 'isr', isr: { revalidate: 60 } },
+  },
+}
+
+const ROWS: Record<string, Row> = { ...PAGES, ...ENDPOINTS }
+
+/** `path` with its last inner slash replaced (a one-segment path has none). */
+const inner = (path: string, separator: string) => path.replace(/(?!^)\/(?=[^/]*$)/, separator)
+
+const SPELLINGS: Record<string, Spell> = {
+  'as it is': (p) => p,
+  'trailing slash': (p) => `${p}/`,
+  'trailing slashes': (p) => `${p}//`,
+  'doubled first slash': (p) => `/${p}`,
+  'three slashes': (p) => `//${p}`,
+  'doubled inner slash': (p) => inner(p, '//'),
+  'dot segment': (p) => `/.${p}`,
+  'dot segment, doubled slash': (p) => `/./${p}`,
+  'encoded dot segment': (p) => `/%2e${p}`,
+  'parent segment': (p) => `/x/..${p}`,
+  'parent segment, doubled slash': (p) => `/x/../${p}`,
+  'inner dot segment': (p) => inner(p, '/./'),
+  backslash: (p) => p.replace('/', '\\'),
+  'slash and backslash': (p) => p.replace('/', '/\\'),
+  'inner backslash': (p) => inner(p, '\\'),
+  'encoded inner slash': (p) => inner(p, '%2F'),
+  'encoded inner slash, lower case': (p) => inner(p, '%2f'),
+  'encoded inner slashes': (p) => `/${p.slice(1).replaceAll('/', '%2F')}`,
+  'encoded parent segment': (p) => inner(p, '/x%2F..%2F'),
+  'encoded backslash': (p) => inner(p, '%5C'),
+  'encoded letter': (p) => p.replace(/[a-z](?=[^/]*$)/, encode),
+  'every letter encoded': (p) => p.replace(/%..|[a-z]/gi, (c) => (c.length === 1 ? encode(c) : c)),
+  'at sign encoded': (p) => p.replace('@', '%40'),
+  'lower-case escapes': (p) => p.replace(/%../g, (escape) => escape.toLowerCase()),
+  'doubly encoded letter': (p) => p.replace(/[a-z](?=[^/]*$)/, (c) => encodeURIComponent(encode(c))),
+  'other case': (p) => p.toUpperCase(),
+}
+
+/** The answer after the redirects a browser would follow, each on this origin. */
+async function follow(handler: (req: Request) => Promise<Response>, first: Request): Promise<Response> {
+  let res = await handler(first)
+  for (let hop = 0; res.status === 308 && first.method !== 'POST'; hop++) {
+    const location = res.headers.get('location') as string
+    expect(location).toMatch(/^\/(?![/\\])/)
+    expect(hop).toBeLessThan(1)
+    res = await handler(new Request(new URL(location, first.url), { method: first.method, headers: first.headers }))
+  }
+
+  return res
+}
+
+const admin = (req: Request): Request => {
+  req.headers.set('x-admin', 'yes')
+
+  return req
+}
+
+beforeAll(() => {
+  serverIsland(async () => (() => reach('island', h('b', null, 'SECRET island'))) as ComponentFn, { name: 'PathIsland' })
+  for (const { action } of TARGETS) _defineActionWithId(action, async () => reach('action', { done: 'SECRET action' }))
+  _defineActionWithId('path_undeclared_action', async () => reach('undeclared action', { done: true }))
+  _registerActionRoutes({ path_area_action: '/admin/area', path_docs_action: '/docs/:slug*' })
+})
+
+afterAll(() => {
+  _resetServerIslands()
+  _resetActions()
+  _registerActionRoutes({})
+})
+
+beforeEach(() => {
+  reached = []
+})
+
+describe('every endpoint the pipeline mounts is in the table', () => {
+  const none: Middleware = () => undefined
+
+  it.each(['', '/app'])('base %j: the chain is the fixed steps and one endpoint per row', (base) => {
+    const pipeline = createRequestPipeline({
+      routes,
+      apiRoutes,
+      middleware: [none],
+      routeMiddleware: [{ pattern: '/public', middleware: none }],
+      config: { ...(base ? { base } : {}), i18n: { locales: ['en', 'de'], defaultLocale: 'en' } },
+    })
+    expect([...(pipeline.endpoints ?? [])].sort()).toEqual(Object.keys(ENDPOINTS).sort())
+    // The canonical path, the gates, and the base strip under a base. An
+    // endpoint pushed onto the chain without naming its page is one too many.
+    const fixed = base === '' ? 2 : 3
+    expect(pipeline.middleware).toHaveLength(fixed + Object.keys(ENDPOINTS).length)
+  })
+})
+
+describe.each(['', '/app'])('a rule on the page path holds, base %j', (base) => {
+  describe.each(Object.entries(ROWS))('%s', (_kind, row) => {
+    const handler = app(base, row.config)
+
+    it('reaches the page for an admitted request, and for no other', async () => {
+      for (const target of TARGETS) {
+        for (const req of await row.requests(target, (p) => p, base)) {
+          reached = []
+          const res = await follow(handler, admin(req))
+          expect(res.status, req.url).toBe(200)
+          await res.text()
+          // From here on the cached page is a HIT: nothing runs for it.
+          if (res.headers.get('x-isr-cache') !== 'HIT') expect(reached, req.url).not.toEqual([])
+        }
+        for (const req of await row.requests(target, (p) => p, base)) {
+          reached = []
+          const res = await follow(handler, req)
+          expect(await res.text(), req.url).not.toContain('SECRET')
+          expect(res.status, req.url).toBe(403)
+          expect(reached, req.url).toEqual([])
+        }
+      }
+    })
+
+    it.each(Object.entries(SPELLINGS))('%s', async (_name, spell) => {
+      for (const target of TARGETS) {
+        for (const req of await row.requests(target, spell, base)) {
+          const what = `${req.method} ${req.url}`
+          const res = await follow(handler, req)
+          expect(await res.text(), what).not.toContain('SECRET')
+          expect(reached, what).toEqual([])
+          expect(res.status, what).toBeLessThan(500)
+        }
+      }
+    })
+  })
+})
+
+describe('a request has one path', () => {
+  const seen: string[] = []
+  const see: Middleware = (ctx) => {
+    seen.push(`${ctx.url.pathname} ${ctx.path}`)
+  }
+  const handler = createServer({ routes, apiRoutes, middleware: [see], config: { mode: 'ssr', ssr: { mode: 'string' } } })
+
+  beforeEach(() => {
+    seen.length = 0
+  })
+
+  it.each([
+    ['//public', '/public'],
+    ['/public//', '/public/'],
+    ['/%70ublic?x=%2F%2Fy', '/public?x=%2F%2Fy'],
+    ['//example.com', '/example.com'],
+    ['///example.com/a', '/example.com/a'],
+    ['/\\example.com', '/example.com'],
+    ['/.//example.com', '/example.com'],
+    ['//example.com//..//x', '/example.com/x'],
+    ['/caf%c3%a9', '/caf%C3%A9'],
+  ])('GET %s is sent to %s before any middleware runs', async (path, location) => {
+    for (const method of ['GET', 'HEAD']) {
+      const res = await handler(request(path, { method }))
+      expect(res.status).toBe(308)
+      expect(res.headers.get('location')).toBe(location)
+      // Resolved as a browser does, it stays on this origin.
+      expect(new URL(location, ORIGIN).origin).toBe(ORIGIN)
+      expect(res.headers.get('cache-control')).toBe('no-store')
+    }
+    expect(seen).toEqual([])
+  })
+
+  it.each(['/public', '/public/', '/Public', '/docs/a%40b', '/docs/caf%C3%A9', '/docs/100%', '/docs/a%20b'])(
+    'GET %s is served as it is',
+    async (path) => {
+      const res = await handler(request(path))
+      expect(res.status).not.toBe(308)
+      expect(seen[0]).toBe(`${path} ${path}`)
+    },
+  )
+
+  it('another method, and an endpoint, are not redirected: the path is rewritten in place', async () => {
+    const post = await handler(request('//api//admin/keys', form))
+    expect(await post.text()).toBe('SECRET KEYS')
+    const get = await handler(request('//api/admin/%6beys'))
+    expect(await get.text()).toBe('SECRET KEYS')
+    expect(seen).toEqual(['/api/admin/keys /api/admin/keys', '/api/admin/keys /api/admin/keys'])
+  })
+})
+
+describe('what app-wide middleware sees: the URL sent, then each page the request acts for', () => {
+  const observed = async (req: Request, options: { base?: string } = {}) => {
+    const seen: string[] = []
+    const handler = createServer({
+      routes,
+      apiRoutes,
+      serverIslands: { secret: SECRET },
+      middleware: [(ctx) => void seen.push(`${ctx.path} <- ${requestUrl(ctx).pathname}`)],
+      config: { mode: 'ssr', ssr: { mode: 'string' }, ...(options.base ? { base: options.base } : {}) },
+    })
+    await (await handler(req)).text()
+
+    return seen
+  }
+
+  it('an action: the page that declares it, or that page as the visitor has it open', async () => {
+    const at = '/_zero/actions/path_docs_action'
+    const own = `${at} <- ${at}`
+    expect(await observed(request(at, json))).toEqual([own, `/docs/:slug* <- ${at}`])
+    const from = (referer: string) => request(at, { ...json, headers: { ...json.headers, referer } })
+    expect(await observed(from(`${ORIGIN}/docs/a/b?tab=1`))).toEqual([own, `/docs/a/b?tab=1 <- ${at}`])
+    // Another page, or another site, does not stand for it.
+    expect(await observed(from(`${ORIGIN}/public`))).toEqual([own, `/docs/:slug* <- ${at}`])
+    expect(await observed(from('https://example.com/docs/a'))).toEqual([own, `/docs/:slug* <- ${at}`])
+  })
+
+  it('an action no page declares: its own endpoint', async () => {
+    const at = '/_zero/actions/path_undeclared_action'
+    expect(await observed(request(at, json))).toEqual([`${at} <- ${at}`])
+  })
+
+  it('a form post: the declaring page too, when it is another one', async () => {
+    expect(await observed(request('/admin/area?_action=path_area_action', form))).toEqual([
+      '/admin/area?_action=path_area_action <- /admin/area',
+    ])
+    expect(await observed(request('/public?_action=path_area_action', form))).toEqual([
+      '/public?_action=path_area_action <- /public',
+      '/admin/area <- /public',
+    ])
+  })
+
+  it('an OG image and a fragment: their page', async () => {
+    const image = '/_zero/og/admin/area.png'
+    expect(await observed(request(image))).toEqual([`${image} <- ${image}`, `/admin/area <- ${image}`])
+    const sig = await signer.sign('PathIsland', '/admin/area', '', 0)
+    const fragment = '/_pyreon/fragment/PathIsland'
+    const query = `?page=/admin/area&sig=${sig}`
+    expect(await observed(request(fragment + query))).toEqual([
+      `${fragment}${query} <- ${fragment}`,
+      `/admin/area <- ${fragment}`,
+    ])
+  })
+
+  it('a data request: its page only', async () => {
+    const at = '/_pyreon/data'
+    expect(await observed(request(`${at}?path=/admin/area`))).toEqual([`/admin/area <- ${at}`])
+    // Reached outside the base, its own URL has two forms.
+    expect(await observed(request(`${at}?path=/admin/area`), { base: '/app' })).toEqual([
+      `/app/admin/area <- ${at}`,
+      `/app/admin/area <- /app${at}`,
+    ])
+  })
+
+  it('a page outside the base: as sent, then under the base', async () => {
+    expect(await observed(request('/public'), { base: '/app' })).toEqual(['/public <- /public', '/app/public <- /app/public'])
+    expect(await observed(request('/app/public'), { base: '/app' })).toEqual(['/app/public <- /app/public'])
+    // The base is removed once: this is no page of the app.
+    expect(await observed(request('/app/app/admin/area'), { base: '/app' })).toEqual([
+      '/app/app/admin/area <- /app/app/admin/area',
+    ])
+    expect(reached).toEqual([])
+  })
+
+  it('a param with an escape the router decodes: as sent, then as the router reads it', async () => {
+    expect(await observed(request('/docs/a%2Fb'))).toEqual(['/docs/a%2Fb <- /docs/a%2Fb', '/docs/a/b <- /docs/a/b'])
+    expect(await observed(request('/docs/%40me'))).toEqual(['/docs/%40me <- /docs/%40me', '/docs/@me <- /docs/@me'])
+    // An API route's params are not decoded: it has the path as sent.
+    expect(await observed(request('/api/items/%40me'))).toEqual(['/api/items/%40me <- /api/items/%40me'])
+  })
+})
+
+describe('for more than one URL, only middleware that can depend on it runs again', () => {
+  const ran: string[] = []
+  const mark = (name: string, does: (ctx: Parameters<Middleware>[0]) => unknown = () => undefined): Middleware => (ctx) => {
+    does(ctx)
+    ran.push(name)
+  }
+  const chain = async (middleware: Middleware[], req: Request, routeMiddleware: RouteMiddlewareEntry[] = []) => {
+    ran.length = 0
+    const handler = createServer({ routes, routeMiddleware, middleware, config: { mode: 'ssr', ssr: { mode: 'string' } } })
+    await (await handler(req)).text()
+
+    return [...ran]
+  }
+  const action = () => request('/_zero/actions/path_area_action', json)
+
+  it('the first one that reads ctx.url or ctx.path, and everything after it', async () => {
+    const token = mark('token', (ctx) => ctx.req.headers.get('cookie'))
+    for (const key of ['url', 'path'] as const) {
+      const reads = mark('path', (ctx) => ctx[key])
+      expect(await chain([token, reads, mark('after')], action())).toEqual(['token', 'path', 'after', 'path', 'after'])
+    }
+    expect(await chain([token, mark('after')], action())).toEqual(['token', 'after'])
+  })
+
+  it('the URL requestUrl(ctx) gives is the same for both, so reading it does not count', async () => {
+    expect(await chain([mark('sent', requestUrl), mark('after')], action())).toEqual(['sent', 'after'])
+  })
+
+  it("zero's logger and session do not count either", async () => {
+    const own = [loggerMiddleware({ format: () => null }), sessionMiddleware({ secret: SECRET })]
+    expect(await chain([...own, mark('after')], action())).toEqual(['after'])
+  })
+
+  it('route middleware, by the same rule', async () => {
+    const entries: RouteMiddlewareEntry[] = [
+      { pattern: '/admin/area', middleware: [mark('token'), mark('path', (ctx) => ctx.url), mark('after')] },
+    ]
+    expect(await chain([], action(), entries)).toEqual(['token', 'path', 'after', 'path', 'after'])
+  })
+
+  it('a page request runs everything once', async () => {
+    const all = [mark('token'), mark('path', (ctx) => ctx.url), mark('after')]
+    expect(await chain(all, request('/admin/area'))).toEqual(['token', 'path', 'after'])
+  })
+
+  it('afterwards ctx is a plain object, with the path a middleware wrote', async () => {
+    let ctx: Parameters<Middleware>[0] | undefined
+    const rewrite: Middleware = (own) => {
+      ctx = own
+      if (own.path === '/docs/%40a') own.path = '/public'
+    }
+    await chain([rewrite], request('/docs/%40a'))
+    expect(ctx?.path).toBe('/public')
+    for (const key of ['url', 'path']) expect(Object.getOwnPropertyDescriptor(ctx, key)).toHaveProperty('writable', true)
+  })
+})
+
+describe('a rule on an endpoint path still holds', () => {
+  it.each(['/_zero/actions/', '/_zero/og/', '/_pyreon/fragment/'])('%s', async (prefix) => {
+    const handler = createServer({
+      routes,
+      serverIslands: { secret: SECRET },
+      middleware: [(ctx) => (ctx.url.pathname.startsWith(prefix) ? new Response('refused', { status: 403 }) : undefined)],
+      config: { mode: 'ssr', ssr: { mode: 'string' } },
+    })
+    const sig = await signer.sign('PathIsland', '/admin/area', '', 0)
+    const all = [
+      request('/_zero/actions/path_area_action', json),
+      request('/_zero/og/admin/area.png'),
+      request(`/_pyreon/fragment/PathIsland?page=/admin/area&sig=${sig}`),
+    ]
+    for (const req of all) expect((await handler(req)).status, req.url).toBe(new URL(req.url).pathname.startsWith(prefix) ? 403 : 200)
+  })
+})
+
+describe('a gate answer reaches the caller of the endpoint', () => {
+  const answering = (middleware: Middleware, config: ZeroConfig = {}) =>
+    createServer({
+      routes,
+      middleware: [middleware],
+      serverIslands: { secret: SECRET },
+      config: { mode: 'ssr', ssr: { mode: 'string' }, ...config },
+    })
+  const at = '/_zero/actions/path_area_action'
+  const enhanced = (referer: string) =>
+    request(at, { ...json, headers: { ...json.headers, 'x-zero-action': '1', referer: ORIGIN + referer } })
+  const signIn: Middleware = (ctx) =>
+    ctx.url.pathname.startsWith('/admin')
+      ? new Response(null, { status: 302, headers: { location: `/login?next=${encodeURIComponent(ctx.path)}` } })
+      : undefined
+
+  it('a sign-in redirect of an action names the page the visitor was on', async () => {
+    const res = await answering(signIn)(enhanced('/public?x=1'))
+    expect(await res.json()).toEqual({ kind: 'redirect', to: '/login?next=%2Fpublic%3Fx%3D1', document: true })
+    expect(reached).toEqual([])
+  })
+
+  it('a redirect of a fragment is a refusal: its fetch would follow it', async () => {
+    const sig = await signer.sign('PathIsland', '/admin/area', '', 0)
+    const res = await answering(signIn)(request(`/_pyreon/fragment/PathIsland?page=/admin/area&sig=${sig}`))
+    expect([res.status, res.headers.get('cache-control')]).toEqual([403, 'no-store'])
+    expect(reached).toEqual([])
+  })
+
+  it('a redirect to the same path on another origin sends the endpoint request there', async () => {
+    const https: Middleware = (ctx) => Response.redirect(ctx.url.href.replace('http:', 'https:'), 308)
+    const pagesOnly: Middleware = (ctx) => (ctx.url.pathname.startsWith('/_') ? undefined : https(ctx))
+    const sig = await signer.sign('PathIsland', '/admin/area', '', 0)
+    for (const redirects of [https, pagesOnly]) {
+      const handler = answering(redirects)
+      for (const req of [
+        request(at, json),
+        request('/_zero/og/admin/area.png?v=2'),
+        request(`/_pyreon/fragment/PathIsland?page=/admin/area&sig=${sig}`),
+      ]) {
+        const res = await handler(req)
+        expect([res.status, res.headers.get('location')]).toEqual([308, req.url.replace('http:', 'https:')])
+      }
+    }
+  })
+
+  it('middleware that adds or removes the trailing slash of a page does not stop its endpoints', async () => {
+    const adds: Middleware = ({ url: { pathname } }) =>
+      pathname.endsWith('/') || pathname.startsWith('/_') ? undefined : Response.redirect(`${ORIGIN}${pathname}/`, 308)
+    const sig = await signer.sign('PathIsland', '/admin/area', '', 0)
+    const handler = answering(adds)
+    for (const req of [
+      request(at, json),
+      request('/_zero/og/admin/area.png'),
+      request(`/_pyreon/fragment/PathIsland?page=/admin/area&sig=${sig}`),
+    ]) {
+      reached = []
+      const res = await handler(req)
+      expect(res.status, req.url).toBe(200)
+      await res.text()
+      expect(reached, req.url).not.toEqual([])
+    }
+  })
+})
+
+describe("zero's own middleware agrees", () => {
+  const post = (path: string) => request(path, form)
+  const limited = (include: string[], base = '') =>
+    createServer({
+      routes,
+      apiRoutes,
+      serverIslands: { secret: SECRET },
+      middleware: [rateLimitMiddleware({ max: 1, include, keyFn: () => 'one' })],
+      config: { mode: 'ssr', ssr: { mode: 'string' }, ...(base ? { base } : {}) },
+    })
+
+  it.each(Object.entries(SPELLINGS))('rateLimitMiddleware({ include }) counts an API route: %s', async (_name, spell) => {
+    const handler = limited(['/api/*'])
+    await handler(post('/api/admin/keys'))
+    reached = []
+    const res = await handler(post(spell('/api/admin/keys')))
+    expect(res.status === 429 || reached.length === 0).toBe(true)
+  })
+
+  it('an exact rule covers the trailing slash the router ignores', async () => {
+    const handler = limited(['/public'])
+    expect((await handler(request('/public'))).status).toBe(200)
+    expect((await handler(request('/public/'))).status).toBe(429)
+  })
+
+  it('a rule under the base covers an endpoint and a page reached without it', async () => {
+    for (const [rule, path] of [
+      ['/app/api/*', '/api/admin/keys'],
+      ['/app/_zero/actions/*', '/_zero/actions/path_area_action'],
+      ['/app/public', '/public'],
+    ] as const) {
+      const handler = limited([rule], '/app')
+      const send = (at: string) => handler(rule === '/app/public' ? request(at) : request(at, json))
+      expect((await send(`/app${path}`)).status).toBe(200)
+      expect((await send(path)).status).toBe(429)
+    }
+  })
+
+  it('a rule on the page and a rule on the endpoint both limit an action; one request counts once', async () => {
+    for (const include of [['/admin/*'], ['/_zero/actions/*'], ['/admin/*', '/_zero/actions/*']]) {
+      const handler = limited(include)
+      const call = () => handler(request('/_zero/actions/path_area_action', json))
+      expect((await call()).status).toBe(200)
+      expect((await call()).status).toBe(429)
+    }
+    // Posted to another page, it is gated for both pages and counted once.
+    const everywhere = createServer({
+      routes,
+      middleware: [rateLimitMiddleware({ max: 1, keyFn: () => 'one' })],
+      config: { mode: 'ssr', ssr: { mode: 'string' } },
+    })
+    expect((await everywhere(post('/public?_action=path_area_action'))).status).toBe(200)
+    expect((await everywhere(post('/public?_action=path_area_action'))).status).toBe(429)
+  })
+
+  it.each([
+    ['an action of an exempt page counts', { exclude: ['/admin/*'] }, '/_zero/actions/path_area_action', 429],
+    ['also when `include` names the page', { include: ['/admin/*'], exclude: ['/admin/area'] }, '/_zero/actions/path_area_action', 429],
+    ['an exempt endpoint does not', { exclude: ['/_zero/actions/*'] }, '/_zero/actions/path_area_action', 200],
+    ["another page's action, posted to an exempt page, counts", { exclude: ['/public'] }, '/public?_action=path_area_action', 429],
+    ['a form post between exempt pages does not', { exclude: ['/public', '/admin/*'] }, '/public?_action=path_area_action', 200],
+  ])('rateLimitMiddleware({ exclude }): %s', async (_label, rules, path, second) => {
+    const handler = createServer({
+      routes,
+      middleware: [rateLimitMiddleware({ max: 1, ...rules, keyFn: () => 'one' })],
+      config: { mode: 'ssr', ssr: { mode: 'string' } },
+    })
+    const send = async () => (await handler(path.includes('?') ? post(path) : request(path, json))).status
+    expect([await send(), await send()]).toEqual([200, second])
+  })
+
+  it('a request gated for two URLs is logged once, and keeps one session', async () => {
+    const lines: string[] = []
+    const visits: unknown[] = []
+    const handler = createServer({
+      routes,
+      middleware: [
+        // Reads the URL, so everything from here on runs for each of the two.
+        (ctx) => void ctx.url.pathname,
+        loggerMiddleware({ format: (entry) => (lines.push(entry.path), null) }),
+        sessionMiddleware({ secret: SECRET }),
+        async (ctx) => {
+          const session = getSession(ctx)
+          await session.set('pages', [...((session.get('pages') as string[]) ?? []), ctx.url.pathname])
+          visits.push(session.get('pages'))
+        },
+      ],
+      config: { mode: 'ssr', ssr: { mode: 'string' } },
+    })
+    await (await handler(post('/public?_action=path_area_action'))).text()
+    expect(lines).toEqual(['/public?_action=path_area_action'])
+    expect(visits).toEqual([['/public'], ['/public', '/admin/area']])
+  })
+})
+
+describe('a form post and its re-rendered page', () => {
+  it('renders the page posted to, at its canonical path', async () => {
+    const loaded: string[] = []
+    const posted = {
+      path: '/posted/here',
+      component: () => h('p', null, 'posted'),
+      serverLoader: async ({ request: own }: { request: Request }) => void loaded.push(own.url),
+    } as unknown as RouteRecord
+    const handler = createServer({ routes: [posted], config: { mode: 'ssr', ssr: { mode: 'string' } } })
+    const res = await handler(request('//posted//here?_action=path_area_action&a=1', form))
+    expect(res.status).toBe(200)
+    expect(await res.text()).toContain('posted')
+    expect(loaded).toEqual([`${ORIGIN}/posted/here?a=1`])
+  })
+})
+
+describe('route middleware is decided by the record the router serves', () => {
+  const TAG = Symbol.for('pyreon.zero.routeGate')
+  const denies: Middleware = () => new Response('refused', { status: 401 })
+  const i18n = { locales: ['en', 'it'], defaultLocale: 'en', detectLocale: false }
+  const tree = [
+    { path: '/', component: () => h('p', null, 'home') },
+    { ...page('shop', '/shop') },
+    { ...page('italian admin', '/it/admin'), [TAG]: 'git' },
+    { ...page('new user', '/users/new') },
+    { ...page('user', '/users/:id'), [TAG]: 'guser' },
+  ] as RouteRecord[]
+  const tagged: RouteMiddlewareEntry[] = [
+    { pattern: '/it/admin', gate: 'git', middleware: denies },
+    { pattern: '/users/:id', gate: 'guser', middleware: denies },
+  ]
+  const byPattern = tagged.map(({ pattern, middleware }) => ({ pattern, middleware }))
+
+  it.each([
+    ['tagged records', tagged],
+    ['entries written by hand, matched by pattern', byPattern],
+  ])('a page whose first segment is also a locale keeps its middleware (%s)', async (_label, routeMiddleware) => {
+    const handler = createServer({ routes: tree, routeMiddleware, config: { mode: 'ssr', ssr: { mode: 'string' }, i18n } })
+    for (const path of ['/it/admin', '/it/admin/', '/_pyreon/data?path=/it/admin', '/_zero/og/it/admin.png']) {
+      const res = await handler(request(path))
+      await res.text()
+      expect(res.status, path).toBe(401)
+      expect(reached, path).toEqual([])
+    }
+    expect((await handler(request('/shop'))).status).toBe(200)
+  })
+
+  it('a page runs its own middleware, not that of a page whose pattern also matches its URL', async () => {
+    const handler = createServer({ routes: tree, routeMiddleware: tagged, config: { mode: 'ssr', ssr: { mode: 'string' } } })
+    expect((await handler(request('/users/7'))).status).toBe(401)
+    expect((await handler(request('/users/new'))).status).toBe(200)
+  })
+
+  it('an entry whose id no record carries is still matched by its pattern', async () => {
+    const handler = createServer({
+      routes: [page('area', '/admin/area')],
+      routeMiddleware: [{ pattern: '/admin/area', gate: 'gnowhere', middleware: denies }],
+      config: { mode: 'ssr', ssr: { mode: 'string' } },
+    })
+    expect((await handler(request('/admin/area'))).status).toBe(401)
+  })
+})
+
+describe('routingPathname', () => {
+  it('still names the page of an endpoint URL', () => {
+    const at = (path: string) => routingPathname(new URL(path, ORIGIN), {})
+    expect(at('/_zero/og/admin/area.png')).toBe('/admin/area')
+    expect(at('/_pyreon/data?path=%2F%2Fadmin%2F%2Farea')).toBe('/admin/area')
+  })
+})

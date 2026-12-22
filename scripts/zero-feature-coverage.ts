@@ -166,6 +166,11 @@ export const ZERO_FEATURE_COVERAGE: Record<string, Coverage> = {
     spec: 'e2e/ssr-node.spec.ts',
     evidence: 'route middleware gates the page',
   },
+  'The path middleware sees': {
+    kind: 'e2e',
+    spec: 'e2e/production-truth.shared.ts',
+    evidence: 'middleware and the router see the same path',
+  },
   'Server Actions': {
     kind: 'e2e',
     spec: 'e2e/production-truth.shared.ts',

@@ -66,6 +66,7 @@ import {
 } from './html'
 import type { Middleware, MiddlewareContext, ServerErrorHandler } from './middleware'
 import { _callOnError as callOnError, _createMiddlewareFront, _setCacheFront } from './cache-front'
+import { _pageMiddleware } from './canonical-path'
 import { provideRequestLocals } from './locals'
 import { createTransferWriter, routeChainApproved } from './transfer-script'
 import { _withRequestCookies } from './request-cookies'
@@ -337,8 +338,10 @@ export function createHandler(options: HandlerOptions): (req: Request) => Promis
   }
 
   // Middleware runs once per request: here, or in front of a cache wrapped
-  // around this handler (`front`), which carries what it produced.
-  const front = _createMiddlewareFront(middleware, onError)
+  // around this handler (`front`), which carries what it produced. The first
+  // one gives the request its canonical path (`canonical-path.ts`): what the
+  // app's middleware sees in `ctx.url` / `ctx.path` is what the router routes.
+  const front = _createMiddlewareFront(_pageMiddleware(middleware, routes, base), onError)
 
   // The handler runs the response hooks middleware registered
   // (`response-hooks.ts`: a logger, compression) on every response it answers,

@@ -1,0 +1,184 @@
+// @vitest-environment node
+/**
+ * Middleware and the router read the same path: `createHandler` makes the
+ * request's path canonical before its first middleware runs, and runs the
+ * middleware for each spelling a page can keep.
+ */
+import { h } from '@pyreon/core'
+import type { RouteRecord } from '@pyreon/router'
+import { RouterView, useRoute } from '@pyreon/router'
+import { describe, expect, it } from 'vitest'
+import { _canonicalPathname, _canonicalUrl, _otherSpellings, _underBase } from '../canonical-path'
+import { createHandler } from '../handler'
+import type { Middleware } from '../middleware'
+
+const ORIGIN = 'http://localhost'
+
+let renders: string[] = []
+
+const page = (name: string, path: string): RouteRecord => ({
+  path,
+  component: () => {
+    const route = useRoute()
+    renders.push(`${name} ${JSON.stringify(route().params)}`)
+
+    return h('p', null, name)
+  },
+})
+
+const routes: RouteRecord[] = [
+  page('home', '/'),
+  page('admin', '/admin'),
+  page('user', '/users/:id'),
+  {
+    path: '/docs',
+    component: () => h('section', null, h(RouterView, null)),
+    children: [page('docs', ':slug*')],
+  },
+]
+
+describe('_canonicalPathname', () => {
+  it.each([
+    ['/', '/'],
+    ['//', '/'],
+    ['/admin', '/admin'],
+    ['/admin/', '/admin/'],
+    ['/admin//', '/admin/'],
+    ['//admin///users', '/admin/users'],
+    ['/%61dmin', '/admin'],
+    ['/%7euser/%2Dx%5f%2E', '/~user/-x_.'],
+    // Not unreserved: data in a param, or a character a URL has to encode.
+    ['/a%2Fb/%40me/a%20b/%C3%A9/%5C', '/a%2Fb/%40me/a%20b/%C3%A9/%5C'],
+    // Its digits have one case, the one URL parsing writes.
+    ['/a%2fb/caf%c3%a9', '/a%2Fb/caf%C3%A9'],
+    // Decoded once, never twice.
+    ['/%2561dmin', '/%2561dmin'],
+    // The router reads a segment that does not decode as written.
+    ['/%61%/%61', '/%61%/a'],
+    ['/Admin', '/Admin'],
+  ])('%s → %s', (from, to) => {
+    expect(_canonicalPathname(from)).toBe(to)
+    // Once is enough: the canonical form of a canonical path is itself.
+    expect(_canonicalPathname(to)).toBe(to)
+  })
+
+  it('_canonicalUrl keeps the origin and the query, and the object when nothing changes', () => {
+    const own = new URL('/admin?next=//x', ORIGIN)
+    expect(_canonicalUrl(own)).toBe(own)
+    expect(_canonicalUrl(new URL(`${ORIGIN}//example.com//a?next=//x`)).href).toBe(`${ORIGIN}/example.com/a?next=//x`)
+  })
+})
+
+describe('_otherSpellings', () => {
+  const at = (path: string, base = '') => _otherSpellings(new URL(ORIGIN + path), routes, base).map((url) => url.pathname)
+
+  it('a page under its base has none; nor does a path that is no page, or an escape a URL has to carry', () => {
+    for (const path of ['/admin', '/users/a%2Fb', '/users/a%20b', '/docs/a%20b', '/docs/caf%C3%A9', '/docs/@a', '/nowhere/%40/a%2Fb']) {
+      expect(at(path), path).toEqual([])
+    }
+    expect(at('/app/admin', '/app')).toEqual([])
+  })
+
+  it('a character a URL may carry either way, encoded in a param: that character', () => {
+    expect(at('/users/%40me')).toEqual(['/users/@me'])
+    // Every one of them, as URL parsing keeps it.
+    const either = "!$&'()*+,:;=@[]|"
+    const encoded = [...either].map((c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`).join('')
+    expect(new URL(`/users/${either}`, ORIGIN).pathname).toBe(`/users/${either}`)
+    expect(at(`/users/${encoded}`)).toEqual([`/users/${either}`])
+    expect(at('/docs/%40a%2F%40b/', '/app')).toEqual(['/app/docs/%40a%2F%40b/', '/app/docs/@a/@b/', '/docs/@a/@b/'])
+  })
+
+  it('outside the base: the same path under it', () => {
+    expect(at('/admin', '/app')).toEqual(['/app/admin'])
+    expect(at('/application', '/app')).toEqual(['/app/application'])
+    expect(at('/', '/app')).toEqual(['/app/'])
+  })
+
+  it('an encoded slash in a catch-all param: the slash the router joins it with', () => {
+    expect(at('/docs/a%2Fb/c/')).toEqual(['/docs/a/b/c/'])
+    expect(at('/app/docs/a%2Fb', '/app')).toEqual(['/app/docs/a/b'])
+    expect(at('/docs/a%2Fb', '/app')).toEqual(['/app/docs/a%2Fb', '/app/docs/a/b', '/docs/a/b'])
+    // Read as the param is written where the router does not decode it.
+    expect(at('/docs/a%2Fb%')).toEqual([])
+  })
+
+  it('_underBase', () => {
+    const own = new URL('/app/x', ORIGIN)
+    expect(_underBase(own, '/app')).toBe(own)
+    expect(_underBase(own, '')).toBe(own)
+    expect(_underBase(new URL('/x?a=1', ORIGIN), '/app').href).toBe(`${ORIGIN}/app/x?a=1`)
+  })
+})
+
+describe('createHandler: the path middleware sees is the path the router routes', () => {
+  const App = () => h(RouterView, null)
+  const run = async (path: string, options: { base?: string; method?: string; middleware?: Middleware[] } = {}) => {
+    renders = []
+    const seen: string[] = []
+    const { base, method = 'GET', middleware = [] } = options
+    const handler = createHandler({
+      App,
+      routes,
+      middleware: [(ctx) => void seen.push(ctx.path), ...middleware],
+      ...(base ? { base } : {}),
+    })
+    const res = await handler(new Request(ORIGIN + path, { method }))
+    await res.text()
+
+    return { res, seen, renders: [...renders] }
+  }
+
+  it.each([
+    ['//admin?a=1', '/admin?a=1'],
+    ['/%61dmin', '/admin'],
+    ['/\\admin', '/admin'],
+    ['//example.com//admin', '/example.com/admin'],
+  ])('GET %s: 308 to %s, before the middleware', async (path, location) => {
+    const { res, seen } = await run(path)
+    expect([res.status, res.headers.get('location'), res.headers.get('cache-control')]).toEqual([308, location, 'no-store'])
+    expect(seen).toEqual([])
+  })
+
+  it('a handler without middleware sends it to the same path', async () => {
+    const res = await createHandler({ App, routes })(new Request(`${ORIGIN}//admin`))
+    expect([res.status, res.headers.get('location')]).toEqual([308, '/admin'])
+  })
+
+  it('another method keeps its body: the path is rewritten in place', async () => {
+    const answers: Middleware = (ctx) => new Response(`${ctx.url.pathname} ${new URL(ctx.req.url).pathname}`)
+    const handler = createHandler({ App, routes, middleware: [answers] })
+    const res = await handler(new Request(`${ORIGIN}//api//%6Cogin`, { method: 'POST', body: 'a=1' }))
+    expect(await res.text()).toBe('/api/login //api//%6Cogin')
+  })
+
+  it('the documented guard refuses the page however its URL is written', async () => {
+    const guard: Middleware = (ctx) => (ctx.path.startsWith('/admin') ? new Response('Forbidden', { status: 403 }) : undefined)
+    expect((await run('/admin', { middleware: [guard] })).res.status).toBe(403)
+    const under: Middleware = (ctx) => (ctx.path.startsWith('/app/admin') ? new Response('Forbidden', { status: 403 }) : undefined)
+    for (const path of ['/app/admin', '/admin']) {
+      const { res, renders: rendered } = await run(path, { base: '/app', middleware: [under] })
+      expect([res.status, rendered]).toEqual([403, []])
+    }
+  })
+
+  it('a page with other spellings runs the middleware for each, the URL as sent first', async () => {
+    const split = await run('/docs/a%2Fb')
+    expect(split.seen).toEqual(['/docs/a%2Fb', '/docs/a/b'])
+    expect(split.renders).toEqual(['docs {"slug":"a/b"}'])
+    const either = await run('/users/%40me')
+    expect(either.seen).toEqual(['/users/%40me', '/users/@me'])
+    expect(either.renders).toEqual(['user {"id":"@me"}'])
+    const outside = await run('/admin?x=1', { base: '/app' })
+    expect(outside.seen).toEqual(['/admin?x=1', '/app/admin?x=1'])
+    expect(outside.renders).toEqual(['admin {}'])
+  })
+
+  it('a middleware that rewrites the path still decides what renders', async () => {
+    const rewrite: Middleware = (ctx) => {
+      if (ctx.url.pathname === '/old') ctx.path = '/admin'
+    }
+    expect((await run('/old', { middleware: [rewrite] })).renders).toEqual(['admin {}'])
+    expect((await run('/old', { base: '/app', middleware: [rewrite] })).renders).toEqual(['admin {}'])
+  })
+})

@@ -5,23 +5,27 @@
  */
 
 /**
- * Symbol-keyed tag on every generated layout RECORD whose `_layout` file
- * exports `middleware`. The value is that file's gate id, the same id the
- * generated route-middleware entry carries (`RouteMiddlewareEntry.gate`).
+ * Symbol-keyed tag on every generated RECORD whose route file has route
+ * middleware: a `_layout` that exports `middleware`, a page that exports
+ * `middleware` or `action` (pages: in the server's routes module only). The
+ * value is that file's gate id, the same id the generated route-middleware
+ * entry carries (`RouteMiddlewareEntry.gate`).
  *
- * Route middleware is matched by page URL patterns, but the router also runs
- * a layout's loaders for a URL that matches NO page: the not-found chain
- * `[...ancestor layouts, <404 leaf>]`. The request gate reads these tags off
- * the chain the router actually resolves, so a guarded layout's middleware
- * runs whenever its loaders would. A symbol key survives the record spreads
- * of locale expansion and is invisible to `Object.keys` / JSON.
+ * A URL pattern cannot say which record the router picks: it runs a layout's
+ * loaders for a URL that matches NO page (the not-found chain
+ * `[...ancestor layouts, <404 leaf>]`), serves `/it/admin` from
+ * `it/admin.tsx` even when `it` is also a locale, and `/users/new` from
+ * `users/new.tsx`, never `users/[id].tsx`. The request gate reads these tags
+ * off the chain the router actually resolves, so a file's middleware runs
+ * exactly when its page or layout is served. A symbol key survives the record
+ * spreads of locale expansion and is invisible to `Object.keys` / JSON.
  */
 export const ROUTE_GATE_TAG = 'pyreon.zero.routeGate'
 
 /**
  * A short, stable id for a route file — not the path itself, which would
  * otherwise ship to the client inside the routes module. FNV-1a (32-bit) in
- * base 36; a collision only makes one gate also run another layout's
+ * base 36; a collision only makes one gate also run another route file's
  * middleware, never fewer.
  */
 export function routeGateId(filePath: string): string {

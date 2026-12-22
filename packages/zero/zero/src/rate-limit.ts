@@ -2,7 +2,7 @@ import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { _grantsSharedCache } from '@pyreon/server/internal'
 import { _onEveryAnswer } from './answer-headers'
 import { sharedBucketWarning } from './rate-limit-state'
-import { requestPathnames } from './data-request'
+import { exemptPathnames, requestPathnames } from './data-request'
 import { trustedClientAddress, trustedProxyHops } from './client-address'
 
 // ─── Rate limiting middleware ───────────────────────────────────────────────
@@ -97,6 +97,7 @@ export function rateLimitMiddleware(config: RateLimitConfig = {}): Middleware {
   const store = new Map<string, RateLimitEntry>()
   const MAX_STORE_SIZE = 10000
   let lastCleanup = Date.now()
+  const counted = new WeakSet<MiddlewareContext>()
 
   // Inline cleanup — runs during request processing, no setInterval needed.
   // Evicts expired entries when store exceeds half capacity or on window boundary.
@@ -128,12 +129,16 @@ export function rateLimitMiddleware(config: RateLimitConfig = {}): Middleware {
     // Check include/exclude patterns
     // Pathname only: `ctx.path` carries the query string, so an exact rule
     // like `include: ['/login']` was dodged by requesting `/login?a=1`.
-    // A client navigation's data request is a request for its page AND for
-    // the data endpoint: a rule on either path applies (#5084).
-    const pathnames = requestPathnames(ctx)
-    const hits = (patterns: string[]): boolean => patterns.some((p) => pathnames.some((n) => matchSimpleGlob(p, n)))
-    if (include && !hits(include)) return
-    if (exclude && hits(exclude)) return
+    // A request that acts for a page (a client navigation's data request, an
+    // action) is a request for that page AND for its endpoint: an `include`
+    // rule on either path applies (#5084).
+    const hits = (patterns: string[], pathnames: string[]): boolean =>
+      patterns.some((p) => pathnames.some((n) => matchSimpleGlob(p, n)))
+    // One request counts once, however many pages it acts for.
+    if (counted.has(ctx)) return
+    if (include && !hits(include, requestPathnames(ctx))) return
+    if (exclude && hits(exclude, exemptPathnames(ctx))) return
+    counted.add(ctx)
 
     const key = keyFn(ctx)
     const now = Date.now()

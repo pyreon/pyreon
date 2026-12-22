@@ -43,7 +43,7 @@ import type { RouteRecord, ServerLoadersResult } from '@pyreon/router'
 import { createRouter, runServerLoaders, stringifyLoaderData } from '@pyreon/router'
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
 import { provideRequestLocals } from '@pyreon/server'
-import { _logSafe, _withRequestCookies } from '@pyreon/server/internal'
+import { _canonicalPathname, _logSafe, _withRequestCookies } from '@pyreon/server/internal'
 import { _isSharedCacheHeader } from '@pyreon/runtime-server/internal'
 import { runWithRequestContext } from '@pyreon/runtime-server'
 import { _linkVisitorRequest } from './visitor-request'
@@ -64,8 +64,9 @@ const DATA_PREFIX = '/_pyreon/data'
  * `/admin/report`'s middleware and was then served `/admin/report`'s
  * serverLoader data.
  *
- * Canonical form: the pathname with runs of `/` collapsed (the router ignores
- * empty segments, so this never changes which route matches), then the query;
+ * Canonical form: the pathname as every page request has it (the one
+ * normaliser, `_canonicalPathname`: runs of `/` collapsed, encoded unreserved
+ * characters decoded; neither changes which page matches), then the query;
  * the fragment is dropped, and the result parsed once as a URL (what the
  * router, the guards and the server loader all read). Refused: a target that
  * does not start with `/`; a control character or a trailing space anywhere
@@ -109,15 +110,15 @@ function canonicalPagePath(raw: string | null): string | null {
   const pathname = queryAt === -1 ? beforeHash : beforeHash.slice(0, queryAt)
   // `\` (WHATWG parsing turns it into `/`).
   if (pathname.includes('\\')) return null
-  const segments = pathname.split('/').filter((s) => s.length > 0)
   // `.`/`..` segments, also percent-encoded (`%2e` resolves like `.`).
-  if (segments.some((s) => DOT_SEGMENT.test(s))) return null
-  // A trailing slash is kept (it is part of what the client asked for).
-  const collapsed = segments.length === 0 ? '/' : `/${segments.join('/')}${pathname.endsWith('/') ? '/' : ''}`
+  if (pathname.split('/').some((s) => DOT_SEGMENT.test(s))) return null
+  // The form a page request has when middleware and the router read it
+  // (`canonical-path.ts`); a trailing slash is kept.
+  const canonical = _canonicalPathname(pathname)
   // Parsed ONCE, as the page URL every reader gets: the gate's `ctx.url`,
   // the router (guards, `useRoute`, the loader context) and the server
   // loader's `request` all read this pathname and query.
-  const url = new URL(collapsed + (queryAt === -1 ? '' : beforeHash.slice(queryAt)), 'http://page.invalid')
+  const url = new URL(canonical + (queryAt === -1 ? '' : beforeHash.slice(queryAt)), 'http://page.invalid')
 
   return url.pathname + url.search
 }

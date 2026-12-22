@@ -96,4 +96,12 @@ describe('createFormActionMiddleware', () => {
     expect(getReq.method).toBe('GET')
     expect(new URL(getReq.url).search).toBe('?x=1')
   })
+
+  it('without a page renderer, goes back to the page posted to, at its canonical path on this origin', async () => {
+    _defineActionWithId('action_ok', async () => ({ ok: true }))
+    const mw = createFormActionMiddleware({ routes: [], options: resolveActionOptions(), base: '' })
+    const res = (await mw(ctx('http://h//p//q?x=1&_action=action_ok', { body: new FormData() }))) as Response
+    expect(res.status).toBe(303)
+    expect(res.headers.get('Location')).toBe('/p/q?x=1')
+  })
 })

@@ -17,7 +17,7 @@
  * ```
  */
 import type { Middleware, MiddlewareContext } from '@pyreon/server'
-import { requestUrl } from './data-request'
+import { _oncePerRequest, requestUrl } from './data-request'
 import { trustedClientAddress, trustedProxyHops } from './client-address'
 import { onResponse } from './response-hooks'
 
@@ -198,10 +198,11 @@ export function loggerMiddleware(config?: LoggerConfig): Middleware {
   const colors = config?.colors ?? isDev
   const hops = trustedProxyHops(config?.trustProxy ?? false)
 
-  return (ctx: MiddlewareContext) => {
+  return _oncePerRequest((ctx: MiddlewareContext) => {
     // Skip internal paths
-    // The URL the request was sent to: a client navigation's data request
-    // shows middleware its page in `ctx.url`, but it is logged as what it is.
+    // The URL the request was sent to: a request that acts for a page (a data
+    // request, an action) shows middleware that page in `ctx.url`, but it is
+    // logged as what it is.
     const sent = requestUrl(ctx)
     if (skip.some((p) => sent.pathname.startsWith(p))) return
 
@@ -225,5 +226,5 @@ export function loggerMiddleware(config?: LoggerConfig): Middleware {
 
       return response
     })
-  }
+  })
 }

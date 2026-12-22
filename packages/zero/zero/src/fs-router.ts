@@ -733,9 +733,14 @@ export function generateRouteModuleFromRoutes(
   const tree = buildRouteTree(routes)
   const imports: string[] = []
   let importCounter = 0
-  // Set when a layout record carries the route-gate tag: `clean()` below
-  // copies with `for…in`, which skips symbol keys, so it must copy the tag.
+  // Set when a record carries the route-gate tag: `clean()` below copies with
+  // `for…in`, which skips symbol keys, so it must copy the tag.
   let gateTagged = false
+  const gateTag = (filePath: string): string => {
+    gateTagged = true
+
+    return `[Symbol.for(${JSON.stringify(ROUTE_GATE_TAG)})]: ${JSON.stringify(routeGateId(filePath))}`
+  }
   const useStaticOnly = options?.staticImports ?? false
   // Phase 5 — server loaders. SSR builds import the `.server.ts` sibling
   // and put the FUNCTION on the record; client builds emit only the
@@ -1136,6 +1141,11 @@ export function generateRouteModuleFromRoutes(
       }
     }
 
+    // The page's route-middleware entries (`generateMiddlewareModule`) are
+    // decided by the record the router resolves, as a layout's are. Read only
+    // by the server's request gate, so the client's module does not carry it.
+    if ((exp.hasMiddleware || exp.hasAction) && emitServerLoaders) props.push(`${indent}  ${gateTag(page.filePath)}`)
+
     return `${indent}{\n${props.join(',\n')}\n${indent}}`
   }
 
@@ -1170,10 +1180,7 @@ export function generateRouteModuleFromRoutes(
       `${indent}path: ${JSON.stringify(layout.urlPath)}`,
       `${indent}component: ${layoutComp}`,
     ]
-    if (exp.hasMiddleware) {
-      gateTagged = true
-      props.push(`${indent}[Symbol.for(${JSON.stringify(ROUTE_GATE_TAG)})]: ${JSON.stringify(routeGateId(layout.filePath))}`)
-    }
+    if (exp.hasMiddleware) props.push(`${indent}${gateTag(layout.filePath)}`)
 
     if (layoutMod !== undefined) {
       if (exp.hasLoader) props.push(`${indent}loader: ${layoutMod}.loader`)
@@ -1347,10 +1354,11 @@ export function generateMiddlewareModule(
   for (const route of pages) {
     const exp = readExports(route.filePath)
     const fullPath = `${routesDir}/${route.filePath}`
+    const gate = `gate: ${JSON.stringify(routeGateId(route.filePath))}`
     if (exp.hasMiddleware) {
       const name = `_mw${counter++}`
       imports.push(`import { middleware as ${name} } from ${jsStringLiteral(fullPath)}`)
-      pageEntries.push(`  { pattern: ${JSON.stringify(route.urlPath)}, middleware: ${name} }`)
+      pageEntries.push(`  { pattern: ${JSON.stringify(route.urlPath)}, ${gate}, middleware: ${name} }`)
     }
     // A route-level `action` export handles POSTs to the page — a plain
     // `<form method="post">` works with no JavaScript and no `<Form>`. The
@@ -1362,7 +1370,7 @@ export function generateMiddlewareModule(
       const name = `_act${counter++}`
       imports.push(`import { action as ${name} } from ${jsStringLiteral(fullPath)}`)
       pageEntries.push(
-        `  { pattern: ${JSON.stringify(route.urlPath)}, middleware: (ctx) => { if (ctx.req.method === "POST") ctx.locals["zero:routeAction"] = ${name} } }`,
+        `  { pattern: ${JSON.stringify(route.urlPath)}, ${gate}, middleware: (ctx) => { if (ctx.req.method === "POST") ctx.locals["zero:routeAction"] = ${name} } }`,
       )
     }
   }

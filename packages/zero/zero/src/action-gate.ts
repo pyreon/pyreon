@@ -61,6 +61,21 @@ function pageOf(url: URL): URL {
   return page
 }
 
+/** The page the visitor is on: the same-origin `Referer` under `base`, or `null` when it names none. */
+export function refererPage(ctx: MiddlewareContext, base: string): URL | null {
+  const referer = ctx.req.headers.get('referer')
+  if (referer === null) return null
+  try {
+    const from = new URL(referer)
+    const inBase = base === '' || from.pathname === base || from.pathname.startsWith(`${base}/`)
+
+    return from.origin === ctx.url.origin && inBase && actionIdOf(from, base) === null ? pageOf(from) : null
+  } catch {
+    // An unparseable Referer names no page.
+    return null
+  }
+}
+
 /**
  * The action request a framework caller sent, or `null`. `page` is the page
  * it was sent from: the page itself for a page post (`?_action=`); for the
@@ -72,16 +87,8 @@ export function actionGateRequest(ctx: MiddlewareContext, base: string, id: stri
   if (ctx.req.headers.get(ENHANCED_ACTION_HEADER) !== '1') return null
   const url = ctx.url
   if (!withoutBase(url.pathname, base).startsWith(ACTION_ENDPOINT_PREFIX)) return { id, page: pageOf(url) }
-  const referer = ctx.req.headers.get('referer')
-  if (referer !== null) {
-    try {
-      const from = new URL(referer)
-      const inBase = base === '' || from.pathname === base || from.pathname.startsWith(`${base}/`)
-      if (from.origin === url.origin && inBase && actionIdOf(from, base) === null) return { id, page: pageOf(from) }
-    } catch {
-      // An unparseable Referer names no page.
-    }
-  }
+  const from = refererPage(ctx, base)
+  if (from !== null) return { id, page: from }
   const declaring = _actionDeclaringRoute(id)
   const path = declaring !== null && !/[:*]/.test(declaring) ? declaring : '/'
 
@@ -91,9 +98,16 @@ export function actionGateRequest(ctx: MiddlewareContext, base: string, id: stri
 /**
  * A gate's `answer` to `request` as the envelope every framework caller
  * reads, or `answer` unchanged for a 307/308 that repeats the same action
- * request (method and body kept, so the action runs on the next hop).
+ * request (method and body kept, so the action runs on the next hop). `shown`
+ * is the page the gates saw in `ctx.url` (the one that declares the action).
  */
-export function actionGateAnswer(answer: Response, request: ActionGateRequest, requestUrl: URL, base: string): Response {
+export function actionGateAnswer(
+  answer: Response,
+  request: ActionGateRequest,
+  requestUrl: URL,
+  base: string,
+  shown: URL,
+): Response {
   const location = answer.headers.get('location')
   if (REDIRECT_STATUSES.has(answer.status) && location !== null) {
     let target: URL | null = null
@@ -109,9 +123,12 @@ export function actionGateAnswer(answer: Response, request: ActionGateRequest, r
       actionIdOf(target, base) === request.id
     if (repeats) return answer
   }
-  // An action request URL stands for the page it was sent from.
+  // An action request URL, and the page the gates saw for it, stand for the
+  // page the action was sent from.
   const internalPage: InternalUrlPage = (url) =>
-    actionIdOf(url, base) === null ? null : new URL(request.page.pathname + request.page.search, url.origin)
+    actionIdOf(url, base) !== null || (url.pathname === shown.pathname && url.search === shown.search)
+      ? new URL(request.page.pathname + request.page.search, url.origin)
+      : null
   const to =
     REDIRECT_STATUSES.has(answer.status) && location !== null
       ? gateRedirectTarget(location, request.page, base, internalPage)
