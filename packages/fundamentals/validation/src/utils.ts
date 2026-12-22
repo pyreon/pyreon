@@ -26,6 +26,23 @@ export function flattenIssuePath(
 }
 
 /**
+ * The library adapters' issues (zod, valibot, arktype) as {@link FieldIssue}s:
+ * the path through {@link flattenIssuePath}, the message, and the library's
+ * `code` when it is a string. Deliberately lean — it is in every adapter
+ * import. Untrusted input (a network body, a thrown value) goes through
+ * `fieldIssuesOf`, and a Standard Schema's full issue (with `key` / `params`)
+ * through `toFieldIssues`.
+ */
+export function libraryIssues(
+  issues: ReadonlyArray<{ readonly path?: ReadonlyArray<PropertyKey | { key: PropertyKey }> | undefined; readonly message: string; readonly code?: unknown }>,
+): FieldIssue[] {
+  return issues.map((i) => {
+    const issue: FieldIssue = { path: flattenIssuePath(i.path), message: i.message }
+    return typeof i.code === 'string' ? { ...issue, code: i.code } : issue
+  })
+}
+
+/**
  * A fresh, EMPTY error record with a NULL prototype. Every per-field error
  * record this package builds starts here: on a plain `{}`, `errors.constructor`
  * / `errors.toString` read as inherited functions (a field with that name looks
