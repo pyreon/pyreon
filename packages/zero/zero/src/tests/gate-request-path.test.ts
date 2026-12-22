@@ -444,6 +444,22 @@ describe('what app-wide middleware sees: the URL sent, then each page the reques
     }
   })
 
+  it('an action called from another origin: its page by the route pattern', async () => {
+    const seen: string[] = []
+    const handler = createServer({
+      routes,
+      middleware: [(ctx) => void seen.push(ctx.path)],
+      actions: { corsOrigins: ['https://admin.example.com'] },
+      config: { mode: 'ssr', ssr: { mode: 'string' } },
+    })
+    const headers = { ...json.headers, origin: 'https://admin.example.com', referer: 'https://admin.example.com/docs/a', 'x-zero-action': '1' }
+    const at = '/_zero/actions/path_docs_action'
+    const res = await handler(request(at, { ...json, headers }))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ kind: 'data', status: 200 })
+    expect(seen).toEqual([at, '/docs/:slug*'])
+  })
+
   it.each(['', '/app'])('a form posted to another page is on that page, whatever its Referer (base "%s")', async (base) => {
     const tree = ['/', '/:locale', '/:locale/contact', '/:locale/:rest*'].map((path) => page(path, path))
     _registerActionRoutes({ path_area_action: '/admin/area', path_docs_action: '/docs/:slug*', path_contact_action: '/:locale/contact' })

@@ -21,8 +21,8 @@ import { reportNavigationFailure } from './navigation-failure'
 export const ENHANCED_ACTION_HEADER = 'X-Zero-Action'
 
 /**
- * Request header of a direct call: the path of the page it is sent from
- * (`location.pathname`). The `Referer` says the same, but an app's
+ * Request header of a direct call to the page's own origin: the path of the
+ * page it is sent from (`location.pathname`). The `Referer` says the same, but an app's
  * `Referrer-Policy` may leave it out or cut it to the origin. Like it, it is
  * only what the caller says.
  */
